@@ -265,7 +265,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    expect(await screen.findByText('Rex — Dog — Boxer · Outdoor, Aggressive')).toBeInTheDocument();
+    expect(await screen.findByText('Rex, Dog, Boxer · Outdoor, Aggressive')).toBeInTheDocument();
   });
 
   it('locks pet count and details while a structured pet list exists', async () => {

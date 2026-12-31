@@ -192,15 +192,26 @@ function optionServices(option, context) {
   return {};
 }
 
+// The families offered at every visit count whatever the request says. The first is
+// the default, and the one a generic request gets.
+const VISIT_COUNT_VARIANTS = {
+  pest_control: [
+    { id: 'pest-quarterly', label: 'Quarterly pest control', frequency: 'quarterly', cadence: '4 visits/year' },
+    { id: 'pest-bimonthly', label: 'Bi-monthly pest control', frequency: 'bimonthly', cadence: '6 visits/year' },
+    { id: 'pest-monthly', label: 'Monthly pest control', frequency: 'monthly', cadence: '12 visits/year' },
+  ],
+  // 6 and 4 visits together (owner 2026-12-30, "4 and 6 ... visits is what we're
+  // offering"). 9x (owner 2026-12-24), Light 4x (owner 2026-09-24) and Premium 12x
+  // are retired.
+  tree_shrub: [
+    { id: 'tree-standard', label: 'Tree & shrub care, 6 visits a year', tier: 'standard', cadence: '6 visits/year' },
+    { id: 'tree-four', label: 'Tree & shrub care, 4 visits a year', tier: 'four_x', cadence: '4 visits/year' },
+  ],
+};
+
 function variantsForService(serviceKey, prompt = '', generic = false) {
-  if (serviceKey === 'pest_control') {
-    const all = [
-      { id: 'pest-quarterly', serviceKey, label: 'Quarterly pest control', frequency: 'quarterly', cadence: '4 visits/year' },
-      { id: 'pest-bimonthly', serviceKey, label: 'Bi-monthly pest control', frequency: 'bimonthly', cadence: '6 visits/year' },
-      { id: 'pest-monthly', serviceKey, label: 'Monthly pest control', frequency: 'monthly', cadence: '12 visits/year' },
-    ];
-    return generic ? all.slice(0, 1) : all;
-  }
+  const byVisits = VISIT_COUNT_VARIANTS[serviceKey];
+  if (byVisits) return byVisits.slice(0, generic ? 1 : undefined).map((option) => ({ ...option, serviceKey }));
   if (serviceKey === 'lawn_care') {
     // 'basic' (lawnFreq 4) is RETIRED for new sales (owner directive
     // 2026-07-09) — never offer or price it here. 'standard' (lawnFreq 6,
@@ -246,14 +257,6 @@ function variantsForService(serviceKey, prompt = '', generic = false) {
       { id: 'mosquito-monthly', serviceKey, label: 'Monthly mosquito program', program: 'monthly12', cadence: '12 visits/year' },
     ];
     return generic ? all.slice(1) : all;
-  }
-  if (serviceKey === 'tree_shrub') {
-    // 6 visits is the only program offered here. 9x (owner 2026-12-24), Light 4x
-    // (owner 2026-09-24) and Premium 12x are retired; the office's own 4-visit
-    // program (four_x) is quoted by staff, never by this assistant.
-    return [
-      { id: 'tree-standard', serviceKey, label: 'Standard tree & shrub care', tier: 'standard', cadence: '6 visits/year' },
-    ];
   }
   if (serviceKey === 'termite') {
     // ONE variant (owner 2026-07-28): the Premier tier is retired and the

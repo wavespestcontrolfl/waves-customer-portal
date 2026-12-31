@@ -50,7 +50,7 @@ describe("PropertyLookupResult — plat-median estimate for an unassessed parcel
     expect(screen.getByText("3,071 sq ft")).toBeInTheDocument();
     expect(screen.getByText("Estimated from neighbors")).toBeInTheDocument();
     expect(screen.getByText(/Median of 174 assessed homes in this plat \(2,101–3,242 sq ft\)/)).toBeInTheDocument();
-    expect(screen.getByText(/not a record for this address/)).toBeInTheDocument();
+    expect(screen.getByText(/Not a record for this address/)).toBeInTheDocument();
     expect(screen.queryByText("Not found")).not.toBeInTheDocument();
     // The lot row is untouched.
     expect(screen.getByText("9,541 sq ft")).toBeInTheDocument();
@@ -110,7 +110,7 @@ describe("PropertyLookupResult — building-permit estimate for an unassessed pa
     expect(screen.getByText("2,314 sq ft")).toBeInTheDocument();
     expect(screen.getAllByText("From building permit").length).toBe(2);
     expect(screen.getByText(
-      "Manatee building permit BLD2503-01234, issued Mar 2025: 2,314 sq ft conditioned, 3,102 under roof, 2 stories — not on the county roll yet; confirm with the customer",
+      "Manatee building permit BLD2503-01234, issued Mar 2025: 2,314 sq ft conditioned, 3,102 under roof, 2 stories, not on the county roll yet; confirm with the customer",
     )).toBeInTheDocument();
     expect(screen.queryByText("Estimated from neighbors")).not.toBeInTheDocument();
     expect(screen.queryByText(/Median of 174/)).not.toBeInTheDocument();
@@ -125,8 +125,21 @@ describe("PropertyLookupResult — building-permit estimate for an unassessed pa
     renderPanel({ profile, form: { homeSqFt: "2314", stories: "2" } });
     expect(screen.getAllByText("From building permit").length).toBe(2);
     expect(screen.queryByText("Not found")).not.toBeInTheDocument();
-    expect(screen.getByText("Manatee building permit BLD2503-01234, issued Mar 2025 — confirm with the customer")).toBeInTheDocument();
+    expect(screen.getByText("Manatee building permit BLD2503-01234, issued Mar 2025, confirm with the customer")).toBeInTheDocument();
     expect(screen.getByText("2")).toBeInTheDocument();
+  });
+
+  it("names the permit, not the web page, when the permit size replaced a web size", () => {
+    renderPanel({
+      profile: {
+        ...PERMIT_PROFILE, homeSqFt: 2314, homeSizeChoice: { basis: "permit", webSqft: 3000 },
+        propertyDataQuality: { missingCriticalFields: [] },
+        fieldEvidence: { squareFootage: { value: 2314, sourceType: "permit", sourceLabel: "Building permit", winningSource: null, fieldVerify: true } },
+      },
+      form: { homeSqFt: "2314" },
+    });
+    expect(screen.getAllByText("From building permit").length).toBe(2);
+    expect(screen.getByText(/BLD2503-01234, issued Mar 2025: 2,314 sq ft conditioned/)).toBeInTheDocument();
   });
 
   it("omits the under-roof and stories parts when the permit lacks them", () => {
@@ -135,7 +148,7 @@ describe("PropertyLookupResult — building-permit estimate for an unassessed pa
       form: { homeSqFt: "2314" },
     });
     expect(screen.getByText(
-      "Manatee building permit BLD2503-01234, issued Mar 2025: 2,314 sq ft conditioned — not on the county roll yet; confirm with the customer",
+      "Manatee building permit BLD2503-01234, issued Mar 2025: 2,314 sq ft conditioned, not on the county roll yet; confirm with the customer",
     )).toBeInTheDocument();
     // Stories row is still the defaulted one: no permit label there.
     expect(screen.getAllByText("From building permit").length).toBe(1);

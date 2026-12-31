@@ -13,8 +13,12 @@ const { buildOrderCart, currentCartSuggestions, counterStoresFor } = require('..
 
 const { etDateString } = require('../utils/datetime-et');
 
+// One moment for the whole file: the list starts from today, so a run across midnight Eastern would drop the visits below.
+const now = new Date();
+const suggestions = () => currentCartSuggestions({ now });
+
 // Until the rebuild behind the reader has landed.
-const settled = async () => { while ((await currentCartSuggestions()).refreshing) await new Promise((resolve) => { setTimeout(resolve, 20); }); };
+const settled = async () => { while ((await suggestions()).refreshing) await new Promise((resolve) => { setTimeout(resolve, 20); }); };
 
 jest.setTimeout(60000);
 const SKIP = !process.env.DATABASE_URL;
@@ -70,7 +74,7 @@ const SKIP = !process.env.DATABASE_URL;
   });
 
   test('what else is low, empty first, with enough containers, and what is on the list already says so', async () => {
-    const { low } = await currentCartSuggestions();
+    const { low } = await suggestions();
     expect(mine(low).Priced.order).toMatchObject({ onList: 'On the list', request: { count: 2 } });
     const found = mine(low.filter((item) => !item.order.onList));
     expect(Object.keys(found)).toEqual(['Empty', 'Low']);
@@ -89,33 +93,33 @@ const SKIP = !process.env.DATABASE_URL;
     const mixed = resolveHouseMix(catalog).matched.find((m) => m.entry.key === 'crosscheck_plus').product;
     await mockTrx('products_catalog').where({ id: mixed.id }).update({ inventory_on_hand: 0, inventory_unit: 'fl_oz', container_size: '1 gal', updated_at: new Date() });
     const types = ['Pest Control Re-Service', 'Quarterly Pest Control Service', 'Quarterly Pest Control Service', 'Rodent Trapping Service', 'Cockroach Treatment'];
-    await mockTrx('scheduled_services').insert(types.map((service_type) => ({ id: randomUUID(), service_type, scheduled_date: etDateString(), status: 'confirmed', technician_id: technician, customer_id: customer })));
-    await currentCartSuggestions();
+    await mockTrx('scheduled_services').insert(types.map((service_type) => ({ id: randomUUID(), service_type, scheduled_date: etDateString(now), status: 'confirmed', technician_id: technician, customer_id: customer })));
+    await suggestions();
     await settled();
-    const { low } = await currentCartSuggestions();
+    const { low } = await suggestions();
     expect(low.find((item) => item.productId === String(mixed.id))).toMatchObject({ forVisits: true, note: expect.stringMatching(/^Out of stock, booked visits need /) });
     // Each says which services use it: CrossCheck by its protocols, a product no protocol names by neither.
     expect(low.find((item) => item.productId === String(mixed.id)).services.protocol).toEqual(expect.arrayContaining(['pest control', 'cockroach', 'mosquito']));
     expect(mine(low).Empty).toMatchObject({ forVisits: false, note: 'Out of stock', services: { protocol: [], recorded: [] } });
     // Once it is recorded on a visit, it says which.
     const record = randomUUID();
-    await mockTrx('service_records').insert({ id: record, customer_id: customer, technician_id: technician, service_date: etDateString(), service_type: 'Lawn Care Service' });
+    await mockTrx('service_records').insert({ id: record, customer_id: customer, technician_id: technician, service_date: etDateString(now), service_type: 'Lawn Care Service' });
     await mockTrx('service_products').insert({ service_record_id: record, product_id: ids.Empty, product_name: 'Synthetic Empty' });
     const { servicesForProducts } = require('../services/product-services');
     expect((await servicesForProducts([ids.Empty, randomUUID()], { conn: mockTrx }))).toEqual(new Map([[ids.Empty, { protocol: [], recorded: ['Lawn Care Service'] }]]));
   });
 
   test('a second read is served at once from the last list, a moved visit refreshes it, and orders stay live', async () => {
-    const visit = { id: randomUUID(), service_type: 'Synthetic', scheduled_date: etDateString(), status: 'confirmed' };
-    expect((await currentCartSuggestions()).refreshing).toBe(false);
+    const visit = { id: randomUUID(), service_type: 'Synthetic', scheduled_date: etDateString(now), status: 'confirmed' };
+    expect((await suggestions()).refreshing).toBe(false);
     await mockTrx('scheduled_services').insert(visit);
-    expect((await currentCartSuggestions()).refreshing).toBe(true);
+    expect((await suggestions()).refreshing).toBe(true);
     await settled();
     await mockTrx('scheduled_services').where({ id: visit.id }).update({ status: 'cancelled' });
-    expect((await currentCartSuggestions()).refreshing).toBe(true);
+    expect((await suggestions()).refreshing).toBe(true);
     await settled();
     await ask('Low');
-    const { refreshing, low } = await currentCartSuggestions();
+    const { refreshing, low } = await suggestions();
     expect(refreshing).toBe(true);
     expect(mine(low).Low.order.onList).toBe('On the list');
     await settled();

@@ -208,6 +208,16 @@ describe('NotificationService.create under the bell policy', () => {
     expect(result).toEqual({ id: 'n6' });
   });
 
+  // #12119 A1: the old settings page saved an untouched group as bell_enabled = false, with no level.
+  test.each([
+    ['an old "off" nobody picked, on a group that is off by default, does not count', { trigger_key: 'category:billing', bell_enabled: false, level: null }, 'billing', true],
+    ['an old "off" on a group that rings by default still counts', { trigger_key: 'category:email_digest', bell_enabled: false, level: null }, 'email_digest', false],
+  ])('a bell that rings by default: %s', async (_name, row, category, rings) => {
+    gateOn();
+    mockTables({ notification_preferences: chainMock([row]) });
+    expect(await bellPolicy.bellAllowed({ category, options: { bellDefault: true } })).toBe(rings);
+  });
+
   test('override rows only count from ADMIN-role technicians (query is role-filtered)', async () => {
     gateOn();
     const notifications = chainMock([{ id: 'n6b' }]);

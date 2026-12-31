@@ -37,6 +37,7 @@ import {
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch as rawAdminFetch } from "../../lib/adminFetch";
 import { thirdPartyRoleLabel } from "./contractSendFields";
+import { requestReason } from "../../lib/requestReason";
 
 const STATUS_TABS = [
   { key: "open", label: "Open" },
@@ -52,7 +53,7 @@ const PAGE_SIZE = 100;
 function api(path, options = {}) {
   return rawAdminFetch(path, options).then(async (res) => {
     const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.error || body.reason || `HTTP ${res.status}`);
+    if (!res.ok) throw new Error(requestReason(body.error || body.reason, res.status, options?.method));
     return body;
   });
 }
@@ -108,7 +109,7 @@ function recipientSubtitle(request, isThirdParty, isLegacyUnverified) {
   }
   if (isLegacyUnverified) {
     const sentTo = request.recipientEmail ? ` (${request.recipientEmail})` : "";
-    return `Quarantined alternate email${sentTo} — cancel and resend`;
+    return `Quarantined alternate email${sentTo}. Cancel and resend`;
   }
   return [request.customer?.phone, request.customer?.email].filter(Boolean).join(" · ");
 }
@@ -260,7 +261,7 @@ function CountersignDialog({ request, onClose, onConfirm }) {
       <DialogBody>
         <p>
           Countersign {request?.title || "this agreement"} for {customerName(request)} as the certified operator on
-          record? This records your countersignature only — it does not change billing, scheduling, or activation.
+          record? This records your countersignature only. It does not change billing, scheduling, or activation.
         </p>
         <Field label="Type your full name" className="mt-3">
           <Input value={name} maxLength={180} autoComplete="name" onChange={(event) => setName(event.target.value)} />

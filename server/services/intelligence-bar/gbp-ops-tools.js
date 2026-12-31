@@ -23,7 +23,7 @@ const MAX_POST_SUMMARY_LENGTH = 140;
 const GBP_OPS_TOOLS = [
   {
     name: 'get_gbp_status',
-    description: `Google Business Profile health for all four locations: OAuth connection state, listing verification/suspension flags, and the most recent local posts. A disconnected or suspended listing silently stops posting and review replies.
+    description: `Google Business Profile health for all four locations: OAuth connection state, whether each listing is live on Google (and if not, why: suspended, not verified, waiting), and the most recent local posts. A disconnected or suspended listing silently stops posting and review replies.
 Use for: "are the GBP listings healthy?", "when did we last post to the Venice profile?", "is any location suspended or disconnected?"`,
     input_schema: {
       type: 'object',
@@ -33,6 +33,18 @@ Use for: "are the GBP listings healthy?", "when did we last post to the Venice p
 ];
 
 const NOT_CONFIGURED_MESSAGE = 'Google Business Profile access is not configured. GBP_CLIENT_ID_*/GBP_CLIENT_SECRET_* must be set in the Railway dashboard, then each location connects via /admin/settings.';
+
+// Google's reasons a listing is not live, in the order that matters most.
+function listingState({ live, why = {} }) {
+  if (live) return { live: true };
+  const reason = why.complyWithGuidelines?.recommendationReason;
+  if (reason === 'BUSINESS_LOCATION_SUSPENDED') return { live: false, reason: 'suspended' };
+  if (reason === 'BUSINESS_LOCATION_DISABLED') return { live: false, reason: 'disabled' };
+  if (why.resolveOwnershipConflict) return { live: false, reason: 'another profile owns this location' };
+  if (why.waitForVoiceOfMerchant) return { live: false, reason: 'waiting for Google to review it' };
+  if (why.verify) return { live: false, reason: 'not verified' };
+  return { live: false, reason: 'Google gave no reason' };
+}
 
 async function describeLocation(loc) {
   const out = { location: loc.name, location_id: loc.id, connected: false };
@@ -45,14 +57,7 @@ async function describeLocation(loc) {
     // Listing state and recent posts are independent reads — one failing
     // must not blank the other.
     try {
-      const details = await gbp.getLocationDetails(loc.googleLocationResourceName, loc.id);
-      const state = details.locationState || {};
-      out.listing_state = {
-        is_verified: state.isVerified ?? null,
-        is_published: state.isPublished ?? null,
-        is_suspended: state.isSuspended ?? null,
-        is_disconnected: state.isDisconnected ?? null,
-      };
+      out.listing_state = listingState(await gbp.getListingState(loc.googleLocationResourceName, loc.id));
     } catch (err) {
       out.listing_state_error = err.message;
     }

@@ -1156,6 +1156,20 @@ describe('syncRestaurantProspects', () => {
     expect(upserts.filter((r) => r.kind === 'inspection').map((r) => r.source_key)).not.toContain('9003');
   });
 
+  test('a stray quote mark in a name costs at most its own row, never the ownership file', async () => {
+    store = makeStore();
+    const named = (app, name) => licRow({ app }).replace('"SAMPLE DINER"', `"${name}"`);
+    const good = Array.from({ length: 18 }, (_, i) => licRow({ app: String(7101 + i) }));
+    // The first stays one cell. The other two join or split cells, so their columns shift.
+    const rows = [named('7001', 'JOE "S" DINER'), named('7002', 'SAMPLE"'), named('7003', 'JOE ", DINER')];
+    fetchText = makeFetch({ 'chgownr_food.csv': () => licCsv([rows[0], good[0], rows[1], ...good.slice(1), rows[2]]) });
+    const result = await sync({ fetchText, store });
+    expect(result.files.owner_change).toEqual({ kept: 19, malformed: 2, upserted: 19 });
+    const names = new Map(upserts.filter((r) => r.kind === 'owner_change').map((r) => [r.source_key, r.business_name]));
+    expect(names.get('7001')).toBe('JOE "S" DINER');
+    expect([names.size, names.has('7002'), names.has('7003')]).toEqual([19, false, false]);
+  });
+
   test('a file without a column the parsers need, or with one named twice, is refused whole; the other files still load', async () => {
     store = makeStore();
     fetchText = makeFetch({

@@ -3,12 +3,13 @@ import { withStaffConfirmation } from "./withStaffConfirmation";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { addStaffCalendarDays as addDays, staffMondayET as getMonday } from "../../../lib/staffTimeDate";
-import { Badge, Button, Card, Checkbox, UiSurface } from "../../../components/ui";
+import { Badge, Button, Card, Switch, UiSurface } from "../../../components/ui";
 import { HoldUntilFresh, PhoneListLoading } from "../../../hooks/usePhoneListReturn";
 import { readLastList, startLastList } from "../../../lib/adminReadCache";
 import { TimesheetTab } from "./TimesheetTab";
 import { ApprovalsWeekDetail } from "./ApprovalsWeekDetail";
 import { ANY_WIDTH, API_BASE, STATUS_TONE, StatList, adminFetch, errMessage, fmt, fmtPct, sentenceCase, weekWords } from "./staffShared";
+import { requestReason } from "../../../lib/requestReason";
 
 // Minutes from the server as hours; a missing value counts as none.
 const hours = (minutes) => (parseFloat(minutes) || 0) / 60;
@@ -203,7 +204,7 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
 
   const bulkApprove = async () => {
     if (!selected.size || bulkBusy) return;
-    const question = `Approve ${selected.size} tech week${selected.size === 1 ? "" : "s"}?`;
+    const question = `Approve the week for ${selected.size} technician${selected.size === 1 ? "" : "s"}?`;
     if (!(await askForWeek(question, { confirmLabel: "Approve selected" }))) return;
     setBulkBusy(true);
     try {
@@ -291,7 +292,7 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
       });
       if (!r.ok) {
         const body = await r.json().catch(() => null);
-        throw new Error(body?.error || `HTTP ${r.status}`);
+        throw new Error(requestReason(body?.error, r.status));
       }
       const url = URL.createObjectURL(await r.blob());
       const a = document.createElement("a");
@@ -424,7 +425,7 @@ function TechWeekCard({ t, selected, onToggle, expanded, onDetails, busy, bulkBu
     <Card className="grid gap-4 p-4">
       <div className="flex items-start gap-3">
         {!approved && (
-          <Checkbox className="mt-1" aria-label={`Select ${t.tech_name || "this technician"} for bulk approval`} checked={selected} onChange={onToggle} />
+          <Switch className="mt-1" aria-label={`Select ${t.tech_name || "this technician"} for bulk approval`} checked={selected} onChange={onToggle} />
         )}
         <div className="grid min-w-0 gap-1.5">
           <h3 className="m-0 text-ui-title font-semibold">{t.tech_name}</h3>

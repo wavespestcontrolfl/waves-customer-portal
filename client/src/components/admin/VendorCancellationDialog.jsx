@@ -3,13 +3,14 @@ import { useState } from "react";
 import {
   ActionFeedback,
   Button,
-  Checkbox,
+  SwitchRow,
   Dialog,
   DialogBody,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "../ui";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -35,7 +36,7 @@ async function recordVendorCancellation(requestId, payload) {
     },
   );
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+  if (!res.ok) throw new Error(requestReason(body.error, res.status, "POST"));
   return body;
 }
 
@@ -81,10 +82,10 @@ export default function VendorCancellationDialog({ request, onClose, onRecorded 
             : "The request is cancelled."}{" "}
           If stock is still low, the next low-stock check raises a new request and can order again.
         </p>
-        <Checkbox
+        <SwitchRow
           label={`${vendor || "The vendor"} confirmed that ${which} is cancelled`}
           checked={confirmed}
-          onChange={(event) => setConfirmed(event.target.checked)}
+          onChange={setConfirmed}
           disabled={saving}
         />
       </DialogBody>

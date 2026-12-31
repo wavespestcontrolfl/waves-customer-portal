@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { buttonOrder, draftHold, followUpOwed, groupPeople, isOpenEstimate, isUrgent, lastEvent, orderPeople } from "./quote-people";
+import { describe, expect, it, vi } from "vitest";
+import { buttonOrder, draftHold, eventTime, followUpOwed, groupPeople, isOpenEstimate, isUrgent, lastEvent, orderPeople } from "./quote-people";
 
 const lead = (id, extra) => ({ id, status: "new", first_contact_at: "2026-12-20T15:00:00Z", ...extra });
 const estimate = (id, extra) => ({ id, status: "sent", createdAt: "2026-12-20T15:00:00Z", sentAt: "2026-12-21T16:30:00Z", ...extra });
@@ -93,6 +93,75 @@ describe("who is one person", () => {
   });
 });
 
+// The rule for one person, written the slow and plain way: every lead against every group before it (#12044).
+function plainGroups(leads) {
+  const open = (l) => !["won", "lost", "unresponsive", "disqualified", "duplicate", "handled"].includes(l.status);
+  const phone = (l) => { const d = String(l.phone || "").replace(/\D/g, "").slice(-10); return d.length === 10 ? d : ""; };
+  const name = (l) => [l.first_name, l.last_name].filter(Boolean).join(" ").toLowerCase();
+  const customers = (group) => new Set(group.map((l) => l.customer_id).filter(Boolean)).size;
+  const same = (a, b) => {
+    if (a.customer_id && a.customer_id === b.customer_id) return true;
+    return Boolean(phone(a)) && phone(a) === phone(b) && Boolean(name(a)) && name(a) === name(b);
+  };
+  let groups = [];
+  for (const l of leads) {
+    let mine = [l];
+    const others = [];
+    for (const theirs of groups) {
+      const joins = open(l) && open(theirs[0]) && theirs.some((other) => same(other, l)) && customers([...theirs, ...mine]) < 2;
+      if (joins) mine = [...theirs, ...mine];
+      else others.push(theirs);
+    }
+    groups = [...others, mine];
+  }
+  return groups;
+}
+
+describe("who is one person, in a long list", () => {
+  const ids = (leads) => group({ leads, openLeads: leads }).map((p) => [p.key, p.leads.map((l) => l.id)]);
+
+  it("puts a lead that fits two customers with the first of them, and leaves the second alone", () => {
+    const ann = { phone: "+19415550101", first_name: "Ann", last_name: "Lee" };
+    const leads = [lead("a", { ...ann, customer_id: "c1" }), lead("b", { ...ann, customer_id: "c2" }), lead("none", ann)];
+    expect(ids(leads)).toEqual([["lead:a", ["a", "none"]], ["lead:b", ["b"]]]);
+  });
+
+  it("finds the same people, in the same order, as comparing every lead with every group", () => {
+    let seed = 7;
+    const upTo = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };
+    const pick = (...of) => of[upTo(of.length)];
+    const seen = { joined: 0, closed: 0, customersApart: 0 };
+    for (let list = 0; list < 1500; list += 1) {
+      const size = 1 + upTo(5);
+      const leads = Array.from({ length: 2 + upTo(18) }, (_, i) => lead(`l${i}`, {
+        first_name: pick("Ann", "ann", "Bea", null), last_name: "Lee", status: pick("new", "contacted", "estimate_sent", "lost"),
+        customer_id: pick(null, null, `c${upTo(size)}`), phone: pick(null, "555", `+1941555010${upTo(size)}`, `(941) 555-010${upTo(size)}`),
+      }));
+      const groups = plainGroups(leads);
+      const expected = [...new Set(leads.map((l) => groups.find((g) => g.includes(l))))].map((g) => [`lead:${g[0].id}`, g.map((l) => l.id)]);
+      expect(ids(leads)).toEqual(expected);
+      if (groups.some((g) => g.length > 2)) seen.joined += 1;
+      if (leads.some((l) => l.status === "lost")) seen.closed += 1;
+      if (new Set(leads.map((l) => l.customer_id).filter(Boolean)).size > 1) seen.customersApart += 1;
+    }
+    for (const lists of Object.values(seen)) expect(lists).toBeGreaterThan(300);
+  });
+
+  it("looks at each lead's phone as often in a long list as in a short one", () => {
+    const looksPerLead = (size) => {
+      let looks = 0;
+      const leads = Array.from({ length: size }, (_, i) => {
+        const l = lead(`l${i}`, { first_name: "Ann" });
+        Object.defineProperty(l, "phone", { get() { looks += 1; return String(9415550000 + i); } });
+        return l;
+      });
+      expect(ids(leads)).toHaveLength(size);
+      return looks / size;
+    };
+    expect(looksPerLead(400)).toBe(looksPerLead(20));
+  });
+});
+
 it("lists what is still open: a draft goes with a closed lead, a win stays until it has a visit", () => {
   expect(isOpenEstimate({ status: "draft", leadStatus: "contacted" })).toBe(true);
   expect(isOpenEstimate({ status: "draft", leadStatus: "lost" })).toBe(false);
@@ -115,6 +184,16 @@ describe("what happened last", () => {
   ])("%j %j reads %s", (l, e, text) => {
     expect(lastEvent([lead("l1", l)], e ? [estimate("e1", e)] : [], now).text).toBe(text);
   });
+});
+
+it("writes every row's time as eventTime does, all year, without a new date formatter for each", () => {
+  const rows = Array.from({ length: 800 }, (_, i) => estimate(`e${i}`, { sentAt: new Date(Date.UTC(2025, 0, 1) + i * 11.7 * 3600000).toISOString(), createdAt: null }));
+  const format = vi.spyOn(Date.prototype, "toLocaleString");
+  const people = group({ found: rows, estimates: rows });
+  const formatters = format.mock.calls.length;
+  format.mockRestore();
+  expect(people.map((p) => p.last.text)).toEqual(rows.map((e) => `Sent ${eventTime(e.sentAt)}, not opened`));
+  expect(formatters).toBe(0);
 });
 
 describe("the follow-up still owed", () => {

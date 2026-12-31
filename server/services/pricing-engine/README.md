@@ -45,6 +45,8 @@ Single source of truth for what this engine prices, how, and with what constants
 
 ## 2. Services Priced
 
+Priced here does not mean sold. The engine keeps prices for services taken off sale so saved quotes replay. The list of those is `REMOVED_SERVICES` and `RETIRED_SALE_SERVICE_KEYS` in `retired-sale-catalog.js`.
+
 | Service | Recurring? | One-Time? | Tier qualifier (WG)? |
 |---|---|---|---|
 | Pest Control | ✅ quarterly / bimonthly / monthly | ✅ | ✅ |
@@ -103,9 +105,9 @@ hidden internal anchor; new residential offers expose Enhanced 9x and Premium
 
 **Tracks:** `st_augustine` · `bermuda` · `zoysia` · `bahia` (bracket tables in `constants.js:LAWN_BRACKETS`)
 
-**One lawn price lane (new quotes only, owner 2026-11-26):** a `bermuda` or `zoysia` plan reads the `st_augustine` rows of the market table (`LAWN_ONE_LANE`, `lawnMarketTrack` in `service-pricing.js`), at every size and cadence, so the three grasses quote one price. `bahia` keeps its own rows. Only the market rows move: the line's `track` and `grassType`, the program, the Bermuda add-ons, the cost floor and the cost-plus list still read the real grass. A quote saved before the rule runs the existing code on its own grass's rows (estimate stamp `pricingMetadata.legacyLawnOneLane`; a priced estimate with no stamp, or inputs that ask for lawn, read as saved before). The `bermuda` and `zoysia` tables stay for those quotes.
+**One lawn price lane (new quotes only, owner 2026-11-26; `bahia` added 2026-12-30):** a `bermuda`, `zoysia` or `bahia` plan reads the `st_augustine` rows of the market table (`LAWN_ONE_LANE`, `lawnMarketTrack` in `service-pricing.js`), at every size and cadence, so every grass quotes one price. A new `bahia` plan needs no review (owner 2026-12-30). Only the market rows move: the line's `track` and `grassType`, the program, the Bermuda add-ons, the cost floor and the cost-plus list still read the real grass. A quote saved before the rule runs the existing code on its own grass's rows (estimate stamp `pricingMetadata.legacyLawnOneLane`; a priced estimate with no stamp, or inputs that ask for lawn, read as saved before). A bahia quote made before 2026-12-30 replays on the bahia rows by its own stamp, `pricingMetadata.legacyBahiaLawnPrice`. The `bermuda`, `zoysia` and `bahia` tables stay for those quotes.
 
-**Reported cost and margin:** `computeLawnReportedCost` (`@waves/lawn-cost-floor`): material + the owner's minutes for that lawn (`lawnPlanVisitMinutes`: 4 spreader visits a year, the rest with the sprayer; 5,000 sq ft = 25 / 29) + 12 minutes drive at the loaded labor rate + the default callback reserve + admin. It never sets a price. The cost floor (`minimumCollectedAnnualPrice`) and saved cost-plus quotes keep their own minutes and callback adders, described below.
+**Reported cost and margin:** `computeLawnReportedCost` (`@waves/lawn-cost-floor`): today's program material, one figure for every grass (`LAWN_REPORTED_MATERIAL`, owner 2026-12-30: whole-lawn products by size plus a flat spot-spray amount a visit) + the owner's minutes for that lawn (`lawnPlanVisitMinutes`: 4 spreader visits a year, the rest with the sprayer; 5,000 sq ft = 25 / 29) + 12 minutes drive at the loaded labor rate + admin, with no allowance for return visits. It never sets a price. The cost floor (`minimumCollectedAnnualPrice`) and saved cost-plus quotes keep their own material budgets (`LAWN_MATERIAL_BUDGETS`, frozen: armed saved quotes price from them), minutes and callback adders, described below.
 
 **St. Augustine shade handling (PROTOCOL ONLY — not a pricing input):** sun/shade
 affects the agronomic protocol (nitrogen rate / product selection) but NOT price —
@@ -122,7 +124,7 @@ residential recurring lawn care only. New quotes always price off the market tab
   by cadence, one program for every grass) + labor with `spotMinutesPerVisit` more
   minutes a visit + the usual drive, callback and admin costs.
 - List annual = `max(market table, ceil(annualCost / (1 - listMargin) / visits) * visits, minimumPerVisit * visits)`.
-  Defaults: `listMargin` 0.45, `minimumPerVisit` $55, `spotMinutesPerVisit` 10. The lawn size is not rounded.
+  Defaults: `listMargin` 0.45, `minimumPerVisit` $0 (off), `spotMinutesPerVisit` 10. The lawn size is not rounded.
 - The program minimum, the cadence-ladder lift and the Bermuda adder then apply as before.
 - The mode no longer arms the cost floor (owner 2026-11-02, "remove this"): WaveGuard and manual
   discounts on the lawn line apply in full. A discounted line under `minimumCollectedAnnualPrice` =
@@ -599,8 +601,7 @@ the quoted base amount with no surcharge.
 
 ## TODOs in the engine (for v4.4 documentation)
 
-`constants.js` flags several policy values as deserving written rationale:
+`constants.js` flags these policy values as deserving written rationale. What is written so far is in [`docs/pricing/POLICY.md`](../../../docs/pricing/POLICY.md):
 - MARGIN_FLOOR 35% threshold justification
 - URGENCY multiplier values (why 1.25/1.50/2.00)
 - PEST base/floor anchor (market analysis vs historical)
-- ONE_TIME pest multiplier (2.2× off quarterly) + floor rationale

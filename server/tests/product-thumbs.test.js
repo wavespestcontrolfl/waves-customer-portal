@@ -1,6 +1,7 @@
 // The starter pictures: a catalog name gets its own product's picture or none, never another formulation's.
 const fs = require('fs');
 const path = require('path');
+const sharp = require('sharp');
 const { buyListPicture, largeProductPicture, productThumb } = require('../services/product-thumbs');
 
 const DIR = path.join(__dirname, '..', 'assets', 'product-thumbs');
@@ -319,6 +320,7 @@ test.each([
 test.each([
   ['7-in-1 soil test meter', '7-in-1-soil-test-meter'], ['ACCUPOUR measuring pitcher 8 oz', 'accupour-measuring-pitcher-8-oz'],
   ['Bezall measuring spoons (1 to 15 g)', 'bezall-measuring-spoons-1-to-15-g'],
+  ['Bora-Care 12V Attic Sprayer', 'bora-care-12v-attic-sprayer'], ['Bora-Care', 'bora-care'],
   ['Briidea 12V wireless sprayer remote', 'briidea-12v-wireless-sprayer-remote'],
   ['DC Cargo E-track rail kit 3 ft (2-pack)', 'dc-cargo-e-track-rail-kit-3-ft-2-pack'],
   ['ePackageSupply 5 gal bucket with screw-on lid', 'epackagesupply-5-gal-bucket-with-screw-on-lid'],
@@ -393,7 +395,7 @@ test.each([
   ['Udor KAPPA-18/12-HP Volt Diaphragm Pump', 'udor-kappa-18-12-hp'], ['Hannay Powered Hose Reel', 'hannay-electric-hose-reel'],
   ['Hannay Reel #1 + 300ft Line', 'hannay-electric-hose-reel'], ['FlowZone Typhoon 2.5 #1', 'flowzone-typhoon-2-5'], ['FlowZone Typhoon 3.0 #1', 'flowzone-typhoon-3'],
   ['110-Gallon Spray Tank #2', '110-gallon-spray-tank'], ['LESCO Lawn Spray Gun', 'lesco-lawn-spray-gun'],
-  ['Ford Transit 250 AWD', 'ford-transit-250-awd'], ['Arborjet QUIK-jet Air', 'arborjet-quik-jet-air'],
+  ['Ford Transit 250 AWD', 'ford-transit-250-awd'], ['Ford Transit 250 RWD', 'ford-transit-250-awd'], ['Arborjet QUIK-jet Air', 'arborjet-quik-jet-air'],
   ['LESCO MAG1 Original Spray Gun', 'lesco-mag1-original-spray-gun'],
   ['Invatech Italia Mister Duster backpack mist sprayer (2-cycle)', 'invatech-italia-mister-duster'],
 ])('%s shows its machine', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
@@ -476,6 +478,32 @@ test('every line loaded on the Buy list has a picture', () => {
   const names = [...fs.readFileSync(file, 'utf8').matchAll(/ name: '([^']+)'/g)].map((match) => match[1]);
   expect(names).toHaveLength(34);
   expect(names.filter((name) => !buyListPicture(name))).toEqual([]);
+  // The trenching tools the office added by hand (owner 2026-12-30).
+  for (const name of ['B&G VersaGun termite tool kit #435', 'Milwaukee M18 1 in SDS-Plus rotary hammer, D-handle (2613-20)', 'Bosch SDS-Plus masonry bit, 9/16 x 12 in', 'Super Plugs 9/16 in (250 count)', 'Assured Automation flow meter, 1/2 in (DM-P-050)']) expect(buyListPicture(name)).toMatch(/^data:image/);
   // A stand-in is for that list alone: the catalog shows a product's own picture or none.
   expect(productThumb('Rain jacket')).toBeNull();
+});
+
+// Owner 2026-12-30: the page's color shows behind a product, never a white box. These six are a sheet of paper or a printed label.
+const PAPER = ['lesco-20-0-0-crn-plus-micros', 'lesco-6-0-0-liquid', 'lesco-chelated-am', 'termidor-foam-label', 'termidor-sc-label', 'wdo-inspection-notice-sticker'];
+
+async function whiteEdge(file) {
+  const { data: px, info } = await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { width: w, height: h } = info;
+  let white = 0;
+  let all = 0;
+  for (let i = 0; i < w * h; i += 1) {
+    const x = i % w;
+    const y = (i - x) / w;
+    if (x > 0 && x < w - 1 && y > 0 && y < h - 1) continue;
+    all += 1;
+    if (px[i * 4 + 3] > 200 && Math.min(px[i * 4], px[i * 4 + 1], px[i * 4 + 2]) >= 243) white += 1;
+  }
+  return white / all;
+}
+
+test('every picture has its white background cut out', async () => {
+  const ids = fs.readdirSync(DIR).filter((file) => file.endsWith('.webp')).map((file) => file.slice(0, -5)).filter((id) => !PAPER.includes(id));
+  const edges = await Promise.all(ids.map(async (id) => [id, await whiteEdge(path.join(DIR, `${id}.webp`))]));
+  expect(edges.filter(([, white]) => white > 0.1).map(([id]) => id)).toEqual([]);
 });

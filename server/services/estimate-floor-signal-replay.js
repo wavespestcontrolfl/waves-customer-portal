@@ -627,6 +627,14 @@ function savedLegacyLawnOneLaneSignal(rawEstData) {
   return { legacyLawnOneLane: flag };
 }
 
+// Bahia joined the one lawn price (new quotes only, owner 2026-12-30): its own stamp, because a bahia quote made since 2026-11-26
+// carries legacyLawnOneLane false yet was priced on the bahia rows. Only the bahia plan reads it.
+function savedLegacyBahiaLawnPriceSignal(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  const { flag } = readRuleStamp(estData, 'legacyBahiaLawnPrice');
+  return { legacyBahiaLawnPrice: flag === undefined && storedRequestsLawn(estData) ? true : flag };
+}
+
 // Termite bait excluded from WaveGuard % discounts (new quotes only, owner 2026-11-28): termite_bait still counts toward
 // the WaveGuard tier, but receives 0% tier/bundle discount on fresh quotes. Its own stamp, read by the same reader:
 // true = priced before the rule (receives WaveGuard tier %), false = priced under it (0% on termite_bait). An estimate
@@ -1006,6 +1014,7 @@ const FROZEN_RULE_STAMPS = [
   ['legacyPestAboveTable', (data) => savedLegacyPestAboveTableSignal(data).legacyPestAboveTable],
   ['legacyWholeHomeSizing', (data) => savedLegacyWholeHomeSizingSignal(data).legacyWholeHomeSizing],
   ['legacyLawnOneLane', (data) => savedLegacyLawnOneLaneSignal(data).legacyLawnOneLane],
+  ['legacyBahiaLawnPrice', (data) => savedLegacyBahiaLawnPriceSignal(data).legacyBahiaLawnPrice],
   ['legacySpecialty1126', (data) => savedLegacySpecialty1126Signal(data).legacySpecialty1126],
   ['legacyTermiteBaitPercentDiscount', (data) => savedLegacyTermiteBaitPercentDiscountSignal(data).legacyTermiteBaitPercentDiscount],
   ['legacyLawnMinRaiseList', (data) => savedLegacyLawnMinRaiseListSignal(data).legacyLawnMinRaiseList],
@@ -1272,7 +1281,7 @@ function savedFloorReplaySignals(estData, opts) {
   Object.assign(signals, savedLegacyOneTimePestBufferSignal(estData));
   Object.assign(signals, savedLegacyPestAboveTableSignal(estData));
   Object.assign(signals, savedLegacyWholeHomeSizingSignal(estData));
-  Object.assign(signals, savedLegacyLawnOneLaneSignal(estData));
+  Object.assign(signals, savedLegacyLawnOneLaneSignal(estData), savedLegacyBahiaLawnPriceSignal(estData));
   Object.assign(signals, savedLegacySpecialty1126Signal(estData));
   Object.assign(signals, savedLegacyTermiteBaitPercentDiscountSignal(estData));
   Object.assign(signals, savedLegacyLawnMinRaiseListSignal(estData));
@@ -1336,6 +1345,7 @@ module.exports = {
   savedLegacyPestAboveTableSignal,
   savedLegacyWholeHomeSizingSignal,
   savedLegacyLawnOneLaneSignal,
+  savedLegacyBahiaLawnPriceSignal,
   savedLegacySpecialty1126Signal,
   savedLegacyTermiteBaitPercentDiscountSignal,
   savedLegacyLawnMinRaiseListSignal,

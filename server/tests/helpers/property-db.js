@@ -1,6 +1,7 @@
 /** Synthetic Postgres acceptance: scripted model -> real auth/route/domain ->
  * persisted property/audit/receipt. Never uses production or live providers. */
 const crypto = require('crypto');
+const { testPhone } = require('./test-phone');
 const mockModel = jest.fn();
 jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({ messages: { create: mockModel } })));
 jest.mock('../../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
@@ -46,7 +47,7 @@ function propertyDbFixture() {
     await db('customers').insert([
       { id: customerA, first_name: 'Fixture', last_name: `Alder${customerA.slice(0, 8)}`, ...address(100) },
       { id: customerB, first_name: 'Fixture', last_name: `Birch${customerB.slice(0, 8)}`, ...address(200) },
-    ].map(({ label, occupancy_type, ...customer }) => ({ ...customer, phone: `+15550${Math.floor(Math.random() * 1000000).toString().padStart(6, '0')}` })));
+    ].map(({ label, occupancy_type, ...customer }) => ({ ...customer, phone: testPhone() })));
     await require('../../services/customer-properties').ensurePrimaryProperty(customerA);
     await require('../../services/customer-properties').ensurePrimaryProperty(customerB);
     token = require('jsonwebtoken').sign({ type: 'access', tokenVersion: 1, technicianId: actor }, process.env.JWT_SECRET, { expiresIn: '1h' });

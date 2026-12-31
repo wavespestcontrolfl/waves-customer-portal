@@ -7,8 +7,8 @@ import ScheduleListView from './ScheduleListView';
 
 const rows = ['Alpha', 'Beta'].map((name, i) => ({id: `qa-${i}`, customerName: `Synthetic ${name}`, scheduledDate: '2026-09-09', status: 'confirmed'}));
 const response = services => ({ok:true, json:async () => ({services,total:services.length})});
-const header = () => screen.getByRole('checkbox', {name:'Select all visible appointments'});
-const checkbox = name => within(screen.getByText(`Synthetic ${name}`).closest('tr')).getByRole('checkbox');
+const header = () => screen.getByRole('switch', {name:'Select all visible appointments'});
+const checkbox = name => within(screen.getByText(`Synthetic ${name}`).closest('tr')).getByRole('switch');
 beforeEach(() => { localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' })); vi.stubGlobal('fetch', vi.fn(async () => response(rows))); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -31,7 +31,7 @@ it('uses visible IDs after an equal-size disjoint filter and replaces selection 
   await screen.findByText('Synthetic Alpha');
   expect(checkbox('Alpha')).not.toBeChecked();
   expect(checkbox('Beta')).toBeChecked();
-  expect(header()).toBePartiallyChecked();
+  expect(header()).not.toBeChecked();
 });
 
 it('preserves row identity and partial selection when sorting, then selects and clears the visible set', async () => {
@@ -39,7 +39,7 @@ it('preserves row identity and partial selection when sorting, then selects and 
   fireEvent.click(checkbox('Beta'));
   fireEvent.click(screen.getByText('Customer'));
   expect(checkbox('Beta')).toBeChecked();
-  expect(header()).toBePartiallyChecked();
+  expect(header()).not.toBeChecked();
   fireEvent.click(header());
   expect(header()).toBeChecked();
   expect(header()).not.toBePartiallyChecked();
@@ -54,7 +54,7 @@ it('reassigns every selected visit', async () => {
   fireEvent.click(header());
   fireEvent.change(screen.getByDisplayValue('Choose action…'), { target: { value: 'reassign' } });
   fireEvent.change(screen.getByDisplayValue('Unassign'), { target: { value: 't1' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Reassign' }));
   const posts = () => fetch.mock.calls.filter(([url]) => String(url).includes('bulk-action')).map(([, init]) => JSON.parse(init.body));
   await waitFor(() => expect(posts()).toEqual([{ action: 'reassign', serviceIds: ['qa-0', 'qa-1'], payload: { technicianId: 't1' } }]));
 });
@@ -85,6 +85,6 @@ it('a technician gets the plain list: no selection checkboxes, no bulk bar', asy
   localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
   render(<ScheduleListView />);
   await screen.findByText('Synthetic Alpha');
-  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  expect(screen.queryByRole('switch')).not.toBeInTheDocument();
   expect(screen.queryByText(/selected/)).not.toBeInTheDocument();
 });

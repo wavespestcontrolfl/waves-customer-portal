@@ -1193,7 +1193,7 @@ const CONTENT_CHECKS = [
   ["steers_from_review", (b) => STEER_RE.test(b) || REPLY_ROUTE_RE.test(b)],
   ["satisfaction_condition", (b) => satisfactionConditioned(b)],
   ["termite_off_service", (b, c) => !c.termite && TERMITE_RE.test(b)],
-  ["not_tech_voice", (b, c) => notTechVoice(b, c.techName)],
+  ["not_tech_voice", (b, c) => notTechVoice(withoutNamesakeGreeting(b, c), c.techName)],
   ["area_list", (b) => listsTreatedAreas(b)],
   ["coached_review", (b) => COACHED_REVIEW_RE.test(b)],
 ];
@@ -1243,6 +1243,14 @@ const FIRST_PERSON_RE = /\b(?:i|i'm|i've|i'd|me|my|mine)\b/i;
 // customer's messages).
 function hasWrongTechIntro(body, techWords) {
   return extractIntroNames(body).some((who) => !techWords.has(who));
+}
+
+// "Hi Adam, it's Adam from Waves." The first name is the customer's, so a
+// customer who shares the technician's first name is greeted like anyone else.
+function withoutNamesakeGreeting(body, { firstName, techName }) {
+  const name = firstWordLower(firstName);
+  if (!/^[a-z'-]+$/.test(name) || name !== firstWordLower(techName)) return body;
+  return body.replace(new RegExp(`^\\s*(?:(?:hi|hey|hello)\\s+)?${name}\\s*[,!]\\s*`, "i"), "");
 }
 
 function notTechVoice(body, techName) {
@@ -1410,8 +1418,9 @@ function isGreetingOnlySentence(sentence, names, techNames = names) {
   // The customer's name greets ("Hi Marta!"); only the technician's introduces.
   // A leading greeting to the customer by name ("Kevin, it's Adam.", "Hi
   // Kevin, it's Adam.") is cut first: what is left must be the introduction.
+  // The two can share a name ("Hi Adam, it's Adam.").
   const lead = /^(?:(?:hi|hey|hello)\s+)?([a-z'-]+)\s*[,!]\s*/i.exec(String(sentence).trim());
-  const greeted = lead && names.has(lead[1].toLowerCase()) && !techNames.has(lead[1].toLowerCase());
+  const greeted = lead && names.has(lead[1].toLowerCase());
   const intro = INTRO_RE.exec(String(sentence).trim().slice(greeted ? lead[0].length : 0));
   return !!intro && (String(intro[1]).toLowerCase().match(/[a-z']+/g) || []).every((w) => techNames.has(w));
 }
@@ -1600,7 +1609,7 @@ function factCheckPolicy(writerProvider) {
   return Object.freeze({ name: policy.name, primary: policy.fallback, fallback: policy.primary });
 }
 
-async function factCheckTechVoice(body, { record, firstName, techName, deadline, writerProvider, serviceDate = null, out = null }) {
+async function factCheckTechVoice(body, { record, firstName, techName, deadline, writerProvider, serviceDate = null, out = {} }) {
   const timeoutMs = deadline - Date.now();
   if (timeoutMs < TECH_VOICE_MIN_STAGE_MS) return "out_of_time";
   const sentences = techVoiceSentences(body);
@@ -1627,11 +1636,12 @@ async function factCheckTechVoice(body, { record, firstName, techName, deadline,
     : sentences.map((sentence, i) => sentenceVerdictReject(judged[i] || {}, sentence, {
       names, techNames, recordLines: String(record).split("\n"), visitDay: serviceDate ? etCalendarDayOf(serviceDate) : null,
     }, normRecord)).find(Boolean) || null;
+  out.judged = judged;
   // A malformed answer is the checker's failure, so its ledger row says so;
   // a well-formed "unsupported" verdict is the checker doing its job.
   if (reject === "fact_check_bad_answer") leg.reject(reject);
   // The record lines behind each sentence, for the review page (review_ask_drafts).
-  if (out && !reject) {
+  if (!reject) {
     out.sentences = sentences.map((sentence, i) => ({
       sentence, quotes: Array.isArray(judged[i]?.quotes) ? judged[i].quotes.filter((q) => typeof q === "string") : [],
       ask_only: judged[i]?.ask_only === true, greeting_only: judged[i]?.greeting_only === true,
@@ -1975,7 +1985,7 @@ Return ONLY JSON: {"body": "<the SMS text>", "details": [{"text": "<exact detail
 // One draft: write, run the code checks, the fact check, then (for a later
 // touch) the repeat check. Returns { body } when accepted, { body, repeat }
 // when it repeats an earlier touch, else { reject } with the reason.
-async function techVoiceAttempt({ system, facts, channel, check, record, priorTouches = [], policy = MODELS.TEXT_POLICIES.customerCopy, laneId = "review_ask" }, note, deadline) {
+async function techVoiceAttempt({ system, facts, channel, check, record, priorTouches = [], policy = MODELS.TEXT_POLICIES.customerCopy, laneId = "review_ask", rejected }, note, deadline) {
   const timeoutMs = deadline - Date.now();
   if (timeoutMs < TECH_VOICE_MIN_STAGE_MS) return { reject: "out_of_time" };
   // The parse and every code check run INSIDE the dispatcher's validator, so
@@ -1989,7 +1999,10 @@ async function techVoiceAttempt({ system, facts, channel, check, record, priorTo
     const flat = normalizeSmsPunctuation(parsed.body);
     parsed.body = (channel === "email" ? flat.replace(/\s*\n+\s*/g, " ") : flat).trim();
     const reason = verifyTechVoiceDraft(parsed, check);
-    if (reason) return reason;
+    if (reason) {
+      rejected.push({ reason, body: parsed.body });
+      return reason;
+    }
     accepted = { draft: parsed, legResult };
     return null;
   };
@@ -2014,7 +2027,10 @@ async function techVoiceAttempt({ system, facts, channel, check, record, priorTo
   const reject = await factCheckTechVoice(draft.body, { record, firstName: check.firstName, techName: check.techName, deadline, writerProvider: result.provider, serviceDate: check.serviceDate, out: cited });
   // A draft the fact check refused is a failed writer call on the ledger; an
   // unavailable checker or an exhausted budget says nothing about the draft.
-  if (reject && !["fact_check_unavailable", "out_of_time"].includes(reject)) rejectCall(accepted.legResult, reject);
+  if (reject && !["fact_check_unavailable", "out_of_time"].includes(reject)) {
+    rejectCall(accepted.legResult, reject);
+    rejected.push({ reason: reject, body: draft.body, factCheck: cited.judged });
+  }
   if (reject) return { reject };
   if (!priorTouches.length) return { body: draft.body, sentences: cited.sentences };
   const checked = await repeatCheckTechVoice(draft.body, priorTouches, deadline);
@@ -2166,28 +2182,31 @@ async function loadDay0Hints({ customerId, serviceRecordId }) {
   return { priorBodies, observations };
 }
 
-async function runAttemptLoop(prompt, { customerId, sequenceStep, stepKind }) {
+async function runAttemptLoop(input, { customerId, sequenceStep, stepKind }) {
   const deadline = Date.now() + TECH_VOICE_BUDGET_MS;
   let note = "";
+  // Every refused draft, kept with the outcome so a refusal can be looked at.
+  const rejected = [];
+  const prompt = { ...input, rejected };
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     const { body, reject, repeat, sentences } = await techVoiceAttempt(prompt, note, deadline);
     if (repeat) {
       logger.info(`[review-drafter] tech voice held as a repeat (customerId=${customerId} step=${sequenceStep ?? 0} earlierStep=${repeat.earlierStep})`);
-      return { outcome: "held", body, repeat, sentences };
+      return { outcome: "held", body, repeat, sentences, rejected };
     }
     if (body) {
       logger.info(`[review-drafter] tech voice accepted (customerId=${customerId} step=${sequenceStep ?? 0} kind=${stepKind} attempt=${attempt} chars=${body.length})`);
-      return { outcome: "drafted", body, sentences };
+      return { outcome: "drafted", body, sentences, rejected };
     }
     if (["provider_unavailable", "fact_check_unavailable", "repeat_check_unavailable", "repeat_check_bad_answer", "out_of_time"].includes(reject)) {
       logger.warn(`[review-drafter] tech voice: ${reject.replace(/_/g, " ")} (customerId=${customerId}) — template fallback`);
-      return { outcome: "fallback", reason: reject };
+      return { outcome: "fallback", reason: reject, rejected };
     }
     logger.info(`[review-drafter] tech voice rejected (customerId=${customerId} step=${sequenceStep ?? 0} attempt=${attempt} reason=${reject})`);
     note = redraftNote(reject);
-    if (attempt === 2) return { outcome: "fallback", reason: reject };
+    if (attempt === 2) return { outcome: "fallback", reason: reject, rejected };
   }
-  return { outcome: "fallback", reason: "no_draft" };
+  return { outcome: "fallback", reason: "no_draft", rejected };
 }
 
 async function commsOutcome({ customer, firstName, serviceType, techName, sequenceStep, serviceDate, serviceRecordId, scheduledServiceId, sequenceId, smsStepKind, serviceDaysAgo, frictionChecked = false }) {

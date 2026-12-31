@@ -37,7 +37,7 @@ async function reschedule(notify = 'none') {
   render(<ScheduleSaveNotice />);
   const { container } = render(<ScheduleListView technicians={[]} />);
   await screen.findByText('Pat Plan');
-  const boxes = screen.getAllByRole('checkbox');
+  const boxes = screen.getAllByRole('switch');
   fireEvent.click(boxes[1]);
   fireEvent.click(boxes[2]);
   fireEvent.change(screen.getByDisplayValue('Choose action…'), { target: { value: 'reschedule' } });
@@ -45,7 +45,7 @@ async function reschedule(notify = 'none') {
   const dates = container.querySelectorAll('input[type="date"]');
   fireEvent.change(dates[dates.length - 1], { target: { value: '2099-01-15' } });
   fireEvent.change(screen.getByDisplayValue('Don’t send notifications'), { target: { value: notify } });
-  fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Reschedule' }));
   await screen.findByLabelText('Schedule save notices');
 }
 

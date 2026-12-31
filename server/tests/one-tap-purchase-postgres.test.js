@@ -170,9 +170,10 @@ postgres('one-tap purchase against migrated PostgreSQL', () => {
 
   // The whole flow a customer walks: tap a service in the My Plan list, pick
   // a time, confirm.
-  async function buy(serviceKey) {
+  async function buy(serviceKey, optionId = null) {
     const { offers } = await oneTap.listOffers({ customerId: ids.customer });
-    const offer = offers.find((candidate) => candidate.serviceKey === serviceKey);
+    const listed = offers.find((candidate) => candidate.serviceKey === serviceKey);
+    const offer = optionId ? { ...listed, ...listed.choices.find((choice) => choice.option.id === optionId) } : listed;
     expect(offer).toMatchObject({ serviceKey, mode: 'priced' });
     // The four fields the buy button posts (routes/one-tap-purchase.js).
     const init = await oneTap.initPurchase({ customerId: ids.customer, clicked: {
@@ -223,6 +224,34 @@ postgres('one-tap purchase against migrated PostgreSQL', () => {
     expect(money(await ownedVisits())).toEqual([shown.newPerVisit, shown.newPerVisit]);
     expect(done.pricing.existingServices).toEqual([expect.objectContaining({ newPerVisit: shown.newPerVisit })]);
     expect(done.pricing.existingPending).toBe(false);
+  });
+
+  // Owner 2026-12-30: the customer picks 6 or 4 tree and shrub visits. The pick is the
+  // plan booked, at its own price, and a price from the other plan never buys it.
+  test('tree and shrub lists 6 and 4 visits, and picking 4 books 4 visits at the 4-visit price', async () => {
+    await seedOwnedService('pest_control');
+    const { offers } = await oneTap.listOffers({ customerId: ids.customer });
+    expect(offers.filter((offer) => offer.choices).map((offer) => offer.serviceKey)).toEqual(['tree_shrub']);
+    const tree = offers.find((offer) => offer.serviceKey === 'tree_shrub');
+    const [six, four] = tree.choices;
+    expect(tree.option).toEqual(six.option);
+    expect([six, four].map((choice) => [choice.option.id, choice.option.cadence]))
+      .toEqual([['tree-standard', '6 visits/year'], ['tree-four', '4 visits/year']]);
+    expect(four.option.perVisit).toBeGreaterThan(six.option.perVisit);
+
+    await expect(oneTap.initPurchase({ customerId: ids.customer, clicked: {
+      fingerprint: four.fingerprint, serviceKey: 'tree_shrub', optionId: 'tree-four', perApplication: six.option.perVisit,
+    } })).rejects.toMatchObject({ status: 409 });
+
+    const { init, done } = await buy('tree_shrub', 'tree-four');
+    expect(init).toMatchObject({ visitsPerYear: 4, perVisit: four.option.perVisit, cadenceLabel: '4 visits/year' });
+    expect(done).toMatchObject({ success: true, perVisit: four.option.perVisit });
+    const series = await trx('scheduled_services').where({ source_estimate_id: init.estimateId }).orderBy('scheduled_date');
+    expect(money(series)).toEqual([four, four, four, four].map((choice) => choice.option.perVisit));
+    const catalog = await trx('services').where({ service_key: 'tree_shrub_quarterly' }).first('id');
+    expect(series.map((row) => row.service_id)).toEqual(series.map(() => catalog.id));
+    expect(new Set(series.map((row) => row.recurring_pattern))).toEqual(new Set(['quarterly']));
+    expect(await scheduleAudit(init.estimateId)).toEqual([]);
   });
 
   // Owner 2026-10-30: above Bronze, repricing current services is the office's

@@ -10,6 +10,7 @@ import { swipeHold } from "../../components/admin/PageSwipe";
 import {
   ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, SearchInput, Select, cn,
 } from "../../components/ui";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 export function adminFetch(path, options = {}) {
@@ -25,7 +26,7 @@ export function adminFetch(path, options = {}) {
       // status. Callers branch on status, code and details, never on the message.
       return r.json().catch(() => null).then((body) => {
         const reason = r.status < 500 && typeof body?.error === "string" ? body.error : "";
-        throw Object.assign(new Error(reason || `HTTP ${r.status}`), { status: r.status, code: body?.code, details: body });
+        throw Object.assign(new Error(requestReason(reason, r.status, options.method)), { status: r.status, code: body?.code, details: body });
       });
     }
     return r.json();
@@ -78,7 +79,7 @@ const AMOUNT = { type: "number", inputMode: "decimal", step: "0.0001" };
 // The form takes the place of a tall opened product, so its top can start above the screen.
 export const showForm = (el) => { el?.focus({ preventScroll: true }); el?.scrollIntoView?.({ block: "nearest" }); };
 // New product and Edit. A new product picks its default unit; a saved one shows its package size.
-export function ProductForm({ title, form, setForm, saving, onCancel, onSave, children }) {
+export function ProductForm({ title, form, setForm, saving, onCancel, onSave, children, limits }) {
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
   // Bait is typed in blocks, so its form has no stock unit to pick. Any other amount is typed in the stock unit,
   // whatever unit the list shows it in.
@@ -104,9 +105,11 @@ export function ProductForm({ title, form, setForm, saving, onCancel, onSave, ch
             </Select>
           </Field>
         ) : box("containerSize", "Size")}
-        {box("inventoryOnHand", amountLabel("On hand"), AMOUNT)}
+        {/* With two trucks a count names its truck, in the stock form (truckStock.jsx). */}
+        {!form.onTrucks && box("inventoryOnHand", amountLabel("On hand"), AMOUNT)}
         {!form.inBlocks && <Field label="Stock unit"><UnitSelect value={form.inventoryUnit} onChange={set("inventoryUnit")} /></Field>}
-        {box("lowStockThreshold", amountLabel("Low at"), AMOUNT)}
+        {box("lowStockThreshold", amountLabel(form.onTrucks ? "Total low at" : "Low at"), AMOUNT)}
+        {limits?.({ form, set, amountLabel })}
         {"labelUrl" in form && DOCUMENT_LINKS.map(([key, label]) => (
           <Field key={key} label={label} className="col-span-2"><Input type="url" inputMode="url" value={form[key]} onChange={set(key)} /></Field>
         ))}
@@ -149,7 +152,7 @@ export const formatStockText = (p) => {
   return `${amount} ${unitText(p.inventoryUnit || (amount === 0 && sizeUnit(p.containerSize)))}`.trim();
 };
 
-export function ProductNameButton({ product, expanded }) {
+export function ProductNameButton({ product, expanded, children }) {
   const label = product.displayName || product.name;
   return (
     <div className="flex items-center gap-[10px]">
@@ -160,6 +163,7 @@ export function ProductNameButton({ product, expanded }) {
           {label}
           {product.active === false && !product.archivedAt && <span className="inv-row-inactive"> · Inactive</span>}
           {product.missingDocuments?.length > 0 && <span className="block text-alert-fg">{product.missingDocuments.join(", ")}</span>}
+          {children}
         </span>
       </button>
     </div>

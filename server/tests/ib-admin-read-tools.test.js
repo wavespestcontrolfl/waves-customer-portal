@@ -13,6 +13,7 @@ const config = require('../config');
 const rules = require('../utils/admin-read-rules');
 const { ADMIN_READ_HEADER, adminReadMarkerValue } = require('../utils/redact-request-url');
 const catalog = require('../services/intelligence-bar/admin-read-catalog.json');
+const openReads = require('../services/intelligence-bar/claude-open-reads.json');
 const registry = require('../services/intelligence-bar/action-registry');
 const { executeAdminReadTool, shapeResponse, MAX_RESULT_CHARS, MAX_BODY_BYTES } = require('../services/intelligence-bar/admin-read-tools');
 
@@ -508,7 +509,7 @@ describe('find_admin_reads', () => {
     expect(result.matches.length).toBeLessThanOrEqual(10);
     for (const match of result.matches) {
       expect(Object.keys(match).filter(key => key !== 'text_params').sort()).toEqual(['endpoint', 'label', 'params', 'query_keys', 'screen']);
-      expect(catalog.entries.some(entry => entry.endpoint === match.endpoint)).toBe(true);
+      expect([...catalog.entries, ...openReads].some(entry => entry.endpoint === match.endpoint)).toBe(true);
     }
     expect(callsOf()).toHaveLength(0);
   });

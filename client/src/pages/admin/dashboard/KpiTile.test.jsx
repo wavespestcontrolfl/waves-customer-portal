@@ -94,7 +94,7 @@ describe("KpiTile target-store integration", () => {
     expect(container.innerHTML).not.toContain(CHART_ALERT);
     expect(container.innerHTML).not.toContain(CHART_SUCCESS);
     expect(container.firstChild.className).toContain("opacity-70");
-    expect(screen.getByText(/n=2 — low sample/)).toBeInTheDocument();
+    expect(screen.getByText(/n=2, low sample/)).toBeInTheDocument();
   });
 
   it("a MET target shows green on the number for tiles with no ring/bar to carry it", () => {

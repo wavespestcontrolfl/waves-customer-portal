@@ -23,6 +23,7 @@ vi.mock("./PricingLogicPage", () => ({
 vi.mock("./RealMargins", () => ({ default: () => <div>Real margins workspace</div> }));
 vi.mock("./MarginFindings", () => ({ default: () => <div>Margin findings</div> }));
 vi.mock("./CustomerMargins", () => ({ default: () => <div>Customer margins workspace</div> }));
+vi.mock("./PriceCheck", () => ({ default: () => <div>Price check workspace</div> }));
 vi.mock("./AdminPriceChangePage", () => ({
   default: () => <div>Price notices workspace</div>,
 }));
@@ -121,6 +122,12 @@ describe("PricingHubPage tabs", () => {
     await screen.findByText(WORKSPACES.Notices);
     expectOnly("Notices");
     expect(screen.getByTestId("location-search")).toHaveTextContent("?source=alert&area=notices");
+  });
+
+  it("opens the price check from its saved link, as the monthly alert does", () => {
+    renderHub("/admin/pricing-logic?area=margins&view=check");
+    expect(screen.getByText("Price check workspace")).toBeInTheDocument();
+    expect(screen.queryByText("Real margins workspace")).not.toBeInTheDocument();
   });
 
   it("opens the margins by customer from the second row, and drops the view on another tab", () => {

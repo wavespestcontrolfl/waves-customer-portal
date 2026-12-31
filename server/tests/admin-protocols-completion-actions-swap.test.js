@@ -28,7 +28,9 @@ const { LAWN_V13_VERSION } = require('../services/lawn-program');
 const { DEC_FROM, DEC_K_PRODUCT } = require('../config/lawn-v13-trouble-product-swaps');
 
 const NUTRA = 'LESCO Nutra-TECH T&O Micronutrient Package';
+const JULY_BAG = 'LESCO Elite 0-0-50 AM 18% S SOP Turfgrass Granular Fertilizer';
 const CATALOG = [
+  { id: 'k50', name: JULY_BAG, aliases: [], analysis_n: 0, analysis_p: 0, analysis_k: 50, default_rate_per_1000: 2, rate_unit: 'lb' },
   { id: 'nt', name: NUTRA, aliases: [], analysis_n: 0, analysis_p: 0, analysis_k: 0, default_rate_per_1000: 6, rate_unit: 'fl oz' },
   { id: 't22', name: DEC_FROM, aliases: [], analysis_n: 10, analysis_p: 0, analysis_k: 22, default_rate_per_1000: 4.5, rate_unit: 'lb' },
   { id: 'bo', name: DEC_K_PRODUCT, aliases: [], analysis_n: 0, analysis_p: 0, analysis_k: 24, default_rate_per_1000: 4.1, rate_unit: 'lb' },
@@ -60,9 +62,10 @@ async function actions(query = {}) {
 }
 const namesOf = (body) => body.actions.map((action) => action.product?.name).filter(Boolean);
 
+let visit;
 beforeEach(() => {
   jest.clearAllMocks();
-  const visit = { id: VISIT, customer_id: 'cust-1', property_id: PROPERTY, scheduled_date: '2026-12-10', service_id: null, service_type: 'Lawn Care', recurring_pattern: null, recurring_interval_days: null };
+  visit = { id: VISIT, customer_id: 'cust-1', property_id: PROPERTY, scheduled_date: '2026-12-10', service_id: null, service_type: 'Lawn Care', recurring_pattern: null, recurring_interval_days: null };
   mockCheckLimits.mockReset().mockResolvedValue({ allowed: true, blocks: [], warnings: [] });
   mockLoadActive.mockReset().mockResolvedValue([{ id: 'a1', place: 'front', type: 'fungus' }]);
   for (const name of GATES) process.env[name] = 'true';
@@ -87,5 +90,14 @@ describe('/completion-actions on a December visit (zero-N Nutra-TECH)', () => {
     expect(body.note).toMatch(/takes its amounts from the visit plan/);
     for (const action of body.actions.filter((entry) => entry.product)) expect(action.product.defaultRatePer1000 ?? null).toBeNull();
     expect(mockLoadActive).not.toHaveBeenCalled();
+  });
+});
+
+describe('/completion-actions on a July visit: the 0-0-50 is the 12-visit plan\'s alone', () => {
+  test.each([['monthly', true], ['every_6_weeks', false], ['bimonthly', false]])('%s: potassium offered %s', async (recurring_pattern, offered) => {
+    Object.assign(visit, { scheduled_date: '2027-07-14', recurring_pattern });
+    const body = await actions({ month: '7' });
+    expect(namesOf(body).includes(JULY_BAG)).toBe(offered);
+    expect(/K rate: 0\.5 lb K/.test(body.visit.objective)).toBe(offered);
   });
 });

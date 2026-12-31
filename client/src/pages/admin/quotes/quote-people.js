@@ -2,7 +2,7 @@
 // Quotes lists people (owner 2026-12-25): a lead and its estimates are one row, and an estimate with no open lead is a
 // row of its own. Pure: no React, no fetches. docs/design/decisions/2026-12-25-quotes-are-one-list-of-people.md
 import { STILL_DECIDING_HELP, CALL_OUTCOMES, lastEngagementMs, staffFollowedUp } from "@estimate-call-today";
-import { etDateString, formatETDateTime } from "../../../lib/timezone";
+import { TIMEZONE, etDateString, formatETDateTime } from "../../../lib/timezone";
 import { isPickReasonEstimate } from "../PipelineAnalytics";
 
 const OUT = ["sent", "viewed"];
@@ -32,21 +32,31 @@ const onePerson = (a, b) => (a.customer_id && a.customer_id === b.customer_id)
 // Two customers never share a row, whatever a lead with no customer has in common with both.
 const oneCustomer = (leads) => new Set(leads.map((lead) => lead.customer_id).filter(Boolean)).size < 2;
 
+// What two leads must have in common before onePerson can call them one.
+const keysOf = (lead) => [lead.customer_id && `customer:${lead.customer_id}`, phoneKey(lead.phone) && `phone:${phoneKey(lead.phone)}`].filter(Boolean);
+
 // Someone who asked more than once is one row with all their open leads. A closed lead stays a row of its own.
 function leadGroups(leads) {
   const isOpen = (lead) => !CLOSED_LEAD.includes(lead.status);
-  let groups = [];
+  const groups = new Map(); // place in the list -> one person's leads
+  const placesOf = new Map(); // key -> places of the open groups that have it, so a lead is compared only with those
+  let place = 0;
   new Map(leads.map((lead) => [lead.id, lead])).forEach((lead) => {
     // A lead can connect two groups, so it takes in every one it matches, whatever order they came in.
     let mine = [lead];
-    const others = groups.filter((theirs) => {
-      const same = isOpen(lead) && isOpen(theirs[0]) && oneCustomer([...theirs, ...mine]) && theirs.some((other) => onePerson(other, lead));
-      if (same) mine = [...theirs, ...mine];
-      return !same;
+    const near = isOpen(lead) ? keysOf(lead).flatMap((key) => [...(placesOf.get(key) || [])]) : [];
+    [...new Set(near)].sort((a, b) => a - b).forEach((at) => {
+      const theirs = groups.get(at);
+      if (!oneCustomer([...theirs, ...mine]) || !theirs.some((other) => onePerson(other, lead))) return;
+      mine = [...theirs, ...mine];
+      groups.delete(at);
+      theirs.flatMap(keysOf).forEach((key) => placesOf.get(key).delete(at));
     });
-    groups = [...others, mine];
+    place += 1;
+    groups.set(place, mine);
+    if (isOpen(lead)) mine.flatMap(keysOf).forEach((key) => placesOf.set(key, (placesOf.get(key) || new Set()).add(place)));
   });
-  return groups;
+  return [...groups.values()];
 }
 
 // The lead an estimate belongs to: its own link first, then the customer, then a phone that only one person has. Two
@@ -127,7 +137,10 @@ export function orderPeople(people, { list, sort } = {}) {
   return [...people].sort(ORDERS[sort] || ORDERS.newest);
 }
 
-export const eventTime = (at) => formatETDateTime(new Date(at), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const EVENT_TIME = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
+export const eventTime = (at) => formatETDateTime(new Date(at), EVENT_TIME);
+// The same words from one formatter: the list writes thousands of times on every key, and a new formatter each time froze phones.
+const listTime = new Intl.DateTimeFormat("en-US", { timeZone: TIMEZONE, ...EVENT_TIME });
 
 function openedLine(e, when) {
   return e.viewCount > 1 ? `Opened ${e.viewCount} times, last ${when}` : `Opened ${when}`;
@@ -179,7 +192,7 @@ export function lastEvent(leads, estimates, now = Date.now()) {
   let last = { at: 0, text: "" };
   for (const [stamp, say] of [...leads.flatMap(leadEvents), ...estimates.flatMap(estimateEvents)]) {
     const at = time(stamp);
-    if (at && at <= now && at >= last.at) last = { at, text: say(eventTime(at)) };
+    if (at && at <= now && at >= last.at) last = { at, text: say(listTime.format(at)) };
   }
   return last;
 }

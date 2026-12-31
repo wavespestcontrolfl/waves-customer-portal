@@ -29,7 +29,7 @@ describe('skip reasons in the nightly audit', () => {
 
   test('the email counts skips by reason, out of every visit looked at', () => {
     const email = compose({ skipReasons: REASONS });
-    const line = 'Why skipped (39 of 127 visits): 20 the office put two customers in the same hour; 10 first visit of a plan; 9 staff locked it.';
+    const line = 'Why skipped (39 of 127 visits): 20 shares an hour with another customer, and a person placed at least one of them; 10 first visit of a plan; 9 staff locked it.';
     expect(email.text.split('\n')[1]).toBe(line);
     expect(email.html).toContain(`<p>${line}</p>`);
     expect(email.issues).toEqual([]);

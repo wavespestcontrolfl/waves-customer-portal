@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { useEffect, useRef } from "react";
 import { Badge, Button, Card, SearchInput, Switch, cn } from "../../components/ui";
+import { byName } from "../../lib/by-name";
 import KeptRows from "../../components/admin/KeptRows";
 import { categoryLabel, matchesSearch } from "./SmsTemplateList";
 
@@ -62,7 +63,7 @@ export function EmailTemplateList({ read, templates, search, onSearch, selectedK
         </div>
       )}
       {["service", "marketing"].map((mode) => {
-        const rows = found.filter((t) => (t.mode === "marketing" ? "marketing" : "service") === mode);
+        const rows = found.filter((t) => (t.mode === "marketing" ? "marketing" : "service") === mode).sort(byName);
         return rows.length ? (
           <section key={mode} aria-label={categoryLabel(mode)}>
             <h3 className="mb-1 text-14 font-medium text-ink-primary">

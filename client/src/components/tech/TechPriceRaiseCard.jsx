@@ -70,7 +70,7 @@ export function evaluateTechRaiseDrafts(raisableLines, drafts) {
 function QuickReasonPicker({ row, reasonStr, onChange, disabled }) {
   return (
     <>
-      <div style={{ display: 'flex', overflowX: 'auto', gap: 6, marginBottom: 6, padding: 4 }}>
+      <div className="u-edge-fade" style={{ display: 'flex', overflowX: 'auto', gap: 6, marginBottom: 6, padding: 4 }}>
         {QUICK_REASONS.map((chip) => {
           const active = reasonStr.trim() === chip;
           return (
@@ -104,8 +104,8 @@ function RaiseLineRow({ row, draft, error, onChange, disabled }) {
   const suffix = unitSuffix(row.unit);
   if (!row.raisable) {
     const blockedText = row.blockedReason === 'coverage_unavailable'
-      ? 'Could not confirm existing plan coverage — price raises are disabled on this line.'
-      : 'Active plan on file — existing plan prices stay on the office 30-day notice.';
+      ? 'Could not confirm existing plan coverage. Price raises are disabled on this line.'
+      : 'Active plan on file. Existing plan prices stay on the office 30-day notice.';
     return (
       <div style={{ padding: '8px 0', borderTop: `0.5px solid ${LINE}` }}>
         <div style={{ fontSize: 14, fontWeight: 500, color: INK }}>{row.label}</div>

@@ -36,8 +36,10 @@
  * (an invitation to bid or to negotiate, or a request for proposals or quotes, is read; an Agency Decision, a request
  * for information or a meeting notice is not). Its "Address:" line is the agency's own office, not the work site, so it is never a location. A
  * notice whose labels no longer parse falls back to bid words in the subject, so a real bid is never lost.
- * Every other email (a city RFQ, an HOA RFP, a portal notice) leaves the fields null: a date guessed out of free
- * text would become a deadline somebody trusts. A date we do read is stored with the exact line it came from.
+ * Mail that asks us directly for a price, with none of the bid words, is a bid when its subject names our work and its body
+ * asks (directRequest). Every other email (a city RFQ, an HOA RFP, a portal notice) leaves the fields null, except the
+ * number an agency puts in its own subject (agencyFields): a date guessed out of free text would become a deadline
+ * somebody trusts. A date we do read is stored with the exact line it came from.
  * Dates are America/New_York wall time; a date with no time is stored at 23:59 ET.
  */
 const { parseETDateTime, validCalendarDate } = require('../../utils/datetime-et');
@@ -50,7 +52,11 @@ const BLUEBOOK_DOMAIN = 'thebluebook.com';
 const OPENGOV_DOMAIN = 'opengov.com';
 const CHARLOTTE_DOMAIN = 'charlottecountyfl.gov';
 const MFMP_DOMAIN = 'dms.myflorida.com';
-const PORTAL_DOMAINS = ['bonfirehub.com', 'opengov.com', 'demandstar.com', 'bidnetdirect.com', 'internationaleprocurement.com', 'myflorida.com'];
+// Portals that name the work in the subject and may leave out every bid word ("Ocala Housing Authority, FL - Lawn Care
+// and Grounds Maintenance Services"): our trade in the subject is enough. DemandStar is now Euna OpenBids and still mails
+// from demandstar.com; Bonfire is now Euna Procurement; Lee County posts on Ion Wave; Charlotte County schools on Beacon Bid.
+const TITLE_PORTAL_DOMAINS = ['bonfirehub.com', 'demandstar.com', 'eunasolutions.com', 'ionwave.net', 'bidnetdirect.com', 'internationaleprocurement.com', 'beaconbid.com'];
+const PORTAL_DOMAINS = [...TITLE_PORTAL_DOMAINS, 'opengov.com', 'myflorida.com'];
 // The public agency portals the Bid Desk reads. spam-blocker treats each one as a government sender, so a model's spam
 // label never trashes or auto-blocks a bid notice (one VendorLink label blocked the portal, and its Gmail filter then
 // trashed every later notice: inbox replay 2026-10-28).
@@ -83,7 +89,33 @@ const REMINDER_WORDS = /\breminder\b|\bdue (?:soon|tomorrow|today)\b|\bclosing s
 const OG_NOTICE = /^(.{2,160}?) has (?:invited you to|just released) the following opportunity:?$/i;
 // Work we bid on, read from an OpenGov broadcast title ("Pest Control Services", "Mole Cricket Application",
 // "Grounds Maintenance", "Lot Mowing"). A title without one of these is another trade's work.
-const TRADE_WORDS = /\b(?:pests?|termites?|mosquito(?:es)?|rodents?|rats?|exterminat\w*|fumigat\w*|insects?|insecticides?|bed ?bugs?|wildlife|mole crickets?|lawns?|turf|weeds?|herbicides?|fertiliz\w*|landscap\w*|grounds|mow(?:ing)?|vegetation|trees?|shrubs?)\b/i;
+const TRADE_WORDS = /\b(?:pests?|termites?|termiticides?|mosquito(?:es)?|rodents?|rats?|exterminat\w*|fumigat\w*|insects?|insecticides?|bed ?bugs?|wildlife|mole crickets?|lawns?|turf|weeds?|herbicides?|fertiliz\w*|landscap\w*|grounds|mow(?:ing)?|vegetation|trees?|shrubs?)\b/i;
+// A direct request: a builder, a manager or a city writes to us by name and leaves out every bid word above ("Pest Control
+// Vendor Needed", "Pre-Pour Termiticide Treatment", "PR27-02 Mole Cricket Application"). The subject must name our work and
+// the body must ask us for a price or for a company to do it. A business address only: a homeowner who wants a quote
+// writes from a personal one and is a lead, not a bid.
+const DIRECT_ASK = new RegExp([
+  "\\b(?:we|i)(?:['\u2019]re| are| am|['\u2019]d| would| will)?(?: also)? (?:need|require|like|seeking|requesting|looking for|soliciting|accepting) (?:to (?:get|obtain|receive|request) )?(?:an? |your )(?:[\\w,&/-]+ ){0,6}?(?:contractors?|vendors?|compan(?:y|ies)|providers?|proposals?|quotes?|quotations?|estimates?|bids?|pricing)\\b",
+  "(?<!(?:who|that|manager|owner|one) )\\bis (?:looking for|seeking|in need of|requesting|soliciting) (?:an? )?(?:[\\w,&/-]+ ){0,6}?(?:contractors?|vendors?|providers?|proposals?|quotes?|bids?)\\b",
+  "\\b(?:please|could you|can you) (?:provide|send|submit|email)(?: us| me)? (?:with )?(?:an? |your )?(?:\\w+ ){0,3}?(?:proposals?|quotes?|quotations?|estimates?|bids?|pricing)\\b",
+  "\\b(?:attached|following|this|our|the|an?) requests? for (?:quotes?|quotations?|proposals?|bids?)\\b",
+].join('|'), 'i');
+// A seller writes the same words about our trade ("we are looking for a pest control company to send our leads to").
+// Whole selling phrases only: a buyer may say "I found you on Google" or sign for a county commission.
+const SALES_PITCH = new RegExp([
+  '\\b(?:exclusive|qualified|shared|more|new|our|your|free|pay[\\s-]per)(?: \\w+)? leads?\\b', '\\blead (?:gen\\w*|sites?)\\b', '\\bseo\\b', '\\bunsubscribe\\b', '\\bopt[\\s-]?out\\b',
+  '\\bguest posts?\\b', '\\bbacklinks?\\b', '\\b(?:rank\\w*|calls?|traffic|first page|page one)\\b.{0,30}\\bgoogle\\b', '\\bgoogle (?:ads|rankings?|premier|partner)\\b',
+  '\\bdigital marketing\\b', '\\bmarketing (?:agency|services)\\b', '\\bfree (?:audit|trial|website)\\b', '\\bnew customers\\b', '\\bmore (?:customers|jobs|calls|bookings)\\b',
+  '\\bwe help (?:[\\w&-]+ ){0,4}(?:companies|businesses|exterminators)\\b',
+].join('|'), 'i');
+const PERSONAL_DOMAINS = ['gmail.com', 'yahoo.com', 'hotmail.com', 'outlook.com', 'live.com', 'msn.com', 'aol.com', 'icloud.com', 'me.com', 'mac.com', 'comcast.net', 'verizon.net', 'att.net', 'bellsouth.net', 'protonmail.com', 'proton.me', 'ymail.com', 'gmx.com', 'mail.com'];
+const NO_REPLY = /^(?:do[-_.]?not[-_.]?reply|no[-_.]?reply|notifications?|alerts?|mailer|newsletter)\b/;
+// Our own domain, and the bid sites: their mail is read by their own rules, never as a person writing to us.
+const NOT_A_PERSON = [OWN_ADDRESS.split('@')[1], BC_DOMAIN, PROCORE_DOMAIN, BLUEBOOK_DOMAIN, ...PUBLIC_PORTAL_DOMAINS];
+// The mail before the thread it quotes: our own reply below a homeowner's thanks says "quote" too.
+const QUOTED_MAIL = /^(?:from|sent):\s|^-{2,}\s*original message|^on .{5,200}\bwrote:$|^_{10,}$/i;
+// The number an agency gives a solicitation, in its subject ("PR27-02", "RFQ 26-114", "ITB-2026-08").
+const AGENCY_NUMBER = /\b((?:PR|RFP|RFQ|ITB|IFB|ITN|BID)[\s#-]*(?:no\.?\s*)?\d{2,4}-\d{1,6}(?:-\d{1,4})?)\b/i;
 // Charlotte County Purchasing notice lines.
 const CC_NOTICE = /^Addendum Notification for (?:Bid|Quote|Proposal|RFP|RFQ|ITB|ITN)\s+(\d{2}-\d{2,5})$/i;
 const CC_ADDED = /^An addendum has been added to Charlotte County Purchasing Request for (?:Bid|Quote|Proposal)s?\s*:\s*(?:\d{6,10}\s*-\s*)?(.+?)\.?$/i;
@@ -250,7 +282,8 @@ function detectBidEmail(email = {}) {
   if (inDomain(domain, 'github.com') || from.endsWith('@github.com')) return { bid: false, reason: 'github' };
 
   const sender = senderKind(email);
-  const bidWords = BID_WORDS.test(subject) || (sender !== 'opengov' && BID_REQUEST_WORDS.test(subject)) || (GOV_SENDERS.has(sender) && GOV_BID_WORDS.test(subject));
+  const bidWords = BID_WORDS.test(subject) || (sender !== 'opengov' && BID_REQUEST_WORDS.test(subject)) || (GOV_SENDERS.has(sender) && GOV_BID_WORDS.test(subject))
+    || (TRADE_WORDS.test(subject) && TITLE_PORTAL_DOMAINS.some((root) => inDomain(domain, root)));
   const { source, reason } = bidSource(email, sender, bidWords);
   if (!source) return { bid: false, reason };
   return { bid: true, source, kind: classifyKind(email), reason: 'matched' };
@@ -266,6 +299,24 @@ function mfmpSource(email, bidWords) {
   const type = labelledValues(bodyLines(email), 'Advertisement Type')[0]?.value;
   if (type) return MFMP_SOLICITATION.test(type) ? { source: 'gov_email' } : { reason: 'not_solicitation' };
   return bidWords ? { source: 'gov_email' } : { reason: 'not_bid' };
+}
+
+/** A builder, manager or city asking us by name for a price (DIRECT_ASK). */
+function directRequest(email) {
+  const from = String(email.from_address || '').toLowerCase().trim();
+  const domain = domainOf(from);
+  if (!TRADE_WORDS.test(String(email.subject || '')) || NO_REPLY.test(from)) return false;
+  if (!domain || PERSONAL_DOMAINS.includes(domain) || NOT_A_PERSON.some((root) => inDomain(domain, root))) return false;
+  const lines = bodyLines(email);
+  const quoted = lines.findIndex((line) => QUOTED_MAIL.test(line));
+  const text = lines.slice(0, quoted === -1 ? undefined : quoted).join(' ').slice(0, 6000);
+  return DIRECT_ASK.test(text) && !SALES_PITCH.test(text);
+}
+
+// Ordinary mail: bid words in the subject, or somebody asking us directly.
+function plainSource(email, sender, bidWords) {
+  if (!bidWords && !directRequest(email)) return { reason: 'not_bid' };
+  return { source: GOV_SENDERS.has(sender) ? 'gov_email' : 'email_subject' };
 }
 
 // The source a bid from this sender would carry, or why the email is not a bid.
@@ -298,8 +349,7 @@ function bidSource(email, sender, bidWords) {
     return { reason: 'provider_not_bid' };
   }
   if (sender === 'mfmp') return mfmpSource(email, bidWords);
-  if (bidWords) return { source: GOV_SENDERS.has(sender) ? 'gov_email' : 'email_subject' };
-  return { reason: 'not_bid' };
+  return plainSource(email, sender, bidWords);
 }
 
 // ---------- parsing ----------
@@ -563,11 +613,13 @@ const TEMPLATE_PARSERS = {
 
 // The cross-thread identity of a bid. Only a provider template names the GC and the project (read only when the
 // sender is the provider's own domain), so only a template email groups across threads: every other email (a city
-// RFQ, an HOA RFP, a portal notice titled "Invitation to Bid") groups by its own Gmail thread and nothing else.
+// RFQ, an HOA RFP, a portal notice titled "Invitation to Bid") groups by its own Gmail thread, or by the agency's own
+// number when it carries one (agencyFields), and nothing else.
 // A display name or a generic subject is never an identity. The package is part of the key (one project can carry
 // Termite Treatment and Access Control); group_base lets a later email that names no package join the project's
 // only bid. Long parts are bounded with a hash (keyPart).
 function groupKeys(fields) {
+  if (fields.agency_domain) return { ...numberKeys({ ...fields, gc_or_agency: fields.agency_domain }), org: null };
   const org = normalizeTitle(fields.gc_or_agency);
   const title = normalizeTitle(fields.project_title);
   if (!org || !title) return { org: org || null, group_base: null, group_key: null };
@@ -592,21 +644,32 @@ function mfmpKeys(fields, lines) {
   return { org: org || null, group_base: key, group_key: key };
 }
 
-// Charlotte County's identity is its bid number: a new bid's notice has no title, and its addenda must still join it.
-function charlotteKeys(fields) {
+// The agency and its number: a new bid's notice from Charlotte County has no title, and its addenda must still join it.
+function numberKeys(fields) {
   const org = normalizeTitle(fields.gc_or_agency);
   const number = normalizeTitle(fields.solicitation_number);
   const key = org && number ? `${keyPart(org)}|${keyPart(number)}` : null;
   return { org: org || null, group_base: key, group_key: key };
 }
 
-const TEMPLATE_KEYS = { mfmp: mfmpKeys, charlotte_county: charlotteKeys };
+// A city or county that writes to us itself names the solicitation by its number, in the first email and in each addendum
+// (they arrive as separate threads). Its own domain and that number are the identity. The sender must pass the strict
+// check, or a forged addendum could move a bid's date. Never a portal: it mails for many agencies that share numbers.
+function agencyFields(email) {
+  const domain = domainOf(email.from_address);
+  if (email.provider_verified_strict !== true || !GOV_SUFFIXES.some((suffix) => domain.endsWith(suffix))) return {};
+  const number = AGENCY_NUMBER.exec(String(email.subject || ''))?.[1];
+  // "PR27-02", "PR 27-02" and "PR #27-02" are one number.
+  return number ? { agency_domain: domain, solicitation_number: number.toUpperCase().replace(/^([A-Z]+)[^\d]*/, '$1 ') } : {};
+}
 
-function templateFields(template, lines, subject) {
-  if (!template) return { fields: {}, due: null, jobWalk: null };
+const TEMPLATE_KEYS = { mfmp: mfmpKeys, charlotte_county: numberKeys };
+
+function templateFields(template, lines, email) {
+  if (!template) return { fields: agencyFields(email), due: null, jobWalk: null };
   const due = { vendorlink: vendorlinkDue, bluebook: bluebookDue, mfmp: mfmpDue }[template];
   return {
-    fields: TEMPLATE_PARSERS[template](lines, subject),
+    fields: TEMPLATE_PARSERS[template](lines, email.subject),
     due: due ? due(lines) : firstDate(labelledValues(lines, 'Bid Due', { allowBare: template === 'procore' }), '23:59'),
     // MFMP's notice has no job walk line, so none is read from it (a stray line in a changed template is not a date).
     jobWalk: template === 'mfmp' ? null : firstDate(labelledValues(lines, 'Job Walk'), '23:59'),
@@ -623,7 +686,7 @@ function parseBidEmail(email = {}) {
   const kindOfSender = senderKind(email);
   const template = TEMPLATE_PARSERS[kindOfSender] ? kindOfSender : null;
   const lines = template ? templateLines(template, email) : [];
-  const { fields, due, jobWalk } = templateFields(template, lines, email.subject);
+  const { fields, due, jobWalk } = templateFields(template, lines, email);
   const pick = (key) => fields[key] || null;
   return {
     template,

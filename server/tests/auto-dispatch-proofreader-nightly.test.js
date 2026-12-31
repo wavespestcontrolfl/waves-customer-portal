@@ -264,6 +264,16 @@ describe('checkMove', () => {
     expect(proofreader.buildCustomerRecord).toHaveBeenCalledTimes(1);
   });
 
+  test('an unsure answer keeps its one-sentence reason for the audit email, and a kept one carries it', async () => {
+    const answer = { verdict: 'unknown', why: 'model_unsure', entry_id: 'E1', quote: 'never come on Thursdays', reason: 'The day rule may be old.' };
+    const { audit } = await check(runOf(), proofreaderOf(answer));
+    expect(audit).toMatchObject({ why: 'model_unsure', reason: 'The day rule may be old.' });
+    expect(audit).not.toHaveProperty('quote');
+    expect((await check(runOf(), proofreaderOf({ ...answer, reason: 'x'.repeat(900) }))).audit.reason).toHaveLength(300);
+    const overridden = { verdict: 'unknown', why: 'record_incomplete', model_verdict: 'allow', reason: 'Nothing limits the day.' };
+    expect((await check(runOf(), proofreaderOf(overridden))).audit).not.toHaveProperty('reason');
+  });
+
   test('hold: the visit stays, and the quote never reaches the audit', async () => {
     const run = runOf();
     const got = await check(run, proofreaderOf({ verdict: 'hold', why: 'quoted_statement', entry_id: 'E1', quote: 'never come on Thursdays', reason: 'Thursday breaks it.' }));
@@ -387,7 +397,7 @@ describe('checkMove', () => {
       const proofreader = proofreaderOf({ verdict: 'allow', why: 'nothing_breaks' }, record);
       return nightly.checkMove({ service: SERVICE, best, run }, { conn: logConn(stored), proofreader }).then((got) => ({ got, run, proofreader }));
     };
-    const firstAnswer = async (why, record) => (await check(runOf(), proofreaderOf({ verdict: 'unknown', why }, record))).audit;
+    const firstAnswer = async (why, record) => (await check(runOf(), proofreaderOf({ verdict: 'unknown', why, reason: 'The day rule may be old.' }, record))).audit;
 
     test.each([['model_unsure', RECORD], ['record_incomplete', INCOMPLETE]])('%s: the same question again keeps the answer, asks no model and spends no call', async (why, record) => {
       const first = await firstAnswer(why, record);
@@ -395,7 +405,7 @@ describe('checkMove', () => {
       expect(first).toMatchObject({ verdict: 'unknown', why, question: expect.stringMatching(/^[0-9a-f]{64}$/) });
       const { got, run, proofreader } = await askAgain(first, { record });
       expect(got).toMatchObject({
-        allowed: false, reason_code: 'PROOFREADER_UNSURE', broke: false, audit: { verdict: 'unknown', why: 'kept_unsure', question: first.question },
+        allowed: false, reason_code: 'PROOFREADER_UNSURE', broke: false, audit: { verdict: 'unknown', why: 'kept_unsure', question: first.question, reason: 'The day rule may be old.' },
       });
       expect(proofreader.proofreadMove).not.toHaveBeenCalled();
       // Not proof the check works tonight (the check-down notice reads `answered`), and not a broken check.

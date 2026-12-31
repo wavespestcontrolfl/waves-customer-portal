@@ -72,6 +72,23 @@ export function sanitizeWalkupSavePayload(payload, opts) {
   return out;
 }
 
+// A client's estimate: the office's own price controls. The server keeps every other price as the office saved it.
+function clientCalculateBody({ profile, selectedServices, options, operatorSetupFeeWaiver, operatorFirstVisitDiscount }) {
+  return { profile: profile || {}, selectedServices: selectedServices || [], options: options || {}, operatorSetupFeeWaiver, operatorFirstVisitDiscount };
+}
+
+function clientSavePayload(payload) {
+  const { engineRequest, inputs, operatorPriceAdjustment, firstVisitDiscount } = payload.estimateData || {};
+  const { estimateData: _estimateData, ...rest } = sanitizeWalkupSavePayload(payload);
+  return {
+    ...rest,
+    // What the technician answered when the server asked (SAVE_QUESTIONS). JSON leaves out one that was not asked.
+    priceChangeReason: payload.priceChangeReason,
+    acknowledgeEngineReview: payload.acknowledgeEngineReview,
+    estimateData: { engineRequest: engineRequest || null, inputs: { ...inputs, billByInvoice: false }, operatorPriceAdjustment, firstVisitDiscount },
+  };
+}
+
 function rewriteWalkupUrl(url, prefix) {
   if (url === '/api/admin/estimator/property-lookup') return `${prefix}/property-lookup`;
   if (url === '/api/admin/estimator/turf-preview') return `${prefix}/turf-preview`;
@@ -81,13 +98,14 @@ function rewriteWalkupUrl(url, prefix) {
   return url;
 }
 
-function rewriteWalkupInit(url, init) {
+function rewriteWalkupInit(url, init, isClient) {
   if (!init || typeof init.body !== 'string') return init;
+  const [calculateBody, savePayload] = isClient ? [clientCalculateBody, clientSavePayload] : [sanitizeWalkupCalculateBody, sanitizeWalkupSavePayload];
   if (url === '/api/admin/estimator/calculate-estimate') {
-    return { ...init, body: JSON.stringify(sanitizeWalkupCalculateBody(JSON.parse(init.body))) };
+    return { ...init, body: JSON.stringify(calculateBody(JSON.parse(init.body))) };
   }
   if (url === '/api/admin/estimates' || (url.startsWith('/api/admin/estimates/') && !url.endsWith('/edit-source'))) {
-    return { ...init, body: JSON.stringify(sanitizeWalkupSavePayload(JSON.parse(init.body))) };
+    return { ...init, body: JSON.stringify(savePayload(JSON.parse(init.body))) };
   }
   return init;
 }
@@ -95,13 +113,25 @@ function rewriteWalkupInit(url, init) {
 export function createEstimateTransport(walkupScope, officeOpenSend) {
   const intakeId = walkupScope ? walkupScope.intakeId : null;
   const isWalkupScope = Boolean(intakeId);
+  const client = walkupScope?.intake?.clientEstimate ? walkupScope.intake : null;
+  const givesDiscounts = client?.canDiscount === true;
   const prefix = isWalkupScope ? `/api/tech/walkup-estimates/intakes/${encodeURIComponent(intakeId)}` : null;
   return {
     isWalkupScope,
+    // On a client's estimate a technician raises lines and gives discounts as the office does, each with a reason.
+    canRaisePrices: !isWalkupScope || client?.canRaisePrices === true,
+    canDiscount: !isWalkupScope || givesDiscounts,
+    everyDiscountNeedsReason: givesDiscounts,
+    discountNeedsReason: (isCustom) => isCustom || givesDiscounts,
+    discountReasonHint: givesDiscounts ? 'Required' : 'Required for custom discounts',
+    // A reason belongs to the discount it was given for.
+    discountReason: (reason) => (givesDiscounts ? { manualDiscountInternalReason: reason } : {}),
+    // The setup fee and the first-visit discount.
+    canWaive: (isAdminOperator) => isAdminOperator || givesDiscounts,
     discountsPath: isWalkupScope ? '/tech/walkup-estimates/discounts' : '/admin/discounts',
     pricingConfigPrefix: isWalkupScope ? '/tech/walkup-estimates/pricing-config' : '/admin/pricing-config',
     fetch: (url, init) => (
-      isWalkupScope ? fetch(rewriteWalkupUrl(url, prefix), rewriteWalkupInit(url, init)) : fetch(url, init)
+      isWalkupScope ? fetch(rewriteWalkupUrl(url, prefix), rewriteWalkupInit(url, init, Boolean(client))) : fetch(url, init)
     ),
     openSend: (id, opts) => (
       isWalkupScope

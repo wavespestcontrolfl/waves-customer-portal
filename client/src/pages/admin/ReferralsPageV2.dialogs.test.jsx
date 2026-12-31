@@ -323,8 +323,8 @@ describe('Referrals dialogs and payout feedback', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Settings/ }));
     expect(await screen.findByLabelText('Referral link starts with')).toBeInTheDocument();
     expect(screen.getByLabelText('Invite text')).toBeInTheDocument();
-    expect(screen.getByRole('checkbox', { name: 'Program active' })).toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'Program active' })).toBeDisabled();
+    expect(screen.getByRole('switch', { name: 'Program active' })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Program active' })).toBeDisabled();
   });
 
   it('Settings: money reads in dollars and saves whole cents; only the changed amount is sent', async () => {

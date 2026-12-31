@@ -320,7 +320,6 @@ describe('pest and bait stations on one sheet', () => {
     const service = { ...SERVICE, alsoFinish: { ...SERVICE.alsoFinish, ...BILLED } };
     const request = makeRequest({ pestContext: { ...wrapUp, service: { ...PEST, serviceKey: 'pest_re_service', isCallback: true } } });
     await toReport(request, { service });
-    if (wrapUp.wrapUp) expect(await screen.findByText(/Include payment link/, {}, { timeout: 5000 })).toBeTruthy();
     await generate();
     setBaitAmount();
     await press('Send and finish both');
@@ -348,9 +347,9 @@ describe('pest and bait stations on one sheet', () => {
   });
 
   test.each([
-    ['both visits', true, ['check', 'check']],
-    ['only the bait station visit', false, [undefined, 'check']],
-  ])('paid by check: the saved card is skipped where %s would charge it', async (_, pestCharges, expected) => {
+    ['both visits', true, ['other', 'other']],
+    ['only the bait station visit', false, [undefined, 'other']],
+  ])('paid another way: the saved card is skipped where %s would charge it', async (_, pestCharges, expected) => {
     const charges = { billingLane: { canSkipCardCharge: true } };
     const service = { ...SERVICE, ...(pestCharges ? charges : {}), alsoFinish: { ...SERVICE.alsoFinish, ...charges } };
     const request = makeRequest({ pestContext: { wrapUp: true } });

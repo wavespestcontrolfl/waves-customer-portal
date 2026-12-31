@@ -10,7 +10,7 @@ jest.mock('../services/fawn-weather', () => ({ getCurrent: jest.fn() }));
 const engine = require('../services/waveguard-plan-engine');
 const { resolvePropertyCoordinates } = require('../services/property-coordinates');
 const { getCurrent } = require('../services/fawn-weather');
-const { SURFACTANT_MAX_TEMP_F, weedMixGroup, buildWeedMix, reserviceWeedMix, sprayedGallonsFreeze, sprayedGallonsOf } = require('../services/lawn-weed-mix');
+const { SURFACTANT_MAX_TEMP_F, weedMixGroup, buildWeedMix, reserviceWeedMix, sprayEntriesFreeze, withoutEstimatedAreas, sprayedGallonsFreeze, sprayedGallonsOf, recordedStrength } = require('../services/lawn-weed-mix');
 
 const LEAD = 'p-lead';
 const CERT = 'p-member';
@@ -337,6 +337,31 @@ describe('buildWeedMix with places: one decision per place', () => {
   });
 });
 
+// Any one of the amount, the gallons and the square feet; the others are worked out (owner 2026-12-30).
+describe('what was entered for each product, on the visit record', () => {
+  const entry = { entered: 'gallons', typed: ['gallons'], gallons: 4, estimatedSqft: 2000 };
+  const row = (id) => ({ product_id: id, area_value: '2000', area_unit: 'sqft', total_amount: '2' });
+
+  test('kept per product; a kind or a number that cannot be is dropped, never refused', () => {
+    const notes = sprayEntriesFreeze([
+      { productId: 'P-Lead', sprayEntry: entry }, { productId: CERT, sprayEntry: { entered: 'mix', typed: ['amount', 'nonsense'], gallons: 'x', estimatedSqft: 9e9 } },
+      { productId: SURF, sprayEntry: { entered: 'nonsense' } }, { productId: OTHER, areaValue: 500 },
+    ]);
+    expect(notes.lawnSprayEntries.rows).toEqual([{ productId: 'p-lead', ...entry }, { productId: CERT, entered: 'mix', typed: ['amount'], gallons: null, estimatedSqft: null }]);
+    for (const none of [undefined, [], [{ productId: OTHER }]]) expect(sprayEntriesFreeze(none)).toEqual({});
+  });
+
+  test('a customer reads no square feet that were worked out, and still reads the measured ones', () => {
+    const notes = sprayEntriesFreeze([{ productId: LEAD, sprayEntry: entry }, { productId: CERT, sprayEntry: { entered: 'sqft', typed: ['sqft'] } }]);
+    for (const saved of [notes, JSON.stringify(notes)]) {
+      expect(withoutEstimatedAreas([row(LEAD), row(CERT)], saved).map((r) => [r.area_value, r.area_unit, r.total_amount])).toEqual([[null, null, '2'], ['2000', 'sqft', '2']]);
+    }
+    // Its product deleted from the catalog, a row has no id left: nothing says its area was measured.
+    expect(withoutEstimatedAreas([{ ...row(LEAD), product_id: null }], notes)[0].area_value).toBeNull();
+    for (const none of [null, '', 'not json', {}]) expect(withoutEstimatedAreas([row(LEAD)], none)).toEqual([row(LEAD)]);
+  });
+});
+
 // Weed spots are measured in gallons sprayed (owner 2026-12-21).
 describe('the gallons sprayed on the visit record', () => {
   test('kept per product; an unusable number is dropped, never refused; no gallons leaves the record as it was', () => {
@@ -417,4 +442,36 @@ test('a one-time weed visit taps in the lead and the surfactant; the other membe
   ];
   expect(goToAddOns(all).map((item) => item.product.id)).toEqual(['a', 'w']);
   expect(goToAddOns([all[0]])).toEqual([all[0]]);
+});
+
+// Dec 30 2026: spot sprays were saved with their amount and gallons but no rate, so the application record had no strength.
+describe('recordedStrength: the rate a product line goes on the record with', () => {
+  const line = (over) => ({ productId: 'p-1', totalAmount: 0.602, sprayedGallons: 0.5, ...over });
+  test('an amount and the gallons it went in give the strength', () => {
+    expect(recordedStrength(line(), { amount: 0.602, unit: 'g' })).toEqual({ application_rate: 1.204, rate_unit: 'g/gal' });
+    expect(recordedStrength(line({ sprayedGallons: '4' }), { amount: 1.6, unit: 'fl_oz' })).toEqual({ application_rate: 0.4, rate_unit: 'fl_oz/gal' });
+  });
+  test('a rate that was sent stands', () => {
+    expect(recordedStrength(line({ rate: '10', rateUnit: 'g/gal' }), { amount: 0.602, unit: 'g' })).toEqual({ application_rate: 10, rate_unit: 'g/gal' });
+  });
+  test('a rate larger than its column holds is left off, so the visit still completes', () => {
+    expect(recordedStrength(line({ rate: '100010', rateUnit: 'fl_oz', areaValue: 100, areaUnit: 'sqft' }), { amount: 10001, unit: 'fl_oz' })).toEqual({ application_rate: null, rate_unit: null });
+  });
+  test('nothing is guessed: no gallons, no amount, a measured area, an unusable unit or an amount over the limit', () => {
+    const none = { application_rate: null, rate_unit: null };
+    expect(recordedStrength(line({ sprayedGallons: undefined }), { amount: 1, unit: 'g' })).toEqual(none);
+    expect(recordedStrength(line({ sprayedGallons: 41 }), { amount: 1, unit: 'g' })).toEqual(none);
+    expect(recordedStrength(line(), { amount: null, unit: 'g' })).toEqual(none);
+    expect(recordedStrength(line({ areaValue: 500, areaUnit: 'sqft' }), { amount: 1, unit: 'g' })).toEqual(none);
+    expect(recordedStrength(line(), { amount: 1, unit: 'each' })).toEqual(none);
+    expect(recordedStrength(line(), { amount: 9000, unit: 'g', overCeiling: true })).toEqual(none);
+    for (const sprayedGallons of [true, [1], {}, '', null]) expect(recordedStrength(line({ sprayedGallons }), { amount: 1, unit: 'g' })).toEqual(none);
+    // More than the application record's column holds.
+    expect(recordedStrength(line({ sprayedGallons: 0.001 }), { amount: 10, unit: 'g' })).toEqual(none);
+    expect(recordedStrength(line({ rateUnit: 'oz' }), { amount: null, unit: 'oz' })).toEqual({ application_rate: null, rate_unit: 'oz' });
+  });
+  test('the completion writes it', () => {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '../services/complete-scheduled-service.js'), 'utf8');
+    expect(src).toMatch(/recordedStrength\(p, \{ amount, unit, overCeiling \}\)/);
+  });
 });

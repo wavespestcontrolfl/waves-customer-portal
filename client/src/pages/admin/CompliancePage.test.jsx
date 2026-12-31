@@ -441,6 +441,39 @@ describe('CompliancePage Staff authentication', () => {
       ));
     });
 
+    it('corrects a logged training day in the same form', async () => {
+      localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+      const days = [{ id: 'd1', trainingDate: '2026-10-02', hours: 8, category: 'L&O', topics: 'Label reading', trainerName: 'Fixture operator', materials: 'SDS' }];
+      const fetchMock = stubFetch((url, init) => {
+        if (!url.endsWith('/training-days') && !url.includes('/training-days/')) return null;
+        if (init.method === 'PUT') return { ok: true, json: async () => ({ success: true }) };
+        return { ok: true, json: async () => ({ days, summary: { days: 1, hours: 8, categories: ['L&O'], fiveDaysDone: false, fortyHoursDone: false } }) };
+      });
+      renderCompliance('/admin/compliance?tab=licenses');
+      await screen.findByText('Fixture employee');
+      fireEvent.click(screen.getByRole('button', { name: 'Training log' }));
+      await screen.findByText('Label reading (materials: SDS)');
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      expect(screen.getByLabelText(/^Date/)).toHaveFocus();
+      expect(screen.getByLabelText(/^Date/)).toHaveValue('2026-10-02');
+      expect(screen.getByRole('button', { name: 'Remove' })).toBeDisabled();
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(screen.getByRole('button', { name: 'Add day' })).toBeInTheDocument();
+      expect(screen.getByLabelText(/^Topics covered/)).toHaveValue('');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      fireEvent.change(screen.getByLabelText(/^Hours/), { target: { value: '6.5' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+        `/api/admin/compliance-v2/licenses/${ID}/training-days/d1`,
+        expect.objectContaining({
+          method: 'PUT',
+          body: JSON.stringify({ training_date: '2026-10-02', hours: 6.5, category: 'L&O', topics: 'Label reading', trainer_name: 'Fixture operator', materials: 'SDS' }),
+        }),
+      ));
+      expect(await screen.findByRole('button', { name: 'Add day' })).toBeInTheDocument();
+    });
+
     it('shows the printable record heading and prints it with the typed syllabus note, escaped', async () => {
       localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
       const record = {
@@ -506,7 +539,7 @@ describe('CompliancePage dashboard failure states', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderCompliance();
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent(/Couldn't load totals and warnings: HTTP 500/);
+    expect(alert).toHaveTextContent(/Couldn't load totals and warnings: The server had a problem. Try again./);
     expect(screen.queryByText('Loading totals and warnings…')).not.toBeInTheDocument();
     const before = fetchMock.mock.calls.filter(([u]) => String(u).includes('/dashboard')).length;
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
@@ -636,7 +669,7 @@ describe('CompliancePage nitrogen and limits failure states', () => {
     renderCompliance();
     expect(await screen.findByText('Nitrogen blackout status unknown')).toBeInTheDocument();
     expect(screen.queryByText('No active nitrogen blackout')).not.toBeInTheDocument();
-    expect(screen.getByRole('alert')).toHaveTextContent(/Couldn't load nitrogen status: HTTP 503/);
+    expect(screen.getByRole('alert')).toHaveTextContent(/Couldn't load nitrogen status: The server had a problem. Try again./);
     nitrogenFails = false;
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('No active nitrogen blackout')).toBeInTheDocument();
@@ -645,7 +678,7 @@ describe('CompliancePage nitrogen and limits failure states', () => {
   it('never reports "No lawn customers found" for a failed nitrogen read on Limits', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url) => (String(url).includes('/nitrogen-status') ? fail(503) : ok({}))));
     renderCompliance('/admin/compliance?tab=limits');
-    expect(await screen.findByRole('alert')).toHaveTextContent(/Couldn't load nitrogen status: HTTP 503/);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Couldn't load nitrogen status: The server had a problem. Try again./);
     expect(screen.queryByText('No lawn customers found')).not.toBeInTheDocument();
   });
 

@@ -26,7 +26,7 @@ import {
   rowAmount, strengthOf, termiteFindings, termiteProductKind, termiteProducts, trenchSize, withSoilMix,
 } from '../../lib/termite-short-form';
 import AmountTile, { useAmountTap } from './AmountTile';
-import { ProductSlides } from './ProductList';
+import { ProductSlides, SlideName } from './ProductList';
 import { AmountEntry, Chip, OtherProductButton, useProductPicker } from './FastCompleteParts';
 import GallonsPicker from './GallonsPicker';
 import ProductsHead from './ProductsHead';
@@ -34,6 +34,7 @@ import SlideRow from './SlideRow';
 import { ChoiceChips, TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { Input } from '../ui';
 import { useDraftRows } from '../../hooks/useSheetDraft';
+import { reentryProductsOf } from '../../lib/fast-complete-wrap-up';
 
 // `photoType` is the record's own before / after; the notice is told apart by its caption.
 const PHOTO_SLOTS = [
@@ -146,6 +147,7 @@ function TreatmentForm(props) {
       record={record}
       summary={active.map((row) => row.name).join(', ')}
       applicationsRecorded={active.length > 0}
+      reentryProducts={reentryProductsOf(active)}
       picker={picker}
     >
       <ProductsSection products={products} form={form} locked={locked} setField={setField} picker={picker} />
@@ -213,17 +215,18 @@ function TextBox({ label, placeholder, value, locked, onChange }) {
 
 /** A tap on the product takes it off or puts it back; a tap on its amount opens the box that changes it. */
 function ProductLine({ row, work, locked, onChange }) {
-  const { groupRef, open, editing, tap, shut } = useAmountTap(row.productId);
+  const { groupRef, editing, tap, shut } = useAmountTap();
   return (
     <div ref={groupRef} role="group" aria-label={row.name} className="tech-product-line">
       <AmountTile
         productId={row.productId} row={row} detail={lineDetail(row)} off={!row.active} added={row.active} disabled={locked}
-        ariaProps={{ 'aria-pressed': row.active, 'aria-label': row.active ? undefined : `${row.name} — not used` }}
+        ariaProps={{ 'aria-pressed': row.active, 'aria-label': row.active ? undefined : `${row.name}, not used` }}
         onClick={() => { shut(); onChange({ active: !row.active }); }}
         onAmount={row.active ? tap : undefined}
       />
-      {row.active && open && (
+      {row.active && (
         <div className="tech-product-line-editor">
+          <SlideName name={row.name} />
           {row.info.kind === 'mix' ? <MixAmount row={row} work={work} editing={editing} locked={locked} onChange={onChange} /> : <UsedAmount row={row} locked={locked} onChange={onChange} />}
           {!row.info.strength && <TextBox label="Strength" placeholder="e.g. 0.06%" value={row.strength} locked={locked} onChange={(strength) => onChange({ strength })} />}
           {!row.product?.epa_reg_number && <TextBox label="EPA number" placeholder="On the label" value={row.epa} locked={locked} onChange={(epa) => onChange({ epa })} />}

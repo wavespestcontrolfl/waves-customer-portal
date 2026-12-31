@@ -319,7 +319,7 @@ describe('PrepaySwitchSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'tender-abort' }));
 
     expect(await screen.findByText('Payment still processing')).toBeInTheDocument();
-    expect(screen.getByText(/do not charge again/)).toBeInTheDocument();
+    expect(screen.getByText(/Do not charge again/)).toBeInTheDocument();
     // In-flight: no void, no restore, no success claim.
     expect(voidedPrepay()).toBe(false);
     expect(didUndo()).toBe(false);

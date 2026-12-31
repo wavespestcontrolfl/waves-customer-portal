@@ -5677,11 +5677,14 @@ async function resolveActiveTechnicianById(id) {
 }
 
 module.exports = {
+  memberOneOffDiscount,
   TOOLS, executeTool, resolveTechnicianByName, resolveActiveTechnicianById, UPDATABLE_FIELDS, seriesAnchorWindow, ibBookingProposal, ibBookingOverlapProposal, ibBookingOverlapWho, ibBookingPropertyProposal, bookingPropertyLabel,
   // Shared with routes/admin-intelligence-bar.js's proposePendingWrite (PR B
   // of the ib-cancel-pinned-effects lane): the proposal-time refusal for a
   // non-simple visit reuses this exact wording rather than a second copy.
   CARD_CANCEL_REFUSED_MESSAGE,
+  // Shared with tech-visit-actions.js: what is said when the cancellation text did not go out, or may have.
+  cancelTextWarnings,
   // Test hook: the bar's one booking pricer (every create path asks it before anything is booked).
   _ibBookingPricing: ibBookingPricing,
   // The booking helpers the book_plan_visits card shares with create_appointment: the same window parse and rule, the

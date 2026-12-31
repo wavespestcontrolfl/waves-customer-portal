@@ -6,7 +6,7 @@ jest.mock('../services/audit-log', () => ({ recordAuditEvent: jest.fn(async () =
 
 const { buildOpenWrites } = require('../../scripts/build-claude-open-writes');
 const { recordAuditEvent } = require('../services/audit-log');
-const { TOOLS, closed } = require('../services/claude-screen-changes');
+const { TOOLS, closed, ownerOnly } = require('../services/claude-screen-changes');
 const listed = require('../services/intelligence-bar/claude-open-writes.json');
 
 const [find, make] = TOOLS.map((tool) => tool.run);
@@ -39,6 +39,50 @@ test('equipment, vehicles and products are on it, with their field names', () =>
   expect(find(actor, { words: 'add equipment' }).changes.map((row) => row.endpoint)).toContain('/admin/equipment/equipment');
   expect(find({ ...actor, areasOff: ['equipment'] }, { words: 'equipment' }).changes.filter((row) => row.endpoint.includes('equipment'))).toEqual([]);
 });
+
+test('only the owner says he read a promise: that tap is never open to Claude', () => {
+  expect(closed('/admin/agents/checks/7f1d/done')).toBe('own_taps');
+  expect(listed.filter((one) => one.endpoint.startsWith('/admin/agents/checks/'))).toEqual([]);
+});
+
+test('a blocked time and a hand-typed trip list the names their save reads, and so do the three steps of a bid draft', () => {
+  const row = (key) => listed.find((one) => `${one.method} ${one.endpoint}` === key);
+  const source = (file) => require('fs').readFileSync(require.resolve(file), 'utf8');
+  const block = [...source('../routes/admin-schedule-blocks').matchAll(/req\.body\?\.(\w+)/g)].map((match) => match[1]).sort();
+  expect(row('PUT /admin/schedule/blocks/:id').fields).toEqual(block);
+  expect(row('POST /admin/schedule/blocks').fields).toEqual(block);
+  const trip = source('../services/tax-trips').match(/function tripRow\(\{([^}]*)\}/)[1].split(',').map((name) => name.trim()).sort();
+  expect(row('PATCH /admin/tax/mileage/:id').fields).toEqual(trip);
+  expect(row('PUT /admin/agents/subscriptions/:id').fields).toEqual([...new Set([...source('../services/ai-subscriptions').matchAll(/body\?\.(\w+)/g)].map((match) => match[1]))].sort());
+  const bid = source('../routes/admin-bid-desk');
+  const asked = (schema) => [...bid.match(new RegExp(`const ${schema} = Joi\\.object\\(\\{([\\s\\S]*?)\\}\\)\\.unknown`))[1].matchAll(/(\w+): Joi/g)].map((match) => match[1]).sort();
+  expect(row('POST /admin/bid-desk/:id/draft').fields).toEqual(asked('startDraftSchema'));
+  expect(row('PATCH /admin/bid-desk/:id/draft/answer').fields).toEqual(asked('answerSchema'));
+  expect(row('POST /admin/bid-desk/:id/draft/approve').fields).toEqual(asked('approveSchema'));
+});
+
+test('of the screens that take a file, only a bid draft is open, and starting one sends just the ids of files on the bid', async () => {
+  for (const shut of ['/admin/invoices/:id/attachments', '/admin/job-expenses/receipt-upload', '/admin/timetracking/documents/upload', '/admin/estimates/:id/walkthrough-photos']) {
+    expect(await make(actor, { method: 'POST', endpoint: shut, params: shut.includes(':id') ? { id: 'x1' } : {}, body: {}, why: 'x' })).toMatchObject({ code: 'unknown_change' });
+  }
+  expect(global.fetch).not.toHaveBeenCalled();
+  answers(202, { ok: true });
+  expect(await make(actor, { method: 'POST', endpoint: '/admin/bid-desk/:id/draft', params: { id: 'b1' }, body: { attachment_ids: ['a1'] }, why: 'Draft this bid' })).toMatchObject({ changed: true });
+  const [url, sent] = global.fetch.mock.calls[0];
+  expect(url).toMatch(/\/api\/admin\/bid-desk\/b1\/draft$/);
+  expect(JSON.parse(sent.body)).toEqual({ attachment_ids: ['a1'] });
+});
+
+test('a service entry can be fixed and removed, by the names its save reads', () => {
+  const endpoint = '/admin/equipment-maintenance/:id/records/:recordId';
+  const row = (method) => listed.find((one) => one.method === method && one.endpoint === endpoint);
+  const service = require('fs').readFileSync(require.resolve('../services/equipment-maintenance'), 'utf8');
+  const read = [...service.match(/const ENTRY_COLUMNS = \{([^}]*)\}/)[1].matchAll(/(\w+):/g)].map((match) => match[1]);
+  expect(row('PUT').fields).toEqual([...read, 'performedAt'].sort());
+  expect(row('DELETE')).toBeDefined();
+  expect(buildOpenWrites().find((one) => one.method === 'PUT' && one.endpoint === endpoint)).toEqual(row('PUT'));
+  expect(find(actor, { words: 'equipment maintenance records' }).changes.filter((one) => one.endpoint === endpoint).map((one) => one.method).sort()).toEqual(['DELETE', 'PUT']);
+}, 60000);
 
 test('a save the server answered, a refusal and an answer that never came are three different things', async () => {
   expect(await add()).toEqual({ changed: true, answer: { equipment: { id: 'e1' } } });
@@ -76,4 +120,41 @@ test('a change that cannot be written down first is never sent, and one refused 
   for (const value of ['../../auth', 'a/b', 'password', '..']) expect((await id(value)).code).toBe('invalid_input');
   expect(recordAuditEvent).not.toHaveBeenCalled();
   expect(global.fetch).not.toHaveBeenCalled();
+});
+
+test('staff sign-in, permission switches and vendor passwords stay with the owner', async () => {
+  const staff = '/admin/timetracking/technicians';
+  for (const [method, end] of [['PUT', 'google-signin'], ['PUT', 'voice-pin'], ['POST', 'hire/google']]) {
+    expect(await make(actor, { method, endpoint: `${staff}/:id/${end}`, params: { id: 't1' }, body: {}, why: 'x' })).toMatchObject({ code: 'unknown_change' });
+  }
+  const refused = [
+    ['POST', staff, 'email'], ['POST', staff, 'canMoveVisits'],
+    ...['email', 'canManageBilling', 'canBuySupplies', 'canSomethingAddedLater'].map((field) => ['PUT', `${staff}/:id`, field]),
+    ...['loginPassword', 'clearLoginPassword', 'login_password_encrypted'].map((field) => ['PUT', '/admin/inventory/vendors/:id', field]),
+  ];
+  for (const [method, endpoint, field] of refused) {
+    const params = endpoint.endsWith(':id') ? { id: 't1' } : {};
+    expect(await make(actor, { method, endpoint, params, body: { notes: 'ok', [field]: 'x' }, why: 'x' })).toMatchObject({ code: 'owner_only', error: expect.stringContaining(field) });
+  }
+  expect(recordAuditEvent).not.toHaveBeenCalled();
+  expect(global.fetch).not.toHaveBeenCalled();
+  expect(listed.filter((row) => ownerOnly(row.endpoint, row.fields).length)).toEqual([]);
+});
+
+test('the rest of those screens, a customer email included, still saves', async () => {
+  answers(200, { success: true });
+  for (const [endpoint, body] of [['/admin/timetracking/technicians/:id', { phone: '9415550100' }], ['/admin/inventory/vendors/:id', { notes: 'Net 30' }], ['/admin/customers/:id', { email: 'x' }]]) {
+    expect(await make(actor, { method: 'PUT', endpoint, params: { id: 't1' }, body, why: 'x' })).toMatchObject({ changed: true });
+  }
+});
+
+test.each(['suggest_change', 'make_change'])('%s cannot set a staff email through the named staff login change', async (name) => {
+  const ActionRegistry = require('../services/intelligence-bar/action-registry');
+  jest.spyOn(ActionRegistry, 'allowed').mockReturnValue(true);
+  jest.spyOn(ActionRegistry, 'validateInput').mockReturnValue(null);
+  const { toolsFor } = require('../services/claude-changes');
+  const tool = toolsFor({ ...actor, asksFirst: name === 'suggest_change' }).find((one) => one.name === name);
+  const input = { action: 'change_email', person: 'Dana', email: 'dana@example.com' };
+  expect(await tool.run(actor, { change: 'staff_login', input, why: 'set dana@example.com' })).toMatchObject({ code: 'owner_only' });
+  jest.restoreAllMocks();
 });

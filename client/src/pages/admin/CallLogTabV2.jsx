@@ -125,6 +125,7 @@ import { describeProcessResult } from "../../lib/callProcessResult";
 import { formatPhone } from "../../lib/formatPhone";
 import { formatETDateTime } from "../../lib/timezone";
 import { callStatus, isDeadAirVm, isReallyMissed, isVoicemailCall } from "./callClassification";
+import { requestReason } from "../../lib/requestReason";
 
 // A 409 from the process route is the documented blocked-claim conflict and
 // carries a classifiable body. Any other non-2xx — an expired session, a
@@ -264,16 +265,16 @@ async function adminFetch(path, options = {}) {
   });
 
   if (!response.ok) {
-    let message = `HTTP ${response.status}`;
+    let message = "";
     let payload = null;
     try {
       payload = await response.json();
-      message = payload?.error || payload?.message || message;
+      message = payload?.error || payload?.message;
     } catch {}
     // Carry the parsed body: a 409 from the process route is a blocked
     // claim, which is a classifiable OUTCOME rather than a bare failure —
     // describeProcessResult turns it into the actionable line.
-    const error = new Error(message);
+    const error = new Error(requestReason(message, response.status, options.method));
     error.status = response.status;
     error.body = payload;
     throw error;
@@ -700,7 +701,7 @@ function useCallDialogs(active, view, { shownCalls, historyRows, voicemailCalls,
   const { ask, dialog } = useRowDialogs(shown === "calls" ? shownCalls : [], callDialogIdentity, agreesWith(calls));
   const voicemail = useRowDialogs(shown === "voicemail" ? voicemailCalls : [], callDialogIdentity, agreesWith(historyRows));
   const confirmCall = (call, to, fromVoicemail) => (fromVoicemail ? voicemail.ask : ask)(call,
-    `Call ${getCallDisplayName(call)} at ${formatPhone(to)}?\n\nWaves will call your phone first — press 1 to connect.`,
+    `Call ${getCallDisplayName(call)} at ${formatPhone(to)}?\n\nWaves will call your phone first. Press 1 to connect.`,
     { confirmLabel: "Call" },
   );
   return { confirmCall, dialog: <>{dialog}{voicemail.dialog}</> };
@@ -1035,7 +1036,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
       const verdict = conflict ? describeProcessResult(conflict) : {
         didWork: false,
         severity: "failed",
-        text: `Process failed — ${err.message || "unknown error"}`,
+        text: `Process failed: ${err.message || "unknown error"}`,
       };
       setProcessResult({ ...verdict, callSid, forced: alreadyProcessed });
     } finally {
@@ -1208,7 +1209,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
                           setCallToCustomerId(selection.customerId);
                           setCallToCustomerIdHint(selection.customerIdHint);
                           setCallToSearch(
-                            `${c.firstName} ${c.lastName} — ${selection.phone}`,
+                            `${c.firstName} ${c.lastName}, ${selection.phone}`,
                           );
                           setCallToLookup("");
                         }}

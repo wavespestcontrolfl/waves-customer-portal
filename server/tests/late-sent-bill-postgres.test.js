@@ -8,6 +8,7 @@
 // rolls back. Synthetic names and numbers only.
 const SKIP = !process.env.DATABASE_URL;
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 let mockConnection;
 jest.mock('../models/db', () => new Proxy((...args) => mockConnection(...args), {
@@ -43,7 +44,7 @@ jest.setTimeout(30000);
     customerId = randomUUID();
     await trx('customers').insert({
       id: customerId, first_name: 'Synthetic', last_name: 'Latebill', active: true,
-      phone: `+1202555${String(Math.floor(Math.random() * 10000)).padStart(4, '0')}`, email: `${customerId}@example.invalid`,
+      phone: testPhone(), email: `${customerId}@example.invalid`,
     });
   });
 

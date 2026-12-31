@@ -29,6 +29,7 @@ import AgingBars from "../../components/admin/AgingBars";
 import { BarRows, Exhibit } from "../../components/dashboard/exhibits";
 import { agingHeadline, termsHeadline } from "../../lib/moneyHeadlines";
 import { AGING_LABELS } from "../../lib/aging-buckets";
+import { requestReason } from "../../lib/requestReason";
 
 const money = (n) =>
   n == null ? "—" : `$${Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -49,7 +50,7 @@ export default function PayerArAgingDialog({ onClose, onSelectPayer }) {
       try {
         const r = await adminFetch("/admin/payers/ar-aging");
         const d = await r.json().catch(() => null);
-        if (!r.ok) throw new Error(d?.error || `HTTP ${r.status}`);
+        if (!r.ok) throw new Error(requestReason(d?.error, r.status));
         if (!Array.isArray(d?.payers)) throw new Error("Could not load payer aging.");
         if (alive) setAr(d || null);
       } catch (err) {

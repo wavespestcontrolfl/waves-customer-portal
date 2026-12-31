@@ -54,6 +54,7 @@ jest.mock('../services/review-request', () => ({ firstAskLockVisit: jest.fn(asyn
 
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { etDateString } = require('../utils/datetime-et');
 const { randomUUID } = require('crypto');
 
@@ -88,7 +89,7 @@ async function catalogId(key, name) {
 async function seedStop({ baitTech = null, baitDate = today, baitAddress = false, price = 0, termite = false, termitePrice = 0 } = {}) {
   const f = { customerId: randomUUID(), techId: randomUUID(), pestId: randomUUID(), baitId: randomUUID(), termiteId: randomUUID() };
   f.techIds = [f.techId, ...(baitTech ? [baitTech] : [])];
-  await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Together', phone: `+1305555${Math.floor(Math.random() * 9000 + 1000)}`,
+  await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Together', phone: testPhone(),
     email: `${f.customerId}@example.invalid`, property_type: 'residential', autopay_enabled: false });
   const property = async (line) => (await mockPg('customer_properties').insert({ customer_id: f.customerId, address_line1: line,
     city: 'Fixture City', zip: '34201', is_primary: line.startsWith('100') }).returning('id'))[0].id;

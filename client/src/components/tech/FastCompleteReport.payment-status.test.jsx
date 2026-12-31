@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { CollectPayment } from './FastCompleteReport';
+import { SavedView } from './FastCompleteParts';
 
 vi.mock('../schedule/MobilePaymentSheet', () => ({
   default: ({ onChargeSuccess, onPrepaidRecorded, onClose }) => (
@@ -45,4 +46,16 @@ test('cancel keeps the payment option and reports no successful payment', () => 
   expect(screen.queryByRole('status')).toBeNull();
   expect(screen.getByRole('button', { name: /Take payment now/ })).toBeTruthy();
   expect(onCollected).not.toHaveBeenCalled();
+});
+
+test('closing the payment screen on a bill whose link was texted leaves a second visit’s unpaid bill offered', () => {
+  const texted = { ...result, completionSmsType: 'service_complete_with_invoice', completionSmsStatus: 'sent' };
+  render(
+    <SavedView stay service={{ id: 'visit-1' }} response={texted} onCompleted={vi.fn()}>
+      <CollectPayment result={texted} />
+      <CollectPayment result={{ ...result, invoiceId: 'inv-bait', invoiceTotal: 30 }} opens={false} />
+    </SavedView>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.getAllByRole('button', { name: /Take payment now/ }).map((button) => button.textContent)).toEqual(['Take payment now ($30.00)']);
 });

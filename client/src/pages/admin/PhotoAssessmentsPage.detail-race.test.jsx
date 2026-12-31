@@ -45,7 +45,7 @@ it("a late read for the closed row never pairs its email with the open row's sen
   await act(async () => pending[`/admin/photo-assessments/lawn/${B}`](detail(B, "Blair")));
   await act(async () => pending[`/admin/photo-assessments/lawn/${A}`](detail(A, "Alice")));
 
-  expect(sheet().getByText("Lawn Assessment — Blair Example")).toBeInTheDocument();
+  expect(sheet().getByText("Lawn Assessment, Blair Example")).toBeInTheDocument();
   expect(sheet().queryByText(/Alice/)).not.toBeInTheDocument();
   fireEvent.click(sheet().getByRole("button", { name: "Send" }));
   const send = within(screen.getByRole("dialog", { name: "Send report to customer" }));
@@ -62,7 +62,7 @@ it("the closed row's name and actions are gone while the next row loads", async 
   render(<MemoryRouter><PhotoAssessmentsPage /></MemoryRouter>);
   await openRow("Alice Example");
   await act(async () => pending[`/admin/photo-assessments/lawn/${A}`](detail(A, "Alice")));
-  expect(sheet().getByText("Lawn Assessment — Alice Example")).toBeInTheDocument();
+  expect(sheet().getByText("Lawn Assessment, Alice Example")).toBeInTheDocument();
   fireEvent.click(sheet().getByRole("button", { name: "Close" }));
 
   await openRow("Blair Example");

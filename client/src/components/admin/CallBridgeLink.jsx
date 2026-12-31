@@ -10,6 +10,7 @@ import { bridgeCall, captureDialogSession, showAdminDialog } from "./showAdminDi
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 import { isBrowserOffline, offlineBlockMessage } from "../../lib/adminOfflineCore";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const DEFAULT_FROM = "+19412975749";
@@ -32,7 +33,7 @@ function buildCallBridgePayload(phone, fromNumber, customerIdHint, onSiteVisitId
 // A timeout or a provider error can arrive after the phone starts ringing.
 export function callFailureMessage({ status, message, rejected } = {}) {
   if (rejected || (status >= 400 && status < 500 && status !== 408 && status !== 429)) {
-    return "Call failed: " + (message || `HTTP ${status}`);
+    return "Call failed: " + requestReason(message, status, "POST");
   }
   return "We could not confirm the call. Check your phone before trying again.";
 }
@@ -53,7 +54,7 @@ export async function callViaBridge(phone, customerName, fromNumber, customerIdH
   const href = window.location.href;
   const current = captureDialogSession();
   const who = (customerName || "").trim() || "this number";
-  const confirmMsg = `Call ${who} at ${phone}?\n\nWaves will call your phone first — press 1 to connect.`;
+  const confirmMsg = `Call ${who} at ${phone}?\n\nWaves will call your phone first. Press 1 to connect.`;
   const controller = new AbortController();
   let timer;
   const key = ask === showAdminDialog ? callKey(phone, customerName, fromNumber, customerIdHint) : null;
@@ -154,7 +155,7 @@ export default function CallBridgeLink({
       // beat utility classes) and flatten the button.
       style={styledButton ? style : { ...BASE_STYLE, ...(style || {}) }}
       title={
-        title || `Call via Waves — rings your phone first, press 1 to connect`
+        title || `Call via Waves. Rings your phone first, press 1 to connect`
       }
       aria-label={rest["aria-label"] || `Call ${customerName || phone}`}
     >

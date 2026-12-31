@@ -121,7 +121,7 @@ describe('wrapUp key in the context', () => {
     const request = makeRequest({ nextVisit: { id: 'svc-2', date: '2026-11-05', serviceType: 'Tree & Shrub' } });
     await openSheet(request);
     fireEvent.change(await screen.findByLabelText('Adjust time on site (minutes)'), { target: { value: '40' } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Increase Exterior (dry-down) by 5 minutes' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Increase Outside by 5 minutes' }));
     fireEvent.change(screen.getByLabelText('Review request timing'), { target: { value: 'customer_requested' } });
     const body = await complete(request);
     expect(body).toMatchObject({
@@ -157,7 +157,7 @@ describe('while the review send time is being re-checked', () => {
   test('the form, Complete and Close are inert, a second tap does nothing, and nothing is posted', async () => {
     const onClose = vi.fn();
     const request = await startHeldComplete({ onClose });
-    expect(screen.getByRole('checkbox', { name: 'Send review request' }).matches(':disabled')).toBe(true);
+    expect(screen.getByRole('switch', { name: 'Send review request' }).matches(':disabled')).toBe(true);
     expect(screen.getByRole('button', { name: /^Chelated Iron Plus/ }).closest('fieldset').disabled).toBe(true);
     const reads = () => opened(request).filter((path) => path.startsWith('/admin/reviews/send-time-preview')).length;
     const before = reads();
@@ -191,14 +191,14 @@ describe('while the review send time is being re-checked', () => {
 describe('the re-entry steppers are asked for with the same spray evidence the full form uses', () => {
   const seedReads = (request) => request.calls.filter((c) => c.path.includes('/reentry-defaults')).map((c) => c.path.split('?')[1]);
 
+  // Each read also names the picked products, whose labels may say "once dry" outside.
   test('a trunk injection alone asks for applicationsRecorded=0; a foliar spray added asks again with =1', async () => {
     const request = makeRequest();
     await openSheet(request);
     await waitFor(() => expect(seedReads(request)).toEqual(['applicationsRecorded=0']));
     fireEvent.click(screen.getByRole('button', { name: /^Example Trunk Feed/ }));
-    await act(async () => { await Promise.resolve(); });
-    expect(seedReads(request)).toEqual(['applicationsRecorded=0']);
+    await waitFor(() => expect(seedReads(request).slice(1)).toEqual(['applicationsRecorded=0&products=feed%3Atrunk_injection']));
     fireEvent.click(screen.getByRole('button', { name: /^Chelated Iron Plus/ }));
-    await waitFor(() => expect(seedReads(request)).toEqual(['applicationsRecorded=0', 'applicationsRecorded=1']));
+    await waitFor(() => expect(seedReads(request).slice(2)).toEqual([expect.stringMatching(/^applicationsRecorded=1&products=.*feed%3Atrunk_injection/)]));
   });
 });

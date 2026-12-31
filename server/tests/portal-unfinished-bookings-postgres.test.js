@@ -18,6 +18,7 @@
 // (new-lead-reminder-postgres.test.js) runs it inside rolled-back transactions with the push mocked.
 jest.mock('../services/new-lead-reminder', () => ({ runNewLeadReminder: jest.fn(async () => ({ skipped: true, reason: 'not_this_suite' })) }));
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;
@@ -39,7 +40,7 @@ maybeDescribe('unfinished bookings reach a person (live Postgres)', () => {
   let NotificationService;
   let n = 0;
   const sid = (prefix) => `${prefix}${RUN}${String((n += 1)).padStart(6, '0')}`;
-  const phone = () => `+1941556${String(Math.floor(Math.random() * 9000) + 1000)}`;
+  const phone = testPhone;
   const ago = (minutes) => new Date(Date.now() - minutes * MIN);
   const plus = (at, minutes) => new Date(new Date(at).getTime() + minutes * MIN);
 

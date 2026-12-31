@@ -216,7 +216,7 @@ function CloseoutTriggerBar({ closeout, locked }) {
   const copy = closeout.extracting
     ? 'Reading closeout details from your note…'
     : closeout.leftoverMarker
-      ? 'Office note marker found in customer note — split before writing report.'
+      ? 'Office note marker found in customer note. Split before writing report.'
       : 'Fill products, office note, and estimate prompts from your note.';
   const btn = closeout.leftoverMarker ? 'Move to office note' : closeout.extracting ? 'Reading…' : 'Fill closeout';
   return (

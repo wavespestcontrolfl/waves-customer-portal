@@ -29,13 +29,8 @@ Tool modules live in `server/services/intelligence-bar/{context}-tools.js`,
 one file per context. The `context` parameter drives which tools load and
 which system-prompt extension applies — no page-specific endpoints.
 
-**Tool search is retired (2026-12-04, #9229).** The separate search path for the
-owner login (owner ruling 2026-10-12, `GATE_IB_TOOL_SEARCH`, `tool-search.js`) is
-removed. Every login follows the mapping below: the page list plus
-`discover_capabilities`, and a `discover_capabilities` result brings in the tools
-it found. A task saved before the removal still resumes: `stripLegacySearchBlocks`
-(`tasks.js`) cleans its history, and one that holds both search blocks and
-thinking blocks is refused with `not_resumable`.
+Tool search is retired (2026-12-04, #9229). `stripLegacySearchBlocks`
+(`tasks.js`) stays: it lets tasks saved before then resume.
 
 **Tool additions.** On a model that takes
 mid-conversation tool changes (`MODELS.anthropicSupportsMidConversationTools`), a
@@ -159,23 +154,18 @@ max_tokens for field speed.
 
 ## Key Design Decisions
 
-- **One route, many contexts.** No page-specific API endpoints.
-- **Base tools always loaded on admin contexts.** Any admin page can answer
-  "how many active customers?" even if it's the SEO page.
-- **Tech portal is isolated.** Only `tech-tools` loads. All read-only.
-  Field-speed max_tokens.
-- **Write operations require UI confirmation (issue #1568).** See `## Write Tools & Confirm Trust Boundary` below (merged from the retired `ib-write-tools` skill).
 - **Admin contexts use `GlobalCommandPalette`.** `AdminLayoutV2` mounts
   the box once above the page, for every login; a customer record open over the
   page hosts it through `setAskSlot`. A page with a record open on it publishes
-  the id with `usePublishIntelligenceBarPageData` so "this invoice" resolves; update the palette's route context mapping instead of adding another
-  page-level embed. The former admin embeds were retired. The dedicated
-  `AgentEstimatePage` uses `useIntelligenceBar` with `buildPageData` and
-  imports `AttachIcon` from `IntelligenceBarShell` — retain that hook and
-  shared module. `WdoIntelligenceBar` remains a separate, active surface.
-- **Some tools spawn their own Claude calls.** `run_price_lookup`,
-  `draft_sms_reply` — they call Claude internally for content generation.
-  Flag such tools `sonnetBacked` so contract-test smoke skips them.
+  the id with `usePublishIntelligenceBarPageData` so "this invoice" resolves;
+  update the palette's route context mapping instead of adding another
+  page-level embed. The dedicated `AgentEstimatePage` uses
+  `useIntelligenceBar` with `buildPageData` and imports `AttachIcon` from
+  `IntelligenceBarShell` — retain that hook and shared module.
+  `WdoIntelligenceBar` remains a separate, active surface.
+- **Some tools spawn their own Claude calls** (`run_price_lookup`,
+  `draft_sms_reply`). Flag them `sonnetBacked` so contract-test smoke skips
+  them.
 
 ## Write Tools & Confirm Trust Boundary
 

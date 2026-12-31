@@ -62,7 +62,7 @@ test.each([
   fireEvent.change(screen.getByLabelText(field), { target: { value: 'New words' } });
   tap('Close', within(screen.getByRole('dialog', { name: editor })));
   const ask = await screen.findByRole('dialog', { name: 'Confirmation' });
-  expect(ask).toHaveTextContent('Close without saving?');
+  expect(ask).toHaveTextContent('Leave without saving?');
   tap('Cancel', within(ask));
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Confirmation' })).not.toBeInTheDocument());
   expect(screen.getByLabelText(field)).toHaveValue('New words');

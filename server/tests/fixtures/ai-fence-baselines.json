@@ -55,7 +55,6 @@
     "server/services/content/autonomous-pr-poller.js": 1,
     "server/services/content/autonomous-runner.js": 1,
     "server/services/content/blog-seo-contract.js": 1,
-    "server/services/content/blog-writer.js": 1,
     "server/services/content/business-name-confirmer.js": 1,
     "server/services/content/category-seed-seeder.js": 1,
     "server/services/content/citability-backfill-seeder.js": 1,

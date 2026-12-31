@@ -26,6 +26,7 @@ import { renderWithDidYouMean } from "./DidYouMean";
 import { useEffect, useRef, useState } from "react";
 import { ActionFeedback, Badge, Button, Input, SearchInput, Select, cn } from "../ui";
 import { adminFetch } from "../../utils/admin-fetch";
+import { endingsFor, OwnerOnly, possiblyKept, VisitBooked, withPromiseEnding } from "../follow-through/usePromiseEnding";
 import { etDatetimeLocalToISO, etDatetimeLocalValue, formatETDateTime } from "../../lib/timezone";
 
 const PHASE_LABEL = {
@@ -154,7 +155,8 @@ export function commitmentStatusTone(c) {
 // lag the transcript beside them (Codex r9 P1).
 // It loads when it is mounted, which is when staff open the call's Details.
 // `children` are the call row's own controls, shown first.
-export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt, onCallChanged, refreshKey = null, children }) {
+export default withPromiseEnding(CallIntelligencePanel);
+function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt, onCallChanged, refreshKey = null, children, end }) {
   const [state, setState] = useState({ status: "idle", data: null, error: null });
   const [busy, setBusy] = useState(null);
   const [notice, setNotice] = useState(null);
@@ -447,7 +449,8 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
                         <span className="text-ink-tertiary"> · {humanize(c.fulfillment.basis)}</span>
                       </div>
                     )}
-                    {c.status === "open" && c.fulfillment?.strength === "association" && (
+                    <VisitBooked row={c} /><OwnerOnly row={c} />
+                    {possiblyKept(c) && (
                       <div className="text-14 text-ink-secondary">
                         Possibly kept: {humanize(c.fulfillment.kind)}{c.fulfillment.matched_at ? ` on ${fmtWhen(c.fulfillment.matched_at)}` : ""}
                         <span className="text-ink-tertiary"> · {humanize(c.fulfillment.basis)} · same customer, not linked to this call; confirm with Done</span>
@@ -482,23 +485,16 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
                         {c.status === "open" && c.human_state !== "confirmed" && (
                           <Button size="sm" variant="primary" disabled={!!busy} onClick={() => act("confirm", () => patchCommitment(c.id, { action: "confirm" }))}>Confirm</Button>
                         )}
-                        {c.status === "open" && (
-                          <Button size="sm" variant="primary" disabled={!!busy} onClick={() => act("fulfill", () => patchCommitment(c.id, { action: "fulfill" }))}>Done</Button>
+                        {endingsFor(c, c.status === "open").includes("fulfill") && (
+                          <Button size="sm" variant="primary" disabled={!!busy} onClick={() => end(c, "fulfill", (_, change) => act(change.action, () => patchCommitment(c.id, change)))}>Done</Button>
                         )}
-                        {c.status === "open" && (
-                          <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => act("dismiss", () => patchCommitment(c.id, { action: "dismiss" }))}>Dismiss</Button>
+                        {endingsFor(c, c.status === "open").includes("dismiss") && (
+                          <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => end(c, "dismiss", (_, change) => act(change.action, () => patchCommitment(c.id, change)))}>Dismiss</Button>
                         )}
                         {c.status !== "open" && (
                           <Button size="sm" variant="primary" disabled={!!busy} onClick={() => act("reopen", () => patchCommitment(c.id, { action: "reopen" }))}>Reopen</Button>
                         )}
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          disabled={!!busy}
-                          onClick={() => setEditing({ id: c.id, description: c.description, due_at: etDatetimeLocalValue(c.due_at) })}
-                        >
-                          Edit
-                        </Button>
+                        {!c.owner_only && <Button size="sm" variant="primary" disabled={!!busy} onClick={() => setEditing({ id: c.id, description: c.description, due_at: etDatetimeLocalValue(c.due_at) })}>Edit</Button>}
                       </div>
                     )}
                   </li>

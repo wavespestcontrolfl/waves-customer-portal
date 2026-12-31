@@ -6,6 +6,7 @@ jest.mock('../models/db', () => new Proxy((...args) => mockDb(...args), {
 }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('node:crypto');
 const { executeTool } = require('../services/intelligence-bar/tools');
 
@@ -26,7 +27,7 @@ postgres('update_property_access keeps history and keeps community codes off the
   beforeEach(async () => {
     mockDb = await database.transaction();
     customerId = randomUUID();
-    await mockDb('customers').insert({ id: customerId, first_name: 'Avery', last_name: 'Fixture', phone: `+1555${Date.now().toString().slice(-7)}` });
+    await mockDb('customers').insert({ id: customerId, first_name: 'Avery', last_name: 'Fixture', phone: testPhone() });
     await mockDb('property_preferences').insert({
       customer_id: customerId, neighborhood_gate_code: '5550',
       access_notes: 'Example Glen gate: punch in 5550. Cell 202-555-0101 if problems (email 10/1).',

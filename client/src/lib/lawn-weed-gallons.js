@@ -2,7 +2,7 @@
 //
 // Weed spots (owner 2026-12-21) and every other spot spray (owner 2026-12-26) are measured in gallons sprayed: the technician picks the gallons and the sheet works out what each
 // product of the mix came to. ounces = gallons / carrier x rate per 1,000 sq ft, both from the month's staged program rows (sent on the
-// plan item); the surfactant is a share of the tank. No area is ever worked out from the gallons. Shared by the lawn Complete sheet and
+// plan item); the surfactant is a share of the tank (the area the gallons went on: lawn-spray-entry.js). Shared by the lawn Complete sheet and
 // the lawn re-service sheet.
 import { hasOunceCup, measureUnit, rowAmount } from './fast-complete-products';
 import { surfactantSpotPlan } from './lawn-tank-warnings';
@@ -11,6 +11,8 @@ import { surfactantSpotPlan } from './lawn-tank-warnings';
 export const GALLON_CHOICES = [[0.25, '¼'], [0.5, '½'], [0.75, '¾'], [1, '1'], [2, '2'], [3, '3'], [4, '4']];
 // The server keeps nothing above this (lawn-weed-mix.js MAX_SPRAYED_GALLONS).
 export const MAX_GALLONS = 40;
+// Gallons worked out from an amount or square feet (`tankEntry`) are not the ones picked, and only work out the other products.
+const mostGallons = (row) => (['amount', 'sqft'].includes(row.tankEntry) ? 1000 : MAX_GALLONS);
 
 const UNIT_SCALE = {
   liquid: { tsp: 1 / 6, fl_oz: 1, gal: 128 },
@@ -43,20 +45,24 @@ export function mixesOf(rows) {
   return [...mixes.values()];
 }
 
-/** The gallons the whole lawn takes at the mix's own carrier rate, to a tenth; null with no carrier or lawn size on file, or above MAX_GALLONS. */
-function lawnGallons(mix, lawnSqft) {
+/** The gallons an area takes at the mix's own carrier rate, as the row's own fields; null with no carrier or size on file, or above
+ * MAX_GALLONS. A whole lawn's is to a tenth. A typed patch's (`typed`) shows to a hundredth, and `patchGallons` keeps it unrounded for the
+ * dose: rounded water on a small patch would put down more than the rate. */
+function lawnGallons(mix, sqft, typed) {
+  const parts = typed ? 100 : 10;
   const carrier = mix.map((row) => Number(row.plannedCarrierGalPer1000)).find((gallons) => gallons > 0);
-  const gallons = Math.round((carrier * lawnSqft) / 100) / 10;
-  return gallons > 0 && gallons <= MAX_GALLONS ? gallons : null;
+  const gallons = Math.round((carrier * sqft * parts) / 1000) / parts;
+  return gallons > 0 && gallons <= mostGallons(mix[0]) ? { sprayedGallons: gallons, gallonsFigured: true, ...(typed && { patchGallons: (carrier * sqft) / 1000 }) } : null;
 }
 
-/** Each mix, and each other spot spray the technician added, nobody has set gallons for, at the gallons the whole lawn takes (owner 2026-12-26). What the technician picks or types stands. */
+/** Each mix, and each other spot spray the technician added, nobody has set gallons for, at the gallons the whole lawn takes (owner 2026-12-26), or the square feet typed for it (`treatedSqft`). `gallonsFigured` marks them. What the technician picks or types stands. */
 export function withLawnGallons(rows, lawnSqft) {
-  const byGallons = (row) => row.weedGroup || (row.added && !row.amountEntered && isGallonSpot(row));
-  const unset = (row) => byGallons(row) && !row.gallonsOther && !gallonsOf(row);
+  const byGallons = (row) => row.weedGroup || ((row.added || row.treatedSqft) && !row.amountEntered && isGallonSpot(row));
+  // Square feet or an amount that were entered and then cleared leave the gallons empty too (`tankEntry`), and a mix of its own has only its own.
+  const unset = (row) => byGallons(row) && !row.gallonsOther && !gallonsOf(row) && row.tankEntry !== 'mix' && !(row.tankEntry && !row.treatedSqft);
   return rows.map((row) => {
-    const gallons = unset(row) ? lawnGallons(row.weedGroup ? rows.filter((other) => other.weedGroup === row.weedGroup) : [row], lawnSqft) : null;
-    return gallons ? { ...row, sprayedGallons: gallons } : row;
+    const gallons = unset(row) ? lawnGallons(row.weedGroup ? rows.filter((other) => other.weedGroup === row.weedGroup) : [row], Number(row.treatedSqft) || lawnSqft, !!row.treatedSqft) : null;
+    return gallons ? { ...row, ...gallons } : row;
   });
 }
 
@@ -79,7 +85,7 @@ export const isGallonSpot = (row) => !!row.spotRule && !row.weedGroup && !!perGa
  * enters the amount). Dry products in grams, liquids in fluid ounces, or in the unit the technician picked; three decimals, as recorded.
  */
 export function gallonsDose(row) {
-  const gallons = gallonsOf(row);
+  const gallons = row.patchGallons || gallonsOf(row, mostGallons(row));
   const each = gallons && perGallonOf(row);
   if (!each) return null;
   const shown = row.unitPicked ? row.amountUnit : { weight: 'g', liquid: 'fl_oz' }[row.dimension];
@@ -100,7 +106,7 @@ function amountWords(row) {
 
 /** "0.0425 oz Celsius, 0.4 g Certainty, 0.32 fl oz surfactant per gallon": what goes in each gallon; '' with no program rate on file. */
 export function perGallonLine(rows) {
-  const each = rows.map((row) => ({ row, dose: gallonsDose({ ...row, unitPicked: false, sprayedGallons: 1 }) })).filter((item) => item.dose);
+  const each = rows.map((row) => ({ row, dose: gallonsDose({ ...row, unitPicked: false, sprayedGallons: 1, patchGallons: null }) })).filter((item) => item.dose);
   return each.length ? `${each.map(({ row, dose }) => amountWords({ ...row, unitPicked: false, totalAmount: dose.amount, amountUnit: dose.unit })).join(', ')} per gallon` : '';
 }
 

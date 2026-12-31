@@ -31,15 +31,31 @@ function buildRow({ constructionMaterial: walls, foundationType: base } = {}) {
   return text && { name: 'Built', facts: text[0].toUpperCase() + text.slice(1), problem: ['WOOD_FRAME', 'MIXED'].includes(walls) && 'Higher termite risk' };
 }
 
+// The most lawn the county records leave room for is known, and the photos read under a quarter of it: bare ground, a
+// yard planted since the photo, or a wrong read. A size someone typed or that is on file is not questioned.
+function littleLawnSeen({ profile, lawnSource }) {
+  const room = Number(profile?.countyTurfCeilingSf);
+  return lawnSource === 'estimate' && profile?.turfSource === 'vision' && room > 0 && Number(profile.estimatedTurfSf) < room / 4;
+}
+
+// The county has no size for a new home, so the lookup used the permit, a listing or nothing (owner 2026-12-30). Quiet once someone types a size.
+function newHomeSizeProblem({ form, profile }) {
+  const { basis, disagrees } = profile?.homeSizeChoice || {};
+  if (!basis || Number(form.homeSqFt || 0) !== Number(profile.homeSqFt || 0)) return null;
+  if (basis === 'ask') return 'No home size found. Ask for the builder\u2019s floor plan';
+  if (basis === 'listing') return 'Home size is from a listing. Check it';
+  return disagrees && 'Permit and web sizes differ. Check the home size';
+}
+
 // `number` and `options` are the two kinds of box. A box that no picked service reads is left out.
 function propertyRows(tool) {
   const { form } = tool;
   const unproven = tool.profile?.storiesSource === 'default' && !form._storiesEdited;
   return [
-    { name: 'Size', facts: sizes([form.homeSqFt, 'home'], [form.lotSqFt, 'lot']), problem: unproven && 'Check the stories', boxes: [
+    { name: 'Size', facts: sizes([form.homeSqFt, 'home'], [form.lotSqFt, 'lot']), problem: newHomeSizeProblem(tool) || (unproven && 'Check the stories'), boxes: [
       { field: 'homeSqFt', label: 'Home sq ft', number: true }, { field: 'lotSqFt', label: 'Lot sq ft', number: true }, { field: 'stories', label: 'Stories', number: true },
     ] },
-    { name: 'Yard', facts: sizes([tool.lawnSqFt, 'lawn'], [form.bedArea, 'beds']), boxes: [
+    { name: 'Yard', facts: sizes([tool.lawnSqFt, 'lawn'], [form.bedArea, 'beds']), problem: littleLawnSeen(tool) && 'Photos show little lawn. Check the yard', boxes: [
       { field: 'measuredTurfSf', label: ['Lawn sq ft', tool.lawnSource].filter(Boolean).join(', '), number: true, value: tool.lawnSqFt },
       { field: 'bedArea', label: 'Beds sq ft', number: true }, { field: 'palmCount', label: 'Palms', number: true },
       form.svcTs && !tool.commercial && { field: 'hedgeLinearFt', label: 'Hedge linear ft', number: true },
@@ -57,13 +73,25 @@ function propertyRows(tool) {
   ].filter(Boolean);
 }
 
-// The satellite pictures the lookup already took, the whole home first, then closer, then the street around it.
-function HomePictures({ satellite }) {
-  const urls = ['closeUrl', 'superCloseUrl', 'ultraCloseUrl', 'microCloseUrl', 'wideUrl'].map((key) => satellite?.[key]).filter(Boolean);
-  if (!urls.length) return null;
+// The county's newest photos come first and say when they were taken. Google's never do.
+function homePictures(satellite) {
+  const county = (satellite?.countyPhotos || []).map(({ url, flown }) => ({ url, taken: flown }));
+  const google = ['closeUrl', 'superCloseUrl', 'ultraCloseUrl', 'microCloseUrl', 'wideUrl'].map((key) => satellite?.[key]).filter(Boolean);
+  return [...county, ...google.map((url) => ({ url, taken: 'Google, no date' }))];
+}
+
+export function HomePictures({ satellite }) {
+  const [failed, setFailed] = useState([]);
+  const pictures = homePictures(satellite).filter(({ url }) => !failed.includes(url));
+  if (!pictures.length) return null;
   return (
-    <div role="group" aria-label="Satellite pictures" tabIndex={0} className="u-scroll-strip flex gap-2 u-focus-ring">
-      {urls.map((url, index) => <img key={url} src={url} alt={`The home from above, ${index + 1} of ${urls.length}`} className="aspect-square w-44 shrink-0 rounded-[14px] border-hairline border-[var(--border-default)] object-cover md:w-auto md:min-w-0 md:flex-1" />)}
+    <div role="group" aria-label="Pictures from above" tabIndex={0} className="u-scroll-strip flex gap-2 u-focus-ring">
+      {pictures.map(({ url, taken }, index) => (
+        <figure key={url} className="m-0 w-44 shrink-0 space-y-1">
+          <img src={url} alt={`The home from above, ${index + 1} of ${pictures.length}`} onError={() => setFailed((urls) => [...urls, url])} className="aspect-square w-full rounded-[14px] border-hairline border-[var(--border-default)] object-cover" />
+          <figcaption className="text-14 text-ink-secondary">{taken}</figcaption>
+        </figure>
+      ))}
     </div>
   );
 }

@@ -70,7 +70,7 @@ describe('lawn treatment-memory input reads report their failure', () => {
   });
 
   test('the product reads feed the set: service_products and catalog enrichment', () => {
-    expect(SOURCE).toMatch(/knex\('service_products'\)\.where\(joined\.productRows\)\.orderBy\('created_at'\)\.catch\(\(\) => \{ productsLoadFailed = true;/);
+    expect(SOURCE).toMatch(/knex\('service_products'\)\.where\(joined\.productRows\)\.orderBy\('created_at'\)\.then\(joined\.withoutLateLines\)\.then\(\(rows\) => withoutEstimatedAreas\(rows, service\.structured_notes\)\)\.catch\(\(\) => \{ productsLoadFailed = true;/);
     expect(SOURCE).toContain("if (productsLoadFailed) readFailures.add('service_products');");
     expect(SOURCE).toContain("if (products.catalogEnrichmentFailed) readFailures.add('catalog_enrichment');");
   });

@@ -2,7 +2,7 @@
 // READ-ONLY
 //
 // correction-loop-report.js — the correction loop's Monday brief, in the
-// terminal (owner 2026-10-02: the terminal is the cockpit; no Agents UI).
+// terminal. Fixes are also approved in Agents, Waiting (owner 2026-12-30).
 //
 //   railway run --service Postgres -- railway run --service waves-customer-portal \
 //     node ops/agents/correction-loop-report.js [--days=60] [--json]

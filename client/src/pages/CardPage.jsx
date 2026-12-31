@@ -241,7 +241,7 @@ function CardPageInner({ token }) {
             />
           </div>
           <img
-            src="/waves-logo.png"
+            src="/waves-logo-small.png"
             alt="Waves Pest Control"
             style={{ height: 54, width: 54, objectFit: 'contain', justifySelf: 'center', filter: 'drop-shadow(0 2px 6px rgba(1,16,28,0.35))' }}
           />

@@ -28,6 +28,7 @@ const CATALOG = [
   { id: 'iron', name: 'Chelated Iron Plus', category: 'micronutrient', tsFlags: {} },
   { id: 'palmfert', name: 'Palm Special 8-2-12', category: 'fertilizer', tsFlags: { npBlackout: true } },
   { id: 'oil', name: 'SuffOil-X', category: 'insecticide', default_rate_per_1000: 2, rate_unit: 'fl oz/gal', default_unit: 'fl oz/gal', tsFlags: { insectFamily: true, needsIracFrac: true } },
+  { id: 'bedfeed', name: 'LESCO 13-0-13 60% PolyPlus Landscape', category: 'fertilizer', formulation: 'granular', default_unit: 'lb', tsFlags: { npBlackout: false } },
 ];
 const VISIT = {
   id: 'svc-preview', customerId: 'cust-preview', propertyId: 'prop-preview', catalogServiceId: 'cat-ts',
@@ -45,7 +46,9 @@ const CONTEXT = {
     { productId: 'iron', method: 'foliar_spray' },
     { productId: 'palmfert', method: 'granular_broadcast' },
     { productId: 'oil', method: 'foliar_spray' },
+    { productId: 'bedfeed', method: 'granular_broadcast' },
   ],
+  bedSqft: 1200,
   lastVisit: { plantGroups: ['Palms', 'Shrubs'], areasTreated: ['Front landscape'], products: [] },
   warnings: [],
 };

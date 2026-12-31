@@ -15,6 +15,8 @@
 //   dryWarnOnly    the same dry time, read in the label audit of 2026-12-26 (owner: "these are only warnings for the
 //                  tech"). The spray check and the storm alert read it as dryBeforeRain; auto-dispatch
 //                  (dry-time.js) does not, so it never changes a visit's start time.
+//   barkDry        the dry time a label asks for its bark (trunk) sprays only (TriStar, owner 2026-12-30). The job does not say
+//                  how the product goes on, so the line names bark sprays and stays a caution. Auto-dispatch does not read it.
 //   waterIn        rain or irrigation after the application helps (granules, root-zone products). No
 //                  rain check.
 //   heat           a label temperature line (owner 2026-10-29, plan page "Spray Weather Warnings",
@@ -26,6 +28,10 @@
 //                  services that line is for (Cyper TC's line covers on-grade termite sprays only).
 //                  A label with a line for each use lists them, the stricter first: the first line
 //                  whose `services` match the visit (or that names none) applies.
+//   cold           a label's cold line: a caution when the start hour or the next one reads below `belowF`.
+//   wavesDry       the Waves rule for a weed killer sprayed on weeds that are up (owner 2026-10-09): 24 dry hours, whatever
+//                  shorter time its label gives. A warning only (owner 2026-12-30): auto-dispatch does not read it.
+//   wavesHeat      the Waves heat rule of a product (atrazine and Dismiss under 85°F): a caution at `underF` or above.
 //   heavyRain      Florida's fertilizer line "Do not apply if heavy rain is expected" (owner 2026-10-30):
 //                  the forecast gives no rain amount, so heavy rain is the start hour's forecast words
 //                  ("heavy rain", "thunderstorms") with its rain chance on the same tiers: a caution
@@ -39,6 +45,9 @@
 // Keys are products_catalog.epa_reg_number exactly as stored; NAMED_RULES (below) hold the products
 // that carry no EPA number.
 const DRY_4H = 'Avoid making applications when rainfall is expected before the product has sufficient time to dry (minimum 4 hours).';
+
+const WAVES_24H = Object.freeze({ hours: 24 });
+const WAVES_85F = Object.freeze({ underF: 85 });
 
 const LABEL_RAIN_RULES = Object.freeze({
   '53883-279': { product: 'Taurus SC', label: '053883-00279-20200617.pdf', duringRain: { page: 16, quote: 'Do not make treatments during times of precipitation.' } },
@@ -121,6 +130,7 @@ const LABEL_RAIN_RULES = Object.freeze({
     },
     dryBeforeRain: { hours: 4, page: 55, quote: 'This product is effective if no rainfall occurs within 3 hours, but best results are obtained with no rainfall or irrigation for at least 4 hours.' },
     wind: { mph: 15, page: 11, quote: 'Do not apply when wind speed exceeds 15 mph.' },
+    wavesDry: WAVES_24H,
   },
   // Read from the current Envu label (the catalog's label_url) on 2026-10-30; the PPLS copy is a 2022 Bayer label
   // with no wind line.
@@ -145,13 +155,15 @@ const LABEL_RAIN_RULES = Object.freeze({
       also: { page: 4, quote: 'Spot treatments to St. Augustinegrass turf at temperatures above 90 degrees may cause temporary growth regulation.' },
     },
     wind: { mph: 10, page: 8, quote: 'DO NOT apply when wind speeds exceed 10 miles per hour at the application site.' },
+    wavesDry: WAVES_24H,
   },
-  '81880-24': { product: 'Sedgehammer Plus', label: '081880-00024-20200828.pdf', dryBeforeRain: { hours: 4, page: 6, quote: 'Avoid applications when rainfall is forecasted to occur within 4 hours.' } },
+  '81880-24': { product: 'Sedgehammer Plus', label: '081880-00024-20200828.pdf', dryBeforeRain: { hours: 4, page: 6, quote: 'Avoid applications when rainfall is forecasted to occur within 4 hours.' }, wavesDry: WAVES_24H },
   '81880-1-10163': {
     product: 'Sedgehammer 75%',
     label: '081880-00001-20260901.pdf',
     dryBeforeRain: { hours: 4, page: 6, quote: 'Avoid applications when rainfall is forecasted to occur within 4 hours.' },
     wind: { mph: 10, page: 5, quote: 'DO NOT apply when wind speeds exceed 10 miles per hour at the application site.' },
+    wavesDry: WAVES_24H,
   },
   '53883-283': {
     product: 'D-Fense Dust',
@@ -178,6 +190,7 @@ const LABEL_RAIN_RULES = Object.freeze({
     },
     dryBeforeRain: { hours: 4, page: 25, quote: 'This product is effective if no rainfall occurs within 3 hours, but best results are obtained with no rainfall or irrigation for at least 4 hours.' },
     wind: { mph: 10, page: 6, quote: 'Do not apply when wind speeds exceed 10 miles per hour at the application site.' },
+    wavesDry: WAVES_24H,
   },
   // Read from the current Envu label (the catalog's label_url) on 2026-10-30; the PPLS copy is a 2010 FMC label
   // with no wind line.
@@ -198,8 +211,9 @@ const LABEL_RAIN_RULES = Object.freeze({
   // Pages of the EPA files read 2026-12-23. LESCO Bandit 2F is a listed name on the older Merit 2F registration.
   '432-1312': { product: 'LESCO Bandit 2F', label: '000432-01312-20161024.pdf', waterIn: { page: 8, quote: 'For optimum control, if rainfall does not occur within 24 hours after application, irrigate to move the active ingredient through the thatch.' } },
   '91234-58': { product: 'Defiance IGR', label: '091234-00058-20240809.pdf', wind: { mph: 15, page: 6, quote: 'Do not apply when wind speeds exceed 15 miles per hour at the application site.' } },
-  '89442-36': { product: 'Sulfentrazone 4SC Select', label: '089442-00036-20200707.pdf', wind: { mph: 10, page: 43, quote: 'To avoid drift, do not apply when wind speeds exceed 10 mph.' } },
+  '89442-36': { product: 'Sulfentrazone 4SC Select', label: '089442-00036-20200707.pdf', wind: { mph: 10, page: 43, quote: 'To avoid drift, do not apply when wind speeds exceed 10 mph.' }, wavesDry: WAVES_24H, wavesHeat: WAVES_85F },
   '53883-379': { product: 'Quali-Pro Prodiamine 4L', label: '053883-00379-20220531.pdf', waterIn: { page: 6, quote: 'Weed control is most effective when Quali-Pro Prodiamine 4L is activated by at least 0.5 inches of rainfall or irrigation or shallow incorporation (1 to 2 inches for non-turf applications) before weed seeds germinate and within 14 days following application.' } },
+  '100-1139-10404': { product: 'LESCO Stonewall 4FL (Barricade 4FL label)', label: '000100-01139-20240221.pdf', waterIn: { page: 14, quote: 'For optimum weed control, Barricade 4FL should be activated by at least 0.5 inch of rainfall or irrigation before weed seeds germinate and within 14 days following application.' } },
   '10404-122': { product: 'LESCO Stonewall 4L Herbicide', label: '010404-00122-20210617.pdf', waterIn: { page: 8, quote: 'For optimum weed control, this product should be activated by at least 0.5 inch of rainfall or irrigation before weed seeds germinate and within 14 days following application.' } },
   '53883-371': { product: 'Quali-Pro Abamectin 0.15 EC', label: '053883-00371-20251008.pdf', wind: { mph: 15, page: 5, quote: 'Do not apply when wind speeds exceed 15 miles per hour at the application site.' } },
   '100-1323': { product: 'Heritage G', label: '000100-01323-20251117.pdf', waterIn: { page: 12, quote: 'Irrigate with at least 0.5 inches water within 24 hours after application if rainfall is not expected.' } },
@@ -249,17 +263,20 @@ const LABEL_RAIN_RULES = Object.freeze({
     product: 'Certainty',
     label: '059639-00226-20241107.pdf',
     wind: { mph: 10, page: 20, quote: 'Do not apply when wind speeds exceed 10 miles per hour at the application site.' },
+    wavesDry: WAVES_24H,
   },
   '101563-315': {
     product: 'Dismiss NXT',
     label: '101563-00315-20260401.pdf',
     dryWarnOnly: { hours: 24, page: 7, quote: 'Best weed control results will be obtained when no rainfall or irrigation occurs within 24 hours after application.' },
     wind: { mph: 10, page: 9, quote: 'Applicators must only spray when wind speed is 10 miles per hour or less.' },
+    wavesHeat: WAVES_85F,
   },
   '279-3295': {
     product: 'Dismiss',
     label: '000279-03295-20240718.pdf',
     wind: { mph: 10, page: 9, quote: 'Applicators may spray only when wind speed is between 3 and 10 mph.' },
+    wavesDry: WAVES_24H, wavesHeat: WAVES_85F,
   },
   '7969-272': {
     product: 'Drive XLR8',
@@ -271,11 +288,13 @@ const LABEL_RAIN_RULES = Object.freeze({
     product: 'Recognition',
     label: '000100-01658-20240216.pdf',
     wind: { mph: 10, page: 21, quote: 'DO NOT apply when wind speeds exceed 10 miles per hour at the application site.' },
+    wavesDry: WAVES_24H,
   },
   '2217-1031': {
     product: 'SpeedZone Southern',
     label: '002217-01031-20240809.pdf',
     wind: { mph: 10, page: 8, quote: 'Do not apply when wind speeds exceed 10 miles per hour at the application site.' },
+    wavesDry: WAVES_24H,
   },
   '10404-43': {
     product: 'LESCO Three-Way',
@@ -283,16 +302,19 @@ const LABEL_RAIN_RULES = Object.freeze({
     dryWarnOnly: { hours: 4, page: 7, quote: 'do not apply if rain is expected within 4 hours after the application' },
     heat: { aboveF: 90, page: 7, quote: 'Avoid broadcast applications when air temperature exceeds 90°F.', text: 'no broadcast spraying above 90°F', action: 'Spot spray only, or come back in a cooler hour.' },
     wind: { mph: 15, page: 6, quote: 'Do not apply when wind species exceed 15 miles per hour at the application site.' },
+    wavesDry: WAVES_24H,
   },
   '100-1084': {
     product: 'Fusilade II',
     label: '000100-01084-20260715.pdf',
     wind: { mph: 15, page: 14, quote: 'Do not apply when wind speeds exceed 15 miles per hour at the application site.' },
+    wavesDry: WAVES_24H,
   },
   '91234-309': {
     product: 'Vendra II',
     label: '091234-00309-20250324.pdf',
     wind: { mph: 15, page: 9, quote: 'Do not apply when wind speeds exceed 15 mph at the application site.' },
+    wavesDry: WAVES_24H,
   },
   '91234-75': {
     product: 'Torocity',
@@ -333,6 +355,7 @@ const LABEL_RAIN_RULES = Object.freeze({
       { mph: 10, services: /\bmosquito/i, page: 7, quote: 'Do not apply when wind speed exceeds 10 mph' },
     ],
   },
+  '53883-310': { product: 'Quali-Pro Chlorothalonil 720 SFT', label: '053883-00310-20240306.pdf', wind: { mph: 10, page: 8, quote: 'Do not apply when wind speeds exceed 10 miles per hour at the application site.' } },
   '53883-389': {
     product: 'Cyzmic CS',
     label: '053883-00389-20260731.pdf',
@@ -448,6 +471,54 @@ const LABEL_RAIN_RULES = Object.freeze({
     label: '000100-01483-20191219.pdf',
     duringRain: { page: 6, quote: 'allow grass that is wet with dew, rainfall or irrigation to dry before application.', text: 'put it on dry grass' },
   },
+  // Label audit 2026-12-30: the EPA files of the products that had no rule. A ground-boom wind line is read for our sprayers too.
+  '19713-11': {
+    product: 'Atrazine 4L',
+    label: '019713-00011-20260211.pdf',
+    dryWarnOnly: { hours: 48, page: 18, quote: 'Rain or watering within 2 to 3 days of application may decrease the effectiveness on emerged weeds.' },
+    wind: { mph: 10, page: 6, quote: 'Do not apply when wind speeds exceed 10 mph at the application site.' },
+    wavesHeat: WAVES_85F,
+  },
+  '53883-430': {
+    product: 'QP MSM 60DF',
+    label: '053883-00430-20210108.pdf',
+    dryWarnOnly: { hours: 48, page: 4, quote: 'Runoff of this product will be greatly reduced by avoiding applications when rainfall or irrigation is expected to occur within 48 hours.' },
+    wind: { mph: 10, page: 6, quote: 'DO NOT apply when wind speeds exceed 10 miles per hour at the application site.' },
+  },
+  '91234-120': { product: 'Atticus Sertay', label: '091234-00120-20251017.pdf', wind: { mph: 10, page: 10, quote: 'Do not apply when wind speeds exceed 10 miles per hour at the application site.' }, wavesDry: WAVES_24H },
+  '2217-996': {
+    product: 'Avenue South',
+    label: '002217-00996-20231025.pdf',
+    cold: { belowF: 50, page: 12, quote: 'Do not broadcast apply this product to St. Augustinegrass when ambient temperatures are below 50°F.', text: 'no broadcast spraying on St. Augustine below 50°F' },
+    wind: { mph: 10, page: 9, quote: 'Applicators may spray only when wind speed is between 3 and 10 mph.' },
+    wavesDry: WAVES_24H,
+  },
+  '101563-365': { product: 'Xonerate 2SC', label: '000279-03621-20220106.pdf', wind: { mph: 15, page: 7, quote: 'Do not apply when wind speeds exceed 15 mph at the application site.' }, wavesDry: WAVES_24H },
+  '101563-207': {
+    product: 'Specticle FLO',
+    label: '000432-01608-20200831.pdf',
+    wind: { mph: 10, page: 4, quote: 'Do not spray near sensitive plants if wind is gusty, below 2 mph, or in excess of 10 mph and moving in the direction of adjacent areas of sensitive crops or plants.', text: 'no spraying toward plants above 10 mph' },
+  },
+  '2217-937': { product: 'Zylam', label: '002217-00937-20191223.pdf', wind: { mph: 10, page: 9, quote: 'Do not apply when wind velocity exceeds 10 mph.' } },
+  '53883-343': { product: 'Strobe 50WG', label: '053883-00343-20140624.pdf', wind: { mph: 15, page: 8, quote: 'Do not apply when winds are greater than 10-15 mph to avoid drift or wind skips.' } },
+  '53883-363': { product: 'Quali-Pro PPZ 14.3', label: '053883-00363-20230822.pdf', wind: { mph: 15, page: 6, quote: 'DO NOT apply at wind speeds greater than 15 mph.' } },
+  '100-1543': { product: 'Mainspring GNL', label: '000100-01543-20230927.pdf', wind: { mph: 15, page: 10, quote: 'DO NOT apply when wind speeds exceed 15 mph at the application site.' } },
+  '100-1534': {
+    product: 'Velista',
+    label: '000100-01534-20240418.pdf',
+    dryWarnOnly: { hours: 48, page: 5, quote: 'Runoff of this product will be reduced by avoiding applications when rainfall is forecasted to occur within 48 hours.' },
+  },
+  // Its 10 mph line is for aircraft only, so it is not a wind line here.
+  '8033-106': {
+    product: 'TriStar 8.5 SL',
+    label: '008033-00106-20241210.pdf',
+    barkDry: { hours: 12, page: 13, quote: 'Do not apply to wet bark, or during rainfall, or if rain is expected within 12 hours after application.' },
+  },
+  '2724-496': {
+    product: 'Extinguish Plus',
+    label: '002724-00496-20240313.pdf',
+    dryWarnOnly: { hours: 24, page: 6, quote: 'Avoid making applications if it is likely to rain within 24 hours of application' },
+  },
 });
 
 // Fertilizers carry no EPA registration (the catalog stores 'N/A'), so these rules match the catalog name. Read from
@@ -491,6 +562,7 @@ const SAME_REGISTRATION = Object.freeze({
   '432-1514': '101563-143', // Suspend PolyZone
   '432-1591': '101563-196', // Tetrino
   '279-3612': '101563-363', // Scion
+  '8033-106-1001': '8033-106', // TriStar 8.5 SL, the number on the Cleary jug and in the catalog
   '101563-36': '432-1217', // Topchoice: Envu's 101563-36 label prints the same wind sentence
 });
 

@@ -12,7 +12,7 @@ const {
 } = require('./write-gates');
 const { threadsEnabled } = require('./threads');
 const { mergeCustomersEnabled, deleteDuplicateCustomerEnabled } = require('./customer-lifecycle-tools');
-const { gateEnvValue, ibLabelPhotoLive, ibAcceptEstimateLive, ibBookPlanVisitsLive, ibQuickMoveLive, ibSendEstimateLive, ibLeadConvertLive, ibRecordPaymentLive, ibVoidInvoiceLive, ibRefundPaymentLive, ibChargeSavedCardLive, ibApplyCreditLive, ibInvoiceAmountsLive, ibPayoutsLive, ibStaffLoginsLive, ibStoreOrdersLive, ibNewsletterHoldLive, ibBlogPublishLive, ibSocialPostLive, ibEnRouteLive, ibSplitVisitLive, ibCompleteVisitLive, ibPlaceCallLive, ibSendContractLive, ibNewContractLive, ibEnterExpenseLive, ibPrepaySwitchLive, ibScheduleSmsLive, ibInvoiceEditsLive, ibInvoiceRemindersLive, ibPaymentPlanLive, ibComposeEmailLive, ibSetBillToLive, ibUnblockSenderLive, ibAgentReviewDraftsLive } = require('../../config/feature-gates');
+const { gateEnvValue, ibAddVisitServiceLive, ibLabelPhotoLive, ibAcceptEstimateLive, ibBookPlanVisitsLive, ibQuickMoveLive, ibSendEstimateLive, ibLeadConvertLive, ibRecordPaymentLive, ibVoidInvoiceLive, ibRefundPaymentLive, ibChargeSavedCardLive, ibApplyCreditLive, ibInvoiceAmountsLive, ibPayoutsLive, ibStaffLoginsLive, ibStoreOrdersLive, ibNewsletterHoldLive, ibBlogPublishLive, ibSocialPostLive, ibEnRouteLive, ibSplitVisitLive, ibCompleteVisitLive, ibPlaceCallLive, ibSendContractLive, ibNewContractLive, ibEnterExpenseLive, ibPrepaySwitchLive, ibScheduleSmsLive, ibInvoiceEditsLive, ibInvoiceRemindersLive, ibPaymentPlanLive, ibComposeEmailLive, ibSetBillToLive, ibUnblockSenderLive, ibAgentReviewDraftsLive } = require('../../config/feature-gates');
 const { invoiceActionsLive } = require('./invoice-action-tools');
 const { repriceVisitsLive } = require('./reprice-visits-tools');
 const { adminReadLive, ADMIN_READ_FIND_TOOL, ADMIN_READ_DATA_TOOL } = require('./admin-read-tools');
@@ -96,6 +96,7 @@ const MODULES = [
   ['en-route-tools', 'EN_ROUTE_TOOLS', 'executeEnRouteTool'],
   ['shelf-count-tools', 'SHELF_COUNT_TOOLS', 'executeShelfCountTool'],
   ['split-visit-tools', 'SPLIT_VISIT_TOOLS', 'executeSplitVisitTool'],
+  ['add-visit-service-tools', 'ADD_VISIT_SERVICE_TOOLS', 'executeAddVisitServiceTool'],
   ['photo-label-tools', 'PHOTO_LABEL_TOOLS', 'executePhotoLabelTool'],
   ['complete-visit-tools', 'COMPLETE_VISIT_TOOLS', 'executeCompleteVisitTool'],
   ['place-call-tools', 'PLACE_CALL_TOOLS', 'executePlaceCallTool'],
@@ -104,6 +105,7 @@ const MODULES = [
   ['enter-expense-tools', 'ENTER_EXPENSE_TOOLS', 'executeEnterExpenseTool'],
   ['house-note-tools', 'HOUSE_NOTE_TOOLS', 'executeHouseNoteTool'],
   ['customer-decision-tools', 'CUSTOMER_DECISION_TOOLS', 'executeCustomerDecisionTool'],
+  ['learned-price-tools', 'LEARNED_PRICE_TOOLS', 'executeLearnedPriceTool'],
   ['staff-document-draft-tools', 'STAFF_DOCUMENT_DRAFT_TOOLS', 'executeStaffDocumentDraftTool'],
   ['prepay-switch-tools', 'PREPAY_SWITCH_TOOLS', 'executePrepaySwitchTool'],
   ['schedule-sms-tools', 'SCHEDULE_SMS_TOOLS', 'executeScheduleSmsTool'],
@@ -124,6 +126,7 @@ const MODULES = [
   ['admin-read-tools', 'ADMIN_READ_TOOLS', 'executeAdminReadTool'],
   ['admin-write-tools', 'ADMIN_WRITE_TOOLS', 'executeAdminWriteTool'],
   ['address-tools', 'ADDRESS_TOOLS', 'executeAddressTool'],
+  ['outside-account-tools', 'OUTSIDE_ACCOUNT_TOOLS', 'executeOutsideAccountTool'],
   ['field-dev-notes-tools', 'FIELD_DEV_NOTES_TOOLS', 'executeFieldDevNotesTool'],
 ];
 
@@ -225,6 +228,7 @@ const GATED_ACTIONS = {
   schedule_sms: () => ibScheduleSmsLive(),
   mark_en_route: () => ibEnRouteLive(),
   split_visit: () => ibSplitVisitLive(),
+  add_visit_service: () => ibAddVisitServiceLive(),
   label_visit_photo: () => ibLabelPhotoLive(),
   complete_visit: () => ibCompleteVisitLive(),
   place_call: () => ibPlaceCallLive(),
@@ -265,9 +269,11 @@ const GATED_ACTIONS = {
   propose_admin_edit: () => adminWriteLive(),
   save_field_dev_note: () => gateEnvValue('GATE_IB_PLATFORM'),
   remember_customer_decision: () => gateEnvValue('GATE_IB_PLATFORM'),
+  set_learned_price: () => gateEnvValue('GATE_IB_PLATFORM') && require('../learned-prices').live(),
   list_field_dev_notes: () => gateEnvValue('GATE_IB_PLATFORM'),
   read_staff_document: () => gateEnvValue('GATE_IB_PLATFORM') && gateEnvValue('GATE_CONTROLLED_STAFF_DOCUMENTS'),
   draft_staff_document: () => gateEnvValue('GATE_IB_PLATFORM') && gateEnvValue('GATE_CONTROLLED_STAFF_DOCUMENTS'),
+  issue_staff_document: () => gateEnvValue('GATE_IB_PLATFORM') && gateEnvValue('GATE_CONTROLLED_STAFF_DOCUMENTS'),
   // Per person (the dashboard-ai-charts feature), so the route says it for each question (chart-tools.js request()).
   make_chart: scope => scope.charts === true,
 };
@@ -422,8 +428,10 @@ const EVERY_PAGE_TOOL_NAMES = Object.freeze([
 // emails and texts) ride the pages that write those; Communications has them
 // by domain. Not every page: the Estimates list stays under 40 tools.
 const QUICK_LINKS = 'search_quick_links';
+// Schedule actions said while looking at a customer (owner 2026-10-07 re-price, 2026-11-05 prepay switch, 2026-12-30 add a service).
+const VISIT_PRICE_TOOLS = ['reprice_future_visits', 'switch_visit_to_annual_prepay', 'add_visit_service'];
 const PAGE_EXTRA_TOOL_NAMES = Object.freeze({
-  customers: ['accept_estimate', 'book_plan_visits', 'send_estimate', QUICK_LINKS], dashboard: ['accept_estimate', 'book_plan_visits', 'send_estimate', QUICK_LINKS],
+  customers: ['accept_estimate', 'book_plan_visits', 'send_estimate', QUICK_LINKS, ...VISIT_PRICE_TOOLS], dashboard: ['accept_estimate', 'book_plan_visits', 'send_estimate', QUICK_LINKS, ...VISIT_PRICE_TOOLS],
   schedule: [QUICK_LINKS, 'get_product_info'], dispatch: [QUICK_LINKS, 'get_product_info'], procurement: ['get_product_info'], seo: [QUICK_LINKS], blog: [QUICK_LINKS],
   email: [QUICK_LINKS], reviews: [QUICK_LINKS], leads: [QUICK_LINKS],
 });
@@ -445,10 +453,6 @@ function pageTools(context, scope) {
   if (context === 'revenue' || context === 'dashboard') for (const name of ['send_invoice', 'record_payment', 'create_invoice', 'edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice']) common.add(name);
   // The bell's Explain button. Typed questions find the tool by discovery, so no page carries it all the time.
   if (scope?.pageData?.alert_id) common.add('explain_alert');
-  // reprice_future_visits (domain schedule) also rides the Customers page and dashboard (owner 2026-10-07).
-  if (context === 'customers' || context === 'dashboard') common.add('reprice_future_visits');
-  // switch_visit_to_annual_prepay (domain schedule) also rides the Customers page and dashboard (owner 2026-11-05).
-  if (context === 'customers' || context === 'dashboard') common.add('switch_visit_to_annual_prepay');
   return [...actions.values()]
     .filter(a => allowed(a, { ...scope, context }) && a.approval !== 'confirmed_endpoint' && (context === 'agent_estimate' || common.has(a.id) || a.domain === domain))
     .map(a => a.definition);

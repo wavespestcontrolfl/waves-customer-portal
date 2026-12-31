@@ -22,9 +22,12 @@ const { callButtons } = require('./alert-call-button');
 const { CHECK_KINDS } = require('./attention-bell-checks');
 const { DISPATCH_ALERT_KINDS } = require('./dispatch-alert-bell-kinds');
 const { DUPLICATE_KINDS } = require('./duplicate-bell-kinds');
+const { TRUCK_KINDS, loadLowTrucks } = require('./truck-bell-kinds');
 const { STUCK_MESSAGE_KINDS } = require('./stuck-message-bell-kinds');
 const { PAYER_UNCONFIRMED_KIND } = require('./booking-payer');
+const { PAYER_NOT_TOLD_KIND } = require('./payer-visit-notice');
 const { FAILING_CODE_KIND } = require('./gate-code-results');
+const { SITEONE_READY_KIND } = require('./procurement/siteone-ready');
 const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
 const { quoteCustomerLeftSql } = require('./customer-stages');
 const { etDateString, addETDays, dateOnlyString } = require('../utils/datetime-et');
@@ -252,11 +255,13 @@ async function loadLowStock() {
     const need = needed.get(String(row.id));
     return Boolean(need) && (need.inventoryUnit !== row.inventory_unit || Number(row.inventory_on_hand) < Number(need.committedDemand));
   };
-  return rows.filter(stillLow).map((row) => productItem(row, {
+  const low = rows.filter(stillLow);
+  const company = low.map((row) => productItem(row, {
     templates: [(name) => `${name} is running low`],
     why: `${Number(row.inventory_on_hand)} ${String(row.inventory_unit || '').replace(/_/g, ' ')} left`.replace(/\s+/g, ' '),
     link: '/admin/inventory?tab=forecast', doneWhen: 'restocked',
   }));
+  return [...company, ...await loadLowTrucks(new Set(low.map(({ id }) => id)))];
 }
 
 async function loadUnitMissing() {
@@ -359,8 +364,8 @@ const KINDS = [
   { prefix: 'invoice-unsent:', category: 'billing', load: loadUnsentInvoices, backlog: true, done: 'Invoice was sent, scheduled again or closed',
     group: { area: 'Billing', action: (n) => `${plural(n, 'more invoice', 'more invoices')} did not send`, link: '/admin/invoices' } },
   { prefix: PROMO_CHARGE_BLOCKED_PREFIX, category: 'billing', raises: false, settled: promoChargesUnblocked },
-  // The nightly stale-visit sweep counts the older ones.
-  { prefix: 'visit-overdue:', category: 'schedule', load: loadOverdueVisits, backlog: true, done: 'Visit was closed or moved, or its stop has another alert' },
+  { prefix: 'visit-overdue:', category: 'schedule', load: loadOverdueVisits, backlog: true, done: 'Visit was closed or moved, or its stop has another alert',
+    group: { area: 'Schedule', action: (n) => `${plural(n, 'more visit is', 'more visits are')} overdue`, link: '/admin/dispatch?tab=schedule&view=follow-ups' } },
   { prefix: 'stock-low:', category: 'inventory', load: loadLowStock, backlog: true, done: 'Back in stock',
     group: { area: 'Inventory', action: (n) => `${plural(n, 'more product is', 'more products are')} running low`, link: '/admin/inventory?tab=forecast' } },
   { prefix: 'stock-unit:', category: 'inventory', load: loadUnitMissing, backlog: true, done: 'Unit was set',
@@ -372,9 +377,12 @@ const KINDS = [
   // Rare, and each one is money not being collected: always by name, so no backlog.
   { prefix: 'bank-approval-ended:', category: 'billing', load: loadEndedBankApprovals, done: 'Auto Pay was switched on or off since, or they are no longer a customer' },
   FAILING_CODE_KIND,
+  SITEONE_READY_KIND,
   PAYER_UNCONFIRMED_KIND,
+  PAYER_NOT_TOLD_KIND,
   ...DISPATCH_ALERT_KINDS,
   ...DUPLICATE_KINDS,
+  ...TRUCK_KINDS,
   ...STUCK_MESSAGE_KINDS,
   ...CHECK_KINDS,
 ];

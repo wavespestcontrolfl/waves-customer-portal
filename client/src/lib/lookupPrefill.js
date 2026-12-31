@@ -98,8 +98,8 @@ export function subdivisionMedianPrefillSqFt(enrichedProfile) {
  * (stamp withheld by the server) and an object; only an object with a
  * positive conditionedSqft yields a value. Same rules as the median helper:
  * an unconfirmed address yields nothing, and the record's own homeSqFt wins
- * unless it equals the prefill (a reopened saved estimate stores the prefill
- * as homeSqFt). Returns a positive integer or null.
+ * unless it equals the prefill (the server put the permit's size there in
+ * place of a web size, or a reopened saved estimate stores it). Returns a positive integer or null.
  */
 export function permitPlanPrefillSqFt(enrichedProfile) {
   if (!enrichedProfile) return null;
@@ -144,7 +144,7 @@ export function lookupLotIsUnitParcel(profile) {
 // and its provenance markers, hardscape %, bed area) plus the lot-derived
 // stale-imagery turf preview.
 const UNIT_PARCEL_AREA_READS = [
-  "estimatedTurfSf", "turfSource", "turfCappedToParcel", "turfFallbackPreviewSf",
+  "estimatedTurfSf", "turfSource", "turfCappedToParcel", "turfFallbackPreviewSf", "countyPhotoLawn",
   "imperviousSurfacePercent", "imperviosSurfacePercent",
   "estimatedBedAreaSf", "estimatedBedAreaPercent", "bedAreaSource",
   // The building's hedge line is a parcel-wide read too (Codex #6398 r5).

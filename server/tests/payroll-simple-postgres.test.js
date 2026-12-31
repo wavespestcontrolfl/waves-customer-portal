@@ -223,8 +223,10 @@ postgres('payroll SIMPLE IRA elections and pay runs', () => {
       });
       expect(early.status).toBe(400);
       expect(early.body.error).toMatch(/plan starts/);
-      // Neither applies today, so the Payroll tab shows no election yet.
-      const rows = (await api('GET', '/technicians')).body.technicians;
+      // Neither applies before the plan starts, so the Payroll tab shows no election yet. Only Date is held.
+      jest.useFakeTimers({ now: new Date('2026-12-30T17:00:00Z'), doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'performance', 'hrtime'] });
+      let rows;
+      try { rows = (await api('GET', '/technicians')).body.technicians; } finally { jest.useRealTimers(); }
       expect(rows.find((t) => t.id === id).currentSimple).toBeNull();
       const listed = await api('GET', `/technicians/${id}/simple-ira`);
       expect(listed.body.elections.map((e) => e.effectiveOn)).toEqual(['2027-01-04', '2027-01-01']);

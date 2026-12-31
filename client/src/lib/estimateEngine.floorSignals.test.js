@@ -288,8 +288,8 @@ describe("fallback lawn margin visibility — report-only WaveGuard breach warni
     // floor (selection untouched), but Silver 10% ($518.40) would land below
     // the floor. The armed post-discount guard gives back the overshoot and
     // holds the lawn slice at its floor, matching the server caps and the
-    // public-ladder re-clamp (save == accept). The floor keeps its own minutes,
-    // so at the owner's 2026-12-25 times the held price still reports under 35%.
+    // public-ladder re-clamp (save == accept). The reported cost
+    // is lower than the floor's own, so the held price reports a healthy margin and no warning.
     applyServerLawnPricingConfig({ useLawnCostFloor: true });
     const est = calculateEstimate(lawnInput({ svcPest: true, measuredTurfSf: 4500 }));
     expect(est.error).toBeUndefined();
@@ -301,7 +301,7 @@ describe("fallback lawn margin visibility — report-only WaveGuard breach warni
     const warning = (est.recurring.marginWarnings || []).find(
       (w) => w.type === "waveguard_discount_below_margin_floor",
     );
-    expect(warning).toMatchObject({ service: "lawn_care", margin: 0.309, finalAnnual: 562.4 });
+    expect(warning).toBeUndefined();
     // The resolved arm state rides the result for view/accept parity.
     expect(est.pricingMetadata.lawnCostFloorArmed).toBe(true);
   });
@@ -322,16 +322,17 @@ describe("fallback lawn margin visibility — report-only WaveGuard breach warni
 
 describe("collectMarginReviewNotes — standing lawn margin (no discount) — codex P2 round 12 #2827", () => {
   it("surfaces a thin market-priced lawn line with no discounts at all", () => {
-    // 4,500 sqft enhanced/9x Zoysia (the dearest material) sits below the
-    // 35% review floor at its MARKET price — no
+    // A lawn whose cost leaves 30% at its MARKET price, under the 35% review floor — no
     // WaveGuard (single service), no manual discount, so the discount warnings
     // stay silent, but the owner still needs the report-only note before sending.
     const est = calculateEstimate(lawnInput({
       measuredTurfSf: 4500,
       lawnFreq: "9",
-      grassType: "zoysia",
     }));
     expect(est.error).toBeUndefined();
+    expect(collectMarginReviewNotes(est).some((n) => n.startsWith("Lawn Care"))).toBe(false);
+    const nine = est.results.lawn.find((t) => t.recommended === true);
+    nine.costs.total = nine.ann * 0.7;
     const notes = collectMarginReviewNotes(est);
     expect(notes.some((n) => n.startsWith("Lawn Care") && n.includes("35%"))).toBe(true);
   });

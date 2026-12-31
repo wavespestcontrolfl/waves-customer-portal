@@ -1448,8 +1448,8 @@ describe('unverified chemical add-on billing hold (P0-1)', () => {
     expect(source).toContain('StripeService.confirmInvoicePayment(heldInv.id, heldInv.stripe_payment_intent_id, {');
     expect(source).toContain('allowChemicalReviewReconcile: true');
     // P2 (GitHub r2): resolved area add-on rows are exempt from transactional 400 area_sqft_required so warn-never-block holds end to end.
-    expect(source).toContain('const isResolvedAreaAddOnRow = Boolean(addOnTags?.get?.(areaAddOnGovernedRate.productRowKey(p)));');
-    expect(source).toContain('&& !isResolvedAreaAddOnRow');
+    expect(source).toContain('const isAddOnRow = Boolean(ctx.addOnTags?.get?.(areaAddOnGovernedRate.productRowKey(p)));');
+    expect(source).toContain('if (!isAddOnRow && requiresSqftForReportApplication(');
     // P1 (GitHub r2): grouped packet records phase stamps existing unpaid member invoices and pauses active reminders.
     const { _test: packetBillingTest } = require('../services/visit-completion-invoice');
     const invoiceUpdates = [];

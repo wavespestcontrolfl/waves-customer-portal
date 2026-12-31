@@ -151,7 +151,7 @@ describe("AgentActivityTab", () => {
       });
       renderTab();
       fireEvent.click((await screen.findAllByRole("button", { name: "Done" }))[0]);
-      expect(await screen.findByText("That item changed — the feed was refreshed.")).toBeInTheDocument();
+      expect(await screen.findByText("That item changed. The feed was refreshed.")).toBeInTheDocument();
       await waitFor(() => expect(adminFetch.mock.calls.filter(([p]) => p.startsWith("/admin/agents/activity")).length).toBe(2));
     });
 

@@ -20,6 +20,7 @@ const ENV_BEFORE = { GATE_ADMIN_BELL_POLICY: process.env.GATE_ADMIN_BELL_POLICY,
 process.env.GATE_ADMIN_BELL_POLICY = 'true';
 process.env.GATE_CALL_COMMITMENTS = 'true';
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;
@@ -79,7 +80,7 @@ maybeDescribe('caller callback late bell (live Postgres)', () => {
   async function freshPhone() {
     const { phoneWhereAny } = require('../services/call-commitments');
     for (let tries = 0; tries < 500; tries += 1) {
-      const phone = `+1941555${1000 + Math.floor(Math.random() * 9000)}`;
+      const phone = testPhone();
       if (usedPhones.has(phone)) continue;
       const rows = await Promise.all([
         ...['call_log', 'sms_log'].map((table) => db(table).where((b) => {

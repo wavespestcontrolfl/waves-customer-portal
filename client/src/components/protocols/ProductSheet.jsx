@@ -65,8 +65,8 @@ function LabelFacts({ id }) {
     {error && <ActionFeedback error onRetry={retry}>{data ? "Safety is not up to date." : "Could not load Safety. Check the label."}</ActionFeedback>}
     <SheetRows title="Safety" lines={[
       facts.burnOrSiteWarning,
-      facts.restrictedUse && "Restricted Use Pesticide (RUP) — check license and label before applying.",
-      facts.techSelectable === false && "Office only — hidden from residential technician pickers.",
+      facts.restrictedUse && "Restricted Use Pesticide (RUP). Check license and label before applying.",
+      facts.techSelectable === false && "Office only, hidden from residential technician pickers.",
       facts.signalWord && `Signal word: ${facts.signalWord}`,
       facts.reentry,
       facts.reiHours && `Re-entry: ${counted(facts.reiHours, "hours")}`,

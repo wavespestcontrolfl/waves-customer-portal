@@ -1034,7 +1034,7 @@ async function settleCommitmentsForDoneAlert(conn, notificationId, { reviewedBy 
   return settled;
 }
 
-async function applySmsCommitmentUpdate(conn, id, { customerId, action, note, reviewedBy }) {
+async function applySmsCommitmentUpdate(conn, id, { customerId, action, note, reviewedBy, ending = null }) {
   if (!['fulfill', 'dismiss'].includes(action)) throw Object.assign(new Error('SMS follow-up supports Mark done or Dismiss'), { status: 400 });
   if (note !== undefined && typeof note !== 'string') throw Object.assign(new Error('note must be text'), { status: 400 });
   return conn.transaction(async (trx) => {
@@ -1054,7 +1054,7 @@ async function applySmsCommitmentUpdate(conn, id, { customerId, action, note, re
     const sourceId = await lockCommitmentSource(trx, initial, id, customerId);
     await assertCommitmentOpen(trx, initial, id, sourceId);
     const { applyHumanUpdate } = require('./call-commitments');
-    const updated = await applyHumanUpdate(trx, id, { action, note, reviewedBy });
+    const updated = await applyHumanUpdate(trx, id, { action, note, reviewedBy, ending });
     // Staff tokens resolve to technicians rows, including the admin role.
     await recordAuditEvent({ trx, critical: true, actor_type: 'technician', actor_id: reviewedBy,
       action: `${initial.sms_log_id ? 'sms' : 'email'}.commitment.${action}`, resource_type: 'call_commitment', resource_id: id,

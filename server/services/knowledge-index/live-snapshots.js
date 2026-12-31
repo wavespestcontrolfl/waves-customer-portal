@@ -186,7 +186,7 @@ function formatPricingEngineContent(constants) {
     '',
     '**Lawn Care Pricing**',
     `Version: ${LAWN_PRICING_V2?.pricingVersion || 'LAWN_PRICING_V2'} — market bracket table (turf sqft × tier), DB-authoritative via lawn_pricing_brackets`,
-    'One lawn price (new quotes): a St. Augustine, Bermuda or Zoysia plan prices from the St. Augustine rows; Bahia keeps its own rows. A quote made before the rule keeps the rows of its own grass. Grass type still picks the program and the products.',
+    'One lawn price (new quotes): a St. Augustine, Bermuda, Zoysia or Bahia plan prices from the St. Augustine rows. A quote made before the rule keeps the rows of its own grass. Grass type still picks the program and the products.',
     `Tiers: ${Object.values(LAWN_TIERS || {}).map((t) => `${t.label}${t.hidden ? ' (retired/hidden)' : ''}`).join(' | ')}`,
     ...lawnTrackKnowledgeLines(),
     'Turf area: fixed hardscape (800sf base + 3% excess) + complexity scoring + smoothed turf factor',

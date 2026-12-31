@@ -4,14 +4,14 @@ import { useAdminDialogs } from '../../hooks/useAdminDialogs';
 import { Button } from '../ui/Button';
 
 // Pre-visit agreement heads-up for the appointment detail sheet.
-// Uses the same amber operational card palette as BillingLaneCard so an
+// A plain card with red words, like the warnings on BillingLaneCard, so an
 // unsigned or missing WDO/wood agreement stands out before treatment starts,
 // without blocking job completion or billing.
 
 const WARN = {
-  bg: 'var(--waves-tint-warn-bg, var(--tech-warn-bg, #fffbeb))',
-  border: 'var(--waves-tint-warn-border, var(--tech-warn-line, #fde68a))',
-  ink: 'var(--waves-tint-warn-ink, var(--tech-warn-text, #92400e))',
+  bg: 'var(--surface-primary, #ffffff)',
+  border: 'var(--border-default, #e2e8f0)',
+  ink: 'var(--waves-ring-alert, var(--status-red, #b91c1c))',
 };
 const GOOD = {
   bg: 'var(--waves-tint-success-bg, var(--status-green-bg, #ecfdf5))',

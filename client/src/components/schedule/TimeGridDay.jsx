@@ -554,7 +554,7 @@ function plannedTitleLine(planned, promise) {
   // The alert is judged at the stop arrival: quote that time, not a later
   // service's own start.
   const outside = promise?.outside
-    ? ` — outside the ${promise.label} (stop reached ${plannedClock(promise.at)})`
+    ? `, outside the ${promise.label} (stop reached ${plannedClock(promise.at)})`
     : '';
   return `\nPlanned arrival ${plannedClock(planned.start)} · ${planned.minutes} min${outside}`;
 }
@@ -1507,18 +1507,18 @@ function BulkActionBar({ count, defaultDate, selectedServices, onMove, onUnassig
         />
       </label>
       <div className="u-scroll-strip flex min-w-0 flex-1 gap-2 [&>button]:shrink-0 [&>button]:min-h-11">
-        <Button density="comfortable" onClick={() => onMove(targetDate)} disabled={busy || !targetDate || targetDate === defaultDate}>Apply</Button>
+        <Button density="comfortable" onClick={() => onMove(targetDate)} disabled={busy || !targetDate || targetDate === defaultDate}>Move</Button>
         <Button density="comfortable" onClick={onUnassign} disabled={busy}>Unassign all</Button>
         {separate && (
           <Button density="comfortable" onClick={onSeparate} disabled={busy} title="Split this service out of its visit">Separate</Button>
         )}
-        <Button variant="ghost" density="comfortable" onClick={onClear} disabled={busy}>Clear</Button>
+        <Button variant="ghost" density="comfortable" onClick={onClear} disabled={busy}>Deselect</Button>
       </div>
       {(bulkConflicts.conflictCount > 0 || bulkConflicts.truncated) && (
         <span className="basis-full text-14 text-alert-fg">
           {bulkConflicts.conflictCount > 0
-            ? `⚠️ ${bulkConflicts.conflictCount} of the selected visits overlap existing appointments on ${targetDate}.`
-            : '⚠️ Overlap check covered only the first 25 selected visits.'}
+            ? `${bulkConflicts.conflictCount} of the selected visits overlap existing appointments on ${targetDate}.`
+            : 'Overlap check covered only the first 25 selected visits.'}
           {bulkConflicts.conflictCount > 0 && bulkConflicts.truncated ? ' (checked first 25)' : ''}
         </span>
       )}
@@ -1824,7 +1824,7 @@ export default function TimeGridDay({
       );
       const unreadable = previews.filter((p) => p.status !== 'fulfilled').length;
       if (unreadable > 0) {
-        showScheduleSaveNotice(`Couldn't read the recurring plan for ${unreadable} selected visit${unreadable === 1 ? '' : 's'} — nothing was moved. Try again.`);
+        showScheduleSaveNotice(`Couldn't read the recurring plan for ${unreadable} selected visit${unreadable === 1 ? '' : 's'}. Nothing was moved. Try again.`);
         setBusy(false);
         return;
       }
@@ -1832,7 +1832,7 @@ export default function TimeGridDay({
       previews.forEach((p, i) => {
         if (!isCollectivePreview(p.value)) return;
         seriesAcks.set(recurring[i].id, seriesAckPayload(p.value));
-        lines.push(`${recurring[i].customerName || 'Unassigned'} — ${seriesMoveSummary(p.value)}`);
+        lines.push(`${recurring[i].customerName || 'Unassigned'}: ${seriesMoveSummary(p.value)}`);
       });
       const question = `Recurring plans in this selection move with their later visits:\n\n${lines.join('\n')}\n\nMove all ${toMove.length} selected visit${toMove.length === 1 ? '' : 's'} to ${newDate}?`;
       if (lines.length && !(await confirm(question, { confirmLabel: 'Move visits' }))) {

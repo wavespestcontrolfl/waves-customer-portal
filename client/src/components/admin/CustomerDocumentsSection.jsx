@@ -59,7 +59,7 @@ function UploadDocumentFields({
           {UPLOAD_CATEGORIES.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
         </Select>
       </Field>
-      <Field label="File (PDF, JPG, or PNG — max 7 MB)" help={fileHelp}>
+      <Field label="File (PDF, JPG, or PNG, max 7 MB)" help={fileHelp}>
         <input
           ref={fileInputRef} type="file" aria-label="Document file"
           accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"

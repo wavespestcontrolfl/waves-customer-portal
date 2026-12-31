@@ -1,5 +1,9 @@
 /**
- * ROUTE-TIERS nightly intra-day reorder pass (tier 3: 72h–7d band).
+ * Route-order engine: the repair after a schedule change (runRouteRepairAfterChange), the
+ * route-order-cleanup script, the admin optimizers and the 4:20 AM quality alerts.
+ *
+ * The nightly reorder it was built for (tier 3: 72h–7d band) is retired (#8697): the 4:40 AM Day
+ * Re-Plan (GATE_DAY_REPLAN) orders the days now. "Nightly" below names that pass and its rules.
  *
  * For each tech-day in the band it loads the day's stops (shared day-stops
  * scaffold — the same query the trusted /optimize endpoints use), runs the
@@ -14,12 +18,10 @@
  *     (appointment_reminders.reminder_72h_sent; the reminder is the hard gate
  *     because its SMS promises an arrival window). Unreadable reminder status
  *     freezes the run's every day (fail closed).
- *     Since owner 2026-11-03 the nightly pass uses the 24-hour reminder lock
- *     instead: frozen = starts within 24 hours OR
- *     reminder_24h_sent; the 72-hour reminder locks nothing. The cron entry
- *     (runRouteReorderIfEnabled) hands it down as
- *     opts.nightLock24h; every other caller (change-triggered repair, the
- *     cleanup script, direct calls) keeps the 72-hour rule. Skip reason codes
+ *     opts.nightLock24h (owner 2026-11-03, the retired nightly pass) uses the
+ *     24-hour reminder lock instead: frozen = starts within 24 hours OR
+ *     reminder_24h_sent; the 72-hour reminder locks nothing. Every live caller
+ *     (change-triggered repair, the cleanup script) keeps the 72-hour rule. Skip reason codes
  *     (WITHIN_72H, REMINDER_SENT_FROZEN) are unchanged either way; the ledger's
  *     freeze_hours records the hours actually used.
  *   - Today is never touched (band starts tomorrow; the 8am day-open plus the
@@ -37,9 +39,7 @@
  * plus the same night's auto-dispatch day-move run (from auto_dispatch_runs /
  * auto_dispatch_audit_logs). IDs and dates only — never customer PII.
  *
- * Gates: GATE_ROUTE_REORDER (this pass) — separate from GATE_ROUTE_TIERS
- * (day-move eligibility inside auto-dispatch); both dark by default.
- * GATE_ROUTE_REORDER_REPAIR opts into a narrow
+ * Gates: GATE_ROUTE_REORDER and GATE_ROUTE_REORDER_REPAIR together opt into a narrow
  * near-term repair: insert null-position timed stops into an already
  * chronological route only when this restores all existing arrival promises.
  * It uses the same fenced writer, never moves a date/window, and needs no
@@ -1330,7 +1330,7 @@ function hasCustomDates(opts, canonicalizeStaleEnabled) {
  *  one call site in runRouteReorder. Unset/false = today's behavior. */
 function canonicalizeStaleMode(opts) {
   return !opts.repairOnly
-    && (opts.canonicalizeStale === true || gateEnvValue('GATE_ROUTE_REORDER_STALE_ORDER'));
+    && opts.canonicalizeStale === true;
 }
 
 /** The run's date list: caller-named dates (repairOnly, or canonicalize mode
@@ -1438,22 +1438,16 @@ async function runRouteReorder(opts = {}, conn = db) {
   const repairEnabled = repairGates.every(gateEnvValue);
   if (opts.repairOnly && !repairEnabled) return { status: 'gate_off' };
   const completeOrderEnabled = gateEnvValue('GATE_ROUTE_REORDER_COMPLETE_ORDER');
-  // Only the cron entry passes opts.nightLock24h; a repair run, the cleanup
-  // script or a direct call keeps the 72-hour freeze.
+  // A repair run and the cleanup script keep the 72-hour freeze.
   const lock24h = opts.nightLock24h === true;
   // Stale-order canonicalization mode (owner ruling 2026-09-26: "a driveable
-  // order beats a stale one"): opts.canonicalizeStale opts in directly (the
-  // route-order-cleanup script), or the gate opts in the nightly pass itself.
-  // Read at call time — unset/false is byte-for-byte today's behavior.
+  // order beats a stale one"): opts.canonicalizeStale, passed only by the
+  // route-order-cleanup script.
   // NEVER for opts.repairOnly (codex pre-push P1): a change-triggered repair
   // run is a narrow, surgical fix for the exact dates a schedule change just
-  // touched — it must behave identically whether the gate is on or off.
-  // Without this exclusion, a coordless/over-cap stale day reaches the
+  // touched. Without this exclusion, a coordless/over-cap stale day reaches the
   // canonicalize-only write attempts BEFORE the `opts.repairOnly && !repair`
-  // skip below even runs, so a repair pass could canonicalize a day the
-  // nightly band hasn't reached yet. Canonicalization only ever runs from
-  // the nightly band pass or the cleanup script's own explicit
-  // canonicalizeStale run, neither of which ever sets opts.repairOnly.
+  // skip below even runs, so a repair pass could canonicalize a day.
   const canonicalizeStaleEnabled = canonicalizeStaleMode(opts);
   const lastDate = etDateString(addETDays(now, 30));
   // Custom dates (D+1..D+30 ET) are honored for opts.repairOnly (unchanged)
@@ -2028,24 +2022,9 @@ async function writeLedgerRow({
   }
 }
 
-/** Cron entry — double-checks the gate so a stale scheduler can never run it. */
-async function runRouteReorderIfEnabled() {
-  if (!gateEnvValue('GATE_ROUTE_REORDER')) return { status: 'gate_off' };
-  // Owner 2026-11-03: this nightly entry is the pass that uses the 24-hour lock,
-  // handed down as opts.nightLock24h.
-  return runRouteReorder({ nightLock24h: true });
-}
-
 /**
- * With GATE_ROUTE_REORDER off, runRouteReorder (and the nightly alert
- * reconciliation folded into it, just above) never runs at all — so with
- * the measurement gate ON but reorder off, existing route-quality
- * defects never get an initial card and no card ever expires (codex #4295
- * r2 P2). This is the standalone nightly trigger for that case: same
- * six-date band as the full pass, no repair, no distance optimization, no
- * route_optimization_planner_runs row — just the alert reconciliation.
- * The scheduler calls this INSTEAD OF the reorder pass, never alongside
- * it, so a date is never reconciled twice by the same tick.
+ * The 4:20 AM job: reconciles the route-quality alerts for the next six days.
+ * No repair, no route_order writes, no route_optimization_planner_runs row.
  */
 async function runScheduleQualityAlertsOnly(now = new Date(), conn = db) {
   if (!gateEnvValue('GATE_SCHEDULE_QUALITY_MEASUREMENTS')) {
@@ -2060,38 +2039,6 @@ async function runRouteRepairAfterChange({ dates, now } = {}, conn = db) {
   return runRouteReorder({ dates, now, repairOnly: true }, conn);
 }
 
-/**
- * Ledger a tick that could not run because the shared writer lock was held
- * (e.g. the 4:10 auto-dispatch run still active at 4:20). Without this row
- * the night looks identical to a successful run in job health — a skipped
- * tick must be visible as skipped, never as success-with-no-output.
- */
-async function recordSkippedTick(reason, now = new Date()) {
-  const bandStart = etDateString(addETDays(now, 1));
-  const bandEnd = etDateString(addETDays(now, TIER2_MIN_DAYS_OUT - 1));
-  try {
-    const [row] = await db('route_optimization_planner_runs')
-      .insert({
-        run_type: 'route_tiers_nightly',
-        status: 'skipped',
-        start_date: bandStart,
-        end_date: bandEnd,
-        technician_ids: JSON.stringify([]),
-        service_types: JSON.stringify([]),
-        constraints: JSON.stringify({ gate: 'GATE_ROUTE_REORDER' }),
-        result: JSON.stringify({ skip_reason: reason, reorders: [], skips: [], failures: [] }),
-        applied_count: 0,
-        skipped_count: 0,
-        failed_count: 0,
-      })
-      .returning(['id']);
-    return (row && (row.id || row)) || null;
-  } catch (e) {
-    logger.error(`[route-reorder] skipped-tick ledger insert failed: ${e.message}`);
-    return null;
-  }
-}
-
 module.exports = {
   inProgressStartMin,
   loadTechDayOrigins,
@@ -2103,10 +2050,8 @@ module.exports = {
   resolveWindowSafeOrderByTechDay,
   windowSafeFigures,
   runRouteReorder,
-  runRouteReorderIfEnabled,
   runRouteRepairAfterChange,
   runScheduleQualityAlertsOnly,
-  recordSkippedTick,
   getRouteReorderConfig,
   chooseWindowSafeOrder,
   // Real production callers: admin-schedule.js's post-lock staleness

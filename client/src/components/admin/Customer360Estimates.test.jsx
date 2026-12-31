@@ -3,7 +3,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import Customer360Estimates from "./Customer360Estimates";
+import Customer360Estimates, { technicianHref } from "./Customer360Estimates";
 afterEach(cleanup);
 it("shows stored quote amounts and distinguishes missing totals from zero", () => {
   render(<Customer360Estimates estimates={[
@@ -21,6 +21,21 @@ it("shows stored quote amounts and distinguishes missing totals from zero", () =
   expect(screen.getByText("Lawn care")).toBeInTheDocument();
   fireEvent.change(screen.getByRole("searchbox", { name: "Search estimates" }), { target: { value: "missing" } });
   expect(screen.getByText("No matching estimates.")).toBeInTheDocument();
+});
+
+it("opens an estimate on the technician's own screen, never in the office's list", () => {
+  render(<Customer360Estimates hrefFor={technicianHref} estimates={[{ id: "estimate-a", estimate_slug: "QA-1042", status: "sent" }]} />);
+  const links = screen.getAllByRole("link").map((link) => link.getAttribute("href"));
+  expect(links).toEqual(["/admin/walkup-estimate/estimate-estimate-a", "/admin/walkup-estimate/estimate-estimate-a"]);
+  cleanup();
+  render(<Customer360Estimates hrefFor={null} estimates={[{ id: "estimate-a", estimate_slug: "QA-1042", status: "sent" }]} />);
+  expect(screen.getByText("#QA-1042")).toBeInTheDocument();
+  expect(screen.queryByRole("link")).not.toBeInTheDocument();
+});
+
+it("says so when the one-time price is held back", () => {
+  render(<Customer360Estimates estimates={[{ id: "estimate-a", monthly_total: "50.00", annual_total: "600.00", onetime_total: null, oneTimePriceHeld: true }]} />);
+  expect(screen.getByText("Quoted one-time").closest("div")).toHaveTextContent("Not shown here");
 });
 
 it("keeps mixed service units separate and preserves a fully discounted application", () => {

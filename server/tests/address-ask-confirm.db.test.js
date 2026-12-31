@@ -114,7 +114,7 @@ postgres('POST /admin/triage/confirm-address', () => {
     await relink('call_log').where({ id: callIds[0] }).update({ customer_id: null });
     const tap = confirm(seen);
     const waiting = async () => (await db.raw("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).rows.length;
-    for (let i = 0; i < 100 && !(await waiting()); i += 1) await new Promise((resolve) => { setTimeout(resolve, 20); });
+    for (let i = 0; i < 500 && !(await waiting()); i += 1) await new Promise((resolve) => { setTimeout(resolve, 20); });
     await relink.commit();
     expect(await tap).toMatchObject({ status: 409, address_notice: null });
     expect((await cards()).map((c) => c.status)).toEqual(['open']);

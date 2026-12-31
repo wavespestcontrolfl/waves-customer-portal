@@ -548,7 +548,8 @@ describe('a row recorded above the governed rate is flagged, never blocked', () 
   test('the completion wires it: the tags before the insert, the column on the row, the check after the limit findings', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'services', 'complete-scheduled-service.js'), 'utf8');
     const tags = src.indexOf('areaAddOnGovernedRate.resolveApplicationAddOnTags(db, svc, products)');
-    const insert = src.indexOf('Object.assign(serviceProductInsert, areaAddOnGovernedRate.addOnProductColumns(serviceProductCols, addOnTags, p));');
+    const insert = src.indexOf('await recordProductLine(trx, lineContext, p);');
+    expect(src).toContain('...areaAddOnGovernedRate.addOnProductColumns(ctx.cols, ctx.addOnTags, p),');
     const check = src.indexOf('areaAddOnGovernedRate.flagRatesAboveGoverned({');
     const limits = src.indexOf('await notifyOfficeOfLimitFindings({ svc, record, findings: limitFindings });');
     expect(tags).toBeGreaterThan(0);

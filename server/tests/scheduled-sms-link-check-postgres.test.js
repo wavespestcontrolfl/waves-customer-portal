@@ -8,6 +8,8 @@
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 const { randomUUID } = require('node:crypto');
+const { withoutIds } = require('./helpers/without-ids');
+const { testPhone } = require('./helpers/test-phone');
 
 const mockSendCustomerMessage = jest.fn();
 jest.mock('../models/db', () => {
@@ -67,7 +69,7 @@ postgres('scheduled text link check at send time (real PostgreSQL)', () => {
   const tag = () => randomUUID().replace(/-/g, '').slice(0, 20);
   async function customer(over = {}) {
     const id = randomUUID();
-    const phone = `+1202555${String(Math.floor(1000 + Math.random() * 8999))}`;
+    const phone = testPhone();
     await database('customers').insert({ id, first_name: 'Fixture', last_name: 'Scheduled', phone, email: `${id}@example.invalid`, property_type: 'residential', ...over });
     customerIds.push(id);
     return { id, phone };
@@ -163,8 +165,8 @@ postgres('scheduled text link check at send time (real PostgreSQL)', () => {
     const alerts = await alertsFor(linkId);
     expect(alerts).toHaveLength(1);
     expect(alerts[0].body).toBe('The customer\'s phone no longer matches the number this text was queued for, so it was not sent.');
-    expect(JSON.stringify(alerts[0])).not.toContain(oldPhone.slice(-7));
-    expect(JSON.stringify(alerts[0])).not.toContain('5550142');
+    expect(withoutIds(alerts[0])).not.toContain(oldPhone.slice(-7));
+    expect(withoutIds(alerts[0])).not.toContain('5550142');
   });
 
   test('a check that cannot be read: back on the retry rail, not sent, no alert; the last attempt ends blocked with one alert', async () => {

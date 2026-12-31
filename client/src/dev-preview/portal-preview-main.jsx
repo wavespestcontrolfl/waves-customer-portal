@@ -773,6 +773,19 @@ Object.assign(api, {
     ],
   }),
   requestPropertyRecommendation: async () => ({ success: true }),
+  // My Plan "Add a service": tree and shrub is sold at 6 or 4 visits a year.
+  oneTapOffers: async () => {
+    const choice = (id, cadence, perVisit) => ({
+      option: { id, label: 'Tree & Shrub Care', cadence, perVisit, waveguardTier: 'Gold', confidence: 'high' }, fingerprint: `demo-${id}`,
+    });
+    const choices = [choice('tree-standard', '6 visits/year', 84), choice('tree-four', '4 visits/year', 104.55)];
+    const base = { mode: 'priced', relationship: 'add' };
+    return { offers: [
+      { ...base, serviceKey: 'tree_shrub', label: 'Tree & Shrub Care', ...choices[0], choices },
+      { ...base, serviceKey: 'mosquito', label: 'Mosquito Protection', fingerprint: 'demo-mosquito',
+        option: { id: 'mosquito-monthly', label: 'Monthly mosquito program', cadence: '12 visits/year', perVisit: 71.25, waveguardTier: 'Gold' } },
+    ] };
+  },
 
   // property alerts (GATE_PROPERTY_ALERTS) — recent advisories from the
   // daily sweep.

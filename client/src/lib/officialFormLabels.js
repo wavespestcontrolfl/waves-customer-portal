@@ -47,6 +47,14 @@ export const boxLabel = (field) => BOX_LABELS[field.key] || field.label;
 export const boxSection = (section) => SECTIONS[section] || section;
 export const choiceLabel = (option) => CHOICES[option] || option;
 
+// The boxes a blank leaves open to question, so the technician is asked once before the report goes out (owner 2026-12-30). It never stops them.
+const BLANK_ASKS = {
+  structures_inspected: 'Type the buildings you checked.',
+  inaccessible_areas: 'Type the places and why, or "None."',
+};
+export const wdoBlankBoxes = (findings = {}) => Object.keys(BLANK_ASKS).filter((key) => !String(findings[key] || '').trim());
+export const wdoBlankQuestion = (keys) => keys.map((key) => `"${BOX_LABELS[key]}" is blank. ${BLANK_ASKS[key]}`).join('\n\n');
+
 const lower = (value) => String(value || '').trim().toLowerCase();
 
 // The answers a licensee signs for, in one line above the signature. Some started filled in, so they are read back.

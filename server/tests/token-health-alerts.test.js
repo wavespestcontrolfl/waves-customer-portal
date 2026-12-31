@@ -181,6 +181,33 @@ describe('runDailyCheck: the scheduled 7 AM run and the owner\'s alert row', () 
   });
 });
 
+describe('a key about to expire', () => {
+  const linkedin = require('../services/linkedin');
+  beforeEach(() => { linkedin.configured = true; });
+  const check = (days, hasRefreshToken) => {
+    jest.spyOn(linkedin, 'getStatus').mockResolvedValue({ configured: true, connected: true, companyId: '1', hasRefreshToken, tokenExpiresAt: new Date(Date.now() + days * 86_400_000).toISOString() });
+    return TokenHealthService.checkSingle('linkedin');
+  };
+
+  test('LinkedIn warns 14 days ahead, unless it renews itself', async () => {
+    expect((await check(20, false)).status).toBe('healthy');
+    expect((await check(10, false)).status).toBe('expiring-soon');
+    expect((await check(10, true)).status).toBe('healthy');
+  });
+
+  test('the owner is told it expires soon, not that it failed', async () => {
+    jest.spyOn(TokenHealthService, 'checkAll').mockResolvedValue([failed('linkedin', 'expiring-soon', 'Expires Feb 24, 2027. Renew it before then.')]);
+    await TokenHealthService.runDailyCheck();
+    expect(recordOwnerAlert.mock.calls[0][1]).toMatchObject({ action: 'renew a credential that expires soon', why: '1 credential expires soon.', itemKeys: ['linkedin'] });
+  });
+
+  test('with a failure beside it, both are counted', async () => {
+    jest.spyOn(TokenHealthService, 'checkAll').mockResolvedValue([failed('openai', 'expired', 'HTTP 401'), failed('linkedin', 'expiring-soon', 'x')]);
+    await TokenHealthService.runDailyCheck();
+    expect(recordOwnerAlert.mock.calls[0][1]).toMatchObject({ action: 'renew an expired credential', why: '1 credential failed the 7 AM check. 1 credential expires soon.' });
+  });
+});
+
 describe('retired Beehiiv integration removal', () => {
   test('beehiiv is excluded from KNOWN_PLATFORMS and checkSingle returns unknown platform without fetching', async () => {
     const fetchSpy = jest.spyOn(global, 'fetch');

@@ -100,12 +100,12 @@ it('preserves every confirmed endpoint and payload behind the shared dialog', as
   await openAndConfirm(
     'Approve',
     'Approve voice profile v2?',
-    'Approve — make this the live voice',
+    'Approve: make this the live voice',
   );
   await openAndConfirm(
     'Revoke',
     'Revoke voice profile v1?',
-    'Revoke — back to base voice',
+    'Revoke: back to base voice',
   );
   await openAndConfirm(
     'Top up sealed items',
@@ -113,14 +113,14 @@ it('preserves every confirmed endpoint and payload behind the shared dialog', as
     'Top up sealed items',
   );
   await openAndConfirm(
-    'Run exam — Claude leg',
+    'Run exam: Claude leg',
     'Run the sealed exam on the Claude leg?',
-    'Run exam — Claude leg',
+    'Run exam: Claude leg',
   );
   await openAndConfirm(
     'Accept',
     'Accept this patch proposal (scheduling · invented fact)?',
-    'Accept — worth building',
+    'Accept: worth building',
   );
   await openAndConfirm(
     'Enable auto-send',
@@ -188,7 +188,7 @@ it('shows the narrow gratitude gate and shadow-only behavior in the row and conf
   render(<AgentShadowDraftsPage />);
 
   expect(await screen.findByRole('alert')).toHaveTextContent(
-    'GATE_SMS_GRATITUDE_REPLIES is off — the mode saves, but gratitude replies remain shadow-only until the gate is enabled.',
+    'GATE_SMS_GRATITUDE_REPLIES is off. The mode saves, but gratitude replies remain shadow-only until the gate is enabled.',
   );
   fireEvent.click(screen.getByRole('button', { name: 'Enable auto-send' }));
   expect(within(screen.getByRole('dialog')).getByText(/GATE_SMS_GRATITUDE_REPLIES is currently OFF/))
@@ -241,7 +241,7 @@ it('guards a pending confirmation from duplicate writes and keeps a failed actio
 
   fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
   const dialog = screen.getByRole('dialog');
-  const confirm = within(dialog).getByRole('button', { name: 'Approve — make this the live voice' });
+  const confirm = within(dialog).getByRole('button', { name: 'Approve: make this the live voice' });
   fireEvent.click(confirm);
   fireEvent.click(confirm);
   expect(mutationCalls()).toHaveLength(1);
@@ -260,11 +260,11 @@ it('guards a pending confirmation from duplicate writes and keeps a failed actio
 });
 
 it.each([
-  ['Approve', 'Approve — make this the live voice', '/voice-profiles', 'Voice profile updated'],
-  ['Revoke', 'Revoke — back to base voice', '/voice-profiles', 'Voice profile updated'],
+  ['Approve', 'Approve: make this the live voice', '/voice-profiles', 'Voice profile updated'],
+  ['Revoke', 'Revoke: back to base voice', '/voice-profiles', 'Voice profile updated'],
   ['Top up sealed items', 'Top up sealed items', '/sealed-eval', 'Sealed items were updated'],
-  ['Run exam — Claude leg', 'Run exam — Claude leg', '/sealed-eval', 'The exam run started'],
-  ['Accept', 'Accept — worth building', '/pathology', 'Patch proposal updated'],
+  ['Run exam: Claude leg', 'Run exam: Claude leg', '/sealed-eval', 'The exam run started'],
+  ['Accept', 'Accept: worth building', '/pathology', 'Patch proposal updated'],
   ['Enable auto-send', 'Enable auto-send', '/intent-modes', 'Auto-send mode was enabled'],
   ['Reject', 'Reject profile', '/voice-profiles', 'Voice profile updated'],
   ['Dismiss', 'Dismiss proposal', '/pathology', 'Patch proposal updated'],
@@ -407,7 +407,7 @@ it('offers Resume for failed current-channel Gemini runs and hides it for stale 
   } : undefined));
   render(<AgentShadowDraftsPage />);
 
-  expect(await screen.findByRole('button', { name: 'Run exam — Gemini (measure)' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Run exam: Gemini (measure)' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Resume failed run/ })).not.toBeInTheDocument();
 });
 

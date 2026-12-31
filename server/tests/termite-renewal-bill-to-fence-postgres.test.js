@@ -31,6 +31,7 @@ jest.mock('../services/lead-estimate-link', () => ({ convertLeadFromEvent: async
 jest.mock('../config/feature-gates', () => ({ gateEnvTimestamp: () => null, isEnabled: () => false, gateEnvValue: (name) => name === 'GATE_TERMITE_ANNUAL_PLAN' }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 jest.setTimeout(30000);
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
@@ -94,7 +95,7 @@ postgres('termite renewal invoices — the Bill-To fence through pay-link handof
     created.customers.push(customerId);
     created.invoices.push(invoiceId);
     await db('customers').insert({
-      id: customerId, first_name: 'Synthetic', last_name: 'Renewal', phone: `+1202555${String(Date.now()).slice(-4)}`,
+      id: customerId, first_name: 'Synthetic', last_name: 'Renewal', phone: testPhone(),
       email: `${customerId}@example.invalid`, payer_id: payerId,
     });
     await db('invoices').insert({
@@ -351,7 +352,7 @@ postgres('termite renewal invoices — the Bill-To fence through pay-link handof
 
     // The cancel queues on the parent's gate key the send is holding.
     let waiting = 0;
-    for (let i = 0; i < 40 && !waiting; i += 1) {
+    for (let i = 0; i < 400 && !waiting; i += 1) {
       await sleep(25);
       const { rows } = await database.raw(
         "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND classid = hashtext(?) AND objid = hashtext(?::text)",

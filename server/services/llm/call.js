@@ -33,6 +33,7 @@ const logger = require('../logger');
 const { PROVIDER, MODEL_CATALOG } = require('../../config/models');
 const { anthropicMaxTokens, anthropicEffortFor } = require('./anthropic-wire');
 const agentContext = require('../agent-control/context');
+const { trackBilledKey } = require('./billed-key');
 const { anthropicOnlyLane } = require('./max-plan-lanes');
 const { GEMINI_DECISIONS_API, geminiDecisionModel, runGeminiDecision } = require('./gemini-decision');
 const circuitBreaker = require('./circuit-breaker');
@@ -907,7 +908,7 @@ async function callDeepAnthropic({ model, system, text, jsonMode = false, maxTok
     return { ok: false, reason };
   }
 }
-const dispatchAnthropicRoute = (route, args) => (route.deep ? callDeepAnthropic({ ...args, effort: route.effort }) : callAnthropic({ ...args, effort: route.effort }));
+const dispatchAnthropicRoute = (route, args) => (route.deep ? callDeepAnthropic({ ...args, effort: route.effort }) : trackBilledKey(() => callAnthropic({ ...args, effort: route.effort })));
 function notifyIncomplete(onIncomplete, result, route) {
   const partial = incompleteTextOf.get(result);
   if (partial && typeof onIncomplete === 'function') { try { onIncomplete(partial, route, result.reason); } catch { /* recovery hook */ } }
@@ -951,7 +952,7 @@ async function dispatch(route, payload = {}) {
   // answer from the prompt alone, as if it had heard the clip.
   if (args.audio && route.provider !== PROVIDER.GEMINI) return { ok: false, reason: 'unsupported_audio_provider' };
   switch (route.provider) {
-    case PROVIDER.OPENAI: return callOpenAI(args);
+    case PROVIDER.OPENAI: return trackBilledKey(() => callOpenAI(args));
     case PROVIDER.GEMINI: return dispatchGeminiRoute(route, args);
     // `route.effort` (a models.js TEXT_POLICIES leg / ROUTES entry field,
     // e.g. newsletterWriter's primary) reaches ONLY the Anthropic leg —
@@ -1314,10 +1315,10 @@ module.exports = {
   // dispatcher's REAL budget instead of mirroring the number (see
   // utils/claim-ceiling.js).
   DEFAULT_FALLBACK_BUDGET_MS,
-  callOpenAI,
+  callOpenAI: (args) => trackBilledKey(() => callOpenAI(args)),
   callGemini,
   geminiText,
-  callAnthropic,
+  callAnthropic: (args) => trackBilledKey(() => callAnthropic(args)),
   callTypeSafe,
   callWorkersAIDecision,
   callGeminiDecision,

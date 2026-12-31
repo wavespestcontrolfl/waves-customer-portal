@@ -1,12 +1,12 @@
 // admin-ui-standard: v1
 import { SearchInput } from "../ui/SearchInput";
 import { renderWithDidYouMean } from "./DidYouMean";
-import { useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { adminFetch } from "../../lib/adminFetch";
 import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
 import MoreMatches from "./MoreMatches";
 import { Button } from "../ui/Button";
-import { Radio } from "../ui/Radio";
+import { SwitchRow } from "../ui/FormParts";
 
 // The existing manual sender's live guide list (PREP_CONFIG in prep-guide-sender).
 // These are delivery actions, not public URLs to insert into a draft.
@@ -47,26 +47,43 @@ export const EMAIL_AGAIN_LINKS = Object.entries(EMAIL_AGAIN).map(([key, row]) =>
   key, name: row.name, keywords: row.keywords, description: row.description, category: "customer", sendForm: true,
 }));
 
-const CHANNELS = [
-  { value: "both", label: "Email and text", action: "Send email and text" },
-  { value: "email", label: "Email only", action: "Send by email" },
-  { value: "sms", label: "Text only", action: "Send by text" },
-];
+const SEND_LABELS = { both: "Send email and text", email: "Send by email", sms: "Send by text", none: "Send" };
+const channelFor = ({ email, sms }) => (email && sms ? "both" : email ? "email" : sms ? "sms" : "none");
 
 function customerName(customer) {
   return [customer.firstName || customer.first_name, customer.lastName || customer.last_name]
     .filter(Boolean).join(" ") || customer.name || customer.phone || "Customer";
 }
 
+function SendBy({ sendBy, sending, onChange }) {
+  return (
+    <fieldset disabled={sending} className="min-w-0 border-0 p-0 m-0">
+      <legend className="font-medium mb-2 p-0">Send by</legend>
+      {[["email", "Email"], ["sms", "Text message"]].map(([key, label]) => (
+        <SwitchRow key={key} label={label} checked={sendBy[key]} disabled={sending}
+          onChange={(on) => onChange({ [key]: on })} />
+      ))}
+    </fieldset>
+  );
+}
+
+// What the button says; a guide that goes by email only has no switches.
+function sendLabel({ sending, emailOnly, channel }) {
+  if (sending) return "Sending…";
+  return SEND_LABELS[emailOnly ? "email" : channel];
+}
+
 // `guide` is a prep guide row (pestType) or a how-to guide row (steps). A
 // how-to guide goes by email only (owner 2026-11-20): it has no page a text
 // could link to, so `onInsertSteps` puts its steps in the draft instead.
+// The one customer who matches is picked (owner 2026-12-30). A sound-alike never is: that stays a question.
 export default function PrepGuideForm({ active, guide, initialSearch = "", initialChannel = "both", onSendingChange, onInsertSteps }) {
-  const formId = useId();
   const howTo = Array.isArray(guide.steps);
   const again = EMAIL_AGAIN[guide.key];
   const emailOnly = howTo || Boolean(again);
-  const [channel, setChannel] = useState(initialChannel);
+  const [sendBy, setSendBy] = useState({ email: initialChannel !== "sms", sms: initialChannel !== "email" });
+  const channel = channelFor(sendBy);
+  const nothingOn = !emailOnly && channel === "none";
   const [search, setSearch] = useState(initialSearch);
   const [selected, setSelected] = useState(null);
   const [sending, setSending] = useState(false);
@@ -74,10 +91,11 @@ export default function PrepGuideForm({ active, guide, initialSearch = "", initi
   const sendInFlight = useRef(false);
 
   const { results, loading: searching, failed: searchFailed, status, paging } = useCustomerSuggestions(search, active && !selected);
+  useEffect(() => { if (status === "done" && results.length === 1 && paging.total <= 1 && !results[0].approximate) setSelected(results[0]); }, [status, results, paging.total]);
 
   const handleSend = async (event) => {
     event.preventDefault();
-    if (!selected || sendInFlight.current) return;
+    if (!selected || nothingOn || sendInFlight.current) return;
     sendInFlight.current = true;
     setSending(true);
     onSendingChange(true);
@@ -85,8 +103,7 @@ export default function PrepGuideForm({ active, guide, initialSearch = "", initi
     try {
       const [path, body] = again
         ? [again.path, { customerId: selected.id }]
-        : howTo
-        ? ["send-howto", { customerId: selected.id, guideKey: guide.key.replace(/^howto:/, "") }]
+        : howTo ? ["send-howto", { customerId: selected.id, guideKey: guide.key.replace(/^howto:/, "") }]
         : ["send-prep", { customerId: selected.id, pestType: guide.pestType, channel }];
       const response = await adminFetch(`/admin/communications/${path}`, { method: "POST", body });
       const data = await response.json();
@@ -153,20 +170,11 @@ export default function PrepGuideForm({ active, guide, initialSearch = "", initi
           </>
         )}
       </fieldset>
-      {!emailOnly && (
-        <fieldset disabled={sending} className="flex flex-col gap-3 min-w-0 border-0 p-0 m-0">
-          <legend className="font-medium mb-2 p-0">Send by</legend>
-          {CHANNELS.map((choice) => (
-            <Radio key={choice.value} id={`${formId}-prep-${choice.value}`} name={`${formId}-prep-channel`}
-              label={choice.label} checked={channel === choice.value} disabled={sending}
-              onChange={() => { setChannel(choice.value); setResult(null); }} />
-          ))}
-        </fieldset>
-      )}
+      {!emailOnly && <SendBy sendBy={sendBy} sending={sending} onChange={(some) => { setSendBy((had) => ({ ...had, ...some })); setResult(null); }} />}
       <p className="text-zinc-600 leading-relaxed">This sends {again ? again.noun : "the guide"} separately. Your message draft stays as written.</p>
       {result && <p role={result.ok ? "status" : "alert"} className={result.ok ? "text-zinc-900" : "text-alert-fg"}>{result.text}</p>}
-      <Button type="submit" className="w-full text-14" disabled={!selected || sending || result?.ok}>
-        {sending ? "Sending…" : emailOnly ? "Send by email" : CHANNELS.find((choice) => choice.value === channel).action}
+      <Button type="submit" className="w-full text-14" disabled={!selected || nothingOn || sending || result?.ok}>
+        {sendLabel({ sending, emailOnly, channel })}
       </Button>
       {howTo && onInsertSteps && (
         <Button className="w-full text-14" disabled={sending} onClick={onInsertSteps}>

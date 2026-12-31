@@ -28,7 +28,7 @@ function findCheckboxByLabel(container, re) {
   const label = Array.from(container.querySelectorAll("label")).find((el) =>
     re.test(el.textContent || ""),
   );
-  return label ? label.querySelector('input[type="checkbox"]') : null;
+  return label ? label.querySelector('[role="switch"]') : null;
 }
 
 function findGrassTypeSelect(container) {
@@ -119,7 +119,7 @@ describe("bermudagrass suppression add-on checkbox", () => {
     await waitFor(() => {
       const el = findCheckboxByLabel(container, /Bermudagrass suppression/);
       expect(el).toBeTruthy();
-      expect(el.checked).toBe(false);
+      expect(el).toHaveAttribute('aria-checked', 'false');
     });
     fireEvent.change(grassSelect, { target: { value: "bermuda" } });
     await waitFor(() => {
@@ -135,8 +135,8 @@ describe("bermudagrass suppression add-on checkbox", () => {
       expect(el).toBeTruthy();
       return el;
     });
-    if (!bsAgain.checked) fireEvent.click(bsAgain);
-    expect(bsAgain.checked).toBe(true);
+    if (bsAgain.getAttribute('aria-checked') !== 'true') fireEvent.click(bsAgain);
+    expect(bsAgain).toHaveAttribute('aria-checked', 'true');
     const addressInput = Array.from(container.querySelectorAll("input")).find(
       (el) => /^Start typing an address/.test(el.placeholder || ""),
     );
@@ -145,7 +145,7 @@ describe("bermudagrass suppression add-on checkbox", () => {
     await waitFor(() => {
       const el = findCheckboxByLabel(container, /Bermudagrass suppression/);
       expect(el).toBeTruthy();
-      expect(el.checked).toBe(false);
+      expect(el).toHaveAttribute('aria-checked', 'false');
     });
 
     // And deselecting the lawn service removes it too (back on St. Augustine).
@@ -156,7 +156,7 @@ describe("bermudagrass suppression add-on checkbox", () => {
     const lawnCheckbox = findCheckboxByLabel(container, /^\s*Lawn Care\s*$/);
     expect(lawnCheckbox).toBeTruthy();
     const bsBeforeDeselect = findCheckboxByLabel(container, /Bermudagrass suppression/);
-    if (!bsBeforeDeselect.checked) fireEvent.click(bsBeforeDeselect);
+    if (bsBeforeDeselect.getAttribute('aria-checked') !== 'true') fireEvent.click(bsBeforeDeselect);
     fireEvent.click(lawnCheckbox);
     await waitFor(() => {
       expect(findCheckboxByLabel(container, /Bermudagrass suppression/)).toBeNull();
@@ -168,7 +168,7 @@ describe("bermudagrass suppression add-on checkbox", () => {
     await waitFor(() => {
       const el = findCheckboxByLabel(container, /Bermudagrass suppression/);
       expect(el).toBeTruthy();
-      expect(el.checked).toBe(false);
+      expect(el).toHaveAttribute('aria-checked', 'false');
     });
   });
 });

@@ -147,7 +147,8 @@ function fakeConn(rows, tables = {}) {
   const conn = (table) => {
     const q = { table };
     calls.push(q);
-    q.where = (w) => { q.where_ = w; return q; };
+    q.where = (w) => { if (typeof w === 'function') w(q); else q.where_ = w; return q; };
+    q.whereRaw = (sql) => { q.raw_ = sql; return q; };
     q.orderBy = (...a) => { q.order = a; return q; };
     q.limit = (n) => { q.limit_ = n; return q; };
     q.select = (...cols) => { q.cols = cols; return Object.assign(Promise.resolve(rows), { first: async () => tables[table] ?? null }); };
@@ -172,6 +173,8 @@ describe('latestCount', () => {
     expect(conn.calls[0]).toMatchObject({
       table: 'product_inventory_movements', where_: { product_id: 'prod-1', movement_type: 'correction' }, order: ['created_at', 'desc'],
     });
+    // Products corrected after a visit write many corrections: they never fill the page the count is looked for in.
+    expect(conn.calls[0].raw_).toContain("IS DISTINCT FROM 'late_products'");
   });
   test('null when the product was never counted or has no id', async () => {
     expect(await latestCount(fakeConn([correction(null, 'Unrecorded restock correction 2026-08-13')]), 'prod-1')).toBeNull();

@@ -388,7 +388,8 @@ async function sweepAbandonedDeliveries({ knex = db, limit = 25, staleAfterMs = 
 }
 
 // Request recovery follows persisted runs, including after the feature is
-// turned off. Its registration is independent of the cron master gate.
+// turned off. It still needs the cron master gate (cronJobs, server/index.js)
+// and its own GATE_LAWN_DELIVERY_RECOVERY.
 function scheduleRecovery(cron, { sweep = sweepAbandonedDeliveries } = {}) {
   return cron.schedule('*/10 * * * *', async () => {
     try {

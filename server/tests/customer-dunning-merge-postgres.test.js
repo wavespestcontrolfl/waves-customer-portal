@@ -14,6 +14,7 @@
 //   * the undo moves the closed schedule history back to the restored customer.
 // Synthetic customers only; every row this suite writes is removed afterwards.
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const knex = require('knex');
 
 let mockDatabase;
@@ -105,7 +106,7 @@ postgres('customer merge reconciles customer-level overdue reminder schedules (P
   }).returning('*').then(([row]) => row);
 
   test('two episode-1 histories and an open loser schedule: the merge succeeds, episodes stay unique, nothing is left open, the members land', async () => {
-    const phone = `+1999555${String(Math.floor(Math.random() * 9000) + 1000)}`;
+    const phone = testPhone();
     const winnerId = await customer('Winner', phone);
     const loserId = await customer('Loser', phone);
     const winnerHistory = await schedule(winnerId, 1, 'completed');
@@ -156,7 +157,7 @@ postgres('customer merge reconciles customer-level overdue reminder schedules (P
   });
 
   test('two OPEN schedules: both are released and the merge succeeds', async () => {
-    const phone = `+1999556${String(Math.floor(Math.random() * 9000) + 1000)}`;
+    const phone = testPhone();
     const winnerId = await customer('Winner', phone);
     const loserId = await customer('Loser', phone);
     const winnerOpen = await schedule(winnerId, 1, 'active');
@@ -190,7 +191,7 @@ postgres('customer merge reconciles customer-level overdue reminder schedules (P
   });
 
   test('a merge refused AFTER the releases rolls them back: the paused schedule stays open, its members untouched', async () => {
-    const phone = `+1999558${String(Math.floor(Math.random() * 9000) + 1000)}`;
+    const phone = testPhone();
     const winnerId = await customer('Winner', phone);
     const loserId = await customer('Loser', phone);
     const loserOpen = await schedule(loserId, 1, 'paused', { paused_reason: 'admin_paused' });
@@ -216,7 +217,7 @@ postgres('customer merge reconciles customer-level overdue reminder schedules (P
   });
 
   test('a merge refused by its own validation (a customer changed since approval) never reaches the release', async () => {
-    const phone = `+1999563${String(Math.floor(Math.random() * 9000) + 1000)}`;
+    const phone = testPhone();
     const winnerId = await customer('Winner', phone);
     const loserId = await customer('Loser', phone);
     const loserOpen = await schedule(loserId, 1, 'paused', { paused_reason: 'admin_paused' });
@@ -232,7 +233,7 @@ postgres('customer merge reconciles customer-level overdue reminder schedules (P
   });
 
   test('one customer\'s schedule releasable, the other\'s in flight: refused before EITHER is released', async () => {
-    const phone = `+1999559${String(Math.floor(Math.random() * 9000) + 1000)}`;
+    const phone = testPhone();
     const winnerId = await customer('Winner', phone);
     const loserId = await customer('Loser', phone);
     const winnerOpen = await schedule(winnerId, 1, 'paused', { paused_reason: 'admin_paused' });
@@ -249,7 +250,7 @@ postgres('customer merge reconciles customer-level overdue reminder schedules (P
   });
 
   test('a schedule written between the evidence read and the merge\'s lock (a send) refuses the merge: nothing released', async () => {
-    const phone = `+1999560${String(Math.floor(Math.random() * 9000) + 1000)}`;
+    const phone = testPhone();
     const winnerId = await customer('Winner', phone);
     const loserId = await customer('Loser', phone);
     const loserOpen = await schedule(loserId, 1, 'active');
@@ -275,7 +276,7 @@ postgres('customer merge reconciles customer-level overdue reminder schedules (P
   // (InvoiceService.update -> rescheduleForInvoiceEdit): a cycle. The merge now locks the member invoices
   // (id order) before any member sequence.
   test('an invoice edit racing the merge (invoice row held, then its sequence written): no deadlock, both commit', async () => {
-    const phone = `+1999561${String(Math.floor(Math.random() * 9000) + 1000)}`;
+    const phone = testPhone();
     const winnerId = await customer('Winner', phone);
     const loserId = await customer('Loser', phone);
     await schedule(loserId, 1, 'active');
@@ -313,7 +314,7 @@ postgres('customer merge reconciles customer-level overdue reminder schedules (P
   // Pre-push audit P1: a member row claimed by another sender (the bank-verification nudge of an invoice the
   // set excludes claims only its own sequence) is a send in flight: the release must not land it.
   test('a member row with a fresh foreign claim refuses the merge (in flight); nothing moved', async () => {
-    const phone = `+1999562${String(Math.floor(Math.random() * 9000) + 1000)}`;
+    const phone = testPhone();
     const winnerId = await customer('Winner', phone);
     const loserId = await customer('Loser', phone);
     const loserOpen = await schedule(loserId, 1, 'active');
@@ -328,7 +329,7 @@ postgres('customer merge reconciles customer-level overdue reminder schedules (P
   });
 
   test('a release the engine refuses (a send in flight) aborts the merge before anything moved', async () => {
-    const phone = `+1999557${String(Math.floor(Math.random() * 9000) + 1000)}`;
+    const phone = testPhone();
     const winnerId = await customer('Winner', phone);
     const loserId = await customer('Loser', phone);
     await schedule(winnerId, 1, 'completed');

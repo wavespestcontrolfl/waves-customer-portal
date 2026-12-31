@@ -7,7 +7,7 @@ const waivers = (over = {}) => closeoutWaivers({
 
 describe('a bait station visit closed as an inspection only', () => {
   test('never mints, and still owes its findings form', () => {
-    expect(waivers()).toEqual({ bannedReportWords: expect.any(Function), unsentReport: {}, findingsWaived: false, formOwed: 'termite_bait_station', formlessCloseout: false, neverMints: true });
+    expect(waivers()).toEqual({ bannedReportWords: expect.any(Function), unsentReport: {}, deliveryMode: undefined, findingsWaived: false, formOwed: 'termite_bait_station', formlessCloseout: false, neverMints: true });
     expect(waivers({ completionProfile: { findingsType: 'rodent_bait_station' } }).neverMints).toBe(true);
   });
 
@@ -41,5 +41,24 @@ describe('what a visit report says after No treatment needed', () => {
   test('every other closeout keeps its own recap and email', () => {
     expect(words({}, { visitOutcome: 'completed' })).toEqual({ customerWords: undefined, unsentReport: {} });
     expect(words({ noTreatmentNeeded: undefined })).toEqual({ customerWords: undefined, unsentReport: {} });
+  });
+});
+
+describe('an old visit closed with its details not recorded', () => {
+  const PROFILE = { findingsType: 'rodent_trapping', deliveryMode: 'auto_send' };
+  const old = (over = {}) => closeoutWaivers({ body: { detailsNotRecorded: true }, visitOutcome: 'completed', completionProfile: PROFILE, isBackfill: true, ...over });
+
+  test('owes no form, sends no report, keeps the marker, and still bills', () => {
+    expect(old()).toMatchObject({ findingsWaived: true, formOwed: null, formlessCloseout: true, deliveryMode: 'disabled', unsentReport: { detailsNotRecorded: true }, neverMints: false });
+  });
+
+  test.each([
+    ['a visit that is not backdated', { isBackfill: false }],
+    ['an inspection only', { visitOutcome: 'inspection_only' }],
+    ['a declined visit', { visitOutcome: 'customer_declined' }],
+    ['a flag that is not exactly true', { body: { detailsNotRecorded: 'true' } }],
+    ['a backdated closeout without the flag', { body: {} }],
+  ])('%s still owes its form and keeps its report', (_name, over) => {
+    expect(old(over)).toMatchObject({ findingsWaived: false, formOwed: 'rodent_trapping', formlessCloseout: false, deliveryMode: 'auto_send', unsentReport: {} });
   });
 });

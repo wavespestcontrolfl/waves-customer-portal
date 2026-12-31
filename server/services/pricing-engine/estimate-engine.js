@@ -1266,6 +1266,10 @@ const LAWN_ONE_LANE_SERVICES = new Set(['lawn_care', 'one_time_lawn']);
 function legacyLawnOneLane(input) {
   return input?.legacyLawnOneLane === true;
 }
+// Bahia joined the lane later (owner 2026-12-30), so it has its own stamp, same mechanism: true = priced on the bahia rows.
+function legacyBahiaLawnPrice(input) {
+  return input?.legacyBahiaLawnPrice === true;
+}
 
 // Lawn $55/application minimum shown honestly (new quotes only, owner 2026-11-28): see lawnPerVisitMinFloorAnnual. Its own
 // stamp (pricingMetadata.legacyLawnMinRaiseList), same replay mechanism as the rules above: true = the quote was saved Nov 6-28
@@ -2054,7 +2058,7 @@ function generateEstimate(rawInput, opts) {
     // Whole-home sizing stamp (see legacyWholeHomeSizing above): true = priced before the rule (the ground-floor footprint basis).
     legacyWholeHomeSizing: legacyWholeHomeSizing(input),
     // One lawn price lane stamp (see legacyLawnOneLane above): true = priced before the rule (each grass's own rows, 2.2 one-time).
-    legacyLawnOneLane: legacyLawnOneLane(input),
+    legacyLawnOneLane: legacyLawnOneLane(input), legacyBahiaLawnPrice: legacyBahiaLawnPrice(input),
     // Lawn $55/application minimum shown honestly stamp (see legacyLawnMinRaiseList above): true = priced Nov 6-28 with the inflated list.
     legacyLawnMinRaiseList: legacyLawnMinRaiseList(input),
     // Specialty prices stamp (see legacySpecialty1126 above): true = priced before them (old room curve, hand-priced lots above 2
@@ -2333,13 +2337,8 @@ function generateEstimate(rawInput, opts) {
         lawnLaborMinutesPerK: operatorInput(operatorAdjustmentsAllowed, services.lawn.lawnLaborMinutesPerK ?? input.lawnLaborMinutesPerK),
         operatorAdjustmentsAllowed,
         bermudaSuppression: services.lawn.bermudaSuppression === true,
-        // A quote priced before the one lawn price lane keeps its own grass's rows of the market table on replay.
-        legacyLawnOneLane: legacyLawnOneLane(input),
-        // A stored estimate replayed as sold (extractEngineInputs, the persisted-replay recompute)
-        // keeps its price; only a fresh bahia quote is parked under GATE_LAWN_V13.
-        // A lawn line this replay's mutation adds (addedServiceKeys) was never sold: it is reviewed.
-        skipBahiaNoProgramReview: input.savedEstimateReplay === true
-          && !(Array.isArray(input.addedServiceKeys) && input.addedServiceKeys.includes('lawn_care')),
+        // A quote priced before the one lawn price lane (or before bahia joined it) keeps its own grass's rows on replay.
+        legacyLawnOneLane: legacyLawnOneLane(input), legacyBahiaLawnPrice: legacyBahiaLawnPrice(input),
       });
       lineItems.push(result);
       activeServiceKeys.push('lawn_care');
@@ -4299,7 +4298,7 @@ function generateEstimate(rawInput, opts) {
     if (line && ONE_TIME_PEST_RULE_SERVICES.has(line.service)) line.legacyOneTimePestBuffer = legacyOneTimePestBuffer(input, line.service);
     if (line && PEST_ABOVE_TABLE_SERVICES.has(line.service)) line.legacyPestAboveTable = legacyPestAboveTable(input);
     if (line && WHOLE_HOME_SIZING_SERVICES.has(line.service)) line.legacyWholeHomeSizing = legacyWholeHomeSizing(input);
-    if (line && LAWN_ONE_LANE_SERVICES.has(line.service)) line.legacyLawnOneLane = legacyLawnOneLane(input);
+    if (line && LAWN_ONE_LANE_SERVICES.has(line.service)) Object.assign(line, { legacyLawnOneLane: legacyLawnOneLane(input), legacyBahiaLawnPrice: legacyBahiaLawnPrice(input) });
     stampLawnMinRaiseOnLine(line, input);
     stampTermiteBaitRuleOnLine(line, input);
     stampMosquitoRulesOnLine(line, input); stampOneTimeMinimumOnLine(line, input);

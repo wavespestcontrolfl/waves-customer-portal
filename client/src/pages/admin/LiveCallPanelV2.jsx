@@ -2,7 +2,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { TierMark } from "../../components/admin/TierShield";
 import AdminLink from "../../components/admin/AdminLink";
-import { Button, CloseButton, Card, Select, buttonStyles } from "../../components/ui";
+import { Button, CloseButton, Card, Select, SwitchRow, buttonStyles } from "../../components/ui";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const POLL_MS = 5000;
@@ -18,7 +19,7 @@ async function fetchLiveCalls(signal) {
     headers: { Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}` },
     signal,
   });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok) throw new Error(requestReason("", response.status));
   const body = await response.json();
   return { enabled: body?.enabled !== false, calls: Array.isArray(body?.calls) ? body.calls : [] };
 }
@@ -533,7 +534,7 @@ function InlineBookPanel({
       });
       if (!res.ok) {
         if (res.status < 500) clearAttemptKey(slotScope);
-        setError(res.json?.error || `Booking failed (HTTP ${res.status})`);
+        setError(requestReason(res.json?.error, res.status, "POST"));
         return;
       }
       clearAttemptKey(slotScope);
@@ -549,10 +550,7 @@ function InlineBookPanel({
     <div className="rounded-md border-hairline border-zinc-200 bg-zinc-50 p-3 text-14 text-zinc-900 space-y-2" data-testid="live-call-inline-book">
       <div className="font-medium">{`Confirm booking: ${serviceLabel} · ${slot.label}`}</div>
       {ctx.address && <div className="text-zinc-700">{`Property: ${ctx.address}`}</div>}
-      <label className="flex min-h-11 items-center gap-2 text-14 text-ink-secondary">
-        <input type="checkbox" checked={sendConfirm} onChange={(e) => setSendConfirm(e.target.checked)} />
-        <span>Send booking confirmation text & email</span>
-      </label>
+      <SwitchRow label="Send booking confirmation text & email" checked={sendConfirm} onChange={setSendConfirm} />
       <div className="grid grid-cols-2 gap-2 sm:flex">
         <Button type="button" size="sm" onClick={confirm} disabled={submitting}>
           {submitting ? "Booking…" : "Confirm & Book"}
@@ -599,7 +597,7 @@ function FlexBookPanel({
       });
       if (!res.ok) {
         if (res.status < 500) clearAttemptKey(flexScope);
-        setError(res.json?.error || `Flex booking failed (HTTP ${res.status})`);
+        setError(requestReason(res.json?.error, res.status, "POST"));
         return;
       }
       clearAttemptKey(flexScope);
@@ -636,10 +634,7 @@ function FlexBookPanel({
           <option value="afternoon">Afternoon (12–5 PM)</option>
         </Select>
       </div>
-      <label className="flex min-h-11 items-center gap-2 text-14 text-ink-secondary">
-        <input type="checkbox" checked={sendConfirm} onChange={(e) => setSendConfirm(e.target.checked)} />
-        <span>Send booking confirmation text & email</span>
-      </label>
+      <SwitchRow label="Send booking confirmation text & email" checked={sendConfirm} onChange={setSendConfirm} />
       <div className="grid grid-cols-2 gap-2 sm:flex">
         <Button type="button" size="sm" onClick={submitFlex} disabled={submitting}>
           {submitting ? "Finding slot…" : "Find & Book Best Slot"}
@@ -730,7 +725,7 @@ function InlineQuotePanel({ callId, estimateId, preview, onClose, onSent }) {
         messageVersion: preview?.messageVersion,
         ...groupVersions,
       });
-      if (!res.ok) setError(res.json?.error || `Send failed (HTTP ${res.status})`);
+      if (!res.ok) setError(requestReason(res.json?.error, res.status, "POST"));
       else onSent(res.json);
     } catch {
       setError("Network error while sending quote.");
@@ -891,7 +886,7 @@ function QuickActionsBar({ call, onActionComplete }) {
     setQuoteError(null);
     try {
       const res = await fetchLiveEstimatePreview(call.id, state.openEst.id);
-      if (!res.ok) setQuoteError(res.json?.error || `Preview failed (HTTP ${res.status})`);
+      if (!res.ok) setQuoteError(requestReason(res.json?.error, res.status));
       else setQuotePreview({ ...res.json, id: res.json?.id || state.openEst.id });
     } catch {
       setQuoteError("Network error loading quote preview.");

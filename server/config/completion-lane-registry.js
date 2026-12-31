@@ -1,6 +1,6 @@
 /**
  * Completion-lane decision registry — B0 of the universal one-time services
- * plan (docs/design/universal-onetime-services-plan.md §5 Phase B, ratified
+ * plan (docs/archive/universal-onetime-services-plan.md §5 Phase B, ratified
  * 2026-07-12).
  *
  * Coverage principle (owner directive 2026-07-12: "encompass ALL the

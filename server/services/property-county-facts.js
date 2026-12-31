@@ -138,6 +138,23 @@ function savedCountyFacts(property) {
   return facts;
 }
 
+const SHOWN = ['homeSqft', 'stories', 'linearFt', 'lotSqft', 'pavedSqft', 'units', 'yearBuilt', 'wallType', 'foundation', 'roofType',
+  'pool', 'poolPermit', 'openPoolPermit', 'waterType', 'floodZone', 'floodRisk'];
+
+/** The saved facts of each of a customer's homes, the main one first, for the customer page. [] while the switch is off. */
+async function customerHomeFacts(customerId, conn = db) {
+  if (!countyHomeFactsLive()) return [];
+  const rows = await conn('customer_properties').where({ customer_id: customerId, active: true })
+    .orderBy([{ column: 'is_primary', order: 'desc' }, { column: 'created_at' }])
+    .select('id', 'is_primary', 'address_line1', 'address_line2', 'city', 'zip', 'address_key', 'county_facts');
+  return rows.map((row) => ({
+    propertyId: row.id,
+    isPrimary: row.is_primary === true,
+    address: [row.address_line1, row.address_line2].filter(Boolean).join(' '),
+    ...Object.fromEntries(Object.entries(savedCountyFacts(row) || {}).filter(([key]) => SHOWN.includes(key))),
+  }));
+}
+
 // Homes never checked first (newest first, so a new customer's home is done within the hour), then those due again.
 // An address edit makes a home due at once: its facts carry the old address's key.
 function dueHomes(conn, limit, now) {
@@ -189,4 +206,4 @@ async function sweepCountyFacts({ limit = BATCH, now = new Date(), conn = db, pa
   return result;
 }
 
-module.exports = { countyHomeFactsLive, collectCountyFacts, savedCountyFacts, sweepCountyFacts };
+module.exports = { countyHomeFactsLive, collectCountyFacts, savedCountyFacts, customerHomeFacts, sweepCountyFacts };

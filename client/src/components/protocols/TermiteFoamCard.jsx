@@ -36,7 +36,6 @@ function Bring({ cans, labelUrl, pictures, steps, layer }) {
     <RowCard title="Find">
       <Item url={pictures.light} name="Flashlight" />
       <Item url={pictures.probe} name="Probe or screwdriver" />
-      <Item url={pictures.meter} name="Moisture meter" />
     </RowCard>
     <RowCard title="Safety">
       <Item url={pictures.gloves} name="Nitrile gloves" />

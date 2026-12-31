@@ -6,6 +6,8 @@ import PageSwipe, { SwipeScope, swipeHold, useSwipeRow } from './PageSwipe';
 import { MemoryRouter } from 'react-router-dom';
 import { StaffInboxPane } from './StaffChatInbox';
 import AdminCommandHeader from './AdminCommandHeader';
+import { Switch, SwitchRow } from '../ui';
+import { FieldSwitchRow } from '../tech/FieldSwitch';
 import { registerLeaveGuard } from '../../lib/navigation-guard';
 
 const SECTIONS = ['board', 'schedule', 'truck'];
@@ -331,6 +333,44 @@ it('lets go when a radio button is put back, on a phone where a tap gives no foc
   go(-150);
   expect(opened).not.toHaveBeenCalled();
   pick('Match');
+  go(-150);
+  expect(went()).toEqual(['two']);
+});
+
+function Turns({ free }) {
+  const [on, setOn] = useState(false);
+  const row = <SwitchRow label="Text customer" checked={on} onChange={setOn} />;
+  return free ? <div data-swipe-free>{row}</div> : row;
+}
+const tapWords = () => { fireEvent.pointerDown(screen.getByText('Text customer')); fireEvent.click(screen.getByText('Text customer')); };
+
+it('keeps a switch turned in a form, by a tap on its words, until it is turned back', () => {
+  render(<Tabbed><Turns /></Tabbed>);
+  tapWords();
+  expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('true');
+  go(-150);
+  expect(opened).not.toHaveBeenCalled();
+  tapWords();
+  go(-150);
+  expect(went()).toEqual(['two']);
+});
+
+it("keeps a technician screen's switch turned in a form by a tap on its knob, which takes no focus on an iPhone", () => {
+  const Field = () => { const [on, setOn] = useState(false); return <FieldSwitchRow label="Text customer" checked={on} onChange={setOn} />; };
+  render(<Tabbed><Field /></Tabbed>);
+  const box = screen.getByRole('switch');
+  fireEvent.pointerDown(box.firstChild);
+  fireEvent.click(box);
+  go(-150);
+  expect(opened).not.toHaveBeenCalled();
+});
+
+it('does not take a filter switch, or a switch alone in a list, for work', () => {
+  const Alone = () => { const [on, setOn] = useState(false); return <Switch aria-label="Rule" checked={on} onChange={setOn} />; };
+  render(<Tabbed><Turns free /><Alone /></Tabbed>);
+  tapWords();
+  fireEvent.pointerDown(screen.getByRole('switch', { name: 'Rule' }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Rule' }));
   go(-150);
   expect(went()).toEqual(['two']);
 });

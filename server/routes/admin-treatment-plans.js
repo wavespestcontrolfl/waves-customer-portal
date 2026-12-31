@@ -8,6 +8,8 @@ const { stripKeysDeep, deepStripPriceTokens } = require('../services/protocol-re
 const db = require('../models/db');
 const { describeLine, ALTERNATE_ADDRESS_BLOCK } = require('../services/job-card');
 const { stampedDivergesSql } = require('../services/stamped-address');
+const { splitTrucks } = require('../services/truck-split');
+const { shortStockText, withoutAmounts } = require('../services/truck-limits');
 const Joi = require('joi');
 
 router.use(adminAuthenticate);
@@ -53,12 +55,14 @@ const TECHNICIAN_PLAN_OWNER_ONLY_KEYS = new Set([
   'bestPrice', 'costPerUnit', 'costUnit', 'needsPricing',
   'materialCost', 'materialCostSource', 'materialCostDetail', 'materialCostSummary',
 ]);
+// With two trucks also the company's stock: a technician reads their own truck's on the Job tab (truck-limits.js).
+const COMPANY_STOCK_KEYS = new Set(['onHand', 'lowStockThreshold']);
 
 // The Plan tab's text (`description`) for a notice whose engine message carries what that tab never shows: a stock
 // block's planned quantity, an unmatched line's raw text (rates, prices). `message` stays for the completion form,
 // which reads these same lists.
 const NOTICE_DESCRIPTIONS = {
-  inventory_insufficient_stock: (notice) => `${notice.productName || 'A product'}: not enough on hand for this visit.`,
+  inventory_insufficient_stock: shortStockText,
   inventory_product_unmatched: (notice) => describeLine(notice.message),
 };
 const describeNotices = (notices) => (Array.isArray(notices)
@@ -81,7 +85,15 @@ async function addressNotice(serviceId) {
   }
 }
 
-function projectPlanResponse(plan, { technician = false, notice = null } = {}) {
+function forTechnician(plan, split) {
+  const priceless = deepStripPriceTokens(stripKeysDeep(plan, TECHNICIAN_PLAN_OWNER_ONLY_KEYS));
+  if (!split) return priceless;
+  const stripped = stripKeysDeep(priceless, COMPANY_STOCK_KEYS);
+  for (const [part, key] of [[stripped?.propertyGate, 'blocks'], [stripped?.inventory, 'blocks'], [stripped?.protocol, 'blocked']]) if (part) part[key] = withoutAmounts(part[key]);
+  return stripped;
+}
+
+function projectPlanResponse(plan, { technician = false, split = null, notice = null } = {}) {
   let projected = notice ? { ...plan, addressNotice: notice } : plan;
   if (plan && typeof plan === 'object' && plan.propertyGate && typeof plan.propertyGate === 'object') {
     const { billingMode: _billingMode, ...gate } = plan.propertyGate;
@@ -95,7 +107,7 @@ function projectPlanResponse(plan, { technician = false, notice = null } = {}) {
     const describe = (items) => (Array.isArray(items) ? items.map((item) => ({ ...item, description: describeLine(item.raw) })) : items);
     projected = { ...projected, protocol: { ...projected.protocol, objectiveDescription: describeLine(projected.protocol.objective), base: describe(projected.protocol.base), conditional: describe(projected.protocol.conditional) } };
   }
-  return technician ? deepStripPriceTokens(stripKeysDeep(projected, TECHNICIAN_PLAN_OWNER_ONLY_KEYS)) : projected;
+  return technician ? forTechnician(projected, split) : projected;
 }
 
 // Every technician request is pinned to a current/recent assigned visit —
@@ -114,11 +126,11 @@ async function completionScopeAllowed(req) {
 router.get('/:serviceId', async (req, res, next) => {
   try {
     if (!(await completionScopeAllowed(req))) return res.status(404).json({ error: 'Visit not found' });
-    // The address read runs with the build, so the visit-scope check below stays the last read.
-    const [plan, notice] = await Promise.all([buildPlanForService(req.params.serviceId, plannerOptions(req)), addressNotice(req.params.serviceId)]);
+    // The address and truck reads run with the build, so the visit-scope check below stays the last read.
+    const [plan, notice, split] = await Promise.all([buildPlanForService(req.params.serviceId, plannerOptions(req)), addressNotice(req.params.serviceId), isTechnicianRequest(req) && splitTrucks()]);
     if (!(await completionScopeAllowed(req))) return res.status(404).json({ error: 'Visit not found' });
     if (plan.completionDefaults) res.set('Cache-Control', 'private, no-store');
-    res.json({ plan: projectPlanResponse(plan, { technician: isTechnicianRequest(req), notice }) });
+    res.json({ plan: projectPlanResponse(plan, { technician: isTechnicianRequest(req), split, notice }) });
   } catch (err) {
     next(err);
   }
@@ -127,11 +139,11 @@ router.get('/:serviceId', async (req, res, next) => {
 router.post('/:serviceId/build', async (req, res, next) => {
   try {
     if (!(await completionScopeAllowed(req))) return res.status(404).json({ error: 'Visit not found' });
-    // The address read runs with the build, so the visit-scope check below stays the last read.
-    const [plan, notice] = await Promise.all([buildPlanForService(req.params.serviceId, plannerOptions(req)), addressNotice(req.params.serviceId)]);
+    // The address and truck reads run with the build, so the visit-scope check below stays the last read.
+    const [plan, notice, split] = await Promise.all([buildPlanForService(req.params.serviceId, plannerOptions(req)), addressNotice(req.params.serviceId), isTechnicianRequest(req) && splitTrucks()]);
     if (!(await completionScopeAllowed(req))) return res.status(404).json({ error: 'Visit not found' });
     if (plan.completionDefaults) res.set('Cache-Control', 'private, no-store');
-    res.json({ plan: projectPlanResponse(plan, { technician: isTechnicianRequest(req), notice }) });
+    res.json({ plan: projectPlanResponse(plan, { technician: isTechnicianRequest(req), split, notice }) });
   } catch (err) {
     next(err);
   }

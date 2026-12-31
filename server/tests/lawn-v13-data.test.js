@@ -57,17 +57,17 @@ describe('the v13 recipe', () => {
       expect(v13[grass].notes).toEqual(v13.st_augustine.notes);
       expect(v13[grass].safety_rules.length).toBeGreaterThan(0);
       for (const visit of v13[grass].visits) {
-        // April alone carries the 9x plan step (cadenceVariants); February alone the 9x rounds step (roundVariants); addOns is the bermuda
+        // April and July carry a 9x plan step (cadenceVariants); February alone the 9x rounds step (roundVariants); addOns is the bermuda
         // removal step on the April and June St. Augustine and Zoysia visits (GATE_LAWN_BERMUDA_REMOVAL).
         // December no longer carries a nitrogen bag or potassium swap (owner 2026-12-07: 0 lb N in Nov/Dec).
         const bermudaStep = ['st_augustine', 'zoysia'].includes(grass) && ['Apr', 'Jun'].includes(visit.month);
-        expect(Object.keys(visit).sort()).toEqual(['month', 'notes', 'primary', 'secondary', 'tiers', 'visit', ...(visit.month === 'Apr' ? ['cadenceVariants'] : []), ...(visit.month === 'Feb' ? ['roundVariants'] : []), ...(bermudaStep ? ['addOns'] : [])].sort());
+        expect(Object.keys(visit).sort()).toEqual(['month', 'notes', 'primary', 'secondary', 'tiers', 'visit', ...(['Apr', 'Jul'].includes(visit.month) ? ['cadenceVariants'] : []), ...(visit.month === 'Feb' ? ['roundVariants'] : []), ...(bermudaStep ? ['addOns'] : [])].sort());
         expect(Object.values(visit.tiers)).toEqual([true, true, true, true]);
       }
     }
   });
 
-  test('what the program drops stays out (no Pennant, no July potash, no March large patch spray, no SpeedZone); Headway is in on purpose (20261007180000)', () => {
+  test('what the program drops stays out (no Pennant, no March large patch spray, no SpeedZone); Headway is in on purpose (20261007180000)', () => {
     // The one line that may name SpeedZone is the St. Augustine ban (owner 2026-12-22).
     const ban = 'SpeedZone: never on any St. Augustine lawn, whatever the variety (Waves rule).';
     const text = JSON.stringify(v13).split(ban).join('');
@@ -75,10 +75,9 @@ describe('the v13 recipe', () => {
     // Liquid K-Acetate retired (owner 2026-12-07).
     expect(text.split(potassiumMigration.NAME).length - 1).toBe(0);
     const jul = visitFor(7);
-    expect(jul.primary).toMatch(/scout visit/i);
     expect(jul.primary).not.toMatch(/Dimension|Stonewall|24-0-11/);
-    expect(lines(jul.primary).filter((l) => / — /.test(l))).toEqual([]);
-    expect(JSON.stringify(v13)).not.toMatch(/0-0-50|potash/i);
+    // The 0-0-50 is July's alone.
+    expect(v13.st_augustine.visits.filter((v) => JSON.stringify(v).includes('0-0-50')).map((v) => v.month)).toEqual(['Jul']);
     // March has no large patch spray (Velista there is for rust and leaf spot only).
     expect(visitFor(3).secondary).not.toMatch(/large patch/i);
     expect(visitFor(3).secondary).toMatch(/artavia/i);
@@ -99,7 +98,7 @@ describe('the v13 recipe', () => {
       }
       for (const line of [...lines(visit.primary), ...lines(visit.secondary)]) expect(line).not.toMatch(/\$\d/);
     }
-    expect(inspectionMonths).toEqual(['Jul']);
+    expect(inspectionMonths).toEqual([]);
   });
 
   test('May carries the 44-0-0 pre-blackout bridge and keeps Tetrino as a conditional product', () => {
@@ -111,8 +110,8 @@ describe('the v13 recipe', () => {
     });
   });
 
-  test('July is inspect and spot: its primary line classifies as inspection (no area, no product)', () => {
-    const [line] = engine.parseProtocolLines(visitFor(7).primary, 'base');
+  test('July on the 9x plan is inspect and spot: its primary line classifies as inspection (no area, no product)', () => {
+    const [line] = engine.parseProtocolLines(visitFor(7).cadenceVariants['9'].primary, 'base');
     expect(line.scope).toBe('INSPECTION_ONLY');
   });
 
@@ -133,7 +132,7 @@ describe('the v13 recipe', () => {
     const tools = MONTHS.map((m) => productLines(visitFor(m).primary).map(nameOfLine));
     const N = migration.NAMES;
     expect(tools).toEqual([
-      [N.NT], [N.F24], [N.DIM, N.NT], [N.F24], [aprilPolymerMigration.NEW_NAME], [N.NT], [], [N.NT], [N.NT], [stonewallMigration.NEW_NAME], [N.NT], [N.NT],
+      [N.NT], [N.F24], [N.DIM, N.NT], [N.F24], [aprilPolymerMigration.NEW_NAME], [N.NT], [matrixMigration.SOP], [N.NT], [N.NT], [stonewallMigration.NEW_NAME], [N.NT], [N.NT],
     ]);
   });
 });
@@ -143,10 +142,10 @@ describe('the 9x plan April step (recipe file and staged rows agree)', () => {
   const april = require('../models/migrations/20261006150000_lawn_v13_april_9x_branch');
   const { visitForCadence } = require('../services/lawn-program');
 
-  test('April carries one 9x variant naming the Dimension 0.21% catalog row the fix migration inserts; no other visit has one', () => {
+  test('April carries one 9x variant naming the Dimension 0.21% catalog row the fix migration inserts; July has the only other one', () => {
     for (const grass of GRASSES) {
       const variants = v13[grass].visits.filter((v) => v.cadenceVariants);
-      expect(variants.map((v) => v.month)).toEqual(['Apr']);
+      expect(variants.map((v) => v.month)).toEqual(['Apr', 'Jul']);
       expect(Object.keys(variants[0].cadenceVariants)).toEqual(['9']);
       const [line, ...rest] = lines(variants[0].cadenceVariants['9'].primary);
       expect(rest).toEqual([]);
@@ -367,7 +366,7 @@ describe('staged migration 20261005120000', () => {
       // The staged October row names Stonewall 15-0-15; 20261007120500 swaps it for Dimension 18-0-10; 20261122120000 swaps that for Stonewall 0.37% 18-0-10.
       // The staged December row names the 24-0-11; 20261008130000 swaps it for LESCO 10-0-22.
       // 20261007180000 turns the April Artavia row into Headway and adds its own rows (Arena keeps its name: 20261007181000 undoes the rename).
-      // (The July 0-0-50 row 180000 inserts is deleted by 20261007189000: the recipe has no July potash.)
+      // (The July 0-0-50 row 180000 inserts is deleted by 20261007189000; 20261230223000 adds today's, at 1 lb.)
       // 20261009100000 retires the Advion add-on rows and inserts the fire ant granule rows in their place.
       const matrixAdds = matrixMigration.INSERTS.filter((spec) => spec.windowKey === windowKey && spec.name !== matrixMigration.SOP).map((spec) => (spec.name === matrixMigration.ADVION ? { ...spec, name: granuleMigration.GRANULE } : spec));
       const after = (name) => (name === migration.NAMES.ART && windowKey === matrixMigration.WINDOWS.APR ? matrixMigration.HEAD : name);
@@ -399,6 +398,7 @@ describe('staged migration 20261005120000', () => {
         expect(whole).toEqual([migration.NAMES.TET]);
         expectedWhole = [aprilPolymerMigration.NEW_NAME];
       }
+      if (month === 7) expectedWhole = [matrixMigration.SOP];
       if (month === 11 || month === 12) expectedWhole = [migration.NAMES.NT];
       expect(expectedWhole.sort()).toEqual(currentWhole.sort());
       // The staged rows of 120000 carry no Blindside; 140000 adds them (tested below).

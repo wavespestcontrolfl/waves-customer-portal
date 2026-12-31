@@ -12,6 +12,7 @@ jest.mock('../services/sms-template-renderer', () => ({ renderSmsTemplate: jest.
 jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMessage: jest.fn(async () => ({ sent: true })) }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('crypto');
 const InvoiceService = require('../services/invoice');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
@@ -83,7 +84,7 @@ async function addReceived(amount = 49) {
     await mockPg('customers').insert({
       id: f.customerId, first_name: 'Deposit', last_name: 'Fixture',
       email: `deposit-${f.customerId}@example.invalid`,
-      phone: `+1999${String(parseInt(f.customerId.slice(0, 12).replace(/-/g, ''), 16)).padStart(10, '0').slice(-10)}`,
+      phone: testPhone(),
       address_line1: '1 Example Plaza', city: 'Fictional', state: 'FL', zip: '00000',
     });
     await mockPg('estimates').insert({ id: f.estimateId, customer_id: f.customerId, status: 'accepted' });
@@ -336,9 +337,14 @@ async function addReceived(amount = 49) {
     const dispatch = jest.fn();
     try {
       await reached(locked);
-      await expect(Deposits.withInvoiceDepositSettlement(invoiceId, dispatch))
-        .rejects.toMatchObject({ code: 'INVOICE_BUSY_RETRY', status: 409 });
+      const busy = await Deposits.withInvoiceDepositSettlement(invoiceId, dispatch).catch((err) => err);
+      expect(busy).toMatchObject({ code: 'INVOICE_BUSY_RETRY', status: 409 });
       expect(dispatch).not.toHaveBeenCalled();
+      // What the pay page's visitor gets: "try again", not "Internal server error".
+      const res = { status: jest.fn(() => res), json: jest.fn() };
+      require('../middleware/errors').errorHandler(busy, { method: 'GET', originalUrl: '/api/pay/x', body: {} }, res, jest.fn());
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.json).toHaveBeenCalledWith({ error: 'This invoice is being updated. Please try again in a moment.', code: 'INVOICE_BUSY_RETRY' });
     } finally { release.resolve(); }
     await merge;
   });

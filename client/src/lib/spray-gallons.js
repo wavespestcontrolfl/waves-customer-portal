@@ -10,9 +10,9 @@ import { PER_GALLON } from './pest-tanks';
 import { visitGallonRate } from './visit-rates';
 import { testedBandRate } from './protocol-completion-defaults';
 import { SPRAYERS } from './protocol-mix-amounts';
-import { isPerBasisUnit, isPerGallonUnit, resolveRatePrefill } from './product-rate-prefill';
+import { isPerBasisUnit, isPerGallonUnit, prefillRateCeiling, resolveRatePrefill } from './product-rate-prefill';
 
-const SPRAYED = new Set(['spot_treatment', 'perimeter_spray', 'broadcast_spray']);
+export const SPRAYED = new Set(['spot_treatment', 'perimeter_spray', 'broadcast_spray']);
 
 export const bandOf = ({ cardDefaults, houseMix, dosageHints }) => cardDefaults?.pestBand || (houseMix && dosageHints?.pestBand) || null;
 
@@ -68,6 +68,16 @@ export function perGallonOf(row, method) {
   return unit && amount > 0 ? { amount, unit } : null;
 }
 
+/** What a different mix says when its amount over its gallons is stronger than the product's label allows; else null. */
+export function overLabelMix(row) {
+  const gallons = row.ownMix && gallonsOf(row);
+  if (!gallons) return null;
+  const catalog = resolveRatePrefill(row.product, { serviceLine: 'pest' });
+  const unit = isPerGallonUnit(catalog.rateUnit) && measureUnit(catalog.rateUnit, row.dimension);
+  const max = unit && prefillRateCeiling(catalog, row.product);
+  return max && convertAmount(Number(row.totalAmount), row.amountUnit, unit, row.dimension) / gallons > max + 1e-6 ? `> label max ${max}` : null;
+}
+
 const SQFT_PER_ACRE = 43560;
 
 /** `{ rate, base }` per 1,000 sq ft of a program or catalog rate, or null for one kept another way (per gallon, per palm, mL). */
@@ -98,12 +108,12 @@ export function tankRateOf(product, { visitId, serviceLine, method, dimension })
  * from last time, stands until then.
  */
 export function atSprayedGallons(row) {
-  const dose = row.gallonRate && row.totalAmount === '' ? gallonsDose(row) : null;
+  const dose = row.gallonRate && !row.ownMix && row.totalAmount === '' ? gallonsDose(row) : null;
   return dose ? { ...row, totalAmount: dose.amount, amountUnit: dose.unit } : row;
 }
 
 /** What Complete waits for on such a row with no amount. */
-export const sprayAsk = (row) => (row.gallonRate ? `Pick how many gallons of ${row.name} you sprayed.` : `Enter the amount for ${row.name}.`);
+export const sprayAsk = (row) => (row.gallonRate && !row.ownMix ? `Pick how many gallons of ${row.name} you sprayed.` : `Enter the amount for ${row.name}.`);
 
 /** A spray around the home with no rule and no rate typed: the technician reads its label. */
 export const needsLabel = (row, method) => !(Number(row.rateInput ?? row.mixRate) > 0) && !!aroundHome(row, method)?.checkLabel;
@@ -122,6 +132,8 @@ export function sprayersFor(product, { cardDefaults }) {
 
 /** The row's change for the gallons picked: the amount they come to and the rate they were mixed at, or a blank amount with no gallons. */
 export function gallonsPatch(row, each, patch) {
+  // Its strength is not known: its amount stays the technician's to enter.
+  if (!each) return patch;
   const gallons = gallonsOf({ ...row, ...patch });
   const unit = row.amountUnit === 'tsp' ? 'tsp' : each.unit;
   const amount = gallons && Math.round(convertAmount(each.amount * gallons, each.unit, unit, row.dimension) * 1000) / 1000;
@@ -129,6 +141,8 @@ export function gallonsPatch(row, each, patch) {
     gallonsOther: !!row.gallonsOther,
     ...patch,
     amountTyped: false,
+    amountFilled: '',
+    workedGallons: null,
     mixRate: String(each.amount),
     totalAmount: amount ? String(amount) : '',
     amountUnit: unit,

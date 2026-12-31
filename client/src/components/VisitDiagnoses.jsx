@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { adminFetch } from '../lib/adminFetch';
 import PhotoViewer from './PhotoViewer';
+import { requestReason } from '../lib/requestReason';
 
 // An <img> cannot send the token, so a photo is fetched and shown from memory.
 function useReadPhoto(id, index) {
@@ -13,7 +14,7 @@ function useReadPhoto(id, index) {
     let src = null;
     setState({ src: null, failed: false });
     adminFetch(`/tech/snap-id/read/${id}/photo/${index}`).then(async (res) => {
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason("", res.status));
       const blob = await res.blob();
       if (gone) return;
       src = URL.createObjectURL(blob);

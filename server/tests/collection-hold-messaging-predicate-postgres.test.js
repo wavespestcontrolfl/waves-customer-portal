@@ -8,6 +8,7 @@
  * Real Postgres (COLLECTION_HOLD_TEST_DATABASE_URL, else CI's REPAIR_TEST_DATABASE_URL; skipped without
  * either). Synthetic names only.
  */
+const { testPhone } = require('./helpers/test-phone');
 const connection = process.env.COLLECTION_HOLD_TEST_DATABASE_URL || process.env.REPAIR_TEST_DATABASE_URL;
 jest.mock('../models/db', () => require('knex')({
   client: 'pg', connection: process.env.COLLECTION_HOLD_TEST_DATABASE_URL || process.env.REPAIR_TEST_DATABASE_URL, pool: { min: 0, max: 4 },
@@ -24,7 +25,7 @@ run('messaging vs charging hold predicates (postgres)', () => {
   let Hold;
   const customers = [];
   async function customerWith(reason, { released = false } = {}) {
-    const [row] = await db('customers').insert({ first_name: 'Synthetic', last_name: 'Predicate', phone: `+1555${Math.floor(1000000 + Math.random() * 8999999)}` }).returning('id');
+    const [row] = await db('customers').insert({ first_name: 'Synthetic', last_name: 'Predicate', phone: testPhone() }).returning('id');
     customers.push(row.id);
     if (reason !== undefined) {
       await db('collections_flags').insert({ customer_id: row.id, flag: 'collection_hold', reason, created_by: 'test', ...(released ? { released_at: db.fn.now() } : {}) });

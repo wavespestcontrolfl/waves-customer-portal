@@ -116,7 +116,7 @@ function WaitingOnYouPanel({ waiting, busyId, onResolveTruckCheck, onSavePrizeCh
 
     {truckPhotoChecks.length > 0 && <div className="grid gap-2">
       <h4 className="m-0 text-ui-body font-medium">Flagged truck photo checks</h4>
-      {truckPhotoChecks.map(item => <div key={item.id} className="grid gap-2 rounded-lg border waves-tint-warn p-3">
+      {truckPhotoChecks.map(item => <div key={item.id} className="grid gap-2 rounded-lg border border-zinc-200 p-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <span className="font-medium">{item.technicianName || 'Technician'} · {item.vehicleLabel || 'Truck'}</span>
           <span className="text-ui-caption text-ink-secondary">Payday {dayLabel(item.paydayDate)}</span>

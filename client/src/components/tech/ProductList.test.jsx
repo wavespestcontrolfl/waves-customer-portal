@@ -112,52 +112,29 @@ describe('ProductSlides', () => {
   const phone = (width) => { window.innerWidth = width; };
   afterEach(() => phone(1024));
 
-  test('on a phone the first tap opens a product, the next takes it off, and one more puts it back, open', () => {
+  test('on a phone a tap takes a card off and the next puts it back, with what each asks under its name', () => {
     phone(390);
-    render(<Slides start={[FULL, { ...FULL, productId: 'b', name: 'Beta WG' }]} />);
-    expect(screen.queryByText(/fields$/)).toBeNull();
-    fireEvent.click(card('Alpha SC'));
-    expect(isOnVisit('Alpha SC')).toBe(true);
-    expect(screen.getByText('Alpha SC fields')).toBeTruthy();
-    fireEvent.click(card('Beta WG'));
-    expect(screen.queryByText('Alpha SC fields')).toBeNull();
+    render(<Slides start={[FULL, PLAN]} />);
+    expect(screen.getAllByText(/fields$/)).toHaveLength(2);
+    expect(screen.getAllByText('Beta WG').map((el) => el.className)).toContain('tech-product-editor-label');
     fireEvent.click(card('Beta WG'));
     expect(isOnVisit('Beta WG')).toBe(false);
+    expect(screen.queryByText('Beta WG fields')).toBeNull();
     fireEvent.click(card('Beta WG'));
     expect(isOnVisit('Beta WG')).toBe(true);
     expect(screen.getByText('Beta WG fields')).toBeTruthy();
   });
 
-  test('gallons only planned open themselves, so the tap that records them is in sight', () => {
+  test('on a phone a product just added comes into view, and a limit names its product', () => {
     phone(390);
-    render(<Slides start={[FULL, PLAN]} />);
-    expect(screen.getByText('Beta WG fields')).toBeTruthy();
-    fireEvent.click(card('Alpha SC'));
-    expect(card('Beta WG').className).toContain('tech-visit-product--planned');
-    expect(card('Alpha SC').className).not.toContain('tech-visit-product--planned');
-  });
-
-  test('a product just added opens itself, and a limit stays in sight on a shut one', () => {
-    phone(390);
+    const seen = vi.fn();
+    HTMLElement.prototype.scrollIntoView = function scrolled() { seen(this.dataset.product); };
     render(<Slides start={[FULL]} />);
+    expect(seen).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Add one' }));
-    expect(screen.getByText('New Gel fields')).toBeTruthy();
-    expect(screen.queryByText('Alpha SC fields')).toBeNull();
+    expect(seen.mock.calls).toEqual([['n']]);
     expect(screen.getByText('a limit', { exact: false }).textContent).toBe('Alpha SC: a limit');
-  });
-
-  test('an offered product opens itself once it is added, though the row already listed it', () => {
-    phone(390);
-    const offered = { ...NEW, active: false };
-    const view = (rows) => (
-      <ProductSlides rows={rows}>
-        {rows.map((row) => <LawnProductLine key={row.productId} row={row} state={row.active ? 'on' : 'waiting'} detail=""><span>{`${row.name} fields`}</span></LawnProductLine>)}
-      </ProductSlides>
-    );
-    const { rerender } = render(view([FULL, offered]));
-    expect(screen.queryByText(/fields$/)).toBeNull();
-    rerender(view([FULL, NEW]));
-    expect(screen.getByText('New Gel fields')).toBeTruthy();
+    delete HTMLElement.prototype.scrollIntoView;
   });
 
   test('on a computer every line stands open and a tap takes it off', () => {

@@ -970,9 +970,7 @@ async function getDropdown({ sellable = false, sellableCustomerId = null } = {})
   // same sellable, customer-scoped filter the booking pickers read.
   const filtered = sellable === true || sellable === 'true';
   if (filtered) query = applySellableFilter(query, await retiredSaleKeysHeldBy(sellableCustomerId));
-  const rows = await query
-    .orderBy('sort_order', 'asc')
-    .orderBy('name', 'asc');
+  const rows = await query.orderBy('name', 'asc');
   if (!filtered) return rows;
   // Flag the grandfathered exception rows, as getServices does, so a selector
   // can tell "this customer holds the retired plan" from "it is not offered".

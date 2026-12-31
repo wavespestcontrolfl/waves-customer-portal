@@ -10,8 +10,8 @@
  *     cell (ai_incidents, two-model rule) adjudicated since the cell's last
  *     proposal on the same version; a cell at the threshold gets one pending
  *     proposal with its dev/holdout split. No model call and no bell: the
- *     thinking step is the Monday correction-loop lane (terminal cockpit
- *     ruling 10-02), which reads these rows.
+ *     thinking step is a Claude chat that reads these rows; the owner
+ *     approves its fix in Agents, Waiting (suggested-fixes.js, 2026-12-30).
  *   transitionProposal — the only writer of status and stamps after insert.
  *     Legal moves are TRANSITIONS; each status requires its stamps (also a
  *     CHECK in the migration); every change appends to `history`; the update
@@ -40,7 +40,11 @@ const SMS_FIX_KIND_BY_SURFACE = Object.freeze({
   other: 'prompt',
 });
 
+// Surfaces a person confirmed, not two models; the records a call makes are written by code, not by a prompt.
+const PEOPLE_SURFACES = ['call_records', 'email_classify'];
+
 function fixKindFor(area, surface) {
+  if (surface === 'call_records') return 'tool';
   if (area === 'sms') return SMS_FIX_KIND_BY_SURFACE[surface] || 'prompt';
   return 'prompt';
 }
@@ -111,7 +115,7 @@ function buildProposalText({ area, surface, failureMode, fixKind, promptVersion,
   const lines = [
     `${total} confirmed ${area} incidents in ${surface} / ${failureMode} on ${promptVersion || 'an unversioned prompt'}`
       + (carried ? ` (${carried} carried from the proposal this supersedes, ${total - carried} new).` : '.'),
-    `Fix kind: ${fixKind}. Confirmed by two models on different providers. ${holdoutCount} held out for proof and not described here.`,
+    `Fix kind: ${fixKind}. Confirmed by ${PEOPLE_SURFACES.includes(surface) ? 'the owner or staff' : 'two models on different providers'}. ${holdoutCount} held out for proof and not described here.`,
     'Dev incidents (model-written summaries, no names):',
     ...devIncidents.slice(0, 10).map((i) => `- ${String(i.incident_key).slice(0, 8)}: ${String(i.summary || '(no summary)').replace(/\s+/g, ' ').slice(0, 240)}`),
   ];

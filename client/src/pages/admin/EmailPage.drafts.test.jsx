@@ -204,7 +204,8 @@ describe("Email draft and navigation preservation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Quick Links", exact: true }));
     fireEvent.click(screen.getByRole("button", { name: /^Lawn treatment/ }));
     expect(screen.getByRole("searchbox", { name: "Search customer" })).toHaveValue("recipient@example.invalid");
-    expect(screen.getByRole("radio", { name: "Email only" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Email" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Text message" })).not.toBeChecked();
     fireEvent.click(await screen.findByRole("button", { name: /Guide Fixture/ }));
     fireEvent.click(screen.getByRole("button", { name: "Send by email" }));
     await screen.findByText("Fixture guide emailed.");

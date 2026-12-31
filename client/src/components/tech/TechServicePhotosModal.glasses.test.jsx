@@ -86,7 +86,7 @@ it('uploads one JPEG with the chosen type and caption', async () => {
   expect(screen.getByRole('button', TAKE)).toBeDisabled();
   expect(screen.getByRole('button', { name: /^Add \(/ })).toBeDisabled();
   await answer();
-  await screen.findByText(/Photo saved — it will attach/);
+  await screen.findByText(/Photo saved. It will attach/);
   expect(screen.queryByText(STARTING)).not.toBeInTheDocument();
   expect(uploads).toHaveLength(1);
   expect(uploads[0].url).toContain('/api/tech/services/visit-a/photos');
@@ -110,7 +110,7 @@ it('takes one photo for a short press followed by a double press, and none for a
   await press('shortPress');
   expect(captures.total).toBe(1);
   await answer();
-  await screen.findByText(/Photo saved — it will attach/);
+  await screen.findByText(/Photo saved. It will attach/);
   expect(uploads).toHaveLength(1);
 });
 

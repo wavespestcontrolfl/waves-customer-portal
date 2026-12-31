@@ -4,8 +4,9 @@
  * price, +20% for insect or fungus work, the Bermuda removal concept kept). New quotes only.
  *
  * Recurring lawn care: a new bermuda or zoysia plan reads the St. Augustine rows of the market table. The grass stays a real input
- * everywhere else (the program and its products, the cost floor and cost-plus list, the Bermuda add-ons, the bahia review, the
- * track a line reports). Bahia keeps its own rows (it parks for review under GATE_LAWN_V13).
+ * everywhere else (the program and its products, the cost floor and cost-plus list, the Bermuda add-ons, the
+ * track a line reports). Bahia joined on 2026-12-30 (owner: "remove the buy [bahia] lower price
+ * thing") and needs no review; its own stamp, pricingMetadata.legacyBahiaLawnPrice, keeps older quotes.
  * One-time lawn and the lawn pest knockdown: 1.8 x the St. Augustine 6-visit per-application price for every grass, fertilizer
  * and weed work at one price, +20% for insect or fungus work (ONE_TIME.lawn.newRule, code constants).
  *
@@ -77,9 +78,9 @@ describe('recurring lawn care: a new bermuda or zoysia plan prices from the St. 
     expect(plan(3000, 'st_augustine', 'enhanced').perApp).toBe(58.67);
   });
 
-  test('st_augustine and bahia read their own rows, exactly as before the rule', () => {
+  test('st_augustine reads its own rows, exactly as before the rule', () => {
     for (const lawnSqFt of SIZES) {
-      for (const track of ['st_augustine', 'bahia']) {
+      for (const track of ['st_augustine']) {
         for (const tier of ['standard', 'enhanced', 'premium']) {
           const now = plan(lawnSqFt, track, tier);
           const before = plan(lawnSqFt, track, tier, LEGACY);
@@ -101,12 +102,11 @@ describe('recurring lawn care: a new bermuda or zoysia plan prices from the St. 
     expect(floor('zoysia')).not.toBe(floor('st_augustine'));
   });
 
-  test('the bahia review is untouched: with GATE_LAWN_V13 on a new bahia plan still parks, a bermuda plan does not', () => {
+  test('with GATE_LAWN_V13 on, no grass parks a new plan for review', () => {
     const saved = process.env.GATE_LAWN_V13;
     process.env.GATE_LAWN_V13 = 'true';
     try {
-      expect(plan(5000, 'bahia').manualReviewReasons).toContain('lawn_v13_bahia_no_program');
-      expect(plan(5000, 'bermuda').manualReviewReasons || []).not.toContain('lawn_v13_bahia_no_program');
+      for (const grass of ['bahia', 'bermuda', 'zoysia', 'st_augustine']) expect(plan(5000, grass).manualReviewReasons).toEqual([]);
     } finally {
       if (saved === undefined) delete process.env.GATE_LAWN_V13; else process.env.GATE_LAWN_V13 = saved;
     }
@@ -187,6 +187,43 @@ describe('one-time lawn: 1.8 x the St. Augustine anchor for every grass, +20% fo
     const knockdown = (extra = {}) => lineOf(generateEstimate({ ...HOME, lawnSqFt: 4500, services: { lawnPestControl: { track: 'bermuda' } }, ...extra }), 'one_time_lawn');
     expect(knockdown().price).toBe(oneTime(4500, 'st_augustine', 'pest').price);
     expect(knockdown(LEGACY).price).toBe(oneTime(4500, 'bermuda', 'pest', LEGACY).price);
+  });
+});
+
+describe('bahia on the one lawn price (new quotes only, owner 2026-12-30)', () => {
+  const BAHIA_ROWS = { legacyBahiaLawnPrice: true };
+  const inputs = { ...HOME, lawnSqFt: 4000, services: { lawn: { track: 'bahia', tier: 'enhanced' } } };
+  const replayed = (saved) => lineOf(generateEstimate(extractEngineInputs(saved)), 'lawn_care').annual;
+
+  test.each([[4000, 'enhanced', 504, 564], [8545, 'enhanced', 744, 840], [8545, 'premium', 960, 1068]])(
+    '%s sq ft %s: $%s a year on the bahia rows, $%s on a new quote', (lawnSqFt, tier, before, after) => {
+      expect(plan(lawnSqFt, 'bahia', tier, BAHIA_ROWS).annual).toBe(before);
+      expect(plan(lawnSqFt, 'bahia', tier)).toMatchObject({ annual: after, track: 'bahia' });
+      expect(plan(lawnSqFt, 'st_augustine', tier).annual).toBe(after);
+    });
+
+  test('the stamp moves a bahia plan only: other plans and one-time lawn price the same with it', () => {
+    for (const track of ['st_augustine', 'bermuda', 'zoysia']) expect(plan(4000, track, 'enhanced', BAHIA_ROWS).annual).toBe(plan(4000, track).annual);
+    expect(oneTime(4500, 'bahia', 'weed', BAHIA_ROWS).price).toBe(oneTime(4500, 'st_augustine').price);
+  });
+
+  test('a bahia quote made after the 11-26 lane and before this change has no bahia stamp: it keeps its price', () => {
+    const saved = { engineInputs: inputs, engineResult: { pricingMetadata: { legacyLawnOneLane: false }, lineItems: [{ service: 'lawn_care', track: 'bahia', annual: 504, legacyLawnOneLane: false }] } };
+    expect(replay.savedFloorReplaySignals(saved)).toMatchObject({ legacyLawnOneLane: false, legacyBahiaLawnPrice: true });
+    expect(replayed(saved)).toBe(504);
+    // The rule survives a second save of the replayed quote.
+    expect(replayed({ engineInputs: inputs, engineResult: generateEstimate(extractEngineInputs(saved)) })).toBe(504);
+  });
+
+  test('a new bahia quote is stamped and replays at the new price', () => {
+    const fresh = generateEstimate(inputs);
+    expect(fresh.pricingMetadata.legacyBahiaLawnPrice).toBe(false);
+    expect(lineOf(fresh, 'lawn_care').legacyBahiaLawnPrice).toBe(false);
+    expect(replayed({ engineInputs: inputs, engineResult: fresh, result: mapV1ToLegacyShape(fresh) })).toBe(564);
+  });
+
+  test('a posted value never picks the older price', () => {
+    expect(sanitizeClientIdentityFields({ legacyBahiaLawnPrice: true })).toEqual({});
   });
 });
 
@@ -339,6 +376,15 @@ describe('a browser-priced save (the server could not price it)', () => {
     const forged = { result: { oneTime: { items: [{ service: 'one_time_lawn', price: 137 }] }, pricingMetadata: { legacyLawnOneLane: false } } };
     expect(() => guard(forged)).toThrow(refused);
     expect(() => guard([{ service: 'one_time_lawn', price: 187 }], [{ service: 'one_time_lawn', price: 187 }])).toThrow(refused);
+  });
+
+  test('the bahia stamp is the server\'s reading, never the browser\'s', () => {
+    const save = () => ({ result: { recurring: { services: [{ name: 'Pest Control' }] }, pricingMetadata: { legacyBahiaLawnPrice: true } } });
+    const [first, revision] = [save(), save()];
+    guard(first);
+    expect(first.result.pricingMetadata.legacyBahiaLawnPrice).toBe(false);
+    guard(revision, { engineInputs: { ...HOME, lawnSqFt: 4000, services: { lawn: { track: 'bahia' } } }, engineResult: { lineItems: [{ service: 'lawn_care', annual: 504 }] } });
+    expect(revision.result.pricingMetadata.legacyBahiaLawnPrice).toBe(true);
   });
 
   test('a lawn plan row is refused for every grass, whatever stamp it posts: only the server follows the live lawn tables', () => {

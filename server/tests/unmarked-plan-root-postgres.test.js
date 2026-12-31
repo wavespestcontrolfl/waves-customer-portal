@@ -5,6 +5,7 @@ const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 // Every query runs in one transaction that is rolled back after each test: CI suites share the database.
 jest.mock('../models/db', () => {
@@ -86,7 +87,7 @@ postgres('a plan whose first visit carries no plan marks', () => {
     await db('technicians').insert({ id: techId, name: 'Synthetic root tech', employment_status: 'active', field_dispatchable: true });
     await db('customers').insert({
       id: customerId, first_name: 'Rootzq', last_name: 'Fixturezq', email: `${customerId}@example.invalid`,
-      phone: `+1941555${String(Math.floor(Math.random() * 10000)).padStart(4, '0')}`,
+      phone: testPhone(),
       address_line1: '100 Test Lane', city: 'Test City', zip: '00000', active: true, pipeline_stage: 'active_customer',
     });
     const insert = async (row) => (await db('scheduled_services').insert({

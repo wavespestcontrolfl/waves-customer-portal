@@ -1073,7 +1073,8 @@ function resolveSingleFirstVisitChoice(serviceMode, reservationServiceMix, servi
   for (const svc of services) {
     if (!svc?.service || seen.has(svc.service)) continue;
     seen.add(svc.service);
-    choices.push({ service: svc.service, label: svc.label || svc.service });
+    // The service's name alone: without pest, a 9 or 12 visit lawn came out as "Lawn Care (Quarterly)".
+    choices.push({ service: svc.service, label: compactServiceLabel(svc.label || svc.service) });
   }
   const normalized = typeof requestedFirst === 'string' ? requestedFirst.trim().toLowerCase() : '';
   const chosen = (normalized && services.find((svc) => svc.service === normalized))

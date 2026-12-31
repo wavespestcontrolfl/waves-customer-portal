@@ -3,6 +3,8 @@
 import React, { useState } from "react";
 import { ChevronRight, X } from "lucide-react";
 import { Link } from "react-router-dom";
+import { gearPicture } from "../schedule/SlideParts";
+import SlideRow, { Slide } from "../schedule/SlideRow";
 import { Button, CloseButton, Card, Sheet, SheetBody, SheetHeader, UiSurface, cn } from "../ui";
 
 const LINE = "border-t border-hairline border-zinc-200 first:border-t-0";
@@ -66,6 +68,17 @@ export function OpenRow({ picture, name, note, value, href, to, onOpen, action, 
         {Frame !== "div" && <ChevronRight size={18} aria-hidden className={cn("shrink-0 text-ink-secondary", expanded && "rotate-90")} />}
       </Frame>
       {expanded && children}
+    </li>
+  );
+}
+
+/** Two or more tools that do the same job, in one row that swipes (owner 2026-12-30). Each `tool` is { key, name, photo, note, onOpen }. */
+export function EitherRow({ title, tools }) {
+  return (
+    <li className={cn(LINE, "px-4 py-3")}>
+      <SlideRow title={`${title}: use either`}>
+        {tools.map((tool) => <Slide key={tool.key} picture={gearPicture(tool)} name={tool.name} note={tool.note} onOpen={tool.onOpen} />)}
+      </SlideRow>
     </li>
   );
 }

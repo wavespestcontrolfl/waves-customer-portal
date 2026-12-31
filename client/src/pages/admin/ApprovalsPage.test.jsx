@@ -5,6 +5,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import ApprovalsPage from './ApprovalsPage';
+import { keepLastList } from '../../lib/adminReadCache';
 
 const fetch = vi.fn();
 
@@ -15,13 +16,18 @@ const item = (n, live = true) => ({ id: `card-${n}`, taskId: `task-${n}`, title:
 const answer = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 // A server that keeps the list: a decided request is gone the next time it is read. `refuse` names what it answers with an error.
-function serve(items, refuse = {}) {
+function serve(items, refuse = {}, checks = [], board = { questions: [], audits: [] }, more = {}) {
   let waiting = items;
+  let needsYou = checks;
   vi.stubGlobal('fetch', fetch);
   fetch.mockImplementation(async (path, options) => {
     const name = String(path).split('/').pop();
     if (refuse[name]) return answer({ error: refuse[name] }, 409);
     if (name.startsWith('waiting')) return answer({ waiting });
+    if (name === 'checks') return answer({ needsYou, waiting: [], answered: [], ...more });
+    if (name === 'board') return answer(board);
+    if (name === 'answer') return answer({ saved: true });
+    if (name === 'done') { needsYou = []; return answer({ done: true }); }
     const { pending_action_id: id } = JSON.parse(options.body);
     if (name === 'show-again') return answer({ pendingAction: card('fresh') });
     waiting = waiting.filter((one) => one.id !== id);
@@ -37,7 +43,7 @@ test('lists only what Claude asked for, and Review alone runs nothing', async ()
   serve([item(1), item(2)]);
   page();
   expect(await screen.findByText('Fact 1')).toBeInTheDocument();
-  expect(fetch.mock.calls[0][0]).toContain('/admin/intelligence-bar/waiting?from=claude');
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual(expect.arrayContaining([expect.stringContaining('/admin/intelligence-bar/waiting?from=claude')]));
   await press('Review: Sample change 1');
   expect(await screen.findByRole('button', { name: 'Do it' })).toBeInTheDocument();
   expect(sent()).toEqual([]);
@@ -91,9 +97,124 @@ test('a request whose card can no longer be made says why and can still be dropp
 test('a list that did not load says so and offers Retry, never All done', async () => {
   serve([], { 'waiting?from=claude': 'down' });
   page();
-  expect(await screen.findByText('Approvals did not load.')).toBeInTheDocument();
+  expect(await screen.findByText('What Claude asked for did not load.')).toBeInTheDocument();
   expect(screen.queryByText('All done')).not.toBeInTheDocument();
   serve([item(1)]);
   await press('Retry');
   expect(await screen.findByText('Sample change 1')).toBeInTheDocument();
+});
+
+const promise = { id: 'check-1', what: 'Did the route save?', chat: 'Route chat', chat_link: 'https://claude.ai/code/session_1', due_at: '2027-01-05T11:45:00Z', answer: null };
+const question = { key: 'leads:1', title: 'Right to make 3 leads for one phone number?', fact: 'Ann, Bo, Cy', rows: [{ label: 'Phone', value: '(555) 070-0012' }], customer_id: 'c-1', at: '2027-01-05T11:45:00Z' };
+const audit = { key: 'missed:one', title: 'Sample agent did not run', fact: 'Last good run', at: '2027-01-04T11:45:00Z' };
+
+test('a promise with no answer says so, links its chat and is dropped, never Done', async () => {
+  serve([], {}, [promise]);
+  page();
+  expect(await screen.findByText(/^No answer since Jan 5, 6:45/)).toBeInTheDocument();
+  await press('Review: Did the route save?');
+  expect(screen.getByRole('link', { name: 'Open chat' })).toHaveAttribute('href', 'https://claude.ai/code/session_1');
+  expect(screen.queryByRole('button', { name: 'Done' })).not.toBeInTheDocument();
+  await press('Drop');
+  expect(await screen.findByText('All done')).toBeInTheDocument();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});
+
+test('every kind has the same row, and each answer opens the next one until none is left', async () => {
+  serve([item(1)], {}, [promise], { questions: [question], audits: [audit] });
+  page();
+  expect((await screen.findAllByRole('heading', { level: 2 })).map((title) => title.textContent)).toEqual(['Approvals', 'Promises', 'Questions', 'Audits']);
+  await press('Review: Sample change 1');
+  await press('Do it');
+  await press('Next');
+  await press('Drop');
+  expect(await screen.findByRole('link', { name: 'Open customer' })).toHaveAttribute('href', '/admin/customers?customerId=c-1');
+  expect(screen.getByText('(555) 070-0012')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Right' })).toBeInTheDocument();
+  await press('Wrong');
+  expect(await screen.findByRole('dialog', { name: 'Sample agent did not run' })).toBeInTheDocument();
+  await press('Done');
+  expect(await screen.findByText('All done')).toBeInTheDocument();
+  expect(sent().slice(1)).toEqual([['answer', { key: 'leads:1', answer: 'wrong' }], ['answer', { key: 'missed:one', answer: 'done' }]]);
+});
+
+test('a promise answered with something for him is Done', async () => {
+  serve([], {}, [{ ...promise, answer: 'It saved. Pick a day.', needs_you: true, answered_at: '2027-01-05T11:50:00Z' }]);
+  page();
+  await press('Review: Did the route save?');
+  expect(screen.queryByRole('button', { name: 'Drop' })).not.toBeInTheDocument();
+  await press('Done');
+  expect(await screen.findByText('All done')).toBeInTheDocument();
+});
+
+test('promises still coming and those answered are only read', async () => {
+  serve([], {}, [], undefined, { waiting: [{ ...promise, id: 'w', what: 'Is the list right?' }], answered: [{ ...promise, id: 'a', what: 'Did the backup finish?', answer: 'Yes.' }] });
+  page();
+  expect(await screen.findByText(/^Jan 5, 6:45/)).toBeInTheDocument();
+  expect(screen.getByText('Yes.')).not.toHaveClass('line-clamp-2');
+  expect(screen.queryByRole('button', { name: /^Review/ })).not.toBeInTheDocument();
+  expect(screen.queryByText('Route chat')).not.toBeInTheDocument();
+});
+
+test('an answer that was not saved stays, and a board that did not load is never All done', async () => {
+  serve([], { answer: 'That one is not open anymore.' }, [], { questions: [question], audits: [audit] });
+  page();
+  await press(/^Review: Right to make 3 leads/);
+  await press('Right');
+  expect(await screen.findByText('That one is not open anymore.')).toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: question.title })).toBeInTheDocument();
+  cleanup();
+  serve([], { board: 'down' });
+  page();
+  expect(await screen.findByText('Audits and questions did not load.')).toBeInTheDocument();
+  expect(screen.queryByText('All done')).not.toBeInTheDocument();
+});
+
+test('never says All done while the checks did not load', async () => {
+  serve([], { checks: 'down' });
+  page();
+  expect(await screen.findByText('Checks did not load.')).toBeInTheDocument();
+  expect(screen.queryByText('All done')).not.toBeInTheDocument();
+});
+
+test('the last copy shows at once, and nothing in it can be tapped until the server answers', async () => {
+  localStorage.setItem('waves_admin_token', 'sample');
+  keepLastList('agents:requests', [item(1)], { anyWidth: true });
+  keepLastList('agents:checks', { needsYou: [], waiting: [], answered: [] }, { anyWidth: true });
+  let reply;
+  vi.stubGlobal('fetch', fetch);
+  keepLastList('agents:board', { questions: [], audits: [] }, { anyWidth: true });
+  fetch.mockImplementation((path) => (String(path).includes('board') ? Promise.resolve(answer({ questions: [], audits: [] })) : String(path).includes('checks')
+    ? Promise.resolve(answer({ needsYou: [], waiting: [], answered: [] }))
+    : new Promise((resolve) => { reply = () => resolve(answer({ waiting: [item(1)] })); })));
+  page();
+  const review = screen.getByRole('button', { name: 'Review: Sample change 1' });
+  expect(review).toBeDisabled();
+  reply();
+  await waitFor(() => expect(review).toBeEnabled());
+  localStorage.clear();
+});
+
+test('a suggested fix sits under Approvals; Approve is saved for that commit and Drop is the quiet button', async () => {
+  const fix = { key: 'fix:1:abc', kind: 'fix', title: 'Stop making a second lead for one caller?', fact: '5 mistakes', from: 'A new lead for every call', to: 'The call goes on the open lead', rows: [{ label: 'Old mistakes it now gets right', value: '5 of 5' }] };
+  serve([item(1)], {}, [], { fixes: [fix], questions: [], audits: [] });
+  page();
+  expect((await screen.findAllByRole('heading', { level: 2 })).map((title) => title.textContent)).toEqual(['Approvals']);
+  await press(`Review: ${fix.title}`);
+  expect(screen.getByText('The call goes on the open lead')).toBeInTheDocument();
+  expect(screen.getByText('5 of 5')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Drop' })).toHaveClass('ui-btn-ghost');
+  await press('Approve');
+  expect(await screen.findByRole('button', { name: 'Do it' })).toBeInTheDocument();
+  expect(screen.queryByText(fix.title)).not.toBeInTheDocument();
+  expect(sent()).toEqual([['answer', { key: 'fix:1:abc', answer: 'yes' }]]);
+});
+
+test('a suggested fix can be answered while the list of requests cannot be read', async () => {
+  const fix = { key: 'fix:1:abc', kind: 'fix', title: 'One lead for one caller?', fact: '5 mistakes', from: 'Two', to: 'One', rows: [] };
+  serve([], { 'waiting?from=claude': 'Down' }, [], { fixes: [fix], questions: [], audits: [] });
+  page();
+  await press(`Review: ${fix.title}`);
+  await press('Approve');
+  await waitFor(() => expect(sent()).toEqual([['answer', { key: 'fix:1:abc', answer: 'yes' }]]));
 });

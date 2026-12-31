@@ -25,6 +25,8 @@ function touchpointMetadataPatch(options, sentToKnownOwnerPhone) {
   const meta = { ...(sentToKnownOwnerPhone ? { to_owner_phone_at_send: true } : {}), ...standaloneMetadataPatch(options) };
   return {
     ...(standalone ? { standaloneContact: true } : {}),
+    // The payer of one visit may pay for many homes: their own earlier texts never move onto this customer.
+    ...(options?.messageType === 'payer_visit_notice' ? { preserveUnknownThread: true } : {}),
     ...(Object.keys(meta).length ? { metadata: meta } : {}),
   };
 }

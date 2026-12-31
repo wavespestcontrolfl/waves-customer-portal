@@ -43,7 +43,7 @@ function setup(status = "pending") {
 }
 
 async function askToApprove() {
-  fireEvent.click(await screen.findByRole("checkbox", { name: /Select Field Tech/ }));
+  fireEvent.click(await screen.findByRole("switch", { name: /Select Field Tech/ }));
   fireEvent.click(await button("Approve 1 selected"));
 }
 

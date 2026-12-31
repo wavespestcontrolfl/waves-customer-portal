@@ -25,7 +25,7 @@ function boxesOf(job, product) {
   return { ...(product.openTrench && { area: "Trench sq ft" }), feet: LABELS.feet, depth: LABELS.depth };
 }
 
-const number = (n) => n.toLocaleString("en-US", { maximumFractionDigits: 1 });
+export const number = (n) => n.toLocaleString("en-US", { maximumFractionDigits: 1 });
 // Rounded up to a tenth, so the mix is never weaker than the label's.
 const roundUp = (n) => Math.ceil(n * 10 - 1e-6) / 10;
 
@@ -51,14 +51,14 @@ export function pretreatMix(product, job, sizes) {
   return { gallons, sprayer, fills, ounces: fills.reduce((sum, fill) => sum + fill.ounces, 0) };
 }
 
-const Icon = ({ of: Shape }) => <span className="flex h-14 w-14 shrink-0 items-center justify-center text-ink-secondary"><Shape size={28} aria-hidden /></span>;
+export const Icon = ({ of: Shape }) => <span className="flex h-14 w-14 shrink-0 items-center justify-center text-ink-secondary"><Shape size={28} aria-hidden /></span>;
 // A tap on the picture shows it large, except on a row that opens something itself.
-const Item = ({ url, name, ...row }) => <OpenRow name={name} {...row} picture={url ? <ProductPhoto url={url} size={56} enlarge={row.href || row.onOpen ? undefined : name} /> : <Icon of={Package} />} />;
+export const Item = ({ url, name, ...row }) => <OpenRow name={name} {...row} picture={url ? <ProductPhoto url={url} size={56} enlarge={row.href || row.onOpen ? undefined : name} /> : <Icon of={Package} />} />;
 
-function Bring({ job, product, mix, pictures, steps, layer }) {
-  const [opens, page] = useEquipmentSteps(steps, layer);
+/** What the mix goes out of, and the product. Trenching (TrenchingCard.jsx) sprays with the same. */
+export function SprayRows({ product, mix, pictures, opens }) {
   const tank = mix.sprayer === TANK;
-  return <>
+  return (
     <RowCard title="Spray">
       <Item url={pictures[mix.sprayer.picture]} name={mix.sprayer.name} note={`${mix.sprayer.gallons} gal`} onOpen={opens(mix.sprayer.picture, mix.sprayer.name)} />
       {tank && <Item url={pictures.pump} name={PUMP} onOpen={opens("pump", PUMP)} />}
@@ -66,6 +66,13 @@ function Bring({ job, product, mix, pictures, steps, layer }) {
       {tank && <OpenRow picture={<Icon of={HelpCircle} />} name="Low-pressure tip" note="Not picked yet" />}
       <Item url={product.picture} name={product.name} value={mix.ounces > 0 && `${number(mix.ounces)} fl oz`} />
     </RowCard>
+  );
+}
+
+function Bring({ job, product, mix, pictures, steps, layer }) {
+  const [opens, page] = useEquipmentSteps(steps, layer);
+  return <>
+    <SprayRows {...{ product, mix, pictures, opens }} />
     <RowCard title="Safety">
       <Item url={pictures.gloves} name="Nitrile gloves" note="14 mil or thicker" />
       <Item url={pictures.glasses} name="Safety glasses" />
@@ -98,30 +105,41 @@ function Check({ job, product }) {
   </>;
 }
 
-function Mix({ job, product, mix, pictures, sizes, onSize }) {
-  const boxes = Object.entries(boxesOf(job, product));
+/** A box for each size, by its key. */
+export const SizeBoxes = ({ boxes, sizes, onSize }) => (
+  <div className="grid grid-cols-3 gap-3">
+    {Object.entries(boxes).map(([key, label]) => <Field key={key} label={label}><Input density="touch" inputMode="decimal" value={sizes[key] || ""} onChange={(event) => onSize(key, event.target.value)} /></Field>)}
+  </div>
+);
+
+/** The gallons and the product, all together and for each fill. */
+export const MixRows = ({ product, mix, pictures }) => mix.fills.length > 0 && <>
+  <RowCard title="Mix">
+    <OpenRow name="Total" value={`${number(mix.gallons)} gal`} />
+    <OpenRow name={product.name} value={`${number(mix.ounces)} fl oz`} />
+  </RowCard>
+  <RowCard title={mix.sprayer.name}>
+    {mix.fills.map((fill, i) => <Item key={i} url={pictures[mix.sprayer.picture]} name={`Fill ${i + 1}`} note={`${number(fill.gallons)} gal`} value={`${number(fill.ounces)} fl oz`} />)}
+  </RowCard>
+</>;
+
+export function MixOrder({ mix }) {
   const order = mix.sprayer === TANK
     ? ["Water to 1/3, hose above the tank opening", "Pump on", "Add product", "Fill with water", "Run the pump until mixed"]
     : ["Water to 1/3", "Add product", "Fill with water", "Close it and shake"];
+  return <SheetRows title="Order" ordered lines={order} />;
+}
+
+function Mix({ job, product, mix, pictures, sizes, onSize }) {
   return <>
-    <div className="grid grid-cols-3 gap-3">
-      {boxes.map(([key, label]) => <Field key={key} label={label}><Input density="touch" inputMode="decimal" value={sizes[key] || ""} onChange={(event) => onSize(key, event.target.value)} /></Field>)}
-    </div>
-    {mix.fills.length > 0 && <>
-      <RowCard title="Mix">
-        <OpenRow name="Total" value={`${number(mix.gallons)} gal`} />
-        <OpenRow name={product.name} value={`${number(mix.ounces)} fl oz`} />
-      </RowCard>
-      <RowCard title={mix.sprayer.name}>
-        {mix.fills.map((fill, i) => <Item key={i} url={pictures[mix.sprayer.picture]} name={`Fill ${i + 1}`} note={`${number(fill.gallons)} gal`} value={`${number(fill.ounces)} fl oz`} />)}
-      </RowCard>
-    </>}
+    <SizeBoxes boxes={boxesOf(job, product)} sizes={sizes} onSize={onSize} />
+    <MixRows {...{ product, mix, pictures }} />
     {job !== "Outside" && <RowCard title="Add to the total">
       {job === "Slab" && <OpenRow name="Around pipes" value={product.pipes} />}
       {job === "Slab" && <OpenRow name="Sides of a thick edge trench" value={AREA} />}
       <OpenRow name="Block voids" value="2 gal per 10 ft" />
     </RowCard>}
-    <SheetRows title="Order" ordered lines={order} />
+    <MixOrder mix={mix} />
   </>;
 }
 
@@ -131,10 +149,13 @@ const WHERE = {
   Outside: ["Soil along the outside wall, all the way around"],
 };
 
+/** The picture of what the mix comes out of. */
+export const nozzleOf = (mix, pictures) => (mix.sprayer === TANK ? pictures.gun : pictures.backpack);
+
 function Spray({ job, product, mix, pictures }) {
   const deep = { Footers: "Beside footers", Slab: "Footers, in a trench", Outside: "Trench, 6 in wide" }[job];
   return <>
-    <RowCard title="Settings"><Item url={mix.sprayer === TANK ? pictures.gun : pictures.backpack} name="At the nozzle" value={job === "Outside" ? "25 PSI or less" : product.psi} /></RowCard>
+    <RowCard title="Settings"><Item url={nozzleOf(mix, pictures)} name="At the nozzle" value={job === "Outside" ? "25 PSI or less" : product.psi} /></RowCard>
     <RowCard title="Amounts">
       {job === "Slab" && <OpenRow name="Slab soil" value={AREA} />}
       {job === "Slab" && <OpenRow name="Thick edge trench" value={AREA} />}

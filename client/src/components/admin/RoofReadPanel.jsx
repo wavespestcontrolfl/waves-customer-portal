@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Button, Checkbox, Field, Input, Select } from "../ui";
+import { Button, Field, Input, Select, Switch, SwitchRow } from "../ui";
 
 // Staff-only roof read (GATE_ROOF_ENTRY_READ, owner 2026-11-19). The county aerial of the home, with the AI's
 // likely rodent entry points drawn on it, and the technician's own count saved beside it. Every new read is a
@@ -479,8 +479,7 @@ function RoofPointsEditor({ read, imageUrl, spot, address, estimateId, onReadAga
             </div>
           </div>
         )}
-        <Checkbox
-          id="roof-read-show-on-estimate"
+        <SwitchRow
           label="Show these points on the customer estimate"
           checked={showOnEstimate}
           disabled={locked}
@@ -573,8 +572,7 @@ function TechCountForm({ read, estimateId }) {
               <span>{label}</span>
               <span data-testid={`roof-read-ai-${key}`}>{LIKELY_LABELS[likely] || "Not read"}</span>
               <span data-testid={`roof-read-saved-${key}`}>{LIKELY_LABELS[saved.tech_final_flags?.[key]] || "None"}</span>
-              <Checkbox
-                id={`roof-read-tech-${key}`}
+              <Switch
                 aria-label={`Tech saw: ${label}`}
                 checked={!!techFlags[key]}
                 disabled={locked}

@@ -28,6 +28,7 @@ jest.mock('../services/account-membership-email', () => ({
 }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const { renderSmsTemplate } = require('../services/sms-template-renderer');
 const { sendMembershipRenewalReminder } = require('../services/account-membership-email');
@@ -44,7 +45,7 @@ postgres('annual-prepay notice catch-up (PostgreSQL)', () => {
   const customer = async () => {
     const id = randomUUID();
     await trx('customers').insert({
-      id, first_name: 'Sample', last_name: 'Owner', phone: `+1941555${String(Math.floor(Math.random() * 10000)).padStart(4, '0')}`,
+      id, first_name: 'Sample', last_name: 'Owner', phone: testPhone(),
       email: `${id}@example.invalid`, billing_mode: 'annual_prepay', active: true,
     });
     return id;

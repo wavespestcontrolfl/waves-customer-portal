@@ -5,10 +5,11 @@ import { Switch } from "../ui";
 import { adminFetch } from "../../lib/adminFetch";
 import { takesGlassesCommands } from "../../native/wavesAdminGlasses";
 import { endGlassesPass, renewGlassesPass } from "../../native/wavesAdminGlassesPass";
+import { requestReason } from "../../lib/requestReason";
 
 async function readPhones() {
   const response = await adminFetch("/admin/glasses/passes");
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok) throw new Error(requestReason("", response.status));
   return (await response.json()).phones;
 }
 

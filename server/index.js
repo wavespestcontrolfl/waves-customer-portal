@@ -137,6 +137,7 @@ const twilioWebhookRoutes = require('./routes/twilio-webhook');
 const reportsPublicRoutes = require('./routes/reports-public');
 const adminInventoryRoutes = require('./routes/admin-inventory');
 const adminPriceMatchRoutes = require('./routes/admin-price-match');
+const adminRebatesRoutes = require('./routes/admin-rebates');
 const adminWorkflowRoutes = require('./routes/admin-workflows');
 const adminAdsRoutes = require('./routes/admin-ads');
 const adminSeoRoutes = require('./routes/admin-seo-v2');
@@ -1142,6 +1143,7 @@ app.use('/api/reports', reportsPublicRoutes);
 app.use('/api/visit-summary', require('./routes/visit-summary-public'));
 app.use('/api/admin/inventory', adminInventoryRoutes);
 app.use('/api/admin/price-match', adminPriceMatchRoutes);
+app.use('/api/admin/rebates', adminRebatesRoutes);
 app.use('/api/admin/price-change', require('./routes/admin-price-change'));
 app.use('/api/admin/workflows', adminWorkflowRoutes);
 app.use('/api/admin/ads', adminAdsRoutes);
@@ -1298,6 +1300,7 @@ app.use('/api/admin/sms-templates', require('./routes/admin-sms-templates'));
 app.use('/api/admin/email', require('./routes/admin-email'));
 // Bid Desk: staff-only list, detail and decisions for bid invites.
 app.use('/api/admin/bid-desk', require('./routes/admin-bid-desk'));
+app.use('/api/admin/bid-contracts', require('./routes/admin-bid-contracts'));
 // Bid kit (admin only).
 app.use('/api/admin/bid-kit', require('./routes/admin-bid-kit'));
 // Prospects: the Builders permit list (admin only, read only).

@@ -36,6 +36,7 @@ jest.mock('../services/lawn-diagnostic-analyze', () => ({
 }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const express = require('express');
 const sharp = require('sharp');
 const { randomUUID } = require('crypto');
@@ -53,7 +54,7 @@ async function addCustomer({ onRoute }) {
   const id = randomUUID();
   await mockPg('customers').insert({
     id, first_name: 'Pat', last_name: 'Synthetic', email: `qa-${id.slice(0, 8)}@example.test`, active: true,
-    phone: `+1941555${String(parseInt(id.slice(0, 8), 16)).slice(-4).padStart(4, '0')}`,
+    phone: testPhone(),
     address_line1: '123 Synthetic Ave', city: 'Bradenton', state: 'FL', zip: '34205',
   });
   if (onRoute) {

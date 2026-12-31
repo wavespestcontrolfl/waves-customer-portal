@@ -1,4 +1,4 @@
-import { Button, Field, Input, Select, Textarea, Card, UiSurface, ActionFeedback, Table, THead, TBody, TR, TH, TD } from "../../components/ui";
+import { Button, Field, Input, Select, Textarea, Card, UiSurface, ActionFeedback, useConfirmDialog, Table, THead, TBody, TR, TH, TD } from "../../components/ui";
 import { Suspense, useState, useEffect, useRef } from "react";
 import useIsMobile from "../../hooks/useIsMobile";
 import { useOutletContext, useSearchParams, useNavigate } from "react-router-dom";
@@ -18,6 +18,7 @@ import ItemFinds from "./InventoryItemFinds";
 import useKeptRead from "../../hooks/useKeptRead";
 import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import "./inventoryCompact.css";
+import { midSentence, requestReason } from "../../lib/requestReason";
 // admin-ui-standard: v1
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // V2 token pass: teal/purple fold to zinc-900. Semantic green/amber/red preserved.
@@ -33,7 +34,7 @@ function adminFetch(path, options = {}) {
     if (!r.ok) {
       // The server's refusal says what to do (resolve the alert, reload, move riders): show it.
       const body = await r.json().catch(() => ({}));
-      throw Object.assign(new Error(body?.error || `HTTP ${r.status}`), { status: r.status });
+      throw Object.assign(new Error(requestReason(body?.error, r.status, options.method)), { status: r.status });
     }
     return r.json();
   });
@@ -286,6 +287,20 @@ function useEquipmentRead(key, read) {
   return { ...kept, rows: kept.value || NO_ROWS, loading: !kept.fresh && !kept.error, failed: kept.error?.message };
 }
 
+function equipmentPayload(editing, kitKeyKnown) {
+  const payload = { ...editing };
+  ["purchase_price", "current_hours", "current_miles", "next_service_hours", "book_value"].forEach(k => {
+    payload[k] = payload[k] === "" || payload[k] == null ? null : Number(payload[k]);
+  });
+  ["assigned_to", "assigned_vehicle_id", "asset_tag", "location", "kit_key", "purchase_date"].forEach(k => {
+    payload[k] = payload[k] || null;
+  });
+  // No Kit key field without the vocabulary read: never send the column back.
+  if (!kitKeyKnown) delete payload.kit_key;
+  if (!payload.receipt_line_id) delete payload.receipt_line_id;
+  return payload;
+}
+
 function EquipmentTab({
   showToast,
   editing,
@@ -294,6 +309,7 @@ function EquipmentTab({
 }) {
   const actionRef = useRef(false);
   const [actionError, setActionError] = useState("");
+  const [confirm, confirmDialog] = useConfirmDialog();
   const { rows: items, loading, known, answered, failed: loadError, reread: reload } = useEquipmentRead("equipment:assets", readEquipment);
   const [saving, setSaving] = useState(false);
   // Holder picker options (admin only: the form is admin only). A failed
@@ -351,45 +367,36 @@ function EquipmentTab({
   };
   const vehicles = items.filter(isLiveTruck);
   const categories = [...new Set([...CATEGORIES, ...items.map(e => e.category).filter(Boolean)])];
-  const save = async () => {
+  // One write at a time; the form stays open with the reason when it fails.
+  const write = async (send, done, failed = "") => {
     if (actionRef.current) return;
     actionRef.current = true;
     setActionError("");
+    setSaving(true);
     try {
-      if (!editing.name?.trim()) return setActionError("Name is required");
-      setSaving(true);
-      try {
-        const payload = { ...editing };
-        ["purchase_price", "current_hours", "current_miles", "next_service_hours", "book_value"].forEach(k => {
-          payload[k] = payload[k] === "" || payload[k] == null ? null : Number(payload[k]);
-        });
-        ["assigned_to", "assigned_vehicle_id", "asset_tag", "location", "kit_key"].forEach(k => {
-          if (payload[k] === "" || payload[k] == null) payload[k] = null;
-        });
-        if (!payload.purchase_date) payload.purchase_date = null;
-        // No Kit key field without the vocabulary read: never send the column back.
-        if (!kitKeys.enabled) delete payload.kit_key;
-        if (!payload.receipt_line_id) delete payload.receipt_line_id;
-        if (editing.id) {
-          await adminFetch(`/admin/equipment/equipment/${editing.id}`, { method: "PUT", body: JSON.stringify(payload) });
-          showToast("Equipment updated");
-        } else {
-          await adminFetch("/admin/equipment/equipment", { method: "POST", body: JSON.stringify(payload) });
-          showToast("Equipment added");
-        }
-        closeEdit(true);
-        await reload();
-      } catch (e) {
-        setActionError(`Failed: ${e.message}`);
-      } finally {
-        setSaving(false);
-      }
+      await send();
+      showToast(done);
+      closeEdit(true);
+      await reload();
+    } catch (e) {
+      setActionError(`${failed}${e.message}`);
     } finally {
+      setSaving(false);
       actionRef.current = false;
     }
   };
-  const form = editing && <EquipmentForm key={editing.id || "new"} equipment={editing} categories={categories} vehicles={vehicles} technicians={technicians} kitKeys={kitKeys} onChange={setEditing} onClose={() => closeEdit(false)} onSave={save} saving={saving} error={actionError} />;
+  const path = `/admin/equipment/equipment${editing?.id ? `/${editing.id}` : ""}`;
+  const save = () => {
+    if (!editing.name?.trim()) return setActionError("Name is required");
+    const body = JSON.stringify(equipmentPayload(editing, kitKeys.enabled));
+    return write(() => adminFetch(path, { method: editing.id ? "PUT" : "POST", body }), editing.id ? "Equipment updated" : "Equipment added", "Failed: ");
+  };
+  const remove = async () => {
+    if (await confirm(`Delete “${editing.name}”?`, { confirmLabel: "Delete" })) await write(() => adminFetch(path, { method: "DELETE" }), "Equipment deleted");
+  };
+  const form = editing && <EquipmentForm key={editing.id || "new"} equipment={editing} categories={categories} vehicles={vehicles} technicians={technicians} kitKeys={kitKeys} onChange={setEditing} onClose={() => closeEdit(false)} onSave={save} onDelete={remove} saving={saving} error={actionError} />;
   return <div className="inv-compact">
+      {confirmDialog}
       {loadError && <ActionFeedback error onRetry={reload} className="mb-4">
           Could not load equipment: {loadError}
           {items.length > 0 && " Showing previously loaded equipment."}
@@ -404,13 +411,14 @@ function EquipmentTab({
 // Add and Edit, open in the list where Inventory opens its product form.
 function EquipmentForm({
   equipment: e,
-  categories = CATEGORIES,
-  vehicles = [],
-  technicians = [],
-  kitKeys = { enabled: false, keys: [] },
+  categories,
+  vehicles,
+  technicians,
+  kitKeys,
   onChange,
   onClose,
   onSave,
+  onDelete,
   saving,
   error
 }) {
@@ -444,9 +452,6 @@ function EquipmentForm({
   const [title] = useState(e.id ? e.name : "New equipment");
   return <div {...swipeHold(true)} ref={showForm} tabIndex={-1} role="group" aria-label={title} className="inv-product-form">
         <h2 className="inv-detail-title">{title}</h2>
-        {error && <ActionFeedback error className="mb-4">
-            {error}
-          </ActionFeedback>}
         {e.receipt_line_id && <p className="mb-3 text-sm text-zinc-600">This save files a purchase receipt line under the item.</p>}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {field("name", "Name *")}
@@ -478,7 +483,9 @@ function EquipmentForm({
               {k.label}
             </option>)}
         </datalist>
-        <div className="mt-3 grid grid-cols-2 gap-2">
+        {error && <ActionFeedback error className="mt-3">{error}</ActionFeedback>}
+        <div className={`mt-3 grid gap-2 ${e.id ? "grid-cols-3" : "grid-cols-2"}`}>
+          {e.id && <Button variant="ghost" disabled={saving} onClick={onDelete}>Delete</Button>}
           <Button variant="ghost" disabled={saving} onClick={onClose}>Cancel</Button>
           <Button loading={saving} disabled={saving} onClick={onSave}>Save</Button>
         </div>
@@ -773,7 +780,7 @@ function JobCostTab() {
   if (!summaryRead.answered || !listRead.answered) return <PhoneListLoading>Loading job costs…</PhoneListLoading>;
   return <div>
       {readError && <ActionFeedback error onRetry={retry} className="mb-3">
-          Could not refresh job cost summary: {readError}. Showing previously loaded figures.
+          Could not refresh job cost summary: {midSentence(readError)}. Showing previously loaded figures.
         </ActionFeedback>}
       <HoldUntilFresh held={summaryRead.loading}>
       {summary && <JobCostTotals summary={summary} />}

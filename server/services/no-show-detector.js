@@ -378,7 +378,7 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
       // mapping below reads the visit id from whichever one the row has.
       .where((qb) => qb.whereIn('a.appointment_id', visitIds)
         .orWhereRaw("a.appointment_id IS NULL AND a.metadata->>'scheduled_service_id' = ANY(?::text[])", [visitIds])
-        .orWhereRaw("a.purpose IN ('appointment_reminder_72h', 'appointment_reminder_24h') AND jsonb_exists_any(a.metadata->'digest_service_ids', ?::text[])", [visitIds]))
+        .orWhereRaw("a.purpose IN ('appointment_reminder_72h', 'appointment_reminder_24h', 'appointment') AND jsonb_exists_any(a.metadata->'digest_service_ids', ?::text[])", [visitIds]))
       // Generic appointment texts also include links and preparation tips;
       // only a scheduling notice can replace the customer's promised window.
       // Legacy move notices without a saved time still count as unknown.
@@ -1407,7 +1407,7 @@ async function promisedVisitIds(conn, { now }) {
       .select(conn.raw("split_part(idempotency_key, ':', 2) as meta_visit_id")),
     conn('messaging_audit_log')
       .where('created_at', '>=', new Date(windowFrom - 5 * 86400000))
-      .whereIn('purpose', ['appointment_reminder_72h', 'appointment_reminder_24h'])
+      .whereIn('purpose', ['appointment_reminder_72h', 'appointment_reminder_24h', 'appointment'])
       .whereRaw("jsonb_exists(metadata, 'digest_members')")
       .select(conn.raw("metadata->'digest_members' as digest_members")),
   ]);

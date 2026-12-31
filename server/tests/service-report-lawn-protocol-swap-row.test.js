@@ -80,3 +80,15 @@ describe('the legacy lawn protocol card', () => {
     expect(await run(makeKnex())).toEqual([DEC_FROM]);
   });
 });
+
+// July's window holds the 0-0-50 for the 12-visit plan only; every other plan's July visit reads the same window.
+test('the July 0-0-50 and its spreader route are on the card only when this visit recorded the bag as applied', async () => {
+  const [spot, bag] = [{ id: 'j1', productId: 'adv', productName: 'Advion', role: 'insecticide_spot' }, { id: 'j2', productId: 'k50', productName: 'Elite 0-0-50', role: 'potassium_nutrition' }];
+  mockSummary.mockReturnValue({ version: '2026.10-v13', window: { month: 7, productionMode: 'spreader_plus_spot_backpack' }, products: [bag, spot] });
+  const card = async (visit) => {
+    const { products, window } = await buildLawnProtocolReportContext({ ...RECORD, service_date: '2027-07-14' }, makeKnex(visit), new Date('2027-07-14T12:00:00Z'));
+    return [products.map((product) => product.productName), window.productionMode];
+  };
+  expect(await card({ applied: [{ product_id: 'k50' }] })).toEqual([['Elite 0-0-50', 'Advion'], 'spreader_plus_spot_backpack']);
+  expect(await card({ applied: [] })).toEqual([['Advion'], null]);
+});

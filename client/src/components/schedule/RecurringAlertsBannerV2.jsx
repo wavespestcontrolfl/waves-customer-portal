@@ -43,7 +43,7 @@ export function useRecurringAlerts({ enabled = true } = {}) {
   const act = async (row, action) => {
     if (action === 'let_lapse') {
       const subject = [row.customerName, row.serviceType].filter(Boolean).join(' · ') || 'this plan';
-      if (!(await confirm(`Let lapse for ${subject}?`, { confirmLabel: 'Let lapse' }))) return;
+      if (!(await confirm(`${subject}\n\nNo new visits will be added. Visits already booked stay.`, { title: 'Let this plan lapse?', confirmLabel: 'Let lapse' }))) return;
     }
     setBusyId(row.id);
     try {

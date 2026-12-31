@@ -19,7 +19,7 @@ import { matchesAllCatalogTokens, tokenizeCatalogText } from "../../lib/catalog-
 import { adminFetch } from "../../utils/admin-fetch";
 import RateReviewSendPanel from "../../components/admin/RateReviewSendPanel";
 import {
-  ActionFeedback, Badge, Button, CloseButton, Card, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle,
+  ActionFeedback, Badge, Button, CloseButton, Card, Switch, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle,
   Field, Input, SearchInput, Select, Sheet, SheetBody, SheetHeader, Table, TBody, TD, TH, THead, TR, Textarea, UiSurface,
 } from "../../components/ui";
 
@@ -73,15 +73,15 @@ const NOWRAP = "whitespace-nowrap";
 // Right-aligned on the desktop grid; on the records layout (≤1100px) every
 // cell is "label · value", so the value reads left like its neighbours.
 const NUM = `${NOWRAP} max-[1100px]:text-left`;
-const RELOAD_FAILED = "The batch could not be reloaded — use Retry.";
+const RELOAD_FAILED = "The batch could not be reloaded. Use Retry.";
 // Where a sent owner digest went (the route's channel): the inbox, or the
 // admin bell when ops digests are in-app.
 const DIGEST_SENT = { email: "Batch digest sent to contact@", in_app: "Batch digest posted to the admin bell (ops digests are in-app)" };
 // What the owner digest route answers when it sends nothing.
 const DIGEST_SKIPPED = {
   already_sent: "This batch's digest already went out; a rebuild sends an updated one.",
-  recipient: "Not sent — the digest address is not an internal inbox.",
-  unconfigured: "Not sent — the mailer is not configured.",
+  recipient: "Not sent: the digest address is not an internal inbox.",
+  unconfigured: "Not sent: the mailer is not configured.",
 };
 
 // ── formatting ────────────────────────────────────────────────────────────
@@ -380,7 +380,7 @@ function RateReviewRow({ row, batchLocked, saving, busy, draft, onDraft, onCommi
         <div className="font-medium text-zinc-900">{name}</div>
         <div className="text-ui-caption text-ink-tertiary">{[row.city, lineLabel(row.family_key), cadenceLabel(row.cadence)].filter(Boolean).join(" · ")}</div>
         {Array.isArray(row.flags) && row.flags.includes("delivery_bounced") && (
-          <Badge tone="warn" title="The letter bounced or was blocked. Fix the contact, then send again from Send letters.">Bounced — re-send</Badge>
+          <Badge tone="warn" title="The letter bounced or was blocked. Fix the contact, then send again from Send letters.">Bounced, re-send</Badge>
         )}
         {row.notice_hold_label && <div className="max-w-[260px] whitespace-normal text-warn-fg">Held: {row.notice_hold_label}</div>}
       </TD>
@@ -395,7 +395,7 @@ function RateReviewRow({ row, batchLocked, saving, busy, draft, onDraft, onCommi
         <ProposedInput row={row} disabled={locked || row.band === "A"} draft={draft} onDraft={onDraft} onCommit={onCommit} />
       </TD>
       <TD data-label="+ / yr" align="right" nums className={letterRow ? NUM : `${NUM} text-ink-tertiary`}>{letterRow ? signedDollars(row.annual_delta_cents) : "—"}</TD>
-      <TD data-label="Include"><Checkbox checked={included} disabled={locked} aria-label={`Include ${name}`} onChange={(e) => onToggle(e.target.checked)} /></TD>
+      <TD data-label="Include"><Switch checked={included} disabled={locked} aria-label={`Include ${name}`} onChange={onToggle} /></TD>
       <TD data-label="Letter" align="right" className={`${NUM} items-center`}><LetterCell row={row} onLetter={onLetter} /></TD>
     </TR>
   );
@@ -455,7 +455,7 @@ function BatchTable({ batch, totals, tableRows, visibleRows, unpricedCount, live
           <summary className="min-h-11 w-fit cursor-pointer py-2.5 font-medium u-focus-ring">How the bands work</summary>
           {bandsSentence(config)}
         </details>
-        {unpricedCount > 0 && <div className="text-ui-caption text-ink-tertiary">{plural(unpricedCount, "line")} skipped — could not be priced.</div>}
+        {unpricedCount > 0 && <div className="text-ui-caption text-ink-tertiary">{plural(unpricedCount, "line")} skipped: could not be priced.</div>}
       </div>
     </Card>
   );
@@ -626,7 +626,7 @@ function approveAction(totals, { ready, saving, batchLocked }) {
 }
 
 const KNOBS_SAVED = "Settings saved. They apply to the next build; this batch keeps the values it was ranked with.";
-const COST_BLOCK_SAVED = "Cost block updated — the current batch's send preview and letters now use it.";
+const COST_BLOCK_SAVED = "Cost block updated. The current batch's send preview and letters now use it.";
 
 // The ranking knobs and the cost block land differently: the knobs shape the
 // NEXT build, but the letter's cost block is read live, so the current batch's
@@ -844,7 +844,7 @@ export default function RateReviewPage({ embedded = false } = {}) {
     setSendRev((n) => n + 1);
     try {
       if (!stillSelected(key)) return;
-      const text = `Batch approved: ${plural(data.approved, "rate change")} marked approved (${signedDollars(data.annual_delta_cents)} per year). Nothing has been sent yet — use Send letters below the table.`;
+      const text = `Batch approved: ${plural(data.approved, "rate change")} marked approved (${signedDollars(data.annual_delta_cents)} per year). Nothing has been sent yet. Use Send letters below the table.`;
       const reloaded = await reloadAfterWrite(key);
       if (stillSelected(key)) setFeedback({ ok: true, text: reloaded ? text : `${text} ${RELOAD_FAILED}` });
     } finally {

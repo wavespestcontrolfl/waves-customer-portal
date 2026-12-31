@@ -687,7 +687,8 @@ async function recoverCancelledStageRetry(err, scopeRef, scope, storedBody, body
       const persistence = await persistPrepared(scope, body, heldSummary, Boolean(opts?.replaceRestored && restoredRef.current));
       if (persistence !== 'send') return;
       storedBody = persistedBodyRef.current;
-      if (undoStage.acceptNew) {
+      // Not charging the saved card means paying now, on the payment screen, so nothing is held (owner 2026-12-30).
+      if (undoStage.acceptNew && !body.skipCardCharge) {
         await undoStage.stageSubmit({ body, summary: heldSummary, fromRecovered });
         if (!sameScope(scopeRef.current, scope)) return;
         stagedStoredBodyRef.current = storedBody;

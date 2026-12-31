@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { WavesShell, CustomerColumn, PublicStateCard, BrandButton } from '../components/brand';
+import { GoldSwitchRow } from '../components/portal/GoldSwitch';
 import AddressAutocomplete from '../components/AddressAutocomplete';
 import { WAVES_SUPPORT_PHONE_DISPLAY, WAVES_SUPPORT_PHONE_TEL } from '../constants/business';
 import { useGlassSurface } from '../glass/glass-engine';
@@ -36,7 +37,7 @@ const INPUT = {
   border: `1px solid ${SURFACE.border}`, borderRadius: RADIUS.input, background: '#FFFFFF',
   fontFamily: DOC_FONT, fontSize: FS.bodyLg, color: SURFACE.text,
 };
-const CHECK_ROW = { display: 'flex', alignItems: 'center', gap: SP.sm, margin: `${SP.xs}px 0 0`, fontSize: FS.body, color: SURFACE.body };
+const SWITCH_ROW = { fontSize: FS.body, color: SURFACE.body };
 const FIELD = { margin: `0 0 ${SP.lg}px` };
 const ERROR = { fontSize: FS.body, color: '#B42318', margin: `0 0 ${SP.md}px` };
 
@@ -128,10 +129,7 @@ function DateField({ id, label, value, unsure, onValue, onUnsure }) {
         disabled={unsure}
         onChange={(e) => onValue(e.target.value)}
       />
-      <label style={CHECK_ROW}>
-        <input type="checkbox" checked={unsure} onChange={(e) => onUnsure(e.target.checked)} />
-        Not sure yet
-      </label>
+      <GoldSwitchRow on={unsure} onChange={() => onUnsure(!unsure)} style={SWITCH_ROW}>Not sure yet</GoldSwitchRow>
     </div>
   );
 }
@@ -206,10 +204,7 @@ function AddressField({ f, busy, canCheck, onCheck }) {
           style={{ ...INPUT, opacity: f.noAddress ? 0.5 : 1 }}
         />
       )}
-      <label style={CHECK_ROW}>
-        <input type="checkbox" checked={f.noAddress} disabled={checking} onChange={(e) => { f.setNoAddress(e.target.checked); reset(); }} />
-        Not sure yet
-      </label>
+      <GoldSwitchRow on={f.noAddress} disabled={checking} onChange={() => { f.setNoAddress(!f.noAddress); reset(); }} style={SWITCH_ROW}>Not sure yet</GoldSwitchRow>
       {!f.check && !f.noAddress && (
         <div style={{ marginTop: SP.sm }}>
           <BrandButton variant="secondary" disabled={!canCheck} onClick={onCheck}>

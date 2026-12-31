@@ -25,7 +25,9 @@ without the required final-HEAD review evidence are not a clean verdict.
 - Un-drafting a PR auto-triggers a second, DEEPER review of the same head — a tag-verdict clean issued just before un-drafting is superseded. Never merge until the un-draft review completes.
 - Quote-replying (`> @codex …`) spawns a cloud TASK that edits code — never use it to request a review.
 - During usage limits, bounced/swallowed re-tags are NOT queued. Post a fresh `@codex review` after the limit resets. Silence >15–20 min on a heavy usage day = assume limited, not clean.
-- If Codex infra is flaky (tag ignored, no bounce): push an empty commit (`git commit --allow-empty -m "nudge codex"`) and re-tag fresh — this has revived stuck reviews.
+- If Codex infra is flaky (tag ignored, no bounce): post a fresh
+  `@codex review`. Do not push an empty commit: a new head has no `tests` run
+  and no Codex pass, so it throws away both.
 
 ## The external push-hijack hazard
 
@@ -46,13 +48,12 @@ Always push by explicit `sha:ref` when recovering. The tracked hook at `scripts/
 
 ## Pre-push hook facts
 - Lives at `scripts/hooks/pre-push` (NOT `.git/hooks/`).
-- Runs `codex exec --sandbox read-only` against the diff vs `origin/main` (override base with `CODEX_REVIEW_BASE`).
+- Runs `codex exec --sandbox read-only` on high-risk diffs (`CODEX_REVIEW_SCOPE`) vs `origin/main` (override base with `CODEX_REVIEW_BASE`).
 - Blocks on P0, warns on P1, output schema at `.github/codex-review-schema.json`.
 - Findings JSON + codex stdout/stderr persist at `$(git rev-parse --absolute-git-dir)/codex-review-last/` (per-worktree, overwritten each audited push) — read a blocked push's verdict there; never re-roll the audit for evidence, its counts are nondeterministic.
-- If Codex cannot produce a verdict (including an empty verdict), the hook runs
-  its sandboxed Claude fallback auditor. The hook passes fail-open with an
-  `UN-AUDITED` warning only when both auditors fail; only then is the GitHub
-  `@codex` round the sole audit on that push.
+- If Codex cannot produce a verdict (including an empty one, or no `codex`
+  on this machine), the push goes through `UN-AUDITED` with a warning, and the
+  GitHub `@codex` round is the sole audit on that push.
 - Bypass: `SKIP_CODEX_REVIEW=1` — use only for hijack recovery or docs-only emergencies; the GitHub bot still reviews the PR.
 
 ## Railway PR-environment facts

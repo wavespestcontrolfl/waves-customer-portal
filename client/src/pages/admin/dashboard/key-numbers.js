@@ -4,6 +4,7 @@ import { isETToday } from "../../../lib/timezone";
 import { MISSING_SUB } from "./owner-scorecard";
 
 const DASH = "—";
+export const FEW_OLD_PLANS = 5; // plans a year old before the share still coming in means anything
 export const money = (n) => `${n < 0 ? "−" : ""}$${Math.round(Math.abs(n)).toLocaleString("en-US")}`;
 export const signedMoney = (n) => (Math.round(n) > 0 ? `+${money(n)}` : money(n));
 export const percent = (n) => `${n < 0 ? "−" : ""}${Math.abs(n)}%`;

@@ -11,7 +11,7 @@ import { formatETDateOnly } from "../../lib/timezone";
 import ProductPhoto from "../ProductPhoto";
 import { useEquipmentSteps } from "../schedule/EquipmentSection";
 import { Button, Tab, TabList, Tabs } from "../ui";
-import SheetRows, { OpenRow, RowCard } from "./SheetRows";
+import SheetRows, { EitherRow, OpenRow, RowCard } from "./SheetRows";
 
 const DRY = "Stay out until the spray is dry, pets too";
 const NO_BAIT_ON_SPRAY = "On anything sprayed or just cleaned";
@@ -29,8 +29,10 @@ function Bring({ kind, gear, antapex, regulators, gel, layer }) {
   const vehicle = kind === "vehicle";
   return <>
     <RowCard title={kind === "followup" ? "Spray, if you find roaches" : "Spray"}>
-      <Piece of={gear.bg_sprayer} note="1 gal" onOpen={opens("bg_sprayer", gear.bg_sprayer.name)} />
-      <Piece of={gear.handheld_sprayer} note="Instead of the B&G" />
+      <EitherRow title="Sprayer" tools={[
+        { key: "bg_sprayer", ...gear.bg_sprayer, note: "1 gal", onOpen: opens("bg_sprayer", gear.bg_sprayer.name) },
+        { key: "handheld_sprayer", ...gear.handheld_sprayer },
+      ]} />
       <Piece of={gear.antapex_cup} />
       <Product of={antapex} />
       {regulators.map((product) => <Product key={product.name} of={product} note={product.backup ? "Only if out of Gentrol" : undefined} />)}
@@ -110,8 +112,10 @@ const VEHICLE_NEVER = ["Wiring, switches, screens or anything electrical", "Unti
 const VEHICLE_NO_BAIT = ["Where a child or pet can reach", "On the dash, in a vent or in direct sun", "On a surface that touches food"];
 const Gel = ({ gel, note }) => <RowCard title="Gel bait, optional"><Product of={gel} note={note} value={`${gel.each} a spot`} /></RowCard>;
 
-const GermanTreat = ({ gel, sprayVolume }) => <>
-  <Amount sprayVolume={sprayVolume} name="Cracks, crevices and spots" />
+const GermanTreat = ({ gel, regulators }) => <>
+  <RowCard title="Amount, cracks, crevices and spots">
+    {regulators.map(({ name, sprayVolume }) => <OpenRow key={name} name={`With ${name}`} value={sprayVolume} />)}
+  </RowCard>
   <SheetRows title="Where" lines={["Cabinet seams and around hinges", "Around pipes, inside the walls", "Cracks where you found them"]} />
   <SheetRows title="Do not spray" lines={[...HOME_NEVER, NO_SPRAY_ON_BAIT]} />
   <Gel gel={gel} note={gel.spots} />

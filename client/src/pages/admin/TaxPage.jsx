@@ -8,7 +8,8 @@ import {
   Field,
   Input,
   Select,
-  Checkbox,
+  Switch,
+  SwitchRow,
   Badge,
   Card,
   UiSurface,
@@ -35,6 +36,7 @@ import {
   MoneySectionNav,
   MoneySummaryGrid,
 } from "../../components/admin/MoneyLayout";
+import { swipeHold } from "../../components/admin/PageSwipe";
 import LedgerInboxTab from "./tax/LedgerInboxTab";
 import TaxIncome from "./tax/TaxIncome";
 import SharedBillsPanel from "./tax/SharedBillsPanel";
@@ -45,11 +47,14 @@ import { taxSlides } from "./tax-slides";
 import ReturnTab from "./tax/ReturnTab";
 import SalesTaxTab from "./tax/SalesTaxTab";
 import Form1099Tab from "./tax/Form1099Tab";
+import { EditEquipment, EditExpense, EditTrip } from "./tax/TaxRecordDialogs";
+import AssetForm from "./tax/AssetForm";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
 import KeptRows from "../../components/admin/KeptRows";
 import KeptRoom from "../../components/KeptRoom";
 import useKeptRead from "../../hooks/useKeptRead";
 import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
+import { midSentence, requestReason } from "../../lib/requestReason";
 
 const ANY_WIDTH = { anyWidth: true };
 
@@ -125,7 +130,7 @@ function adminFetch(path, options = {}) {
       } catch {
         /* non-JSON error body */
       }
-      throw Object.assign(new Error(detail || `HTTP ${r.status}`), { status: r.status });
+      throw Object.assign(new Error(requestReason(detail, r.status, options.method)), { status: r.status });
     }
     return r.json();
   });
@@ -590,250 +595,27 @@ export function EquipmentTab() {
         </MobileCreateAction>
       </div>
       {showAdd && (
-        <MobileInlineFormReveal><div
-          style={{
-            background: "var(--surface-hover)",
-            border: "1px solid var(--border-strong)",
-            borderRadius: 10,
-            padding: 14,
-            marginBottom: 12,
-            display: "flex",
-            gap: 8,
-            flexWrap: "wrap",
-            alignItems: "end",
-          }}
-        >
-          {" "}
-          <div>
-            <Field label="Name *" className="min-w-0">
-              <Input
-                value={form.name}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    name: e.target.value,
-                  }))
-                }
-                style={{
-                  width: 180,
-                }}
-                disabled={!!pendingAction}
-              />
-            </Field>
-          </div>{" "}
-          <div>
-            <Field label="Make and model" className="min-w-0">
-              <Input
-                value={form.makeModel}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    makeModel: e.target.value,
-                  }))
-                }
-                style={{
-                  width: 150,
-                }}
-                disabled={!!pendingAction}
-              />
-            </Field>
-          </div>{" "}
-          <div>
-            {" "}
-            <Field label="Category" className="min-w-0">
-              <Select
-                value={form.assetCategory}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    assetCategory: e.target.value,
-                    // Vehicles are 5-year MACRS property — default the life so a
-                    // vehicle isn't silently created on the 7-year table.
-                    usefulLifeYears:
-                      e.target.value === "vehicle" ? "5" : f.usefulLifeYears,
-                  }))
-                }
-                style={{
-                  minWidth: 100,
-                }}
-                disabled={!!pendingAction}
-              >
-                {" "}
-                <option value="vehicle">Vehicle</option>
-                <option value="equipment">Equipment</option>
-                <option value="tool">Tool</option>
-                <option value="technology">Technology</option>{" "}
-              </Select>
-            </Field>
-          </div>{" "}
-          <div>
-            <Field label="Purchase date *" className="min-w-0">
-              <Input
-                type="date"
-                value={form.purchaseDate}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    purchaseDate: e.target.value,
-                  }))
-                }
-                style={{
-                  width: 150,
-                }}
-                disabled={!!pendingAction}
-              />
-            </Field>
-          </div>{" "}
-          <div>
-            <Field label="Cost *" className="min-w-0">
-              <Input
-                type="number"
-                step="0.01"
-                value={form.purchaseCost}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    purchaseCost: e.target.value,
-                  }))
-                }
-                style={{
-                  width: 90,
-                }}
-                disabled={!!pendingAction}
-              />
-            </Field>
-          </div>{" "}
-          <div>
-            {" "}
-            <Field label="Method" className="min-w-0">
-              <Select
-                value={form.depreciationMethod}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    depreciationMethod: e.target.value,
-                  }))
-                }
-                style={{
-                  minWidth: 110,
-                }}
-                disabled={!!pendingAction}
-              >
-                {" "}
-                <option value="section_179">Section 179</option>
-                <option value="MACRS">MACRS</option>
-                <option value="SL">Straight line</option>
-                <option value="bonus_100">100% bonus</option>{" "}
-              </Select>
-            </Field>
-          </div>{" "}
-          {(form.depreciationMethod === "MACRS" ||
-            form.assetCategory === "vehicle") && (
-            <div>
-              {" "}
-              <Field label="Recovery life" className="min-w-0">
-                <Select
-                  value={form.usefulLifeYears}
-                  onChange={(e) =>
-                    setForm((f) => ({
-                      ...f,
-                      usefulLifeYears: e.target.value,
-                    }))
-                  }
-                  style={{
-                    minWidth: 90,
-                  }}
-                  disabled={!!pendingAction}
-                >
-                  {" "}
-                  <option value="3">3-year</option>
-                  <option value="5">5-year</option>
-                  <option value="7">7-year</option>{" "}
-                </Select>
-              </Field>
+        <MobileInlineFormReveal>
+          <AssetForm form={form} set={(patch) => setForm((f) => ({ ...f, ...patch }))} busy={!!pendingAction}>
+            {/* beside Save: the top of the tab is off the phone screen from here */}
+            {actionError && <ActionFeedback error className="whitespace-pre-wrap">{actionError}</ActionFeedback>}
+            <div className="flex gap-2">
+              <Button onClick={handleAdd} type="button" variant="primary" className="min-w-11" disabled={!!pendingAction} loading={pendingAction === "handleAdd"}>Save</Button>
+              <Button onClick={() => setShowAdd(false)} type="button" variant="ghost" className="min-w-11" disabled={!!pendingAction}>Cancel</Button>
             </div>
-          )}{" "}
-          {form.assetCategory === "vehicle" && (
-            <div>
-              {" "}
-              <Field label="Business use %" className="min-w-0">
-                <Input
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={form.businessUsePct}
-                  onChange={(e) =>
-                    setForm((f) => ({
-                      ...f,
-                      businessUsePct: e.target.value,
-                    }))
-                  }
-                  style={{
-                    width: 90,
-                  }}
-                  disabled={!!pendingAction}
-                />
-              </Field>
-            </div>
-          )}{" "}
-          {form.assetCategory === "vehicle" && (
-            <label
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
-                fontSize: 14,
-                color: "var(--text-secondary)",
-              }}
-              className="ui-choice-label"
-            >
-              <Checkbox
-                type="checkbox"
-                checked={form.luxuryAutoExempt}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    luxuryAutoExempt: e.target.checked,
-                  }))
-                }
-                disabled={!!pendingAction}
-              />
-              §280F-exempt (heavy, &gt;6,000 lb)
-            </label>
-          )}{" "}
-          {/* beside Save: the top of the tab is off the phone screen from here */}
-          {actionError && <ActionFeedback error className="w-full whitespace-pre-wrap">{actionError}</ActionFeedback>}
-          <Button
-            onClick={handleAdd}
-            type="button"
-            variant="primary"
-            className="min-w-11"
-            disabled={!!pendingAction}
-            loading={pendingAction === "handleAdd"}
-          >
-            Save
-          </Button>{" "}
-          <Button
-            onClick={() => setShowAdd(false)}
-            type="button"
-            variant="ghost"
-            className="min-w-11"
-            disabled={!!pendingAction}
-          >
-            Cancel
-          </Button>{" "}
-        </div></MobileInlineFormReveal>
+          </AssetForm>
+        </MobileInlineFormReveal>
       )}
       <TaxRows read={read} what="equipment">
       {equipment.some((e) => e.active) && (
         <MoneySummaryGrid items={[
-          { label: "Cost", value: fmtM(totalCost) },
-          { label: "Book value", value: fmtM(totalBookVal) },
-          { label: "Depreciated", value: fmtM(totalDepr) },
+          { label: "Paid", value: fmtM(totalCost) },
+          { label: "Written off", value: fmtM(totalDepr) },
+          { label: "Not written off", value: fmtM(totalBookVal) },
         ]} />
       )}
       {equipment.some((e) => e.active) && (
-        <MoneySectionCard title="Book value">
+        <MoneySectionCard title="Not written off">
           {equipment.filter((e) => e.active).map((e) => (
             <ListRow
               key={e.id}
@@ -845,7 +627,7 @@ export function EquipmentTab() {
                 e.assetCategory === "vehicle" && e.businessUseConfirmed && e.luxuryAutoExempt
                   && `${e.businessUsePct}% business · §280F-exempt`,
               ]}
-              right={<RowValue>{fmtM(e.currentBookValue)}</RowValue>}
+              right={<div className="text-right"><RowValue>{fmtM(e.currentBookValue)}</RowValue><div><EditEquipment item={e} disabled={!!pendingAction} onSaved={reload} /></div></div>}
             >
               {e.assetCategory === "vehicle" && !(e.businessUseConfirmed && e.luxuryAutoExempt) && (
                 <Button
@@ -979,7 +761,7 @@ export function ExpensesTab() {
     try {
       if (
         !(await ask(
-          `AI-categorize up to 20 of the ${uncategorizedCount} uncategorized ${yearFilter} expenses into Schedule C categories? Each pick is recorded and reviewable — run again to continue through the backlog.`,
+          `AI-categorize up to 20 of the ${uncategorizedCount} uncategorized ${yearFilter} expenses into Schedule C categories? Each pick is recorded and reviewable. Run again to continue through the backlog.`,
           { confirmLabel: "Categorize" },
         ))
       ) {
@@ -995,7 +777,7 @@ export function ExpensesTab() {
           }),
         });
         await inform(
-          `Categorized ${r.applied} of ${r.processed} — ${r.remaining} uncategorized remaining${r.remaining > 0 ? " (run again to continue)" : ""}`,
+          `Categorized ${r.applied} of ${r.processed}, ${r.remaining} uncategorized remaining${r.remaining > 0 ? " (run again to continue)" : ""}`,
         );
         load();
       } catch (e) {
@@ -1267,7 +1049,7 @@ export function ExpensesTab() {
               key={e.id}
               label={<PayeeName of={e.vendorName || e.description}>{e.description}</PayeeName>}
               facts={[...new Set([fmtD(e.expenseDate), e.vendorName, e.categoryName])].filter((fact) => fact !== e.description)}
-              right={<RowValue>{fmtM(e.amount)}</RowValue>}
+              right={<div className="text-right"><RowValue>{fmtM(e.amount)}</RowValue><div><EditExpense expense={e} categories={categories} disabled={!!pendingAction || !read.fresh} onSaved={load} /></div></div>}
             />
           ))}
         </MoneySectionCard>
@@ -1353,7 +1135,7 @@ export function FilingCalendarTab({ onSaved }) {
           const amt = Number(entered);
           if (entered.trim() === "" || !Number.isFinite(amt) || amt < 0) {
             return inform(
-              "Enter a valid non-negative amount — a filing cannot be marked paid without one.",
+              "Enter a valid non-negative amount. A filing cannot be marked paid without one.",
             );
           }
           update.amountPaid = amt;
@@ -1370,7 +1152,7 @@ export function FilingCalendarTab({ onSaved }) {
           if (conf === null) return;
           if (payrollRow && conf.trim() === "") {
             return inform(
-              "Enter the confirmation number — a payroll filing cannot be marked done without one.",
+              "Enter the confirmation number. A payroll filing cannot be marked done without one.",
             );
           }
           if (conf.trim() !== "") update.confirmationNumber = conf.trim();
@@ -2094,7 +1876,7 @@ function MileageTotals({ read }) {
             fontSize: 14,
           }}
         >
-          Couldn't load mileage totals ({read.error.message}). YTD figures are unknown,
+          Couldn't load mileage totals ({midSentence(read.error.message)}). YTD figures are unknown,
           not zero.
         </div>
       )}
@@ -2160,13 +1942,13 @@ export function MileageTab() {
             purpose,
           }),
         });
-        let msg = `${r.updated} trip${r.updated === 1 ? "" : "s"} marked ${purpose}${purpose === "business" ? ` — ${fmtM(r.deductionTotal)} in deductions` : ""}`;
+        let msg = `${r.updated} trip${r.updated === 1 ? "" : "s"} marked ${purpose}${purpose === "business" ? `, ${fmtM(r.deductionTotal)} in deductions` : ""}`;
         // Surface the honest edges the server reports, rather than a bare success.
         if (r.skippedNoRate) {
-          msg += `\n\n⚠ ${r.skippedNoRate} trip${r.skippedNoRate === 1 ? "" : "s"} left UNCLASSIFIED — no verified IRS rate for their date yet. Add the published rate, then reclassify.`;
+          msg += `\n\n${r.skippedNoRate} trip${r.skippedNoRate === 1 ? "" : "s"} left UNCLASSIFIED: no verified IRS rate for their date yet. Add the published rate, then reclassify.`;
         }
         if (r.summaryRecomputeFailures) {
-          msg += `\n\n⚠ Mileage summaries for ${r.summaryRecomputeFailures} day/month bucket${r.summaryRecomputeFailures === 1 ? "" : "s"} could not be recomputed — dashboards may be briefly stale (the classification itself is saved). Re-run Sync to repair.`;
+          msg += `\n\nMileage summaries for ${r.summaryRecomputeFailures} day/month bucket${r.summaryRecomputeFailures === 1 ? "" : "s"} could not be recomputed. Dashboards may be briefly stale (the classification itself is saved). Re-run Sync to repair.`;
         }
         await inform(msg);
         load();
@@ -2261,10 +2043,10 @@ export function MileageTab() {
         </Field>
         {/* out of the table header: the header row is hidden on a phone */}
         {entries.length > 0 && !list.error && (
-          <Checkbox
+          <SwitchRow
             label="Select all"
             checked={selected.size === entries.length}
-            onChange={(ev) => setSelected(ev.target.checked ? new Set(entries.map((e) => e.id)) : new Set())}
+            onChange={(on) => setSelected(on ? new Set(entries.map((e) => e.id)) : new Set())}
             disabled={!!pendingAction || !list.fresh}
           />
         )}
@@ -2469,22 +2251,19 @@ export function MileageTab() {
                   }}
                 >
                   <TD className="max-[1100px]:col-start-2 max-[1100px]:row-start-1">
-                    <label className="ui-choice-label flex items-center">
-                      <Checkbox
-                        type="checkbox"
-                        checked={selected.has(e.id)}
-                        onChange={(ev) =>
-                          setSelected((prev) => {
-                            const next = new Set(prev);
-                            if (ev.target.checked) next.add(e.id);
-                            else next.delete(e.id);
-                            return next;
-                          })
-                        }
-                        aria-label="Select trip"
-                        disabled={!!pendingAction}
-                      />
-                    </label>
+                    <Switch
+                      checked={selected.has(e.id)}
+                      onChange={(on) =>
+                        setSelected((prev) => {
+                          const next = new Set(prev);
+                          if (on) next.add(e.id);
+                          else next.delete(e.id);
+                          return next;
+                        })
+                      }
+                      aria-label="Select trip"
+                      disabled={!!pendingAction}
+                    />
                   </TD>
                   <TD data-label="Date" className="max-[1100px]:col-start-1 max-[1100px]:row-start-1 max-[1100px]:self-center">{fmtD(e.tripDate || e.trip_date)}</TD>
                   <TD data-label="From" className="break-words max-[1100px]:col-span-2 min-[1101px]:max-w-[150px]" style={{ color: "var(--text-secondary)" }}>
@@ -2513,7 +2292,7 @@ export function MileageTab() {
                     {fmtM(e.deductionAmount ?? e.deduction_amount)}
                   </TD>
                   <TD data-label="Source" className="max-[1100px]:col-span-2">
-                    <Badge tone="neutral">{humanize(e.source || "manual")}</Badge>
+                    <Badge tone="neutral">{humanize(e.source || "manual")}</Badge> <EditTrip trip={e} disabled={!!pendingAction} onSaved={load} />
                   </TD>
                 </TR>
               ))}
@@ -2615,7 +2394,7 @@ function ExportsTab() {
             Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
           },
         });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        if (!resp.ok) throw new Error(requestReason("", resp.status));
         const blob = await resp.blob();
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
@@ -2911,8 +2690,8 @@ function syncSummary(sync) {
   if (sync.flagged) parts.push(`${sync.flagged} reviewed rows flagged`);
   let text = `Synced: ${parts.join(", ")}`;
   if (sync.matching)
-    text += ` — ${sync.matching.payoutsLinked} payouts + ${sync.matching.expensesLinked} expenses matched`;
-  if (sync.matchingError) text += ` — ${sync.matchingError}`;
+    text += `, ${sync.matching.payoutsLinked} payouts + ${sync.matching.expensesLinked} expenses matched`;
+  if (sync.matchingError) text += `. ${sync.matchingError}`;
   return text;
 }
 
@@ -2924,10 +2703,10 @@ function accountsChangedNotice(r) {
   const them = lost.length === 1 ? "it" : "them";
   const text = [
     r?.setup
-      ? "Confirm the accounts below: tick Import for each account to sync, check its start date, then click Save and sync."
+      ? "Confirm the accounts below: turn on Import for each account to sync, check its start date, then click Save and sync."
       : `No new account was shared.${r?.sync ? ` ${syncSummary(r.sync)}.` : ""}`,
     lost.length
-      ? `The bank no longer shares ${lost.join(", ")}, so no new transactions arrive for ${them} — click Add accounts again and tick ${them}.`
+      ? `The bank no longer shares ${lost.join(", ")}, so no new transactions arrive for ${them}. Click Add accounts again and tick ${them}.`
       : "",
   ]
     .filter(Boolean)
@@ -2936,9 +2715,7 @@ function accountsChangedNotice(r) {
 }
 
 function PlaidAccountsForm({ item, existingLabels, busy, onSave, onCancel }) {
-  const [draft, setDraft] = useState(() =>
-    item.accounts.map((a) => ({ ...a })),
-  );
+  const [draft, setDraft] = useState(() => item.accounts.map((a) => ({ ...a })));
   const listId = `plaid-labels-${item.id}`;
   const tomorrow = nextDay(etDateString(new Date()));
   const a0SyncFrom = (id) => draft.find((r) => r.id === id)?.syncFrom;
@@ -2962,8 +2739,10 @@ function PlaidAccountsForm({ item, existingLabels, busy, onSave, onCancel }) {
         : { accountLabel: value },
     );
   };
+  // The other boxes hold the page themselves; a switch in a list does not.
+  const turned = draft.some((r) => r.enabled !== item.accounts.find((a) => a.id === r.id)?.enabled);
   return (
-    <div className="mt-3">
+    <div className="mt-3" {...swipeHold(turned)}>
       <datalist id={listId}>
         {existingLabels.map((l) => (
           <option key={l.label} value={l.label} />
@@ -2989,9 +2768,9 @@ function PlaidAccountsForm({ item, existingLabels, busy, onSave, onCancel }) {
             return (
               <TR key={a.id}>
                 <TD>
-                  <Checkbox
+                  <Switch
                     checked={a.enabled}
-                    onChange={(e) => patch(a.id, { enabled: e.target.checked })}
+                    onChange={(enabled) => patch(a.id, { enabled })}
                     disabled={busy}
                     aria-label={`Import ${a.name}`}
                   />
@@ -3182,7 +2961,7 @@ export function PlaidFeedsPanel({ feedOn, onSynced }) {
     else
       setNotice({
         error: true,
-        text: "The bank sent you back, but this browser no longer has the connection in progress — connect again.",
+        text: "The bank sent you back, but this browser no longer has the connection in progress. Connect again.",
       });
     // once, on the redirect landing (the query is stripped on that run)
   }, [feedOn]);
@@ -3362,7 +3141,7 @@ export function PlaidFeedsPanel({ feedOn, onSynced }) {
               {item.accounts.map((a) => (
                 <li key={a.id}>
                   {a.name}
-                  {a.mask ? ` ••${a.mask}` : ""} —{" "}
+                  {a.mask ? ` ••${a.mask}` : ""}:{" "}
                   {a.enabled
                     ? `${a.accountLabel} (${a.accountType === "card" ? "card" : "bank"}) from ${a.syncFrom}`
                     : "not imported"}
@@ -3674,13 +3453,13 @@ export function BankImportTab() {
           text:
             `Imported ${r.imported} of ${r.parsed} rows (${r.duplicates} already imported, ${r.skippedTotal ?? r.skipped.length} skipped)` +
             (r.feedCovered
-              ? ` — ${r.feedCovered} row${r.feedCovered === 1 ? "" : "s"} not imported: a bank feed already covers ${r.feedCovered === 1 ? "that day" : "those days"}${r.feedLiveFrom ? ` (live from ${r.feedLiveFrom})` : ""}`
+              ? `. ${r.feedCovered} row${r.feedCovered === 1 ? "" : "s"} not imported: a bank feed already covers ${r.feedCovered === 1 ? "that day" : "those days"}${r.feedLiveFrom ? ` (live from ${r.feedLiveFrom})` : ""}`
               : "") +
             // skipped rows never reach staging or coverage — name each line
             // and reason so the operator can fix the statement and re-import
             // (the server returns a bounded sample plus the honest total)
             (r.skipped.length
-              ? ` — skipped: ${r.skipped
+              ? `. Skipped: ${r.skipped
                   .slice(0, 5)
                   .map((s) => `line ${s.line} (${s.reason})`)
                   .join(
@@ -3688,10 +3467,10 @@ export function BankImportTab() {
                   )}${(r.skippedTotal ?? r.skipped.length) > 5 ? ` and ${(r.skippedTotal ?? r.skipped.length) - 5} more` : ""}`
               : "") +
             (r.matching
-              ? ` · matching linked ${r.matching.payoutsLinked} payouts + ${r.matching.expensesLinked} expenses${r.matching.moreRemaining ? " (more rows pending — click Run matching)" : ""}`
+              ? ` · matching linked ${r.matching.payoutsLinked} payouts + ${r.matching.expensesLinked} expenses${r.matching.moreRemaining ? " (more rows pending, click Run matching)" : ""}`
               : ` · ${r.matchingError || "matching not run"}`) +
             (r.duplicates > 0 && r.duplicateSamples?.length
-              ? ` — skipped as re-uploads: ${r.duplicateSamples
+              ? `. Skipped as re-uploads: ${r.duplicateSamples
                   .slice(0, 3)
                   .map(
                     (d) =>
@@ -3735,10 +3514,10 @@ export function BankImportTab() {
         text:
           `Force-imported ${r.forced} duplicate row${r.forced === 1 ? "" : "s"}` +
           (r.forceAlreadyPresent
-            ? ` (${r.forceAlreadyPresent} already force-imported earlier — nothing re-added)`
+            ? ` (${r.forceAlreadyPresent} already force-imported earlier, nothing re-added)`
             : "") +
           (r.forceFailed
-            ? ` · ${r.forceFailed} could NOT be imported (ordinal space exhausted) — add manually via the Expenses tab`
+            ? ` · ${r.forceFailed} could NOT be imported (ordinal space exhausted). Add manually via the Expenses tab`
             : ""),
       });
     });
@@ -3840,7 +3619,7 @@ export function BankImportTab() {
             act("match", "/admin/tax/bank-import/match").then((r) => {
               if (r)
                 setNotice({
-                  text: `Matching pass: ${r.matching.payoutsLinked} payouts + ${r.matching.expensesLinked} expenses linked, ${r.matching.ambiguous} ambiguous${r.matching.moreRemaining ? " — more rows pending, run again" : ""}`,
+                  text: `Matching pass: ${r.matching.payoutsLinked} payouts + ${r.matching.expensesLinked} expenses linked, ${r.matching.ambiguous} ambiguous${r.matching.moreRemaining ? ". More rows pending, run again" : ""}`,
                 });
             })
           }
@@ -3866,7 +3645,7 @@ export function BankImportTab() {
               .slice(0, 50);
             if (!visibleIds.length) {
               setNotice({
-                text: "No uncategorized unmatched debits on screen — load or filter to the rows you want suggestions for",
+                text: "No uncategorized unmatched debits on screen. Load or filter to the rows you want suggestions for",
               });
               return;
             }
@@ -3951,36 +3730,17 @@ export function BankImportTab() {
                   marginBottom: 4,
                 }}
               >
-                Skipped as re-uploads. Check ONLY the rows that were genuinely
+                Skipped as re-uploads. Turn on ONLY the rows that were genuinely
                 separate purchases, then import:
               </div>
               {(dupUpload.duplicateRows || []).map((d) => (
-                <label
+                <SwitchRow
                   key={d.row_hash}
-                  style={{
-                    display: "block",
-                    cursor: "pointer",
-                    padding: "1px 0",
-                  }}
-                  className="ui-choice-label"
-                >
-                  <Checkbox
-                    type="checkbox"
-                    checked={!!dupPicks[d.row_hash]}
-                    onChange={(e) =>
-                      setDupPicks((p) => ({
-                        ...p,
-                        [d.row_hash]: e.target.checked,
-                      }))
-                    }
-                    style={{
-                      marginRight: 6,
-                    }}
-                    disabled={!!busy}
-                  />
-                  {d.txn_date} · {String(d.description).slice(0, 40)} · $
-                  {d.amount} ({d.direction})
-                </label>
+                  label={`${d.txn_date} · ${String(d.description).slice(0, 40)} · $${d.amount} (${d.direction})`}
+                  checked={dupPicks[d.row_hash]}
+                  onChange={(on) => setDupPicks((p) => ({ ...p, [d.row_hash]: on }))}
+                  disabled={!!busy}
+                />
               ))}
               {(dupUpload.duplicatesTotal || 0) >
                 (dupUpload.duplicateRows || []).length && (
@@ -4126,7 +3886,7 @@ export function BankImportTab() {
                     >
                       {r.suggestion.plaidRemoved
                         ? "The bank withdrew this transaction."
-                        : `The bank changed this to $${Number(r.suggestion.plaidModified.amount).toFixed(2)} ${r.suggestion.plaidModified.direction} on ${r.suggestion.plaidModified.txn_date}${r.status === "unmatched" ? "." : r.status === "created_expense" ? " — edit the expense created from this row to match, then dismiss." : " — unlink to apply it."}`}
+                        : `The bank changed this to $${Number(r.suggestion.plaidModified.amount).toFixed(2)} ${r.suggestion.plaidModified.direction} on ${r.suggestion.plaidModified.txn_date}${r.status === "unmatched" ? "." : r.status === "created_expense" ? ". Edit the expense created from this row to match, then dismiss." : ". Unlink to apply it."}`}
                       {/* resolvable with the feed switched off too — the row
                           stays blocked from every claim until then */}
                       <span className="ml-2 inline-flex gap-2">
@@ -4213,7 +3973,7 @@ export function BankImportTab() {
                               .catch((error) =>
                                 setNotice({
                                   error: true,
-                                  text: `Could not load matching candidates: ${error.message}. Choose the load-more option to retry.`,
+                                  text: `Could not load matching candidates: ${midSentence(error.message)}. Choose the load-more option to retry.`,
                                 }),
                               );
                             return;
@@ -4310,7 +4070,7 @@ export function BankImportTab() {
                               .catch((error) =>
                                 setNotice({
                                   error: true,
-                                  text: `Could not load matching candidates: ${error.message}. Choose the load-more option to retry.`,
+                                  text: `Could not load matching candidates: ${midSentence(error.message)}. Choose the load-more option to retry.`,
                                 }),
                               );
                             return;
@@ -4328,7 +4088,7 @@ export function BankImportTab() {
                               .catch((error) =>
                                 setNotice({
                                   error: true,
-                                  text: `Could not load matching candidates: ${error.message}. Choose the load-more option to retry.`,
+                                  text: `Could not load matching candidates: ${midSentence(error.message)}. Choose the load-more option to retry.`,
                                 }),
                               );
                             return;
@@ -4621,7 +4381,7 @@ export function BankImportTab() {
                       style={{}}
                       title={
                         r.status === "refund_applied"
-                          ? "Undo this refund — restores the adjusted expense and returns the credit to review"
+                          ? "Undo this refund: restores the adjusted expense and returns the credit to review"
                           : "Wrong match? Returns the row to Needs Review; the linked expense/payout itself is untouched"
                       }
                       onClick={async () => {
@@ -4651,7 +4411,7 @@ export function BankImportTab() {
                       style={{
                         marginLeft: 6,
                       }}
-                      title="Already fixed the expense by hand on the Expenses tab? Clears this refund association WITHOUT touching the expense — the escape hatch when Undo refuses because the expense changed"
+                      title="Already fixed the expense by hand on the Expenses tab? Clears this refund association WITHOUT touching the expense. Use it when Undo refuses because the expense changed"
                       onClick={async () => {
                         if (
                           await ask(
@@ -4871,24 +4631,6 @@ export default function TaxPage() {
 
           <MoneySummaryGrid
             items={[
-              worthShowing(d.ytdTaxCollected) && {
-                key: "tax",
-                label: "Tax collected",
-                value: fmtM(d.ytdTaxCollected),
-                sub: d.ytdTaxCollected == null ? "Not recorded" : "This year",
-              },
-              d.expenses?.count > 0 && {
-                key: "expenses",
-                label: "Expenses",
-                value: fmtM(d.expenses?.total),
-                sub: "This year",
-              },
-              d.equipment?.count > 0 && {
-                key: "equipment",
-                label: "Equipment",
-                value: fmtM(d.equipment?.bookValue),
-                sub: "Book value",
-              },
               {
                 key: "ar",
                 label: "Customer invoices",
@@ -4905,6 +4647,24 @@ export default function TaxPage() {
                     </div>
                   ) : null,
                 onClick: () => navigate(UNPAID_INVOICES),
+              },
+              worthShowing(d.ytdTaxCollected) && {
+                key: "tax",
+                label: "Tax collected",
+                value: fmtM(d.ytdTaxCollected),
+                sub: d.ytdTaxCollected == null ? "Not recorded" : "This year",
+              },
+              d.expenses?.count > 0 && {
+                key: "expenses",
+                label: "Expenses",
+                value: fmtM(d.expenses?.total),
+                sub: "This year",
+              },
+              d.equipment?.count > 0 && {
+                key: "equipment",
+                label: "Equipment",
+                value: fmtM(d.equipment?.bookValue),
+                sub: "Not written off",
               },
             ].filter(Boolean)}
           />

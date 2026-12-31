@@ -167,7 +167,8 @@ function judgeEdit(entry, opaqueMounts) {
   const verdict = read.judgeRoute(entry, { exclude: new Map(), reviewed: new Map() }, opaqueMounts);
   if (verdict.safe) return { ...verdict, safe: false, kind: 'review', reason: 'no write found in the handler chain: not a column update the scan can see' };
   if (verdict.kind === 'review' && /^scan: /.test(verdict.reason || '') && Array.isArray(verdict.signals)) {
-    return { ...verdict, safe: true, writes: writtenTables(read.followedSources) };
+    // An edit may take a lock so two saves cannot cross; a lock changes no row, so it is no reason to review again.
+    return { ...verdict, signals: verdict.signals.filter(signal => signal !== 'write:advisory_lock'), safe: true, writes: writtenTables(read.followedSources) };
   }
   return verdict;
 }

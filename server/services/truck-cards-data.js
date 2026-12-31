@@ -346,8 +346,10 @@ async function loadMixSafetyRules() {
     .limit(60);
 }
 
-async function buildTruckCardsPayload() {
-  const [activeRows, mixRules] = await Promise.all([loadCatalogRows(), loadMixSafetyRules()]);
+// `technicianId`: a technician's cards show the stock on their own truck once there are two.
+async function buildTruckCardsPayload({ technicianId = null } = {}) {
+  const [catalogRows, mixRules] = await Promise.all([loadCatalogRows(), loadMixSafetyRules()]);
+  const activeRows = await require('./truck-limits').withOwnStock(technicianId, catalogRows);
   const spreaderMeta = spreaderCatalog();
   const et = etParts(new Date());
   const asOfDate = `${et.year}-${String(et.month).padStart(2, '0')}-${String(et.day).padStart(2, '0')}`;

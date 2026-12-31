@@ -31,6 +31,7 @@ jest.mock('../services/llm-dispatch-metrics', () => ({
 }));
 
 const logger = require('../services/logger');
+const { expectCpuUnder } = require('./helpers/cpu-cost');
 const MODELS = require('../config/models');
 const {
   readDealEndDates, MAX_READS, BODY_TEXT_CHARS, BODY_HTML_CHARS, MODEL_TEXT_CHARS, SUBJECT_CHARS,
@@ -146,13 +147,13 @@ describe('readableEmail', () => {
   });
 
   test('stays linear on a hostile HTML body the size of the re-read', () => {
-    const started = Date.now();
-    endDateText({ body_html: '<'.repeat(BODY_HTML_CHARS) });
-    endDateText({ body_html: '<script'.repeat(BODY_HTML_CHARS / 7) });
-    endDateText({ body_html: `${'<p'.repeat(BODY_HTML_CHARS / 4)}>` });
-    endDateText({ body_html: `${'<blockquote>'.repeat(BODY_HTML_CHARS / 25)}${'</blockquote>'.repeat(BODY_HTML_CHARS / 25)}` });
-    endDateText({ body_html: '<blockquote'.repeat(BODY_HTML_CHARS / 11) });
-    expect(Date.now() - started).toBeLessThan(2000);
+    expectCpuUnder(2000, () => {
+      endDateText({ body_html: '<'.repeat(BODY_HTML_CHARS) });
+      endDateText({ body_html: '<script'.repeat(BODY_HTML_CHARS / 7) });
+      endDateText({ body_html: `${'<p'.repeat(BODY_HTML_CHARS / 4)}>` });
+      endDateText({ body_html: `${'<blockquote>'.repeat(BODY_HTML_CHARS / 25)}${'</blockquote>'.repeat(BODY_HTML_CHARS / 25)}` });
+      endDateText({ body_html: '<blockquote'.repeat(BODY_HTML_CHARS / 11) });
+    });
   });
 });
 
@@ -396,9 +397,7 @@ describe('checkAnswer', () => {
   });
 
   test('a long run of marks in the quote is refused fast', () => {
-    const started = Date.now();
-    expect(checkAnswer({ end_date: '2026-04-30', quote: `a${'.'.repeat(8000)}a` }, email, received)).toEqual({ ok: false, reason: 'no_quote' });
-    expect(Date.now() - started).toBeLessThan(500);
+    expectCpuUnder(500, () => { expect(checkAnswer({ end_date: '2026-04-30', quote: `a${'.'.repeat(8000)}a` }, email, received)).toEqual({ ok: false, reason: 'no_quote' }); });
   });
 });
 

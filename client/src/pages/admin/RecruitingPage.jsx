@@ -40,12 +40,13 @@ import {
   Textarea,
   Input, SearchInput,
   Field,
-  Checkbox,
+  SwitchRow,
   UiSurface,
   ActionFeedback,
   buttonStyles,
   cn,
 } from "../../components/ui";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -58,15 +59,15 @@ async function adminFetch(path, options = {}) {
     ...options,
   });
   if (!r.ok) {
-    let message = `HTTP ${r.status}`;
+    let message = "";
     let body = null;
     try {
       body = await r.clone().json();
-      message = body.error || body.message || message;
+      message = body.error || body.message;
     } catch {
       /* noop */
     }
-    const err = new Error(message);
+    const err = new Error(requestReason(message, r.status, options.method));
     err.status = r.status;
     err.body = body;
     throw err;
@@ -391,13 +392,12 @@ function StageSmsSection({ preview, sendingEnabled, smsChecked, onSmsCheckedChan
   const smsAvailable = Boolean(preview?.channels?.sms?.available);
   return (
     <>
-      <Checkbox
-        id="stage-notify-sms"
+      <SwitchRow
         label={channelLabel("sms", preview.channels?.sms)}
         checked={smsChecked}
         disabled={!sendingEnabled || !smsAvailable || moveWithoutNotifying}
-        onChange={(e) => onSmsCheckedChange(e.target.checked)}
-      />
+        onChange={onSmsCheckedChange}
+      >
       {smsChecked && !moveWithoutNotifying && (
         <div>
           <Field label="Text message">
@@ -414,6 +414,7 @@ function StageSmsSection({ preview, sendingEnabled, smsChecked, onSmsCheckedChan
           </div>
         </div>
       )}
+      </SwitchRow>
     </>
   );
 }
@@ -422,13 +423,12 @@ function StageEmailSection({ preview, sendingEnabled, emailChecked, onEmailCheck
   const emailAvailable = Boolean(preview?.channels?.email?.available);
   return (
     <>
-      <Checkbox
-        id="stage-notify-email"
+      <SwitchRow
         label={channelLabel("email", preview.channels?.email)}
         checked={emailChecked}
         disabled={!sendingEnabled || !emailAvailable || moveWithoutNotifying}
-        onChange={(e) => onEmailCheckedChange(e.target.checked)}
-      />
+        onChange={onEmailCheckedChange}
+      >
       {emailChecked && !moveWithoutNotifying && (
         <div className="flex flex-col gap-2">
           <Field label="Subject">
@@ -451,6 +451,7 @@ function StageEmailSection({ preview, sendingEnabled, emailChecked, onEmailCheck
           </Field>
         </div>
       )}
+      </SwitchRow>
     </>
   );
 }
@@ -517,12 +518,11 @@ function StageChangeForm({
             onEmailBodyChange={onEmailBodyChange}
             moveWithoutNotifying={moveWithoutNotifying}
           />
-          <Checkbox
-            id="stage-move-without-notifying"
+          <SwitchRow
             label="Move without notifying"
             checked={moveWithoutNotifying}
             disabled={!sendingEnabled}
-            onChange={(e) => onMoveWithoutNotifyingChange(e.target.checked)}
+            onChange={onMoveWithoutNotifyingChange}
           />
         </div>
       )}

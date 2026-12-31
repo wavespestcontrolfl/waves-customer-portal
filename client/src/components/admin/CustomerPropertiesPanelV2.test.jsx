@@ -92,10 +92,10 @@ describe('CustomerPropertiesPanelV2', () => {
   });
 
   it('a read-only view cannot change the reclaimed-water control', async () => {
-    vi.stubGlobal('fetch', vi.fn(() => jsonResponse({ properties: [{ ...PRIMARY, reclaimed_water: null }] })));
+    vi.stubGlobal('fetch', vi.fn(() => jsonResponse({ properties: [{ ...PRIMARY, reclaimed_water: true }] })));
     render(<CustomerPropertiesPanelV2 customerId="c1" canEdit={false} />);
-    expect(await screen.findByLabelText('Reclaimed water for 10 Palm Ave')).toBeDisabled();
-    expect(screen.getByText('Not checked against the county meters. No reclaimed-water nitrogen cut.')).toBeInTheDocument();
+    expect(await screen.findByText('County meter found at this address. Half nitrogen on eligible v13 lawn visits.')).toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 
   it('drops a late primary preview after switching customers', async () => {
@@ -198,7 +198,7 @@ describe('CustomerPropertiesPanelV2', () => {
     render(<CustomerPropertiesPanelV2 customerId="c1" contactRole="owner" canEdit={false} />);
     expect(await screen.findByText('Primary')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add service address' })).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Occupancy for 10 Palm Ave')).toBeDisabled();
+    expect(screen.queryByLabelText('Occupancy for 10 Palm Ave')).not.toBeInTheDocument();
   });
 
   it('POSTs a new property with the required address fields and renders the server list', async () => {

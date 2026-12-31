@@ -25,8 +25,6 @@ const handler = router.stack.find(
 ).route.stack[0].handle;
 
 const CHECKLIST_ROWS = [
-  { id: '10000000-0000-4000-8000-000000000002', service_key: 'plugging', category: 'lawn_care', name: 'Lawn Plugging Service' },
-  { id: '10000000-0000-4000-8000-000000000004', service_key: 'lawn_soil_test', category: 'lawn_care', name: 'Lawn Soil Test Service' },
   { id: '10000000-0000-4000-8000-000000000005', service_key: 'mosquito_misting_system', category: 'mosquito', name: 'Mosquito Misting System Service' },
   { id: '10000000-0000-4000-8000-000000000006', service_key: 'new_customer_inspection', category: 'inspection', name: 'New Customer Property Inspection Service' },
   { id: '10000000-0000-4000-8000-000000000007', service_key: 'pest_inspection', category: 'inspection', name: 'Pest Inspection Service' },
@@ -110,13 +108,13 @@ async function capturePdfText(detail) {
 describe('protocol-field-checklists', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  test('covers only the 7 exact catalog keys without products, prices or internal references', async () => {
+  test('covers only the 5 exact catalog keys without products, prices or internal references', async () => {
     expect([...FIELD_CHECKLIST_KEYS].sort()).toEqual(CHECKLIST_ROWS.map((r) => r.service_key).sort());
     const { catalogQuery } = stubDb(CHECKLIST_ROWS);
 
     // The specialty pests have no service, and are always listed.
     const listed = (await listFieldServices(db, protocols, { month: 'Dec' })).filter((s) => s.programKey !== 'specialty_pest');
-    expect(listed).toHaveLength(7);
+    expect(listed).toHaveLength(5);
 
     for (const row of CHECKLIST_ROWS) {
       const entry = listed.find((s) => s.id === row.id);
@@ -148,7 +146,7 @@ describe('protocol-field-checklists', () => {
   test('enforces design-consult-only for misting and booked-treatment/label guardrails for setup and knockdown', async () => {
     stubDb(CHECKLIST_ROWS);
 
-    const misting = await loadFieldServiceDetail(db, protocols, CHECKLIST_ROWS[2].id, {});
+    const misting = await loadFieldServiceDetail(db, protocols, CHECKLIST_ROWS[0].id, {});
     expect(misting.safetyRules.join(' ')).toMatch(/design consultation only/i);
     expect(misting.safetyRules.join(' ')).toMatch(/do not install, refill, or apply/i);
 
@@ -179,7 +177,7 @@ describe('protocol-field-checklists', () => {
     expect(wrongCategory.available).toBe(false);
     expect(wrongCategory.checklist).toBe(false);
 
-    const wrongMistingCat = resolveServiceProtocol({ ...CHECKLIST_ROWS[2], category: 'lawn_care' }, protocols, {});
+    const wrongMistingCat = resolveServiceProtocol({ ...CHECKLIST_ROWS[0], category: 'lawn_care' }, protocols, {});
     expect(wrongMistingCat.available).toBe(false);
 
     const wrongStage = resolveServiceProtocol(CHECKLIST_ROWS[0], protocols, { visit: '2' });
@@ -199,7 +197,7 @@ describe('protocol-field-checklists', () => {
     expect(checklistDetail.service.checklist).toBe(true);
     expect(sopDetail.service.checklist).toBe(false);
 
-    expect(pdfFilenameForService(checklistDetail)).toMatch(/^waves-field-checklist-plugging-visit-1-/);
+    expect(pdfFilenameForService(checklistDetail)).toMatch(/^waves-field-checklist-mosquito-misting-system-visit-1-/);
     expect(pdfFilenameForService(sopDetail)).toMatch(/^waves-sop-mosquito-barrier-visit-1-/);
 
     const checklistPdfText = await capturePdfText(checklistDetail);
@@ -215,15 +213,15 @@ describe('protocol-field-checklists', () => {
   }, 30000);
 
   test('route serves checklist PDF by ID and rejects wrong stage or general_appointment with 404', async () => {
-    stubDb([CHECKLIST_ROWS[5], GENERAL_APPT]);
+    stubDb([CHECKLIST_ROWS[3], GENERAL_APPT]);
 
-    const pdfRes = await callPrograms({ pdf: '1', serviceId: CHECKLIST_ROWS[5].id, visit: '1' }, 'technician');
+    const pdfRes = await callPrograms({ pdf: '1', serviceId: CHECKLIST_ROWS[3].id, visit: '1' }, 'technician');
     expect(pdfRes.statusCode).toBe(200);
     expect(pdfRes.headers['Content-Type']).toBe('application/pdf');
     expect(pdfRes.headers['Content-Disposition']).toContain('waves-field-checklist-waveguard-initial-setup-visit-1-');
-    expect(pdfRes.headers['X-SOP-Service-Id']).toBe(CHECKLIST_ROWS[5].id);
+    expect(pdfRes.headers['X-SOP-Service-Id']).toBe(CHECKLIST_ROWS[3].id);
 
-    const badStage = await callPrograms({ pdf: '1', serviceId: CHECKLIST_ROWS[5].id, visit: '2' }, 'technician');
+    const badStage = await callPrograms({ pdf: '1', serviceId: CHECKLIST_ROWS[3].id, visit: '2' }, 'technician');
     expect(badStage.statusCode).toBe(404);
 
     const generalRes = await callPrograms({ pdf: '1', serviceId: GENERAL_APPT.id }, 'technician');

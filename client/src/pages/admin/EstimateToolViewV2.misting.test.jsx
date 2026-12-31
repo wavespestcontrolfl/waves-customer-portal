@@ -151,7 +151,7 @@ async function generate() {
   return calculateBodies()[before];
 }
 
-const toggle = () => screen.findByRole("checkbox", { name: "Mosquito Misting System" });
+const toggle = () => screen.findByRole("switch", { name: "Mosquito Misting System" });
 const typeInto = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
 describe("availability", () => {
@@ -167,7 +167,7 @@ describe("availability", () => {
       const before = fetchMock.mock.calls.filter(([url]) => String(url).includes("mosquito_misting_pricing")).length;
       await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("mosquito_misting_pricing")).length).toBeGreaterThan(before - 1));
       await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(screen.queryByRole("checkbox", { name: "Mosquito Misting System" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("switch", { name: "Mosquito Misting System" })).not.toBeInTheDocument();
       unmount();
     }
   });
@@ -189,7 +189,7 @@ describe("what the calculate request carries", () => {
   it("is unchanged with the toggle off: no service, no option", async () => {
     renderNew();
     await toggle();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Pest Control", exact: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
     await lookUp();
     const body = await generate();
     expect(body.selectedServices).not.toContain("MOSQUITO_MISTING");
@@ -199,7 +199,7 @@ describe("what the calculate request carries", () => {
   it("is unchanged when the gate is off, even for a form that carries the toggle", async () => {
     mistingRead = { featureAvailable: false };
     renderNew();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Pest Control", exact: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
     await lookUp();
     const body = await generate();
     expect(body.selectedServices).toEqual(["PEST"]);
@@ -234,7 +234,7 @@ describe("what the calculate request carries", () => {
   it("sends the typed layout unrounded, drops blanks and keeps the refill count", async () => {
     renderNew();
     fireEvent.click(await toggle());
-    fireEvent.click(screen.getByRole("checkbox", { name: "Pest Control", exact: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
     await lookUp();
     typeInto("System", "essential");
     typeInto("Nozzles", "12.5");
@@ -374,11 +374,11 @@ describe("what the result shows", () => {
     };
     renderNew();
     fireEvent.click(await toggle());
-    fireEvent.click(screen.getByRole("checkbox", { name: "Pest Control", exact: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
     await lookUp();
     typeInto("Nozzles", "90");
     await generate();
-    await screen.findByText("1 recurring service —", { exact: false });
+    await screen.findByText("1 recurring service,", { exact: false });
     expect(screen.queryByTestId("misting-plan")).not.toBeInTheDocument();
     expect(screen.getByText("Quote Required")).toBeInTheDocument();
     expect(screen.queryByText("$0.00/mo")).not.toBeInTheDocument();
@@ -395,10 +395,10 @@ describe("what the result shows", () => {
     };
     renderNew();
     fireEvent.click(await toggle());
-    fireEvent.click(screen.getByRole("checkbox", { name: "Pest Control", exact: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
     await lookUp();
     await generate();
-    await screen.findByText("1 recurring service —", { exact: false });
+    await screen.findByText("1 recurring service,", { exact: false });
     expect(screen.queryByTestId("misting-plan")).not.toBeInTheDocument();
     expect(screen.getAllByText("Mosquito Misting Service Plan")).toHaveLength(1);
   });

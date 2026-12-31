@@ -22,7 +22,7 @@ export default function NoteDictationAssist({ clip, locked = false }) {
           role="status"
           data-testid="note-dictation-retry-bar"
         >
-          <span>{clip.error || "Couldn't reach Waves — your recording is safe."}</span>
+          <span>{clip.error || "Couldn't reach Waves. Your recording is safe."}</span>
           <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
             <Button type="button" size="sm" variant="primary" loading={clip.retrying || undefined} disabled={disabled} onClick={clip.retryPending}>
               Retry

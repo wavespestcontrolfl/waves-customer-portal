@@ -9,9 +9,8 @@ import {
   UiSurface,
   Input,
   Select,
-  Checkbox,
-  Radio,
   Switch,
+  SwitchRow,
   Textarea,
   Badge,
   Card,
@@ -118,7 +117,7 @@ function NotesExample() {
       ariaLabel="Note groups" secondaryAriaLabel="Note status" />
     <MobileListFilters search={search} searchLabel="Search notes" onSearchChange={setSearch}
       activeFilterCount={Number(starredOnly)} onClearFilters={() => setStarredOnly(false)}>
-      <Checkbox label="Starred only" checked={starredOnly} onChange={event => setStarredOnly(event.target.checked)} />
+      <div data-swipe-free><SwitchRow label="Starred only" checked={starredOnly} onChange={setStarredOnly} /></div>
     </MobileListFilters>
     {!visible.length && <p role="status">No matching notes.</p>}
     {visible.map(note => <Card key={note.id}>
@@ -155,7 +154,7 @@ export default function DesignSystemPage() {
   const [switchOn, setSwitchOn] = useState(true);
   const [tabVal, setTabVal] = useState("one");
   const [selectVal, setSelectVal] = useState("a");
-  const [radioVal, setRadioVal] = useState("one");
+  const [oneOf, setOneOf] = useState("one");
   const [checked, setChecked] = useState(true);
 
   if (!isAllowed()) {
@@ -241,31 +240,14 @@ export default function DesignSystemPage() {
       </Section>{" "}
       <Section title="Toggles">
         {" "}
-        <Row label="Checkbox">
-          {" "}
-          <Checkbox
-            id="ds-cb"
-            label="Include archived"
-            checked={checked}
-            onChange={(e) => setChecked(e.target.checked)}
-          />{" "}
+        <Row label="On and off">
+          <div className="w-full max-w-md"><SwitchRow label="Include archived" checked={checked} onChange={setChecked} /></div>
         </Row>{" "}
-        <Row label="Radio">
-          {" "}
-          <Radio
-            id="ds-r1"
-            name="ds-r"
-            label="One"
-            checked={radioVal === "one"}
-            onChange={() => setRadioVal("one")}
-          />{" "}
-          <Radio
-            id="ds-r2"
-            name="ds-r"
-            label="Two"
-            checked={radioVal === "two"}
-            onChange={() => setRadioVal("two")}
-          />{" "}
+        <Row label="One of two">
+          <div className="w-full max-w-md">
+            <SwitchRow label="One" checked={oneOf === "one"} onChange={(on) => on && setOneOf("one")} />
+            <SwitchRow label="Two" checked={oneOf === "two"} onChange={(on) => on && setOneOf("two")} />
+          </div>
         </Row>{" "}
         <Row label="Switch">
           {" "}

@@ -7,9 +7,8 @@ import { isPaidByTap } from './tap-paid-visits';
 // 'prepaid'), so it is settled, never shown as due or collected.
 export const SETTLED_BILL = new Set(['paid', 'prepaid', 'processing']);
 
-// A bill the completion says still needs collecting on the spot: an unpaid
-// invoice whose pay link did not go out with the report (a blocked text, no
-// phone). Requires invoiceId (never invoiceToken — technicians do not receive
+// An unpaid invoice the completion left, for the payment screen to open on (owner 2026-12-30), its pay link texted or not.
+// `linkWent`: the customer has the link, so leaving the payment screen unpaid leaves nothing to do. Requires invoiceId (never invoiceToken — technicians do not receive
 // public bearer pay tokens, and MobilePaymentSheet collects cards via Tap to
 // Pay / Card on File using invoiceId alone).
 const INVOICE_TEXT_TYPES = new Set(['service_complete_with_invoice', 'service_report_v1_with_invoice']);
@@ -18,7 +17,7 @@ export function collectibleBill(result) {
   const linkWent = INVOICE_TEXT_TYPES.has(result?.completionSmsType) && result?.completionSmsStatus === 'sent';
   const owed = result?.invoiceId && amount > 0
     && result?.invoicePaymentActionRequired !== false && !SETTLED_BILL.has(result?.invoiceStatus);
-  return owed && !linkWent ? { invoiceId: result.invoiceId, invoiceToken: result.invoiceToken || null, amount } : null;
+  return owed ? { invoiceId: result.invoiceId, invoiceToken: result.invoiceToken || null, amount, linkWent } : null;
 }
 
 // Went out, was not asked for, or goes out by itself later: nothing for anyone to do.

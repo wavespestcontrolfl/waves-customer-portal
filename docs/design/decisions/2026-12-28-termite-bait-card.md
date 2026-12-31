@@ -4,7 +4,7 @@ The owner saw the drawing and asked for changes by dictation: no moisture meter,
 
 - One card (`client/src/components/protocols/TermiteBaitCard.jsx`) on the stop, on the visit's SOP and in the SOP library, the same for office and technician. Check: Bring, Look, Open and Finish. Install: Bring, Plan, Place and Finish.
 - A home with stations on its map opens on Check. A home with none opens on Install.
-- No moisture meter on a bait visit. An inspection still brings it.
+- No moisture meter on a bait visit. Since 2026-12-30 an inspection does not bring one either: we do not own one.
 - Live termites: no call to the office. The technician marks Activity in Complete service.
 - With a bond, the treatment is free. With none, it is an estimate. The signed yearly agreement counts like a bond, because it promises the treatment at no added charge. A bond that could not be read shows both answers, never "None".
 - "Check it by" is 15 months after the station checked longest ago. It is left out when any station has no check on file.

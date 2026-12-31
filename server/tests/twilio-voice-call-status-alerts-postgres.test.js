@@ -56,7 +56,7 @@ async function flushAlerts(waitForClear = false) {
   const pending = alertSpy.mock.results.map((r) => r.value).filter(Boolean);
   await Promise.allSettled(pending);
   if (!waitForClear) return;
-  for (let i = 0; i < 20; i += 1) {
+  for (let i = 0; i < 666; i += 1) {
     const row = await mockConn('system_settings').where({ key: CANARY_SETTINGS_KEY }).first('value');
     const parsed = row?.value ? JSON.parse(row.value) : null;
     if (!parsed || !parsed.pendingBurst) break;

@@ -259,6 +259,10 @@ describe('Wave 2A exact-match draft invoice auto-send (dark switch)', () => {
     expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({ record_notes: { payLinkOmitted: true } }), {
       createdAfter: new Date('2026-12-01T09:00:00Z'), now: new Date('2026-12-05T15:15:00Z'),
     })).toEqual({ eligible: false, reason: 'special_completion_billing' });
+    // "Don't charge saved card" (owner 2026-12-30): the customer pays at the visit, so no bill is texted by itself.
+    expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({ record_notes: { cardChargeSkippedAtCloseout: { reason: 'other' } } }), {
+      createdAfter: new Date('2026-12-01T09:00:00Z'), now: new Date('2026-12-05T15:15:00Z'),
+    })).toEqual({ eligible: false, reason: 'special_completion_billing' });
     expect(draftInvoiceAutoSendEligibility(makeDraftInvoiceRow({
       property_type: 'commercial', visit_property_id: 'prop-1', visit_property_type: 'single_family',
     }), {

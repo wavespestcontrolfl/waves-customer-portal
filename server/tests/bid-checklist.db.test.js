@@ -453,6 +453,20 @@ describeDb('Bid Desk checklist (PostgreSQL)', () => {
       expect(rungKeys().every((k) => k.startsWith('bid-desk:remind-questions:') || k.startsWith('bid-desk:remind-jobwalk:'))).toBe(true);
     });
 
+    test('a bid marked Bid is reminded on an unconfirmed or flagged date, and the words say so', async () => {
+      const unconfirmed = await newBid({ status: 'bid', due_at: at(6), due_confirmed: false });
+      const flagged = await newBid({ status: 'bid', due_at: at(6), due_confirmed: true, needs_date_confirmation: true });
+      const sure = await newBid({ status: 'bid', due_at: at(6), due_confirmed: true });
+      await newBid({ status: 'bid', due_at: null });
+      await newBid({ status: 'bid', due_at: at(6), due_confirmed: false, source_active: false });
+      expect(await service.sendDueReminders({ now: NOW })).toBe(3);
+      expect(await service.sendDueReminders({ now: NOW })).toBe(0);
+      const whys = Object.fromEntries(raiseAdminAlertWithReopen.mock.calls.map(([, , why, opts]) => [opts.metadata.bidId, why]));
+      expect(whys[unconfirmed]).toMatch(/\(not confirmed\); marked as bid/);
+      expect(whys[flagged]).toMatch(/\(not confirmed\)/);
+      expect(whys[sure]).not.toMatch(/not confirmed/);
+    });
+
     test('questions: once, 2 days before, with the date in the key; not earlier, not after', async () => {
       const id = await newBid({ questions_due_at: at(3) });
       expect(await service.sendDueReminders({ now: NOW })).toBe(0);

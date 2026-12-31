@@ -276,4 +276,4 @@ async function checkEpaSource(source, { refresh = false } = {}) {
 }
 
 
-module.exports = { epaFacts, findEpaRegistrationByName, findEpaLabel, downloadEpaLabel, selectEpaSource, checkEpaSource, labelError };
+module.exports = { readBounded, epaFacts, findEpaRegistrationByName, findEpaLabel, downloadEpaLabel, selectEpaSource, checkEpaSource, labelError };

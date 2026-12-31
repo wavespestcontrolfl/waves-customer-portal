@@ -1,3 +1,5 @@
+import { Switch } from "../ui";
+
 // "Lock from auto-dispatch": the one lock switch on every appointment form (owner 2026-12-24).
 //
 // Two stored facts keep auto-dispatch off a visit: the staff lock (scheduled_services.auto_dispatch_locked) and "the customer
@@ -43,20 +45,14 @@ export function lockMoveFields(service, locked) {
 export default function AutoDispatchLockSwitch({ checked, onChange, disabled, service = null }) {
   if (service && !lockOffered(service)) return null;
   const on = checked === true;
+  // A label, so a tap anywhere on the row turns it.
   return (
-    <button
-      type="button"
-      role="switch"
-      data-label-switch=""
-      aria-checked={on}
-      aria-label="Lock from auto-dispatch"
-      disabled={disabled}
-      onClick={() => onChange(!on)}
-      className={`mb-3.5 flex w-full min-h-12 items-center justify-between gap-3 rounded-[14px] border border-solid px-3 py-2 text-16 font-semibold text-[color:var(--text-primary)] disabled:opacity-50
+    <label
+      className={`mb-3.5 flex w-full min-h-12 cursor-pointer items-center justify-between gap-3 rounded-[14px] border border-solid px-3 py-2 text-16 font-semibold text-[color:var(--text-primary)]
         ${on ? "border-[var(--waves-ocean)] bg-[var(--waves-ice)]" : "border-[var(--border-default)] bg-[var(--surface-primary)]"}`}
     >
       <span>Lock from auto-dispatch</span>
-      <span>{on ? "On" : "Off"}</span>
-    </button>
+      <Switch aria-label="Lock from auto-dispatch" checked={on} disabled={disabled} onChange={onChange} />
+    </label>
   );
 }

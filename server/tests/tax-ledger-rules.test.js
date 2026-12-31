@@ -73,6 +73,7 @@ jest.mock('../services/bank-import', () => ({
 }));
 
 const logger = require('../services/logger');
+const { expectCpuUnder } = require('./helpers/cpu-cost');
 const svc = require('../services/tax-ledger-rules');
 const seeds = require('../services/tax-ledger-seed-rules');
 
@@ -159,9 +160,9 @@ describe('compileRules / matchRule', () => {
       ...seeds.SEED_RULES.map((r, i) => ({ ...r, id: `s${i}` })),
       { id: 'w1', pattern: 'a?a?a?.*b.*c', priority: 1 }, { id: 'w2', pattern: '\\W*\\s*(a)?(b)?c?', priority: 1 }, { id: 'w3', pattern: '.*a.*a', priority: 1 }, { id: 'w4', pattern: '(a|aa)(a|aa)a?a?a?.*b', priority: 1 },
     ]);
-    const t0 = Date.now();
-    for (let k = 0; k < 20; k += 1) svc.matchRule(adversarial, widest);
-    expect(Date.now() - t0).toBeLessThan(500);
+    expectCpuUnder(500, () => {
+      for (let k = 0; k < 20; k += 1) svc.matchRule(adversarial, widest);
+    });
     // stored rules take the same check: an unsafe one is skipped, not run
     const compiled = svc.compileRules([{ id: 'evil', pattern: '(a+)+$', priority: 1 }, { id: 'ok', pattern: 'wawa', priority: 2 }]);
     expect(compiled.map((r) => r.id)).toEqual(['ok']);

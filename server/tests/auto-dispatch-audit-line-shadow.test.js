@@ -77,4 +77,11 @@ describe('auto-dispatch logDecision -> service-line shadow', () => {
     await expect(audit.logDecision('run-9', { action: 'recommended', service: SERVICE, newPlacement: NEW_PLACEMENT })).resolves.toBeUndefined();
     expect(recordLinePickShadow).toHaveBeenCalledTimes(1);
   });
+
+  test('a failed insert of a move check hold throws, without the values Knex puts in its message', async () => {
+    mockInsertError = Object.assign(new Error('insert into "auto_dispatch_audit_logs" values (\'away that week\')'), { code: '23514' });
+    const failed = audit.logDecision('run-9', { action: 'no_change', service: SERVICE, reason_code: 'PROOFREADER_HOLD' });
+    await expect(failed).rejects.toMatchObject({ code: '23514', message: '23514' });
+    mockInsertError = null;
+  });
 });

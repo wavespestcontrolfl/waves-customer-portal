@@ -182,8 +182,10 @@ async function overdueRecurringInvoices(customerId, now = new Date(), database =
     // instruction (customer mailing a check, etc.) — both existing dunning
     // engines honor it, and this sweep must not resurrect those customers
     // ahead of a visit (Codex r5; invoice-followups.isDunningStopped).
-    .where(function sequenceNotStopped() {
-      this.whereNull('ifs.status').orWhereNot('ifs.status', 'stopped');
+    // A PAUSED sequence asks for the same silence until it is resumed
+    // (owner 2026-12-30): a held bill must not be chased before a visit.
+    .where(function sequenceNotSilenced() {
+      this.whereNull('ifs.status').orWhereNotIn('ifs.status', ['stopped', 'paused']);
     })
     .where('ss.is_recurring', true)
     .select('invoices.*', 'ifs.last_touch_at as followup_last_touch_at');

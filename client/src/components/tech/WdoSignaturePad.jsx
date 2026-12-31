@@ -24,7 +24,7 @@ function missingFrom(drawn, name, idCard) {
 // until the POST/DELETE settles — leaving mid-mutation strands the caller with
 // stale signed/unsigned state.
 // captureRef (optional): the form around this pad saves the signature with its own button. The pad then shows
-// no save button and gives that form `read()` (the signature, or throws what is missing), `clear()` and `signerName()`.
+// no save button and gives that form `read()` (the signature, or throws what is missing) and `clear()`.
 // waitReason (optional): why the signature cannot be saved yet. The ink stays in the box meanwhile.
 export default function WdoSignaturePad({ projectId, signature, defaultSignerName = "", defaultSignerIdCard = "", waitReason, onChanged, onBusyChange, captureRef }) {
   const [confirm, confirmDialog] = useConfirmDialog();
@@ -174,7 +174,7 @@ export default function WdoSignaturePad({ projectId, signature, defaultSignerNam
     }
     return { signature: canvasRef.current.toDataURL("image/png"), signer_name: signerName.trim(), signer_id_card: signerIdCard.trim() };
   }
-  useImperativeHandle(captureRef, () => ({ read, clear: initCanvas, signerName: () => signerName.trim() }));
+  useImperativeHandle(captureRef, () => ({ read, clear: initCanvas }));
 
   async function save() {
     setSaving(true);
@@ -223,7 +223,7 @@ export default function WdoSignaturePad({ projectId, signature, defaultSignerNam
       <UiSurface density="touch" className={BOX}>
         <h3 className="m-0 text-16 font-semibold">Licensee signature</h3>
         {stale ? (
-          <p className="m-0 text-alert-fg">{signed}, but the report changed after signing — clear &amp; re-sign before it can be sent.</p>
+          <p className="m-0 text-alert-fg">{signed}, but the report changed after signing. Clear &amp; re-sign before it can be sent.</p>
         ) : (
           <p className="m-0">✓ {signed}</p>
         )}

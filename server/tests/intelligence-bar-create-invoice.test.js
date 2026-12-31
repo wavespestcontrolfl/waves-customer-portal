@@ -2,7 +2,7 @@
  * IB create_invoice (owner ruling 2026-10-12, Stage 3 cards): the Invoices page "Create invoice" handler run in
  * process behind a card, on the platform path (needs GATE_IB_PLATFORM). What the card shows (customer
  * and city, every line, tax, total, due date, linked visit, that the draft is not sent), the refusals (no customer,
- * amounts at or below 0, no lines, too many lines, a visit that is not the customer's, a payer-billed customer, a
+ * amounts at or below 0, no lines, too many lines, a visit that is not the customer's, a payer on a statement, a
  * retention offer), pin drift, platform off, admin only, and that the commit runs the page's handler once with the card's
  * body and total. The handlers are mocked here; admin-invoices-create-handler-replay.test.js covers the real ones.
  * Nothing here reaches a provider. Synthetic names only.
@@ -11,11 +11,13 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../routes/admin-invoices', () => ({ createInvoiceFromBar: jest.fn(), createInvoiceFromServiceFromBar: jest.fn() }));
 const mockMintChain = jest.fn();
-jest.mock('../services/scheduled-invoice-mint', () => ({ acquireScheduledMintLockChain: (...a) => mockMintChain(...a) }));
+jest.mock('../services/scheduled-invoice-mint', () => ({ acquireScheduledMintLockChain: (...a) => mockMintChain(...a), acquireScheduledInvoiceMintLock: jest.fn(async () => {}) }));
 const mockPreviewTotals = jest.fn();
 jest.mock('../services/invoice', () => ({ previewInvoiceTotals: (...a) => mockPreviewTotals(...a) }));
 const mockResolvePayer = jest.fn();
-jest.mock('../services/payer', () => ({ resolveForInvoice: (...a) => mockResolvePayer(...a) }));
+jest.mock('../services/payer', () => ({ ...jest.requireActual('../services/payer'), resolveForInvoice: (...a) => mockResolvePayer(...a) }));
+const mockEarlierBills = jest.fn();
+jest.mock('../services/intelligence-bar/earlier-bills', () => ({ ...jest.requireActual('../services/intelligence-bar/earlier-bills'), findEarlierBills: (...a) => mockEarlierBills(...a) }));
 
 const db = require('../models/db');
 const Invoices = require('../routes/admin-invoices');
@@ -92,6 +94,11 @@ const LINES = [
   { description: 'Extra visit', quantity: 1, unit_price: 85 },
   { description: 'Fire ant mound treatment', quantity: 2, unit_price: 20.5 },
 ];
+// A property manager who pays on receipt, as payer.js resolveForInvoice answers.
+const MANAGER = (over = {}) => ({
+  payerId: 'payer-1', poNumber: null, taxExempt: false, paymentTerms: 'due_on_receipt',
+  snapshot: { display_name: 'Sample Property Group', company_name: null, ap_email: 'ap@example.invalid', billing_address_line1: null }, ...over,
+});
 const lineInput = (over = {}) => ({ customer_id: CUST, title: 'Extra work', line_items: LINES, due_date: '2099-02-01', ...over });
 const visitInput = (over = {}) => ({ customer_id: CUST, service_record_id: REC, amount: 120, ...over });
 const preview = (input = lineInput(), ctx = ADMIN) => executeCreateInvoiceTool('create_invoice', input, ctx);
@@ -107,6 +114,7 @@ beforeEach(() => {
   mockMintChain.mockImplementation(async () => ({ ...state.scheduled_services[0] }));
   envGate(true);
   mockResolvePayer.mockResolvedValue({ payerId: null, taxExempt: false, snapshot: null, paymentTerms: null });
+  mockEarlierBills.mockResolvedValue([]);
   // The service's own mirror of create(): the sum of the lines, no tax for a residential customer.
   mockPreviewTotals.mockImplementation(async ({ amount }) => ({ subtotal: amount, tax_rate: 0, tax_amount: 0, total: amount }));
   Invoices.createInvoiceFromBar.mockResolvedValue({ status: 201, json: { id: INV, invoice_number: 'WPC-2099-0042', status: 'draft', total: '126.00', due_date: '2099-02-01' } });
@@ -357,9 +365,11 @@ describe('refusals', () => {
     expect(await preview(visitInput({ amount: -20 }))).toMatchObject({ code: 'invalid_amount' });
   });
 
-  test('a customer billed through a third-party payer stays on the Invoices page; an unreadable payer check refuses', async () => {
-    mockResolvePayer.mockResolvedValue({ payerId: 'payer-1', taxExempt: false, snapshot: { name: 'Sample Builders' }, paymentTerms: 'net30' });
-    expect(await preview()).toMatchObject({ code: 'needs_invoices_page', reason: 'payer_billed' });
+  test('a payer on NET terms stays on the Invoices page; an unreadable payer check refuses', async () => {
+    for (const paymentTerms of ['net15', 'net30', 'net60']) {
+      mockResolvePayer.mockResolvedValue(MANAGER({ paymentTerms }));
+      expect(await preview()).toMatchObject({ code: 'needs_invoices_page', reason: 'payer_on_statement', error: expect.stringMatching(/Sample Property Group pays .* on NET \d\d terms.*statement.*Create it from the Invoices page/) });
+    }
     mockResolvePayer.mockRejectedValue(new Error('db down'));
     expect(await preview()).toMatchObject({ code: 'unverified' });
   });
@@ -419,8 +429,10 @@ describe('the confirmed run', () => {
 
   test('a refusal that appears at confirm (a payer assigned since the card) is passed on and nothing is created', async () => {
     const card = await preview();
-    mockResolvePayer.mockResolvedValue({ payerId: 'payer-1', taxExempt: false, snapshot: {}, paymentTerms: 'net30' });
+    mockResolvePayer.mockResolvedValue(MANAGER({ paymentTerms: 'net30' }));
     expect(await confirm(card)).toMatchObject({ code: 'needs_invoices_page', preview_changed: true });
+    mockResolvePayer.mockResolvedValue(MANAGER());
+    expect(await confirm(card)).toMatchObject({ code: 'preview_changed', preview_changed: true });
     expect(Invoices.createInvoiceFromBar).not.toHaveBeenCalled();
   });
 
@@ -446,6 +458,111 @@ describe('the confirmed run', () => {
     const card = await preview();
     Invoices.createInvoiceFromBar.mockResolvedValueOnce({ status: 201, json: { id: INV, status: 'sent', total: '126.00' } });
     expect(await confirm(card)).toMatchObject({ outcome_unknown: true, code: 'create_unverified' });
+  });
+});
+
+// Owner 2026-12-30: "the ask bar should be able to draft a bill to whoever pays it for a customer".
+describe('a draft bill to the payer who pays on receipt', () => {
+  const today = () => require('../utils/datetime-et').etDateString();
+  const noDue = lineInput({ due_date: undefined });
+  const text = (card) => cardLines('create_invoice', card).map((l) => l.text).join('\n');
+  beforeEach(() => mockResolvePayer.mockResolvedValue(MANAGER()));
+
+  test('the card names who the bill goes to, the total and that it stays a draft; it is due today, and is sent from the Invoices page', async () => {
+    const card = await preview(noDue);
+    expect(card).toMatchObject({ preview: true, billed_to: 'Sample Property Group', customer_name: 'Robin Sample', total: '$126.00', due_date: today(), sends_to_customer: false, charges_card: false });
+    expect(text(card)).toMatch(/Create a draft invoice for Robin Sample \(Sampleton\), billed to Sample Property Group: \$126\.00/);
+    expect(text(card)).toMatch(/The bill goes to Sample Property Group, not to Robin Sample\. They pay on receipt\. Billing email on file: ap@example\.invalid\./);
+    expect(text(card)).toMatch(/only a draft: nothing is sent.*Send it from the Invoices page/);
+    expect(JSON.stringify(card)).not.toMatch(/send_invoice/);
+    expect((await preview()).due_date).toBe('2099-02-01');
+    const contract = JSON.stringify(buildContract({ toolName: 'create_invoice', params: noDue, displayParams: {}, preview: card, summary: 'x' }));
+    expect(contract).toMatch(/The bill goes to Sample Property Group, not to Robin Sample/);
+  });
+
+  test('a PO number, a missing PO, a missing billing email and a tax-exempt payer are said', async () => {
+    state.payers[0].requires_po = true;
+    expect(text(await preview())).toMatch(/Sample Property Group usually needs a PO number, and none is on file/);
+    mockResolvePayer.mockResolvedValue(MANAGER({ poNumber: 'PO-77', taxExempt: true, snapshot: { display_name: 'Pat Sample', company_name: 'Sample Property Group', ap_email: null } }));
+    const lines = text(await preview());
+    expect(lines).toMatch(/PO number on the bill: PO-77\./);
+    expect(lines).not.toMatch(/none is on file for this bill/);
+    expect(lines).toMatch(/billed to Pat Sample \(Sample Property Group\)/);
+    expect(lines).toMatch(/They have no billing email on file/);
+    expect(lines).toMatch(/is tax exempt, so no tax is added/);
+  });
+
+  test('a bill that may already cover the job is named on the card, and one that appears later refuses the confirm', async () => {
+    const bill = { id: 'bill-9', number: 'WPC-2099-0009', state: 'unpaid', cents: 12600, date: '2099-01-02', tie: 'is on a customer record that matches the payer and is linked to no visit' };
+    const clear = await preview();
+    mockEarlierBills.mockResolvedValue([bill]);
+    const warned = await preview();
+    expect(text(warned)).toMatch(/Check it is not billed twice: WPC-2099-0009 \(\$126\.00, unpaid, made 2099-01-02\) is on a customer record that matches the payer and is linked to no visit\./);
+    expect(mockEarlierBills).toHaveBeenLastCalledWith(db, { customer: expect.objectContaining({ id: CUST }), payerId: 'payer-1', scheduledServiceId: null, exceptInvoiceIds: [] });
+    expect(await confirm(clear)).toMatchObject({ code: 'preview_changed' });
+    expect(Invoices.createInvoiceFromBar).not.toHaveBeenCalled();
+    // The same read runs again inside the create transaction, on its connection.
+    await expect(tools.recheckApprovedScope(db, clear._approved)).rejects.toMatchObject({ code: 'IB_SCOPE_CHANGED', message: expect.stringMatching(/earlier bills for this job changed/) });
+    await expect(tools.recheckApprovedScope(db, warned._approved)).resolves.toBeUndefined();
+    mockEarlierBills.mockResolvedValue([{ ...bill, tie: 'is on a customer record that matches the payer and seems to name this address' }]);
+    await expect(tools.recheckApprovedScope(db, warned._approved)).rejects.toMatchObject({ code: 'IB_SCOPE_CHANGED' });
+    mockEarlierBills.mockResolvedValue([{ ...bill, state: 'paid' }]);
+    await expect(tools.recheckApprovedScope(db, warned._approved)).rejects.toMatchObject({ code: 'IB_SCOPE_CHANGED' });
+    mockEarlierBills.mockResolvedValue([bill]);
+    state.payers[0].requires_po = true;
+    await expect(tools.recheckApprovedScope(db, warned._approved)).rejects.toMatchObject({ code: 'IB_SCOPE_CHANGED' });
+    state.payers[0].requires_po = false;
+    expect(await confirm(warned)).toMatchObject({ success: true, billed_to: 'Sample Property Group' });
+    mockEarlierBills.mockRejectedValue(new Error('db down'));
+    expect((await preview()).preview).toBeUndefined();
+  });
+
+  const CHANGES = {
+    'another payer': { payerId: 'payer-2' },
+    'another name': { snapshot: { display_name: 'Other Property Group' } },
+    'another billing email': { snapshot: { display_name: 'Sample Property Group', ap_email: 'new@example.invalid' } },
+    'NET terms': { paymentTerms: 'net30' },
+    'a tax exemption': { taxExempt: true },
+    'a PO number': { poNumber: 'PO-1' },
+    'nobody (the customer pays again)': { payerId: null },
+  };
+  test.each(Object.entries(CHANGES))('the confirm and the locked re-check both refuse when the payer became %s', async (_what, change) => {
+    const card = await preview();
+    mockResolvePayer.mockResolvedValue(MANAGER(change));
+    expect(await confirm(card)).toMatchObject({ preview_changed: true });
+    expect(Invoices.createInvoiceFromBar).not.toHaveBeenCalled();
+    await expect(tools.recheckApprovedScope(db, card._approved)).rejects.toMatchObject({ statusCode: 409, code: 'IB_SCOPE_CHANGED' });
+  });
+
+  test('confirmed: the page’s handler runs once with the approved payer and due date, and the answer says who it is billed to', async () => {
+    const card = await preview(visitInput());
+    await expect(tools.recheckApprovedScope(db, card._approved)).resolves.toBeUndefined();
+    const result = await confirm(card, visitInput());
+    expect(Invoices.createInvoiceFromServiceFromBar).toHaveBeenCalledWith({ body: { serviceRecordId: REC, amount: 120 }, approved: expect.objectContaining({ payerId: 'payer-1', payerDueDate: today() }) });
+    expect(result).toMatchObject({ success: true, status: 'draft', billed_to: 'Sample Property Group', sent_to_customer: false });
+    expect(result.note).toMatch(/billed to Sample Property Group\. Nothing was sent and no card was charged\. Send it from the Invoices page\./);
+  });
+
+  test('the created row must be billed to exactly who the card named, on no statement', () => {
+    const { assertCreatedBillTo } = tools;
+    const refused = expect.objectContaining({ code: 'IB_SCOPE_CHANGED', statusCode: 409 });
+    const thrown = (created, approved) => { try { assertCreatedBillTo(created, approved); return null; } catch (err) { return err; } };
+    expect(thrown({ payer_id: 7 }, { payerId: '7' })).toBeNull();
+    expect(thrown({ payer_id: null }, {})).toBeNull();
+    expect(thrown({ payer_id: null }, { payerId: 7 })).toEqual(refused);
+    expect(thrown({ payer_id: 8 }, { payerId: 7 })).toEqual(refused);
+    expect(thrown({ payer_id: 7 }, {})).toEqual(refused);
+    expect(thrown({ payer_id: 7, payer_statement_id: 's1' }, { payerId: 7 })).toEqual(refused);
+  });
+
+  test('the bell’s Bill and send still refuses a payer’s customer: it texts the customer', async () => {
+    expect(await tools.planDraftInvoice(lineInput())).toMatchObject({ code: 'needs_invoices_page', reason: 'payer_billed' });
+    mockResolvePayer.mockResolvedValue({ payerId: null });
+    const plan = await tools.planDraftInvoice(lineInput());
+    expect(plan).toMatchObject({ preview: true });
+    mockResolvePayer.mockResolvedValue(MANAGER());
+    expect(await tools.commitDraftInvoice({ ...lineInput(), _verified_invoice_create_version: plan._version })).toMatchObject({ code: 'preview_changed' });
+    expect(Invoices.createInvoiceFromBar).not.toHaveBeenCalled();
   });
 });
 
@@ -513,8 +630,10 @@ describe('recheckApprovedScope (inside the create transaction)', () => {
 
   test('a payer assigned after the card is a 409 IB_SCOPE_CHANGED', async () => {
     const approved = await approvedOf();
-    mockResolvePayer.mockResolvedValue({ payerId: 'payer-1', taxExempt: false, snapshot: {}, paymentTerms: 'net30' });
-    await expect(recheck(approved)).rejects.toMatchObject({ statusCode: 409, code: 'IB_SCOPE_CHANGED', isOperational: true, message: expect.stringMatching(/third-party payer.*changed after the card was shown/) });
+    mockResolvePayer.mockResolvedValue(MANAGER());
+    await expect(recheck(approved)).rejects.toMatchObject({ statusCode: 409, code: 'IB_SCOPE_CHANGED', isOperational: true, message: expect.stringMatching(/Who pays this bill.*changed after the card was shown/) });
+    mockResolvePayer.mockResolvedValue(MANAGER({ paymentTerms: 'net30' }));
+    await expect(recheck(approved)).rejects.toMatchObject({ code: 'IB_SCOPE_CHANGED', message: expect.stringMatching(/statement.*changed after the card was shown/) });
     mockResolvePayer.mockRejectedValue(new Error('db down'));
     await expect(recheck(approved)).rejects.toMatchObject({ code: 'IB_SCOPE_CHANGED' });
   });
@@ -536,6 +655,11 @@ describe('recheckApprovedScope (inside the create transaction)', () => {
     // A card that already named that invoice still passes while it is unchanged.
     const named = await approvedOf();
     await expect(recheck(named)).resolves.toBeUndefined();
+    // Money that came in on it since the card, with its status and total unchanged, is a change too.
+    state.invoices[0].amount_paid = '20.00';
+    await expect(recheck(named)).rejects.toMatchObject({ code: 'IB_SCOPE_CHANGED' });
+    expect((await preview(lineInput({ service_record_id: REC }))).effects.map((e) => e.text).join('\n')).toMatch(/WPC-2099-0009 \(draft, \$60\.00, \$20\.00 already paid or credited\) already bills this visit/);
+    state.invoices[0].amount_paid = null;
     state.invoices[0].status = 'sent';
     await expect(recheck(named)).rejects.toMatchObject({ code: 'IB_SCOPE_CHANGED' });
   });

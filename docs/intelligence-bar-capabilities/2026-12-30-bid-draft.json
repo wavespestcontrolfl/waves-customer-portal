@@ -1,0 +1,3 @@
+[
+  {"id":"030fed04f31ebe98105ff903","module":"BidDraftSection.jsx","ui":{"file":"client/src/pages/admin/BidDraftSection.jsx","line":22,"handler":"draftApi"},"operation":{"method":"GET","endpoint":"/admin/bid-desk/:param/draft:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"5YPHVRi0ObECOuDTG32lCt4hQCGCZUkdvLMwJ-B0rUM","exception":{"review":"client/src/pages/admin/BidDraftSection.test.jsx; server/tests/bid-draft.db.test.js; docs/design/decisions/2026-12-30-an-open-bid-drafts-its-answers.md","reason":"The open bid's draft: one helper starts a paid read of its PDFs on a tap, checks on it, saves a typed answer, opens the packet and approves it. The read costs money, so no Intelligence Bar capability is claimed for it."}}
+]

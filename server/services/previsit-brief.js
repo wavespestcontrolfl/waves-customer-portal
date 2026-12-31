@@ -781,7 +781,6 @@ async function loadLawnWindowGuidance(dbh, svc) {
     const { roundRouting } = require('./waveguard-plan-engine');
     const roundsCatchUp = require('./lawn-rounds-catchup');
     const grass = await loadCustomerGrassContext(svc.customer_id, dbh, { strict: true });
-    if (grass.noProgram) return { ...NO_LAWN_GUIDANCE, reason: 'lawn_v13_bahia_no_program' };
     const scheduledDay = calendarDay(svc.scheduled_date);
     const serviceDate = scheduledDay ? parseETDateTime(`${scheduledDay}T12:00`) : new Date();
     const assignedWindowKey = svc.lawn_protocol_window_key || null;

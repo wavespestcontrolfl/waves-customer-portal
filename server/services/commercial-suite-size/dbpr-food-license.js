@@ -70,13 +70,18 @@ function parseDbprCsv(text) {
 // its cells and leaves the cells past the header out of the row, so a caller
 // that checks a row's width reads it here. Resolves with the trimmed header
 // ([] for an empty file). A parse error, or an error onRow throws or rejects
-// with, rejects.
+// with, rejects. A stray quote mark inside a name ("JOE "S" DINER") is kept as
+// part of the name: it once refused the whole ownership file (2026-12-28). One
+// that joins or splits cells changes the row's count, which the caller checks.
 const DBPR_SLICE_CHARS = 32 * 1024;
 
 async function eachDbprCsvRow(text, onRow) {
   let header = [];
   const parser = parseCsvStream({
     ...DBPR_CSV_OPTIONS,
+    relax_quotes: true,
+    // A cell with a stray quote mark comes with its own outer marks still on.
+    cast: (value) => (value.length > 1 && value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value),
     info: true, // each record comes with its cell count (info.index)
     columns: (names) => { header = trimHeader(names); return header; },
   });

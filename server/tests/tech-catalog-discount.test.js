@@ -113,7 +113,7 @@ test('the price on screen carries the discount too, through the same handler tec
   });
   const discount = await resolveCatalogDiscount(mockDb, 'senior');
   // The walk-up route hands the engine the server's own object; a copy of it would be refused.
-  const scoped = require('../routes/tech-walkup-estimates').scopeCalculateEstimateBody({ submitted_address: INTAKE.submitted_address }, { options: { catalogDiscountKey: 'senior' } }, { catalogDiscount: discount });
+  const scoped = require('../routes/tech-walkup-estimates').scopeCalculateEstimateBody({ submitted_address: INTAKE.submitted_address }, { options: { catalogDiscountKey: 'senior' } }, { serverOptions: { manualDiscount: discount } });
   expect(scoped.options.catalogDiscountKey).toBeUndefined();
   const withIt = await preview({ discount: scoped.options.manualDiscount });
   expect(withIt).toMatchObject({ status: 200, payload: { manualDiscount: { presetKey: 'senior', value: 5 } } });

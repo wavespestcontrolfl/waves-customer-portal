@@ -47,12 +47,13 @@ const legIn = (s) => (s.driveInShown ? s.driveFromPrevMin || 0 : 0);
 const outAt = (s) => Date.parse(s.checkOutTime) || 0;
 
 // When the visits already begun end: their planned time from the check-in, never before now.
-// Visits of one group share a check-in, so what is left starts when the last finished one did.
+// Visits of one group, or linked at one home, share a check-in, so what is left starts when the last finished one did.
+const stayOf = (s) => s.visitId || s.linkedBeside || s.id;
 function hereUntil(arrived, done, nowMs) {
   if (!arrived.length) return nowMs;
-  const groups = new Set(arrived.map((s) => s.visitId).filter(Boolean));
+  const groups = new Set(arrived.map(stayOf).filter(Boolean));
   const checkedIn = Math.min(...arrived.map((s) => Date.parse(s.checkInTime) || nowMs));
-  const began = Math.max(checkedIn, ...done.filter((s) => groups.has(s.visitId)).map(outAt));
+  const began = Math.max(checkedIn, ...done.filter((s) => groups.has(stayOf(s))).map(outAt));
   return Math.max(nowMs, began + arrived.reduce((sum, s) => sum + plannedMinutes(s), 0) * MIN);
 }
 
@@ -75,7 +76,9 @@ function routeEnd(rows, now) {
   for (const s of ahead) {
     const left = (s.status === 'en_route' && Date.parse(s.enRouteAt)) || clock;
     const drive = Math.abs(place.get(s) - at) * MIN;
-    clock = Math.max(clock, left + drive, midnight + startMinutes(s) * MIN) + plannedMinutes(s) * MIN;
+    // A job shown beside the one it is linked with is worked in the same stay: no wait for its own hour.
+    const booked = s.linkedBeside && visits.some((v) => v.id === s.linkedBeside) ? 0 : midnight + startMinutes(s) * MIN;
+    clock = Math.max(clock, left + drive, booked) + plannedMinutes(s) * MIN;
     at = place.get(s);
   }
   return clock;

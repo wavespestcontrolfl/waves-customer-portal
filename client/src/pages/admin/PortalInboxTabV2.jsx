@@ -24,7 +24,7 @@ import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
 
 const KIND_LABEL = { chat: "Chat", request: "Request", booking: "Booking not finished", message: "Message" };
 const HANDLED_NOTE = "Handled in Communications → Portal";
-const RATE_LIMITED = "You're going too fast — try again in a few seconds.";
+const RATE_LIMITED = "You're going too fast. Try again in a few seconds.";
 const REPLY_KINDS = ["chat", "request", "message"];
 const REPLY_MAX = 2000;
 

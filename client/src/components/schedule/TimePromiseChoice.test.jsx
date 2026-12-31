@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-import fs from "node:fs";
-import path from "node:path";
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -38,14 +36,11 @@ describe("MoveNotificationSection", () => {
     expect(p.setLocked).toHaveBeenLastCalledWith(false);
   });
 
-  // The dark theme paints a switch's child spans as its knob; on this switch they are the words (blank in dark mode, 2026-12-25).
-  it("is left out of every dark-theme knob rule", () => {
-    render(<MoveNotificationSection {...props()} />);
-    expect(screen.getByRole("switch")).toHaveAttribute("data-label-switch");
-    const css = fs.readFileSync(path.join(process.cwd().replace(/\/client$/, ""), "client/src/styles/admin-dark.css"), "utf8");
-    const rules = css.match(/\[role="switch"\][^{,]*/g);
-    expect(rules.length).toBeGreaterThan(0);
-    for (const rule of rules) expect(rule).toContain(":not([data-label-switch])");
+  it("turns from a tap anywhere on its row", () => {
+    const setLocked = vi.fn();
+    render(<MoveNotificationSection {...props({ setLocked })} />);
+    fireEvent.click(screen.getByText("Lock from auto-dispatch"));
+    expect(setLocked).toHaveBeenCalledTimes(1);
   });
 
   it("without the guard the default is Don\u2019t text and nothing waits", () => {

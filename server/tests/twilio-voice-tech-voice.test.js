@@ -14,6 +14,8 @@ jest.mock('../services/twilio-failure-alerts', () => ({
   maskSid: (s) => String(s || '').slice(0, 6),
 }));
 jest.mock('../services/conversations', () => ({ recordTouchpoint: jest.fn(() => Promise.resolve()), syncVoiceMessageForCall: jest.fn() }));
+// It writes its summary a few seconds after the call ends, when this suite is over.
+jest.mock('../services/live-call-early-summary', () => ({ afterCallStopped: jest.fn() }));
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/voice-agent/relay-server', () => ({ isRelayAttached: jest.fn(() => true) }));
 jest.mock('../config/feature-gates', () => ({ isEnabled: jest.fn(() => true) }));

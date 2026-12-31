@@ -398,7 +398,7 @@ describe('one-tap: not a plain recurring pest report', () => {
     const request = makeRequest({ service: CLEANOUT });
     render(<FastCompleteSheet service={{ ...SERVICE, serviceType: 'Initial Pest Cleanout' }} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled />);
     await screen.findByRole('button', { name: 'Generate AI report' });
-    expect(document.querySelectorAll('.tech-product-line:not([aria-label="Customer"])')).toHaveLength(0);
+    expect(document.querySelectorAll('.tech-product-line:not([aria-label="Customer home?"])')).toHaveLength(0);
     writeNote();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));

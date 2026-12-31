@@ -1,9 +1,11 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { FieldSwitchRow } from './FieldSwitch';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 import useLockedConfirm from '../../hooks/useLockedConfirm';
-import { ActionFeedback, Button, Checkbox, Field, Select, Textarea } from '../ui';
+import { ActionFeedback, Button, Field, Select, Textarea } from '../ui';
+import { requestReason } from '../../lib/requestReason';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -114,17 +116,17 @@ function TagGrid({ onPick }) {
   );
 }
 
-// The condition under the box is a privacy rule for a public post: it stays in full.
+// The condition under the switch is a privacy rule for a public post: it stays in full.
 function YoutubeOkBox({ media, checked, disabled, onChange }) {
   if (!isVideoFile(media)) return null;
   return (
-    <label className="flex cursor-pointer items-start gap-3 py-1">
-      <Checkbox className="mt-0.5" checked={checked} onChange={(e) => onChange(e.target.checked)} disabled={disabled} />
-      <span className="text-14">
-        <span className="block font-medium text-ink-primary">OK to post on the Waves YouTube channel</span>
-        <span className="block text-ink-secondary">Only if no faces, house numbers, car plates, gate codes or inside of the home show.</span>
-      </span>
-    </label>
+    <FieldSwitchRow
+      label="OK to post on the Waves YouTube channel"
+      detail="Only if no faces, house numbers, car plates, gate codes or inside of the home show."
+      checked={checked}
+      disabled={disabled}
+      onChange={onChange}
+    />
   );
 }
 
@@ -204,7 +206,7 @@ export default function VisualNotesPanel({ service, onBusyChange }) {
         headers: { Authorization: `Bearer ${getAdminAuthToken()}` },
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(data.error, res.status));
       setMoments(Array.isArray(data.moments) ? data.moments : []);
     } catch (err) {
       setMomentsError(err.message || 'Could not load saved visual notes');
@@ -259,7 +261,7 @@ export default function VisualNotesPanel({ service, onBusyChange }) {
       setDeletingId(moment.id); setMessage(''); setError('');
       try {
         const res = await fetch(`${API}/api/visual-moments/${moment.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${getAdminAuthToken()}` } });
-        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+        if (!res.ok) throw new Error(requestReason((await res.json().catch(() => ({}))).error, res.status, 'DELETE'));
         setMoments((prev) => prev.filter((item) => item.id !== moment.id));
         setMessage('Visual note removed.'); loadClipWeek();
       } catch (err) { setError(err.message || 'Could not remove visual note'); } finally { setDeletingId(null); }
@@ -287,7 +289,7 @@ export default function VisualNotesPanel({ service, onBusyChange }) {
         body: fd,
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(data.error, res.status, 'POST'));
       setMessage(data.message || 'Visual note saved.');
       resetForm();
       // The weekly count refreshes on its own; a slow count never holds the save.

@@ -14,6 +14,7 @@ import { useSwipeHold } from "./PageSwipe";
 import { ActionFeedback, Badge, Button, Card, CardBody, Input, Switch } from "../../components/ui";
 import SettingsRead from "../../pages/admin/settings/SettingsRead";
 import StaffCallRingCard from "./StaffCallRingCard";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -26,7 +27,7 @@ function adminFetch(path, options = {}) {
     },
     ...options,
   }).then((r) => {
-    if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status });
+    if (!r.ok) throw Object.assign(new Error(requestReason("", r.status, options.method)), { status: r.status });
     return r.json();
   });
 }
@@ -119,7 +120,7 @@ function CallRoutingSettingsV2({ initial, keep }) {
   };
 
   const reset = async () => {
-    if (!(await ask("Reset call routing to defaults?", { confirmLabel: "Reset routing" }))) return;
+    if (!(await ask("The AI phone number is cleared. Ring time, AI answering and the Spanish menu go back to their defaults.", { title: "Reset call routing?", confirmLabel: "Reset routing" }))) return;
     setSaving(true);
     try {
       const r = await adminFetch("/admin/settings/call-routing/reset", { method: "POST" });
@@ -250,11 +251,11 @@ function CallRoutingSettingsV2({ initial, keep }) {
           )}
 
           {/* Agent connect timeout */}
-          <Row label="Agent answer timeout">
+          <Row label="Wait for AI to answer">
             <div className="flex items-center gap-2">
-              <div className="w-20"><Input type="number" min={5} max={30} value={config.agentTimeoutSec} aria-label="Agent answer timeout, seconds"
+              <div className="w-20"><Input type="number" min={5} max={30} value={config.agentTimeoutSec} aria-label="Wait for AI to answer, seconds"
                 onChange={(e) => setField("agentTimeoutSec", Number(e.target.value))} /></div>
-              <span className="text-14 text-ink-tertiary">s</span>
+              <span className="text-14 text-ink-tertiary">seconds</span>
             </div>
           </Row>
         </div>

@@ -161,3 +161,23 @@ From the maker's own website, or its own YouTube channel where the site could no
 | `zoecon.svg` | Zoecon | `https://www.zoecon.com/-/media/project/oneweb/zoecon/images/home/zoecon-logo.svg` (fetched 2026-12-27) |
 
 From `simple-icons` 16.41.0 (CC0), in the brand's listed color: `ford.svg`, `honda.svg`.
+
+# Bid sites (Bids > Sites)
+
+The site's own icon, read through Google's icon service (`t0.gstatic.com/faviconV2?url=<site>`), unaltered. `server/services/bid-desk/sites.js` names the file for each site. Fetched 2026-12-30.
+
+| File | Site | Icon of |
+| --- | --- | --- |
+| `beacon-bid.png` | Beacon Bid | `www.beaconbid.com` |
+| `blue-book.png` | Blue Book | `www.thebluebook.com` |
+| `bonfire.png` | Bonfire | `vendor.bonfirehub.com` |
+| `buildingconnected.png` | BuildingConnected | `www.buildingconnected.com` |
+| `charlotte-county.png` | Charlotte County | `www.charlottecountyfl.gov` |
+| `city-of-punta-gorda.png` | City of Punta Gorda | `www.cityofpuntagordafl.com` |
+| `euna.jpg` | Euna OpenBids | `eunasolutions.com` |
+| `housing-agency-marketplace.png` | Housing Agency Marketplace | `www.housingagencymarketplace.com` |
+| `myfloridamarketplace.png` | MyFloridaMarketPlace | `vendor.myfloridamarketplace.com` |
+| `opengov.png` | OpenGov | `opengov.com` |
+| `procore.png` | Procore | `www.procore.com` |
+| `sam-gov.png` | SAM.gov | `sam.gov` |
+| `vendorlink.png` | VendorLink | `www.myvendorlink.com` |

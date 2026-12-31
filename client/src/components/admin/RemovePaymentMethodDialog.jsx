@@ -114,7 +114,7 @@ function RemoveConfirm({ customer, method, onClose, onDone }) {
         )}
         <p className="mt-2 text-14 text-ink-secondary">
           Same as a removal from the customer portal, including its &ldquo;payment method removed&rdquo;
-          email when those emails are on. A method Auto Pay is using can&rsquo;t be removed — switch or
+          email when those emails are on. A method Auto Pay is using can&rsquo;t be removed. Switch or
           turn off Auto Pay first.
         </p>
         {error && (

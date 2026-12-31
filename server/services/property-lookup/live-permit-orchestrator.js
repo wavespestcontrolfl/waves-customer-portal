@@ -17,6 +17,7 @@ const {
   DEFAULT_BUDGET_MS: LIVE_PERMIT_BUDGET_MS,
   isLivePermitLookupDisabled,
 } = require('./accela-live-permit-lookup');
+const { homeSizeIsSettled } = require('./new-home-size');
 
 const LIVE_PERMIT_NOT_FOUND_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const LIVE_PERMIT_RETRY_TTL_MS = 6 * 60 * 60 * 1000;
@@ -62,7 +63,7 @@ function livePermitRuntimeAllowed(options) {
 }
 
 function recordEligibleForLivePermit(record, address, options, { isUnitAddress, isCommercialRecord }, nowMs = Date.now()) {
-  if (!record || record.squareFootage || hasConditionedSqft(record._permitBuildingFacts)) return false;
+  if (!record || homeSizeIsSettled(record) || hasConditionedSqft(record._permitBuildingFacts)) return false;
   if (record._multiSitusParcel || isUnitAddress(address) || isCommercialRecord(record)) return false;
   return !(options?._fromCache && livePermitStatusInCooldown(record, nowMs));
 }
@@ -131,7 +132,7 @@ async function finishFreshLivePermitLookup(record, run, { address }) {
   const liveOut = run?.promise ? await run.promise : null;
   const needPrior = !liveOut || LIVE_PERMIT_TRANSIENT_OUTCOMES.has(liveOut?.outcome);
   const prior = needPrior ? await readPriorLivePermitEvidence(address) : { facts: null, poolPermits: null };
-  const priorFacts = !record.squareFootage ? prior.facts : null;
+  const priorFacts = homeSizeIsSettled(record) ? null : prior.facts;
   if (liveOut) {
     await applyLivePermitLookupResult(record, liveOut, { priorPermitFacts: priorFacts, address, persist: false });
   } else if (hasLiveBuildingFacts(priorFacts) && !hasConditionedSqft(record._permitBuildingFacts)) {

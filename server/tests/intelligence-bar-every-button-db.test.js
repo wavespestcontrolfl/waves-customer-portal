@@ -55,7 +55,7 @@ suite('every write button works from card to saved row (scripted model)', () => 
   beforeAll(async () => {
     // The suite edits shared catalogs, so it takes only a database of its own.
     if (!/^\/waves_ib_workflow_[a-z0-9_]+$/.test(new URL(databaseUrl).pathname)) throw new Error('An isolated waves_ib_workflow_* database is required');
-    h = await bootHarness({ databaseUrl, mockModel, providers: { sms: mockSendViaTwilio }, routes: { '/admin/dispatch': 'admin-dispatch', '/admin/customers': 'admin-customers', '/admin/schedule': 'admin-schedule', '/admin/inventory': 'admin-inventory' } });
+    h = await bootHarness({ databaseUrl, mockModel, providers: { sms: mockSendViaTwilio }, routes: { '/admin/dispatch': 'admin-dispatch', '/admin/customers': 'admin-customers', '/admin/schedule': 'admin-schedule', '/admin/inventory': 'admin-inventory', '/admin/invoices': 'admin-invoices' } });
     require('../config').port = new URL(h.origin).port;
     h.providers.gmail = require('../services/email/gmail-client').sendMessage;
     const blocked = global.fetch;
@@ -112,6 +112,7 @@ suite('every write button works from card to saved row (scripted model)', () => 
       if (turn.cards.length !== 1) throw new Error(`no card: ${turn.status} ${JSON.stringify(proposed).slice(0, 700)} ${turn.toolCalls.length ? '' : JSON.stringify(turn.body).slice(0, 700)}`);
       expect(turn.card.tool).toBe(tool);
       expect(turn.card.contract.plain).toBeTruthy();
+      for (const line of c.card || []) expect(JSON.stringify(turn.card.contract)).toMatch(line);
       // A card is a question: nothing changed and nobody was contacted before the tap.
       expect(await c.read(h, s)).toEqual(before);
       expect(mockSendViaTwilio).not.toHaveBeenCalled();
@@ -119,6 +120,7 @@ suite('every write button works from card to saved row (scripted model)', () => 
       expect(h.providers.gmail).not.toHaveBeenCalled();
       expect(mockStripe.writes()).toEqual([]);
 
+      if (c.meanwhile) await c.meanwhile(h, s);
       if (c.model) mockModel.mockImplementation(async () => c.model(s));
       const confirmed = await h.confirm(actor, turn.card);
       if (!confirmed.body?.success) throw new Error(`Confirm refused: ${confirmed.status} ${JSON.stringify(confirmed.body).slice(0, 700)}`);

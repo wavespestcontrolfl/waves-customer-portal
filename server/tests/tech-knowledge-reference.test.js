@@ -165,8 +165,12 @@ describe('GET /api/tech/knowledge/reference', () => {
       expect(res.status).toBe(200);
       const body = await res.json();
 
-      // Articles: only visible_to_techs=true, no wiki/_*, no vendor price, no mL rate. The palm table comes last.
-      expect(body.articles.map((a) => a.id)).toEqual(['kb-tech-ok', 'palm-types']);
+      // Articles: only visible_to_techs=true, no wiki/_*, no vendor price, no mL rate. The palm table and how to film a visit come last.
+      expect(body.articles.map((a) => a.id)).toEqual(['kb-tech-ok', 'palm-types', 'film-a-visit']);
+      // The handbook's Camera glasses rule: a technician may talk on a clip only when alone.
+      const film = body.articles.find((x) => x.id === 'film-a-visit').content;
+      expect(film).toContain('Talk only when you are alone and nobody else can be heard');
+      expect(film).not.toMatch(/no sound|nobody talking/i);
       expect(body.articles[0].content).not.toMatch(/Best Price|Test Vendor|\$|ml\/gal/i);
       expect(body.articles[0].content).toContain('Default Rate: 0.5 oz/gal');
 
@@ -237,7 +241,7 @@ describe('GET /api/tech/knowledge/reference', () => {
   test('the palm table is a Tree & Shrub guide: each palm, then its facts', async () => {
     await withServer(async (base) => {
       const { articles } = await (await fetch(`${base}/api/tech/knowledge/reference?section=articles`)).json();
-      const palms = articles.at(-1);
+      const palms = articles.find(({ id }) => id === 'palm-types');
       expect([palms.title, palms.tags]).toEqual(['Palm types', ['tree_shrub']]);
       expect(palms.content).toContain([
         '- **Royal palm** (*Roystonea spp.*)',

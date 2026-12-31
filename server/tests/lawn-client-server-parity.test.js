@@ -23,7 +23,7 @@ const clientEstimatorPath = path.resolve(__dirname, '../../client/src/lib/estima
 // The client engine is ESM and imports @waves/lawn-cost-floor, so it can't be
 // eval'd raw. Bundle it to CJS with esbuild (resolving the shared-module import),
 // appending an export for the internal calcLawnFloorPrice the test exercises.
-function loadClientEstimator() {
+function loadClientEstimator(patch = (code) => code) {
   const base = fs.readFileSync(clientEstimatorPath, 'utf8');
   const out = esbuild.buildSync({
     stdin: {
@@ -40,7 +40,7 @@ function loadClientEstimator() {
   });
   const module = { exports: {} };
    
-  new Function('module', 'exports', 'require', out.outputFiles[0].text)(module, module.exports, require);
+  new Function('module', 'exports', 'require', patch(out.outputFiles[0].text))(module, module.exports, require);
   return module.exports;
 }
 
@@ -239,5 +239,31 @@ describe('client/server lawn parity — $55 net minimum per visit after discount
     });
     expect(discounted.recurring.annualAfterDiscount).toBe(495);
     expect(discounted.manualDiscount.capped).toBe(true);
+  });
+});
+
+describe('the reported cost never reaches a price on the client', () => {
+  it.each(['9: 1, 12: 1', '9: 900, 12: 900'])('with the reported figures at %s every price is the same', (figures) => {
+    const moved = loadClientEstimator((code) => {
+      const patched = code.replace('9: 14.45, 12: 16.02', figures);
+      expect(patched).not.toBe(code);
+      return patched;
+    });
+    for (const armed of [false, true]) {
+      for (const engine of [client, moved]) engine.applyServerLawnPricingConfig({ useLawnCostFloor: armed });
+      for (const track of TRACKS) for (const measuredTurfSf of [1500, 8545, 22000]) for (const manualDiscount of [undefined, { type: 'PERCENT', value: 30 }]) {
+        const quote = (engine) => engine.calculateEstimate({
+          homeSqFt: 2000, stories: 1, lotSqFt: 30000, propertyType: 'single_family', measuredTurfSf, grassType: track, svcLawn: true, svcPest: true, lawnFreq: 9, manualDiscount,
+        });
+        const prices = (est) => ({
+          tiers: est.results.lawn.map((t) => [t.v, t.pa, t.ann, t.mo, t.costFloorAnnual]),
+          annual: est.recurring.annualAfterDiscount, before: est.recurring.annualBeforeDiscount, savings: est.recurring.savings,
+        });
+        const [now, other] = [quote(client), quote(moved)];
+        expect(prices(other)).toEqual(prices(now));
+        expect(JSON.stringify(other)).not.toBe(JSON.stringify(now)); // the reported cost did move
+      }
+    }
+    client.applyServerLawnPricingConfig({});
   });
 });

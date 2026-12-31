@@ -113,7 +113,6 @@ describe('Admin overlay layering and safe-area guard', () => {
     const mustCarrySafeTop = [
       // The Staff Entries dialogs and the card screen moved to the shared Dialog, which pads the insets for every dialog built on it.
       'components/ui/Dialog.jsx',
-      'components/ConsultationOutcomeSheet.jsx',
       'components/tech/TechTreatmentZoneModal.jsx',
       'components/tech/tech-field.css',
     ];

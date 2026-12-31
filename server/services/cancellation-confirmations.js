@@ -23,14 +23,24 @@ const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { gsmSafeName } = require('./messaging/gsm-normalize');
 const { renderSmsTemplate, renderRequiredSmsTemplate } = require('./sms-template-renderer');
 const AccountMembershipEmail = require('./account-membership-email');
+const { continuingServiceLine } = require('./continuing-service-line');
 
 // Open-balance copy (owner 2026-10-30): when the customer still owes money
 // for completed visits, a whole-plan or end-of-coverage confirmation names
 // the amount and links the pay page instead of the generic "Completed visits
 // are still payable." Each base template has its own balance twin.
-const BALANCE_TEMPLATE_KEYS = Object.freeze({
-  service_cancellation_confirmation: 'service_cancellation_confirmation_balance',
-  service_cancellation_end_of_term_confirmation: 'service_cancellation_end_of_term_confirmation_balance',
+// A one-service cancel has a price twin instead (owner 2026-12-30): it says
+// what continues and at what price (continuing-service-line.js). A twin renders
+// only when its line applies; a missing, inactive or edited-away twin falls
+// back to the base copy.
+const TWIN_TEMPLATES = Object.freeze({
+  service_cancellation_scoped_confirmation: {
+    key: 'service_cancellation_scoped_confirmation_price', vars: async (_, line) => line && { continuing_line: line },
+  },
+  service_cancellation_confirmation: { key: 'service_cancellation_confirmation_balance', vars: (id) => openBalanceSmsVars(id) },
+  service_cancellation_end_of_term_confirmation: {
+    key: 'service_cancellation_end_of_term_confirmation_balance', vars: (id) => openBalanceSmsVars(id),
+  },
 });
 
 /**
@@ -129,6 +139,7 @@ async function sendCancellationConfirmations({
   // Term-keyed send-once applies ONLY to the end-of-term class: scoped,
   // immediate and received sends stay request-keyed.
   const termKeyed = !!(keptThrough && prepayTermId && termEpisodeKey && smsTemplateKey === 'service_cancellation_end_of_term_confirmation');
+  const continuingLine = await continuingServiceLine(customer.id, result);
   let smsSent = false;
   let emailSent = false;
   // Definitive POLICY refusals (opt-out, landline, suppression, hard
@@ -181,16 +192,11 @@ async function sendCancellationConfirmations({
       entity_type: 'service_request',
       entity_id: request.id,
     };
-    // The balance twin renders only when a balance line applies; a missing,
-    // inactive or edited-away twin falls back to the base copy.
-    const balanceKey = BALANCE_TEMPLATE_KEYS[smsTemplateKey] || null;
-    const balanceVars = balanceKey && customer.phone ? await openBalanceSmsVars(customer.id) : null;
-    const body = (balanceVars
-      ? await renderSmsTemplate(balanceKey, { ...smsVars, ...balanceVars }, renderContext, {
-        requiredVars: require('../routes/admin-sms-templates').REQUIRED_TEMPLATE_PLACEHOLDERS[balanceKey],
-      })
-      : null)
-      || await renderRequiredSmsTemplate(smsTemplateKey, smsVars, renderContext);
+    const twin = TWIN_TEMPLATES[smsTemplateKey];
+    const twinVars = twin && customer.phone ? await twin.vars(customer.id, continuingLine) : null;
+    const body = (twinVars && await renderSmsTemplate(twin.key, { ...smsVars, ...twinVars }, renderContext, {
+      requiredVars: require('../routes/admin-sms-templates').REQUIRED_TEMPLATE_PLACEHOLDERS[twin.key],
+    })) || await renderRequiredSmsTemplate(smsTemplateKey, smsVars, renderContext);
     const smsResult = await sendCustomerMessage({
       to: customer.phone,
       body,
@@ -261,8 +267,7 @@ async function sendCancellationConfirmations({
       ...(Array.isArray(result?.scope) && result.scope.length ? {
         scope: {
           cancelled: result.scope.map(familyLabelOf),
-          remaining: (result.remaining || []).map(familyLabelOf),
-          tierAfter: result.tierAfter || null,
+          continuingLine,
         },
       } : {}),
     });

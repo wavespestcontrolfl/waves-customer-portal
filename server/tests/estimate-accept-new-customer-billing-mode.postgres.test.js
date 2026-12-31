@@ -20,6 +20,7 @@
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
 jest.setTimeout(60000);
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const testUrl = process.env.SIBLING_RESPLIT_TEST_DATABASE_URL;
 const local = testUrl && ['localhost', '127.0.0.1'].includes(new URL(testUrl).hostname)
@@ -172,7 +173,7 @@ suite('public accept — billing lane of the customer the accept creates', () =>
     const estimateId = randomUUID();
     const token = randomUUID().replace(/-/g, '');
     const tag = estimateId.slice(0, 8);
-    const phone = phoneOverride || `+1941555${String(parseInt(tag, 16)).slice(-4).padStart(4, '0')}`;
+    const phone = phoneOverride || testPhone();
     if (linkedCustomer) await trx('customers').insert(linkedCustomer);
     await trx('estimates').insert({
       id: estimateId,
@@ -548,37 +549,57 @@ suite('public accept — billing lane of the customer the accept creates', () =>
       expect(Number((await customerForEstimate(estimateId)).property_sqft)).toBe(4500); // the lawn size it was priced on
     });
 
-    // Lawn as sold on one card, pest free to change on its own.
-    test.each([['quarterly', 158.4], ['monthly', 136.22]])('lawn with quarterly pest, accepted with pest on %s: lawn stays as sold, and the first bill is $%d as on an office-made quote', async (choice, bill) => {
-      const draft = await leadDraft('Lawn Care + Pest Control');
-      const { estimateId, token } = await estimateFixture(mockTransaction, {
-        monthly: draft.monthly, annual: draft.annual, onetime: draft.oneTimeTotal, estimateData: draft.estimateData,
-      });
-      const { pricing } = await (await fetch(`${baseUrl}/api/estimates/${token}/data`)).json();
-      expect(pricing.quoteRequired).not.toBe(true);
-      const card = (key) => pricing.services.find((s) => s.key === key).frequencies;
-      const sold = (key) => draft.estimateData.engineResult.lineItems.find((l) => l.service === key);
-      expect(card('lawn_care')).toHaveLength(1);
-      const [lawn] = card('lawn_care');
-      expect([lawn.annual, lawn.visitsPerYear]).toEqual([sold('lawn_care').annual, sold('lawn_care').frequency]);
-      expect(card('pest_control').map((f) => f.key)).toEqual(['quarterly', 'bi_monthly', 'monthly']);
-      expect(card('pest_control')[0].annual).toBe(sold('pest_control').annual);
-      const pest = card('pest_control').find((f) => f.key === choice);
-      expect((await putAccept(token, { selectedFrequency: choice })).status).toBe(200);
-      const saved = await mockTransaction('estimates').where({ id: estimateId }).first();
-      expect(Number(saved.annual_total)).toBe(pricing.frequencies.find((f) => f.key === choice).annual);
-      expect(Math.abs(Number(saved.annual_total) - lawn.annual - pest.annual)).toBeLessThan(0.1); // each card rounds its own months
-      if (choice === 'quarterly') expect(Number(saved.annual_total)).toBe(draft.annual);
-      expect(await firstBill(estimateId)).toBe(bill);
-
+    // Both lawn schedules and every pest one (owner 2026-12-30: "all application should show"), billed as on an office-made quote.
+    test.each([
+      ['Lawn Care + Pest Control', { selectedFrequency: 'quarterly', serviceCadences: { lawn_care: 'enhanced' } }, 158.4, { lawn_care: 9, pest: 4 }],
+      ['Lawn Care + Pest Control', { selectedFrequency: 'monthly', serviceCadences: { lawn_care: 'enhanced' } }, 136.22, { lawn_care: 9, pest: 12 }],
+      ['Lawn Care + Pest Control', { selectedFrequency: 'quarterly', serviceCadences: { lawn_care: 'premium' } }, null, { lawn_care: 12, pest: 4 }],
+      ['Lawn Care + Mosquito', { selectedFrequency: null, serviceCadences: { lawn_care: 'enhanced', mosquito: 'seasonal9' } }, null, { lawn_care: 9, mosquito: 9 }],
+      ['Lawn Care + Mosquito', { selectedFrequency: null, serviceCadences: { lawn_care: 'premium', mosquito: 'monthly12' } }, null, { lawn_care: 12, mosquito: 12 }],
+      ['Lawn Care + Pest Control + Mosquito', { selectedFrequency: 'bi_monthly', serviceCadences: { lawn_care: 'premium', mosquito: 'seasonal9' } }, null, { lawn_care: 12, pest: 6, mosquito: 9 }],
+    ])('%s, accepted as %j: every schedule shows, and it books and bills like an office-made quote', async (interest, pick, bill, booked) => {
+      const draft = await leadDraft(interest);
       const { generateEstimate } = require('../services/pricing-engine/estimate-engine');
       const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
       const engineInputs = draft.estimateData.automation.draftEstimateAutomation.engineInput;
-      const office = await estimateFixture(mockTransaction, {
-        monthly: draft.monthly, annual: draft.annual, estimateData: { engineInputs, result: mapV1ToLegacyShape(generateEstimate(engineInputs)) },
+      const acceptAs = async (estimateData) => {
+        const { estimateId, token } = await estimateFixture(mockTransaction, {
+          monthly: draft.monthly, annual: draft.annual, onetime: draft.oneTimeTotal, estimateData,
+        });
+        const { pricing } = await (await fetch(`${baseUrl}/api/estimates/${token}/data`)).json();
+        const accepted = await putAccept(token, pick);
+        expect([accepted.status, pricing.quoteRequired === true]).toEqual([200, false]);
+        const saved = await mockTransaction('estimates').where({ id: estimateId }).first();
+        const visits = await mockTransaction('scheduled_services').where({ source_estimate_id: estimateId });
+        // The first visit of each plan, with how often it repeats.
+        const plans = Object.fromEntries(visits.map((v) => [v.service_type, [v.recurring_pattern, v.estimated_price]]));
+        return { pricing, annual: Number(saved.annual_total), bill: await firstBill(estimateId), plans };
+      };
+      const web = await acceptAs(draft.estimateData);
+      const counts = (key) => web.pricing.services.find((s) => s.key === key)?.frequencies.map((f) => f.visitsPerYear);
+      expect(counts('lawn_care')).toEqual([9, 12]);
+      if (booked.pest) expect(counts('pest_control')).toEqual([4, 6, 12]);
+      if (booked.mosquito) expect(counts('mosquito')).toEqual([9, 12]);
+      const opening = web.pricing.services.map((s) => s.frequencies.find((f) => f.key === s.defaultFrequencyKey));
+      expect(Math.abs(opening.reduce((sum, f) => sum + f.annual, 0) - draft.annual)).toBeLessThan(0.1); // each card rounds its own months
+      if (bill) expect(web.bill).toBe(bill);
+      const repeats = { 'lawn_care 9': 'lawn_rounds_9', 'lawn_care 12': 'monthly', 'pest 4': 'quarterly', 'pest 6': 'bimonthly', 'pest 12': 'monthly', 'mosquito 9': 'seasonal_feb_oct', 'mosquito 12': 'monthly' };
+      expect(Object.values(web.plans).map(([pattern]) => pattern).sort()).toEqual(Object.entries(booked).map(([key, n]) => repeats[`${key} ${n}`]).sort());
+
+      const office = await acceptAs({ engineInputs, result: mapV1ToLegacyShape(generateEstimate(engineInputs)) });
+      const { pricing: _web, ...webOutcome } = web;
+      const { pricing: _office, ...officeOutcome } = office;
+      expect(webOutcome).toEqual(officeOutcome);
+    });
+
+    // The customer's own switch moves the totals; the price is still ours.
+    test('lawn with pest still opens after the customer turned an included part of pest off', async () => {
+      const draft = await leadDraft('Lawn Care + Pest Control', (data, d) => {
+        Object.assign(data, { preferences: { interior_spray: false }, baseMonthly: d.monthly });
+        Object.assign(d, { monthly: d.monthly - 3, annual: d.annual - 36 });
       });
-      expect((await putAccept(office.token, { selectedFrequency: choice })).status).toBe(200);
-      expect(await firstBill(office.estimateId)).toBe(bill);
+      const { pricing } = await openAndAccept(draft);
+      expect(pricing.quoteRequired).not.toBe(true);
     });
 
     test('one already sent, with the refused page frozen on it, can be accepted too', async () => {
@@ -646,11 +667,12 @@ suite('public accept — billing lane of the customer the accept creates', () =>
       ['one marked for the office to price', 'Lawn Care', (data) => { Object.assign(data, { quoteRequired: true, quoteRequiredReason: 'property_type_unresolved' }); }],
       ['a lawn schedule named differently from its visits', 'Lawn Care', (data) => { lawnLine(data).cadence = 'monthly'; }],
       ['a one-time charge added since', 'Lawn Care', (data, draft) => { Object.assign(draft, { oneTimeTotal: 50 }); }],
-      ['lawn with quarterly pest and another service', 'Lawn Care + Pest Control + Mosquito', () => {}],
+      ['lawn with pest, held for manual review', 'Lawn Care + Pest Control', (data) => { data.automation.draftEstimateAutomation.status = 'manual_review_required'; }],
+      ['lawn with pest, only the total edited', 'Lawn Care + Pest Control', (_data, draft) => { Object.assign(draft, { annual: draft.annual - 0.01 }); }],
+      ['lawn with another service, the lawn price edited since', 'Lawn Care + Mosquito', (data) => { lawnLine(data).annual -= 60; }],
       ['lawn with quarterly pest, the pest price edited since', 'Lawn Care + Pest Control', (data) => { data.engineResult.lineItems.find((l) => l.service === 'pest_control').perApp = 99; }],
       ['lawn with monthly pest', 'Lawn Care + Monthly Pest Control', () => {}],
       ['lawn with every-other-month pest', 'Lawn Care + Bi-Monthly Pest Control', () => {}],
-      ['lawn with another service', 'Lawn Care + Mosquito', () => {}],
     ])('%s stays with the office', async (_name, interest, edit) => {
       const { status, body } = await openAndAccept(await leadDraft(interest, edit));
       expect([status, body.reason]).toEqual([409, 'legacy_lawn_pricing_requote']);

@@ -1,7 +1,8 @@
 // admin-ui-standard: v1
 /** Pre-hire verification toolkit on technician Recruiting detail (owner ruling 2026-12-15). */
 import React, { useEffect, useRef, useState } from "react";
-import { ActionFeedback, Button, Checkbox, CloseButton, Field, Input, buttonStyles } from "../../ui";
+import { ActionFeedback, Button, CloseButton, Field, Input, SwitchRow, buttonStyles } from "../../ui";
+import { requestReason } from "../../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -12,9 +13,9 @@ async function patchPrehireCheck(applicationId, payload) {
     body: JSON.stringify(payload),
   });
   if (!r.ok) {
-    let message = `HTTP ${r.status}`;
-    try { const body = await r.json(); message = body.error || body.message || message; } catch { /* noop */ }
-    throw new Error(message);
+    let message = "";
+    try { const body = await r.json(); message = body.error || body.message; } catch { /* noop */ }
+    throw new Error(requestReason(message, r.status, "PATCH"));
   }
   return r.json();
 }
@@ -83,7 +84,7 @@ function openPart2PrintWindow(applicantName) {
 // The tools and the public lookups share one row that slides sideways when it would wrap (the owner's button rule).
 const lookupLinkClass = buttonStyles({ density: "comfortable", className: "shrink-0 no-underline" });
 
-// One check: the tick, its name and the statute line under it, then Note. A row with a hairline, no box (rule 18).
+// One check: its name, the statute line under it and its switch, then Note. A row with a hairline, no box (rule 18).
 function PrehireCheckRow({ meta, entry, saving, onSave }) {
   const [editing, setEditing] = useState(false);
   const [initials, setInitials] = useState(entry.initials || "");
@@ -91,8 +92,8 @@ function PrehireCheckRow({ meta, entry, saving, onSave }) {
 
   useEffect(() => { setInitials(entry.initials || ""); setNote(entry.note || ""); }, [entry.initials, entry.note]);
 
-  const toggle = (event) => onSave({ key: meta.key, done: event.target.checked, initials, note });
-  // Closing the note without Save drops what was typed, so a later tick cannot save it.
+  const toggle = (done) => onSave({ key: meta.key, done, initials, note });
+  // Closing the note without Save drops what was typed, so a later turn of the switch cannot save it.
   const toggleEditor = () => {
     if (editing) { setInitials(entry.initials || ""); setNote(entry.note || ""); }
     setEditing(!editing);
@@ -105,24 +106,18 @@ function PrehireCheckRow({ meta, entry, saving, onSave }) {
   return (
     <li className="flex flex-col gap-1.5 border-t border-hairline border-zinc-200 py-3 first:border-t-0">
       <div className="flex items-start justify-between gap-3">
-        <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5">
-          <Checkbox checked={Boolean(entry.done)} onChange={toggle} disabled={saving} aria-label={meta.label} className="mt-0.5 shrink-0" />
-          <span className="min-w-0">
-            <span className="block text-14 font-medium text-ink-primary">{meta.label}</span>
-            <span className="block text-14 text-ink-secondary">{meta.hint}</span>
-          </span>
-        </label>
+        <div data-swipe-free className="min-w-0 flex-1"><SwitchRow label={meta.label} detail={meta.hint} checked={entry.done} onChange={toggle} disabled={saving} /></div>
         {editing
           ? <CloseButton className="shrink-0" onClick={toggleEditor} disabled={saving} />
           : <Button variant="row" className="shrink-0" onClick={toggleEditor} disabled={saving}>Note</Button>}
       </div>
       {(entry.done || entry.note) && !editing && (
-        <div className="pl-[26px] text-14 text-ink-secondary">
+        <div className="text-14 text-ink-secondary">
           {[entry.done && entry.checked_at ? `Checked ${formatShortDate(entry.checked_at)}` : null, entry.initials ? `by ${entry.initials}` : null, entry.note || null].filter(Boolean).join(" · ")}
         </div>
       )}
       {editing && (
-        <form onSubmit={saveMeta} className="grid gap-2 pl-[26px] sm:grid-cols-[8rem_1fr_auto] sm:items-end">
+        <form onSubmit={saveMeta} className="grid gap-2 sm:grid-cols-[8rem_1fr_auto] sm:items-end">
           <Field label="Initials">
             <Input aria-label={`${meta.label} initials`} value={initials} onChange={(e) => setInitials(e.target.value)} maxLength={10} disabled={saving} />
           </Field>

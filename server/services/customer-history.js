@@ -157,16 +157,17 @@ function money(value) {
 function eventSource(config) {
   return {
     ...config,
-    async load({ db, customerId, readBefore, searchTerms, position, limit, visitsThrough }) {
-      const query = config.query(db, customerId, readBefore)
-        .select(config.columns)
+    // `this`: a caller may narrow a source's query, search or map (listCustomerTimeline `narrow`). `extra`: columns to read beside its own.
+    async load({ db, customerId, readBefore, searchTerms, position, limit, visitsThrough }, extra = []) {
+      const query = this.query(db, customerId, readBefore)
+        .select([...this.columns, ...extra])
         .select(db.raw(`${config.eventAt} AS event_at`))
         // node-postgres rounds timestamps to JavaScript milliseconds. Keep an
         // exact SQL cursor value and a microsecond merge key.
         .select(db.raw(`CASE WHEN (${config.eventAt}) IS NULL THEN NULL ELSE (${config.eventAt})::text END AS event_cursor_at`))
         .select(db.raw(`CASE WHEN (${config.eventAt}) IS NULL THEN NULL ELSE floor(extract(epoch FROM (${config.eventAt})) * 1000000)::text END AS event_sort_us`))
         .select(db.raw(`${config.eventKey} AS event_key`));
-      applySearch(query, config.search, searchTerms);
+      applySearch(query, this.search, searchTerms);
       if (visitsThrough && config.key === 'scheduled') query.where(config.eventAt, '<=', visitsThrough);
       applyKeyset(query, config.eventAt, config.eventKey, position);
       return query.orderByRaw(`(${config.eventAt}) DESC NULLS LAST, (${config.eventKey}) COLLATE "C" DESC`).limit(limit + 1);
@@ -335,9 +336,10 @@ function compareEvents(a, b) {
 /**
  * `only`: read just these source keys, whatever `type` says. Without it, every source the profile shows.
  * `visitsThrough` (YYYY-MM-DD): leave out visits booked after that day, which on a plan can fill the whole first page.
+ * `narrow`: (source) => the source this reader gets instead, or null for none (customers/tech-customer-history.js).
  */
-async function listCustomerTimeline(db, customerId, query = {}, { only = null, visitsThrough = null } = {}) {
-  const shown = buildTimelineSources(db);
+async function listCustomerTimeline(db, customerId, query = {}, { only = null, visitsThrough = null, narrow = source => source } = {}) {
+  const shown = buildTimelineSources(db).map(narrow).filter(Boolean);
   const sources = only ? [...shown, EMAIL_SOURCE].filter(source => only.includes(source.key)) : shown;
   const sourceKeys = new Set(sources.map(source => source.key));
   const optionalSourceKeys = new Set(sources.filter(source => source.optionalLabel).map(source => source.key));

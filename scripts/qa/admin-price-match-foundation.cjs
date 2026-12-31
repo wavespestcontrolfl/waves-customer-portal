@@ -17,7 +17,7 @@ const paid = (price, on) => ({ price, on });
 const PICTURE = "data:image/svg+xml;utf8,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2044%2044'%3E%3Crect%20x='12'%20y='8'%20width='20'%20height='30'%20rx='4'%20fill='teal'/%3E%3C/svg%3E";
 // PRICE_MATCH_WEEK=<file> shows another week than this made-up one.
 const weekFixture = () => (process.env.PRICE_MATCH_WEEK ? JSON.parse(fs.readFileSync(process.env.PRICE_MATCH_WEEK, "utf8")) : {
-  from: "2026-11-24", spent: 1000, overpaid: 30, overpaidPct: 0.03, savedFromList: 12, savedFrom: "2026-12-24", rest: [], points: { available: 2000, readOn: "2026-12-01" },
+  from: "2026-11-24", spent: 1000, overpaid: 30, overpaidPct: 0.03, savedFromList: 12, savedFrom: "2026-12-24", rest: [], stores: [{ store: "Fixture vendor", prices: 14, reason: null, on: "2026-12-30" }, { store: "Fixture shop", prices: 0, reason: "blocked", on: "2026-12-30" }], points: { available: 2000, readOn: "2026-12-01" },
   week: [{
     key: "p1", productId: "p1", name: "Fixture Termiticide SC 78 fl oz. Bottle", latest: paid(100, "2026-12-20"), lowest: paid(90, "2026-06-01"), overpaidPerUnit: 12, risePerUnit: 10, yearlySaving: 200,
     best: { price: 88, vendor: "Fixture vendor", generic: "Fixture Generic SC", action: "ask_match", url: "https://example.invalid/generic", shipping: null },
@@ -277,6 +277,9 @@ async function main() {
       assert.ok(popup.left >= 0 && popup.right <= width + 1, JSON.stringify(popup));
       await page.screenshot({ path: path.join(output, `earlier-${width}.png`) });
       await question.getByRole("button", { name: "Close", exact: true }).click();
+      await page.getByText("1 of 2 gave a price", { exact: true }).click();
+      await page.getByText("Fixture shop: Turned our check away, Dec 30").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(output, `stores-${width}.png`) });
       await question.waitFor({ state: "detached" });
       draft = {
         ...draft,
@@ -299,7 +302,7 @@ async function main() {
         0,
       );
       assert.equal(
-        await page.getByRole("button", { name: "Reset", exact: true }).count(),
+        await page.getByRole("button", { name: "Back to review", exact: true }).count(),
         0,
       );
       draft = {
@@ -308,10 +311,10 @@ async function main() {
         send_attempted_at: null,
       };
       await poll();
-      await page.getByRole("button", { name: "Reset", exact: true }).click();
+      await page.getByRole("button", { name: "Back to review", exact: true }).click();
       await page
         .getByRole("status")
-        .filter({ hasText: "Draft reset for re-review." })
+        .filter({ hasText: "Draft is back to review." })
         .waitFor();
       await page.getByRole("button", { name: "Dismiss", exact: true }).click();
       await question.getByText(/stay off new drafts for 90 days/).waitFor();

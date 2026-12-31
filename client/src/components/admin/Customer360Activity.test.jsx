@@ -65,6 +65,22 @@ describe("Customer 360 activity", () => {
     expect(screen.getByText("Scheduled application").closest("summary")).toHaveTextContent("Jul 2, 2024");
   });
 
+  it("opens an estimate on the technician's own page, links no invoice, and names no office filter", () => {
+    const timeline = [
+      { id: "e", type: "estimate", title: "Estimate sent", metadata: { estimateId: "est-9" } },
+      { id: "i", type: "invoice", title: "Invoice 7 sent", metadata: { invoiceId: "inv-7" } },
+    ];
+    const links = () => screen.getAllByRole("link", { hidden: true }).map((link) => link.getAttribute("href"));
+    const show360 = (isAdmin) => <Customer360Activity technician={!isAdmin} timeline={timeline} filter="all" onFilter={vi.fn()} error={false} />;
+    const { rerender } = render(show360(false));
+    expect(links()).toEqual(["/admin/walkup-estimate/estimate-est-9"]);
+    expect(screen.queryByRole("button", { name: "Account activity" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Emails" })).toBeInTheDocument();
+    rerender(show360(true));
+    expect(links()).toEqual(["/admin/estimates?estimateId=est-9", "/admin/invoices?invoice=inv-7"]);
+    expect(screen.getByRole("button", { name: "Account activity" })).toBeInTheDocument();
+  });
+
   it("shows a retryable history failure without presenting it as an empty account", () => {
     const onRetry = vi.fn();
     render(<Customer360Activity timeline={[]} filter="all" onFilter={vi.fn()} error retrying={false} onRetry={onRetry} />);

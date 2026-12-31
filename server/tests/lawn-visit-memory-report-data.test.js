@@ -961,3 +961,14 @@ describe('lawn lighting on the report builder', () => {
     expect(on.tables).not.toContain('lawn_assessment_runs');
   });
 });
+
+// Owner 2026-12-30: square feet the lawn sheet worked out from an amount or the gallons are for the office only.
+test('the customer report shows measured square feet and never worked-out ones', async () => {
+  setHistory([CUR]);
+  const sprayed = (id) => ({ id: `sp-${id}`, service_record_id: 'svc-cur', product_id: id, product_name: `Test Feed ${id}`, product_category: 'fertilizer', application_method: 'broadcast_spray', total_amount: '2', amount_unit: 'fl_oz', area_unit: 'sqft', area_value: id === 'est' ? '1777' : '900', created_at: '2026-09-30T18:00:00Z' });
+  const notes = { lawnSprayEntries: { v: 1, rows: [{ productId: 'est', entered: 'gallons', typed: ['gallons'], gallons: 3.5, estimatedSqft: 1777 }] } };
+  const { knex } = withRecords({ ...fixtures(), service_products: [sprayed('est'), sprayed('own')] }, { 'svc-cur': { structured_notes: notes } });
+  const data = await buildReportV1Data(service(notes), 'token-est', knex, {});
+  expect(data.applications.map((app) => app.areaValue)).toEqual([null, '900']);
+  expect(JSON.stringify(data)).not.toMatch(/1,?777/);
+});

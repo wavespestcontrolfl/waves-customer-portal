@@ -206,6 +206,24 @@ describe('plain names', () => {
   });
 });
 
+describe('a mode gate', () => {
+  test.each([
+    ['GATE_AUTOPAY_HOLD_TIMEOUT', 'charge', true], ['GATE_AUTOPAY_HOLD_TIMEOUT', 'shadow', false],
+    ['GATE_LSA_GAP_FILL', 'restore', true], ['GATE_LSA_GAP_FILL', 'true', true],
+    ['GATE_ESTIMATE_ACCEPTANCE_TERMS', 'required', true],
+    ['GATE_CALL_MOVE_AGENT', 'live', true], ['GATE_CALL_MOVE_AGENT', 'true', false],
+    ['GATE_SMS_PROMPT_AUTOPROMOTE', 'true', true], ['GATE_SMS_PROMPT_AUTOPROMOTE', 'observe', false],
+  ])('%s=%s shows its word and reads on: %s', (name, value, readsOn) => {
+    const before = process.env[name];
+    process.env[name] = value;
+    try {
+      expect(listGates().find((g) => g.name === name)).toMatchObject({ value, readsOn, flippable: false });
+    } finally {
+      if (before === undefined) delete process.env[name]; else process.env[name] = before;
+    }
+  });
+});
+
 describe('row summary', () => {
   const { summarizeGateDescription } = require('../services/gate-list');
 

@@ -192,6 +192,20 @@ function buildSingleOverrideEntry(service, entry, { lineByService, raiseMode }) 
     : buildLegacyPayloadEntry(entry, { label, reason });
 }
 
+// The box in the estimate tool that puts each repeating service on the estimate.
+const REPEATING_BOX = {
+  pest_control: "svcPest", lawn_care: "svcLawn", mosquito: "svcMosquito",
+  tree_shrub: "svcTs", palm_injection: "svcInjection", rodent_bait: "svcRodentBait",
+};
+
+// A raise goes with its service: one left behind after the box is cleared has no row to clear it, and the save refuses it.
+export function raisesForSelected(entries, form) {
+  return Object.fromEntries(Object.entries(entries || {}).filter(([service]) => {
+    const box = REPEATING_BOX[service];
+    return !box || Boolean(form?.[box]);
+  }));
+}
+
 // Builds the `options.linePriceOverrides` payload for `/calculate-estimate`.
 // When `raiseMode` is true (or entries carry `raiseAmount`), emits upward-only
 // `{ raiseAmount, reason }` entries with client-side raise-only + reason checks.

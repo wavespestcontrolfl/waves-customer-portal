@@ -38,6 +38,7 @@ describe('arrival transition', () => {
   test('the on-property flip carries the technician predicate when expected', () => {
     const src = read('services/track-transitions.js');
     expect(src).toMatch(/if \(opts\.expectTechnicianId\) flip\.where\('technician_id', opts\.expectTechnicianId\);/);
+    expect(src.match(/fenceFlip\(flip, opts\)\.(update|whereIn)\(/g)).toHaveLength(2); // both flips go through it
   });
 
   test('the technician start path binds the arrival to the acting technician', () => {

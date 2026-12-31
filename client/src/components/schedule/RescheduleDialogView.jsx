@@ -97,7 +97,7 @@ function SeriesConfirm({ confirm, date, sending, disabled, onMove, onBack }) {
         >
           {confirm.stale ? (
             <p className="mb-1 text-ui-body font-medium text-ink-primary">
-              The recurring plan changed since you looked — review the updated line and confirm again.
+              The recurring plan changed since you looked. Review the updated line and confirm again.
             </p>
           ) : null}
           <p className="text-ui-body leading-relaxed text-ink-primary">

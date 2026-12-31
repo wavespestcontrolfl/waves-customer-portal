@@ -16,6 +16,7 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useIsMobile from '../../hooks/useIsMobile';
 import { useBiometricLock } from '../BiometricGate';
 import { fmtMoney } from '../../lib/money';
+import { noClearAnswer } from '../../lib/noClearAnswer';
 import { formatETDateOnly } from '../../lib/timezone';
 import { COLORS as B, FONTS } from '../../theme-brand';
 import { WAVES_SUPPORT_PHONE_DISPLAY, WAVES_SUPPORT_PHONE_TEL, WAVES_SUPPORT_SMS_TEL } from '../../constants/business';
@@ -36,6 +37,8 @@ const STEP_TITLE = {
 };
 const WAVES_SUPPORT_EMAIL = 'contact@wavespestcontrol.com';
 const GENERIC_ERROR = 'Something went wrong — please try again.';
+// No clear answer to a confirm: the change may have been saved.
+const UNCONFIRMED_SENTENCE = "We couldn't confirm the change. Check your plan before you try again.";
 const CHANGED_SENTENCE = 'Your schedule changed — please review the new dates.';
 const UNAVAILABLE_SENTENCE = "We can't make this change online for your plan.";
 const ERROR_TEXT = { fontSize: 14, color: '#9A3412', lineHeight: 1.5 };
@@ -47,10 +50,10 @@ const priceLine = (plan) => `${fmtMoney(plan?.perVisit)} per application · ${fm
 const listOf = (value) => (Array.isArray(value) ? value : []);
 
 // What the sheet shows for a failed preview or confirm.
-function failureOf(err) {
+function failureOf(err, unclear = GENERIC_ERROR) {
   if (err?.code === 'FREQUENCY_CHANGE_UNAVAILABLE') return { kind: 'unavailable' };
   if (err?.status === 429 && err.message) return { kind: 'text', text: err.message };
-  return { kind: 'text', text: GENERIC_ERROR };
+  return { kind: 'text', text: noClearAnswer(err) ? unclear : GENERIC_ERROR };
 }
 
 // Whether the server offers the change. `enabled` false (a cancelled account)
@@ -389,7 +392,7 @@ function PestFrequencyOverlay({ data, ui, onClose, onChanged }) {
         await runPreview(chosen, { changed: true });
         return;
       }
-      setError(failureOf(err));
+      setError(failureOf(err, UNCONFIRMED_SENTENCE));
       if (err?.code === 'FREQUENCY_CHANGE_UNAVAILABLE') setStep('choose');
     } finally {
       confirmingRef.current = false;

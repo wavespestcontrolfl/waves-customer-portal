@@ -1,12 +1,13 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ActionFeedback, Badge, Button, Checkbox, Field, Input, SearchInput, Select } from "../../components/ui";
+import { ActionFeedback, Badge, Button, Field, Input, SearchInput, Select, SwitchRow } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
 import { buildKitIndex, pillForLine } from "./bidChecklistKit";
 import { etDatetimeLocalValue } from "../../lib/timezone";
 import usePagedSearch from "../../hooks/usePagedSearch";
 import MoreMatches from "../../components/admin/MoreMatches";
+import { requestReason } from "../../lib/requestReason";
 
 // Bid Desk checklist panel. It records what the operator knows about a bid: the solicitation type, the
 // questions and site-visit dates, the estimate and proposal, the documents that came by email, a checklist and the
@@ -116,11 +117,12 @@ function Details({ bid, busy, save, onDirtyChange }) {
     onDirtyChange?.("details", dirty);
     return () => onDirtyChange?.("details", false);
   }, [dirty, onDirtyChange]);
-  const set = (key) => (event) => {
+  const put = (key, value) => {
     setUnchanged(false);
     setConflictNote("");
-    setForm((f) => ({ ...f, [key]: event.target.type === "checkbox" ? event.target.checked : event.target.value }));
+    setForm((f) => ({ ...f, [key]: value }));
   };
+  const set = (key) => (event) => put(key, event.target.value);
   return (
     <div className="grid gap-3 md:grid-cols-2">
       <Field id="bid-type" label="Solicitation type">
@@ -143,7 +145,7 @@ function Details({ bid, busy, save, onDirtyChange }) {
         <Field id="bid-walk" label="Site visit or job walk (Eastern time)">
           <Input type="datetime-local" value={form.walk ?? ""} onChange={set("walk")} />
         </Field>
-        <Checkbox id="bid-walk-mandatory" label="Mandatory" checked={!!form.mandatory} onChange={set("mandatory")} />
+        <SwitchRow label="Mandatory" checked={form.mandatory} onChange={(on) => put("mandatory", on)} />
         {bid.job_walk_at && !bid.job_walk_confirmed && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-ui-body text-warn-fg">No reminder until you confirm it.</span>
@@ -178,7 +180,7 @@ function Details({ bid, busy, save, onDirtyChange }) {
 
 const findEstimates = async (words, page, { limit }) => {
   const res = await adminFetch(`/admin/bid-desk/estimates?q=${encodeURIComponent(words)}&limit=${limit}&page=${page}`);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw new Error(requestReason("", res.status));
   const { estimates, total } = await res.json();
   return { rows: estimates, total };
 };
@@ -295,7 +297,7 @@ function EditRow({ item, busy, onSave, onCancel }) {
       <Field id={`edit-source-${item.id}`} label="Quote or page from the solicitation">
         <Input value={source} maxLength={2000} onChange={(event) => setSource(event.target.value)} />
       </Field>
-      <Checkbox id={`edit-required-${item.id}`} label="Required" checked={required} onChange={(event) => setRequired(event.target.checked)} />
+      <SwitchRow label="Required" checked={required} onChange={setRequired} />
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={busy || !label.trim()}>Save</Button>
         <Button type="button" size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
@@ -365,7 +367,7 @@ function ChecklistRow({ item, kit, first, last, busy, onTick, onNotes, onArchive
     // A stop check (a go / no-go question) sits first and is shaded so it reads apart from the paperwork lines.
     <li data-section={item.section} className={`grid gap-1 border-b-hairline border-zinc-200 py-3${item.section === "stop" ? " bg-zinc-50" : ""}`}>
       <div className="flex flex-wrap items-start gap-2">
-        <Checkbox data-swipe-free id={`check-${item.id}`} label={item.label} checked={!!item.checked_at} disabled={busy} onChange={(event) => onTick(item, event.target.checked)} />
+        <div data-swipe-free className="w-full"><SwitchRow label={item.label} checked={!!item.checked_at} disabled={busy} onChange={(on) => onTick(item, on)} /></div>
         {!item.required && <Badge>Optional</Badge>}
         <KitPill templateKey={item.template_key} kit={kit} />
         <span className="flex gap-1 max-md:w-full md:ml-auto">
@@ -576,7 +578,7 @@ export default function BidChecklistPanel({ bidId, bid, extras, save, busy: pare
         return false;
       }
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(body.error, res.status, "POST"));
       await refresh();
       // A plain answer from the server (for example, every template line was removed) is shown, not an error.
       if (body.message) setMessage({ text: body.message, error: false });

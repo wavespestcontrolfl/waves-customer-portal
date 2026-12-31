@@ -35,6 +35,8 @@
  * returned.
  */
 
+const { noteBilledKey } = require('./billed-key');
+
 const MARKER = Symbol.for('waves.creditKeyPool');
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -180,12 +182,12 @@ async function failoverDecision(provider, response) {
   }
   if (provider === 'anthropic' && status === 400) {
     if (/credit balance is too low/i.test(message) || /reached your specified API usage limits/i.test(message)) {
-      return { pauseMs: CREDIT_PAUSE_MS, reason: 'credit balance too low', level: 'warn' };
+      return { pauseMs: CREDIT_PAUSE_MS, reason: 'credit balance too low', level: 'warn', creditOut: true };
     }
     return null;
   }
   if (provider === 'openai' && status === 429 && (code === 'insufficient_quota' || type === 'insufficient_quota')) {
-    return { pauseMs: CREDIT_PAUSE_MS, reason: 'insufficient quota', level: 'warn' };
+    return { pauseMs: CREDIT_PAUSE_MS, reason: 'insufficient quota', level: 'warn', creditOut: true };
   }
   if (status === 404 && ((provider === 'openai' && code === 'model_not_found') || (provider === 'anthropic' && type === 'not_found_error'))) {
     return { pauseMs: MODEL_PAUSE_MS, reason: 'model not found for this key', level: 'warn', scope: 'model' };
@@ -212,10 +214,23 @@ function discard(response) {
   } catch { /* nothing to free */ }
 }
 
+// Every credit key of a provider is out of credit, so its calls bill the main key.
+function creditGone({ keys, pauses }, at) {
+  return keys.every((_, index) => pauses.get(index)?.creditOut && pauses.get(index).until > at);
+}
+
+// baseFetch, telling the call ledger which key the request goes out on.
+const billingTo = (key, baseFetch) => (input, init) => {
+  noteBilledKey(key);
+  return baseFetch(input, init);
+};
+
 function createCreditKeyFetch(baseFetch, opts = {}) {
   const env = opts.env || process.env;
   const now = typeof opts.now === 'function' ? opts.now : Date.now;
-  const getLogger = () => opts.logger || lazyLogger();
+  const onCreditOut = opts.onCreditOut || (() => {});
+  const onMain = billingTo('main', baseFetch);
+  const onCredit = billingTo('credit', baseFetch);
 
   const pools = {};
   for (const [provider, def] of Object.entries(PROVIDERS)) {
@@ -229,7 +244,7 @@ function createCreditKeyFetch(baseFetch, opts = {}) {
 
   function log(level, message) {
     try {
-      const logger = getLogger();
+      const logger = opts.logger || lazyLogger();
       if (logger && typeof logger[level] === 'function') logger[level](message);
     } catch { /* logging must never break an AI call */ }
   }
@@ -260,8 +275,9 @@ function createCreditKeyFetch(baseFetch, opts = {}) {
 
   function pause(provider, index, decision, model) {
     const forModel = decision.scope === 'model' && model ? model : '';
-    pools[provider].pauses.set(forModel ? `${index}|${forModel}` : index, { until: now() + decision.pauseMs, reason: decision.reason });
+    pools[provider].pauses.set(forModel ? `${index}|${forModel}` : index, { until: now() + decision.pauseMs, reason: decision.reason, creditOut: Boolean(decision.creditOut) });
     log(decision.level, `[credit-keys] ${provider} key ${index + 1} paused ${formatPause(decision.pauseMs)}${forModel ? ` for ${forModel}` : ''}: ${decision.reason}`);
+    if (decision.creditOut && creditGone(pools[provider], now())) onCreditOut(provider);
   }
 
   async function creditFetch(input, init) {
@@ -269,12 +285,10 @@ function createCreditKeyFetch(baseFetch, opts = {}) {
     if (!target) return baseFetch(input, init);
     const { provider, pathname } = target;
     const pool = pools[provider];
-    if (!pool.keys.length) return baseFetch(input, init);
-
     const body = init.body;
-    if (bodyPinsMainKey(provider, pathname, body)) return baseFetch(input, init);
+    if (!pool.keys.length || bodyPinsMainKey(provider, pathname, body)) return onMain(input, init);
     const original = mainKeyMatches(provider, init);
-    if (!original) return baseFetch(input, init);
+    if (!original) return onMain(input, init);
     const model = typeof body === 'string' ? modelOf(body) : '';
 
     for (let index = 0; index < pool.keys.length; index += 1) {
@@ -282,17 +296,15 @@ function createCreditKeyFetch(baseFetch, opts = {}) {
       const headers = new Headers(original);
       if (provider === 'anthropic') headers.set('x-api-key', pool.keys[index]);
       else headers.set('authorization', `Bearer ${pool.keys[index]}`);
-      headers.delete('anthropic-workspace-id');
-      headers.delete('openai-organization');
-      headers.delete('openai-project');
+      for (const name of ['anthropic-workspace-id', 'openai-organization', 'openai-project']) headers.delete(name);
 
-      const response = await baseFetch(input, { ...init, headers }); // a thrown network error propagates
+      const response = await onCredit(input, { ...init, headers }); // a thrown network error propagates
       const decision = await failoverDecision(provider, response);
       if (!decision) return response;
       discard(response);
       pause(provider, index, decision, model);
     }
-    return baseFetch(input, init);
+    return onMain(input, init);
   }
 
   Object.defineProperty(creditFetch, MARKER, { value: true });
@@ -331,7 +343,9 @@ function installCreditKeyPool({ env = process.env, now = Date.now, logger, targe
   const openai = parseKeys(env.OPENAI_CREDIT_KEYS, env.OPENAI_API_KEY || '');
   if (!anthropic.length && !openai.length) return { installed: false, reason: 'no_keys' };
 
-  const wrapped = createCreditKeyFetch(current.bind(target), { env, now, logger });
+  const wrapped = createCreditKeyFetch(current.bind(target), {
+    env, now, logger, onCreditOut: (provider) => { void require('./credit-out-alert').raiseCreditOut(provider); },
+  });
   target.fetch = wrapped;
   installedPool = wrapped.__creditKeyPool;
 

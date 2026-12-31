@@ -26,12 +26,16 @@ const IF_IT_HAPPENS_RE = new RegExp(`\\b(?:please )?let (?:us|me) know if (?:${S
 // "Have a merry Christmas as well": a holiday wish and nothing else.
 const FESTIVE_WISH_RE = /\b(?:(?:have|and) an? |wishing you an? )?(?:very )?(?:merry (?:christmas|xmas)|happy (?:holidays|new year|thanksgiving|easter|hanukkah))(?: to you(?: and your family)?| and your family)?(?: (?:as well|too|also))?/gi;
 
+// "Talk to you next year", "we hope you have a fantastic 2027!": a goodbye and nothing else (owner 2026-12-30).
+const TALK_LATER_RE = /\b(?:(?:i|we)(?:'ll|\s+will)\s+)?(?:talk|speak)\s+to\s+you\s+(?:soon|then|later|next\s+year)\b/gi;
+const GOOD_YEAR_RE = /(?:^|[,.!\s]+)(?:and\s+)?(?:(?:i|we)\s+)?hope\s+you\s+(?:all\s+)?have\s+an?\s+(?:great|good|wonderful|fantastic|happy|healthy|blessed)\s+(?:new\s+year|20\d\d)(?=\s*(?:[,.!]|$))/gi;
+
 const straight = (body) => String(body ?? '').replace(/[\u2018\u2019]/g, "'").trim();
 
 // The same words as the courtesy grammar knows them; anything else in the text still has to pass it.
 const plainer = (body) => straight(body).replace(/[\u2600\u{1F31E}]\ufe0f?/gu, ' ')
   .replace(THANKED_BY_NAME_RE, (all, thanks, name) => (KNOWN_ADDRESSEES.has(name.toLowerCase()) ? thanks : all))
-  .replace(SEE_YOU_RE, 'thanks').replace(FESTIVE_WISH_RE, 'thanks').replace(/\bso+\s+much\b/gi, 'so much').replace(/\b(i|we)\s+really\s+appreciate\b/gi, '$1 appreciate')
+  .replace(SEE_YOU_RE, 'thanks').replace(TALK_LATER_RE, 'thanks').replace(GOOD_YEAR_RE, (wish, at) => (at ? '' : 'thanks')).replace(FESTIVE_WISH_RE, 'thanks').replace(/\bso+\s+much\b/gi, 'so much').replace(/\b(i|we)\s+really\s+appreciate\b/gi, '$1 appreciate')
   .replace(/\s+/g, ' ').trim();
 
 function closesThread(body, { awaitingAnswer = true } = {}) {

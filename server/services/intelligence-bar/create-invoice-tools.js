@@ -14,9 +14,14 @@
  * It creates a DRAFT only. It never sends (no text, email or call), never charges a card and never records a
  * payment. The card says so and says to use send_invoice to send it afterwards.
  *
+ * A customer whose invoices go to a third-party payer (Bill-To; owner 2026-12-30: "the ask bar should be able to draft a
+ * bill to whoever pays it for a customer"): the draft is addressed to that payer, as the page's is. The card names the
+ * payer, its terms, billing email and PO, says when an earlier bill may already cover the job (earlier-bills.js), and the
+ * payer is pinned and re-checked under its row lock. Pay-on-receipt payers only: a NET payer's bill can join a
+ * payer statement, so that one is refused.
+ *
  * What the card does not take (the Invoices page keeps them): discounts, a custom email message, attachments,
- * scheduled sending, a deposit credit. A customer whose invoices go to a third-party payer (Bill-To) is left to
- * the Invoices page, because that invoice is addressed to the payer and may join a payer statement. A visit
+ * scheduled sending, a deposit credit. A visit
  * invoice that would consume an estimate deposit or a granted retention offer is left to the page too (the card
  * could not show that total), and the visit route is handed refuseDepositCredit so it refuses instead.
  * A service record that is not completed, or that has no scheduled visit (no mint lock to serialize invoice writers on), is
@@ -40,6 +45,7 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { UUID_RE } = require('./task-context');
 const { etDateString, addETDays, etCalendarDayOf } = require('../../utils/datetime-et');
+const { findEarlierBills, earlierBillLines, earlierBillsPin } = require('./earlier-bills');
 
 // The tool exists only on the platform path (GATE_IB_PLATFORM), read at call time.
 function onPlatformPath() {
@@ -61,12 +67,13 @@ const CREATE_INVOICE_TOOLS = [
   {
     name: 'create_invoice',
     description: `Create ONE new DRAFT invoice for a customer: the Invoices page "Create invoice" button. The first call returns a PREVIEW and writes nothing: the customer, every line with its amount, the tax, the total, the due date and the linked visit. The operator approves on the confirmation card; the confirmed run re-checks all of it and refuses if anything changed, and refuses if the total the server computes is not the total on the card.
-It creates a DRAFT only. Nothing is sent to the customer (no text, email or call), no card is charged and no payment is recorded. To send it, use send_invoice afterwards. The Invoices page can edit or void the draft.
+It creates a DRAFT only. Nothing is sent to the customer (no text, email or call), no card is charged and no payment is recorded. To send it, use send_invoice afterwards.
+When someone else pays this customer's bills (their Bill-To payer, such as a property manager), the draft is addressed to that payer and the card names it: call this with the CUSTOMER whose home was serviced, not the payer. That draft is sent from the Invoices page, not with send_invoice. The Invoices page can edit or void the draft.
 Two ways to call it:
-1. Lines: customer_id, a title, and line_items (each a description, a quantity and a unit_price above 0; at most 25 lines). Optional: notes, due_date (YYYY-MM-DD; default 30 days from today), service_date (YYYY-MM-DD), tax_rate (a fraction such as 0.07; only a commercial customer is taxed, and a residential customer is never taxed), service_record_id (links a completed visit of this customer).
+1. Lines: customer_id, a title, and line_items (each a description, a quantity and a unit_price above 0; at most 25 lines). Optional: notes, due_date (YYYY-MM-DD; default 30 days from today, or today for a payer who pays on receipt), service_date (YYYY-MM-DD), tax_rate (a fraction such as 0.07; only a commercial customer is taxed, and a residential customer is never taxed), service_record_id (links a completed visit of this customer).
 2. From a completed visit the operator names: customer_id, service_record_id and amount (above 0), optional description. No line_items, title, notes or dates. Tax follows the customer's rules.
-Refused with the reason: no customer, an amount of 0 or less, no lines, more than 25 lines, a visit that is not this customer's, not completed, or without a scheduled visit (use the Invoices page), an invoice total over $99,999,999.99, a tax rate with more than four decimals, a customer whose invoices go to a third-party payer (use the Invoices page), and a visit invoice that would use an estimate deposit or a retention offer (use the Invoices page). Discounts, custom email text, attachments and scheduled sending are not offered here. Admin only.
-Use for: "create an invoice for this customer", "invoice them $150 for the extra visit", "bill this customer", "make a draft invoice", "invoice this completed visit for $120".`,
+Refused with the reason: no customer, an amount of 0 or less, no lines, more than 25 lines, a visit that is not this customer's, not completed, or without a scheduled visit (use the Invoices page), an invoice total over $99,999,999.99, a tax rate with more than four decimals, a payer on NET terms (those bills can join a payer statement; use the Invoices page), and a visit invoice that would use an estimate deposit or a retention offer (use the Invoices page). Discounts, custom email text, attachments and scheduled sending are not offered here. Admin only.
+Use for: "create an invoice for this customer", "invoice them $150 for the extra visit", "bill this customer", "make a draft invoice", "draft a bill to the property manager for this customer", "bill whoever pays for them", "invoice this completed visit for $120".`,
     input_schema: {
       type: 'object',
       properties: {
@@ -86,7 +93,7 @@ Use for: "create an invoice for this customer", "invoice them $150 for the extra
           },
         },
         notes: { type: 'string', description: 'Optional invoice notes (lines mode)' },
-        due_date: { type: 'string', description: 'Optional due date YYYY-MM-DD (lines mode); default 30 days from today' },
+        due_date: { type: 'string', description: 'Optional due date YYYY-MM-DD (lines mode); default 30 days from today, or today for a payer who pays on receipt' },
         service_date: { type: 'string', description: 'Optional service date YYYY-MM-DD (lines mode)' },
         tax_rate: { type: 'number', description: 'Optional tax rate as a fraction, for example 0.07 (lines mode); commercial customers only' },
         service_record_id: { type: 'string', format: 'uuid', description: 'A completed visit of this customer: links it (lines mode) or bills it (visit mode, with amount)' },
@@ -107,7 +114,10 @@ const toPage = (error, reason) => refusal(`${error} Create it from the Invoices 
 const clean = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
 const personName = (c) => [c?.first_name, c?.last_name].filter(Boolean).join(' ') || c?.company_name || null;
 const customerPin = (customer, name) => `${name || ''}|${customer.city || ''}`;
-const invoicePin = (i) => `${i.id}:${i.status}:${i.total}`;
+// send_invoice refuses a payer's invoice, so a payer's draft is sent from the page.
+const howToSend = (billedTo) => (billedTo ? 'Send it from the Invoices page.' : 'To send it, use send_invoice afterwards.');
+const billedToText = (billedTo) => (billedTo ? `, billed to ${billedTo}` : '');
+const invoicePin = (i) => `${i.id}:${i.status}:${i.total}:${i.covered}`;
 
 // A real calendar day written YYYY-MM-DD.
 function validDay(value) {
@@ -228,8 +238,9 @@ async function liveInvoicesOnVisit(conn, serviceRecordId, scheduledServiceId) {
       if (scheduledServiceId) this.orWhere({ scheduled_service_id: scheduledServiceId });
     })
     .whereNotIn('status', ['void', 'canceled', 'cancelled'])
-    .select('id', 'invoice_number', 'status', 'total');
-  return existing.map((r) => ({ id: r.id, number: r.invoice_number, status: r.status, total: cents(r.total) })).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    .select('id', 'invoice_number', 'status', 'total', 'amount_paid', 'credit_applied');
+  const covered = (r) => cents(r.amount_paid || 0) + cents(r.credit_applied || 0);
+  return existing.map((r) => ({ id: r.id, number: r.invoice_number, status: r.status, total: cents(r.total), covered: covered(r) })).sort((a, b) => String(a.id).localeCompare(String(b.id)));
 }
 
 // What the card shows and pins of the service record, and what the transaction re-reads under a row lock.
@@ -260,21 +271,43 @@ async function loadVisit(customerId, serviceRecordId) {
   };
 }
 
-// Invoices the page would address to a third-party payer, and what a visit invoice would consume beyond the card.
-async function pageOnlyRefusal(customer, visit, mode, conn = db) {
+// Everything of the payer the draft will carry or be priced by: a change in any of it is drift.
+const payerPin = (payer) => (payer ? digest([String(payer.payerId), payer.paymentTerms, payer.taxExempt, payer.poNumber, payer.snapshot]) : null);
+const payerPins = (card) => (card ? { payer: card.pin, payer_needs_po: card.needsPo, earlier_bills: earlierBillsPin(card.bills) } : {});
+const payerName = (payer) => {
+  const { display_name: name, company_name: company } = payer.snapshot || {};
+  return [name || company, name && company && name !== company ? `(${company})` : ''].filter(Boolean).join(' ');
+};
+
+// Who the draft is billed to: { payer } (null when the customer pays), or { refusal } for what only the page can bill (a
+// payer on a statement, and what a visit invoice would consume beyond the card).
+async function readBillTo(customer, visit, mode, conn = db) {
   try {
-    const resolved = await require('../payer').resolveForInvoice({
+    const Payer = require('../payer');
+    const resolved = await Payer.resolveForInvoice({
       database: conn, customerId: customer.id, customer, scheduledServiceId: visit?.scheduled_service_id || null, throwOnError: true,
     });
-    if (resolved.payerId) return toPage('This customer’s invoices go to a third-party payer (Bill-To), so the invoice would be addressed to the payer.', 'payer_billed');
-    if (mode === 'from_visit' && await conn('retention_offers').where({ customer_id: customer.id, status: 'granted' }).first('id')) {
-      return toPage('A retention offer is granted for this customer and could discount this visit invoice, which the card cannot show.', 'retention_offer');
+    const payer = resolved.payerId ? resolved : null;
+    if (payer && Payer.isNetPaymentTerm(payer.paymentTerms)) {
+      return { refusal: toPage(`${payerName(payer) || 'The payer'} pays this customer’s bills on ${payer.paymentTerms.replace('net', 'NET ')} terms. NET bills can join a payer statement, so the bar does not draft them.`, 'payer_on_statement') };
     }
+    if (payer && !payerName(payer)) return { refusal: toPage('The payer who pays this customer’s bills has no name on file.', 'payer_billed') };
+    if (mode === 'from_visit' && await conn('retention_offers').where({ customer_id: customer.id, status: 'granted' }).first('id')) {
+      return { refusal: toPage('A retention offer is granted for this customer and could discount this visit invoice, which the card cannot show.', 'retention_offer') };
+    }
+    return { payer };
   } catch (err) {
     logger.warn(`[intelligence-bar:create-invoice] link check failed (${err.code || err.name || 'error'})`);
-    return refusal('The bar could not check who this invoice is billed to, so nothing was offered. Create it from the Invoices page.', 'unverified');
+    return { refusal: refusal('The bar could not check who this invoice is billed to, so nothing was offered. Create it from the Invoices page.', 'unverified') };
   }
-  return null;
+}
+
+// What the card says of the payer, and the bills that may already cover this job. Null when the customer pays.
+async function payerCard(payer, customer, { visitInvoiceIds, scheduledServiceId = null }, conn = db) {
+  if (!payer) return null;
+  const row = await conn('payers').where({ id: payer.payerId }).first('requires_po');
+  const bills = await findEarlierBills(conn, { customer, payerId: payer.payerId, scheduledServiceId, exceptInvoiceIds: visitInvoiceIds });
+  return { name: payerName(payer), email: payer.snapshot?.ap_email || null, po: payer.poNumber || null, needsPo: row?.requires_po === true && !payer.poNumber, taxExempt: payer.taxExempt, bills, pin: payerPin(payer) };
 }
 
 // The totals the server will store, from the service's own mirror of create().
@@ -289,24 +322,35 @@ async function serverTotals({ customer, subtotal, visit, title, taxRate }) {
   }
 }
 
-function planEffects({ name, city, mode, totals, dueDate, visit }) {
+function payerEffects(payer, name) {
+  return [
+    { kind: 'billing', text: `The bill goes to ${payer.name}, not to ${name}. They pay on receipt.${payer.email ? ` Billing email on file: ${payer.email}.` : ' They have no billing email on file.'}` },
+    ...(payer.po ? [{ kind: 'billing', text: `PO number on the bill: ${payer.po}.` }] : []),
+    ...(payer.needsPo ? [{ kind: 'billing', text: `${payer.name} usually needs a PO number, and none is on file for this bill.` }] : []),
+    ...(payer.taxExempt ? [{ kind: 'billing', text: `${payer.name} is tax exempt, so no tax is added.` }] : []),
+    ...earlierBillLines(payer.bills),
+  ];
+}
+
+function planEffects({ name, city, mode, totals, dueDate, visit, payer }) {
   const who = `${name}${city ? ` (${city})` : ''}`;
   return [
+    ...(payer ? payerEffects(payer, name) : []),
     { kind: 'billing', text: `Creates a DRAFT invoice for ${who}: ${money(totals.total)} (${money(totals.subtotal)} plus ${money(totals.tax_amount)} tax)${dueDate ? `, due ${dueDate}` : ', due 30 days after it is created'}.` },
-    { kind: 'comms', text: 'It is only a draft: nothing is sent. No text, email or call goes to the customer or anyone else. To send it, use send_invoice afterwards.' },
+    { kind: 'comms', text: `It is only a draft: nothing is sent. No text, email or call goes to the customer or anyone else. ${howToSend(payer?.name)}` },
     { kind: 'billing', text: 'No card is charged and no payment is recorded.' },
     { kind: 'operational', text: visit
       ? `${mode === 'from_visit' ? 'It bills' : 'It links'} the ${visit.service_type || 'service'} visit of ${visit.date || 'no date'}; the visit itself is not changed.`
       : 'It is not linked to a visit.' },
     ...(visit && visit.invoices.length
-      ? [{ kind: 'billing', text: `Check before approving: ${visit.invoices.map((i) => `${i.number} (${i.status}, ${money(i.total / 100)})`).join(', ')} already ${visit.invoices.length === 1 ? 'bills' : 'bill'} this visit.` }]
+      ? [{ kind: 'billing', text: `Check before approving: ${visit.invoices.map((i) => `${i.number} (${i.status}, ${money(i.total / 100)}${i.covered > 0 ? `, ${money(i.covered / 100)} already paid or credited` : ''})`).join(', ')} already ${visit.invoices.length === 1 ? 'bills' : 'bill'} this visit.` }]
       : []),
     { kind: 'billing', text: 'The Invoices page can edit the draft or void it.' },
   ];
 }
 
 // Everything the card approves: a change in any of it is drift.
-function versionOf({ customer, name, mode, body, visit, totals }) {
+function versionOf({ customer, name, mode, body, visit, totals, payer, dueDate }) {
   return {
     mode,
     customer_id: customer.id,
@@ -318,6 +362,7 @@ function versionOf({ customer, name, mode, body, visit, totals }) {
     tax_rate: totals.tax_rate === undefined || totals.tax_rate === null ? null : Number(totals.tax_rate),
     tax: cents(totals.tax_amount),
     total: cents(totals.total),
+    ...(payer ? { ...payerPins(payer), payer_due: dueDate } : {}),
   };
 }
 
@@ -340,7 +385,7 @@ function bodyOf(read, customer, { title, dueDate }) {
 }
 
 // The scope the create transaction re-checks under its locks (recheckApprovedScope). Never shown.
-function approvedOf(read, customer, name, visit, totals) {
+function approvedOf({ read, customer, name, visit, totals, payer, payerId, dueDate }) {
   return {
     expectedTotalCents: cents(totals.total),
     customerId: customer.id,
@@ -350,6 +395,7 @@ function approvedOf(read, customer, name, visit, totals) {
     scheduledServiceId: visit ? visit.scheduled_service_id : null,
     recordPin: visit ? visit.pin : null,
     visitInvoices: visit ? visit.invoices.map(invoicePin) : [],
+    ...(payer ? { payerId, payerPins: payerPins(payer), payerDueDate: dueDate } : {}),
   };
 }
 
@@ -366,7 +412,8 @@ async function priceOf(read, customer, visit) {
   return { totals, title };
 }
 
-function previewOf({ read, customer, name, visit, totals, title, dueDate, body }) {
+function previewOf(plan) {
+  const { read, customer, name, visit, totals, title, dueDate, body, payer, billedTo } = plan;
   const fromVisit = read.mode === 'from_visit';
   const lines = fromVisit
     ? [{ description: read.description || visit.service_type || 'Service', quantity: 1, unit_price: read.amount, amount: read.amount }]
@@ -378,6 +425,7 @@ function previewOf({ read, customer, name, visit, totals, title, dueDate, body }
     customer_id: customer.id,
     customer_name: name,
     customer_city: customer.city || null,
+    billed_to: billedTo,
     title: title || null,
     lines: lines.map((l) => `${l.description}: ${l.quantity} x ${money(l.unit_price)} = ${money(l.amount)}`),
     subtotal: money(totals.subtotal),
@@ -389,15 +437,23 @@ function previewOf({ read, customer, name, visit, totals, title, dueDate, body }
     notes: fromVisit ? null : (read.notes || null),
     linked_visit: visit ? `${visit.service_type || 'Service'} ${visit.date || ''}`.trim() : null,
     status: 'draft',
-    effects: planEffects({ name, city: customer.city, mode: read.mode, totals, dueDate, visit }),
+    effects: planEffects({ name, city: customer.city, mode: read.mode, totals, dueDate, visit, payer }),
     sends_to_customer: false,
     charges_card: false,
-    _version: versionOf({ customer, name, mode: read.mode, body, visit, totals }),
+    _version: versionOf({ customer, name, mode: read.mode, body, visit, totals, payer, dueDate }),
     _body: body,
     _expectedTotalCents: cents(totals.total),
-    _approved: approvedOf(read, customer, name, visit, totals),
-    note: 'PREVIEW ONLY — nothing was created. Confirm creates exactly this draft; if anything changed it refuses. The draft is not sent: use send_invoice to send it.',
+    _approved: approvedOf(plan),
+    note: `PREVIEW ONLY — nothing was created. Confirm creates exactly this draft; if anything changed it refuses. The draft is not sent. ${howToSend(billedTo)}`,
   };
+}
+
+// The operator's date; else today for a payer (they pay on receipt), 30 days out for a customer (a visit invoice leaves
+// that default to the server, so the card says "30 days after it is created").
+function dueDateOf(read, payer) {
+  if (read.dueDate) return read.dueDate;
+  if (payer) return etDateString(new Date());
+  return read.mode === 'from_visit' ? null : etDateString(addETDays(new Date(), DEFAULT_DUE_DAYS));
 }
 
 async function buildPlan(input) {
@@ -407,13 +463,14 @@ async function buildPlan(input) {
   if (!customer) return refusal('Customer not found', 'customer_not_found');
   const { visit, refusal: visitRefusal } = await loadVisit(customer.id, read.serviceRecordId);
   if (visitRefusal) return visitRefusal;
-  const pageOnly = await pageOnlyRefusal(customer, visit, read.mode);
-  if (pageOnly) return pageOnly;
+  const billTo = await readBillTo(customer, visit, read.mode);
+  if (billTo.refusal) return billTo.refusal;
+  const payer = await payerCard(billTo.payer, customer, { visitInvoiceIds: (visit?.invoices || []).map((i) => i.id), scheduledServiceId: visit?.scheduled_service_id });
   const priced = await priceOf(read, customer, visit);
   if (priced.error) return priced;
-  const dueDate = read.mode === 'from_visit' ? null : (read.dueDate || etDateString(addETDays(new Date(), DEFAULT_DUE_DAYS)));
+  const dueDate = dueDateOf(read, payer);
   const body = bodyOf(read, customer, { title: priced.title, dueDate });
-  return previewOf({ read, customer, name: personName(customer) || customer.id, visit, totals: priced.totals, title: priced.title, dueDate, body });
+  return previewOf({ read, customer, name: personName(customer) || customer.id, visit, totals: priced.totals, title: priced.title, dueDate, body, payer, payerId: billTo.payer?.payerId, billedTo: payer?.name });
 }
 
 // The re-derived plan when it still matches the card's pin, or the refusal.
@@ -461,12 +518,31 @@ async function recheckApprovedRecord(conn, approved) {
 
 // Hold the payer rows this Bill-To resolves through (the visit's own and the customer default, active or not) FOR SHARE
 // before reading them, as create() does for a linked create: a payer activation locks the payer row FOR UPDATE and waits for
-// this commit, so the self-pay answer is still true when create() resolves the payer again to insert the invoice.
+// this commit, so the answer the card showed is still true when create() resolves the payer again to insert the invoice.
 async function recheckApprovedBillTo(conn, approved, customer, lockedVisit) {
   const payerIds = [...new Set([lockedVisit?.payer_id, customer.payer_id].filter(Boolean).map(String))].sort();
   if (payerIds.length) await conn('payers').whereIn('id', payerIds).orderBy('id').forShare().select('id');
-  const refused = await pageOnlyRefusal(customer, { scheduled_service_id: approved.scheduledServiceId || null }, approved.mode, conn);
+  const { refusal: refused, payer } = await readBillTo(customer, { scheduled_service_id: approved.scheduledServiceId || null }, approved.mode, conn);
   if (refused) throw scopeChanged(`${refused.error.replace(/ Create it from the Invoices page\.$/, '')} (it changed after the card was shown)`);
+  const card = await payerCard(payer, customer, { visitInvoiceIds: approved.visitInvoices.map((pin) => pin.split(':')[0]), scheduledServiceId: approved.scheduledServiceId }, conn);
+  if (JSON.stringify(payerPins(card)) !== JSON.stringify(approved.payerPins || {})) {
+    throw scopeChanged('Who pays this bill, their billing details, or the earlier bills for this job changed after the card was shown');
+  }
+}
+
+// The row the handler just created, before it commits: billed to the payer the card named (or to nobody else when it named
+// none), and on no statement. create()'s own payer read falls back to the customer when it fails; this catches that.
+function assertCreatedBillTo(created, approved) {
+  if (String(created?.payer_id ?? '') !== String(approved.payerId ?? '') || created?.payer_statement_id) {
+    throw scopeChanged('The invoice would not have gone to who the card named');
+  }
+}
+
+// Two cards for the same payer bill, confirmed at once: the second waits here, then reads the first one's draft among the
+// earlier bills and refuses. The visit's mint lock comes first, as the lines route already holds it (one order everywhere).
+async function lockPayerDrafts(conn, approved) {
+  if (approved.scheduledServiceId) await require('../scheduled-invoice-mint').acquireScheduledInvoiceMintLock(conn, approved.scheduledServiceId);
+  await conn.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`ib.payer_draft:${approved.payerId}`]);
 }
 
 // Run by the create handler INSIDE the create transaction, before it mints: the scope the card was approved under must still
@@ -476,6 +552,7 @@ async function recheckApprovedScope(conn, approved) {
   // A non-bar caller's own lock, taken before the card's lock chain (setup-fee-bill-button.js: the customer row
   // FOR UPDATE, so the chain's FOR SHARE on it is never an upgrade).
   if (typeof approved.callerPreLock === 'function') await approved.callerPreLock(conn);
+  if (approved.payerId) await lockPayerDrafts(conn, approved);
   const lockedVisit = await lockApprovedVisit(conn, approved);
   const customer = await conn('customers').where({ id: approved.customerId }).whereNull('deleted_at').forShare().first();
   if (!customer || customerPin(customer, personName(customer) || customer.id) !== approved.customerPin) throw scopeChanged('The customer changed after the card was shown');
@@ -497,7 +574,7 @@ function callerHooksFromInput(input) {
 async function commitCreate(input) {
   const { plan, refusal: refused } = await verifiedPlan(input, input._verified_invoice_create_version);
   if (refused) return refused;
-  const base = { customer_id: plan.customer_id, customer_name: plan.customer_name };
+  const base = { customer_id: plan.customer_id, customer_name: plan.customer_name, billed_to: plan.billed_to };
   const invoices = require('../../routes/admin-invoices');
   const run = plan.mode === 'from_visit' ? invoices.createInvoiceFromServiceFromBar : invoices.createInvoiceFromBar;
   let result;
@@ -530,7 +607,7 @@ async function commitCreate(input) {
     // The draft's edit time as created, so a later step can prove it acts on this exact draft.
     invoice_version: json.updated_at ? new Date(json.updated_at).getTime() : null,
     amount: money(json.total), due_date: dayOf(json.due_date), sent_to_customer: false,
-    note: `Draft invoice${json.invoice_number ? ` ${json.invoice_number}` : ''} for ${money(json.total)} is created. Nothing was sent and no card was charged. To send it, use send_invoice.`,
+    note: `${['Draft invoice', json.invoice_number].filter(Boolean).join(' ')} for ${money(json.total)} is created${billedToText(plan.billed_to)}. Nothing was sent and no card was charged. ${howToSend(plan.billed_to)}`,
   };
 }
 
@@ -539,7 +616,7 @@ async function commitCreate(input) {
 function cardLines(toolName, preview) {
   if (toolName !== 'create_invoice' || !preview || preview.preview !== true) return [];
   return [
-    { kind: 'billing', text: `Create a draft invoice for ${preview.customer_name}${preview.customer_city ? ` (${preview.customer_city})` : ''}: ${preview.total}${preview.title ? `, "${preview.title}"` : ''}` },
+    { kind: 'billing', text: `Create a draft invoice for ${preview.customer_name}${preview.customer_city ? ` (${preview.customer_city})` : ''}${billedToText(preview.billed_to)}: ${preview.total}${preview.title ? `, "${preview.title}"` : ''}` },
     ...(preview.lines || []).map((text) => ({ kind: 'billing', text: `Line: ${text}` })),
     ...(preview.notes ? [{ kind: 'billing', text: `Notes on the invoice: ${preview.notes}` }] : []),
     { kind: 'billing', text: `Subtotal ${preview.subtotal}, tax ${preview.tax}, total ${preview.total}` },
@@ -571,10 +648,15 @@ module.exports = {
   CREATE_INVOICE_TOOLS,
   executeCreateInvoiceTool,
   recheckApprovedScope,
+  assertCreatedBillTo,
   onPlatformPath,
   cardLines,
   // The card's own plan and commit, for a confirmed step outside the bar (setup-fee-bill-button.js: the bell's Bill and
   // send). The caller owns the admin check and its own gate; the plan pin and every lock are this card's.
-  planDraftInvoice: buildPlan,
+  // It texts the customer, so a customer whose bills go to a payer is refused there.
+  planDraftInvoice: async (input) => {
+    const plan = await buildPlan(input);
+    return plan.billed_to ? toPage(`This customer’s invoices go to a third-party payer (${plan.billed_to}).`, 'payer_billed') : plan;
+  },
   commitDraftInvoice: commitCreate,
 };

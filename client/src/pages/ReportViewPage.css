@@ -1625,6 +1625,19 @@
   padding: 16px;
   min-height: 158px;
 }
+.applied-product-title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 8px;
+}
+.applied-product-title img {
+  flex: none;
+  object-fit: contain;
+}
+.applied-product-title > div {
+  min-width: 0;
+}
 .applied-product-card h3 {
   margin: 8px 0 8px;
   color: var(--text);

@@ -153,7 +153,7 @@ describe("AdminInvoicesPage Zelle notice candidates", () => {
       },
     });
     expect(openOwed.tone).toBe("alert");
-    expect(openOwed.text).toContain("Open balance: $120.00 — check open invoices before ignoring.");
+    expect(openOwed.text).toContain("Open balance: $120.00. Check open invoices before ignoring.");
 
     const competing = noticeRecentPaidHint({
       payer_name: "Pat Doe",
@@ -392,7 +392,7 @@ describe("AdminInvoicesPage create-path send toasts", () => {
         sms: { ok: false },
         email: { ok: false },
       }),
-    ).toEqual(["Invoice created but not sent: WPC-2026-0001 — use Resend on the invoice", "error"]);
+    ).toEqual(["Invoice created but not sent: WPC-2026-0001. Use Resend on the invoice", "error"]);
   });
 
   it("post-create failure toast names the action and surfaces the server reason", () => {
@@ -403,11 +403,11 @@ describe("AdminInvoicesPage create-path send toasts", () => {
         new Error("Invoice send already in progress"),
       ),
     ).toBe(
-      "Invoice WPC-2026-0001 created but not sent — Invoice send already in progress. Use Resend on the invoice.",
+      "Invoice WPC-2026-0001 created but not sent: Invoice send already in progress. Use Resend on the invoice.",
     );
     // Defensive: no invoice number / no error object still reads sensibly.
     expect(invoiceCreatedSendFailedToast(null, "scheduled", undefined)).toBe(
-      "Invoice created but not scheduled — send failed. Use Resend on the invoice.",
+      "Invoice created but not scheduled: send failed. Use Resend on the invoice.",
     );
   });
 });
@@ -421,7 +421,7 @@ describe("AdminInvoicesPage create-path toast edge cases", () => {
         sms: { ok: false, code: "covered_by_credit" },
         email: { ok: false, code: "covered_by_credit" },
       }),
-    ).toEqual(["Invoice created: WPC-2026-0001 — fully covered by account credit, nothing to send", "ok"]);
+    ).toEqual(["Invoice created: WPC-2026-0001 · fully covered by account credit, nothing to send", "ok"]);
   });
 
   it("failure toast accepts a custom recovery instruction (schedule retry keeps the builder open)", () => {
@@ -433,7 +433,7 @@ describe("AdminInvoicesPage create-path toast edge cases", () => {
         "Adjust the time and press the button again to schedule this same invoice.",
       ),
     ).toBe(
-      "Invoice WPC-2026-0001 created but not scheduled — scheduledFor must be in the future. Adjust the time and press the button again to schedule this same invoice.",
+      "Invoice WPC-2026-0001 created but not scheduled: scheduledFor must be in the future. Adjust the time and press the button again to schedule this same invoice.",
     );
   });
 
@@ -450,7 +450,7 @@ describe("AdminInvoicesPage create-path toast edge cases", () => {
         sms: { ok: false, code: "already_delivered" },
         email: { ok: false, code: "already_delivered" },
       }),
-    ).toEqual(["Invoice created: WPC-2026-0001 — already delivered", "ok"]);
+    ).toEqual(["Invoice created: WPC-2026-0001 · already delivered", "ok"]);
   });
 
   it("reports a first-delivery queued_delivery outcome as a no-op success", () => {
@@ -461,7 +461,7 @@ describe("AdminInvoicesPage create-path toast edge cases", () => {
         sms: { ok: false, code: "queued_pay_link" },
         email: { ok: false, code: "queued_pay_link" },
       }),
-    ).toEqual(["Invoice created: WPC-2026-0001 — queued for the send window", "ok"]);
+    ).toEqual(["Invoice created: WPC-2026-0001 · queued for the send window", "ok"]);
   });
 });
 
@@ -473,7 +473,7 @@ describe("AdminInvoicesPage send outcome/error helpers", () => {
     // #4131 slice 4: a zero-due visit invoice settled (now prepaid) rather
     // than being delivered — same no-op-success shape as covered_by_credit.
     expect(sendOutcomeMessage({ settled_zero_due: true })).toBe(
-      "nothing due — invoice marked prepaid, nothing to send",
+      "nothing due: invoice marked prepaid, nothing to send",
     );
     expect(sendOutcomeMessage({ already_delivered: true })).toBe(
       "already delivered",
@@ -490,7 +490,7 @@ describe("AdminInvoicesPage send outcome/error helpers", () => {
     // void — POST /:id/send now resolves this with ok:true, voided:true —
     // is a genuine no-op success, never a failed-send toast.
     expect(sendOutcomeMessage({ ok: true, voided: true })).toBe(
-      "voided instead of sent — the visit never happened, so nothing is due",
+      "voided instead of sent: the visit never happened, so nothing is due",
     );
     expect(sendOutcomeMessage({ ok: true, sms: { ok: true } })).toBeNull();
     expect(sendOutcomeMessage(null)).toBeNull();
@@ -498,18 +498,18 @@ describe("AdminInvoicesPage send outcome/error helpers", () => {
 
   it("a receipt another send delivered, or will deliver, never reads as failed", () => {
     expect(paymentRecordedToast({ alreadySent: true }, { email: true, sms: true })).toEqual(["Payment recorded · receipt already sent", "ok"]);
-    expect(noticeApplyReceiptNote({ alreadySent: true })).toBe(" — receipt already sent");
+    expect(noticeApplyReceiptNote({ alreadySent: true })).toBe(" · receipt already sent");
     // An earlier send ended without an answer from its provider.
     const unsure = { alreadySent: true, mayHaveArrived: true };
     expect(paymentRecordedToast(unsure, { email: true, sms: true })).toEqual([expect.stringContaining("may have arrived already"), "error"]);
     expect(noticeApplyReceiptNote(unsure)).toContain("may have arrived already");
-    expect(noticeApplyReceiptNote({ queued: true })).toBe(" — receipt on its way");
-    expect(noticeApplyReceiptNote({ email: { ok: false }, sms: null })).toBe(" — receipt not delivered");
+    expect(noticeApplyReceiptNote({ queued: true })).toBe(" · receipt on its way");
+    expect(noticeApplyReceiptNote({ email: { ok: false }, sms: null })).toBe(" · receipt not delivered");
     // The provider did not answer: the receipt may be with the customer, so it never reads as not delivered.
     const noAnswer = { ok: false, deliveryOutcome: "uncertain" };
     expect(noticeApplyReceiptNote({ email: noAnswer, sms: null })).toContain("may have arrived already");
     expect(noticeApplyReceiptNote({ email: { ok: false }, sms: noAnswer })).toContain("may have arrived already");
-    expect(noticeApplyReceiptNote({ email: { ok: true }, sms: noAnswer })).toBe(" — receipt sent (email)");
+    expect(noticeApplyReceiptNote({ email: { ok: true }, sms: noAnswer })).toBe(" · receipt sent (email)");
   });
 
   it("invoiceSentToast names a leg that did not go out, and only a leg that was meant to", () => {
@@ -790,7 +790,7 @@ describe("FollowupPanel send-now on combined reminders (Codex #5503 r2 P1)", () 
     }
   });
 
-  it("a refused action shows the server's own words, else the generic toast", () => {
+  it("a refused action shows the server's own words, else what the request says", () => {
     const refused = Object.assign(new Error("This customer is on combined reminders. Reload to see the combined step before sending."), {
       status: 409,
       code: "COMBINED_CONFIRM_REQUIRED",
@@ -799,8 +799,8 @@ describe("FollowupPanel send-now on combined reminders (Codex #5503 r2 P1)", () 
     expect(followupActionErrorMessage(refused)).toBe(
       "This customer is on combined reminders. Reload to see the combined step before sending.",
     );
-    expect(followupActionErrorMessage(Object.assign(new Error("HTTP 502"), { status: 502 }))).toBe("Action failed");
-    expect(followupActionErrorMessage(new TypeError("Failed to fetch"))).toBe("Action failed");
-    expect(followupActionErrorMessage(undefined)).toBe("Action failed");
+    expect(followupActionErrorMessage(Object.assign(new Error("The server had a problem."), { status: 502 }))).toBe("The server had a problem.");
+    expect(followupActionErrorMessage(new TypeError("No answer from Waves."))).toBe("No answer from Waves.");
+    expect(followupActionErrorMessage(undefined)).toBe("No answer from Waves.");
   });
 });

@@ -10,7 +10,7 @@ Fetched: 2026-12-21.
 | `google-maps.svg` | Google Maps / Google APIs | `https://www.gstatic.com/images/branding/productlogos/maps/v7/192px.svg` | Official Google product logo SVG |
 | `google-gemini.png` | Gemini (Google) | `https://www.gstatic.com/lamda/images/gemini_sparkle_4g_512_lt_f94943af3be039176192d.png` (linked from `https://gemini.google.com`) | Official Google Gemini mark PNG |
 | `google-ads.svg` | Google Ads, Local Services Ads | `https://www.gstatic.com/images/branding/productlogos/ads/v5/192px.svg` (linked from `https://business.google.com/us/google-ads/` and `https://business.google.com/us/ad-solutions/local-service-ads/`) | Official Google Ads product logo SVG (Google brands Local Services Ads under the Google Ads mark; no separate standalone LSA product logo exists) |
-| `google-search-console.svg` | Search Console | `https://gstatic.com/search-console/scfe/logo_search_console.svg` (linked from `https://search.google.com/search-console/about`) | Official Google Search Console product logo SVG |
+| `google-search-console.svg` | Search Console | `https://www.gstatic.com/images/branding/productlogos/search_console/v1/192px.svg` (fetched 2026-12-30; the earlier wordmark could not be read on a small tile) | Official Google Search Console product logo SVG |
 | `gmail.svg` | Gmail | `https://www.gstatic.com/images/branding/productlogos/gmail_2026/v2/web/192px.svg` (linked from `https://workspace.google.com/products/gmail/`) | Official Google Gmail product logo SVG |
 | `youtube.svg` | YouTube | `https://www.gstatic.com/images/branding/productlogos/youtube/v9/192px.svg` | Official YouTube product logo SVG |
 | `plaid.png` | Bank feed (Plaid) | `https://plaid.com/assets/img/favicons/apple-touch-icon.png` (linked from `https://plaid.com/`) | Official Plaid vendor icon PNG |
@@ -42,4 +42,7 @@ Fetched: 2026-12-21.
 | `indexnow.png` | IndexNow | `https://www.bing.com/sa/simg/favicon-trans-bg-blue-mg-png.png` | Official Bing / IndexNow icon PNG |
 | `sam-gov.ico` | SAM.gov | `https://sam.gov/themes/custom/uswds_samgov/favicon.ico` (linked from `https://sam.gov/`) | Official SAM.gov site icon |
 | `perplexity.svg` | Perplexity | `https://www.perplexity.ai/favicon.svg` (linked from `https://www.perplexity.ai/`) | Official Perplexity SVG mark |
+| `apify.svg` | Apify | `https://apify.com/icon0.svg` (fetched 2026-12-30) | Vendor site icon |
+| `google-analytics.svg` | Google Analytics | `https://www.gstatic.com/analytics-suite/header/suite/v2/ic_analytics.svg` (fetched 2026-12-30) | Official Google Analytics product icon SVG |
+| `mercury.png` | Mercury (bank) | `https://mercury.com/apple-icon.png` (fetched 2026-12-30; its SVG turns white in dark mode) | Vendor site icon |
 | `phone.svg` | Phone number on staff screens | drawn for Waves | Not vendor art: our own green phone tile |

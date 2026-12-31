@@ -7,25 +7,32 @@
  *   GET    /passes      the iPhones that have one
  *   DELETE /passes/:id  shut one of them out
  *   GET    /last        the newest command of the glasses, to open it in Ask Waves: { last } or { last: null, running }
- * The owner's login only: the pass acts for that login.
+ * The owner's login or a technician's (owner 2026-12-30): the pass acts for that login, and each sees only its own.
  */
 const express = require('express');
 const db = require('../models/db');
 const { glassesCommandsLive } = require('../config/feature-gates');
-const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
+const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const { noStore } = require('../middleware/no-store');
-const { requireFullAccess } = require('../services/intelligence-bar/ib-access');
 const { UUID_RE } = require('../services/intelligence-bar/task-context');
 const GlassesPass = require('../services/glasses-pass');
 
 const router = express.Router();
-router.use(noStore, adminAuthenticate, requireAdmin, requireFullAccess);
+
+// The account as it is in the database: the Field view an admin can put on changes nothing here.
+async function requireHolder(req, res, next) {
+  try {
+    req.holder = await db('technicians').where({ id: req.technicianId }).first();
+    return GlassesPass.mayHold(req.holder, Number(req.holder?.auth_token_version)) ? next() : res.status(403).json({ error: 'The glasses are for the owner and technicians.' });
+  } catch (err) { return next(err); }
+}
+router.use(noStore, adminAuthenticate, requireTechOrAdmin, requireHolder);
 
 const whenLive = (req, res, next) => (glassesCommandsLive() ? next() : res.status(404).json({ error: 'Not found' }));
 
 router.post('/pass', whenLive, async (req, res, next) => {
   try {
-    const issued = await GlassesPass.issue(req.technician, req.staffToken, { turnOn: req.body?.on === true });
+    const issued = await GlassesPass.issue(req.holder, req.staffToken, { turnOn: req.body?.on === true });
     return res.json({ on: Boolean(issued), ...issued });
   } catch (err) { return next(err); }
 });

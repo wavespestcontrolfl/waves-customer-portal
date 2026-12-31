@@ -1952,6 +1952,7 @@ async function hearClip(context, { audio, mimeType, filename, durationSeconds = 
       ...(keywords.length ? { keywords } : {}),
       mimeType,
       filename,
+      laneId: 'voice_fill_transcription',
       // silence is an answer (nothing_heard), not a provider failure
       emptyOk: true,
     });

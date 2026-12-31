@@ -13,6 +13,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/push-notifications', () => ({ staffMfaPushFilter: (q) => q, sendToAdminUser: jest.fn(async () => ({ sent: 1 })) }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const db = require('../models/db');
 const PushService = require('../services/push-notifications');
 const { eveningTiming } = require('../services/evening-nudge-timing');
@@ -49,7 +50,7 @@ describeDb('when the evening reminder may go out', () => {
     const customerId = randomUUID();
     customerIds.push(customerId);
     await db('customers').insert({
-      id: customerId, first_name: 'Dana', last_name: 'Placeholder', phone: `+1941${String(Math.random()).slice(2, 9)}`, latitude: STOP.lat, longitude: STOP.lng,
+      id: customerId, first_name: 'Dana', last_name: 'Placeholder', phone: testPhone(), latitude: STOP.lat, longitude: STOP.lng,
     });
     const id = randomUUID();
     await db('scheduled_services').insert({

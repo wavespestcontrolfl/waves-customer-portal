@@ -1,5 +1,6 @@
 /** Video and photos on Complete service, through the real routes and PostgreSQL, with a real ffmpeg where one is installed. Storage and the models are fakes; synthetic data. */
 const { execFileSync, spawnSync } = require('child_process');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('crypto');
 const { once } = require('events');
 const fs = require('fs');
@@ -113,7 +114,7 @@ postgres('video and photos on Complete service', () => {
     mockAsk.mockReset();
     mockHear.mockReset().mockResolvedValue({ text: 'attic', timedWords: [{ text: 'attic', start: 1.1, end: 1.4 }] });
     [customerId, visitId] = [randomUUID(), randomUUID()];
-    await db('customers').insert({ id: customerId, first_name: 'Test', last_name: 'Capture', phone: `+1941${String(Date.now()).slice(-7)}`, latitude: 27.44, longitude: -82.46, zip: '34202' });
+    await db('customers').insert({ id: customerId, first_name: 'Test', last_name: 'Capture', phone: testPhone(), latitude: 27.44, longitude: -82.46, zip: '34202' });
     await db('scheduled_services').insert({
       id: visitId, customer_id: customerId, technician_id: mine, scheduled_date: etDateString(new Date()), service_type: 'Rodent Trapping', status: 'on_site',
     });

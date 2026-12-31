@@ -8,6 +8,8 @@
  * (4) live mode returns the merged week with per-day provider stamps.
  */
 
+// The IEM readers ask through patientFetch (node:https); these tests answer it with global.fetch.
+jest.mock('../utils/patient-fetch', () => ({ patientFetch: (...args) => global.fetch(...args) }));
 const { mergeMrmsIntoWeek, rainMrmsMode } = require('../services/service-report/application-conditions');
 const { fetchMrmsDailyRain, _test: mrmsInternals } = require('../services/mrms-qpe');
 

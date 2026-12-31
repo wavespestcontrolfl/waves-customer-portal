@@ -23,6 +23,9 @@ import AvailabilityStrip from './AvailabilityStrip';
 import ChoiceButtons, { TEXT_CHOICES } from './ChoiceButtons';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import RouteShiftNotice from './RouteShiftNotice';
+import CustomerDayStops from './CustomerDayStops';
+import { stopsMoved, STOPS_DO_NOT_FIT } from './quickMoveStops';
+import { midSentence, requestReason } from '../../lib/requestReason';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -70,17 +73,21 @@ const SINGLE_STOP_REASONS = new Set(['customer_noshow', 'gate_locked', CUSTOM_RE
 const ERROR_COPY = {
   noshow_route_scope: 'No-show moves apply to this stop only.',
   gate_route_scope: 'Gate-access moves apply to this stop only.',
-  target_not_later: 'Running late needs a time after the current window — pick a later slot.',
-  note_too_long: 'Note is too long — keep it under 200 characters.',
-  note_link_blocked: "Links can't go in the note — the text already includes the reschedule link.",
-  note_guard_blocked: 'That note would trip the SMS safety guard — avoid {braces} and the words null, undefined, or 1970.',
-  note_compliance_blocked: 'That wording isn’t allowed in customer texts — no "safe" claims (say "safe once dry — your technician confirms timing"), no EPA-approved, no fixed re-entry times.',
-  note_invalid: 'That note could not be sent — plain text only.',
+  target_not_later: 'Running late needs a time after the current window. Pick a later slot.',
+  note_too_long: 'Note is too long. Keep it under 200 characters.',
+  note_link_blocked: "Links can't go in the note. The text already includes the reschedule link.",
+  note_guard_blocked: 'That note would trip the SMS safety guard. Avoid {braces} and the words null, undefined, or 1970.',
+  note_compliance_blocked: 'That wording isn’t allowed in customer texts. No "safe" claims (say "safe once dry — your technician confirms timing"), no EPA-approved, no fixed re-entry times.',
+  note_invalid: 'That note could not be sent. Plain text only.',
   custom_route_scope: 'Custom messages apply to this stop only.',
-  custom_requires_note: 'Write the message — it becomes the front of the text.',
+  customer_day_reason: 'This reason applies to one stop only.',
+  stops_changed: 'These stops changed. Close Quick Move and open it again.',
+  stops_do_not_fit: STOPS_DO_NOT_FIT,
+  stops_do_not_move: 'They are already at this time. Pick another one.',
+  custom_requires_note: 'Write the message. It becomes the front of the text.',
   note_too_many_segments: 'That makes the text too long. Shorten it.',
-  custom_message_unavailable: 'The custom-message text template is turned off — use a preset reason.',
-  note_cap_unavailable: "Couldn't check the text's length just now — try again in a moment.",
+  custom_message_unavailable: 'The custom-message text template is turned off. Use a preset reason.',
+  note_cap_unavailable: "Couldn't check the text's length just now. Try again in a moment.",
 };
 
 // Mirrors of the server's note guards (rain-out.js sanitizeCustomerNote) —
@@ -318,7 +325,7 @@ function authHeaders() {
   };
 }
 
-const WARN_BOX = 'rounded-[14px] border border-solid border-[color:var(--waves-tint-warn-border,#FDE68A)] bg-warn-bg px-3 py-2 text-14 text-warn-fg';
+const WARN_WORDS = 'text-14 text-alert-fg';
 const ALERT_BOX = 'rounded-[14px] border border-solid border-red-200 bg-alert-bg px-3 py-2 text-14 text-alert-fg';
 
 // Whole hours from 6 AM to 10 PM. A picked hour outside them stays listed, so the field always shows what is booked.
@@ -393,6 +400,16 @@ function OtherTime({ date, start, todayStr, sameDayOnly, onDate, onStart }) {
 
 const TEXT_CHOICES_ROUTE = [[true, 'Text customers'], TEXT_CHOICES[1]];
 
+// Which stops move: this one, all of this customer's that day, or the rest of the technician's route.
+function ScopeChoice({ scope, onScope, options, routeStale, allowRouteScope }) {
+  const { remainingRouteCount, customerDay } = options;
+  const choices = [['job', 'Only this stop']];
+  if (customerDay) choices.push(['customer', `This customer\u2019s ${customerDay.stops.length} stops`]);
+  if (allowRouteScope && remainingRouteCount > 0) choices.push(['route', routeStale ? 'Rest of route' : `Rest of route (${remainingRouteCount + 1} stops)`]);
+  if (choices.length < 2) return null;
+  return <ChoiceButtons label="Which stops to move" className={customerDay ? 'grid-cols-1' : 'grid-cols-2'} value={scope} onChange={onScope} choices={choices} />;
+}
+
 function TextSection({ first, scope, notify, onNotify, note, onNote, isCustomReason, problem }) {
   return (
     <>
@@ -412,11 +429,11 @@ function tooLongCopy(smsSeg) {
   return smsSeg.remaining < 0 ? `Too long by ${-smsSeg.remaining} characters.` : ERROR_COPY.note_too_many_segments;
 }
 
-function moveLabel({ busy, committed, pickSelected, first, scope, stops }) {
+function moveLabel({ busy, committed, pickSelected, first, stops }) {
   if (pickSelected) return busy ? 'Sending…' : committed ? 'Sent' : `Text ${first} to pick a day`;
   if (busy) return 'Moving…';
   if (committed) return 'Moved';
-  if (scope !== 'route') return 'Move appointment';
+  if (stops === 1) return 'Move appointment';
   return stops ? `Move ${stops} stops` : 'Move';
 }
 
@@ -513,7 +530,8 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
           setOptionsRain(rainReason);
           // A rain list can drop every remaining stop (all rain-OK): the scope
           // chips then hide, so a "rest of route" pick must not stay behind them.
-          if (!(answer.options?.remainingRouteCount > 0)) setScope('job');
+          const { remainingRouteCount, customerDay } = answer.options || {};
+          setScope((was) => ({ route: remainingRouteCount > 0, customer: !!customerDay }[was] ? was : 'job'));
         }
       } catch (err) {
         if (cancelled) return;
@@ -524,8 +542,8 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
     return () => { cancelled = true; };
   }, [service.id, rainReason, routeRetry]);
   const routeStale = !!options && optionsRain !== null && optionsRain !== rainReason;
-  // A rest-of-route Move needs the route list for THIS reason.
-  const routeBlocked = scope === 'route' && routeStale;
+  // What the picked choice moves; a rest-of-route Move needs the route list for THIS reason.
+  const going = stopsMoved(scope, { options, routeStale });
 
   const allOptions = options ? [...(options.sameDay || []), ...(options.days || [])] : [];
   const keyOf = (opt) => `${opt.kind}:${opt.date}:${opt.window.start}`;
@@ -575,7 +593,6 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
   const selected = isCustom
     ? customOption
     : (visibleOptions.find((opt) => keyOf(opt) === selectedKey) || null);
-  const routeCount = options?.remainingRouteCount || 0;
 
   // Reason side effects: no-show is single-stop only (server rejects route
   // scope), and running late may hide the currently highlighted same-day
@@ -634,6 +651,11 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
   const isCustomReason = reason === CUSTOM_REASON;
   const customAvailable = !!options?.customCompose;
   const [smsSeg, setSmsSeg] = useState(null);
+  // The target check below: null while it runs, false when it failed.
+  const [liveCheck, setLiveCheck] = useState(null);
+  const activeSource = liveCheck || selected;
+  // One text for several stops says how many: the counter measures that text.
+  const textStops = going.landing(activeSource)?.oneText ? going.count : undefined;
   const selectedDate = selected?.date || null;
   const selectedStart = selected?.window?.start || null;
   const selectedEnd = selected?.window?.end || null;
@@ -654,6 +676,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
           body: JSON.stringify({
             reasonCode: reason,
             message: note,
+            stops: textStops,
             target: { date: selectedDate, window: { start: selectedStart, end: selectedEnd } },
           }),
         });
@@ -667,7 +690,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
       }
     }, 300);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [wantsCounter, reason, notify, pickSelected, note, selectedDate, selectedStart, selectedEnd, service.id]);
+  }, [wantsCounter, reason, notify, pickSelected, note, textStops, selectedDate, selectedStart, selectedEnd, service.id]);
   // Preset moves with no typed note skip commit()'s pre-move note cap, so only
   // lock Move when Custom is active or the operator actually typed a note.
   const overBudget = !!(smsSeg && !smsSeg.withinCap && (isCustomReason || note.trim().length > 0));
@@ -683,7 +706,6 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
   // failure just hides the warning. While the live check is in flight
   // the options payload's same-day preset annotation (opt.conflicts)
   // fills in.
-  const [liveCheck, setLiveCheck] = useState(null);
   useEffect(() => {
     setLiveCheck(null);
     if (!(selectedDate && selectedStart && selectedEnd)) return undefined;
@@ -700,13 +722,15 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
           }),
         });
         const data = await res.json().catch(() => null);
-        if (!controller.signal.aborted && res.ok && Array.isArray(data?.conflicts)) {
-          setLiveCheck(data);
-        }
-      } catch { /* advisory only — commit still rejects real overlaps */ }
+        if (!controller.signal.aborted) setLiveCheck(res.ok && Array.isArray(data?.conflicts) && data);
+      } catch {
+        // Advisory only: commit still rejects real overlaps.
+        if (!controller.signal.aborted) setLiveCheck(false);
+      }
     }, 300);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [selectedDate, selectedStart, selectedEnd, service.id, reason]);
+    // The day's stops as last read: other stops or hours need the new times checked again.
+  }, [selectedDate, selectedStart, selectedEnd, service.id, reason, options?.customerDay]);
   // Advisory availability strip for the landing day in play — the custom
   // picker's date, asked only while that picker is open.
   // On a rest-of-route move the hint advises the tapped visit only; that's
@@ -733,25 +757,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
     quickMove: true,
   });
 
-  // Two lists, one scope toggle (codex #3375 P2 ×2):
-  //   conflicts      — what the ANCHOR's window hits. A route-scope push
-  //                    shifts the remaining stops by the same delta
-  //                    (commit moves tail-first), so an overlap with a
-  //                    stop that's moving too is not a definite failure:
-  //                    drop flagged siblings while scope=route.
-  //   routeConflicts — what those SHIFTED stops would land on. Only real
-  //                    while scope=route, and the reason a route Move can
-  //                    fail halfway with the earlier stops already booked
-  //                    and already texted.
-  const conflictsFor = (src) => [
-    ...(src?.conflicts || []).filter((c) => !(scope === 'route' && c.isRouteSibling)),
-    ...(scope === 'route' && !routeStale ? (src?.routeConflicts || []) : []),
-  ];
-  const activeSource = liveCheck ?? selected;
-  const activeConflicts = conflictsFor(activeSource);
-  // GATE_TECH_SHIFT_HOURS: the stops a rest-of-route move would land outside the technician's
-  // shift (one row for each stop). Real only while the scope is the route, as routeConflicts.
-  const shiftRowsOf = (src) => (selected && scope === 'route' && !routeStale ? (src?.routeShiftConflicts || []) : []);
+  const activeConflicts = going.overlaps(activeSource);
   const conflictLabel = (c) => {
     // A self-collision is two of THIS route's own stops projected onto one
     // window — naming a customer would be wrong, the fix is a different time.
@@ -778,7 +784,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
         body: JSON.stringify({ reasonCode: reason }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(data.error, res.status, 'POST'));
       const result = summarizeCustomerPickResult(data, { first });
       if (result.needsAttention) {
         setCommitted(true);
@@ -796,7 +802,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
 
   const handleCommit = async () => {
     if (pickSelected) { handlePick(); return; }
-    if (!selected || busy || noteBlocked || overBudget || routeBlocked) return;
+    if (!selected || busy || noteBlocked || overBudget || going.blocked(activeSource)) return;
     setBusy(true);
     setError('');
     try {
@@ -809,6 +815,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
         body: JSON.stringify({
           reasonCode: reason,
           scope,
+          shownStops: going.shownStops,
           target: { date: selected.date, window: selected.window },
           notifyCustomer: notify,
           // Note only rides when a text is actually going out.
@@ -816,16 +823,15 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(ERROR_COPY[data.error] || data.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(ERROR_COPY[data.error] || data.error, res.status, 'POST'));
       // Shared reading of the commit result (lib/quickMoveResult.js): what moved,
       // who was texted, which stops need follow-up.
-      const result = summarizeQuickMoveResult(data, { notify, display: selected.display });
-      const { summary, movedCount, failedCount, notTexted, overlapCount, overlapWarnings } = result;
+      const result = summarizeQuickMoveResult(data, { notify, ...going.resultWords(activeSource, selected, data) });
       // Stops that moved onto an occupied slot: the move COMMITS (schedule
       // overlaps are advisory on every staff surface) — say so and keep the
       // sheet open so the dispatcher eyeballs the day's route.
       if (result.needsAttention) {
-        setCommitted(movedCount > 0);
+        setCommitted(result.movedCount > 0);
         // Partial success (a stop raced to terminal or slot-conflicted) or a
         // silent non-send. The server still returns 200 when at least one
         // moved, so keep the sheet open with the warning instead of silently
@@ -833,7 +839,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
         setError(result.message);
         setBusy(false);
       }
-      onDone?.({ summary, movedCount, failedCount, notTexted, overlapCount, overlapWarnings });
+      onDone?.(result);
     } catch (err) {
       setError(err.message || 'Quick Move failed');
       setBusy(false);
@@ -844,8 +850,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
   // check: the server composes the whole text.
   const moveLocked = pickSelected
     ? busy || committed
-    : !selected || busy || committed || noteBlocked || overBudget || routeBlocked;
-  const routeOffered = !pickSelected && allowRouteScope && routeCount > 0 && !SINGLE_STOP_REASONS.has(reason);
+    : !selected || busy || committed || noteBlocked || overBudget || going.blocked(activeSource);
   const pickOther = (slot) => {
     if (options?.sameDayOnly && slot.date !== todayStr) return;
     setCustomDate(slot.date);
@@ -876,7 +881,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
 
               <div role="group" aria-label="Move to" className="grid gap-2">
                 {visibleOptions.map((opt) => (
-                  <OptionRow key={keyOf(opt)} opt={opt} active={keyOf(opt) === selectedKey} overlaps={conflictsFor(opt).length > 0} onClick={() => setSelectedKey(keyOf(opt))} />
+                  <OptionRow key={keyOf(opt)} opt={opt} active={keyOf(opt) === selectedKey} overlaps={going.overlaps(opt).length > 0} onClick={() => setSelectedKey(keyOf(opt))} />
                 ))}
                 {pick && <MoveRow label={`Let ${first} pick a day`} detail={`by ${pick.pickByLabel}`} active={pickSelected} onClick={() => setSelectedKey(PICK_KEY)} />}
                 {/* Never for a technician who may only hand off. */}
@@ -898,22 +903,22 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
                 </>
               )}
 
+              {!pickSelected && !SINGLE_STOP_REASONS.has(reason) && (
+                <ScopeChoice scope={scope} onScope={setScope} options={options} routeStale={routeStale} allowRouteScope={allowRouteScope} />
+              )}
+              <CustomerDayStops target={selected} landing={going.landing(activeSource)} checking={liveCheck === null} staying={options.customerDay?.staying} notify={notify} noteFor={note.trim() && service.id} warnClassName={WARN_WORDS} />
+
               {/* Advisory: RainOut.commit passes overlapAdvisory, so Move still books the overlap. */}
               {activeConflicts.length > 0 && selected && (
-                <div className={WARN_BOX}>
-                  {`⚠️ Overlaps ${conflictLabel(activeConflicts[0])}${activeConflicts.length > 1 ? ` and ${activeConflicts.length - 1} more` : ''}. Moving here double-books this time.`}
+                <div className={WARN_WORDS}>
+                  {`Overlaps ${conflictLabel(activeConflicts[0])}${activeConflicts.length > 1 ? ` and ${activeConflicts.length - 1} more` : ''}. Moving here double-books this time.`}
                 </div>
               )}
               {/* GATE_TECH_SHIFT_HOURS: the tapped stop's own picked hour, from the live check of a picked time first. */}
               {selected && activeSource?.shiftWarning && (
-                <div data-testid="quick-move-shift-warning" className={WARN_BOX}>{`⚠️ ${activeSource.shiftWarning} Shift hours alone do not block this move.`}</div>
+                <div data-testid="quick-move-shift-warning" className={WARN_WORDS}>{`${activeSource.shiftWarning} Shift hours alone do not block this move.`}</div>
               )}
-              <RouteShiftNotice rows={shiftRowsOf(activeSource)} formatTime={fmtTime} className={WARN_BOX} />
-
-              {routeOffered && (
-                <ChoiceButtons label="Which stops to move" className="grid-cols-2" value={scope} onChange={setScope}
-                  choices={[['job', 'Only this stop'], ['route', routeStale ? 'Rest of route' : `Rest of route (${routeCount + 1} stops)`]]} />
-              )}
+              <RouteShiftNotice rows={selected ? going.shiftRows(activeSource) : []} formatTime={fmtTime} className={WARN_WORDS} moving={going.who} />
 
               {!pickSelected && (
                 <TextSection first={first} scope={scope} notify={notify} onNotify={setNotify} note={note} onNote={setNote} isCustomReason={isCustomReason}
@@ -924,7 +929,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
 
           {routeLoadError && (
             <div role="alert" className={ALERT_BOX}>
-              {`Could not refresh the rest of the route for this reason (${routeLoadError}). This stop alone still works.`}
+              {`Could not refresh the rest of the route for this reason (${midSentence(routeLoadError)}). This stop alone still works.`}
               <Button className="mt-2 w-full" onClick={() => setRouteRetry((n) => n + 1)}>Retry</Button>
             </div>
           )}
@@ -935,7 +940,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
             {!options && error && <Button onClick={() => { setError(''); setRouteRetry((n) => n + 1); }}>Retry</Button>}
             {options && (
               <Button onClick={handleCommit} disabled={moveLocked} className="[overflow-wrap:anywhere]">
-                {moveLabel({ busy, committed, pickSelected, first, scope, stops: routeStale ? 0 : routeCount + 1 })}
+                {moveLabel({ busy, committed, pickSelected, first, stops: going.count })}
               </Button>
             )}
           </div>

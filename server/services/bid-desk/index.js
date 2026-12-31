@@ -18,10 +18,12 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { detectBidEmail, parseBidEmail, classifyKind, passesGmailSpam, mfmpUnreadCloseLine } = require('./detector');
 const { etDateString } = require('../../utils/datetime-et');
-const { attachPatch, reminderDue, datesDue, lapsedBid, OPEN_STATUSES, AUTO_CLOSE_NOTE, LAPSED_AFTER_MS, LAPSED_FLAGGED_AFTER_MS, notOurWork, NOT_OUR_WORK_NOTE } = require('./rules');
+const { attachPatch, reminderDue, datesDue, lapsedBid, OPEN_STATUSES, AUTO_CLOSE_NOTE, LAPSED_AFTER_MS, LAPSED_FLAGGED_AFTER_MS, UNCLEAR_AFTER_MS, notOurWork, NOT_OUR_WORK_NOTE } = require('./rules');
 const alerts = require('./alerts');
 const { closeDoneAlerts } = require('./close-alerts');
 const { remindUndecidedBids } = require('./undecided-alert');
+const { syncContractAlerts } = require('./contracts');
+const { tradesOf } = require('./trades');
 const { shortDateET } = require('../admin-alert-names');
 const { hasAlignedAuth, hasStrictDmarcPass } = require('../email/inbox-hygiene');
 const { domainFromAddress } = require('../email/spam-blocker');
@@ -85,7 +87,7 @@ function isSpam(email) {
 const BID_COLUMNS = [
   'id', 'source', 'buyer_name', 'buyer_email', 'gc_or_agency', 'project_title', 'package_name', 'solicitation_number', 'location',
   'due_at', 'due_source_line', 'due_confirmed', 'job_walk_at', 'questions_due_at', 'status', 'decision_note',
-  'historical', 'needs_date_confirmation', 'first_email_id', 'gmail_thread_id', 'external_url', 'source_active', 'created_at', 'updated_at',
+  'historical', 'needs_date_confirmation', 'first_email_id', 'gmail_thread_id', 'external_url', 'source_active', 'trade_unclear', 'created_at', 'updated_at',
 ];
 
 // The columns the checklist adds to a bid.
@@ -196,11 +198,19 @@ async function findBid(trx, email, groupKey, groupBase = null, kind = null, temp
 // A later email in a thread that already belongs to a bid joins it even with no bid words ("Reminder: <project>",
 // a GC's follow-up). Our own mail and internal ops mail never do.
 const THREAD_JOIN_REASONS = new Set(['not_bid', 'provider_not_bid']);
-async function detectWithThread(email) {
+async function detectWithThread(email, historical) {
   const detected = detectBidEmail(email);
-  if (detected.bid || !THREAD_JOIN_REASONS.has(detected.reason) || !email.gmail_thread_id) return detected;
-  const inThread = await findBid(db, email, null);
-  return inThread ? { bid: true, source: inThread.source, kind: classifyKind(email), reason: 'thread' } : detected;
+  // An agency's notice whose title names neither our work nor plainly another trade may hold pest work: it is listed as
+  // Check. Old mail is not looked through again.
+  if (detected.reason === 'outside_trade' && !historical && !tradesOf(parseBidEmail(email)).includes('other')) {
+    return { bid: true, source: 'gov_email', unclear: true, reason: 'matched' };
+  }
+  if (detected.bid || !THREAD_JOIN_REASONS.has(detected.reason)) return detected;
+  // An agency's own number in the subject names the bid from any thread ("Reminder: PR31-04", "due tomorrow").
+  const { template, group_key: numberKey } = parseBidEmail(email);
+  const kind = classifyKind(email);
+  const saved = await findBid(db, email, template ? null : numberKey, null, kind);
+  return saved ? { bid: true, source: saved.source, kind, reason: 'thread' } : detected;
 }
 
 // A date read from a provider's fixed template counts as confirmed when the bid is first
@@ -214,13 +224,15 @@ function autoConfirmsDate(parsed, kind, historical) {
 
 async function ingestEmail(rawEmail, { historical = false, manual = false } = {}) {
   const email = withProviderCheck(rawEmail);
-  // A person marking an email by hand is already looking at it, and the backfill files history: no bell for either.
-  const quiet = manual || historical;
   if (!manual && isSpam(email)) return { skipped: 'spam' };
-  const detected = manual ? { bid: true, source: 'manual' } : await detectWithThread(email);
+  const detected = manual ? { bid: true, source: 'manual' } : await detectWithThread(email, historical);
   if (!detected.bid) return { skipped: detected.reason };
   const parsed = parseBidEmail(email);
   const kind = detected.reason === 'thread' ? detected.kind : parsed.kind;
+  // A person marking an email by hand is already looking at it, and the backfill files history: no bell for either.
+  const quiet = manual || historical;
+  // Nor for a new Check bid. Mail joining a saved bid goes by that bid, not by its own title (undecidedCheck).
+  const quietNew = quiet || detected.unclear;
 
   // Filing commits on its own. The notification is delivered after the commit (deliverOwedAlert), and an owed one
   // that fails is retried by every tick, so a bell outage never loses the bid record.
@@ -268,6 +280,7 @@ async function ingestEmail(rawEmail, { historical = false, manual = false } = {}
       && notOurWork([parsed.project_title, parsed.package_name].filter(Boolean).join(' ') || email.subject);
     const [bid] = await trx('bid_opportunities').insert({
       source: detected.source,
+      trade_unclear: detected.unclear,
       buyer_name: parsed.buyer_name,
       buyer_email: parsed.buyer_email,
       gc_or_agency: parsed.gc_or_agency,
@@ -288,7 +301,7 @@ async function ingestEmail(rawEmail, { historical = false, manual = false } = {}
       gmail_thread_id: email.gmail_thread_id || null,
       group_key: parsed.group_key,
     }).returning(BID_COLUMNS);
-    const alertKind = quiet || declined ? null : 'new';
+    const alertKind = quietNew || declined ? null : 'new';
     const [link] = await trx('bid_opportunity_emails')
       .insert({ bid_id: bid.id, email_id: email.id, kind, received_at: email.received_at, alert_kind: alertKind })
       .returning(['id']);
@@ -308,21 +321,23 @@ async function ingestEmail(rawEmail, { historical = false, manual = false } = {}
 
 // ---------- owed notifications ----------
 
+const undecidedCheck = (bid) => bid.trade_unclear && bid.status === 'new';
+
 /**
  * Rings the notification owed for one filed email, at most once. A bid that is no longer open (decided while the
  * bell was down) or was filed as history is marked delivered without ringing.
  */
 async function deliverOwedAlert(linkId) {
   return db.transaction(async (trx) => {
-    const link = await trx('bid_opportunity_emails').where({ id: linkId }).forUpdate().first();
-    if (!link || !link.alert_kind || link.alerted_at) return false;
+    const link = await trx('bid_opportunity_emails').where({ id: linkId }).whereNotNull('alert_kind').whereNull('alerted_at').forUpdate().first();
+    if (!link) return false;
     const bid = await trx('bid_opportunities').where({ id: link.bid_id }).forUpdate().first();
     const row = await trx('emails').where({ id: link.email_id })
       .first(['id', 'subject', 'from_name', 'from_address', 'classification', 'label_ids', 'authentication_results']);
     const email = row ? withProviderCheck(row) : null;
     // Moot: the bid is gone, history or closed, or the bell's own job is already done (a new-bid bell after the
-    // decision; an addendum bell after the date was confirmed).
-    const moot = !bid || bid.historical || !OPEN_STATUSES.includes(bid.status) || !email || isSpam(email)
+    // decision; an addendum bell after the date was confirmed). A Check bid rings nothing until it is marked Bid.
+    const moot = !bid || bid.historical || undecidedCheck(bid) || !OPEN_STATUSES.includes(bid.status) || !email || isSpam(email)
       || (link.alert_kind === 'new' && bid.status !== 'new')
       || (link.alert_kind === 'addendum' && !bid.needs_date_confirmation);
     if (!moot) {
@@ -485,13 +500,14 @@ async function runBidDeskTick({ now = new Date(), limit = BATCH_LIMIT } = {}) {
   result.reminders = await sendDueReminders({ now });
   result.autoClosed = await closeLapsedBids({ now });
   result.undecided = await remindUndecidedBids({ now });
+  result.contracts = await syncContractAlerts({ now });
   return result;
 }
 
 // ---------- reminders ----------
 
 /**
- * One reminder per bid per window, only for a confirmed due date on an open, non-historical bid. A 14-day window comes
+ * One reminder per bid per window, on an open, non-historical bid whose due date is confirmed or that is marked Bid. A 14-day window comes
  * before the 7-day one, and the questions and job-walk dates get their own reminders (sendDateReminders).
  */
 async function sendDueReminders({ now = new Date() } = {}) {
@@ -499,8 +515,10 @@ async function sendDueReminders({ now = new Date() } = {}) {
   const sevenDays = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
   const twoDays = new Date(now.getTime() + 2 * 24 * 60 * 60 * 1000);
   const candidates = await db('bid_opportunities')
-    // A date waiting on an addendum check is not reminded until it is confirmed again.
-    .where({ due_confirmed: true, historical: false, needs_date_confirmation: false })
+    .where({ historical: false })
+    .whereNot((q) => q.where({ trade_unclear: true, status: 'new' }))
+    // A date not confirmed, or waiting on an addendum check, reminds only a bid marked Bid (rules.reminderDue).
+    .where((q) => q.where({ due_confirmed: true, needs_date_confirmation: false }).orWhere({ status: 'bid' }))
     // A notice closed on SAM.gov never reminds (email bids have no source_active, NULL).
     .whereRaw('source_active IS DISTINCT FROM false')
     .whereIn('status', ['new', 'bid'])
@@ -554,6 +572,7 @@ async function sendDateReminders({ now = new Date() } = {}) {
   const window = (column, stamp) => (q) => q.whereNull(stamp).where(column, '>', now).where(column, '<=', twoDays);
   const candidates = await db('bid_opportunities')
     .where({ historical: false, needs_date_confirmation: false })
+    .whereNot((q) => q.where({ trade_unclear: true, status: 'new' }))
     .whereRaw('source_active IS DISTINCT FROM false')
     .whereIn('status', ['new', 'bid'])
     // A questions date is typed (confirmed); a job-walk date needs the operator's confirmation.
@@ -599,10 +618,11 @@ async function closeLapsedBids({ now = new Date() } = {}) {
   const flaggedBefore = new Date(now.getTime() - LAPSED_FLAGGED_AFTER_MS);
   // The same rule as lapsedBid, so rows it would refuse cannot fill the limit.
   const candidates = await db('bid_opportunities')
-    .where({ status: 'new' }).whereNull('submitted_at').whereNotNull('due_at')
+    .where({ status: 'new' }).whereNull('submitted_at')
     .where((q) => q.whereNull('decision_note').orWhereRaw('decision_note NOT LIKE ?', [`${AUTO_CLOSE_NOTE}%`]))
     .where((q) => q.where((w) => w.where('needs_date_confirmation', false).where('due_at', '<', lapsedBefore))
-      .orWhere('due_at', '<', flaggedBefore))
+      .orWhere('due_at', '<', flaggedBefore)
+      .orWhere((w) => w.where('trade_unclear', true).whereNull('due_at').where('created_at', '<', new Date(now.getTime() - UNCLEAR_AFTER_MS))))
     .orderBy('due_at').limit(REMINDER_LIMIT).select('id');
   let closed = 0;
   for (const { id } of candidates) {
@@ -613,7 +633,7 @@ async function closeLapsedBids({ now = new Date() } = {}) {
         const after = {
           ...before,
           status: 'no_bid',
-          decision_note: `${AUTO_CLOSE_NOTE}: the due date (${shortDateET(before.due_at)}) passed with no decision.`,
+          decision_note: `${AUTO_CLOSE_NOTE}: ${before.due_at ? `the due date (${shortDateET(before.due_at)}) passed` : '14 days passed'} with no decision.`,
         };
         // clock_timestamp(), not now(): the version the page fences a date save on must move.
         await trx('bid_opportunities').where({ id }).update({
@@ -711,5 +731,5 @@ async function markEmailAsBid(emailId) {
 }
 
 module.exports = {
-  ingestEmail, runBidDeskTick, sendDueReminders, sendDateReminders, closeLapsedBids, deliverOwedAlerts, deliverOwedBidAlert, runBackfill, markEmailAsBid, BID_COLUMNS, BID_CHECKLIST_COLUMNS, columnsFor, EMAIL_COLUMNS, WATERMARK_KEY,
+  ingestEmail, runBidDeskTick, sendDueReminders, sendDateReminders, closeLapsedBids, deliverOwedAlerts, deliverOwedBidAlert, runBackfill, markEmailAsBid, NOT_SPAM_SQL, BID_COLUMNS, BID_CHECKLIST_COLUMNS, columnsFor, EMAIL_COLUMNS, WATERMARK_KEY,
 };

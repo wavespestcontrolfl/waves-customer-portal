@@ -27,7 +27,7 @@ const { quickMoveShiftsPlan } = require('./lawn-rounds');
 const { renderSmsTemplate } = require('./sms-template-renderer');
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { isRealProviderSend } = require('./sms-auto-send');
-const { buildRescheduleLink } = require('./reschedule-link');
+const { buildRescheduleLink, previewLink } = require('./reschedule-link');
 const weatherForecast = require('./weather-forecast');
 const { getDailyRainOutlook, getHourlyRainOutlook, forecastLinkForZip } = weatherForecast;
 const { etParts, etDateString, deriveWindowEnd, dateOnlyString, addETDays } = require('../utils/datetime-et');
@@ -156,12 +156,15 @@ function formatQuickMoveServiceLabel(serviceType) {
 
 // Single link-clause helper across every concise Quick Move template so a
 // missing URL never prints a dangling label (Fable 5.2 blocker #2).
-function buildMoveLinkClause({ reasonCode, rescheduleUrl, dayOnly = false } = {}) {
+// `dayLink`: the page that lists the whole day, in a text about several stops (aboutStops). It takes the place of the first
+// stop's own link; when that stop cannot be changed online, the reminders' line for the same page follows the reply line.
+function buildMoveLinkClause({ reasonCode, rescheduleUrl, dayOnly = false, dayLink = null } = {}) {
   const gateAccessClause = reasonCode === 'gate_locked' ? GATE_ACCESS_CLAUSE : '';
   if (rescheduleUrl) {
-    return `${gateAccessClause} ${dayOnly ? 'Change day' : 'Change time'}: ${rescheduleUrl}`;
+    return `${gateAccessClause} ${dayOnly ? 'Change day' : 'Change time'}: ${dayLink || rescheduleUrl}`;
   }
-  return `${gateAccessClause} ${dayOnly ? 'Need another day? Reply here.' : 'Need another time? Reply here.'}`;
+  const pageLine = ` ${require('./appointment-link').smsLineFor(dayLink)}`.trimEnd();
+  return `${gateAccessClause} ${dayOnly ? 'Need another day? Reply here.' : 'Need another time? Reply here.'}${pageLine}`;
 }
 
 function customLinkClause(rescheduleUrl) {
@@ -270,14 +273,14 @@ async function measureWorstLinkVariant(renderWithUrl, url) {
 // Concise moved-SMS single render path (rain_out_moved_v4) — sendMovedSms and
 // commit()'s pre-move note cap both call THIS, so the body the cap measures
 // matches the body that sends.
-async function renderV3MovedBody({ firstName, serviceType, date, window, reasonClause, reasonCode, rescheduleUrl, serviceId, templateBody = null }) {
+async function renderV3MovedBody({ firstName, serviceType, date, window, reasonClause, reasonCode, rescheduleUrl, serviceId, templateBody = null, dayText }) {
   const { REQUIRED_TEMPLATE_PLACEHOLDERS } = require('../routes/admin-sms-templates');
   return renderSmsTemplate(MOVED_TEMPLATE_KEY, {
     first_name: firstName || 'there',
     service_type: formatQuickMoveServiceLabel(serviceType),
-    new_option: customerArrivalOption(date, window),
+    new_option: customerArrivalOption(date, window, dayText),
     reason_clause: reasonClause != null ? reasonClause : composeReasonClause({ reasonCode }),
-    link_clause: buildMoveLinkClause({ reasonCode, rescheduleUrl, dayOnly: false }),
+    link_clause: buildMoveLinkClause({ reasonCode, rescheduleUrl, dayOnly: false, dayLink: dayText?.link }),
   }, { workflow: 'tech_rain_out', entity_type: 'scheduled_service', entity_id: serviceId }, {
     noVariants: true,
     requiredVars: REQUIRED_TEMPLATE_PLACEHOLDERS[MOVED_TEMPLATE_KEY],
@@ -314,6 +317,7 @@ async function renderPresetMovedNotice({ service, reasonCode, target, note, resc
     serviceType: service.service_type,
     date: target.date,
     window: LONGEST_ARRIVAL_WINDOW,
+    dayText: service.dayText,
     reasonClause: composeReasonClause({ reasonCode }),
     reasonCode,
     rescheduleUrl,
@@ -382,11 +386,29 @@ function customBodySendBlocked(body) {
  * reason whose rung is uncapped (v3 gate dark) answers `uncapped` so the
  * sheet shows no counter rather than a wrong one.
  */
-async function previewMovedSms({ serviceId, reasonCode, customMessage, target }) {
+// The one text about several stops of a customer's day (customer-day-move.js) names their number and the first arrival, and
+// links the page that lists them. That link rides on the visit's own record as `dayText`, never on the target: a request
+// fills the target in. `dayText`: { ids: the stops the text stands for, link }; left out, the text is only measured.
+function aboutStops(service, stops, dayText) {
+  if (!(stops > 1)) return service;
+  return { ...service, service_type: require('./service-phrase').countedServices(stops), dayText: dayText || { link: previewLink() } };
+}
+
+// Is the moved text the one that carries that number and that link? The older texts behind it (gate off, no row) have no place
+// for the link, and either may be edited out of a text.
+async function movedTextLinksDay() {
+  const snap = await v3TemplateSnapshot();
+  if (!snap || snap.state === 'absent') return false;
+  const dayRow = await db('sms_templates').where({ template_key: DAY_MOVED_TEMPLATE_KEY }).first('body');
+  return [snap.body, dayRow?.body].filter(Boolean).every((body) => ['{service_type}', '{link_clause}'].every((part) => body.includes(part)));
+}
+
+// `stops`: how many stops that one text would be about.
+async function previewMovedSms({ serviceId, reasonCode, customMessage, target, stops }) {
   const isCustom = reasonCode === CUSTOM_REASON;
   if (!isValidReason(reasonCode)) return { ok: false, reason: 'bad_reason' };
-  const service = await loadServiceWithCustomer(serviceId);
-  if (!service) return { ok: false, reason: 'not_found' };
+  const loaded = await loadServiceWithCustomer(serviceId);
+  if (!loaded) return { ok: false, reason: 'not_found' };
   if (!target?.date || !target.window?.start) return { ok: false, reason: 'bad_target' };
   // Count the message the commit path embeds: sanitizeCustomerNote
   // collapses whitespace runs, and a blank Custom box falls back to
@@ -400,7 +422,7 @@ async function previewMovedSms({ serviceId, reasonCode, customMessage, target })
   // preference — but read-only: a fresh-code-length placeholder where a
   // mint would happen.
   const built = await buildRescheduleLink(serviceId, {
-    customerId: service.cust_id || service.customer_id,
+    customerId: loaded.cust_id || loaded.customer_id,
     reuseExisting: true,
     previewOnly: true,
     assumeConfirmed: true,
@@ -410,7 +432,8 @@ async function previewMovedSms({ serviceId, reasonCode, customMessage, target })
   // the move on the same condition (preMoveRescheduleUrl), so the counter
   // hides rather than lies, exactly as the snapshot read below does.
   if (built.failed) return { ok: false, reason: 'note_cap_unavailable' };
-  const effectiveTarget = bookedTarget(service, target, dateOnlyString(service.scheduled_date));
+  const service = aboutStops(loaded, stops);
+  const effectiveTarget = bookedTarget(loaded, target, dateOnlyString(loaded.scheduled_date));
   const { url } = built;
   const dayOnlyPreview = await previewDayOnlyNotice({
     isCustom, message, service, reasonCode, target: effectiveTarget, url, serviceId,
@@ -491,7 +514,7 @@ async function previewDayOnlyNotice({ isCustom, message, service, reasonCode, ta
   const maskedUrl = effectiveUrl ? placeholderOfLength(effectiveUrl) : null;
   const raw = await renderDayRainBody({
     firstName: service.first_name, serviceType: service.service_type, date: target.date,
-    reasonClause: composeReasonClause({ reasonCode }), reasonCode, rescheduleUrl: maskedUrl, serviceId,
+    reasonClause: composeReasonClause({ reasonCode }), reasonCode, rescheduleUrl: maskedUrl, serviceId, dayText: service.dayText,
   });
   if (!raw) return null;
   const seg = measureAsSent(raw);
@@ -542,7 +565,7 @@ async function buildMovedSmsPreviewBody({ isCustom, service, reasonCode, target,
 async function renderPresetPreviewBody({ service, reasonCode, target, projectedWindow, message, maskedUrl, templateBody }) {
   const rendered = await renderV3MovedBody({
     firstName: service.first_name, serviceType: service.service_type, date: target.date, window: projectedWindow,
-    reasonClause: composeReasonClause({ reasonCode }), reasonCode, rescheduleUrl: maskedUrl, serviceId: service.id, templateBody,
+    reasonClause: composeReasonClause({ reasonCode }), reasonCode, rescheduleUrl: maskedUrl, serviceId: service.id, templateBody, dayText: service.dayText,
   });
   return rendered ? withTeamNote(rendered, message) : null;
 }
@@ -874,8 +897,9 @@ function customerArrivalLabel(window) {
   return range ? formatSmsTimeRange(range) : displayWindow(window);
 }
 
-function customerArrivalOption(dateStr, window) {
-  const label = customerArrivalLabel(window);
+function customerArrivalOption(dateStr, window, dayText) {
+  // dayText: a text about several stops of one day (aboutStops), in the day reminders' words.
+  const label = `${dayText ? 'first arrival ' : ''}${customerArrivalLabel(window) || ''}`;
   return label ? `${displayDate(dateStr)}, ${label}` : displayDate(dateStr);
 }
 
@@ -888,7 +912,8 @@ async function rainMoveDayOnly({ job, customer, chosen, customerNote, isCustom, 
   const { parseETDateTime } = require('../utils/datetime-et');
   const newStartAt = parseETDateTime(`${String(chosen.date)}T${String(chosen.window.start).slice(0, 5)}`);
   return require('./day-only-move-notice').moveNoticeDayOnly({
-    serviceId: job.id, customerId: customer.id, newStartAt, oldDate: job.scheduled_date, newDate: String(chosen.date),
+    // dayText: every stop the text stands for must be one whose hour may wait for the day before.
+    serviceId: job.id, ids: job.dayText?.ids, customerId: customer.id, newStartAt, oldDate: job.scheduled_date, newDate: String(chosen.date),
     projectedStaffMove,
     ...(now ? { now } : {}),
   });
@@ -915,6 +940,7 @@ async function dayRainRung({ skip, job, customer, chosen, customerNote, isCustom
   if (skip || !(await rainMoveDayOnly({ job, customer, chosen, customerNote, isCustom, now }))) return none;
   const body = await renderDayRainBody({
     firstName: customer.first_name, serviceType: job.service_type, date: chosen.date, reasonClause, reasonCode, rescheduleUrl, serviceId,
+    dayText: job.dayText,
   });
   if (!body) return none;
   return { body, sendArgs: { promisedWindowUnknown: true }, metadata: require('./day-only-move-notice').dayMoveMeta(chosenSlotMs(chosen)) };
@@ -922,13 +948,13 @@ async function dayRainRung({ skip, job, customer, chosen, customerNote, isCustom
 
 // The concise day-only Quick Move text (rain_out_moved_day_v2): v4's shape
 // with the day in {new_option}, the day-before window note, and Change day.
-async function renderDayRainBody({ firstName, serviceType, date, reasonClause, reasonCode, rescheduleUrl, serviceId }) {
+async function renderDayRainBody({ firstName, serviceType, date, reasonClause, reasonCode, rescheduleUrl, serviceId, dayText }) {
   return require('./day-only-move-notice').renderDayRow(DAY_MOVED_TEMPLATE_KEY, {
     first_name: firstName || 'there',
     service_type: formatQuickMoveServiceLabel(serviceType),
     new_option: displayDate(date),
     reason_clause: reasonClause != null ? reasonClause : composeReasonClause({ reasonCode }),
-    link_clause: buildMoveLinkClause({ reasonCode, rescheduleUrl, dayOnly: true }),
+    link_clause: buildMoveLinkClause({ reasonCode, rescheduleUrl, dayOnly: true, dayLink: dayText?.link }),
   }, { workflow: 'tech_rain_out', entity_type: 'scheduled_service', entity_id: serviceId }, { noVariants: true });
 }
 
@@ -1604,7 +1630,7 @@ function routeLandings({ service, route, target }) {
 // own stored length, as the mover judges it. A member of a visit group is not judged. A row's windowEnd
 // is null for a stop with no stored end. Advisory: a read that fails is logged and gives {}, and the sheet
 // opens as before.
-async function routeShiftRows(service, route, { office = false } = {}) {
+async function routeShiftRows(service, route, { office = false, landingsFor = routeLandings } = {}) {
   const none = () => ({});
   // No other stop on the route (a visit with no technician has none, remainingRouteJobs): nothing to read.
   if (!route.length) return none;
@@ -1622,9 +1648,9 @@ async function routeShiftRows(service, route, { office = false } = {}) {
     const blockOf = office ? 'rowBlockMinutes' : 'shiftBlockMinutes';
     return (target) => {
       try {
-        const { targetDate, isSameDay, windows } = routeLandings({ service, route, target });
+        const { targetDate, isSameDay, windows, pushes = isSameDay } = landingsFor({ service, route, target });
         const shift = isOffDay(workDays, targetDate) ? null : shiftOf(service.technician_id, targetDate);
-        const outside = route.map((job, i) => shiftLanding(job, windows[i], isSameDay, targetDate))
+        const outside = route.map((job, i) => shiftLanding(job, windows[i], pushes, targetDate))
           .filter((window, i) => window && !shiftHoldsBlock(shift, route[i], window, blockOf));
         return outside.length ? { routeShiftConflicts: outside.map((w) => ({ windowStart: w.start, windowEnd: w.end })) } : {};
       } catch (err) {
@@ -1674,7 +1700,7 @@ async function checkTarget({ serviceId, target, caller = null, reasonCode = null
     // occupied span, not just its start — a sibling can land on the row the
     // anchor has not vacated yet.
     .first('id', 'technician_id', 'scheduled_date', 'window_start', 'window_end',
-      'estimated_duration_minutes', 'route_order', 'is_recurring');
+      'estimated_duration_minutes', 'route_order', 'is_recurring', 'customer_id');
   if (!service) return { ok: false, reason: 'not_found' };
   // Route siblings flagged (not excluded) so one response serves both
   // scopes — the sheet filters by its live scope toggle without refetching.
@@ -1711,9 +1737,12 @@ async function checkTarget({ serviceId, target, caller = null, reasonCode = null
   // the commit books (bookedTarget: a recurring visit's day move lands on the hour), as commit() reads it.
   const booked = bookedTarget(service, { date: targetDate, window: target.window }, dateOnlyString(service.scheduled_date) || etDateString());
   const [shiftWarning] = await pickedShiftLines([movedShiftAsk(service, targetDate, booked.window)], caller);
+  const picked = { ...target };
+  await require('./customer-day-move').addToSheet(service, [picked], { caller, occupancy, office: true, wholeDay: true });
   return {
     ok: true, conflicts, routeConflicts, ...(shiftWarning ? { shiftWarning } : {}),
     ...(await routeShiftRows(service, route, { office: true }))(target),
+    customerDay: picked.customerDay,
   };
 }
 
@@ -1965,7 +1994,7 @@ async function badPairWarningsForSlots(parsed, caller) {
  * the dispatch board). The office's commit does not obey the technician's shift
  * hours, so only a sheet that commits as someone else is held to them.
  */
-async function getOptions(serviceId, { caller = null, reasonCode, initiatedBy = 'tech' } = {}) {
+async function getOptions(serviceId, { caller = null, reasonCode, initiatedBy = 'tech', wholeDay } = {}) {
   const service = await loadServiceWithCustomer(serviceId);
   if (!service) return { ok: false, reason: 'not_found' };
 
@@ -2080,16 +2109,16 @@ async function getOptions(serviceId, { caller = null, reasonCode, initiatedBy = 
   }
   // GATE_TECH_SHIFT_HOURS: the stops a rest-of-route move would land outside the shift (routeShiftRows).
   const shiftRows = await routeShiftRows(service, route, { office: initiatedBy === 'admin' });
+  const withRoute = ({ date, window }) => ({
+    routeConflicts: routeScopeConflicts({ occupancy, serviceId, service, route, target: { date, window } }), ...shiftRows({ date, window }),
+  });
   for (const opt of sameDay) {
     opt.conflicts = conflictsForTarget(occupancy, serviceId, opt.date, opt.window, {
       routeSiblingIds, technicianId: service.technician_id,
     });
     // What the shifted rest-of-route would land on — shown only while the
     // sheet's scope toggle is on "rest of route".
-    opt.routeConflicts = routeScopeConflicts({
-      occupancy, serviceId, service, route, target: { date: opt.date, window: opt.window },
-    });
-    Object.assign(opt, shiftRows({ date: opt.date, window: opt.window }));
+    Object.assign(opt, withRoute(opt));
   }
 
   // Day options need the route-scope probe too (codex #3375 P1): the
@@ -2101,12 +2130,11 @@ async function getOptions(serviceId, { caller = null, reasonCode, initiatedBy = 
   // early stops, then SLOT_TAKENs on the sibling. Probed concurrently:
   // one batch per option instead of days × route round-trips.
   for (const opt of days) {
-    opt.routeConflicts = routeScopeConflicts({
-      occupancy, serviceId, service, route, target: { date: opt.date, window: opt.window },
-    });
-    Object.assign(opt, shiftRows({ date: opt.date, window: opt.window }));
+    Object.assign(opt, withRoute(opt));
   }
   await tellOfferedShiftLines(service, [...sameDay, ...days], { initiatedBy, caller });
+  // "All of this customer's stops" (GATE_QUICKMOVE_CUSTOMER_DAY).
+  const customerDay = await require('./customer-day-move').addToSheet(service, [...sameDay, ...days], { caller, occupancy, office: initiatedBy === 'admin', wholeDay });
 
   // Custom-reason availability for the sheet: the option renders only when
   // the gate is on AND the template row is live — a missing/disabled row
@@ -2144,7 +2172,7 @@ async function getOptions(serviceId, { caller = null, reasonCode, initiatedBy = 
     },
     sameDay,
     days,
-    remainingRouteCount: route.length,
+    remainingRouteCount: route.length, customerDay,
     // Both sheets render the non-weather reason chips only when the gate is
     // on — the server is still the enforcer (commit() rejects the codes).
     extraReasonsEnabled: extraReasonsEnabled(),
@@ -2204,7 +2232,7 @@ function resolveMoveWeatherContext({ reasonCode, isSameDay, todayStr, sourceDate
 }
 
 async function deliverMovedSms({
-  renderOnly, customer, body, serviceId, chosen, dayRung, operatorInitiated, renderedKey, reasonCode, actorUserId, legacyRendered, notificationEventKey = null,
+  renderOnly, customer, body, serviceId, chosen, dayRung, operatorInitiated, renderedKey, reasonCode, actorUserId, legacyRendered, notificationEventKey = null, stamp, sendArgs,
 }) {
   const metadata = {
     original_message_type: renderedKey,
@@ -2213,6 +2241,7 @@ async function deliverMovedSms({
     ...(notificationEventKey ? { notificationEventKey } : {}),
     templateKey: legacyRendered ? 'rain_out_moved' : renderedKey,
     ...dayRung.metadata,
+    ...stamp({ body, dayOnly: Boolean(dayRung.body) }),
   };
   if (renderOnly) {
     return {
@@ -2236,7 +2265,7 @@ async function deliverMovedSms({
     appointmentId: String(serviceId),
     enforceMoveHold: true,
     ...renderedSlotArg(chosen),
-    ...dayRung.sendArgs,
+    ...dayRung.sendArgs, ...sendArgs,
     identityTrustLevel: 'phone_matches_customer',
     ...(operatorInitiated ? { operatorInitiated: true } : {}),
     metadata,
@@ -2247,10 +2276,13 @@ async function deliverMovedSms({
   if (!isRealProviderSend(result)) {
     return { sent: false, reason: result?.providerMessageId || 'send_suppressed' };
   }
-  return { sent: true };
+  return { sent: true, auditLogId: result.auditLogId };
 }
 
-async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, customerNote = null, actorUserId = null, forecastHealth = { degraded: false }, operatorInitiated = false, prebuiltSms = null, sourceDate = null, renderOnly = false, now = new Date(), notificationEventKey = null }) {
+// `day` (customer-day-move.js): its stamp records what each of several stops was told, its sendArgs go to the sender.
+const ONE_STOP_TEXT = { stamp: () => ({}), sendArgs: {} };
+
+async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, customerNote = null, actorUserId = null, forecastHealth = { degraded: false }, operatorInitiated = false, prebuiltSms = null, sourceDate = null, renderOnly = false, now = new Date(), notificationEventKey = null, day }) {
   if (!customer?.phone) return { sent: false, reason: 'no_phone' };
 
   const isCustom = reasonCode === CUSTOM_REASON;
@@ -2265,6 +2297,7 @@ async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, cust
   // variants against the cap before the move commits, so a revocation swap
   // below is safe in either direction; never re-derive that assumption
   // here. See resolveLandedMovedSms for the actual re-check.
+  const { stamp, sendArgs } = { ...ONE_STOP_TEXT, ...day };
   const rescheduleUrl = await resolveLandedMovedSms(prebuiltSms, serviceId, customer);
   // gate_locked carries the portal fix-it nudge ahead of the reschedule
   // clause on whichever rung renders — the customer must hear how to fix
@@ -2321,7 +2354,7 @@ async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, cust
   const sharedVars = {
     first_name: customer.first_name || 'there',
     service_type: formatQuickMoveServiceLabel(job.service_type),
-    new_option: customerArrivalOption(chosen.date, chosen.window),
+    new_option: customerArrivalOption(chosen.date, chosen.window, job.dayText),
   };
   // v2/legacy only — v3's link_clause replaces both (the page the link
   // opens carries the forecast, so a second weather.gov URL is redundant).
@@ -2430,7 +2463,7 @@ async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, cust
         reasonCode,
         rescheduleUrl,
         serviceId,
-        templateBody: prebuiltSms?.templateBody || null,
+        templateBody: prebuiltSms?.templateBody || null, dayText: job.dayText,
       });
       if (body) {
         renderedKey = MOVED_TEMPLATE_KEY;
@@ -2496,8 +2529,7 @@ async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, cust
     renderedKey,
     reasonCode,
     actorUserId,
-    legacyRendered,
-    notificationEventKey,
+    legacyRendered, notificationEventKey, stamp, sendArgs,
   });
 }
 
@@ -2518,7 +2550,9 @@ async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, cust
  *                                       | custom (needs GATE_QUICKMOVE_CUSTOM_REASON; single stop
  *                                       only; customerNote becomes the SMS's opening line and is
  *                                       required when notifying; assembled SMS capped at 2 segments)
- * @param {string} args.scope           'job' | 'route' (this job + the rest of today's route)
+ * @param {string} args.scope           'job' | 'route' (this job + the rest of today's route) | 'customer'
+ *                                       (all of this customer's stops that day: customer-day-move.js)
+ * @param {object[]} [args.shownStops]  scope 'customer': the stops the sheet showed ({ id, date, start })
  * @param {object} args.target          { date, window: {start, end} } — the ANCHOR books exactly
  *                                       this window (what the tech saw). On a same-day route push
  *                                       the siblings shift by the anchor's window delta so stop
@@ -2765,7 +2799,9 @@ function cardPins(approved, wantsSeriesShift) {
   };
 }
 
-async function commit({ serviceId, technicianId, reasonCode, scope, target, notifyCustomer = true, customerNote = null, actorUserId = null, initiatedBy = 'tech', operatorInitiated = false, requireAssignedTechnicianId = null, allowSeriesForAssignedTechnician = false, movesWholePlan, roadSpender = null, approved }) {
+const ONE_STOP_REASON_REFUSALS = { customer_noshow: 'noshow_route_scope', gate_locked: 'gate_route_scope' };
+
+async function commit({ serviceId, technicianId, reasonCode, scope, target, notifyCustomer = true, customerNote = null, actorUserId = null, initiatedBy = 'tech', operatorInitiated = false, requireAssignedTechnicianId = null, allowSeriesForAssignedTechnician = false, movesWholePlan, roadSpender = null, approved, shownStops, asShown = {} }) {
   const service = await loadServiceWithCustomer(serviceId);
   if (!service) return { ok: false, reason: 'not_found' };
   if (!isValidReason(reasonCode)) return { ok: false, reason: 'bad_reason' };
@@ -2774,6 +2810,10 @@ async function commit({ serviceId, technicianId, reasonCode, scope, target, noti
   const note = noteCheck.note;
   if (!target?.date || !target.window?.start || !target.window?.end) {
     return { ok: false, reason: 'bad_target' };
+  }
+  if (scope === 'customer') {
+    const who = { actorUserId, initiatedBy, operatorInitiated, requireAssignedTechnicianId, allowSeriesForAssignedTechnician };
+    return require('./customer-day-move').commitCustomerDay({ service, target, reasonCode, notifyCustomer, note, shownStops, movesWholePlan, roadSpender, ...who });
   }
   const todayStr = etDateString();
   // "Same day" compares against the ANCHOR's scheduled date (not the wall
@@ -2794,15 +2834,9 @@ async function commit({ serviceId, technicianId, reasonCode, scope, target, noti
   // each with a customer_noshow log row that counts toward the
   // missed-appointment outreach threshold (codex P1). The sheets hide the
   // scope toggle for this reason; the server is the enforcer.
-  if (reasonCode === 'customer_noshow' && scope === 'route') {
-    return { ok: false, reason: 'noshow_route_scope' };
-  }
   // Same one-customer logic for a locked gate: the SMS says "your gate",
-  // and only the anchor stop's property was inaccessible. The sheets hide
-  // the scope toggle for this reason; the server is the enforcer.
-  if (reasonCode === 'gate_locked' && scope === 'route') {
-    return { ok: false, reason: 'gate_route_scope' };
-  }
+  // and only the anchor stop's property was inaccessible.
+  if (scope === 'route' && ONE_STOP_REASON_REFUSALS[reasonCode]) return { ok: false, reason: ONE_STOP_REASON_REFUSALS[reasonCode] };
   // Custom reason: single stop only (route scope would fan one customer's
   // situation out to strangers) — commit()'s pre-move SMS prep otherwise
   // lives in prepareCustomRungSms (see its own header comment for the
@@ -3075,9 +3109,10 @@ async function commit({ serviceId, technicianId, reasonCode, scope, target, noti
             expectAnchor: {
               scheduled_date: job.scheduled_date, window_start: job.window_start,
               ...(requireAssignedTechnicianId ? { technician_id: requireAssignedTechnicianId } : {}),
-              ...pins.anchor,
+              // asShown: one stop of a customer's day (customer-day-move.js) moves only as the sheet showed it.
+              ...pins.anchor, ...asShown.slot,
             },
-            ...pins.series,
+            ...pins.series, ...asShown.guard,
           });
           shiftedOccurrences = Array.isArray(seriesResult?.rescheduledOccurrences)
             ? seriesResult.rescheduledOccurrences
@@ -3138,7 +3173,7 @@ async function commit({ serviceId, technicianId, reasonCode, scope, target, noti
           // rain-outs (requireAssignedTechnicianId null) pin no
           // technician.
           ...(requireAssignedTechnicianId ? { technician_id: requireAssignedTechnicianId } : {}),
-          ...pins.expect,
+          ...pins.expect, ...asShown.slot,
         };
         const moveResult = await SmartRebooker.reschedule(job.id, target.date, newWindow, reasonCode, initiatedBy, {
           allowLive: true,
@@ -3159,7 +3194,7 @@ async function commit({ serviceId, technicianId, reasonCode, scope, target, noti
           // by design) or the sheet asked for a single move.
           seriesPolicy: 'single',
           ...(Object.keys(casPin).length ? { expect: casPin } : {}),
-          ...pins.single,
+          ...pins.single, ...asShown.guard,
         });
         if (Array.isArray(moveResult?.warnings)) memberWarnings.push(...moveResult.warnings);
         coverMoved(moveResult, job);
@@ -3366,7 +3401,7 @@ async function commit({ serviceId, technicianId, reasonCode, scope, target, noti
     }
 
     results.push({
-      id: job.id, ok: true, newDate: target.date, newWindow, smsSent: sms.sent, smsReason: sms.sent ? null : sms.reason,
+      id: job.id, ok: true, replayed: seriesReplayed, newDate: target.date, newWindow, smsSent: sms.sent, smsReason: sms.sent ? null : sms.reason,
       // applySeriesMoveEffects already broadcast this stop's board update; a
       // caller that emits one per moved stop must skip it (no double emit).
       ...(shiftedOccurrences ? { boardBroadcastBySeriesEffects: true, seriesMoveId } : {}),
@@ -4001,6 +4036,8 @@ module.exports = {
   conflictsForTarget,
   // Shared helpers consumed by services/rain-out-batch.js (GATE_RAINOUT_BATCH_MOVER).
   sendMovedSms,
+  // Shared with services/customer-day-move.js (GATE_QUICKMOVE_CUSTOMER_DAY).
+  bookedTarget, routeShiftRows, prepareNoteRungSms, summarizeCommitResults, aboutStops, movedTextLinksDay,
   MOVABLE_STATUSES,
   PICK_TEMPLATE_KEY,
   preparePickText,

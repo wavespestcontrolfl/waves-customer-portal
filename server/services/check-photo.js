@@ -3,7 +3,8 @@
 // and is never stored or logged. Nothing is recorded here: the Check screen records the payment when both were read clearly.
 const db = require('../models/db');
 const MODELS = require('../config/models');
-const { monthBudget } = require('./llm/month-budget');
+const { dispatchWithFallback } = require('./llm/call');
+const budget = require('./llm-budget');
 
 const TABLE = 'check_photo_reads';
 const PHOTO = /^data:image\/jpeg;base64,([A-Za-z0-9+/]+={0,2})$/;
@@ -13,9 +14,16 @@ const PROBLEMS = {
   no_price: 'Reading checks is not set up yet. Type the check number.',
 };
 
-const budget = monthBudget({
-  table: TABLE, lock: 'check-photo-budget', capEnv: 'CHECK_PHOTO_MONTH_CAP_CENTS', capCents: 100,
-  promptTokens: 1500, pictureTokens: 3000, maxOutputTokens: 4096,
+// The most one read can cost: the prompt with one photo, and the longest answer.
+const MOST = { input: 4500, output: 4096 };
+
+/** Books `cents` on the read before its call is sent, under one lock, so reads together can't pass the month's limit ($1). */
+const book = (id, cents) => db.transaction(async (trx) => {
+  await trx.raw("SELECT pg_advisory_xact_lock(hashtext('check-photo-budget'))");
+  const { spent } = await trx(TABLE).where('updated_at', '>=', budget.monthStart()).sum({ spent: 'cost_cents' }).first();
+  if (Number(spent) + cents > budget.capCents('CHECK_PHOTO_MONTH_CAP_CENTS', 100)) return false;
+  await trx(TABLE).where({ id }).update({ cost_cents: trx.raw('cost_cents + ?', [cents]), updated_at: trx.fn.now() });
+  return true;
 });
 
 const text = { type: 'string' };
@@ -44,12 +52,32 @@ const faultIn = ({ json }) => (FIELDS.every((field) => typeof json?.[field] === 
 
 const refusal = (statusCode, message) => Object.assign(new Error(message), { statusCode });
 
+/** One read of `payload` for row `id`, each call booked before it goes and its real cost kept after. The answer, or null. */
+async function ask(id, payload) {
+  const policy = MODELS.TEXT_POLICIES.checkPhoto;
+  const booked = [];
+  const reserve = async (route) => {
+    const most = await budget.mostCents(route, MOST);
+    if (most == null) return 'no_price';
+    if (!(await book(id, most))) return 'month_cap';
+    booked.push({ route, most });
+    return null;
+  };
+  const problem = await reserve(policy.primary);
+  if (problem) throw refusal(409, PROBLEMS[problem]);
+  const answer = await dispatchWithFallback(policy, { ...payload, maxTokens: MOST.output },
+    { validate: faultIn, beforeFallback: async (route) => !(await reserve(route)), reserveFallbackBudget: true });
+  const spent = await budget.spentOn(budget.withUsage(booked, answer));
+  await db(TABLE).where({ id }).update({ cost_cents: db.raw('cost_cents + ?', [spent - booked.reduce((sum, { most }) => sum + most, 0)]) });
+  return answer.ok ? answer.json : null;
+}
+
 /** `photo` is a JPEG data URL. Resolves { number, amountCents }, each null when it was not read clearly. */
 async function readCheckPhoto({ invoiceId, technicianId, photo }) {
   const [, data] = (typeof photo === 'string' && photo.length <= MAX_PHOTO_CHARS && PHOTO.exec(photo)) || [];
   if (!data) throw refusal(400, 'That photo could not be used. Take it again.');
   const [{ id }] = await db(TABLE).insert({ invoice_id: invoiceId, technician_id: technicianId || null }).returning('id');
-  const read = await budget.ask(MODELS.TEXT_POLICIES.checkPhoto, id, {
+  const json = await ask(id, {
     laneId: 'check_photo',
     system: SYSTEM,
     text: 'Read this check.',
@@ -57,10 +85,8 @@ async function readCheckPhoto({ invoiceId, technicianId, photo }) {
     jsonMode: true,
     jsonSchema: SCHEMA,
     timeoutMs: 30000,
-  }, faultIn);
-  await db(TABLE).where({ id }).update({ cost_cents: db.raw('cost_cents + ?', [read.spent - read.booked]) });
-  if (PROBLEMS[read.problem]) throw refusal(409, PROBLEMS[read.problem]);
-  return read.json ? whatItSays(read.json) : { number: null, amountCents: null };
+  });
+  return json ? whatItSays(json) : { number: null, amountCents: null };
 }
 
 module.exports = { readCheckPhoto };

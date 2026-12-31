@@ -204,14 +204,13 @@ const DEFAULTS = Object.freeze({
   EMAIL_CLASSIFY: 'claude-opus-5-6',
   CALL_EXTRACTION_ANTHROPIC: 'claude-opus-4-8',
   VOICE_JUDGE: 'claude-opus-4-8',
-  // Newsletter writer + event-curation scoring (owner ruling 2026-09-27):
+  // Newsletter writer (owner ruling 2026-09-27):
   // Opus 5.5 at effort 'max' — Opus 5.5 defaults to 'medium', so the
   // newsletterWriter policy pins effort explicitly rather than relying on
   // the model's own default.
   NEWSLETTER: 'claude-opus-5-6',
   // Website content writers (owner 2026-10-24, "make them all claude opus
-  // 5.5"): blog-writer drafts (websiteContent policy), the Codex remediation
-  // fix on content PRs, and the content Managed Agent configs. The direct
+  // 5.5"): the Codex remediation fix on content PRs and the content Managed Agent configs. The direct
   // paths take effort from MODEL_ANTHROPIC_EFFORT; each Managed Agent keeps
   // the level it was registered with.
   CONTENT: 'claude-opus-5-6',
@@ -421,7 +420,7 @@ const CALL_EXTRACTION_ANTHROPIC = process.env.MODEL_CALL_EXTRACTION_ANTHROPIC ||
 // set deliberately.
 const VOICE_JUDGE = process.env.MODEL_VOICE_JUDGE || DEFAULTS.VOICE_JUDGE;
 
-// Newsletter writer + event-curation scoring (owner ruling 2026-09-27:
+// Newsletter writer (owner ruling 2026-09-27:
 // stop skipping the weekly issue — auto-curation was starving at 0-5
 // approved events/week). Own selector rather than riding FLAGSHIP/WORKHORSE
 // so this one lane can move to Opus 5.5 without affecting every other
@@ -570,8 +569,6 @@ const SMS_TONE_REWRITE = process.env.MODEL_SMS_TONE_REWRITE || DEFAULTS.SMS_TONE
 const SOCIAL_VIDEO_COPY = process.env.MODEL_SOCIAL_VIDEO_COPY || DEFAULTS.SOCIAL_VIDEO_COPY;
 
 // Path 1 overflow rebalance (owner 2026-12-01): follow OPENAI_BALANCED / OPENAI_FAST with per-lane env overrides.
-const OPENAI_EVENTS_INGEST    = process.env.MODEL_EVENTS_INGEST      || OPENAI_BALANCED;
-const OPENAI_EVENTS_EDITORIAL = process.env.MODEL_EVENTS_EDITORIAL   || OPENAI_BALANCED;
 const OPENAI_CSR_COACH        = process.env.MODEL_CSR_COACH          || OPENAI_BALANCED;
 const OPENAI_SMS_VERIFIER     = process.env.MODEL_SMS_VERIFIER       || OPENAI_BALANCED;
 const OPENAI_INTENT_COMPOSER  = process.env.MODEL_INTENT_COMPOSER    || OPENAI_BALANCED;
@@ -722,6 +719,10 @@ const ROUTES = Object.freeze({
   // fallback: only the Gemini leg of llm/call.js takes audio, and a miss
   // leaves the call without a sound note. Dark behind GATE_CALL_SOUND_CHECK.
   callSoundCheck: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_CALL_SOUND_CHECK }),
+  // Call move agent (owner 2026-12-29 "Claude Opus 5.6 is fine", with a second company checking it; call-move-agent.js).
+  // Each reader is a single leg on purpose: a fallback would let one company answer for both. No answer = a person looks.
+  callMoveReader: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: FLAGSHIP }),
+  callMoveSecondReader: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_BALANCED }),
   // Payday truck photo check (owner 2026-11-27, tech-truck-photo-check.js):
   // Gemini 4 Carbon primary; Claude VISION backs it up in TEXT_POLICIES.truckPhotoCheck.
   truckPhotoCheck: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_TRUCK_PHOTO_CHECK }),
@@ -1046,17 +1047,7 @@ const TEXT_POLICIES = Object.freeze({
     primary: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: NEWSLETTER, effort: 'max' }),
     fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_BALANCED }),
   }),
-  websiteContent: Object.freeze({
-    name: 'websiteContent',
-    // blog-writer's post drafts and idea lists (owner 2026-10-24: every
-    // website content writer on Opus 5.5). Same OpenAI backup as
-    // contentDraft, which keeps the non-website copy lanes.
-    primary: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: CONTENT }),
-    fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_BALANCED }),
-  }),
   // Path 1 overflow rebalance policies (owner 2026-12-01): OpenAI primary + Claude fallback.
-  eventsIngest: Object.freeze({ name: 'eventsIngest', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_EVENTS_INGEST }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: WORKHORSE }) }),
-  eventsEditorial: Object.freeze({ name: 'eventsEditorial', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_EVENTS_EDITORIAL }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: WORKHORSE }) }),
   csrCoach: Object.freeze({ name: 'csrCoach', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_CSR_COACH }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: FLAGSHIP }) }),
   smsVerifier: Object.freeze({ name: 'smsVerifier', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_SMS_VERIFIER }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: DEEP, effort: 'medium', deep: true }) }),
   intentComposer: Object.freeze({ name: 'intentComposer', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_INTENT_COMPOSER }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: DEEP, deep: true }) }),
@@ -1120,8 +1111,6 @@ module.exports = {
   CLOUDFLARE_CLEF,
   GEMINI_DECISION,
   OPENAI_SMS_DRAFT,
-  OPENAI_EVENTS_INGEST,
-  OPENAI_EVENTS_EDITORIAL,
   OPENAI_CSR_COACH,
   OPENAI_SMS_VERIFIER,
   OPENAI_INTENT_COMPOSER,

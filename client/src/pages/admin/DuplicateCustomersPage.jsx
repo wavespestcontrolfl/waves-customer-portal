@@ -8,11 +8,12 @@ import { TieToHome } from "../../components/admin/HomePeopleSection";
 import { Badge, Button, Card, CardBody, UiSurface, ActionFeedback, useConfirmDialog } from "../../components/ui";
 import { adminFetch as rawAdminFetch } from "../../lib/adminFetch";
 import { formatPhone } from "../../lib/formatPhone";
+import { requestReason } from "../../lib/requestReason";
 
 function api(path, options = {}) {
   return rawAdminFetch(path, options).then(async (res) => {
     const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.error || body.reason || `HTTP ${res.status}`);
+    if (!res.ok) throw new Error(requestReason(body.error || body.reason, res.status, options?.method));
     return body;
   });
 }
@@ -26,11 +27,11 @@ const TIER_LABEL = {
 
 const REASON_LABELS = {
   same_address_different_phone: "Same address, different phone",
-  same_address_phone_missing: "Same address — a phone number is missing",
-  same_address_phone_shared: "Same address and the same phone — not in the shared-phone list because a record is not marked active",
+  same_address_phone_missing: "Same address, a phone number is missing",
+  same_address_phone_shared: "Same address and the same phone. Not in the shared-phone list because a record is not marked active",
   same_name_different_phone: "Same name, different phone",
-  same_name_phone_missing: "Same name — a phone number is missing",
-  same_name_phone_shared: "Same name and the same phone — not in the shared-phone list because a record is not marked active",
+  same_name_phone_missing: "Same name, a phone number is missing",
+  same_name_phone_shared: "Same name and the same phone. Not in the shared-phone list because a record is not marked active",
   name_conflict: "Names differ",
   address_conflict: "Different addresses",
   address_unit_conflict: "Different units at the same address",
@@ -77,13 +78,13 @@ function carrySentence(status, customer, { past, shared = false }) {
   const phone = formatPhone(customer?.phone);
   if (status === "carried") {
     return past
-      ? `${name}’s number${phone ? ` ${phone}` : ""} is saved as a contact on the kept customer, so their next call finds this account. It is held from automated texts — it has not agreed to receive them.`
+      ? `${name}’s number${phone ? ` ${phone}` : ""} is saved as a contact on the kept customer, so their next call finds this account. It is held from automated texts: it has not agreed to receive them.`
       : `${name}’s phone number is saved as a contact on them.`;
   }
   if (status === "no_free_slot") {
     return past
-      ? `The kept customer has no free contact slot — add ${phone || "that phone number"} to them manually so ${name}’s next call finds this account.`
-      : `The kept customer has no free contact slot, so ${name}’s phone number will NOT be saved — add it by hand afterwards.`;
+      ? `The kept customer has no free contact slot. Add ${phone || "that phone number"} to them manually so ${name}’s next call finds this account.`
+      : `The kept customer has no free contact slot, so ${name}’s phone number will NOT be saved. Add it by hand afterwards.`;
   }
   if (status === "not_applicable" && shared) {
     return "They already share a phone number, so there is no number to save.";
@@ -100,7 +101,7 @@ function carrySentence(status, customer, { past, shared = false }) {
 function phoneCarryResult(carry, customer, { shared = false } = {}) {
   const sentence = carrySentence(carry?.status, customer, { past: true, shared });
   if (carry?.status === "no_free_slot") return { error: `Merged, but ${sentence.charAt(0).toLowerCase()}${sentence.slice(1)}`, sentence };
-  return { toast: sentence ? `Merged — ${sentence}` : "Merged", sentence };
+  return { toast: sentence ? `Merged. ${sentence}` : "Merged", sentence };
 }
 
 // Confirmation text for a same-address merge, driven by the pair's phone state
@@ -140,7 +141,7 @@ function sameNameConfirm(customer, winner, evidence, { keepAddress }) {
   if (!plan.hasOther) addressLine = plan.kept ? `${displayName(winner)} keeps ${plan.kept}.` : "";
   else if (plan.copied) addressLine = `${displayName(winner)} has no address on file, so ${plan.other} becomes their address.`;
   else if (keepAddress) addressLine = `${displayName(winner)} keeps ${plan.kept || "their current address"}, and ${plan.other} is saved as an additional property.`;
-  else addressLine = `${displayName(winner)} keeps ${plan.kept || "their current address"}. ${plan.other} is NOT saved — use Merge + keep address to save it.`;
+  else addressLine = `${displayName(winner)} keeps ${plan.kept || "their current address"}. ${plan.other} is NOT saved. Use Merge + keep address to save it.`;
   return `Merge ${displayName(customer)} into ${displayName(winner)}? ${base} All history moves to the kept customer. ${addressLine} ${carrySentence(evidence?.phone_carry?.status, customer, { past: false, shared: state === "shared_phone" })}`.replace(/\s+/g, " ").trim();
 }
 
@@ -408,9 +409,9 @@ export default function DuplicateCustomersPage() {
                           // unless the server says it was.
                           onResult: (res) => {
                             const carry = reviewOnly ? phoneCarryResult(res?.phoneCarry, customer, { shared: evidence?.phone_state === "shared_phone" }) : null;
-                            if (!res?.propertyLinked) setActionError(`Merged, but the address could NOT be saved as a property — add it to the kept customer manually.${carry?.error ? ` ${carry.error}` : ""}`);
+                            if (!res?.propertyLinked) setActionError(`Merged, but the address could NOT be saved as a property. Add it to the kept customer manually.${carry?.error ? ` ${carry.error}` : ""}`);
                             else if (carry?.error) setActionError(carry.error);
-                            else setToast(carry?.sentence ? `Merged — address saved as a property. ${carry.sentence}` : "Merged — address saved as a property");
+                            else setToast(carry?.sentence ? `Merged. Address saved as a property. ${carry.sentence}` : "Merged. Address saved as a property");
                           },
                         })}
                       >
@@ -540,7 +541,7 @@ export default function DuplicateCustomersPage() {
                             // the kept customer — report the partial outcome.
                             onResult: (res) => {
                               if (res?.skipped?.length) {
-                                setActionError(`Merge undone, but ${res.skipped.length} item(s) could not be restored automatically — details in the admin notification.`);
+                                setActionError(`Merge undone, but ${res.skipped.length} item(s) could not be restored automatically. Details are in the admin notification.`);
                               } else {
                                 setToast("Merge undone");
                               }

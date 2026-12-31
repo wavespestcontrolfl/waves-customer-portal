@@ -2,9 +2,11 @@
 // One AI read of a visit's pictures (GATE_VISIT_CAPTURE): a note in the technician's voice, the places found, and which
 // pictures are worth keeping. The technician sees all of it on Complete service before anything is saved.
 const MODELS = require('../../config/models');
+const { dispatchWithFallback } = require('../llm/call');
 const { customerCopyViolations } = require('../service-report/technician-report-copy');
 const { findBannedCustomerCopy } = require('../service-report/activity-indicators');
 const budget = require('./budget');
+const { spentOn, withUsage } = require('../llm-budget');
 
 const MAX_PLACES = 30;
 const MAX_STILLS = 8;
@@ -89,16 +91,28 @@ function tidy(answer, { work, aerial }) {
  * Resolves { result } or { problem }: 'month_cap' or 'no_price' (nothing was sent), or 'no_answer'. The cost goes on the row `id`.
  */
 async function readPictures({ id, work, pictures, spoken = [], past = [], aerial = null }) {
-  const { json, ...read } = await budget.ask(MODELS.TEXT_POLICIES.visitCapture, id, {
+  const booked = [];
+  const count = pictures.length + (aerial ? 1 : 0);
+  const reserve = async (route) => {
+    const most = await budget.mostFor(route, count);
+    if (!(await budget.book(id, most))) return false;
+    booked.push({ route, most });
+    return true;
+  };
+  const policy = MODELS.TEXT_POLICIES.visitCapture;
+  if (!(await reserve(policy.primary))) return { problem: (await budget.mostFor(policy.primary, count)) == null ? 'no_price' : 'month_cap', booked: 0, spent: 0 };
+  const answer = await dispatchWithFallback(policy, {
     laneId: 'visit_capture',
     system: SYSTEM,
     text: questionOf({ work, pictures, spoken, past, aerial }),
     images: [...(aerial ? [{ label: 'Aerial', data: aerial, mimeType: 'image/jpeg' }] : []), ...pictures.map((data, i) => ({ label: `Frame ${i + 1}`, data, mimeType: 'image/jpeg' }))],
     jsonMode: true,
     jsonSchema: schemaFor(work.slots || []),
+    maxTokens: budget.MAX_OUTPUT_TOKENS,
     timeoutMs: 150000,
-  }, (answer) => faultIn(answer.json, pictures.length));
-  return json ? { result: tidy(json, { work, aerial }), ...read } : read;
+  }, { validate: ({ json }) => faultIn(json, pictures.length), beforeFallback: reserve, reserveFallbackBudget: true });
+  const cost = { booked: booked.reduce((sum, call) => sum + call.most, 0), spent: await spentOn(withUsage(booked, answer)) };
+  return answer.ok ? { result: tidy(answer.json, { work, aerial }), ...cost } : { problem: 'no_answer', ...cost };
 }
 
 module.exports = { readPictures };

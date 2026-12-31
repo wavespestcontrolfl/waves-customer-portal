@@ -69,7 +69,11 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const tapSignAndSend = () => {
+const box = (key) => document.querySelector(`#create-project-wdo_inspection-${key}`);
+const fillBox = (key, value) => fireEvent.change(box(key), { target: { value } });
+const tapSignAndSend = ({ structures = 'Main home', couldNot = 'None' } = {}) => {
+  fillBox('structures_inspected', structures);
+  fillBox('inaccessible_areas', couldNot);
   fireEvent.click(screen.getByRole('button', { name: 'None visible' }));
   fireEvent.click(screen.getByRole('button', { name: 'Sign and send report' }));
 };
@@ -254,6 +258,40 @@ describe('what the sign step says and offers', () => {
     const question = (await popup()).textContent;
     expect(question).toContain('The invoice goes to ap@example.com, who pays for this service. The customer gets only the WDO report.');
     expect(question).not.toContain('The customer receives the invoice');
+  });
+});
+
+describe('blank boxes on a WDO report', () => {
+  const saves = () => hits('POST /admin/projects');
+
+  it('asks by name, and "Fill in" saves and sends nothing and opens the first blank box', async () => {
+    prepaid();
+    await openForm();
+    tapSignAndSend({ structures: ' ', couldNot: '' });
+    const question = (await popup()).textContent;
+    expect(question).toContain('"Structures inspected" is blank.');
+    expect(question).toContain('"Could not inspect" is blank. Type the places and why, or "None."');
+    await tapInPopup('Fill in');
+    await waitFor(() => expect(document.activeElement).toBe(box('structures_inspected')));
+    expect(saves()).toHaveLength(0);
+    expect(realSends(SEND)).toHaveLength(0);
+  });
+
+  it('names only the blank one, and "Send anyway" sends the report once', async () => {
+    prepaid();
+    await openForm();
+    tapSignAndSend({ couldNot: '' });
+    expect((await popup()).textContent).not.toContain('Structures inspected');
+    await tapInPopup('Send anyway');
+    await waitFor(() => expect(hits(CLOSE)).toHaveLength(1));
+    expect(realSends(SEND)).toHaveLength(1);
+  });
+
+  it('asks nothing when both are filled in', async () => {
+    prepaid();
+    await saveAndSign();
+    await waitFor(() => expect(hits(CLOSE)).toHaveLength(1));
+    expect(screen.queryByRole('dialog', { name: 'Confirmation' })).toBeNull();
   });
 });
 

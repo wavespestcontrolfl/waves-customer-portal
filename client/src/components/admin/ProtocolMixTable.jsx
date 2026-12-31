@@ -49,7 +49,7 @@ export function rowWarningInfo(row, products, productWarnings = true) {
     ...(Array.isArray(row?.calibrationWarnings) ? row.calibrationWarnings : []),
     fields?.reason,
     fields?.action,
-    missingCheck ? "Product check unavailable on this Job Card — verify spray check and label before mixing." : null,
+    missingCheck ? "Product check unavailable on this Job Card. Verify spray check and label before mixing." : null,
   ]
     .map((s) => String(s || "").trim())
     .filter(Boolean);

@@ -224,7 +224,7 @@ export function ActiveCodeRow({ row, homes = [], onRetire }) {
   const home = homes.length > 1 ? homes.find((h) => h.id === row.propertyId)?.label || "No home set" : null;
   const { busy, error, run } = useGuarded();
   const { ask, dialog } = useAdminDialogs();
-  const retire = () => run(() => onRetire(row), "Could not retire the code", () => ask("Retire this code?", { confirmLabel: "Retire" }));
+  const retire = () => run(() => onRetire(row), "Could not retire the code", () => ask("Retire this code? It stops showing on visits.", { confirmLabel: "Retire" }));
   return (
     <div className={cn(ROW, "flex items-center justify-between gap-2")}>
       <div className="min-w-0 flex-1">
@@ -253,7 +253,7 @@ export function FoundCodeCard({ row, visits, homes, onSave, onDismiss }) {
   const edit = (change) => { setTouched(true); setDraft(change); };
   const { busy, error, run } = useGuarded();
   const { ask, dialog } = useAdminDialogs();
-  const dismiss = () => run(() => onDismiss(row), "Could not dismiss the code", () => ask("Dismiss this code?", { confirmLabel: "Dismiss" }));
+  const dismiss = () => run(() => onDismiss(row), "Could not dismiss the code", () => ask("Dismiss this code? It won't be saved.", { confirmLabel: "Dismiss" }));
   const typed = draft.code.trim() || draft.instructions.trim();
   return (
     <div {...swipeHold(touched)} className={cn(ROW, "grid gap-4")}>

@@ -93,11 +93,11 @@ describe('Screen 1 — review', () => {
     expectEqualPair(screen.getByRole('button', { name: 'Keep my plan' }), screen.getByRole('button', { name: 'Continue' }));
   });
 
-  it('shows per-service checkboxes only with more than one family, and re-previews partial scope', async () => {
+  it('shows per-service switches only with more than one family, and re-previews partial scope', async () => {
     renderFlow();
     await openReview();
-    const lawn = screen.getByRole('checkbox', { name: /lawn care/i });
-    expect(screen.getByRole('checkbox', { name: /pest control/i })).toBeChecked();
+    const lawn = screen.getByRole('switch', { name: /lawn care/i });
+    expect(screen.getByRole('switch', { name: /pest control/i })).toBeChecked();
 
     api.cancelResolutionPreview.mockResolvedValue({
       kind: 'none', reasonCode: null, scope: ['pest_control'],
@@ -120,13 +120,13 @@ describe('Screen 1 — review', () => {
       kind: 'none', reasonCode: null, scope: ['pest_control'],
       impact: impact({ scopedSupported: false }),
     });
-    fireEvent.click(screen.getByRole('checkbox', { name: /lawn care/i }));
+    fireEvent.click(screen.getByRole('switch', { name: /lawn care/i }));
     expect(await screen.findByText(/we can't price a partial cancellation for this plan online/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
 
     // Back to whole account: the line clears and Continue re-enables.
     api.cancelResolutionPreview.mockResolvedValue({ kind: 'none', reasonCode: null, scope: [], impact: impact({ scopedSupported: false }) });
-    fireEvent.click(screen.getByRole('checkbox', { name: /lawn care/i }));
+    fireEvent.click(screen.getByRole('switch', { name: /lawn care/i }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled());
     expect(screen.queryByText(/partial cancellation for this plan online/i)).not.toBeInTheDocument();
   });
@@ -135,7 +135,7 @@ describe('Screen 1 — review', () => {
     api.cancelResolutionPreview.mockResolvedValue({ kind: 'none', reasonCode: null, scope: [], impact: impact({ families: [TWO_FAMILIES[0]] }) });
     renderFlow();
     await openReview();
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
   });
 
   it('routes the "instead" link to the existing request flow', async () => {
@@ -191,7 +191,7 @@ describe('Screen 2 — reason and resolution', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Lawn results' }));
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(await screen.findByRole('checkbox', { name: /lawn care/i }));
+    fireEvent.click(await screen.findByRole('switch', { name: /lawn care/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     expect(await names()).toEqual(['Price', 'Pest results', 'Service', 'Billing', 'Moving', 'Away', 'Not needed', 'Other']);
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
@@ -204,7 +204,7 @@ describe('Screen 2 — reason and resolution', () => {
     await openReview();
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Service' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'This was about safety, health or damage' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'This was about safety, health or damage' }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await waitFor(() => expect(api.cancelResolutionPreview).toHaveBeenLastCalledWith({ reason: 'service_experience', safety_complaint: true }));
   });
@@ -335,7 +335,7 @@ describe('Screen 2 — reason and resolution', () => {
       kind: 'none', reasonCode: null, scope: ['pest_control'],
       impact: impact({ tierAfter: 'Bronze', remaining: [{ key: 'lawn_care', label: 'Lawn Care', monthlyBefore: 89, monthlyAfter: 89 }] }),
     });
-    fireEvent.click(screen.getByRole('checkbox', { name: /lawn care/i }));
+    fireEvent.click(screen.getByRole('switch', { name: /lawn care/i }));
     await screen.findByRole('heading', { name: 'Review cancelling Pest Control' });
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await screen.findByRole('heading', { name: /why are you cancelling/i });
@@ -353,7 +353,7 @@ describe('Screen 2 — reason and resolution', () => {
       kind: 'none', reasonCode: null, scope: ['pest_control'],
       impact: impact({ remaining: [{ key: 'lawn_care', label: 'Lawn Care', monthlyBefore: 89, monthlyAfter: 89 }] }),
     });
-    fireEvent.click(screen.getByRole('checkbox', { name: /lawn care/i }));
+    fireEvent.click(screen.getByRole('switch', { name: /lawn care/i }));
     await screen.findByRole('heading', { name: 'Review cancelling Pest Control' });
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await screen.findByRole('heading', { name: /why are you cancelling/i });
@@ -411,7 +411,7 @@ describe('Screen 2 — reason and resolution', () => {
       .mockImplementationOnce(() => new Promise((r) => { resolveFirst = r; }))
       .mockImplementationOnce(() => new Promise((r) => { resolveSecond = r; }));
 
-    const lawn = screen.getByRole('checkbox', { name: /lawn care/i });
+    const lawn = screen.getByRole('switch', { name: /lawn care/i });
     fireEvent.click(lawn); // request 1 (slow)
     fireEvent.click(lawn); // request 2 (fast)
 

@@ -28,8 +28,8 @@ const GENERIC_NAMES = new Set(['index.js', 'index.jsx', 'index.cjs', 'index.mjs'
 const DEFAULT_MAX_SERVER_SUITES = 40;
 const DEFAULT_MAX_CLIENT_SUITES = 40;
 const DEFAULT_VITEST_MAX_WORKERS = 1;
-// A GitHub runner is not shared: three workers, and the 15 s limit tests.yml uses for cold loads.
-const CI_JEST_ARGS = ['--ci', '--maxWorkers=3', '--testTimeout=15000'];
+// A GitHub runner is not shared: three workers.
+const CI_JEST_ARGS = ['--ci', '--maxWorkers=3'];
 const CLIENT_TEST_SETUP = 'client/src/test-setup.js'; // Vitest loads it before every test file
 const RELATIVE_IMPORT = /(?:from\s*|import\s*\(\s*|import\s+|vi\.(?:mock|importActual)\(\s*|require\(\s*)['"](\.{1,2}\/[^'"]+)['"]/g;
 const RESOLVE_ENDINGS = ['', '.jsx', '.js', '.mjs', '/index.js', '/index.jsx'];

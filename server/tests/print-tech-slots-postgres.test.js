@@ -28,6 +28,7 @@ jest.mock('../services/intelligence-bar/ib-access', () => ({
 }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const express = require('express');
 const {
   resolveSlotTechnicianAt,
@@ -78,7 +79,7 @@ postgres('reusable print technician slots (PostgreSQL)', () => {
       id,
       first_name: 'Sample',
       last_name: 'Homeowner',
-      phone: `+1941555${String(Math.floor(1000 + Math.random() * 8999))}`,
+      phone: testPhone(),
       address_line1: '101 Sample Palm Way',
       city: 'Bradenton',
       zip: '34211',
@@ -586,7 +587,7 @@ postgres('reusable print technician slots (PostgreSQL)', () => {
       ]);
       await database('customers').insert({
         id: custId, first_name: 'Race', last_name: 'Customer',
-        phone: `+1941555${String(Math.floor(1000 + Math.random() * 8999))}`,
+        phone: testPhone(),
         address_line1: '303 Lock Test Ln', city: 'Bradenton', zip: '34211',
       });
       await database('estimates').insert({

@@ -219,12 +219,11 @@ class DataForSEO {
     }
 
     const reqInit = {
-      method: 'POST',
       headers: {
         'Authorization': this.authHeader,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(body),
+      ...(body ? { method: 'POST', body: JSON.stringify(body) } : { method: 'GET' }), // no body: a read of what an earlier task found
     };
     for (let attempt = 1; attempt <= retries; attempt++) {
       try {

@@ -2,6 +2,53 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
 
+const flagKey = (row) => JSON.stringify([row.domain, row.query]);
+
+// Opens or refreshes the flag of a query when no page has 70% of its impressions. False when one page does.
+async function saveOverlap(q, pages) {
+  const splitOf = (count) => Object.fromEntries(pages.map((p) => [p.page_url, parseInt(p[count])]));
+  const impressionsSplit = splitOf('impressions');
+  const totalImpr = Object.values(impressionsSplit).reduce((s, v) => s + v, 0);
+  if (Math.max(...Object.values(impressionsSplit)) / totalImpr >= 0.7) return false;
+
+  // Winner = page with most clicks
+  const winner = pages.reduce((best, p) => parseInt(p.clicks) > parseInt(best.clicks) ? p : best, pages[0]);
+  const urls = pages.map((p) => p.page_url);
+  const row = {
+    query: q.query,
+    urls: JSON.stringify(urls),
+    impressions_split: JSON.stringify(impressionsSplit),
+    clicks_split: JSON.stringify(splitOf('clicks')),
+    recommendation: `Consolidate content — ${urls.length} URLs splitting impressions for "${q.query}". Winner: ${winner.page_url}`,
+    winner_url: winner.page_url,
+    winner_clicks: parseInt(winner.clicks),
+    winner_impressions: parseInt(winner.impressions),
+    total_waste_impressions: totalImpr - parseInt(winner.impressions),
+    domain: q.domain,
+    status: 'open',
+  };
+
+  const existing = await db('seo_cannibalization_flags')
+    .where('query', q.query)
+    .where('status', 'open')
+    .where(function () { this.where('domain', q.domain).orWhereNull('domain'); })
+    .first();
+  if (existing) await db('seo_cannibalization_flags').where('id', existing.id).update(row);
+  else await db('seo_cannibalization_flags').insert(row);
+  return true;
+}
+
+// Closes the open flags this run did not find again. Only for sites with search numbers from the last week: when the
+// import stops, every overlap seems to be gone.
+async function closeOutdated(found, domain) {
+  const reporting = db('gsc_query_page_map').where('date_from', '>=', etDateString(addETDays(new Date(), -7))).select('domain');
+  let open = db('seo_cannibalization_flags').where('status', 'open').whereIn('domain', reporting);
+  if (domain) open = open.where('domain', domain);
+  const outdated = (await open.select('id', 'domain', 'query')).filter((flag) => !found.has(flagKey(flag)));
+  return db('seo_cannibalization_flags').whereIn('id', outdated.map((flag) => flag.id)).where('status', 'open')
+    .update({ status: 'resolved', updated_at: db.fn.now() });
+}
+
 class CannibalizationDetector {
   async detect(domain) {
     logger.info('Cannibalization detection running...');
@@ -21,7 +68,7 @@ class CannibalizationDetector {
       .having(db.raw('count(distinct page_url) >= 2'))
       .having(db.raw('sum(impressions) > 20'));
 
-    let flagged = 0;
+    const found = new Set();
     for (const q of queries) {
       // Get all pages for this query
       const pages = await db('gsc_query_page_map')
@@ -38,53 +85,12 @@ class CannibalizationDetector {
 
       if (pages.length < 2) continue;
 
-      const impressionsSplit = {};
-      const clicksSplit = {};
-      pages.forEach((p) => {
-        impressionsSplit[p.page_url] = parseInt(p.impressions);
-        clicksSplit[p.page_url] = parseInt(p.clicks);
-      });
-
-      const totalImpr = Object.values(impressionsSplit).reduce((s, v) => s + v, 0);
-      const maxShare = Math.max(...Object.values(impressionsSplit)) / totalImpr;
-
-      if (maxShare < 0.7) {
-        // Winner = page with most clicks
-        const winner = pages.reduce((best, p) => parseInt(p.clicks) > parseInt(best.clicks) ? p : best, pages[0]);
-        const wasteImpressions = totalImpr - parseInt(winner.impressions);
-        const urls = pages.map((p) => p.page_url);
-
-        const existing = await db('seo_cannibalization_flags')
-          .where('query', q.query)
-          .where('status', 'open')
-          .where(function () { this.where('domain', q.domain).orWhereNull('domain'); })
-          .first();
-
-        const row = {
-          query: q.query,
-          urls: JSON.stringify(urls),
-          impressions_split: JSON.stringify(impressionsSplit),
-          clicks_split: JSON.stringify(clicksSplit),
-          recommendation: `Consolidate content — ${urls.length} URLs splitting impressions for "${q.query}". Winner: ${winner.page_url}`,
-          winner_url: winner.page_url,
-          winner_clicks: parseInt(winner.clicks),
-          winner_impressions: parseInt(winner.impressions),
-          total_waste_impressions: wasteImpressions,
-          domain: q.domain,
-          status: 'open',
-        };
-
-        if (existing) {
-          await db('seo_cannibalization_flags').where('id', existing.id).update(row);
-        } else {
-          await db('seo_cannibalization_flags').insert(row);
-        }
-        flagged++;
-      }
+      if (await saveOverlap(q, pages)) found.add(flagKey(q));
     }
 
-    logger.info(`Cannibalization: ${flagged} new flags`);
-    return { flagged };
+    const resolved = await closeOutdated(found, domain);
+    logger.info(`Cannibalization: ${found.size} flagged, ${resolved} resolved`);
+    return { flagged: found.size, resolved };
   }
 
   async getDashboard() {

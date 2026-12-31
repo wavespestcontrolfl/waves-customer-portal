@@ -4,7 +4,7 @@ Use the [navigation registry](../client/src/config/adminNavigation.js) for desti
 
 ## Desktop
 
-[AdminWorkspaceNavigation](../client/src/components/admin/AdminWorkspaceNavigation.jsx) keeps Daily open. It lists Schedule, Messages, Quotes, Customers, Approvals and Dashboard as access permits. Approvals shows only to the owner's login (owner 2026-12-28, #11863). Manage contains four collapsible groups, Money, Field, Growth and Company. Omit empty groups.
+[AdminWorkspaceNavigation](../client/src/components/admin/AdminWorkspaceNavigation.jsx) keeps Daily open. It lists Schedule, Messages, Quotes, Customers, Agents and Dashboard as access permits. For the owner's login, Agents opens on Waiting; other admins do not see that tab (owner 2026-12-30). `/admin/approvals` redirects to Waiting. Manage contains four collapsible groups, Money, Field, Growth and Company. Omit empty groups.
 
 - Quotes opens the leads view at `/admin/pipeline?tab=leads`. Show Leads and Estimates in one section row. Keep Quotes selected for `?tab=estimates`. Old `leadsTab` links open Leads, on the lead they name when they name one.
 - Forms lives under Field at `/admin/projects`. Search still finds it under “State Forms” and “Reports”. Preserve `projectId` when opening an individual record.
@@ -17,7 +17,7 @@ Use the [navigation registry](../client/src/config/adminNavigation.js) for desti
 | Admin | Schedule, Messages, Quotes, Customers, Menu |
 | Technician, or admin in Field view | Schedule, Messages, Customers, Inventory, Menu |
 
-[Menu](../client/src/pages/admin/MorePage.jsx) opens at `/admin/more`. Build the directory from the permitted destinations left after removing the current tabs. Use the desktop groups, Money, Field, Growth and Company, with each page under the same group as on desktop. Approvals, on its own row, then Agents and Settings stay direct System links below them. Hide empty groups. Keep pins separate.
+[Menu](../client/src/pages/admin/MorePage.jsx) opens at `/admin/more`. Build the directory from the permitted destinations left after removing the current tabs. Use the desktop groups, Money, Field, Growth and Company, with each page under the same group as on desktop. Agents and Settings share one row of direct System links below them. Hide empty groups. Keep pins separate.
 
 The Today page is removed, and its old links open Schedule. In Field view an admin sees what a technician sees: the same tabs, menu and landing page, and the server answers the phone's requests as it answers a technician, so prices and office records are not sent. Stops and numbers are the admin's own. A strip on every page goes back to admin. The account's stored role never changes. Verify restricted content with a technician login.
 

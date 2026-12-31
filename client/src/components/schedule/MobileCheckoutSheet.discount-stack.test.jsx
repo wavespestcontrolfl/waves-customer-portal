@@ -358,7 +358,7 @@ describe('MobileCheckoutSheet — zero-base discount survives a later paid servi
     render(<MobileCheckoutSheet service={{ ...SERVICE, estimatedPrice: 0 }} onClose={() => {}} />);
     addDiscount('WaveGuard Silver');
     // Nothing to stack against yet — $0 base, $0 off, nothing chargeable.
-    expect(screen.getByRole('button', { name: 'No charge — complete from job' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'No charge. Complete from job' })).toBeInTheDocument();
 
     addService();
     // The $100 service becomes the base the (still-present) 10% discount
@@ -383,7 +383,7 @@ describe('MobileCheckoutSheet — non-stackable conflicts block Charge', () => {
     addDiscount('WaveGuard Gold');
     const chargeButton = screen.getByRole('button', { name: 'Resolve discount conflict to charge' });
     expect(chargeButton).toBeDisabled();
-    expect(screen.getByText("WaveGuard Silver (10%) and WaveGuard Gold (15%) can't both apply — remove one before charging.")).toBeInTheDocument();
+    expect(screen.getByText("WaveGuard Silver (10%) and WaveGuard Gold (15%) can't both apply. Remove one before charging.")).toBeInTheDocument();
     // The stacking-unconfirmed alert must not ALSO show — one blocking
     // reason at a time, and the conflict is the actionable one here (a
     // Retry against the probe would never resolve it).

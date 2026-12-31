@@ -310,7 +310,7 @@ function ReminderFormFields({ state, setField, allowReassign, teammates }) {
         Notes (optional)
         <Input
           type="text" maxLength={500} value={notes} onChange={(e) => setField("notes", e.target.value)}
-          placeholder="Helpful context — never texted to customers"
+          placeholder="Helpful context. Never texted to customers"
           className="mt-1"
         />
       </label>
@@ -366,7 +366,7 @@ function AddReminderForm({
     <UiSurface as="form" density="touch" onSubmit={handleFormSubmit} className="schedule-reminder-form mt-3 space-y-3 rounded-[14px] bg-surface-page p-3 [overflow-wrap:anywhere]">
       <ReminderKindButtons kind={form.kind} onChange={(k) => setField("kind", k)} />
       <ReminderFormFields state={form} setField={setField} allowReassign={allowReassign} teammates={teammates} />
-      {needsApproval && <div role="note" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[14px] text-warn-fg">Assigning to a teammate sends this to the office bell for approval first.</div>}
+      {needsApproval && <div role="note" className="text-14 text-alert-fg">Assigning to a teammate sends this to the office bell for approval first.</div>}
       {error && <div role="alert" className="text-14 text-alert-fg">{error}</div>}
       <div className="u-mobile-slider flex flex-wrap items-center gap-2">
         <Button type="submit" disabled={submitting || !form.title.trim()}>{submitText}</Button>
@@ -577,9 +577,6 @@ export function EditReminderModal({
         </Button>
       </DialogHeader>
       <DialogBody className="p-4">
-        <p className="mt-0 text-14 text-ink-secondary">
-          Timed stops reserve their slot · no customer texts
-        </p>
         <AddReminderForm
           key={reminder.id}
           date={reminder.reminderDate}
@@ -774,7 +771,7 @@ export default function CalendarRemindersStrip({
       )}
 
       {loadError && (
-        <div role="alert" className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[14px] text-warn-fg">
+        <div role="alert" className="mt-2 flex flex-wrap items-center justify-between gap-2 text-14 text-alert-fg">
           <span>{loadError}</span>
           <Button density="comfortable"
             type="button"

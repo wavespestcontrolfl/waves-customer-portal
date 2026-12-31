@@ -49,7 +49,7 @@ const placePumpOnly = (frame, x = 320, y = 360) => {
   fireEvent.click(screen.getByRole('button', { name: 'Pump' }));
   tap(frame, x, y);
 };
-const checklist = () => within(screen.getByTestId('layout-pump-checklist')).getAllByRole('checkbox');
+const checklist = () => within(screen.getByTestId('layout-pump-checklist')).getAllByRole('switch');
 const tickAll = () => checklist().forEach((box) => { if (!box.checked) fireEvent.click(box); });
 const placePump = (frame) => {
   placePumpOnly(frame);
@@ -163,18 +163,14 @@ describe('the pump spot checklist (Pynamite manual)', () => {
     return frame;
   }
 
-  it('appears once the pump is placed, titled and labeled, outside the photo, all unticked', async () => {
+  it('appears once the pump is placed, titled and labeled, outside the photo, all off', async () => {
     const frame = await openWithLine();
     expect(screen.queryByText('Pump spot (Pynamite manual)')).not.toBeInTheDocument();
     placePumpOnly(frame);
     const box = screen.getByTestId('layout-pump-checklist');
     expect(box).toHaveTextContent('Pump spot (Pynamite manual)');
     expect(screen.getByTestId('layout-map')).not.toContainElement(box);
-    labels.forEach((label, i) => {
-      const input = screen.getByLabelText(label);
-      expect(input).not.toBeChecked();
-      expect(input.id).toBe(['misting-pump-check-outlet', 'misting-pump-check-level', 'misting-pump-check-dry', 'misting-pump-check-stucco'][i]);
-    });
+    labels.forEach((label) => expect(screen.getByRole('switch', { name: label })).not.toBeChecked());
   });
 
   it('needs all four: three ticks keep Save layout off', async () => {

@@ -177,6 +177,51 @@ describe("ScheduleBlockModal", () => {
     expect(alert.textContent).toMatch(/already has 1 scheduled visit/);
   });
 
+  describe("a saved block", () => {
+    const BLOCK = {
+      id: "66666666-6666-4666-8666-666666666666", technician_id: STAFF[1].id, technician_name: "Matt Belanger", title: "Dentist", notes: "Bring card",
+      date: "2026-12-22", start_time: "10:00:00", end_time: "11:00:00", block_type: "blocked", reminder_minutes_before: null, reminder_sent_at: null,
+    };
+    const sent = (method) => global.fetch.mock.calls.filter(([, options]) => options?.method === method);
+    const openIt = async () => {
+      global.fetch.mockImplementation(async (url, options) => ({ ok: true, json: async () => (options?.method ? {} : { blocks: [BLOCK], staff: STAFF }) }));
+      const onClose = vi.fn();
+      render(<ScheduleBlockModal open onClose={onClose} defaultDate="2026-12-21" technicians={STAFF} />);
+      await screen.findByText("Dentist");
+      return onClose;
+    };
+
+    it("Edit fills the form with it, and Save sends it back", async () => {
+      const onClose = await openIt();
+      fireEvent.click(screen.getByRole("button", { name: "Edit Dentist" }));
+      expect([screen.getByLabelText("Who").value, screen.getByLabelText("Date").value, screen.getByLabelText("Alert").value]).toEqual([STAFF[1].id, "2026-12-22", ""]);
+      fireEvent.change(screen.getByLabelText("End (ET)"), { target: { value: "11:30" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      const [[url, options]] = sent("PUT");
+      expect(url).toBe(`/api/admin/schedule/blocks/${BLOCK.id}`);
+      expect(JSON.parse(options.body)).toEqual({ technician_id: STAFF[1].id, title: "Dentist", date: "2026-12-22", start_time: "10:00", end_time: "11:30", reminder_minutes_before: null, notes: "Bring card" });
+    });
+
+    it("Cancel goes back to a new block", async () => {
+      await openIt();
+      fireEvent.click(screen.getByRole("button", { name: "Edit Dentist" }));
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect([screen.getByLabelText("Title").value, screen.getByLabelText("Date").value]).toEqual(["", "2026-12-21"]);
+      expect(screen.getByRole("button", { name: "Block" })).toBeTruthy();
+    });
+
+    it("the bin asks first", async () => {
+      await openIt();
+      fireEvent.click(screen.getByRole("button", { name: "Remove Dentist" }));
+      expect(await screen.findByText("Delete “Dentist”?")).toBeTruthy();
+      expect(sent("DELETE")).toHaveLength(0);
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+      await waitFor(() => expect(sent("DELETE")).toHaveLength(1));
+      await waitFor(() => expect(screen.queryByText("Dentist")).toBeNull());
+    });
+  });
+
   it("labels automated lead callback reminders as reminder-only with 15m callback alert instead of No alert", async () => {
     const callbackBlock = {
       id: "44444444-4444-4444-8444-444444444444",
@@ -215,6 +260,9 @@ describe("ScheduleBlockModal", () => {
     expect(screen.getByText("Booked lead callback · (941) 555-0100 · Auto-rings at 8:00 AM")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Remove Callback: Pat Sample" }));
+    // The callback itself is changed on its lead.
+    expect(screen.queryByRole("button", { name: "Edit Callback: Pat Sample" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
     await waitFor(() => {
       expect(screen.queryByText("Callback: Pat Sample")).toBeNull();
     });

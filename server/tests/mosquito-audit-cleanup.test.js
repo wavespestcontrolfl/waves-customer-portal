@@ -68,6 +68,7 @@ describe('mosquito & misting audit cleanup', () => {
       let whereObj = null;
       const chain = {
         leftJoin() { return chain; },
+        whereRaw() { return chain; },
         where(obj) { whereObj = obj; return chain; },
         whereNull() { return chain; },
         select() {
@@ -139,6 +140,7 @@ describe('mosquito & misting audit cleanup', () => {
       let whereObj = null;
       const chain = {
         leftJoin() { return chain; },
+        whereRaw() { return chain; },
         where(obj) { whereObj = obj; return chain; },
         whereNull() { return chain; },
         select() {
@@ -192,6 +194,7 @@ describe('mosquito & misting audit cleanup', () => {
       let whereObj = null;
       const chain = {
         leftJoin() { return chain; },
+        whereRaw() { return chain; },
         where(obj) { whereObj = obj; return chain; },
         whereNull() { return chain; },
         select() {
@@ -241,6 +244,7 @@ describe('mosquito & misting audit cleanup', () => {
       let whereObj = null;
       const chain = {
         leftJoin() { return chain; },
+        whereRaw() { return chain; },
         where(obj) { whereObj = obj; return chain; },
         whereNull() { return chain; },
         select() {
@@ -286,6 +290,7 @@ describe('mosquito & misting audit cleanup', () => {
       let whereObj = null;
       const chain = {
         leftJoin() { return chain; },
+        whereRaw() { return chain; },
         where(obj) { whereObj = obj; return chain; },
         whereNull() { return chain; },
         select() {
@@ -332,6 +337,7 @@ describe('mosquito & misting audit cleanup', () => {
       let whereObj = null;
       const chain = {
         leftJoin() { return chain; },
+        whereRaw() { return chain; },
         where(obj) { whereObj = obj; return chain; },
         whereNull() { return chain; },
         select() {

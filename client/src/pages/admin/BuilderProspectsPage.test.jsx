@@ -190,3 +190,25 @@ it("summaryText says 'permit' for one and 'permits' for many, and names the week
   expect(summaryText({ week: { through: "2026-11-16", permits: 0, builders: 0 } }, "pool permit")).toBe("0 pool permits in unincorporated Manatee in the 7 days to Nov 16, from 0 builders.");
   expect(summaryText({ week: { through: "2026-11-16", permits: 1132, builders: 21 } }, "new-home permit")).toBe("1,132 new-home permits in unincorporated Manatee in the 7 days to Nov 16, from 21 builders.");
 });
+
+it("Customers lists homes with a pool permit, and shows the county's address when the match needs a check", async () => {
+  const row = { id: "h1", customerId: "c1", name: "Ann Sample", address: "200 Sample Trail", city: "Parrish", issuedDate: "2026-12-01", status: "Permit Issued", sure: true, countyAddress: null, booked: ["Quarterly Pest Control Service"] };
+  route({
+    "/admin/prospects/builders?kind=pool": () => reply(POOL),
+    "/admin/prospects/pool-customers": () => reply({ customers: [row, { ...row, status: "Closed", id: "h2", customerId: "c2", name: "Bob Sample", sure: false, countyAddress: "300 SAMPLE CV 34219", booked: [] }] }),
+  });
+  renderPage();
+  await screen.findByText("SAMPLE POOLS LLC");
+  fireEvent.click(screen.getByRole("button", { name: "Customers" }));
+  expect(await screen.findByText("Unincorporated Manatee, last 12 months")).toBeInTheDocument();
+  const table = screen.getByRole("table", { name: "Customers with a pool permit" });
+  expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Customer", "Permit", "Booked", "Address"]);
+  const ann = screen.getByRole("link", { name: "Ann Sample" });
+  expect(ann).toHaveAttribute("href", "/admin/customers?customerId=c1");
+  expect(within(ann.closest("tr")).getByRole("link", { name: "200 Sample Trail, Parrish" })).toHaveAttribute("href", expect.stringContaining("google.com/maps"));
+  expect(screen.queryByText("Permit Issued")).toBeNull();
+  const bob = screen.getByRole("link", { name: "Bob Sample" }).closest("tr");
+  expect(within(bob).getByText("Check address")).toBeInTheDocument();
+  expect(within(bob).getByText("County: 300 SAMPLE CV 34219")).toBeInTheDocument();
+  expect(within(bob).getByText("Dec 1, 2026, closed")).toBeInTheDocument();
+});

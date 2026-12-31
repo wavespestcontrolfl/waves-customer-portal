@@ -17,6 +17,7 @@ import { adminFetch } from "../../lib/adminFetch";
 import useKeptRead from "../../hooks/useKeptRead";
 import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
 import KeptRoom from "../KeptRoom";
+import { requestReason } from "../../lib/requestReason";
 
 function fmtDate(d) {
   if (!d) return "";
@@ -71,7 +72,7 @@ const isOpen = (request) => !["resolved", "closed", "cancelled"].includes(reques
 async function readRequests(customerId) {
   const res = await adminFetch(`/admin/requests?customerId=${encodeURIComponent(customerId)}&openOnly=true&limit=50`);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(requestReason(data.error, res.status)), { status: res.status });
   // Server already excludes terminal statuses (resolved/closed/cancelled)
   // via openOnly before paginating; this filter is a defensive backstop so
   // a stale build can't surface an already-handled row here.
@@ -100,7 +101,7 @@ export default function CustomerRequestsPanel({ customerId }) {
     try {
       const res = await adminFetch(`/admin/requests/${requestId}/photos`);
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(data.error, res.status));
       setPhotoDetails((current) => ({
         ...current,
         [requestId]: {
@@ -127,7 +128,7 @@ export default function CustomerRequestsPanel({ customerId }) {
         body: JSON.stringify({ status: "resolved" }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(data.error, res.status, "PATCH"));
       const updated = data.request;
       const isTerminal =
         updated && !isOpen(updated);
@@ -139,7 +140,7 @@ export default function CustomerRequestsPanel({ customerId }) {
         // with the still-open row. Reflect reality instead of optimistically
         // hiding it (which would falsely imply the dedup lock was released).
         change((rows) => rows.map((r) => (r.id === id ? { ...r, ...(updated || {}) } : r)));
-        setError("That request changed before you could resolve it — still open.");
+        setError("That request changed before you could resolve it. It is still open.");
       }
     } catch (e) {
       setError(e?.message || "Could not update request");

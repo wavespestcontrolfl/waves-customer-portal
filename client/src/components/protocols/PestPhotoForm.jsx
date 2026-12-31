@@ -3,7 +3,7 @@
 // never shows it to technicians: that is a separate approval in the office list.
 import React, { useEffect, useState } from "react";
 import { adminFetch } from "../../lib/adminFetch";
-import { ActionFeedback, Button, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, SearchInput, Select } from "../ui";
+import { ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, SearchInput, Select, SwitchRow } from "../ui";
 
 const PHOTO_TYPES = "image/jpeg,image/png,image/webp,image/heic,image/heif";
 
@@ -55,7 +55,7 @@ export default function PestPhotoForm({ file = null, name = "", onClose, onSaved
           : <Field label="Photo"><Input type="file" density="touch" accept={PHOTO_TYPES} required onChange={(event) => { setPhoto(event.target.files[0] || null); setConfirmed(false); }} /></Field>}
         <SubjectPicker name={name} value={subject} onChange={setSubject} />
         <Field label="Caption (optional)"><Input density="touch" maxLength={200} value={caption} onChange={(event) => setCaption(event.target.value)} /></Field>
-        <Checkbox checked={confirmed} disabled={!photo} onChange={(event) => setConfirmed(event.target.checked)} label="I looked at the photo: no face, plate, house number, name or gate code" />
+        <SwitchRow checked={confirmed} disabled={!photo} onChange={setConfirmed} label="I looked at the photo: no face, plate, house number, name or gate code" />
         {state.error && <ActionFeedback error>{state.error}</ActionFeedback>}
       </DialogBody>
       <DialogFooter>

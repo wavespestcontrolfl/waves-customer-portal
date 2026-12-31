@@ -307,7 +307,7 @@ describe('GET /:scheduledServiceId/estimate (Fast Complete estimate line)', () =
     const res = await call('get', `/api/admin/consultations/${ID}/estimate`);
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ estimate: { state: 'found', estimate: { id: 'est-1' } } });
-    // A technician's read asks for no estimate identity.
+    // A technician's read asks for no estimate number.
     expect(mockEstimateSummary).toHaveBeenCalledWith(expect.objectContaining({ id: ID }), { identify: false });
   });
 

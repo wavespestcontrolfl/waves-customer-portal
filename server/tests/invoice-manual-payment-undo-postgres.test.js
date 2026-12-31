@@ -20,6 +20,7 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 // The first test cold-loads the whole payment writer (invoice, Stripe, follow-up services).
 jest.setTimeout(60000);
@@ -74,7 +75,7 @@ postgres('Undo last manual payment against migrated PostgreSQL', () => {
 
   async function makeInvoice(over = {}) {
     const [customer] = await database('customers')
-      .insert({ first_name: 'Synthetic', last_name: 'Undo', phone: `+1555555${String(Math.floor(Math.random() * 1e4)).padStart(4, '0')}`.slice(0, 12) })
+      .insert({ first_name: 'Synthetic', last_name: 'Undo', phone: testPhone() })
       .returning('id');
     customerIds.push(customer.id);
     const [invoice] = await database('invoices').insert({
@@ -333,8 +334,9 @@ postgres('Undo last manual payment against migrated PostgreSQL', () => {
         expect((await undoneAfter(async () => {})).result.correction).toBeNull();
         expect((await undoneAfter((id) => database('messaging_audit_log').insert(auditRow(id, { blocked_code: 'SMS_OPTED_OUT' })))).result.correction).toBeNull();
         const { invoice, result } = await undoneAfter(receiptText);
+        const { phone } = await database('customers').where({ id: invoice.customer_id }).first('phone');
         expect(result.correction).toEqual({
-          to: expect.stringMatching(/^\+1555/), customerId: invoice.customer_id,
+          to: phone, customerId: invoice.customer_id,
           body: `Hi Synthetic, we recorded a $100.00 payment on invoice ${invoice.invoice_number} by mistake. Please disregard the receipt we sent. That invoice is still open. We are sorry for the mix-up.`,
         });
         expect(sms).not.toHaveBeenCalled();

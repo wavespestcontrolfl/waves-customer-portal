@@ -56,6 +56,13 @@ test('a switch set to a mode is never called off or on', async () => {
   expect(await ask(github({ files, inside: ['running'] }), portal(null))).toMatch(/SAY: the code is live; not known if fully on: GATE_NEW_THING/);
 });
 
+test('a switch set to a mode the portal names is reported by that mode', async () => {
+  const shadow = async (name, { about }) => ({ switches: [{ switch: about, is_on: null, set_to: 'shadow' }] });
+  const said = (await check(['GATE_NEW_THING'], { root, ask: shadow })).join('\n');
+  expect(said).toMatch(/SET TO "shadow" in production/);
+  expect(said).toMatch(/SAY: the switch is set to "shadow"/);
+});
+
 test('a switch that turns something off says what on means', async () => {
   const inverted = (isOn) => async (name, { about }) => ({ switches: [{ switch: about, is_on: isOn, caution: 'on means the thing is off.' }] });
   expect((await check(['GATE_NEW_THING'], { root, ask: inverted(true) })).join('\n')).toMatch(/SAY: .*On means the thing is off/);

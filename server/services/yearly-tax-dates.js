@@ -1,6 +1,6 @@
 /**
- * The tax due dates that come round every year: monthly Florida sales tax (DR-15), quarterly federal
- * estimated tax (1040-ES) and the federal return. They were added once, for 2026, so the calendar would
+ * The tax due dates that come round every year: quarterly Florida sales tax (DR-15; the state moved Waves
+ * from monthly to quarterly on 2026-10-25), quarterly federal estimated tax (1040-ES) and the federal return. They were added once, for 2026, so the calendar would
  * have run out in January 2027. Payroll dates (payroll-tax-calendar.js) and the Sunbiz report add their own.
  *
  * Adds dates only. It files nothing, pays nothing and never changes a row that is already there. A date
@@ -13,8 +13,8 @@ const { periodFor, dr15DueDate } = require('./tax-worksheets');
 
 const TABLE = 'tax_filing_calendar';
 
-function salesTaxRow(year, month) {
-  const period = periodFor('month', year, month);
+function salesTaxRow(year, quarter) {
+  const period = periodFor('quarter', year, quarter);
   return {
     filing_type: 'dr15_sales_tax',
     title: `FL Sales Tax Return (DR-15) — ${period.label}`,
@@ -38,7 +38,7 @@ function estimatedTaxRow(year, quarter) {
 function yearlyTaxDates(year) {
   const label = `Tax Year ${year - 1}`;
   return [
-    ...Array.from({ length: 12 }, (_, i) => salesTaxRow(year, i + 1)),
+    ...[1, 2, 3, 4].map((quarter) => salesTaxRow(year, quarter)),
     ...[1, 2, 3, 4].map((quarter) => estimatedTaxRow(year, quarter)),
     {
       filing_type: 'annual_return',

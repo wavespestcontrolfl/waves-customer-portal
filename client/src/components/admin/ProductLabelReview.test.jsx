@@ -26,20 +26,20 @@ describe('ProductLabelReview decisions', () => {
     const approve = await screen.findByRole('button', { name: 'Approve weather facts' });
     expect(approve).toBeDisabled();
     fireEvent.click(approve); expect(posts()).toHaveLength(0);
-    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('switch'));
     fireEvent.click(approve);
     await screen.findByText(/Review saved/);
     expect(posts()).toHaveLength(1);
     expect(posts()[0][0]).toBe('/api/admin/inventory/fixture-product/label-review/decision');
     expect(JSON.parse(posts()[0][1].body)).toEqual({ candidateId: 'candidate-1', decision: 'approve', identityConfirmed: true });
-    expect(screen.getByRole('checkbox')).not.toBeChecked();
+    expect(screen.getByRole('switch')).not.toBeChecked();
   });
   it('retains confirmation and candidate after a failed approval so retry remains deliberate', async () => {
     failWrite = true; mount();
     const approve = await screen.findByRole('button', { name: 'Approve weather facts' });
-    fireEvent.click(screen.getByRole('checkbox')); fireEvent.click(approve);
+    fireEvent.click(screen.getByRole('switch')); fireEvent.click(approve);
     await screen.findByRole('alert');
-    expect(screen.getByRole('checkbox')).toBeChecked();
+    expect(screen.getByRole('switch')).toBeChecked();
     expect(screen.getByText('CANDIDATE · NOT YET ACTIVE')).toBeInTheDocument();
     failWrite = false; fireEvent.click(approve);
     await screen.findByText(/Review saved/); expect(posts()).toHaveLength(2);
@@ -104,28 +104,28 @@ describe('ProductLabelReview rates', () => {
     const toOriginal = await screen.findByRole('button', { name: 'Show original draft' });
     expect(screen.queryByRole('button', { name: 'Reject candidate' })).toBeNull();
     fireEvent.click(container.querySelector('details summary'));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Include passage 1' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: /I verified/ }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Include passage 1' }));
+    fireEvent.click(screen.getByRole('switch', { name: /I verified/ }));
     expect(screen.getByRole('button', { name: 'Approve selected' })).toBeEnabled();
 
     fireEvent.click(toOriginal);
     expect(posts()).toHaveLength(0);
     const toPrepared = screen.getByRole('button', { name: 'Show prepared passages' });
     expect(screen.getByRole('button', { name: 'Reject candidate' })).toBeEnabled();
-    expect(screen.getByRole('checkbox', { name: 'Include passage 1' })).not.toBeChecked();
-    expect(screen.getByRole('checkbox', { name: /I verified/ })).not.toBeChecked();
-    expect(screen.getByRole('checkbox', { name: /I verified/ })).toBeDisabled();
+    expect(screen.getByRole('switch', { name: 'Include passage 1' })).not.toBeChecked();
+    expect(screen.getByRole('switch', { name: /I verified/ })).not.toBeChecked();
+    expect(screen.getByRole('switch', { name: /I verified/ })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Approve selected' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Include passage 1' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: /I verified/ }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Include passage 1' }));
+    fireEvent.click(screen.getByRole('switch', { name: /I verified/ }));
 
     fireEvent.click(toPrepared);
     expect(posts()).toHaveLength(0);
     expect(screen.getByRole('button', { name: 'Show original draft' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Reject candidate' })).toBeNull();
     fireEvent.click(container.querySelector('details summary'));
-    const include = screen.getByRole('checkbox', { name: 'Include passage 1' });
-    const confirm = screen.getByRole('checkbox', { name: /I verified/ });
+    const include = screen.getByRole('switch', { name: 'Include passage 1' });
+    const confirm = screen.getByRole('switch', { name: /I verified/ });
     const approve = screen.getByRole('button', { name: 'Approve selected' });
     expect(include).not.toBeChecked();
     expect(confirm).not.toBeChecked();
@@ -158,7 +158,7 @@ describe('ProductLabelReview rates', () => {
     expect(posts()).toHaveLength(0);
     expect(screen.getByRole('button', { name: 'Show prepared passages' })).toBeVisible();
     expect(screen.getByText(/earlier draft/)).toBeVisible();
-    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.queryByRole('button', { name: /Approve/ })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Reject candidate' }));
@@ -198,7 +198,7 @@ describe('ProductLabelReview rates', () => {
     expect(await screen.findByText(/earlier draft/)).toBeVisible();
     expect(screen.getByRole('link', { name: 'Surface restrictions · Page 5' })).toHaveAttribute('href', 'https://example.test/label.pdf#page=5');
     expect(screen.getByText('Outdoor perimeter')).toBeVisible();
-    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.queryByRole('button', { name: /Approve/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Reject candidate' })).toBeEnabled();
   });
@@ -206,8 +206,8 @@ describe('ProductLabelReview rates', () => {
   it('requires confirmation after the last selection and sends only checked indexes', async () => {
     mountRates();
     const approve = await screen.findByRole('button', { name: 'Approve selected' });
-    const include = screen.getByRole('checkbox', { name: 'Include passage 1' });
-    const confirm = screen.getByRole('checkbox', { name: /I verified/ });
+    const include = screen.getByRole('switch', { name: 'Include passage 1' });
+    const confirm = screen.getByRole('switch', { name: /I verified/ });
     expect(approve).toBeDisabled();
     expect(confirm).toBeDisabled();
     fireEvent.click(include);

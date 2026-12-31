@@ -10,6 +10,7 @@
 // schema that is removed after the suite. Synthetic data only.
 const SKIP = !process.env.DATABASE_URL;
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('crypto');
 let mockConn;
 jest.mock('../models/db', () => {
@@ -64,7 +65,7 @@ jest.setTimeout(30000);
 
   const customer = async () => {
     const id = randomUUID();
-    await database('customers').insert({ id, first_name: 'Pat', last_name: 'Synthetic', phone: `+1941555${String(Math.floor(Math.random() * 10000)).padStart(4, '0')}` });
+    await database('customers').insert({ id, first_name: 'Pat', last_name: 'Synthetic', phone: testPhone() });
     return id;
   };
   const visit = async (customerId, over = {}) => {

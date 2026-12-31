@@ -8,7 +8,7 @@
 const { raiseAdminAlert, composeAdminAlert, cutAtWord, breaksAlertRules, MAX_WHY_CHARS } = require('../admin-alert-compose');
 const { raiseAdminAlertWithReopen } = require('../admin-alert-episodes');
 const { fitAction, shortDateET } = require('../admin-alert-names');
-const { daysLeft } = require('./rules');
+const { daysLeft, dueDateSettled } = require('./rules');
 
 const AREA = 'Estimates';
 const CATEGORY = 'lead';
@@ -116,18 +116,19 @@ function dueInWords(bid, now) {
 function reminderSpec(bid, window, now = new Date()) {
   const title = titleOf(bid, null);
   const due = dueInWords(bid, now);
+  const date = `${shortDateET(bid.due_at)}${etTimeWords(bid.due_at)}${dueDateSettled(bid) ? '' : ' (not confirmed)'}`;
   return {
     spec: {
       area: AREA,
       action: fitAction(AREA, title, [(n) => `${due}: ${n}`, (n) => `${due}, ${n}`]),
-      why: cutAtWord(`Due ${shortDateET(bid.due_at)}${etTimeWords(bid.due_at)}; ${STATUS_LABEL[bid.status] || bid.status}.`, MAX_WHY_CHARS),
+      why: cutAtWord(`Due ${date}; ${STATUS_LABEL[bid.status] || bid.status}.`, MAX_WHY_CHARS),
       severity: 'needs-you',
       link: linkFor(bid),
       subject: subjectFor(bid),
       doneWhen: 'bid_decided',
       who: 'person',
     },
-    detail: `Bid reminder (${WINDOW_LABEL[window] || '7-day'}): ${title} is due ${shortDateET(bid.due_at)}${etTimeWords(bid.due_at)}. Status: ${bid.status}.`,
+    detail: `Bid reminder (${WINDOW_LABEL[window] || '7-day'}): ${title} is due ${date}. Status: ${bid.status}.`,
   };
 }
 
@@ -219,4 +220,4 @@ async function raiseReopening({ spec, detail }, dedupeKey, trx) {
   });
 }
 
-module.exports = { undecidedSpec, newBidSpec, addendumSpec, reminderSpec, questionsReminderSpec, jobWalkReminderSpec, raise, raiseReopening, linkFor };
+module.exports = { plain, undecidedSpec, newBidSpec, addendumSpec, reminderSpec, questionsReminderSpec, jobWalkReminderSpec, raise, raiseReopening, linkFor };

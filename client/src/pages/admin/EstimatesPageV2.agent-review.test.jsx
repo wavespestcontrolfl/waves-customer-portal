@@ -93,7 +93,7 @@ describe("agent draft review modal", () => {
       />,
     );
 
-    expect(screen.getByText(/Margin review \(report-only/)).toBeInTheDocument();
+    expect(screen.getByText(/Margin review \(report only/)).toBeInTheDocument();
     expect(screen.getByText("waveguard discount below margin floor")).toBeInTheDocument();
     // A green lane with margin warnings still reads as flagged.
     expect(screen.getByText("Flagged for review")).toBeInTheDocument();

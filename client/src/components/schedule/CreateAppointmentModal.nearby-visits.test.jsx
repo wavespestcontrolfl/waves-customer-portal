@@ -166,7 +166,7 @@ describe('CreateAppointmentModal 14-day nearby-visit heads-up', () => {
     });
 
     // Switch to the second property: the technician adopted for prop-home must clear back to auto.
-    fireEvent.click(screen.getByRole('radio', { name: 'Service address 200 Synthetic Ln' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Service address 200 Synthetic Ln' }));
 
     await waitFor(() => {
       expect(screen.queryByTestId('nearby-property-visits-notice')).toBeNull();

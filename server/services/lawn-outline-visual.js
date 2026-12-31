@@ -20,7 +20,7 @@ const MONTH_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'Jul
 const MONTH_INITIALS = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
 const KEY_STEPS = Object.freeze(['feeding', 'barrier', 'micros', 'inspection']);
 const ROUND_SHORT = Object.freeze(['Winter color', 'Feed + barrier', 'Spring feed', 'Pre-summer feed', 'Summer color', 'Summer color', 'Late-summer color', 'Feed + barrier', 'Cool-season color']);
-const MONTH_SHORT = Object.freeze(['Winter color', 'Light feed', 'Barrier + color', 'Spring feed', 'Pre-summer feed', 'Summer color', 'Inspection', 'Summer color', 'Late-summer color', 'Feed + barrier', 'Cool-season color', 'Cool-season color']);
+const MONTH_SHORT = Object.freeze(['Winter color', 'Light feed', 'Barrier + color', 'Spring feed', 'Pre-summer feed', 'Summer color', 'Potassium feed', 'Summer color', 'Late-summer color', 'Feed + barrier', 'Cool-season color', 'Cool-season color']);
 const PLAN_LABELS = Object.freeze({ rounds: '9 visits a year, one per round', months12: '12 visits a year, one a month' });
 // The month bar's words. A plan that is not known (a 6-visit plan, several lawn
 // lines) gets no visit count: its words are the month list's own approved line plus the 12-visit body without "One visit a month".

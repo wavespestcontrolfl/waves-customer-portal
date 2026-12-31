@@ -302,7 +302,7 @@ implemented in `intelligence-bar-property-workflows.md`. Shared admin inventory
 stock/request/receive operations are verified in `intelligence-bar-inventory-workflows.md`,
 with technician coverage explicitly incomplete. Administrator existing-customer
 residential lawn creation/revision is implemented in
-`intelligence-bar-estimate-workflows.md`; the other estimate programs and lifecycle
+`docs/archive/intelligence-bar-estimate-workflows.md`; the other estimate programs and lifecycle
 remain incomplete. Phase 3 remaining domain operations
 are enumerated in `intelligence-bar-remaining-capabilities.md`; this is engineering
 work, not a credential blocker. Compound workflow and comprehensive adversarial

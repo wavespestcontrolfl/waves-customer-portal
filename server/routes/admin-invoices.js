@@ -1131,7 +1131,7 @@ async function runIbPostCreateHook(trx, ibApproved, created) {
 const invoiceCreateHandler = async (req, res, next) => {
   try {
     // req.ibApprovedCreate is set only by createInvoiceFromBar (never an HTTP field): the scope the card was approved under
-    // (the total, the customer, the visit link, the invoices on the visit, no payer). The create then runs in one transaction,
+    // (the total, the customer, the visit link, the invoices on the visit, who pays). The create then runs in one transaction,
     // re-checks that scope under the mint lock before it mints, and rolls back if it or the computed total differs. The page's
     // path is unchanged.
     const ibApproved = req.ibApprovedCreate;
@@ -1190,6 +1190,7 @@ const invoiceCreateHandler = async (req, res, next) => {
           throw Object.assign(new Error('The invoice total differs from the one the card showed, so nothing was created.'),
             { isOperational: true, statusCode: 409, code: 'IB_TOTAL_MISMATCH' });
         }
+        if (ibApproved) require('../services/intelligence-bar/create-invoice-tools').assertCreatedBillTo(created, ibApproved);
         await runIbPostCreateHook(trx, ibApproved, created);
         return created;
       })
@@ -1239,7 +1240,7 @@ const invoiceFromServiceHandler = async (req, res, next) => {
 
     const mint = (database) => InvoiceService.createFromService(serviceRecordId, {
       amount: parseFloat(amount), description, taxRate,
-      ...(ibApproved ? { refuseDepositCredit: true } : {}),
+      ...(ibApproved ? { refuseDepositCredit: true, ...(ibApproved.payerDueDate ? { dueDate: ibApproved.payerDueDate } : {}) } : {}),
       ...(database ? { database } : {}),
     });
     const invoice = ibApproved
@@ -1250,6 +1251,7 @@ const invoiceFromServiceHandler = async (req, res, next) => {
           throw Object.assign(new Error('The invoice total differs from the one the card showed, so nothing was created.'),
             { isOperational: true, statusCode: 409, code: 'IB_TOTAL_MISMATCH' });
         }
+        require('../services/intelligence-bar/create-invoice-tools').assertCreatedBillTo(created, ibApproved);
         return created;
       })
       : await mint();

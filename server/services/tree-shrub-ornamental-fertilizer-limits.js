@@ -18,6 +18,8 @@
  * blocks; a failed read is logged and flags nothing, except an unreadable history, which is flagged as unchecked.
  */
 const logger = require('./logger');
+const { estimatedAreaIds } = require('./lawn-weed-mix');
+const { detectServiceLine } = require('./service-report/service-line-configs');
 const { inferTreeShrubOrdinanceZone } = require('./tree-shrub-closeout');
 const {
   ORNAMENTAL_13_0_13, treeShrubDueReason, loadTreeShrubApplicationHistory, hasUnidentifiedApplication, UNIDENTIFIED_PRODUCT_REASON,
@@ -91,8 +93,8 @@ function rateFindings(rows) {
       out.push({ code: 'application_limit_exceeded', limitType: UNCHECKED_LIMIT_TYPE, productId: row.product_id, productName: row.product_name,
         reason, current: null, max: CAP_LB_PER_1000,
         message: `Recorded. The office will review: ${row.product_name || '13-0-13'} ${uncheckedClause(reason)}. Enter the amount in lb and the treated sq ft.` });
-    } else if (rate > CAP_LB_PER_1000) {
-      // The RAW rate is compared to the cap; only the displayed figure is rounded.
+    } else if (rate > CAP_LB_PER_1000 + 1e-6) {
+      // The RAW rate is compared to the cap; only the displayed figure is rounded. 7.2 lb over 960 sq ft divides out a hair past 7.5.
       out.push({ code: 'application_limit_exceeded', limitType: RATE_LIMIT_TYPE, productId: row.product_id, productName: row.product_name,
         current: round2(rate), max: CAP_LB_PER_1000,
         message: `Recorded. The office will review: ${row.product_name || '13-0-13'} was applied at ${round2(rate)} lb per 1,000 sq ft, over the ${CAP_LB_PER_1000} lb per 1,000 sq ft (0.75 lb per 100 sq ft) county limit.` });
@@ -156,6 +158,20 @@ async function unreadableRowsFindings(database, names, ids) {
   return (resolved === null ? [productsUnavailableFinding()] : [auditUnavailableFinding(resolved)]).filter(Boolean);
 }
 
+/**
+ * The rows with any square feet the sheet worked out from the pounds replaced. Those always come to exactly the cap, so they say nothing of
+ * it: the pounds are judged over the home's beds, and with no bed size on file the cap is unchecked, unless the row is over it as recorded.
+ */
+async function withKnownAreas({ rows, svc, record, database }) {
+  const estimated = estimatedAreaIds(record.structured_notes);
+  const isEstimated = (row) => estimated.has(String(row.product_id).toLowerCase());
+  if (!rows.some(isEstimated)) return rows;
+  const { bedSqft } = ['tree_shrub', 'palm'].includes(detectServiceLine(svc.service_type)) ? await require('./tree-shrub-fast-context').loadBedSqft(svc, database) : { bedSqft: null };
+  // Recorded in whole square feet, a worked-out area can read a hair over: up to half a foot was rounded off.
+  const isOver = (row) => ratePer1000({ ...row, area_value: Number(row.area_value) + 0.5 }) > CAP_LB_PER_1000;
+  return rows.map((row) => (!isEstimated(row) || (!bedSqft && isOver(row)) ? row : { ...row, area_value: bedSqft }));
+}
+
 /** The rows of the record, or null when the read failed (logged). */
 async function readRecordedRows(database, recordId) {
   try {
@@ -182,7 +198,7 @@ async function flagOrnamentalFertilizer({ svc, record, database, advisory, notif
     const rows = await readRecordedRows(database, record.id);
     if (rows === null) return await reportFindings({ svc, record, advisory, notify, findings: await unreadableRowsFindings(database, submittedProductNames || [], submittedProductIds || []) });
     if (!rows.length) return advisory;
-    const findings = rateFindings(rows);
+    const findings = rateFindings(await withKnownAreas({ rows, svc, record, database }));
     const serviceDate = record.service_date || svc.scheduled_date;
     try {
       const history = await loadTreeShrubApplicationHistory({ db: database, scheduled: svc, excludeRecordId: record.id });

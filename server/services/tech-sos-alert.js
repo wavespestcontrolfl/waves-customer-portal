@@ -55,14 +55,15 @@ async function raiseTechSos({ technicianId, techName, category, incidentId, note
 
 /** Closes the open SOS alerts this person raised from the glasses, as the bell's own Done does (the office can Reopen
  * them). One raised with the phone's button stays: a spoken "false alarm" must not close it. Answers how many closed. */
-async function standDownGlassesSos({ technicianId, techName, role }) {
+async function standDownGlassesSos({ technicianId, techName }) {
   const db = require('../models/db');
   const rows = await db('notifications').where({ recipient_type: 'admin' }).whereNull('done_at')
     .whereRaw("metadata->>'ownerAlert' = 'tech-sos' AND metadata->>'from' = 'glasses' AND metadata->>'technicianId' = ?", [String(technicianId)])
     .select('id', db.raw("metadata->>'incidentId' AS incident_id"));
   if (!rows.length) return 0;
+  // The bell's rows are the admins'; these are this person's own, chosen above, so a technician closes them too.
   const closed = await require('./notification-service').markAdminDone(rows.map((row) => row.id), {
-    by: String(technicianId), role, technicianId, resolution: `${techName} stood this SOS down through the glasses.`,
+    by: String(technicianId), role: 'admin', resolution: `${techName} stood this SOS down through the glasses.`,
   });
   for (const row of closed ? rows : []) await audit('tech_sos_stood_down', technicianId, row.incident_id, { from: 'glasses' });
   return closed;

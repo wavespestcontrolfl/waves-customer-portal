@@ -59,6 +59,7 @@ const mockDb = jest.fn((table) => {
         const rows = state.alerts.filter((r) => filters.every((f) => f(r)));
         return Promise.resolve(rows).then(resolve, reject);
       }
+      if (table === 'equipment_register' && state.offline.has(table)) return Promise.reject(new Error('unavailable')).then(resolve, reject);
       return Promise.resolve([]).then(resolve, reject);
     },
   };

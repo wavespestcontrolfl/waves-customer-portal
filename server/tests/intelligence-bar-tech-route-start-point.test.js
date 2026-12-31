@@ -37,6 +37,7 @@ const { dayStopsQuery } = require('../services/scheduling/day-stops');
 const RouteOptimizer = require('../services/route-optimizer');
 const routeReorder = require('../services/route-reorder');
 const { executeScheduleTool } = require('../services/intelligence-bar/schedule-tools');
+const refitStops = jest.spyOn(require('../services/truck-stops'), 'refitStops').mockResolvedValue(undefined);
 
 const DATE = '2035-03-06';
 const ENV = {
@@ -146,6 +147,8 @@ describe('confirmed card: the start point is fenced at commit', () => {
     expect(out.success).toBe(true);
     expect(commitReads).toBe(1);
     expect(updates).toHaveLength(2);
+    // The stops added from the Truck page are fitted to the new order.
+    expect(refitStops.mock.calls).toEqual([[{ date: DATE, technicianId: 'tech-1' }]]);
   });
 
   test('gate on, address edited after the card: nothing is reordered and the card is stale', async () => {
@@ -154,6 +157,7 @@ describe('confirmed card: the start point is fenced at commit', () => {
     const out = await confirm();
     expect(out.preview_changed).toBe(true);
     expect(updates).toEqual([]);
+    expect(refitStops).not.toHaveBeenCalled();
     expect(JSON.stringify(out)).not.toMatch(/start_lat|start_lng/);
   });
 

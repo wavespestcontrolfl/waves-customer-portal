@@ -51,16 +51,18 @@ describe('isOverdue / selectOverdue', () => {
     expect(isOverdue({ status: 'open', party: 'waves', kind: 'callback', due_at: null, call_started_at: '2026-09-04T22:00:00-04:00' }, NOW)).toBe(true);
     expect(isOverdue({ status: 'open', party: 'waves', kind: 'callback', due_at: null, call_started_at: '2026-09-05T09:00:00-04:00' }, NOW)).toBe(false);
     expect(implicitDueAt({ party: 'waves', kind: 'callback', call_started_at: '2026-09-04T22:00:00-04:00' }).toISOString()).toBe(new Date('2026-09-05T00:00:00-04:00').toISOString());
-    // Paperwork and a report too (owner 2026-12-28).
-    for (const kind of ['send_report', 'send_paperwork']) {
+    // Paperwork and a report too (owner 2026-12-28), and a technician follow-up (owner 2026-12-30).
+    for (const kind of ['send_report', 'send_paperwork', 'technician_follow_up']) {
       expect(isOverdue({ status: 'open', party: 'waves', kind, due_at: null, call_started_at: hoursAgo(25) }, NOW)).toBe(true);
       expect(isOverdue({ status: 'open', party: 'waves', kind, due_at: null, call_started_at: hoursAgo(23) }, NOW)).toBe(false);
     }
-    for (const kind of [...PROMPT_KINDS].filter((k) => !['send_estimate', 'callback', 'send_report', 'send_paperwork'].includes(k))) {
+    for (const kind of [...PROMPT_KINDS].filter((k) => !['send_estimate', 'callback', 'send_report', 'send_paperwork', 'technician_follow_up'].includes(k))) {
       expect(isOverdue({ status: 'open', party: 'waves', kind, due_at: null, call_started_at: daysAgo(OVERDUE_IMPLICIT_DAYS + 1) }, NOW)).toBe(true);
       expect(isOverdue({ status: 'open', party: 'waves', kind, due_at: null, call_started_at: daysAgo(OVERDUE_IMPLICIT_DAYS - 1) }, NOW)).toBe(false);
     }
-    expect(implicitDueAt({ party: 'waves', kind: 'technician_follow_up', call_started_at: daysAgo(30) })).toBeNull();
+    // Every promise has a date (owner 2026-12-30) except the reschedule link its own worker sends.
+    const { WAVES_KINDS } = require('../services/call-commitments');
+    expect([...WAVES_KINDS, 'other'].filter((kind) => !implicitDueAt({ party: 'waves', kind, call_started_at: daysAgo(30) }))).toEqual(['send_reschedule_link']);
     expect(implicitDueAt({ party: 'customer', kind: 'send_photos', call_started_at: daysAgo(30) })).toBeNull();
   });
   test('a human-recorded promise ages from the moment it was recorded, not from a call that may be weeks old', () => {
@@ -77,9 +79,7 @@ describe('isOverdue / selectOverdue', () => {
     expect(callEndedAt({ direction: 'inbound', created_at: created, duration_seconds: null }).toISOString()).toBe('2026-09-05T14:00:00.000Z');
     expect(callEndedAt({ direction: 'inbound', created_at: null })).toBeNull();
   });
-  test('scheduling kinds without a date, customer promises, dismissed and non-open rows never count', () => {
-    expect(isOverdue({ status: 'open', party: 'waves', kind: 'technician_follow_up', due_at: null, call_started_at: daysAgo(30) }, NOW)).toBe(false);
-    expect(isOverdue({ status: 'open', party: 'waves', kind: 'schedule_visit', due_at: null, call_started_at: daysAgo(30) }, NOW)).toBe(false);
+  test('customer promises, dismissed and non-open rows never count', () => {
     expect(isOverdue({ status: 'open', party: 'customer', kind: 'send_photos', due_at: daysAgo(5) }, NOW)).toBe(false);
     expect(isOverdue({ status: 'open', party: 'customer', kind: 'send_photos', due_at: null, call_started_at: daysAgo(30) }, NOW)).toBe(false);
     expect(isOverdue({ status: 'open', party: 'waves', kind: 'callback', due_at: daysAgo(5), human_state: 'dismissed' }, NOW)).toBe(false);

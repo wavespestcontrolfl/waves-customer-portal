@@ -25,6 +25,7 @@ const crypto = require('crypto');
 const db = require('../../models/db');
 const logger = require('../logger');
 const dataforseo = require('./dataforseo');
+const { ledgerFetchJson } = require('../llm/ledger-fetch');
 const appScraper = require('./llm-app-scraper');
 const {
   RANK_METHOD_KNOWN_LIST, WAVES_RE, URL_RE, COMPETITORS, knownCompetitorHits, rankFor, rivalsOf,
@@ -239,7 +240,7 @@ class LLMMentionProber {
     // Completions search workload and record its reported model separately.
     const model = process.env.OPENAI_MENTIONS_MODEL || 'gpt-5-search-api';
     try {
-      const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      const data = await ledgerFetchJson('openai', model, () => fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
         signal: AbortSignal.timeout(60000),
         headers: {
@@ -251,11 +252,10 @@ class LLMMentionProber {
           web_search_options: {},
           messages: [{ role: 'user', content: query }],
         }),
-      });
-      if (!res.ok) { logger.warn(`[llm-mentions] OpenAI ${res.status} for "${query}"`); return null; }
-      const data = await res.json();
+      }), { laneId: 'mentions_prober' });
       const msg = data?.choices?.[0]?.message || {};
       const text = msg.content || '';
+      if (!text.trim()) ledgerCallRejected(data, 'empty_text');
       const annotations = Array.isArray(msg.annotations) ? msg.annotations : [];
       const citedUrls = annotations
         .filter(a => a?.type === 'url_citation')
@@ -274,7 +274,7 @@ class LLMMentionProber {
     const model = process.env.GEMINI_MENTIONS_MODEL || 'gemini-3.5-flash-lite';
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-      const res = await fetch(url, {
+      const data = await ledgerFetchJson('gemini', model, () => fetch(url, {
         method: 'POST',
         signal: AbortSignal.timeout(60000),
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
@@ -282,11 +282,10 @@ class LLMMentionProber {
           contents: [{ parts: [{ text: query }] }],
           tools: [{ google_search: {} }], // live grounding
         }),
-      });
-      if (!res.ok) { logger.warn(`[llm-mentions] Gemini ${res.status} for "${query}"`); return null; }
-      const data = await res.json();
+      }), { laneId: 'mentions_prober' });
       const cand = data?.candidates?.[0] || {};
       const text = (cand.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('\n');
+      if (!text.trim()) ledgerCallRejected(data, 'empty_text');
       const chunks = cand.groundingMetadata?.groundingChunks || [];
       // A grounding chunk is a search source. Only a support tying it to an
       // answer segment makes it a citation (generateContent response contract).
@@ -346,12 +345,12 @@ class LLMMentionProber {
       // could fan one probe out to 3x the searches on a transient 429/5xx.
       // The probe already degrades to null on error.
       const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, maxRetries: 0, timeout: 60000 });
-      const resp = await client.messages.create({
+      const resp = await ledgerCall('anthropic', model, () => client.messages.create({
         model,
         max_tokens: 1024,
         messages: [{ role: 'user', content: query }],
         tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }],
-      });
+      }), { laneId: 'mentions_prober' });
       const blocks = resp.content || [];
       const text = blocks.filter(b => b.type === 'text').map(b => b.text).join('\n');
       const citedUrls = [];
@@ -450,7 +449,7 @@ class LLMMentionProber {
     // Keep Sonar API observations separate from the consumer interface.
     const model = process.env.PERPLEXITY_MENTIONS_MODEL || 'sonar';
     try {
-      const res = await fetch('https://api.perplexity.ai/chat/completions', {
+      const data = await ledgerFetchJson('perplexity', model, () => fetch('https://api.perplexity.ai/chat/completions', {
         method: 'POST',
         signal: AbortSignal.timeout(60000),
         headers: {
@@ -461,10 +460,9 @@ class LLMMentionProber {
           model,
           messages: [{ role: 'user', content: query }],
         }),
-      });
-      if (!res.ok) { logger.warn(`[llm-mentions] Perplexity ${res.status} for "${query}"`); return null; }
-      const data = await res.json();
+      }), { laneId: 'mentions_prober' });
       const text = data?.choices?.[0]?.message?.content || '';
+      if (!text.trim()) ledgerCallRejected(data, 'empty_text');
       // Sonar's [n] markers address the citation array. Unused search results
       // and unused entries in that array are not attached to the answer.
       const citations = asJsonArray(data.citations);

@@ -21,7 +21,7 @@ function pickPhoto(name = 'perimeter.jpg') {
 
 async function tagPerimeter(name) {
   const file = pickPhoto(name);
-  fireEvent.click(screen.getByRole('button', { name: 'Spray — perimeter' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Spray: perimeter' }));
   return file;
 }
 
@@ -90,7 +90,7 @@ describe('TechRecapCapture upload recovery', () => {
     await tagPerimeter('retry-me.jpg');
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Connection closed before confirmation arrived');
-    expect(screen.getByRole('alert')).toHaveTextContent('retry-me.jpg · Spray — perimeter');
+    expect(screen.getByRole('alert')).toHaveTextContent('retry-me.jpg · Spray: perimeter');
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
     expect(await screen.findByText('Uploaded')).toBeInTheDocument();
@@ -260,7 +260,7 @@ describe('TechRecapCapture upload recovery', () => {
     render(<TechRecapCapture service={SERVICE_ONE} request={request} />);
     const file = await tagPerimeter('put-retry.jpg');
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('put-retry.jpg · Spray — perimeter');
+    expect(await screen.findByRole('alert')).toHaveTextContent('put-retry.jpg · Spray: perimeter');
     expect(screen.getByRole('button', { name: 'Resolve pending clip' })).toBeDisabled();
     expect(reloadHoldNames()).toContain('recap-upload');
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
@@ -313,7 +313,7 @@ describe('TechRecapCapture upload recovery', () => {
     for (const current of services) {
       view.rerender(<TechRecapCapture service={current} request={request} />);
       await tagPerimeter(`${current.id}.jpg`);
-      await screen.findByText(`${current.id}.jpg · Spray — perimeter`);
+      await screen.findByText(`${current.id}.jpg · Spray: perimeter`);
     }
     view.rerender(<TechRecapCapture service={services[0]} request={request} />);
     expect(await screen.findByRole('alert')).toHaveTextContent('service-one.jpg');

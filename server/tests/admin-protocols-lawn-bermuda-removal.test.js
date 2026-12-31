@@ -315,7 +315,6 @@ test.each([
   ['no visit named', { scheduledServiceId: undefined }, {}],
     ['the old bermudaRemoval=true parameter does nothing without a visit', { scheduledServiceId: undefined, bermudaRemoval: 'true' }, {}],
   ['Bermuda track', { track: 'bermuda', scheduledServiceId: SERVICE_ID }, {}],
-  ['Bahia track', { track: 'bahia', scheduledServiceId: SERVICE_ID }, {}],
   ['other month (May)', { month: '5', scheduledServiceId: SERVICE_ID }, {}],
   ['gate off', { scheduledServiceId: SERVICE_ID }, { GATE_LAWN_BERMUDA_REMOVAL: undefined }],
 ])('%s: no bermuda lines, no bermuda loader flag', async (_label, query, env) => {
@@ -323,7 +322,6 @@ test.each([
   const body = await lawnMix(query);
   expect(itemFor(body, REC)).toBeUndefined();
   expect(itemFor(body, FUS)).toBeUndefined();
-  // (A bahia lawn has no v13 program, so the loader may not be called at all; whenever it is, never with the flag.)
   for (const [, options] of operatingLayer.getProtocolWindowContext.mock.calls) expect(options).not.toMatchObject({ includeBermudaRemoval: true });
 });
 
@@ -603,15 +601,14 @@ describe('the account decides, on the server', () => {
       for (const query of [{}, { lawnType: '' }, { track: 'st_augustine' }, { lawnType: 'Bermuda' }]) {
         expect((await ask(query)).actions.filter((a) => a.group)).toHaveLength(3);
       }
-      // A bahia request gets no program at all under v13 (main's rule), whatever the profile says.
-      expect(await ask({ track: 'bahia' })).toMatchObject({ code: 'lawn_v13_bahia_no_program' });
       // Without a booked visit the request's track is all there is: no step, as before.
       expect((await ask({ scheduledServiceId: undefined, track: 'zoysia' })).actions.filter((a) => a.group)).toEqual([]);
       // A profile of another grass opens nothing, whatever the request says.
-      for (const grass of ['bahia', 'bermuda']) {
-        account.profile.grass_type = grass;
-        expect((await ask({ track: 'zoysia' })).actions.filter((a) => a.group)).toEqual([]);
+      for (const [grass, trackKey] of [['bahia', null], ['bermuda', null], ['st_augustine', 'bahia'], ['zoysia', 'D']]) {
+        Object.assign(account.profile, { grass_type: grass, track_key: trackKey });
+        for (const track of ['zoysia', 'st_augustine', 'bahia']) expect((await ask({ track })).actions.filter((a) => a.group)).toEqual([]);
       }
+      account.profile.track_key = null;
       // Gate off: the request's track is the answer and there is no step.
       account.profile.grass_type = 'zoysia';
       delete process.env.GATE_LAWN_BERMUDA_REMOVAL;

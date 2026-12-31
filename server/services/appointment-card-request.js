@@ -2561,7 +2561,7 @@ async function loadSecureCardPageData(token, { consentTextVersion = null, saveOn
   // booked series yields sound pricing (deriveSecurePlanContext returns null
   // otherwise) — its absence is the client's signal to render the original
   // card-only page. prepay_selected keeps the SetupIntent alive so the
-  // "save a card and pay per visit instead" fallback works on that state.
+  // "save a card and pay per application instead" fallback works on that state.
   //
   // Transient failure ≠ no-price (PR #3175 origin follow-up): the stamp
   // below reads a null context as "the page deliberately displayed no

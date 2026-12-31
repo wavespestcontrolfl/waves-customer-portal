@@ -109,7 +109,6 @@ postgres('service outline regeneration against PostgreSQL', () => {
 
   test.each([
     [{ approve: false }, 'draft', 'passed'],
-    [{ turfType: 'bahia' }, 'draft', 'blocked'],
     [{ revokeOld: false }, 'approved', 'passed'],
   ])('keeps the public link for %j and records whether a replacement can be shared', async (options, status, validationStatus) => {
     const source = await legacyPacket(await estimate(NORTH_PORT));
@@ -119,10 +118,17 @@ postgres('service outline regeneration against PostgreSQL', () => {
       sourcePacket: { id: source.id, status: 'approved', revokedAt: null },
       publicUrl: status === 'draft' ? null : expect.any(String),
     } });
-    if (validationStatus === 'blocked') expect(result.data.packet.validationErrors[0]).toMatch(/bahiagrass/i);
     const event = await db('service_outline_events').where({ packet_id: result.data.packet.id, event_type: 'regenerated_from_packet' }).first();
     expect(event.metadata_json.revokedSource).toBe(false);
     expect(await publicStatus(source.token)).toBe(200);
+  });
+
+  test('a bahia lawn gets a new outline like any other, without the two products kept off bahia', async () => {
+    const source = await legacyPacket(await estimate(NORTH_PORT));
+    const result = await post('/' + source.id + '/regenerate', { jurisdictionId: 'sarasota_county_fl', turfType: 'bahia' });
+    expect(result).toMatchObject({ status: 201, data: { packet: { status: 'approved', validationStatus: 'passed', validationErrors: [] } } });
+    const row = await db('service_outline_packets').where({ id: result.data.packet.id }).first();
+    expect(JSON.stringify(row.content_json)).not.toMatch(/Celsius|Blindside/i);
   });
 
   test('persists warning and error lists as JSON arrays and reads legacy empty objects as empty lists', async () => {

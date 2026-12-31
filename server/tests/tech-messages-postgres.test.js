@@ -7,6 +7,7 @@
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'tech-messages-postgres-only';
 
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;
@@ -38,7 +39,7 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
   let base;
 
   // Eight million numbers: the database is shared with other suites, and a thread's number must be its own.
-  const phone = () => `+1941${Math.floor(Math.random() * 8e6) + 2e6}`;
+  const phone = () => testPhone();
   async function add(table, fields) {
     const [row] = await db(table).insert(fields).returning('*');
     made.push([table, row.id]);

@@ -1,5 +1,6 @@
 /** The clip on Complete service, through the real routes on PostgreSQL. Storage is a fake; synthetic data. */
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { once } = require('events');
 const fs = require('fs');
 const http = require('http');
@@ -68,7 +69,7 @@ postgres('social clips on a visit', () => {
     Object.assign(mockStaff, { techRole: 'technician', technicianId: mine });
     mockStored.clear();
     [customerId, visitId] = [randomUUID(), randomUUID()];
-    await db('customers').insert({ id: customerId, first_name: 'Test', last_name: 'Clip', phone: `+1941${String(Date.now()).slice(-7)}` });
+    await db('customers').insert({ id: customerId, first_name: 'Test', last_name: 'Clip', phone: testPhone() });
     await db('scheduled_services').insert({
       id: visitId, customer_id: customerId, technician_id: mine, scheduled_date: etDateString(new Date()), service_type: 'Pest Control', status: 'on_site',
     });

@@ -130,6 +130,7 @@ const PROGRAM_EXCLUSIONS = {
     'Wildlife trapping and exclusion work — quoted separately',
   ],
   lawn: [
+    'Mowing, edging and trimming — not part of the treatment program',
     'Irrigation repair or adjustment — quoted separately',
     'Sod replacement and landscaping — not part of the treatment program',
     'Tree and palm care — separate tree & shrub program',
@@ -327,7 +328,8 @@ function buildFamilyRegistry(taxabilityMap = null) {
 function businessTaxRulesFor(proposal, taxabilityMap = null) {
   const rules = {};
   const add = (row, oneTime) => {
-    if (row?.id && row.service) rules[row.id] = commercialTaxableDefault(row.service, undefined, { taxabilityMap, oneTime });
+    const key = row?.service || row?.family;
+    if (row?.id && key) rules[row.id] = commercialTaxableDefault(key, undefined, { taxabilityMap, oneTime });
   };
   for (const work of proposal?.correctiveWork || []) add(work, true);
   for (const building of proposal?.buildings || []) {
@@ -414,6 +416,109 @@ function inclusionsForProgram(family, visitsPerYear) {
     lines.push(VISIT_DOCUMENTATION_LINE);
   }
   return lines;
+}
+
+// Commercial plans bill MONTHLY on the estimate page ("Approve & pay monthly" keys off these service keys) and
+// acceptance invoices the first month, so such a row is a monthly building line, never a per-application program: at
+// 8 applications a $1,200 plan would bill $150 a visit, not $100 a month (codex 1A-ii r11). Only an explicit
+// billedPerApplication flag proves otherwise. A review-gated price is never filled in: the line comes back with
+// needsPrice and the builder will not save until a person types one. Null = not such a row, or nothing to state.
+const MONTHLY_COMMERCIAL_RE = /commercial_(lawn|tree|pest|mosquito|termite|rodent)/;
+function monthlyCommercialLine(row, { visits, gated, taxabilityMap }) {
+  const key = row.service || row.name;
+  if (!MONTHLY_COMMERCIAL_RE.test(String(key).toLowerCase()) || row.billedPerApplication === true) return null;
+  const annual = num(row.manualFinalAnnual ?? recurringLineAnnualAmount(row)) || 0;
+  if (!(visits > 0) || row.manualFinalAnnual === 0 || (!gated && !(annual > 0))) return null;
+  const family = programFamilyForService(key);
+  const label = String(row.name || row.service).slice(0, 80);
+  return {
+    service: family,
+    label,
+    // Only the service sold: signing and the customer page read this text to tell which services a proposal covers.
+    description: `${label}: ${visits} application${visits === 1 ? '' : 's'} per year.`,
+    annual,
+    unitPrice: gated ? null : Math.round((annual / 12) * 100) / 100,
+    taxable: commercialTaxableDefault(key, row.taxable, { taxabilityMap }),
+    needsPrice: gated,
+  };
+}
+
+// The monthly charge is what the customer pays, so the lines must add up to the estimate's stored monthly total. Each
+// line is rounded on its own; the last one takes the odd cents. Null = more than rounding apart.
+function settleMonthlyLines(lines, storedMonthly) {
+  if (!lines.length || storedMonthly === null || lines.some((line) => line.needsPrice)) return lines;
+  const off = Math.round(storedMonthly * 100) - lines.reduce((sum, line) => sum + Math.round(line.unitPrice * 100), 0);
+  if (Math.abs(off) > lines.length) return null;
+  const last = lines[lines.length - 1];
+  return [...lines.slice(0, -1), { ...last, unitPrice: Math.round(last.unitPrice * 100 + off) / 100 }];
+}
+
+// Why the generated rows cannot stand beside the estimate's stored totals, or null when they agree.
+function storedTotalConflict(recurring, storedAnnual, storedMonthly) {
+  // A line a person still has to price has no total to reconcile yet.
+  const priced = recurring.some((row) => row.needsPrice) ? [] : recurring;
+  const generatedAnnual = Math.round(priced.reduce((acc, p) => acc + p.annual, 0) * 100) / 100;
+  // Reconcile against the estimate's authoritative annual total when one is
+  // stored — a plan-level credit the rows don't carry would otherwise save a
+  // programs total that contradicts what acceptance charges.
+  // Reconcile whenever the stored column is NON-NULL — including an
+  // explicit zero (quote-required/manual-review estimates are deliberately
+  // zeroed, and generating positive programs for them would invoice
+  // blocked prices — codex 1A-ii r2c).
+  if (priced.length && storedAnnual !== null) {
+    // EXACT integer-cent agreement — the save overwrites the authoritative
+    // annual_total, so even a one-cent drift silently changes customer
+    // pricing (pre-push codex P0).
+    if (Math.round(generatedAnnual * 100) !== Math.round(storedAnnual * 100)) {
+      return `the priced services sum to $${generatedAnnual.toFixed(2)}/yr but the estimate's annual total is $${storedAnnual.toFixed(2)} (a plan-level discount, manual adjustment, or quote-required hold the rows don't carry).`;
+    }
+  }
+  // annual_total is NULLABLE — when it is null the monthly_total column is
+  // the remaining recurring authority: reconcile the generated monthly
+  // equivalent against it, exact cent (codex 1A-ii r2j).
+  if (priced.length && storedAnnual === null && storedMonthly !== null) {
+    const generatedMonthly = Math.round((generatedAnnual / 12) * 100) / 100;
+    if (Math.round(generatedMonthly * 100) !== Math.round(storedMonthly * 100)) {
+      return `the priced services average $${generatedMonthly.toFixed(2)}/mo but the estimate's monthly total is $${storedMonthly.toFixed(2)}.`;
+    }
+  }
+  // A positive stored recurring total (annual OR monthly) with NOTHING
+  // representable must fail loudly — otherwise a corrective-only draft
+  // could save alone and the PUT would rewrite the totals to zero (codex
+  // 1A-ii r2h/r2j).
+  if (!recurring.length && (storedAnnual > 0 || storedMonthly > 0)) {
+    return 'the estimate carries a recurring total but no representable recurring services were found.';
+  }
+  return null;
+}
+
+const MOST_PRICE_SENTENCES = 2;
+const monthlyMoney = (annual) => `$${(annual / 12).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const priceToType = ({ label, annual, site }) => `Type the monthly price for ${label}${site ? ` at ${site.name}` : ''}.${annual > 0
+  ? ` The rough number is ${monthlyMoney(annual)} a month. Check it first.` : ''}`;
+
+// What a person still has to price, one sentence each. More than two get one sentence and only the rough numbers.
+function pricesToType(lines, work) {
+  const monthly = lines.filter((line) => line.needsPrice);
+  const oneTime = work.filter((line) => line.needsPrice);
+  const each = [...monthly.map(priceToType), ...oneTime.map(({ label }) => `Type the price for ${label}.`)];
+  if (each.length <= MOST_PRICE_SENTENCES) return each;
+  const rough = monthly.filter((line) => line.annual > 0).map(({ label, site, annual }) => `${site ? `${site.name}, ` : ''}${label}: ${monthlyMoney(annual)}`);
+  return [`Type a price on each of the ${each.length} blank lines.`, ...(rough.length ? [`Rough monthly numbers to check first: ${rough.join('; ')}.`] : [])];
+}
+
+// A quote a bid started (bid-desk/draft-quote.js) waits for a person's price on every line, so nothing here is merged by
+// service or checked against a total: each site keeps its own lines, and one-time work comes in as unpriced corrective work.
+// Null for any other estimate, and once someone priced the quote in the estimator (its rows then carry no review mark).
+function bidQuoteLines(estimateData, taxabilityMap) {
+  const { bidRequest, result } = estimateData || {};
+  const rows = result?.recurring?.services || [];
+  if (!bidRequest || !rows.every(rowIsReviewGated)) return null;
+  const monthlyLines = rows.map((row) => ({ ...monthlyCommercialLine(row, { visits: row.visitsPerYear, gated: true, taxabilityMap }), site: row.site }));
+  const work = (bidRequest.oneTime || []).map(({ family, label }) => ({
+    family, label, amount: null, needsPrice: true, includes: [], taxable: commercialTaxableDefault(family, undefined, { taxabilityMap, oneTime: true }),
+  }));
+  return { programs: null, monthlyLines, correctiveWork: work.length ? work : null, warnings: [] };
 }
 
 // Engine recurring rows → draft programs. Only rows the engine actually
@@ -567,6 +672,7 @@ function derivePrograms(estimateData, estimate = {}, taxabilityMap = null) {
     : [];
   const rows = [...canonicalRows, ...extraLineItemRows, ...palmRows, ...rodentRows];
   const programs = [];
+  const monthlyLines = [];
   const unrepresentable = [];
   const fail = (reason) => ({
     programs: null,
@@ -635,8 +741,13 @@ function derivePrograms(estimateData, estimate = {}, taxabilityMap = null) {
     // authority says they are NOT priced yet, so any of them fails the
     // whole draft (silent exclusion would save an itemization missing the
     // gated service — codex 1A-ii r5b).
-    if (rowIsReviewGated(row)
-      || gatedRawKeys.has(canonicalRecurringKey(row))) {
+    const gated = rowIsReviewGated(row) || gatedRawKeys.has(canonicalRecurringKey(row));
+    const monthlyLine = monthlyCommercialLine(row, { visits, gated, taxabilityMap });
+    if (monthlyLine) {
+      monthlyLines.push(monthlyLine);
+      continue;
+    }
+    if (gated) {
       unrepresentable.push(`${String(row.name || row.service || 'service')} (requires manual review — price is provisional or low-confidence)`);
       continue;
     }
@@ -682,19 +793,6 @@ function derivePrograms(estimateData, estimate = {}, taxabilityMap = null) {
       unrepresentable.push(`${String(row.name || row.service || 'service')} (${family} billing cadence cannot be proven — flat-monthly vs per-application)`);
       continue;
     }
-    // Commercial plans bill MONTHLY on the estimate surface — the
-    // commercialRecurringEstimate classifier in estimate-public.js keys
-    // "Approve & pay monthly" off these commercial_* service keys, and
-    // acceptance invoices the first MONTH. A generated per-application
-    // program is a different billing promise whose visits bill per
-    // application instead (e.g. $1,200/yr at 8 apps bills $150, not the
-    // $100 month) — only an explicit billedPerApplication flag proves
-    // the row genuinely bills per application (codex 1A-ii r11).
-    if (/commercial_(lawn|tree|pest|mosquito|termite|rodent)/.test(String(row.service || row.name || '').toLowerCase())
-      && row.billedPerApplication !== true) {
-      unrepresentable.push(`${String(row.name || row.service || 'service')} (commercial plans bill monthly — per-application billing cannot be proven)`);
-      continue;
-    }
     programs.push({
       service: family,
       label: String(row.name || row.service || 'Recurring service').slice(0, 120),
@@ -711,47 +809,21 @@ function derivePrograms(estimateData, estimate = {}, taxabilityMap = null) {
     });
   }
   if (unrepresentable.length) return fail(`${unrepresentable.join('; ')}.`);
+  if (programs.length && monthlyLines.length) {
+    return fail('some services bill monthly and some per application, and one proposal cannot carry both.');
+  }
+  const recurring = [...programs, ...monthlyLines];
   if (programs.length > 10) {
     // The PUT caps proposals at 10 programs — truncating monetary lines is
     // never acceptable, so generation refuses instead (pre-push codex P0).
     return fail(`the estimate has ${programs.length} priced services and proposals are limited to 10 programs.`);
   }
-  // Reconcile against the estimate's authoritative annual total when one is
-  // stored — a plan-level credit the rows don't carry would otherwise save a
-  // programs total that contradicts what acceptance charges.
-  // Reconcile whenever the stored column is NON-NULL — including an
-  // explicit zero (quote-required/manual-review estimates are deliberately
-  // zeroed, and generating positive programs for them would invoice
-  // blocked prices — codex 1A-ii r2c).
-  const storedAnnual = num(estimate.annual_total);
-  if (programs.length && storedAnnual !== null) {
-    const generatedAnnual = Math.round(programs.reduce((acc, p) => acc + p.annual, 0) * 100) / 100;
-    // EXACT integer-cent agreement — the save overwrites the authoritative
-    // annual_total, so even a one-cent drift silently changes customer
-    // pricing (pre-push codex P0).
-    if (Math.round(generatedAnnual * 100) !== Math.round(storedAnnual * 100)) {
-      return fail(`the priced services sum to $${generatedAnnual.toFixed(2)}/yr but the estimate's annual total is $${storedAnnual.toFixed(2)} (a plan-level discount, manual adjustment, or quote-required hold the rows don't carry).`);
-    }
-  }
-  // annual_total is NULLABLE — when it is null the monthly_total column is
-  // the remaining recurring authority: reconcile the generated monthly
-  // equivalent against it, exact cent (codex 1A-ii r2j).
   const storedMonthly = num(estimate.monthly_total);
-  if (programs.length && storedAnnual === null && storedMonthly !== null) {
-    const generatedAnnual = Math.round(programs.reduce((acc, p) => acc + p.annual, 0) * 100) / 100;
-    const generatedMonthly = Math.round((generatedAnnual / 12) * 100) / 100;
-    if (Math.round(generatedMonthly * 100) !== Math.round(storedMonthly * 100)) {
-      return fail(`the priced services average $${generatedMonthly.toFixed(2)}/mo but the estimate's monthly total is $${storedMonthly.toFixed(2)}.`);
-    }
-  }
-  // A positive stored recurring total (annual OR monthly) with NOTHING
-  // representable must fail loudly — otherwise a corrective-only draft
-  // could save alone and the PUT would rewrite the totals to zero (codex
-  // 1A-ii r2h/r2j).
-  if (!programs.length && (storedAnnual > 0 || storedMonthly > 0)) {
-    return fail('the estimate carries a recurring total but no representable recurring services were found.');
-  }
-  return { programs: programs.length ? programs : null, warning: null };
+  const conflict = storedTotalConflict(recurring, num(estimate.annual_total), storedMonthly);
+  if (conflict) return fail(conflict);
+  const settled = settleMonthlyLines(monthlyLines, storedMonthly);
+  if (!settled) return fail(`the monthly prices do not add up to the estimate's $${storedMonthly.toFixed(2)}/mo.`);
+  return { programs: programs.length ? programs : null, monthlyLines: settled, warning: null };
 }
 
 // ── One-time row identity, amount and mirror collapse (deriveCorrectiveWork) ──
@@ -1392,6 +1464,20 @@ function deriveResponsibilities(programs) {
   return lines.length ? lines.slice(0, 16) : null;
 }
 
+// A monetary draft is all-or-nothing across BOTH sides: installing
+// programs while the one-time side failed (or vice versa) would save an
+// itemization missing a priced charge and rewrite the authoritative
+// totals without it (pre-push codex P0).
+function monetaryLines(estimateData, estimate, taxabilityMap) {
+  const bidQuote = bidQuoteLines(estimateData, taxabilityMap);
+  if (bidQuote) return bidQuote;
+  const { programs, monthlyLines = [], warning } = derivePrograms(estimateData, estimate, taxabilityMap);
+  const { correctiveWork, warning: oneTimeWarning } = deriveCorrectiveWork(estimateData, estimate, taxabilityMap);
+  const warnings = [warning, oneTimeWarning].filter(Boolean);
+  if (warnings.length) return { programs: null, monthlyLines: [], correctiveWork: null, warnings };
+  return { programs, monthlyLines, correctiveWork, warnings };
+}
+
 /**
  * Draft structured-proposal sections derived from the estimate. Every key
  * is null when the estimate carries no data to derive it from; the builder
@@ -1442,16 +1528,9 @@ async function deriveProposalDraft(estimate = {}, { database } = {}) {
     };
   }
   const taxabilityMap = await loadTaxabilityMap(database);
-  const { programs, warning } = derivePrograms(estimateData, estimate, taxabilityMap);
-  const { correctiveWork, warning: oneTimeWarning } = deriveCorrectiveWork(estimateData, estimate, taxabilityMap);
-  // A monetary draft is all-or-nothing across BOTH sides: installing
-  // programs while the one-time side failed (or vice versa) would save an
-  // itemization missing a priced charge and rewrite the authoritative
-  // totals without it (pre-push codex P0).
-  const warnings = [warning, oneTimeWarning].filter(Boolean);
-  const monetaryOk = warnings.length === 0;
-  const outPrograms = monetaryOk ? programs : null;
-  const outCorrective = monetaryOk ? correctiveWork : null;
+  const out = monetaryLines(estimateData, estimate, taxabilityMap);
+  const recurring = [out.programs, out.monthlyLines].flat().filter(Boolean);
+  const oneTimeWork = [out.correctiveWork].flat().filter(Boolean);
   // Taxable generated items need a tax rate beside them — a synthesized
   // draft initializes the builder at 0%, and saving taxable programs at 0%
   // silently undercharges (codex 1A-ii r3). Resolution goes through the
@@ -1460,7 +1539,7 @@ async function deriveProposalDraft(estimate = {}, { database } = {}) {
   // FL commercial default is its own documented pre-accept fallback) —
   // never a hardcoded authoritative rate (codex 1A-ii r3b). The operator
   // reviews/overrides it like every generated value.
-  const anyTaxable = [...(outPrograms || []), ...(outCorrective || [])].some((entry) => entry.taxable === true);
+  const anyTaxable = [...recurring, ...oneTimeWork].some((entry) => entry.taxable === true);
   const suggestedTaxRate = anyTaxable
     ? await resolveCommercialPrepayBaseRate(estimate.customer_id ?? estimate.customerId ?? null, {
       database, propertyId: estimate.property_id || estimate.propertyId || undefined,
@@ -1468,19 +1547,20 @@ async function deriveProposalDraft(estimate = {}, { database } = {}) {
     : null;
   return {
     propertyScope: derivePropertyScope(estimateData),
-    programs: outPrograms,
-    correctiveWork: outCorrective,
-    customerResponsibilities: deriveResponsibilities(outPrograms),
+    programs: out.programs,
+    monthlyLines: out.monthlyLines.map(({ service, description, unitPrice, taxable, needsPrice, site }) => ({ family: service, description, unitPrice, taxable, needsPrice, ...(site ? { site } : {}) })),
+    correctiveWork: out.correctiveWork,
+    customerResponsibilities: deriveResponsibilities(recurring),
     // Family → generated lines, so the builder can prune a deleted
     // program's family responsibilities without stranding lines shared by
     // the remaining families (codex 1A-ii r12).
-    responsibilitiesByFamily: outPrograms
-      ? Object.fromEntries([...new Set(outPrograms.map((p) => p.service))]
+    responsibilitiesByFamily: recurring.length
+      ? Object.fromEntries([...new Set(recurring.map((p) => p.service))]
         .map((family) => [family, FAMILY_RESPONSIBILITIES[family] || []])
         .filter(([, lines]) => lines.length))
       : null,
     suggestedTaxRate,
-    warnings,
+    warnings: [...out.warnings, ...pricesToType(out.monthlyLines, oneTimeWork)],
   };
 }
 

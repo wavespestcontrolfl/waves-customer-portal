@@ -68,7 +68,7 @@ describe('Upload document dialog', () => {
     const props = renderUpload();
     fireEvent.change(screen.getByLabelText('File'), { target: { files: [pdf()] } });
     fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
-    await waitFor(() => expect(props.showToast).toHaveBeenCalledWith('Upload failed: HTTP 502'));
+    await waitFor(() => expect(props.showToast).toHaveBeenCalledWith('Upload failed: The server had a problem. This may have gone through, so check first.'));
   });
 });
 

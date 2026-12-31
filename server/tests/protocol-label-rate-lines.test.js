@@ -157,6 +157,8 @@ test('Gentrol on the home cockroach card carries its one label rate; Complete EC
   expect(line).toMatchObject({ declaredRate: { lo: 1, unit: 'fl_oz' }, labelUseRate: true });
   const [meta] = Object.values(homeCard().lineMeta).filter((item) => item.catalogProductHints?.includes('Gentrol IGR'));
   expect(completionRateFields(meta, gentrol)).toEqual({ defaultRate: '1', labelUseRate: true });
+  // The label's gallon covers 1,500 sq ft (owner 2026-12-30).
+  expect(meta.labelRatePerGallon.carrierGalPer1000).toBeCloseTo(1000 / 1500, 3);
   // Another registration still gets none of it.
   expect(completionRateFields(meta, { ...gentrol, epa_reg_number: '89459-119' })).toBeNull();
 });

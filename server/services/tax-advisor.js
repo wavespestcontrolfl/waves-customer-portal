@@ -19,6 +19,7 @@ const MODELS = require('../config/models');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('./llm/anthropic-wire');
 const { etParts, etDateString } = require('../utils/datetime-et');
 const { paidRevenueForWindow, salesTaxCollectedForWindow } = require('./pnl-report');
+const { activeEquipment } = require('./tax-equipment');
 const { alertRecords, linkedFilings, normalizeAlertTitle, CLOSED_FILING_STATUSES, WAGE_CATEGORY, DEDUCTIBLE_SQL } = require('./tax-advisor-records');
 const { pnlPayRunWagesLive } = require('../config/feature-gates');
 const { payRunTotals, leaveOutPayRunCategory } = require('./pay-run-books');
@@ -602,12 +603,12 @@ Please search for current FL and federal tax changes, then provide your analysis
 
   async getEquipmentSummary(gaps = []) {
     try {
-      const equip = await db('equipment_register').where('active', true);
+      const { items: equip, totalCost, bookValue, writtenOff } = await activeEquipment(db);
       return {
         totalAssets: equip.length,
-        totalCost: equip.reduce((s, e) => s + parseFloat(e.purchase_cost || 0), 0),
-        totalBookValue: equip.reduce((s, e) => s + parseFloat(e.current_book_value || 0), 0),
-        totalDepreciation: equip.reduce((s, e) => s + parseFloat(e.accumulated_depreciation || 0), 0),
+        totalCost,
+        totalBookValue: bookValue,
+        totalDepreciation: writtenOff,
         section179Total: equip.filter(e => e.section_179_elected).reduce((s, e) => s + parseFloat(e.section_179_amount || 0), 0),
         items: equip.map(e => ({
           name: e.name, category: e.asset_category,

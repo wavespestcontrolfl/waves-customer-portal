@@ -189,6 +189,11 @@ const GENERIC_PAIR_FAMILIES = [
   samePairFamily('imidacloprid_2f', 'Merit 2F + LESCO Bandit 2F + Quali-Pro Imidacloprid 2F on lawns', { cap: 25.6 / 43.56, unit: 'fl_oz', capSummary: '1.6 pt/A a year', turfOnly: true }, ['101563-60', '432-1312', '53883-514'], '(?:merit|bandit|imidacloprid)\\s*2\\s*f'),
   samePairFamily('myclobutanil_20ew', 'Gravex + Eagle 20EW + Quali-Pro Myclobutanil', { cap: 13.8, unit: 'fl_oz', capSummary: '13.8 fl oz/1,000 sq ft a year' }, ['91234-283', '62719-463', '53883-431'], 'gravex|eagle\\s*20\\s*ew|myclobutanil\\s*20\\s*ew'),
   samePairFamily('bifenazate_sc', 'Floramite + Bifenamite 2SC', { cap: 32 / 43.56, unit: 'fl_oz', capSummary: '32 fl oz/A a year' }, ['70506-537', '400-508', '42750-320'], 'floramite|bifenamite'),
+  samePairFamily('trinexapac_1ec', 'Primo Maxx + T-Nex', { cap: 7, unit: 'fl_oz', capSummary: '7 fl oz/1,000 sq ft a year' }, ['100-937', '53883-353'], 'primo\\s*maxx|t-?nex'),
+  samePairFamily('azoxy_propiconazole_g', 'Headway G + AzProp G Select', { cap: 19.2, unit: 'lb', capSummary: '19.2 lb/1,000 sq ft a year' }, ['100-1378', '89442-53'], 'headway\\s*g|azprop\\s*g'),
+  samePairFamily('hexythiazox_1l', 'Hexygon IQ + Hexamite 1AQ', { cap: 24 / 43.56, unit: 'fl_oz', capSummary: '24 fl oz/A a year' }, ['10163-365', '89442-59'], 'hexygon\\s*iq|hexamite'),
+  samePairFamily('paclobutrazol_2sc', 'Shortstop 2SC + Tide Paclo 2SC', { cap: 128 / 43.56, unit: 'fl_oz', capSummary: '1 gal/A a year' }, ['62097-34', '80697-4'], 'shortstop\\s*2\\s*sc|tide\\s*paclo'),
+  samePairFamily('chlorothalonil_720', 'Manicure 6FL + Chlorothalonil 720', { cap: 768 / 43.56, unit: 'fl_oz', capSummary: '6 gal/A a year' }, ['60063-7', '53883-310'], 'manicure\\s*6\\s*fl|chlorothalonil\\s*720'),
   // Both labels: 1.125 lb of fluazifop per acre a year from any product, 72 fl oz of either.
   samePairFamily('fluazifop', 'Fusilade II + Vendra II', { cap: 72 / 43.56, unit: 'fl_oz', capSummary: '72 fl oz/A a year' }, ['100-1084', '91234-309'], 'fusilade|vendra'),
 ];
@@ -270,9 +275,10 @@ function isNonTurfApplicationRow(row) {
     row.ss_service_type,
     row.sr_service_type,
   ]);
-  if (svcText && !TURF_CONTEXT_RE.test(svcText) && NON_TURF_CONTEXT_RE.test(svcText)) return true;
-  if (PER_GALLON_UNIT_RE.test(String(row.rate_unit || '').trim()) && areaSqftOf(row) == null) return true;
-  return false;
+  // A lawn visit's weed or insect spot is recorded by the gallon too (its strength), and still went on the lawn.
+  if (TURF_CONTEXT_RE.test(svcText)) return false;
+  if (NON_TURF_CONTEXT_RE.test(svcText)) return true;
+  return PER_GALLON_UNIT_RE.test(String(row.rate_unit || '').trim()) && areaSqftOf(row) == null;
 }
 
 function per1000Rate(amount, unit, toUnit) {

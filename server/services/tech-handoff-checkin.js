@@ -5,7 +5,7 @@
  *
  * Scans completed recurring visits assigned to a non-admin technician over a
  * rolling 2-day ET window (catching visits marked completed after the 6:15 PM
- * sweep). Compares strictly against prior completed visits so same-day repeat
+ * sweep), plus older visits closed out inside that window. Compares strictly against prior completed visits so same-day repeat
  * visits still trigger once on the first visit, and deduplicates permanently by
  * visit ID so handled check-ins never re-open on retries.
  */
@@ -13,6 +13,7 @@
 const defaultDb = require('../models/db');
 const { dateOnlyString } = require('../utils/date-only');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
+const { completedSince } = require('./visit-completed-since');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { isPlanSeriesRow } = require('./recurring-series-cancel-reseed');
 const { raiseAdminAlert } = require('./admin-alert-compose');
@@ -37,7 +38,7 @@ async function loadRecentNonAdminRecurringVisits(database, sinceDateEt, todayEt)
   const rows = await database('scheduled_services as s')
     .join('technicians as t', 't.id', 's.technician_id')
     .leftJoin('customers as c', 'c.id', 's.customer_id')
-    .where('s.scheduled_date', '>=', sinceDateEt)
+    .where((q) => q.where('s.scheduled_date', '>=', sinceDateEt).orWhere(completedSince(sinceDateEt)))
     .where('s.scheduled_date', '<=', todayEt)
     .where('s.status', 'completed')
     .whereRaw('(s.is_recurring = true OR (s.is_recurring IS NULL AND s.recurring_parent_id IS NOT NULL))')

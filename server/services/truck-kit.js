@@ -824,6 +824,7 @@ async function saveTruckCheck({ technicianId, vehicleId = null, results, truck: 
 
 module.exports = {
   CHECK_INTERVAL_DAYS,
+  DEAD_VEHICLE_STATUSES,
   TOOL_ALERT_TYPES,
   TruckCheckError,
   isConsultation,
