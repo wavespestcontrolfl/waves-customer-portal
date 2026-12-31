@@ -2708,7 +2708,7 @@
       {
         "visit": 5,
         "month": "Any",
-        "primary": "Rodent Bait Station Service\nNew station: against the wall on a runway, anchored to the ground or a paver, locked, numbered on the map\nEvery visit: check each station (lock, anchor, bait eaten, droppings); log the count",
+        "primary": "Rodent Bait Station Service\nNew station: against the wall on a runway, anchored to the ground or a paver, locked, numbered on the map\nEvery visit: open each station with the EVO station key and check it (lock, anchor, bait eaten, droppings); log the count",
         "secondary": "Replace the bait with the one this site uses:\nOutdoors at a home: Tomcat Bromethalin bait chunks in a locked, anchored EVO station\nCommercial sites only: Contrac Blox in locked, anchored stations\nActivity unclear outdoors: non-toxic monitoring blocks in a locked station first, no rodenticide\nInspect the exterior for new entry points; quote exclusion when they are active",
         "lineMeta": {
           "Commercial sites only: Contrac Blox in locked, anchored stations": {
@@ -2735,7 +2735,7 @@
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Every visit: check each station (lock, anchor, bait eaten, droppings); log the count": {
+          "Every visit: open each station with the EVO station key and check it (lock, anchor, bait eaten, droppings); log the count": {
             "scope": "exterior",
             "treatmentApplied": false
           },

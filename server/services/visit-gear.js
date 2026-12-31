@@ -88,7 +88,7 @@ const GEAR = {
   fan: { name: 'AlorAir fan', machine: 'alorair-600-cfm-air-mover' },
   // The cup the Antapex jar comes with, marked at 10, 20 and 30 g. No shop shows it, so the picture is the owner's own (2026-12-27).
   antapex_cup: { name: 'Antapex cup (10, 20, 30 g)', machine: 'antapex-measuring-cup' },
-  station_key: { name: 'EVO station key and stakes', machine: 'evo-bait-station-key' },
+  station_key: { name: 'EVO station key', machine: 'evo-bait-station-key' },
   ladder: { name: 'Ladder', machine: 'Little Giant Multi ladder 14 ft reach' },
   scraper: { name: 'Pole scraper', machine: 'pole-scraper' },
   // Its picture shows the suit with its veil and gloves.
@@ -322,8 +322,9 @@ const withGearPhotos = (gear) => { const photos = gearPhotos(); return gear.map(
 /** Pure: the gear, led by the pump that sprays a lawn whenever the lawn gun's tip is out. A pre-treat's pump is on its own card (pretreat-card.js). */
 const withLawnRig = (gear) => (gear.some(({ key }) => key === 'lawn_gun_tip') ? [{ key: 'lawn_rig', name: GEAR.lawn_rig.name }, ...gear] : gear);
 
-// What a Brief pictures on any visit that takes it: the go-to traps and sealing materials (owner 2026-12-28).
-const ON_BRIEF = ['rat_traps', ...SEAL];
+// What a Brief pictures on any visit that takes it: the go-to traps and sealing materials (owner 2026-12-28), and the key that opens a
+// rodent bait station (owner 2026-12-31).
+const ON_BRIEF = ['rat_traps', 'station_key', ...SEAL];
 
 // What a step card's Bring step lists itself, by program and visit: the Brief's equipment leaves it out.
 const CARD_GEAR = {
