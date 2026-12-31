@@ -26,6 +26,7 @@ const ALWAYS_HIS = new RegExp(`[$%@]|\\d{4,}|\\b(?:${[
   'publish\\w*', 'post(?:s|ed|ing)?', 'public\\w*', 'ads?', 'advert\\w*', 'reviews?', 'reviewed', 'websites?',
   'law\\w*', 'legal\\w*', 'licen[sc]\\w*', 'permits?', 'tax\\w*', 'insur\\w*', 'contracts?', 'sign\\w*',
   'safe\\w*', 'unsafe', 'danger\\w*', 'chemical\\w*', 'pesticid\\w*', 'products?', 'rates?', 'dos(?:e|es|age)', 'mix\\w*', 'labels?', 'spray\\w*', 'ounces?', 'oz', 'gallons?',
+  'who', 'whom', 'see', 'visib\\w*', 'shar\\w*', 'hid(?:e|den)', 'staff', 'admins?', 'team', 'technicians?', 'employees?',
   'rules?', 'allow\\w*', 'always', 'never',
 ].join('|')})\\b`, 'i');
 
