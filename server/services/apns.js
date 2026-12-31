@@ -110,6 +110,8 @@ function buildApnsPayload(notification = {}) {
   // The notification category an app registered with action buttons (Waves Admin: WAVES_CALL, the bell's Call;
   // alert-call-button.js). An app that registered none shows the notification as before.
   if (typeof apnsCategory === 'string' && apnsCategory) aps.category = apnsCategory;
+  // iOS hands the alert to the app's receipt extension before it shows it (messaging/app-backup-text.js withToken).
+  if (rest.arrivalToken) aps['mutable-content'] = 1;
   const payload = { aps };
   if (url) payload.url = url;
   for (const [k, v] of Object.entries(rest)) payload[k] = v;

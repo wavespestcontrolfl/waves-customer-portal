@@ -424,6 +424,21 @@ it('requires a fresh connected app before selecting App for reminders', async ()
   expect(screen.getByRole('button', { name: 'Use app for visit updates' })).toBeDisabled();
 });
 
+it('says an alert that does not arrive is texted only when the server promises it and a visit alert uses the app', async () => {
+  const line = 'If an alert doesn’t reach your phone, we’ll text you.';
+  const show = async (over) => {
+    prefs = { ...prefs, appBackupTexts: undefined, serviceReminder24hChannel: 'push', ...over };
+    const view = render(<ScheduleTab settingsView="reminders" customer={customer} onRequestVisit={() => {}} />);
+    await screen.findByRole('button', { name: 'More settings' });
+    const shown = screen.queryByText(line) !== null;
+    view.unmount();
+    return shown;
+  };
+  expect(await show({})).toBe(false);
+  expect(await show({ appBackupTexts: true })).toBe(true);
+  expect(await show({ appBackupTexts: true, serviceReminder24hChannel: 'sms' })).toBe(false);
+});
+
 it('keeps the all-phones off control under More settings', async () => {
   render(<ScheduleTab settingsView="reminders" customer={customer} onRequestVisit={() => {}} />);
   fireEvent.click(await screen.findByRole('button', { name: 'More settings' }));
