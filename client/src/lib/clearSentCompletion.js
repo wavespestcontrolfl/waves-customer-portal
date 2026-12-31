@@ -5,7 +5,7 @@
 import { adminFetch } from '../utils/admin-fetch';
 import { deleteFastCompletionAttempt, getFastCompletionAttempt } from './completion-resume-store';
 
-/** True when the saved closeout was sent, so it is no longer one to send. */
+/** True when the saved closeout was sent and no copy is left: a newer one saved meanwhile stays, and stays listed. */
 export default async function clearSentCompletion(serviceId, operatorId) {
   try {
     const { attempt } = await getFastCompletionAttempt(serviceId, operatorId);
@@ -13,8 +13,9 @@ export default async function clearSentCompletion(serviceId, operatorId) {
     if (!key) return false;
     const status = await adminFetch(`/admin/dispatch/${serviceId}/completion-status?idempotencyKey=${encodeURIComponent(key)}`);
     if (status?.state !== 'succeeded') return false;
-    await deleteFastCompletionAttempt(serviceId, operatorId, attempt.body);
-    return true;
+    if (await deleteFastCompletionAttempt(serviceId, operatorId, attempt.body)) return true;
+    const left = await getFastCompletionAttempt(serviceId, operatorId); // another scan may have deleted it first
+    return left.available && !left.attempt;
   } catch {
     return false;
   }

@@ -37,3 +37,14 @@ it('asks nothing when the device cannot be read', async () => {
   expect(await clearSentCompletion('v1', 't1')).toBe(false);
   expect(adminFetch).not.toHaveBeenCalled();
 });
+
+it.each([
+  ['a newer copy was saved meanwhile', { available: true, attempt: { body: { idempotencyKey: 'key 2' } } }, false],
+  ['the device cannot be read', { available: false, attempt: null }, false],
+  ['another scan deleted it first', { available: true, attempt: null }, true],
+])('when nothing was deleted because %s, answers from what is left', async (_why, left, gone) => {
+  adminFetch.mockResolvedValue({ state: 'succeeded' });
+  store.deleteFastCompletionAttempt.mockResolvedValue(false);
+  store.getFastCompletionAttempt.mockResolvedValueOnce({ available: true, attempt: { body } }).mockResolvedValueOnce(left);
+  expect(await clearSentCompletion('v1', 't1')).toBe(gone);
+});
