@@ -265,22 +265,6 @@ async function moveStops(order, argsFor) {
   return { results, qualityDates };
 }
 
-// The office's Link and Unlink answers hold for the day they were given on: they go with the stops that moved. Did they?
-async function carryLinkChoices(service, stops, newDay) {
-  const { lockDay } = require('./linked-day-jobs');
-  const day = dateOnlyString(service.scheduled_date);
-  try {
-    await db.transaction(async (trx) => {
-      for (const locked of [day, newDay].sort()) await lockDay(trx, service.customer_id, locked);
-      await trx('linked_day_choices').whereIn('scheduled_service_id', stops.map((r) => r.id)).where({ service_date: day }).update({ service_date: newDay });
-    });
-    return true;
-  } catch (err) {
-    logger.error(`[customer-day-move] link choices of customer ${service.customer_id} did not follow to ${newDay}: ${err.message}`);
-    return false;
-  }
-}
-
 // What the text told the customer about each stop, for the readers of "what were they told" (no-show-detector.js). A stop
 // whose hour neither the text nor its page gave was told the day alone.
 const toldStamp = (stops, landings, { date, link }) => ({ body, dayOnly }) => {
@@ -473,13 +457,12 @@ async function commitCustomerDay({ service, target, reasonCode, notifyCustomer, 
     notifyCustomer: notifyCustomer && !oneText, customerNote: row.id === service.id ? note : null,
   }));
   const moved = byLanding(stops.filter((row) => results.some((r) => r.ok && String(r.id) === String(row.id))), landings);
-  const linksStayed = date !== day && !await carryLinkChoices(service, moved, date);
   const told = oneText && notifyCustomer ? await tellMoved(results, moved, {
     service, landings, date, note, reasonCode, actorUserId: args.actorUserId, operatorInitiated: args.operatorInitiated,
   }) : { results };
   // expectSchedule: the route syncs each reminder after the whole run, and must not undo a newer move.
   const answers = (await realWarnings(told.results, moved)).map((r) => (r.ok ? { ...r, expectSchedule: { date, windowStart: r.newWindow.start } } : r));
-  return { ...rainOut().summarizeCommitResults(answers), qualityDates: [...qualityDates], plansStayed: plansThatStayed(results, stops, date), linksStayed, ...(told.noteLeftOut ? { noteLeftOut: true } : {}) };
+  return { ...rainOut().summarizeCommitResults(answers), qualityDates: [...qualityDates], plansStayed: plansThatStayed(results, stops, date), ...(told.noteLeftOut ? { noteLeftOut: true } : {}) };
 }
 
 // Did the text about this moved stop also stand for its reminder? Asked by the route that syncs the reminders.

@@ -764,7 +764,8 @@ postgres('Quick Move moves one customer\'s whole day with one text (real Postgre
   test('a job the office unlinked stays; the links the office made follow the day, on one invoice', async () => {
     const f = await fixture({ third: { window_start: '15:00', window_end: '16:00' } });
     const left = await makeVisit(f.customerId, f.techId, '16:00', '17:00');
-    const choose = (row, linked) => db('linked_day_choices').insert({ scheduled_service_id: row.id, service_date: today, linked });
+    const chosenAt = new Date();
+    const choose = (row, linked) => db('linked_day_choices').insert({ scheduled_service_id: row.id, service_date: today, linked, visit_linked: linked, chosen_at: chosenAt });
     for (const stop of f.stops) await choose(stop, true);
     await choose(left, false);
     expect((await offered(f, f.stops[0])).stops.map((s) => s.id)).toEqual(f.stops.map((v) => v.id));
@@ -786,22 +787,17 @@ postgres('Quick Move moves one customer\'s whole day with one text (real Postgre
     expect((await offered(f, f.stops[0])).stops.map((s) => s.id)).toEqual(f.stops.map((v) => v.id));
   });
 
-  test('only some stops moved: the links of those go with them, the others keep theirs', async () => {
-    const f = await fixture();
-    await db('linked_day_choices').insert(f.stops.map((v) => ({ scheduled_service_id: v.id, service_date: today, linked: true })));
-    afterFirstMove(f, () => db('scheduled_services').where({ id: f.stops[1].id }).update({ service_type: 'Termite Inspection' }));
-    expect((await move(f, f.stops[0], body(f.stops, day(4), '09:00'))).json).toMatchObject({ movedCount: 1, failedCount: 2 });
-    const days = await Promise.all(f.stops.map((v) => db('linked_day_choices').where({ scheduled_service_id: v.id }).first('service_date')));
-    expect(days.map((row) => dateOnlyString(row.service_date))).toEqual([day(4), today, today]);
-  });
-
-  test('the link choices could not follow the day: the stops still moved, and the sheet says so', async () => {
-    const f = await fixture();
-    jest.spyOn(require('../services/linked-day-jobs'), 'lockDay').mockRejectedValue(new Error('lock failed'));
-    expect((await move(f, f.stops[0], body(f.stops, day(4), '09:00'))).json).toMatchObject({ movedCount: 3, failedCount: 0, linksStayed: true });
-    jest.restoreAllMocks();
-    const g = await fixture();
-    expect((await move(g, g.stops[0], body(g.stops, day(4), '09:00'))).json).toMatchObject({ movedCount: 3, linksStayed: false });
+  test('only some stops moved: those are still linked on the new day, and so are the ones that stayed', async () => {
+    const f = await fixture({ third: { window_start: '15:00', window_end: '16:00' } });
+    const fourth = await makeVisit(f.customerId, f.techId, '18:00', '19:00');
+    const chosenAt = new Date();
+    await db('linked_day_choices').insert([...f.stops, fourth].map((v) => ({ scheduled_service_id: v.id, service_date: today, linked: true, visit_linked: true, chosen_at: chosenAt })));
+    const linkedOn = async (date) => (await require('../services/linked-day-jobs').loadDays(db, [date], f.customerId))[0];
+    await db('scheduled_services').whereIn('id', [f.stops[0].id, f.stops[2].id]).update({ scheduled_date: day(4) });
+    for (const [date, stops] of [[day(4), [f.stops[0], f.stops[2]]], [today, [f.stops[1], fourth]]]) {
+      const ids = new Set(stops.map((v) => v.id));
+      expect(await linkedOn(date)).toMatchObject({ linked: ids, visits: [ids] });
+    }
   });
 
   test('the tapped stop moved while the day was being read: the new times count from where it is now', () => {

@@ -10,9 +10,9 @@
  *    job's planned end and the next one's start, keeps them apart. Arrival time leads and route_order breaks a tie, as in
  *    first-stop-run.js, because route_order is often missing on part of a day. When the order cannot be told, they stay apart.
  *  - There is one linked set per customer and day: the longest back-to-back run (the earliest when two are as long).
- *  - The office's Link or Unlink (linked_day_choices) beats that, on the day it was given for (a job
- *    that leaves that day and comes back to it has it again). It saves an answer for
- *    every job that day, so a move or a later Link never brings back a job the office had left out.
+ *  - The office's Link or Unlink (linked_day_choices) beats that. It saves an answer for every job that day, so a move or a
+ *    later Link never brings back a job the office had left out. Which answers hold after a move: linked-visit.js.
+ *  - Which jobs are one VISIT (moves, cancels, arrival) is the wider question linked-visit.js answers; the box shows both.
  *  - `ownInvoice` jobs never join: they bill the way they do today.
  *  - Once a day's group is on its way out (linked_day_groups, linked-day-release.js), the set is what went out and is
  *    locked; a job finished later that day bills on its own.
@@ -27,6 +27,7 @@ const { NON_CHARGEABLE_CLOSEOUT_OUTCOMES } = require('./visit-outcomes');
 const { technicianCurrentVisitFilter } = require('./technician-visit-scope');
 const { occupancyBlockFor } = require('./scheduling/window-rules');
 const { parseEstimateAddress } = require('./estimate-property-linkage');
+const { applyAnswers, visitsOf, visitWith } = require('./linked-visit');
 const { etDateString } = require('../utils/datetime-et');
 
 const MAX_GAP_MINUTES = 60;
@@ -170,14 +171,14 @@ function dayRows(conn, days) {
     .leftJoin('linked_day_jobs as h', 'h.scheduled_service_id', 's.id')
     .leftJoin('service_records as hr', 'hr.id', 'h.service_record_id')
     .leftJoin('linked_day_groups as g', function thatDay() { this.on('g.customer_id', '=', 's.customer_id').andOn('g.service_date', '=', 's.scheduled_date'); })
-    .leftJoin('linked_day_choices as l', function sameDay() { this.on('l.scheduled_service_id', '=', 's.id').andOn('l.service_date', '=', 's.scheduled_date'); })
+    .leftJoin('linked_day_choices as l', 'l.scheduled_service_id', 's.id')
     .whereIn('s.scheduled_date', days)
     .whereNull('c.deleted_at')
     .where((q) => q.whereNull('s.status').orWhereNotIn('s.status', RETAINED_HISTORY_STATUSES))
     .whereNull('s.reservation_expires_at') // a slot someone is still booking online is not a stop yet
     .whereRaw(require('./stops-ahead').placedOrLegacySql('s'));
   require('./visit-hold').excludeHeld(query, 's');
-  return query.select('s.*', 'l.linked as choice', 'h.state as hold_state', 'g.send_requested_at', 'c.first_name', 'c.last_name', 'c.autopay_enabled', 'h.amount as billed_amount', 'g.status as group_status', 'c.billing_mode', 'c.per_application_fee', 'c.monthly_rate', 'c.property_type',
+  return query.select('s.*', 'l.linked as said_invoice', 'l.visit_linked as said_visit', 'l.chosen_at as said_at', conn.raw('l.service_date = s.scheduled_date as said_here'), 'h.state as hold_state', 'g.send_requested_at', 'c.first_name', 'c.last_name', 'c.autopay_enabled', 'h.amount as billed_amount', 'g.status as group_status', 'c.billing_mode', 'c.per_application_fee', 'c.monthly_rate', 'c.property_type',
     'p.property_type as home_type',
     conn.raw('h.submission is not null as unsent'), conn.raw("h.submission #>> '{body,sendCompletionSms}' = 'true' as text_asked"), conn.raw("(hr.structured_notes::jsonb #>> '{completionPricing,amountCents}')::numeric as reviewed_cents"),
     ...homeColumns(conn),
@@ -197,11 +198,12 @@ function dayFrom(unsorted, others) {
     // Finished without being held: it already went out by itself.
     if (job.status === 'completed' && job.hold_state !== 'held') job.ownInvoice = onSharedBill(job) ? null : job.ownInvoice || 'Own invoice';
   }
+  applyAnswers(jobs);
   const linked = locked ? new Set(jobs.filter(onSharedBill).map((j) => String(j.id))) : linkedSet(jobs, others);
-  return { customerId, day, jobs, linked, locked };
+  return { customerId, day, jobs, linked, visits: visitsOf(jobs, linked), locked };
 }
 
-/** Every customer's day with two or more live jobs, or one still held: [{ customerId, day, jobs, linked: Set, locked }]. */
+/** Every customer's day with two or more live jobs, or one still held: [{ customerId, day, jobs, linked: Set, visits: [Set], locked }]. */
 async function loadDays(conn, days, customerId = null) {
   const rows = (await dayRows(conn, days)).map((row) => Object.assign(row, { start: null, end: null, address: homeAddress(row) }, occupancyBlockFor(row)));
   const byCustomerDay = new Map();
@@ -220,7 +222,7 @@ async function loadDays(conn, days, customerId = null) {
 async function linkedVisitIds(conn, days) {
   if (!live() || !days.length) return new Set();
   const found = await loadDays(conn, [...new Set(days)].filter((day) => day >= etDateString()));
-  return new Set(found.flatMap((d) => [...d.linked]));
+  return new Set(found.flatMap((d) => [d.linked, ...d.visits].flatMap((ids) => [...ids])));
 }
 
 // What the job adds to the bill: the net amount after a recorded prepayment, 0 for a free or paid one, null with no price on file.
@@ -278,7 +280,7 @@ function totalOf(jobs, count, priceOf = jobPrice) {
 }
 
 // What the office's box showed, prices and Auto Pay included: a tap on a list that has changed since is refused.
-const stampOf = ({ day, jobs, linked, autopay, texts }) => [day, autopay, texts, ...jobs.map((j) => `${j.id}:${linked.has(String(j.id))}:${Boolean(j.ownInvoice)}:${j.hold_state === 'held'}:${j.status === 'completed'}:${jobPrice(j)}`).sort()].join('|');
+const stampOf = ({ day, jobs, linked, visits, autopay, texts }) => [day, autopay, texts, ...jobs.map((j) => `${j.id}:${linked.has(String(j.id))}:${[...visitWith({ visits }, j.id) || []].sort()}:${Boolean(j.ownInvoice)}:${j.hold_state === 'held'}:${j.status === 'completed'}:${jobPrice(j)}`).sort()].join('|');
 
 const isLocked = ({ locked, jobs }) => locked || jobs.some((j) => j.send_requested_at);
 const namesOf = (jobs, homes) => jobs.map((j) => (homes > 1 ? j.address : j.service_type));
@@ -307,14 +309,32 @@ function sendOf(found, homes) {
   };
 }
 
+// Finished and gone out by itself: nothing about it can be linked any more.
+const wentOut = (job) => job.status === 'completed' && job.hold_state !== 'held';
+const isLinked = (found, id) => found.linked.has(String(id)) || Boolean(visitWith(found, id));
+
+// May the office link or unlink `job` in the box of `visitId`? With nothing linked yet, Link joins a job to the opened one:
+// the opened one has nothing to join.
+function canChange(found, job, visitId) {
+  if (isLocked(found) || !canLinkOn(found.day) || wentOut(job)) return false;
+  if (isLinked(found, job.id) || found.linked.size || found.visits.length) return true;
+  return !same(job.id, visitId) && !found.jobs.some((j) => same(j.id, visitId) && wentOut(j));
+}
+
+// The opened job's visit (else the day's first) when the invoice line does not already say it: how many jobs, and how they bill.
+function visitLine(found, visitId) {
+  const visit = visitWith(found, visitId) || found.visits[0];
+  if (!visit || (visit.size === found.linked.size && [...visit].every((id) => found.linked.has(id)))) return null;
+  const jobs = found.jobs.filter((j) => visit.has(String(j.id)));
+  const alone = jobs.every((j) => !found.linked.has(String(j.id)));
+  return { count: visit.size, bills: jobs.every((j) => j.ownInvoice === 'Annual prepay') ? 'Prepaid' : (alone && 'Billed separately') || null };
+}
+
 function boxOf(req, visitId, found) {
   const { jobs, linked } = found;
   const office = req.techRole === 'admin';
   // A technician reads their own jobs only: another technician's job is counted, never shown, and hides the total.
   const mine = jobs.filter((j) => office || same(j.technician_id, req.technicianId));
-  // With nothing linked yet, Link joins a job to the opened one: the opened one has nothing to join.
-  const opened = jobs.find((j) => same(j.id, visitId));
-  const canJoin = (job) => linked.size > 0 || (job !== opened && !opened.ownInvoice);
   const homes = new Set(mine.map((j) => j.address)).size;
   const send = office ? sendOf(found, homes) : null;
   if (mine.length < 2 && !send) return null;
@@ -327,10 +347,12 @@ function boxOf(req, visitId, found) {
       price: j.ownInvoice ? null : jobPrice(j),
       ownInvoice: j.ownInvoice,
       done: j.status === 'completed',
-      linked: linked.has(String(j.id)),
-      canChange: office && !isLocked(found) && canLinkOn(found.day) && !j.ownInvoice && canJoin(j),
+      linked: isLinked(found, j.id),
+      sharesInvoice: linked.has(String(j.id)),
+      canChange: office && canChange(found, j, visitId),
     })),
     count: linked.size,
+    visit: visitLine(found, visitId),
     total: totalOf(mine.filter((j) => linked.has(String(j.id))), linked.size),
     ...(office ? { stamp: stampOf(found), send } : {}),
   };
@@ -350,6 +372,29 @@ function setAfter({ linked: now }, linkable, { visitId, jobId, linked }) {
   const possible = linkable.includes(jobId) && [...together].every((id) => linkable.includes(id));
   if (!possible || (linked && together.size < 2)) return null;
   return together.size > 1 ? together : new Set();
+}
+
+// The jobs that are one visit once `jobId` is linked. `invoice`: those that will share an invoice with it, or null. Otherwise
+// it joins the opened job's visit; from the opened job's own Link, what is linked that day.
+function visitAfter(found, { visitId, jobId, invoice }) {
+  const own = same(jobId, visitId) && (found.linked.size ? found.linked : found.visits[0]);
+  return new Set([jobId, ...(invoice || own || visitWith(found, visitId) || [visitId])]);
+}
+
+// Every job's two answers after the office's tap: [{ id, linked, visit_linked }]. What the tap does not touch stays as it was.
+function answersAfter(found, tap) {
+  const { jobId, linked } = tap;
+  const linkable = found.jobs.filter((j) => !j.ownInvoice).map((j) => String(j.id));
+  // An Unlink of a job that shares no invoice changes nobody's place on one.
+  const invoice = linked || found.linked.has(jobId) ? setAfter(found, linkable, tap) : null;
+  const visit = linked ? visitAfter(found, { ...tap, invoice }) : new Set();
+  return found.jobs.map((job) => {
+    const id = String(job.id);
+    if (id === jobId && !linked) return { id, linked: false, visit_linked: false };
+    // Linked again: an earlier Unlink is over.
+    const before = visit.has(id) && job.choice === false ? null : job.choice;
+    return { id, linked: invoice && linkable.includes(id) ? invoice.has(id) : before, visit_linked: visit.has(id) ? true : job.visitChoice };
+  }).filter((job) => job.linked !== null || job.visit_linked !== null);
 }
 
 /** Links, unlinks and releases of one customer's day take turns. */
@@ -379,13 +424,13 @@ const officeChange = (req, visitId, stamp, conn, change, { sending = false } = {
 async function setLink(req, visitId, { jobId, linked, stamp }, conn = db) {
   if (typeof linked !== 'boolean' || typeof stamp !== 'string') throw refuse(400, 'bad_choice', 'Choose Link or Unlink.');
   return officeChange(req, visitId, stamp, conn, async (trx, found) => {
-    const linkable = !canLinkOn(found.day) ? [] : found.jobs.filter((j) => !j.ownInvoice).map((j) => String(j.id));
-    const together = setAfter(found, linkable, { visitId: String(visitId).toLowerCase(), jobId: String(jobId).toLowerCase(), linked });
-    if (!together) throw refuse(409, 'not_linkable', CHANGED);
-    const chosenAt = new Date();
-    await trx('linked_day_choices').insert(linkable.map((id) => ({
-      scheduled_service_id: id, service_date: found.day, linked: together.has(id), chosen_by: req.technicianId || null, chosen_at: chosenAt,
-    }))).onConflict('scheduled_service_id').merge();
+    const tap = { visitId: String(visitId).toLowerCase(), jobId: String(jobId).toLowerCase(), linked };
+    const job = found.jobs.find((j) => same(j.id, tap.jobId));
+    if (!job || !canChange(found, job, tap.visitId)) throw refuse(409, 'not_linkable', CHANGED);
+    // One moment for the whole tap: it is how linked-visit.js knows, after a move, which answers were given together.
+    const said = { service_date: found.day, chosen_by: req.technicianId || null, chosen_at: new Date() };
+    await trx('linked_day_choices').insert(answersAfter(found, tap).map(({ id, ...answers }) => ({ scheduled_service_id: id, ...answers, ...said })))
+      .onConflict('scheduled_service_id').merge();
   });
 }
 
