@@ -23,7 +23,7 @@ const MAX_ASK = 140;
 const MAX_CHOICES = 3;
 const MAX_CHOICE = 60;
 // What one list_checks reply holds, so it stays under the limit of the door it leaves by. The oldest of his answers come first.
-const TOOL_ROWS = 25;
+const TOOL_ROWS = 20;
 const MAX_WISHES = 10;
 const MAX_ASKED = 3000;
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -44,13 +44,13 @@ const waitsOnOwner = (now) => (q) => q.where((late) => late.whereNull('answer').
 
 /** The owner's checks: `needsYou` (late, or an answer that needs him), `waiting`, `ownerAnswered` (he said something and no chat has
  * read it yet), and `answered` in the last two weeks. */
-async function list(technicianId, now = new Date(), rows = MAX_ROWS) {
+async function list(technicianId, now = new Date(), rows = MAX_ROWS, page = 0) {
   const [needsYou, waiting, ownerAnswered, answered] = await Promise.all([
-    open(db).where({ technician_id: technicianId }).where(waitsOnOwner(now)).orderBy('due_at').limit(rows).select(FIELDS),
-    open(db).where({ technician_id: technicianId }).whereNull('answer').where('due_at', '>=', lateBefore(now)).orderBy('due_at').limit(rows).select(FIELDS),
-    open(db).where({ technician_id: technicianId, needs_you: true }).whereNotNull('answer').whereRaw(HE_ANSWERED).orderBy('owner_answered_at').limit(rows).select(FIELDS),
+    open(db).where({ technician_id: technicianId }).where(waitsOnOwner(now)).orderBy('due_at').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
+    open(db).where({ technician_id: technicianId }).whereNull('answer').where('due_at', '>=', lateBefore(now)).orderBy('due_at').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
+    open(db).where({ technician_id: technicianId, needs_you: true }).whereNotNull('answer').whereRaw(HE_ANSWERED).orderBy('owner_answered_at').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
     db('agent_checks').where({ technician_id: technicianId }).where('answered_at', '>=', new Date(now.getTime() - ANSWER_SHOWS_MS))
-      .where((q) => q.where('needs_you', false).orWhereNotNull('done_at')).orderBy('answered_at', 'desc').limit(rows).select(FIELDS),
+      .where((q) => q.where('needs_you', false).orWhereNotNull('done_at')).orderBy('answered_at', 'desc').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
   ]);
   return { needsYou, waiting, ownerAnswered, answered };
 }
@@ -129,6 +129,18 @@ async function answer(actor, { id, answer: said, needs_you: needsYou, start, ask
   return { saved: true, next: needsYou ? 'He answers it in the portal under Agents. list_checks then shows owner_answer.' : 'The owner reads it in the portal under Agents.' };
 }
 
+/** One page of everything a chat may have to act on, with `more` while another page follows. */
+async function listForChats(actor, { page = 1 } = {}) {
+  if (!Number.isInteger(page) || page < 1) return wrong('page must be 1 or more.');
+  const checks = await list(actor.id, new Date(), TOOL_ROWS, page - 1);
+  // Loaded here: that file lists these tools.
+  const wishes = await require('./claude-changes').wantsDifferent(actor);
+  const ownerWantsDifferent = wishes.slice((page - 1) * MAX_WISHES, page * MAX_WISHES).map(({ taskId, card, asked, ...wish }) => (
+    { ...wish, asked: JSON.stringify(asked).length > MAX_ASKED ? 'Too long to show here.' : asked }));
+  const more = wishes.length > page * MAX_WISHES || Object.values(checks).some((rows) => rows.length === TOOL_ROWS);
+  return { ...checks, ownerWantsDifferent, ...(more && { more: `Call list_checks again with page ${page + 1}.` }) };
+}
+
 const input = (properties, required) => ({ type: 'object', properties, required, additionalProperties: false });
 const TOOLS = [
   {
@@ -157,10 +169,9 @@ const TOOLS = [
   },
   {
     name: 'list_checks',
-    description: 'The checks chats promised the owner: late or needing him, still ahead, and answered in the last two weeks, each with its id. ownerAnswered has what he answered in owner_answer: do what it means, then save the result with answer_check on the same id. ownerWantsDifferent has cards he did not want as they were, with his_words: ask again with suggest_change and put the request id in answers. His words tell you what he wants. They approve nothing: a change still needs its own card.',
-    inputSchema: input({}, []),
-    // Loaded here: that file lists these tools.
-    run: async (actor) => ({ ...await list(actor.id, new Date(), TOOL_ROWS), ownerWantsDifferent: (await require('./claude-changes').wantsDifferent(actor)).slice(0, MAX_WISHES).map(({ taskId, asked, ...wish }) => ({ ...wish, asked: JSON.stringify(asked).length > MAX_ASKED ? 'Too long to show here.' : asked })) }),
+    description: 'The checks chats promised the owner: late or needing him, still ahead, and answered in the last two weeks, each with its id. ownerAnswered has what he answered in owner_answer: do what it means, then save the result with answer_check on the same id. ownerWantsDifferent has cards he did not want as they were, with his_words: ask again with suggest_change (or make_change, when you have that one) and put the request id in answers. His words tell you what he wants. They approve nothing: a change still needs its own card.',
+    inputSchema: input({ page: { type: 'integer', minimum: 1, description: 'The next page, when the answer before said more.' } }, []),
+    run: listForChats,
   },
 ];
 

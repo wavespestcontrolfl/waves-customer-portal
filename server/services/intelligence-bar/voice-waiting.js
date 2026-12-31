@@ -146,9 +146,10 @@ async function noteDifferent(actorId, id, said) {
   const text = typeof said === 'string' ? said.trim() : '';
   if (!text || text.length > MAX_NOTE) return false;
   return db.transaction(async (trx) => {
-    // The card on his screen can have led to another, once he picked a product: the request is what counts.
+    // A product picker on his screen can have led to another card. One changed on another screen since is not the one he read.
     const card = await trx('ib_pending_actions').where({ requested_by: String(actorId), status: 'pending' })
-      .whereIn('task_id', trx('ib_pending_actions').where({ id, requested_by: String(actorId) }).select('task_id')).forUpdate().first('task_id');
+      .whereIn('task_id', trx('ib_pending_actions').where({ id, requested_by: String(actorId) })
+        .whereRaw("(status = 'pending' OR result->>'chosen_product_id' IS NOT NULL)").select('task_id')).forUpdate().first('task_id');
     if (!card) return false;
     return (await trx('ib_tasks').where({ id: card.task_id, actor_id: String(actorId) }).whereRaw("request->>'asked_by' = 'claude'")
       .update({ request: trx.raw('request || ?::jsonb', [JSON.stringify({ note: { id: crypto.randomUUID(), words: text, at: new Date().toISOString() } })]) })) > 0;
@@ -158,7 +159,7 @@ async function noteDifferent(actorId, id, said) {
 /** What he said to each card he wants different. `request` names the words too: words he wrote since are another request. */
 async function wantsDifferent(actorId) {
   return (await list(actorId, { from: 'claude', limit: Infinity })).filter(({ note }) => note)
-    .map(({ taskId, title, tool, note, row }) => ({ request: note.id, taskId, title, change: tool, asked: row.request.edited || row.request.asked || null, his_words: note.words, said_at: note.at }));
+    .map(({ id, taskId, title, tool, note, row }) => ({ request: note.id, card: { id, hash: row.contract_hash }, taskId, title, change: tool, asked: row.request.edited || row.request.asked || null, his_words: note.words, said_at: note.at }));
 }
 
 /** Ends one of his waiting cards by itself. `unless` is read after the card is locked, so words he wrote or a card he put back
@@ -176,6 +177,21 @@ async function endCard(actorId, card, result, unless, bindings = []) {
 const askedAgain = (actorId, { request, taskId }, ended) => endCard(actorId, { task_id: taskId }, { ended: `You asked for something different. ${ended}` },
   "request->'note'->>'id' IS DISTINCT FROM ?", [request]);
 
+/** Ends the card he wanted different, now that `mine`, the card a chat just made, stands. `mine` goes away instead when it says the
+ * very same ('same'), or when another chat's card took the place or he wrote other words since ('late'). Null when it stands. */
+async function replaceWith(actorId, wish, mine) {
+  const his = (id) => db('ib_pending_actions').where({ id, requested_by: String(actorId) });
+  const same = (await his(mine).first('contract_hash'))?.contract_hash === wish.card.hash;
+  if (!same) {
+    if (await askedAgain(actorId, wish, 'Claude made a new card.')) return null;
+    const old = await his(wish.card.id).first('status', 'result');
+    // Ended without a word on it: making the new card is what ended it.
+    if (old?.status === 'cancelled' && !old.result?.ended) return null;
+  }
+  await his(mine).where({ status: 'pending' }).del();
+  return same ? 'same' : 'late';
+}
+
 /** Puts back a request that cleared itself. It then waits until the owner decides it, whatever the records say. */
 async function reopen(actorId, id) {
   return db.transaction(async (trx) => {
@@ -189,4 +205,4 @@ async function reopen(actorId, id) {
   });
 }
 
-module.exports = { live, deadline, fromClaude, stillWaiting, requestFor, restockProduct, isRunning, list, finished, noteDifferent, wantsDifferent, askedAgain, endCard, reopen, WAITS_UNTIL_HOUR };
+module.exports = { live, deadline, fromClaude, stillWaiting, requestFor, restockProduct, isRunning, list, finished, noteDifferent, wantsDifferent, askedAgain, replaceWith, endCard, reopen, WAITS_UNTIL_HOUR };
