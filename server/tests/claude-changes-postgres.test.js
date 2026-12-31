@@ -988,6 +988,66 @@ suite('a change Claude asks for', () => {
       });
     });
 
+    describe('an answer used next time', () => {
+      const ask = async (more = {}) => {
+        const { id } = await promise({ what: 'Which chart?' });
+        return { id, ...(await use('answer_check', { id, answer: 'Both fit.', needs_you: true, ask: 'Which chart goes first?', choices: ['Bars', 'Lines'], topic: 'first-chart', ...more })).data };
+      };
+      const shown = async (id) => (await list()).body.needsYou.find((check) => check.id === id);
+      const says = async (id, words, next = true) => send('POST', `/api/admin/agents/checks/${id}/answer`, staff(), { words, answered_at: (await shown(id)).answered_at, next_time: next });
+      const kept = async () => (await list()).body.savedAnswers;
+      beforeEach(() => db('owner_saved_answers').where({ technician_id: owner }).del());
+
+      test('answers the same topic without asking him, says what he was asked, and stops when he removes it', async () => {
+        const first = await ask();
+        expect((await shown(first.id)).can_keep).toBe(true);
+        expect((await says(first.id, 'Bars')).status).toBe(200);
+        const again = await ask({ choices: ['Lines', 'Bars', 'Dots'] });
+        expect(again).toMatchObject({ saved: true, owner_answer: 'Bars', he_was_asked: 'Which chart goes first?' });
+        expect((await list()).body.needsYou).toEqual([]);
+        expect((await bells()).filter((bell) => !bell.done_at)).toEqual([]);
+        const [row] = await kept();
+        expect(row).toMatchObject({ answer: 'Bars', used: 1 });
+        // Not the same question after all: without its topic he is asked.
+        await use('answer_check', { id: again.id, answer: 'Both fit.', needs_you: true, ask: 'Which color?' });
+        expect(await shown(again.id)).toMatchObject({ ask: 'Which color?', can_keep: false });
+        const drop = (as) => send('DELETE', `/api/admin/agents/saved-answers/${row.id}`, as);
+        expect([(await drop(key)).status, (await drop(staff(other))).status, (await drop(staff())).status, (await drop(staff())).status]).toEqual([401, 403, 200, 404]);
+        expect(await shown((await ask()).id)).toBeTruthy();
+      });
+
+      test.each([
+        ['the switch was off', async ({ id }) => says(id, 'Bars', false)],
+        ['he wrote his own words', async ({ id }) => says(id, 'Whatever fits')],
+      ])('nothing is kept when %s', async (_what, answered) => {
+        const first = await ask();
+        expect((await answered(first)).status).toBe(200);
+        expect(await kept()).toEqual([]);
+        expect(await shown((await ask()).id)).toBeTruthy();
+      });
+
+      test.each([
+        ['is not among the choices', { choices: ['Dots', 'Lines'] }],
+        ['would be about money this time', { ask: 'Which refund goes first?' }],
+        ['would be about a customer, in what the chat found', { answer: 'The customer saw both.' }],
+        ['would be about a chemical, in a choice', { choices: ['Bars', 'Chemicals'] }],
+      ])('he is asked when his kept answer %s', async (_what, more) => {
+        await says((await ask()).id, 'Bars');
+        expect(await shown((await ask(more)).id)).toBeTruthy();
+      });
+
+      test('a forged switch keeps nothing that is always his, and an old answer runs out', async () => {
+        const first = await ask({ ask: 'Charge it?', choices: ['Yes', 'No'] });
+        expect((await shown(first.id)).can_keep).toBe(false);
+        expect((await says(first.id, 'Yes')).status).toBe(200);
+        expect(await kept()).toEqual([]);
+        await says((await ask()).id, 'Bars');
+        await db('owner_saved_answers').where({ technician_id: owner }).update({ saved_at: new Date(Date.now() - 91 * 86400000) });
+        expect(await kept()).toEqual([]);
+        expect(await shown((await ask()).id)).toBeTruthy();
+      });
+    });
+
     test('only the owner reads or closes them, and the key cannot', async () => {
       const { id } = await promise();
       expect((await list(staff(other))).status).toBe(403);

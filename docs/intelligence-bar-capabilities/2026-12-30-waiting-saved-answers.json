@@ -1,0 +1,3 @@
+[
+  {"id":"914f7a33f1d929602388c14f","module":"ApprovalsPage.jsx","ui":{"file":"client/src/pages/admin/ApprovalsPage.jsx","line":158,"handler":"forget"},"operation":{"method":"DELETE","endpoint":"/admin/agents/saved-answers/:param","resolution":"literal_or_template"},"status":"reviewed_exception","tools":[],"reviewedFingerprint":"gtQZLofIo4Pc7w1-ozMrByzaoEWBgCvfrn9gqxDh6wM","exception":{"review":"server/tests/claude-changes-postgres.test.js; docs/design/decisions/2026-12-30-waiting-shows-only-what-needs-him.md","reason":"Chats stop using one of his kept answers and ask him again. It changes no business record, and only his login may do it."}}
+]

@@ -60,7 +60,7 @@ export function AnswerCard({ item, onAnswered }) {
     <>
       <PlainQuestion plain={item.plain} />
       {failed && <ActionFeedback error>{failed}</ActionFeedback>}
-      {item.reply ? <AnswerForm choices={item.choices} send={item.reply} onSent={() => onAnswered(item)}>{buttons}</AnswerForm> : <div className="flex flex-wrap gap-2">{buttons}</div>}
+      {item.reply ? <AnswerForm choices={item.choices} canKeep={item.canKeep} send={item.reply} onSent={() => onAnswered(item)}>{buttons}</AnswerForm> : <div className="flex flex-wrap gap-2">{buttons}</div>}
       {item.link && <CardLink link={item.link} />}
     </>
   );
