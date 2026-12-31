@@ -9288,9 +9288,8 @@ const InvoiceService = {
       // found terminal at send never voids the invoice here (held for review,
       // INVOICE_VISIT_TERMINAL_UNVOIDED, exactly as a safety-refused void), and a
       // hold refusal never requeues it for a later send outside the approval.
-      refusalOnly,
-      // Whether a text or a hold refusal may still go out later on its own. A technician's send says no and keeps the rest.
-      noLaterSend = refusalOnly,
+      // noLaterSend is that last part alone, plus no text queued for later: a technician's send sets only it.
+      refusalOnly, noLaterSend = refusalOnly,
       // Intelligence Bar send_invoice: { updatedAtMs, digest } of the invoice row its card
       // showed. The claim refuses (approved_version_changed, nothing sent) when an edit or
       // a partial credit changed the amount due or the lines after the card. Null = unchanged.
