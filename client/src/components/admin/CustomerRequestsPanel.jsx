@@ -120,13 +120,13 @@ export default function CustomerRequestsPanel({ customerId, isAdmin = true }) {
     }
   }, []);
 
-  const markHandled = useCallback(async (id) => {
+  const markHandled = useCallback(async ({ id, updatedAt }) => {
     setBusyId(id);
     setError("");
     try {
       const res = await adminFetch(`/admin/requests/${id}`, {
         method: "PATCH",
-        body: JSON.stringify({ status: "resolved", quiet: isAdmin ? undefined : true }),
+        body: JSON.stringify({ status: "resolved", quiet: isAdmin ? undefined : true, seenAt: isAdmin ? undefined : updatedAt }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(requestReason(data.error, res.status, "PATCH"));
@@ -180,7 +180,7 @@ export default function CustomerRequestsPanel({ customerId, isAdmin = true }) {
             <RequestPhotos request={r} detail={photoDetails[r.id]} onLoad={loadPhotos} />
             <div className="mt-3 grid grid-flow-col auto-cols-fr gap-2 sm:flex">
               {!photoDetails[r.id] && <Button variant="primary" onClick={() => loadPhotos(r.id)}>Check photos</Button>}
-              <Button onClick={() => markHandled(r.id)} disabled={!!busyId}>
+              <Button onClick={() => markHandled(r)} disabled={!!busyId}>
                 {busyId === r.id ? "Saving" : "Done"}
               </Button>
             </div>

@@ -16,14 +16,14 @@ const { officeOnlyReason } = require('../reservice-office-only');
 const { homesVisited, isAboutTheirs, lockVisitedHome } = require('./tech-customer-home');
 
 // Photos are read one request at a time, never with the list.
-const LISTED = ['id', 'customer_id', 'category', 'urgency', 'status', 'created_at', 'subject', 'description', 'location_on_property', 'metadata'];
+const LISTED = ['id', 'customer_id', 'category', 'urgency', 'status', 'created_at', 'subject', 'description', 'location_on_property', 'metadata', 'updated_at'];
 const open = (customerId) => db('service_requests').where({ customer_id: customerId }).whereNotIn('status', OPEN_REQUEST_TERMINAL_STATUSES)
   .where((made) => made.where(writtenByCustomer).orWhere({ source: RESCHEDULE_SOURCE }));
 
 function requestForTechnician(row, hide) {
   const property = requestProperty(row.metadata);
   return {
-    id: row.id, customerId: row.customer_id, category: row.category, urgency: row.urgency, status: row.status, createdAt: row.created_at,
+    id: row.id, customerId: row.customer_id, category: row.category, urgency: row.urgency, status: row.status, createdAt: row.created_at, updatedAt: row.updated_at,
     subject: hide(row.subject), description: hide(row.description), locationOnProperty: hide(row.location_on_property),
     ...(property ? { property: { ...property, label: hide(property.label) } } : {}),
   };
@@ -33,7 +33,7 @@ function requestForTechnician(row, hide) {
 const isLiveOnRoute = async (req, customerId) => await scope.technicianServicesCustomer(req, customerId)
   && Boolean(await db('customers').where({ id: customerId }).whereNull('deleted_at').first('id'));
 
-// Which of these a technician may see. One that names no home is theirs when they visit every home.
+// Which of these a technician may see. One that names no home is theirs when there is only one.
 async function theirs(req, customerId, rows) {
   const [homes, officeOnly] = await Promise.all([
     homesVisited(req, customerId),

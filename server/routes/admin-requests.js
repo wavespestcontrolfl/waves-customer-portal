@@ -26,7 +26,7 @@ const { convertHeicToJpeg, MAX_HEIC_BYTES } = require('../services/heic-to-jpeg'
 // customer (Done on the customer's page). One who may use office messages (services/tech-messages.js) closes any request from the
 // Portal tab. The rest is admin only.
 const isQuietClose = (req) => req.method === 'PATCH' && req.body?.status === 'resolved' && req.body?.quiet === true
-  && Object.keys(req.body).every((key) => ['status', 'quiet'].includes(key));
+  && Object.keys(req.body).every((key) => ['status', 'quiet', 'seenAt'].includes(key));
 router.use(adminAuthenticate, (req, res, next) => (req.method === 'GET' || isQuietClose(req) ? requireTechOrAdmin(req, res, next) : requireAdmin(req, res, next)));
 
 // Lifecycle the customer portal already renders (PortalPage STATUS_ORDER).
@@ -64,12 +64,14 @@ const updateSchema = Joi.object({
   assignedTechnicianId: Joi.string().uuid().allow(null).optional(),
   // The Portal tab's "Mark handled" asks for a status change that emails the customer nothing.
   quiet: Joi.boolean().optional(),
+  // When the request last changed, as the technician's screen had it.
+  seenAt: Joi.date().iso().optional(),
 }).min(1);
 
 // `quiet` alone changes nothing: it gets the answer an empty body always got.
 function validateUpdate(body) {
   const result = updateSchema.validate(body, { stripUnknown: true });
-  if (!result.error && Object.keys(result.value).every((key) => key === 'quiet')) return updateSchema.validate({}, { stripUnknown: true });
+  if (!result.error && Object.keys(result.value).every((key) => ['quiet', 'seenAt'].includes(key))) return updateSchema.validate({}, { stripUnknown: true });
   return result;
 }
 
@@ -89,12 +91,12 @@ async function officeRequest(req) {
 }
 
 // A technician's save, in the transaction that proves the customer, and the home it is about, are still on their route.
-const onRoute = (req, request, save) => db.transaction(async (trx) => {
+const onRoute = (req, request, seenAt, save) => db.transaction(async (trx) => {
   const refuse = (statusCode, message) => Object.assign(new Error(message), { statusCode, isOperational: true });
   if (!await lockRequestHome(trx, req, request)) throw refuse(404, 'Service request not found');
   // The customer can add to an open request (routes/schedule.js), so what is closed is what was read.
-  const now = await trx('service_requests').where({ id: request.id }).forUpdate().first('description');
-  if (now?.description !== request.description) throw refuse(409, 'This request just changed. Refresh and look again.');
+  const now = await trx('service_requests').where({ id: request.id }).forUpdate().first('updated_at');
+  if (Number(now?.updated_at) !== Number(seenAt || request.updated_at)) throw refuse(409, 'This request just changed. Refresh and look again.');
   return save(trx);
 });
 
@@ -242,7 +244,7 @@ router.patch('/:id', async (req, res, next) => {
       if (statusChanged) updateQuery.where({ status: existing.status });
       return (await updateQuery.update(patch).returning('*'))[0];
     };
-    const updated = ownRouteOnly(req) ? await onRoute(req, existing, save) : await save(db);
+    const updated = ownRouteOnly(req) ? await onRoute(req, existing, value.seenAt, save) : await save(db);
 
     if (statusChanged && !updated) {
       // Another writer transitioned this request first; surface the current

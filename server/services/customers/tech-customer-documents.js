@@ -22,7 +22,7 @@ const theirs = (file) => docs.ALLOWED_UPLOAD_TYPES.includes(file.documentType);
 
 
 async function documentsForTechnician(req, customerId, page) {
-  if (!(await homesVisited(req, customerId)).every) return { documents: [], agreements: [], withOffice: true };
+  if (!(await homesVisited(req, customerId)).single) return { documents: [], agreements: [], withOffice: true };
   const [hide, files, contracts] = await Promise.all([
     customerCodeRedactor(db, customerId),
     docs.listCustomerDocuments(customerId, { ...page, types: docs.ALLOWED_UPLOAD_TYPES }),
@@ -39,7 +39,7 @@ async function documentsForTechnician(req, customerId, page) {
 // One file by its id: false when it is not on the list above.
 async function mayUseFile(req, customerId, docId) {
   const row = await db('customer_documents').where({ id: docId, customer_id: customerId }).first();
-  return Boolean(row) && theirs(docs.serializeCustomerDocument(row)) && (await homesVisited(req, customerId)).every;
+  return Boolean(row) && theirs(docs.serializeCustomerDocument(row)) && (await homesVisited(req, customerId)).single;
 }
 
 // A download is named after the file, so a code in its name is hidden there too.

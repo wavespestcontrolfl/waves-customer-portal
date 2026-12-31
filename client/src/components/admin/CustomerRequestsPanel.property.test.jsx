@@ -115,11 +115,11 @@ describe('CustomerRequestsPanel property line', () => {
     expect(adminFetch).toHaveBeenCalledTimes(3);
   });
 
-  it.each([[true, undefined], [false, true]])('Done from the office emails the customer, from a technician it does not (office %s)', async (isAdmin, quiet) => {
-    rows.value = [{ id: 'r1', status: 'new', subject: 'Ants in kitchen', category: 'pest_sighting' }];
+  it.each([[true], [false, true, '2026-12-30T15:00:00.000Z']])('Done from the office emails the customer, from a technician it does not (office %s)', async (isAdmin, quiet, seenAt) => {
+    rows.value = [{ id: 'r1', updatedAt: '2026-12-30T15:00:00.000Z', status: 'new', subject: 'Ants in kitchen', category: 'pest_sighting' }];
     render(<CustomerRequestsPanel customerId="c1" isAdmin={isAdmin} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Done' }));
-    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/requests/r1', { method: 'PATCH', body: JSON.stringify({ status: 'resolved', quiet }) }));
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/requests/r1', { method: 'PATCH', body: JSON.stringify({ status: 'resolved', quiet, seenAt }) }));
   });
 
   it('offers Try again when the list itself does not load', async () => {

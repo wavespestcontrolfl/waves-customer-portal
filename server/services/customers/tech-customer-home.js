@@ -70,22 +70,21 @@ async function homesOnRoute(req, customerId, homes, conn = db, options = {}) {
   return homes.filter((home) => home.is_primary || isAt(home, places));
 }
 
-// The homes they visit, the main one by a visit too, and whether that is every one: what a request or a file is read by, which
-// can say more than the page. A visit that names no home is at the main one. One home on file proves nothing by itself: another
-// can be known only from a visit's address, an estimate or the customer's own flag (reservice-property-scope.js).
+// The homes they visit, the main one by a visit too, and whether the customer provably has only one: what a request or a file is
+// read by, which can say more than the page. A visit that names no home is at the main one.
 async function homesVisited(req, customerId, conn = db, options = {}) {
   const homes = await conn('customer_properties').where({ customer_id: customerId, active: true });
   const places = await visitPlaces(req, customerId, conn, options);
-  if (await accountProvesSinglePremises(conn, customerId)) return { visited: homes, every: true };
   const unnamed = places.some((place) => !place.hasEvidence);
-  const visited = homes.filter((home) => (home.is_primary && unnamed) || isAt(home, places));
-  return { visited, every: homes.length > 1 && visited.length === homes.length };
+  const single = await accountProvesSinglePremises(conn, customerId);
+  return { visited: homes.filter((home) => single || (home.is_primary && unnamed) || isAt(home, places)), single };
 }
 
-// Whether something is theirs: about the home it names, still at the address it was filed for, or, with none named, about any of them.
-function isAboutTheirs({ visited, every }, metadata) {
+// Whether something is theirs: about a home they visit, still at the address it was filed for. One that names no home could be
+// about any of them, so it is theirs only when there is one.
+function isAboutTheirs({ visited, single }, metadata) {
   const id = requestPropertyId(metadata);
-  if (!id) return every;
+  if (!id) return single;
   const home = visited.find((row) => row.id === id);
   return Boolean(home) && storedAddressMatches({ metadata }, { key: linkage.normalizedStampedStreet(home.address_line1, home.address_line2, home.city, home.zip) });
 }

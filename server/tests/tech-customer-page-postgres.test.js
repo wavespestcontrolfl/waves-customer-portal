@@ -836,16 +836,15 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       expect(await list(id)).toMatchObject({ documents: [], agreements: [], withOffice: true });
       expect([(await email(id, bond.id)).status, sendOne.mock.calls.length]).toEqual([404, 0]);
       await trx('scheduled_services').where({ customer_id: id }).update({ service_address_line1: '12 Sample Way', service_address_city: 'Bradenton', service_address_zip: '34205' });
-      // Their visit at the second home is given away while the email is being sent.
-      const other = await technician();
+      // A visit at each home on file proves no more: a third can be known only from a colleague's visit.
       await trx('scheduled_services').insert({ id: randomUUID(), customer_id: id, technician_id: mockStaff.id, scheduled_date: etDateString(new Date()), service_type: 'Lawn Care', status: 'confirmed',
         service_address_line1: '16 Elsewhere Rd', service_address_city: 'Bradenton', service_address_state: 'FL', service_address_zip: '34205' });
-      expect((await list(id)).documents).toHaveLength(1);
-      // Only the second home is theirs: the main home is not visited, so the documents stay with the office.
-      await trx('scheduled_services').where({ customer_id: id }).whereNot({ service_type: 'Lawn Care' }).update({ technician_id: other.id });
       expect(await list(id)).toMatchObject({ documents: [], withOffice: true });
-      await trx('scheduled_services').where({ customer_id: id }).update({ technician_id: mockStaff.id });
-      require('../models/db').beforeWrite = () => trx('scheduled_services').where({ customer_id: id, service_type: 'Lawn Care' }).update({ technician_id: other.id });
+      // One home, until another is added while the email is being sent.
+      await trx('scheduled_services').where({ customer_id: id, service_type: 'Lawn Care' }).del();
+      await trx('customer_properties').where({ customer_id: id, is_primary: false }).del();
+      expect((await list(id)).documents).toHaveLength(1);
+      require('../models/db').beforeWrite = () => trx('customers').where({ id }).update({ has_multi_home: true });
       expect([(await email(id, bond.id)).status, sendOne.mock.calls.length]).toEqual([404, 0]);
     });
   });
@@ -881,7 +880,7 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       expect((await trx('service_requests').where({ customer_id: id })).length).toBe(8);
       const { requests, total } = (await read(id)).body;
       expect([total, requests.map((r) => r.id)]).toEqual([1, [shown.id]]);
-      expect(Object.keys(requests[0]).sort()).toEqual(['category', 'createdAt', 'customerId', 'description', 'id', 'locationOnProperty', 'property', 'status', 'subject', 'urgency'].filter((k) => k in requests[0]).sort());
+      expect(Object.keys(requests[0]).sort()).toEqual(['category', 'createdAt', 'customerId', 'description', 'id', 'locationOnProperty', 'property', 'status', 'subject', 'updatedAt', 'urgency'].filter((k) => k in requests[0]).sort());
       expect(JSON.stringify(requests)).not.toMatch(/4821|Office only|example\.invalid/);
       expect((await call(`/../r/${shown.id}/photos`)).body.photos).toHaveLength(1);
       expect((await call(`/../r/${card.id}/photos`)).status).toBe(404);
@@ -908,9 +907,17 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
         expect([body, (await done(request.id, body)).status]).toEqual([body, 403]);
       }
       // The customer adds to it at the same moment: it stays open to be read.
-      require('../models/db').beforeWrite = () => trx('service_requests').where({ id: request.id }).update({ description: 'And the dog is out' });
+      require('../models/db').beforeWrite = () => trx('service_requests').where({ id: request.id }).update({ description: 'And the dog is out', updated_at: new Date(Date.now() + 1000) });
       expect([(await done(request.id)).status, await status(request.id)]).toEqual([409, 'new']);
-      expect((await done(request.id)).body).toEqual({ request: { id: request.id, status: 'resolved' }, statusChanged: true });
+      // An appointment id that reads as a card's digits hides nothing.
+      await trx('service_requests').where({ id: request.id }).update({ description: 'Appointment 42424242-4242-4242-8242-424242424242: Pest Control on 2027-01-05' });
+      // Or since their screen loaded.
+      const seenAt = (await read(id)).body.requests[0].updatedAt;
+      await trx('service_requests').where({ id: request.id }).update({ updated_at: new Date(Date.now() + 5000) });
+      const quietly = { status: 'resolved', quiet: true };
+      expect([(await done(request.id, { ...quietly, seenAt })).status, await status(request.id)]).toEqual([409, 'new']);
+      const now = (await read(id)).body.requests[0].updatedAt;
+      expect((await done(request.id, { ...quietly, seenAt: now })).body).toEqual({ request: { id: request.id, status: 'resolved' }, statusChanged: true });
       expect([await status(request.id), sendRequestUpdated.mock.calls.length]).toEqual(['resolved', 0]);
       mockStaff = { ...mockStaff, role: 'admin' };
       expect((await done((await ask(id)).id, { status: 'resolved' })).status).toBe(200);
@@ -925,7 +932,7 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       const other = await home('16 Elsewhere Rd', false);
       const request = await ask(id, { metadata: { property: { id: other.id, address: '16 Elsewhere Rd, Bradenton, FL 34205' } } });
       const move = await ask(id, { category: 'schedule_change', source: 'customer_portal_reschedule', metadata: { propertyId: other.id } });
-      const noHome = await ask(id); // says no home, and one of the homes is not theirs
+      const noHome = await ask(id); // says no home, and there are two
       const mainMove = await ask(id, { category: 'schedule_change', source: 'customer_portal_reschedule', metadata: { propertyId: main.id } });
       expect((await read(id)).body.requests.map((r) => r.id)).toEqual([mainMove.id]);
       expect([(await done(move.id)).status, (await done(noHome.id)).status]).toEqual([404, 404]);
@@ -934,7 +941,8 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       const colleague = await technician();
       await trx('scheduled_services').insert({ id: randomUUID(), customer_id: id, technician_id: mockStaff.id, scheduled_date: etDateString(new Date()), service_type: 'Lawn Care', status: 'confirmed',
         service_address_line1: '16 Elsewhere Rd', service_address_city: 'Bradenton', service_address_state: 'FL', service_address_zip: '34205' });
-      expect((await read(id)).body.requests).toHaveLength(4);
+      expect((await read(id)).body.requests.map((r) => r.id)).toEqual(expect.arrayContaining([request.id, move.id, mainMove.id]));
+      expect((await done(noHome.id)).status).toBe(404);
       // The home's address was corrected to another one since it was filed.
       await trx('service_requests').where({ id: request.id }).update({ metadata: JSON.stringify({ writer: 'portal_form', property: { id: other.id, address: '99 Former St, Bradenton, FL 34205' } }) });
       expect((await read(id)).body.requests.map((r) => r.id)).not.toContain(request.id);
