@@ -173,7 +173,7 @@ async function wantsDifferent(actorId) {
 }
 
 /** Whether a waiting card for this kind of change has his words or his edit on it, or came in the place of one that had his words. */
-const heSaid = async (actorId, change) => (await list(actorId, { from: 'claude', limit: Infinity })).some(({ tool, note, row }) => tool === change && (note || row.request.edited || row.request.in_its_place));
+const heSaid = async (actorId, change, conn = db) => (await list(actorId, { from: 'claude', limit: Infinity, conn })).some(({ tool, note, row }) => tool === change && (note || row.request.edited || row.request.in_its_place));
 
 /** Ends one of his waiting cards by itself. `unless` is read after the card is locked, so words he wrote or a card he put back
  * at the same moment count. True when it ended. */

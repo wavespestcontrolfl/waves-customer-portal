@@ -36,8 +36,8 @@ async function quoteProves(id, status) {
 // Closed as a duplicate before and open now: a person opened it again.
 const wasDuplicate = (id) => db('lead_activities').where({ lead_id: id }).whereRaw("(description ILIKE '%duplicate%' OR metadata->>'status' = 'duplicate')").first('id');
 
-// A database error's message holds the phone it looked for, so only its code goes on to the logs.
-const noPhone = (err) => { throw err.code ? new Error(`The lead could not be read or changed (${err.code}).`) : err; };
+// A database error's message holds the phone it looked for, so only its code or name goes on.
+const noPhone = (err) => { throw new Error(`The lead could not be read or changed (${err.code || err.name}).`); };
 
 /** The lead and the open one it repeats, or null. Only a lead the nightly sweep would look at, and never one with
  * a quote or one a person opened again. */
@@ -73,8 +73,8 @@ function around(body, at, length) {
   const start = body.lastIndexOf('\n\n', Math.max(0, body.lastIndexOf('\n\n', at) - 1));
   const end = body.indexOf('\n\n', at + length);
   const near = body.slice(Math.max(0, start), end < 0 ? undefined : end).split('\n');
-  // A numbered heading is not pay.
-  return [...headingsOver(body, at), ...near].map((line) => (LEVEL.test(line) ? line.replace(/\d/g, '') : line)).join('\n');
+  // The number a heading starts with is not pay. 401(k) and W-2 are.
+  return [...headingsOver(body, at), ...near].map((line) => (LEVEL.test(line) ? line.replace(/^#+ \d+[.)] /, '') : line)).join('\n');
 }
 
 async function draftProof({ document, edits, version: read }) {
@@ -85,7 +85,7 @@ async function draftProof({ document, edits, version: read }) {
   const [paper, ...more] = papers.filter(({ title }) => title.trim().toLowerCase() === String(document).trim().toLowerCase());
   if (!paper || more.length || !paper.published_at || (read && read !== paper.version_number)) return null;
   // A year in the title is not pay.
-  const words = [paper.title.replace(/\d/g, '')];
+  const words = [paper.title.replace(/\b20\d\d\b/g, '')];
   let body = paper.body;
   // Each edit is read where it lands, after the ones before it, as the save makes them.
   for (const { old_text: from, new_text: to } of edits) {
@@ -125,9 +125,11 @@ const version = () => running.getStore()?.version;
 async function keep(trx, actionId, undo) {
   const { place } = running.getStore() || {};
   if (!place) return;
-  const [row] = await trx('claude_done').where({ id: place }).update({ action_id: actionId, undo: JSON.stringify(undo) }).returning(['change', 'target']);
+  const [row] = await trx('claude_done').where({ id: place }).update({ action_id: actionId, undo: JSON.stringify(undo) }).returning(['change', 'target', 'technician_id']);
   // Undone while this waited for the record: his no counts, and nothing of this is kept.
-  if (await trx('claude_done').where(row).whereNotNull('undone_at').first('id')) throw new Error('The owner undid this same change. Nothing was changed. Ask again and he gets a card.');
+  if (await trx('claude_done').where({ change: row.change, target: row.target }).whereNotNull('undone_at').first('id')) throw new Error('The owner undid this same change. Nothing was changed. Ask again and he gets a card.');
+  // So does what he said to a card like it in the meantime.
+  if (await require('./intelligence-bar/voice-waiting').heSaid(row.technician_id, row.change, trx)) throw new Error('The owner just wrote on a request like this one. Nothing was changed. Ask again and he gets a card.');
 }
 
 /** Files the repeat with the nightly sweep's own locked write, if it is still one. The sweep never files that lead again. */

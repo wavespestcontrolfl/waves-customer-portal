@@ -886,6 +886,23 @@ suite('a change Claude asks for', () => {
         expect((await move('estimate_viewed')).data).toMatchObject({ waiting_for_owner: true });
       });
 
+      test('what he writes on one of these just after the look counts too', async () => {
+        const ClaudeDone = require('../services/claude-done');
+        const real = ClaudeDone.reserve;
+        await quoteIs({ sent_at: hourAgo, viewed_at: hourAgo });
+        await move('lost');
+        const [item] = await waiting();
+        const spy = jest.spyOn(ClaudeDone, 'reserve').mockImplementationOnce(async (...args) => {
+          await send('POST', `${IB}/waiting/different`, staff(), { pending_action_id: item.id, words: 'Not yet' });
+          return real(...args);
+        });
+        const said = await move('estimate_viewed');
+        spy.mockRestore();
+        expect(said.data?.changed).not.toBe(true);
+        expect(await stage()).toBe('contacted');
+        expect(await done()).toEqual([]);
+      });
+
       test('while he wants one of these different, the others ask', async () => {
         await quoteIs({ sent_at: hourAgo, viewed_at: hourAgo });
         await move('lost');
@@ -914,10 +931,11 @@ suite('a change Claude asks for', () => {
 
       test('a failed look for the repeat keeps the phone out of the answer', async () => {
         const Sweep = require('../services/lead-repeat-sweep');
-        const spy = jest.spyOn(Sweep, 'resolveRepeatRoot').mockRejectedValue(Object.assign(new Error('select where phone = 9415550142'), { code: '57014' }));
+        const spy = jest.spyOn(Sweep, 'resolveRepeatRoot').mockRejectedValueOnce(Object.assign(new Error('select where phone = 9415550142'), { code: '57014' })).mockRejectedValueOnce(new Error('select where phone = 9415550142'));
         const ClaudeDone = require('../services/claude-done');
         await db('leads').where({ id: lead }).update({ status: 'new', estimate_id: null, response_time_minutes: null, first_contact_at: hourAgo });
         await expect(ClaudeDone.fileRepeat(lead, null)).rejects.toThrow('The lead could not be read or changed (57014).');
+        await expect(ClaudeDone.fileRepeat(lead, null)).rejects.toThrow('The lead could not be read or changed (Error).');
         spy.mockRestore();
       });
 
@@ -1422,7 +1440,7 @@ suite('a change Claude asks for', () => {
 
   describe('a staff document', () => {
     const paper = crypto.randomUUID();
-    const title = `Synthetic letter ${paper.slice(0, 8)}`;
+    const title = `Synthetic letter ${paper.slice(0, 8).replace(/\d/g, 'x')}`;
     const versions = () => db('document_template_versions').where({ template_id: paper }).orderBy('version_number').select('version_number', 'body', 'published_at');
     const suggest = (edits) => use('suggest_change', { change: 'draft_staff_document', input: { document: title, edits }, why: 'New score wording' });
     beforeAll(async () => {
@@ -1528,6 +1546,8 @@ suite('a change Claude asks for', () => {
         ['a number put in a heading', '## Phones', '## Phones after 9'],
         ['a deposit', 'Hands free only.', 'Hands free only. Direct deposit moves to Monday.'],
         ['a share of sales, in words', 'Hands free only.', 'Hands free only. Technicians receive ten percent of every sale.'],
+        ['a part under 401(k)', 'Weekly.', 'Monthly.', '## 401(k) {#k}\n\nWeekly.'],
+        ['a part under W-2', 'Weekly.', 'Monthly.', '## W-2 {#w}\n\nWeekly.'],
         ['a shift differential', 'Hands free only.', 'Hands free only. A shift differential applies on weekends.'],
         ['an amount for a job', 'Hands free only.', 'Hands free only. Technicians get a flat amount per completed job.'],
         ['taxes', 'Hands free only.', 'Hands free only. We withhold taxes from every check.'],
