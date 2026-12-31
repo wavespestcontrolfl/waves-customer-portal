@@ -48,8 +48,10 @@ async function activeOwner(conn, id) {
 
 async function insertVersion(trx, document, source, actor) {
   const row = await trx('document_template_versions').where({ template_id: document.id }).max('version_number as last').first();
+  // A withdrawn draft's number is never used again: a chat that read it must not take this one for it.
+  const gone = await trx('audit_log').where({ action: 'staff_document.draft_withdrawn', resource_id: document.id }).first(trx.raw("max((metadata->>'version_number')::int) as last"));
   const [version] = await trx('document_template_versions').insert({
-    template_id: document.id, version_number: Number(row.last || 0) + 1,
+    template_id: document.id, version_number: Math.max(row.last, gone.last) + 1,
     title: source.title, body: source.body, staff_metadata: JSON.stringify(source.metadata), created_by: actor.id,
   }).returning('*');
   return version;

@@ -841,7 +841,7 @@ suite('a change Claude asks for', () => {
         expect(await stage()).toBe('estimate_viewed');
         expect((await Promise.all([undo(row.done.id), undo(row.done.id)])).map(({ status }) => status).sort()).toEqual([200, 409]);
         expect(await stage()).toBe('contacted');
-        expect(await done()).toEqual([expect.objectContaining({ fact: 'You undid this. Ad reports still show the later status.', done: { id: row.done.id, undone: true } })]);
+        expect(await done()).toEqual([expect.objectContaining({ fact: 'You undid this. That does not change the ad reports.', done: { id: row.done.id, undone: true } })]);
         expect((await move('estimate_viewed')).data).toMatchObject({ waiting_for_owner: true });
         expect(await stage()).toBe('contacted');
       });
@@ -1457,8 +1457,13 @@ suite('a change Claude asks for', () => {
       beforeEach(async () => {
         await db('claude_done').where({ technician_id: owner }).del();
         await db('document_template_versions').where({ template_id: paper }).update({ body: plainBody });
+        await db('document_templates').where({ id: paper }).update({ staff_kind: 'procedure' });
       });
-      afterAll(() => db('claude_done').where({ technician_id: owner }).del());
+      afterAll(async () => {
+        await db('claude_done').where({ technician_id: owner }).del();
+        await db('document_templates').where({ id: paper }).update({ staff_kind: 'policy' });
+        await db.transaction(async (trx) => { await trx.raw("SET LOCAL session_replication_role = 'replica'"); await trx('audit_log').where({ resource_id: paper }).del(); });
+      });
 
       test('the draft is saved at once, not issued, and Undo takes it back', async () => {
         expect((await edit('Hands free only.', 'Hands free only. Park to type.')).data).toMatchObject({ changed: true });
@@ -1469,13 +1474,36 @@ suite('a change Claude asks for', () => {
         expect((await edit('Ask the office first.', 'Ask Sam first.')).data).toMatchObject({ waiting_for_owner: true });
         expect((await send('POST', `/api/admin/agents/done/${done.id}/undo`, staff())).body).toEqual({ undone: true });
         expect(await versions()).toHaveLength(1);
+        // Its number is not used again, so a chat that read it cannot take another draft for it.
+        await edit('Hands free only.', 'Hands free only. Park to talk.');
+        const [item] = await waiting();
+        expect((await confirm(item.card)).status).toBe(200);
+        expect((await versions()).map(({ version_number: n }) => n)).toEqual([1, 3]);
+      });
+
+      test.each(['policy', 'form'])('a %s always asks', async (kind) => {
+        await db('document_templates').where({ id: paper }).update({ staff_kind: kind });
+        expect((await edit('Hands free only.', 'Hands free only. Park to type.')).data).toMatchObject({ waiting_for_owner: true });
+        expect(await versions()).toHaveLength(1);
+      });
+
+      test('the new card for one he wanted different still needs his tap when a chat sends it again', async () => {
+        await edit('Ask the office first.', 'Pay the office first.');
+        const [item] = await waiting();
+        await send('POST', `${IB}/waiting/different`, staff(), { pending_action_id: item.id, words: 'Say Sam' });
+        const [{ request }] = (await use('list_checks', {})).data.ownerWantsDifferent;
+        const input = { document: title, edits: [{ old_text: 'Hands free only.', new_text: 'Hands free only. Park to type.' }] };
+        const again = (more) => use('suggest_change', { change: 'draft_staff_document', input, why: 'He said so', ...more });
+        expect((await again({ answers: request })).data).toMatchObject({ waiting_for_owner: true });
+        expect((await again({})).data).toMatchObject({ waiting_for_owner: true });
+        expect(await versions()).toHaveLength(1);
       });
 
       test('a draft somebody worked on since is not taken back', async () => {
         await edit('Hands free only.', 'Hands free only. Park to type.');
         const { done } = await row();
         const [first] = await db('document_template_versions').where({ template_id: paper });
-        await db('document_template_versions').insert({ template_id: paper, version_number: 3, title, body: `${first.body} Edited.`, staff_metadata: JSON.stringify(first.staff_metadata) });
+        await db('document_template_versions').insert({ template_id: paper, version_number: 9, title, body: `${first.body} Edited.`, staff_metadata: JSON.stringify(first.staff_metadata) });
         expect((await send('POST', `/api/admin/agents/done/${done.id}/undo`, staff())).status).toBe(409);
         expect(await versions()).toHaveLength(3);
       });
@@ -1491,6 +1519,8 @@ suite('a change Claude asks for', () => {
         ['a number put in a heading', '## Phones', '## Phones after 9'],
         ['a deposit', 'Hands free only.', 'Hands free only. Direct deposit moves to Monday.'],
         ['a share of sales, in words', 'Hands free only.', 'Hands free only. Technicians receive ten percent of every sale.'],
+        ['taxes', 'Hands free only.', 'Hands free only. We withhold taxes from every check.'],
+        ['a number in words', 'Hands free only.', 'Hands free only. You get one extra day off per month.'],
         ['more for Sundays', 'Hands free only.', 'Hands free only. You get time and a half on Sundays.'],
         ['a line after one about pay', 'Every week.', 'Every month.', 'When is payday?\n\nEvery week.'],
       ])('%s asks', async (_what, from, to, more = '') => {
@@ -1517,7 +1547,7 @@ suite('a change Claude asks for', () => {
         const bar = require('../routes/admin-intelligence-bar');
         const propose = bar.proposeForClaude;
         const second = crypto.randomUUID();
-        await db('document_templates').insert({ id: second, template_key: `staff.${second}`, name: title, category: 'staff', document_type: 'policy', audience: 'staff', staff_kind: 'policy', staff_access: 'admin', status: 'active' });
+        await db('document_templates').insert({ id: second, template_key: `staff.${second}`, name: title, category: 'staff', document_type: 'policy', audience: 'staff', staff_kind: 'procedure', staff_access: 'admin', status: 'active' });
         const spy = jest.spyOn(bar, 'proposeForClaude').mockImplementationOnce(async (...args) => {
           const [first] = await db('document_template_versions').where({ template_id: paper });
           await db('document_template_versions').where({ template_id: paper }).update({ title: `${title} old` });

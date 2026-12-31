@@ -5,7 +5,7 @@
  *   - a lead's status that the portal's own records prove: its quote went out or was opened, or it repeats an open lead by
  *     the nightly sweep's own rule (lead-repeat-sweep.js). A phone that only matches a customer asks: a customer can want
  *     a second service.
- *   - a new draft of a staff document, when no draft waits and nothing in it can be about pay. It is never issued here.
+ *   - a new draft of a staff document, for a step-by-step procedure, when no draft waits and nothing near the words can be about pay. It is never issued here.
  * At most 10 an hour; after that, and for anything he undid once, it is a card. The write checks the proof again.
  * What undoes it is saved in the transaction that writes the change, so there is never a change here without its Undo.
  * This list is separate from the "Ask me first" switch and never reads it.
@@ -55,8 +55,9 @@ async function leadProof(input) {
   return proof ? { target: input.lead_id.toLowerCase(), pins: { _proof: proof } } : null;
 }
 
-// Any number or word that can be about pay sends the draft to him. Too many cards is the safe mistake.
-const MAYBE_PAY = /\d|[$%]|\b(?:\w*pa(?:y|id)\w*|stipends?|allowances?|per diem|gratuit\w*|spiffs?|severance|garnish\w*|retirement|401k?|insurance|wages?|salar\w*|commission\w*|bonus\w*|hour\w*|overtime|offer\w*|compensat\w*|rates?|tips?|reimburs\w*|mileage|pto|vacation|holidays?|leave|sick|benefits?|raises?|incentives?|rewards?|deduct\w*|earn\w*|money|dollars?|cash|split|share\w*|deposit\w*|half|double|percent\w*|receive\w*|sales?|sold|target\w*|quota\w*|loans?|advance\w*|fines?|charg\w*|cost\w*|fees?|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|triple|premium\w*|draws?|1099|w-?2)\b/i;
+// Policies and forms, where pay terms are kept, always ask. In a procedure any number or word that can be about pay asks too.
+// Too many cards is the safe mistake.
+const MAYBE_PAY = /\d|[$%]|\b(?:\w*pa(?:y|id)\w*|stipends?|allowances?|per diem|gratuit\w*|spiffs?|severance|garnish\w*|retirement|401k?|insurance|wages?|salar\w*|commission\w*|bonus\w*|hour\w*|overtime|offer\w*|compensat\w*|rates?|tips?|reimburs\w*|mileage|pto|vacation|holidays?|leave|sick|benefits?|raises?|incentives?|rewards?|deduct\w*|earn\w*|money|dollars?|cash|split|share\w*|deposit\w*|half|double|percent\w*|receive\w*|sales?|sold|target\w*|quota\w*|loans?|advance\w*|fines?|charg\w*|cost\w*|fees?|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|triple|premium\w*|tax\w*|withh\w*|days? off|time off|one|draws?|1099|w-?2)\b/i;
 const LEVEL = /^(#+) /;
 /** Every heading over a place in the document: they can say what its words do not. */
 function headingsOver(body, at) {
@@ -77,7 +78,7 @@ function around(body, at, length) {
 }
 
 async function draftProof({ document, edits, version: read }) {
-  const papers = await db('document_templates as paper').where('paper.audience', 'staff').whereIn('paper.staff_kind', ['policy', 'procedure', 'form'])
+  const papers = await db('document_templates as paper').where('paper.audience', 'staff').where('paper.staff_kind', 'procedure')
     .join('document_template_versions as version', 'version.template_id', 'paper.id').distinctOn('paper.id')
     .orderBy([{ column: 'paper.id' }, { column: 'version.version_number', order: 'desc' }])
     .select('paper.id', 'version.id as version_id', 'version.version_number', 'version.title', 'version.body', 'version.published_at');
