@@ -2,7 +2,8 @@
  * What the visit's Zelle screen may show for one invoice (GET /admin/invoices/:id/zelle). Read-only.
  *
  * Stricter than the customer's pay page. A transfer started here reaches the bank later, so the invoice stays open meanwhile:
- *   - Auto Pay on: the completion, or a later retry, could charge the saved card for the same invoice. No Zelle.
+ *   - Auto Pay on, also when its card is expired or its bank account is on hold today: the completion, or a later retry, could charge it for the
+ *     same invoice. No Zelle.
  *   - Auto Pay paused: when the pause ends, a held first charge or a retry could still take this invoice. No Zelle.
  *   - A card held for this visit: completing the visit charges it, outside Auto Pay. No Zelle.
  *   - The visit was cancelled, skipped or a no-show: its invoice takes no money (visitRefusesSettlement). No Zelle.
@@ -12,7 +13,7 @@
 const db = require('../models/db');
 const { liveZelleFacts } = require('./sms-amount-recheck');
 const { openSelfPayInvoicesByIds } = require('./open-balance');
-const { customerOnAutopay, isPaused } = require('./autopay-eligibility');
+const { getAutopaySelectedMethodIds, isPaused } = require('./autopay-eligibility');
 const { invoiceVisitId } = require('./bill-by-invoice');
 const { invoiceAmountDue, neverRanVisitStatus } = require('./invoice-helpers');
 
@@ -25,7 +26,7 @@ async function onAutoPay(customerId) {
   const customer = await db('customers').where({ id: customerId })
     .first('id', 'autopay_enabled', 'autopay_paused_until', 'autopay_payment_method_id', 'ach_status');
   if (customer?.autopay_enabled !== false && isPaused(customer)) return true;
-  return customerOnAutopay(customer, { db, failClosed: true });
+  return (await getAutopaySelectedMethodIds(customer, db, { rethrow: true })).length > 0;
 }
 
 /** Why the invoice's visit rules Zelle out, or null. */

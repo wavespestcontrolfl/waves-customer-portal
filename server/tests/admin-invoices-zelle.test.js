@@ -28,12 +28,12 @@ jest.mock('../services/technician-visit-scope', () => ({
 }));
 jest.mock('../services/sms-amount-recheck', () => ({ liveZelleFacts: jest.fn() }));
 jest.mock('../services/open-balance', () => ({ ...jest.requireActual('../services/open-balance'), openSelfPayInvoicesByIds: jest.fn() }));
-jest.mock('../services/autopay-eligibility', () => ({ ...jest.requireActual('../services/autopay-eligibility'), customerOnAutopay: jest.fn() }));
+jest.mock('../services/autopay-eligibility', () => ({ ...jest.requireActual('../services/autopay-eligibility'), getAutopaySelectedMethodIds: jest.fn() }));
 
 const express = require('express');
 const { liveZelleFacts } = require('../services/sms-amount-recheck');
 const { openSelfPayInvoicesByIds } = require('../services/open-balance');
-const { customerOnAutopay } = require('../services/autopay-eligibility');
+const { getAutopaySelectedMethodIds } = require('../services/autopay-eligibility');
 const { technicianServicesCustomer } = require('../services/technician-visit-scope');
 const router = require('../routes/admin-invoices');
 
@@ -57,7 +57,7 @@ describe('GET /admin/invoices/:id/zelle', () => {
     technicianServicesCustomer.mockResolvedValue(true);
     liveZelleFacts.mockReset().mockResolvedValue({ state: 'offer', invoiceNumber: 'WPC-2026-1042', recipient: '+19415550100' });
     openSelfPayInvoicesByIds.mockReset().mockResolvedValue([mockInvoice]);
-    customerOnAutopay.mockReset().mockResolvedValue(false);
+    getAutopaySelectedMethodIds.mockReset().mockResolvedValue([]);
     mockInvoice.status = 'sent';
     mockInvoice.customer_id = 'c1';
     mockVisit.status = 'completed';
@@ -79,18 +79,18 @@ describe('GET /admin/invoices/:id/zelle', () => {
     expect((await read()).status).toBe(503);
   });
 
-  test('a customer on Auto Pay is never offered Zelle: the card could be charged for the same invoice', async () => {
-    customerOnAutopay.mockResolvedValue(true);
+  test('a customer on Auto Pay is never offered Zelle, an expired card or a held bank account included: it could be charged for the same invoice', async () => {
+    getAutopaySelectedMethodIds.mockResolvedValue(['pm-expired']);
     expect((await read()).body).toEqual({ available: false, reason: 'auto_pay' });
-    expect(customerOnAutopay).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ failClosed: true }));
-    customerOnAutopay.mockRejectedValue(new Error('down'));
+    expect(getAutopaySelectedMethodIds).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ rethrow: true }));
+    getAutopaySelectedMethodIds.mockRejectedValue(new Error('down'));
     expect((await read()).status).toBe(503);
   });
 
   test('Auto Pay turned on, or the visit cancelled, while Stripe was being asked: no Zelle', async () => {
-    liveZelleFacts.mockImplementation(async () => { customerOnAutopay.mockResolvedValue(true); return { state: 'offer', recipient: '+19415550100' }; });
+    liveZelleFacts.mockImplementation(async () => { getAutopaySelectedMethodIds.mockResolvedValue(['pm-expired']); return { state: 'offer', recipient: '+19415550100' }; });
     expect((await read()).body).toEqual({ available: false, reason: 'auto_pay' });
-    customerOnAutopay.mockResolvedValue(false);
+    getAutopaySelectedMethodIds.mockResolvedValue([]);
     liveZelleFacts.mockImplementation(async () => { mockVisit.status = 'cancelled'; return { state: 'offer', recipient: '+19415550100' }; });
     expect((await read()).body).toEqual({ available: false, reason: 'unavailable' });
   });
