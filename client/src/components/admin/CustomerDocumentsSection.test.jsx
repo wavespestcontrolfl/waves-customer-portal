@@ -77,7 +77,7 @@ describe("CustomerDocumentsSection", () => {
   test("says the office keeps the documents when the customer has another home", async () => {
     mockAdminFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ documents: [], agreements: [], withOffice: true }) });
     render(<CustomerDocumentsSection customer={CUSTOMER_A} />);
-    expect(await screen.findByText(/a home you do not visit/)).toBeInTheDocument();
+    expect(await screen.findByText(/The office keeps this customer/)).toBeInTheDocument();
   });
 
   test("loads documents, hides Email button when dark gate is off, and opens tab synchronously before awaiting signed URL", async () => {

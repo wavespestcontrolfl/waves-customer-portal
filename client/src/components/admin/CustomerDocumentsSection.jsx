@@ -265,7 +265,7 @@ async function readDocuments(customerId) {
 }
 
 function DocumentsListBody({ customerId, read, customerEmail, busyId, onView, onEmailClick, onDeleteClick }) {
-  const { documents, emailEnabled, agreements, withOffice } = read.value || NO_DOCUMENTS;
+  const { documents, emailEnabled, withOffice } = read.value || NO_DOCUMENTS;
   const [retrying, setRetrying] = useState(false);
   const retry = () => { setRetrying(true); void read.reread().then(() => setRetrying(false)); };
   const waiting = !read.answered || retrying;
@@ -281,19 +281,30 @@ function DocumentsListBody({ customerId, read, customerEmail, busyId, onView, on
       {!waiting && !read.error && (
         <HoldUntilFresh held={!read.known} noted>
           <div className="space-y-3">
-            {withOffice && <p className="text-14 text-ink-secondary">This customer has a home you do not visit, so the office keeps the documents.</p>}
+            {withOffice && <p className="text-14 text-ink-secondary">The office keeps this customer&apos;s documents.</p>}
             {documents.map((doc) => (
               <DocumentRow
                 key={doc.id} doc={doc} customerEmail={customerEmail} emailEnabled={emailEnabled}
                 busyId={busyId} onView={onView} onEmailClick={onEmailClick} onDeleteClick={onDeleteClick}
               />
             ))}
-            {agreements.length > 0 && <h3 className="pt-2 text-16 font-semibold text-ink-primary">Agreements</h3>}
-            {agreements.map((agreement) => <CustomerAgreementRecord key={agreement.id} contract={agreement} />)}
           </div>
         </HoldUntilFresh>
       )}
     </KeptRoom>
+  );
+}
+
+// A technician reads where each agreement stands. The office has its own list, with its buttons.
+function AgreementHistory({ agreements = [] }) {
+  if (!agreements.length) return null;
+  return (
+    <section aria-label="Contracts" className="rounded-sm border-hairline border-zinc-200 bg-white p-4">
+      <h3 className="mb-3 text-16 font-semibold text-ink-primary">Contract history ({agreements.length})</h3>
+      <div className="c360-contract-records">
+        {agreements.map((agreement) => <CustomerAgreementRecord key={agreement.id} contract={agreement} />)}
+      </div>
+    </section>
   );
 }
 
@@ -373,7 +384,7 @@ export default function CustomerDocumentsSection({ customer, isAdmin = false, ch
       <EmailDocumentConfirmDialog doc={emailTarget} customer={customer} onClose={() => setEmailTarget(null)} onSent={(id, d, to) => finishMutation(id, `Emailed "${d?.title || "document"}" to ${to}.`)} />
       <DeleteDocumentConfirmDialog doc={deleteTarget} busy={Boolean(deleteTarget && busyId === deleteTarget.id)} error={deleteError} onClose={closeDeleteDialog} onConfirm={handleDeleteConfirm} />
     </section>
-    {isAdmin && children}
+    {isAdmin ? children : <AgreementHistory agreements={read.value?.agreements} />}
     </>
   );
 }
