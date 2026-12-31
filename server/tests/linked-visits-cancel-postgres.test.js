@@ -152,12 +152,15 @@ postgres('cancelling linked jobs together', () => {
   test('the process dies before any fee ran: the later run still charges only the higher one', async () => {
     await feeCard(lawn, 50); await feeCard(pest, 75);
     const followThrough = require('../services/visit-cancellation-followthrough');
-    const dies = jest.spyOn(followThrough, 'runVisitCancellationFollowThrough').mockResolvedValueOnce(undefined);
-    await cancelBoth();
+    const dies = jest.spyOn(followThrough, 'runVisitCancellationFollowThrough').mockResolvedValue(undefined);
+    const { stamp } = await offer();
+    await sendBoth(lawn, stamp);
     dies.mockRestore();
     expect(charged()).toEqual([]);
-    await rerun([lawn.id]); await rerun([pest.id]);
-    expect(charged()).toEqual([75]);
+    // The window never got its answer, so the same button is pressed again.
+    expect(await sendBoth(lawn, stamp)).toMatchObject({ status: 200, body: { cancelledCount: 2 } });
+    await sendBoth(lawn, stamp); await rerun([lawn.id]); await rerun([pest.id]);
+    expect([charged(), mockTexts.length]).toEqual([[75], 1]);
   });
 
   test('the higher card is declined: the lower one is never charged instead', async () => {
@@ -186,6 +189,22 @@ postgres('cancelling linked jobs together', () => {
     expect((await offer()).feeVisitIds.sort()).toEqual([lawn.id, pest.id].sort());
     expect((await cancelBoth({ waiveFeeFor: [lawn.id] })).status).toBe(200);
     await rerun([lawn.id, pest.id]);
+    expect(charged()).toEqual([75]);
+  });
+
+  test('one home written two ways is one home: one fee', async () => {
+    await trx('scheduled_services').where({ id: pest.id }).update({ service_address_line1: '12 TEST PALM AVENUE' });
+    await feeCard(lawn, 50); await feeCard(pest, 75);
+    expect((await offer()).feeVisitIds).toEqual([pest.id]);
+  });
+
+  test('the waived job is put back before its fee step runs: it is still not charged', async () => {
+    await feeCard(lawn, 50); await feeCard(pest, 75);
+    const reminders = require('../services/appointment-reminders');
+    const { transitionJobStatus } = require('../services/job-status');
+    const restores = jest.spyOn(reminders, 'handleSeriesCancellation').mockImplementation(() => transitionJobStatus({ jobId: lawn.id, fromStatus: 'cancelled', toStatus: 'confirmed', transitionedBy: mockStaff.id }));
+    await cancelBoth();
+    restores.mockRestore();
     expect(charged()).toEqual([75]);
   });
 
@@ -297,7 +316,10 @@ postgres('cancelling linked jobs together', () => {
       const two = await visit('Pest Control', '09:00', { technician_id: one.technician_id });
       const { stamp } = await offer(one);
       const both = await Promise.all([one, two].map((job) => sendBoth(job, stamp)));
-      expect(both.map((answer) => answer.status).sort()).toEqual([200, 409]);
+      // The later one is told the list changed, or finds its own request already done.
+    const [first, second] = both.map((answer) => answer.status).sort();
+    expect(first).toBe(200);
+    expect([200, 409]).toContain(second);
       expect([await statuses(one, two), mockTexts.length]).toEqual([['cancelled', 'cancelled'], 1]);
       await new Promise((resolve) => { setTimeout(resolve, 500); });
     } finally {

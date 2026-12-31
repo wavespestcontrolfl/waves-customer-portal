@@ -26,6 +26,10 @@ const refuse = (body) => Object.assign(new Error(body.message), body);
 // What the window showed: the jobs, and the late fee it asked about at each home.
 const stampOf = (jobs, fees) => [...fees.map((f) => `${f.id}/${f.terms}`).sort(), ...jobs.map((j) => [j.id, dateOnlyString(j.scheduled_date), j.window_start, j.technician_id, j.service_type].join('|'))].join(';');
 
+// The saved home a job is at; one without it counts at the saved home with the same address that day.
+const homeOf = (day, job, address) => job.property_id
+  || day.jobs.find((other) => other.property_id && address && other.address === address)?.property_id || address;
+
 /** The open jobs that go with visit `id`, itself included and in id order, or [] when it goes alone or is not open. */
 async function openLinkedJobs(conn, id) {
   const visit = await conn('scheduled_services').where({ id }).first('id', 'customer_id', 'scheduled_date', 'status');
@@ -34,12 +38,13 @@ async function openLinkedJobs(conn, id) {
   const linked = require('./linked-visit').visitWith(day, id);
   if (!linked) return [];
   const { jobPrice } = require('./linked-day-jobs');
-  const onDay = new Map(day.jobs.map((j) => [String(j.id), { price: jobPrice(j), home: String(j.address || '').toLowerCase() }]));
+  const onDay = new Map(day.jobs.map((j) => [String(j.id), { price: jobPrice(j), address: j.address }]));
   const rows = await conn('scheduled_services').whereIn('id', [...linked]).whereIn('status', OPEN).orderBy('id')
-    .select('id', 'customer_id', 'scheduled_date', 'window_start', 'technician_id', 'service_type', 'status', 'track_state');
+    .select('id', 'customer_id', 'scheduled_date', 'window_start', 'technician_id', 'service_type', 'status', 'track_state', 'property_id');
   // The tracker can say on the way or arrived before the status does.
   const jobs = rows.filter((j) => !UNDER_WAY.includes(j.track_state));
-  return jobs.length > 1 && jobs.some((j) => same(j.id, id)) ? jobs.map((j) => ({ ...j, ...onDay.get(String(j.id)) })) : [];
+  if (jobs.length < 2 || !jobs.some((j) => same(j.id, id))) return [];
+  return jobs.map((j) => { const { price, address } = onDay.get(String(j.id)); return { ...j, price, address, home: homeOf(day, j, address) }; });
 }
 
 // A technician cancels their own jobs only: one job of somebody else's and there is no "both".
@@ -76,13 +81,14 @@ async function feesByHome(jobs, openedId, now) {
   return fees;
 }
 
-/** For the cancel window: { stamp, feeVisitIds, jobs: [{ id, service, start, price }] } in time order, or null when only this one can be cancelled. */
+/** For the cancel window: { stamp, feeVisitIds, jobs: [{ id, service, start, price, place }] } in time order, or null when only this one can be cancelled. */
 async function cancelOffer(req, id) {
   if (!linkedVisitsTogetherLive()) return null;
   const jobs = await openLinkedJobs(db, id);
   if (!jobs.length || !ownsAll(req, jobs)) return null;
   const fees = await feesByHome(jobs, id, new Date());
-  const shown = jobs.map((j) => ({ id: j.id, service: j.service_type, start: j.window_start, price: j.price }));
+  // `place`: where, when they are not all at one home.
+  const shown = jobs.map((j) => ({ id: j.id, service: j.service_type, start: j.window_start, price: j.price, place: fees.length > 1 ? j.address : null }));
   return { stamp: stampOf(jobs, fees), feeVisitIds: fees.map((f) => f.id), jobs: shown.sort((a, b) => String(a.start).localeCompare(String(b.start))) };
 }
 
@@ -97,7 +103,7 @@ async function textGroups(jobs) {
   return [...groups.values()];
 }
 
-async function cancelInOneTransaction({ req, id, stamp, fees, waived, groups, day, notifyCustomer, notes }) {
+async function cancelInOneTransaction({ req, id, stamp, waived, groups, day, notifyCustomer, notes }) {
   const { transitionJobStatus, nextClaimTs } = require('./job-status');
   const tokens = new Map(groups.flatMap((ids) => { const token = nextClaimTs(); return ids.map((one) => [one, token]); }));
   return db.transaction(async (trx) => {
@@ -106,7 +112,10 @@ async function cancelInOneTransaction({ req, id, stamp, fees, waived, groups, da
     await require('./linked-day-jobs').lockDay(trx, day.customer_id, dateOnlyString(day.scheduled_date));
     await trx('scheduled_services').whereIn('id', [...tokens.keys()]).orderBy('id').forUpdate().select('id');
     const jobs = await openLinkedJobs(trx, id);
-    if (!jobs.length || stampOf(jobs, fees) !== stamp || !ownsAll(req, jobs)) throw refuse(LIST_CHANGED);
+    if (!jobs.length || jobs.length !== tokens.size || jobs.some((j) => !tokens.has(j.id)) || !ownsAll(req, jobs)) throw refuse(LIST_CHANGED);
+    // The fee as it stands with the jobs held, not as it stood when the window opened.
+    const fees = await feesByHome(jobs, id, new Date());
+    if (stampOf(jobs, fees) !== stamp) throw refuse(LIST_CHANGED);
     for (const fee of fees) {
       await trx('scheduled_services').whereIn('id', fee.ids).update({ cancel_fee_visit_id: waived.includes(fee.id) ? NO_FEE : fee.id });
     }
@@ -116,7 +125,7 @@ async function cancelInOneTransaction({ req, id, stamp, fees, waived, groups, da
         notifyCustomer: notifyCustomer === false ? 'caller_suppress' : 'caller', cancelNoticeToken: tokens.get(job.id),
       });
     }
-    return tokens;
+    return { tokens, owing: fees.map((fee) => fee.id).filter((one) => !waived.includes(one)) };
   });
 }
 
@@ -133,13 +142,14 @@ async function tellCustomer(groups, tokens, sendNotification) {
   return sendNotification ? outcomes.find((o) => o.notificationSent === false) || outcomes[0] : null;
 }
 
-// What each cancelled job still owes on its own. A failure is logged and the next job still runs.
-async function finishEach(req, ids, notes) {
-  await require('./visit-cancellation-followthrough').runVisitCancellationFollowThrough({
-    targetIds: ids, actorId: req.technicianId, reason: notes || null, source: 'admin-dispatch-linked',
-  });
+// What each cancelled job still owes on its own. A failure is logged and the next job still runs. `owing`: the jobs whose fee
+// may be charged; the others are waived by name, so a visit put back meanwhile is not charged for a fee that was never its own.
+async function finishEach(req, ids, owing, notes) {
   for (const id of ids) {
     try {
+      await require('./visit-cancellation-followthrough').runVisitCancellationFollowThrough({
+        targetIds: [id], actorId: req.technicianId, waiveFee: !owing.some((one) => same(one, id)), reason: notes || null, source: 'admin-dispatch-linked',
+      });
       await require('./recurring-series-cancel-reseed').runPostCancelSeriesReseed({ db, serviceId: id, source: 'admin-dispatch-status-cancel' });
       await require('./post-visit-followup').cancelPendingFollowupsForVisit(id, 'visit_cancelled');
     } catch (err) {
@@ -158,23 +168,36 @@ async function recordFor(req, { id, status }, count) {
   });
 }
 
+// The same request again after its answer was lost: the jobs it names, already cancelled together. What they still owe runs
+// again (each step is safe to repeat; an unsent text is the sweep's). Null when this is a new cancel.
+async function doneBefore(req, id, stamp) {
+  const ids = stamp.split(';').filter((part) => part.includes('|')).map((part) => part.split('|')[0]).filter((one) => /^[0-9a-f-]{36}$/i.test(one));
+  const rows = await db('scheduled_services').whereIn('id', ids).where({ status: 'cancelled' }).whereNotNull('cancel_fee_visit_id')
+    .select('id', 'customer_id', 'technician_id', 'cancel_fee_visit_id');
+  const whole = rows.length > 1 && rows.length === ids.length && rows.some((r) => same(r.id, id)) && rows.every((r) => same(r.customer_id, rows[0].customer_id));
+  return whole && ownsAll(req, rows) ? { ids: rows.map((r) => r.id), owing: rows.filter((r) => same(r.cancel_fee_visit_id, r.id)).map((r) => r.id) } : null;
+}
+
 /**
  * POST /admin/dispatch/:serviceId/cancel-together. Returns { ids, notice }; throws code 'jobs_changed' and changes nothing
  * when the jobs are no longer the ones shown.
  */
 async function cancelTogether(req, id, { stamp, notifyCustomer, notes, waiveFeeFor }) {
-  if (!linkedVisitsTogetherLive()) throw refuse(LIST_CHANGED);
+  if (!linkedVisitsTogetherLive() || typeof stamp !== 'string') throw refuse(LIST_CHANGED);
+  const before = await doneBefore(req, id, stamp);
+  if (before) {
+    await finishEach(req, before.ids, before.owing, notes);
+    return { ids: before.ids, notice: null };
+  }
   const jobs = await openLinkedJobs(db, id);
   if (!jobs.length) throw refuse(LIST_CHANGED);
-  const fees = await feesByHome(jobs, id, new Date());
-  if (stampOf(jobs, fees) !== stamp) throw refuse(LIST_CHANGED);
   const groups = await textGroups(jobs);
-  const tokens = await cancelInOneTransaction({
-    req, id, stamp, fees, waived: Array.isArray(waiveFeeFor) ? waiveFeeFor : [], groups, day: jobs[0], notifyCustomer, notes,
+  const { tokens, owing } = await cancelInOneTransaction({
+    req, id, stamp, waived: Array.isArray(waiveFeeFor) ? waiveFeeFor : [], groups, day: jobs[0], notifyCustomer, notes,
   });
   const notice = await tellCustomer(groups, tokens, notifyCustomer !== false);
   const ids = jobs.map((j) => j.id);
-  await finishEach(req, ids, notes);
+  await finishEach(req, ids, owing, notes);
   await recordFor(req, jobs.find((j) => same(j.id, id)), ids.length);
   return { ids, notice };
 }

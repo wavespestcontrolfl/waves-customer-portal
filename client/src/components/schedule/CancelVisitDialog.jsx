@@ -34,6 +34,7 @@ function onlyLabel({ jobs }, serviceId) {
   const name = nameOf(jobs.find((job) => job.id === serviceId) || {});
   return name && jobs.filter((job) => nameOf(job) === name).length === 1 ? `Cancel ${name} only` : 'Cancel only this one';
 }
+const jobName = ({ service, place }) => [service, place].filter(Boolean).join(', ');
 const allLabel = ({ jobs }) => (jobs.length === 2 ? 'Cancel both' : `Cancel all ${jobs.length}`);
 
 // The jobs linked with this visit that may cancel with it. `checking` until the server answered: nothing cancels before the
@@ -62,7 +63,10 @@ function LinkedLines({ service, jobs }) {
       <ul>
         {jobs.map((job) => (
           <li key={job.id} className="flex items-baseline justify-between gap-3 border-t border-hairline border-zinc-200 py-2 text-16">
-            <span className="min-w-0 break-words">{[formatTimeWindow(job.start).replace(':00', ''), job.service].filter(Boolean).join(' · ')}</span>
+            <span className="min-w-0 break-words">
+              {[formatTimeWindow(job.start).replace(':00', ''), job.service].filter(Boolean).join(' · ')}
+              {job.place && <span className="block text-14 text-ink-secondary">{job.place}</span>}
+            </span>
             {job.price != null && <span className="shrink-0 text-14 text-ink-secondary">{usd(job.price)}</span>}
           </li>
         ))}
@@ -96,10 +100,11 @@ function useArmed(waitToArm) {
 
 // A cancel that charges a saved card asks first: waive or charge, once for each card it could charge. Answers the visits whose
 // fee is waived, or null when the person backed out: the visits stay.
-async function askFees(visitIds, scope) {
+async function askFees(visitIds, scope, jobs = []) {
   const waived = [];
   for (const id of visitIds) {
-    const { proceed, waiveCardHoldFee } = await confirmCardHoldFeeChoice(id, { scope });
+    const about = visitIds.length > 1 ? jobName(jobs.find((job) => job.id === id)) : undefined;
+    const { proceed, waiveCardHoldFee } = await confirmCardHoldFeeChoice(id, about ? { scope, about } : { scope });
     if (!proceed) return null;
     if (waiveCardHoldFee) waived.push(id);
   }
@@ -112,7 +117,7 @@ async function sendCancel(serviceId, { scope, stamp, waiveFeeFor, ...body }) {
     ? await adminFetch(`/admin/dispatch/${serviceId}/cancel-together`, { method: 'POST', body: { stamp, waiveFeeFor, ...body } })
     : await adminFetch(`/admin/dispatch/${serviceId}/status`, { method: 'PUT', body: { status: 'cancelled', scope, ...body } });
   const json = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(requestReason(json?.error, r.status, 'PUT'));
+  if (!r.ok) throw Object.assign(new Error(requestReason(json?.error, r.status, 'PUT')), { code: json?.code });
   if (body.notifyCustomer && json?.notificationSent === false) {
     showScheduleSaveNotice(`Appointment cancelled, but the text failed: ${json.notificationError || 'customer was not notified'}`);
   }
@@ -123,7 +128,9 @@ function FeeNotices({ service, scope, together }) {
   if (!together) return <CancelFeeNotice serviceId={service.id} scope={scope} />;
   return (
     <>
-      {together.feeVisitIds.filter((id) => id !== service.id).map((id) => <CancelFeeNotice key={id} serviceId={id} action={allLabel(together)} />)}
+      {together.feeVisitIds.filter((id) => id !== service.id).map((id) => (
+        <CancelFeeNotice key={id} serviceId={id} action={together.feeVisitIds.length > 1 ? jobName(together.jobs.find((job) => job.id === id)) : allLabel(together)} />
+      ))}
       <CancelFeeNotice serviceId={service.id} action={together.feeVisitIds.includes(service.id) ? '' : onlyLabel(together, service.id)} />
     </>
   );
@@ -177,13 +184,14 @@ export default function CancelVisitDialog({ service, series, offerSkip = false, 
     setSending(true);
     setError('');
     try {
-      const waiveFeeFor = await askFees(all ? all.feeVisitIds : [service.id], scope);
+      const waiveFeeFor = await askFees(all ? all.feeVisitIds : [service.id], scope, all?.jobs);
       if (!waiveFeeFor) return;
       await sendCancel(service.id, { scope, notifyCustomer, waiveCardHoldFee: waiveFeeFor.length > 0, waiveFeeFor, notes: `Cancelled from ${origin}`, stamp: all?.stamp });
       onDone(service);
     } catch (err) {
       setError(`Failed to cancel appointment: ${err.message}`);
-      if (all) linked.recheck();
+      // A lost answer keeps the list: pressing again repeats the same request.
+      if (err.code === 'jobs_changed') linked.recheck();
     } finally {
       sendingRef.current = false;
       setSending(false);

@@ -77,12 +77,15 @@ it('the other job carries the one fee: both verdicts show, and "both" asks about
 });
 
 it('two homes, two cards: each is asked about, and only the waived one is waived', async () => {
-  offer = async () => answer({ together: { ...offerOf(LAWN, PEST), feeVisitIds: ['v1', 'v2'] } });
+  const at = (job, place) => ({ ...job, place });
+  offer = async () => answer({ together: { ...offerOf(at(LAWN, '12 Palm Ave'), at(PEST, '48 Shell St')), feeVisitIds: ['v1', 'v2'] } });
   confirmCardHoldFeeChoice.mockImplementation(async (id) => ({ proceed: true, waiveCardHoldFee: id === 'v2' }));
   open();
   fireEvent.click(await screen.findByRole('button', { name: 'Cancel both' }));
   await waitFor(() => expect(sent()).toHaveLength(1));
   expect(sent()[0][1].waiveFeeFor).toEqual(['v2']);
+  expect(confirmCardHoldFeeChoice.mock.calls.map(([, { about }]) => about)).toEqual(['Lawn Care, 12 Palm Ave', 'Quarterly Pest Control, 48 Shell St']);
+  expect(screen.getByText('48 Shell St')).toBeTruthy();
 });
 
 it('backing out of the second card keeps both visits', async () => {
@@ -111,6 +114,17 @@ it('the jobs changed: it says so, cancels nothing and reads the list again', asy
   expect((await screen.findByRole('alert')).textContent).toContain('These jobs changed');
   await waitFor(() => expect(asked()).toBe(2));
   expect(onDone).not.toHaveBeenCalled();
+});
+
+it('the answer was lost: pressing again sends the same request', async () => {
+  save = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(answer({ success: true }));
+  open();
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel both' }));
+  await screen.findByRole('alert');
+  await waitFor(() => expect(button('Cancel both').disabled).toBe(false));
+  fireEvent.click(button('Cancel both'));
+  await waitFor(() => expect(onDone).toHaveBeenCalled());
+  expect(sent()[1]).toEqual(sent()[0]);
 });
 
 it('a plan: "both" is for this visit only, never for later visits or the series', async () => {

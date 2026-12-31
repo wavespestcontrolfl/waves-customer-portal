@@ -150,7 +150,10 @@ async function openSiblings(conn, primaryRow, statuses, { linkedOnly = false, ne
   if (!open.length) return [];
   const near = () => notUnlinked(conn, primaryRow, bucketSiblingsOf(primaryRow, rows, statuses));
   try {
-    if (!require('./linked-day-jobs').linkedJobsLive()) return linkedOnly && enRoute ? [] : await near();
+    if (!require('./linked-day-jobs').linkedJobsLive()) {
+      if (!enRoute) return await near();
+      return linkedOnly ? [] : await quietEnRoute(conn, primaryRow, await near(), needsProof);
+    }
     const together = linkedOnly && enRoute ? [] : await sameVisit(conn, primaryRow, open);
     if (!enRoute) return together;
     const linkedIds = await require('./linked-day-arrival').linkedIdsToWatch(conn, primaryRow.technician_id, primaryRow.id);

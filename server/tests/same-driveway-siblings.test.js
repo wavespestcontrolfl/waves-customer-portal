@@ -132,12 +132,14 @@ describe('same-driveway-siblings (PR 1A)', () => {
       });
     });
 
-    it('with linking switched off, an En route marks the jobs booked close by whether or not its text needs proof', async () => {
-      const markEnRoute = jest.fn(async () => ({ ok: true }));
-      const res = await syncSameDrivewaySiblings(base, 'en_route', {
-        needsProof: true, db: dbReturning([base, { ...base, id: 'near', status: 'confirmed' }]), transition: { markEnRoute },
-      });
-      expect(res.siblingIds).toEqual(['near']);
+    it('with linking switched off, an En route marks the jobs booked close by, but not one with its own on-site contact', async () => {
+      const contacts = jest.spyOn(require('../services/call-visit-recipient'), 'visitsWithOwnOnSite').mockResolvedValueOnce([]).mockResolvedValueOnce(['near']);
+      const marked = async () => (await syncSameDrivewaySiblings(base, 'en_route', {
+        db: dbReturning([base, { ...base, id: 'near', status: 'confirmed' }]), transition: { markEnRoute: jest.fn(async () => ({ ok: true })) },
+      })).siblingIds;
+      expect(await marked()).toEqual(['near']);
+      expect(await marked()).toEqual([]);
+      contacts.mockRestore();
     });
 
     it('with the links unreadable, an En route marks nobody and an arrival the jobs booked close by', async () => {
