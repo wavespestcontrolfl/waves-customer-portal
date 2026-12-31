@@ -21,9 +21,9 @@ async function request(visitId, options, path = '') {
   return data.box || null;
 }
 
-// Only their finish text waited: no bill goes with it.
+// Only their finish text waited: no bill goes with it. Not "now": before 8 AM and after 8 PM it waits for the morning.
 const textQuestion = ({ jobs, left, to }) => [
-  `${to || 'The customer'} gets the finish text now for:\n${jobs.join('\n')}`,
+  `${to || 'The customer'} gets the finish text for:\n${jobs.join('\n')}`,
   left.length > 0 && `Not finished:\n${left.join('\n')}`,
 ].filter(Boolean).join('\n\n');
 

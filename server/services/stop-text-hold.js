@@ -23,6 +23,7 @@ const { parseJsonObject } = require('./job-costing');
 const { completionStatusForService } = require('./completion-attempts');
 const { JOIN_INELIGIBLE_STATUSES, RETAINED_HISTORY_STATUSES } = require('./visit-context/statuses');
 const { rowIsHeld } = require('./visit-hold');
+const { isPlacedOrLegacyDateOnly } = require('./stops-ahead');
 const { holdStopTextLive } = require('../config/feature-gates');
 const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
 
@@ -35,8 +36,9 @@ const RAIL_MS = 10 * 60000;
 const TRIES_BEFORE_ALERT = 3;
 const TEMPLATE = 'linked_jobs_complete';
 const later = (ms) => new Date(Date.now() + ms);
-// A visit the customer put on hold is off the route: nothing waits for it.
-const isOpen = (visit) => !JOIN_INELIGIBLE_STATUSES.includes(visit.status) && !rowIsHeld(visit);
+// Nothing waits for a visit that is off the route: put on hold by the customer, or not given a time yet. One being worked on always counts.
+const onRoute = (visit) => ['en_route', 'on_site'].includes(visit.status) || (!rowIsHeld(visit) && isPlacedOrLegacyDateOnly(visit));
+const isOpen = (visit) => !JOIN_INELIGIBLE_STATUSES.includes(visit.status) && onRoute(visit);
 
 /** Whether a job of the stop is still open, or closed so recently that its close-out has not come to its own text yet. */
 async function unfinished(visits, conn) {

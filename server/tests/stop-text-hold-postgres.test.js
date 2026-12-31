@@ -192,6 +192,7 @@ postgres('the finish text of a stop with two or more jobs', () => {
 
   test.each([
     ['cancelled', { status: 'cancelled' }], ['skipped', { status: 'skipped' }], ['a no-show', { status: 'no_show' }], ['waiting for a new day', { status: 'rescheduled' }],
+    ['waiting for a time to be picked', { window_start: null, window_end: null, customer_pick_by: new Date(Date.now() + 86400000) }],
     ['moved to another day', { scheduled_date: etDateString(new Date(Date.now() + 3 * 86400000)) }],
   ])('the other job is %s: the finished one\'s own text goes', (_label, change) => withStop(['lawn', 'pest'], {}, async (f) => {
     await finish(f, 'lawn');

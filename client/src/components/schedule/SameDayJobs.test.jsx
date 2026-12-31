@@ -88,7 +88,7 @@ it('Send of a waiting finish text names only the text: no bill waits with it', a
   render(<SameDayJobs visitId="a" />);
   fireEvent.click(await screen.findByRole('button', { name: 'Send' }));
   const question = await screen.findByRole('dialog');
-  expect(question).toHaveTextContent(/Pat Sample gets the finish text now for:\s*Lawn Care\s*Not finished:\s*Pest Control/);
+  expect(question).toHaveTextContent(/Pat Sample gets the finish text for:\s*Lawn Care\s*Not finished:\s*Pest Control/);
   expect(question).not.toHaveTextContent(/invoice|billed|\$|Auto Pay/);
 });
 

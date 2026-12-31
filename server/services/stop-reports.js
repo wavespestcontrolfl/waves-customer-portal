@@ -50,6 +50,7 @@ const customerReport = (notes) => visitWasPerformed(notes.visitOutcome) && notes
 
 const visits = (conn) => conn('scheduled_services as ss').leftJoin('services as s', 's.id', 'ss.service_id')
   .select('ss.id', 'ss.customer_id', 'ss.property_id', 'ss.technician_id', 'ss.status', 'ss.service_type', 'ss.is_callback', 'ss.held_at', 's.service_key',
+    'ss.window_start', 'ss.customer_pick_by', 'ss.recurring_dispatch_due_date',
     conn.raw("to_char(ss.scheduled_date, 'YYYY-MM-DD') as day"));
 
 /** The other visits of this visit's stop that share its text, each with its customer report ({ id, token, notes }) or null. */
