@@ -3,6 +3,7 @@
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
+jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: async (_s3, command) => `https://signed.example/${command.input.Key}` }));
 jest.mock('../models/db', () => {
   const db = (...args) => db.connection(...args);
   db.raw = (...args) => db.connection.raw(...args);
@@ -469,13 +470,20 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       expect(await drawnOn()).toEqual(['pest']);
       expect(await asAdmin(drawnOn)).toEqual(['pest', 'lawn']);
       const theirs = await trx('scheduled_services').where({ technician_id: other.id }).first('id');
-      await trx('treatment_zone_maps').insert({ scheduled_service_id: theirs.id, capture_mode: 'lawn', path_points: '[]', closed_loop: true, snapshot_s3_key: `treatment-zone-maps/${theirs.id}.png` });
+      await trx('treatment_zone_maps').insert({ scheduled_service_id: theirs.id, capture_mode: 'lawn', path_points: '[]', closed_loop: true, snapshot_s3_key: `treatment-zone-maps/${theirs.id}/a.png` });
+      const { s3 } = require('../config');
+      const { bucket } = s3;
+      s3.bucket = 'qa';
       const lawn = async () => (await call(`/../d/customers/${id}/property-outlines`)).body.items.find((item) => item.family === 'lawn').outline;
       expect(await asAdmin(lawn)).toMatchObject({ scheduledServiceId: theirs.id });
       expect(await lawn()).toMatchObject({ captureMode: 'lawn', snapshotUrl: null });
       expect(JSON.stringify(await lawn())).not.toMatch(new RegExp(`${theirs.id}|serviceDate`));
       await trx('scheduled_services').where({ id: theirs.id }).update({ technician_id: mockStaff.id });
-      expect(await lawn()).toMatchObject({ scheduledServiceId: theirs.id });
+      expect(await lawn()).toMatchObject({ scheduledServiceId: theirs.id, snapshotUrl: expect.stringContaining(theirs.id) });
+      // Copied from a colleague's visit to one of theirs: the picture still names that visit.
+      await trx('treatment_zone_maps').where({ scheduled_service_id: theirs.id }).update({ snapshot_s3_key: `treatment-zone-maps/${other.id}/a.png` });
+      expect(await lawn()).toMatchObject({ scheduledServiceId: theirs.id, snapshotUrl: null });
+      s3.bucket = bucket;
     });
 
     test('the neighborhood is a name, without its gate codes or a home off their route', async () => {
@@ -487,6 +495,12 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       }
       const { properties } = (await call(`/../n/customers/${id}/properties`)).body;
       expect(properties.map((home) => [home.addressLine1, home.neighborhood.name, 'entries' in home])).toEqual([['12 Sample Way', 'Sample Lakes', false]]);
+      // A name or a label with the gate's code in it.
+      await trx('neighborhoods').where({ id: hood.id }).update({ name: 'Lakes gate 4821' });
+      await trx('customer_properties').where({ customer_id: id, is_primary: true }).update({ label: 'Home, gate 4821' });
+      const [named] = (await call(`/../n/customers/${id}/properties`)).body.properties;
+      expect([named.label, named.neighborhood.name]).toEqual(['Home, gate [redacted]', 'Lakes gate [redacted]']);
+      expect((await call(`/${id}/properties`)).body.properties.map((home) => home.label)).toEqual(['Home, gate [redacted]']);
       const office = await asAdmin(() => call(`/../n/customers/${id}/properties`));
       expect(office.body.properties.map((home) => home.entries.map((entry) => entry.code))).toEqual([['4821'], ['4821']]);
       expect((await call(`/../n/properties/${properties[0].id}/neighborhood`, 'PUT', { neighborhoodId: null })).status).toBe(403);
@@ -562,11 +576,17 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
           expect(JSON.stringify(body)).not.toMatch(/K7755|K4821/);
         }
         expect(JSON.stringify((await asAdmin(() => call(`/${id}/property-preferences`))).body)).toMatch(/Rex K7755/);
+        // A changed area beside a new date: neither is saved.
+        expect((await save(id, { sodArea: 'Side yard', sodLaidOn: '2026-11-01', mowingNotes: 'x' })).body.rejected).toMatchObject([{ field: 'mowingNotes' }, { field: 'sodArea' }]);
+        expect(etDateString((await row(id)).sod_laid_on)).not.toBe('2026-11-01');
         // Clearing the date, or picking the whole lawn, would clear the area with it: the whole sod change is refused.
         for (const change of [{ sodLaidOn: null }, { sodCovers: 'whole' }]) {
           expect(await save(id, change)).toMatchObject({ status: 400, body: { rejected: [{ field: 'sodArea' }] } });
           expect(await row(id)).toMatchObject({ sod_area: 'By gate K7755', sod_covers: 'part', sod_laid_on: expect.anything() });
         }
+        // The holds' own dates are not text, whatever the code.
+        await trx('customers').where({ id }).update({ gate_code: '12' });
+        expect(JSON.stringify((await call(`/${id}/new-sod`)).body.newSod.holdLines)).not.toMatch(/redacted/);
       });
 
       test('is refused when the visit is given away as it is saved', async () => {

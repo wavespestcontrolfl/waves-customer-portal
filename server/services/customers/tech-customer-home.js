@@ -6,6 +6,7 @@
 const db = require('../../models/db');
 const scope = require('../technician-visit-scope');
 const linkage = require('../estimate-property-linkage');
+const { customerCodeRedactor } = require('../customer-code-redactor');
 const { resolveVisitPropertyScope, sameResolvedProperty } = require('../service-report/visit-property-scope');
 
 const VISIT_COLUMNS = ['id', 'customer_id', 'technician_id', 'status', 'scheduled_date', 'property_id', 'source_estimate_id',
@@ -61,7 +62,10 @@ async function homesOnRoute(req, customerId, homes, conn = db, { lock = false } 
   return homes.filter((home) => home.is_primary || visited(home));
 }
 
-const homesForTechnician = async (req, customerId, homes) => (await homesOnRoute(req, customerId, homes))
-  .map((home) => Object.fromEntries(HOME_FIELDS.map((field) => [field, home[field]])));
+async function homesForTechnician(req, customerId, homes) {
+  const hide = await customerCodeRedactor(db, customerId);
+  return (await homesOnRoute(req, customerId, homes))
+    .map((home) => ({ ...Object.fromEntries(HOME_FIELDS.map((field) => [field, home[field]])), label: hide(home.label) }));
+}
 
 module.exports = { homeNoteForTechnician, writeHomeNote, homesForTechnician, homesOnRoute };

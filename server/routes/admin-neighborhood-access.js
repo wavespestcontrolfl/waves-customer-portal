@@ -74,6 +74,7 @@ const {
 const { isTechnicianRequest, lockOwnedLiveVisit } = require('../services/technician-visit-scope');
 const { ownCustomerOnly } = require('../services/technician-visit-scope');
 const { homesOnRoute } = require('../services/customers/tech-customer-home');
+const { customerCodeRedactor } = require('../services/customer-code-redactor');
 const { emitDispatchJobUpdate } = require('../services/dispatch-assignment');
 const {
   mergeNeighborhood, undoMerge, mergesInto, suggestMerges, dismissSuggestion,
@@ -647,7 +648,10 @@ router.get('/customers/:customerId/properties', requireTechOrAdmin, ownCustomerO
       .select(PROPERTY_COLUMNS);
     if (!isTechnicianRequest(req)) return res.json({ properties: await propertyViews(db, props) });
     const homes = await propertyViews(db, await homesOnRoute(req, customerId, props));
-    return res.json({ properties: homes.map(({ entries: _withTheVisit, ...home }) => home) });
+    const hide = await customerCodeRedactor(db, customerId);
+    return res.json({ properties: homes.map(({ entries: _withTheVisit, neighborhood, ...home }) => ({
+      ...home, label: hide(home.label), neighborhood: neighborhood && { ...neighborhood, name: hide(neighborhood.name) },
+    })) });
   } catch (err) {
     logFailure('customer properties', err);
     return res.status(500).json({ error: 'Could not load the neighborhood' });

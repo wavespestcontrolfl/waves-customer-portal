@@ -6767,16 +6767,16 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
     setScopedError("");
   }, [customerId]);
 
-  useEffect(() => {
-    setSelectedPropertyId((prev) => {
-      if (!prev) return null;
-      const match = activeHomes.find((h) => h.id === prev);
-      return match && !match.is_primary && activeHomes.length > 1 ? prev : null;
-    });
-  }, [activeHomes]);
-
   const selectedHome = selectedPropertyId ? activeHomes.find((h) => h.id === selectedPropertyId) : null;
   const isSecondarySelected = Boolean(selectedHome && !selectedHome.is_primary && activeHomes.length > 1);
+
+  // The home picked left the list: its open edits go with it, so they are never saved to the main home.
+  useEffect(() => {
+    if (!selectedPropertyId || isSecondarySelected) return;
+    setSelectedPropertyId(null);
+    setDraft(null);
+  }, [selectedPropertyId, isSecondarySelected]);
+
   const effectivePrefs = isSecondarySelected ? (scopedPrefs || {}) : (prefs || {});
 
   const loadScopedPrefs = useCallback((propId) => {

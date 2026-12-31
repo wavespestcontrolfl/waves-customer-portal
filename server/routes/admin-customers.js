@@ -5645,6 +5645,7 @@ async function writeAdminPreferences(customerId, updates, outcome = {}, { render
       return true;
     }
     const unlessHidden = await keepHiddenTexts(trx, req, customerId, { stored: current, updates, outcome });
+    dropSodFieldsWhenOneIsRejected(updates, outcome.hiddenRejected);
     // Irrigation is ON by default (owner ruling 2026-08-27: no toggle);
     // ANY genuine irrigation-field edit — including a staff correction —
     // is the row working a system that exists, mirroring the portal
@@ -5851,7 +5852,7 @@ router.get('/:id/new-sod', ownCustomerOnly, async (req, res, next) => {
     const todayEt = etDateString();
     const lastPreEmergent = await lastPreEmergentBlock({ knex: db, customerId, sodLaidOn: prefsRow?.sod_laid_on ?? null, sodRootedOn: prefsRow?.sod_rooted_on ?? null, todayEt });
     const hideCodes = await codeHider(req, customerId);
-    res.json({ newSod: hideCodes({ ...buildNewSodSummary({ prefsRow: prefsRow || null, todayEt }), lastPreEmergent }) });
+    res.json({ newSod: { ...buildNewSodSummary({ prefsRow: hideCodes(prefsRow || null), todayEt }), lastPreEmergent } });
   } catch (err) { next(err); }
 });
 
