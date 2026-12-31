@@ -1,0 +1,3 @@
+[
+  {"id":"93ea67a553cce037ce78fe6f","module":"Customer360ProfileV2.jsx","ui":{"file":"client/src/components/admin/Customer360ProfileV2.jsx","line":5058,"handler":"save"},"operation":{"method":"PUT","endpoint":"/admin/customers/:param/google-review","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"7aLLhEhlMiyt1yIO11it9lym7J1gtovSArEYspdJYtw","exception":{"review":"docs/design/decisions/2026-12-30-technicians-see-the-customer-page.md; server/tests/tech-customer-page-postgres.test.js","reason":"The Already left a Google review switch, moved from the whole customer save to its own route so a technician can set it for a customer on their route. It stops review asks and sends nothing. No Intelligence Bar tool is granted."}}
+]

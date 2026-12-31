@@ -19,7 +19,13 @@ jest.mock('../middleware/admin-auth', () => ({
   requireAdmin: (req, res, next) => (req.techRole === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' })),
 }));
 
-jest.mock('../services/account-membership-email', () => ({ sendMovingLink: jest.fn(async () => ({ ok: true })) }));
+jest.mock('../services/account-membership-email', () => ({ sendMovingLink: jest.fn(async () => ({ ok: true })), sendRequestUpdated: jest.fn(async () => ({ ok: true })) }));
+
+jest.mock('../services/sendgrid-mail', () => ({ ...jest.requireActual('../services/sendgrid-mail'), isConfigured: () => true, sendOne: jest.fn(async () => ({ messageId: 'synthetic' })) }));
+jest.mock('../services/photos', () => ({
+  ...jest.requireActual('../services/photos'),
+  getDownloadUrl: jest.fn(async () => 'https://storage.example.invalid/file'), getPhotoBuffer: jest.fn(async () => ({ buffer: Buffer.from('%PDF-1.4 synthetic') })),
+}));
 
 const { randomUUID } = require('node:crypto');
 const express = require('express');
@@ -48,8 +54,10 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
     app.use('/d', require('../routes/admin-dispatch'));
     app.use('/n', require('../routes/admin-neighborhood-access'));
     app.use('/m', require('../routes/admin-customer-moves'));
+    app.use('/r', require('../routes/admin-requests'));
+    app.use('/f/:customerId/documents', require('../routes/admin-customer-documents'));
     app.use('/t', require('../routes/tech-track'));
-    app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
+    app.use((err, _req, res, _next) => res.status(err.isOperational ? err.statusCode : 500).json({ error: err.message })); // as middleware/errors.js
     server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}/c`;
   });
@@ -737,6 +745,233 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
         expect((await call(`/../m/${id}/moving-email`, 'POST', {})).status).toBe(404);
         expect([await moves(id), sendMovingLink.mock.calls.length]).toEqual([0, 0]);
       });
+    });
+  });
+
+  describe('the Documents tab for a technician', () => {
+    const { sendOne } = require('../services/sendgrid-mail');
+    beforeEach(() => {
+      sendOne.mockClear();
+      jest.spyOn(require('../config/feature-gates'), 'customerDocUploadEmailLive').mockReturnValue(true);
+    });
+    afterEach(() => jest.restoreAllMocks());
+    const file = async (customer_id, fields = {}) => (await trx('customer_documents').insert({
+      customer_id, document_type: 'service_agreement', title: 'Termite bond', file_name: 'bond.pdf', s3_key: `documents/uploads/${randomUUID()}.pdf`, uploaded_by: 'admin', ...fields,
+    }).returning('*'))[0];
+    const agreement = async (customer_id, fields = {}) => (await trx('customer_contracts').insert({
+      customer_id, contract_type: 'document_template', title: 'Service agreement', status: 'sent', recipient_name: 'Route Sample', signer_ip: '203.0.113.9',
+      consent_text_version: 'v1', consent_text_snapshot: 'text', contract_text_snapshot: 'Full agreement text', ...fields,
+    }).returning('*'))[0];
+    const list = async (id) => (await call(`/../f/${id}/documents`)).body;
+    const email = (id, docId) => call(`/../f/${id}/documents/${docId}/email`, 'POST', { expectedEmail: 'route@example.invalid' });
+
+    test('reads the files and agreements of their own client, by allow-list', async () => {
+      const id = await client(mockStaff);
+      const bond = await file(id);
+      const invoiceFile = await file(id, { document_type: 'invoice', title: 'Invoice' });
+      const signed = await agreement(id);
+      await agreement(id, { contract_type: 'autopay_authorization', title: 'Auto Pay' });
+      await agreement(id, { recipient_type: 'third_party', recipient_role: 'landlord', recipient_name: 'Someone Else', recipient_email: 'else@example.invalid', signing_authority_attested: true, signing_authority_attested_at: new Date() });
+      const body = await list(id);
+      expect([body.documents.map((d) => d.id), body.agreements.map((a) => a.id)]).toEqual([[bond.id], [signed.id]]);
+      expect(JSON.stringify(body)).not.toMatch(/203\.0\.113|Full agreement text|Someone Else|uploadedBy|s3_key|canDelete/);
+      expect((await call(`/../f/${id}/documents/${bond.id}/download-url`)).body.url).toMatch(/^https/);
+      expect((await call(`/../f/${id}/documents/${invoiceFile.id}/download-url`)).status).toBe(404);
+      expect((await asAdmin(() => list(id))).documents).toHaveLength(2);
+      // The office's own files and a landlord's agreement never use up a page.
+      expect((await call(`/../f/${id}/documents?limit=1`)).body.documents.map((d) => d.id)).toEqual([bond.id]);
+      // The one home on file, but a visit stamped for another address: not proven, so with the office.
+      await trx('customer_properties').insert({ customer_id: id, address_line1: '12 Sample Way', is_primary: true, city: 'Bradenton', state: 'FL', zip: '34205', address_key: '12 Sample Way|34205' });
+      expect((await list(id)).documents).toHaveLength(1);
+      await trx('scheduled_services').where({ customer_id: id }).update({ service_address_line1: '16 Elsewhere Rd', service_address_city: 'Bradenton', service_address_zip: '34205' });
+      expect(await list(id)).toMatchObject({ documents: [], withOffice: true });
+      await trx('scheduled_services').where({ customer_id: id }).update({ service_address_line1: '12 Sample Way' });
+      // Visited at the one home on file, but the customer says there is another.
+      await trx('customers').where({ id }).update({ has_multi_home: true });
+      expect(await list(id)).toMatchObject({ documents: [], withOffice: true });
+      await trx('customers').where({ id }).update({ has_multi_home: false });
+      // A gate code someone wrote in a file's name or note, or an agreement's title.
+      await trx('property_preferences').insert({ customer_id: id, garage_code: '4821' });
+      await trx('customer_documents').where({ id: bond.id }).update({ title: 'Bond, gate 4821', description: 'Use 4821', file_name: 'gate-4821.pdf' });
+      await trx('customer_contracts').where({ id: signed.id }).update({ title: 'Agreement 4821' });
+      expect(JSON.stringify(await list(id))).not.toMatch(/4821/);
+      const { getDownloadUrl } = require('../services/photos');
+      expect((await call(`/../f/${id}/documents/${bond.id}/download-url`)).status).toBe(200);
+      expect(getDownloadUrl.mock.calls.at(-1)[1]).not.toMatch(/4821/);
+      await asAdmin(() => call(`/../f/${id}/documents/${bond.id}/download-url`));
+      expect(getDownloadUrl.mock.calls.at(-1)[1]).toMatch(/4821/);
+    });
+
+    test('a colleague\'s client is refused on every route, and adding or removing a file stays with the office', async () => {
+      const id = await client(await technician());
+      const mine = await client(mockStaff);
+      const bond = await file(id);
+      const own = await file(mine);
+      expect([(await call(`/../f/${id}/documents`)).status, (await call(`/../f/${id}/documents/${bond.id}/download-url`)).status, (await email(id, bond.id)).status,
+        (await call(`/../f/${mine}/documents/${bond.id}/download-url`)).status, (await email(mine, bond.id)).status]).toEqual([404, 404, 404, 404, 404]);
+      expect([(await call(`/../f/${mine}/documents`, 'POST', {})).status, (await call(`/../f/${mine}/documents/${own.id}`, 'DELETE')).status]).toEqual([403, 403]);
+      expect(sendOne).not.toHaveBeenCalled();
+    });
+
+    test('emails a file when they tap Send, and not once the visit is given away', async () => {
+      const id = await client(mockStaff);
+      const [first, second] = [await file(id), await file(id)];
+      expect((await email(id, first.id))).toEqual({ status: 200, body: { ok: true } });
+      expect(sendOne.mock.calls.map(([message]) => message.to)).toEqual(['route@example.invalid']);
+      const other = await technician();
+      require('../models/db').beforeWrite = () => trx('scheduled_services').where({ customer_id: id }).update({ technician_id: other.id });
+      expect((await email(id, second.id)).status).toBe(404);
+      expect(sendOne).toHaveBeenCalledTimes(1);
+      expect((await trx('customer_documents').where({ id: second.id }).first()).email_send_state).toBeNull();
+    });
+
+    test('a client with a home off their route keeps the documents with the office', async () => {
+      const id = await client(mockStaff);
+      const bond = await file(id);
+      await agreement(id);
+      expect((await list(id)).documents).toHaveLength(1);
+      for (const [address_line1, is_primary] of [['12 Sample Way', true], ['16 Elsewhere Rd', false]]) {
+        await trx('customer_properties').insert({ customer_id: id, address_line1, is_primary, city: 'Bradenton', state: 'FL', zip: '34205', address_key: `${address_line1}|34205` });
+      }
+      expect(await list(id)).toMatchObject({ documents: [], agreements: [], withOffice: true });
+      expect([(await email(id, bond.id)).status, sendOne.mock.calls.length]).toEqual([404, 0]);
+      await trx('scheduled_services').where({ customer_id: id }).update({ service_address_line1: '12 Sample Way', service_address_city: 'Bradenton', service_address_zip: '34205' });
+      // A visit at each home on file proves no more: a third can be known only from a colleague's visit.
+      await trx('scheduled_services').insert({ id: randomUUID(), customer_id: id, technician_id: mockStaff.id, scheduled_date: etDateString(new Date()), service_type: 'Lawn Care', status: 'confirmed',
+        service_address_line1: '16 Elsewhere Rd', service_address_city: 'Bradenton', service_address_state: 'FL', service_address_zip: '34205' });
+      expect(await list(id)).toMatchObject({ documents: [], withOffice: true });
+      // One home, until another is added while the email is being sent.
+      await trx('scheduled_services').where({ customer_id: id, service_type: 'Lawn Care' }).del();
+      await trx('customer_properties').where({ customer_id: id, is_primary: false }).del();
+      expect((await list(id)).documents).toHaveLength(1);
+      require('../models/db').beforeWrite = () => trx('customers').where({ id }).update({ has_multi_home: true });
+      expect([(await email(id, bond.id)).status, sendOne.mock.calls.length]).toEqual([404, 0]);
+    });
+  });
+
+  describe('the Summary tab for a technician: requests and the review mark', () => {
+    const { sendRequestUpdated } = require('../services/account-membership-email');
+    beforeEach(() => sendRequestUpdated.mockClear());
+    const ask = async (customerId, fields = {}) => (await trx('service_requests').insert({
+      customer_id: customerId, category: 'pest_issue', subject: 'Ants in the kitchen', description: 'Back door code 4821', admin_notes: 'Office only', urgency: 'routine', status: 'new', ...fields,
+      metadata: JSON.stringify({ writer: 'portal_form', ...fields.metadata }),
+    }).returning('*'))[0];
+    const read = (id) => call(`/../r?customerId=${id}&openOnly=true`);
+    const done = (id, body = { status: 'resolved', quiet: true }) => call(`/../r/${id}`, 'PATCH', body);
+    const status = async (id) => (await trx('service_requests').where({ id }).first()).status;
+
+    test('reads their own client\'s open requests, without office notes, a stored code, a card or a staff entry', async () => {
+      const id = await client(mockStaff);
+      await trx('property_preferences').insert({ customer_id: id, garage_code: '4821' });
+      const shown = await ask(id, { photos: JSON.stringify(['data:image/png;base64,aGk=']) });
+      const card = await ask(id, { subject: 'New card', description: 'Use 4242 4242 4242 4242 exp 04/29' });
+      await ask(id, { subject: 'Typed by the office', source: 'admin' });
+      const moving = await ask(id, { category: 'moving', subject: 'Moving', description: 'New address as typed: 77 Secret Ln.' });
+      const call1 = await ask(id, { source: 'voice_agent', subject: 'From a call', description: 'What they said on the call' });
+      const cancel = await ask(id, { metadata: { writer: undefined }, subject: 'Case 12', description: 'Office instructions' });
+      const quit = await ask(id, { category: 'other', subject: 'My plan', description: 'Please cancel my service' });
+      expect([(await done(call1.id)).status, (await done(cancel.id)).status, (await done(quit.id)).status]).toEqual([404, 404, 404]);
+      const old = await ask(id, { status: 'resolved', subject: 'Finished before' });
+      expect([(await call(`/../r/${moving.id}/photos`)).status, (await call(`/../r/${old.id}/photos`)).status]).toEqual([404, 404]);
+      expect((await call(`/../r?customerId=${id}`)).body.requests.map((r) => r.id)).toEqual([shown.id]); // open ones, asked for or not
+      await trx('service_requests').where({ id: shown.id }).update({ created_at: minutesAgo(60) });
+      expect((await call(`/../r?customerId=${id}&limit=1`)).body.requests.map((r) => r.id)).toEqual([shown.id]); // older than the office's own
+      await trx('service_requests').where({ id: shown.id }).update({ metadata: JSON.stringify({ writer: 'portal_form', property: { label: 'Lake house 4821' } }) });
+      expect((await trx('service_requests').where({ customer_id: id })).length).toBe(8);
+      const { requests, total } = (await read(id)).body;
+      expect([total, requests.map((r) => r.id)]).toEqual([1, [shown.id]]);
+      expect(Object.keys(requests[0]).sort()).toEqual(['category', 'createdAt', 'customerId', 'description', 'id', 'locationOnProperty', 'property', 'status', 'subject', 'updatedAt', 'urgency'].filter((k) => k in requests[0]).sort());
+      expect(JSON.stringify(requests)).not.toMatch(/4821|Office only|example\.invalid/);
+      expect((await call(`/../r/${shown.id}/photos`)).body.photos).toHaveLength(1);
+      expect((await call(`/../r/${card.id}/photos`)).status).toBe(404);
+      expect((await done(card.id)).status).toBe(404);
+    });
+
+    test('a colleague\'s client is refused on every route, and so is the list of everyone', async () => {
+      const id = await client(await technician());
+      const theirs = await ask(id);
+      expect([(await read(id)).status, (await call('/../r?openOnly=true')).status, (await call(`/../r/${theirs.id}/photos`)).status, (await done(theirs.id)).status]).toEqual([404, 403, 404, 404]);
+      // Their own, archived since: the visit is still there.
+      const gone = await client(mockStaff);
+      const left = await ask(gone);
+      await trx('customers').where({ id: gone }).update({ deleted_at: new Date() });
+      expect([(await read(gone)).status, (await call(`/../r/${left.id}/photos`)).status, (await done(left.id)).status]).toEqual([404, 404, 404]);
+      expect((await call(`/${id}/google-review`, 'PUT', { hasLeftGoogleReview: true })).status).toBe(404);
+      expect([await status(theirs.id), (await trx('customers').where({ id }).first()).has_left_google_review]).toEqual(['new', false]);
+    });
+
+    test('Done closes it and emails nobody; anything else about a request stays with the office', async () => {
+      const id = await client(mockStaff);
+      const request = await ask(id);
+      for (const body of [{ status: 'resolved' }, { status: 'scheduled', quiet: true }, { adminNotes: 'x' }, { status: 'resolved', quiet: true, adminNotes: 'x' }]) {
+        expect([body, (await done(request.id, body)).status]).toEqual([body, 403]);
+      }
+      // The customer adds to it at the same moment: it stays open to be read.
+      require('../models/db').beforeWrite = () => trx('service_requests').where({ id: request.id }).update({ description: 'And the dog is out', updated_at: new Date(Date.now() + 1000) });
+      expect([(await done(request.id)).status, await status(request.id)]).toEqual([409, 'new']);
+      // An appointment id that reads as a card's digits hides nothing.
+      await trx('service_requests').where({ id: request.id }).update({ description: 'Appointment 42424242-4242-4242-8242-424242424242: Pest Control on 2027-01-05' });
+      // Or since their screen loaded.
+      const seenAt = (await read(id)).body.requests[0].updatedAt;
+      await trx('service_requests').where({ id: request.id }).update({ updated_at: new Date(Date.now() + 5000) });
+      const quietly = { status: 'resolved', quiet: true };
+      expect([(await done(request.id, { ...quietly, seenAt })).status, await status(request.id)]).toEqual([409, 'new']);
+      const now = (await read(id)).body.requests[0].updatedAt;
+      expect((await done(request.id, { ...quietly, seenAt: now })).body).toEqual({ request: { id: request.id, status: 'resolved' }, statusChanged: true });
+      expect([await status(request.id), sendRequestUpdated.mock.calls.length]).toEqual(['resolved', 0]);
+      mockStaff = { ...mockStaff, role: 'admin' };
+      expect((await done((await ask(id)).id, { status: 'resolved' })).status).toBe(200);
+      expect(sendRequestUpdated).toHaveBeenCalledTimes(1);
+    });
+
+    test('a request about a home off their route is not theirs', async () => {
+      const id = await client(mockStaff);
+      const home = (address_line1, is_primary) => trx('customer_properties').insert({ customer_id: id, address_line1, is_primary, city: 'Bradenton', state: 'FL', zip: '34205', address_key: address_line1 }).returning('*').then(([row]) => row);
+      await trx('scheduled_services').where({ customer_id: id }).update({ service_address_line1: '12 Sample Way', service_address_city: 'Bradenton', service_address_zip: '34205' });
+      const main = await home('12 Sample Way', true);
+      const other = await home('16 Elsewhere Rd', false);
+      const request = await ask(id, { metadata: { property: { id: other.id, address: '16 Elsewhere Rd, Bradenton, FL 34205' } } });
+      const move = await ask(id, { category: 'schedule_change', source: 'customer_portal_reschedule', metadata: { propertyId: other.id } });
+      const noHome = await ask(id); // says no home, and there are two
+      const mainMove = await ask(id, { category: 'schedule_change', source: 'customer_portal_reschedule', metadata: { propertyId: main.id } });
+      expect((await read(id)).body.requests.map((r) => r.id)).toEqual([mainMove.id]);
+      expect([(await done(move.id)).status, (await done(noHome.id)).status]).toEqual([404, 404]);
+      expect((await done(request.id)).status).toBe(404);
+      // Theirs with a visit there, until that visit is given away under the tap.
+      const colleague = await technician();
+      await trx('scheduled_services').insert({ id: randomUUID(), customer_id: id, technician_id: mockStaff.id, scheduled_date: etDateString(new Date()), service_type: 'Lawn Care', status: 'confirmed',
+        service_address_line1: '16 Elsewhere Rd', service_address_city: 'Bradenton', service_address_state: 'FL', service_address_zip: '34205' });
+      expect((await read(id)).body.requests.map((r) => r.id)).toEqual(expect.arrayContaining([request.id, move.id, mainMove.id]));
+      expect((await done(noHome.id)).status).toBe(404);
+      // The home's address was corrected to another one since it was filed.
+      await trx('service_requests').where({ id: request.id }).update({ metadata: JSON.stringify({ writer: 'portal_form', property: { id: other.id, address: '99 Former St, Bradenton, FL 34205' } }) });
+      expect((await read(id)).body.requests.map((r) => r.id)).not.toContain(request.id);
+      expect((await done(request.id)).status).toBe(404);
+      await trx('service_requests').where({ id: request.id }).update({ metadata: request.metadata });
+      // Only the second home is theirs: the main home's request is not, on the list or by its id.
+      await trx('scheduled_services').where({ customer_id: id }).whereNot({ service_type: 'Lawn Care' }).update({ technician_id: colleague.id });
+      expect((await read(id)).body.requests.map((r) => r.id).sort()).toEqual([request.id, move.id].sort());
+      expect((await done(mainMove.id)).status).toBe(404);
+      await trx('scheduled_services').where({ customer_id: id }).update({ technician_id: mockStaff.id });
+      require('../models/db').beforeWrite = () => trx('scheduled_services').where({ customer_id: id, service_type: 'Lawn Care' }).update({ technician_id: colleague.id });
+      expect((await done(request.id)).status).toBe(404);
+      expect(await status(request.id)).toBe('new');
+    });
+
+    test('the review mark reads and saves for their own client, and neither save lands once the visit is given away', async () => {
+      const id = await client(mockStaff);
+      expect((await call(`/${id}/google-review`, 'PUT', { hasLeftGoogleReview: 'yes' })).status).toBe(400);
+      expect((await call(`/${id}/google-review`, 'PUT', { hasLeftGoogleReview: true })).body).toEqual({ hasLeftGoogleReview: true, reviewMarkedAt: expect.any(String) });
+      expect((await call(`/${id}`)).body.customer).toMatchObject({ hasLeftGoogleReview: true });
+      const request = await ask(id);
+      const other = await technician();
+      const giveAway = () => { require('../models/db').beforeWrite = () => trx('scheduled_services').where({ customer_id: id }).update({ technician_id: other.id }); };
+      giveAway();
+      expect((await call(`/${id}/google-review`, 'PUT', { hasLeftGoogleReview: false })).status).toBe(404);
+      await trx('scheduled_services').where({ customer_id: id }).update({ technician_id: mockStaff.id });
+      giveAway();
+      expect((await done(request.id)).status).toBe(404);
+      expect([await status(request.id), (await trx('customers').where({ id }).first()).has_left_google_review]).toEqual(['new', true]);
     });
   });
 });
