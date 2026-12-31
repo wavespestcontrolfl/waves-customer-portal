@@ -8,6 +8,9 @@ const scope = require('../technician-visit-scope');
 const linkage = require('../estimate-property-linkage');
 const { customerCodeRedactor } = require('../customer-code-redactor');
 const { resolveVisitPropertyScope, sameResolvedProperty } = require('../service-report/visit-property-scope');
+const { accountProvesSinglePremises } = require('../reservice-property-scope');
+const { requestPropertyId } = require('../service-request-property');
+const { storedAddressMatches } = require('../visit-customer-asked');
 
 const VISIT_COLUMNS = ['id', 'customer_id', 'technician_id', 'status', 'scheduled_date', 'property_id', 'source_estimate_id',
   'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip'].map((name) => `scheduled_services.${name}`);
@@ -48,19 +51,48 @@ const writeHomeNote = (req, row, work) => db.transaction(async (trx) => {
 const HOME_FIELDS = ['id', 'label', 'is_primary', 'active', 'occupancy_type', 'relationship', 'address_line1', 'address_line2', 'city', 'state', 'zip',
   'reclaimed_water', 'reclaimed_water_source', 'reclaimed_water_checked_at', 'reclaimed_water_inherited'];
 
-// The customer's main home, whose address the page already shows, and another one only when the technician has a visit there.
-// `lock` holds every visit it was decided on, so none can be given away before the write commits.
-async function homesOnRoute(req, customerId, homes, conn = db, { lock = false } = {}) {
+// Where the technician's current visits to this customer are. `lock` holds every one of them, so none can be given away before
+// the write commits.
+async function visitPlaces(req, customerId, conn, { lock = false } = {}) {
   const onRoute = scope.technicianCurrentVisitFilter(req, conn('scheduled_services').where({ customer_id: customerId })).select(VISIT_COLUMNS);
   if (lock) onRoute.forUpdate().noWait();
   const visits = await onRoute.catch(scope.visitBusy);
-  const places = await Promise.all(visits.map((visit) => resolveVisitPropertyScope(visit, conn)));
-  const visited = (home) => {
-    const key = linkage.normalizedStampedStreet(home.address_line1, home.address_line2, home.city, home.zip);
-    return places.some((place) => sameResolvedProperty(place.key, key));
-  };
-  return homes.filter((home) => home.is_primary || visited(home));
+  return Promise.all(visits.map((visit) => resolveVisitPropertyScope(visit, conn)));
 }
+const isAt = (home, places) => {
+  const key = linkage.normalizedStampedStreet(home.address_line1, home.address_line2, home.city, home.zip);
+  return places.some((place) => sameResolvedProperty(place.key, key));
+};
+
+// The customer's main home, whose address the page already shows, and another one only when the technician has a visit there.
+async function homesOnRoute(req, customerId, homes, conn = db, options = {}) {
+  const places = await visitPlaces(req, customerId, conn, options);
+  return homes.filter((home) => home.is_primary || isAt(home, places));
+}
+
+// The homes they visit, the main one by a visit too, and whether that is every one: what a request or a file is read by, which
+// can say more than the page. A visit that names no home is at the main one. One home on file proves nothing by itself: another
+// can be known only from a visit's address, an estimate or the customer's own flag (reservice-property-scope.js).
+async function homesVisited(req, customerId, conn = db, options = {}) {
+  const homes = await conn('customer_properties').where({ customer_id: customerId, active: true });
+  const places = await visitPlaces(req, customerId, conn, options);
+  if (await accountProvesSinglePremises(conn, customerId)) return { visited: homes, every: true };
+  const unnamed = places.some((place) => !place.hasEvidence);
+  const visited = homes.filter((home) => (home.is_primary && unnamed) || isAt(home, places));
+  return { visited, every: homes.length > 1 && visited.length === homes.length };
+}
+
+// Whether something is theirs: about the home it names, still at the address it was filed for, or, with none named, about any of them.
+function isAboutTheirs({ visited, every }, metadata) {
+  const id = requestPropertyId(metadata);
+  if (!id) return every;
+  const home = visited.find((row) => row.id === id);
+  return Boolean(home) && storedAddressMatches({ metadata }, { key: linkage.normalizedStampedStreet(home.address_line1, home.address_line2, home.city, home.zip) });
+}
+
+// The same inside a save or a send.
+const lockVisitedHome = async (trx, req, customerId, metadata = null) => Boolean(await scope.lockOwnCustomer(trx, req, customerId))
+  && isAboutTheirs(await homesVisited(req, customerId, trx, { lock: true }), metadata);
 
 async function homesForTechnician(req, customerId, homes) {
   const hide = await customerCodeRedactor(db, customerId);
@@ -68,4 +100,4 @@ async function homesForTechnician(req, customerId, homes) {
     .map((home) => ({ ...Object.fromEntries(HOME_FIELDS.map((field) => [field, home[field]])), label: hide(home.label) }));
 }
 
-module.exports = { homeNoteForTechnician, writeHomeNote, homesForTechnician, homesOnRoute };
+module.exports = { homeNoteForTechnician, writeHomeNote, homesForTechnician, homesOnRoute, homesVisited, isAboutTheirs, lockVisitedHome };

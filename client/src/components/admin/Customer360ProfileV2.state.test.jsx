@@ -640,7 +640,6 @@ describe('Customer360ProfileV2 profile state', () => {
     expect(screen.getByRole('tabpanel', { name: 'Billing', exact: true })).toHaveTextContent('Balance');
     expect(screen.queryByRole('link', { name: /^(Manage invoices|All invoices)$/ })).not.toBeInTheDocument();
     expect(within(screen.getByRole('group', { name: 'Customer actions' })).getAllByRole('button').map((button) => button.textContent)).toEqual(['Text', 'Edit']);
-    expect(screen.queryByRole('tab', { name: 'Documents', exact: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Invoices', exact: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Prepay invoice' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Customer activity history' })).not.toBeInTheDocument();

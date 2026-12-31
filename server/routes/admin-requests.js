@@ -12,20 +12,22 @@ const express = require('express');
 const router = express.Router();
 const Joi = require('joi');
 const db = require('../models/db');
-const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
+const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
 const { closeRequestAlertsOnResolve, isOfficeOnly } = require('../services/portal-inbox');
 const { isTechnicianRequest } = require('../services/technician-visit-scope');
-const { officeMessagesAccess, bellRole } = require('../services/tech-messages');
+const { ownRouteOnly } = require('../services/tech-messages');
+const { requestsForTechnician, requestOnRoute, lockRequestHome } = require('../services/customers/tech-customer-requests');
 const { requestProperty } = require('../services/service-request-property');
 const AccountMembershipEmail = require('../services/account-membership-email');
 const { convertHeicToJpeg, MAX_HEIC_BYTES } = require('../services/heic-to-jpeg');
 
-// Mark handled on the Portal tab closes a request and emails nobody. It is the one thing here a technician who may use
-// office messages does (services/tech-messages.js); the rest is admin only.
+// What a technician may do here: read the requests and photos of a customer on their route, and close one with no email to the
+// customer (Done on the customer's page). One who may use office messages (services/tech-messages.js) closes any request from the
+// Portal tab. The rest is admin only.
 const isQuietClose = (req) => req.method === 'PATCH' && req.body?.status === 'resolved' && req.body?.quiet === true
   && Object.keys(req.body).every((key) => ['status', 'quiet'].includes(key));
-router.use(adminAuthenticate, (req, res, next) => (isQuietClose(req) ? officeMessagesAccess(req, res, next) : requireAdmin(req, res, next)));
+router.use(adminAuthenticate, (req, res, next) => (req.method === 'GET' || isQuietClose(req) ? requireTechOrAdmin(req, res, next) : requireAdmin(req, res, next)));
 
 // Lifecycle the customer portal already renders (PortalPage STATUS_ORDER).
 const STATUSES = ['new', 'acknowledged', 'scheduled', 'resolved'];
@@ -73,28 +75,45 @@ function validateUpdate(body) {
 
 // Does this status change email the customer "Your Waves request was updated"? measurement_review rows
 // are office-only (below). A quiet change (the Portal tab's Mark handled, which can
-// close an item nobody answered) tells the customer nothing; only an explicit `true` from an admin counts
-// (a technician's quiet is ignored, so the customer still hears).
-function shouldEmailRequestUpdate(updated, statusChanged, value, role) {
-  const lifecycleEmail = statusChanged && updated.category !== 'measurement_review';
-  return lifecycleEmail && !(value.quiet === true && role === 'admin');
+// close an item nobody answered, and any close by a technician) tells the customer nothing.
+function shouldEmailRequestUpdate(updated, statusChanged, value) {
+  return statusChanged && updated.category !== 'measurement_review' && value.quiet !== true;
 }
 
 // The request this login may change. One about a bill is unknown to a technician, as in their Portal list.
 async function officeRequest(req) {
   const { id } = req.params;
+  if (ownRouteOnly(req)) return requestOnRoute(req, id);
   if (isTechnicianRequest(req) && await isOfficeOnly('request', id)) return null;
   return db('service_requests').where({ id }).first();
 }
+
+// A technician's save, in the transaction that proves the customer, and the home it is about, are still on their route.
+const onRoute = (req, request, save) => db.transaction(async (trx) => {
+  const refuse = (statusCode, message) => Object.assign(new Error(message), { statusCode, isOperational: true });
+  if (!await lockRequestHome(trx, req, request)) throw refuse(404, 'Service request not found');
+  // The customer can add to an open request (routes/schedule.js), so what is closed is what was read.
+  const now = await trx('service_requests').where({ id: request.id }).forUpdate().first('description');
+  if (now?.description !== request.description) throw refuse(409, 'This request just changed. Refresh and look again.');
+  return save(trx);
+});
 
 // The saved row holds office notes, so a technician gets back only what changed.
 const requestForLogin = (req, row) => (isTechnicianRequest(req) && row ? { id: row.id, status: row.status } : row);
 
 // GET /api/admin/requests — list service requests for staff triage.
-router.get('/', requireAdmin, async (req, res, next) => {
+// A technician reads one customer's, on their route. Everyone's list is the office's.
+async function listForTechnician(req, res, { customerId, limit, page }) {
+  if (!customerId) return res.status(403).json({ error: 'Admin access required' });
+  const list = await requestsForTechnician(req, customerId, { limit, offset: (page - 1) * limit });
+  return list ? res.json({ ...list, limit, page }) : res.status(404).json({ error: 'Customer not found' });
+}
+
+router.get('/', async (req, res, next) => {
   try {
     const { value, error } = listSchema.validate(req.query, { stripUnknown: true });
     if (error) return res.status(400).json({ error: error.details[0].message });
+    if (isTechnicianRequest(req)) return await listForTechnician(req, res, value);
     const { status, openOnly, customerId, limit, page } = value;
     const offset = (page - 1) * limit;
 
@@ -152,13 +171,12 @@ router.get('/', requireAdmin, async (req, res, next) => {
 // GET /api/admin/requests/:id/photos — load request evidence on demand.
 // Keep base64 photo data out of the triage list; staff fetch it only when
 // opening the attachment strip for one request.
-router.get('/:id/photos', requireAdmin, async (req, res, next) => {
+router.get('/:id/photos', async (req, res, next) => {
   try {
     const { value: requestId, error } = requestIdSchema.validate(req.params.id);
     if (error) return res.status(400).json({ error: 'Invalid service request id' });
-    const request = await db('service_requests')
-      .where({ id: requestId })
-      .first('id', 'photos');
+    const request = isTechnicianRequest(req) ? await requestOnRoute(req, requestId)
+      : await db('service_requests').where({ id: requestId }).first('id', 'photos');
     if (!request) return res.status(404).json({ error: 'Service request not found' });
 
     let photos = request.photos;
@@ -219,9 +237,12 @@ router.patch('/:id', async (req, res, next) => {
     // that actually flips the status from `existing.status` updates. The loser
     // matches zero rows, so it never re-stamps updated_at (which would change
     // the sender's idempotency key) nor sends a duplicate customer email.
-    const updateQuery = db('service_requests').where({ id: req.params.id });
-    if (statusChanged) updateQuery.where({ status: existing.status });
-    const [updated] = await updateQuery.update(patch).returning('*');
+    const save = async (conn) => {
+      const updateQuery = conn('service_requests').where({ id: req.params.id });
+      if (statusChanged) updateQuery.where({ status: existing.status });
+      return (await updateQuery.update(patch).returning('*'))[0];
+    };
+    const updated = ownRouteOnly(req) ? await onRoute(req, existing, save) : await save(db);
 
     if (statusChanged && !updated) {
       // Another writer transitioned this request first; surface the current
@@ -231,8 +252,8 @@ router.patch('/:id', async (req, res, next) => {
     }
 
     // The writer that won the move to resolved also closes this request's
-    // open admin bell alerts.
-    await closeRequestAlertsOnResolve(updated, statusChanged, { technicianId: req.technicianId, role: bellRole(req) });
+    // open admin bell alerts, as the office does: a technician finishes the office's work here.
+    await closeRequestAlertsOnResolve(updated, statusChanged, { technicianId: req.technicianId, role: 'admin' });
 
     // measurement_review rows (the estimate "does the lawn size look off?"
     // flow) are office-only by contract — the customer is NEVER auto-messaged
@@ -240,7 +261,7 @@ router.patch('/:id', async (req, res, next) => {
     // answers a challenge with a revised estimate, not a lifecycle email). A
     // staff "Mark handled" must not leak an automated status email (codex
     // #3376 r2 P1).
-    if (shouldEmailRequestUpdate(updated, statusChanged, value, bellRole(req))) {
+    if (shouldEmailRequestUpdate(updated, statusChanged, value)) {
       // Notify the customer their request moved forward. Fire-and-forget like
       // the request-received path — an email hiccup must not fail the staff
       // action. Idempotency on the sender keys to updated_at, so each distinct

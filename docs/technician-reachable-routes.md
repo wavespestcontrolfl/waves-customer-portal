@@ -61,6 +61,9 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/consultations/:scheduledServiceId/outcome` | admin-consultations |
 | GET | `/api/admin/customers` | admin-customers |
 | POST | `/api/admin/customers` | admin-customers |
+| GET | `/api/admin/customers/:customerId/documents` | admin-customer-documents |
+| GET | `/api/admin/customers/:customerId/documents/:docId/download-url` | admin-customer-documents |
+| POST | `/api/admin/customers/:customerId/documents/:docId/email` | admin-customer-documents |
 | GET | `/api/admin/customers/:customerId/turf-profile` | admin-customer-turf-profile |
 | PUT | `/api/admin/customers/:customerId/turf-profile` | admin-customer-turf-profile |
 | GET | `/api/admin/customers/:id` | admin-customers |
@@ -73,6 +76,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | PUT | `/api/admin/customers/:id/contacts/:slot/tenant-reports` | admin-customers |
 | GET | `/api/admin/customers/:id/credits` | admin-customers |
 | GET | `/api/admin/customers/:id/estimates-summary` | admin-customers |
+| PUT | `/api/admin/customers/:id/google-review` | admin-customers |
 | GET | `/api/admin/customers/:id/home-note` | admin-customers |
 | PUT | `/api/admin/customers/:id/home-note` | admin-customers |
 | POST | `/api/admin/customers/:id/home-note/photos` | admin-customers |
@@ -337,6 +341,9 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/push/test` | admin-push |
 | POST | `/api/admin/push/unsubscribe` | admin-push |
 | GET | `/api/admin/report-archive` | admin-report-archive |
+| GET | `/api/admin/requests` | admin-requests (router exemption gate: admin-only unless its named staff exemption applies) |
+| PATCH | `/api/admin/requests/:id` | admin-requests (router exemption gate: admin-only unless its named staff exemption applies) |
+| GET | `/api/admin/requests/:id/photos` | admin-requests (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/review-requests/tech-trigger` | admin-review-requests (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/review-requests/trigger` | admin-review-requests (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/reviews/send-time-preview` | admin-reviews |
@@ -600,7 +607,6 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | POST | `/api/admin/portal-inbox/messages/:id/handled` | admin-portal-inbox |
 | POST | `/api/admin/portal-inbox/reply` | admin-portal-inbox |
 | GET | `/api/admin/portal-inbox/summary` | admin-portal-inbox |
-| PATCH | `/api/admin/requests/:id` | admin-requests (router exemption gate: admin-only unless its named staff exemption applies) |
 | DELETE | `/api/admin/voicemail/:id/done` | admin-voicemail |
 | POST | `/api/admin/voicemail/:id/done` | admin-voicemail |
 | GET | `/api/admin/voicemail/returned` | admin-voicemail |

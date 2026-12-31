@@ -268,10 +268,18 @@ function propertyFilter(query, propertyIds) {
 
 const appointmentHeader = (svc) => `Appointment ${svc.id}: `;
 
+// Rows a customer made on the portal or a card about a service or a visit: never the office's, a call's or a cancellation's.
+function writtenByCustomer(query) {
+  const { CTA_REQUEST_SOURCES } = require('./cta-service-request');
+  return query.whereIn('category', PORTAL_CATEGORIES).where(function writtenByCustomerSurface() {
+    this.whereIn('source', CTA_REQUEST_SOURCES)
+      .orWhere(function portalForm() { this.whereNull('source').whereRaw(PORTAL_FORM_SQL); });
+  });
+}
+
 // The query is built before the row limit applies: the property, writer and appointment filters all run in SQL.
 function portalRowsQuery(dbh, svc, propertyIds) {
   requireCustomer(svc);
-  const { CTA_REQUEST_SOURCES } = require('./cta-service-request');
   const { OPEN_REQUEST_TERMINAL_STATUSES } = require('./estimate-add-service-request');
   return dbh('service_requests')
     .where({ customer_id: svc.customer_id })
@@ -280,11 +288,7 @@ function portalRowsQuery(dbh, svc, propertyIds) {
     })
     .where(function ownRows() {
       this.where(function propertyRows() {
-        this.whereIn('category', PORTAL_CATEGORIES)
-          .where(function writtenByCustomerSurface() {
-            this.whereIn('source', CTA_REQUEST_SOURCES)
-              .orWhere(function portalForm() { this.whereNull('source').whereRaw(PORTAL_FORM_SQL); });
-          });
+        writtenByCustomer(this);
         propertyFilter(this, propertyIds);
       });
     })
@@ -485,4 +489,4 @@ async function customerAskedFacts(svc, dbh) {
   return picked.length ? { items: picked } : null;
 }
 
-module.exports = { customerAskedFacts, moneyFree, MAX_ITEMS, MAX_TEXT_CHARS, _test: { rescheduleRowsQuery, moneyFree, requestRowText, portalMessageItems, safeMessage, messageWindow, portalRowsQuery, rescheduleNote, visitPropertyIds, storedAddressMatches, pickItems } };
+module.exports = { writtenByCustomer, storedAddressMatches, RESCHEDULE_SOURCE, customerAskedFacts, moneyFree, MAX_ITEMS, MAX_TEXT_CHARS, _test: { rescheduleRowsQuery, moneyFree, requestRowText, portalMessageItems, safeMessage, messageWindow, portalRowsQuery, rescheduleNote, visitPropertyIds, storedAddressMatches, pickItems } };
