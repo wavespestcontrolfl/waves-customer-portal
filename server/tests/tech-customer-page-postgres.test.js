@@ -47,6 +47,7 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
     app.use('/d', require('../routes/admin-dispatch'));
     app.use('/n', require('../routes/admin-neighborhood-access'));
     app.use('/m', require('../routes/admin-customer-moves'));
+    app.use('/t', require('../routes/tech-track'));
     app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
     server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}/c`;
@@ -524,6 +525,9 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       // Copied from a colleague's visit to one of theirs: the picture still names that visit.
       await trx('treatment_zone_maps').where({ scheduled_service_id: theirs.id }).update({ snapshot_s3_key: `treatment-zone-maps/${other.id}/a.png` });
       expect(await lawn()).toMatchObject({ scheduledServiceId: theirs.id, snapshotUrl: null });
+      const editor = async () => (await call(`/../t/${theirs.id}/treatment-zone`)).body.treatmentZone;
+      expect(await editor()).toMatchObject({ capture_mode: 'lawn', snapshot_s3_key: null, mask_s3_key: null, snapshotUrl: null });
+      expect((await asAdmin(editor)).snapshot_s3_key).toContain(other.id);
       const [mine] = await trx('scheduled_services').insert({ customer_id: id, technician_id: mockStaff.id, scheduled_date: etDateString(new Date()), service_type: 'Lawn Care', status: 'confirmed' }).returning('id');
       await trx('treatment_zone_maps').where({ scheduled_service_id: theirs.id }).update({ snapshot_s3_key: `treatment-zone-maps/${mine.id}/a.png` });
       expect((await lawn()).snapshotUrl).toContain(mine.id); // copied from another visit of their own
@@ -614,6 +618,19 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
         expect(await save(id, { chemicalSensitivities: false, chemicalSensitivityDetails: '', mowingNotes: 'Mows Mondays' }))
           .toMatchObject({ status: 200, body: { rejected: [{ field: 'chemicalSensitivityDetails' }] } });
         expect(await row(id)).toMatchObject({ chemical_sensitivities: true, chemical_sensitivity_details: 'Asthma, gate K4821', mowing_notes: 'Mows Mondays' });
+        // The same when the details are refused for their length, for the office too.
+        await trx('property_preferences').where({ customer_id: id }).update({ chemical_sensitivity_details: 'Asthma' });
+        const tooLong = () => save(id, { chemicalSensitivities: false, chemicalSensitivityDetails: 'x'.repeat(2001), mowingNotes: 'Mows Tuesdays' });
+        for (const answer of [await tooLong(), await asAdmin(tooLong)]) expect(answer.body.rejected).toEqual([expect.objectContaining({ field: 'chemicalSensitivityDetails' })]);
+        expect(await row(id)).toMatchObject({ chemical_sensitivities: true, chemical_sensitivity_details: 'Asthma', mowing_notes: 'Mows Tuesdays' });
+      });
+
+      test('a one-digit code never hides a sprinkler number', async () => {
+        const id = await withPreferences(mockStaff);
+        await trx('property_preferences').where({ customer_id: id }).update({ property_gate_code: '1' });
+        const hide = await require('../services/customers/tech-customer-preferences').codeHider({ techRole: 'technician', technicianId: mockStaff.id }, id, trx);
+        expect([hide('1.00', 'irrigation_inches_per_week'), hide('12', 'irrigation_revision')]).toEqual(['1.00', '12']);
+        expect(hide('Gate 1', 'irrigation_schedule_notes')).not.toMatch(/1/);
       });
 
       test('a code on file anywhere for the customer is hidden in every text, nested ones too, and in the page itself', async () => {

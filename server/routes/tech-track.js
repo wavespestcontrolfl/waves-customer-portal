@@ -41,7 +41,7 @@ const config = require('../config');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const trackTransitions = require('../services/track-transitions');
-const { technicianVisitRowInScope } = require('../services/technician-visit-scope');
+const { technicianVisitRowInScope, isTechnicianRequest } = require('../services/technician-visit-scope');
 
 // The status-flip / rain-out legs below are the technician's own field taps:
 // they never admitted an admin who is not the row's assigned technician
@@ -2051,6 +2051,8 @@ router.get('/:id/treatment-zone', async (req, res, next) => {
       }
       return res.json({ treatmentZone: null, enabled: true, ...(reusableOutline ? { reusableOutline } : {}) });
     }
+    // A picture's address names the visit it was drawn on: one copied from another visit stays out of a technician's answer.
+    for (const key of isTechnicianRequest(req) ? ['snapshot_s3_key', 'mask_s3_key'] : []) if (!row[key]?.includes(`/${row.scheduled_service_id}/`)) row[key] = null;
     let snapshotUrl = null;
     if (row.snapshot_s3_key && config.s3?.bucket) {
       snapshotUrl = await getSignedUrl(s3, new GetObjectCommand({

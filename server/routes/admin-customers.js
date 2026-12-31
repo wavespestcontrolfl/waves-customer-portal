@@ -5548,7 +5548,9 @@ function savedPrefFieldNames(updates, outcome) {
     .sort();
 }
 
-function dropSodFieldsWhenOneIsRejected(updates, rejected) {
+// The sensitivity warning goes with its details the same way: never switched off by a save that kept them.
+function dropFieldsSavedTogether(updates, rejected) {
+  if (rejected.some((r) => r.field === 'chemicalSensitivityDetails')) delete updates.chemical_sensitivities;
   if (!rejected.some((r) => SOD_PREFS_INPUT_CAMEL.includes(r.field))) return;
   SOD_PREFS_INPUT_FIELDS.forEach((f) => delete updates[f]);
 }
@@ -5617,6 +5619,7 @@ async function writeAdminPreferences(customerId, updates, outcome = {}, { render
         current || null,
       );
       await keepHiddenTexts(trx, req, customerId, { stored: effectiveCurrent, updates, outcome });
+      dropFieldsSavedTogether(updates, outcome.hiddenRejected);
       const row = PREFS_IRRIGATION_INPUT_FIELDS.some((f) => f in updates)
         ? { ...updates, irrigation_system: true }
         : { ...updates };
@@ -5645,7 +5648,7 @@ async function writeAdminPreferences(customerId, updates, outcome = {}, { render
       return true;
     }
     const unlessHidden = await keepHiddenTexts(trx, req, customerId, { stored: current, updates, outcome });
-    dropSodFieldsWhenOneIsRejected(updates, outcome.hiddenRejected);
+    dropFieldsSavedTogether(updates, outcome.hiddenRejected);
     // Irrigation is ON by default (owner ruling 2026-08-27: no toggle);
     // ANY genuine irrigation-field edit — including a staff correction —
     // is the row working a system that exists, mirroring the portal
@@ -5734,7 +5737,7 @@ router.put('/:id/property-preferences', ownCustomerOnly, technicianPreferenceInp
       BLACKOUT_FIELDS.forEach((f) => delete updates[f]);
     }
 
-    dropSodFieldsWhenOneIsRejected(updates, rejected);
+    dropFieldsSavedTogether(updates, rejected);
 
     // Same Weekly-Inches eligibility gate as the portal write: never persist
     // a NEW irrigation_inches_per_week value for a customer who wouldn't
