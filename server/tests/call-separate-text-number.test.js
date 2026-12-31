@@ -407,7 +407,7 @@ describe('processor wiring (source pins; nothing automatic uses the dictated num
 
   test('the appointment-contact backfill never saves a no-text ANI into a blank customers.phone', () => {
     expect(src).toContain('let callerPhoneUnverified = callAniCannotText;');
-    expect(src).toContain('{ suppressPhone: callerPhoneUnverified }');
+    expect(src).toContain('{ suppressPhone: callerPhoneUnverified || Boolean(callPartner) }');
     // and the "save this number to the account" card is not filed for a no-text line
     expect(src).toContain('if (linked && !phoneOnFile && !callAniCannotText) {');
   });
