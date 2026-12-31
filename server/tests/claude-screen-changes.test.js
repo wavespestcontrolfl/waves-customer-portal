@@ -40,8 +40,9 @@ test('equipment, vehicles and products are on it, with their field names', () =>
   expect(find({ ...actor, areasOff: ['equipment'] }, { words: 'equipment' }).changes.filter((row) => row.endpoint.includes('equipment'))).toEqual([]);
 });
 
-test('only the owner says he read a promise: that tap is never open to Claude', () => {
+test('only the owner says he read a promise or starts a job again: those taps are never open to Claude', () => {
   expect(closed('/admin/agents/checks/7f1d/done')).toBe('own_taps');
+  expect(closed('/admin/agents/checks/7f1d/retry')).toBe('own_taps');
   expect(listed.filter((one) => one.endpoint.startsWith('/admin/agents/checks/'))).toEqual([]);
 });
 

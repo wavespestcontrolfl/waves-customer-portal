@@ -70,12 +70,14 @@ async function promise(actor, { what, due_at: dueAt, chat, chat_link: link }) {
   return { saved: true, id: saved.id, next: 'Put this id in the scheduled task that does the check, so its answer can be saved with answer_check.' };
 }
 
-async function answer(actor, { id, answer: said, needs_you: needsYou }) {
+async function answer(actor, { id, answer: said, needs_you: needsYou, start }) {
   const words = text(said, 600);
   if (!UUID.test(String(id)) || !words || typeof needsYou !== 'boolean') return wrong('Give the id promise_check gave, the answer (600 characters) and needs_you as true or false.');
+  // A repeating job's report comes only from the session that has the run.
   const saved = await db('agent_checks').where({ id, technician_id: actor.id })
+    .where((q) => q.whereNull('job').orWhere('claimed_by', String(start || '')))
     .update({ answer: words, needs_you: needsYou, answered_at: new Date(), done_at: null });
-  if (!saved) return { error: 'There is no check with that id. Use list_checks.', code: 'not_found' };
+  if (!saved) return { error: 'There is no check with that id that you can answer. Use list_checks. A repeating job\'s run also needs the start that took it.', code: 'not_found' };
   // Loaded here: the bell reads this file to know what still waits.
   const bell = require('./intelligence-bar/approvals-bell');
   await (needsYou ? bell.ring(actor.id, `${id}:${Date.now()}`) : bell.settle(actor.id));
@@ -102,6 +104,7 @@ const TOOLS = [
       id: { type: 'string', description: 'The id promise_check gave.' },
       answer: { type: 'string', maxLength: 600, description: 'What you found. Say what you did not check too.' },
       needs_you: { type: 'boolean', description: 'true only when he must decide or do something.' },
+      start: { type: 'string', maxLength: 20, description: 'Only for a repeating job: the Start code you gave start_job.' },
     }, ['id', 'answer', 'needs_you']),
     run: answer,
   },

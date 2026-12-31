@@ -350,7 +350,9 @@ suite('a change Claude asks for', () => {
       expect(await take(asked[0])).toMatchObject({ data: { go: true } });
       await Jobs.sweep(minutes(30));
       expect(asked).toHaveLength(1);
-      await use('answer_check', { id, answer: 'Two tests fixed.', needs_you: false });
+      expect((await use('answer_check', { id, answer: 'Not mine.', needs_you: false })).code).toBe('not_found');
+      await use('answer_check', { id, answer: 'Two tests fixed.', needs_you: false, start: asked[0].start });
+      expect(await db('agent_checks').where({ id }).first()).toMatchObject({ answer: 'Two tests fixed.' });
       expect(await openBells()).toEqual([]);
       expect(await runs()).toHaveLength(2); // this run and the next one
       expect((await take(asked[0])).data).toMatchObject({ go: false });
@@ -395,7 +397,27 @@ suite('a change Claude asks for', () => {
       expect((await retry(id)).status).toBe(409);
       await Jobs.sweep(minutes(1));
       expect(asked.slice(2)).toMatchObject([{ task: 'trig_one', run: id }]);
-      expect(await runs()).toHaveLength(1);
+      expect(await runs()).toHaveLength(2); // this one, and the next stays planned
+    });
+
+    test('Retry keeps the next planned run, even when that one comes due first', async () => {
+      Object.assign(answers, { trig_one: 400, trig_two: 401 });
+      const id = await due();
+      await Jobs.sweep();
+      const next = (await runs()).find((run) => run.id !== id);
+      expect((await retry(id)).status).toBe(200);
+      await Jobs.sweep(new Date(next.run_at.getTime() + 60000));
+      expect((await runs()).map((run) => run.id)).toEqual(expect.arrayContaining([id, next.id]));
+      expect(asked.slice(2).map(({ run }) => run)).toEqual(expect.arrayContaining([id, next.id]));
+    });
+
+    test('a start the portal did not send takes nothing, and nobody answers a run that no session has', async () => {
+      const id = await due();
+      expect((await take({ run: id, start: '1-00000000' })).data).toMatchObject({ go: false });
+      await Jobs.sweep();
+      expect((await take({ run: id, start: '1-00000000' })).data).toMatchObject({ go: false });
+      expect((await use('answer_check', { id, answer: 'Done.', needs_you: false })).code).toBe('not_found');
+      expect((await take(asked[0])).data).toMatchObject({ go: true });
     });
 
     test('a session that starts late still takes the run, and the bell closes', async () => {

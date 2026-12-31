@@ -48,7 +48,6 @@
   {"method":"POST","endpoint":"/admin/agent-decisions/:id/review","fields":["correctedActions"]},
   {"method":"POST","endpoint":"/admin/agent-estimate/memory","fields":[]},
   {"method":"PATCH","endpoint":"/admin/agent-estimate/memory/:id","fields":[]},
-  {"method":"POST","endpoint":"/admin/agents/checks/:id/retry","fields":[]},
   {"method":"POST","endpoint":"/admin/agents/credits","fields":["account","company","expiresOn","left","plan","price","total"]},
   {"method":"DELETE","endpoint":"/admin/agents/credits/:id","fields":[]},
   {"method":"PUT","endpoint":"/admin/agents/credits/:id","fields":["account","company","expiresOn","left","plan","price","total"]},
