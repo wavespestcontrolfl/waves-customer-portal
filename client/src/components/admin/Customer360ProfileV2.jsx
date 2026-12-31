@@ -6287,6 +6287,22 @@ function AccessPrefsTimer({ d, set, setDraft, fieldErrors }) {
   );
 }
 
+// The office's part of the form. A technician reads codes and access notes on the visit.
+function AccessPrefsCodes(f) {
+  return (
+    <>
+      <AccessPrefsSubheading>Access</AccessPrefsSubheading>
+      <AccessPrefsTextInput {...f} label="Property/Yard Gate" field="propertyGateCode" maxLength={100} />
+      <AccessPrefsTextInput {...f} label="Neighborhood Gate" field="neighborhoodGateCode" maxLength={100} />
+      <AccessPrefsTextInput {...f} label="Garage Code" field="garageCode" maxLength={100} />
+      <AccessPrefsTextInput {...f} label="Lockbox Code" field="lockboxCode" maxLength={100} />
+      <AccessPrefsTextInput {...f} label="Side Gate" field="sideGateAccess" maxLength={200} />
+      <AccessPrefsTextInput {...f} multiline label="Parking Notes" field="parkingNotes" />
+      <AccessPrefsTextInput {...f} multiline label="Access Notes" field="accessNotes" />
+    </>
+  );
+}
+
 function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets, isAdmin, sodInfo, hasSavedSod, sodUnchanged, awayWatchEnabled, hideNewSod = false }) {
   const f = { d, set, fieldErrors };
   // Entering sensitivity details turns the flag on — techs only see the
@@ -6299,16 +6315,7 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
     }));
   return (
     <div className="space-y-3">
-      {isAdmin && (<>
-      <AccessPrefsSubheading>Access</AccessPrefsSubheading>
-      <AccessPrefsTextInput {...f} label="Property/Yard Gate" field="propertyGateCode" maxLength={100} />
-      <AccessPrefsTextInput {...f} label="Neighborhood Gate" field="neighborhoodGateCode" maxLength={100} />
-      <AccessPrefsTextInput {...f} label="Garage Code" field="garageCode" maxLength={100} />
-      <AccessPrefsTextInput {...f} label="Lockbox Code" field="lockboxCode" maxLength={100} />
-      <AccessPrefsTextInput {...f} label="Side Gate" field="sideGateAccess" maxLength={200} />
-      <AccessPrefsTextInput {...f} multiline label="Parking Notes" field="parkingNotes" />
-      <AccessPrefsTextInput {...f} multiline label="Access Notes" field="accessNotes" />
-      </>)}
+      {isAdmin && <AccessPrefsCodes {...f} />}
 
       <AccessPrefsSubheading>Pets</AccessPrefsSubheading>
       {/* The job card shows the structured pet list over these two, so an edit would never reach the technician. */}
