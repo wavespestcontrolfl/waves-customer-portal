@@ -317,6 +317,10 @@ function sendOf(found, homes) {
 const wentOut = (job) => job.status === 'completed' && job.hold_state !== 'held';
 const isLinked = (found, id) => found.linked.has(String(id)) || Boolean(visitWith(found, id));
 
+// What the opened job's own Link joins: the jobs on the day's invoice, else its first visit with an open job.
+const linkedAlready = ({ jobs, locked, linked, visits }) => (linked.size && !locked ? linked
+  : visits.find((visit) => jobs.some((j) => visit.has(String(j.id)) && !wentOut(j))));
+
 // Can `job` be linked to the opened one? Not to itself, nor to one that went out.
 const joinsOpened = (found, job, visitId) => !same(job.id, visitId)
   && !found.jobs.some((j) => same(j.id, visitId) && (wentOut(j) || (found.locked && found.linked.has(String(j.id)))));
@@ -325,9 +329,10 @@ const joinsOpened = (found, job, visitId) => !same(job.id, visitId)
 // the opened one has nothing to join. Once the shared invoice is out, only the visits of the jobs that are not on it can change.
 function canChange(found, job, visitId) {
   if (!canLinkOn(found.day) || wentOut(job)) return false;
-  if (isLocked(found)) return found.locked && !found.linked.has(String(job.id)) && (isLinked(found, job.id) || joinsOpened(found, job, visitId));
-  if (isLinked(found, job.id) || found.linked.size || found.visits.length) return true;
-  return joinsOpened(found, job, visitId);
+  if (isLocked(found) && (!found.locked || found.linked.has(String(job.id)))) return false;
+  if (isLinked(found, job.id) || joinsOpened(found, job, visitId)) return true;
+  if (same(job.id, visitId)) return Boolean(linkedAlready(found));
+  return !found.locked && found.linked.size > 0 && !job.ownInvoice; // onto the day's invoice, from a job that went out
 }
 
 // The opened job's visit (else the first one with a job of `mine`, those the box shows) when the invoice line does not already say it: how many jobs, and how they bill.
@@ -387,7 +392,7 @@ function setAfter({ jobs, locked, linked: now }, linkable, { visitId, jobId, lin
 // The jobs that are one visit once `jobId` is linked. `invoice`: those that will share an invoice with it, or null. Otherwise
 // it joins the opened job's visit; from the opened job's own Link, what is linked that day.
 function visitAfter(found, { visitId, jobId, invoice }) {
-  const own = same(jobId, visitId) && (found.linked.size ? found.linked : found.visits[0]);
+  const own = same(jobId, visitId) && linkedAlready(found);
   const joined = [jobId, ...(invoice || own || [visitId])];
   // Each one brings along what it is linked with.
   return new Set(joined.flatMap((id) => [...(visitWith(found, id) || [id])]));
@@ -410,8 +415,8 @@ function answersAfter(found, tap) {
     const joins = visit.has(id);
     const billed = Boolean(invoice) && linkable.includes(id) && !waits(job, id);
     if (!billed && !joins) return null;
-    // Linked again: an earlier Unlink is over.
-    return { id, linked: billed ? invoice.has(id) : null, unlinked: job.unlinked === true && !joins, visit_group: joins ? group : job.visit_group, billed: billed || job.unlinked === true };
+    // Linked again: an earlier Unlink is over. Off the invoice it stays, unless this tap put it there.
+    return { id, linked: billed ? invoice.has(id) : (job.unlinked ? false : null), unlinked: job.unlinked === true && !joins, visit_group: joins ? group : job.visit_group, billed: billed || job.unlinked === true };
   }).filter(Boolean);
 }
 

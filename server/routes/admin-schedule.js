@@ -1897,6 +1897,7 @@ async function attachLinkedJobs(rows) {
 async function orderFeedStops(rows, lists, rawRows) {
   await attachLinkedJobs(rows);
   lists.forEach((services) => require('../services/schedule-tie-proximity').stampTieProximityDisplayOrder(services, rawRows));
+  for (const row of rows) delete row.linkedVisit; // only for the order: it can name another technician's job
 }
 
 async function attachScheduleFeedExtras(req, rows) {

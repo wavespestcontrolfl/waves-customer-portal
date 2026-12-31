@@ -568,6 +568,27 @@ describeOrSkip('the Same-day jobs box', () => {
       await db('payers').where({ id: payer.id }).del();
     });
 
+    test('an unlinked job linked again from a job that bills on its own stays off the invoice', async () => {
+      const [payer] = await db('payers').insert({ display_name: 'Synthetic Payer' }).returning('id');
+      const e = await another({ window_start: '18:00', window_end: '19:00', payer_id: payer.id });
+      await move(ids.c, { window_start: '10:00', window_end: '11:00' });
+      expect(onInvoice(await box())).toBe('abc');
+      expect(onInvoice((await link('office', ids.c, false)).body.box)).toBe('ab');
+      expect(onInvoice((await link('office', ids.c, true, e)).body.box)).toBe('ab');
+      expect((await visitsOn(today)).some((visit) => visit.includes(ids.c) && visit.includes(e))).toBe(true);
+      await db('scheduled_services').where({ id: e }).del();
+      await db('payers').where({ id: payer.id }).del();
+    });
+
+    test('nothing can be linked to a finished job through the open one it is linked with', async () => {
+      await pair('annual_prepay');
+      await move(ids.b, { window_start: '18:00', window_end: '19:00' });
+      await move(ids.a, { status: 'completed' });
+      const button = async (from) => (await box('office', from)).jobs.find((j) => j.id === ids.b).canChange;
+      expect([await button(ids.a), await button(ids.c)]).toEqual([false, true]);
+      expect((await call('office', `?date=${today}`)).body.services.some((s) => 'linkedVisit' in s)).toBe(false);
+    });
+
     test('once the morning invoice is out, the afternoon pair can still be unlinked and linked; the sent jobs cannot', async () => {
       const e = await another({ window_start: '15:00', window_end: '16:00' });
       const [group] = await db('linked_day_groups').insert({ customer_id: ids.customer, service_date: today, status: 'sent' }).returning('id');
@@ -600,7 +621,7 @@ describeOrSkip('the Same-day jobs box', () => {
     test('a finished job that went out has no button; the open one can still be unlinked; a technician has none', async () => {
       await pair('annual_prepay');
       await move(ids.a, { status: 'completed' });
-      expect((await box()).jobs.map((j) => [names[j.id], j.canChange])).toEqual([['a', false], ['c', true], ['b', true]]);
+      expect((await box()).jobs.map((j) => [names[j.id], j.canChange])).toEqual([['a', false], ['c', true], ['b', false]]);
       expect((await link('office', ids.a, false)).status).toBe(409);
       const seen = await box('tech');
       expect([together(seen), seen.jobs.some((j) => j.canChange)]).toEqual(['ac', false]);
