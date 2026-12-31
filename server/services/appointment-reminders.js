@@ -843,7 +843,7 @@ async function deliverBouncedMoveNoticeEmail({ kind, audit, customerId, schedule
   }
   const windowUnknown = meta.window_unknown === true && !dayText;
   const together = kind === 'rescheduled' ? await bouncedMovedTogether(meta) : null;
-  const arrivalWindow = windowUnknown ? require('../utils/sms-time-format').UNKNOWN_ARRIVAL_WINDOW : formatArrivalWindow(apptTime);
+  const arrivalWindow = rescheduleWindowPhrase({ windowless: windowUnknown }, apptTime);
   await deliverMoveNoticeEmail({
     kind, customerId, scheduledServiceId, apptTime,
     serviceLabel: together?.serviceLabel || await bouncedServiceLabel(meta, row),
