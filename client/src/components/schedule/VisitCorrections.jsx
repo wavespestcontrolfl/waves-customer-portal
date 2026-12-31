@@ -10,19 +10,22 @@ const SOURCE = {
 };
 
 const textOf = (value) => (value == null ? '' : String(value));
-const typed = (value, seed) => String(value).trim() !== '' && String(value).trim() !== seed;
-const whole = (value) => Math.round(Number(String(value).trim()));
-const outside = (minutes, least, most) => !Number.isFinite(minutes) || minutes < least || minutes > most;
+// Whole minutes typed over what is saved; undefined when nothing was.
+const typedOver = (value, saved) => (['', saved].includes(String(value).trim()) ? undefined : Math.round(Number(value)));
+const outside = (minutes, least, most) => minutes !== undefined && !(minutes >= least && minutes <= most);
+const recordedMinutes = (service) => {
+  const minutes = Number(service.timeOnSite?.minutes ?? service.serviceTimeMinutes ?? service.actualDuration);
+  return minutes > 0 ? String(Math.round(minutes)) : '';
+};
 
 /**
  * What can still be put right on a completed visit: the time on site, and the re-entry times on the customer's report. The office's
- * Edit appointment and a technician's edit sheet both use it. `changes` holds only what was typed over; `problem` says what is
- * wrong with it. A visit with no report record, or one that did not load, shows no re-entry fields.
+ * Edit appointment and a technician's edit sheet both use it. `onSite` and `reentry` hold only what was typed over; `problem` says
+ * what is wrong with it. A visit with no report record, or one that did not load, shows no re-entry fields.
  */
 export function useVisitCorrections(service, request) {
   const completed = String(service.status || '').toLowerCase() === 'completed';
-  const recorded = Number(service.timeOnSite?.minutes ?? service.serviceTimeMinutes ?? service.actualDuration);
-  const seed = recorded > 0 ? String(Math.round(recorded)) : '';
+  const seed = recordedMinutes(service);
   const [minutes, setMinutes] = useState(seed);
   const [report, setReport] = useState(null);
   const [exterior, setExterior] = useState('');
@@ -39,16 +42,17 @@ export function useVisitCorrections(service, request) {
     return () => { live = false; };
   }, [service.id, completed]);
 
-  const changes = {
-    ...(completed && typed(minutes, seed) ? { minutes: whole(minutes) } : {}),
-    ...(report && typed(exterior, textOf(report.exteriorMinutes)) ? { exteriorMinutes: whole(exterior) } : {}),
-    ...(report && typed(interior, textOf(report.interiorMinutes)) ? { interiorMinutes: whole(interior) } : {}),
+  const onSite = typedOver(minutes, seed);
+  const reentry = {
+    exteriorMinutes: typedOver(exterior, textOf(report?.exteriorMinutes)),
+    interiorMinutes: typedOver(interior, textOf(report?.interiorMinutes)),
   };
-  const { minutes: onSite, ...reentry } = changes;
-  const problem = (onSite !== undefined && outside(onSite, 1, 720) && 'Time on site must be 1–720 minutes.')
-    || (Object.values(reentry).some((value) => outside(value, 0, 1440)) && 'Re-entry must be 0–1440 minutes (0 removes the wait).') || null;
+  const sides = Object.values(reentry);
+  let problem = null;
+  if (sides.some((value) => outside(value, 0, 1440))) problem = 'Re-entry must be 0–1440 minutes (0 removes the wait).';
+  if (outside(onSite, 1, 720)) problem = 'Time on site must be 1–720 minutes.';
   return {
-    completed, onSite, reentry: Object.keys(reentry).length ? reentry : null, problem, values: [minutes, exterior, interior],
+    completed, onSite, reentry: sides.some((value) => value !== undefined) ? reentry : null, problem, values: [minutes, exterior, interior],
     fields: { minutes, setMinutes, source: seed && SOURCE[service.timeOnSite?.evidence], report, exterior, setExterior, interior, setInterior },
   };
 }

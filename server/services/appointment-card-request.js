@@ -739,7 +739,7 @@ async function dispatchDisclaimedAniEmailLeg({ visit, secureUrl, planChoice, ret
   return sendEmail();
 }
 
-async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspecified', delivery = 'sms', recipientPhone = null, customerInitiated = false, inPerson = false, customerLockHeld = false, skipAutoSecure = false, stillTheirs = null }) {
+async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspecified', delivery = 'sms', recipientPhone = null, customerInitiated = false, inPerson = false, customerLockHeld = false, skipAutoSecure = false, stillTheirs }) {
   // Owner ruling 2026-09-25 (callback_number_needed / disclaimed caller
   // ID): set below, inside the delivery==='none' branch, when the visit's
   // SMS leg is held for a disclaimed ANI AND an email invitation might

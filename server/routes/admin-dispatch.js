@@ -234,7 +234,7 @@ function timeOnSiteEditPlan({ minutes, service = {}, structuredNotes = {}, now =
 
 // Inside a correction, on the locked visit: it is still this technician's.
 function assertStillTheirVisit(req, row) {
-  if (row && technicianVisitRowInScope(req, row)) return;
+  if (row && technicianVisitRowInScope(req, row)) return row;
   throw Object.assign(new Error('Not assigned to this service'), { statusCode: 403, code: 'service_not_assigned', isOperational: true });
 }
 
@@ -2130,8 +2130,7 @@ router.patch('/:serviceId/time-on-site', async (req, res, next) => {
         .whereNot('status', 'voided')
         .select('id', 'clock_in', 'clock_out', 'duration_minutes', 'status', 'updated_at');
       previousMinutes = positiveNumber(lockedSvc?.service_time_minutes)
-        || positiveNumber(lockedSvc?.actual_duration_minutes)
-        || null;
+        || positiveNumber(lockedSvc?.actual_duration_minutes) || null;
       assertStillTheirVisit(req, lockedSvc);
       // Record resolution runs UNDER the same row lock (codex P2 #3152
       // round 13): the status-route-first flow leaves the visit completed
@@ -2497,8 +2496,7 @@ router.patch('/:serviceId/reentry', async (req, res, next) => {
       // Row lock first: serializes with a completion finalization that is
       // creating this visit's service_records row inside its own
       // transaction, and with a concurrent re-entry correction.
-      const lockedSvc = await trx('scheduled_services').where({ id: svc.id }).forUpdate().first();
-      assertStillTheirVisit(req, lockedSvc);
+      const lockedSvc = assertStillTheirVisit(req, await trx('scheduled_services').where({ id: svc.id }).forUpdate().first());
       const { record, viaFk, ambiguous } = await require('../services/job-costing')
         .resolveServiceRecord(trx, lockedSvc || svc, serviceRecordCols);
       if (ambiguous) {
@@ -2595,15 +2593,8 @@ router.patch('/:serviceId/reentry', async (req, res, next) => {
         // REI ("until dry") — that's a real answer, not a verification
         // failure; only finite intervals floor, most restrictive wins
         // (same rule as the completion path's productReentryFloor).
-        let productFloor = null;
-        for (const row of catalogRows) {
-          const hours = Number(row.rei_hours);
-          if (Number.isFinite(hours) && hours >= 0) {
-            const minutes = Math.round(hours * 60);
-            if (productFloor == null || minutes > productFloor) productFloor = minutes;
-          }
-        }
-        const [under] = Object.entries(floored).find(([, minutes]) => productFloor != null && minutes < productFloor) || [];
+        const productFloor = Math.max(0, ...catalogRows.map((row) => Math.round(Number(row.rei_hours) * 60)).filter(Number.isFinite));
+        const under = Object.keys(floored).find((side) => floored[side] < productFloor);
         if (under) {
           outcome = {
             status: 400,
