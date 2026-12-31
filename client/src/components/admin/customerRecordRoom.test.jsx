@@ -60,12 +60,12 @@ it('takes a request off the list when it is done', async () => {
 
 it('keeps the room the documents had, and locks the ones from an earlier visit', async () => {
   roomFor('customer-documents|a');
-  const first = render(<CustomerDocumentsSection customer={{ id: 'a' }} adminOnly />);
+  const first = render(<CustomerDocumentsSection customer={{ id: 'a' }} isAdmin />);
   expect(screen.getByRole('status').parentElement).toHaveStyle({ minHeight: '180px' });
   await answer({ documents: [documentRow], emailEnabled: false });
   expect(screen.getByRole('button', { name: /Remove/ })).toBeEnabled();
   first.unmount();
-  render(<CustomerDocumentsSection customer={{ id: 'a' }} adminOnly />);
+  render(<CustomerDocumentsSection customer={{ id: 'a' }} isAdmin />);
   expect(screen.getByText('Sample agreement')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: /Remove/ })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Upload' })).toBeEnabled();

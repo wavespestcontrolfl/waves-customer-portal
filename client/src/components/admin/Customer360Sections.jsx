@@ -8,10 +8,8 @@ export const CUSTOMER_WORKSPACE_SECTIONS = [
   { key: "billing", label: "Billing" },
   { key: "property", label: "Property" },
   { key: "contacts", label: "Contacts" },
-  { key: "contracts", label: "Documents", officeOnly: true },
+  { key: "contracts", label: "Documents" },
 ];
-
-export const customerSectionsFor = (isAdmin) => CUSTOMER_WORKSPACE_SECTIONS.filter((section) => isAdmin || !section.officeOnly);
 
 export default function Customer360Sections({ active, onChange, contentId, sections }) {
   const id = useId();

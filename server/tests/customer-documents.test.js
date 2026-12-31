@@ -54,6 +54,7 @@ jest.mock('../middleware/admin-auth', () => ({
     req.technician = { id: req.technicianId, name: 'Taylor Admin', email: 'contact@wavespestcontrol.com', role: mockAuthRole };
     next();
   },
+  requireTechOrAdmin: (_req, _res, next) => next(),
   requireAdmin: (req, res, next) => (
     req.techRole === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' })
   ),
@@ -338,9 +339,9 @@ describe('Admin Customer Documents upload + dark-gated email delivery', () => {
     expect(mockDeletePhoto).toHaveBeenCalledTimes(1);
   });
 
-  test('blocks technician role with 403 and supports signed download URL + un-emailed delete', async () => {
+  test('a technician may not remove a file (403); supports signed download URL + un-emailed delete', async () => {
     mockAuthRole = 'technician';
-    const denied = await apiJson('GET', `/api/admin/customers/${CUST_ID}/documents`);
+    const denied = await apiJson('DELETE', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}`);
     expect(denied.status).toBe(403);
 
     mockAuthRole = 'admin';

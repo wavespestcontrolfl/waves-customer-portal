@@ -12,6 +12,12 @@ with the office's own components, for a customer on their route. A colleague's c
   to the app, are see only: the office alone gives a contact access (owner 2026-12-18).
   "Send the on-the-way text automatically" left this tab for everyone: the feature behind it was removed in #6408, so the
   switch saved a choice nothing read.
+- Summary: the customer's open service requests with their photos. Done closes one and sends nothing; the office's Done emails the
+  customer that the request moved on. A request with card details, one from a call or typed in by staff, or one about a move, a cancellation or billing stays with the office.
+- "Already left a Google review": reads and saves. Asking for a review stays where technicians have it, in the text composer.
+- Documents: the files the office uploaded, to open and to email with a tap, and where each agreement stands. The office keeps uploading
+  and removing files, making and cancelling agreements, and Auto Pay authorizations. A customer with a home the technician does not
+  visit keeps this tab with the office, because a file does not say which home it is about.
 - Property: "About this home" with its photos, the service addresses, new sod with its hold dates, the neighborhood's name, and
   Maps and tools: treatment areas, bait stations and outlines. A technician marks and saves them as the office does; an outline
   is drawn on a visit of their own. A neighborhood's gate codes stay with the visit and the Gates tab, and linking a home to a
@@ -22,7 +28,8 @@ with the office's own components, for a customer on their route. A colleague's c
 - Moving: where the move stands, and the link by email, copy or text, each on a tap. The new home's estimate and Apply move
   stay with the office, since they stop plans and change what is billed.
 
-**What stays with the office:** what was said on a call, office notes, the account log, a declined estimate, card
+**What stays with the office:** what was said on a call, office notes, the account log, "What they received and did" (link clicks and page views,
+a payer's among them), a declined estimate, card
 details in a text, and a third party's bills and payments. These rows never reach the page, a search or the count.
 
 **Access codes stay with the visit.** From the day before the visit until it is done, the technician reads the home note in

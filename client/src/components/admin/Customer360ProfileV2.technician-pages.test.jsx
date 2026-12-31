@@ -90,20 +90,20 @@ const urls = () => fetch.mock.calls.map(([url]) => String(url));
 describe('popup tabs', () => {
   const tabs = () => screen.getAllByRole('tab').map((tab) => tab.textContent);
 
-  it('gives a technician Billing but no Documents tab, and an admin both', async () => {
+  it('gives a technician and an admin the same tabs', async () => {
     mount('technician');
     await screen.findByRole('heading', { name: /Avery/ });
-    expect(tabs()).toEqual(['Summary', 'Activity', 'Billing', 'Property', 'Contacts']);
+    expect(tabs()).toEqual(['Summary', 'Activity', 'Billing', 'Property', 'Contacts', 'Documents']);
     cleanup();
     mount('admin');
     await screen.findByRole('heading', { name: /Avery/ });
     expect(tabs()).toEqual(['Summary', 'Activity', 'Billing', 'Property', 'Contacts', 'Documents']);
   });
 
-  it.each(['contracts', 'compliance'])('opens a technician on Summary when a link asks for %s', async (initialTab) => {
+  it.each([['contracts', 'Documents'], ['compliance', 'Summary']])('a link asking for %s opens a technician on %s', async (initialTab, name) => {
     mount('technician', { initialTab });
     await screen.findByRole('heading', { name: /Avery/ });
-    expect(screen.getByRole('tab', { name: 'Summary', selected: true })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name, selected: true })).toBeInTheDocument();
   });
 
   it('opens the service records on Activity when Schedule asks for services', async () => {
@@ -142,14 +142,16 @@ describe('popup actions', () => {
 });
 
 describe('summary facts', () => {
-  it('shows a technician the pet warning and the balance, and no gate code or review switch', async () => {
+  it('shows a technician the pet warning and the balance, and no gate code', async () => {
     mount('technician');
     await screen.findByRole('heading', { name: /Avery/ });
     expect(screen.getByText(/Pet: Small dog/)).toBeInTheDocument();
     expect(screen.queryByText(/Property gate/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Neighborhood gate/)).not.toBeInTheDocument();
     expect(screen.getByText(/overdue|owed|Balance unverified/)).toBeInTheDocument();
-    expect(screen.queryByText('Already left a Google review')).not.toBeInTheDocument();
+    // The review mark is on Contacts, as in the office.
+    fireEvent.click(screen.getByRole('tab', { name: 'Contacts' }));
+    expect(await screen.findByRole('switch', { name: 'Already left a Google review' })).toBeEnabled();
   });
 
   it('keeps the gate code, the balance and the review switch for an admin', async () => {
@@ -168,11 +170,11 @@ describe('embedded workspace', () => {
     fireEvent.click(await screen.findByRole('tab', { name }));
   }
 
-  it('renders no Contracts section for a technician', async () => {
+  it('shows a technician the documents without the office\'s contract tools', async () => {
     mount('technician', { embedded: true });
-    await openTab('Property');
-    await screen.findByText(/^Access$/);
-    expect(screen.queryByRole('tab', { name: 'Documents' })).not.toBeInTheDocument();
+    await openTab('Documents');
+    expect(await screen.findByText('Uploaded Documents')).toBeInTheDocument();
+    expect(urls().some((url) => url.includes('/admin/document-templates'))).toBe(false);
     expect(screen.queryByText(/Contract history/)).not.toBeInTheDocument();
   });
 
