@@ -12,9 +12,9 @@
 Distilled from exhaustive teardowns of the shipped Beehiiv archive
 (waves-pest-newsletter.beehiiv.com), 2026-06-11. The owner's direction:
 **the most recent issues (May–Jul 2025) are the canonical template.**
-The generator (`server/services/newsletter-draft.js`) encodes this
-formula; this doc is the human-readable source of truth for anyone
-editing drafts in Compose or tuning the prompt.
+The AI writer that encoded this formula was removed on 2026-12-31. This
+doc is the source of truth for anyone writing an issue in Compose; where
+it says what "the generator" or "the pipeline" did, read it as history.
 
 ## Evolution (why these rules and not others)
 

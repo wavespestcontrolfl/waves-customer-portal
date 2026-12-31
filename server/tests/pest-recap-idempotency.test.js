@@ -553,6 +553,28 @@ describe('pest recap idempotency (Codex P1)', () => {
     expect(store.records).toHaveLength(1);
   });
 
+  test.each([
+    ['waits for the last job at the stop', { completionSmsStatus: 'deferred', completionSmsWaitsForStop: true }],
+    ['is queued', { completionSmsStatus: 'deferred', completionSmsWaitsForStop: false }],
+    ['was sent for another job of the stop', { completionSmsStatus: 'skipped_recap_sms_already_sent', stopTextOnServiceRecordId: 'rec-other' }],
+  ])('a recap while the finish text %s is suppressed (stop-text-hold.js)', async (_label, notes) => {
+    const store = {
+      serviceStatus: 'completed',
+      records: [{
+        id: 'rec-complete',
+        recap_sms_sent_at: null,
+        structured_notes: JSON.stringify(notes),
+      }],
+    };
+    const result = await submitRecap({
+      serviceId: SERVICE_ID, actorType: 'tech', actorId: 'tech-1', technicianNotes: 'Treated kitchen + garage.',
+      products: [], customerRecap: 'Service complete.', sendSms: true, knex: makeKnex(store),
+    });
+    expect(result.ok).toBe(true);
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+    expect(result.smsError).toBe('completion_sms_already_sent');
+  });
+
   test('a recap during a fresh in-flight completion SMS is suppressed (sending window)', async () => {
     // /complete writes completionSmsStatus 'sending' before the provider
     // call. A recap landing in that window must not text — the in-flight

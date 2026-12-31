@@ -54,8 +54,6 @@ test.each([
 
 // Routes built for technicians that the allow-list still refuses. Add one here only on purpose, with the reason.
 const REFUSED_ON_PURPOSE = [
-  // Send assessment on a Waves Assessment visit is the office's; the sheet never asks for a technician.
-  'GET /api/admin/photo-assessments/visit/:scheduledServiceId/photos',
   // Reachable: the list takes a config key, and the census tries an id.
   'GET /api/tech/walkup-estimates/pricing-config/:key',
 ];

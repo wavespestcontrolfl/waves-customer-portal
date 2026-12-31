@@ -232,6 +232,7 @@ const TECHNICIAN_ALLOW_LIST = [
   // technician to customers they may text, to a send for their own route, and to these routes (services/tech-photo-assessments.js).
   { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/photo-assessments\/(lawn|pest|tree_shrub)$/ },
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/photo-assessments\/(lawn|pest|tree_shrub)\/[^/]+$/ },
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/photo-assessments\/visit\/[^/]+\/photos$/ },
   { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/photo-assessments\/(lawn|pest)\/[^/]+\/send-report$/ },
   // The line a text to this number leaves from (the composer's server-chosen
   // sender); it returns one of the business's own lines, never customer data.

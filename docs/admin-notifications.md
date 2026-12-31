@@ -413,6 +413,9 @@ customer's message by this rule.
    Same-day jobs box has Send. Both close once every finished job of the group has gone out. `linked-jobs-unsent:<invoice id>`
    (`doneWhen: 'invoice_sent'`) rings when a waiting job went out but no text carried its invoice, still a draft. It opens the
    invoice and closes within the hour once that is sent, paid or voided.
+   A waiting finish text bell (`doneWhen: 'finish_text_sent'`, area Comms, `stop-text-hold.js`, `GATE_HOLD_STOP_TEXT`) rings once per
+   customer and day, `stop-text-waiting:<customer id>:<day>`: at 7 AM when a job at the stop was left open, so the text about the
+   finished ones is still waiting, or after three failed tries. It opens the visit, where the Same-day jobs box has Send, and closes once the text is out.
    A staff action also answers a text: a visit a person booked in the admin, or a payment a person recorded,
    for the text's customer (by customer id) within 24 hours after the text. The Messages
    reader counts the text as answered too, so the Unanswered filter and the evening digest agree.
@@ -1360,7 +1363,7 @@ visits to bill by hand, stale visits, edited reviews). It stamps no `doneWhen` u
 An item with `derived: true` comes from an older raw `notifyAdmin` call that never stamped
 the eight parts (a dashboard standing condition is not one of these: it is `derived: false`).
 **Claude needs the owner** (owner 2026-12-28 and 2026-12-30; `server/services/intelligence-bar/approvals-bell.js`). It rings for a change Claude asked for and
-for a check a chat answered with something he must do (`server/services/agent-checks.js`). Category `system`, owner login only
+for a check a chat answered with something he must do (`server/services/agent-checks.js`). A repeating job neither Claude account started, or that did not finish in its hours, is answered by the portal and rings the same way (`server/services/claude-jobs.js`). Category `system`, owner login only
 (`ownerOnly`), headline "System — see what Claude needs from you", why "It asked for a change, or a check found something for you.", link `/admin/agents?tab=needs-you`,
 done-when `requests_decided`, who `person`, dedupeKey `approvals:<login id>`. One row for the page, not one per request: each new request rings
 on the same row. It closes when the last request is confirmed or dropped and no check waits on him, and neither the 3-day nor the 30-day rule closes it. The words name no

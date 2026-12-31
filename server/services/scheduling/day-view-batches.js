@@ -20,6 +20,7 @@ const {
   zeroOpenInvoiceFacts,
   loadOpenSelfPayCandidateCustomerIds,
 } = require('../visit-context/balance');
+const { readDayPreferences } = require('../property-preferences-store');
 
 async function loadWalletMethodsForGap(db, customerId, preloadedPaymentMethodsPromise) {
   if (preloadedPaymentMethodsPromise && customerId) {
@@ -136,7 +137,7 @@ async function resolveBatchStopMonthlyDues(s, { laneMode, autopayActive, now, vi
   return { duesPaidThisMonth, visitMonthDuesCollected };
 }
 
-function startDayViewBatches(db, services, loadCheckoutInvoices, { now = new Date(), dateStr = null } = {}) {
+function startDayViewBatches(db, services, loadCheckoutInvoices, { now = new Date(), dateStr = null, withCodeSources = false } = {}) {
   const uniqueCustomerIds = [...new Set(services.map((s) => s.customer_id).filter(Boolean))];
   const lastServicesBatchPromise = loadBatchLastServices(db, services);
   const completedVisitsBatchPromise = lastServicesBatchPromise.then((batch) => {
@@ -150,17 +151,18 @@ function startDayViewBatches(db, services, loadCheckoutInvoices, { now = new Dat
   const monthlyIds = monthlyMembershipCustomerIds(services);
   const duesMonthKeys = duesMonthKeysForDates(now, dateStr ? [dateStr] : []);
   const monthlyDuesBatchPromise = loadBatchMonthlyDuesEvidence(db, monthlyIds, duesMonthKeys);
+  const dayPreferencesPromise = readDayPreferences(db, services, { withCodeSources });
   for (const p of [
     lastServicesBatchPromise, completedVisitsBatchPromise, checkoutInvoicesBatchPromise,
     prepaidAppliedBatchPromise, paymentMethodsBatchPromise, openInvoiceCandidatesPromise,
-    monthlyDuesBatchPromise,
+    monthlyDuesBatchPromise, dayPreferencesPromise,
   ]) {
     p.catch(() => {});
   }
   return {
     lastServicesBatchPromise, completedVisitsBatchPromise, checkoutInvoicesBatchPromise,
     prepaidAppliedBatchPromise, paymentMethodsBatchPromise, openInvoiceCandidatesPromise,
-    monthlyDuesBatchPromise,
+    monthlyDuesBatchPromise, dayPreferencesPromise,
   };
 }
 
