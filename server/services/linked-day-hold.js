@@ -79,7 +79,9 @@ async function hold(trx, run, { svc, record, attempt, input, body }) {
 
 /** The day's links as they stand, so a later change of route or time cannot split a group that already has a finished job. */
 async function saveLinks(day) {
-  const unanswered = (day?.jobs || []).filter((job) => job.choice == null && !job.ownInvoice);
+  // The office's answer for a job whose partner is still on another day waits for it (linked-visit.js), unless the job is on this invoice.
+  const waits = (job) => job.said_by && job.said_invoice != null && !day.linked.has(String(job.id));
+  const unanswered = (day?.jobs || []).filter((job) => job.choice == null && !job.ownInvoice && !waits(job));
   if (!unanswered.length) return;
   await db('linked_day_choices')
     .insert(unanswered.map((job) => ({ scheduled_service_id: job.id, service_date: day.day, linked: day.linked.has(String(job.id)) })))

@@ -317,12 +317,17 @@ function sendOf(found, homes) {
 const wentOut = (job) => job.status === 'completed' && job.hold_state !== 'held';
 const isLinked = (found, id) => found.linked.has(String(id)) || Boolean(visitWith(found, id));
 
+// Can `job` be linked to the opened one? Not to itself, nor to one that went out.
+const joinsOpened = (found, job, visitId) => !same(job.id, visitId)
+  && !found.jobs.some((j) => same(j.id, visitId) && (wentOut(j) || (found.locked && found.linked.has(String(j.id)))));
+
 // May the office link or unlink `job` in the box of `visitId`? With nothing linked yet, Link joins a job to the opened one:
-// the opened one has nothing to join.
+// the opened one has nothing to join. Once the shared invoice is out, only the visits of the jobs that are not on it can change.
 function canChange(found, job, visitId) {
-  if (isLocked(found) || !canLinkOn(found.day) || wentOut(job)) return false;
+  if (!canLinkOn(found.day) || wentOut(job)) return false;
+  if (isLocked(found)) return found.locked && !found.linked.has(String(job.id)) && (isLinked(found, job.id) || joinsOpened(found, job, visitId));
   if (isLinked(found, job.id) || found.linked.size || found.visits.length) return true;
-  return !same(job.id, visitId) && !found.jobs.some((j) => same(j.id, visitId) && wentOut(j));
+  return joinsOpened(found, job, visitId);
 }
 
 // The opened job's visit (else the first one with a job of `mine`, those the box shows) when the invoice line does not already say it: how many jobs, and how they bill.
@@ -369,8 +374,9 @@ async function readBox(req, visitId, conn = db) {
 }
 
 // The jobs that share the invoice once `jobId` is linked or unlinked, or null when that cannot be done. With nothing
-// linked yet, Link joins the job to the opened one.
-function setAfter({ linked: now }, linkable, { visitId, jobId, linked }) {
+// linked yet, Link joins the job to the opened one; an open one that bills on its own takes it into its visit, on no invoice.
+function setAfter({ jobs, locked, linked: now }, linkable, { visitId, jobId, linked }) {
+  if (locked || (linked && jobId !== visitId && jobs.some((j) => same(j.id, visitId) && j.ownInvoice && !wentOut(j)))) return null;
   const together = new Set(now.size || !linked ? now : [visitId]);
   if (linked) together.add(jobId); else together.delete(jobId);
   const possible = linkable.includes(jobId) && [...together].every((id) => linkable.includes(id));
@@ -413,6 +419,7 @@ function answersAfter(found, tap) {
 const lockDay = (trx, customerId, day) => trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['linked.day', `${customerId}|${day}`]);
 
 const CHANGED = 'These jobs changed. Check the list and try again.';
+const alreadySent = () => refuse(409, 'already_sent', 'These jobs were already sent.');
 
 // One change by the office to the opened job's day: under the day's lock, on the day its box showed (`stamp`). Answers
 // the box as it is after `change`, or null when the visit is not there.
@@ -426,8 +433,8 @@ const officeChange = (req, visitId, stamp, conn, change, { sending = false } = {
   if (sending) await trx('linked_day_groups').where({ customer_id: before.customerId, service_date: before.day }).forUpdate().first('id');
   // Read again under the lock: the opened job may have moved to another day while the lock was awaited.
   const found = (await dayOf(req, visitId, trx))?.found;
-  if (found && isLocked(found)) throw refuse(409, 'already_sent', 'These jobs were already sent.');
-  if (found?.day !== before.day || stampOf(found) !== stamp) throw refuse(409, 'jobs_changed', CHANGED);
+  if (sending && found && isLocked(found)) throw alreadySent();
+  if (found?.day !== before.day || stampOf(found) !== stamp) throw found && isLocked(found) ? alreadySent() : refuse(409, 'jobs_changed', CHANGED);
   await change(trx, found);
   return readBox(req, visitId, trx);
 });
@@ -438,7 +445,7 @@ async function setLink(req, visitId, { jobId, linked, stamp }, conn = db) {
   return officeChange(req, visitId, stamp, conn, async (trx, found) => {
     const tap = { visitId: String(visitId).toLowerCase(), jobId: String(jobId).toLowerCase(), linked };
     const job = found.jobs.find((j) => same(j.id, tap.jobId));
-    if (!job || !canChange(found, job, tap.visitId)) throw refuse(409, 'not_linkable', CHANGED);
+    if (!job || !canChange(found, job, tap.visitId)) throw isLocked(found) ? alreadySent() : refuse(409, 'not_linkable', CHANGED);
     // One moment for the whole tap: it is how linked-visit.js knows, after a move, which answers were given together.
     const said = { service_date: found.day, chosen_by: req.technicianId || null, chosen_at: new Date() };
     const answers = answersAfter(found, tap);

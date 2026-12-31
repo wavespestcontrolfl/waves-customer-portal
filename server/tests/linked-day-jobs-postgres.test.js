@@ -548,6 +548,55 @@ describeOrSkip('the Same-day jobs box', () => {
       expect((await box()).visit).toEqual({ count: 2, bills: 'Prepaid' });
     });
 
+    // A made-up job like c, by itself unless `over` puts it beside another.
+    const another = async (over) => {
+      const { id, track_view_token, reschedule_token, idempotency_key, ...row } = await db('scheduled_services').where({ id: ids.c }).first();
+      const [made] = await db('scheduled_services').insert({ ...row, id: randomUUID(), ...over }).returning('id');
+      return made.id;
+    };
+    const visitsOn = async (date) => (await loadDays(db, [date], ids.customer))[0].visits.map((v) => [...v].sort());
+
+    test('Link from a job that bills on its own joins its visit, never the invoice two others share', async () => {
+      const [payer] = await db('payers').insert({ display_name: 'Synthetic Payer' }).returning('id');
+      const e = await another({ window_start: '18:00', window_end: '19:00' });
+      await move(ids.c, { payer_id: payer.id });
+      expect(onInvoice(await box('office', ids.c))).toBe('ab');
+      const found = (await link('office', e, true, ids.c)).body.box;
+      expect([onInvoice(found), found.count, found.jobs.find((j) => j.id === e).sharesInvoice]).toEqual(['ab', 2, false]);
+      expect(await visitsOn(today)).toEqual([[ids.c, e].sort()]);
+      await move(ids.c, { payer_id: null });
+      await db('payers').where({ id: payer.id }).del();
+    });
+
+    test('once the morning invoice is out, the afternoon pair can still be unlinked and linked; the sent jobs cannot', async () => {
+      const e = await another({ window_start: '15:00', window_end: '16:00' });
+      const [group] = await db('linked_day_groups').insert({ customer_id: ids.customer, service_date: today, status: 'sent' }).returning('id');
+      await db('scheduled_services').whereIn('id', [ids.a, ids.b]).update({ status: 'completed' });
+      await db('linked_day_jobs').insert([ids.a, ids.b].map((id, i) => ({ scheduled_service_id: id, group_id: group.id, idempotency_key: id, request_hash: 'h', state: 'sent', amount: i ? null : 100 })));
+      const buttons = (found) => found.jobs.filter((j) => j.canChange).map((j) => j.id).sort();
+      expect(buttons(await box('office', ids.c))).toEqual([ids.c, e].sort());
+      const apart = (await link('office', e, false, ids.c)).body.box;
+      expect([onInvoice(apart), apart.total, buttons(apart), await visitsOn(today)]).toEqual(['ab', 100, [e], []]);
+      const again = (await link('office', e, true, ids.c)).body.box;
+      expect([onInvoice(again), again.total, await visitsOn(today)]).toEqual(['ab', 100, [[ids.c, e].sort()]]);
+      expect(await link('office', ids.a, false, ids.c)).toMatchObject({ status: 409, body: { error: 'These jobs were already sent.' } });
+    });
+
+    test('a close-out of other jobs keeps the answer of one whose partner is still on another day', async () => {
+      await pair('per_visit');
+      const e = await another({ scheduled_date: day(1), window_start: '16:00', window_end: '17:00' });
+      await move(ids.c, { scheduled_date: day(1), window_start: '15:00', window_end: '16:00' });
+      expect(onInvoice((await link('office', ids.b, true)).body.box)).toBe('ab');
+      await move(ids.a, { scheduled_date: day(1) });
+      const saved = (id) => db('linked_day_choices').where({ scheduled_service_id: id }).first();
+      const before = await saved(ids.a);
+      const [found] = await loadDays(db, [day(1)], ids.customer);
+      await require('../services/linked-day-hold').closed({ day: found }, { svc: { id: e }, attempt: { id: randomUUID() }, payload: {} });
+      expect([await saved(ids.a), (await saved(ids.c)).linked, (await saved(e)).linked]).toEqual([before, true, true]);
+      await move(ids.b, { scheduled_date: day(1) });
+      expect(onInvoice(await box())).toBe('abc');
+    });
+
     test('a finished job that went out has no button; the open one can still be unlinked; a technician has none', async () => {
       await pair('annual_prepay');
       await move(ids.a, { status: 'completed' });
