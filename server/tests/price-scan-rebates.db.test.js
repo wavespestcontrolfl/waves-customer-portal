@@ -20,7 +20,7 @@ d('the Rebates list', () => {
   const seeded = (row, fn) => expect(db.transaction(async (trx) => {
     await trx('rebate_money').del();
     await trx('rebate_programs').del();
-    const [program] = await trx('rebate_programs').insert({ slug: 'zorvex', name: 'Zorvex Rewards', benefit: '5% back', opens_on: '2026-10-01', closes_on: '2027-01-15', ...row }).returning('*');
+    const [program] = await trx('rebate_programs').insert({ slug: 'zorvex', name: 'Zorvex Rewards', benefit: '5% back', store: 'Zorvex Supply', opens_on: '2026-10-01', closes_on: '2027-01-15', ...row }).returning('*');
     const list = (now = NOW) => rebates.loadRebates({ conn: trx, now });
     const one = async (now) => (await list(now)).programs[0];
     const decide = (body, now = NOW) => rebates.decide(program.id, body, { conn: trx, by: 'Owner', now });
@@ -33,6 +33,11 @@ d('the Rebates list', () => {
     expect(await one(new Date('2026-11-01T17:00:00Z'))).toMatchObject({ group: 'open' });
     expect(await one(new Date('2027-01-16T17:00:00Z'))).toMatchObject({ group: 'later', opensOn: '2027-10-01', closesOn: '2028-01-15', expected: true });
     expect(await one(new Date('2027-09-20T17:00:00Z'))).toMatchObject({ group: 'now' });
+  }));
+
+  test('a program for something we do not carry is listed, and asks for nothing', () => seeded({ store: null }, async ({ one }) => {
+    expect(await one()).toMatchObject({ group: 'open' });
+    expect(await one(new Date('2027-09-20T17:00:00Z'))).toMatchObject({ group: 'later' });
   }));
 
   test('a one-time program goes away when it ends', () => seeded({ yearly: false }, async ({ list }) => {

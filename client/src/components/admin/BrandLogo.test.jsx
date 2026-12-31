@@ -19,6 +19,8 @@ test.each([
   [{ name: 'Home Depot', website: 'https://www.homedepot.com' }, '/brands/home-depot.ico'],
   [{ name: 'Costco', website: 'https://www.costco.com' }, '/brands/costco.svg'],
   [{ name: 'MyPestWarehouse', website: 'https://mypestwarehouse.com' }, '/brands/mypestwarehouse.jpg'],
+  [{ name: 'A to Z Lawn Supply', website: 'https://www.atozlawnsupply.com' }, '/brands/a-to-z-lawn-supply.png'],
+  [{ name: 'Pest Control Superstore', website: 'https://pestcontrolsuperstore.com' }, '/brands/pest-control-superstore.png'],
   [{ name: 'Ninja Patches', website: 'https://ninjapatches.com' }, '/brands/ninja-patches.png'],
   [{ name: 'Ninja Transfers', website: 'https://ninjatransfers.com' }, '/brands/ninja-transfers.png'],
   [{ name: 'Jiffy', website: 'https://www.jiffy.com' }, '/brands/jiffy.jpg'],

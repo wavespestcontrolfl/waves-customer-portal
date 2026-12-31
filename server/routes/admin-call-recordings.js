@@ -566,6 +566,14 @@ router.get('/move-reads', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// What each call's address was heard as, beside what we had on file (call-address-reads.js). Read only.
+router.get('/address-reads', requireAdmin, async (req, res, next) => {
+  try {
+    const offset = Math.max(0, Number.parseInt(req.query.offset, 10) || 0);
+    res.json(await require('../services/call-address-reads').listCallAddressReads(db, { offset }));
+  } catch (err) { next(err); }
+});
+
 router.get('/coaching-digest', requireAdmin, async (req, res, next) => {
   try {
     const days = req.query.days !== undefined ? Number(req.query.days) : 7;
