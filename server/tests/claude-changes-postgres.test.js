@@ -167,7 +167,7 @@ suite('a change Claude asks for', () => {
       expect(await waiting()).toHaveLength(1);
       expect((await ask('Osprey', { answers: wish.request })).data).toMatchObject({ waiting_for_owner: true });
       const left = await waiting();
-      expect(left.map(({ note, id }) => [note, id === item.id])).toEqual([[null, false]]);
+      expect(left.map(({ note, id }) => [note, id === item.id])).toEqual([[undefined, false]]);
       expect((await bells())[0].done_at).toBeNull();
       expect(await wants()).toEqual([]);
       expect((await confirm(item.card)).status).toBe(409);

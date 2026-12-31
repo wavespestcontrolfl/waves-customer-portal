@@ -86,7 +86,7 @@ function claudeWords({ contract, tool_name: tool, params, request, said }, now) 
   const by = deadline(plain, request, now);
   const row = (plain?.rows || []).find(({ value }) => String(value).length <= MAX_FACT);
   const facts = [by?.fact, [plain?.from, plain?.to].filter(Boolean).join(' → '), plain?.place, plain?.quote, row && `${row.label} ${row.value}`, why];
-  return { note: request.note || null, title: plain?.title || why, fact: words(facts.find(Boolean)) || null, why, no: noFor(tool), due: by?.due || null, edit: editable(tool, params) };
+  return { note: request.note, title: plain?.title || why, fact: words(facts.find(Boolean)) || null, why, no: noFor(tool), due: by?.due || null, edit: editable(tool, params) };
 }
 
 /** The requests from someone ('spoken' or 'claude') with a card nobody confirmed or cancelled, newest first. */
@@ -116,7 +116,6 @@ const ENDED_OTHERWISE = { partially_completed: 'Partly done. Look at the record.
 function ending(row) {
   if (row.result?.already_true) return row.result.already_true;
   const plain = row.contract?.plain;
-  if (row.result?.asked_again) return 'You asked for something different. Claude made a new card.';
   // His no, or a newer request in its place: the card does not record which.
   if (row.status === 'cancelled') return 'Canceled. Nothing changed.';
   const { success, outcome } = PendingActions.actionReceipt(row);
@@ -135,7 +134,7 @@ async function finished(actorId, now = new Date()) {
     .orderBy('card.updated_at', 'desc').select('card.*', 'task.request');
   // A product picker only led to the card after it.
   return PendingActions.taskSteps(rows).filter((row) => !row.result?.chosen_product_id).filter((row, n) => n < MAX_FINISHED || row.result?.already_true).map((row) => ({
-    id: row.id, title: String(row.contract?.plain?.title || row.summary || '').replace(/\?$/, ''), fact: ending(row), at: row.updated_at, reopens: Boolean(row.result?.already_true),
+    id: row.id, title: String(row.contract?.plain?.title || row.summary || '').replace(/\?$/, ''), fact: row.result?.ended || ending(row), at: row.updated_at, reopens: Boolean(row.result?.already_true),
   }));
 }
 
@@ -162,7 +161,7 @@ async function wantsDifferent(actorId) {
 async function askedAgain(actorId, taskId) {
   await db('ib_pending_actions as card').where({ task_id: taskId, requested_by: String(actorId), status: 'pending' })
     .whereRaw("EXISTS (SELECT 1 FROM ib_tasks AS task WHERE task.id = card.task_id AND task.request->'note' IS NOT NULL)")
-    .update({ status: 'cancelled', result: JSON.stringify({ asked_again: true }), updated_at: db.fn.now() });
+    .update({ status: 'cancelled', result: JSON.stringify({ ended: 'You asked for something different. Claude made a new card.' }), updated_at: db.fn.now() });
 }
 
 /** Puts back a request that cleared itself. It then waits until the owner decides it, whatever the records say. */
