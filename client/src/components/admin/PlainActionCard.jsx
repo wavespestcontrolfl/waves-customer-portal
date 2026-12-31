@@ -122,7 +122,7 @@ const DETAILS = "mt-1 -mb-2 text-[14px]";
 function Details({ plain, asking, noFold, overflow, children }) {
   if (plain.who) return null;
   // Cards made before the server said `more` carry its older signs.
-  const more = plain.more || overflow || plain.lines?.includes(MORE);
+  const more = plain.more || overflow?.length > 0 || plain.lines?.includes(MORE);
   if (noFold) return asking && more ? <div className={`${DETAILS} pt-3`}>{children}</div> : null;
   return (
     <details className={DETAILS}>
