@@ -15,9 +15,10 @@ const db = require('../models/db');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
 const { closeRequestAlertsOnResolve, isOfficeOnly } = require('../services/portal-inbox');
-const { isTechnicianRequest, lockOwnCustomer, technicianServicesCustomer } = require('../services/technician-visit-scope');
+const { isTechnicianRequest, technicianServicesCustomer } = require('../services/technician-visit-scope');
 const { ownRouteOnly } = require('../services/tech-messages');
 const { requestsForTechnician, requestOnRoute } = require('../services/customers/tech-customer-requests');
+const { lockOwnHome } = require('../services/customers/tech-customer-preferences');
 const { requestProperty } = require('../services/service-request-property');
 const AccountMembershipEmail = require('../services/account-membership-email');
 const { convertHeicToJpeg, MAX_HEIC_BYTES } = require('../services/heic-to-jpeg');
@@ -88,9 +89,9 @@ async function officeRequest(req) {
   return db('service_requests').where({ id }).first();
 }
 
-// A technician's save, in the transaction that proves the customer is still on their route.
-const onRoute = (req, customerId, save) => db.transaction(async (trx) => {
-  if (await lockOwnCustomer(trx, req, customerId)) return save(trx);
+// A technician's save, in the transaction that proves the customer, and the home it is about, are still on their route.
+const onRoute = (req, request, save) => db.transaction(async (trx) => {
+  if (await lockOwnHome(trx, req, request.customer_id, requestProperty(request.metadata)?.id)) return save(trx);
   throw Object.assign(new Error('Service request not found'), { statusCode: 404, isOperational: true });
 });
 
@@ -236,7 +237,7 @@ router.patch('/:id', async (req, res, next) => {
       if (statusChanged) updateQuery.where({ status: existing.status });
       return (await updateQuery.update(patch).returning('*'))[0];
     };
-    const updated = ownRouteOnly(req) ? await onRoute(req, existing.customer_id, save) : await save(db);
+    const updated = ownRouteOnly(req) ? await onRoute(req, existing, save) : await save(db);
 
     if (statusChanged && !updated) {
       // Another writer transitioned this request first; surface the current

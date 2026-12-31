@@ -6,6 +6,7 @@
 const db = require('../../models/db');
 const scope = require('../technician-visit-scope');
 const { isOfficeOnly } = require('../portal-inbox');
+const { customerCodeRedactor } = require('../customer-code-redactor');
 const { requestProperty } = require('../service-request-property');
 const { homesOnRoute } = require('./tech-customer-home');
 
@@ -13,16 +14,14 @@ const FIELDS = ['id', 'customerId', 'category', 'subject', 'description', 'urgen
 const TEXTS = ['subject', 'description', 'locationOnProperty'];
 
 async function requestsForTechnician(req, customerId, requests) {
-  const [customer, preferences, homes, officeOnly] = await Promise.all([
-    db('customers').where({ id: customerId }).first(),
-    db('property_preferences').where({ customer_id: customerId }).first(),
-    db('customer_properties').where({ customer_id: customerId }).then((rows) => homesOnRoute(req, customerId, rows)),
+  const [hide, homes, officeOnly] = await Promise.all([
+    customerCodeRedactor(db, customerId),
+    db('customer_properties').where({ customer_id: customerId, active: true }).then((rows) => homesOnRoute(req, customerId, rows)),
     Promise.all(requests.map(({ id }) => isOfficeOnly('request', id))),
   ]);
-  const codes = scope.collectStoredAccessCodes(preferences, customer);
   const theirs = ({ property }) => !property?.id || homes.some((home) => home.id === property.id);
   return requests.filter((request, i) => !officeOnly[i] && theirs(request)).map((request) => Object.fromEntries(FIELDS
-    .map((field) => [field, TEXTS.includes(field) ? scope.redactFreeTextAccessCodes(request[field], codes) : request[field]])));
+    .map((field) => [field, TEXTS.includes(field) ? hide(request[field]) : request[field]])));
 }
 
 // One request by its id, or null when it is not theirs to read or finish.

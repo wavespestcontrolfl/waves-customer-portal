@@ -57,7 +57,7 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
     app.use('/r', require('../routes/admin-requests'));
     app.use('/f/:customerId/documents', require('../routes/admin-customer-documents'));
     app.use('/t', require('../routes/tech-track'));
-    app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
+    app.use((err, _req, res, _next) => res.status(err.isOperational ? err.statusCode : 500).json({ error: err.message })); // as middleware/errors.js
     server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}/c`;
   });
@@ -778,6 +778,11 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       expect((await call(`/../f/${id}/documents/${bond.id}/download-url`)).body.url).toMatch(/^https/);
       expect((await call(`/../f/${id}/documents/${invoiceFile.id}/download-url`)).status).toBe(404);
       expect((await asAdmin(() => list(id))).documents).toHaveLength(2);
+      // A gate code someone wrote in a file's name or note, or an agreement's title.
+      await trx('property_preferences').insert({ customer_id: id, garage_code: '4821' });
+      await trx('customer_documents').where({ id: bond.id }).update({ title: 'Bond, gate 4821', description: 'Use 4821', file_name: 'gate-4821.pdf' });
+      await trx('customer_contracts').where({ id: signed.id }).update({ title: 'Agreement 4821' });
+      expect(JSON.stringify(await list(id))).not.toMatch(/4821/);
     });
 
     test('a colleague\'s client is refused on every route, and adding or removing a file stays with the office', async () => {
@@ -811,6 +816,13 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
         await trx('customer_properties').insert({ customer_id: id, address_line1, is_primary, city: 'Bradenton', state: 'FL', zip: '34205', address_key: `${address_line1}|34205` });
       }
       expect(await list(id)).toMatchObject({ documents: [], agreements: [], withOffice: true });
+      expect([(await email(id, bond.id)).status, sendOne.mock.calls.length]).toEqual([404, 0]);
+      // Their visit at the second home is given away while the email is being sent.
+      const other = await technician();
+      await trx('scheduled_services').insert({ id: randomUUID(), customer_id: id, technician_id: mockStaff.id, scheduled_date: etDateString(new Date()), service_type: 'Lawn Care', status: 'confirmed',
+        service_address_line1: '16 Elsewhere Rd', service_address_city: 'Bradenton', service_address_state: 'FL', service_address_zip: '34205' });
+      expect((await list(id)).documents).toHaveLength(1);
+      require('../models/db').beforeWrite = () => trx('scheduled_services').where({ customer_id: id, service_type: 'Lawn Care' }).update({ technician_id: other.id });
       expect([(await email(id, bond.id)).status, sendOne.mock.calls.length]).toEqual([404, 0]);
     });
   });
@@ -869,6 +881,14 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       const request = await ask(id, { metadata: JSON.stringify({ property: { id: other.id, address: '16 Elsewhere Rd' } }) });
       expect((await read(id)).body.requests).toEqual([]);
       expect((await done(request.id)).status).toBe(404);
+      // Theirs with a visit there, until that visit is given away under the tap.
+      const colleague = await technician();
+      await trx('scheduled_services').insert({ id: randomUUID(), customer_id: id, technician_id: mockStaff.id, scheduled_date: etDateString(new Date()), service_type: 'Lawn Care', status: 'confirmed',
+        service_address_line1: '16 Elsewhere Rd', service_address_city: 'Bradenton', service_address_state: 'FL', service_address_zip: '34205' });
+      expect((await read(id)).body.requests).toHaveLength(1);
+      require('../models/db').beforeWrite = () => trx('scheduled_services').where({ customer_id: id, service_type: 'Lawn Care' }).update({ technician_id: colleague.id });
+      expect((await done(request.id)).status).toBe(404);
+      expect(await status(request.id)).toBe('new');
     });
 
     test('the review mark reads and saves for their own client, and neither save lands once the visit is given away', async () => {
@@ -883,7 +903,7 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       expect((await call(`/${id}/google-review`, 'PUT', { hasLeftGoogleReview: false })).status).toBe(404);
       await trx('scheduled_services').where({ customer_id: id }).update({ technician_id: mockStaff.id });
       giveAway();
-      expect((await done(request.id)).status).not.toBe(200);
+      expect((await done(request.id)).status).toBe(404);
       expect([await status(request.id), (await trx('customers').where({ id }).first()).has_left_google_review]).toEqual(['new', true]);
     });
   });

@@ -4,8 +4,8 @@ const db = require('../models/db');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const featureGates = require('../config/feature-gates');
 const docs = require('../services/customer-documents');
-const { isTechnicianRequest, lockOwnCustomer, ownCustomerOnly } = require('../services/technician-visit-scope');
-const { documentsForTechnician, mayUseFile } = require('../services/customers/tech-customer-documents');
+const { isTechnicianRequest, ownCustomerOnly } = require('../services/technician-visit-scope');
+const { documentsForTechnician, mayUseFile, lockOwnDocuments } = require('../services/customers/tech-customer-documents');
 
 // Customer document uploads and separate dark-gated email delivery. A technician reads, opens and emails the files of a customer
 // on their route (owner 2026-12-30); uploading and removing stay with the office.
@@ -89,7 +89,7 @@ router.post('/:docId/email', ownCustomerOnly, ownFileOnly, async (req, res, next
   try {
     const document = await docs.emailCustomerDocument(req.params.customerId, req.params.docId, {
       expectedEmail: req.body?.expectedEmail, actorName: actorOf(req), adminId: req.technicianId || null,
-      ...(isTechnicianRequest(req) ? { actorType: 'technician', lockCustomer: (trx) => lockOwnCustomer(trx, req, req.params.customerId) } : {}),
+      ...(isTechnicianRequest(req) ? { actorType: 'technician', lockCustomer: (trx) => lockOwnDocuments(trx, req, req.params.customerId) } : {}),
     });
     res.json(isTechnicianRequest(req) ? { ok: true } : { ok: true, document });
   } catch (err) { sendErr(err, res, next); }
