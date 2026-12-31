@@ -128,12 +128,12 @@ async function sendCancel(serviceId, { scope, stamp, waiveFeeFor, ...body }) {
 // This visit's own verdict, and the other job's when its card decides a fee for "both". No label when both buttons agree.
 function FeeNotices({ service, scope, together }) {
   if (!together) return <CancelFeeNotice serviceId={service.id} scope={scope} />;
+  const carriers = together.feeVisitIds;
+  const about = (id, alone) => (carriers.length > 1 && carriers.includes(id) ? jobName(together.jobs.find((job) => job.id === id)) : alone);
   return (
     <>
-      {together.feeVisitIds.filter((id) => id !== service.id).map((id) => (
-        <CancelFeeNotice key={id} serviceId={id} action={together.feeVisitIds.length > 1 ? jobName(together.jobs.find((job) => job.id === id)) : allLabel(together)} />
-      ))}
-      <CancelFeeNotice serviceId={service.id} action={together.feeVisitIds.includes(service.id) ? '' : onlyLabel(together, service.id)} />
+      {carriers.filter((id) => id !== service.id).map((id) => <CancelFeeNotice key={id} serviceId={id} action={about(id, allLabel(together))} />)}
+      <CancelFeeNotice serviceId={service.id} action={about(service.id, carriers.includes(service.id) ? '' : onlyLabel(together, service.id))} />
     </>
   );
 }

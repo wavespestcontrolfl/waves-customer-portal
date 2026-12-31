@@ -276,6 +276,16 @@ postgres('cancelling linked jobs together', () => {
     expect(mockTexts.map((text) => ['Lawn Care', 'Pest Control', 'Mosquito Control'].every((name) => text.body.includes(name)))).toEqual([true]);
   });
 
+  test('jobs cancelled apart: an old request for both is refused, and neither is named in the other\'s text', async () => {
+    const { stamp } = await offer();
+    await sendBoth(lawn, stamp);
+    // As if the second one had been its own cancel, a minute later.
+    await trx('job_status_history').where({ job_id: pest.id, to_status: 'cancelled' }).update({ transitioned_at: new Date(Date.now() + 60000) });
+    expect((await sendBoth(lawn, stamp)).status).toBe(409);
+    await trx('appointment_reminders').where({ scheduled_service_id: pest.id }).del();
+    expect(await require('../services/linked-visits-cancel').cancelledWith([lawn.id])).toEqual([lawn.id]);
+  });
+
   test('sent again with another answer about the fee: refused, and the first answer stands', async () => {
     await feeCard(lawn, 50);
     const { stamp } = await offer();
@@ -344,6 +354,17 @@ postgres('cancelling linked jobs together', () => {
     expect(await sendBoth(lawn, stamp)).toMatchObject({ status: 409, body: { code: 'jobs_changed' } });
     expect((await statuses(lawn))[0]).toBe('confirmed');
     expect([mockTexts, charged()]).toEqual([[], []]);
+  });
+
+  test('contacts change while the jobs are being cancelled: each still gets its own text', async () => {
+    const reminders = require('../services/appointment-reminders');
+    const { stamp } = await offer();
+    let reads = 0;
+    const own = jest.spyOn(reminders, 'cancellationRecipientKey').mockImplementation(async (id) => { reads += 1; return reads > 2 && id === pest.id ? 'tenant' : 'owner'; });
+    await sendBoth(lawn, stamp);
+    own.mockRestore();
+    expect(mockTexts).toHaveLength(2);
+    expect(mockTexts.some((text) => /lawn care/i.test(text.body) && /pest control/i.test(text.body))).toBe(false);
   });
 
   test('one job cannot be cancelled: neither is', async () => {

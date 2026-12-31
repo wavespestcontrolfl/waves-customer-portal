@@ -139,7 +139,7 @@ async function cancelInOneTransaction({ req, id, stamp, waived, groups, day, not
     for (const job of jobs) {
       await transitionJobStatus({
         jobId: job.id, fromStatus: job.status, toStatus: 'cancelled', transitionedBy: req.technicianId, notes, trx,
-        notifyCustomer: notifyCustomer === false ? 'caller_suppress' : 'caller', cancelNoticeToken: tokens.get(job.id), moneySeam: 'caller', // finishEach closes the invoices
+        notifyCustomer: notifyCustomer === false ? 'caller_suppress' : 'caller', cancelNoticeToken: tokens.get(job.id),
       });
     }
     return {
@@ -149,14 +149,22 @@ async function cancelInOneTransaction({ req, id, stamp, waived, groups, day, not
   });
 }
 
-// One text per group. The first problem is the one the window shows.
+// When each job was last cancelled. Jobs cancelled together have the same moment: one transaction wrote them all.
+async function cancelMoments(ids) {
+  const rows = await db('job_status_history').whereIn('job_id', ids).where({ to_status: 'cancelled' }).whereNot({ from_status: 'cancelled' })
+    .groupBy('job_id').select('job_id', db.raw('max(transitioned_at)::text as moment'));
+  return new Map(rows.map((row) => [row.job_id, row.moment]));
+}
+
+// One text per group, read again in case contacts changed meanwhile. The first problem is the one the window shows.
 async function tellCustomer(groups, tokens, sendNotification) {
   const reminders = require('./appointment-reminders');
   const outcomes = [];
-  for (const ids of groups) {
+  const now = (await Promise.all(groups.map((ids) => textGroups(ids.map((id) => ({ id })))))).flat();
+  for (const ids of now) {
     const outcome = {};
     if (ids.length > 1) await reminders.handleSeriesCancellation(ids, ids[0], { sendNotification, claimToken: tokens.get(ids[0]), outcome });
-    else await reminders.handleCancellation(ids[0], { sendNotification, outcome });
+    else await reminders.handleCancellation(ids[0], { sendNotification, claimToken: tokens.get(ids[0]), outcome });
     outcomes.push(outcome);
   }
   return sendNotification ? outcomes.find((o) => o.notificationSent === false) || outcomes[0] : null;
@@ -208,7 +216,8 @@ async function doneBefore(req, id, stamp, waived) {
     .select('id', 'customer_id', 'technician_id', 'cancel_fee_visit_id');
   const whole = rows.length > 1 && rows.length === ids.length && rows.some((r) => same(r.id, id)) && rows.every((r) => same(r.customer_id, rows[0].customer_id));
   if (!whole || !ownsAll(req, rows)) return null;
-  // Put back since, and cancelled again: that was another cancel.
+  // Cancelled apart, or put back since and cancelled again: that was another cancel.
+  if (new Set((await cancelMoments(ids)).values()).size !== 1) return null;
   const { countRestorations } = require('./cancel-generation-fence');
   for (const one of ids) if (await countRestorations(db, one) !== asked.get(one)) return null;
   const waivedThen = (one) => rows.some((r) => same(r.id, one) && r.cancel_fee_visit_id === NO_FEE);
@@ -250,17 +259,16 @@ async function noFeeOn(id, waived) {
   return Boolean(row?.cancel_fee_visit_id) && !same(row.cancel_fee_visit_id, id);
 }
 
-/** `ids` and the jobs cancelled together with them that have no reminder of their own (two at one start share one, on the
- * other), or [] when
+/** `ids` and the jobs cancelled together with them that have no reminder of their own (two at one start share one), or [] when
  * they were not cancelled together. */
 async function cancelledWith(ids) {
-  const [first] = await db('scheduled_services').whereIn('id', ids).whereNotNull('cancel_fee_visit_id').select('customer_id', 'scheduled_date');
-  const starts = db('scheduled_services').whereIn('id', ids).select('window_start');
+  const [first] = await db('scheduled_services').whereIn('id', ids).whereNotNull('cancel_fee_visit_id').select('id', 'customer_id', 'scheduled_date');
   if (!first) return [];
   const others = await db('scheduled_services as s').where({ 's.customer_id': first.customer_id, 's.scheduled_date': first.scheduled_date, 's.status': 'cancelled' })
-    .whereNotNull('s.cancel_fee_visit_id').whereNotIn('s.id', ids).whereIn('s.window_start', starts)
+    .whereNotNull('s.cancel_fee_visit_id').whereNotIn('s.id', ids)
     .whereNotExists(db('appointment_reminders as r').whereRaw('r.scheduled_service_id = s.id')).select('s.id');
-  return [...ids, ...others.map((other) => other.id)];
+  const moments = await cancelMoments([first.id, ...others.map((other) => other.id)]);
+  return [...ids, ...others.map((other) => other.id).filter((one) => moments.get(one) === moments.get(first.id))];
 }
 
 /** What the one text calls these jobs, without any put back since, or null when they were not cancelled together. `namesOf`: a visit's services as the customer reads them. */
