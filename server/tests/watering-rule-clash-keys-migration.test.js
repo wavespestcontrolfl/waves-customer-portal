@@ -63,20 +63,21 @@ describe('clash keys (pure)', () => {
     expect(visit([use('Dylox', DYLOX), use('SpeedZone', SPEEDZONE)], TUE_7PM).noClaim.reason).toBe('water_in_conflict');
   });
 
+  // The hold prints as the next 4 AM (owner 2026-12-30); the deadline still shows which hold gave way.
   // The decision page's examples, through the real target pick, builder and short writer.
   test('Acelepryn Xtra on grubs beside Talak: the label window counts from the application', () => {
     expect(text([use('Acelepryn Xtra', afterOf('Acelepryn Xtra'), ['White grubs']), use('Talak', afterOf('Atticus Talak 7.9 F'))]))
-      .toBe('Let the treatment dry first. Then water about 1/4 inch by Wed 9 AM, even on an off day.');
+      .toBe('Skip lawn watering until Wed 4 AM. Then water about 1/4 inch by Wed 9 AM, even on an off day.');
   });
 
   test('T-Storm 2G beside our own SedgeHammer hold: the hold shortens to its label minimum', () => {
     expect(text([use('T-Storm', afterOf('LESCO T-Storm 2G Fungicide')), use('SedgeHammer', afterOf('Sedgehammer Plus Halosulfuron-Methyl 5% Post Emergent Soluble Herbicide'))]))
-      .toBe('Skip lawn watering until 1 PM today. Then water about 1/4 inch by Wed 9 AM, even on an off day.');
+      .toBe('Skip lawn watering until Wed 4 AM. Then water about 1/4 inch by Wed 9 AM, even on an off day.');
   });
 
   test('T-Storm 2G beside Drive XLR8\'s own best-results hold: the hold goes first, then T-Storm', () => {
     expect(text([use('T-Storm', afterOf('LESCO T-Storm 2G Fungicide')), use('Drive', afterOf('Drive XLR8 Post Emergent Liquid Herbicide'))]))
-      .toBe('Skip lawn watering until Wed 9 AM. Then water about 1/4 inch by Thu 9 AM, even on an off day. Get about 1/2 inch total by Tue, Nov 3 at 8 AM. Rain and regular watering count.');
+      .toBe('Skip lawn watering until Thu 4 AM. Then water about 1/4 inch by Thu 9 AM, even on an off day. Get about 1/2 inch total by Tue, Nov 3 at 8 AM. Rain and regular watering count.');
   });
 
   test('Dylox beside Advion Insect Granule: the bait gives way, and the instruction names both', () => {
@@ -87,7 +88,7 @@ describe('clash keys (pure)', () => {
 
   test('Hydretain beside Talak: the hold first, then the root-zone step within a day', () => {
     expect(text([use('Hydretain', afterOf('Hydretain Liquid')), use('Talak', afterOf('Atticus Talak 7.9 F'))]))
-      .toBe('Skip lawn watering until Wed 9 AM. Then water about 1/4 inch by Thu 9 AM, even on an off day.');
+      .toBe('Skip lawn watering until Thu 4 AM. Then water about 1/4 inch by Thu 9 AM, even on an off day.');
   });
 
   test('Dylox beside Three-Way at 6 PM: the advisory 4 hours end at 9 PM, a full run before midnight', () => {
@@ -107,7 +108,7 @@ describe('clash keys (pure)', () => {
     expect(text([use('Tetrino Insecticide', tetrino, prefill), use('Celsius', CELSIUS)]))
       .toBe(text([use('Tetrino Insecticide', migration.BEFORE['Tetrino Insecticide'], prefill), use('Celsius', CELSIUS)]));
     expect(text([use('Tetrino Insecticide', tetrino, ['White grubs']), use('Celsius', CELSIUS)]))
-      .toBe('Let the treatment dry first. Then water about 1/4 inch by Wed 9 AM, even on an off day.');
+      .toBe('Skip lawn watering until Wed 4 AM. Then water about 1/4 inch by Wed 9 AM, even on an off day.');
   });
 
   test('every v13 program mix reads exactly as before: the ladder only changes clashes the program never makes', () => {

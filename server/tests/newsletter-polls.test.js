@@ -1,7 +1,6 @@
 /**
  * Waves Newsletter polls (owner 2026-11-20: the NL1-NL10 list, "other than
- * that looks good"): the list itself, the every-3rd-issue chooser, where the
- * flagship puts the poll, what a reader and the archive see, and SendGrid's
+ * that looks good"): the list itself, the every-3rd-issue chooser, what a reader and the archive see, and SendGrid's
  * per-reader size cap. The Waves Pest Insider's own list (PI1-PI6, approved
  * the same day) on the same chooser. The sent-issue query
  * (newsletterIssuePolls) runs against real Postgres in
@@ -9,58 +8,21 @@
  */
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ error: jest.fn(), info: jest.fn(), warn: jest.fn() }));
-// For the full weekly draft below: the writer's answer, the lineup rows, and
-// no fact, image or event-history lookups.
-const mockDispatch = jest.fn();
-const mockEventRows = [];
-jest.mock('../services/llm/call', () => ({ dispatchWithFallback: mockDispatch }));
-jest.mock('../services/email-division/fact-register', () => ({
-  factsPromptBlock: jest.fn(async () => ''), findUnverifiedClaims: jest.fn(() => []), listFacts: jest.fn(async () => []),
-}));
-jest.mock('../services/content/image-generator', () => ({
-  generate: jest.fn(async () => { throw new Error('no image calls in tests'); }),
-}));
-jest.mock('../services/event-freshness', () => ({
-  ...jest.requireActual('../services/event-freshness'),
-  isEligibleForFreshDigest: () => true,
-  excludeRoutineRecurringFromQuery: async () => mockEventRows,
-}));
-jest.mock('../services/newsletter-event-selection', () => ({
-  ...jest.requireActual('../services/newsletter-event-selection'),
-  loadSharedYearPool: async () => [],
-  filterRepeatedDateIdentities: async (rows) => rows,
-  filterPreviouslyFeaturedIdentities: async (rows) => rows,
-}));
 
 const db = require('../models/db');
 const {
   NEWSLETTER_POLL_IDS, PEST_INSIDER_POLL_IDS, RETIRED_PEST_INSIDER_POLL_IDS, POLL_ID_MARK, POLL_ISSUE_GAP, QUIZ_TOKEN_PATTERN, getQuiz, isPestInsiderPoll,
-  chooseNewsletterPoll, pollInIssue, hasQuizToken, buildQuizSubstitutions, neutralizeQuizTokens, pollResultLine, recordQuizResponse, newsletterLastPoll,
+  chooseNewsletterPoll, pollInIssue, buildQuizSubstitutions, neutralizeQuizTokens, pollResultLine, recordQuizResponse, newsletterLastPoll,
 } = require('../services/newsletter-quiz');
 const {
-  assembleWeeklyNewsletter, buildFlagshipTextBody, createNewsletterDraft, GREETING_NAME_TOKEN, CITY_TOKEN, GRASS_TYPE_TOKEN,
+  GREETING_NAME_TOKEN, CITY_TOKEN, GRASS_TYPE_TOKEN,
 } = require('../services/newsletter-draft');
-const { buildFeedbackSubstitutions } = require('../services/newsletter-feedback');
+const { buildFeedbackSubstitutions, FEEDBACK_HTML_TOKEN, FEEDBACK_TEXT_TOKEN } = require('../services/newsletter-feedback');
 const { buildEvclickSubstitutions } = require('../services/newsletter-event-clicks');
 const { unsubscribeUrl } = require('../services/sendgrid-mail');
 
 const TOKEN = '11111111-2222-4333-8444-555555555555';
 const [P1, P2, P3] = NEWSLETTER_POLL_IDS;
-
-function draft(eventCount = 4) {
-  return {
-    selectedSubject: 'Local picks',
-    events: Array.from({ length: eventCount }, (_, i) => ({
-      eventId: `a0000000-0000-4000-8000-0000000000${String(i).padStart(2, '0')}`,
-      sourceTitle: `Event ${i + 1}`,
-      startAt: `2026-12-0${3 + (i % 4)}T23:00:00Z`,
-      town: 'Sarasota',
-      why: `Reason ${i + 1}.`,
-      eventUrl: `https://events.example.com/2026/11/a-long-event-page-name-${i}?ref=calendar`,
-    })),
-    signoff: '— The Waves Team',
-  };
-}
 
 describe('Waves Newsletter polls', () => {
   test('the polls are the list the owner approved on 2026-11-20, in his order, with no sales tag and no booking button', () => {
@@ -114,112 +76,9 @@ describe('Waves Newsletter polls', () => {
     expect(pollInIssue(null)).toBeNull();
   });
 
-  test('the flagship carries the poll once, after the events and before the closing line and sign-off, in both parts', async () => {
-    const html = await assembleWeeklyNewsletter(draft(), { pollQuizId: P3 });
-    const text = buildFlagshipTextBody(draft(), { pollQuizId: P3 });
-    const htmlToken = `{{quiz:${P3}}}`;
-    const textToken = `{{quiz-text:${P3}}}`;
-    expect(html.split(htmlToken)).toHaveLength(2);
-    expect(html).toContain('Quick poll');
-    // After the last event, before the "Dates can change" line and the sign-off.
-    expect(html.indexOf('Event 4')).toBeLessThan(html.indexOf(htmlToken));
-    expect(html.indexOf(htmlToken)).toBeLessThan(html.indexOf('Dates can change. Check before you go.'));
-    expect(text.split(textToken)).toHaveLength(2);
-    expect(text.indexOf('Event 4')).toBeLessThan(text.indexOf(textToken));
-    expect(text.indexOf(textToken)).toBeLessThan(text.indexOf('Dates can change. Check before you go.'));
-    expect(text.indexOf(textToken)).toBeLessThan(text.indexOf('— The Waves Team'));
-  });
-
-  test('the weekly draft carries the poll in both parts, even when the writer adds its own plain text', async () => {
-    const eventId = 'b0000000-0000-4000-8000-000000000001';
-    mockEventRows.splice(0, mockEventRows.length, {
-      id: eventId, title: 'Harbor Art Walk', description: 'Local artists along the harbor.',
-      start_at: '2026-12-05T22:00:00Z', end_at: null, venue_name: 'Harbor Park', venue_address: '1 Harbor Way',
-      city: 'Bradenton', event_url: 'https://events.example.com/art-walk', image_url: null, categories: ['arts'],
-      is_free: true, admin_status: 'approved', event_type: 'one_time', recurrence_type: 'none',
-      freshness_status: 'fresh_one_time', times_featured: 0, last_featured_at: null, pulled_at: '2026-11-28T12:00:00Z',
-      price_text: null, family_friendly: true, audience_tags: [], novelty_type: null, region_zone: null,
-      score_breakdown: {}, source_name: 'Synthetic source',
-    });
-    const lineupQuery = {};
-    ['leftJoin', 'select', 'whereIn', 'whereNull', 'whereNotIn', 'orderByRaw']
-      .forEach((m) => { lineupQuery[m] = jest.fn(() => lineupQuery); });
-    db.mockImplementation(() => lineupQuery);
-    mockDispatch.mockResolvedValue({ ok: true, json: {
-      selectedSubject: 'Local picks',
-      weekendPoints: ['Art walk Saturday in Bradenton', 'Harbor views all afternoon', 'Local artists on the water'],
-      events: [{ eventId, why: 'Local artists show their work along the harbor.' }],
-      signoff: '— The Waves Team',
-      textBody: 'WRITER TEXT WITH NO POLL',
-    } });
-    try {
-      const { draft: issue } = await createNewsletterDraft({
-        prompt: 'Weekend events.', eventIds: [eventId], newsletterType: 'local-weekly-fresh-events',
-        issueReference: '2026-12-01T11:00:00Z', persist: false, pollQuizId: P2,
-      });
-      expect(issue.htmlBody.split(`{{quiz:${P2}}}`)).toHaveLength(2);
-      expect(issue.textBody.split(`{{quiz-text:${P2}}}`)).toHaveLength(2);
-      expect(issue.textBody).toContain('Harbor Art Walk');
-      expect(issue.textBody).not.toContain('WRITER TEXT WITH NO POLL');
-    } finally {
-      db.mockReset();
-      mockDispatch.mockReset();
-    }
-  });
-
-  test.each([
-    ['only two weekend points', { weekendPoints: ['One', 'Two'] }, /exactly 3/],
-    ['a blank weekend point', { weekendPoints: ['One', '  ', 'Three'] }, /exactly 3/],
-    ['no weekend points at all', { weekendPoints: undefined }, /exactly 3/],
-    ['a blank sentence for an event', { events: [{ eventId: 'b0000000-0000-4000-8000-000000000001', why: '   ' }] }, /no sentence/],
-    ['a sentence that is only a URL', { events: [{ eventId: 'b0000000-0000-4000-8000-000000000001', why: 'https://spam.example/x' }] }, /no sentence/],
-  ])('the weekly draft is refused before it is saved when the writer gives %s', async (_name, change, message) => {
-    const eventId = 'b0000000-0000-4000-8000-000000000001';
-    mockEventRows.splice(0, mockEventRows.length, {
-      id: eventId, title: 'Harbor Art Walk', description: 'Local artists along the harbor.',
-      start_at: '2026-12-05T22:00:00Z', end_at: null, venue_name: 'Harbor Park', venue_address: '1 Harbor Way',
-      city: 'Bradenton', event_url: 'https://events.example.com/art-walk', image_url: null, categories: ['arts'],
-      is_free: true, admin_status: 'approved', event_type: 'one_time', recurrence_type: 'none',
-      freshness_status: 'fresh_one_time', times_featured: 0, last_featured_at: null, pulled_at: '2026-11-28T12:00:00Z',
-      price_text: null, family_friendly: true, audience_tags: [], novelty_type: null, region_zone: null,
-      score_breakdown: {}, source_name: 'Synthetic source',
-    });
-    const lineupQuery = {};
-    ['leftJoin', 'select', 'whereIn', 'whereNull', 'whereNotIn', 'orderByRaw']
-      .forEach((m) => { lineupQuery[m] = jest.fn(() => lineupQuery); });
-    db.mockImplementation(() => lineupQuery);
-    mockDispatch.mockResolvedValue({ ok: true, json: {
-      selectedSubject: 'Local picks',
-      weekendPoints: ['Art walk Saturday', 'Harbor views', 'Local artists'],
-      events: [{ eventId, why: 'Local artists show their work along the harbor.' }],
-      signoff: '— The Waves Team',
-      ...change,
-    } });
-    try {
-      await expect(createNewsletterDraft({
-        prompt: 'Weekend events.', eventIds: [eventId], newsletterType: 'local-weekly-fresh-events',
-        issueReference: '2026-12-01T11:00:00Z', persist: false,
-      })).rejects.toThrow(message);
-    } finally {
-      db.mockReset();
-      mockDispatch.mockReset();
-    }
-  });
-
-  test.each([
-    ['no poll', undefined],
-    ['a quiz that is not a poll', 'lawn-headache-v1'],
-    ['an unknown id', 'nl-poll-unknown-v1'],
-  ])('the flagship carries no poll for %s', async (_name, pollQuizId) => {
-    const html = await assembleWeeklyNewsletter(draft(), { pollQuizId });
-    const text = buildFlagshipTextBody(draft(), { pollQuizId });
-    expect(hasQuizToken(html) || hasQuizToken(text)).toBe(false);
-    expect(html).not.toContain('Quick poll');
-  });
-
-  test('a reader gets one vote link per answer; with no reader (archive, Monday copy) the poll shows without links or a free-check line', async () => {
-    const html = await assembleWeeklyNewsletter(draft(), { pollQuizId: P1 });
-    const text = buildFlagshipTextBody(draft(), { pollQuizId: P1 });
+  test('a reader gets one vote link per answer; with no reader (archive, Monday copy) the poll shows without links or a free-check line', () => {
+    const html = `<p>Hi</p>{{quiz:${P1}}}<p>Bye</p>`;
+    const text = `Hi\n{{quiz-text:${P1}}}\nBye`;
     const subs = buildQuizSubstitutions(`${html}\n${text}`, { token: TOKEN });
     const votePaths = ['beach', 'park', 'home', 'out-to-eat']
       .map((key) => `/api/public/newsletter/quiz/${TOKEN}/${P1}/${key}`);
@@ -237,18 +96,21 @@ describe('Waves Newsletter polls', () => {
     expect(neutralizeQuizTokens(text)).toContain('Where will you be this weekend? (Beach / Park / Home / Out to eat)');
   });
 
-  test('one reader\'s SendGrid substitutions stay under 10,000 bytes with the largest lineup and any poll', async () => {
+  test('one reader\'s SendGrid substitutions stay under 10,000 bytes with 12 events and any poll', () => {
     // Past 10,000 bytes SendGrid refuses the whole batch (HTTP 400 "Substitutions
     // are limited to 10000 bytes per personalization block"). The map below is
     // the one newsletter-sender.js builds for each reader, plus the
-    // {{unsubscribe_url}} that sendgrid-mail.js sendBatch adds. 12 events is the
-    // autopilot's LINEUP_CAP. Measured 2026-11-20: 7,775 bytes at most.
-    const issue = draft(12);
-    const urlById = new Map(issue.events.map((e) => [e.eventId.toLowerCase(), e.eventUrl]));
+    // {{unsubscribe_url}} that sendgrid-mail.js sendBatch adds.
+    const events = Array.from({ length: 12 }, (_, i) => [
+      `a0000000-0000-4000-8000-0000000000${String(i).padStart(2, '0')}`,
+      `https://events.example.com/2026/11/a-long-event-page-name-${i}?ref=calendar`,
+    ]);
+    const urlById = new Map(events);
     for (const poll of NEWSLETTER_POLL_IDS) {
       const body = [
-        await assembleWeeklyNewsletter(issue, { pollQuizId: poll }),
-        buildFlagshipTextBody(issue, { pollQuizId: poll }),
+        `Hey there${GREETING_NAME_TOKEN}!`,
+        ...events.map(([id]) => `<a href="{{evclick:${id}}}">Details</a>`),
+        `{{quiz:${poll}}} {{quiz-text:${poll}}} ${FEEDBACK_HTML_TOKEN} ${FEEDBACK_TEXT_TOKEN}`,
       ].join('\n');
       const subs = {
         [GREETING_NAME_TOKEN]: ', Alexandria-Josephine',
@@ -260,6 +122,7 @@ describe('Waves Newsletter polls', () => {
         '{{unsubscribe_url}}': unsubscribeUrl(TOKEN),
       };
       expect(Object.keys(subs).filter((k) => k.startsWith('{{quiz'))).toHaveLength(2);
+      expect(Object.keys(subs).filter((k) => k.startsWith('{{evclick'))).toHaveLength(12);
       const bytes = Object.entries(subs)
         .reduce((n, [k, v]) => n + Buffer.byteLength(k) + Buffer.byteLength(String(v)), 0);
       expect(bytes).toBeLessThan(10000);

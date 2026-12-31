@@ -161,7 +161,7 @@ function blockPalette() {
 }
 
 /**
- * Newsletter body palette (newsletter-draft.js). Resolved per call so
+ * Newsletter body palette. Resolved per call so
  * generated newsletter bodies follow the active chrome.
  */
 function newsletterPalette() {

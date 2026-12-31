@@ -27,7 +27,7 @@ function serve(items, refuse = {}, checks = [], board = { questions: [], audits:
     if (name === 'checks') return answer({ needsYou, waiting: [], answered: [], ...more });
     if (name === 'board') return answer(board);
     if (name === 'answer') return answer({ saved: true });
-    if (name === 'done') { needsYou = []; return answer({ done: true }); }
+    if (name === 'done' || name === 'retry') { needsYou = []; return answer({ done: true }); }
     const { pending_action_id: id } = JSON.parse(options.body);
     if (name === 'show-again') return answer({ pendingAction: card('fresh') });
     waiting = waiting.filter((one) => one.id !== id);
@@ -135,7 +135,7 @@ test('every kind has the same row, and each answer opens the next one until none
   expect(await screen.findByRole('dialog', { name: 'Sample agent did not run' })).toBeInTheDocument();
   await press('Done');
   expect(await screen.findByText('All done')).toBeInTheDocument();
-  expect(sent().slice(1)).toEqual([['answer', { key: 'leads:1', answer: 'wrong' }], ['answer', { key: 'missed:one', answer: 'done' }]]);
+  expect(sent().slice(1)).toEqual([['done', { answered_at: null }], ['answer', { key: 'leads:1', answer: 'wrong' }], ['answer', { key: 'missed:one', answer: 'done' }]]);
 });
 
 test('a promise answered with something for him is Done', async () => {
@@ -168,6 +168,40 @@ test('an answer that was not saved stays, and a board that did not load is never
   page();
   expect(await screen.findByText('Audits and questions did not load.')).toBeInTheDocument();
   expect(screen.queryByText('All done')).not.toBeInTheDocument();
+});
+
+const job = { id: 'run-1', job: 'weekly-flaky-tests', what: 'Weekly flaky test fixes', chat: 'Weekly flaky test fixes', due_at: '2027-01-02T18:23:00Z', run_at: '2027-01-02T06:23:00Z', answer: 'Neither Claude account started this job.', answered_at: '2027-01-02T07:00:00Z' };
+test('a job no account started can be tried again', async () => {
+  serve([], {}, [{ ...job, claimed_at: null }]);
+  page();
+  await press(`Review: ${job.what}`);
+  await press('Retry');
+  expect(await screen.findByText('All done')).toBeInTheDocument();
+  expect(fetch.mock.calls.some(([path, options]) => path.endsWith('/admin/agents/checks/run-1/retry') && options.method === 'POST')).toBe(true);
+});
+
+test('a refused Retry says why and leaves both buttons usable', async () => {
+  serve([], { retry: 'That one cannot be tried again now.' }, [{ ...job, claimed_at: null }]);
+  page();
+  await press(`Review: ${job.what}`);
+  await press('Retry');
+  expect(await screen.findByText('That one cannot be tried again now.')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Drop' })).toBeEnabled();
+});
+
+test('a job that started has no Retry, because a second one would do the work twice', async () => {
+  serve([], {}, [{ ...job, claimed_at: '2027-01-02T06:24:00Z' }]);
+  page();
+  await press(`Review: ${job.what}`);
+  expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+});
+
+test('a job that has not started shows when it runs, not when its answer is due', async () => {
+  serve([], {}, [], undefined, { waiting: [{ ...job, answer: null, claimed_at: null }] });
+  page();
+  expect(await screen.findByText(/^Jan 2, 1:23/)).toBeInTheDocument();
 });
 
 test('never says All done while the checks did not load', async () => {

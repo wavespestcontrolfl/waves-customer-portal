@@ -43,7 +43,6 @@ jest.mock('../services/newsletter-event-selection', () => ({
 }));
 
 const { buildDigestPlan } = require('../services/newsletter-autopilot');
-const { resolveIssueReference } = jest.requireActual('../services/newsletter-draft');
 
 describe('newsletter future-issue planning reference', () => {
   beforeEach(() => {
@@ -65,11 +64,5 @@ describe('newsletter future-issue planning reference', () => {
     expect(mockLoadSharedYearPool).toHaveBeenCalledTimes(1);
     expect(mockRepeatedFilter).toHaveBeenCalledWith(mockRows, { reference: plan.startDate, yearPool: [] });
     expect(mockFeaturedFilter).toHaveBeenCalledWith(mockRows, { reference: plan.startDate, yearPool: [] });
-  });
-
-  test('explicit draft issueReference accepts future targets and rejects malformed values', () => {
-    expect(resolveIssueReference('2026-09-01T10:00:00Z').toISOString())
-      .toBe('2026-09-01T10:00:00.000Z');
-    expect(() => resolveIssueReference('not-a-date')).toThrow('issueReference must be a valid date');
   });
 });
