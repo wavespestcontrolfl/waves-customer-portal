@@ -59,7 +59,6 @@ const OFFICE_REQUESTS = [
   'tech/CreateProjectModal.jsx: POST /api/admin/projects/X/send-with-invoice',
   // A page link, not a request, and only for a login that can open it.
   'tech/FastCompleteAssessmentSheet.jsx: ANY /api/admin/estimates',
-  'tech/FastCompleteAssessmentSheet.jsx: ANY /api/admin/photo-assessments/visit/X/photos',
   'tech/FastCompleteAssessmentSheet.jsx: POST /api/admin/photo-assessments/X',
   // The follow-up and review planner: the server offers it to admins only (previewComposerContext).
   'tech/FollowUpVisitCard.jsx: ANY /api/admin/dispatch/X/followup-visit-line',
