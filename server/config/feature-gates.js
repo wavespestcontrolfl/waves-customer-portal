@@ -8,6 +8,7 @@
  * Set these as environment variables on Railway:
  *   GATE_LAWN_ASSESSMENT_CARDS=true (owner 2026-12-24 "ok go", about 15 to 20 cents in paid AI per assessment staff create, dark by default because it spends on paid AI and opens a new customer page: a lawn assessment created in admin or from a visit runs the card analysis [Gemini reads the photos, Claude says what is wrong, code decides what we may promise, fixed checks last] and its report page shows photo cards. Off = today's analysis; any failed step also runs today's analysis. The public form, texted photos and the technician route never use it)
  *   GATE_JUNK_OPEN_LEAD_RINGS=true (owner 2026-12-28 "Yes", about $0/mo, dark by default because an unanswered call can then get the usual missed-call text: a number marked junk that belongs to an open lead rings the office like any other caller; read at call time via junkOpenLeadRingsLive())
+ *   GATE_LINKED_VISITS_TOGETHER=true (owner 2026-12-30 "Yes", $0/mo, dark by default because it changes customer texts and late-cancel fees: cancelling a job that is linked to others that day offers all of them or only this one; all of them = one transaction, one text naming them, one late-cancel fee, the higher one. Off = one job at a time, as before. Read at call time via linkedVisitsTogetherLive(), strict 'true'. Kill = unset.)
  *   GATE_LINKED_JOBS_ONE_INVOICE=true (owner 2026-12-24 "perfect", $0/mo, dark by default because it is the switch for billing a customer's back-to-back same-day jobs on one invoice. On: the Same-day jobs box with the office's Link and Unlink, and a finished linked job waits (no invoice, charge, text or email) until the last one of the day is done; then one invoice, one charge, one text and one email go out. A group still waiting when its day ends goes out only when the office taps Send; the office gets a Billing alert at 7 AM. Off = no box, every close sends its own as before; jobs already waiting still go out. Read at call time via linkedJobsOneInvoiceLive(), strict 'true'. Kill = unset.)
  *   GATE_EMAIL_DRAFT_CLEANUP=true (owner 2026-12-23 "Yes", $0/mo, dark by default because it deletes drafts from Gmail: the nightly retention run deletes a reply draft the email agent wrote once its email was answered or the draft is 30 days old, only when nobody edited it)
  *   GATE_EMAIL_LIKE=true (owner 2026-12-25 "finish the email", $0/mo, dark by default because a tap emails a customer: the thumbs-up on a received email sends its sender one Gmail reaction; strict `=== 'true'`, read at call time by emailLikeLive(). Off = no button and the route refuses; reactions people send still show on their email)
@@ -10845,6 +10846,13 @@ function boardRoadsLive(env = process.env) {
 }
 // GATE_BOARD_ROADS reader, on its own line so gate PRs never conflict.
 module.exports.boardRoadsLive = boardRoadsLive;
+
+// GATE_LINKED_VISITS_TOGETHER read at CALL time (owner 2026-12-30, DARK by default). Strict `=== 'true'`. Changes customer texts and fees.
+function linkedVisitsTogetherLive(env = process.env) {
+  return env.GATE_LINKED_VISITS_TOGETHER === 'true';
+}
+// GATE_LINKED_VISITS_TOGETHER reader, on its own line so gate PRs never conflict.
+module.exports.linkedVisitsTogetherLive = linkedVisitsTogetherLive;
 
 // GATE_LINKED_JOBS_ONE_INVOICE read at CALL time (owner 2026-12-24, DARK by default). Strict `=== 'true'`.
 function linkedJobsOneInvoiceLive(env = process.env) {

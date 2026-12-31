@@ -41,7 +41,7 @@ function sendQuestion({ jobs, left, invoices, total, to, autopay, drafts }) {
   ].filter(Boolean).join('\n\n');
 }
 
-function JobRow({ job, busy, onChange }) {
+function JobRow({ job, apart, busy, onChange }) {
   return (
     <li className="py-3 border-b border-hairline border-zinc-200 flex items-center justify-between gap-3">
       <div className="flex-1 min-w-0">
@@ -49,7 +49,7 @@ function JobRow({ job, busy, onChange }) {
           {[startLabel(job.start), job.title].filter(Boolean).join(' · ')}
         </div>
         <div className="text-ink-secondary break-words" style={{ fontSize: 14, marginTop: 2 }}>
-          {[job.sub, job.ownInvoice || (job.price == null ? 'No price' : usd(job.price))].filter(Boolean).join(' · ')}
+          {[job.sub, job.ownInvoice || (job.price == null ? 'No price' : usd(job.price)), apart && 'Billed separately'].filter(Boolean).join(' · ')}
         </div>
         <div className="flex gap-3">
           {job.done && <Badge density="comfortable">Done</Badge>}
@@ -106,7 +106,10 @@ function Box({ visitId, onChanged, onLinkedJobs }) {
     <section aria-label="Same-day jobs" className="mt-4 rounded-[14px] border border-[var(--border-default)] bg-[var(--surface-primary)] p-4">
       <h3 className="text-zinc-900 font-bold m-0" style={{ fontSize: 20, marginBottom: 4 }}>Same-day jobs</h3>
       <ul className="m-0 p-0 list-none">
-        {box.jobs.map((job) => <JobRow key={job.id} job={job} busy={busy} onChange={change} />)}
+        {box.jobs.map((job) => (
+          // Linked, but not on the invoice other linked jobs share: only the row can say which one.
+          <JobRow key={job.id} job={job} busy={busy} onChange={change} apart={box.count > 1 && job.linked && job.sharesInvoice === false && !job.ownInvoice} />
+        ))}
       </ul>
       {box.visit && (
         <div className="pt-3 flex items-center justify-between gap-3 text-zinc-900 font-bold" style={{ fontSize: 16 }}>

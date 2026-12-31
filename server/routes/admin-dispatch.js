@@ -294,7 +294,8 @@ router.param('serviceId', async (req, res, next, serviceId) => {
       .where('scheduled_services.id', serviceId)
       .first('scheduled_services.id', 'scheduled_services.technician_id', 'scheduled_services.scheduled_date', 'scheduled_services.status');
     if (!row) return res.status(404).json({ error: 'Service not found' });
-    const statusRetry = req.method === 'PUT' && /^\/[^/]+\/status\/?$/.test(req.path);
+    // Sent again after its answer was lost, a cancel finds the visit already cancelled.
+    const statusRetry = /^(PUT \/[^/]+\/status|POST \/[^/]+\/cancel-together)\/?$/.test(`${req.method} ${req.path}`);
     const assigned = statusRetry
       ? String(row.technician_id || '') === String(req.technicianId || '') && dateOnly(row.scheduled_date) >= techAccessCutoff()
       : technicianVisitRowInScope(req, row);
@@ -2803,6 +2804,24 @@ router.get('/:serviceId/card-hold', requireVisitCancel, async (req, res, next) =
     // other caller of this preview gets the answer it always got, and pays for no skip check.
     res.json(req.query.skip === '1' ? { ...preview, skip: await skipPreviewForCancelWindow(req) } : preview);
   } catch (err) { next(err); }
+});
+// The jobs linked with this visit that the cancel window may offer to cancel with it: { together } or { together: null }.
+router.get('/:serviceId/cancel-together', requireVisitCancel, async (req, res, next) => {
+  try {
+    res.json({ together: await require('../services/linked-visits-cancel').cancelOffer(req, req.params.serviceId) });
+  } catch (err) { next(err); }
+});
+// "Cancel both": this visit and the jobs linked with it that day, all or none. Body: { stamp } from the GET, notifyCustomer,
+// waiveFeeFor (the fee visits whose fee is waived), notes. 409 jobs_changed when they are no longer the jobs shown.
+router.post('/:serviceId/cancel-together', requireVisitCancel, async (req, res, next) => {
+  try {
+    const { stamp, notifyCustomer, notes, waiveFeeFor } = req.body || {};
+    const done = await require('../services/linked-visits-cancel').cancelTogether(req, req.params.serviceId, { stamp, notifyCustomer, notes, waiveFeeFor });
+    res.json({ success: true, cancelledCount: done.ids.length, cancelledIds: done.ids, ...done.notice });
+  } catch (err) {
+    if (err.code === 'jobs_changed') return res.status(409).json({ error: err.message, code: err.code });
+    return next(err);
+  }
 });
 // The cancel window's "Skip this visit" choice (visit-skip.js): whether this visit may be skipped, the plan's next
 // visit and, for a lawn plan on rounds, the round the skip drops. Best-effort: a failed check answers null, the

@@ -56,7 +56,8 @@ function useCancelFeeNotice(serviceId, scope) {
   return { code: rule?.code || '', label, tone, text };
 }
 
-export default function CancelFeeNotice({ serviceId, scope = 'this_only' }) {
+// `action`: the button this verdict is about, when the window offers two with different ones.
+export default function CancelFeeNotice({ serviceId, scope = 'this_only', action = '' }) {
   const { code, label, tone, text } = useCancelFeeNotice(serviceId, scope);
   const labelClass = tone === 'charge' ? 'text-alert-fg' : 'text-ink-primary';
   return (
@@ -67,7 +68,7 @@ export default function CancelFeeNotice({ serviceId, scope = 'this_only' }) {
       data-testid="cancel-fee-notice"
       data-rule-code={code}
     >
-      <div className={`text-14 font-semibold ${labelClass}`}>{label}</div>
+      <div className={`text-14 font-semibold ${labelClass}`}>{[action, label].filter(Boolean).join(': ')}</div>
       <p className="m-0 mt-1 text-14 leading-6 text-ink-secondary">{text}</p>
     </div>
   );
