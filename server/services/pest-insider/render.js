@@ -534,6 +534,7 @@ function wrapIssueHtml(issue, { unsubscribeUrl }) {
     body: issue.html_body,
     unsubscribeUrl,
     preheader: escapeHtml(issue.preview),
+    newsletterType: PEST_INSIDER_TYPE,
     darkAwareBody: bodyIsDarkAware(issue.html_body),
   });
 }
