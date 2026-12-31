@@ -27,7 +27,7 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "DvumpRAGL6XvEdB62WKY5wpsU46OCRV8TcA2_y3WE60",
+      "reviewedFingerprint": "O5bBxx8U5aLo3LFnun6JRphXbyLDI1yzXWBGUexAzBk",
       "evidence": [
         "client/src/components/schedule/MobileAppointmentDetailSheet.cancel-scope.test.jsx",
         "client/src/components/schedule/ScheduleCustomerSidebar.test.jsx"
