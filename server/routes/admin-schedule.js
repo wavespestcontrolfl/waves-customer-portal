@@ -1888,7 +1888,7 @@ async function attachPrepaidYearEnds(rows) {
 async function attachLinkedJobs(rows) {
   try {
     const linked = await require('../services/linked-day-jobs').linkedVisitIds(db, rows.map((row) => dateOnlyString(row.scheduledDate)));
-    for (const row of rows) if (linked.has(String(row.id))) row.linkedJobs = true;
+    for (const row of rows) if (linked.has(String(row.id))) Object.assign(row, { linkedJobs: true, linkedVisit: linked.get(String(row.id)) });
   } catch (err) { logger.warn(`[admin-schedule] linked jobs read failed (${err.code || err.name || 'error'})`); }
 }
 

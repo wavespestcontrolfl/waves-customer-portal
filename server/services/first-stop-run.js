@@ -77,7 +77,7 @@ function blockAround(rows, visitId) {
 function blockWithLinks(rows, visitId, found) {
   const own = blockAround(rows, visitId);
   if (!found) return own;
-  const leftOut = new Set(found.jobs.filter((j) => j.unlinked || (j.choice === false && !j.billsAlone)).map((j) => String(j.id)));
+  const leftOut = new Set(found.jobs.filter((j) => j.unlinked).map((j) => String(j.id)));
   if (leftOut.has(String(visitId))) return own.filter((r) => String(r.id) === String(visitId));
   const linked = rows.filter((r) => found.linked.has(String(r.id)));
   const joined = own.some((r) => linked.includes(r)) ? [...own, ...linked.flatMap((r) => blockAround(rows, r.id))] : own;

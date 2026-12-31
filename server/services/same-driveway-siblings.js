@@ -150,16 +150,13 @@ async function openSiblings(conn, primaryRow, statuses, { linkedOnly = false, ne
   const enRoute = statuses === EN_ROUTE_OPEN_STATUSES;
   const open = rows.filter((row) => String(row.id) !== String(primaryRow.id) && statuses.includes(row.status));
   if (!open.length) return [];
-  const bucket = bucketSiblingsOf(primaryRow, rows, statuses);
-  const near = () => notUnlinked(conn, primaryRow, bucket);
+  const near = () => notUnlinked(conn, primaryRow, bucketSiblingsOf(primaryRow, rows, statuses));
   try {
     const together = linkedOnly && enRoute ? [] : await sameVisit(conn, primaryRow, open, near);
     if (!enRoute) return together;
     const linkedIds = await require('./linked-day-arrival').linkedIdsToWatch(conn, primaryRow.technician_id, primaryRow.id);
-    // Linked, and not only by being close by: its own En route may still have somebody to text.
-    const asked = open.filter((row) => linkedIds.includes(row.id) || (together.includes(row) && !bucket.includes(row)));
-    const goes = asked.length ? await quietEnRoute(conn, primaryRow, asked, needsProof) : asked;
-    return open.filter((row) => (asked.includes(row) ? goes : together).includes(row));
+    const asked = open.filter((row) => linkedIds.includes(row.id) || together.includes(row));
+    return asked.length ? await quietEnRoute(conn, primaryRow, asked, needsProof) : asked;
   } catch (err) {
     logger.warn(`[same-driveway] linked jobs unreadable for ${primaryRow.id}: ${err.message}`);
     return enRoute || linkedOnly ? [] : near();

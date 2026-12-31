@@ -219,11 +219,14 @@ async function loadDays(conn, days, customerId = null) {
   return shared.map((jobs) => dayFrom(jobs, rows.filter((r) => r.day === jobs[0].day && !same(r.customer_id, jobs[0].customer_id))));
 }
 
-/** The ids among a schedule feed's rows that carry the small "Linked" tag, today and later. */
+/** The jobs among a schedule feed's rows that carry the small "Linked" tag, today and later: id -> its visit, or null (one invoice only). */
 async function linkedVisitIds(conn, days) {
-  if (!live() || !days.length) return new Set();
+  if (!live() || !days.length) return new Map();
   const found = await loadDays(conn, [...new Set(days)].filter((day) => day >= etDateString()));
-  return new Set(found.flatMap((d) => [d.linked, ...d.visits].flatMap((ids) => [...ids])));
+  return new Map(found.flatMap((d) => [
+    ...[...d.linked].map((id) => [id, null]),
+    ...d.visits.flatMap((visit) => [...visit].map((id) => [id, [...visit].sort()[0]])),
+  ]));
 }
 
 // What the job adds to the bill: the net amount after a recorded prepayment, 0 for a free or paid one, null with no price on file.
@@ -384,7 +387,8 @@ function visitAfter(found, { visitId, jobId, invoice }) {
   return new Set(joined.flatMap((id) => [...(visitWith(found, id) || [id])]));
 }
 
-// Every job's answers after the office's tap: [{ id, linked, unlinked, visit_group }]. What the tap does not touch stays as it was.
+// The jobs the office's tap answers for: [{ id, linked, unlinked, visit_group, billed }]. `billed`: the tap also settled its
+// place on the invoice. A job the tap does not touch is not here: its saved answer, and when it was given, stay as they are.
 function answersAfter(found, tap) {
   const { jobId, linked } = tap;
   const linkable = found.jobs.filter((j) => !j.ownInvoice).map((j) => String(j.id));
@@ -394,11 +398,13 @@ function answersAfter(found, tap) {
   const group = randomUUID();
   return found.jobs.map((job) => {
     const id = String(job.id);
-    if (id === jobId && !linked) return { id, linked: false, unlinked: true, visit_group: null };
+    if (id === jobId && !linked) return { id, linked: false, unlinked: true, visit_group: null, billed: true };
+    const joins = visit.has(id);
+    const billed = Boolean(invoice) && linkable.includes(id);
+    if (!billed && !joins) return null;
     // Linked again: an earlier Unlink is over.
-    const before = visit.has(id) && job.choice === false ? null : job.choice;
-    return { id, linked: invoice && linkable.includes(id) ? invoice.has(id) : before, unlinked: job.unlinked === true && !visit.has(id), visit_group: visit.has(id) ? group : job.visit_group };
-  }).filter((job) => job.linked !== null || job.unlinked || job.visit_group);
+    return { id, linked: billed ? invoice.has(id) : null, unlinked: job.unlinked === true && !joins, visit_group: joins ? group : job.visit_group, billed: billed || job.unlinked === true };
+  }).filter(Boolean);
 }
 
 /** Links, unlinks and releases of one customer's day take turns. */
@@ -433,8 +439,12 @@ async function setLink(req, visitId, { jobId, linked, stamp }, conn = db) {
     if (!job || !canChange(found, job, tap.visitId)) throw refuse(409, 'not_linkable', CHANGED);
     // One moment for the whole tap: it is how linked-visit.js knows, after a move, which answers were given together.
     const said = { service_date: found.day, chosen_by: req.technicianId || null, chosen_at: new Date() };
-    await trx('linked_day_choices').insert(answersAfter(found, tap).map(({ id, ...answers }) => ({ scheduled_service_id: id, ...answers, ...said })))
-      .onConflict('scheduled_service_id').merge();
+    const answers = answersAfter(found, tap);
+    const save = (billed) => answers.filter((job) => job.billed === billed)
+      .map(({ id, linked: onInvoice, unlinked, visit_group }) => ({ scheduled_service_id: id, linked: onInvoice, unlinked, visit_group, ...said }));
+    const insert = (rows, columns) => rows.length && trx('linked_day_choices').insert(rows).onConflict('scheduled_service_id').merge(columns);
+    await insert(save(true));
+    await insert(save(false), ['unlinked', 'visit_group']);
   });
 }
 

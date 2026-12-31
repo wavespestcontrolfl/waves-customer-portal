@@ -643,7 +643,7 @@ postgres('Quick Move moves one customer\'s whole day with one text (real Postgre
   test.each([['one-time visits', false], ['plan visits', true]])('a stop the office unlinks in the meantime stays, and is not in the text: %s', async (_name, plans) => {
     const f = await fixture();
     if (plans) await planFor(f, f.stops);
-    afterFirstMove(f, () => db('linked_day_choices').insert({ scheduled_service_id: f.stops[1].id, service_date: today, linked: false }));
+    afterFirstMove(f, () => db('linked_day_choices').insert({ scheduled_service_id: f.stops[1].id, service_date: today, linked: false, unlinked: true }));
     const { json } = await move(f, f.stops[0], body(f.stops, day(4), '09:00'));
     expect(await slots(f.stops)).toEqual([`${day(4)} 09:00`, `${today} 10:00`, `${today} 12:00`]);
     expect(json).toMatchObject({ movedCount: 1, failedCount: 2 });
@@ -781,10 +781,18 @@ postgres('Quick Move moves one customer\'s whole day with one text (real Postgre
   test('a job the office unlinked stays also when it bills on its own', async () => {
     const f = await fixture();
     const left = await payerVisit(f, today);
-    await db('linked_day_choices').insert({ scheduled_service_id: left.id, service_date: today, linked: false });
+    await db('linked_day_choices').insert({ scheduled_service_id: left.id, service_date: today, linked: false, unlinked: true });
     const [found] = await require('../services/linked-day-jobs').loadDays(db, [today], f.customerId);
     expect(found.jobs.find((job) => job.id === left.id)).toMatchObject({ choice: false, billsAlone: expect.any(String) });
     expect((await offered(f, f.stops[0])).stops.map((s) => s.id)).toEqual(f.stops.map((v) => v.id));
+  });
+
+  test('a job left off the invoice, but not unlinked, moves with the day', async () => {
+    const f = await fixture();
+    await db('linked_day_choices').insert({ scheduled_service_id: f.stops[1].id, service_date: today, linked: false });
+    expect((await offered(f, f.stops[0])).stops.map((s) => s.id)).toEqual(f.stops.map((v) => v.id));
+    await move(f, f.stops[0], body(f.stops, day(4), '09:00'));
+    expect((await slots(f.stops)).every((slot) => slot.startsWith(day(4)))).toBe(true);
   });
 
   test('only some stops moved: those are still linked on the new day, and so are the ones that stayed', async () => {

@@ -59,7 +59,7 @@ const notStarted = (v) => (!v.status || ['pending', 'confirmed'].includes(v.stat
 // The jobs of one day the office unlinked, also one that bills on its own anyway.
 async function unlinkedJobs(conn, customerId, day) {
   const found = await require('./first-stop-run').linkedDay(conn, customerId, day);
-  return new Set((found?.jobs || []).filter((job) => job.choice === false).map((job) => String(job.id)));
+  return new Set((found?.jobs || []).filter((job) => job.unlinked).map((job) => String(job.id)));
 }
 
 // May this caller move every one of these stops? The office may; a technician only their own, plans included.
@@ -207,7 +207,7 @@ function movingOrder(stops, landings, isSameDay) {
 // setLink (linked-day-jobs.js) holds that one while its insert waits for the visit's row.
 async function unlinkedSince(trx, row) {
   if (!require('./linked-day-jobs').linkedJobsLive()) return false;
-  return Boolean(await trx('linked_day_choices').where({ scheduled_service_id: row.id, service_date: dateOnlyString(row.scheduled_date), linked: false }).first('linked'));
+  return Boolean(await trx('linked_day_choices').where({ scheduled_service_id: row.id, unlinked: true }).first('unlinked'));
 }
 
 // Does the visit still go to the address the sheet named? The property or the customer may hold it.

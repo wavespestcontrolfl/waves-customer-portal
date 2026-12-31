@@ -492,6 +492,23 @@ describeOrSkip('the Same-day jobs box', () => {
       expect(await visits()).toEqual([[ids.c, e].sort()]);
     });
 
+    test('an Unlink of another job keeps the answer of one whose partner is still on another day', async () => {
+      await pair('per_visit');
+      const [payer] = await db('payers').insert({ display_name: 'Synthetic Payer' }).returning('id');
+      await move(ids.c, { payer_id: payer.id, scheduled_date: day(1) });
+      expect(onInvoice((await link('office', ids.b, true)).body.box)).toBe('ab');
+      await move(ids.a, { scheduled_date: day(1) });
+      expect(together(await box())).toBe('ac');
+      const saved = () => db('linked_day_choices').where({ scheduled_service_id: ids.a }).first();
+      const before = await saved();
+      expect(together((await link('office', ids.c, false)).body.box)).toBe('');
+      expect(await saved()).toEqual(before);
+      await move(ids.b, { scheduled_date: day(1) });
+      expect(onInvoice(await box())).toBe('ab');
+      await move(ids.c, { payer_id: null });
+      await db('payers').where({ id: payer.id }).del();
+    });
+
     test('a finished job that went out has no button; the open one can still be unlinked; a technician has none', async () => {
       await pair('annual_prepay');
       await move(ids.a, { status: 'completed' });

@@ -716,9 +716,9 @@ postgres('one text for a run of homes', () => {
           expect(await states(rows)).toEqual(['on_property', 'scheduled']);
         });
 
-        test('linked by hand hours apart: the On the way leaves the one with its own on-site contact, the arrival marks both', async () => {
-          const rows = await prepaid('15:00');
-          await mockPg('linked_day_choices').insert(rows.map((r) => ({ scheduled_service_id: r.id, service_date: TODAY, visit_group: rows[0].id })));
+        test.each([['an hour apart', '09:00'], ['linked by hand, hours apart', '15:00']])('%s: the On the way leaves the one with its own on-site contact, the arrival marks both', async (_, start) => {
+          const rows = await prepaid(start);
+          if (start === '15:00') await mockPg('linked_day_choices').insert(rows.map((r) => ({ scheduled_service_id: r.id, service_date: TODAY, visit_group: rows[0].id })));
           await onSiteContact(rows[1], BOB);
           await withGates(['GATE_CALL_GIVEN_VISIT_TEXTS', 'GATE_ONSITE_CONTACT_AUTO_TEXTS'], () => tapBoth(rows));
           expect(await states(rows)).toEqual(['en_route', 'scheduled']);
