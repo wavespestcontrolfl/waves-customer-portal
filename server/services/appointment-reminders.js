@@ -801,20 +801,17 @@ async function bouncedServiceLabel(meta, row) {
   return together ? `visit for ${together}` : smsServiceLabelStored(row.service_type);
 }
 
-// A bounced moved text that stood for several linked jobs (linked-visits-move.js): the email names those still where it said, and
-// their first arrival. Null for a text about one job, or when only one is left there.
-async function bouncedMovedTogether(meta) {
-  const slot = (member) => Number(member.rendered_slot_ms ?? member.guard_slot_ms);
-  const members = meta.digest_members || [];
-  if (members.length < 2) return null;
-  const rows = await db('appointment_reminders').whereIn('scheduled_service_id', members.map((m) => m.scheduled_service_id)).where({ cancelled: false }).select('scheduled_service_id', 'appointment_time');
-  const still = members.filter((m) => rows.some((r) => r.scheduled_service_id === m.scheduled_service_id && new Date(r.appointment_time).getTime() === slot(m)));
-  if (still.length < 2) return null;
-  const several = still.some((m) => slot(m) !== slot(still[0]));
-  return {
-    serviceLabel: await require('./linked-visits-move').labelOf(still.map((m) => m.scheduled_service_id)),
-    windowOr: (own) => (several ? own.replace(/^between (.+) and (.+)$/, 'first arrival $1-$2') : own),
-  };
+// A bounced moved text that stood for several linked jobs (linked-visits-move.js): each job gets its own email, by what the text
+// said about it, checked on its own: its home, its hour, moved again since. False for a text about one job.
+async function emailEachBouncedJob({ kind, audit, customerId }) {
+  const { digest_members: members = [], digest_service_ids: _ids, linked_scheduled_service_ids: _linked, ...meta } = audit.metadata || {};
+  if (kind !== 'rescheduled' || members.length < 2) return false;
+  const { PROMISE_META_KEYS } = require('./time-promise');
+  for (const key of [...PROMISE_META_KEYS, 'rendered_slot_ms', 'move_notice_slot_ms']) delete meta[key];
+  for (const member of members) {
+    await deliverBouncedMoveNoticeEmail({ kind, audit: { ...audit, metadata: { ...meta, ...member } }, customerId, scheduledServiceId: member.scheduled_service_id });
+  }
+  return true;
 }
 
 async function deliverBouncedMoveNoticeEmail({ kind, audit, customerId, scheduledServiceId }) {
@@ -842,12 +839,10 @@ async function deliverBouncedMoveNoticeEmail({ kind, audit, customerId, schedule
     dayOnly = verdict === 'day';
   }
   const windowUnknown = meta.window_unknown === true && !dayText;
-  const together = kind === 'rescheduled' ? await bouncedMovedTogether(meta) : null;
-  const arrivalWindow = rescheduleWindowPhrase({ windowless: windowUnknown }, apptTime);
   await deliverMoveNoticeEmail({
     kind, customerId, scheduledServiceId, apptTime,
-    serviceLabel: together?.serviceLabel || await bouncedServiceLabel(meta, row),
-    arrivalWindow: together ? together.windowOr(arrivalWindow) : arrivalWindow,
+    serviceLabel: await bouncedServiceLabel(meta, row),
+    arrivalWindow: windowUnknown ? require('../utils/sms-time-format').UNKNOWN_ARRIVAL_WINDOW : formatArrivalWindow(apptTime),
     windowUnknown,
     notificationEventKey: meta.notificationEventKey,
     noticeAt: meta.move_notice_at || audit.created_at,
@@ -6102,7 +6097,7 @@ const AppointmentReminders = {
       // A reschedule or cancellation text (GATE_MOVE_NOTICE_EMAIL): its own
       // email, built from the bounced text (deliverBouncedMoveNoticeEmail).
       if (Object.hasOwn(MOVE_NOTICE_SENDERS, kind)) {
-        await deliverBouncedMoveNoticeEmail({ kind, audit, customerId, scheduledServiceId });
+        if (!await emailEachBouncedJob({ kind, audit, customerId })) await deliverBouncedMoveNoticeEmail({ kind, audit, customerId, scheduledServiceId });
         return;
       }
 

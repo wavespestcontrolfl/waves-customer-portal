@@ -117,6 +117,7 @@ async function labelOf(ids) {
   const rows = await db('scheduled_services as s').leftJoin('appointment_reminders as r', 'r.scheduled_service_id', 's.id').whereIn('s.id', ids)
     .orderBy(['s.window_start', 's.id']).select('s.id', db.raw('coalesce(r.service_type, s.service_type) as name'));
   const names = [...new Set(rows.map((row) => smsServiceLabelStored(row.name)).filter(Boolean))];
+  if (ids.length === 1) return names[0] || 'service';
   if (names.length < 2) return `${ids.length} ${names[0] || 'service'} visits`;
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
@@ -134,7 +135,7 @@ async function tellCustomer(plans, date) {
   try {
     for (const ids of await textGroups(plans.map(({ job }) => job), ['appointment_rescheduled', 'appointment_confirmation'])) {
       const [lead, ...others] = plans.filter(({ job }) => ids.includes(job.id)).sort((a, b) => a.window.start.localeCompare(b.window.start));
-      const together = others.length ? { label: await labelOf(ids), others: others.map(({ job, window }) => ({ id: job.id, start: window.start })) } : undefined;
+      const together = others.length ? { label: await labelOf(ids), others: await Promise.all(others.map(async ({ job, window }) => ({ id: job.id, start: window.start, label: await labelOf([job.id]) }))) } : undefined;
       const outcome = await sendRescheduleNoticeForVisit(lead.job.id, date, lead.window.start, {
         previousDate: dateOnlyString(lead.job.scheduled_date), customerAskedTime: lead.plan.customerAskedTime, together,
       });
@@ -181,4 +182,4 @@ async function moveTogether(req, id, { stamp, newDate, newWindow, notifyCustomer
   };
 }
 
-module.exports = { moveOffer, moveTogether, labelOf };
+module.exports = { moveOffer, moveTogether };

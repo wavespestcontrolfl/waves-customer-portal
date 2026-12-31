@@ -1364,7 +1364,7 @@ async function promisedVisitIds(conn, { now }) {
   const [notices, emails, calls, appliedMoves, bookings, messages, digestNotices] = await Promise.all([
     conn('messaging_audit_log')
       .whereRaw("(metadata->>'rendered_slot_ms')::bigint BETWEEN ? AND ?", [windowFrom, windowTo])
-      .select('appointment_id', conn.raw("metadata->>'scheduled_service_id' as meta_visit_id")),
+      .select('appointment_id', conn.raw("metadata->>'scheduled_service_id' as meta_visit_id"), conn.raw("metadata->'digest_members' as digest_members")),
     conn('customer_interactions').where('interaction_type', 'email_outbound')
       .whereRaw("(metadata->>'rendered_slot_ms')::bigint BETWEEN ? AND ?", [windowFrom, windowTo])
       .select(conn.raw("metadata->>'scheduled_service_id' as meta_visit_id")),
@@ -1413,7 +1413,8 @@ async function promisedVisitIds(conn, { now }) {
   ]);
   return [...new Set([
     ...notices.flatMap((r) => [r.appointment_id, r.meta_visit_id]),
-    ...(digestNotices || []).flatMap((r) => (Array.isArray(r.digest_members)
+    // The first list too: linked jobs moved together to one hour, whenever that was told.
+    ...[...notices, ...(digestNotices || [])].flatMap((r) => (Array.isArray(r.digest_members)
       ? r.digest_members
         .filter((m) => m && m.rendered_slot_ms != null && Number(m.rendered_slot_ms) >= windowFrom && Number(m.rendered_slot_ms) <= windowTo)
         .map((m) => m.scheduled_service_id)

@@ -1941,16 +1941,18 @@ async function rescheduleTextNotSentError(noticeOutcome, emailArgs) {
 // supersedes every member's own promise from copy about one service — without
 // it, each sibling kept its pre-move window and could raise a false alert
 // against it (codex P1, PR #4403 round 26).
-// The other linked jobs one moved text stands for (services/linked-visits-move.js): `together` = { label, others: [{ id, start }] }.
+// The other linked jobs one moved text stands for (services/linked-visits-move.js): `together` = { label, others: [{ id, start, label }] }.
 // Each job's reminder closes with the text, or is armed again when it did not go out.
 async function linkedNotice(together, dateStr, leadStart) {
   const jobs = together?.others || [];
   const { captureReminderGuards, rearmRescheduleReminderWindows } = require('./admin-dispatch');
   const landsAt = (job) => parseETDateTime(`${dateStr}T${job.start}`);
-  const found = jobs.length ? await captureReminderGuards(jobs.map((job) => job.id)) : [];
   // Only a reminder still at this move's own landing: a newer move's is not this text's to close or to arm.
-  const guards = Array.isArray(found) ? found.filter((guard) => jobs.some((job) => job.id === guard.scheduledServiceId && landsAt(job).getTime() === new Date(guard.appointmentTime).getTime())) : found;
+  const atLanding = (list, landings) => (Array.isArray(list) ? list.filter((guard) => landings.some((at) => at.getTime() === new Date(guard.appointmentTime).getTime())) : list);
+  const guards = jobs.length ? atLanding(await captureReminderGuards(jobs.map((job) => job.id)), jobs.map(landsAt)) : [];
+  const fallback = (list) => list.map((job) => ({ scheduledServiceId: job.id, appointmentTime: landsAt(job) }));
   return {
+    leadGuards: (list) => (jobs.length ? atLanding(list, [landsAt({ start: leadStart })]) : list),
     labelOr: (own) => together?.label || own,
     // Several starts: the reminders' words for several visits (reminder-day.js), so nobody reads one window as all of them.
     windowOr: (own) => (jobs.some((job) => job.start !== leadStart) ? own.replace(/^between (.+) and (.+)$/, 'first arrival $1-$2') : own),
@@ -1971,13 +1973,18 @@ async function linkedNotice(together, dateStr, leadStart) {
     },
     // One that starts after the lead's two-hour window still gets its own reminder: this text did not give its hour.
     close: async () => {
-      if (!Array.isArray(guards)) return;
-      const covered = (id) => landsAt(jobs.find((job) => job.id === id)) - landsAt({ start: leadStart }) < 2 * 60 * 60 * 1000;
-      for (const guard of guards.filter((one) => covered(one.scheduledServiceId))) await require('../services/appointment-reminders').markRescheduleNoticeSent(guard.scheduledServiceId, { guardsByServiceId: { [guard.scheduledServiceId]: guard } });
-      await rearmRescheduleReminderWindows(guards.filter((one) => !covered(one.scheduledServiceId)));
+      const later = jobs.filter((job) => landsAt(job) - landsAt({ start: leadStart }) >= 2 * 60 * 60 * 1000);
+      const own = (guard) => later.some((job) => job.id === guard.scheduledServiceId);
+      const read = Array.isArray(guards);
+      for (const guard of read ? guards.filter((one) => !own(one)) : []) await require('../services/appointment-reminders').markRescheduleNoticeSent(guard.scheduledServiceId, { guardsByServiceId: { [guard.scheduledServiceId]: guard } });
+      if (later.length) await rearmRescheduleReminderWindows(read ? guards.filter(own) : guards, fallback(later));
     },
     rearm: async () => {
-      if (jobs.length) await rearmRescheduleReminderWindows(guards, jobs.map((job) => ({ scheduledServiceId: job.id, appointmentTime: landsAt(job) })));
+      if (jobs.length) await rearmRescheduleReminderWindows(guards, fallback(jobs));
+    },
+    // No text reached anyone: each other job gets its own moved email, with its own home and hour.
+    emailEach: async (send) => {
+      for (const job of jobs) await send(job.id, landsAt(job), job.label, job.start);
     },
   };
 }
@@ -2008,8 +2015,8 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
   // Snapshot the just-synced reminder state BEFORE the send — the failure
   // re-arm and the success mark below both guard on it so neither can stomp
   // a newer reschedule that lands during a slow send.
-  const guards = await captureReminderGuards(serviceId);
   const others = await linkedNotice(options.together, dateStr, start);
+  const guards = others.leadGuards(await captureReminderGuards(serviceId));
   const TERMINAL_FOR_NOTICE = ['cancelled', 'completed', 'skipped', 'no_show'];
   let sent = false;
   let error = null;
@@ -2052,7 +2059,8 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
         .where({ scheduled_service_id: serviceId })
         .first('service_type')
         .catch(() => null);
-      const serviceLabel = others.labelOr(AppointmentReminders.smsServiceLabelStored(reminderRow?.service_type || svc.service_type) || 'service');
+      const ownLabel = AppointmentReminders.smsServiceLabelStored(reminderRow?.service_type || svc.service_type) || 'service';
+      const serviceLabel = others.labelOr(ownLabel);
       // GATE_DAY_ONLY_PROMISE part B2: a move to another date more than 24.25 h out promises only the new day, unless the
       // office marked "customer asked for this time" (options.customerAskedTime).
       const dayMove = require('../services/day-only-move-notice');
@@ -2121,11 +2129,13 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
         },
       });
       if (!sent) {
-        error = await rescheduleTextNotSentError(noticeOutcome, {
-          kind: 'rescheduled', customerId: customer.id, scheduledServiceId: serviceId, apptTime, serviceLabel,
-          arrivalWindow: others.windowOr(spokenArrivalWindow(start)), notificationEventKey: stopWide.notificationEventKey, noticeAt, sendOutcome: noticeOutcome,
+        const notSent = (id, at, label, from) => rescheduleTextNotSentError(noticeOutcome, {
+          kind: 'rescheduled', customerId: customer.id, scheduledServiceId: id, apptTime: at, serviceLabel: label,
+          arrivalWindow: spokenArrivalWindow(from), notificationEventKey: stopWide.notificationEventKey, noticeAt, sendOutcome: noticeOutcome,
           ...dayMove.dayOnlyArg(dayState),
         });
+        error = await notSent(serviceId, apptTime, ownLabel, start);
+        await others.emailEach(notSent);
       }
     }
   } catch (e) {

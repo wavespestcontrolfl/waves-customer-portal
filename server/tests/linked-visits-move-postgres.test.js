@@ -239,22 +239,54 @@ postgres('moving linked jobs together', () => {
     expect(mockTexts[0].body).not.toMatch(/first arrival/);
   });
 
-  test('a text that bounces later is followed by an email naming the jobs still there', async () => {
-    process.env.GATE_MOVE_NOTICE_EMAIL = 'true';
-    const email = jest.spyOn(require('../services/appointment-email'), 'sendAppointmentRescheduledEmail').mockResolvedValue({ ok: true });
-    const bounced = async () => {
+  describe('when the text reaches nobody', () => {
+    let email;
+    beforeEach(() => {
+      process.env.GATE_MOVE_NOTICE_EMAIL = 'true';
+      email = jest.spyOn(require('../services/appointment-email'), 'sendAppointmentRescheduledEmail').mockResolvedValue({ ok: true });
+    });
+    afterEach(() => { email.mockRestore(); delete process.env.GATE_MOVE_NOTICE_EMAIL; });
+    const emailed = () => email.mock.calls.splice(0).map(([sent]) => [sent.scheduledServiceId, sent.serviceLabel, sent.dayOnly ? 'the day' : sent.arrivalWindow]);
+    const bounce = async () => {
       const { purpose, metadata } = mockTexts[mockTexts.length - 1];
       const sid = `SM${randomUUID()}`;
       await trx('messaging_audit_log').insert({ provider_message_id: sid, customer_id: customerId, appointment_id: metadata.scheduled_service_id, purpose, channel: 'sms', audience: 'customer', to_hash: 'x', to_last4: '0124', body_hash: 'x', metadata: JSON.stringify({ ...metadata, original_message_type: 'appointment_rescheduled' }), created_at: new Date() });
       await require('../services/appointment-reminders').handleUndeliveredSms({ sid, status: 'undelivered', errorCode: '30003', to: '+19415550124' });
-      return email.mock.calls[email.mock.calls.length - 1]?.[0];
     };
-    await moveBoth({ newDate: day });
-    expect(await bounced()).toMatchObject({ serviceLabel: 'Lawn Care and Pest Control', arrivalWindow: 'first arrival 1:00 PM-3:00 PM' });
-    await trx('appointment_reminders').where({ scheduled_service_id: pest.id }).update({ appointment_time: parseETDateTime(`${next}T09:00`) });
-    expect(await bounced()).toMatchObject({ serviceLabel: 'Lawn Care', arrivalWindow: 'between 1:00 PM and 3:00 PM' });
-    email.mockRestore();
-    delete process.env.GATE_MOVE_NOTICE_EMAIL;
+
+    test('refused at once: each job gets its own email with its own hour', async () => {
+      mockDelivery = () => ({ sent: false, blocked: true, code: 'OPTED_OUT' });
+      await moveBoth({ newDate: day });
+      expect(emailed()).toEqual([[lawn.id, 'Lawn Care', 'between 1:00 PM and 3:00 PM'], [pest.id, 'Pest Control', 'between 2:00 PM and 4:00 PM']]);
+    });
+
+    test('bounced later: each job still there gets its own email, also when the first one moved again', async () => {
+      await moveBoth({ newDate: day });
+      await bounce();
+      expect(emailed().map(([id, label]) => [id, label])).toEqual([[lawn.id, 'Lawn Care'], [pest.id, 'Pest Control']]);
+      await trx('scheduled_services').where({ id: lawn.id }).update({ window_start: '09:00', window_end: '10:00' });
+      await bounce();
+      expect(emailed().map(([id]) => id)).toEqual([pest.id]);
+    });
+  });
+
+  test('a reminder list that could not be read still gives the later job its reminder back', async () => {
+    const choice = { service_date: day, unlinked: false, visit_group: randomUUID(), chosen_by: mockStaff.id };
+    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '12:00', window_end: '13:00' });
+    await trx('linked_day_choices').insert([lawn, pest].map((job) => ({ ...choice, scheduled_service_id: job.id })));
+    const guards = jest.spyOn(require('../routes/admin-dispatch'), 'captureReminderGuards').mockResolvedValue({ failed: true });
+    await moveBoth({ newDate: day, newWindow: { start: '10:00' } });
+    guards.mockRestore();
+    expect(mockTexts).toHaveLength(1);
+    expect((await reminder(pest)).reminder_24h_sent).toBe(false);
+  });
+
+  test('a job at the same hour is found by its told hour weeks later', async () => {
+    const { promisedVisitIds } = require('../services/no-show-detector');
+    const told = Date.now() - 3600000;
+    const metadata = { scheduled_service_id: lawn.id, rendered_slot_ms: told, digest_members: [lawn, pest].map((job) => ({ scheduled_service_id: job.id, rendered_slot_ms: told })) };
+    await trx('messaging_audit_log').insert({ provider_message_id: `SM${randomUUID()}`, customer_id: customerId, appointment_id: lawn.id, purpose: 'appointment_confirmation', channel: 'sms', audience: 'customer', to_hash: 'x', to_last4: '0124', body_hash: 'x', metadata: JSON.stringify(metadata), created_at: new Date(Date.now() - 20 * 86400000) });
+    expect(await promisedVisitIds(trx, { now: new Date() })).toEqual(expect.arrayContaining([lawn.id, pest.id]));
   });
 
   test('addresses are looked up before the days are locked, never after', async () => {
