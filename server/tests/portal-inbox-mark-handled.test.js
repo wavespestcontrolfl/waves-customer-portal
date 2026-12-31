@@ -208,13 +208,14 @@ describe('PATCH /requests/:id', () => {
     expect(AccountMembershipEmail.sendRequestUpdated).toHaveBeenCalledTimes(2);
   });
 
-  test('technician is refused (403) before any request write or customer email', async () => {
+  test('a technician closes only a request on their route: any other is not found, with no write and no customer email', async () => {
     mockTechRole = 'technician';
+    setDb({ service_requests: [chain({ first: undefined })] });
     try {
       await withServer(async (baseUrl) => {
-        expect((await send(baseUrl, 'PATCH', `/requests/${REQ_ID}`, { status: 'resolved', quiet: true })).status).toBe(403);
+        expect((await send(baseUrl, 'PATCH', `/requests/${REQ_ID}`, { status: 'resolved', quiet: true })).status).toBe(404);
       });
-      expect(db).not.toHaveBeenCalled();
+      expect(db).toHaveBeenCalledTimes(1);
       expect(AccountMembershipEmail.sendRequestUpdated).not.toHaveBeenCalled();
     } finally {
       mockTechRole = 'admin';

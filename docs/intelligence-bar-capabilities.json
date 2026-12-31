@@ -1697,7 +1697,7 @@
       "module": "CustomerRequestsPanel.jsx",
       "ui": {
         "file": "client/src/components/admin/CustomerRequestsPanel.jsx",
-        "line": 80,
+        "line": 127,
         "handler": "CustomerRequestsPanel"
       },
       "operation": {
@@ -1706,7 +1706,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "K0C8y3PN_ZvFScIU4L-t1DAHyjSsItb3fJlymiHKNtg",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "gJ9OWyvRzGRTBtwF4P_lGsMfE5u0lIKJxt83p3sSlHs",
+      "exception": {
+        "review": "docs/design/decisions/2026-12-30-technicians-see-the-customer-page.md; server/tests/tech-customer-page-postgres.test.js",
+        "reason": "Done on a customer's open request. The office's emails the customer, as before; a technician's asks for the quiet close, which emails nobody, and says when their screen last saw it change. No Intelligence Bar tool is granted."
+      }
     },
     {
       "id": "09af7242c12ff09c032ea2b5",

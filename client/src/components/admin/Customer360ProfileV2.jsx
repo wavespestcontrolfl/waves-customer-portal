@@ -39,7 +39,7 @@ import { ActiveCodeRow, AddCodeForm, FoundCodeCard, phoneLabel } from "./AccessC
 import HomeNoteSection from "../../pages/tech/HomeNoteSection";
 import HomePeopleSection from "./HomePeopleSection";
 import ContactRequestReview from "../visit/ContactRequestReview";
-import Customer360Sections, { customerSectionsFor } from "./Customer360Sections";
+import Customer360Sections, { CUSTOMER_WORKSPACE_SECTIONS } from "./Customer360Sections";
 import Customer360Activity from "./Customer360Activity";
 import PageSwipe, { swipeHold } from "./PageSwipe";
 import CustomerEngagementTimeline from "./CustomerEngagementTimeline";
@@ -48,6 +48,7 @@ import TierShield, { WAVEGUARD_TIERS } from "./TierShield";
 import { CardLabel, GmailMark, MapsMark, PhoneMark } from "./brandMarks";
 import CustomerContactEditor from "./CustomerContactEditor";
 import CustomerDocumentsSection from "./CustomerDocumentsSection";
+import CustomerAgreementRecord, { contractDeliverySteps, contractStatusTone, statusLabel } from "./CustomerAgreementRecord";
 import Customer360Summary, { bookingUrl } from "./Customer360Summary";
 import Customer360Estimates, { technicianHref } from "./Customer360Estimates";
 import MistingRecordsPanel from "./MistingRecordsPanel";
@@ -704,18 +705,6 @@ function ContractMeta({ label, value }) {
   );
 }
 
-function contractStatusTone(status) {
-  if (status === "signed") return "accent";
-  if (status === "cancelled" || status === "voided") return "alert";
-  return "neutral";
-}
-
-function statusLabel(status) {
-  return String(status || "draft")
-    .replace(/_/g, " ")
-    .replace(/\b\w/g, (char) => char.toUpperCase());
-}
-
 function contractEventLabel(eventType) {
   const labels = {
     created: "Created",
@@ -733,31 +722,6 @@ function contractEventLabel(eventType) {
   return labels[eventType] || statusLabel(eventType || "event");
 }
 
-function isContractExpired(contract) {
-  if (!contract?.shareTokenExpiresAt) return false;
-  if (["signed", "cancelled", "voided"].includes(contract.status)) return false;
-  return new Date(contract.shareTokenExpiresAt).getTime() < Date.now();
-}
-
-function contractDeliverySteps(contract) {
-  if (!contract) return [];
-  const steps = [
-    { key: "created", label: "Created", at: contract.createdAt, done: !!contract.createdAt },
-    { key: "sent", label: "Sent", at: contract.sharedAt, done: !!contract.sharedAt },
-    { key: "viewed", label: "Viewed", at: contract.viewedAt, done: !!contract.viewedAt },
-  ];
-  if (contract.status === "cancelled") {
-    steps.push({ key: "cancelled", label: "Cancelled", at: contract.cancelledAt, done: true });
-  } else if (contract.status === "signed") {
-    steps.push({ key: "signed", label: "Signed", at: contract.signedAt, done: true });
-  } else if (isContractExpired(contract)) {
-    steps.push({ key: "expired", label: "Expired", at: contract.shareTokenExpiresAt, done: true });
-  } else {
-    steps.push({ key: "open", label: "Open", at: contract.shareTokenExpiresAt, done: false });
-  }
-  return steps;
-}
-
 function isNonCustomerContractRow(contract) {
   return Boolean(contract?.recipientType && contract.recipientType !== "customer");
 }
@@ -771,35 +735,6 @@ function canDeliverDocumentContract(contract) {
 function canRegenerateContractLink(contract) {
   return !isNonCustomerContractRow(contract)
     && !["signed", "cancelled", "voided"].includes(contract.status);
-}
-
-const THIRD_PARTY_ROLE_LABELS_360 = {
-  property_manager: "Property manager",
-  landlord: "Landlord",
-  spouse: "Spouse",
-  authorized_agent: "Authorized agent",
-  other: "Other recipient",
-};
-
-function ThirdPartyContractRecipientNote({ contract }) {
-  if (contract?.recipientType === "legacy_unverified") {
-    const sentTo = contract.recipientEmail ? ` (${contract.recipientEmail})` : "";
-    return (
-      <div className="mt-1 flex flex-wrap items-center gap-2 text-14 text-ink-secondary">
-        <Badge tone="alert">Unverified recipient</Badge>
-        <span className="break-words">Quarantined alternate email{sentTo} · Cancel and resend in Contracts</span>
-      </div>
-    );
-  }
-  if (contract?.recipientType !== "third_party") return null;
-  const roleLabel = THIRD_PARTY_ROLE_LABELS_360[String(contract.recipientRole || "").toLowerCase()] || "Authorized representative";
-  const summary = [contract.recipientName, roleLabel, contract.recipientEmail].filter(Boolean).join(" · ");
-  return (
-    <div className="mt-1 flex flex-wrap items-center gap-2 text-14 text-ink-secondary">
-      <Badge tone="neutral">Third party</Badge>
-      <span className="break-words">Sent to: {summary || "Third-party recipient"} · Manage delivery in Contracts</span>
-    </div>
-  );
 }
 
 function ContractSection({ title, description, defaultOpen = false, children, ...rest }) {
@@ -1191,36 +1126,11 @@ function ElectronicAuthorizationContractV2({
             {" "}
             <div className="c360-contract-records">
               {contracts.map((contract) => (
-                <article key={contract.id} className="c360-contract-record">
-                    <div className="c360-contract-record-document">
-                      {contract.contractType === "document_template"
-                        ? contract.title || contract.documentTemplateKey || "Document"
-                        : contract.lastFour ? `Auto Pay · ${paymentMethodLabel(contract)}` : "Auto Pay authorization"}
-                      <ThirdPartyContractRecipientNote contract={contract} />
-                    </div>
-                    <div className="c360-contract-record-status">
-                      {" "}
-                      <Badge tone={contractStatusTone(contract.status)}>
-                        {statusLabel(contract.status)}
-                      </Badge>{" "}
-                    </div>
-                    <div className="c360-contract-record-created"><span className="c360-contract-field-label">Created</span>{fmtDate(contract.createdAt)}</div>
-                    <div className="c360-contract-record-signed"><span className="c360-contract-field-label">Signed</span>
-                      {contract.signedAt ? fmtDate(contract.signedAt) : "—"}
-                    </div>
-                    <div className="c360-contract-record-delivery"><span className="c360-contract-field-label">Recorded events</span>
-                      <div className="flex flex-wrap gap-1">
-                        {contractDeliverySteps(contract).filter((step) => step.done).map((step) => (
-                          <span
-                            key={step.key}
-                            className="px-2 py-1 inline-flex items-center rounded-md border-hairline text-14 bg-surface-sunken border-zinc-200 text-ink-primary"
-                            title={step.at ? fmtDate(step.at) : ""}
-                          >
-                            {step.label}{step.at ? ` · ${fmtDate(step.at)}` : " · Date not recorded"}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
+                <CustomerAgreementRecord
+                  key={contract.id}
+                  contract={contract}
+                  title={contract.contractType === "document_template" ? null : contract.lastFour ? `Auto Pay · ${paymentMethodLabel(contract)}` : "Auto Pay authorization"}
+                >
                     <div className="c360-contract-record-actions">
                       <ActionSlider
                         label="Contract actions"
@@ -1289,7 +1199,7 @@ function ElectronicAuthorizationContractV2({
                       />
                     </div>
                     {answer.card === contract.id && <ContractAnswer {...answer} onCopy={copyAnswerLink} />}
-                </article>
+                </CustomerAgreementRecord>
               ))}
             </div>{" "}
           </div>
@@ -5134,10 +5044,9 @@ function CustomerWorkspaceNavigation({
   );
 }
 // One save at a time, and a good save clears the last error.
-// The review flag is stripped from a technician's copy: the switch would read off for every customer.
 function CustomerReviewSwitch({ isAdmin, c, customerId, setData, setProfileActionErr }) {
   const [saving, setSaving] = useState(false);
-  if (!isAdmin) return null;
+  const Toggle = isAdmin ? Switch : FieldSwitch;
   const patch = (fields) =>
     setData((prev) => (prev ? { ...prev, customer: { ...prev.customer, ...fields } } : prev));
   const save = async (val) => {
@@ -5146,7 +5055,7 @@ function CustomerReviewSwitch({ isAdmin, c, customerId, setData, setProfileActio
     setProfileActionErr("");
     patch({ hasLeftGoogleReview: val, reviewMarkedAt: val ? new Date().toISOString() : null });
     try {
-      await adminFetch(`/admin/customers/${customerId}`, {
+      await adminFetch(`/admin/customers/${customerId}/google-review`, {
         method: "PUT",
         body: JSON.stringify({ hasLeftGoogleReview: val }),
       });
@@ -5167,7 +5076,7 @@ function CustomerReviewSwitch({ isAdmin, c, customerId, setData, setProfileActio
           <div className="text-14 text-ink-secondary mt-1 u-nums">Marked {fmtDate(c.reviewMarkedAt)}</div>
         )}
       </div>
-      <Switch
+      <Toggle
         id="has-left-review-v2"
         aria-labelledby="has-left-review-v2-label"
         checked={!!c.hasLeftGoogleReview}
@@ -5220,9 +5129,7 @@ function CustomerProfileOverview({
         referral={referral}
       />
       {addressReview}
-      {/* GET/PATCH /admin/requests are owner-only: a technician would only
-          see a 403 here. */}
-      {isAdmin && <CustomerRequestsPanel customerId={customerId} />}
+      <CustomerRequestsPanel customerId={customerId} isAdmin={isAdmin} />
       {accountProperties.length > 0 && (
         <div className="mb-4 pb-3 border-b border-hairline border-zinc-200">
           {" "}
@@ -9631,7 +9538,7 @@ export default function Customer360ProfileV2({
   const customerIdRef = useRef(customerId);
   customerIdRef.current = customerId;
   const isAdmin = useIsStaffAdmin();
-  const workspaceSections = customerSectionsFor(isAdmin);
+  const workspaceSections = CUSTOMER_WORKSPACE_SECTIONS;
   // B10: read the dispute hold ONCE per customer; the billing summary shows
   // it (with Release) and every manual charge control shows it beside itself.
   const collectionHold = useCollectionHold(customerId, isAdmin);
@@ -10002,10 +9909,9 @@ export default function Customer360ProfileV2({
       />
     ),
     contracts: (
-      <>
-        <CustomerDocumentsSection customer={c} adminOnly={isAdmin} />
+      <CustomerDocumentsSection customer={c} isAdmin={isAdmin}>
         <ElectronicAuthorizationContractV2 customer={c} consents={paymentMethodConsents} cards={cards} contracts={contracts} onRefresh={refreshAfterSave} />
-      </>
+      </CustomerDocumentsSection>
     ),
     activity: (
       <Customer360Activity
