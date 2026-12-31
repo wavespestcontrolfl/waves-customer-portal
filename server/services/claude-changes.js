@@ -128,7 +128,7 @@ async function askedAlready(actor, { change, input, due_at: dueAt }, mine = null
       await trx('ib_tasks').where({ id: found.taskId }).update({ request: trx.raw('request || ?::jsonb', [JSON.stringify({ due_at: dueAt })]) });
     }
     await trx('ib_pending_actions').where({ id: found.id, status: 'pending' }).where('expires_at', '>', trx.fn.now()).update({ expires_at: trx.fn.now() });
-    return { ...WAITS, already_asked: true, card: found.row.summary, ...(found.note && DIFFERENT(found.note.words)) };
+    return { ...WAITS, already_asked: true, card_id: found.id, card: found.row.summary, ...(found.note && DIFFERENT(found.note.words)) };
   });
 }
 
@@ -151,8 +151,8 @@ async function suggestChange(actor, { answers, ...asked }) {
 /** Ends the card he wanted different. Not when `made` failed, may have happened, or is that very card. */
 async function replaced(actor, wish, made, mine) {
   if (made.error || made.changed === 'unknown' || made.his_words) return made;
-  const gone = mine ? await VoiceWaiting.replaceWith(actor.id, wish, mine)
-    : void await VoiceWaiting.askedAgain(actor.id, wish, made.waiting_for_owner ? 'Claude made a new card.' : 'It is done.');
+  const gone = mine ? await VoiceWaiting.replaceWith(actor.id, wish, { id: mine, own: !made.already_asked })
+    : void await VoiceWaiting.askedAgain(actor.id, wish);
   await ApprovalsBell.settle(actor.id);
   if (gone === 'same') return { already_asked: true, ...DIFFERENT(wish.his_words) };
   return gone ? { error: 'He wrote something else since, or another chat already asked again. Use list_checks.', code: 'not_found' } : made;

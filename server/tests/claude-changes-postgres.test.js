@@ -262,16 +262,16 @@ suite('a change Claude asks for', () => {
       // Ended by making the new card: that one stands, unless he wrote other words first. Then his card is back.
       let now = await made();
       await now.ended(now.byMine);
-      expect(await replaceWith(owner, now.wish, now.mine.id)).toBeNull();
+      expect(await replaceWith(owner, now.wish, { id: now.mine.id, own: true })).toBeNull();
       expect(await left()).toEqual([now.mine.id]);
       now = await made();
       await now.ended(now.byMine);
-      expect(await replaceWith(owner, { ...now.wish, request: crypto.randomUUID() }, now.mine.id)).toBe('late');
+      expect(await replaceWith(owner, { ...now.wish, request: crypto.randomUUID() }, { id: now.mine.id, own: true })).toBe('late');
       expect(await left()).toEqual([now.old.id]);
       // Ended by him.
       now = await made();
       await now.ended(new Date(Date.now() + 5));
-      expect(await replaceWith(owner, now.wish, now.mine.id)).toBe('late');
+      expect(await replaceWith(owner, now.wish, { id: now.mine.id, own: true })).toBe('late');
       expect(await left()).toEqual([]);
     });
 
@@ -305,6 +305,19 @@ suite('a change Claude asks for', () => {
       expect(left[0].id).not.toBe(item.id);
     });
 
+    test('two chats that ask for the very same thing at once leave that one card', async () => {
+      await ask('Nokomis');
+      const [item] = await waiting();
+      await different(item.id, 'Osprey');
+      const [{ request }] = await wants();
+      const both = await Promise.all([1, 2, 3].map(() => ask('Osprey', { answers: request })));
+      expect(both.filter((made) => made.data?.waiting_for_owner).length).toBeGreaterThan(0);
+      const left = await waiting();
+      expect(left).toHaveLength(1);
+      expect(left[0].id).not.toBe(item.id);
+      expect(left[0].note).toBeUndefined();
+    });
+
     test('list_checks says when more follows, and the next page has it', async () => {
       const made = Array.from({ length: 21 }, (_, n) => ({ technician_id: owner, what: `Page check ${n}`, chat: 'Paging', due_at: new Date(Date.now() + (n + 1) * 3600000) }));
       await db('agent_checks').insert(made);
@@ -315,7 +328,7 @@ suite('a change Claude asks for', () => {
         expect(second.more).toBeUndefined();
         const seen = [...first.waiting, ...second.waiting].filter(({ chat }) => chat === 'Paging').map(({ what }) => what);
         expect(new Set(seen).size).toBe(21);
-      } finally { await db('agent_checks').where({ chat: 'Paging' }).del(); }
+      } finally { await db('agent_checks').where({ technician_id: owner, chat: 'Paging' }).del(); }
     });
 
     test('words he wrote again after a chat read them keep their card', async () => {
@@ -423,6 +436,20 @@ suite('a change Claude asks for', () => {
       expect(left).toHaveLength(2);
       expect(left.map(({ id }) => id)).not.toContain(old.id);
       expect(left.every(({ note }) => !note)).toBe(true);
+    });
+
+    test('words he writes on another screen while an edit is being saved stay', async () => {
+      const [item] = await waiting();
+      const Pending = require('../services/intelligence-bar/pending-actions');
+      const { task_id: id } = await db('ib_pending_actions').where({ id: item.id }).first('task_id');
+      const real = Pending.alsoWaiting;
+      // Runs inside the edit, after it read the request.
+      const looks = jest.spyOn(Pending, 'alsoWaiting').mockImplementation(async (...args) => {
+        await db('ib_tasks').where({ id }).update({ request: db.raw('request || ?::jsonb', [JSON.stringify({ note: { id: crypto.randomUUID(), words: 'Leave it', at: new Date().toISOString() } })]) });
+        return real(...args);
+      });
+      try { expect((await edit(item.id, { new_status: 'unresponsive' })).body.code).toBe('words_since'); } finally { looks.mockRestore(); }
+      expect(await waiting()).toEqual([expect.objectContaining({ id: item.id, note: expect.objectContaining({ words: 'Leave it' }) })]);
     });
 
     test('a card he wanted different and then changes himself needs him again, and rings', async () => {
@@ -1083,7 +1110,9 @@ suite('a change Claude asks for', () => {
         expect((await bells())[0].done_at).not.toBeNull();
         expect((await read()).ownerAnswered).toEqual([expect.objectContaining({ id: check.id, owner_answer: 'Tuesday' })]);
         // The same tap again is a yes. Another answer from a second screen is not.
+        const first = (await read()).ownerAnswered[0].owner_answered_at;
         expect((await says(check.id, 'Tuesday', check.answered_at)).status).toBe(200);
+        expect((await read()).ownerAnswered[0].owner_answered_at).toEqual(first);
         expect((await says(check.id, 'Monday', check.answered_at)).status).toBe(409);
         // Done on that other screen does not put his answer away unread.
         expect((await send('POST', `/api/admin/agents/checks/${check.id}/done`, staff(), { answered_at: check.answered_at })).status).toBe(404);

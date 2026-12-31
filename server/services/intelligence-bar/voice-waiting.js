@@ -173,31 +173,32 @@ async function endCard(actorId, card, result, unless, bindings = []) {
   });
 }
 
-const differently = (ended) => ({ ended: `You asked for something different. ${ended}` });
-const NEW_CARD = differently('Claude made a new card.');
-/** The records already show what his words asked, or a card for it waits, so the card they were about ends, unless he wrote other words since. */
-const askedAgain = (actorId, { request, taskId }, ended) => endCard(actorId, { task_id: taskId }, differently(ended), "request->'note'->>'id' IS DISTINCT FROM ?", [request]);
+const DIFFERENT = 'You asked for something different.';
+/** The records already show what his words asked, so the card they were about ends, unless he wrote other words since. */
+const askedAgain = (actorId, { request, taskId }) => endCard(actorId, { task_id: taskId }, { ended: `${DIFFERENT} It is done.` }, "request->'note'->>'id' IS DISTINCT FROM ?", [request]);
 
-/** Ends the card he wanted different, now that `mine`, the card a chat just made, stands. `mine` goes away instead, and his card
- * waits as it did, when `mine` says the very same ('same'), or when he or another chat got there first ('late'). Null when it stands. */
-async function replaceWith(actorId, wish, mine) {
+/** Ends the card he wanted different, now that `mine` stands: the card a chat just made (`own`), or one like it that waits already.
+ * An own one goes away instead, and his card waits as it did, when `mine` says the very same ('same'), or when he or another chat got there first ('late'). Null when it stands. */
+async function replaceWith(actorId, wish, { id: mine, own }) {
   return db.transaction(async (trx) => {
     const rows = await trx('ib_pending_actions').whereIn('id', [wish.card.id, mine]).where({ requested_by: String(actorId) }).orderBy('id').forUpdate()
-      .select('id', 'status', 'contract_hash', trx.raw('created_at::text AS made_at, updated_at::text AS ended_at'));
+      .select('id', 'status', 'contract_hash', 'result', trx.raw('created_at::text AS made_at, updated_at::text AS ended_at'));
     const old = rows.find(({ id }) => id === wish.card.id);
     const made = rows.find(({ id }) => id === mine);
     if (!old || !made) return 'late';
+    // Two chats asked for the same thing: the other one put this very card in its place.
+    if (old.result?.by === mine) return null;
     const his = (id) => trx('ib_pending_actions').where({ id });
     // Making a card can end an older one like it, in one transaction: then both carry the same time.
     const byMine = old.status === 'cancelled' && old.ended_at === made.made_at;
     const same = made.contract_hash === old.contract_hash;
     const read = await trx('ib_tasks').where({ id: wish.taskId }).whereRaw("request->'note'->>'id' = ?", [wish.request]).first('id');
     if (!same && read && (byMine || old.status === 'pending')) {
-      await his(old.id).update({ status: 'cancelled', result: JSON.stringify(NEW_CARD), updated_at: trx.fn.now() });
+      await his(old.id).update({ status: 'cancelled', result: JSON.stringify({ ended: `${DIFFERENT} Claude made a new card.`, by: mine }), updated_at: trx.fn.now() });
       return null;
     }
-    await his(mine).where({ status: 'pending' }).del();
-    if (byMine) await his(old.id).update({ status: 'pending', expires_at: trx.fn.now(), updated_at: trx.fn.now() });
+    if (own) await his(mine).where({ status: 'pending' }).del();
+    if (own && byMine) await his(old.id).update({ status: 'pending', expires_at: trx.fn.now(), updated_at: trx.fn.now() });
     return same ? 'same' : 'late';
   });
 }

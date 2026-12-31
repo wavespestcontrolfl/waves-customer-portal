@@ -80,7 +80,7 @@ async function ownerAnswers(technicianId, id, shown, words) {
   return (await open(db).where({ id, technician_id: technicianId, needs_you: true, answered_at: seen }).whereNotNull('answer')
     .whereRaw('NOT (job IS NOT NULL AND (claimed_at IS NULL OR ask IS NULL))') // no session asked, so none reads an answer
     .where((q) => q.whereRaw(`NOT ${HE_ANSWERED}`).orWhere({ owner_answer: said }))
-    .update({ owner_answer: said, owner_answered_at: new Date() })) > 0;
+    .update({ owner_answer: said, owner_answered_at: db.raw(`CASE WHEN ${HE_ANSWERED} THEN owner_answered_at ELSE ? END`, [new Date()]) })) > 0;
 }
 
 /** The late ones for the Morning Ops email, or null. */
