@@ -98,7 +98,7 @@ test('an old Prices link opens Vendors, where one row says what is left to do an
   await waitFor(() => expect(main.getByRole('button', { current: 'page' })).toHaveTextContent('Vendors (3)'));
   for (const name of [/Prices/, /Approvals/, /Matching/]) expect(main.queryByRole('button', { name })).not.toBeInTheDocument();
   const sub = within(screen.getByRole('navigation', { name: 'Vendors section' }));
-  expect(sub.getAllByRole('button').map((tab) => tab.textContent)).toEqual(['All vendors', 'Approvals (3)', 'Needs mapping', 'Price match']);
+  expect(sub.getAllByRole('button').map((tab) => tab.textContent)).toEqual(['All vendors', 'Approvals (3)', 'Needs mapping', 'Price match', 'Rebates']);
 });
 
 const UPDATE = { id: 'e1', productName: 'Synthetic bait', vendorName: 'Synthetic Vendor', category: 'Bait', oldPrice: 8, newPrice: 10, changePercent: 25,

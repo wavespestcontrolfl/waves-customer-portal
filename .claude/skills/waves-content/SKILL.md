@@ -79,6 +79,9 @@ this skill.
   state/postal abbreviation; common-word place names (Homestead, Boston…)
   count only with geo context and stay OUT of the prose blocklist. Persisted
   per run in `autonomous_runs.topic_targeting_result`.
+
+  Retired 2026-12-30 (#12143): `generatePost`.
+
 - **No fumigation, insulation, or wildlife-trapping content** (rodent stays
   core).
 - **No bulk FAQ frontmatter expansion** on the remaining service spoke pages.

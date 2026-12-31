@@ -79,7 +79,7 @@ const AMOUNT = { type: "number", inputMode: "decimal", step: "0.0001" };
 // The form takes the place of a tall opened product, so its top can start above the screen.
 export const showForm = (el) => { el?.focus({ preventScroll: true }); el?.scrollIntoView?.({ block: "nearest" }); };
 // New product and Edit. A new product picks its default unit; a saved one shows its package size.
-export function ProductForm({ title, form, setForm, saving, onCancel, onSave, children }) {
+export function ProductForm({ title, form, setForm, saving, onCancel, onSave, children, limits }) {
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
   // Bait is typed in blocks, so its form has no stock unit to pick. Any other amount is typed in the stock unit,
   // whatever unit the list shows it in.
@@ -108,7 +108,8 @@ export function ProductForm({ title, form, setForm, saving, onCancel, onSave, ch
         {/* With two trucks a count names its truck, in the stock form (truckStock.jsx). */}
         {!form.onTrucks && box("inventoryOnHand", amountLabel("On hand"), AMOUNT)}
         {!form.inBlocks && <Field label="Stock unit"><UnitSelect value={form.inventoryUnit} onChange={set("inventoryUnit")} /></Field>}
-        {box("lowStockThreshold", amountLabel("Low at"), AMOUNT)}
+        {box("lowStockThreshold", amountLabel(form.onTrucks ? "Total low at" : "Low at"), AMOUNT)}
+        {limits?.({ form, set, amountLabel })}
         {"labelUrl" in form && DOCUMENT_LINKS.map(([key, label]) => (
           <Field key={key} label={label} className="col-span-2"><Input type="url" inputMode="url" value={form[key]} onChange={set(key)} /></Field>
         ))}

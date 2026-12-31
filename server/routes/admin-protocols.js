@@ -2440,9 +2440,10 @@ router.post('/step-reports/:id/close', requireAdmin, async (req, res, next) => {
 router.get('/truck-cards', async (req, res, next) => {
   try {
     const { pdf, sheet = 'all', inStock } = req.query;
-    if (pdf !== '1') return res.json(await buildTruckCardsPayload());
+    const viewer = { technicianId: isTechnicianRequest(req) ? req.technicianId : null };
+    if (pdf !== '1') return res.json(await buildTruckCardsPayload(viewer));
     if (!SHEETS.some(({ key }) => key === sheet)) return res.status(400).json({ error: 'Unknown truck card.' });
-    return sendPdf(res, await truckCardsPdf(await buildTruckCardsPayload(), { sheet, inStockOnly: inStock === '1' }));
+    return sendPdf(res, await truckCardsPdf(await buildTruckCardsPayload(viewer), { sheet, inStockOnly: inStock === '1' }));
   } catch (err) { return next(err); }
 });
 

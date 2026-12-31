@@ -40,7 +40,7 @@ export function ChartSlides({ label, className, children }) {
       tabIndex={0}
       className={cn(
         "grid grid-cols-2 gap-4 [&>*]:min-w-0 [&>*:only-child]:col-span-full",
-        "max-md:flex max-md:snap-x max-md:snap-mandatory max-md:gap-3 max-md:overflow-x-auto max-md:overscroll-x-contain max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden",
+        "u-edge-fade max-md:flex max-md:snap-x max-md:snap-mandatory max-md:gap-3 max-md:overflow-x-auto max-md:overscroll-x-contain max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden",
         "max-md:[&>*]:shrink-0 max-md:[&>*]:basis-[88%] max-md:[&>*]:snap-start max-md:[&>*:only-child]:basis-full",
         className,
       )}

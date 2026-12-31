@@ -142,8 +142,7 @@ function snapshotOf({ weekStart, settings, result, stops, degraded = false, take
  * to exactly one of them, never to both or neither, and a price edited between two technicians' reads cannot split them.
  * Empty with the gate off (nothing is read).
  *
- * The pay run calls this BEFORE its own transaction opens, as the season bonus scores are read (tech-rewards-pay-lines.js
- * readSeasonScores): the run then never holds the payroll lock while it waits for a second connection. `conn` is the pool.
+ * The pay run calls this BEFORE its own transaction opens: the run then never holds the payroll lock while it waits for a second connection. `conn` is the pool.
  * Given a transaction (a caller with no earlier read) the isolation level cannot be raised after its first query, so the reads
  * run on it as they are; the pay run does not do that.
  */

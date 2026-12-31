@@ -71,6 +71,45 @@ function forecastPriority(status, firstShortDate) {
   return 'low';
 }
 
+// What one product's booked need does to its stock, in place.
+function finishRow(row) {
+  const demand = row.committedDemand;
+  row.projectedRemaining = row.onHand != null ? exact(row.onHand - demand) : null;
+  let runningDemand = 0;
+  for (const appointment of row.appointments.slice().sort((a, b) => String(a.scheduledDate).localeCompare(String(b.scheduledDate)))) {
+    runningDemand = exact(runningDemand + Number(appointment.inventoryAmount || appointment.amount || 0));
+    if (row.onHand != null && runningDemand > row.onHand) {
+      row.firstShortDate = appointment.scheduledDate;
+      break;
+    }
+  }
+  // Status reads the exact sums; the rounded figures are for display.
+  row.status = summarizeForecastStatus(row);
+  row.committedDemand = round4(demand);
+  row.unconvertedDemand = round4(row.unconvertedDemand);
+  if (row.projectedRemaining != null) row.projectedRemaining = round4(row.projectedRemaining);
+  row.shortfall = row.onHand != null ? Math.max(0, round4(demand - row.onHand)) : null;
+  const targetStock = demand + (row.lowStockThreshold != null ? row.lowStockThreshold : demand * 0.25);
+  row.targetStock = round4(targetStock);
+  row.recommendedOrderQuantity = row.onHand != null
+    ? Math.max(0, round4(targetStock - row.onHand))
+    : round4(demand || targetStock || 0);
+  row.priority = forecastPriority(row.status, row.firstShortDate);
+  return row;
+}
+
+const byUrgency = (a, b) => {
+  const rank = { short: 0, warning: 1, unit_mismatch: 2, not_tracked: 3, ok: 4 };
+  return (rank[a.status] ?? 9) - (rank[b.status] ?? 9)
+    || String(a.firstShortDate || a.appointments[0]?.scheduledDate || '').localeCompare(String(b.firstShortDate || b.appointments[0]?.scheduledDate || ''))
+    || a.productName.localeCompare(b.productName);
+};
+
+const countStatuses = (products) => products.reduce((acc, product) => {
+  acc[product.status] = (acc[product.status] || 0) + 1;
+  return acc;
+}, { ok: 0, warning: 0, short: 0, unit_mismatch: 0, not_tracked: 0 });
+
 // The per-visit row a planned line adds under its product (names and place only; the amounts are added by the caller).
 // The day goes out as text: a DATE column reads back as a Date, and those compare in weekday order ("Fri" before "Thu").
 function appointmentOf({ item, service, plan, customerName, amount, amountUnit, inventoryUnit }) {
@@ -118,7 +157,9 @@ function addPlanItem({ item, service, plan, customerName, ensureRow }) {
 // Extra narrowing a caller wants applied BEFORE the limit (the weekly buy list drops rescheduled, skipped and no-show
 // visits and estimate-slot holds; filtering them after the limit would let them push booked visits out of the window).
 // `excludeStatuses`: more statuses to leave out; `bookedOnly`: no estimate-slot hold (no customer with a reservation stamp).
-function narrowBooked(query, { excludeStatuses = [], bookedOnly = false } = {}) {
+// `technicianId`: one technician's visits.
+function narrowBooked(query, { excludeStatuses = [], bookedOnly = false, technicianId = null } = {}) {
+  if (technicianId) query.where('ss.technician_id', technicianId);
   if (excludeStatuses.length) query.whereNotIn('ss.status', excludeStatuses);
   if (bookedOnly) query.where((q) => q.whereNotNull('ss.customer_id').orWhereNull('ss.reservation_expires_at'));
   return query;
@@ -253,41 +294,8 @@ async function buildWaveGuardInventoryForecast({ days = DEFAULT_FORECAST_DAYS, l
     }
   }
 
-  const products = Array.from(productMap.values()).map((row) => {
-    const demand = row.committedDemand;
-    row.projectedRemaining = row.onHand != null ? exact(row.onHand - demand) : null;
-    let runningDemand = 0;
-    for (const appointment of row.appointments.slice().sort((a, b) => String(a.scheduledDate).localeCompare(String(b.scheduledDate)))) {
-      runningDemand = exact(runningDemand + Number(appointment.inventoryAmount || appointment.amount || 0));
-      if (row.onHand != null && runningDemand > row.onHand) {
-        row.firstShortDate = appointment.scheduledDate;
-        break;
-      }
-    }
-    // Status reads the exact sums; the rounded figures are for display.
-    row.status = summarizeForecastStatus(row);
-    row.committedDemand = round4(demand);
-    row.unconvertedDemand = round4(row.unconvertedDemand);
-    if (row.projectedRemaining != null) row.projectedRemaining = round4(row.projectedRemaining);
-    row.shortfall = row.onHand != null ? Math.max(0, round4(demand - row.onHand)) : null;
-    const targetStock = demand + (row.lowStockThreshold != null ? row.lowStockThreshold : demand * 0.25);
-    row.targetStock = round4(targetStock);
-    row.recommendedOrderQuantity = row.onHand != null
-      ? Math.max(0, round4(targetStock - row.onHand))
-      : round4(demand || targetStock || 0);
-    row.priority = forecastPriority(row.status, row.firstShortDate);
-    return row;
-  }).sort((a, b) => {
-    const rank = { short: 0, warning: 1, unit_mismatch: 2, not_tracked: 3, ok: 4 };
-    return (rank[a.status] ?? 9) - (rank[b.status] ?? 9)
-      || String(a.firstShortDate || a.appointments[0]?.scheduledDate || '').localeCompare(String(b.firstShortDate || b.appointments[0]?.scheduledDate || ''))
-      || a.productName.localeCompare(b.productName);
-  });
-
-  const statusCounts = products.reduce((acc, product) => {
-    acc[product.status] = (acc[product.status] || 0) + 1;
-    return acc;
-  }, { ok: 0, warning: 0, short: 0, unit_mismatch: 0, not_tracked: 0 });
+  const products = Array.from(productMap.values()).map(finishRow).sort(byUrgency);
+  const statusCounts = countStatuses(products);
 
   return {
     startDate,
@@ -344,14 +352,39 @@ async function ownForecastServiceIds(forecast, actor, knex) {
   return new Set(rows.map((row) => String(row.id)));
 }
 
+// With two trucks a technician's forecast is their own visits against their own truck: the company's count less theirs is the
+// other truck's (truck-limits.js).
+async function truckOf(rows, technicianId, knex) {
+  const catalog = rows.length ? await knex('products_catalog').whereIn('id', rows.map((row) => row.productId)).select('id', 'name', 'inventory_unit', 'inventory_on_hand') : [];
+  return require('./truck-limits').ownTruck(technicianId, catalog, knex);
+}
+
+function ownTruckProducts(rows, { own, truck }) {
+  const mine = (list) => (list || []).filter((entry) => own.has(String(entry.serviceId)));
+  return rows.map((row) => {
+    const [appointments, mismatchAppointments] = [mine(row.appointments), mine(row.mismatchAppointments)];
+    // Only a mark the office typed is kept back: the suggested one is these same visits.
+    const { amount = null, typedLowAt = null } = truck.get(row.productId) || {};
+    return {
+      ...row, appointments, mismatchAppointments, onHand: amount, lowStockThreshold: typedLowAt, firstShortDate: null,
+      committedDemand: exact(appointments.reduce((sum, entry) => sum + Number(entry.inventoryAmount || entry.amount || 0), 0)),
+      unconvertedDemand: exact(mismatchAppointments.reduce((sum, entry) => sum + Number(entry.amount || 0), 0)), unitMismatchCount: mismatchAppointments.length,
+      conversionConfidence: mismatchAppointments.length ? 'needs_review' : appointments.find((entry) => entry.conversionConfidence !== 'exact_unit')?.conversionConfidence || 'exact_unit',
+    };
+  }).filter((row) => row.appointments.length + row.mismatchAppointments.length).map(finishRow).sort(byUrgency);
+}
+
 async function forecastForTechnician(forecast, actor, knex = db) {
-  const own = await ownForecastServiceIds(forecast, actor, knex);
+  const truck = await truckOf(forecast.products || [], actor.technicianId, knex);
+  const own = await ownForecastServiceIds(forecast, actor, knex); // the last read: it decides whose customers are named
   const project = (entry) => (own.has(String(entry.serviceId)) ? entry : withoutCustomerFields(entry));
   // serviceIds, noUsablePlan and partialPlan are for procurement (the weekly buy list): they name visits of other technicians too.
   const { serviceIds: _internal, noUsablePlan: _unusable, partialPlan: _partial, ...visible } = forecast;
+  const onTruck = truck && ownTruckProducts(forecast.products || [], { own, truck });
   return {
     ...visible,
-    products: (forecast.products || []).map((row) => ({
+    ...(onTruck && { productCount: onTruck.length, statusCounts: countStatuses(onTruck) }),
+    products: onTruck || (forecast.products || []).map((row) => ({
       ...row,
       appointments: (row.appointments || []).map(project),
       mismatchAppointments: (row.mismatchAppointments || []).map(project),

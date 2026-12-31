@@ -78,7 +78,7 @@ describe('a new product', () => {
     fetch.mockImplementation(async (url, opts) => (String(url).includes('/inventory?') ? response({ products: [], total: 0 }) : answer(url, opts)));
     render(<MemoryRouter><IntelligenceBarPageDataProvider><ProductsTab stats={{ onTrucks }} canAuthor showAddForm setShowAddForm={() => {}} showToast={() => {}} /></IntelligenceBarPageDataProvider></MemoryRouter>);
     await waitFor(() => expect(screen.queryAllByLabelText(/^On hand/)).toHaveLength(fields));
-    await waitFor(() => expect(screen.getByLabelText(/^Low at/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByLabelText(onTrucks ? /^Total low at/ : /^Low at/)).toBeInTheDocument());
     expect(screen.queryAllByLabelText(/^On hand/)).toHaveLength(fields);
   });
 });
@@ -143,10 +143,22 @@ describe('the stock form', () => {
     expect(sent('/adjust')).toEqual([]);
   });
 
+  it('saves a low limit for one truck, and a cleared one goes back to what the visits suggest', async () => {
+    product.truckStock = split({ trucks: [truck('sam', 'Sam', 130, { typedLowAt: 40, suggestedLowAt: 60, lowAt: 40 }), truck('alex', 'Alex', 18, { typedLowAt: null, suggestedLowAt: 48, lowAt: 48, low: true })] });
+    await openProduct();
+    expect(row().getByText('Alex low: 18 fl oz')).toHaveClass('text-alert-fg');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
+    expect(screen.getByLabelText('Alex low at (fl oz)')).toHaveAttribute('placeholder', 'Auto: 48');
+    choose('Alex low at (fl oz)', '20');
+    choose('Sam low at (fl oz)', '');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent('/inventory/product-1')).toEqual([{ truckLimits: [{ technicianId: 'sam', lowAt: null }, { technicianId: 'alex', lowAt: 20 }], expectedInventoryUnit: 'fl_oz' }]));
+  });
+
   it('leaves the company total out of Edit', async () => {
     await openProduct();
     fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
-    expect(screen.getByLabelText('Low at (fl oz)')).toBeInTheDocument();
+    expect(screen.getByLabelText('Total low at (fl oz)')).toBeInTheDocument();
     expect(screen.queryByLabelText(/^On hand/)).toBeNull();
   });
 });
