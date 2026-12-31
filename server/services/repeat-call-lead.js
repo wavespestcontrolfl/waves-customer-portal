@@ -2,10 +2,12 @@
 const logger = require('./logger');
 const { applyOpenLeadPredicate } = require('./lead-statuses');
 const { buildTriageItem } = require('./call-routing-gates');
-const { lockTriageCall } = require('../utils/triage-locks');
+const { lockTriageCall, syncCallReviewStatus } = require('../utils/triage-locks');
 const { primaryServiceInterest } = require('../utils/lead-service-interest');
 const { properCase } = require('../utils/name-case');
 const { normalizeNamePart, sameSpokenFirstName, spokenFirstNameVariants } = require('../utils/name-match');
+
+const CARD = 'last_name_heard_differently';
 
 function surnameHeardDifferently(extracted, lead) {
   const [first, leadFirst] = [extracted.first_name, lead.first_name].map(normalizeNamePart);
@@ -14,7 +16,7 @@ function surnameHeardDifferently(extracted, lead) {
 }
 // The lead keeps the surname it has; the office confirms which one is right. Judged on the locked row this call reused.
 const surnameConfirmReasons = (extracted, lockedLead, via) => (
-  ['phone', 'same_call_stamp'].includes(via) && lockedLead && surnameHeardDifferently(extracted, lockedLead) ? ['last_name_heard_differently'] : []);
+  ['phone', 'same_call_stamp'].includes(via) && lockedLead && surnameHeardDifferently(extracted, lockedLead) ? [CARD] : []);
 
 // The open lead a repeat call belongs to when the transcript heard another surname ("Dell", then "Tell"), or null.
 // Owner 2026-12-30: same phone, first name and service is one lead. First names keep the fixed list (no sound-alikes).
@@ -39,23 +41,33 @@ function repeatCallServices(extracted, service, recurringDefault) {
   return [...new Set([service, program.matched_service, program.specific_service_name].filter(Boolean))];
 }
 
-// The Needs Review card for that surname: one per call, and a surname a person already settled on the call is not
-// asked again. Returns the reasons that keep the call open for review.
+const sameSurname = (a, b) => Boolean(normalizeNamePart(a)) && normalizeNamePart(a) === normalizeNamePart(b);
+
+// The Needs Review card for that surname: one per call. A reprocess that hears another surname refreshes an open card;
+// one that hears the lead's own surname, or one a person already settled on this call, closes it. A card someone is
+// working on is never touched. Returns the reasons that keep the call open for review.
 async function fileSurnameCard(conn, { reasons, written, lead, callLogId, extracted, extraction, procToken }) {
-  if (!written || !reasons.length) return [];
-  const card = { call_log_id: callLogId, reason_code: reasons[0] };
+  if (!written || !(reasons.length || sameSurname(extracted.last_name, lead?.last_name))) return [];
+  const card = { call_log_id: callLogId, reason_code: CARD };
   try {
     return await conn.transaction(async (trx) => {
       await lockTriageCall(trx, callLogId);
       if (!(await trx('call_log').where({ id: callLogId, processing_token: procToken }).forUpdate().first('id'))) return [];
       const settled = await trx('triage_items').where({ ...card, resolution_source: 'human' }).whereIn('status', ['resolved', 'dismissed']).select('payload');
-      const heard = normalizeNamePart(extracted.last_name);
-      if (settled.some((row) => normalizeNamePart(row.payload?.heard_last_name) === heard)) return [];
+      if (!reasons.length || settled.some((row) => sameSurname(row.payload?.heard_last_name, extracted.last_name))) {
+        const closed = await trx('triage_items').where({ ...card, status: 'open' }).update({
+          status: 'resolved', resolution_source: 'auto', resolution_note: 'Superseded — the last name heard now needs no check.',
+          resolved_at: new Date(), updated_at: new Date(),
+        });
+        if (closed) await syncCallReviewStatus(trx, callLogId);
+        return [];
+      }
       await trx('triage_items').insert(buildTriageItem({
-        callLogId, flag: reasons[0], severity: 'advisory',
+        callLogId, flag: CARD, severity: 'advisory',
         extraction: extraction || { meta: { call_summary: extracted.call_summary || null } },
         extraPayload: { lead_id: lead.id, heard_last_name: properCase(extracted.last_name), lead_last_name: lead.last_name },
-      })).onConflict(trx.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')')).ignore();
+      })).onConflict(trx.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')'))
+        .merge(['payload', 'summary', 'updated_at']).where('triage_items.status', 'open');
       return reasons;
     });
   } catch (err) {

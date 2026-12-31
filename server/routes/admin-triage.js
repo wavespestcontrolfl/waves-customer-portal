@@ -32,7 +32,7 @@ const OWED_CUSTOMER_LIST_REASONS = ['missing_first_name', 'family_account_candid
 // phone-yes sweep rewrites its card's yes).
 const VERSION_BOUND_REASONS = [
   'property_role_confirm', 'reschedule_link_promise', 'on_file_house_number_conflict', 'attached_booking_followup_unbooked',
-  'auto_booking_skipped_after_approval', 'missing_first_name', 'text_number_differs', 'family_account_candidates', 'name_spelling_differs',
+  'auto_booking_skipped_after_approval', 'missing_first_name', 'text_number_differs', 'last_name_heard_differently', 'family_account_candidates', 'name_spelling_differs',
   'call_prepay_choice', 'call_phone_yes', 'new_number_booking',
 ];
 // call_prepay_choice (GATE_CALL_PREPAY_CHOICE): the card carries the customer's estimate amount, and its one tap leads to an invoice: admin only.

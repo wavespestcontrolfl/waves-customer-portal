@@ -136,6 +136,7 @@ const isOpenState = (s) => s === "open" || s === "in_progress";
 const RESOLVE_ONLY_LABELS = {
   attached_booking_followup_unbooked: "Follow-up booked",
   text_number_differs: "Phones are updated",
+  last_name_heard_differently: "Last name is confirmed",
 };
 
 // text_number_differs (no-text line): the calling line, the number the caller gave (nothing is sent

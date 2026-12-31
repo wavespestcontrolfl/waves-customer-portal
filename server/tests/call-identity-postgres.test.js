@@ -141,9 +141,25 @@ jest.setTimeout(30000);
       expect(await file({ extracted: { last_name: 'Bell' } })).toEqual(['last_name_heard_differently']);
       expect(await cards().where({ status: 'open' })).toHaveLength(1);
     });
+    test('a reprocess refreshes an open card, and leaves one being worked on alone', async () => {
+      await file();
+      await file({ extracted: { last_name: 'Bell' } });
+      expect((await cards()).map((c) => c.payload.heard_last_name)).toEqual(['Bell']);
+      await cards().update({ status: 'in_progress' });
+      await file({ extracted: { last_name: 'Tell' } });
+      expect((await cards()).map((c) => c.payload.heard_last_name)).toEqual(['Bell']);
+    });
+    test('hearing the lead\u2019s own surname closes an open card; hearing none leaves it', async () => {
+      await file();
+      expect(await file({ reasons: [], extracted: { last_name: '' } })).toEqual([]);
+      expect(await cards().where({ status: 'open' })).toHaveLength(1);
+      expect(await file({ reasons: [], extracted: { last_name: 'Dell' } })).toEqual([]);
+      expect(await cards()).toMatchObject([{ status: 'resolved', resolution_source: 'auto' }]);
+      expect(await trx('call_log').where({ id: callId }).first('review_status')).toEqual({ review_status: 'resolved' });
+    });
     test.each([
       ['the lead write did not land', { written: false }],
-      ['the surname agrees', { reasons: [] }],
+      ['the surname agrees', { reasons: [], extracted: { last_name: 'Dell' } }],
       ['another pass took the call over', { procToken: randomUUID() }],
     ])('no card when %s', async (_name, extra) => {
       expect(await file(extra)).toEqual([]);
