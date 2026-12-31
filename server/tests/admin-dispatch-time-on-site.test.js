@@ -386,12 +386,12 @@ describe('route wiring contracts', () => {
     expect(source).toMatch(/\.\.\.\(liveAdjustedTimeOnSite \|\| correctionPreservedMidFlight \? \{ timeOnSiteAdjusted: true \} : \{\}\),/);
   });
 
-  test('PATCH /:serviceId/time-on-site is registered with requireAdmin in its chain', () => {
+  test('PATCH /:serviceId/time-on-site is open to the technician of the visit (router.param and the locked row, tech-visit-actions-postgres)', () => {
     const layer = router.stack.find(
       (l) => l.route && l.route.path === '/:serviceId/time-on-site' && l.route.methods.patch,
     );
     expect(layer).toBeTruthy();
-    expect(layer.route.stack.map((s) => s.handle.name)).toContain('requireAdmin');
+    expect(layer.route.stack.map((s) => s.handle.name)).not.toContain('requireAdmin');
   });
 
   test('the PATCH block is a pure data write: pdf invalidation yes, comms/transitions never', () => {

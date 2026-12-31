@@ -138,7 +138,7 @@ function resolveBannerProps(props, state) {
     resendHandler,
     resendingId: props.resendingId || state.resendingId,
     resendNotice: props.resendNotice || state.notice,
-    canResend: Boolean(props.adminActions && resendHandler && primary.id && primary.canResend),
+    canResend: Boolean(resendHandler && primary.id && primary.canResend),
   };
 }
 

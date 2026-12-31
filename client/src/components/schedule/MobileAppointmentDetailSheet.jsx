@@ -354,11 +354,10 @@ export default function MobileAppointmentDetailSheet({
   // its billing lane and attached invoice both moved.
   onBillingChanged,
   // False for a login the server refuses office actions (a technician role):
-  // hides series cancellation, Quick Move's whole-route scope, the
-  // card-request send, Edit and Book next, which /admin/dispatch/:id/status,
-  // /rain-out, POST /card-request, PUT /update-details and POST
-  // /admin/schedule answer with 403 for a non-admin.
-  // canEditPrice (GATE_TECH_PRICE_CHANGES): Edit opens the price for a technician.
+  // hides series cancellation, Quick Move's whole-route scope, Edit and Book
+  // next, which /admin/dispatch/:id/status, /rain-out, PUT /update-details
+  // and POST /admin/schedule answer with 403 for a non-admin.
+  // canEditPrice (GATE_TECH_PRICE_CHANGES): Edit opens the price for a technician. On a completed visit it opens what can be put right.
   adminActions = true, canEditPrice, canCancel,
   // GATE_NEW_CALLER_BOOKING (the day view's newCallerBooking): a visit booked by
   // address offers Link customer; onCustomerLinked refetches the day.
@@ -786,7 +785,7 @@ export default function MobileAppointmentDetailSheet({
     >
       {dialog}
       <VisitSheetHeader
-        canEdit={[adminActions, canEditPrice].includes(true)} onEdit={onEdit} onClose={saveAndClose} savingNote={savingNote}
+        canEdit={[adminActions, canEditPrice, service.status === 'completed'].includes(true)} onEdit={onEdit} onClose={saveAndClose} savingNote={savingNote}
         openAfterSave={(action) => withSavedNote(() => action?.(serviceWithNote()))}
       />
 
@@ -907,7 +906,7 @@ export default function MobileAppointmentDetailSheet({
             />
             {(() => {
               const state = cardLinkNotice || describeCardRequestState(cardRequestInfo);
-              const showSend = adminActions && !cardLinkNotice && canSendCardRequest(cardRequestInfo);
+              const showSend = !cardLinkNotice && canSendCardRequest(cardRequestInfo);
               if (!state && !showSend) return null;
               const toneClass = state?.tone === 'good'
                 ? 'text-zinc-900'
@@ -1039,13 +1038,13 @@ export default function MobileAppointmentDetailSheet({
         )}
 
         <PrepaidYearBox visitId={service.id} onAnswered={() => onAccessChanged?.()} />
-        <VisitAgreementBanner serviceId={service.id} adminActions={adminActions} adminFetch={adminFetch} style={{ marginTop: 12 }} />
+        <VisitAgreementBanner serviceId={service.id} adminFetch={adminFetch} style={{ marginTop: 12 }} />
         {/* Server-computed billing lane + completion money outcome. */}
         <BillingLaneCard billingLane={service.billingLane} linkedJobs={linkedJobs}
           // Same handler the Customer section's button uses — one send path,
           // two entry points, so the money-gap warning can be acted on where
           // it is read instead of sending the tech hunting for the button.
-          onSendCardLink={adminActions && canSendCardRequest(cardRequestInfo) && !cardLinkNotice ? sendCardRequestLink : null}
+          onSendCardLink={canSendCardRequest(cardRequestInfo) && !cardLinkNotice ? sendCardRequestLink : null}
           sendingCardLink={cardLinkSending} style={{ marginTop: 12 }}
         />
 
@@ -1183,7 +1182,6 @@ export default function MobileAppointmentDetailSheet({
             key={service.id}
             service={service}
             enabled={visitHold}
-            adminActions={adminActions}
             isStoredVisitGroup={isStoredVisitGroup}
             onActiveChange={setHoldFlowActive}
             onChanged={async (svc) => {

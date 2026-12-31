@@ -111,7 +111,7 @@ describe('Follow-ups', () => {
     const mine = (row) => ({ ...row, tech_name: undefined, tech_id: undefined });
     answers[OWN] = {
       reviewWindowDays: 7, visits: [visit('v1', 'Sam Sample', '2026-12-22', true), visit('v2', 'Pat Sample', '2026-12-23', false)],
-      held: [{ id: 'h1', customerName: 'Held Sample', serviceType: 'Monthly Lawn Care', scheduledDate: '2026-12-26', holdNote: 'Back in January', daysOnHold: 2 }],
+      held: [{ id: 'h1', customerName: 'Held Sample', serviceType: 'Monthly Lawn Care', scheduledDate: '2026-12-31', holdNote: 'Back in January', daysOnHold: 2 }],
       alerts: [
         mine(followUp('f1', 'Book Sample', '2026-12-20', '2026-12-30', {}, offer)),
         mine(followUp('f2', 'Late Sample', '2026-12-01', '2026-12-15', { closed_to_tech: true }, offer)),
@@ -124,7 +124,8 @@ describe('Follow-ups', () => {
     expect(screen.getAllByRole('region').map((part) => part.getAttribute('aria-label'))).toEqual(['Not closed out', 'No arrival on record', 'Follow-ups to book', 'On hold']);
     expect(screen.getByTestId('count')).toHaveTextContent('5');
     expect([VISITS, MONEY, HELD, ALERTS].map(asked)).toEqual([0, 0, 0, 0]);
-    expect(screen.queryByRole('button', { name: /^(Move|Release|Done|Missed)/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^(Move|Done|Missed)/ })).toBeNull();
+    expect(buttonsIn('On hold')).toEqual(['Release Held Sample']);
     expect(linkTo('Close Pat Sample')[1]).toEqual({ tab: 'schedule', completeService: 'v2', date: '2026-12-23', completeSheet: '1' });
     expect(rowsOf('On hold')[0]).toContain('Back in January');
     // A visit past the days a technician can open it only says it is due; the office books it.
