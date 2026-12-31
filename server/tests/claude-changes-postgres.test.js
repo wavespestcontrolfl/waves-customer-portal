@@ -311,6 +311,9 @@ suite('a change Claude asks for', () => {
       return run.id;
     };
     beforeEach(async () => {
+      // The job's day is kept three days away, so no planned run comes due while a test looks 30 minutes ahead.
+      const [job] = require('../services/claude-jobs').JOBS;
+      job.weekday = (new Date().getUTCDay() + 3) % 7;
       await db('agent_checks').where({ technician_id: owner }).del();
       Object.assign(process.env, { CLAUDE_JOBS_TASK_1: 'trig_one', CLAUDE_JOBS_KEY_1: 'key-one', CLAUDE_JOBS_TASK_2: 'trig_two', CLAUDE_JOBS_KEY_2: 'key-two' });
       asked = [];
@@ -330,6 +333,28 @@ suite('a change Claude asks for', () => {
       delete process.env.CLAUDE_JOBS_KEY_1;
       await Jobs.sweep();
       expect(await runs()).toEqual([]);
+      expect(asked).toEqual([]);
+    });
+
+    test('turned off, a session asked earlier cannot begin and Retry does nothing; one at work still reports', async () => {
+      const id = await due();
+      await Jobs.sweep();
+      delete process.env.CLAUDE_JOBS_KEY_1;
+      expect((await take(asked[0])).data).toMatchObject({ go: false });
+      process.env.CLAUDE_JOBS_KEY_1 = 'key-one';
+      expect((await take(asked[0])).data).toMatchObject({ go: true });
+      delete process.env.CLAUDE_JOBS_KEY_1;
+      await use('answer_check', { id, answer: 'Done.', needs_you: false, start: asked[0].start });
+      expect(await db('agent_checks').where({ id }).first()).toMatchObject({ answer: 'Done.' });
+      await db('agent_checks').where({ id }).update({ claimed_at: null, claimed_by: null, answer: 'Nobody started it.', needs_you: true });
+      await retry(id);
+      expect(await db('agent_checks').where({ id }).first()).toMatchObject({ answer: 'Nobody started it.' });
+    });
+
+    test('a run the owner dropped is never started', async () => {
+      const id = await due();
+      await db('agent_checks').where({ id }).update({ done_at: new Date() });
+      await Jobs.sweep();
       expect(asked).toEqual([]);
     });
 

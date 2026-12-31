@@ -16,12 +16,13 @@ The next run always shows under Agents, Waiting, in Promises. A session that sta
 
 Adam makes these himself. The portal never signs in to Claude and never holds a Claude login, only the start key of one task.
 
+0. In the account's usage settings, turn extra usage (usage credits) off. With it on, a job started after the plan runs out is billed instead of moving to the other account.
 1. At claude.ai/code/routines, make a scheduled task named `Portal job`. Add the repositories `waves-customer-portal` and `wavespestcontrol-astro`, and pick an environment that has the portal key ([how](claude-portal-access.md)). Give it no schedule.
 2. Paste the text below as its instructions.
 3. Add an API trigger and generate its token.
 4. In Railway, save the task's id (`trig_...`) as `CLAUDE_JOBS_TASK_1` and the token as `CLAUDE_JOBS_KEY_1`. The second account uses `_2`. Never put a token in a chat.
 
-Nothing starts until account 1 has both. To stop everything, delete `CLAUDE_JOBS_KEY_1`. With account 1 only, a missed start goes straight to the bell.
+Nothing starts until account 1 has both. To stop everything, delete `CLAUDE_JOBS_KEY_1`: nothing new starts, not even a session asked earlier, and Retry does nothing. With account 1 only, a missed start goes straight to the bell.
 
 ```
 You are started by the Waves Pest Control portal to do one of its repeating jobs. Nobody is watching this run.

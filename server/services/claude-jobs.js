@@ -45,7 +45,8 @@ function nextRun(job, now) {
   throw new Error(`no next run for ${job.id}`);
 }
 
-const unstarted = (conn = db) => conn('agent_checks').whereIn('job', JOBS.map(({ id }) => id)).whereNull('claimed_at');
+// Runs no session has. One the owner dropped is not among them.
+const unstarted = (conn = db) => conn('agent_checks').whereIn('job', JOBS.map(({ id }) => id)).whereNull('claimed_at').whereNull('done_at');
 
 async function planNext(ownerId, job, now) {
   const runAt = nextRun(job, now);
@@ -97,9 +98,10 @@ async function sweep(now = new Date()) {
   for (const job of JOBS) await planNext(owner.id, job, now);
 }
 
-/** The owner's Retry on a run nobody started. False when a session has it, or another run of the job is due already. The next planned run stays. */
+/** The owner's Retry on a run nobody started. False when the jobs are off, when a session has it, or another run of the job is due already. The next planned run stays. */
 async function retry(technicianId, id, now = new Date()) {
-  const run = await unstarted().where({ id, technician_id: technicianId }).whereNotNull('answer').whereNull('done_at').first();
+  if (!account(1)) return false;
+  const run = await unstarted().where({ id, technician_id: technicianId }).whereNotNull('answer').first();
   const job = run && JOBS.find((one) => one.id === run.job);
   if (!job) return false;
   return db.transaction(async (trx) => {
@@ -123,10 +125,11 @@ async function startJob(actor, { run: id, start, chat_link: link }) {
   const run = await db('agent_checks').where({ id, technician_id: actor.id }).whereNotNull('job').first();
   const job = run && JOBS.find((one) => one.id === run.job);
   if (!job) return { error: 'There is no run with that id.', code: 'not_found' };
-  const took = await unstarted().where({ id }).whereNull('done_at').whereRaw("? = ANY(string_to_array(starts, ' '))", [start]).update({
+  // With the jobs off nobody new may begin; a session already at work can still ask again and report.
+  const took = account(1) && await unstarted().where({ id }).whereRaw("? = ANY(string_to_array(starts, ' '))", [start]).update({
     claimed_by: start, claimed_at: now, chat_link: link || null, due_at: new Date(now.getTime() + job.hours * HOUR_MS), answer: null, answered_at: null, needs_you: false,
   });
-  if (!took && !(run.claimed_by === start && !run.answer)) return { go: false, next: 'Another session has this run, or the owner put it away. Stop now and do nothing else.' };
+  if (!took && !(run.claimed_by === start && !run.answer)) return { go: false, next: 'Another session has this run, or the owner put it away or turned these jobs off. Stop now and do nothing else.' };
   if (took && run.answer) await require('./intelligence-bar/approvals-bell').settle(actor.id);
   return { go: true, job: job.id, next: `Follow docs/claude-jobs/${job.id}.md. When you are done, save the report with answer_check, this run's id and your start.` };
 }
