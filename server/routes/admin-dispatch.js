@@ -42,6 +42,8 @@ const {
   stripAccessCodePrefs,
 } = require('../services/technician-visit-scope');
 const { lockOwnCustomer, ownCustomerOnly } = require('../services/technician-visit-scope');
+const { mapForCaller, savedMapNames } = require('../services/customers/tech-customer-map');
+const { codeHider } = require('../services/customers/tech-customer-preferences');
 
 const DISPATCH_PREF_ALERT_FIELDS = [
   ['neighborhood_gate_code', (v) => `Gate: ${v}`],
@@ -1435,7 +1437,7 @@ router.get('/customers/:customerId/property-map', ownCustomerOnly, async (req, r
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
     // Same Number(null)=0 trap as the service-scoped handler above.
     const payload = await buildPropertyMapPayload(customer.id, coordOrNaN(customer.latitude), coordOrNaN(customer.longitude));
-    return res.json(await require('../services/station-plan').withStationPhotos(payload));
+    return res.json(await mapForCaller(req, customer.id, await require('../services/station-plan').withStationPhotos(payload)));
   } catch (err) { next(err); }
 });
 
@@ -1467,7 +1469,7 @@ router.get('/customers/:customerId/property-outlines', ownCustomerOnly, async (r
 // existed). Reuses the completion upsert so there is exactly one write path
 // for zone shapes; unlike the completion's post-commit fail-soft sync, this
 // IS the primary action, so it runs in its own transaction and fails loudly.
-router.put('/customers/:customerId/property-zones', ownCustomerOnly, async (req, res, next) => {
+router.put('/customers/:customerId/property-zones', ownCustomerOnly, savedMapNames, async (req, res, next) => {
   try {
     const { customerId } = req.params;
     const zoneShapes = req.body?.zoneShapes;
@@ -1530,10 +1532,11 @@ router.put('/customers/:customerId/property-zones', ownCustomerOnly, async (req,
     // never co-renders on a pest overlay, so it must not block a pest save.
     const gaps = PropertyZones.zoneShapeCoverageGaps(existingZones, zoneShapes, { serviceLine });
     if (gaps) {
+      const missing = gaps.map(await codeHider(req, customerId));
       return res.status(400).json({
-        error: `every zone needs a mark (or an explicit clear) before saving — missing: ${gaps.join(', ')}`,
+        error: `every zone needs a mark (or an explicit clear) before saving — missing: ${missing.join(', ')}`,
         code: 'zone_shapes_incomplete',
-        missing: gaps,
+        missing,
       });
     }
 
@@ -1557,7 +1560,7 @@ router.put('/customers/:customerId/property-zones', ownCustomerOnly, async (req,
 // here (no visit to hang a check on); unlike the completion's post-commit
 // fail-soft sync this IS the primary action, so it runs in its own
 // transaction and fails loudly.
-router.put('/customers/:customerId/termite-stations', ownCustomerOnly, async (req, res, next) => {
+router.put('/customers/:customerId/termite-stations', ownCustomerOnly, savedMapNames, async (req, res, next) => {
   try {
     const customer = await db('customers').where({ id: req.params.customerId }).select('id').first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });

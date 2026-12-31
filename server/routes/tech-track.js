@@ -1867,8 +1867,9 @@ router.post('/:id/treatment-zone', upload.fields([
       // The report flow's trace is judged with the report: refused once the
       // visit is completed.
       openVisitOnly: payload.openVisitOnly === true,
+      mayTrace: (visit) => technicianVisitRowInScope(req, visit),
     }).catch((err) => {
-      if (err?.code === 'visit_property_changed' || err?.code === 'visit_completed') return { refused: err };
+      if (['visit_property_changed', 'visit_completed', 'visit_reassigned'].includes(err?.code)) return { refused: err };
       throw err;
     });
     if (row?.refused) {

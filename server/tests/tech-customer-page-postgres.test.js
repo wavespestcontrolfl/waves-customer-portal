@@ -132,7 +132,7 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
     }).returning('*'))[0];
     await home('12 Sample Way', { is_primary: true, county_facts: { owner: 'SECRET owner' } });
     const [visited] = [await home('14 Sample Way'), await home('16 Elsewhere Rd')];
-    const addresses = async () => (await call(`/${id}/properties`)).body.properties.map((row) => row.address_line1);
+    const addresses = async () => (await call(`/${id}/properties`)).body.properties.map((row) => row.address_line1).sort(); // made in one instant, so in any order
     expect(await addresses()).toEqual(['12 Sample Way']);
     await trx('scheduled_services').insert({ customer_id: id, technician_id: mockStaff.id, property_id: visited.id, scheduled_date: etDateString(new Date()), service_type: 'Lawn', status: 'confirmed' });
     expect(await addresses()).toEqual(['12 Sample Way', '14 Sample Way']);
@@ -460,6 +460,31 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       for (const path of reads(own)) expect([path, (await call(path)).status]).toEqual([path, 200]);
       for (const path of reads(theirs)) expect([path, (await call(path)).status]).toEqual([path, 404]);
       await asAdmin(async () => { for (const path of reads(theirs)) expect([path, (await call(path)).status]).toEqual([path, 200]); });
+    });
+
+    test('a code typed into the name of an area or a station is hidden, and saving the mark keeps the name', async () => {
+      const id = await client(mockStaff);
+      await trx('customers').where({ id }).update({ gate_code: 'K7755' });
+      await trx('property_zones').insert({ customer_id: id, letter: 'A', label: 'Bed by gate K7755', category: 'perimeter', geometry: '{}', service_lines: ['lawn'] });
+      const { mapForCaller } = require('../services/customers/tech-customer-map');
+      const payload = { zones: [{ label: 'Bed by gate K7755' }], stations: [{ label: 'K7755 side' }, { label: null }] };
+      const req = { techRole: 'technician', technicianId: mockStaff.id };
+      expect(await mapForCaller(req, id, payload)).toEqual({ zones: [{ label: 'Bed by gate [redacted]' }], stations: [{ label: '[redacted] side' }, { label: null }] });
+      expect(await mapForCaller({ techRole: 'admin' }, id, payload)).toEqual(payload);
+
+      const put = (areaLabel) => call(`/../d/customers/${id}/property-zones`, 'PUT', { serviceLine: 'lawn', zoneShapes: [{ ...LAWN, areaLabel }] });
+      const partial = await put('Back lawn');
+      expect(partial).toMatchObject({ status: 400, body: { missing: ['Bed by gate [redacted]'] } });
+      expect(JSON.stringify(partial.body)).not.toMatch(/K7755/);
+      expect((await put('Bed by gate [redacted]')).status).toBe(200);
+      expect(await trx('property_zones').where({ customer_id: id }).select('label', trx.raw('geometry_image is not null as marked'))).toEqual([{ label: 'Bed by gate K7755', marked: true }]);
+
+      const stations = (list) => call(`/../d/customers/${id}/termite-stations`, 'PUT', { stations: list, program: 'termite' });
+      const shape = { type: 'circle', cx: 0.4, cy: 0.4, r: 0.035 };
+      expect((await stations([{ shape, label: 'Post K7755' }])).status).toBe(200);
+      const [{ id: post }] = await trx('termite_stations').where({ customer_id: id }).select('id');
+      expect((await stations([{ id: post, shape: { ...shape, cx: 0.5 }, label: 'Post [redacted]' }])).status).toBe(200);
+      expect((await trx('termite_stations').where({ id: post }).first()).label).toBe('Post K7755');
     });
 
     test('an outline is drawn on a visit of their own, never a colleague\'s', async () => {

@@ -111,7 +111,7 @@ export function movePauseText(move) {
 // composer's Quick Links "Moving link" row then makes the link.
 export function textHref(customerId, text) {
   if (customerId && text?.hasTexts) return `/admin/communications?thread=${encodeURIComponent(customerId)}#tab=sms`;
-  if (text?.phone) return `/admin/communications?phone=${encodeURIComponent(text.phone)}&action=sms#tab=sms`;
+  if (text?.phone) return `/admin/communications?phone=${encodeURIComponent(text.phone)}${customerId ? `&customerId=${encodeURIComponent(customerId)}` : ""}&action=sms#tab=sms`;
   return null;
 }
 
