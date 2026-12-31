@@ -379,6 +379,7 @@
   {"endpoint":"/admin/photo-assessments/:type/:id","blocked":[],"query":[]},
   {"endpoint":"/admin/photo-assessments/charts","blocked":[],"query":["period"]},
   {"endpoint":"/admin/photo-assessments/customer/:type/:id","blocked":[],"query":[]},
+  {"endpoint":"/admin/photo-assessments/visit/:scheduledServiceId/photos","blocked":[],"query":[]},
   {"endpoint":"/admin/pipeline/opportunities","blocked":[],"query":["dateFrom","dateTo","date_from","date_to","filter","needsAction","ownerId","owner_id","page","pageSize","page_size","search","sort","source","stage","status"]},
   {"endpoint":"/admin/pipeline/opportunities/:estimateId/link-candidates","blocked":[],"query":[]},
   {"endpoint":"/admin/pipeline/opportunities/history","blocked":[],"query":["estimateId","estimate_id","leadId","lead_id","limit","opportunityId","opportunity_id"]},

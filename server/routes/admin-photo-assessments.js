@@ -77,7 +77,7 @@ const {
 } = require('../services/photo-assessment-create');
 const staffEdits = require('../services/assessment-staff-edits');
 const {
-  technicianAssessmentRoutes, mayUseVisit, assessmentRequestFor, mayReadAssessment, maySendAssessment, assessmentDetailFor,
+  technicianAssessmentRoutes, mayUseVisit, oneBuildAtATime, assessmentRequestFor, mayReadAssessment, maySendAssessment, assessmentDetailFor,
 } = require('../services/tech-photo-assessments');
 const { isTechnicianRequest } = require('../services/technician-visit-scope');
 
@@ -712,9 +712,11 @@ router.post('/:type', async (req, res, next) => {
     if (fromVisit && !featureGates.assessmentEstimatePageLive()) {
       return res.status(403).json({ error: 'Sending an assessment from a visit is not turned on yet.', code: 'GATE_DARK' });
     }
-    const request = await assessmentRequestFor(req);
-    if (request.error) return res.status(request.status).json({ error: request.error });
-    const created = await createAdminAssessment({ ...request.body, photoCards: request.photoCards === true, type: req.params.type, source: fromVisit ? 'visit' : 'admin' });
+    const build = async () => {
+      const request = await assessmentRequestFor(req);
+      return request.error ? request : createAdminAssessment({ ...request.body, photoCards: request.photoCards === true, type: req.params.type, source: fromVisit ? 'visit' : 'admin' });
+    };
+    const created = fromVisit ? await oneBuildAtATime(req.body.visit_photos.scheduled_service_id, build) : await build();
     if (created.error) return res.status(created.status || 400).json({ error: created.error });
     return res.status(201).json({ success: true, id: created.id, type: created.type });
   } catch (err) {

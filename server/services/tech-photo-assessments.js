@@ -46,14 +46,21 @@ async function mayUseVisit(req, visitId) {
 
 // Build lawn assessment on a technician's own visit. Each build is paid for, so a visit that has one is refused.
 async function visitBuildFor(req) {
-  const { visit_photos: photos, note } = req.body;
+  const { visit_photos: photos, note, photos: sent, message_photos: texted } = req.body;
   if (req.params.type !== 'lawn') return { error: 'You can build a lawn assessment.', status: 403 };
   if (!await mayUseVisit(req, photos?.scheduled_service_id)) return { error: 'Visit not found', status: 404 };
   const loaded = await loadAssessmentVisit(photos.scheduled_service_id);
   if (loaded.error) return loaded;
   if ((await builtFromVisit(loaded.visit)).length) return { error: 'This visit already has an assessment. Close this and open it again to review it.', status: 409 };
-  return { body: { visit_photos: photos, note }, photoCards: true };
+  return { body: { visit_photos: photos, note, photos: sent, message_photos: texted }, photoCards: true };
 }
+
+// One build of a visit at a time, whoever taps: each is paid for, and a finished one is all `builtFromVisit` can see. The lock
+// is held until the build is saved or fails, so the next tap finds it.
+const oneBuildAtATime = (visitId, build) => db.transaction(async (trx) => {
+  const { rows } = await trx.raw('SELECT pg_try_advisory_xact_lock(hashtext(?), hashtext(?::text)) AS free', ['visit-assessment-build', String(visitId)]);
+  return rows[0].free ? build() : { error: 'This visit is being built right now. Give it a minute, then open it again.', status: 409 };
+});
 
 // `photoCards`: the photo card analysis of a lawn (GATE_LAWN_ASSESSMENT_CARDS), for the office and for a visit's build; photos a
 // technician picks from a customer's texts keep the standard one.
@@ -85,4 +92,4 @@ async function assessmentDetailFor(req, row, detail) {
   return { ...detail, assessment: { ...detail.assessment, can_release: canRelease, report_url: null }, lead: null, edits: null };
 }
 
-module.exports = { technicianAssessmentRoutes, mayUseVisit, assessmentRequestFor, mayReadAssessment, maySendAssessment, assessmentDetailFor };
+module.exports = { technicianAssessmentRoutes, mayUseVisit, oneBuildAtATime, assessmentRequestFor, mayReadAssessment, maySendAssessment, assessmentDetailFor };

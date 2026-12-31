@@ -241,6 +241,36 @@ describeDb('photo assessments for a technician (PostgreSQL)', () => {
       cards.mockRestore(); runCards.mockRestore();
     });
 
+    test('a second tap while a build is running is refused unpaid, and so are photos from elsewhere', async () => {
+      const id = await visit(techId);
+      const cards = jest.spyOn(require('../services/lawn-cards'), 'cardsApply').mockReturnValue(true);
+      const runCards = jest.spyOn(require('../services/lawn-cards'), 'runLawnCards').mockResolvedValue(null);
+      const ids = (await call('GET', `/visit/${id}/photos`)).body.photos.map((photo) => photo.id);
+      // The first tap, on a connection of its own: it holds the visit until its build is done.
+      const { oneBuildAtATime } = require('../services/tech-photo-assessments');
+      const mine = mockPg;
+      const other = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 1 } });
+      try {
+        let finish;
+        let first;
+        await new Promise((started) => {
+          mockPg = other;
+          first = oneBuildAtATime(id, () => new Promise((done) => { finish = done; started(); }));
+        });
+        mockPg = mine;
+        expect((await build(id, ids)).status).toBe(409);
+        expect(runCards).not.toHaveBeenCalled();
+        finish('built');
+        expect(await first).toBe('built');
+      } finally { mockPg = mine; await other.destroy(); }
+      const mixed = await call('POST', '/lawn', { visit_photos: { scheduled_service_id: id, photo_ids: ids }, message_photos: [{ message_id: randomUUID(), index: 0 }] });
+      expect(mixed.status).toBe(400);
+      expect(runCards).not.toHaveBeenCalled();
+      expect((await build(id, ids)).status).toBe(201);
+      expect(runCards).toHaveBeenCalledTimes(1);
+      cards.mockRestore(); runCards.mockRestore();
+    });
+
     test('a colleague\'s visit shows no photos and builds nothing', async () => {
       const [{ id: other }] = await mockPg('technicians').insert({ name: 'QA Colleague' }).returning('id');
       const id = await visit(other);
