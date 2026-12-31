@@ -86,6 +86,15 @@ if [ "${WAVES_IOS_VISIT_CARD:-0}" != "1" ] && grep -qs 'WavesVisitCard' ios/App/
   exit 1
 fi
 
+# The same for the alert receipt extension (WAVES_IOS_ALERT_RECEIPT=1, near the end of this script).
+if [ "${WAVES_IOS_ALERT_RECEIPT:-0}" != "1" ] && grep -qs 'WavesAlertReceipt' ios/App/App.xcodeproj/project.pbxproj; then
+  echo "ERROR: client/ios/App was generated with the alert receipt extension." >&2
+  echo "       To keep it:         WAVES_IOS_ALERT_RECEIPT=1 bash scripts/mobile/bootstrap-ios.sh" >&2
+  echo "       To build without it: git clean -fdX client/ios   (removes only the generated project)," >&2
+  echo "                            then run this script again." >&2
+  exit 1
+fi
+
 echo "==> 1/5  Installing lockfile-pinned native dependencies…"
 # Run from client/ intentionally: npm resolves the workspace root lockfile.
 # `npm ci` refuses drift instead of silently moving Capacitor/plugin versions
@@ -503,6 +512,17 @@ if [ "${WAVES_IOS_VISIT_CARD:-0}" = "1" ]; then
     echo "==> Lock Screen visit card is in the project ✓"
   else
     echo "ERROR: could not add the Lock Screen visit card to App.xcodeproj." >&2
+    exit 1
+  fi
+fi
+
+# Alert receipts (docs/mobile/alert-receipts.md). Only when the caller names it: the extension needs its own App ID
+# and signing (bundle id + .AlertReceipt). It copies the App target's version and team, so it runs last too.
+if [ "${WAVES_IOS_ALERT_RECEIPT:-0}" = "1" ]; then
+  if xcodeproj_ruby "$ROOT/scripts/mobile/ios_alert_receipt.rb" "$ROOT/client/ios/App" "$ROOT/client/resources/alert-receipt"; then
+    echo "==> Alert receipt extension is in the project ✓"
+  else
+    echo "ERROR: could not add the alert receipt extension to App.xcodeproj." >&2
     exit 1
   fi
 fi
