@@ -90,7 +90,7 @@ test('unsafe or malformed srcs are skipped, entity-encoded query strings are dec
   });
 });
 
-test('a Waves Pest Insider issue whose top picture moves: the feed shows its still, never the GIF', async () => {
+test('a Waves Insider issue whose top picture moves: the feed shows its still, never the GIF', async () => {
   const { renderIssue } = require('../services/pest-insider/render');
   const { heroFor } = require('../services/pest-insider/heroes');
   const { factById } = require('../services/pest-insider/facts');

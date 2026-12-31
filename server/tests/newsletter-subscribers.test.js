@@ -325,7 +325,7 @@ describe('public signup on an unsubscribed/inactive row keeps the opt-out until 
 
 // reader_confirmed_at / reader_confirmed_email are the reader's own click and nothing else: the trusted
 // ways a row becomes active (a trusted add of a pending row, a trusted resubscribe, a waitlist promotion)
-// write confirmed_at only, so the Waves Pest Insider tool block (pest-insider/tool-block.js) can tell them apart.
+// write confirmed_at only, so the Waves Insider tool block (pest-insider/tool-block.js) can tell them apart.
 describe('the reader-confirmed stamps are written by the confirm click only', () => {
   const PENDING_ROW = { ...UNSUB_ROW, id: 'sub-7', email: 'Mixed.Case@Example.com', status: 'pending', confirmed_at: null, unsubscribed_at: null, confirmation_token: 'pend-tok', confirmation_sent_at: new Date() };
   const stamps = (payload) => Object.keys(payload).filter((k) => k.startsWith('reader_confirmed'));

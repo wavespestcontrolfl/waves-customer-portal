@@ -633,7 +633,7 @@ describe('maybeHandleProofApproval', () => {
       expect(sendsChain.update).not.toHaveBeenCalled();
       expect(mockSendCampaign).not.toHaveBeenCalled();
       expect(mockTrigger).toHaveBeenCalledWith('newsletter_proof_blocked', expect.objectContaining({
-        errors: expect.arrayContaining([expect.stringContaining('APPROVED reply does not send a Waves Pest Insider issue')]),
+        errors: expect.arrayContaining([expect.stringContaining('APPROVED reply does not send a Waves Insider issue')]),
       }));
     });
 
@@ -913,7 +913,7 @@ describe('GATE_NEWSLETTER_AUTO_SEND — the weekly issue sends itself (owner 202
   );
 });
 
-describe('GATE_PEST_INSIDER_AUTO_SEND — a planned Waves Pest Insider issue sends itself', () => {
+describe('GATE_PEST_INSIDER_AUTO_SEND — a planned Waves Insider issue sends itself', () => {
   // The clock is Mon Jul 20 2026; the next issue is Thursday Aug 6, 7:00 AM EDT.
   const ISSUE_SEND_AT = new Date('2026-08-06T11:00:00Z');
   const PI_DRAFT = { ...FLAGSHIP_DRAFT, newsletter_type: 'pest-insider-monthly', proof_token: null };
@@ -938,7 +938,7 @@ describe('GATE_PEST_INSIDER_AUTO_SEND — a planned Waves Pest Insider issue sen
   };
 
   // A planned issue's FYI copy, as its text part went out (pestInsiderBannerText first).
-  const COPY = 'SENDS BY ITSELF — NO REPLY NEEDED\nThis Waves Pest Insider issue goes to 85 readers. To skip this issue, reply HOLD by 6:30 AM ET that day.';
+  const COPY = 'SENDS BY ITSELF — NO REPLY NEEDED\nThis Waves Insider issue goes to 85 readers. To skip this issue, reply HOLD by 6:30 AM ET that day.';
 
   // The write that records an address a copy of the FYI goes to, and the copy's text by digest (the
   // text it went out with), with its row, before the copy goes out.
@@ -983,11 +983,11 @@ describe('GATE_PEST_INSIDER_AUTO_SEND — a planned Waves Pest Insider issue sen
 
     const args = mockSendOne.mock.calls[0][0];
     expect(args.subject).toBe(`FYI: [PROOF-${r.token}] Bubbles & Sea Lions`);
-    expect(args.html).toContain('This Waves Pest Insider issue goes to <strong>606</strong> readers <strong>Thursday, August 6 at 7:00 AM ET</strong>');
+    expect(args.html).toContain('This Waves Insider issue goes to <strong>606</strong> readers <strong>Thursday, August 6 at 7:00 AM ET</strong>');
     // The HOLD deadline is half an hour before the send, so the send-time check can read the reply.
     expect(args.html).toContain('reply <strong>HOLD</strong> by 6:30 AM ET that day');
     expect(args.html).not.toContain('immediately');
-    expect(args.text).toContain('This Waves Pest Insider issue goes to 606 readers Thursday, August 6 at 7:00 AM ET. To skip this issue, reply HOLD by 6:30 AM ET that day');
+    expect(args.text).toContain('This Waves Insider issue goes to 606 readers Thursday, August 6 at 7:00 AM ET. To skip this issue, reply HOLD by 6:30 AM ET that day');
     // The internal panel says what the planner picked and who it goes to.
     expect(args.html).toContain('INTERNAL DIAGNOSTICS');
     expect(args.html).toContain('Fact T03 · What&#39;s this? brown-widow · Tool none'.replace('&#39;', "'"));
@@ -1076,7 +1076,7 @@ describe('GATE_PEST_INSIDER_AUTO_SEND — a planned Waves Pest Insider issue sen
     expect(r).toEqual(expect.objectContaining({ skipped: true, reason: 'issue_target_invalid' }));
     expect(mockSendOne).not.toHaveBeenCalled();
     expect(mockTrigger).toHaveBeenCalledWith('newsletter_proof_blocked', expect.objectContaining({
-      errors: ['This Waves Pest Insider issue must go out on its own issue Thursday at 7:00 AM ET, and that time has passed.'],
+      errors: ['This Waves Insider issue must go out on its own issue Thursday at 7:00 AM ET, and that time has passed.'],
     }));
   });
 
@@ -1126,7 +1126,7 @@ describe('GATE_PEST_INSIDER_AUTO_SEND — a planned Waves Pest Insider issue sen
     expect(issuesChain.update).not.toHaveBeenCalled();
     expect(mockSendCampaign).not.toHaveBeenCalled();
     expect(mockTrigger).toHaveBeenCalledWith('newsletter_proof_blocked', expect.objectContaining({
-      errors: ['Approved, but an APPROVED reply does not send a Waves Pest Insider issue: it sends only by itself, on its Thursday at 7:00 AM ET, once it is queued. Nothing changed.'],
+      errors: ['Approved, but an APPROVED reply does not send a Waves Insider issue: it sends only by itself, on its Thursday at 7:00 AM ET, once it is queued. Nothing changed.'],
     }));
   });
 
@@ -1352,7 +1352,7 @@ describe('the send-time HOLD check (a planned issue at 7:00 AM ET)', () => {
   });
 
   // The copy's own text opens with its banner (pestInsiderBannerText); its row records it as it goes out.
-  const FYI_COPY_TEXT = 'SENDS BY ITSELF — NO REPLY NEEDED\nThis Waves Pest Insider issue goes to 85 readers Thursday, August 6 at 7:00 AM ET. To skip this issue, reply HOLD by 6:30 AM ET that day, or press Cancel schedule in Newsletter → History.';
+  const FYI_COPY_TEXT = 'SENDS BY ITSELF — NO REPLY NEEDED\nThis Waves Insider issue goes to 85 readers Thursday, August 6 at 7:00 AM ET. To skip this issue, reply HOLD by 6:30 AM ET that day, or press Cancel schedule in Newsletter → History.';
   const RECORDED_COPY = { diagnostics: { fyiCopies: { [fyiCopyDigest(FYI_COPY_TEXT)]: true } } };
   test.each([
     ['its sender set as an approver', () => { process.env.NEWSLETTER_PROOF_APPROVERS = 'owner@example.com, Newsletter@news.wavespestcontrol.com'; }, null, 'newsletter@news.wavespestcontrol.com', 'news.wavespestcontrol.com'],

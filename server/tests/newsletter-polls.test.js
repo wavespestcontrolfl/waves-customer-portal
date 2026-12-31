@@ -1,7 +1,7 @@
 /**
  * Waves Newsletter polls (owner 2026-11-20: the NL1-NL10 list, "other than
  * that looks good"): the list itself, what a reader and the archive see, and
- * SendGrid's per-reader size cap. Also the Waves Pest Insider's own list
+ * SendGrid's per-reader size cap. Also the Waves Insider's own list
  * (PI1-PI6, approved the same day). The vote's writes run against real
  * Postgres in newsletter-polls-postgres.test.js.
  */
@@ -112,7 +112,7 @@ describe('Waves Newsletter polls', () => {
   });
 });
 
-describe('Waves Pest Insider polls', () => {
+describe('Waves Insider polls', () => {
   const [PI1, PI2] = PEST_INSIDER_POLL_IDS;
 
   test('the polls are the wording and order the owner approved on 2026-11-22 (polls rec, C), on the Waves Newsletter poll rules', () => {
@@ -142,7 +142,7 @@ describe('Waves Pest Insider polls', () => {
     // The reworded poll has a new id; the old one is retired (see the retired-poll cases below).
     expect(PEST_INSIDER_POLL_IDS).not.toContain('pi-poll-bugging-you-v1');
     // Each thank-you page names its own newsletter: the Pest Insider's says the top answer will come in the issue.
-    expect(getQuiz(PI1).landingLine).toBe("Your vote is in. We'll share the top answer in the Waves Pest Insider.");
+    expect(getQuiz(PI1).landingLine).toBe("Your vote is in. We'll share the top answer in Waves Insider.");
     expect(getQuiz(P1).landingLine).toBe('Your vote is in. See you in the next Waves Newsletter.');
   });
 
@@ -154,7 +154,7 @@ describe('Waves Pest Insider polls', () => {
   });
 });
 
-describe('the last poll result line (Waves Pest Insider)', () => {
+describe('the last poll result line (Waves Insider)', () => {
   const SPIDER = 'pi-poll-house-spider-v1'; // Cup and card · Leave it be · Shoe · Move out
   const LIZARDS = 'pi-poll-lizards-v1'; // Friend · Foe · Depends · What lizards?
   const QUESTION = 'Spider in the house. What happens next?';
@@ -207,7 +207,7 @@ describe('the last poll result line (Waves Pest Insider)', () => {
   });
 });
 
-describe('a retired Waves Pest Insider poll (an email already sent can still carry its vote links)', () => {
+describe('a retired Waves Insider poll (an email already sent can still carry its vote links)', () => {
   const RETIRED = 'pi-poll-bugging-you-v1';
   const [PI1] = PEST_INSIDER_POLL_IDS;
 
@@ -231,7 +231,7 @@ describe('a retired Waves Pest Insider poll (an email already sent can still car
     expect(RETIRED_PEST_INSIDER_POLL_IDS).toEqual([RETIRED]);
     const quiz = getQuiz(RETIRED);
     expect(`${quiz.question} ${quiz.answers.map((a) => a.label).join(' · ')}`).toBe('Which pest bugs you most this month? Ants · Roaches · Mosquitoes · Spiders');
-    expect(quiz).toMatchObject({ poll: true, landingCtaSuppressed: true, landingLine: 'Your vote is in. See you in the next Waves Pest Insider.' });
+    expect(quiz).toMatchObject({ poll: true, landingCtaSuppressed: true, landingLine: 'Your vote is in. See you in the next Waves Insider.' });
     expect(quiz.answers.every((a) => a.tags.length === 0)).toBe(true);
     // Not a current poll: the renderer shows a current poll only.
     expect(isPestInsiderPoll(RETIRED)).toBe(false);

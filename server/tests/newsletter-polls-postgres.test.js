@@ -3,7 +3,7 @@
  * - recordQuizResponse records a poll vote only from an issue that showed
  *   that poll; an issue that showed a poll takes no other quiz's answer; an
  *   issue with no poll keeps the old rule.
- * - The Waves Pest Insider's votes follow the same rule.
+ * - The Waves Insider's votes follow the same rule.
  * Real Postgres, because these are the vote's reads and its row update.
  * Runs in CI's DB-gated step or this worktree's private QA database; every
  * test runs in one transaction that is rolled back, so no row stays.
@@ -148,7 +148,7 @@ postgres('Waves Newsletter polls (real Postgres)', () => {
     expect(await tagsOf()).toEqual(expect.arrayContaining(['pest-interested', 'pest:roaches']));
   });
 
-  test('a Waves Pest Insider vote counts only from the issue that carried its poll', async () => {
+  test('a Waves Insider vote counts only from the issue that carried its poll', async () => {
     await onlyThisTestsPestInsiderIssues();
     const [sub] = await db('newsletter_subscribers')
       .insert({ email: `poll-test-${randomUUID().slice(0, 8)}@example.invalid`, status: 'active', source: 'public_form' })

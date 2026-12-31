@@ -119,7 +119,7 @@ const HUB_META = {
     name: "SendGrid",
     category: "messaging",
     logo: "/integrations/sendgrid.png",
-    description: "Service emails and the Pest Insider newsletter.",
+    description: "Service emails and the Waves Insider newsletter.",
     tags: ["Service email", "Newsletter"],
     usedBy: ["Newsletter", "Invoices", "Email templates"],
   },

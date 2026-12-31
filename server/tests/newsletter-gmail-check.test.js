@@ -135,7 +135,7 @@ describe('runNewsletterGmailCheck', () => {
     expect(notifyAdmin).toHaveBeenCalledTimes(1);
     const [category, headline, why, opts] = notifyAdmin.mock.calls[0];
     expect(category).toBe('newsletter');
-    expect(headline).toBe('Content — check Gmail delivery of the Waves Pest Insider');
+    expect(headline).toBe('Content — check Gmail delivery of Waves Insider');
     expect(why).toBe('Gmail readers opened 2 of 50 copies (4%); all other readers opened 20 of 40 (50%).');
     expect(opts).toMatchObject({
       dedupeKey: 'newsletter-gmail-check:send-1',

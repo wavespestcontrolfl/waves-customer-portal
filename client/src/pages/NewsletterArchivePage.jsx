@@ -98,7 +98,7 @@ function NewsletterArchivePageInner({ id }) {
   const [post, setPost] = useState(null);
   const [status, setStatus] = useState('loading'); // loading | ok | notfound | error
   const [loadAttempt, setLoadAttempt] = useState(0);
-  usePageTitle(post?.subject ? `${post.subject} | Waves Pest Control` : 'Pest Insider Newsletter | Waves Pest Control');
+  usePageTitle(post?.subject ? `${post.subject} | Waves Pest Control` : 'Waves Insider Newsletter | Waves Pest Control');
 
   useEffect(() => {
     let cancelled = false;

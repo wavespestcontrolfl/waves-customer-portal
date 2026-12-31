@@ -620,7 +620,7 @@
   "GATE_MUD_DAUBER_ADDON": ["Mud dauber nests on a visit", "Lets customers add Mud Dauber Nest Removal to a booked pest visit at $10 for each nest."],
   "GATE_PEST_FREQUENCY_CHANGE": ["Customers change pest visit frequency", "Lets per-visit pest customers switch to monthly or every two months, which changes their visit price."],
   "GATE_PEST_IDENTIFIER": ["Public pest photo identifier", "Lets the public upload a photo to identify a pest, and each upload costs money."],
-  "GATE_PEST_INSIDER_AUTO_SEND": ["Retired Pest Insider newsletter", "Turning it on starts nothing: the job that wrote the issues was retired December 15."],
+  "GATE_PEST_INSIDER_AUTO_SEND": ["Retired Waves Insider newsletter", "Turning it on starts nothing: the job that wrote the issues was retired December 15."],
   "GATE_PEST_LARGE_HOME_BRACKETS": ["Higher pest price for large homes", "Raises new pest quotes for homes in the 3,000 square foot and larger size bands."],
   "GATE_PEST_OUTLINE": ["Pest program overview document", "Lets staff build and send a pest control program overview from an estimate."],
   "GATE_PEST_PRICE_PHOTO_FACTS": ["Keep photo details in pest prices", "Automatic pest prices still use shrubs, landscaping and water details when only lawn size is in doubt."],
