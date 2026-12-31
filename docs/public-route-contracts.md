@@ -6416,15 +6416,15 @@ like the dark surface — only analyze/claim are gated.)
 `/api/public/pest-forecast` (+ `/pest-forecast/locations`, `/pest-forecast/nearest`) (read-only,
 no auth, no DB writes, no PII — returns a deterministic Florida
 pest-pressure model keyed only on a curated city slug / FL ZIP plus
-public NWS weather and NOAA MRMS radar rainfall (via the Iowa
-Environmental Mesonet); no request body. Intentionally CORS-open
+public NWS weather and NOAA MRMS radar rainfall (NOAA's own files, the
+Iowa Environmental Mesonet as backup); no request body. Intentionally CORS-open
 (`Access-Control-Allow-Origin: *`) so the free embeddable forecast
 widget can run on third-party domains; inherits the global `/api/` IP
 rate limit. Caching: the per-location server cache and the forecast
 response's `Cache-Control: public, max-age=<≤3600>, s-maxage=<≤10800>`
 share one freshness instant — 3h after the forecast's weather was
 fetched, 15 minutes while a SWFL city's radar rain for yesterday is not
-available yet (IEM backfills late), and never past the next ET midnight
+available yet (NOAA posts it about an hour after ET midnight), and never past the next ET midnight
 (the rain signal is yesterday's measured total). Both HTTP lifetimes are
 the seconds left until that instant, measured when the response is sent,
 so a result computed before ET midnight and sent after it carries
