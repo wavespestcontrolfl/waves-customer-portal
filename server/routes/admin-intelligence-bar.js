@@ -2940,7 +2940,7 @@ async function madeAgainRefusal(row, made, { actor, trx, changed }) {
   if (!changed) return null;
   if (await PendingActions.alsoWaiting(made.id, actor, trx, PendingActions.paramsHash(row.tool_name, changed.edited))) return { error: 'Another card already waits for this same thing.', code: 'already_waiting' };
   // Words he wrote on another screen since this edit began stay.
-  const saved = await trx('ib_tasks').where({ id: row.task_id }).whereRaw("request->'note'->>'id' IS NOT DISTINCT FROM ?", [changed.note || null])
+  const saved = await trx('ib_tasks').where({ id: row.task_id }).whereRaw("request->'note'->>'id' IS NOT DISTINCT FROM ?", [changed.note?.id || null])
     .update({ request: trx.raw("(request - 'note') || ?::jsonb", [JSON.stringify({ edited: changed.edited })]) });
   return saved ? null : { error: 'You asked for something different on this one. Close it and open it once more.', code: 'words_since' };
 }
@@ -6056,7 +6056,7 @@ router.post('/waiting/edit', async (req, res, next) => {
     const evidence = (await alreadyTrue([{ id, tool: row.tool_name, input: changed.input }])).get(id);
     if (evidence) return res.status(409).json({ error: evidence, code: 'already_true' });
     const edited = CardEdits.nowAsks(row.tool_name, task.request, changes, changed.input);
-    const shown = await showCardAgain(req, row, task, { input: changed.input, edited, note: task.request.note?.id });
+    const shown = await showCardAgain(req, row, task, { input: changed.input, edited, note: task.request.note });
     // Another screen made its own new card from this one: that card does not have his change.
     if (shown.body.replayed) return res.status(409).json({ error: 'This card was already made again. Close it and open it once more.', code: 'opened_elsewhere' });
     // It waited for a chat, with its bell closed. Now it needs him again.
