@@ -333,7 +333,7 @@ describe('callAnthropic prompt caching', () => {
   });
 
   // A route (models.js TEXT_POLICIES leg / ROUTES entry, e.g.
-  // newsletterWriter's primary) may carry its own `effort` — dispatch()
+  // smsVerifier's fallback) may carry its own `effort` — dispatch()
   // forwards it to the Anthropic leg only, and it wins over no pin at all.
   test('dispatch() honors a route-level effort on the Anthropic leg only; routes without one are unaffected', async () => {
     mockAnthropicCreate.mockReset().mockResolvedValue({ content: [{ type: 'text', text: '{"ok":true}' }] });
