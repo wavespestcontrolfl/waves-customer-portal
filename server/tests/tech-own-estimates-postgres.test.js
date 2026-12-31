@@ -35,7 +35,7 @@ postgres("a technician's own estimates against migrated PostgreSQL", () => {
     require('../models/db').connection = trx;
     mockStaff = await technician();
   });
-  afterEach(async () => { delete process.env.GATE_WALKUP_TECH_ESTIMATE; if (trx) await trx.rollback(); });
+  afterEach(async () => { delete process.env.GATE_WALKUP_TECH_ESTIMATE; delete process.env.GATE_TECH_BILLING; if (trx) await trx.rollback(); });
   afterAll(async () => { await database?.destroy(); });
 
   async function technician(fields = {}) {
@@ -86,6 +86,7 @@ postgres("a technician's own estimates against migrated PostgreSQL", () => {
     expect(body[0]).toEqual({
       id: open.est.id, name: 'Dana Sample', address: '1 Main St', status: 'draft', createdAt: expect.any(String), sentAt: null, acceptedAt: null,
       monthlyTotal: 59, oneTimeTotal: null, oneTimeInstead: false, token: open.est.token, editIntakeId: open.intake.id,
+      menu: null, // not a customer on their route, so there is nothing to do with it from here
     });
     // After its 24 hours a walk-up can be looked at and no longer edited. A visit estimate's page is not opened from here.
     expect(body[1]).toMatchObject({ token: old.est.token, editIntakeId: null, oneTimeTotal: 99 });
@@ -106,7 +107,33 @@ postgres("a technician's own estimates against migrated PostgreSQL", () => {
     await estimate({ customer_id: await visitOf(mockStaff, -9, { status: 'completed' }), ...open });
     await estimate({ customer_id: await visitOf(mockStaff, 0, { status: 'cancelled' }), ...open });
 
-    expect((await mine()).body).toEqual([expect.objectContaining({ id: today.id, token: today.token, editIntakeId: `estimate-${today.id}` })]);
+    expect((await mine()).body).toEqual([expect.objectContaining({ id: today.id, token: today.token, editIntakeId: `estimate-${today.id}`,
+      menu: expect.objectContaining({ followedUp: false, canWin: false, disposition: null }) })]);
+    // What the office's list holds back, held back here: a price being redone, a business type not settled, a quote that never went out.
+    mockStaff = { ...mockStaff, can_manage_billing: true };
+    process.env.GATE_TECH_BILLING = 'true';
+    const menuOf = async (fields) => {
+      await trx('estimates').where({ id: today.id }).update(fields);
+      const { menu } = (await mine()).body.find((row) => row.id === today.id);
+      return [menu.extendEligible, menu.repricePending, menu.riskTypeNeedsReview];
+    };
+    expect(await menuOf({ status: 'sent' })).toEqual([true, false, false]);
+    expect(await menuOf({ estimate_data: { riskTypeNeedsReview: true } })).toEqual([true, false, true]);
+    expect(await menuOf({ estimate_data: { estimatorEngine: { reprice_pending_at: new Date().toISOString() } }, status: 'send_failed' })).toEqual([false, true, false]);
+    await trx('estimates').where({ id: today.id }).update({ estimate_data: {}, status: 'sent' });
+    await trx('estimates').where({ id: today.id }).update({ customer_phone: '+19415550131' });
+    const phone = async () => (await mine()).body.find((row) => row.id === today.id).menu.customerPhone;
+    expect(await phone()).toBe('+19415550131');
+    const typed = await walkup(await technician(), {});
+    await trx('tech_walkup_intakes').where({ id: typed.intake.id }).update({ estimate_id: today.id, typed_by_tech: true });
+    expect(await phone()).toBeNull(); // goes by email only
+    // A text a person sent from it since the customer last looked: the office's own rule hides Follow up.
+    await trx('messaging_audit_log').insert({
+      id: randomUUID(), to_hash: 'x', to_last4: '0131', audience: 'customer', purpose: 'estimate_followup', channel: 'sms', body_hash: 'x', validators_passed: [], validators_failed: [],
+      entry_point: 'admin_estimate_follow_up', provider_message_id: 'SMfixture', estimate_id: today.id, sent_at: new Date(Date.now() + 60000) });
+    const [followed] = (await mine()).body;
+    expect(followed.menu).toMatchObject({ followedUp: true });
+    expect(followed.menu).not.toHaveProperty('token'); // Copy goes by the row's own, which is empty once the page does not open
   });
 
   test('offers Preview only while the page opens', async () => {

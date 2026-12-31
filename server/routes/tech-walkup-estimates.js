@@ -79,7 +79,7 @@ router.get('/setup', (req, res) => {
 
 // The technician's own estimates, for their Estimates page.
 router.get('/mine', (req, res, next) => answer(req, res, next, 'mine', () => (
-  require('../services/tech-own-estimates').listOwnEstimates(req.walkupTech.id)
+  require('../services/tech-own-estimates').listOwnEstimates(req.walkupTech.id, { handlesBilling: require('../services/tech-billing').techHandlesBilling(req) })
 )));
 
 router.get('/pricing-config/:key', (req, res, next) => answer(req, res, next, 'pricing-config', async () => {

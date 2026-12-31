@@ -143,7 +143,9 @@ function stubDb(firstResults, { rescheduleLog = [], holdRows = null, visitRows =
     for (const m of ['where', 'whereNot', 'whereNull', 'whereNotNull', 'whereIn', 'whereNotIn', 'andWhere', 'orWhere', 'orderBy', 'orderByRaw', 'modify', 'select', 'forUpdate']) {
       chain[m] = jest.fn(() => chain);
     }
-    chain.first = jest.fn(() => {
+    chain.first = jest.fn((column) => {
+      // Cancelled on its own, not together with a linked job (linked-visits-cancel.js): takes no answer from the queue.
+      if (column === 'cancel_fee_visit_id') return Promise.resolve(null);
       const v = queue.length ? queue.shift() : null;
       return v instanceof Error ? Promise.reject(v) : Promise.resolve(v);
     });
