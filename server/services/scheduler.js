@@ -1359,6 +1359,25 @@ async function readNewBid() {
     .catch((err) => logger.error(`[bid-auto-read] run failed: ${require('./bid-kit-log').errorTag(err)}`));
 }
 
+// Starts the owner's repeating Claude jobs (claude-jobs.js; off without CLAUDE_JOBS_KEY_1), then marks deploy-killed SEO
+// pipeline/site-audit runs as failed. One failing never stops the other.
+async function runClaudeJobsAndSeoReaperTick() {
+  try {
+    await runExclusive('claude-jobs', () => require('./claude-jobs').sweep());
+  } catch (err) {
+    logger.error(`[claude-jobs] sweep failed (${err.code || err.name || 'error'})`);
+  }
+  try {
+    const { reapStaleSeoRuns } = require('./seo/seo-pipeline-runs');
+    const result = await reapStaleSeoRuns();
+    if (result.reaped > 0) {
+      logger.warn(`[seo-pipeline] reaped ${result.reaped} stale running run(s) older than ${result.staleMinutes} minutes`);
+    }
+  } catch (err) {
+    logger.error(`[seo-pipeline] stale-run reaper failed: ${err.message}`);
+  }
+}
+
 function initScheduledJobs() {
   const { isEnabled, logGateStatus } = require('../config/feature-gates');
   logGateStatus();
@@ -1823,18 +1842,8 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // EVERY 5 MIN — mark deploy-killed SEO pipeline/site-audit runs as failed.
-  cron.schedule('*/5 * * * *', async () => {
-    try {
-      const { reapStaleSeoRuns } = require('./seo/seo-pipeline-runs');
-      const result = await reapStaleSeoRuns();
-      if (result.reaped > 0) {
-        logger.warn(`[seo-pipeline] reaped ${result.reaped} stale running run(s) older than ${result.staleMinutes} minutes`);
-      }
-    } catch (err) {
-      logger.error(`[seo-pipeline] stale-run reaper failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  // EVERY 5 MIN — repeating Claude jobs, then deploy-killed SEO runs.
+  cron.schedule('*/5 * * * *', runClaudeJobsAndSeoReaperTick, { timezone: 'America/New_York' });
 
   // EVERY 5 MIN — text-thread lead reader: a quiet thread from an unknown
   // number becomes a lead. The durable per-thread claim fences overlapping
