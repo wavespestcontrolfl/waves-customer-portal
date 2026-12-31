@@ -74,3 +74,18 @@ it('stops at once when the first answer already differs from the visit on screen
   const old = renderHook(() => useLinkedJobs('lawn', 'move-together', shownSlot({ scheduledDate: '2035-01-02', windowStart: '07:00' })));
   await waitFor(() => expect(old.result.current.moved).toBe(true));
 });
+
+it('Retry after a failed check never blocks a visit with no linked jobs; a failed check after a refusal does', async () => {
+  const none = { ok: true, json: async () => ({ together: null }) };
+  adminFetch.mockReset();
+  adminFetch.mockResolvedValueOnce({ ok: false }).mockResolvedValueOnce(none).mockResolvedValueOnce({ ok: false });
+  const { result } = renderHook(() => useLinkedJobs('lawn', 'move-together', '2035-01-02 08:00'));
+  await waitFor(() => expect(result.current.failed).toBe(true));
+  expect(result.current.hold).toBe(false);
+  act(() => result.current.recheck());
+  await waitFor(() => expect(result.current.together).toBeNull());
+  expect(result.current.hold).toBe(false);
+  act(() => result.current.refused({ code: 'jobs_changed' }));
+  await waitFor(() => expect(result.current.failed).toBe(true));
+  expect(result.current.hold).toBe(true);
+});

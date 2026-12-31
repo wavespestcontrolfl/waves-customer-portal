@@ -1942,7 +1942,7 @@ async function rescheduleTextNotSentError(noticeOutcome, emailArgs) {
 // supersedes every member's own promise from copy about one service — without
 // it, each sibling kept its pre-move window and could raise a false alert
 // against it (codex P1, PR #4403 round 26).
-// The other linked jobs one moved text stands for (services/linked-visits-move.js): `together` = { label, others: [{ id, start, label }] }.
+// The other linked jobs one moved text stands for (services/linked-visits-move.js): `together` = { label, own, others: [{ id, start, label }] }.
 // Each job's reminder closes with the text, or is armed again when it did not go out.
 async function linkedNotice(together, dateStr, leadStart, leadId) {
   const jobs = together?.others || [];
@@ -1954,6 +1954,7 @@ async function linkedNotice(together, dateStr, leadStart, leadId) {
   const fallback = (list) => list.map((job) => ({ scheduledServiceId: job.id, appointmentTime: landsAt(job) }));
   return {
     leadGuards: (list) => (together ? atLanding(list, [{ id: leadId, start: leadStart }]) : list),
+    ownOr: (own) => together?.own || own,
     labelOr: (own) => together?.label || own,
     // Several starts: the reminders' words for several visits (reminder-day.js), so nobody reads one window as all of them.
     windowOr: (own) => (jobs.some((job) => job.start !== leadStart) ? own.replace(/^between (.+) and (.+)$/, 'first arrival $1-$2') : own),
@@ -1961,12 +1962,15 @@ async function linkedNotice(together, dateStr, leadStart, leadId) {
     lineOr: (readLine) => (jobs.length ? require('../services/reschedule-link').RESCHEDULED_REPLY_LINE : readLine()),
     // What each job's customer was told (no-show-detector.js): the first arrival for the lead (or the day, when the text gave no hour), the same for a job at that hour, the day alone for a later one.
     meta: (leadId, leadAt, dayOnly) => {
-      if (!jobs.length) return {};
+      if (!jobs.length) return together ? { service_label: together.own } : {};
       const { buildDigestAuditMeta } = require('../services/same-day-reminder-digest');
       const members = [{ r: { scheduled_service_id: leadId }, apptTime: leadAt, dayOnly }, ...jobs.map((job) => ({ r: { scheduled_service_id: job.id }, dayOnly: dayOnly || job.start !== leadStart, apptTime: landsAt(job) }))];
       const { digest_members: digestMembers, digest_service_ids: ids } = buildDigestAuditMeta('24h', members);
-      return { digest_members: digestMembers, digest_service_ids: ids, linked_scheduled_service_ids: ids,
-        linked_replay: { linked_scheduled_service_ids: ids, linked_slots: jobs.map((job) => ({ scheduled_service_id: job.id, slot_scheduled_date: dateStr, slot_window_start: job.start, guard_slot_ms: landsAt(job).getTime() })) } };
+      const labels = [together.own, ...jobs.map((job) => job.label)];
+      const told = { digest_members: digestMembers.map((member, i) => ({ ...member, service_label: labels[i] })), digest_service_ids: ids };
+      const slots = jobs.map((job) => ({ scheduled_service_id: job.id, slot_scheduled_date: dateStr, slot_window_start: job.start, guard_slot_ms: landsAt(job).getTime() }));
+      // `linked_replay`: what a text held overnight keeps, to check and record every job when it goes out.
+      return { ...told, linked_scheduled_service_ids: ids, linked_replay: { linked_scheduled_service_ids: ids, linked_slots: slots, linked_told: told } };
     },
     stillThere: async () => {
       if (!jobs.length) return true;
@@ -2066,7 +2070,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
         .where({ scheduled_service_id: serviceId })
         .first('service_type')
         .catch(() => null);
-      const ownLabel = AppointmentReminders.smsServiceLabelStored(reminderRow?.service_type || svc.service_type) || 'service';
+      const ownLabel = others.ownOr(AppointmentReminders.smsServiceLabelStored(reminderRow?.service_type || svc.service_type) || 'service');
       const serviceLabel = others.labelOr(ownLabel);
       // GATE_DAY_ONLY_PROMISE part B2: a move to another date more than 24.25 h out promises only the new day, unless the
       // office marked "customer asked for this time" (options.customerAskedTime).

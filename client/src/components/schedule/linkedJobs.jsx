@@ -33,6 +33,7 @@ export function useLinkedJobs(serviceId, path, shown = null) {
   const [turn, setTurn] = useState(0);
   const [found, setFound] = useState({ checking: true });
   const shownAt = useRef(shown);
+  const changed = useRef(false); // a save was refused because the jobs changed: only the same slot again lets this window save
   useEffect(() => {
     let live = true;
     setFound({ checking: true });
@@ -42,12 +43,17 @@ export function useLinkedJobs(serviceId, path, shown = null) {
         if (!live) return;
         const at = together && `${together.day} ${together.jobs.find((job) => job.id === serviceId)?.start}`;
         shownAt.current ||= at;
-        setFound({ together, moved: (Boolean(at) || turn > 0) && at !== shownAt.current });
-      }, () => { if (live) setFound({ failed: true }); });
+        setFound({ together, moved: (Boolean(at) || changed.current) && at !== shownAt.current });
+      }, () => { if (live) setFound({ failed: true, moved: changed.current }); });
     return () => { live = false; };
   }, [serviceId, path, turn]);
   const recheck = () => setTurn((n) => n + 1);
-  return { ...found, hold: Boolean(found.checking || found.moved), recheck, refused: (err) => { if (err?.code === 'jobs_changed') recheck(); } };
+  const refused = (err) => {
+    if (err?.code !== 'jobs_changed') return;
+    changed.current = true;
+    recheck();
+  };
+  return { ...found, hold: Boolean(found.checking || found.moved), recheck, refused };
 }
 
 // Saves a move: every job the window listed when `body` carries their `stamp`, else `alone()`, the window's own request for this
@@ -62,6 +68,7 @@ export async function saveMove(serviceId, body, alone) {
 
 /** Which jobs are linked, for a move window. `newDay`: the move changes the date. */
 export function LinkedMoveLines({ linked, serviceId, newDay }) {
+  if (linked?.moved) return <p role="alert" className="text-14 text-ink-primary">These jobs changed. Close this and open it again.</p>;
   if (linked?.failed) {
     return (
       <div role="alert" className="space-y-2">
@@ -70,7 +77,6 @@ export function LinkedMoveLines({ linked, serviceId, newDay }) {
       </div>
     );
   }
-  if (linked?.moved) return <p role="alert" className="text-14 text-ink-primary">These jobs changed. Close this and open it again.</p>;
   if (!linked?.together) return null;
   const { jobs } = linked.together;
   const others = jobs.filter((job) => job.id !== serviceId).map((job) => [job.service, startOf(job)].filter(Boolean).join(', '));

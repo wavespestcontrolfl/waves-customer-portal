@@ -118,6 +118,8 @@ postgres('moving linked jobs together', () => {
 
   test('both land with their distance kept, one text names both, and both reminders follow', async () => {
     expect((await offer()).jobs.map((j) => j.service)).toEqual(['Lawn Care', 'Pest Control']);
+    // The window compares these with the visit on screen (linkedJobs.jsx shownSlot): plain day and HH:MM.
+    expect(await offer()).toMatchObject({ day, jobs: [{ start: '08:00' }, { start: '09:00' }] });
     const done = await moveBoth();
     expect(done).toMatchObject({ status: 200, body: { success: true, notificationSent: true } });
     expect([await slot(lawn), await slot(pest)]).toEqual([`${next} 13:00-14:00`, `${next} 14:00-15:00`]);
@@ -255,6 +257,7 @@ postgres('moving linked jobs together', () => {
     };
 
     test('refused at once: each job gets its own email with its own hour', async () => {
+      await trx('appointment_reminders').where({ customer_id: customerId }).update({ service_type: 'Lawn Care & Pest Control' });
       mockDelivery = () => ({ sent: false, blocked: true, code: 'OPTED_OUT' });
       await moveBoth({ newDate: day });
       expect(emailed()).toEqual([[lawn.id, 'Lawn Care', 'between 1:00 PM and 3:00 PM'], [pest.id, 'Pest Control', 'between 2:00 PM and 4:00 PM']]);
@@ -267,6 +270,7 @@ postgres('moving linked jobs together', () => {
     });
 
     test('bounced later: each job still there gets its own email, also when the first one moved again', async () => {
+      await trx('appointment_reminders').where({ customer_id: customerId }).update({ service_type: 'Lawn Care & Pest Control' });
       await moveBoth({ newDate: day });
       await bounce();
       expect(emailed().map(([id, label]) => [id, label])).toEqual([[lawn.id, 'Lawn Care'], [pest.id, 'Pest Control']]);
@@ -365,7 +369,7 @@ postgres('moving linked jobs together', () => {
     const { metadata } = mockTexts[0];
     const { recheckDeferredReplay } = require('../services/messaging/deferred-replay-registry');
     const held = { scheduled_service_id: lawn.id, slot_scheduled_date: day, slot_window_start: '13:00', customer_id: customerId, to_phone: '+19415550124', replay_purpose: 'appointment_confirmation', ...metadata.linked_replay };
-    expect(held.linked_scheduled_service_ids).toEqual([lawn.id, pest.id]);
+    expect(held).toMatchObject({ linked_scheduled_service_ids: [lawn.id, pest.id], linked_told: { digest_members: [{ service_label: 'Lawn Care' }, { service_label: 'Pest Control' }] } });
     expect((await recheckDeferredReplay('appointment_notice_contact_deferred', held)).reason).not.toBe('slot-moved');
     await trx('notification_prefs').insert({ customer_id: customerId, appointment_confirmation: false }).onConflict('customer_id').merge();
     expect(await recheckDeferredReplay('appointment_notice_contact_deferred', held)).toMatchObject({ eligible: false, reason: 'texts-off' });

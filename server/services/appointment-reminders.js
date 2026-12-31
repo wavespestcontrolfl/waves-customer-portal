@@ -798,7 +798,7 @@ function bouncedNoticeTime(kind, meta, row) {
 // The visit's service, or every job of a combined cancellation that is still cancelled.
 async function bouncedServiceLabel(meta, row) {
   const together = meta.cancel_visit_ids && await require('./linked-visits-cancel').linkedServices(meta.cancel_visit_ids, visitServiceNames);
-  return together ? `visit for ${together}` : smsServiceLabelStored(row.service_type);
+  return together ? `visit for ${together}` : meta.service_label || smsServiceLabelStored(row.service_type);
 }
 
 // A bounced moved text that stood for several linked jobs (linked-visits-move.js): each job gets its own email, by what the text

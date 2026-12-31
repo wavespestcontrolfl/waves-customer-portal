@@ -40,8 +40,8 @@ async function moveOffer(req, id) {
   if (!linkedVisitsTogetherLive()) return null;
   const jobs = await movableJobs(db, req, id);
   if (!jobs.length) return null;
-  const shown = jobs.map((j) => ({ id: j.id, service: j.service_type, start: j.window_start, plan: j.is_recurring === true }));
-  return { stamp: stampOf(jobs), day: dateOnlyString(jobs[0].scheduled_date), jobs: shown.sort((a, b) => clock(a.start).localeCompare(clock(b.start))) };
+  const shown = jobs.map((j) => ({ id: j.id, service: j.service_type, start: clock(j.window_start), plan: j.is_recurring === true }));
+  return { stamp: stampOf(jobs), day: dateOnlyString(jobs[0].scheduled_date), jobs: shown.sort((a, b) => a.start.localeCompare(b.start)) };
 }
 
 // Where each job lands, latest first when they move later that day, so each one's new time is already clear.
@@ -136,6 +136,7 @@ async function tellCustomer(plans, date) {
       const told = await recipients(lead.job.id);
       const together = {
         ...(others.length ? { label: await labelOf(ids) } : {}),
+        own: await labelOf([lead.job.id]),
         others: await Promise.all(others.map(async ({ job, window }) => ({ id: job.id, start: window.start, label: await labelOf([job.id]) }))),
         sameRecipients: async () => (await Promise.all(ids.map(recipients))).every((key) => key === told),
       };
