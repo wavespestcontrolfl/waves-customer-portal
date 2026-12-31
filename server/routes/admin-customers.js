@@ -176,7 +176,7 @@ const TECH_360_STRIPPED_CUSTOMER_FIELDS = [
   'payerId', 'annualValue', 'lifetimeRevenue',
   'pipelineStage', 'churnReasonCode', 'leadScore', 'leadSource', 'leadSourceDetail',
   'landingPageUrl', 'lastContactDate', 'nextFollowUp', 'followUpNotes',
-  'crmNotes', 'referralCode', 'hasLeftGoogleReview', 'reviewMarkedAt',
+  'crmNotes', 'referralCode',
   // Billing pause: a failed-autopay state and its reason, office-only. A technician opening Customer 360
   // for a visit they're assigned must not see "autopay failed three times"
   // (and the Resume control is admin-gated in the client anyway, so the
@@ -5172,6 +5172,25 @@ router.put('/:id', requireAdmin, customerUpdateHandler);
 // Name, phone, email and address alone, also for a technician whose route the customer is on (services/tech-customer-contact.js).
 router.put('/:id/contact', (req, res, next) => {
   require('../services/tech-customer-contact').saveContact(req, res, next, { save: customerUpdateHandler, isEmailLike }).catch(next);
+});
+
+// PUT /api/admin/customers/:id/google-review   body { hasLeftGoogleReview }   (a technician: a customer on their route)
+// The mark that stops review asks for this customer. Sends nothing.
+router.put('/:id/google-review', ownCustomerOnly, async (req, res, next) => {
+  try {
+    const { value, error } = Joi.object({ hasLeftGoogleReview: Joi.boolean().strict().required() }).validate(req.body || {});
+    if (error) return res.status(400).json({ error: error.message });
+    const saved = await db.transaction(async (trx) => {
+      const customer = await lockOwnCustomer(trx, req, req.params.id);
+      if (!customer) return null;
+      const mark = { has_left_google_review: value.hasLeftGoogleReview, review_marked_at: value.hasLeftGoogleReview ? new Date() : null };
+      await trx('customers').where({ id: customer.id }).update({ ...mark, updated_at: trx.fn.now() });
+      await auditCustomerMutation(req, 'customer.google_review.update', customer.id, { hasLeftGoogleReview: value.hasLeftGoogleReview }, true, trx);
+      return mark;
+    });
+    if (!saved) return res.status(404).json({ error: 'Customer not found' });
+    return res.json({ hasLeftGoogleReview: saved.has_left_google_review, reviewMarkedAt: saved.review_marked_at });
+  } catch (err) { return next(err); }
 });
 
 // PUT /api/admin/customers/:id/notification-prefs

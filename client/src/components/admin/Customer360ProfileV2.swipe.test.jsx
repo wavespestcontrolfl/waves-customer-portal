@@ -103,12 +103,14 @@ it.each([['as its own page', true], ['over another page', false]])('goes to the 
   await open('Activity');
 });
 
-it('ends a technician at Contacts', async () => {
+it('ends a technician at Documents, as the office', async () => {
   mount('technician', { embedded: true, initialTab: 'contacts' });
   await open('Contacts');
   swipe(-150);
+  await open('Documents');
+  swipe(-150);
   await settle();
-  await open('Contacts');
+  await open('Documents');
 });
 
 it('stays while a form is open, and goes on once it is closed', async () => {
