@@ -120,7 +120,7 @@ async function askedAlready(actor, { change, input, due_at: dueAt }, mine = null
 }
 
 /** For the chats: the cards he wants different, without those in an area he turned off. */
-const wantsDifferent = async (actor) => (await VoiceWaiting.wantsDifferent(actor.id)).filter(({ change, asked }) => !areaOff(actor, ActionRegistry.actions.get(change), asked));
+const wantsDifferent = async (actor, conn) => (await VoiceWaiting.wantsDifferent(actor.id, conn)).filter(({ change, asked }) => !areaOff(actor, ActionRegistry.actions.get(change), asked));
 
 /** Answers with what the card says, never with the records its preview read. With `answers`, the card he wanted different ends
  * once this one stands in its place. */
@@ -137,7 +137,7 @@ const LATE = { error: 'No request with that id waits for a new card. He wrote so
 async function inItsPlace(actor, request, asked) {
   return db.transaction(async (trx) => {
     const { rows: [{ free }] } = await trx.raw('SELECT pg_try_advisory_xact_lock(hashtext(?), hashtext(?)) AS free', ['claude-replaces', request]);
-    const wish = free && (await wantsDifferent(actor)).find((one) => one.request === request);
+    const wish = free && (await wantsDifferent(actor, trx)).find((one) => one.request === request);
     if (!wish) return LATE;
     // The very change he did not want is no answer, even when it came true since. Issuing a document again can mean a newer draft.
     if (asked.change !== 'issue_staff_document' && wish.change === asked.change && PendingActions.stepKey(wish.change, wish.asked || {}) === PendingActions.stepKey(asked.change, asked.input)) return { already_asked: true, ...DIFFERENT(wish.his_words) };

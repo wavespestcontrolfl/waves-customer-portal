@@ -15,7 +15,7 @@ const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const config = require('../config');
 const db = require('../models/db');
-const { gateEnvValue } = require('../config/feature-gates');
+const { gateEnvValue, isEnabled } = require('../config/feature-gates');
 const { MCP_KEY_TYPE, MCP_CARDS_KEY_TYPE, mcpKeyEligible } = require('./mcp-admin-key');
 const { sessionMfaBlock } = require('./staff-mfa');
 const { barAuthorization } = require('./glasses-pass');
@@ -115,9 +115,13 @@ async function holderOf(decoded, tech) {
   return used ? { id: tech.id, tech, full: true, areasOff: [...row.areas_off, ...row.connections_off], canChange: row.changes_on && gateEnvValue('GATE_IB_PLATFORM'), asksFirst: cardsOnly || row.asks_first !== false, only: cardsOnly ? CARDS_ONLY_TOOLS : null, authorization: () => barAuthorization({ tech, sid: decoded.jti, mfa: decoded.mfa === true }) } : null;
 }
 
-/** Whether a chat could ask him for a change now: Claude and "Make changes" are on. */
-const mayAsk = async (technicianId) => gateEnvValue('GATE_IB_PLATFORM') && gateEnvValue('GATE_MCP_ADMIN_READ')
-  && Boolean(await db('claude_access').where({ technician_id: technicianId, is_on: true, changes_on: true }).first('technician_id'));
+/** Whether Claude may ask him for a change now, and whether a cards-only key still works to do it with. */
+async function mayAsk(technicianId) {
+  const on = gateEnvValue('GATE_IB_PLATFORM') && isEnabled('mcpAdminRead')
+    && await db('claude_access').where({ technician_id: technicianId, is_on: true, changes_on: true }).first('technician_id');
+  const key = on && await db('claude_access_keys').where({ technician_id: technicianId, cards_only: true }).where('key_expires_at', '>', db.fn.now()).first('id');
+  return { on: Boolean(on), key: Boolean(key) };
+}
 
 /** What Claude may see of an answer: everything but passwords, keys, signed links, card, bank and Social Security numbers. */
 const clean = (result) => hideMoneyNumbers(redactSecrets(JSON.parse(JSON.stringify(result)), newState()));

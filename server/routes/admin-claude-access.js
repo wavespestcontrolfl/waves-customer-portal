@@ -34,7 +34,8 @@ router.post('/keys', async (req, res, next) => {
   try {
     const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
     if (!name || name.length > 40 || /\p{Cc}/u.test(name)) return res.status(400).json({ error: 'name must be 1 to 40 plain characters' });
-    const cardsOnly = req.body.cardsOnly === true;
+    const { cardsOnly = false } = req.body;
+    if (typeof cardsOnly !== 'boolean') return res.status(400).json({ error: 'cardsOnly must be true or false' });
     const made = await ClaudeAccess.makeKey(req.technician, req.staffToken, name, cardsOnly);
     if (!made) return res.status(409).json({ error: 'a key with that name exists' });
     await audit(req, 'claude_access.key_made', { name, cards_only: cardsOnly });

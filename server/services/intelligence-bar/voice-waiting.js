@@ -175,8 +175,8 @@ async function noteDifferent(actorId, id, said) {
 }
 
 /** What he said to each card he wants different. `request` names the words too: words he wrote since are another request. */
-async function wantsDifferent(actorId) {
-  return (await list(actorId, { from: 'claude', limit: Infinity })).filter(({ note }) => note)
+async function wantsDifferent(actorId, conn = db) {
+  return (await list(actorId, { from: 'claude', limit: Infinity, conn })).filter(({ note }) => note)
     .map(({ id, taskId, title, tool, note, row }) => ({ request: note.id, card: { id }, taskId, title, change: tool, asked: row.request.edited || row.request.asked || null, his_words: note.words, said_at: note.at, due_at: new Date(row.request.due_at || 0) > new Date() ? row.request.due_at : undefined }));
 }
 

@@ -150,6 +150,22 @@ suite('his answer starts Claude', () => {
     expect([sent, await starts()]).toEqual([[], []]);
   });
 
+  test.each([
+    ['has run out', () => db('claude_access_keys').where({ technician_id: owner, cards_only: true }).update({ key_expires_at: db.raw("now() - interval '1 minute'") })],
+    ['is deleted', () => db('claude_access_keys').where({ technician_id: owner, cards_only: true }).del()],
+  ])('when its key %s nothing is started, and the row says nobody picked it up', async (_what, end) => {
+    const id = await question();
+    await end();
+    expect(await says(id)).toBe(200);
+    await settled(0);
+    expect(sent).toEqual([]);
+    expect(Object.values((await checks()).starts)).toEqual(['missed']);
+  });
+
+  test('a key asked for with a mark that is not true or false is not made', async () => {
+    expect((await send('POST', '/api/admin/claude-access/keys', staff(), { name: 'Odd', cardsOnly: 'true' })).status).toBe(400);
+  });
+
   test('an answer replaced while a chat takes its start is not handed over', async () => {
     const id = await question();
     await says(id);
@@ -158,7 +174,7 @@ suite('his answer starts Claude', () => {
     let taking;
     await db.transaction(async (trx) => {
       await trx('agent_checks').where({ id }).update({ owner_answered_at: new Date() });
-      taking = use(only, 'start_answer', { answer: start.id });
+      taking = use(only, 'start_answer', { answer: start.id, me: 'chatnumber1' });
       await new Promise((done) => { setTimeout(done, 300); });
     });
     expect((await taking).data.go).toBe(false);
@@ -176,9 +192,12 @@ suite('his answer starts Claude', () => {
     const said = (await db('agent_checks').where({ id }).first()).owner_answered_at.toISOString();
     expect((await checks()).starts).toEqual({ [said]: 'starting' });
 
-    const both = await Promise.all([1, 2].map(() => use(only, 'start_answer', { answer: start.id })));
+    const take = (n) => use(only, 'start_answer', { answer: start.id, me: `chatnumber${n}` });
+    const both = await Promise.all([1, 2].map(take));
     expect(both.map(({ data }) => data.go).sort()).toEqual([false, true]);
     expect(both.find(({ data }) => data.go).data.check).toMatchObject({ id, ask: 'Bars or lines?', owner_answer: 'Bars', owner_answered_at: said });
+    // The one that has it asks again after a lost reply; the other never gets it.
+    expect([(await take(1)).data.go, (await take(2)).data.go]).toEqual(both.map(({ data }) => data.go));
     expect((await checks()).starts).toEqual({ [said]: 'working' });
     expect((await use(only, 'answer_check', { id, answer: 'Bars are first now.', needs_you: false, owner_answered_at: said })).data).toMatchObject({ saved: true });
   });
@@ -191,7 +210,7 @@ suite('his answer starts Claude', () => {
     await settled(1);
     const [start, ...more] = await starts();
     expect(more).toEqual([]);
-    const { data } = await use(only, 'start_answer', { answer: start.id });
+    const { data } = await use(only, 'start_answer', { answer: start.id, me: 'chatnumber1' });
     expect(data).toMatchObject({ go: true, card: { his_words: 'Osprey', change: 'update_customer' } });
     expect((await rename(only, 'Osprey', { answers: data.card.request })).data).toMatchObject({ waiting_for_owner: true });
     expect((await db('customers').where({ id: customer }).first('city')).city).toBe('Venice');
@@ -204,14 +223,14 @@ suite('his answer starts Claude', () => {
     const { owner_answered_at: read } = await db('agent_checks').where({ id }).first();
     await use(full, 'answer_check', { id, answer: 'Asked again.', needs_you: true, ask: 'Red or blue?', owner_answered_at: read.toISOString() });
     const [start] = await starts();
-    expect((await use(only, 'start_answer', { answer: start.id })).data.go).toBe(false);
+    expect((await use(only, 'start_answer', { answer: start.id, me: 'chatnumber1' })).data.go).toBe(false);
     // His newer answer is another start's: the old one stays refused.
     await says(id, 'Red');
     await settled(2);
-    expect((await use(only, 'start_answer', { answer: start.id })).data.go).toBe(false);
+    expect((await use(only, 'start_answer', { answer: start.id, me: 'chatnumber1' })).data.go).toBe(false);
     expect((await starts())[0].claimed_at).toBeNull();
-    expect((await use(only, 'start_answer', { answer: (await starts())[1].id })).data.check.owner_answer).toBe('Red');
-    expect((await use(only, 'start_answer', { answer: crypto.randomUUID() })).data.go).toBe(false);
+    expect((await use(only, 'start_answer', { answer: (await starts())[1].id, me: 'chatnumber1' })).data.check.owner_answer).toBe('Red');
+    expect((await use(only, 'start_answer', { answer: crypto.randomUUID(), me: 'chatnumber1' })).data.go).toBe(false);
   });
 
   test('two starts for one question, then his answer waits for any chat', async () => {
