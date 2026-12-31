@@ -336,11 +336,13 @@ test('changing a card he wanted different says which words it answers, and the n
   serve([{ ...editable(1), note: { id: 'words-1', words: 'Later', at: '2026-12-31T02:00:00Z' } }]);
   page();
   await press('Open: Sample change 1');
+  expect(screen.getByText('You asked: Later')).toBeInTheDocument();
   for (const text of ['New words', 'Newer words']) {
     await press('Edit');
     fireEvent.change(screen.getByLabelText(/Message/), { target: { value: text } });
     await press('Save');
     await screen.findByText('Sample change edited?');
+    expect(screen.queryByText(/You asked/)).not.toBeInTheDocument();
   }
   expect(sent().map(([, body]) => body.note)).toEqual(['words-1', undefined]);
 });

@@ -268,6 +268,11 @@ suite('a change Claude asks for', () => {
       await now.ended(now.byMine);
       expect(await replaceWith(owner, { ...now.wish, request: crypto.randomUUID() }, { id: now.mine.id, own: true })).toBe('late');
       expect(await left()).toEqual([now.old.id]);
+      // The new card canceled on another screen: his stays.
+      now = await made();
+      await db('ib_pending_actions').where({ id: now.mine.id }).update({ status: 'cancelled', updated_at: new Date() });
+      expect(await replaceWith(owner, now.wish, { id: now.mine.id, own: true })).toBe('late');
+      expect(await left()).toEqual([now.old.id]);
       // Ended by him.
       now = await made();
       await now.ended(new Date(Date.now() + 5));

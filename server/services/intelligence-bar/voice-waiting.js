@@ -200,7 +200,8 @@ async function replaceWith(actorId, wish, { id: mine, own }) {
     const byMine = old.status === 'cancelled' && old.ended_at === made.made_at;
     const same = made.contract_hash === old.contract_hash;
     const read = await trx('ib_tasks').where({ id: wish.taskId }).whereRaw("request->'note'->>'id' = ?", [wish.request]).first('id');
-    if (!same && read && (byMine || old.status === 'pending')) {
+    // Canceled on another screen already: nothing came in the place of his card.
+    if (!same && read && made.status !== 'cancelled' && (byMine || old.status === 'pending')) {
       await his(old.id).update({ status: 'cancelled', result: JSON.stringify({ ended: `${DIFFERENT} Claude made a new card.` }), updated_at: trx.fn.now() });
       return null;
     }
