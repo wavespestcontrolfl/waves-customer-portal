@@ -203,6 +203,12 @@ describe('draftShadowReply persists the payment_status_snapshot where every send
     expect(out.publishSuggestion).toHaveBeenCalledWith(expect.objectContaining({ paymentStatusSnapshot: SNAP }));
   });
 
+  test('a reply the send held for a person does not come back as a suggestion card', async () => {
+    const out = await run({ deliveryMode: 'auto_send', autoSendResult: { sent: false, reason: 'held_for_person' } });
+    expect(out.maybeAutoSend).toHaveBeenCalled();
+    expect(out.publishSuggestion).not.toHaveBeenCalled();
+  });
+
   test('the suggest lane carries it too', async () => {
     const out = await run({ deliveryMode: 'suggest' });
     expect(out.publishSuggestion).toHaveBeenCalledWith(expect.objectContaining({ paymentStatusSnapshot: SNAP }));

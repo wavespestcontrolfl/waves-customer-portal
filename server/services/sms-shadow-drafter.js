@@ -7397,7 +7397,8 @@ async function draftShadowReply({
           deliveredAs = 'auto_sent';
         } else if (!result?.ambiguous
             && result?.reason !== 'guarded_or_claimed'
-            && result?.reason !== 'ineligible_base') {
+            && result?.reason !== 'ineligible_base'
+            && result?.reason !== 'held_for_person') { // a person writes this one: no card either
           // Fail closed to a HUMAN: a verified draft that couldn't auto-send —
           // needs a follow-up action, the intent is no longer eligible, the
           // readiness signal was unavailable, or the send was blocked/failed —
