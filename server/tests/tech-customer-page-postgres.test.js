@@ -6,7 +6,8 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 jest.mock('../models/db', () => {
   const db = (...args) => db.connection(...args);
   db.raw = (...args) => db.connection.raw(...args);
-  db.transaction = (...args) => db.connection.transaction(...args);
+  // `beforeWrite`: something that happens between the route's check and its write.
+  db.transaction = async (...args) => { const first = db.beforeWrite; db.beforeWrite = null; await first?.(); return db.connection.transaction(...args); };
   Object.defineProperty(db, 'fn', { get: () => db.connection.fn });
   return db;
 });
@@ -39,6 +40,7 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
     const app = express();
     app.use(express.json());
     app.use('/c', require('../routes/admin-customers'));
+    app.use('/b', require('../routes/admin-billing-health'));
     app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
     server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}/c`;
@@ -168,7 +170,9 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
     expect(titles.filter((title) => title === 'Phone call')).toHaveLength(2);
     expect(titles.filter((title) => title === 'Estimate sent')).toHaveLength(1);
     expect(titles.filter((title) => title === 'SMS received')).toHaveLength(1);
-    expect(JSON.stringify(body)).not.toMatch(/SECRET|4111|landlord|declined|777/i);
+    // Random ids and times can hold any run of digits.
+    const words = JSON.stringify(body.timeline).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|\d{4}-\d\d-\d\dT[\d:.]+Z/g, '');
+    expect(words).not.toMatch(/SECRET|4111|landlord|declined|777/i);
 
     const office = await asAdmin(() => call(`/${id}/timeline`));
     expect(JSON.stringify(office.body)).toMatch(/SECRET summary/);
@@ -238,5 +242,201 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       cursor = body.nextCursor;
     } while (cursor);
     expect(seen).toEqual(['Shown 0', 'Shown 2', 'Shown 4', 'Shown 6', 'Shown 8']);
+  });
+
+  describe('what the Billing tab shows a technician', () => {
+    const SECRET = /pm_SECRET|cus_SECRET|SECRET-|note SECRET|Bank SECRET|made-by|log SECRET/;
+    async function billedClient(tech) {
+      const id = await client(tech);
+      const [payer] = await trx('payers').insert({ display_name: 'Sample Property Management', notes: 'note SECRET', stripe_customer_id: 'cus_SECRET' }).returning('*');
+      await trx('customers').where({ id }).update({
+        payer_id: payer.id, account_credits: 25, autopay_enabled: true, next_charge_date: '2027-01-15', autopay_pause_reason: 'log SECRET',
+      });
+      await trx('payment_methods').insert([
+        { customer_id: id, method_type: 'card', card_brand: 'visa', last_four: '4242', exp_month: 4, exp_year: 2029, is_default: true, stripe_payment_method_id: 'pm_SECRET', stripe_customer_id: 'cus_SECRET' },
+        { customer_id: id, method_type: 'us_bank_account', bank_name: 'Bank SECRET', bank_last_four: '6789' },
+      ]);
+      await trx('customer_credit_ledger').insert({ id: randomUUID(), customer_id: id, delta: 25, balance_after: 25, source: 'manual', note: 'note SECRET', created_by: 'made-by' });
+      await trx('autopay_log').insert({ customer_id: id, event_type: 'charge_failed', details: JSON.stringify({ why: 'log SECRET' }) });
+      const estimate = (service, status) => ({ id: randomUUID(), token: `SECRET-${randomUUID()}`, status, customer_id: id, service_interest: service, onetime_total: 180, notes: 'note SECRET', decline_reason: status === 'declined' ? 'note SECRET' : null });
+      await trx('estimates').insert([estimate('Mosquito', 'sent'), estimate('Rodent', 'declined')]);
+      return id;
+    }
+    const reads = (id) => [`/${id}`, `/${id}/credits`, `/../b/customers/${id}/autopay-state`];
+
+    test('their own client: saved cards, who pays, credit, Auto Pay and estimates, by allow-list', async () => {
+      const id = await billedClient(mockStaff);
+      const [page, credit, autopay] = await Promise.all(reads(id).map((path) => call(path)));
+      expect([page.status, credit.status, autopay.status]).toEqual([200, 200, 200]);
+      expect(page.body.cards).toEqual([{ method_type: 'card', card_brand: 'visa', last_four: '4242', exp_month: '4', exp_year: '2029', is_default: true }]);
+      expect(page.body.customer.payerName).toBe('Sample Property Management');
+      expect(page.body.canOpenEstimates).toBe(false);
+      expect(page.body.customer).not.toHaveProperty('payerId');
+      expect(page.body.estimates.map((row) => [row.service_interest, row.status, Number(row.onetime_total)])).toEqual([['Mosquito', 'sent', 180]]);
+      expect(credit.body).toEqual({ balance: 25, ledger: [{ id: expect.any(String), delta: '25.00', balance_after: '25.00', source: 'manual', created_at: expect.any(String) }] });
+      expect(autopay.body).toEqual({ state: 'active', paused_until: null });
+      expect(JSON.stringify([page.body, credit.body, autopay.body])).not.toMatch(SECRET);
+    });
+
+    test('an archived client is refused on every read, though their visit is still on the route', async () => {
+      const id = await billedClient(mockStaff);
+      await trx('customers').where({ id }).update({ deleted_at: new Date() });
+      expect(await Promise.all([...reads(id), `/${id}/timeline`, `/${id}/properties`, `/${id}/home-note`].map(async (path) => (await call(path)).status)))
+        .toEqual([404, 404, 404, 404, 404, 404]);
+    });
+
+    test('a gate code written into an estimate stays with the visit, and a price still to be set is not $0', async () => {
+      const id = await billedClient(mockStaff);
+      await trx('property_preferences').insert({ customer_id: id, property_gate_code: 'Heron77' });
+      await trx('estimates').where({ customer_id: id }).update({ service_interest: 'Mosquito, gate Heron77', monthly_total: 0, onetime_total: 0 });
+      const [estimate] = (await call(`/${id}`)).body.estimates;
+      expect(estimate.service_interest).toMatch(/^Mosquito/);
+      expect(estimate).toMatchObject({ monthly_total: null, onetime_total: null });
+      expect(JSON.stringify(estimate)).not.toMatch(/Heron77/);
+    });
+
+    test('a payer switched off by the office no longer pays, so is not named', async () => {
+      const id = await billedClient(mockStaff);
+      await trx('payers').update({ active: false }).whereIn('id', trx('customers').where({ id }).select('payer_id'));
+      expect((await call(`/${id}`)).body.customer.payerName).toBeNull();
+    });
+
+    test('estimates the technician cannot open are not listed, here or in the history, and no one-time price is guessed', async () => {
+      const id = await billedClient(mockStaff);
+      const add = async (service, fields) => (await trx('estimates').insert({ id: randomUUID(), token: `SECRET-${randomUUID()}`, status: 'sent', customer_id: id, service_interest: service, ...fields }).returning('id'))[0].id;
+      await add('Put away', { archived_at: new Date() });
+      await add('Checkout', { source: 'one_tap_purchase' });
+      const revoked = await add('Taken back', {});
+      await trx('tech_walkup_intakes').insert({ id: randomUUID(), technician_id: mockStaff.id, estimate_id: revoked, revoked_at: new Date(), expires_at: new Date(),
+        customer_id: id, customer_was_created: false, submitted_first_name: 'Sample', submitted_last_name: 'Client', submitted_phone_raw: '9415550100', submitted_address: '1 Sample St',
+        consent_text_version: 'test', consent_text: 'test', consent_phone_normalized: '9415550100', consent_at: new Date(), idempotency_key: randomUUID() });
+      await add('Plan or once', { monthly_total: 50, onetime_total: 999, show_one_time_option: true });
+      await add('Chose once', { status: 'accepted', monthly_total: 50, onetime_total: 210, show_one_time_option: true, accepted_service_mode: 'one_time' });
+      await add('Chose the plan', { status: 'accepted', monthly_total: 50, onetime_total: 999, show_one_time_option: true, accepted_service_mode: 'recurring' });
+      const { estimates } = (await call(`/${id}`)).body;
+      expect(estimates.map((row) => [row.service_interest, row.onetime_total && Number(row.onetime_total), row.oneTimePriceHeld]).sort()).toEqual([['Chose once', 210, false], ['Chose the plan', null, true], ['Mosquito', 180, false], ['Plan or once', null, true]]);
+      const history = (await call(`/${id}/timeline?type=estimate`)).body.timeline;
+      expect(history.filter((row) => row.title === 'Estimate created')).toHaveLength(4);
+    });
+
+    test("a colleague's client is refused on every read; the office still gets everything", async () => {
+      const id = await billedClient(await technician());
+      expect(await Promise.all(reads(id).map(async (path) => (await call(path)).status))).toEqual([404, 404, 404]);
+      const [page, credit, autopay] = await asAdmin(() => Promise.all(reads(id).map((path) => call(path))));
+      expect(page.body.cards).toHaveLength(2);
+      expect(page.body.estimates).toHaveLength(2);
+      expect(credit.body.ledger[0].note).toBe('note SECRET');
+      expect(autopay.body.recent_events).toHaveLength(1);
+    });
+
+    test('a technician changes neither credit nor Auto Pay', async () => {
+      const id = await billedClient(mockStaff);
+      expect((await call(`/${id}/credits`, 'POST', { amount: 10, kind: 'goodwill' })).status).toBe(403);
+      expect((await call(`/../b/customers/${id}/autopay-off`, 'POST', {})).status).toBe(403);
+      expect(await trx('customers').where({ id }).first('account_credits', 'autopay_enabled')).toMatchObject({ account_credits: '25.00', autopay_enabled: true });
+    });
+  });
+
+  describe('the Contacts tab for a technician', () => {
+    const TENANT = '+19415550177'; const HELPER = '+19415550188';
+    let reminderId;
+    async function clientWithContacts(tech) {
+      const id = await client(tech);
+      await trx('customers').where({ id }).update({ service_contact_name: 'Tenant Sample', service_contact_phone: TENANT, service_contact_email: 'tenant@example.invalid', service_contact_role: 'tenant' });
+      await trx('notification_prefs').insert({ customer_id: id, billing_email: 'bills@example.invalid', marketing_offers: false });
+      reminderId = randomUUID();
+      await trx('customer_reminder_contacts').insert({ id: reminderId, customer_id: id, phone_key: '9415550188', phone_e164: HELPER, first_name: 'Helper', consent_version: 'test', listed_for_visits: true });
+      return id;
+    }
+    const state = async (id) => JSON.stringify([
+      await trx('notification_prefs').where({ customer_id: id }), await trx('service_contact_notification_prefs').where({ customer_id: id }),
+      await trx('customer_reminder_contacts').where({ customer_id: id }), await trx('customers').where({ id }).select('service_preferences'),
+    ]);
+    const saves = [
+      ['who else gets the texts and reports', () => ['/notification-prefs', 'PUT', { billingContactName: 'New Name', serviceReportNotifyBilling: true }]],
+      ['one contact choice', () => ['/contact-notification-prefs/1', 'PUT', { techEnRoute: false, expectedPhoneKey: TENANT }]],
+      ['service reports to a tenant', () => ['/contacts/1/tenant-reports', 'PUT', { ok: true, expectedPerson: '9415550177' }]],
+      ['texts to someone named on a call', () => [`/reminder-contacts/${reminderId}/stop`, 'POST', {}]],
+    ];
+
+    test('reads their own client, and no other setting on the row', async () => {
+      const id = await clientWithContacts(mockStaff);
+      expect((await call(`/${id}`)).body.notificationPrefs).toEqual({
+        billing_contact_name: null, billing_email: 'bills@example.invalid', appointment_notify_primary: expect.any(Boolean),
+        service_report_notify_primary: expect.any(Boolean), service_report_notify_billing: expect.any(Boolean),
+      });
+      expect((await call(`/${id}/reminder-contacts`)).body.reminderContacts.map((row) => row.firstName)).toEqual(['Helper']);
+      expect((await call(`/${id}/contact-access`)).body.contacts.map((row) => row.name)).toEqual(['Tenant Sample']);
+    });
+
+    test.each(saves)('saves %s for their own client only', async (_what, save) => {
+      const own = await clientWithContacts(mockStaff);
+      let [path, method, body] = save();
+      const before = await state(own);
+      const saved = await call(`/${own}${path}`, method, body);
+      expect([saved.status, saved.body.error]).toEqual([200, undefined]);
+      expect(await state(own)).not.toBe(before);
+      expect(JSON.stringify(saved.body)).not.toMatch(/marketing/);
+
+      const theirs = await clientWithContacts(await technician());
+      [path, method, body] = save();
+      const untouched = await state(theirs);
+      expect((await call(`/${theirs}${path}`, method, body)).status).toBe(404);
+      expect(await state(theirs)).toBe(untouched);
+    });
+
+    test.each(saves)('refuses %s when the visit is given away as it is saved', async (_what, save) => {
+      const id = await clientWithContacts(mockStaff);
+      const other = await technician();
+      const before = await state(id);
+      const [path, method, body] = save();
+      require('../models/db').beforeWrite = () => trx('scheduled_services').where({ customer_id: id }).update({ technician_id: other.id });
+      expect((await call(`/${id}${path}`, method, body)).status).toBe(404);
+      expect(await state(id)).toBe(before);
+    });
+
+    test('a visit someone is changing right now is a try-again, never a wait that could deadlock', async () => {
+      // Two connections: these rows are committed, then deleted.
+      const { lockOwnCustomer } = require('../services/technician-visit-scope');
+      const rolledBack = trx;
+      trx = database;
+      const staff = await technician();
+      const id = await client(staff);
+      trx = rolledBack;
+      const req = { techRole: 'technician', technicianId: staff.id };
+      const holder = await database.transaction();
+      try {
+        await holder('scheduled_services').where({ customer_id: id }).forUpdate();
+        await expect(database.transaction(async (conn) => { await conn.raw("SET LOCAL statement_timeout = '2s'"); return lockOwnCustomer(conn, req, id); }))
+          .rejects.toMatchObject({ statusCode: 409, code: 'visit_busy' });
+        await holder.rollback();
+        expect(await database.transaction((conn) => lockOwnCustomer(conn, req, id))).toMatchObject({ id });
+      } finally {
+        if (!holder.isCompleted()) await holder.rollback();
+        await database('scheduled_services').where({ customer_id: id }).del();
+        await database('customers').where({ id }).del();
+        await database('technicians').where({ id: staff.id }).del();
+      }
+    });
+
+    test('changes no setting the Contacts tab does not show, such as the payment receipt text', async () => {
+      const id = await clientWithContacts(mockStaff);
+      const before = await state(id);
+      expect((await call(`/${id}/notification-prefs`, 'PUT', { paymentConfirmationSms: false })).status).toBe(400);
+      expect(await state(id)).toBe(before);
+      await call(`/${id}/notification-prefs`, 'PUT', { paymentConfirmationSms: false, appointmentNotifyPrimary: false });
+      const receipt = async () => trx('notification_prefs').where({ customer_id: id }).first('payment_confirmation_sms', 'appointment_notify_primary');
+      expect(await receipt()).toEqual({ payment_confirmation_sms: true, appointment_notify_primary: false });
+      await asAdmin(() => call(`/${id}/notification-prefs`, 'PUT', { paymentConfirmationSms: false }));
+      expect((await receipt()).payment_confirmation_sms).toBe(false);
+    });
+
+    test('never changes who may sign in, and reads it for no one else', async () => {
+      const own = await clientWithContacts(mockStaff);
+      expect((await call(`/${own}/contact-access`, 'PUT', { phone: TENANT, accessLevel: 'none' })).status).toBe(403);
+      const theirs = await clientWithContacts(await technician());
+      expect((await call(`/${theirs}/contact-access`)).status).toBe(404);
+      expect((await call(`/${theirs}/reminder-contacts`)).status).toBe(404);
+    });
   });
 });

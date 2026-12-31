@@ -4199,7 +4199,7 @@ export function SuccessCard({ acceptResult, appointmentLabel = null, firstVisit,
     // 2026-07-12): logo, "You're booked!", the first-visit line, and — for
     // recurring — the app line with store badges. No check-your-phone line.
     <div data-glass="card" style={{ ...estimateCard({ padding: 24, textAlign: 'center' }), borderTop: `4px solid ${W.green}` }}>
-      <img src="/waves-logo.png" alt="Waves" style={{ height: 40, display: 'block', margin: '0 auto' }} />
+      <img src="/waves-logo-small.png" alt="Waves" style={{ height: 40, display: 'block', margin: '0 auto' }} />
       <div style={{ fontSize: 24, fontWeight: 700, color: COLORS.navy, marginTop: 12 }}>
         You're booked!
       </div>
@@ -5344,6 +5344,13 @@ function sectionPriceWording(section, slug) {
   return dayLines ? { ...wording, dayLineByKey: dayLines } : wording;
 }
 
+// What the bond covers (owner 2026-12-30), as its agreement states it.
+const BOND_COVERAGE_LINE = (
+  <div style={{ fontSize: 14, fontWeight: 400, color: '#3f6584', margin: '2px 0 6px' }}>
+    Re-treatment and repair of new subterranean termite damage, up to $1,000,000 in total, with no deductible. Limits and conditions are in the bond agreement.
+  </div>
+);
+
 export function ServiceSection({
   section,
   servicesLength = 1,
@@ -5638,17 +5645,15 @@ export function ServiceSection({
           </div>
         ) : null}
 
-        {/* Termite bond selector (owner 2026-07-20): optional re-treatment
-            warranty riding the same quarterly station check. Amounts come
-            from the section's quote-time bondOptions snapshot; a pick calls
-            PUT /:token/bond (server-side re-total) and the page reloads
-            server truth — the displayed price and the billed price can never
-            diverge. */}
+        {/* Termite bond selector (owner 2026-07-20): optional warranty riding the same quarterly
+            station check. Amounts come from the section's quote-time bondOptions snapshot; a pick calls
+            PUT /:token/bond (server-side re-total) and the page reloads server truth — the displayed
+            price and the billed price can never diverge. */}
         {sectionSlug === 'termite_bait' && Array.isArray(section.bondOptions)
           && section.bondOptions.length > 0 && onSelectBondTerm && !frozen ? (
           <div style={{ marginTop: 6 }} aria-label="Termite bond options">
             <div style={{ fontSize: 16, fontWeight: 700, color: '#04395E', margin: '10px 0 2px' }}>
-              Termite Bond — optional re-treatment warranty
+              Termite Bond — optional repair and re-treatment warranty{BOND_COVERAGE_LINE}
             </div>
             <GlassFrequencyPills
               frequencies={[

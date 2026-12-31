@@ -923,7 +923,7 @@ export function TermiteNoticeSticker({ findings, technicianName, projectDateLabe
             Posted per FL Building Code 105.11 • Treatment per FBC 1816.1 / R318.1 • FDACS Lic. {WAVES_FDACS_LICENSE_NUMBER}
           </div>
         </div>
-        <img src="/waves-logo.png" alt="Waves" style={{ height: 52, flexShrink: 0 }} />
+        <img src="/waves-logo-small.png" alt="Waves" style={{ height: 52, flexShrink: 0 }} />
       </div>
 
       <div style={{ padding: '24px 24px 8px', display: 'flex', flexDirection: 'column', gap: 20 }}>

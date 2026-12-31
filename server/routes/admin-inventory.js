@@ -10,6 +10,8 @@ const { largeProductPicture, productThumb } = require('../services/product-thumb
 const { eligibleVendorPricing } = require('../services/vendor-pricing-eligibility');
 const inventoryOperations = require('../services/inventory-operations');
 const truckSplit = require('../services/truck-split');
+const { TECH_DEAD_ASSIGNMENT_STATUSES } = require('../services/technician-visit-scope');
+const truckLimits = require('../services/truck-limits');
 const truckSplitChanges = require('../services/truck-split-changes');
 const { countActiveRestockRequests, restockMeta, whereActiveRestock } = require('../services/inventory-restock-queue');
 const itemAsks = require('../services/item-asks');
@@ -585,6 +587,13 @@ function stripOwnerPricing(mapped) {
   return safe;
 }
 
+// With two trucks, a technician's row shows their own truck (truck-limits.js) in place of the company's stock.
+function ownStock(mapped, own) {
+  if (!own) return mapped;
+  const { amount, low, lowAt = null } = own.get(mapped.id);
+  return { ...mapped, inventoryOnHand: amount, lowStock: low, lowStockThreshold: lowAt };
+}
+
 function mapProduct(product, vendorPricing = []) {
   const inventoryOnHand = numberOrNull(product.inventory_on_hand);
   const lowStockThreshold = numberOrNull(product.low_stock_threshold);
@@ -922,6 +931,18 @@ const STOCK_RULES = new Map([
 // An archived product is switched off with no stock too, and Archived must still list it.
 const LISTED_SQL = '(active IS NOT FALSE OR archived_at IS NOT NULL OR COALESCE(inventory_on_hand, 0) <> 0)';
 
+// In Stock and Low Stock once there are two trucks: a technician's are about their own truck, and the office's Low Stock has
+// each product that is low on any truck. Null when the company's own rule is all there is.
+async function truckStockRule(stock, { techRole, technicianId }) {
+  if (!['in', 'low'].includes(stock)) return null;
+  if (techRole !== 'admin') {
+    const own = await truckLimits.ownTruckIds(technicianId);
+    return own && ((q) => q.whereIn('id', own[stock]));
+  }
+  const low = stock === 'low' ? await truckLimits.lowTruckIds() : [];
+  return low.length ? (q) => q.where((either) => either.whereRaw(STOCK_RULES.get('low')).orWhereIn('id', low)) : null;
+}
+
 function buildInventoryListQuery(params, isAdminRequest) {
   const { search, category, stock, sort } = params;
   // A technician's list carries no price or pricing flag, so a sort or a
@@ -950,6 +971,16 @@ function buildInventoryListQuery(params, isAdminRequest) {
   return query.whereNull('merged_into_id').whereRaw('(archived_at IS NOT NULL) = ?', [stock === 'archived']);
 }
 
+// How many GET / lists under a stock tab: `company` by the company's own rule, else counted by the trucks'.
+async function stockCount(stock, viewer, company) {
+  const onTrucks = await truckStockRule(stock, viewer);
+  if (!onTrucks) return parseInt(company || 0);
+  const listed = buildInventoryListQuery({ listed: '1' }, viewer.techRole === 'admin');
+  onTrucks(listed);
+  const [{ count }] = await listed.clearOrder().count('* as count');
+  return parseInt(count);
+}
+
 // =========================================================================
 // GET / — Dashboard: all products with pricing
 // =========================================================================
@@ -957,7 +988,9 @@ router.get('/', async (req, res, next) => {
   try {
     const { page = 1, limit = 50 } = req.query;
     const isAdminRequest = req.techRole === 'admin';
-    const query = buildInventoryListQuery(req.query, isAdminRequest);
+    const onTrucks = await truckStockRule(req.query.stock, req);
+    const query = buildInventoryListQuery({ ...req.query, ...(onTrucks && { stock: undefined }) }, isAdminRequest);
+    if (onTrucks) onTrucks(query);
 
     const offset = (parseInt(page) - 1) * parseInt(limit);
     const countQuery = query.clone().clearOrder().clearSelect().count('* as count');
@@ -995,14 +1028,16 @@ router.get('/', async (req, res, next) => {
     });
   });
 
-    // What is on each truck, once there are two (office only). A failed read leaves the company's total alone on the row.
-    const splits = isAdminRequest ? await truckSplit.splitOf(products).catch((err) => { logger.warn(`[inventory] trucks not read: ${err.message}`); return new Map(); }) : new Map();
+    // What is on each truck, once there are two. A failed read leaves the company's total alone on an office row; a
+    // technician is sent their own truck's amount or nothing at all.
+    const splits = isAdminRequest ? await truckLimits.splitWithMarks(products).catch((err) => { logger.warn(`[inventory] trucks not read: ${err.message}`); return new Map(); }) : new Map();
+    const own = isAdminRequest ? null : await truckLimits.ownTruck(req.technicianId, products);
     res.json({
       products: products.map((p) => {
         // Only the Products tab shows pictures; every picker reads this list too.
         const photo = req.query.photos === '1' ? { photoUrl: productThumb(p.name) } : {};
         const mapped = { ...mapProduct(p, pricingMap[p.id] || []), missingDocuments: missingDocuments(p), labelSourceNote: p.label_source_note, archivedAt: p.archived_at, truckStock: splits.get(p.id), ...photo };
-        return isAdminRequest ? mapped : stripOwnerPricing(mapped);
+        return isAdminRequest ? mapped : stripOwnerPricing(ownStock(mapped, own));
       }),
       total: parseInt(totalCount),
     });
@@ -2744,6 +2779,8 @@ router.get('/stats', async (req, res, next) => {
       db.raw('(SELECT COUNT(*) FROM products_catalog WHERE archived_at IS NOT NULL AND merged_into_id IS NULL) as archived'),
     );
 
+    const stock = { inStock: await stockCount('in', req, productStats.in_stock), lowStock: await stockCount('low', req, productStats.low_stock) };
+
     // A count that cannot be read is null, and the page shows it as unknown:
     // a zero would read as "nothing waiting" (metrics audit 2026-11-01).
     const countOrNull = async (label, read) => {
@@ -2785,8 +2822,7 @@ router.get('/stats', async (req, res, next) => {
           // The pricing flag is owner-only (A17): no priced / needs-price split.
           priced: null,
           needsPrice: null,
-          inStock: parseInt(productStats.in_stock || 0),
-          lowStock: parseInt(productStats.low_stock || 0),
+          ...stock,
           missingDocuments: parseInt(productStats.missing_documents),
           avgPrice: null,
         },
@@ -2799,8 +2835,7 @@ router.get('/stats', async (req, res, next) => {
         total: parseInt(productStats.total_products),
         priced: parseInt(productStats.priced),
         needsPrice: parseInt(productStats.needs_price),
-        inStock: parseInt(productStats.in_stock || 0),
-        lowStock: parseInt(productStats.low_stock || 0),
+        ...stock,
         missingDocuments: parseInt(productStats.missing_documents),
         archived: parseInt(productStats.archived || 0),
         avgPrice: productStats.avg_price,
@@ -2828,6 +2863,8 @@ router.get('/waveguard-forecast', async (req, res, next) => {
     const forecast = await buildWaveGuardInventoryForecast({
       days: req.query.days || DEFAULT_FORECAST_DAYS,
       limit: req.query.limit || 150,
+      // With two trucks a technician's forecast is their own visits, so the limit counts those alone.
+      ...(req.techRole !== 'admin' && await truckSplit.splitTrucks() && { narrow: { technicianId: req.technicianId, excludeStatuses: TECH_DEAD_ASSIGNMENT_STATUSES } }),
     });
     // Product totals for everyone; customer names only on the technician's own visits.
     res.json({ forecast: req.techRole === 'admin' ? forecast : await forecastForTechnician(forecast, { technicianId: req.technicianId }) });
@@ -3216,114 +3253,6 @@ router.post('/restock-requests/:id/vendor-cancellation', async (req, res, next) 
     res.json({ success: true, ...result });
   } catch (err) {
     if (err.statusCode) return res.status(err.statusCode).json({ error: err.message, code: err.code || null });
-    next(err);
-  }
-});
-
-const SOLE_BUYER_RULE = 'While auto-reorder is on for an approved Sticker Mule item, the robot is the only buyer. Do not order approved items by hand on stickermule.com unless an alert explicitly confirms no vendor order is open and asks you to buy by hand, or you turn auto-reorder off first and confirm no in-flight or open Sticker Mule order exists on the Restock tab.';
-
-// GET /auto-order-policy — read the DB-backed switch, approved items, and
-// spend caps for history-total auto-reorder (Sticker Mule). Admin-only:
-// explicit requireAdmin keeps the static route census strict alongside
-// STAFF_INVENTORY_REQUEST. Catalog lookup failure degrades gracefully so the
-// owner can still see the live switch and turn auto-reorder OFF.
-router.get('/auto-order-policy', requireAdmin, async (req, res, next) => {
-  try {
-    const policySvc = require('../services/procurement/history-order-policy');
-    const [policy, activeOrders] = await Promise.all([
-      policySvc.readHistoryOrderPolicy(db),
-      policySvc.listActiveHistoryOrders(db),
-    ]);
-    const { inFlightOrders = [], outstandingOrders = [] } = activeOrders || {};
-    let items = [];
-    let itemsLoadError = false;
-    try {
-      items = await policySvc.listEligibleHistoryItems(db);
-    } catch (itemsErr) {
-      itemsLoadError = true;
-      logger.warn('history-total auto-order policy GET catalog lookup failed', {
-        technicianId: req.technicianId || null,
-        error: itemsErr.message,
-      });
-    }
-    res.json({
-      policy,
-      items,
-      ...(itemsLoadError ? { itemsLoadError: true } : {}),
-      inFlightOrders,
-      outstandingOrders,
-      canEdit: ibFullAccess(req),
-      soleBuyerRule: SOLE_BUYER_RULE,
-    });
-  } catch (err) {
-    next(err);
-  }
-});
-
-// PUT /auto-order-policy — atomically save the DB-backed Sticker Mule
-// auto-reorder switch, approved items, and per-order/monthly spend limits.
-// Owner-only (requireFullAccess): non-owner admins cannot enable purchases or
-// raise spending caps. Serialized under CAPS_LOCK_KEY with expectedRevision.
-router.put('/auto-order-policy', requireAdmin, requireFullAccess, async (req, res, next) => {
-  try {
-    const body = req.body || {};
-    const policySvc = require('../services/procurement/history-order-policy');
-    const saved = await policySvc.saveHistoryOrderPolicy(
-      db,
-      {
-        enabled: body.enabled,
-        approvedItems: body.approvedItems,
-        maxPerOrderCents: body.maxPerOrderCents,
-        maxMonthlyCents: body.maxMonthlyCents,
-      },
-      {
-        actorId: req.technicianId || null,
-        expectedRevision: body.expectedRevision,
-        ipAddress: req.ip || null,
-        userAgent: typeof req.get === 'function' ? (req.get('user-agent') || null) : null,
-      }
-    );
-    const { policy, inFlightOrders = [], outstandingOrders = [] } = saved;
-    let items = null;
-    let itemsRefreshError = false;
-    try {
-      items = await policySvc.listEligibleHistoryItems(db);
-    } catch (itemsErr) {
-      itemsRefreshError = true;
-      logger.warn('history-total auto-order policy saved but item catalog refresh failed', {
-        technicianId: req.technicianId || null,
-        revision: policy.revision,
-        error: itemsErr.message,
-      });
-    }
-    logger.info('history-total auto-order policy updated', {
-      technicianId: req.technicianId || null,
-      enabled: policy.enabled,
-      revision: policy.revision,
-      approvedCount: policy.approvedItems.length,
-      inFlightCount: inFlightOrders.length,
-      outstandingCount: outstandingOrders.length,
-      itemsRefreshError,
-    });
-    res.json({
-      policy,
-      ...(items != null ? { items } : {}),
-      ...(itemsRefreshError ? { itemsRefreshError: true } : {}),
-      inFlightOrders,
-      outstandingOrders,
-      canEdit: true,
-      soleBuyerRule: SOLE_BUYER_RULE,
-    });
-  } catch (err) {
-    if (err.statusCode) {
-      return res.status(err.statusCode).json({
-        error: err.message,
-        code: err.code || null,
-        ...(err.currentRevision != null ? { currentRevision: err.currentRevision } : {}),
-        ...(Array.isArray(err.ineligibleItems) ? { ineligibleItems: err.ineligibleItems } : {}),
-        ...(Array.isArray(err.duplicateItems) ? { duplicateItems: err.duplicateItems } : {}),
-      });
-    }
     next(err);
   }
 });
@@ -4220,6 +4149,7 @@ router.put('/:id', async (req, res, next) => {
       const lockedSizeChanged = (upd.container_size !== undefined && (upd.container_size || null) !== (locked.container_size || null))
         || (upd.unit_size_oz !== undefined && numberOrNull(upd.unit_size_oz) !== numberOrNull(locked.unit_size_oz));
       await trx('products_catalog').where({ id: req.params.id }).update(upd);
+      await truckLimits.saveMarks(trx, { ...locked, ...upd }, req.body.truckLimits, req.technicianId);
       await auditWateringRuleChange(req, locked, wateringPatch, trx);
       await auditMowHoldDaysChange(req, locked, mowHoldPatch, trx);
       if (stockChanged) {
@@ -4233,8 +4163,7 @@ router.put('/:id', async (req, res, next) => {
           stock_before: before,
           stock_after: after,
           metadata: {
-            source: 'admin_inline_stock_edit',
-            reason: 'Inline product stock edit',
+            source: 'admin_inline_stock_edit', reason: 'Inline product stock edit',
             delta: Number((after - before).toFixed(4)),
             adjustedBy: req.adminUser?.id || req.adminUser?.email || req.adminUser?.name || null,
           },
@@ -4242,9 +4171,7 @@ router.put('/:id', async (req, res, next) => {
         // A count back to zero or above closes the product's open shortfall alert.
         await inventoryOperations.clearStockShortfallAlert(trx, req.params.id, after, movementUnit);
       }
-      // A changed catalog size changes how vendor rows scale (per-oz size or
-      // count) — recalculate so the fix lands without an operator re-saving
-      // a vendor price (Codex #3974 r1 P2), in this transaction (r4 P1).
+      // A changed size changes how vendor rows scale: recalculated in this transaction (Codex #3974 r1 P2, r4 P1).
       if (lockedSizeChanged) await recalcBestPrice(req.params.id, trx);
       return trx('products_catalog').where({ id: req.params.id }).first();
     });

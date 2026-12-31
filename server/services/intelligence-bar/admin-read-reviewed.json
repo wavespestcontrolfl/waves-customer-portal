@@ -206,7 +206,7 @@
     },
     {
       "endpoint": "/admin/customers/:id/autopay-state",
-      "reviewed": "Handler + isPaused (autopay-eligibility.js): customers explicit autopay columns (payment method is an internal uuid) and the last 20 autopay_log rows (details is JSON that passes through run-time key redaction); read end to end.",
+      "reviewed": "Handler + isPaused (autopay-eligibility.js): customers explicit autopay columns (payment method is an internal uuid) and the last 20 autopay_log rows (details is JSON that passes through run-time key redaction); read end to end. Re-read 2026-12-30: ownCustomerOnly replaces requireAdmin, so a technician reads this for a customer on their route and gets fewer fields; scheduled_services is read only by that check, for a visit id. An admin's response is unchanged. The route guard also selects the customer, so an archived one is 404 for a technician; an admin passes it at once. A technician's answer is the state and, while paused, its end date.",
       "scope": "customer",
       "scopeParam": "id",
       "params": {
@@ -216,9 +216,14 @@
         "pause_reason": "note",
         "details": "note"
       },
-      "signals": [],
+      "acceptSignals": [
+        "credential_table:scheduled_services"
+      ],
+      "signals": [
+        "credential_table:scheduled_services"
+      ],
       "unresolved": [],
-      "hash": "61bc08dcdce811d3171d564b621d6401"
+      "hash": "1aff84d708d945f88782da5915916217"
     },
     {
       "endpoint": "/admin/customers/:id/cards",
@@ -339,7 +344,7 @@
     },
     {
       "endpoint": "/admin/customers/:id/credits",
-      "reviewed": "Handler + CustomerCredit.getBalance / getLedger (customer-credit.js): customers.account_credits and customer_credit_ledger select, limit 100; read end to end.",
+      "reviewed": "Handler + CustomerCredit.getBalance / getLedger (customer-credit.js): customers.account_credits and customer_credit_ledger select, limit 100; read end to end. Re-read 2026-12-30: ownCustomerOnly replaces requireAdmin, so a technician reads this for a customer on their route and gets fewer fields; scheduled_services is read only by that check, for a visit id. An admin's response is unchanged. The route guard also selects the customer, so an archived one is 404 for a technician; an admin passes it at once.",
       "scope": "customer",
       "scopeParam": "id",
       "params": {
@@ -348,9 +353,14 @@
       "freeText": {
         "note": "note"
       },
-      "signals": [],
+      "acceptSignals": [
+        "credential_table:scheduled_services"
+      ],
+      "signals": [
+        "credential_table:scheduled_services"
+      ],
       "unresolved": [],
-      "hash": "6326825368d33876d8097e45a1334987"
+      "hash": "b0a400c36218c251c05348d495bb2351"
     },
     {
       "endpoint": "/admin/customers/:id/deposit-credit",
@@ -473,7 +483,7 @@
     },
     {
       "endpoint": "/admin/customers/:id/timeline",
-      "reviewed": "Handler + customer-history.listCustomerTimeline: one select per event source (interaction, sms, voice, legacy call, service, invoice, estimate, payment, scheduled service, review, activity), each read-only, merged and cut to limit (default 50, max 100); the cursor is not offered because a query value is capped at 200 characters. credential_table call_log and customers are explicit-column selects here. Event descriptions are free text and are withheld by the key-name default; event titles (a fixed label, a service name, an interaction subject line or an activity action) are returned. Handler and every followed function read end to end. Keep mode (Codex #6366 round 3): the row lists the response keys it keeps and every other key is dropped, so a new column or an operator-entered text field never reaches the model; the older free-text declarations are retired on this row. Re-read 2026-12-24: an email source and a last-visit-day option were added for get_customer_history; both apply only when the caller names them, and this route names neither, so its response is unchanged. Re-read 2026-12-30: a technician now gets this route for their own customer (ownCustomerOnly) through customers/tech-customer-history.js. The Intelligence Bar calls it as an admin, whose response is unchanged. The new credential_link signals are the names of the scrubbers and link checks that hold card and sign-in texts back from a technician; nothing in the chain mints a link or writes.",
+      "reviewed": "Handler + customer-history.listCustomerTimeline: one select per event source (interaction, sms, voice, legacy call, service, invoice, estimate, payment, scheduled service, review, activity), each read-only, merged and cut to limit (default 50, max 100); the cursor is not offered because a query value is capped at 200 characters. credential_table call_log and customers are explicit-column selects here. Event descriptions are free text and are withheld by the key-name default; event titles (a fixed label, a service name, an interaction subject line or an activity action) are returned. Handler and every followed function read end to end. Keep mode (Codex #6366 round 3): the row lists the response keys it keeps and every other key is dropped, so a new column or an operator-entered text field never reaches the model; the older free-text declarations are retired on this row. Re-read 2026-12-24: an email source and a last-visit-day option were added for get_customer_history; both apply only when the caller names them, and this route names neither, so its response is unchanged. Re-read 2026-12-30: a technician now gets this route for their own customer (ownCustomerOnly) through customers/tech-customer-history.js. The Intelligence Bar calls it as an admin, whose response is unchanged. The new credential_link signals are the names of the scrubbers and link checks that hold card and sign-in texts back from a technician; nothing in the chain mints a link or writes. The route guard also selects the customer, so an archived one is 404 for a technician, and a technician's rows leave out estimates their estimate screen refuses (namedToTechnicians, a where on the same select).",
       "scope": "customer",
       "scopeParam": "id",
       "params": {
@@ -568,7 +578,7 @@
         "utils/secret-text-scrubber.js#proseOnly (depth limit)",
         "utils/secret-text-scrubber.js#scrub"
       ],
-      "hash": "56671341b4df066c9a3f88a47bc4b9d5"
+      "hash": "2a314c8d264e49b8421dc61b3c82b16e"
     },
     {
       "endpoint": "/admin/discounts",
@@ -838,7 +848,7 @@
     },
     {
       "endpoint": "/admin/dispatch/products/catalog",
-      "reviewed": "Handler + stripCatalogOwnerPricing: select from products_catalog where active (product, label and price columns; no credential column); read end to end. Re-reviewed 2026-12-04 (catalog quarantine): query filters products_catalog by tech_selectable: true (no new columns, tables, writes, outside calls, signals, or unresolved callees). Re-reviewed 2026-12-28: each product also carries dial_rates, the spreader dial numbers dialRatesFor reads from config/spreader-settings.json by product name (no new query, table, write or outside call). Re-reviewed 2026-12-29: each product also carries spot_water, the gallons per 1,000 sq ft spotWater reads from the TARGET_USES table in config/label-rate-steps.js by product name (no new query, table, write or outside call). Re-reviewed 2026-12-30: each product also carries treats, the names in its own target_pests with a Pest ID library photo's id, caption, credit, license and source link, which lawnTargets reads from data/pest-id-photos/photos.json (no new query, table, write or outside call; no customer data). Hash re-signed 2026-12-30: more names in lawnTargets' ENTRIES table, same reads.",
+      "reviewed": "Handler + stripCatalogOwnerPricing: select from products_catalog where active (product, label and price columns; no credential column); read end to end. Re-reviewed 2026-12-04 (catalog quarantine): query filters products_catalog by tech_selectable: true (no new columns, tables, writes, outside calls, signals, or unresolved callees). Re-reviewed 2026-12-28: each product also carries dial_rates, the spreader dial numbers dialRatesFor reads from config/spreader-settings.json by product name (no new query, table, write or outside call). Re-reviewed 2026-12-29: each product also carries spot_water, the gallons per 1,000 sq ft spotWater reads from the TARGET_USES table in config/label-rate-steps.js by product name (no new query, table, write or outside call). Re-reviewed 2026-12-30: each product also carries treats, the names in its own target_pests with a Pest ID library photo's id, caption, credit, license and source link, which lawnTargets reads from data/pest-id-photos/photos.json (no new query, table, write or outside call; no customer data). Hash re-signed 2026-12-30: more names in lawnTargets' ENTRIES table, same reads. Re-reviewed 2026-12-30 (stock per truck): an admin login gets the rows as before. With two trucks in use a technician's rows go through closeoutStock (truck-limits, truck-split, truck-stock), which only selects from equipment, technicians, products_catalog, truck_stock_limits and product_inventory_movements (joined to scheduled_services and service_records for whose visit it was) and adds up in memory; the two stock columns then hold that technician's own truck's amount (0 only when the company has none, 0.0001 when only the company has some) and, when that truck is low or empty, the same number as the threshold, else 0; never another truck's or the company's amount. No write or outside call; readHeld keeps a snapshot of the booked visits built by selects.",
       "scope": "broad",
       "freeText": {
         "compatibility_notes": "content",
@@ -859,8 +869,18 @@
         "portal_summary": "content"
       },
       "signals": [],
-      "unresolved": [],
-      "hash": "3ad06679367519577c4fe5e675a5659d"
+      "unresolved": [
+        "services/inventory-units.js#normalizeInventoryUnit (depth limit)",
+        "services/inventory-units.js#toPrecision",
+        "services/inventory-units.js#unitWeightBasis (depth limit)",
+        "services/procurement/stock-outlook.js#readHeld",
+        "services/truck-stock.js#at (depth limit)",
+        "services/truck-stock.js#changeOf (depth limit)",
+        "services/truck-stock.js#conn.distinctOn",
+        "services/truck-stock.js#inUnit (depth limit)",
+        "services/truck-stock.js#isAfter (depth limit)"
+      ],
+      "hash": "76087398a921a6c0552a504c515aed88"
     },
     {
       "endpoint": "/admin/dispatch/technicians",

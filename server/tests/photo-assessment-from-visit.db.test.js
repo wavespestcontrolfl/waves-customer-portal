@@ -298,11 +298,11 @@ describeDb('a photo assessment from a Waves Assessment visit (PostgreSQL)', () =
       expect(await visitPhotos(visit.id)).toEqual({ status: 200, body: { enabled: false } });
     });
 
-    test('a technician login is refused the photos and the build', async () => {
+    test("a technician finds no photos and builds nothing on a visit that is not theirs", async () => {
       const { customer, visit, photos } = await addVisitWithPhotos(2);
       mockRole = 'technician';
-      expect((await visitPhotos(visit.id)).status).toBe(403);
-      expect((await build('lawn', visit.id, ids(photos))).status).toBe(403);
+      expect((await visitPhotos(visit.id)).status).toBe(404);
+      expect((await build('lawn', visit.id, ids(photos))).status).toBe(404);
       await expectNothingBuilt(customer.id);
     });
   });

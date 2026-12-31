@@ -95,6 +95,7 @@ const OwnerDirect = require('../services/intelligence-bar/owner-direct');
 const LateWords = require('../services/glasses-late-words');
 const PendingActions = require('../services/intelligence-bar/pending-actions');
 const VoiceWaiting = require('../services/intelligence-bar/voice-waiting');
+const { clearAlreadyTrue } = require('../services/claude-already-true');
 const ApprovalsBell = require('../services/intelligence-bar/approvals-bell');
 const { isToolFailure, recordToolOutcome, executionOutcome, TRANSIENT_FROZEN_REASONS } = require('../services/intelligence-bar/outcomes');
 const ActionRegistry = require('../services/intelligence-bar/action-registry');
@@ -3532,7 +3533,7 @@ A handful of write actions exist now (owner ruling 2026-09-28) — resolve/ignor
 - Open work: needs_me (everything open: unresolved admin alerts + the dashboard's standing counts, each with area, link, done-when and who may act; older unlabeled alerts come back separately as "unsorted" and are not counted as work). Read-only; never resolve a "person" item.
 - One alert: explain_alert (what a bell means, who it is about, whether it is still true, the next step). Use it for "what is this alert?"; pass alert_id when the page state has one.
 - Internal crons: get_scheduled_job_health (the portal's OWN scheduled jobs — pricing sweeps, syncs, reminder crons — last run/success, failure streaks, stuck-mid-run). The internal counterpart to the external checks above.
-- Switches: explain_switch (is a portal feature on or off, the switches its note names, and the owner's dated decision). Use it for every "why is this off?" or "why isn't it running?". Give a reason only when it returned one.
+- Switches: explain_switch (is a portal feature on or off, or which mode it is set to, the switches its note names, and the owner's dated decision). Use it for every "why is this off?" or "why isn't it running?". Give a reason only when it returned one.
 - SendGrid: get_email_suppressions (recent bounces/blocks/spam reports), check_email_suppression (is ONE address suppressed). A suppressed address silently swallows every send.
 - Google Business Profiles: get_gbp_status (connection + verification/suspension + latest posts per location). Reviews use the review tools.
 - GA4: get_ga4_snapshot (live traffic + conversion events, lags ~1 day). Deeper trends live on the dashboard.
@@ -4103,10 +4104,10 @@ async function commitForClaude(req, { task, actorId, taskContext, card }) {
 // Agents, Needs you (voice-waiting.js), and only the owner's own tap on it commits. `req` is his login, read fresh there.
 // `direct`: he turned "Ask me first" off, so the card is committed at once through the same commit path (its pins, receipt
 // and action row stay) and the answer carries `direct`, what happened.
-async function proposeForClaude(req, { tool, input, why, context, direct = false }) {
+async function proposeForClaude(req, { tool, input, why, context, dueAt = null, direct = false }) {
   const actorId = getAdminActorId(req);
   const taskContext = TaskContext.ownerDirectContext({});
-  const { task, error } = await IbTasks.begin({ actorId, sessionId: crypto.randomUUID(), requestKey: crypto.randomUUID(), request: { prompt: why, context, asked_by: 'claude' }, pageContext: {} });
+  const { task, error } = await IbTasks.begin({ actorId, sessionId: crypto.randomUUID(), requestKey: crypto.randomUUID(), request: { prompt: why, context, asked_by: 'claude', asked: publicCardInput(input), ...(dueAt ? { due_at: dueAt } : {}), ...(direct ? { direct } : {}) }, pageContext: {} });
   if (error) return { failed: true, modelResult: { error } };
   const proposed = await proposePendingWrite({ req, context, task, taskContext, requestStartedAt: Date.now(),
     ownerDirectVerdict: direct ? () => ({ direct: true }) : null,
@@ -5962,7 +5963,9 @@ router.post('/show-again', async (req, res, next) => {
     const invalid = platformInputRefusal(req, row, shownAgainInput(row, spoken));
     if (invalid) return res.status(409).json({ error: invalid.error || 'This action cannot be shown again.', code: invalid.code });
     const shown = await showCardAgain(req, row, spoken);
-    return res.status(shown.status).json(shown.body);
+    // The new card can name another time than the list did.
+    const by = VoiceWaiting.fromClaude(spoken) && shown.body.pendingAction ? { by: VoiceWaiting.deadline(shown.body.pendingAction.contract?.plain, spoken.request) } : {};
+    return res.status(shown.status).json({ ...shown.body, ...by });
   } catch (err) {
     logger.error(`[intelligence-bar] show-again failed (code=${err.code || 'unknown'})`);
     return next(err);
@@ -5976,8 +5979,24 @@ router.get('/waiting', async (req, res, next) => {
   if (req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });
   try {
     res.set('Cache-Control', 'private, no-store');
-    const waiting = await VoiceWaiting.list(getAdminActorId(req), { from: req.query.from === 'claude' ? 'claude' : 'spoken' });
-    return res.json({ waiting: waiting.map(({ row, ...item }) => ({ ...item, card: item.expiresInMs > 0 ? cardPayload(row) : null })) });
+    const actorId = getAdminActorId(req);
+    const from = req.query.from === 'claude' ? 'claude' : 'spoken';
+    if (from === 'claude' && await clearAlreadyTrue(actorId)) await ApprovalsBell.settle(actorId);
+    const waiting = await VoiceWaiting.list(actorId, { from });
+    return res.json({ waiting: waiting.map(({ row, ...item }) => ({ ...item, card: item.expiresInMs > 0 ? cardPayload(row) : null })),
+      ...(from === 'claude' ? { finished: await VoiceWaiting.finished(actorId) } : {}) });
+  } catch (err) { return next(err); }
+});
+
+// Puts back one of Claude's requests that left the list because the records already showed it as done.
+router.post('/waiting/reopen', async (req, res, next) => {
+  if (req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });
+  const id = String(req.body?.pending_action_id || '');
+  try {
+    if (!UUID_RE.test(id) || !(await VoiceWaiting.reopen(getAdminActorId(req), id))) return res.status(409).json({ error: 'That one cannot be put back.' });
+    // The bell closed when the list emptied.
+    await ApprovalsBell.ring(getAdminActorId(req), `${id}:reopened`);
+    return res.json({ reopened: true });
   } catch (err) { return next(err); }
 });
 

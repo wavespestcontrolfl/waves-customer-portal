@@ -774,7 +774,9 @@ describe('an agreed one-time job keeps its one-time service (owner 2026-11-22, G
       expect(src).toContain('&& (agreedServiceFields.length > 0 || agreedJobRewriteHeld || agreedJobHoldChangesService(extracted, transcription, bookableServiceNames));');
       // The commercial judges read as before: they run before the customer is resolved.
       expect(count('views.map((view) => applyRecurringIntentDefault(view, transcription, serviceNames)).every(')).toBe(2);
-      expect(count('applyRecurringIntentDefault(')).toBe(5); // the first pass, two judges, the pass helper, the definition
+      // The repeat-call service match only compares, and is handed the hold too.
+      expect(count('(isOutboundCall(call) ? view : applyRecurringIntentDefault(view, transcription, bookableServiceNames, agreedJobAtAdoption))')).toBe(1);
+      expect(count('applyRecurringIntentDefault(')).toBe(6); // the first pass, two judges, the pass helper, the repeat-call match, the definition
     });
 
     test('the hold is asked once, inbound, at adoption, of the reading and the call\'s own visits', () => {

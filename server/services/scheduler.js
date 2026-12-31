@@ -1359,6 +1359,25 @@ async function readNewBid() {
     .catch((err) => logger.error(`[bid-auto-read] run failed: ${require('./bid-kit-log').errorTag(err)}`));
 }
 
+// Starts the owner's repeating Claude jobs (claude-jobs.js; off without CLAUDE_JOBS_KEY_1), then marks deploy-killed SEO
+// pipeline/site-audit runs as failed. One failing never stops the other.
+async function runClaudeJobsAndSeoReaperTick() {
+  try {
+    await runExclusive('claude-jobs', () => require('./claude-jobs').sweep());
+  } catch (err) {
+    logger.error(`[claude-jobs] sweep failed (${err.code || err.name || 'error'})`);
+  }
+  try {
+    const { reapStaleSeoRuns } = require('./seo/seo-pipeline-runs');
+    const result = await reapStaleSeoRuns();
+    if (result.reaped > 0) {
+      logger.warn(`[seo-pipeline] reaped ${result.reaped} stale running run(s) older than ${result.staleMinutes} minutes`);
+    }
+  } catch (err) {
+    logger.error(`[seo-pipeline] stale-run reaper failed: ${err.message}`);
+  }
+}
+
 function initScheduledJobs() {
   const { isEnabled, logGateStatus } = require('../config/feature-gates');
   logGateStatus();
@@ -1823,18 +1842,8 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // EVERY 5 MIN — mark deploy-killed SEO pipeline/site-audit runs as failed.
-  cron.schedule('*/5 * * * *', async () => {
-    try {
-      const { reapStaleSeoRuns } = require('./seo/seo-pipeline-runs');
-      const result = await reapStaleSeoRuns();
-      if (result.reaped > 0) {
-        logger.warn(`[seo-pipeline] reaped ${result.reaped} stale running run(s) older than ${result.staleMinutes} minutes`);
-      }
-    } catch (err) {
-      logger.error(`[seo-pipeline] stale-run reaper failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  // EVERY 5 MIN — repeating Claude jobs, then deploy-killed SEO runs.
+  cron.schedule('*/5 * * * *', runClaudeJobsAndSeoReaperTick, { timezone: 'America/New_York' });
 
   // EVERY 5 MIN — text-thread lead reader: a quiet thread from an unknown
   // number becomes a lead. The durable per-thread claim fences overlapping
@@ -2270,17 +2279,15 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // NIGHTLY 3:55AM ET — Property-enrichment backfill: up to
-  // PROPERTY_BACKFILL_BATCH (default 20) existing NULL customer_properties
-  // rows of real customers get the full property lookup + COALESCE
-  // fill-only patch (lat/lng/property_type), upcoming-visit rows first.
-  // Inert unless GATE_PROPERTY_ENRICH_BACKFILL is set (checked inside the
-  // sweep — single source of truth; independent of the per-call
-  // GATE_CALL_PROPERTY_LOOKUP lane). Real nightly LLM spend — the batch
-  // cap is the budget. runExclusive: a deploy overlap must not double-buy
-  // the same batch. Re-run when a deploy kills it mid-run: the retry gets
-  // only the part of the batch the killed run left, and the attempt cooldown
-  // shields rows the killed run already tried.
+  // NIGHTLY 3:55AM ET — Property lookup recovery: call-created
+  // customer_properties rows whose lookup a crash or deploy dropped get it
+  // again, up to PROPERTY_BACKFILL_BATCH (default 20), upcoming-visit rows
+  // first. Inert unless GATE_CALL_PROPERTY_LOOKUP is set (checked inside the
+  // sweep). Real LLM spend — the batch cap is the budget. The paid fill-in of
+  // every other empty row was retired (owner 2026-12-30). runExclusive: a
+  // deploy overlap must not double-buy the same batch. Re-run when a deploy
+  // kills it mid-run: the retry gets only the part of the batch the killed
+  // run left, and the attempt cooldown shields rows it already tried.
   // =========================================================================
   const runPropertyEnrichBackfill = async ({ afterKill = false } = {}) => {
     try {
@@ -2289,10 +2296,10 @@ function initScheduledJobs() {
         return afterKill ? lookup.sweepUnenrichedPropertiesAfterKill() : lookup.sweepUnenrichedProperties();
       });
       if (res && !res.skipped) {
-        logger.info(`Property-enrich ${res.mode === 'call_time_recovery' ? 'call-time recovery' : 'backfill'}: ${res.enriched}/${res.processed} enriched (${res.cooledDown} cooled, ${res.parked} parked, ${res.failed} failed)`);
+        logger.info(`Property lookup recovery: ${res.enriched}/${res.processed} enriched (${res.cooledDown} cooled, ${res.parked} parked, ${res.failed} failed)`);
       }
     } catch (err) {
-      logger.error(`Property-enrich backfill failed: ${err.message}`);
+      logger.error(`Property lookup recovery failed: ${err.message}`);
     }
   };
   cron.schedule('55 3 * * *', () => runPropertyEnrichBackfill(), { timezone: 'America/New_York' });
@@ -2966,7 +2973,7 @@ function initScheduledJobs() {
       await runExclusive('siteone-deals-digest', async () => {
         const { runSiteOneDealsDigest } = require('./procurement/siteone-deals-digest');
         const result = await runSiteOneDealsDigest({ aiEndDates: true });
-        logger.info(`[siteone-deals] cron run: ${JSON.stringify(result)}`);
+        logger.info(`[siteone-deals] cron run: ${JSON.stringify({ ...result, rebates: await require('./price-scan/rebate-sources').refreshRebates() })}`); // the Rebates list, $0
       });
     } catch (err) {
       logger.error(`Weekly SiteOne deals digest failed: ${err.message}`);
@@ -2985,7 +2992,7 @@ function initScheduledJobs() {
       logger.warn('[siteone-deals] catch-up: this week\'s digest has not finished, running it now');
       await runExclusive('siteone-deals-digest', async () => {
         const result = await digest.runSiteOneDealsCatchUp();
-        logger.info(`[siteone-deals] catch-up run: ${JSON.stringify(result)}`);
+        logger.info(`[siteone-deals] catch-up run: ${JSON.stringify({ ...result, rebates: await require('./price-scan/rebate-sources').refreshRebates() })}`);
       });
     } catch (err) {
       logger.error(`Weekly SiteOne deals digest catch-up failed: ${err.message}`);

@@ -48,7 +48,7 @@ async function storeLines(conn, adapter, { quote, rows }) {
   const lines = [];
   for (const row of rows) {
     const pricing = await vendorPricingFor(conn, row.product_id, quote.vendorId);
-    const order = pricing?.vendor_sku ? vendorOrderQuantity({ adapter, request: row, pricing }) : { error: 'no_sku' };
+    const order = pricing?.vendor_sku ? vendorOrderQuantity({ request: row, pricing }) : { error: 'no_sku' };
     if (order.error) return { why: order.error, requestId: row.id };
     lines.push({ requestId: row.id, vendorSku: pricing.vendor_sku, quantity: order.quantity });
   }

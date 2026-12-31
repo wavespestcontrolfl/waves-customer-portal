@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render as renderPlain, screen, waitFor, within } fr
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { adminFetch } from '../../utils/admin-fetch';
-import TriageInboxTabV2, { CallPrepayEvidence, ConfirmEvidence, FamilyEvidence, LongDriveEvidence, NameSpellingEvidence, NewNumberEvidence, PhoneYesEvidence, visitWhenText } from './TriageInboxTabV2';
+import TriageInboxTabV2, { CallPrepayEvidence, ConfirmEvidence, FamilyEvidence, LongDriveEvidence, NameSpellingEvidence, HeardLastNameEvidence, NewNumberEvidence, PhoneYesEvidence, visitWhenText } from './TriageInboxTabV2';
 
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn(), isRateLimitError: () => false }));
 
@@ -587,6 +587,16 @@ describe('NewNumberEvidence', () => {
   });
 });
 
+describe('HeardLastNameEvidence', () => {
+  it('shows both last names, and nothing without one', () => {
+    const { rerender } = render(<HeardLastNameEvidence payload={JSON.stringify({ heard_last_name: 'Tell', lead_last_name: 'Dell' })} />);
+    expect(screen.getByText('Heard on this call:').parentElement).toHaveTextContent('Heard on this call: Tell');
+    expect(screen.getByText('On the lead:').parentElement).toHaveTextContent('On the lead: Dell');
+    rerender(<HeardLastNameEvidence payload={{}} />);
+    expect(screen.queryByText('On the lead:')).toBeNull();
+  });
+});
+
 describe('NameSpellingEvidence', () => {
   it('shows the card text and EVERY differing spelling with its caller turn', () => {
     render(<NameSpellingEvidence payload={JSON.stringify({
@@ -660,6 +670,26 @@ describe('name-spelling card', () => {
     const el = (await screen.findByText('Quentrell Sirov')).closest('.py-4');
     fireEvent.click(within(el).getByRole('button', { name: /^resolve$/i }));
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/triage/ns/resolve', {
+      method: 'PUT', body: JSON.stringify({ expected_updated_at: card.updated_at }),
+    }));
+    expect(adminFetch.mock.calls.some(([url]) => String(url).includes('/verdict'))).toBe(false);
+  });
+});
+
+describe('last-name-heard-differently card', () => {
+  it('shows both names with its own Resolve and Dismiss, and resolves with its version, never a verdict', async () => {
+    const card = { ...ordinary, id: 'ln', first_name: 'Nora', last_name: 'Dell', feedback_verdict: null, reason_code: 'last_name_heard_differently',
+      payload: JSON.stringify({ flag: 'last_name_heard_differently', heard_last_name: 'Tell', lead_last_name: 'Dell' }) };
+    adminFetch.mockImplementation(async (url) => (url.startsWith('/admin/triage?')
+      ? { items: [card], counts: { open: 1, resolved: 0, dismissed: 0 } } : { ok: true }));
+    render(<TriageInboxTabV2 isAdmin={false} />);
+    const el = (await screen.findByText('Nora Dell')).closest('.py-4');
+    expect(within(el).getByText('Last name heard two ways: confirm it')).toBeInTheDocument();
+    expect(within(el).getByText('Heard on this call:').parentElement).toHaveTextContent('Tell');
+    expect(within(el).queryByRole('button', { name: /accept|deny/i })).toBeNull();
+    expect(within(el).getByRole('button', { name: /dismiss/i })).toBeInTheDocument();
+    fireEvent.click(within(el).getByRole('button', { name: 'Last name is confirmed' }));
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/triage/ln/resolve', {
       method: 'PUT', body: JSON.stringify({ expected_updated_at: card.updated_at }),
     }));
     expect(adminFetch.mock.calls.some(([url]) => String(url).includes('/verdict'))).toBe(false);

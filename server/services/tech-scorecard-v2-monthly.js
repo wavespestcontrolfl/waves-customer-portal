@@ -9,9 +9,6 @@
  *   4. truck      (15%) — the month's truck checks and photo sets done on time, once the technician signed for it
  *   5. closeout   (10%) — calendar month 2-hour customer report delivery compliance
  *   6. reviews    (10%) — calendar month confirmed Google review count (4+ -> 100, 2-3 -> 50, 0-1 -> 0)
- *
- * Also provides `readSeasonScorecard(technicianId, year)` over the 6 busy-season months
- * (Mar–Aug) to evaluate the $500 flat / 2 paid days off top prize.
  */
 const db = require('../models/db');
 const calc = require('./tech-scorecard-v2-calc');
@@ -46,13 +43,6 @@ function requireTechnician(technicianId) {
     fail('INVALID_TECHNICIAN', 'technicianId must be a technician uuid');
   }
   return technicianId.toLowerCase();
-}
-
-function requireYear(year) {
-  if (!Number.isInteger(year) || year < 2020 || year > 2100) {
-    fail('INVALID_YEAR', 'year must be an integer between 2020 and 2100');
-  }
-  return year;
 }
 
 // A month without a completed visit has no return-visit part: earlier months' visits never score it (owner 2026-12-27).
@@ -313,44 +303,6 @@ async function readMonthlyScorecard(rawTechnicianId, yearMonth, opts = {}, conn 
   return buildMonthlyScorecard(technicianId, yearMonth, opts, conn);
 }
 
-/**
- * Read-only Busy-Season Scorecard (Mar–Aug of `year`) evaluating the $500 flat / 2 paid days off top prize.
- */
-async function readSeasonScorecard(rawTechnicianId, year, opts = {}, conn = db) {
-  const technicianId = requireTechnician(rawTechnicianId);
-  requireYear(year);
-  const initialStreak = opts.consecutiveGoldPrior === undefined ? 0 : opts.consecutiveGoldPrior;
-  if (!Number.isInteger(initialStreak) || initialStreak < 0) {
-    fail('INVALID_STREAK', 'consecutiveGoldPrior must be a non-negative integer');
-  }
-  const run = async (tx) => {
-    const months = [];
-    let consecutiveGold = initialStreak;
-    for (const mm of SEASON_MONTHS) {
-      const ym = `${year}-${mm}`;
-      const monthly = await buildMonthlyScorecard(
-        technicianId,
-        ym,
-        { ...opts, consecutiveGoldPrior: consecutiveGold },
-        tx,
-      );
-      months.push(monthly);
-      consecutiveGold = monthly.tier === 'gold' ? consecutiveGold + 1 : 0;
-    }
-    const monthlyScores = months.map((m) => (m.complete ? m.score : null));
-    const topPrize = calc.seasonTopPrize({
-      monthlyScores,
-      cutLines: opts.cutLines || calc.MONTHLY_DEFAULT_CUT_LINES,
-    });
-    return { technicianId, year, months, topPrize };
-  };
-
-  if (conn === db && typeof db.transaction === 'function') {
-    return db.transaction(run, { isolationLevel: 'repeatable read', readOnly: true });
-  }
-  return run(conn);
-}
-
 module.exports = {
   MonthlyScorecardError,
   SEASON_MONTHS,
@@ -358,5 +310,4 @@ module.exports = {
   readActiveSafetyCap,
   setMonthlySafetyCap,
   readMonthlyScorecard,
-  readSeasonScorecard,
 };

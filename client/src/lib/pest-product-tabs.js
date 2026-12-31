@@ -28,9 +28,10 @@ const idOf = (value) => String(value ?? '').toLowerCase();
 const isCounted = (product) => product.inventory_on_hand != null && product.inventory_on_hand !== '';
 const isAdjuvant = (product) => /^adjuvant$/i.test(String(product.category || '').trim());
 
-// One nobody has counted, or that only goes in with another, is in the search alone.
+// One nobody has counted, that only goes in with another, or that is not tagged for pest in Inventory, is in the search alone (owner
+// 2026-12-30: only the products of the service).
 const isOffered = (product) => productGroup(product) === 'pest' && !isAdjuvant(product) && isCounted(product)
-  && (productServiceLines(product) || ['pest']).includes('pest');
+  && (productServiceLines(product) || []).includes('pest');
 
 /** Counted, with none on hand: its card has Order. */
 export const isOut = (row) => stockState(row.product || {}) === 'out';

@@ -124,7 +124,9 @@ function formatReferenceProduct(p) {
   };
 }
 
-async function loadReferenceProducts(isAdmin) {
+// With two trucks, in stock means on the technician's own (truck-limits.js).
+async function loadReferenceProducts({ techRole, technicianId }) {
+  const isAdmin = techRole === 'admin';
   const rows = await db('products_catalog')
     .where({ active: true })
     .orderBy('name', 'asc')
@@ -133,13 +135,13 @@ async function loadReferenceProducts(isAdmin) {
       'container_size', 'default_rate', 'default_unit', 'default_rate_per_1000',
       'min_label_rate_per_1000', 'max_label_rate_per_1000', 'rate_unit', 'service_lines',
       'use_site_rates', 'net_bag_weight_lb', 'burn_or_site_warning', 'tech_selectable',
-      'inventory_on_hand', 'signal_word', 'rei_hours',
+      'inventory_on_hand', 'inventory_unit', 'signal_word', 'rei_hours',
       'reentry_text', 'reentry_summary', 'rainfast_minutes', 'rain_free_hours', 'max_wind_mph',
       'restricted_use', 'pollinator_precautions', 'compatibility_notes',
       'label_verified_at', 'label_url', 'sds_url',
     );
 
-  return rows
+  return (await require('../services/truck-limits').withOwnStock(isAdmin ? null : technicianId, rows))
     .filter((p) => p && clean(p.name) && (isAdmin || p.tech_selectable !== false))
     .map(formatReferenceProduct);
 }
@@ -167,7 +169,7 @@ router.get('/reference', async (req, res, next) => {
     const [guides, articles, products, species] = await Promise.all([
       read('articles', loadLawnGuides),
       read('articles', loadReferenceArticles),
-      read('products', () => loadReferenceProducts(req.techRole === 'admin')),
+      read('products', () => loadReferenceProducts(req)),
       read('species', loadReferenceSpecies),
     ]);
     res.json({ guides, articles, products, species });

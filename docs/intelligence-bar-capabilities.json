@@ -721,26 +721,6 @@
       }
     },
     {
-      "id": "03856a09b648f26983727ffc",
-      "module": "StickerMuleAutoOrderCard.jsx",
-      "ui": {
-        "file": "client/src/components/admin/StickerMuleAutoOrderCard.jsx",
-        "line": 64,
-        "handler": "putAutoOrderPolicy"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/inventory/auto-order-policy",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_exception",
-      "reviewedFingerprint": "SIHbmDecSGqkvv0C8sWGnGBNV2kUY7L_tXSHQ7RaQ60",
-      "exception": {
-        "review": "Sticker Mule DB-backed auto-order switch and spend limits UI (owner ruling 2026-11-28 move the switch): traced against server/routes/admin-inventory.js (explicit requireAdmin + STAFF_INVENTORY_REQUEST fail-closed); covered by server/tests/admin-inventory-auto-order-policy.test.js and client/src/pages/admin/InventoryPage.auto-order-policy.test.jsx.",
-        "reason": "Owner-only live money-spending auto-reorder switch, approved item list, and per-order/monthly spend limits stay strictly on the Inventory Restock tab UI with optimistic revision locking and sole-buyer rule notice; never offered through the Intelligence Bar."
-      }
-    },
-    {
       "id": "03a12f02ebb3f885bb8c8622",
       "module": "Customer360ProfileV2.jsx",
       "ui": {
@@ -26916,9 +26896,9 @@
       },
       "baselineFingerprint": "EyE45FTRQnJecK2otC-jC_ZFKUts0jdVLb_0Mdscc5g",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "SSnu_EUXbZWrG8e0xT327atN15v4tVPJzud-k515zFg",
+      "reviewedFingerprint": "LL0Zury27OykaVb0sZPTx6hZmly5Q-ZBINPFQ_HHC88",
       "exception": {
-        "review": "Daily-work audit 11-05 (stale stock overwrite): the Products table inline edit now sends only the fields the operator changed, plus inventoryOnHandBefore when the stock box changed, instead of the whole row form. Endpoint and method are unchanged.",
+        "review": "Daily-work audit 11-05 (stale stock overwrite): the Products table inline edit now sends only the fields the operator changed, plus inventoryOnHandBefore when the stock box changed, instead of the whole row form. Endpoint and method are unchanged. 2026-12-30 (stock per truck): with two trucks the same save also carries truckLimits, each truck's typed low limit, admin only and audited.",
         "reason": "Existing Products table inline edit PUT to /admin/inventory/:id (catalog fields, stock count, unit, low-stock threshold). The server refuses a stock change whose start count no longer matches the live count (409). Intelligence Bar parity remains unsupported and unverified."
       }
     },
@@ -30119,26 +30099,6 @@
         "reason": "Existing GET /admin/customers/:param/comms request moved into useCustomerMessages; its request fingerprint is identical to main row fd50f45b8062a03901cf62cd. Presentation/state extraction adds no endpoint, permission, approval, or effect. Intelligence Bar support remains unverified; this exception covers only the relocated UI request."
       },
       "supersedes": "fd50f45b8062a03901cf62cd"
-    },
-    {
-      "id": "b5a5d787523e51e07b3f7533",
-      "module": "StickerMuleAutoOrderCard.jsx",
-      "ui": {
-        "file": "client/src/components/admin/StickerMuleAutoOrderCard.jsx",
-        "line": 49,
-        "handler": "fetchAutoOrderPolicy"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/inventory/auto-order-policy",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_exception",
-      "reviewedFingerprint": "HPveqZ5N40HhxA2F9G3orTKyCensH4NtdpCgUAsCamw",
-      "exception": {
-        "review": "Sticker Mule DB-backed auto-order switch and spend limits UI (owner ruling 2026-11-28 move the switch): traced against server/routes/admin-inventory.js (explicit requireAdmin + STAFF_INVENTORY_REQUEST fail-closed); covered by server/tests/admin-inventory-auto-order-policy.test.js and client/src/pages/admin/InventoryPage.auto-order-policy.test.jsx.",
-        "reason": "Owner-only live money-spending auto-reorder switch, approved item list, and per-order/monthly spend limits stay strictly on the Inventory Restock tab UI with optimistic revision locking and sole-buyer rule notice; never offered through the Intelligence Bar."
-      }
     },
     {
       "id": "b5cba6efe7bc71e07313a9a9",

@@ -46,7 +46,7 @@
  * Contract with order-dispatch.js:
  *   quotesAtPlace = true → there is no static quote; the cart total is the
  *     quote and the cap check runs through beforeSubmit.
- *   packagedQuantity = true → `quantity` is a package count, not an
+ *   `quantity` is a package count, not an
  *     inventory-unit amount (order-dispatch.js vendorOrderQuantity).
  *   place({ vendorSku, quantity, credentials, beforeSubmit, dryRun }) →
  *     { externalOrderNumber, amountCents, evidence, dryRun }
@@ -1378,8 +1378,6 @@ module.exports = {
   loginRequired: true, // place() needs the vendor row's stored login (the dispatcher's claim looks it up and passes `credentials`)
   loginConfigured,
   quotesAtPlace: true,
-  packagedQuantity: true, // cart quantity = packages (pack size from the price row)
-  preSubmitTotal: 'vendor', // the checkout total is read live, immediately before the click
   quote: () => null,
   place,
   readSignedIn,

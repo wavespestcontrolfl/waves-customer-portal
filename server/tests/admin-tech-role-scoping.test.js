@@ -317,7 +317,7 @@ describe('scopeToAssignedTech', () => {
 describe('customer routes: requireAdmin on non-tech surfaces', () => {
   const adminOnly = [
     ['GET', '/api/admin/customers/cust-own/comms'],
-    ['GET', '/api/admin/customers/cust-own/credits'],
+    ['POST', '/api/admin/customers/cust-own/credits'],
     ['GET', '/api/admin/customers/cust-own/schedule-estimates'],
     ['PUT', '/api/admin/customers/cust-own/stage'],
   ];

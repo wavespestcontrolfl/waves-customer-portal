@@ -15,6 +15,7 @@
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'audit-repro-dispatch-catalog-secret';
 
 jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/truck-limits', () => ({ closeoutStock: async (_req, context) => context })); // one truck: truck-limits.db.test.js has two
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const express = require('express');

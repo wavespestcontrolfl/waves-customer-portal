@@ -22,7 +22,7 @@ const { callButtons } = require('./alert-call-button');
 const { CHECK_KINDS } = require('./attention-bell-checks');
 const { DISPATCH_ALERT_KINDS } = require('./dispatch-alert-bell-kinds');
 const { DUPLICATE_KINDS } = require('./duplicate-bell-kinds');
-const { TRUCK_KINDS } = require('./truck-bell-kinds');
+const { TRUCK_KINDS, loadLowTrucks } = require('./truck-bell-kinds');
 const { STUCK_MESSAGE_KINDS } = require('./stuck-message-bell-kinds');
 const { PAYER_UNCONFIRMED_KIND } = require('./booking-payer');
 const { PAYER_NOT_TOLD_KIND } = require('./payer-visit-notice');
@@ -255,11 +255,13 @@ async function loadLowStock() {
     const need = needed.get(String(row.id));
     return Boolean(need) && (need.inventoryUnit !== row.inventory_unit || Number(row.inventory_on_hand) < Number(need.committedDemand));
   };
-  return rows.filter(stillLow).map((row) => productItem(row, {
+  const low = rows.filter(stillLow);
+  const company = low.map((row) => productItem(row, {
     templates: [(name) => `${name} is running low`],
     why: `${Number(row.inventory_on_hand)} ${String(row.inventory_unit || '').replace(/_/g, ' ')} left`.replace(/\s+/g, ' '),
     link: '/admin/inventory?tab=forecast', doneWhen: 'restocked',
   }));
+  return [...company, ...await loadLowTrucks(new Set(low.map(({ id }) => id)))];
 }
 
 async function loadUnitMissing() {

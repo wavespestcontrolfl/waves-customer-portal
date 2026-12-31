@@ -10,8 +10,8 @@
  *     one the tab showed;
  *   - ops/agents/auto-order-revoke.js (the maintenance CLI, a system actor).
  *
- * Nothing is sent to the vendor: cancelling with Sticker Mule / SiteOne stays
- * manual (Sticker Mule has no cancel endpoint). The record must FOLLOW that
+ * Nothing is sent to the vendor: cancelling with SiteOne stays
+ * manual. The record must FOLLOW that
  * cancellation, never precede it: it re-enables request cancel and replacement
  * ordering.
  *

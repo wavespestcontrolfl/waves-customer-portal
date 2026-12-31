@@ -87,6 +87,7 @@ const REASON_LABELS = {
   missing_first_name: "First name missing: get it",
   family_account_candidates: "Caller may match an account: confirm, then link",
   name_spelling_differs: "Caller spelled their name: check it",
+  last_name_heard_differently: "Last name heard two ways: confirm it",
   new_number_booking: "Booked from a new number: confirm it",
   call_prepay_choice: "Caller chose annual prepay: accept the estimate",
   call_phone_yes: "Call booked a visit on an open estimate",
@@ -135,6 +136,7 @@ const isOpenState = (s) => s === "open" || s === "in_progress";
 const RESOLVE_ONLY_LABELS = {
   attached_booking_followup_unbooked: "Follow-up booked",
   text_number_differs: "Phones are updated",
+  last_name_heard_differently: "Last name is confirmed",
 };
 
 // text_number_differs (no-text line): the calling line, the number the caller gave (nothing is sent
@@ -620,6 +622,18 @@ export function NameSpellingEvidence({ payload, openCustomerIds = null }) {
   );
 }
 
+// last_name_heard_differently: a repeat call joined its open lead, but gave another last name.
+export function HeardLastNameEvidence({ payload }) {
+  const p = parsePayload(payload);
+  if (!p?.heard_last_name) return null;
+  return (
+    <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2 text-14 text-ink-secondary">
+      <div><span className="text-ink-tertiary">Heard on this call:</span> {p.heard_last_name}</div>
+      <div><span className="text-ink-tertiary">On the lead:</span> {p.lead_last_name}</div>
+    </div>
+  );
+}
+
 // new_number_booking: the visit a caller booked from a number not on file. Confirm saves the number on the account;
 // Remove takes it off and keeps the visit. The server refuses Resolve and Dismiss until one of them is done.
 export function NewNumberEvidence({ payload, tapFor, openCustomerIds = null, isOpenView, isAdmin, onChanged }) {
@@ -689,14 +703,14 @@ export function LongDriveEvidence({ payload }) {
   );
 }
 
-const EVIDENCE_BY_REASON = { family_account_candidates: FamilyEvidence, name_spelling_differs: NameSpellingEvidence, secondary_contact_captured: SecondContactEvidence, call_prepay_choice: CallPrepayEvidence, call_phone_yes: PhoneYesEvidence, new_number_booking: NewNumberEvidence, booking_long_drive: LongDriveEvidence };
+const EVIDENCE_BY_REASON = { family_account_candidates: FamilyEvidence, name_spelling_differs: NameSpellingEvidence, last_name_heard_differently: HeardLastNameEvidence, secondary_contact_captured: SecondContactEvidence, call_prepay_choice: CallPrepayEvidence, call_phone_yes: PhoneYesEvidence, new_number_booking: NewNumberEvidence, booking_long_drive: LongDriveEvidence };
 
 // Cards settled by their own Resolve / Dismiss, never by an Accept / Deny call verdict (the server 400s
 // /verdict on each). The verdict badge is not shown on them.
 const NO_VERDICT_REASONS = new Set([
   "property_role_confirm", "reschedule_link_promise", "attached_booking_followup_unbooked",
   "missing_first_name", "family_account_candidates", "on_file_house_number_conflict",
-  "auto_booking_skipped_after_approval", "text_number_differs", "name_spelling_differs", "call_prepay_choice", "call_phone_yes",
+  "auto_booking_skipped_after_approval", "text_number_differs", "name_spelling_differs", "last_name_heard_differently", "call_prepay_choice", "call_phone_yes",
   "unresolved_billing_party", "new_number_booking",
 ]);
 // …of which these are an owed capture on the customer record or the office's link: Resolve is admin-only.

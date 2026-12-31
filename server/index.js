@@ -137,6 +137,7 @@ const twilioWebhookRoutes = require('./routes/twilio-webhook');
 const reportsPublicRoutes = require('./routes/reports-public');
 const adminInventoryRoutes = require('./routes/admin-inventory');
 const adminPriceMatchRoutes = require('./routes/admin-price-match');
+const adminRebatesRoutes = require('./routes/admin-rebates');
 const adminWorkflowRoutes = require('./routes/admin-workflows');
 const adminAdsRoutes = require('./routes/admin-ads');
 const adminSeoRoutes = require('./routes/admin-seo-v2');
@@ -1142,6 +1143,7 @@ app.use('/api/reports', reportsPublicRoutes);
 app.use('/api/visit-summary', require('./routes/visit-summary-public'));
 app.use('/api/admin/inventory', adminInventoryRoutes);
 app.use('/api/admin/price-match', adminPriceMatchRoutes);
+app.use('/api/admin/rebates', adminRebatesRoutes);
 app.use('/api/admin/price-change', require('./routes/admin-price-change'));
 app.use('/api/admin/workflows', adminWorkflowRoutes);
 app.use('/api/admin/ads', adminAdsRoutes);
@@ -1969,9 +1971,9 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
         stagedSweepRunning = true;
         try {
           await require('./services/staged-service-completion').sweepDueStagedCompletions();
-          // Then the linked jobs of a day whose last one just closed (GATE_LINKED_JOBS_ONE_INVOICE). It runs with the
-          // gate off too, so a held job never strands; no rows, no work.
-          await require('./services/linked-day-release').releaseDueGroups();
+          // Then the linked jobs and the finish texts whose last job just closed, with their gates off too: none strands.
+          // A failure of the first does not keep the texts back.
+          await require('./services/linked-day-release').releaseDueGroups().finally(() => require('./services/stop-text-hold').releaseDue());
         } catch (err) {
           logger.error(`[staged-complete] sweep failed: ${err.message}`);
         } finally {

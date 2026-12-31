@@ -7,8 +7,7 @@
 // reopening its request would race the in-flight vendor call into a double
 // purchase) goes to needs_review and its restock request is CANCELLED
 // (reason revoked_vendor_order), with a critical audit row. Nothing is sent
-// to the vendor — cancelling with Sticker Mule / SiteOne stays manual
-// (Sticker Mule has no cancel endpoint). Because restock_request_id is
+// to the vendor — cancelling with SiteOne stays manual. Because restock_request_id is
 // UNIQUE on the ledger, the revoked request could never be auto-dispatched
 // again — and an OPEN request the sweep sees with an auto-orderable vendor
 // gets no manual bell either (the sweep leaves it to the dispatcher), so

@@ -83,12 +83,23 @@ function effectiveStarts(services) {
   return eff;
 }
 
+// The job a linked one sits right under (server `linkedBeside`), while it is on the list too.
+const linkedLeader = (service, services) => (service.linkedBeside && services.find((s) => s.id === service.linkedBeside)) || null;
+
 // Full lexicographic key (start, displayOrder, original index): a total
 // order, so another tech's equal-time row sitting between two of one tech's
-// stops can't shield that pair from being put in displayOrder.
+// stops can't shield that pair from being put in displayOrder. Jobs linked at
+// one home then go right under the first of them.
 export function sortByWindow(services) {
-  const eff = effectiveStarts(services);
-  return services
+  const under = new Map();
+  services.forEach((s) => {
+    const leader = linkedLeader(s, services);
+    if (leader) under.set(leader, [...(under.get(leader) || []), s].sort((a, b) => a.displayOrder - b.displayOrder));
+  });
+  const placed = new Set([...under.values()].flat());
+  const own = services.filter((s) => !placed.has(s));
+  const eff = effectiveStarts(own);
+  return own
     .map((s, i) => ({
       s,
       i,
@@ -103,7 +114,7 @@ export function sortByWindow(services) {
       if (a.order !== b.order) return a.order < b.order ? -1 : 1;
       return a.i - b.i;
     })
-    .map((x) => x.s);
+    .flatMap((x) => [x.s, ...(under.get(x.s) || [])]);
 }
 
 // "AT" for Alex Tech: two techs sharing a first initial still read apart.
@@ -670,16 +681,17 @@ function OpenHourRow({ hour, onBook, free }) {
 
 // Appointments in list order with each open hour placed before the first
 // visit that starts after it. Windowless visits sort last, after the whole
-// hourly timeline, so any hours still pending go in ahead of them.
+// hourly timeline, so any hours still pending go in ahead of them. Each row
+// keeps the `start` it is placed by: a linked job's is its first one's.
 function withOpenHours(sorted, openHours) {
   const rows = [];
   const pending = [...openHours];
   sorted.forEach((svc) => {
-    const start = parseHHMM(svc.windowStart);
+    const start = parseHHMM((linkedLeader(svc, sorted) || svc).windowStart);
     while (pending.length && (start == null || pending[0] * 60 < start)) {
       rows.push({ hour: pending.shift() });
     }
-    rows.push({ svc });
+    rows.push({ svc, start });
   });
   pending.forEach((hour) => rows.push({ hour }));
   return rows;

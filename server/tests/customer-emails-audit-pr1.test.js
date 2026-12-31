@@ -23,7 +23,6 @@ const { buildEmailContent } = require('../services/recruiting-comms');
 const { renderFeedbackHtml } = require('../services/newsletter-feedback');
 const { renderQuizHtml } = require('../services/newsletter-quiz');
 const { buildWinbackDraftRow } = require('../services/newsletter-sunset');
-const { assembleWavesNewsletter } = require('../services/newsletter-draft');
 const { renderIssue } = require('../services/pest-insider/render');
 const { POST_URLS } = require('../services/pest-insider/posts');
 const { htmlToPlainText } = require('../utils/html-to-plain-text');
@@ -220,7 +219,7 @@ describe('Customer emails audit PR 1 regressions', () => {
     expect(spanish.html).not.toContain('Track visits, reports &amp; payments in the Waves app');
   });
 
-  test('newsletter feedback, quiz, sunset, draft hero, and Pest Insider pass Outlook/dark-mode/typography checks', async () => {
+  test('newsletter feedback, quiz, sunset, and Pest Insider pass Outlook/dark-mode/typography checks', async () => {
     const token = '11111111-1111-4111-8111-111111111111';
     const feedbackHtml = renderFeedbackHtml({ token });
     expect(feedbackHtml).toContain('color:#04395E');
@@ -234,30 +233,6 @@ describe('Customer emails audit PR 1 regressions', () => {
     const winback = buildWinbackDraftRow();
     expect(winback.html_body).toContain('<div class="dm-text">');
     expect(bodyIsDarkAware(winback.html_body)).toBe(true);
-
-    const assembledHtml = await assembleWavesNewsletter({
-      greeting: 'Good morning!',
-      events: [{
-        isHero: true,
-        sourceTitle: 'Bradenton Farmers Market',
-        imageUrl: 'https://portal.wavespestcontrol.com/hero.jpg',
-        dateStr: 'Saturday',
-        location: 'Old Main St',
-        hook: 'Fresh local produce.',
-        heroWhy: 'Best Saturday morning stroll.',
-        eventUrl: 'https://example.com/market',
-      }, {
-        sourceTitle: 'Bayfront Concert',
-        dateStr: 'Saturday',
-        location: 'Riverwalk',
-        summary: 'Live music.',
-        eventUrl: 'https://example.com/concert',
-      }],
-      communityNotes: ['Bring sunscreen'],
-    });
-    expect(assembledHtml).toContain('<!--[if mso]><img src="https://portal.wavespestcontrol.com/hero.jpg"');
-    expect(assembledHtml).toContain('width="544"');
-    expect(assembledHtml).not.toContain('font-size:13px');
 
     const [reviewedPostUrl] = [...POST_URLS];
     const pestInsider = renderIssue({

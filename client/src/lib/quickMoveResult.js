@@ -69,7 +69,6 @@ export function summarizeQuickMoveResult(data, { notify, display, stopName, oneC
     [failedCount > 0, ` ${failedCount} ${plural(failedCount, 'stop', 'stops')} could not be moved${inBrackets(namesOf(results.filter((r) => !r.ok), stopName))} — review dispatch.`],
     [notTexted, notTextedWords(results.filter((r) => r.ok && !r.smsSent), { oneCustomer, stopName, someTexted: texted > 0 })],
     [plansStayed.length > 0, ` Later visits did NOT move${inBrackets(namesOf(plansStayed, stopName))} — review dispatch.`],
-    [data?.linksStayed, ' The jobs linked on one invoice are no longer linked. Link them again on the new day.'],
     [data?.noteLeftOut, ' The text went out without your note. Call the customer about it.'],
     [overlapCount > 0, ` ${overlapWarnings.join(' ')} Check the route on ${plural(overlapCount, 'that day', 'those days')}.`],
   ].filter(([on]) => on);
