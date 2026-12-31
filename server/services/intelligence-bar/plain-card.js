@@ -407,7 +407,7 @@ WORDS.set_learned_price = ({ preview }) => preview.preview === true && {
   button: preview.raise_new > 0 ? 'Start there' : 'Stop', done: 'New AI drafts use this.', not_done: 'Nothing changed.', says: ['price'],
 };
 WORDS.draft_staff_document = ({ preview }) => preview.preview === true && {
-  title: `Save a draft of ${preview.document}?`,
+  title: `Save a draft of ${preview.document}?`, document_id: preview._version?.document || null,
   rows: preview.edits.flatMap(({ old_text: before, new_text: after }) => [{ label: 'Now', value: before }, { label: 'Draft', value: after || 'Takes those words out' }]),
   lines: [preview.replaces_draft && 'Takes the place of the draft that is waiting.', 'Nobody works from it until you issue it.'],
   button: 'Save draft', done: 'Draft saved.', not_done: 'No draft was saved.', says: [],
@@ -518,9 +518,9 @@ const named = (words) => (about) => {
 const reminderWords = (question, over) => named(({ preview }) => preview.preview === true && {
   title: `${question(preview.customer_name || 'this bill')}?`, place: preview.invoice_number ? `Bill ${preview.invoice_number}` : null, ...over,
 });
-WORDS.pause_invoice_reminders = reminderWords((who) => `Pause reminders for ${who}`, { button: 'Pause', done: 'The reminders are paused.', not_done: 'The reminders are still on.' });
+WORDS.pause_invoice_reminders = reminderWords((who) => `Pause reminders for ${who}`, { button: 'Pause', done: 'The reminders are paused.', not_done: 'The reminders did not change.' });
 // A resume can also land on an Auto Pay hold or at the end of the reminders: the common words say what happens then.
-const turnOn = reminderWords((who) => `Turn reminders back on for ${who}`, { button: 'Turn on', done: 'The reminders are on.', not_done: 'The reminders are still off.' });
+const turnOn = reminderWords((who) => `Turn reminders back on for ${who}`, { button: 'Turn on', done: 'The reminders are on.', not_done: 'The reminders did not change.' });
 WORDS.resume_invoice_reminders = (about) => about.preview.resumes_to === 'active' && turnOn(about);
 WORDS.stop_invoice_reminders = reminderWords((who) => `Stop reminders for ${who} for good`, { button: 'Stop', done: 'The reminders are stopped.', not_done: 'The reminders were not stopped.' });
 WORDS.unschedule_social_post = named(({ preview }) => preview.preview === true && {

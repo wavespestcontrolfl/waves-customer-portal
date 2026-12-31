@@ -148,6 +148,106 @@ suite('a change Claude asks for', () => {
     expect((await bells())[0].done_at).not.toBeNull();
   });
 
+  describe('the owner edits a card', () => {
+    const edit = (id, changes, as = staff()) => send('POST', `${IB}/waiting/edit`, as, { pending_action_id: id, changes });
+    const statusNow = async (id) => (await db('leads').where({ id }).first('status')).status;
+    let lead;
+    beforeEach(async () => {
+      lead = crypto.randomUUID();
+      await db('leads').insert({ id: lead, first_name: 'Test', last_name: 'Editlead', phone: '+15550700032', status: 'new' });
+      await use('suggest_change', { change: 'update_lead_status', input: { lead_id: lead, new_status: 'duplicate' }, why: 'Same phone' });
+    });
+    afterEach(async () => {
+      await db('lead_activities').where({ lead_id: lead }).del().catch(() => {});
+      await db('leads').where({ id: lead }).del();
+    });
+
+    test('it makes a new card that says the new thing, and only that one can be confirmed', async () => {
+      const [item] = await waiting();
+      expect(item.edit).toEqual([expect.objectContaining({ key: 'new_status', value: 'duplicate' })]);
+      const made = await edit(item.id, { new_status: 'unresponsive' });
+      expect(made).toMatchObject({ status: 200, body: { edit: [expect.objectContaining({ value: 'unresponsive' })] } });
+      expect(made.body.pendingAction.contract.plain.to).toBe('No response');
+      expect(await statusNow(lead)).toBe('new');
+      expect((await confirm(item.card)).status).toBe(409);
+      expect(await statusNow(lead)).toBe('new');
+      expect((await waiting()).map(({ id }) => id)).toEqual([made.body.pendingAction.id]);
+      // A second screen still has the first card.
+      expect((await edit(item.id, { new_status: 'contacted' })).status).toBe(409);
+      expect((await confirm(made.body.pendingAction)).body).toMatchObject({ success: true });
+      expect(await statusNow(lead)).toBe('unresponsive');
+      // What the chat asked for is kept.
+      expect((await db('ib_tasks').where({ actor_id: owner }).first('request')).request.asked).toEqual({ lead_id: lead, new_status: 'duplicate' });
+    });
+
+    test('asked again after an edit, what he changed it to is a repeat and what the chat first asked is not', async () => {
+      const ask = (status) => use('suggest_change', { change: 'update_lead_status', input: { lead_id: lead, new_status: status }, why: 'Same phone' });
+      const [item] = await waiting();
+      await edit(item.id, { new_status: 'unresponsive' });
+      expect((await ask('unresponsive')).data).toMatchObject({ already_asked: true });
+      expect(await waiting()).toHaveLength(1);
+      expect((await ask('duplicate')).data.already_asked).toBeUndefined();
+      expect(await waiting()).toHaveLength(2);
+    });
+
+    test('a card cannot be edited into one that already waits', async () => {
+      await use('suggest_change', { change: 'update_lead_status', input: { lead_id: lead, new_status: 'unresponsive' }, why: 'No answer' });
+      const items = await waiting();
+      expect(items).toHaveLength(2);
+      const first = items.find(({ edit: [field] }) => field.value === 'duplicate');
+      expect(await edit(first.id, { new_status: 'unresponsive' })).toMatchObject({ status: 409, body: { code: 'already_waiting' } });
+      expect((await waiting()).map(({ id }) => id).sort()).toEqual(items.map(({ id }) => id).sort());
+      // Turned at the same moment into one and the same thing, one stays as it was.
+      const answers = await Promise.all(items.map(({ id }) => edit(id, { new_status: 'disqualified' })));
+      expect(answers.map(({ status }) => status).sort()).toEqual([200, 409]);
+      expect((await waiting()).filter(({ edit: [field] }) => field.value === 'disqualified')).toHaveLength(1);
+    });
+
+    test('changed to what the record already says, he is told so and the card stays', async () => {
+      const [item] = await waiting();
+      expect(await edit(item.id, { new_status: 'new' })).toMatchObject({ status: 409, body: { code: 'already_true', error: 'Test Editlead is already New.' } });
+      expect((await waiting()).map(({ id }) => id)).toEqual([item.id]);
+    });
+
+    test('an edit and a chat that asks for the same thing at that moment leave one card', async () => {
+      const [item] = await waiting();
+      await Promise.all([edit(item.id, { new_status: 'unresponsive' }), use('suggest_change', { change: 'update_lead_status', input: { lead_id: lead, new_status: 'unresponsive' }, why: 'No answer' })]);
+      expect((await waiting()).filter(({ edit: [field] }) => field.value === 'unresponsive')).toHaveLength(1);
+    });
+
+    test('a card another screen already changed opens with that screen\'s words', async () => {
+      const [item] = await waiting();
+      await edit(item.id, { new_status: 'unresponsive' });
+      expect((await send('POST', `${IB}/show-again`, staff(), { pending_action_id: item.id })).body).toMatchObject({ replayed: true, edit: [expect.objectContaining({ value: 'unresponsive' })] });
+    });
+
+    test('a refused edit leaves the card as it was, and the key cannot edit', async () => {
+      const [item] = await waiting();
+      for (const changes of [{ lead_id: crypto.randomUUID() }, { new_status: 'unresponsive', lead_id: lead }, { new_status: 'handled' }]) {
+        expect((await edit(item.id, changes)).status).toBe(400);
+      }
+      expect((await edit(item.id, { new_status: 'unresponsive' }, key)).status).toBe(401);
+      expect((await edit(item.id, { new_status: 'unresponsive' }, staff(other))).status).toBe(409);
+      expect((await confirm(item.card)).body).toMatchObject({ success: true });
+      expect(await statusNow(lead)).toBe('duplicate');
+    });
+
+    test('a record that is gone refuses the edit and the card is still there to drop', async () => {
+      const [item] = await waiting();
+      await db('leads').where({ id: lead }).update({ deleted_at: new Date() });
+      expect((await edit(item.id, { new_status: 'unresponsive' })).status).toBeGreaterThanOrEqual(400);
+      expect(await db('ib_pending_actions').where({ id: item.id }).first('status', 'expires_at')).toMatchObject({ status: 'pending' });
+      expect(await db('ib_pending_actions').where({ id: item.id }).where('expires_at', '>', db.fn.now())).toHaveLength(1);
+    });
+
+    test('an edit and a yes at the same moment: one of them wins, never both', async () => {
+      const [item] = await waiting();
+      const [made, said] = await Promise.all([edit(item.id, { new_status: 'unresponsive' }), confirm(item.card)]);
+      expect([made.status, said.status].filter((status) => status === 200)).toHaveLength(1);
+      expect(await statusNow(lead)).toBe(said.status === 200 ? 'duplicate' : 'new');
+    });
+  });
+
   test('a card that ran out is made again, however long the request waited', async () => {
     await rename();
     const [item] = await waiting();
@@ -788,6 +888,31 @@ suite('a change Claude asks for', () => {
       await db('document_template_versions').insert({ template_id: paper, version_number: 2, title, body: `${first.body} Edited.`, staff_metadata: JSON.stringify(first.staff_metadata) });
       await confirm(item.card);
       expect(await versions()).toHaveLength(2);
+    });
+
+    test('the owner edits its wording, never in another document that took its title', async () => {
+      const edit = (id, words) => send('POST', `${IB}/waiting/edit`, staff(), { pending_action_id: id, changes: { 'edits.0.new_text': words } });
+      await suggest([{ old_text: 'The limit is 79.', new_text: 'Truck care is 15%.' }]);
+      const [item] = await waiting();
+      const { pendingAction: card } = (await edit(item.id, 'Truck care is 10%.')).body;
+      expect(JSON.stringify(card.contract.plain.rows)).toContain('Truck care is 10%.');
+      const [{ body, staff_metadata: metadata }] = await db('document_template_versions').where({ template_id: paper });
+      const second = crypto.randomUUID();
+      await db('document_templates').insert({ id: second, template_key: `staff.${second}`, name: title, category: 'staff', document_type: 'policy', audience: 'staff', staff_kind: 'policy', staff_access: 'admin', status: 'active' });
+      try {
+        await db('document_template_versions').where({ template_id: paper }).update({ title: `${title} old` });
+        await db('document_template_versions').insert({ template_id: second, version_number: 1, title, body, staff_metadata: JSON.stringify(metadata) });
+        expect(await edit(card.id, 'Truck care is 5%.')).toMatchObject({ status: 409, body: { code: 'other_record' } });
+        await db('document_template_versions').where({ template_id: second }).update({ body: body.replace('The limit is 79.', 'Truck care is 10%. That is the new score.') });
+        // The words he asked for are in the other document now. That proves nothing about this one.
+        expect((await waiting()).map(({ id }) => id)).toEqual([card.id]);
+        await db('document_template_versions').where({ template_id: second }).update({ body });
+        await db('ib_pending_actions').where({ id: card.id }).update({ expires_at: new Date(Date.now() - 1000) });
+        expect(await send('POST', `${IB}/show-again`, staff(), { pending_action_id: card.id })).toMatchObject({ status: 409, body: { code: 'other_record' } });
+      } finally {
+        await db('document_template_versions').where({ template_id: second }).del();
+        await db('document_templates').where({ id: second }).del();
+      }
     });
 
     describe('issuing the draft', () => {
