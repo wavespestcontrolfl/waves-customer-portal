@@ -568,6 +568,14 @@ describeOrSkip('the Same-day jobs box', () => {
       await db('payers').where({ id: payer.id }).del();
     });
 
+    test('a job linked to one of two homes on one invoice joins that home only; unlinked again, the two homes are still two visits', async () => {
+      expect([onInvoice(await box()), await visitsOn(today)]).toEqual(['ab', []]);
+      const found = (await link('office', ids.c, true)).body.box;
+      expect([onInvoice(found), await visitsOn(today)]).toEqual(['abc', [[ids.a, ids.c].sort()]]);
+      await link('office', ids.c, false);
+      expect([onInvoice(await box()), await visitsOn(today)]).toEqual(['ab', []]);
+    });
+
     test('an unlinked job linked again from a job that bills on its own stays off the invoice', async () => {
       const [payer] = await db('payers').insert({ display_name: 'Synthetic Payer' }).returning('id');
       const e = await another({ window_start: '18:00', window_end: '19:00', payer_id: payer.id });

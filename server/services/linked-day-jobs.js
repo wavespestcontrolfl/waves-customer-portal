@@ -389,11 +389,11 @@ function setAfter({ jobs, locked, linked: now }, linkable, { visitId, jobId, lin
   return together.size > 1 ? together : new Set();
 }
 
-// The jobs that are one visit once `jobId` is linked. `invoice`: those that will share an invoice with it, or null. Otherwise
-// it joins the opened job's visit; from the opened job's own Link, what is linked that day.
+// The jobs that are one visit once `jobId` is linked: it joins the opened job's visit. Who is on the invoice does not matter:
+// two homes that only share one stay two visits. The opened job's own Link, or one from a job that went out, joins the jobs
+// of the invoice (`invoice`, or null when it changes no invoice), else what is linked that day.
 function visitAfter(found, { visitId, jobId, invoice }) {
-  const own = same(jobId, visitId) && linkedAlready(found);
-  const joined = [jobId, ...(invoice || own || [visitId])];
+  const joined = [jobId, ...(joinsOpened(found, { id: jobId }, visitId) ? [visitId] : invoice || linkedAlready(found))];
   // Each one brings along what it is linked with, a finished job too: it stays in the visit, and only its group id is written.
   return new Set(joined.flatMap((id) => [...(visitWith(found, id) || [id])]));
 }
