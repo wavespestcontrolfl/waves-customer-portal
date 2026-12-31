@@ -59,6 +59,14 @@ postgres('the Invoices page of a technician who handles billing', () => {
   }
   const reminders = async (invoice, fields = {}) => (await db('invoice_followup_sequences').insert({ invoice_id: invoice.id, customer_id: invoice.customer_id, next_touch_at: new Date(), ...fields }).returning('*'))[0];
   const file = async (invoice) => (await db('invoice_attachments').insert({ invoice_id: invoice.id, customer_id: invoice.customer_id, file_name: 'photo.pdf', mime_type: 'application/pdf', file_size_bytes: 9, s3_key: `invoice-attachments/${randomUUID()}` }).returning('*'))[0];
+  // Which of the invoice and its customer another change would have to wait for.
+  const waits = async (invoice) => {
+    const codes = [];
+    for (const [table, id] of [['invoices', invoice.id], ['customers', invoice.customer_id]]) {
+      await db.transaction(async (trx) => { await trx.raw("SET LOCAL lock_timeout = '150ms'"); await trx(table).where({ id }).update({ updated_at: new Date() }); }).catch((err) => codes.push(err.code));
+    }
+    return codes;
+  };
   const giveAway = (invoice) => db('scheduled_services').where({ customer_id: invoice.customer_id }).update({ technician_id: null });
 
   async function call(method, path, body) {
@@ -269,6 +277,12 @@ postgres('the Invoices page of a technician who handles billing', () => {
     // A second send is a second bell.
     await call('POST', `/invoices/${mine.id}/send`, { resend: true });
     expect(await bells(2)).toHaveLength(2);
+    // Somebody else's send got there first: said so, and no bell for this tap.
+    const leg = { ok: true, alreadyDelivered: true };
+    jest.spyOn(require('../services/invoice'), 'sendViaSMSAndEmail').mockResolvedValueOnce({ ok: true, sms: leg, email: leg });
+    expect((await call('POST', `/invoices/${mine.id}/send`, { resend: true })).body).toMatchObject({ already_delivered: true });
+    require('../services/invoice').sendViaSMSAndEmail.mockRestore();
+    expect(await bells(3)).toHaveLength(2);
     // Sending never closes a visit that has no report.
     expect(await db('audit_log').where({ resource_type: 'invoices', resource_id: mine.id }).whereRaw("metadata->>'approvedTarget' = 'none'").first('id')).toBeTruthy();
   });
@@ -420,8 +434,10 @@ postgres('the Invoices page of a technician who handles billing', () => {
     const [payer] = await db('payers').insert({ display_name: 'Synthetic Property Management' }).returning('id');
     const named = (table) => (invoice) => db(table).where(table === 'customers' ? { id: invoice.customer_id } : { customer_id: invoice.customer_id }).update({ payer_id: payer.id });
     try {
-      for (const change of [giveAway, named('customers'), named('scheduled_services')]) {
-        const drawing = await bill(me.id, paid);
+      const turnedOn = () => db('payers').where({ id: payer.id }).update({ active: true });
+      for (const change of [giveAway, named('customers'), named('scheduled_services'), turnedOn]) {
+        await db('payers').where({ id: payer.id }).update({ active: change !== turnedOn });
+        const drawing = await bill(me.id, paid, change === turnedOn ? { payer_id: payer.id } : {});
         mockEmail.mockImplementationOnce(async (input) => {
           await change(drawing);
           // The library runs the sender's check just before the request, and answers a refusal as not sent.
@@ -447,7 +463,11 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect((await call('DELETE', `/invoices/${mine.id}/attachments/${elsewhere.id}`)).status).toBe(404);
     expect((await call('GET', `/invoices/${mine.id}/attachments/${elsewhere.id}/url`)).status).toBe(404);
     expect(await row('invoice_attachments', elsewhere.id)).toBeTruthy();
+    // Who pays it cannot change while the stored file is being deleted.
+    let waited;
+    mockStore.mockImplementationOnce(async () => { waited = await waits(mine); return {}; });
     expect((await call('DELETE', `/invoices/${mine.id}/attachments/${added.id}`)).status).toBe(200);
+    expect(waited).toEqual(['55P03', '55P03']);
     expect(await row('invoice_attachments', added.id)).toBeUndefined();
   });
 
@@ -462,13 +482,8 @@ postgres('the Invoices page of a technician who handles billing', () => {
     // Who pays it, and any hold on it, cannot change until the reminders have.
     const followups = require('../services/invoice-followups');
     const real = followups.pauseSequence;
-    const waited = [];
-    const spy = jest.spyOn(followups, 'pauseSequence').mockImplementationOnce(async (...args) => {
-      for (const [table, of] of [['invoices', mine.id], ['customers', mine.customer_id]]) {
-        await db.transaction(async (trx) => { await trx.raw("SET LOCAL lock_timeout = '150ms'"); await trx(table).where({ id: of }).update({ updated_at: new Date() }); }).catch((err) => waited.push(err.code));
-      }
-      return real(...args);
-    });
+    let waited;
+    const spy = jest.spyOn(followups, 'pauseSequence').mockImplementationOnce(async (...args) => { waited = await waits(mine); return real(...args); });
     expect((await call('POST', `/invoices/${mine.id}/followup/pause`, {})).status).toBe(200);
     spy.mockRestore();
     expect(waited).toEqual(['55P03', '55P03']);

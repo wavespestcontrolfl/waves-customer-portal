@@ -106,10 +106,17 @@ const mayRecordPayment = async (req, _res, next) => {
   } catch (err) { return next(err); }
 };
 
-// For a writer that locks the invoice itself: it runs this in that transaction, on the locked row. Nothing for the office.
+// The check, on locks kept until `trx` ends: who pays the invoice first, then the invoice, the order every payer change takes.
+async function holdTheirs(trx, tech, invoiceId, act) {
+  await require('./invoice').lockInvoiceOwnershipRows(trx, invoiceId);
+  await trx('invoices').where({ id: invoiceId }).forUpdate().first('id');
+  await proveOrRefuse(trx, tech, invoiceId, act);
+}
+
+// For a writer with its own transaction: it runs this there, before it locks the invoice. Nothing for the office.
 function lockedInvoiceCheck(req, act) {
   const tech = billingTech(req);
-  return tech ? (trx, invoiceId) => proveOrRefuse(trx, tech, invoiceId, act) : undefined;
+  return tech ? (trx, invoiceId) => holdTheirs(trx, tech, invoiceId, act) : undefined;
 }
 
 // Runs a change to a technician's invoice on `trx`, with who pays it and the invoice locked, so a hold or a payer that comes
@@ -118,9 +125,7 @@ async function onTheirInvoice(req, act, run) {
   const tech = billingTech(req);
   if (!tech) return run();
   return db.transaction(async (trx) => {
-    await require('./invoice').lockInvoiceOwnershipRows(trx, req.params.id);
-    await trx('invoices').where({ id: req.params.id }).forNoKeyUpdate().first('id');
-    await proveOrRefuse(trx, tech, req.params.id, act);
+    await holdTheirs(trx, tech, req.params.id, act);
     return run(trx);
   });
 }
@@ -170,8 +175,11 @@ async function techInvoiceSend(req, res, next) {
       },
     };
     const send = res.json.bind(res);
-    res.json = (body) => {
-      if (body.sms?.ok || body.email?.ok) void ring(req, { invoice, what: 'sent invoice', did: 'sent the customer the pay link' });
+    res.json = (answer) => {
+      // Somebody else's send got there first: not this tap's.
+      const already = answer.already_delivered || Boolean(answer.sms?.alreadyDelivered || answer.email?.alreadyDelivered);
+      const body = already ? { ...answer, already_delivered: true } : answer;
+      if (!already && (body.sms?.ok || body.email?.ok)) void ring(req, { invoice, what: 'sent invoice', did: 'sent the customer the pay link' });
       // The visit was called off before either message left: nothing went out, and the sender voided the invoice.
       else if (body.voided) void ring(req, { invoice, what: 'voided invoice', did: 'tapped Send, but its visit was called off: nothing sent, voided' });
       return send(techSendAnswer(body));
@@ -184,7 +192,9 @@ async function techInvoiceSend(req, res, next) {
 const receiptStanding = (tech, id) => db('invoices as i').join('customers as c', 'c.id', 'i.customer_id').where('i.id', id)
   .whereExists(technicianCurrentVisitFilter(tech, db('scheduled_services').whereRaw('scheduled_services.customer_id = i.customer_id').select(db.raw('1'))))
   .select('i.customer_id', 'i.payer_id', 'i.payer_statement_id', 'i.scheduled_send_error', 'c.payer_id as customer_payer',
-    db.raw("(SELECT md5(string_agg(s.id::text || COALESCE(s.payer_id::text, '-') || s.self_pay_override::text, ',' ORDER BY s.id)) FROM scheduled_services s WHERE s.customer_id = i.customer_id) AS visit_payers"));
+    db.raw("(SELECT md5(string_agg(s.id::text || COALESCE(s.payer_id::text, '-') || s.self_pay_override::text, ',' ORDER BY s.id)) FROM scheduled_services s WHERE s.customer_id = i.customer_id) AS visit_payers"),
+    db.raw(`(SELECT md5(string_agg(p.id::text || p.active::text, ',' ORDER BY p.id)) FROM payers p
+      WHERE p.id = c.payer_id OR p.id IN (SELECT payer_id FROM scheduled_services WHERE customer_id = i.customer_id)) AS payers_active`));
 
 // The same for a receipt: `expect` is asked again under the receipt's own claim and before each message.
 function techReceiptProof(req) {

@@ -160,7 +160,7 @@ async function list(invoiceId) {
     .select('id', 'invoice_id', 'file_name', 'mime_type', 'file_size_bytes', 'created_at');
 }
 
-// `mayChange(trx, invoiceId)` throws when the person adding the files may not (tech-invoices.js), asked on the locked invoice.
+// `mayChange(trx, invoiceId)` throws when the person adding the files may not (tech-invoices.js), asked before the invoice is locked: it locks who pays first.
 async function upload(invoice, files = [], { uploadedByTechId = null, mayChange } = {}) {
   if (!invoice?.id) {
     throw attachmentError('Invoice not found', 404);
@@ -213,6 +213,7 @@ async function upload(invoice, files = [], { uploadedByTechId = null, mayChange 
     }
 
     const insertedRows = await db.transaction(async (trx) => {
+      await mayChange?.(trx, invoice.id);
       // customer_id comes from the LOCKED row, never the pre-lock read
       // (Codex #3109 r25): a merge-undo can repoint the invoice while this
       // upload waits on the FOR UPDATE — inserting the stale pre-lock
@@ -220,7 +221,6 @@ async function upload(invoice, files = [], { uploadedByTechId = null, mayChange 
       const lockedInvoice = await trx('invoices').where({ id: invoice.id }).forUpdate()
         .first('id', 'customer_id', 'status', 'sent_at', 'sms_sent_at', 'email_sent_at');
       if (!lockedInvoice) throw attachmentError('Invoice not found', 404);
-      await mayChange?.(trx, invoice.id);
       assertNotBeingSent(lockedInvoice);
       // The send episode moved since the reservation (a delivery landed while the files were being stored), or the
       // reservation ran out: the files are not part of anything a send approved. Nothing is inserted; the objects are removed.
@@ -300,8 +300,8 @@ async function remove(invoiceId, attachmentId, { mayChange } = {}) {
   // The invoice row is locked first (the send claim's UPDATE waits on it, and this waits on a claim), so the
   // sending check, the storage delete and the row delete are one decision. A storage failure rolls it all back.
   return db.transaction(async (trx) => {
-    const lockedInvoice = await trx('invoices').where({ id: invoiceId }).forUpdate().first('id', 'status');
     await mayChange?.(trx, invoiceId);
+    const lockedInvoice = await trx('invoices').where({ id: invoiceId }).forUpdate().first('id', 'status');
     assertNotBeingSent(lockedInvoice);
     const attachment = await trx('invoice_attachments').where({ id: attachmentId, invoice_id: invoiceId }).first();
     if (!attachment) {
