@@ -756,10 +756,10 @@ describe('short lawn watering text', () => {
     process.env.GATE_LAWN_WATERING_RULE = 'true';
     jest.clearAllMocks();
     // A daytime completion: from late evening on, the next 4 AM is past this water-in's deadline.
-    jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-30T19:00:00Z'));
+    jest.useFakeTimers({ now: new Date('2026-12-30T19:00:00Z'), doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'performance', 'hrtime'] });
   });
   afterEach(() => {
-    Date.now.mockRestore();
+    jest.useRealTimers();
     for (const k of ENV_KEYS) {
       if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
     }
@@ -767,7 +767,7 @@ describe('short lawn watering text', () => {
 
   const DRY = { mode: 'hold', hold_until: 'dry', source: 'label' };
   const WATER = { mode: 'water_in', water_in_inches: 0.25, water_in_by_hours: 24, source: 'label' };
-  const fresh = () => buildWateringInstruction({ rules: [DRY, WATER], completedAt: new Date(Date.now()).toISOString(), plainWhenNoSetup: true, labelFirst: true });
+  const fresh = () => buildWateringInstruction({ rules: [DRY, WATER], completedAt: new Date().toISOString(), plainWhenNoSetup: true, labelFirst: true });
 
   test('plan: short steps under the short template; the full-lines fallback keeps the plan shape', () => {
     const instruction = fresh();

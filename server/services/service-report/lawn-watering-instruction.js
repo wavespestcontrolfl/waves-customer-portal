@@ -618,8 +618,12 @@ function morningHold(hold, at, { short, long, out }) {
   const latestStart = parseETDateTime(`${etDateString(day)}T${MORNING_LATEST_START}`);
   const fits = (!short || latestStart.getTime() + runMinutes(out.minutes) * 60000 <= Date.parse(out.waterInBy))
     && (!long || start.getTime() < long.by.getTime());
-  if (fits) return { timedEnd: start, effectiveEnd: start, waitsForDry: false, ownEnd: hold.timedEnd };
-  const dryByThen = !!hold.timedEnd && hold.timedEnd.getTime() - at.getTime() >= DRY_HOLD_FLOOR_HOURS * HOUR_MS;
+  // Rain counts from a recorded end only, never from the drying allowance.
+  const ownEnd = hold.timedEnd && hold.timedEnd.getTime() === end.getTime() ? end : null;
+  if (fits) return { timedEnd: start, effectiveEnd: start, waitsForDry: false, ownEnd };
+  // A run due the day of the visit still waits for the treatment to dry.
+  const sameDay = !!short && etDateString(new Date(out.waterInBy)) === etDateString(at);
+  const dryByThen = !sameDay && !!hold.timedEnd && hold.timedEnd.getTime() - at.getTime() >= DRY_HOLD_FLOOR_HOURS * HOUR_MS;
   return { ...hold, waitsForDry: hold.waitsForDry && !dryByThen };
 }
 
