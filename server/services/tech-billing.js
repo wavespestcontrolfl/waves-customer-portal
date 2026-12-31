@@ -45,8 +45,10 @@ function billingAccess(customerOf) {
 
 // True = this technician holds a visit matching `visitWhere`, which stays locked until `trx` ends, so it cannot be
 // given to someone else before the money is written. noWait: answer visit_busy instead of waiting for an open edit.
-async function lockTechVisit(trx, req, visitWhere, { noWait = false } = {}) {
-  let query = technicianCurrentVisitFilter(req, trx('scheduled_services').where(visitWhere)).forUpdate();
+// share: a send keeps the visit from being given away while its own steps can still read-lock it.
+async function lockTechVisit(trx, req, visitWhere, { noWait = false, share = false } = {}) {
+  let query = technicianCurrentVisitFilter(req, trx('scheduled_services').where(visitWhere));
+  query = share ? query.forShare() : query.forUpdate();
   if (noWait && typeof query.noWait === 'function') query = query.noWait();
   try {
     return !!(await query.first('scheduled_services.id'));
@@ -64,20 +66,20 @@ const noteCommitted = (tech, invoice) => { if (tech) tech.committed = invoice; }
 
 // billingAccess checked the route before the write began. The writers call this last inside their transaction, so a
 // customer moved to another technician in between rolls the whole write back. noWait: it never adds to a deadlock.
-async function fenceTechRoute(trx, tech, customerId) {
-  if (!tech || await lockTechVisit(trx, tech, { customer_id: customerId }, { noWait: true })) return;
+async function fenceTechRoute(trx, tech, customerId, { share = false } = {}) {
+  if (!tech || await lockTechVisit(trx, tech, { customer_id: customerId }, { noWait: true, share })) return;
   throw Object.assign(new Error('This customer is no longer on your route.'), { statusCode: 404, isOperational: true });
 }
 
 // A bill that belongs to a third-party payer stays with the office: billed to one, on a payer's statement, withdrawn to one, or
 // owned by the payer now set on the customer, the visit or any visit it bills together. Not known = refused.
-async function refusePayerInvoice(conn, tech, invoice) {
+async function refusePayerInvoice(conn, tech, invoice, act = 'void') {
   if (!tech) return;
   const { invoicePayerOwnership } = require('./invoice-payer-ownership');
   const owner = await invoicePayerOwnership(invoice, conn);
-  if (owner === 'payer_unverifiable') throw new Error('Cannot void: who pays this invoice could not be checked. Try again, or ask the office.');
+  if (owner === 'payer_unverifiable') throw new Error(`Cannot ${act}: who pays this invoice could not be checked. Try again, or ask the office.`);
   if (owner || await require('./visit-completion-packets').invoicePayerOwnedNow(invoice.id, conn)) {
-    throw new Error('Cannot void an invoice billed to a third party. Ask the office.');
+    throw new Error(`Cannot ${act} an invoice billed to a third party. Ask the office.`);
   }
 }
 

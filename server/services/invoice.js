@@ -5139,7 +5139,8 @@ async function approvedOwnerRefusal({ invoice, current, expectedVersion, databas
   if (!expectedVersion.verifyOwner) return null;
   let verdict = "The bar could not verify who owes this invoice, so it was not sent.";
   // The prior status AND the prior scheduled_send_at (the claim's flip clears it): a send the page scheduled is visible to the verifier.
-  try { verdict = await expectedVersion.verifyOwner({ ...invoice, status: current.status, scheduled_send_at: current.scheduled_send_at }, database); } catch { /* keep the fail-closed text */ }
+  // claimed_send_error: a review hold the flip released.
+  try { verdict = await expectedVersion.verifyOwner({ ...invoice, status: current.status, scheduled_send_at: current.scheduled_send_at, claimed_send_error: current.scheduled_send_error }, database); } catch { /* keep the fail-closed text */ }
   if (!verdict) return null;
   // A verifier may answer with its own refusal code ({ code, message }); a plain string is an approved-version refusal.
   return typeof verdict === "object" ? Object.assign(new Error(verdict.message), { code: verdict.code }) : approvedClaimRefusal(verdict);
@@ -6679,8 +6680,9 @@ async function classifyClaimForReversal(conn, invoiceRow, claimRecord, setupLine
   return { waveguard: false, isRodent, label: null };
 }
 
+// everyLeg: a technician's send, whose owner check runs before the email of a two-way send too.
 function emailOnlyExtraGuards(emailOnly, expectedVersion, expectedRecipients) {
-  if (!emailOnly) return {};
+  if (!emailOnly && !expectedVersion?.everyLeg) return {};
   const guards = {};
   if (expectedRecipients?.email !== undefined) guards.expectedRecipientEmail = expectedRecipients.email;
   if (expectedVersion?.verifyOwner) guards.verifyOwner = expectedVersion.verifyOwner;

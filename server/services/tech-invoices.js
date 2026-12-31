@@ -1,0 +1,161 @@
+/**
+ * The Invoices page for a technician who handles billing (owner 2026-12-30: "Yes, they can."), one customer on their route at a
+ * time: what their copy of an invoice carries, and what is checked again when they send one or change its files or reminders.
+ * The routes mount billingAccess first (tech-billing.js: the switch, and the customer is on their route).
+ */
+const db = require('../models/db');
+const { isTechnicianRequest, technicianServicesCustomer } = require('./technician-visit-scope');
+const { billingTech, techHandlesBilling, fenceTechRoute, refusePayerInvoice, whileOnRoute, alertTechBilling } = require('./tech-billing');
+const { invoiceHeldForChemicalReview, isStaleClaimReviewHold } = require('./invoice-helpers');
+
+const pick = (source, keys) => Object.fromEntries(keys.filter((key) => source?.[key] !== undefined).map((key) => [key, source[key]]));
+
+// No pay link, office notes, Stripe ids, or who else pays. The bill's own lines, and when it went out and was opened or paid.
+const INVOICE_KEYS = [
+  'id', 'customer_id', 'invoice_number', 'title', 'status', 'total', 'credit_applied', 'amount_paid', 'service_date', 'due_date',
+  'created_at', 'updated_at', 'archived_at', 'sent_at', 'sms_sent_at', 'email_sent_at', 'viewed_at', 'view_count', 'last_reminder_at',
+  'sms_reminder_count', 'scheduled_send_at', 'scheduled_send_attempts', 'paid_at', 'payment_method', 'card_brand', 'card_last_four',
+  'receipt_sent_at', 'annual_prepay_status', 'annual_prepay_term_end', 'first_name', 'last_name', 'phone', 'email', 'waveguard_tier', 'card_on_file',
+];
+const LINE_KEYS = ['description', 'quantity', 'unit_price', 'amount', 'category'];
+const linesOf = (value) => (typeof value === 'string' ? JSON.parse(value) : value) || [];
+
+function techInvoice(invoice) {
+  const { customer, active_payment_plan: plan, scheduled_send_error: sendError } = invoice;
+  return {
+    ...pick(customer, ['first_name', 'last_name', 'phone', 'email', 'waveguard_tier', 'card_on_file']),
+    ...pick(invoice, INVOICE_KEYS),
+    line_items: linesOf(invoice.line_items).map((line) => pick(line, LINE_KEYS)),
+    active_payment_plan: plan ? pick(plan, ['id', 'payment_amount', 'payment_frequency']) : null,
+    // Billed to a third party: yes or no, never who.
+    payer_billed: Boolean(invoice.payer_id || invoice.payer_statement_id || /^payer_billed:/.test(sendError || '')),
+    review_hold: isStaleClaimReviewHold(invoice),
+    chemical_review_hold: invoiceHeldForChemicalReview(invoice),
+    ...(sendError ? { scheduled_send_error: 'Ask the office.' } : {}),
+  };
+}
+
+// The list is one customer's, on their route: every invoice of a business is the office's to browse.
+async function techInvoiceList(req, res, next) {
+  try {
+    if (!isTechnicianRequest(req)) return next();
+    const customerId = req.query.customerId || req.query.customer_id;
+    if (!customerId || !(await technicianServicesCustomer(req, customerId))) return res.status(404).json({ error: 'Not found' });
+    const send = res.json.bind(res);
+    res.json = ({ invoices, total, page }) => send({ invoices: invoices.map(techInvoice), total, page });
+    return next();
+  } catch (err) { return next(err); }
+}
+
+// The open invoice on that page (?full=1). The visit checkout keeps its own smaller copy.
+const wantsFullInvoice = async (req, invoice) => req.query.full === '1' && techHandlesBilling(req) && technicianServicesCustomer(req, invoice.customer_id);
+
+// Not theirs to act on: a bill somebody else pays, one held for the office, or a customer no longer on their route. Their visit
+// stays read-locked until `trx` ends.
+async function refuseNotTheirs(trx, tech, invoice, act) {
+  if (invoiceHeldForChemicalReview(invoice)) throw new Error('This invoice is held for the office to review.');
+  await refusePayerInvoice(trx, tech, invoice, act);
+  await fenceTechRoute(trx, tech, invoice.customer_id, { share: true });
+}
+const proveTheirs = async (conn, tech, invoice, act) => {
+  try {
+    await conn.transaction((trx) => refuseNotTheirs(trx, tech, invoice, act));
+    return null;
+  } catch (err) { return err.code && !err.isOperational ? 'Could not check this invoice. Try again.' : err.message; }
+};
+const invoiceRow = (id) => db('invoices').where({ id }).first();
+
+// Runs a change to a technician's invoice while their visit is held. Anyone else's just runs.
+async function onTheirInvoice(req, act, run) {
+  const tech = billingTech(req);
+  if (!tech) return run();
+  const invoice = await invoiceRow(req.params.id);
+  const refusal = await proveTheirs(db, tech, invoice, act);
+  if (refusal) throw Object.assign(new Error(refusal), { statusCode: 409, isOperational: true });
+  return whileOnRoute(tech, invoice.customer_id, run);
+}
+
+const LEG_KEYS = ['ok', 'error', 'code', 'skipped', 'deduped', 'scheduled', 'deliveryOutcome', 'recipient', 'cc'];
+const ANSWER_KEYS = ['ok', 'code', 'error', 'delivery', 'already_delivered', 'queued_delivery', 'in_progress', 'settled_zero_due', 'covered_by_credit', 'voided'];
+const techSendAnswer = (body) => ({
+  ...pick(body, ANSWER_KEYS),
+  ...(body.sms ? { sms: pick(body.sms, LEG_KEYS) } : {}),
+  ...(body.email ? { email: pick(body.email, LEG_KEYS) } : {}),
+});
+
+const SEND_BODY = ['firstDelivery', 'resend', 'invoiceRecipientEmail', 'invoiceRecipientName', 'saveBillingRecipient', 'invoiceCcEmail'];
+
+// In front of the office's send: only the page's own fields, the invoice as it is now, and the proof the sender runs again as it
+// claims the invoice and before each message. A dispute hold is not theirs to pass, and a send never closes a visit.
+async function techInvoiceSend(req, res, next) {
+  try {
+    const tech = billingTech(req);
+    if (!tech) return next();
+    const invoice = await invoiceRow(req.params.id);
+    const refusal = await proveTheirs(db, tech, invoice, 'send');
+    if (refusal) return res.status(409).json({ ok: false, error: refusal });
+    req.body = pick(req.body, SEND_BODY);
+    req.techSend = {
+      holdExempt: null,
+      expectedVersion: {
+        updatedAtMs: invoice.updated_at?.getTime(), closeoutTarget: 'none', everyLeg: true,
+        verifyOwner: (row, conn) => proveTheirs(conn, tech, { ...row, scheduled_send_error: row.claimed_send_error ?? row.scheduled_send_error }, 'send'),
+      },
+    };
+    const send = res.json.bind(res);
+    res.json = (body) => {
+      if (body.sms?.ok || body.email?.ok) void alertTechBilling(req, { invoice, what: 'sent invoice', did: 'sent the customer the pay link' });
+      return send(techSendAnswer(body));
+    };
+    return next();
+  } catch (err) { return next(err); }
+}
+
+// The same for a receipt: `expect` is asked again under the receipt's own claim and before each message.
+function techReceiptProof(req) {
+  const tech = billingTech(req);
+  if (!tech) return {};
+  const theirs = async () => {
+    const refusal = await proveTheirs(db, tech, await invoiceRow(req.params.id), 'send a receipt for');
+    return refusal ? null : { theirs: true };
+  };
+  return { expect: { approved: { theirs: true }, rederive: theirs } };
+}
+
+// Reminders: paused while they run, resumed while paused. Ones the office stopped, or that finished, are not theirs to start.
+const REMINDERS = { pause: { from: ['active', 'autopay_hold'], did: 'paused the reminders' }, resume: { from: ['paused', 'autopay_hold'], did: 'turned the reminders back on' } };
+const techReminders = (control) => async (req, res, next) => {
+  try {
+    if (!isTechnicianRequest(req)) return next();
+    const { from, did } = REMINDERS[control];
+    const seq = await db('invoice_followup_sequences').where({ invoice_id: req.params.id }).first();
+    const changed = { error: 'These reminders changed. Open the invoice again.' };
+    if (!from.includes(seq?.status)) return res.status(409).json(changed);
+    const approved = { sequenceId: seq.id, status: seq.status, stepIndex: seq.step_index };
+    const { pauseSequence, resumeSequence } = require('./invoice-followups');
+    const reason = String(req.body?.reason || '').trim().slice(0, 200);
+    const out = await onTheirInvoice(req, 'change the reminders of', () => (control === 'pause'
+      ? pauseSequence(req.params.id, { reason, adminId: req.technicianId, approved })
+      : resumeSequence(req.params.id, undefined, { approved })));
+    if (out?.previewChanged) return res.status(409).json(changed);
+    await alertTechBilling(req, { invoice: await invoiceRow(req.params.id), what: 'invoice reminders', did });
+    return res.json({ ok: true });
+  } catch (err) { return next(err); }
+};
+
+// What the reminders panel shows, without what the office wrote as the reason.
+const remindersForCaller = (req, body) => (isTechnicianRequest(req) ? {
+  ...body,
+  sequence: body.sequence && pick(body.sequence, ['id', 'status', 'step_index', 'touches_sent', 'next_touch_at', 'last_touch_at', 'autopay_failures_observed']),
+  customerSchedule: body.customerSchedule && pick(body.customerSchedule, ['customerId', 'controllable', 'status', 'stepIndex', 'stepLabel', 'invoiceCount', 'nextTouchAt']),
+} : body);
+
+// Every overdue bill of one customer at once, on their own page (combined reminders).
+async function onTheirCustomer(req, control, run) {
+  const customerId = req.params.id;
+  const answer = await whileOnRoute(billingTech(req), customerId, run);
+  if (answer.status === 200 && REMINDERS[control]) await alertTechBilling(req, { customerId, what: 'reminders', did: REMINDERS[control].did });
+  return answer;
+}
+
+module.exports = { onTheirCustomer, techInvoice, techInvoiceList, wantsFullInvoice, onTheirInvoice, techInvoiceSend, techSendAnswer, techReceiptProof, techReminders, remindersForCaller };

@@ -644,9 +644,10 @@ const OWNER_ONLY_NESTED_PATHS = [
   "/admin/customers/new",
 ];
 
-export function isPathAdminOnly(pathname) {
+// `billing`: a technician whose "Can handle billing" is on also opens the Invoices page, one customer at a time (owner 2026-12-30).
+export function isPathAdminOnly(pathname, { billing = false } = {}) {
   const p = String(pathname || "").toLowerCase();
-  if (p === "/admin" || p === "/admin/") return false;
+  if (p === "/admin" || p === "/admin/" || (billing && p === "/admin/invoices")) return false;
   if (
     OWNER_ONLY_NESTED_PATHS.some(
       (nested) => p === nested || p.startsWith(`${nested}/`),

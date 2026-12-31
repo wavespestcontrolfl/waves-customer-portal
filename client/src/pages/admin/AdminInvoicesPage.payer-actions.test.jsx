@@ -5,7 +5,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminInvoicesPage from "./AdminInvoicesPage";
 import { IntelligenceBarPageDataProvider, useIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
@@ -51,9 +51,9 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-async function expandInvoice(extra) {
+async function expandInvoice(extra, at = "/admin/invoices") {
   rows = [{ ...baseInvoice, ...extra }];
-  render(<MemoryRouter initialEntries={["/admin/invoices"]}><AdminInvoicesPage /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={[at]}><AdminInvoicesPage /></MemoryRouter>);
   fireEvent.click(await screen.findByRole("button", { name: /Avery Example.*WPC-QA-001/ }));
   await screen.findByRole("group", { name: "Invoice actions" });
 }
@@ -155,12 +155,48 @@ describe("invoice row bar", () => {
     expect(words).toEqual(["Edit", "Copy link", "Download PDF", "Edit address", "Annual prepay", "Void"]);
   });
 
-  it("offers a technician no admin-only action", async () => {
-    localStorage.setItem("waves_admin_user", JSON.stringify({ id: "fixture-user", role: "technician" }));
-    await expandInvoice({ active_payment_plan: { id: "plan-example" } });
-    const names = offered();
-    for (const name of ["Charge card on file", "Edit address", "Cancel plan"]) expect(names).not.toContain(name);
-    expect(names).toContain("Add payment");
+  describe("for a technician who handles billing", () => {
+    const THEIRS = `/admin/invoices?customerId=${customer.id}`;
+    const words = () => screen.getAllByRole("button").map((button) => button.textContent.trim());
+    const calls = () => fetch.mock.calls.map(([url]) => new URL(String(url), "http://localhost").pathname);
+    beforeEach(() => localStorage.setItem("waves_admin_user", JSON.stringify({ id: "fixture-user", role: "technician", canManageBilling: true })));
+
+    it("offers sending, a payment, a void and files, and nothing that is the office's", async () => {
+      await expandInvoice({ active_payment_plan: { id: "plan-example" } }, THEIRS);
+      expect(offered().filter(Boolean).sort()).toEqual(["Add files", "Add payment", "More", "Payment", "Resend", "Void"]);
+      for (const name of ["Invoice", "Record check", "Show all", "Archived", "Dashboard"]) expect(words()).not.toContain(name);
+      expect(calls().filter((path) => /payment-notices|check-deposits|charts/.test(path))).toEqual([]);
+    });
+
+    it.each([["a third party pays", { payer_billed: true }], ["is held for the office", { chemical_review_hold: true }]])("offers nothing on a bill that %s", async (_, extra) => {
+      await expandInvoice(extra, THEIRS);
+      expect(offered()).toEqual([]);
+    });
+
+    it("records cash or a check for the whole balance the box showed", async () => {
+      await expandInvoice({ credit_applied: 20 }, THEIRS);
+      fireEvent.click(screen.getByRole("button", { name: "Payment", exact: true }));
+      fireEvent.click(screen.getByRole("button", { name: "Add payment", exact: true }));
+      const box = await screen.findByRole("dialog", { name: "Add payment" });
+      expect([...within(box).getByRole("group", { name: "Payment method" }).children].map((node) => node.textContent)).toEqual(["Cash", "Check"]);
+      fireEvent.click(await within(box).findByRole("button", { name: "Record payment" }));
+      await waitFor(() => expect(calls()).toContain(`/api/admin/invoices/${baseInvoice.id}/record-payment`));
+      const [, { body }] = fetch.mock.calls.find(([url]) => String(url).endsWith("/record-payment"));
+      expect(JSON.parse(body)).toMatchObject({ method: "cash", totalSeen: 100 });
+    });
+
+    it.each([["active", ["Pause"]], ["paused", ["Resume"]], ["stopped", []]])("reminders that are %s offer %j", async (status, offers) => {
+      const real = fetch.getMockImplementation();
+      fetch.mockImplementation(async (input, options) => (String(input).endsWith("/followup") ? response({ sequence: { status, step_index: 0, touches_sent: 1 }, steps: [{ label: "Day 7" }] }) : real(input, options)));
+      await expandInvoice({}, THEIRS);
+      await screen.findByText(/Reminders sent:/);
+      expect(words().filter((name) => /^(Pause|Resume|Stop|Send next now|Send now)$/.test(name))).toEqual(offers);
+    });
+
+    it("needs a customer: without one it opens Customers", async () => {
+      render(<MemoryRouter initialEntries={["/admin/invoices"]}><Routes><Route path="/admin/invoices" element={<AdminInvoicesPage />} /><Route path="/admin/customers" element={<p>Customers page</p>} /></Routes></MemoryRouter>);
+      expect(await screen.findByText("Customers page")).toBeInTheDocument();
+    });
   });
 
   it("gives focus back to the button after a dialog opened from its list closes", async () => {

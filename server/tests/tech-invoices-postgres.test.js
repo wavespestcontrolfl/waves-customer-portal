@@ -1,0 +1,304 @@
+// Real migrated PostgreSQL, synthetic records. A technician who handles billing works the Invoices page of a customer on their own
+// route (owner 2026-12-30): the real routes, sender and reminder writers run, and only the text, email and storage providers are fakes.
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
+process.env.S3_BUCKET = process.env.S3_BUCKET || 'test-bucket';
+jest.mock('../models/db', () => require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 6 } }));
+jest.mock('../models/marker-db', () => () => require('../models/db'));
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+jest.mock('../sockets', () => ({ getIo: jest.fn(() => null) }));
+let mockStaff;
+jest.mock('../middleware/admin-auth', () => ({
+  adminAuthenticate: (req, _res, next) => { Object.assign(req, { technician: mockStaff, technicianId: mockStaff.id, techRole: mockStaff.role }); next(); },
+  requireTechOrAdmin: (_req, _res, next) => next(),
+  requireAdmin: (req, res, next) => (req.techRole === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' })),
+}));
+// The two providers. Each runs the sender's own last check before it "sends", as the real one does.
+const mockText = jest.fn();
+const mockEmail = jest.fn();
+jest.mock('../services/messaging/send-customer-message', () => ({ ...jest.requireActual('../services/messaging/send-customer-message'), sendCustomerMessage: (input) => mockText(input) }));
+jest.mock('../services/email-template-library', () => ({ ...jest.requireActual('../services/email-template-library'), sendTemplate: (input) => mockEmail(input) }));
+jest.mock('../services/sendgrid-mail', () => ({ ...jest.requireActual('../services/sendgrid-mail'), isConfigured: () => true }));
+jest.mock('@aws-sdk/client-s3', () => ({ ...jest.requireActual('@aws-sdk/client-s3'), S3Client: jest.fn(() => ({ send: jest.fn(async () => ({})) })) }));
+jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: jest.fn(async () => 'https://files.example.invalid/x') }));
+
+const { randomUUID } = require('node:crypto');
+const express = require('express');
+const db = require('../models/db');
+const { etDateString } = require('../utils/datetime-et');
+const { testPhone } = require('./helpers/test-phone');
+
+jest.setTimeout(120000);
+
+postgres('the Invoices page of a technician who handles billing', () => {
+  const customers = [];
+  const staff = [];
+  let server;
+  let me;
+  let sent;
+
+  const row = (table, id) => db(table).where({ id }).first();
+  async function person(role, handlesBilling = true) {
+    const id = randomUUID();
+    const [made] = await db('technicians').insert({ id, name: 'Synthetic Tech', email: `${id}@example.invalid`, role, can_manage_billing: handlesBilling, field_dispatchable: true }).returning('*');
+    staff.push(id);
+    return made;
+  }
+  async function bill(technicianId, fields = {}, customer = {}) {
+    const [{ id: customerId }] = await db('customers').insert({ first_name: 'Synthetic', last_name: 'Billing', phone: testPhone(), email: `${randomUUID()}@example.invalid`, ...customer }).returning('id');
+    customers.push(customerId);
+    await db('scheduled_services').insert({ customer_id: customerId, technician_id: technicianId, scheduled_date: etDateString(), service_type: 'Quarterly Pest Control', status: 'confirmed' });
+    const [made] = await db('invoices').insert({
+      customer_id: customerId, token: randomUUID().replace(/-/g, '').slice(0, 24), invoice_number: `TI-${randomUUID().slice(0, 8)}`, status: 'sent', sent_at: new Date(), subtotal: 120, total: 120,
+      notes: 'Office only: slow payer', line_items: JSON.stringify([{ description: 'Quarterly Pest Control', quantity: 1, unit_price: 120, amount: 120, cost: 31 }]), ...fields,
+    }).returning('*');
+    return made;
+  }
+  const reminders = async (invoice, fields = {}) => (await db('invoice_followup_sequences').insert({ invoice_id: invoice.id, customer_id: invoice.customer_id, next_touch_at: new Date(), ...fields }).returning('*'))[0];
+  const file = async (invoice) => (await db('invoice_attachments').insert({ invoice_id: invoice.id, customer_id: invoice.customer_id, file_name: 'photo.pdf', mime_type: 'application/pdf', file_size_bytes: 9, s3_key: `invoice-attachments/${randomUUID()}` }).returning('*'))[0];
+  const giveAway = (invoice) => db('scheduled_services').where({ customer_id: invoice.customer_id }).update({ technician_id: null });
+
+  async function call(method, path, body) {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, { method, ...(body instanceof FormData ? { body } : { headers: { 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) }) });
+    return { status: res.status, body: await res.json() };
+  }
+  // The bell is rung after the answer.
+  const soon = async (read) => { let found; for (let i = 0; i < 40 && !found; i += 1) { found = await read(); if (!found) await new Promise((r) => { setTimeout(r, 50); }); } return found; };
+  const upload = () => { const form = new FormData(); form.append('attachments', new Blob(['%PDF-1.4 x']), 'note.pdf'); return form; };
+
+  // Every route this opens, by what it is asked for.
+  const READS = [
+    (i) => ['GET', `/invoices?customerId=${i.customer_id}`],
+    (i) => ['GET', `/invoices/${i.id}?full=1`],
+    (i) => ['GET', `/invoices/${i.id}/attachments`],
+    (i, f) => ['GET', `/invoices/${i.id}/attachments/${f.id}/url`],
+    (i) => ['GET', `/invoices/${i.id}/followup`],
+  ];
+  const WRITES = [
+    (i) => ['GET', `/invoices/${i.id}/recipients`],
+    (i) => ['POST', `/invoices/${i.id}/send`, { resend: true }],
+    (i) => ['POST', `/invoices/${i.id}/send-receipt`, { via: 'email' }],
+    (i) => ['POST', `/invoices/${i.id}/attachments`, upload()],
+    (i, f) => ['DELETE', `/invoices/${i.id}/attachments/${f.id}`],
+    (i) => ['POST', `/invoices/${i.id}/followup/pause`, {}],
+  ];
+  const COMBINED = [(i) => ['POST', `/customers/${i.customer_id}/dunning-schedule/pause`, {}], (i) => ['POST', `/customers/${i.customer_id}/dunning-schedule/resume`, {}]];
+  const statuses = async (routes, invoice, attachment) => {
+    const out = [];
+    for (const route of routes) out.push((await call(...route(invoice, attachment))).status);
+    return out;
+  };
+  const untouched = async (invoice, attachment) => {
+    expect(sent).toEqual([]);
+    expect(await row('invoices', invoice.id)).toMatchObject({ status: invoice.status, updated_at: invoice.updated_at });
+    expect(await db('invoice_attachments').where({ invoice_id: invoice.id }).pluck('id')).toEqual([attachment.id]);
+    expect(await db('invoice_followup_sequences').where({ invoice_id: invoice.id }).first()).toMatchObject({ status: 'active' });
+  };
+
+  beforeAll(() => {
+    if (!['localhost', '127.0.0.1'].includes(new URL(process.env.DATABASE_URL).hostname)) throw new Error('Use a disposable local or CI database');
+    const app = express();
+    app.use(express.json());
+    app.use('/invoices', require('../routes/admin-invoices'));
+    app.use('/customers', require('../routes/admin-customers'));
+    app.use((err, _req, res, _next) => res.status(err.statusCode || 500).json({ error: err.message }));
+    server = app.listen(0);
+  });
+  beforeEach(async () => {
+    process.env.GATE_TECH_BILLING = 'true';
+    me = await person('technician');
+    mockStaff = me;
+    sent = [];
+    const through = (channel, ok) => async (input) => {
+      const before = sent.length;
+      const handed = await input.withProviderHandoff(async () => { sent.push(channel); return ok; });
+      return sent.length > before ? ok : { sent: false, blocked: true, reason: 'refused at the handoff', ...handed };
+    };
+    mockText.mockImplementation(through('text', { sent: true, deliveryOutcome: 'accepted', channel: 'sms', providerMessageId: 'SM1', channelResults: { sms: { sent: true, deliveryOutcome: 'accepted', providerMessageId: 'SM1' } } }));
+    mockEmail.mockImplementation(through('email', { sent: true, message: { id: null }, sentAt: new Date() }));
+  });
+  afterEach(() => { delete process.env.GATE_TECH_BILLING; });
+  afterAll(async () => {
+    await new Promise((resolve) => { server.close(resolve); });
+    for (const table of ['activity_log', 'sms_log', 'collections_flags', 'invoice_followup_sequences', 'invoice_attachments', 'invoices', 'scheduled_services', 'notification_prefs']) {
+      await db(table).whereIn('customer_id', customers).del().catch(() => {});
+    }
+    await db('customers').whereIn('id', customers).del().catch(() => {});
+    await db('technicians').whereIn('id', staff).del().catch(() => {});
+    await db.destroy();
+  });
+
+  test('a colleague\'s customer, and the switch off, are refused on every route, and nothing changes', async () => {
+    const theirs = await bill((await person('technician')).id);
+    await reminders(theirs);
+    const attachment = await file(theirs);
+    const all = [...READS, ...WRITES, ...COMBINED];
+    expect(await statuses(all, theirs, attachment)).toEqual(all.map(() => 404));
+    await untouched(theirs, attachment);
+
+    const mine = await bill(me.id);
+    await reminders(mine);
+    const ours = await file(mine);
+    mockStaff = await person('technician', false);
+    await db('scheduled_services').where({ customer_id: mine.customer_id }).update({ technician_id: mockStaff.id });
+    // The single invoice keeps the visit checkout's own rule, which says not found.
+    expect(await statuses(all, mine, ours)).toEqual(all.map((_, i) => (i === 1 ? 404 : 403)));
+    await untouched(mine, ours);
+    // The whole business's list is the office's.
+    mockStaff = me;
+    expect((await call('GET', '/invoices')).status).toBe(404);
+  });
+
+  test('a third party\'s bill, and one held for the office, can be read but not acted on', async () => {
+    const [payer] = await db('payers').insert({ display_name: 'Synthetic Property Management' }).returning('id');
+    try {
+      const stamped = await bill(me.id, { payer_id: payer.id });
+      const assignedLater = await bill(me.id, {}, { payer_id: payer.id });
+      const held = await bill(me.id, { status: 'draft', sent_at: null, scheduled_send_error: 'chemical_addon_review: 40% area' });
+      for (const invoice of [stamped, assignedLater, held]) {
+        await reminders(invoice);
+        const attachment = await file(invoice);
+        expect(await statuses(READS, invoice, attachment)).toEqual(READS.map(() => 200));
+        // A receipt is refused for not being paid first.
+        expect(await statuses(WRITES, invoice, attachment)).toEqual(WRITES.map((_, i) => (i === 2 ? 400 : 409)));
+        await untouched(invoice, attachment);
+      }
+      expect((await call('GET', `/invoices/${stamped.id}?full=1`)).body).toMatchObject({ payer_billed: true });
+      const paid = await bill(me.id, { status: 'paid', paid_at: new Date() }, { payer_id: payer.id });
+      expect((await call('POST', `/invoices/${paid.id}/send-receipt`, { via: 'email' })).status).toBe(409);
+      expect(sent).toEqual([]);
+    } finally {
+      await db('invoices').where({ payer_id: payer.id }).update({ payer_id: null });
+      await db('customers').where({ payer_id: payer.id }).update({ payer_id: null });
+      await db('payers').where({ id: payer.id }).del();
+    }
+  });
+
+  test('their copy has the bill\'s lines and dates, and no pay link, office note, cost or reason', async () => {
+    const mine = await bill(me.id, { stripe_payment_intent_id: null });
+    await reminders(mine, { status: 'paused', paused_reason: 'Husband lost his job' });
+    const list = (await call('GET', `/invoices?customerId=${mine.customer_id}`)).body;
+    const one = (await call('GET', `/invoices/${mine.id}?full=1`)).body;
+    expect(list.invoices).toHaveLength(1);
+    for (const copy of [list.invoices[0], one]) {
+      expect(copy).toMatchObject({ id: mine.id, invoice_number: mine.invoice_number, first_name: 'Synthetic', line_items: [{ description: 'Quarterly Pest Control', quantity: 1, unit_price: 120, amount: 120 }] });
+      expect(Number(copy.total)).toBe(120);
+      expect(JSON.stringify(copy)).not.toMatch(new RegExp(`${mine.token}|slow payer|cost|notes|stripe`));
+    }
+    const panel = (await call('GET', `/invoices/${mine.id}/followup`)).body;
+    expect(panel.sequence.status).toBe('paused');
+    expect(JSON.stringify(panel)).not.toMatch(/lost his job/);
+    // The office's own copy keeps all of it.
+    mockStaff = await person('admin');
+    expect((await call('GET', `/invoices?customerId=${mine.customer_id}`)).body.invoices[0]).toMatchObject({ token: mine.token, notes: mine.notes });
+  });
+
+  test('one tap sends the bill by text and email, tells the admins, and says nothing of the pay link', async () => {
+    const mine = await bill(me.id);
+    const asked = jest.spyOn(require('../services/invoice'), 'sendViaSMSAndEmail');
+    const answer = await call('POST', `/invoices/${mine.id}/send`, { resend: true, requestReview: true, checkoutSendInvoice: true });
+    expect(asked.mock.calls[0][1].requestReview).toBeUndefined();
+    asked.mockRestore();
+    expect(answer).toMatchObject({ status: 200, body: { ok: true, sms: { ok: true }, email: { ok: true } } });
+    expect(sent).toEqual(['text', 'email']);
+    expect(JSON.stringify(answer.body)).not.toMatch(new RegExp(`${mine.token}|payUrl|/pay/|/l/`));
+    const bell = await soon(() => db('notifications').whereRaw("metadata->>'technicianId' = ?", [me.id]).first('title'));
+    expect(bell.title).toMatch(/^Billing — check .*sent invoice/);
+    // Sending never closes a visit that has no report.
+    expect(await db('audit_log').where({ resource_type: 'invoices', resource_id: mine.id }).whereRaw("metadata->>'approvedTarget' = 'none'").first('id')).toBeTruthy();
+  });
+
+  test('a customer given to a colleague while it goes out: nothing at the claim, and no email after the text', async () => {
+    const claimed = await bill(me.id);
+    const Invoices = require('../services/invoice');
+    const real = Invoices.sendViaSMSAndEmail;
+    const spy = jest.spyOn(Invoices, 'sendViaSMSAndEmail').mockImplementationOnce(async function late(...args) { await giveAway(claimed); return real.apply(this, args); });
+    expect((await call('POST', `/invoices/${claimed.id}/send`, { resend: true })).body).toMatchObject({ ok: false, error: 'This customer is no longer on your route.' });
+    spy.mockRestore();
+    expect(sent).toEqual([]);
+    expect(await row('invoices', claimed.id)).toMatchObject({ status: 'sent', send_claim_token: null });
+
+    const between = await bill(me.id);
+    mockText.mockImplementationOnce(async (input) => {
+      await input.withProviderHandoff(async () => { sent.push('text'); });
+      await giveAway(between);
+      return { sent: true, deliveryOutcome: 'accepted', channel: 'sms', channelResults: { sms: { sent: true, deliveryOutcome: 'accepted' } } };
+    });
+    expect((await call('POST', `/invoices/${between.id}/send`, { resend: true })).body).toMatchObject({ sms: { ok: true }, email: { ok: false } });
+    expect(sent).toEqual(['text']);
+
+    const beforeText = await bill(me.id);
+    mockText.mockImplementationOnce(async (input) => { await giveAway(beforeText); return input.withProviderHandoff(async () => { sent.push('late text'); return { sent: true }; }); });
+    expect((await call('POST', `/invoices/${beforeText.id}/send`, { resend: true })).body).toMatchObject({ ok: false });
+    expect(sent).toEqual(['text']);
+  });
+
+  test('a customer who disputes the bill is not sent it by a technician; the office still may', async () => {
+    const mine = await bill(me.id);
+    await db('collections_flags').insert({ customer_id: mine.customer_id, flag: 'collection_hold', reason: 'dispute on call: synthetic billing question', created_by: 'test' });
+    expect((await call('POST', `/invoices/${mine.id}/send`, { resend: true })).body).toMatchObject({ ok: false });
+    expect(sent).toEqual([]);
+    mockStaff = await person('admin');
+    expect((await call('POST', `/invoices/${mine.id}/send`, { resend: true })).body).toMatchObject({ ok: true });
+  });
+
+  test('a hold the office places as they tap is not released by the send', async () => {
+    const mine = await bill(me.id);
+    const Invoices = require('../services/invoice');
+    const real = Invoices.sendViaSMSAndEmail;
+    const spy = jest.spyOn(Invoices, 'sendViaSMSAndEmail').mockImplementationOnce(async function late(...args) {
+      await db('invoices').where({ id: mine.id }).update({ scheduled_send_error: 'chemical_addon_review: 40% area' });
+      return real.apply(this, args);
+    });
+    expect((await call('POST', `/invoices/${mine.id}/send`, { resend: true })).body).toMatchObject({ ok: false, error: 'This invoice is held for the office to review.' });
+    spy.mockRestore();
+    expect(sent).toEqual([]);
+    expect((await row('invoices', mine.id)).scheduled_send_error).toMatch(/^chemical_addon_review/);
+  });
+
+  test('a receipt goes out for a paid bill, and not once the customer is a colleague\'s', async () => {
+    const paid = { status: 'paid', paid_at: new Date(), payment_method: 'cash' };
+    const mine = await bill(me.id, paid);
+    const answer = await call('POST', `/invoices/${mine.id}/send-receipt`, { via: 'email' });
+    expect(answer).toMatchObject({ status: 200, body: { ok: true, email: { ok: true } } });
+    expect(JSON.stringify(answer.body)).not.toMatch(new RegExp(`${mine.token}|slow payer`));
+    expect(sent).toEqual(['email']);
+    const late = await bill(me.id, paid);
+    const queue = require('../services/receipt-delivery-queue');
+    const real = queue.claimReceiptJobForOperatorSend;
+    const spy = jest.spyOn(queue, 'claimReceiptJobForOperatorSend').mockImplementationOnce(async (...args) => { const claim = await real(...args); await giveAway(late); return claim; });
+    expect((await call('POST', `/invoices/${late.id}/send-receipt`, { via: 'email' })).status).toBe(409);
+    spy.mockRestore();
+    expect(sent).toEqual(['email']);
+    expect((await row('invoices', late.id)).receipt_sent_at).toBeNull();
+  });
+
+  test('a file is added and removed, only on its own invoice', async () => {
+    const mine = await bill(me.id);
+    expect((await call('POST', `/invoices/${mine.id}/attachments`, upload())).status).toBe(201);
+    const [added] = (await call('GET', `/invoices/${mine.id}/attachments`)).body.attachments;
+    expect(added).toMatchObject({ file_name: 'note.pdf' });
+    expect(await db('activity_log').where({ customer_id: mine.customer_id, action: 'invoice_attachment_uploaded' }).first('admin_user_id')).toEqual({ admin_user_id: me.id });
+    const elsewhere = await file(await bill((await person('technician')).id));
+    expect((await call('DELETE', `/invoices/${mine.id}/attachments/${elsewhere.id}`)).status).toBe(404);
+    expect((await call('GET', `/invoices/${mine.id}/attachments/${elsewhere.id}/url`)).status).toBe(404);
+    expect(await row('invoice_attachments', elsewhere.id)).toBeTruthy();
+    expect((await call('DELETE', `/invoices/${mine.id}/attachments/${added.id}`)).status).toBe(200);
+    expect(await row('invoice_attachments', added.id)).toBeUndefined();
+  });
+
+  test('reminders pause and resume, and ones the office stopped stay stopped', async () => {
+    const mine = await bill(me.id);
+    const { id } = await reminders(mine);
+    expect((await call('POST', `/invoices/${mine.id}/followup/pause`, { reason: 'Paying Friday' })).body).toEqual({ ok: true });
+    expect(await row('invoice_followup_sequences', id)).toMatchObject({ status: 'paused', paused_reason: 'Paying Friday', paused_by_admin_id: me.id, next_touch_at: null });
+    expect((await call('POST', `/invoices/${mine.id}/followup/resume`)).status).toBe(200);
+    expect((await row('invoice_followup_sequences', id)).status).toBe('active');
+    await db('invoice_followup_sequences').where({ id }).update({ status: 'stopped', stopped_reason: 'Agreed with the office' });
+    for (const control of ['pause', 'resume']) expect((await call('POST', `/invoices/${mine.id}/followup/${control}`, {})).status).toBe(409);
+    expect((await row('invoice_followup_sequences', id)).status).toBe('stopped');
+    for (const control of ['stop', 'send-now']) expect((await call('POST', `/invoices/${mine.id}/followup/${control}`, {})).status).toBe(403);
+    expect(sent).toEqual([]);
+  });
+});
