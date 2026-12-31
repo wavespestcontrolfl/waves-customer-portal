@@ -2,7 +2,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 
 const root = path.resolve(__dirname, '../..');
 
@@ -221,6 +221,45 @@ describe('native customer-app bootstrap reproducibility', () => {
     const unclaimed = [...routeRoots].filter((route) => !BROWSER_ONLY_PATH_ROOTS.includes(route)
       && !APP_LINK_PATH_PREFIXES.some((prefix) => `${route}/`.startsWith(prefix)));
     expect(unclaimed).toEqual([]);
+  });
+
+  test('the phone apps answer an alert at the address the server listens on, in the field it reads', () => {
+    const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+    const swift = read('client/resources/alert-receipt/NotificationService.swift');
+    const java = read('client/resources/android-alert-receipt/AlertReceiptMessagingService.java');
+    for (const source of [swift, java]) {
+      expect(source).toContain('https://portal.wavespestcontrol.com/api/alert-arrivals');
+      expect(source).toContain('"arrivalToken"');
+      expect(source).toContain('"token"');
+    }
+    expect(read('server/index.js')).toContain("app.use('/api/alert-arrivals'");
+    // iOS finds the class by this name, and a release build takes the extension on deliberately.
+    expect(read('client/resources/alert-receipt/Info.plist')).toContain('$(PRODUCT_MODULE_NAME).NotificationService');
+    expect(read('scripts/mobile/bootstrap-ios.sh')).toContain('if [ "${WAVES_IOS_ALERT_RECEIPT:-0}" = "1" ]; then');
+    expect(read('.github/workflows/tests.yml')).toContain('WAVES_IOS_ALERT_RECEIPT: "1"');
+  });
+
+  test('bootstrap-android swaps in the receipt service once, however often it runs', () => {
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'waves-android-receipts-'));
+    try {
+      fs.mkdirSync(path.join(fixture, 'src/main'), { recursive: true });
+      const manifest = path.join(fixture, 'src/main/AndroidManifest.xml');
+      const gradle = path.join(fixture, 'build.gradle');
+      fs.writeFileSync(manifest, '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n    <application>\n    </application>\n</manifest>\n');
+      fs.writeFileSync(gradle, 'android {\n}\n\ndependencies {\n}\n');
+      const source = fs.readFileSync(path.join(root, 'scripts/mobile/bootstrap-android.sh'), 'utf8');
+      const step = source.match(/^install_alert_receipts\(\) \{[\s\S]*?^\}/m)[0];
+      for (let run = 0; run < 2; run += 1) {
+        execFileSync('bash', ['-c', `set -euo pipefail\n${step}\ninstall_alert_receipts "$1"`, 'bash', fixture], { cwd: path.join(root, 'client') });
+      }
+      const xml = fs.readFileSync(manifest, 'utf8');
+      expect(xml.match(/com\.google\.firebase\.MESSAGING_EVENT/g)).toHaveLength(1);
+      expect(xml).toContain('android:name="com.capacitorjs.plugins.pushnotifications.MessagingService" tools:node="remove"');
+      expect(xml.match(/xmlns:tools=/g)).toHaveLength(1);
+      expect(fs.readFileSync(gradle, 'utf8').match(/firebase-messaging:[0-9.]+"/g)).toHaveLength(1);
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
   });
 
   test('native shell uses slim native-shell webDir, wires server.errorPath, and configures Android edge-to-edge + StatusBar', () => {

@@ -146,6 +146,44 @@ inject_fcm_manifest_metadata() {
   echo "==> FCM default notification icon, color, and channel injected into $manifest ✓"
 }
 
+# Alert receipts (docs/mobile/alert-receipts.md): the app's own messaging service takes the place of the push plugin's,
+# which it extends, and tells the server when an alert showed up. Idempotent: the source is copied, and the manifest
+# block and the Gradle line are replaced, on every run.
+install_alert_receipts() {
+  local app="${1:-android/app}"
+  local manifest="$app/src/main/AndroidManifest.xml"
+  local gradle="$app/build.gradle"
+  local java_dir="$app/src/main/java/com/wavespestcontrol/portal"
+  mkdir -p "$java_dir"
+  cp resources/android-alert-receipt/AlertReceiptMessagingService.java "$java_dir/"
+  perl -0pi -e '
+    s{\n[ \t]*<!-- waves-alert-receipts -->.*?<!-- /waves-alert-receipts -->}{}gs;
+    s{<manifest\b(?![^>]*xmlns:tools=)}{<manifest xmlns:tools="http://schemas.android.com/tools"};
+    s{(\n\s*</application>)}{
+        <!-- waves-alert-receipts -->
+        <service android:name="com.capacitorjs.plugins.pushnotifications.MessagingService" tools:node="remove" />
+        <service android:name=".AlertReceiptMessagingService" android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <!-- /waves-alert-receipts -->$1};
+  ' "$manifest"
+  # The plugin keeps Firebase to itself; the service above needs the same version to compile.
+  local firebase
+  firebase="$(perl -ne 'print $1 if /firebaseMessagingVersion = .*'"'"'([0-9.]+)'"'"'/' ../node_modules/@capacitor/push-notifications/android/build.gradle)"
+  FIREBASE="$firebase" perl -0pi -e '
+    s{\n[^\n]*// waves-alert-receipts}{}g;
+    s{(\ndependencies \{)}{$1\n    implementation "com.google.firebase:firebase-messaging:$ENV{FIREBASE}" // waves-alert-receipts};
+  ' "$gradle"
+  if [ -n "$firebase" ] && grep -q 'AlertReceiptMessagingService' "$manifest" && grep -q "firebase-messaging:$firebase" "$gradle"; then
+    echo "==> Alert receipts wired into $app ✓"
+  else
+    echo "==> ERROR: could not wire alert receipts into $app." >&2
+    exit 1
+  fi
+}
+
 pin_android_allow_backup_false() {
   local manifest="${1:-${WAVES_ANDROID_MANIFEST:-android/app/src/main/AndroidManifest.xml}}"
   [ -f "$manifest" ] || return 0
@@ -321,6 +359,7 @@ if [ -f "$MANIFEST" ]; then
   # FCM defaults: monochrome status-bar icon, Waves navy accent color, and
   # default high-priority service-updates channel (matches server/services/fcm.js).
   inject_fcm_manifest_metadata "$MANIFEST"
+  install_alert_receipts
 fi
 
 # Optional release versioning for reproducible Play Console builds (mirrors

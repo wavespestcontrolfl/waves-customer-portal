@@ -630,6 +630,12 @@ async function emailBounceField(req) {
   }
 }
 
+// GATE_APP_BACKUP_TEXTS: an alert that does not reach this customer's phone is texted. A failed read promises nothing.
+async function appBackupTextsField(req, prefs) {
+  if (req.contactSession || prefs.sms_enabled === false || !appPreferencesAvailable(req)) return false;
+  return require('../services/messaging/app-backup-text').promisesText(req.customerId).catch(() => false);
+}
+
 // Build the account-level preferences payload: per-property toggles/contacts
 // come from the current customer; delivery channels come from the account's
 // primary profile.
@@ -662,6 +668,7 @@ async function loadPreferencePayload(req) {
     // Never changes emailEnabled; absent unless the holder's address carries a customer unsubscribe.
     ...(emailResubscribe ? { emailResubscribe } : {}),
     ...(emailBounce ? { emailBounce } : {}),
+    ...(await appBackupTextsField(req, prefs) ? { appBackupTexts: true } : {}),
   };
   return payload;
 }

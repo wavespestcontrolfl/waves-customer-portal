@@ -134,6 +134,7 @@
  *   GATE_CALL_SCREEN_VOIP_C_VOICEMAIL=true (owner 2026-12-18 "fix both", $0/mo; needs GATE_CALL_PRECONNECT_SCREEN + GATE_CALL_SCREEN_SMART_SIGNALS: routes non-bypassed unknown out-of-area +1 NANP callers outside regional SWFL area codes 941/239/813/727/656/863 with BOTH STIR/SHAKEN C-level attestation (/-C$/) AND exact nonFixedVoip line type directly to Waves voicemail via buildSilentVoicemailTwiML instead of press-1, stopping live call-center reps from pressing 1 while letting any rare real caller leave a transcribed voicemail. Named kill-switch risk: a real caller routed to voicemail. Zero extra Twilio Lookups. Read at call time via callScreenVoipCVoicemailLive(); dark by default. Kill = unset.)
  *   GATE_LEAD_CALL_FALLBACK=true (owner 2026-12-14 "ok do your rec", ~$0.10-$0.20/mo: routes bare CALL replies during weekday office hours Mon-Fri 8 AM-5 PM ET to Virginia first (from WAVES_CSR_NUMBER_MAP / VIRGINIA_PHONE, 18 s timeout), falls back to Adam's cell if unanswered, and sends one 1-segment GSM-7 fallback text when the final staff ring goes unanswered (8 AM-8 PM ET, idempotent per root ring row, capped at <=3 automated outbound texts per phone in 24 h). Read at call time via leadCallFallbackLive(); dark by default; off = byte-identical Adam-only ring with no fallback text. Kill = unset.)
  *   GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT=true (owner 2026-12-14 "build now", $0/mo: adds a default-OFF tech toggle on single-service quotes and on the active On Site Waves Assessment job card so a customer accepting on site can choose "Treat today while tech is here" instead of booking a future day. Holds assessment auto-closeout for 30 minutes while armed (ends immediately if the tech starts another stop), creates a fresh paid Visit 1 already on_site via createScheduledService (preserving Oct 21 protection against adopting assessment rows), suppresses duplicate booking/reminder/arrival texts, quietly closes the original free assessment post-commit, and notifies the tech. Read at call time via estimateConvertOnsiteAssessmentLive(); dark by default. Kill = unset.)
+ *   GATE_APP_BACKUP_TEXTS=true (owner 2026-12-31 "Yes" to "build the backup texts, switched off, with the 5-minute and 2-minute waits", customer-facing, so the owner flips it: a visit alert that no phone confirms is texted, 2 minutes later for on the way and arrived, 5 minutes for the others, never after 8 PM. The app reports each alert it shows through POST /api/alert-arrivals, and a phone that has done so once is sent alerts without having opened the app in the last 72 hours; a phone that never has keeps the 72-hour rule and gets no backup text. Bills, payments and requests are unchanged. Needs the app version with the receipt code and a test on a real iPhone and Android phone first (docs/mobile/alert-receipts.md, services/messaging/app-backup-text.js). Strict === 'true', read at call time by appBackupTextsLive(); dark by default; off = alerts carry no token, receipts are ignored, nothing waits and no backup text is sent. Kill: unset)
  *   GATE_APP_ALERTS_INVITE=true (owner 2026-12-26: the customer app shows its own "Know when we're coming" screen before the phone's notification pop-up, and a yes moves visit updates from text to the app; needs GATE_CUSTOMER_APP_NOTIFICATIONS; APP_ALERTS_INVITE_CUSTOMER_ALLOWLIST narrows it to named customers)
  *   GATE_CUSTOMER_APP_NOTIFICATIONS=true (customer App first preferences, account device resolution; strict opt-in via gateEnvValue)
  *   GATE_CARD_DETAILS_SYNC=true (owner 2026-11-05, Stripe audit: Stripe's card account updater renews saved cards and the portal never heard, so Auto Pay skipped a renewed card it read as expired. On, the payment_method.automatically_updated webhook and a daily 8:31 AM ET job re-read the card from Stripe and refresh the stored expiry, last four, brand and funding (services/card-details-sync.js). Sends nothing to a customer. Read at boot; dark by default in production; off = nothing is read or written. Kill switch: unset.)
@@ -4836,6 +4837,8 @@ const gates = {
   dunningCustomerScheduleAllowlist: String(process.env.DUNNING_CUSTOMER_SCHEDULE_ALLOWLIST || '').trim() !== '',
   // GATE_VISIT_LIVE_ACTIVITY: read at CALL time via visitLiveActivityLive(); this entry is for logGateStatus.
   visitLiveActivity: process.env.GATE_VISIT_LIVE_ACTIVITY === 'true',
+  // GATE_APP_BACKUP_TEXTS: read at CALL time via appBackupTextsLive(); this entry is for logGateStatus.
+  appBackupTexts: process.env.GATE_APP_BACKUP_TEXTS === 'true',
   // GATE_BOOKING_MAKE_ROOM: read at CALL time via bookingMakeRoomMode(); this entry is for logGateStatus, so the boot
   // log shows the flip (shadow and true both read as enabled).
   bookingMakeRoom: ['shadow', 'true'].includes(String(process.env.GATE_BOOKING_MAKE_ROOM || '').trim().toLowerCase()),
@@ -8936,6 +8939,11 @@ function visitLiveActivityLive() {
 }
 // GATE_VISIT_LIVE_ACTIVITY reader, on its own line so gate PRs never conflict.
 module.exports.visitLiveActivityLive = visitLiveActivityLive;
+// GATE_APP_BACKUP_TEXTS read at CALL time (so a flip needs no redeploy); strict `=== 'true'`, dark by default.
+function appBackupTextsLive() {
+  return process.env.GATE_APP_BACKUP_TEXTS === 'true';
+}
+module.exports.appBackupTextsLive = appBackupTextsLive;
 // VISIT_LIVE_ACTIVITY_CUSTOMER_ALLOWLIST: comma-separated customer ids (uuids), read at CALL time, with the
 // three states of the dunning allowlist above (unset = everyone; valid ids = only those customers; set with
 // no valid id = nobody). It only ever NARROWS GATE_VISIT_LIVE_ACTIVITY, for the first production test; it

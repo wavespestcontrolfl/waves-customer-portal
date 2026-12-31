@@ -598,10 +598,14 @@ async function sendCustomerMessage(input) {
   // The feature's canonical compound gate (this delivery gate AND
   // GATE_CALL_COMMITMENTS); live mode only — shadow observes, it never locks.
   const promises = require('../reschedule-link-promises');
-  if (promises.mode() === 'true') {
-    return promises.withSendLock(input, (lockedInput) => sendCustomerMessageCore(lockedInput));
-  }
-  return sendCustomerMessageCore(input);
+  // An accepted app alert that no phone confirms is texted a few minutes later (GATE_APP_BACKUP_TEXTS).
+  const backup = require('./app-backup-text');
+  const subject = await backup.subjectBefore(input);
+  const result = await (promises.mode() === 'true'
+    ? promises.withSendLock(input, (lockedInput) => sendCustomerMessageCore(lockedInput))
+    : sendCustomerMessageCore(input));
+  await backup.arm(input, subject, result?.providerMessageId);
+  return result;
 }
 
 // The WDO report hold's two locked texts (admin-projects.js, GATE_WDO_REPORT_HOLD): the paid report's text

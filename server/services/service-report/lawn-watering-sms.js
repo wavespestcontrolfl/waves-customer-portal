@@ -649,5 +649,6 @@ module.exports = {
   lawnWateringSmsPlan,
   lawnWateringSmsAlreadyHandled,
   frozenVisitInstruction,
+  wateringInstructionFresh,
   sendLawnWateringSms,
 };
