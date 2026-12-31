@@ -36,6 +36,7 @@
  */
 
 const crypto = require('crypto');
+const { withoutLateLines } = require('../lawn-weed-mix');
 const logger = require('../logger');
 const { CONDITION_LABEL_VALUES } = require('../lawn-diagnostic-report');
 const labelLines = require('./lawn-label-lines');
@@ -681,7 +682,7 @@ async function freezeReportFacts({ knex, serviceRecordId, facts }) {
 async function loadRows(record, knex) {
   const { attachApprovedReportProductFacts } = require('./report-data');
   const { applyReportIdentitySnapshot } = require('./report-identity-snapshot');
-  const raw = await knex('service_products').where({ service_record_id: record.id }).orderBy('created_at');
+  const raw = withoutLateLines(await knex('service_products').where({ service_record_id: record.id }).orderBy('created_at'), record.structured_notes);
   const snapshot = applyReportIdentitySnapshot(record).report_identity_snapshot || null;
   const rows = await attachApprovedReportProductFacts(knex, raw, { frozenFacts: snapshot && snapshot.productFacts ? snapshot.productFacts : null });
   if (rows.catalogEnrichmentFailed || rows.wateringRuleLookupFailed) return null;
@@ -801,6 +802,7 @@ module.exports = {
   productReentry,
   visitReentry,
   productUseEntries,
+  recordedSpotAreas,
   spotAreaFreeze,
   hasRecordedLocation,
   productUseText,

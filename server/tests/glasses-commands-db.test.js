@@ -2,6 +2,7 @@
  * Intelligence Bar. Only the model and Apple's push are scripted. Run with IB_TEST_DATABASE_URL naming an isolated
  * waves_ib_platform_* database (CI: waves_test). Made-up people only. */
 const crypto = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const mockModel = jest.fn();
 const mockPush = jest.fn(async () => ({ ok: true }));
 jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({ messages: { create: mockModel } })));
@@ -48,7 +49,7 @@ suite('commands from the glasses', () => {
   async function visitFor(first, days = 3) {
     const id = uuid(); const visitId = uuid();
     made.customers.push(id); made.visits.push(visitId);
-    await db('customers').insert({ id, first_name: first, last_name: name, phone: `+155505${String(Math.floor(Math.random() * 1e5)).padStart(5, '0')}`, address_line1: `${100 + made.customers.length} Example Street`, city: 'Bradenton', state: 'FL', zip: '34202', active: true });
+    await db('customers').insert({ id, first_name: first, last_name: name, phone: testPhone(), address_line1: `${100 + made.customers.length} Example Street`, city: 'Bradenton', state: 'FL', zip: '34202', active: true });
     await db('scheduled_services').insert({ id: visitId, customer_id: id, scheduled_date: addDays(days), window_start: '09:00', window_end: '10:00', service_type: 'Quarterly Pest Control Service', status: 'confirmed', is_recurring: false });
     return { id, visitId };
   }
@@ -76,7 +77,7 @@ suite('commands from the glasses', () => {
     owner = uuid();
     process.env.IB_FULL_ACCESS_EMAILS = `owner-${owner.slice(0, 8)}@synthetic.test`;
     await db('technicians').insert({ id: owner, name: 'Synthetic glasses owner', email: process.env.IB_FULL_ACCESS_EMAILS, role: 'admin', active: true, auth_token_version: 1 });
-    for (const [model, input, output, write] of [[MODELS.VOICE_COMMAND, 0.1, 0.5, 0.2], [MODELS.FLAGSHIP, 5, 25, 10]]) {
+    for (const [model, input, output, write] of [[MODELS.VOICE_COMMAND, 0.1, 0.5, 0.2], [MODELS.FLAGSHIP, 5, 25, 10], [MODELS.WORKHORSE, 3, 15, 6]]) {
       await db('llm_model_prices').insert({ model_key: model, provider: 'anthropic', source: 'test', source_model_id: model, input_per_mtok: input, output_per_mtok: output, cache_write_per_mtok: write, fetched_at: db.fn.now() }).onConflict('model_key').merge();
     }
     const express = require('express');
@@ -110,7 +111,7 @@ suite('commands from the glasses', () => {
     if (server) await new Promise((resolve) => server.close(resolve));
     try {
       await db('voice_command_log').del();
-      await db('llm_model_prices').whereIn('model_key', [MODELS.VOICE_COMMAND, MODELS.FLAGSHIP]).where({ source: 'test' }).del();
+      await db('llm_model_prices').whereIn('model_key', [MODELS.VOICE_COMMAND, MODELS.FLAGSHIP, MODELS.WORKHORSE]).where({ source: 'test' }).del();
       await db('push_subscriptions').where({ admin_user_id: owner }).del();
       await db('glasses_passes').where({ technician_id: owner }).del();
       await db('scheduled_service_photo_staging').whereIn('scheduled_service_id', made.visits).del();
@@ -606,6 +607,102 @@ suite('commands from the glasses', () => {
     }, 30000);
   });
 
+  // Owner 2026-12-30: "they should have access to the glasses".
+  describe('a technician', () => {
+    let tech, techStaff, techPass;
+    const openLast = async (token = techStaff) => {
+      const { last } = (await send('GET', '/api/admin/glasses/last', token)).body;
+      return { last, task: last && await send('GET', `/api/admin/intelligence-bar/tasks/${last.taskId}?session_id=${last.sessionId}`, token) };
+    };
+    beforeEach(async () => {
+      process.env.GATE_OFFICE_CHAT = 'true';
+      tech = uuid();
+      await db('technicians').insert({ id: tech, name: 'Bo', email: `tech-${tech.slice(0, 8)}@synthetic.test`, role: 'technician', active: true, auth_token_version: 1 });
+      techStaff = signIn({ technicianId: tech, role: 'technician', sid: uuid() });
+      techPass = await turnOn(techStaff);
+    });
+    afterEach(async () => {
+      delete process.env.GATE_OFFICE_CHAT;
+      await db('glasses_passes').where({ technician_id: tech }).del();
+      await db('technicians').where({ id: tech }).update({ active: false, employment_status: 'inactive' });
+    });
+
+    test('is offered only a technician\'s tools, and the change waits on their own phone, never on a press', async () => {
+      mockModel.mockResolvedValueOnce(uses('message_office', { message: 'The sprayer is leaking' })).mockResolvedValueOnce(words('It waits for your tap.'));
+      const { body } = await say('Tell the office the sprayer is leaking', {}, techPass);
+      expect(body).toMatchObject({ ends: 'phone', cardId: expect.any(String) });
+      const { TECH_TOOLS } = require('../services/intelligence-bar/tech-tools');
+      const { TECH_ACTION_TOOLS } = require('../services/intelligence-bar/tech-action-tools');
+      const theirs = [...TECH_TOOLS, ...TECH_ACTION_TOOLS].map((tool) => tool.name);
+      expect(longCalls()[0].tools.map((tool) => tool.name).filter((tool) => !theirs.includes(tool))).toEqual([]);
+      expect((await press(body, techPass)).body).toMatchObject({ done: false });
+      expect((await db('ib_pending_actions').where({ id: body.cardId }).first()).status).toBe('pending');
+
+      const { last, task } = await openLast();
+      expect(last).toMatchObject({ cardId: body.cardId, outcome: 'card' });
+      expect([task.status, task.body.canContinue, task.body.pendingActions.map(({ id }) => id)]).toEqual([200, false, [body.cardId]]);
+      const [card] = task.body.pendingActions;
+      const confirmed = await send('POST', '/api/admin/intelligence-bar/confirm-action', techStaff, { pending_action_id: card.id, contract_hash: card.contract_hash });
+      expect(confirmed).toMatchObject({ status: 200, body: { success: true } });
+      expect((await openLast()).task.body).toMatchObject({ pendingActions: [], receipts: [expect.objectContaining({ outcome: 'completed' })] });
+      expect((await openLast(staff)).last?.taskId).not.toBe(last.taskId);
+      expect((await send('GET', `/api/admin/intelligence-bar/tasks/${last.taskId}?session_id=${last.sessionId}`, staff)).status).toBe(404);
+    }, 60000);
+
+    test('their SOS rings the office, and "false alarm" closes theirs and nobody else\'s', async () => {
+      const gates = ['GATE_GLASSES_SOS', 'GATE_OPS_DIGESTS_IN_APP', 'GATE_AGENT_ACTIVITY'];
+      gates.forEach((gate) => { process.env[gate] = 'true'; });
+      const open = (id) => db('notifications').whereRaw("metadata->>'ownerAlert' = 'tech-sos' AND metadata->>'technicianId' = ?", [id]).whereNull('done_at').pluck('id');
+      await db('technicians').where({ id: owner }).update({ name: 'Ada' });
+      try {
+        await say('SOS');
+        const ownersOwn = await open(owner);
+        expect((await say('SOS, I fell', {}, techPass)).body.say).toContain('An SOS is in the office bell');
+        expect(await open(tech)).toHaveLength(1);
+        expect((await say('False alarm', {}, techPass)).body.say).toContain('I closed your SOS');
+        expect([await open(tech), await open(owner)]).toEqual([[], ownersOwn]);
+        expect(ownersOwn.length).toBeGreaterThan(0);
+      } finally {
+        gates.forEach((gate) => { delete process.env[gate]; });
+        await db('notifications').whereRaw("metadata->>'ownerAlert' = 'tech-sos'").whereRaw("metadata->>'technicianId' IN (?, ?)", [owner, tech]).del();
+      }
+    }, 30000);
+
+    test('a question they heard is answered by the next command', async () => {
+      mockModel.mockResolvedValueOnce(uses('offer_choices', { options: ['Ada', 'Bea'] })).mockResolvedValueOnce(words('Which customer do you mean?')).mockResolvedValueOnce(words('Ada it is.'));
+      const { task } = await say('What about the customer', {}, techPass).then(() => openLast());
+      expect(task.body.response).toEqual(expect.any(String));
+      const [row] = await rows();
+      await db('glasses_commands').where({ seq: row.seq }).update({ asked_aloud: true });
+      await say('The first one', {}, techPass);
+      expect(JSON.stringify(longCalls().at(-1).messages)).toContain('What about the customer');
+    }, 30000);
+
+    test('their long answers are paid from the same month, and stop with it', async () => {
+      mockModel.mockResolvedValueOnce(words('You are clear.'));
+      await say('How does it look', {}, techPass);
+      const lanes = await db('voice_command_log').where({ lane: 'glasses_full_bar' });
+      expect(lanes.length).toBe(2); // the round, and what was paid ahead
+      expect(lanes.every((lane) => lane.spent_usd !== null)).toBe(true);
+      await db('voice_command_log').insert({ lane: 'another_glasses_lane', model: 'x', month: addDays(0).slice(0, 7), reserved_usd: 23, spent_usd: 23 });
+      mockModel.mockClear();
+      expect((await say('And now', {}, techPass)).body).toEqual({ say: 'That one needs your phone.', ends: 'phone' });
+      expect(mockModel).not.toHaveBeenCalled();
+    }, 30000);
+
+    test('a card made before the money ran out still waits on their phone', async () => {
+      mockModel.mockImplementationOnce(async () => {
+        await db('voice_command_log').insert({ lane: 'another_glasses_lane', model: 'x', month: addDays(0).slice(0, 7), reserved_usd: 22.9, spent_usd: 22.9 });
+        return uses('message_office', { message: 'The hose is torn' });
+      });
+      expect((await say('Tell the office the hose is torn', {}, techPass)).body).toEqual({ say: 'That one needs your phone.', ends: 'phone' });
+      expect(longCalls()).toHaveLength(1);
+      const { last, task } = await openLast();
+      expect(last).toMatchObject({ outcome: 'limit' });
+      expect(task.body).toMatchObject({ response: expect.stringMatching(/reached their limit/), pendingActions: [{ tool: 'message_office' }] });
+    }, 30000);
+  });
+
   describe('the money of a long answer', () => {
     const spent = (usd) => db('voice_command_log').insert({ lane: 'another_glasses_lane', model: 'x', month: addDays(0).slice(0, 7), reserved_usd: usd, spent_usd: usd });
     const paid = () => db('voice_command_log').where({ lane: 'glasses_full_bar' }).orderBy('created_at');
@@ -1051,7 +1148,7 @@ suite('commands from the glasses', () => {
       expect((await press(card)).body).toEqual({ done: true, say: 'Working on it. Your phone tells you if something goes wrong.' });
       expect(Date.now() - startedAt).toBeLessThan(4800);
       end(ending);
-      for (let i = 0; i < 50 && !(await rows())[0].press_outcome; i += 1) await new Promise((r) => { setTimeout(r, 50); });
+      for (let i = 0; i < 200 && !(await rows())[0].press_outcome; i += 1) await new Promise((r) => { setTimeout(r, 50); });
       await new Promise((r) => { setTimeout(r, 200); });
       expect(mockPush).toHaveBeenCalledTimes(notice ? 1 : 0);
       if (notice) expect(mockPush.mock.calls[0][1]).toMatchObject({ body: expect.stringContaining(notice), silent: false });

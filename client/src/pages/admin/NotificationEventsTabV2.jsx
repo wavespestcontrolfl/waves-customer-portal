@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionFeedback, Badge, Button, Card, SearchInput } from "../../components/ui";
 import { matchesSearch } from "./SmsTemplateList";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -15,7 +16,7 @@ function adminFetch(path, options = {}) {
   }).then(async (r) => {
     const data = await r.json().catch(() => ({}));
     if (!r.ok) {
-      const err = new Error(data?.error || `HTTP ${r.status}`);
+      const err = new Error(requestReason(data?.error, r.status, options.method));
       err.status = r.status;
       err.body = data;
       throw err;

@@ -40,7 +40,7 @@ function containerLevel(product, packSize, everyday) {
 }
 
 // `onHand` is the count read together with `demand`: a visit finishing between two reads would leave its stock in and its need out.
-function outlookEntry({ product, packSize, everyday, demand, onHand, onOrder, useLimit, dailyUse = null }) {
+function outlookEntry({ product, packSize, everyday, demand, onHand, onOrder, byTechnician, useLimit, dailyUse = null }) {
   const held = numberOrNull(product.low_stock_threshold) ?? containerLevel(product, packSize, everyday);
   const limits = [held, numberOrNull(useLimit)].filter((n) => n != null);
   return {
@@ -50,6 +50,7 @@ function outlookEntry({ product, packSize, everyday, demand, onHand, onOrder, us
     need: demand || 0,
     lowAt: limits.length ? Math.max(...limits) : null,
     dailyUse,
+    ...(byTechnician && { byTechnician }),
   };
 }
 
@@ -85,8 +86,8 @@ async function buildStockOutlook({ knex = db, now = new Date() } = {}) {
   const useLimits = new Map(limits.products.map((row) => [String(row.productId), row]));
   return new Map(products.map((product) => {
     const id = String(product.id);
-    const { demand, onHand, onOrder } = upcoming.get(id) || {};
-    return [id, outlookEntry({ product, packSize: packSizes[product.id] || null, everyday: everyday.has(id), demand, onHand, onOrder, ...useOf(useLimits.get(id)) })];
+    const { demand, onHand, onOrder, byTechnician } = upcoming.get(id) || {};
+    return [id, outlookEntry({ product, packSize: packSizes[product.id] || null, everyday: everyday.has(id), demand, onHand, onOrder, byTechnician, ...useOf(useLimits.get(id)) })];
   }));
 }
 
@@ -111,4 +112,12 @@ async function currentStockOutlook({ build = buildStockOutlook, readMark = stock
   return (await readHeld({ build, readMark, nowMs })).value;
 }
 
-module.exports = { LOOKAHEAD_DAYS, containerLevel, outlookEntry, lowReason, buildStockOutlook, stockChangeMark, currentStockOutlook };
+/** The snapshot for a job that can wait for the first one, and must not take "not read yet" for "nothing is low". */
+async function stockOutlookOnceRead({ build = buildStockOutlook, readMark = stockChangeMark } = {}) {
+  const { value, running } = await readHeld({ build, readMark });
+  const outlook = value || await running;
+  if (!outlook) throw new Error('The booked visits could not be read');
+  return outlook;
+}
+
+module.exports = { stockOutlookOnceRead, LOOKAHEAD_DAYS, containerLevel, outlookEntry, lowReason, buildStockOutlook, stockChangeMark, currentStockOutlook };

@@ -10,7 +10,7 @@ const BAD = ['Our pesticide is pet-safe.', 'This product is EPA-approved.', 'The
 
 test.each(BAD)('"%s" is refused on save and never shown', (note) => {
   expect(() => save(note)).toThrow(expect.objectContaining({ statusCode: 400, code: 'CLIENT_NOTE_WORDING' }));
-  expect(publicNotes(note, MARKED)).toEqual({ notes: note });
+  expect(publicNotes(note, MARKED)).toEqual({ notes: null });
 });
 
 test('the person saving sees the words to change', () => {
@@ -23,7 +23,7 @@ test('an ordinary note is saved and shown', () => {
   expect(publicNotes(note, MARKED)).toEqual({ notes: note, customerNote: note });
 });
 
-test('office notes nobody marked for the customer are saved as before and never shown', () => {
+test('office notes nobody marked for the customer are saved as before and never leave with the page', () => {
   expect(save(BAD[2], { inputs: {} })).toBe(BAD[2]);
-  expect(publicNotes(BAD[2], { inputs: {} })).toEqual({ notes: BAD[2] });
+  expect(publicNotes(BAD[2], { inputs: {} })).toEqual({ notes: null });
 });

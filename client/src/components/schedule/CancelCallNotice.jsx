@@ -18,8 +18,8 @@ export default function CancelCallNotice({ call }) {
   if (!call) return null;
   return (
     <section role="note" aria-label="Customer canceled on a call" data-testid="cancel-call-notice"
-      style={{ marginTop: 10, padding: 12, border: '1px solid var(--waves-tint-warn-border)', borderRadius: 14, background: 'var(--waves-tint-warn-bg)', fontSize: 14, lineHeight: 1.5, color: 'var(--text-primary)' }}>
-      <div style={{ fontWeight: 600, color: 'var(--waves-tint-warn-ink)' }}>Canceled on a call · {whenLabel(call.at)}</div>
+      style={{ marginTop: 10, padding: 12, border: '1px solid var(--border-default)', borderRadius: 14, background: 'var(--surface-primary)', fontSize: 14, lineHeight: 1.5, color: 'var(--text-primary)' }}>
+      <div style={{ fontWeight: 600, color: 'var(--waves-ring-alert, var(--status-red, #b91c1c))' }}>Canceled on a call · {whenLabel(call.at)}</div>
       {call.summary && <div style={{ marginTop: 4 }}>{call.summary}</div>}
       <div style={{ marginTop: 4, color: 'var(--text-secondary)' }}>You can still book. Check with the customer first.</div>
       {canOpenCall && call.callId && (

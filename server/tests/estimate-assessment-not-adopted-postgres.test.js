@@ -73,6 +73,7 @@ jest.mock('../services/estimate-card-holds', () => ({
 }));
 
 const express = require('express');
+const { testPhone } = require('./helpers/test-phone');
 const knex = require('knex');
 const { randomUUID } = require('crypto');
 const { etDateString, addETDays } = require('../utils/datetime-et');
@@ -156,7 +157,7 @@ postgres('estimate adoption — a Waves Assessment is never the plan\'s first vi
   async function fixture(trx, { data = LAWN_DATA, monthly = 55, annual = 660 } = {}) {
     const customerId = randomUUID();
     const tag = customerId.slice(0, 8);
-    const phone = `+1941555${String(parseInt(tag, 16)).slice(-4).padStart(4, '0')}`;
+    const phone = testPhone();
     await trx('customers').insert({
       id: customerId,
       first_name: 'Synthetic',

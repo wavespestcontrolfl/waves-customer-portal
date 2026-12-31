@@ -428,6 +428,7 @@ async function listCandidates(conn, now, cursor = null) {
     .where({ 'cc.party': 'waves', 'cc.kind': 'other', 'cc.status': 'open', 'cc.source': 'ai' })
     .whereNull('cc.human_state')
     .whereRaw(`NOT ${staleAiRowSql('cc')}`)
+    .whereRaw(`NOT ${require('./promise-owner-only').ownerOnlySql('cc')}`)
     .whereNotNull('cl.customer_id')
     .where('cl.created_at', '>', cutoff)
     .modify((b) => { if (cursor) b.whereRaw('(cl.created_at, cc.id) > (?::timestamptz, ?::uuid)', [cursor.at, cursor.id]); })

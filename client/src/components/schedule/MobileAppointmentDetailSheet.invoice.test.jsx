@@ -68,7 +68,7 @@ describe('what a technician sees of the money', () => {
   });
 
   it('what is prepaid', () => {
-    expect(show({ prepaidAmount: 115, prepaidMethod: 'card' }).container).toHaveTextContent('Prepaid $115.00 via card — no charge needed');
+    expect(show({ prepaidAmount: 115, prepaidMethod: 'card' }).container).toHaveTextContent('Prepaid $115.00 via card. No charge needed');
   });
 
   it('the lines of an invoice', () => {
@@ -163,7 +163,7 @@ describe('MobileAppointmentDetailSheet invoice-on-file block', () => {
         onClose={() => {}}
       />,
     );
-    expect(screen.getByText('Paid — nothing to collect at this visit.')).toBeInTheDocument();
+    expect(screen.getByText('Paid. Nothing to collect at this visit.')).toBeInTheDocument();
   });
 
   it('renders no invoice block when the visit has no attached invoice', () => {

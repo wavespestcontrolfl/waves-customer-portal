@@ -33,14 +33,17 @@ const DISPOSITION_MISMATCH_ALERT = 0.05;
 // a paraphrase here drifted from production twice (10-05, #5994).
 const { auditAppointmentContract } = require('./prompts/appointment-confirmed-rules');
 const { SPAM_RULES } = require('./prompts/spam-rules');
+const { QUOTE_PROMISED_RULE } = require('./prompts/quote-promised-rule');
 
 const auditPromptWith = (contract) => `You are auditing one phone-call analysis for Waves Pest Control (pest control + lawn care, SW Florida; "Agent" = staff, "Caller" = the external customer/contact). Judge ONLY from the transcript. Return ONLY JSON:
 {"is_lead": boolean, "is_spam": boolean, "is_voicemail": boolean, "appointment_agreed": boolean, "quote_promised": boolean, "complaint": boolean, "excerpt": "<=25 words supporting your most important judgment"}
-Rules: a two-party conversation (both speakers 3+ turns) is never a voicemail; a caller with a service request/address/quoted price is never spam; is_lead uses production's meaning: true only for a NEW prospect, a caller who is not yet a Waves customer and asks about service, prices or a first booking (a prospect calling back about an earlier quote still counts). A current Waves customer is never a new lead, even when asking about another or additional service, a quote, a new pest or a visit. A call about a visit set before this call is not a new lead either, even from a caller who is not yet a customer: confirming, checking on or rescheduling a visit already booked or promised for a stated day or time, or asking why no one came for it, is scheduling for that visit, as production files it; such a caller is a new lead only when they also ask for service beyond that visit. A prospect who was only promised a callback and gets a first visit set on this call is still a new lead. A CALLER ON FILE line, when present, says what the caller's number matched before the call; rely on it unless the transcript shows the caller is a different person asking about their own property. Each transcript is preceded by a CALL DIRECTION line — read it, since it can warn that the printed speaker labels are unreliable and tell you to judge by what each party says instead.
+Rules: a two-party conversation (both speakers 3+ turns) is never a voicemail; a caller with a service request/address/quoted price is never spam; is_lead uses production's meaning: true only for a NEW prospect, a caller who is not yet a Waves customer and asks about service, prices or a first booking (a prospect calling back about an earlier quote still counts). A current Waves customer is never a new lead, even when asking about another or additional service, a quote, a new pest or a visit. A call about a visit set before this call is not a new lead either, even from a caller who is not yet a customer: confirming, checking on or rescheduling a visit already booked or promised for a stated day or time, or asking why no one came for it, is scheduling for that visit, as production files it; such a caller is a new lead only when they also ask for service beyond that visit. A prospect who was only promised a callback and gets a first visit set on this call is still a new lead. Someone checking on an estimate Waves is already handling for another person (a contractor, partner or helper asking whether their client got or signed it) is not a new lead; someone asking for new service, a price or a visit for another person still is. A CALLER ON FILE line, when present, says what the caller's number matched before the call; rely on it unless the transcript shows the caller is a different person asking about their own property. Each transcript is preceded by a CALL DIRECTION line — read it, since it can warn that the printed speaker labels are unreliable and tell you to judge by what each party says instead.
 appointment_agreed is production's appointment_confirmed field: answer it exactly as these production extraction rules decide it (the preferred_date_time and confirmed_start_at details do not apply to you):
 ${contract}
 is_spam is production's field too: answer it by these production extraction rules (lead_quality does not apply to you):
-${SPAM_RULES}`;
+${SPAM_RULES}
+quote_promised is production's field too: answer it by this production extraction rule (the triage flag does not apply to you):
+${QUOTE_PROMISED_RULE}`;
 // AUDIT_PROMPT grades an answer the V2 extractor wrote (its four V2-only confirmation rules
 // included); AUDIT_PROMPT_V1 grades an answer the V1 extractor wrote. auditPromptFor picks.
 const AUDIT_PROMPT = auditPromptWith(auditAppointmentContract('the date the call took place'));
@@ -445,10 +448,34 @@ function isAgreedWrongNumber(call, prod, verdict) {
     && !['is_lead', 'complaint', 'appointment_agreed', 'quote_promised'].some((f) => verdict[f] === true);
 }
 
+// Calls production files as "not a lead" on purpose, so an auditor who hears a lead has
+// found no mistake (owner ruling 2026-11-04: a lead is a new prospect):
+//   - a current customer's call production read as an existing customer's: the phone match
+//     and the reading agree. Another person on that number is read as something else and
+//     still counts;
+//   - a voicemail from a number already on file: it rings the callback bell instead of
+//     making a lead (voicemailCallbackAlertPlan). Both must call it a voicemail.
+// A number on no account, or a row without the stamp, always counts.
+function isKnownCallerNotLead(call, prod, verdict) {
+  if (prod.is_lead) return false;
+  const { known_caller: stamp, call_type: callType } = safeParse(call.ai_extraction);
+  if (prod.is_voicemail && verdict.is_voicemail === true) return stamp === 'current_customer' || stamp === 'other_account';
+  return stamp === 'current_customer' && String(callType || '').startsWith('existing_customer_');
+}
+
+// ANY terminal disposition that routes an auditor-confirmed lead away
+// from revenue counts as drift — not just the discard-shaped ones.
+const LEAD_LOSING = ['spam_discarded', 'wrong_number_closed', 'no_action_needed', 'vendor_logged', 'voicemail_processed', 'cancellation_processed'];
+function isLeadLosingDisposition(call, prod, verdict) {
+  return Boolean(verdict.is_lead) && LEAD_LOSING.includes(call.disposition) && !isKnownCallerNotLead(call, prod, verdict);
+}
+
 // The fields where the auditor disagrees with production.
 function auditDiffs(call, prod, verdict) {
   const agreedWrongNumber = isAgreedWrongNumber(call, prod, verdict);
-  return Object.keys(prod).filter((f) => Boolean(prod[f]) !== Boolean(verdict[f]) && !(f === 'is_spam' && agreedWrongNumber));
+  const knownCallerNotLead = isKnownCallerNotLead(call, prod, verdict);
+  return Object.keys(prod).filter((f) => Boolean(prod[f]) !== Boolean(verdict[f])
+    && !(f === 'is_spam' && agreedWrongNumber) && !(f === 'is_lead' && knownCallerNotLead));
 }
 
 // One call to every live provider, then one record per provider that
@@ -601,10 +628,7 @@ async function runSelfAudit(depsIn = {}) {
     disagreements += diffs.length;
     const spamFalsePositive = prod.is_spam && diffs.includes('is_spam');
     if (spamFalsePositive) spamFalsePositives++;
-    // ANY terminal disposition that routes an auditor-confirmed lead away
-    // from revenue counts as drift — not just the discard-shaped ones.
-    const LEAD_LOSING = ['spam_discarded', 'wrong_number_closed', 'no_action_needed', 'vendor_logged', 'voicemail_processed', 'cancellation_processed'];
-    if (call.disposition && verdict.is_lead && LEAD_LOSING.includes(call.disposition)) dispositionMismatches++;
+    if (isLeadLosingDisposition(call, prod, verdict)) dispositionMismatches++;
 
     // One finding per disagreeing field — the ledger keeps the per-field
     // evidence, not just the first hit (a spam FP that also flips is_lead

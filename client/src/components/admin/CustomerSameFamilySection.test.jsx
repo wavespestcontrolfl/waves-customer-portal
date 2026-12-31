@@ -46,8 +46,8 @@ it('shows the heading and the other members with an Unlink button, and says what
 it('unlink asks first: Cancel sends nothing, and only the named button sends DELETE', async () => {
   render(<CustomerSameFamilySection customerId="c1" />);
   fireEvent.click(await screen.findByRole('button', { name: 'Unlink' }));
-  const step = await screen.findByRole('dialog', { name: 'Unlink profile' });
-  expect(step).toHaveTextContent('Remove this profile from the family?');
+  const step = await screen.findByRole('dialog', { name: 'Remove this profile from the family?' });
+  expect(step).toHaveTextContent('Prices on booked visits do not change.');
   fireEvent.click(within(step).getByRole('button', { name: 'Cancel' }));
   await waitFor(() => expect(step).not.toBeInTheDocument());
   expect(fetchMock.mock.calls.some(([, o]) => o?.method === 'DELETE')).toBe(false);

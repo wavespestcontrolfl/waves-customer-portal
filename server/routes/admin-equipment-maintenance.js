@@ -356,39 +356,25 @@ router.get('/:id([0-9a-fA-F-]{36})/schedules', async (req, res, next) => {
   }
 });
 
-// POST /:id/schedules — create maintenance schedule
-router.post('/:id([0-9a-fA-F-]{36})/schedules', async (req, res, next) => {
+// POST /:id/schedules, PUT and DELETE /schedules/:scheduleId: add, fix or remove a maintenance schedule
+router.post('/:id([0-9a-fA-F-]{36})/schedules', requireAdmin, async (req, res, next) => {
   try {
-    const data = { ...req.body };
-    if (!data.task_name) return res.status(400).json({ error: 'Task name is required' });
-
-    data.equipment_id = req.params.id;
-    delete data.id;
-    data.created_at = db.fn.now();
-    data.updated_at = db.fn.now();
-
-    const [record] = await db('maintenance_schedules').insert(data).returning('*');
-    logger.info(`Maintenance schedule created: ${record.task_name} for ${req.params.id}`);
-    res.status(201).json({ schedule: record });
+    res.status(201).json({ schedule: await equipmentService.saveSchedule({ equipmentId: req.params.id, body: req.body || {}, actorId: req.technicianId }) });
   } catch (err) {
     next(err);
   }
 });
-
-// PUT /schedules/:scheduleId — update schedule
-router.put('/schedules/:scheduleId', async (req, res, next) => {
+router.put('/schedules/:scheduleId([0-9a-fA-F-]{36})', requireAdmin, async (req, res, next) => {
   try {
-    const data = { ...req.body, updated_at: db.fn.now() };
-    delete data.id;
-    delete data.created_at;
-
-    const [record] = await db('maintenance_schedules')
-      .where({ id: req.params.scheduleId })
-      .update(data)
-      .returning('*');
-
-    if (!record) return res.status(404).json({ error: 'Schedule not found' });
-    res.json({ schedule: record });
+    res.json({ schedule: await equipmentService.saveSchedule({ scheduleId: req.params.scheduleId, body: req.body || {}, actorId: req.technicianId }) });
+  } catch (err) {
+    next(err);
+  }
+});
+router.delete('/schedules/:scheduleId([0-9a-fA-F-]{36})', requireAdmin, async (req, res, next) => {
+  try {
+    await equipmentService.deleteSchedule({ scheduleId: req.params.scheduleId, actorId: req.technicianId });
+    res.json({ deleted: true });
   } catch (err) {
     next(err);
   }
@@ -454,6 +440,24 @@ router.post('/:id([0-9a-fA-F-]{36})/records', async (req, res, next) => {
       ...req.body,
     });
     res.status(201).json({ record: techProjection.isTechnicianCaller(req) ? techProjection.stripMaintenanceRecord(record) : record });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PUT and DELETE /:id/records/:recordId: fix or remove one service entry (the office's, as costs are)
+const entryOf = (req) => ({ equipmentId: req.params.id, entryId: req.params.recordId, actorId: req.technicianId });
+router.put('/:id([0-9a-fA-F-]{36})/records/:recordId([0-9a-fA-F-]{36})', requireAdmin, async (req, res, next) => {
+  try {
+    res.json({ record: await equipmentService.updateMaintenance({ ...entryOf(req), body: req.body || {} }) });
+  } catch (err) {
+    next(err);
+  }
+});
+router.delete('/:id([0-9a-fA-F-]{36})/records/:recordId([0-9a-fA-F-]{36})', requireAdmin, async (req, res, next) => {
+  try {
+    await equipmentService.deleteMaintenance(entryOf(req));
+    res.json({ deleted: true });
   } catch (err) {
     next(err);
   }

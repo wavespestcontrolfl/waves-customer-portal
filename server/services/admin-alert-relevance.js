@@ -228,7 +228,8 @@ function refsFromRow(row) {
   const params = linkParams(row.link);
   // The alert's own visit first, then every other visit it names: a series
   // move's windowless conflicts and preserved occurrences (each { id, date }).
-  const visitIds = [first(meta.scheduledServiceId, meta.scheduled_service_id, params.get('appointment')),
+  const pageVisitId = require('./admin-alert-schedule-relevance').isReschedulePageBell(meta) ? meta.subject.id : null;
+  const visitIds = [first(meta.scheduledServiceId, meta.scheduled_service_id, pageVisitId, params.get('appointment')),
     ...arr(meta.conflicts).map((c) => c?.id), ...arr(meta.preservedOccurrences).map((c) => c?.id)]
     .map(uuidOrNull).filter(Boolean);
   return {
@@ -1203,6 +1204,7 @@ function subjectFor(row, data, todayET) {
     // Accepted-unbooked estimate and schedule-overlap live records (admin-alert-schedule-relevance.js).
     acceptedVisitBooked: data.acceptedVisitBooked,
     overlapVisits: data.overlapVisits,
+    visitMovedAt: data.visitMovedAt,
     overlapLoaded: data.overlapLoaded,
     smsRestarted: data.smsRestarted,
     smsSuppressed: data.smsSuppressed,
@@ -1724,6 +1726,7 @@ const smsQuoteSettled = (s) => (s.smsQuoteUnknown ? null : s.smsQuoteReason);
 // queued (`scheduled`), in flight (`sending`) or failed (`send_failed`) keeps the bell: the retirement is final, and the
 // estimate has not gone.
 const RELEASED_STATUSES = new Set(['sent', 'viewed']);
+const ESTIMATE_ENDED = new Map([['declined', 'Estimate was declined'], ['expired', 'Estimate expired']]);
 function techEstimateChecked(s) {
   if (!s.refs.estimateId) return null;
   const e = s.estimate;
@@ -1731,8 +1734,10 @@ function techEstimateChecked(s) {
   const status = String(e.status || '').toLowerCase();
   if (e.archived_at) return 'Estimate was archived';
   if (e.accepted_at || status === 'accepted') return 'Estimate was accepted';
-  if (status === 'declined') return 'Estimate was declined';
-  if (status === 'expired') return 'Estimate expired';
+  if (ESTIMATE_ENDED.has(status)) return ESTIMATE_ENDED.get(status);
+  // A bell to send it again names the send before it (tech-estimate-office-bell.js), and waits for a later one.
+  const sentBefore = Number(String(s.meta.dedupeKey).split(':')[2]);
+  if (new Date(e.sent_at) <= sentBefore) return null;
   return e.sent_at || RELEASED_STATUSES.has(status) ? 'Estimate was sent' : null;
 }
 
@@ -1821,6 +1826,17 @@ const CLASSES = [
     match: (meta) => require('./admin-alert-schedule-relevance').isAcceptedVisitBookedBell(meta),
     rule: (s) => require('./admin-alert-schedule-relevance').acceptedVisitBookedSettled(s),
     narrow: (cq) => cq.whereRaw("COALESCE(metadata->>'source', '') <> 'estimate_first_visit_request'"),
+  },
+  { // estimate-public.js: an accept with nothing left to do. Closes a day after it rang, once nothing is left to schedule.
+    key: 'accepted_estimate_notice', categories: ['estimate'], triggerKey: 'estimate_accepted', doneWhen: 'already_done',
+    match: (meta) => require('./admin-alert-schedule-relevance').isAcceptedNoticeBell(meta),
+    rule: (s) => require('./admin-alert-schedule-relevance').acceptedNoticeSettled(s), rearm: false,
+  },
+  { // reschedule-follow-up.js: a customer's words from the reschedule page, or one who left it without moving the visit.
+    // Closes with the visit, or on a person's contact with that customer after it.
+    key: 'reschedule_page', categories: ['ops_digest'], prefix: 'owner-alert:reschedule-',
+    match: (meta) => require('./admin-alert-schedule-relevance').isReschedulePageBell(meta),
+    rule: (s) => require('./admin-alert-schedule-relevance').reschedulePageSettled(s), contact: 'customer', contactRule: portalItemAnswered, rearm: false,
   },
   { // notification-triggers.js new_lead — the intake bell, one event per
     // submission, no dedupe key. A direct notifyAdmin('new_lead') (a repeat
@@ -1959,7 +1975,8 @@ const CLASSES = [
   { // estimator-engine/index.js notify — the call's quote bells ("Quote promised on call", "AI estimate draft needs
     // review", the commercial scaffold), one per call. Nothing closed them when the quote went out (owner 2026-11-09).
     // Judged from the call's start; `narrow` keeps the candidate query off the other Leads bells.
-    key: CALL_QUOTE_CLASS, categories: ['lead'], match: isCallQuoteBell, rule: callQuoteSettled,
+    // `inActivity`: the "estimate already open" one is written to the Activity list, and closes there too (owner 2026-12-30).
+    key: CALL_QUOTE_CLASS, categories: ['lead'], match: isCallQuoteBell, rule: callQuoteSettled, inActivity: true,
     narrow: (cq) => cq.whereRaw("metadata->>'estimator_engine' = 'true'").whereRaw("COALESCE(metadata->>'callSid', '') <> ''"),
   },
   { // estimator-engine/index.js notify — text-origin quote/draft bells (smsThreadKey, no callSid; owner 2026-12-02).
@@ -2022,6 +2039,11 @@ const CLASSES = [
     key: 'visit_text_blocked', categories: ['appointment'], prefix: 'property-prefs-unreadable:', doneWhen: 'customer_contacted',
     contact: 'customer', contactRule: customerQuoteFormAnswered,
   },
+  { // call-wide-net-slot-reply.js: a customer booked by answering 1 or 2 and our confirmation did not go out (one bell per
+    // visit). Closes once a person reached the customer.
+    key: 'slot_reply_unconfirmed', categories: ['appointment'], prefix: 'slot-reply-unconfirmed:', doneWhen: 'customer_contacted',
+    contact: 'customer', contactRule: customerQuoteFormAnswered,
+  },
   { // call-recording-processor.js keepComplaintCallAlert: a known customer's call got the final label complaint_escalated
     // (dedupeKey call-complaint:<call id>, one bell per call, never refreshed, so created_at is its boundary). Closes once a
     // person reached that customer after the bell (customerQuoteFormAnswered: personContactReason, the customer kind's
@@ -2070,7 +2092,7 @@ const NONE = Object.freeze({ reason: null });
 // open after they leave: a message or call to answer, a complaint, money, a payment consent, a visit's own problem, and
 // a clarifying text waiting for approval (its draft can move to a newer request while the bell keeps the old lead).
 const CUSTOMER_LEFT = 'The customer left';
-const MOOT_ONCE_LEFT = new Set(['accepted_estimate_visit_booked', 'new_lead', 'quote_wizard_new_lead', 'duplicate_quote_wizard_lead',
+const MOOT_ONCE_LEFT = new Set(['accepted_estimate_visit_booked', 'reschedule_page', 'new_lead', 'quote_wizard_new_lead', 'duplicate_quote_wizard_lead',
   'tech_estimate_office_first', 'portal_chat_add_service', 'portal_add_service_request',
   'termite_draft_stale', 'termite_hot_unfollowed', 'estimate_email_accepted', 'portal_unfinished_booking', 'lead_repeat_form',
   'customer_quote_form', CALL_QUOTE_CLASS]);
@@ -2112,14 +2134,14 @@ function classify(row) {
     && (!c.match || c.match(meta, row))) || null;
 }
 
-// Open (not done) admin rows this sweep could judge: bell-visible, of a class
+// Open (not done) admin rows this sweep could judge: bell-visible (or of an `inActivity` class), of a class
 // in the table, never one already retired (a person who reopened a retired row
 // keeps it open: the stamp survives a reopen and a put-back removes it), of any age (a refreshed bell keeps its first created_at, so an age
 // cut-off would hide a re-rung one for good). Keyset-paged on id: retiring a
 // row removes it from the set, so an offset would skip rows.
 function candidateQuery(cursor) {
   const { excludeActivityOnlyFromBell } = require('./notification-service')._private;
-  return excludeActivityOnlyFromBell(db('notifications').where({ recipient_type: 'admin' }))
+  return db('notifications').where({ recipient_type: 'admin' })
     // Open rows, and rows a PERSON (or the quiet fall-off, admin-alert-retention.js) marked done
     // (openToCloser's rule; the fall-off's stamp is not `retired`, so a row it closed stays judgeable): when the
     // subject moves on, the sweep takes the close over so their Reopen can't
@@ -2134,6 +2156,7 @@ function candidateQuery(cursor) {
       for (const c of CLASSES) {
         q.orWhere((cq) => {
           cq.whereIn('category', c.categories);
+          if (!c.inActivity) excludeActivityOnlyFromBell(cq);
           if (c.doneWhen) cq.whereRaw("metadata->>'doneWhen' = ?", [c.doneWhen]);
           if (c.prefix) cq.whereRaw("left(COALESCE(metadata->>'dedupeKey', ''), ?) = ?", [c.prefix.length, c.prefix]);
           if (c.triggerKey) cq.whereRaw("metadata->>'triggerKey' = ?", [c.triggerKey]);

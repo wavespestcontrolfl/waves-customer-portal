@@ -90,7 +90,7 @@ function batchOutcomeText(uploaded, skippedCaption, stoppedRemaining) {
   const parts = [];
   if (uploaded) parts.push(`${uploaded} photo${uploaded === 1 ? '' : 's'} uploaded`);
   if (skippedCaption && uploaded) parts.push('typed caption skipped on multi-upload');
-  if (stoppedRemaining > 0) parts.push(`${stoppedRemaining} remaining not started — retry or reselect`);
+  if (stoppedRemaining > 0) parts.push(`${stoppedRemaining} remaining not started. Retry or reselect`);
   return parts.join(' · ');
 }
 
@@ -115,7 +115,7 @@ function useBatchPhotoUpload({ photosCount, photoType, caption, visitSnapshot, v
       return;
     }
     if (!visitReadReady) {
-      setErrorMsg('Visit details did not finish loading — refresh and try again.');
+      setErrorMsg('Visit details did not finish loading. Refresh and try again.');
       return;
     }
     const batch = files.slice(0, remaining);
@@ -135,7 +135,7 @@ function useBatchPhotoUpload({ photosCount, photoType, caption, visitSnapshot, v
       }
       setStatusMsg(batchOutcomeText(uploaded, Boolean(caption.trim()), stoppedRemaining));
       if (skippedCount > 0 && stoppedRemaining === 0) {
-        setErrorMsg(`Only ${remaining} photo slot${remaining === 1 ? '' : 's'} left — ${skippedCount} extra skipped.`);
+        setErrorMsg(`Only ${remaining} photo slot${remaining === 1 ? '' : 's'} left. ${skippedCount} extra skipped.`);
       }
     } finally {
       setBatchUploading(false);
@@ -297,7 +297,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
 
   const uploadSucceeded = useCallback((data, photo) => {
     setStatusMsg(data.photo?.staged
-      ? 'Photo saved — it will attach when the visit is completed'
+      ? 'Photo saved. It will attach when the visit is completed'
       : 'Photo uploaded');
     onPhotoSaved?.({ id: data.photo?.id, staged: Boolean(data.photo?.staged), photoType: photo.photoType, caption: photo.caption });
     setCaption('');

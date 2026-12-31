@@ -134,7 +134,8 @@ function movePick(estData, card = {}, combo = null) {
 // Each service's restamp writes its own price over the plan's totals. An accepted combination
 // has its own: the plan's totals are those.
 function withPlanTotals(estData, combo) {
-  if (!isVisitChoice(estData?.result?.results?.ts)) return estData;
+  const picksWithoutPest = combo.selection && !combo.selection.pest_control;
+  if (!picksWithoutPest && !isVisitChoice(estData?.result?.results?.ts)) return estData;
   const totals = {
     monthlyTotal: combo.monthly, grandTotal: combo.monthly, mo: combo.monthly,
     annualTotal: combo.annual, annualAfterDiscount: combo.annual, annual: combo.annual, ann: combo.annual,

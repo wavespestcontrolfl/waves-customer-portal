@@ -63,9 +63,9 @@ postgres('costs and margins against a second record (live Postgres)', () => {
     await expense('Supplies', 300);
     await expense('Software & Technology', 7, { scheduled_service_id: (await visit('2003-11-10', 'Lawn Care Service', { total_cost: 12 })).scheduled_service_id }); // on a visit, still an office bill
     await store(717);
-    expect(await check('number_office')).toEqual({ off: false, line: 'Office cost in 2003-11: the screens agree on $677.00.' });
+    expect(await check('number_office')).toEqual({ off: false, rows: [], line: 'Office cost in 2003-11: the screens agree on $677.00.' });
     await trx('monthly_financial_snapshots').where({ month: '2003-11-01' }).update({ office_cost: 1147 });
-    expect(await check('number_office')).toEqual({ off: true, line: 'Office cost in 2003-11: the screens differ (Margins $677.00, Costs $677.00, the saved month $1,107.00).' });
+    expect(await check('number_office')).toMatchObject({ off: true, line: 'Office cost in 2003-11: the screens differ (Margins $677.00, Costs $677.00, the saved month $1,107.00).' });
   });
 
   test('office cost: a month is judged from the 2nd, once it is stored, and one never stored is named', async () => {
@@ -74,7 +74,7 @@ postgres('costs and margins against a second record (live Postgres)', () => {
     await store(40, '2003-12-01');
     expect((await check('number_office', new Date('2004-01-02T11:00:00Z'))).line).toContain('2003-12: the screens agree');
     await trx('monthly_financial_snapshots').where({ month: '2003-12-01' }).del();
-    expect(await check('number_office', new Date('2004-01-03T10:30:00Z'))).toEqual({ off: true, line: 'Office cost in 2003-12: the month was not saved.' });
+    expect(await check('number_office', new Date('2004-01-03T10:30:00Z'))).toMatchObject({ off: true, line: 'Office cost in 2003-12: the month was not saved.' });
   });
 
   test('every expense: a new category, or a bill with none, is reported until someone places it', async () => {
@@ -82,7 +82,7 @@ postgres('costs and margins against a second record (live Postgres)', () => {
     await expense('Interest', 30);
     await expense('Utilities', 80, { tax_deductible_amount: 50 });
     await expense('Supplies', 300);
-    expect(await check('number_expenses')).toEqual({ off: false, line: 'Every expense in 2003-11: all $510.00 booked is on the Costs screen, in a named place.' });
+    expect(await check('number_expenses')).toEqual({ off: false, rows: [], line: 'Every expense in 2003-11: all $510.00 booked is on the Costs screen, in a named place.' });
     await trx('expense_categories').insert({ name: 'Sample new category' });
     await expense('Sample new category', 60);
     await expense(null, 5);
@@ -111,7 +111,7 @@ postgres('costs and margins against a second record (live Postgres)', () => {
     const pest = await visit('2003-11-11', 'Pest Control Service');
     expect(await check('number_margins')).toMatchObject({ off: false, line: expect.stringContaining('no earlier day is saved to compare with yet') });
     await saveMarginDay({ db: trx, now: new Date('2003-12-19T10:35:00Z') });
-    expect(await check('number_margins')).toEqual({ off: false, line: 'Margins, 3 months: the services add up to the job costs, and no month moved since 2003-12-19.' });
+    expect(await check('number_margins')).toEqual({ off: false, rows: [], line: 'Margins, 3 months: the services add up to the job costs, and no month moved since 2003-12-19.' });
     expect(await check('number_margins', new Date('2003-12-22T10:30:00Z'))).toMatchObject({ off: true, line: expect.stringContaining('no figures saved since 2003-12-19') });
     await trx('job_costs').where({ id: lawn.id }).update({ products_cost: 44.99, total_cost: 44.99 });
     expect((await check('number_margins')).off).toBe(false);
@@ -119,7 +119,7 @@ postgres('costs and margins against a second record (live Postgres)', () => {
     await saveMarginDay({ db: trx, now: NOW }); // a late email still compares with the day before
     await trx('job_costs').where({ id: pest.id }).del(); // one visit out, a dearer one in: still one visit
     await visit('2003-11-12', 'Pest Control Service', { products_cost: 60, total_cost: 60 });
-    expect(await check('number_margins')).toEqual({ off: true, line: expect.stringMatching(/^Margins, 3 months: Lawn in 2003-11 went from \d+% to \d+% with the same visits\.$/) });
+    expect(await check('number_margins')).toMatchObject({ off: true, line: expect.stringMatching(/^Margins, 3 months: Lawn in 2003-11 went from \d+% to \d+% with the same visits\.$/) });
     await trx('job_costs').where({ id: lawn.id }).update({ revenue: 0 });
     expect((await check('number_margins')).line).toMatch(/Lawn in 2003-11 went from \d+% to nothing billed with the same visits/);
   });
@@ -150,7 +150,7 @@ postgres('costs and margins against a second record (live Postgres)', () => {
     const service_record_id = randomUUID();
     await trx('service_records').insert({ id: service_record_id, scheduled_service_id: typed.scheduled_service_id, customer_id, technician_id, service_date: '2003-12-17', service_type: 'Pest Control Service', status: 'completed' });
     await trx('job_costs').insert({ customer_id, service_record_id, service_date: '2003-12-17', service_type: 'Pest Control Service', products_cost: 5, total_cost: 5 });
-    expect(await check('number_costed')).toEqual({ off: false, line: 'Costs of finished visits: every visit has its costs and products, at prices that are up to date.' });
+    expect(await check('number_costed')).toEqual({ off: false, rows: [], line: 'Costs of finished visits: every visit has its costs and products, at prices that are up to date.' });
 
     await visit('2003-12-16', 'Mosquito Service', null);
     await visit('2003-12-13', 'Rodent Trapping Service', { service_date: '2002-12-13' }); // costed on a day Margins does not read
@@ -165,7 +165,7 @@ postgres('costs and margins against a second record (live Postgres)', () => {
     const [planned, station] = [randomUUID(), randomUUID()];
     await trx('products_catalog').insert([{ id: planned, name: 'Sample spray' }, { id: station, name: 'Sample station' }]);
     await trx('service_product_usage').insert([{ service_type: 'Quarterly Pest Control', product_id: planned, usage_amount: 1, usage_unit: 'fl_oz' }, { service_type: 'Termite Bait', product_id: station, usage_amount: 1, usage_unit: 'station' }]);
-    expect(await check('number_costed')).toEqual({ off: true, line: 'Costs of finished visits: 2 finished but not on Margins, with no costs or costs it cannot count (Mosquito Service 2003-12-16, Rodent Trapping Service 2003-12-13); '
+    expect(await check('number_costed')).toMatchObject({ off: true, rows: expect.arrayContaining([{ kind: 'no_costs', table: 'scheduled_services', id: expect.any(String) }]), line: 'Costs of finished visits: 2 finished but not on Margins, with no costs or costs it cannot count (Mosquito Service 2003-12-16, Rodent Trapping Service 2003-12-13); '
       + '2 in the last week with no product cost (Pest Control Service 2003-12-15, Visit 2003-12-14); 1 used products with no price, now or on some visits (Sample sticker); 1 used products with an out-of-date price (Sample feed); 1 products on a service plan with no price, or a rate that cannot be priced (Sample spray).' });
   });
 });

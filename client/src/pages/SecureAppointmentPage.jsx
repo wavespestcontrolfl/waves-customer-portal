@@ -895,7 +895,7 @@ function SecureAppointmentPageInner({ token }) {
                   opacity: planBusy ? 0.55 : 1,
                 }}
               >
-                {planBusy ? 'Switching…' : 'Save a card and pay per visit instead'}
+                {planBusy ? 'Switching…' : 'Save a card and pay per application instead'}
               </button>
             </>
           )}

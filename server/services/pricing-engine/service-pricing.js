@@ -2145,6 +2145,14 @@ function matchGrassTrack(grassType) {
   return null;
 }
 
+// A new lawn plan reads the plain names for Bahia as Bahia. The exact names only: a text that names anything else too still parks for
+// review. New plans only (the engine stamps legacyBahiaLawnPrice false on them): a saved quote, and the one-time anchor, which carries no
+// such stamp, read the grass as they always did.
+function lawnPlanTrack(grassType, options) {
+  const named = options.legacyBahiaLawnPrice === false && require('../lawn-program').isPlainBahiaName(grassType);
+  return named ? 'bahia' : matchGrassTrack(grassType);
+}
+
 function normalizeGrassType(grassType) {
   return matchGrassTrack(grassType) || 'st_augustine';
 }
@@ -2354,16 +2362,16 @@ function lawnCostFloorTuning(visits, property, options) {
   };
 }
 
-// The cost behind the REPORTED lawn margin: the owner's visit minutes for this lawn and the default callback reserve, never a price input.
+// The cost behind the REPORTED lawn margin: today's program and the owner's visit minutes for this lawn, never a price input.
+// A material cost typed by the operator (options.lawnMaterialCostPerK, so no annual budget) replaces the program's.
 // A saved cost-plus quote (options.costPlusBasis) keeps reporting the cost it was priced on.
 function lawnReportedCost(tune, floorCosts, { lawnSqFt, visits, materialCostPerVisit, costPlus }) {
   if (costPlus) return floorCosts;
   const reported = computeLawnReportedCost({
     lawnSqFt,
     visits,
-    materialCostPerVisit,
+    annualMaterial: tune.annualMaterialBudget === null ? materialCostPerVisit * visits : undefined,
     laborRate: tune.laborRate,
-    callbackReservePerVisit: tune.callbackReserveDefault,
     equipmentReservePerVisit: tune.equipmentReserve,
     adminAnnual: tune.annualAdmin,
     driveMinutes: reportingDriveMinutes(),
@@ -2485,11 +2493,12 @@ function lawnPriceBasis(options) {
 
 // One lawn price lane (owner 2026-11-26, new quotes only): the rows of the market table that price this lawn. A quote saved
 // before the rule (options.legacyLawnOneLane === true, read from its own stamp) reads its grass's own rows, so its lookup is the
-// one it was sold on, unchanged. A new bermuda or zoysia plan reads the LAWN_ONE_LANE.priceTrack rows, and the one-time anchor
+// one it was sold on, unchanged. A new bermuda, zoysia or bahia plan reads the LAWN_ONE_LANE.priceTrack rows, and the one-time anchor
 // (options.oneLaneAnchor, set only by priceOneTimeLawn) reads them for every grass. Only the market lookup moves: the material
-// budget, the cost floor, the cost-plus list, the Bermuda add-on, the bahia review and the track the line reports keep the real grass.
+// budget, the cost floor, the cost-plus list, the Bermuda add-on and the track the line reports keep the real grass.
 function lawnMarketTrack(track, options) {
   if (options.legacyLawnOneLane === true) return track;
+  if (track === 'bahia' && options.legacyBahiaLawnPrice === true) return track; // quoted before bahia joined, 2026-12-30
   if (options.oneLaneAnchor === true || LAWN_ONE_LANE.recurringTracks.includes(track)) return LAWN_ONE_LANE.priceTrack;
   return track;
 }
@@ -2519,16 +2528,13 @@ function priceLawnCare(property, options = {}) {
     // St. Augustine track only — the Recognition + Fusilade II 2(ee) is a
     // remove-bermuda-FROM-St.-Augustine program.
     bermudaSuppression = false,
-    // Callers that re-price something already sold (a stored estimate replay) or that are not the
-    // v13 program (the one-time anchor) skip the v13 bahia review below.
-    skipBahiaNoProgramReview = false,
   } = options;
   // Cost-plus mode reads the market schedule from its basis, so a saved
   // quote replays against the table it was priced with.
   const { costPlusBasis, costPlusKnobs, marketSchedule } = lawnPriceBasis(options);
 
   const requestedGrassType = String(track || '').trim();
-  const matchedTrack = matchGrassTrack(track);
+  const matchedTrack = lawnPlanTrack(track, options);
   // An EXPLICIT unmatched grass type (paspalum etc.) prices off the
   // St. Augustine table as before but must say so and park for review —
   // never a silent substitution. An empty/absent track is the ordinary
@@ -2791,12 +2797,7 @@ function priceLawnCare(property, options = {}) {
   // softer signal is an open owner ruling.
   const lowConfidenceTurf = String(property.turfConfidence || '').toUpperCase() === 'LOW'
     || (Array.isArray(property.turfFlags) && property.turfFlags.includes('FIELD_VERIFY_TURF_SQFT'));
-  // GATE_LAWN_V13 has no bahia program (Celsius and Blindside are not labeled for bahiagrass), so a
-  // new bahia lawn plan is never a normal priced quote: it parks for review (owner 2026-09-30:
-  // bahia is dropped from the lawn program). The table price stays for the reviewer.
-  const bahiaNoProgram = !skipBahiaNoProgramReview && require('../lawn-program').bahiaHasNoProgram(matchedTrack);
   const manualReviewReasons = [
-    ...(bahiaNoProgram ? ['lawn_v13_bahia_no_program'] : []),
     ...(grassTypeWasDefaulted ? ['unknown_grass_type_priced_st_augustine'] : []),
     ...(lowConfidenceTurf ? ['low_confidence_turf_requires_field_verification'] : []),
   ];
@@ -2843,9 +2844,6 @@ function priceLawnCare(property, options = {}) {
     notes: [
       ...(customQuoteFlag
         ? [`Turf area exceeds ${LAWN_TABLE_MAX_SQFT.toLocaleString()} sq ft. Pricing was extrapolated and requires field verification/custom quote.`]
-        : []),
-      ...(bahiaNoProgram
-        ? ['Bahiagrass has no v13 lawn program (Celsius and Blindside are not labeled for bahiagrass). A new bahia lawn plan needs review before it is sold.']
         : []),
       ...(grassTypeWasDefaulted
         ? [`Grass type "${requestedGrassType}" is not a supported track — priced off the St. Augustine table pending review.`]
@@ -7538,8 +7536,6 @@ function priceOneTimeLawn(property, options = {}) {
     track,
     // The market rows the anchor reads: the one price lane for a new quote, the grass's own for a quote saved before the rule.
     ...rule.anchor,
-    // The one-time anchor is not the v13 lawn program: no bahia review here.
-    skipBahiaNoProgramReview: true,
     // One-time work anchors on the STANDARD (6x) per-app — the column the
     // cadence frequency discount never moves (codex #3274 r4 P1). A
     // standalone treatment makes no frequency commitment, so deriving from

@@ -520,9 +520,20 @@ function reusableTodayResult(todayRow, kw = null) {
   };
 }
 
+// DataForSEO rejects Parrish by name, so its searches go by map point, with the radius serpPoint knows it accepts.
+function serpLocationFor(kw) {
+  if (kw.primary_city === 'Parrish') {
+    return require('./aio-pinned-capture').serpPoint(require('./aio-gap-sweep').CITY_COORDS.Parrish).location_coordinate;
+  }
+  return `${kw.primary_city || 'Bradenton'},Florida,United States`;
+}
+
+// Most blank searches one run asks for a second time. Each is a paid lookup.
+const MAX_BLANK_RETRIES = 25;
+
 async function fetchKeywordSnapshot(kw) {
   if (dataforseo.configured) {
-    const location = `${kw.primary_city || 'Bradenton'},Florida,United States`;
+    const location = serpLocationFor(kw);
     const serpData = dataforseo.isPaymentRequired() ? null : await dataforseo.serpOrganic(kw.keyword, location);
     if (!serpData && dataforseo.isPaymentRequired()) return { skipped: 'payment_required' };
     const items = extractSerpResultItems(serpData);
@@ -563,28 +574,38 @@ class RankTracker {
     const keywords = await query;
     logger.info(`Rank tracker: checking ${keywords.length} keywords`);
 
-    let tracked = 0;
-
-    for (const kw of keywords) {
-      try {
-        const result = await this.checkKeyword(kw, today);
-        if (result?.skipped === 'payment_required') {
-          logger.warn('Rank tracker: stopping run — DataForSEO returned 402 Payment Required');
-          break;
-        }
-        if (result?.skipped || result?.wrote === false) continue;
-        tracked++;
-      } catch (err) {
-        logger.error(`Rank check failed for "${kw.keyword}": ${err.message}`);
-      }
-    }
+    const first = await this.checkPass(keywords, today);
+    // A search that came back blank is asked once more, after the rest.
+    const again = await this.checkPass(first.stopped ? [] : first.blank.slice(0, MAX_BLANK_RETRIES), today);
+    const tracked = first.tracked + again.tracked;
 
     // Always reconcile today's daily rank-drop alert from persisted snapshots
     // when keywords were processed (including all-reused retries after an alert failure).
     const alerts = keywords.length > 0 ? await refreshDailyRankDropAlert(today) : [];
 
-    logger.info(`Rank tracker: ${tracked} checked, ${alerts.length} alerts`);
+    logger.info(`Rank tracker: ${tracked} checked, ${first.blank.length} blank at first, ${alerts.length} alerts`);
     return { tracked, alerts };
+  }
+
+  // One pass over the keywords: how many stored a result, which came back blank, and whether credit ran out.
+  async checkPass(keywords, date) {
+    const pass = { tracked: 0, blank: [], stopped: false };
+    for (const kw of keywords) {
+      try {
+        const result = await this.checkKeyword(kw, date);
+        if (result?.skipped === 'payment_required') {
+          logger.warn('Rank tracker: stopping run — DataForSEO returned 402 Payment Required');
+          pass.stopped = true;
+          break;
+        }
+        if (result?.skipped === 'no_result') pass.blank.push(kw);
+        if (result?.skipped || result?.wrote === false) continue;
+        pass.tracked++;
+      } catch (err) {
+        logger.error(`Rank check failed for "${kw.keyword}": ${err.message}`);
+      }
+    }
+    return pass;
   }
 
   async checkKeyword(kw, date) {

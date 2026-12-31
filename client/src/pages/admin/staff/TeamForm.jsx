@@ -2,7 +2,7 @@
 import { useId, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import AddressAutocomplete from "../../../components/AddressAutocomplete";
-import { Button, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, UiSurface, cn, inputStyles } from "../../../components/ui";
+import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, SwitchRow, UiSurface, cn, inputStyles } from "../../../components/ui";
 import { TECH_LINE_NUMBERS } from "../../../constants/techLines";
 import { adminFetch, errMessage } from "./staffShared";
 
@@ -75,6 +75,7 @@ const WORK_DAY_OPTIONS = [
 ];
 
 const HALF = "col-span-2 sm:col-span-1";
+const PAIR = "col-span-1 min-w-0";
 const WIDE = "col-span-2";
 const GROUP = "col-span-2 m-0 grid min-w-0 gap-2 border-0 p-0";
 const CHIP = "inline-flex min-h-[44px] min-w-0 flex-1 items-center justify-center rounded-sm border-hairline px-1 text-ui-body font-medium u-focus-ring";
@@ -295,7 +296,7 @@ function ContactFields({ form, set, gates, editingId, editingTech }) {
       {gates.googleSigninEnabled && (
         <Field label="Google sign-in" help={googleHint(editingTech)} className={HALF}><Input type="email" value={form.googleEmail} onChange={set("googleEmail")} /></Field>
       )}
-      <Field label="Employment" className={HALF}>
+      <Field label="Employment" className={PAIR}>
         <Select value={form.employmentStatus} onChange={set("employmentStatus")}>
           <option value="active">Active</option>
           <option value="prospective">Prospective</option>
@@ -304,7 +305,7 @@ function ContactFields({ form, set, gates, editingId, editingTech }) {
       </Field>
       {/* The Waves line this person answers on. One line each: the server refuses a line another person holds.
           Texts to it reach the person and the office; calls ring the person's cell first. */}
-      <Field label="Tech line" className={HALF}>
+      <Field label="Tech line" className={PAIR}>
         <Select value={form.twilioNumber} onChange={set("twilioNumber")}>
           <option value="">None</option>
           {TECH_LINE_NUMBERS.map((n) => <option key={n.number} value={n.number}>{n.formatted} · {n.label}</option>)}
@@ -329,10 +330,10 @@ function StartPointFields({ form, setForm }) {
   const type = (val) => setForm((f) => ({ ...f, startText: val, startPoint: f.startPoint && f.startPoint.address === val ? f.startPoint : null }));
   return (
     <>
-      <Field label="Supply store" className={HALF}>
+      <Field label="Supply store" className={PAIR}>
         <Input value={form.supplyStore ?? ""} maxLength={120} onChange={(e) => setForm((f) => ({ ...f, supplyStore: e.target.value }))} />
       </Field>
-      <Field label="Starts the day from" className={HALF}>
+      <Field label="Starts the day from" className={PAIR}>
         <Select value={form.startMode} onChange={(e) => setForm((f) => ({ ...f, startMode: e.target.value }))}>
           <option value="office">Office</option>
           <option value="home">Home address</option>
@@ -407,17 +408,17 @@ function ScheduleFields({ form, setForm, gates, isAdmin }) {
 // new technician starts off and the create route does not take it. Auto-flip off: EXIT events skip the en-route flip.
 // Buying (owner 2026-12-26): on, their Order in the cart buys inside the limits with no office tap. Only the owner login is told the setting, so only it has the box.
 function SwitchFields({ form, setForm, editingId }) {
-  const check = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.checked }));
+  const row = (key, label) => <SwitchRow label={label} checked={form[key] === true} onChange={(on) => setForm((f) => ({ ...f, [key]: on }))} />;
   return (
-    <div className={cn(WIDE, "grid justify-items-start gap-1")}>
-      <Checkbox label="Can be assigned field work" checked={form.fieldDispatchable === true} onChange={check("fieldDispatchable")} />
-      <Checkbox label="Can move visits" checked={form.canMoveVisits === true} onChange={check("canMoveVisits")} />
-      {editingId && <Checkbox label="Can create estimates" checked={form.canCreateEstimates === true} onChange={check("canCreateEstimates")} />}
-      {editingId && <Checkbox label="Can raise estimate prices" checked={form.canRaiseEstimatePrices === true} onChange={check("canRaiseEstimatePrices")} />}
-      {editingId && <Checkbox label="Can handle billing" checked={form.canManageBilling === true} onChange={check("canManageBilling")} />}
-      {editingId && <Checkbox label="Can use office messages" checked={form.canUseOfficeMessages === true} onChange={check("canUseOfficeMessages")} />}
-      {typeof form.canBuySupplies === "boolean" && <Checkbox label="Can buy supplies without approval" checked={form.canBuySupplies} onChange={check("canBuySupplies")} />}
-      <Checkbox label="Auto-flip to en route on exit" checked={form.autoFlipEnabled !== false} onChange={check("autoFlipEnabled")} />
+    <div className={WIDE}>
+      {row("fieldDispatchable", "Can be assigned field work")}
+      {row("canMoveVisits", "Can move visits")}
+      {editingId && row("canCreateEstimates", "Can create estimates")}
+      {editingId && row("canRaiseEstimatePrices", "Can raise estimate prices")}
+      {editingId && row("canManageBilling", "Can handle billing")}
+      {editingId && row("canUseOfficeMessages", "Can use office messages")}
+      {typeof form.canBuySupplies === "boolean" && row("canBuySupplies", "Can buy supplies without approval")}
+      <SwitchRow label="Auto-flip to en route on exit" checked={form.autoFlipEnabled !== false} onChange={(on) => setForm((f) => ({ ...f, autoFlipEnabled: on }))} />
     </div>
   );
 }
@@ -425,19 +426,19 @@ function SwitchFields({ form, setForm, editingId }) {
 function PayrollFields({ form, set, setForm }) {
   return (
     <>
-      <Field label="Pay rate ($/hr)" className={HALF}><Input type="number" step="0.25" min="0" value={form.payRate} onChange={set("payRate")} /></Field>
-      <Field label="Job title" className={HALF}><Input value={form.jobTitle} onChange={set("jobTitle")} /></Field>
-      <Field label="Employment type" className={HALF}>
+      <Field label="Pay rate ($/hr)" className={PAIR}><Input type="number" step="0.25" min="0" value={form.payRate} onChange={set("payRate")} /></Field>
+      <Field label="Job title" className={PAIR}><Input value={form.jobTitle} onChange={set("jobTitle")} /></Field>
+      <Field label="Employment type" className={PAIR}>
         <Select value={form.employmentType} onChange={set("employmentType")}>
           <option value="">Not set</option>
           <option value="w2">W-2</option>
           <option value="1099">1099</option>
         </Select>
       </Field>
-      <Field label="Hire date" className={HALF}><Input type="date" value={form.hireDate} onChange={set("hireDate")} /></Field>
+      <Field label="Hire date" className={PAIR}><Input type="date" value={form.hireDate} onChange={set("hireDate")} /></Field>
       <Field label="Address" className={WIDE}><Input value={form.address} onChange={set("address")} /></Field>
-      <Field label="Date of birth" className={HALF}><Input type="date" value={form.dob} onChange={set("dob")} /></Field>
-      <Field label="SSN (last 4)" className={HALF}>
+      <Field label="Date of birth" className={PAIR}><Input type="date" value={form.dob} onChange={set("dob")} /></Field>
+      <Field label="SSN (last 4)" className={PAIR}>
         <Input inputMode="numeric" maxLength={4} value={form.ssnLast4} onChange={(e) => setForm((f) => ({ ...f, ssnLast4: e.target.value.replace(/\D/g, "").slice(0, 4) }))} />
       </Field>
       <Field label="Emergency contact name" className={HALF}><Input value={form.emergencyContactName} onChange={set("emergencyContactName")} /></Field>
@@ -477,7 +478,7 @@ export function TechnicianFormDialog({ tech, techs, gates, isAdmin, onClose, onS
         onSaved();
         return;
       }
-      showToast([done.label, done.warning].filter(Boolean).join(" — "));
+      showToast([done.label, done.warning].filter(Boolean).join(". "));
       onSaved();
       onClose();
     } catch (e) {

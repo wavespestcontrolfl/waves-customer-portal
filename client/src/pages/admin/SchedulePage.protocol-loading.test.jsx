@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { AdminPortalShellContext } from "../../components/tech/fieldPortal";
+import { ProductWarningsProvider } from "../../components/ProductWarnings";
 import { ProtocolPanel } from "./SchedulePage";
 
 const service = {
@@ -44,6 +45,44 @@ beforeEach(() => {
   vi.stubGlobal("scrollTo", vi.fn());
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+describe("ProtocolPanel while the job card is read", () => {
+  const card = {
+    enabled: true, serviceId: service.id, serviceLine: "lawn", strip: { name: "Fixture account", program: "Lawn Care" },
+    products: [], addons: [], planBlocks: [], sprayCheck: { window: "not_today" }, tank: { calibrated: false, reason: "Fixture rig unavailable" },
+  };
+  const open = async (visit = service) => {
+    const wait = deferred();
+    fetch.mockImplementation((url) => (url.includes("/protocols/job-card/") ? wait.promise : reply(fixture(url))));
+    await act(async () => { render(<ProtocolPanel service={visit} onClose={() => {}} />); });
+    return (body, status) => act(async () => { wait.resolve(await reply(body, status)); });
+  };
+
+  it("has Ask and Diagnose in place, locked, so nothing under them moves when the card arrives", async () => {
+    const answer = await open();
+    const diagnose = screen.getByRole("button", { name: "Diagnose" });
+    const ask = screen.getByPlaceholderText("Ask about this stop");
+    expect(diagnose).toBeDisabled();
+    expect(ask).toBeDisabled();
+    await answer(card);
+    expect(screen.getByRole("button", { name: "Diagnose" })).toBe(diagnose);
+    expect(screen.getByPlaceholderText("Ask about this stop")).toBe(ask);
+    expect(diagnose).toBeEnabled();
+    expect(ask).toBeEnabled();
+  });
+
+  it("has no Diagnose on a visit whose card will have none", async () => {
+    await open({ ...service, serviceType: "Mosquito Control" });
+    expect(screen.queryByRole("button", { name: "Diagnose" })).toBeNull();
+  });
+
+  it("takes both away when the card cannot be read", async () => {
+    const answer = await open();
+    await answer({ error: "x" }, 503);
+    expect(screen.queryByRole("button", { name: "Diagnose" })).toBeNull();
+    expect(screen.queryByPlaceholderText("Ask about this stop")).toBeNull();
+  });
+});
 
 describe("ProtocolPanel mix previews", () => {
   it("uses the server-selected procedure when enabled and shows its steps in place without the annual calendar", async () => {
@@ -90,7 +129,7 @@ describe("ProtocolPanel mix previews", () => {
     expect(premium.getByText("90 fl oz")).toBeVisible();
     expect(premium.getByText("180 fl oz/tank")).toBeVisible();
     // Previewing does not select products or submit applications.
-    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
     expect(fetch.mock.calls.every(([, options]) => !options.method || options.method === "GET")).toBe(true);
   });
 
@@ -404,6 +443,21 @@ describe("Job card Tank section rigs", () => {
     sprayCheck: { window: "not_today" }, tank: { calibrated: true, source: "rig", rigs },
   };
   const mixCalls = () => fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("/job-card/mix"));
+
+  it.each([["bahia", "Celsius WG", 1], ["bahia", "Certainty", 0], ["st_augustine", "Celsius WG", 0]])("on a %s lawn, a search for %s says it stays off Bahia beside the amount: %s", async (grassType, name, times) => {
+    fetch.mockImplementation((url) => {
+      const { pathname } = new URL(url, "http://localhost");
+      if (pathname.endsWith("/protocols/job-card/products")) return reply({ products: [{ id: "p1", name, category: "herbicide" }] });
+      if (pathname.endsWith("/protocols/job-card/mix")) return reply({ enabled: true, amount: 6.215, unit: "oz", gallons: 110, coversSqft: 55000 });
+      if (pathname.includes("/protocols/job-card/")) return reply({ ...card, serviceLine: "lawn", lawnGrass: { grassType } });
+      return reply(fixture(url));
+    });
+    await act(async () => { render(<ProductWarningsProvider value={false}><ProtocolPanel service={service} onClose={() => {}} /></ProductWarningsProvider>); });
+    fireEvent.change(await tankSearch(), { target: { value: name } });
+    fireEvent.click(await screen.findByRole("button", { name }));
+    expect(await screen.findByText(/in 110 gal/)).toBeVisible();
+    expect(screen.queryAllByText("Not on Bahia. Use Three-Way for broadleaf weeds, Certainty for sedge.")).toHaveLength(times);
+  });
 
   it("lists every rig's gallons as its own section and doses a full tank of the picked rig", async () => {
     fetch.mockImplementation((url) => {

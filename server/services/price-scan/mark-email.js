@@ -5,7 +5,7 @@
 //   1. PROOF-OF-PRICE — an opportunity with no competitor source_url (the proof
 //      link Mark clicks to verify) is NEVER included. No proof = no ask.
 //   2. PER-UNIT pricing — every price is shown in the pack's OWN unit
-//      (oz / lb / gal / g), never total-only, so it's apples-to-apples. Savings
+//      (oz / lb / gal / g / each), never total-only, so it's apples-to-apples. Savings
 //      are computed on the normalized $/oz-equivalent basis (robust even when the
 //      two vendors list different pack units).
 //   3. DELIVERED pricing — per-unit prices and savings use price + shipping (see
@@ -17,7 +17,8 @@
 // No I/O: the wiring layer gathers the week's opportunities and hands them in;
 // the cron/send/recipient resolution lives elsewhere.
 
-const { parsePackSize, convertToOz } = require('../product-costing');
+const { parsePackSize } = require('../product-costing');
+const { packAmount, unitRate } = require('./extract');
 const { wrapServiceEmail, ctaButton, colors } = require('../email-template');
 const { shippingFor, shippingLabel, shippingProofText, normalizeShipping } = require('./shipping-rules');
 
@@ -35,7 +36,8 @@ function hasProof(competitor) {
 // "2.5 gal" $300 -> $120/gal. Multipack totals roll up (4 x 78 oz -> per oz of
 // 312 oz). Returns { value, unit } or null.
 function perPackUnit(price, quantity) {
-  const pack = parsePackSize(quantity);
+  const counted = packAmount(quantity)?.per === 'each';
+  const pack = counted ? { amount: packAmount(quantity).amount, unit: 'each' } : parsePackSize(quantity);
   const p = Number(price);
   if (!pack || !(pack.amount > 0) || !Number.isFinite(p) || p <= 0) return null;
   return { value: p / pack.amount, unit: pack.unit };
@@ -62,15 +64,6 @@ const landedOf = (side, shipping) => {
   return Number.isFinite(p) ? round(p + shipping.amount, 2) : NaN;
 };
 
-// $/oz-equivalent — the normalized comparison basis for savings.
-function perOzEquiv(price, quantity) {
-  const pack = parsePackSize(quantity);
-  const p = Number(price);
-  if (!pack || !Number.isFinite(p) || p <= 0) return null;
-  const oz = convertToOz(pack.amount, pack.unit);
-  return oz > 0 ? p / oz : null;
-}
-
 // parsePackSize normalizes some units to internal keys (e.g. "fl oz" -> "fl_oz").
 // Map them back to vendor-readable labels so the email never shows "$4.82/fl_oz".
 const UNIT_LABELS = { fl_oz: 'fl oz' };
@@ -89,9 +82,9 @@ function fmtPerUnit(pu) {
 function savingsPctOf(match) {
   const bShip = shippingOfSide(match.baseline, 'siteone.com');
   const cShip = shippingOfSide(match.competitor);
-  const base = perOzEquiv(landedOf(match.baseline, bShip), match.baseline && match.baseline.quantity);
-  const comp = perOzEquiv(landedOf(match.competitor, cShip), match.competitor && match.competitor.quantity);
-  if (base && comp && base > 0) return (base - comp) / base;
+  const base = unitRate(landedOf(match.baseline, bShip), match.baseline && match.baseline.quantity);
+  const comp = unitRate(landedOf(match.competitor, cShip), match.competitor && match.competitor.quantity);
+  if (base && comp) return base.per === comp.per ? (base.rate - comp.rate) / base.rate : null; // a piece is not an ounce
   return Number.isFinite(match.savingsPct) ? match.savingsPct : null;
 }
 
@@ -273,7 +266,6 @@ function renderText(lines, repName, opts) {
 module.exports = {
   composeMarkEmail,
   perPackUnit,
-  perOzEquiv,
   hasProof,
   esc,
   // exported for tests

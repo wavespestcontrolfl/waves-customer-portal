@@ -9,6 +9,7 @@
  */
 const logger = require('./logger');
 const { isCountCorrection, countTime } = require('./inventory-count-guard');
+const { allCountedAt, splitTrucks } = require('./truck-split');
 const { etDateString, etParts, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const { plural, groupOf } = require('./morning-ops-audit-list-checks');
 
@@ -35,6 +36,7 @@ async function mostUsed(conn, monday) {
       SELECT m.product_id, COALESCE(m.scheduled_service_id, sr.scheduled_service_id, m.service_record_id, m.id) AS visit
       FROM product_inventory_movements m LEFT JOIN service_records sr ON sr.id = m.service_record_id
       WHERE m.movement_type = 'usage' AND m.created_at >= ? AND m.created_at < ?
+        AND ${require('./inventory-operations').notUndoneSql('m')}
       UNION
       SELECT sp.product_id, COALESCE(sr.scheduled_service_id, sr.id)
       FROM service_products sp JOIN service_records sr ON sr.id = sp.service_record_id
@@ -85,12 +87,13 @@ const itemOf = (name, ids, title, detail) => ({
 });
 
 // Always open: it is asked for every morning until it is counted, not only the first time.
-function countItem(products, monday) {
+function countItem(products, monday, trucks) {
   const week = etDateString(monday);
   return { alwaysOpen: true, ...itemOf('shelf-count', products.map((product) => `${week}-${product.id}`),
     `Weekly shelf count: ${plural(products.length, 'product')} to count`,
     `${products.map((product) => `${product.name} (${plural(product.visits, 'visit')})`).join(', ')}. `
-      + `The most used in the ${USED_DAYS} days before Monday. Tell Ask Waves what is on the shelf ("Talak, 2 jugs. Merit, 40 ounces"), even when the number is already right`) };
+      + `The most used in the ${USED_DAYS} days before Monday. ${trucks ? 'Count each truck in Inventory'
+        : 'Tell Ask Waves what is on the shelf ("Talak, 2 jugs. Merit, 40 ounces")'}, even when the number is already right`) };
 }
 
 function gapItem(gaps, counted) {
@@ -106,12 +109,13 @@ async function checkShelfCount(conn, nowDate) {
   const gapSince = addETDays(nowDate, -GAP_DAYS);
   const products = await mostUsed(conn, monday);
   const counts = await countsSince(conn, monday < gapSince ? monday : gapSince);
-  const countedThisWeek = new Set(counts.filter((row) => countTime(row) >= monday).map((row) => row.product_id));
-  const toCount = products.filter((product) => !countedThisWeek.has(product.id));
+  // With two trucks, once every truck is counted.
+  const countedAt = new Map(await Promise.all(products.map(async ({ id }) => [id, await allCountedAt(id, conn)])));
+  const toCount = products.filter(({ id }) => !(countedAt.get(id) >= monday));
   const counted = gapsOf(counts.filter((row) => countTime(row) >= gapSince));
   const gaps = counted.filter(isFarOff);
   logger.info(`[shelf-count] ${JSON.stringify({ to_count: toCount.length, counted: counted.length, far_off: gaps.length })}`);
-  return { items: [...(toCount.length ? [countItem(toCount, monday)] : []), ...(gaps.length ? [gapItem(gaps, counted.length)] : [])] };
+  return { items: [...(toCount.length ? [countItem(toCount, monday, await splitTrucks(conn))] : []), ...(gaps.length ? [gapItem(gaps, counted.length)] : [])] };
 }
 
 module.exports = { checkShelfCount };

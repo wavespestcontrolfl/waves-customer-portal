@@ -5,7 +5,7 @@
 // file pulls in nothing). Add a host here when onboarding a new Shopify store.
 const SHOPIFY_HOSTS = [
   'chemicalwarehouse.com', 'seedworldusa.com', 'seedbarn.com', 'gciturfacademy.com', 'intermountainturf.com',
-  'golfcourselawn.store', 'gemplers.com',
+  'golfcourselawn.store', 'gemplers.com', 'mypestwarehouse.com',
 ];
 
 // True iff `hostname` is an approved storefront host or one of its subdomains. Exact match

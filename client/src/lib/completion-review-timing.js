@@ -264,8 +264,8 @@ export const COMPLAINT_ON_SITE_REASON = "complaint_on_site";
 export const ALREADY_LEFT_REVIEW_REASON = "already_left_review";
 export const FIRST_ASK_OPT_OUT_REASONS = [COMPLAINT_ON_SITE_REASON, ALREADY_LEFT_REVIEW_REASON];
 export const FIRST_ASK_OPT_OUT_PROMPT = "Turn off the first review ask? This customer was never asked for a review. The only reason to skip it is: Complaint on site.";
-export const ALREADY_LEFT_REVIEW_PROMPT = "Turn off the first review ask? This customer was never asked for a review. Did they already leave a Google review? OK marks them as reviewed, and they get no more review texts. Cancel shows the other reason.";
-export const COMPLAINT_ON_SITE_PROMPT = "Turn it off for a complaint on site? OK turns it off for this visit. Cancel keeps the first review ask on.";
+export const ALREADY_LEFT_REVIEW_PROMPT = "Turn off the first review ask? This customer was never asked for a review. Did they already leave a Google review? If so, they get no more review texts.";
+export const COMPLAINT_ON_SITE_PROMPT = "Turn it off for a complaint on site? This is for this visit only.";
 
 // The client suppression reason for a customer marked as already reviewed (GATE_REVIEW_ALREADY_REVIEWED).
 export const ALREADY_REVIEWED_SUPPRESSION = "already_reviewed";
@@ -364,10 +364,11 @@ export const firstAskReasonsFrom = (preview) => {
 
 // The reason a tech confirms for turning a first ask off, or null to keep it on. With the second
 // reason on offer, "Already left a review" is asked first, then "Complaint on site".
+const TURN_OFF_LABELS = { confirmLabel: 'Turn off', cancelLabel: 'Keep on' };
 export function firstAskOptOutChoices(reasons) {
   return reasons.includes(ALREADY_LEFT_REVIEW_REASON)
-    ? [[ALREADY_LEFT_REVIEW_PROMPT, ALREADY_LEFT_REVIEW_REASON], [COMPLAINT_ON_SITE_PROMPT, COMPLAINT_ON_SITE_REASON]]
-    : [[FIRST_ASK_OPT_OUT_PROMPT, COMPLAINT_ON_SITE_REASON]];
+    ? [[ALREADY_LEFT_REVIEW_PROMPT, ALREADY_LEFT_REVIEW_REASON, { confirmLabel: 'Already reviewed', cancelLabel: 'No' }], [COMPLAINT_ON_SITE_PROMPT, COMPLAINT_ON_SITE_REASON, TURN_OFF_LABELS]]
+    : [[FIRST_ASK_OPT_OUT_PROMPT, COMPLAINT_ON_SITE_REASON, TURN_OFF_LABELS]];
 }
 
 export function pickFirstAskOptOutReason(reasons, confirm) {
@@ -375,8 +376,8 @@ export function pickFirstAskOptOutReason(reasons, confirm) {
 }
 
 export async function pickFirstAskOptOutReasonAsync(reasons, confirmAsync) {
-  for (const [message, reason] of firstAskOptOutChoices(reasons)) {
-    if (await confirmAsync(message)) return reason;
+  for (const [message, reason, labels] of firstAskOptOutChoices(reasons)) {
+    if (await confirmAsync(message, labels)) return reason;
   }
   return null;
 }

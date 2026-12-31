@@ -59,6 +59,12 @@ d('keeping the prices of the weekly check', () => {
     expect(Number(row.shipping_estimate)).toBe(0);
   }));
 
+  test('the other packs of a page are kept beside ours', () => seeded(async ({ trx, product, other, kept }) => {
+    const scan = { verified: [offer(other.id)], otherPacks: [offer(other.id, { quantity: '2.5 gal', price: 180 })] };
+    expect(await keepPrices([{ product: { product_id: product.id, name: 'Keep Test SC' }, scan }], { conn: trx, now: NOW })).toBe(2);
+    expect((await kept()).map((row) => [row.quantity, Number(row.price)])).toEqual([['78 oz', 50], ['2.5 gal', 180]]);
+  }));
+
   test('a guessed delivery cost is kept as unknown, not as a number', () => seeded(async ({ other, kept, run }) => {
     await run([offer(other.id, { shipping: { amount: 15, basis: 'estimated' } })]);
     const [row] = await kept();

@@ -110,7 +110,7 @@ function heldRowBody(body) {
 function hidePayerHoldsFromNonAdmin(query, req, messageTypeColumn = 'sms_log.message_type') {
   if (req && req.techRole === 'admin') return query;
   return query.where(function payerHoldFilter() {
-    this.whereNull(messageTypeColumn).orWhere(messageTypeColumn, '<>', MESSAGE_TYPE);
+    this.whereNull(messageTypeColumn).orWhereNotIn(messageTypeColumn, [MESSAGE_TYPE, 'payer_visit_notice']);
   });
 }
 

@@ -62,7 +62,7 @@ describe("ReconcileTab", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Discard session" }));
     const question = await screen.findByRole("dialog");
-    expect(question).toHaveTextContent("Every line ticked in this session goes back to unticked.");
+    expect(question).toHaveTextContent("Every line marked cleared in this session goes back to not cleared.");
     fireEvent.click(within(question).getByRole("button", { name: "Keep session" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(sent).toEqual([]);
@@ -190,7 +190,7 @@ describe("ReconcileTab", () => {
     expect(sent[0]).toMatchObject({ method: "PATCH", path: "/reconciliations/rec-1/lines", body: { lineIds: ["line-7"], cleared: true } });
   });
 
-  it("shows a finished statement's lines without actions or live boxes", async () => {
+  it("shows a finished statement's lines without actions or live switches", async () => {
     const line = { id: "line-7", entry_number: 7, entry_date: "2026-11-12", memo: "Sample deposit", debit_cents: 12500, credit_cents: 0, cleared: true };
     serveReconcile({
       sessions: [{ ...SESSION, status: "reconciled", difference_cents: 0 }],
@@ -199,10 +199,10 @@ describe("ReconcileTab", () => {
     render(<ReconcileTab />);
     fireEvent.click(await screen.findByRole("button", { name: /Operating Checking/ }));
 
-    const box = await screen.findByRole("checkbox", { name: "Mark entry #7 cleared" });
+    const mark = await screen.findByRole("switch", { name: "Mark entry #7 cleared" });
 
-    expect(box).toBeChecked();
-    expect(box).toBeDisabled();
+    expect(mark).toBeChecked();
+    expect(mark).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Finish" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Back" })).toBeEnabled();
   });

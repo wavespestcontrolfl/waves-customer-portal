@@ -1,10 +1,11 @@
 /**
- * A technician's own estimates, newest first (owner 2026-12-26): the ones they made from a walk-up quote and the ones they
- * made on a visit. Nobody else's (owner 2026-12-28), and no staff notes, costs or discounts.
+ * A technician's estimates, newest first (owner 2026-12-30): every estimate of a customer on their route, whoever made it,
+ * and the ones they made, on their route or not. No staff notes, costs or discounts.
  */
 const db = require('../models/db');
+const { technicianCustomerIdsSubquery } = require('./technician-visit-scope');
 
-const LIST_LIMIT = 50;
+const LIST_LIMIT = 200;
 const money = (value) => (Number(value) > 0 ? Math.round(Number(value) * 100) / 100 : null);
 // Once the customer has answered, or it ran out, there is nothing left to edit.
 const EDITABLE = new Set(['draft', 'sent', 'viewed', 'send_failed']);
@@ -15,8 +16,14 @@ function opens(row) {
   return isEstimateCustomerViewable(row) || adminDraftPreviewEligible(row, '1');
 }
 
-function estimateRow({ intake_expires_at: editUntil, ...row }, now) {
-  const editable = EDITABLE.has(row.status) && row.intake_id && new Date(editUntil) > now;
+// What Edit opens: the estimate itself for a customer on their route, else their own walk-up quote while it lasts.
+function editIdOf(row, now) {
+  if (!EDITABLE.has(row.status)) return null;
+  if (row.on_route) return `estimate-${row.id}`;
+  return row.intake_id && new Date(row.intake_expires_at) > now ? row.intake_id : null;
+}
+
+function estimateRow(row, now = new Date()) {
   return {
     id: row.id,
     name: [row.submitted_first_name, row.submitted_last_name].filter(Boolean).join(' ') || row.customer_name || null,
@@ -26,23 +33,34 @@ function estimateRow({ intake_expires_at: editUntil, ...row }, now) {
     sentAt: row.sent_at || null,
     acceptedAt: row.accepted_at || null,
     monthlyTotal: money(row.monthly_total),
-    oneTimeTotal: money(row.onetime_total),
-    token: row.intake_id && opens(row) ? row.token : null, // for Preview: only a walk-up estimate's page is open to its technician
-    editIntakeId: editable ? row.intake_id : null,
+    // The customer picks one or the other. The one-time price they see is not this total, so it is not shown.
+    oneTimeInstead: row.show_one_time_option === true,
+    oneTimeTotal: row.show_one_time_option ? null : money(row.onetime_total),
+    token: (row.intake_id || row.on_route) && opens(row) ? row.token : null, // for Preview
+    editIntakeId: editIdOf(row, now),
   };
 }
 
+// The estimates a technician's screens may name: not one put away by the office, a customer's own checkout in progress, or a
+// walk-up quote taken back. The estimate screen refuses those (tech-client-estimates.js). `alias` is the estimates table in `query`.
+const namedToTechnicians = (query, alias) => query.whereNull(`${alias}.archived_at`)
+  .whereRaw('??.source IS DISTINCT FROM ?', [alias, 'one_tap_purchase'])
+  .whereNotExists(db('tech_walkup_intakes').whereRaw('estimate_id = ??.id', [alias]).whereNotNull('revoked_at').select(db.raw('1')));
+
 async function listOwnEstimates(technicianId, { now = new Date() } = {}) {
-  const rows = await db('estimates as e')
+  const routeCustomers = () => db('customers').whereNull('deleted_at').whereIn('id', technicianCustomerIdsSubquery({ techRole: 'technician', technicianId }, db)).select('id');
+  const rows = await namedToTechnicians(db('estimates as e'), 'e')
     .leftJoin('tech_walkup_intakes as w', (join) => join.on('w.estimate_id', 'e.id').andOnVal('w.technician_id', technicianId).andOnNull('w.revoked_at'))
     .leftJoin('tech_estimates as t', (join) => join.on('t.estimate_id', 'e.id').andOnVal('t.technician_id', technicianId))
-    .whereNull('e.archived_at')
-    .where((own) => own.whereNotNull('w.id').orWhereNotNull('t.estimate_id'))
+    .where((own) => own.whereNotNull('w.id').orWhereNotNull('t.estimate_id').orWhereIn('e.customer_id', routeCustomers())
+      // Started on a visit. A walk-up quote is theirs through its intake, until that is revoked.
+      .orWhere((made) => made.where('e.created_by_technician_id', technicianId).whereNotExists(db('tech_walkup_intakes').whereRaw('estimate_id = e.id').select(db.raw('1')))))
     .orderBy('e.created_at', 'desc').limit(LIST_LIMIT)
-    .select('e.id', 'e.token', 'e.status', 'e.created_at', 'e.sent_at', 'e.accepted_at', 'e.monthly_total', 'e.onetime_total', 'e.address',
+    .select('e.id', 'e.token', 'e.status', 'e.created_at', 'e.sent_at', 'e.accepted_at', 'e.monthly_total', 'e.onetime_total', 'e.show_one_time_option', 'e.address',
       'e.customer_name', 'w.id as intake_id', 'w.expires_at as intake_expires_at', 'w.submitted_first_name', 'w.submitted_last_name', 'w.submitted_address', 'e.expires_at', 'e.archived_at',
+      db.raw('(e.customer_id IN (?)) as on_route', [routeCustomers()]),
       db.raw("jsonb_build_object('addressUnverified', e.estimate_data->'addressUnverified', 'estimatorEngine', e.estimate_data->'estimatorEngine') as estimate_data"));
   return rows.map((row) => estimateRow(row, now));
 }
 
-module.exports = { listOwnEstimates };
+module.exports = { listOwnEstimates, namedToTechnicians, estimateRow, opens };

@@ -32,6 +32,7 @@ function fixture(api, method, body) {
   ] };
   if (api === '/admin/pricing-config/margin-check') return { waveguardTier: 'gold', services: [{ service: 'pest', annual: 1200, estimatedCost: 300, materialCostSource: 'inventory_cost_per_unit', materialPerVisit: 2.5, afterDiscount: 1020, margin: 0.7 }] };
   if (api === '/admin/job-costs/margins') return realMargins;
+  if (api === '/admin/job-costs/margins/findings') return { findings: [] };
   if (api === '/admin/inventory/photos') return { photos: {} };
   if (api === '/admin/rate-review/batches') return { enabled: false };
   if (api === '/admin/pricing-config/lawn-brackets') return { tracks: { st_augustine: [
@@ -181,10 +182,9 @@ async function main() {
       ['history', '/admin/pricing-logic?service=history', (page) => page.getByText('Recent changes', { exact: true })],
       ['margins', '/admin/pricing-logic?section=margins', async (page) => {
         await page.getByRole('group', { name: 'Service margins' }).waitFor();
-        const lawn = page.getByRole('button', { name: /^Lawn/ });
+        const lawn = page.getByRole('button', { name: /^12-visit lawn/ });
         await lawn.click();
-        await page.getByRole('button', { name: /^December ?\d+ visits/ }).click();
-        await page.getByText('8 of 10 trips tracked').waitFor();
+        await page.getByText('October should keep the least, 37%').waitFor();
         return lawn;
       }],
     ]) {

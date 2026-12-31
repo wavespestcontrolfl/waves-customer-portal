@@ -20,6 +20,8 @@ jest.mock('../config/twilio-numbers', () => ({
   internalAlertCallerId: jest.fn(() => '+19412975749'),
   findByNumber: jest.fn((n) => (['+19412975749', '+19412972817', '+18559260203', '+19413529161', '+19415550188'].includes(n) ? { id: 'known' } : null)),
 }));
+const mockDb = jest.fn();
+jest.mock('../models/db', () => mockDb);
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 // The two robodialer classifiers are stubbed here (their SQL is pinned in
 // missed-call-spam-wave-postgres.test.js); everything else in the bell is real.
@@ -57,6 +59,14 @@ function call(extra = {}) {
     ...extra,
   };
 }
+
+test('a failure is logged by its code, never by the caller\'s number in the error text', async () => {
+  const logger = require('../services/logger');
+  logger.warn.mockClear();
+  mockDb.mockImplementationOnce(() => { throw Object.assign(new Error("The 'To' number +19415550100 is not valid"), { code: 21211 }); });
+  expect(await require('../services/missed-call-text-back').textBackIfMissed('CA123456')).toEqual({ outcome: 'error' });
+  expect(logger.warn).toHaveBeenCalledWith('[missed-call-text-back] failed for call 123456: 21211');
+});
 
 describe('gate', () => {
   test('is its own named gate', () => {

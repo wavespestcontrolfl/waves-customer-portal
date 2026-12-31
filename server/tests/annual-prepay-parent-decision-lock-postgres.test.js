@@ -38,6 +38,7 @@
 // annual_prepay_terms table (customer_id/term_start/term_end are its only
 // NOT NULL, no-default columns) — real rows, deleted via the customer's
 // ON DELETE CASCADE in afterEach.
+const { testPhone } = require('./helpers/test-phone');
 const SKIP = !process.env.REPAIR_TEST_DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 
@@ -100,7 +101,7 @@ postgres('parent-decision lock — real Postgres advisory-lock mechanics', () =>
     await db('customers').insert({
       id: customerId,
       first_name: 'Lock Test',
-      phone: `+1555${String(Date.now()).slice(-7)}${Math.floor(Math.random() * 10)}`,
+      phone: testPhone(),
     });
     let prepayInvoiceId = null;
     if (withInvoice) {

@@ -89,6 +89,7 @@ jest.mock('@anthropic-ai/sdk', () => jest.fn(() => ({
   messages: { create: (...args) => mockAnthropicCreate(...args) },
 })));
 jest.mock('../services/pnl-report', () => ({
+  ...jest.requireActual('../services/pnl-report'),
   paidRevenueForWindow: (...args) => mockPaidRevenueForWindow(...args),
   salesTaxCollectedForWindow: (...args) => mockSalesTaxCollectedForWindow(...args),
 }));

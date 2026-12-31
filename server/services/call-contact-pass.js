@@ -48,6 +48,7 @@ async function listenWithGoogle(audioBuffer, model) {
     customVocabulary: STT_HINTS,
     apiKey,
     timeoutMs: GOOGLE_TIMEOUT_MS,
+    laneId: 'contact_pass',
   });
   const { text, count } = scrubPansDetailed(heard.text);
   const unfinished = heard.status && heard.status !== 'completed' ? `status ${heard.status}` : null;
@@ -55,7 +56,7 @@ async function listenWithGoogle(audioBuffer, model) {
 }
 
 async function listenWithOpenAI(audioBuffer, model, transcribeOpenAI) {
-  const heard = await transcribeOpenAI(audioBuffer, { model, prompt: CONTACT_DICTATION_TRANSCRIPTION_PROMPT });
+  const heard = await transcribeOpenAI(audioBuffer, { model, prompt: CONTACT_DICTATION_TRANSCRIPTION_PROMPT, laneId: 'contact_pass' });
   if (!heard) return { text: '', panCount: 0, reason: 'no answer' };
   // transcribeWithOpenAI already scrubs and counts; a second scrub costs nothing and never misses.
   const { text, count } = scrubPansDetailed(heard.text);

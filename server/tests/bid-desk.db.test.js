@@ -31,6 +31,7 @@ const { randomUUID } = require('crypto');
 const migration = require('../models/migrations/20261022090000_bid_desk');
 const retryMigration = require('../models/migrations/20261022100000_bid_desk_alert_retry_and_cursor_index');
 const checklistMigration = require('../models/migrations/20261023130000_bid_desk_checklist');
+const draftMigration = require('../models/migrations/20261230020000_bid_drafts');
 const service = require('../services/bid-desk');
 const { raiseAdminAlert, composeAdminAlert } = require('../services/admin-alert-compose');
 const { raiseAdminAlertWithReopen } = require('../services/admin-alert-episodes');
@@ -110,7 +111,8 @@ describeDb('Bid Desk (PostgreSQL)', () => {
   };
 
   test('the migrations are reversible', async () => {
-    // The checklist table references bid_opportunities, so it goes first and comes back last.
+    // The draft and checklist tables reference bid_opportunities, so they go first and come back last.
+    await draftMigration.down(mockPg);
     await checklistMigration.down(mockPg);
     await retryMigration.down(mockPg);
     expect(await mockPg.schema.hasColumn('bid_opportunity_emails', 'alert_kind')).toBe(false);
@@ -119,12 +121,35 @@ describeDb('Bid Desk (PostgreSQL)', () => {
     await migration.up(mockPg);
     await retryMigration.up(mockPg);
     await checklistMigration.up(mockPg);
+    await draftMigration.up(mockPg);
     expect(await mockPg.schema.hasTable('bid_opportunities')).toBe(true);
     expect(await mockPg.schema.hasColumn('bid_opportunity_emails', 'alert_kind')).toBe(true);
     await expect(mockPg('bid_opportunities').insert({ source: 'carrier_pigeon' })).rejects.toThrow(/source_check/);
   });
 
   describe('filing', () => {
+    test('a city\'s addenda and reminder, each in its own thread, join the one open bid by its number', async () => {
+      const cityMail = (over) => storeEmail({
+        from_address: 'buyer@samplecity.gov', from_name: 'City Buyer', subject: 'PR31-04 Mole Cricket Application',
+        body_text: 'Attached you will find a Request for Quotes for Mole Cricket Application (PR31-04).',
+        authentication_results: 'mx.google.com; dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=samplecity.gov', ...over,
+      });
+      const first = await service.ingestEmail(await cityMail());
+      expect(first).toMatchObject({ created: true, kind: 'invite' });
+      for (const [subject, kind] of [['Reminder: PR31-04 Mole Cricket Application', 'reminder'], ['Addendum #1 - PR31-04 Mole Cricket Application', 'addendum']]) {
+        expect(await service.ingestEmail(await cityMail({ subject }))).toMatchObject({ created: false, bidId: first.bidId, kind });
+      }
+      // One that asks for nothing still joins, and one for a number we never filed is not a bid.
+      const plain = { body_text: 'Responses are due tomorrow at 2 p.m.' };
+      expect(await service.ingestEmail(await cityMail({ ...plain, subject: 'Reminder: PR31-04 Mole Cricket Application' }))).toMatchObject({ created: false, bidId: first.bidId, kind: 'reminder' });
+      expect(await service.ingestEmail(await cityMail({ ...plain, subject: 'Reminder: PR31-99 Mole Cricket Application' }))).toEqual({ skipped: 'not_bid' });
+      expect(await links(first.bidId)).toHaveLength(4);
+      expect(await bidRow(first.bidId)).toMatchObject({ solicitation_number: 'PR 31-04', source: 'gov_email', due_at: null });
+      expect(await service.ingestEmail(await cityMail({ subject: 'PR31-05 Turf Fertilization' }))).toMatchObject({ created: true });
+      const forged = await cityMail({ subject: 'Addendum #2 - PR31-04 Mole Cricket Application', authentication_results: 'mx.google.com; dmarc=fail header.from=samplecity.gov' });
+      expect((await service.ingestEmail(forged)).bidId).not.toBe(first.bidId);
+    });
+
     test('a template invite files one bid with its fields, a confirmed date and the line it came from', async () => {
       const email = await storeEmail();
       const out = await service.ingestEmail(email);
@@ -1073,6 +1098,96 @@ describeDb('Bid Desk (PostgreSQL)', () => {
       expect(raiseAdminAlert).not.toHaveBeenCalled();
       expect(await service.markEmailAsBid(email.id)).toEqual({ bidId: out.bidId, created: false, alreadyFiled: true });
       expect(await service.markEmailAsBid(randomUUID())).toEqual({ error: 'email_not_found' });
+    });
+  });
+
+  describe('a notice whose title does not name our work', () => {
+    const notice = (title) => storeEmail({
+      from_address: 'procurement-notifications@opengov.com', from_name: 'OpenGov Procurement', subject: `Sample County has invited you to: ${title}`,
+      body_text: `Sample County has invited you to the following opportunity:\n${title}\nView Opportunity`,
+      authentication_results: 'mx.google.com; dkim=pass header.i=@opengov.com; spf=pass smtp.mailfrom=opengov.com; dmarc=pass header.from=opengov.com',
+    });
+    test('is listed as Check with no alert, and closes itself after 14 days', async () => {
+      const { bidId, created } = await service.ingestEmail(await notice('Facility Maintenance Services'));
+      expect(created).toBe(true);
+      expect(await mockPg('bid_opportunities').where({ id: bidId }).first()).toMatchObject({ trade_unclear: true, status: 'new', source: 'gov_email', project_title: 'Facility Maintenance Services' });
+      expect((await mockPg('bid_opportunity_emails').where({ bid_id: bidId }).first()).alert_kind).toBeNull();
+      expect(raiseAdminAlert).not.toHaveBeenCalled();
+      await mockPg('bid_opportunities').where({ id: bidId }).update({ created_at: new Date(NOW.getTime() - 15 * DAY) });
+      await service.closeLapsedBids({ now: NOW });
+      expect(await mockPg('bid_opportunities').where({ id: bidId }).first()).toMatchObject({ status: 'no_bid', decision_note: 'Closed by itself: 14 days passed with no decision.' });
+    });
+    test('an addendum and the date reminders stay silent until it is marked Bid', async () => {
+      const first = await notice('Facility Maintenance Services');
+      const { bidId } = await service.ingestEmail(first);
+      const addendum = () => storeEmail({ from_address: 'procurement@fixture-county.example', subject: 'Addendum 1: Facility Maintenance Services', body_text: 'Addendum 1. Bid Due: October 3, 2026', gmail_thread_id: first.gmail_thread_id });
+      const rung = () => raiseAdminAlert.mock.calls.length + raiseAdminAlertWithReopen.mock.calls.length;
+      await mockPg('bid_opportunities').where({ id: bidId }).update({ due_at: new Date(NOW.getTime() + 2 * DAY), due_confirmed: true, questions_due_at: new Date(NOW.getTime() + DAY) });
+      await service.sendDueReminders({ now: NOW });
+      expect(rung()).toBe(0);
+      await service.sendDateReminders({ now: NOW });
+      expect(rung()).toBe(0);
+      expect((await service.ingestEmail(await addendum())).bidId).toBe(bidId);
+      expect(rung()).toBe(0);
+      await mockPg('bid_opportunities').where({ id: bidId }).update({ status: 'bid', needs_date_confirmation: false });
+      await service.ingestEmail(await addendum());
+      expect(rung()).toBe(1);
+    });
+    test('a date change from the same site rings once the bid is marked Bid, though its title still names no trade', async () => {
+      const first = await notice('Facility Maintenance Services');
+      const { bidId } = await service.ingestEmail(first);
+      const change = async () => {
+        const email = await notice('Facility Maintenance Services');
+        await mockPg('emails').where({ id: email.id }).update({ subject: 'Date change: Facility Maintenance Services', gmail_thread_id: first.gmail_thread_id });
+        return service.ingestEmail(await mockPg('emails').where({ id: email.id }).first());
+      };
+      const rung = () => raiseAdminAlert.mock.calls.length + raiseAdminAlertWithReopen.mock.calls.length;
+      expect(await change()).toMatchObject({ bidId, created: false, kind: 'addendum' });
+      expect(rung()).toBe(0);
+      await mockPg('bid_opportunities').where({ id: bidId }).update({ status: 'bid', needs_date_confirmation: false });
+      expect((await change()).bidId).toBe(bidId);
+      expect(rung()).toBe(1);
+    });
+    test('is left out when it plainly names another trade, and in old mail', async () => {
+      expect(await service.ingestEmail(await notice('Roofing Replacement'))).toEqual({ skipped: 'outside_trade' });
+      expect(await service.ingestEmail(await notice('Facility Maintenance Services'), { historical: true })).toEqual({ skipped: 'outside_trade' });
+    });
+    test('a title that names our work rings as before', async () => {
+      const { bidId } = await service.ingestEmail(await notice('Pest Control Services'));
+      expect((await mockPg('bid_opportunities').where({ id: bidId }).first()).trade_unclear).toBe(false);
+      expect(raiseAdminAlert).toHaveBeenCalled();
+    });
+  });
+
+  describe('the bid sites', () => {
+    const sites = async () => Object.fromEntries((await (await fetch(`${baseUrl}/api/admin/bid-desk/sites`)).json()).sites.map((site) => [site.key, site]));
+    test('mail from a site means we are signed up; a county office counts only its purchasing mail', async () => {
+      await mockPg('emails').whereRaw("from_address ~* '(opengov|demandstar|charlottecountyfl|punta|beaconbid)'").update({ from_address: 'other@fixture.example' });
+      const ago = (days) => new Date(Date.now() - days * DAY);
+      await storeEmail({ from_address: 'OpenGov <notify@opengov.com>', subject: 'Welcome', received_at: ago(3) });
+      await storeEmail({ from_address: 'support@demandstar.com', subject: 'Welcome', received_at: ago(120) });
+      await storeEmail({ from_address: 'permits@charlottecountyfl.gov', subject: 'Your permit', received_at: ago(3) });
+      await storeEmail({ from_address: 'someone@notopengov.example', subject: 'Beacon Bid', received_at: ago(1) });
+      const before = await sites();
+      expect(before.opengov).toMatchObject({ signedUp: true, quiet: false, name: 'OpenGov', logo: '/brands/opengov.png' });
+      expect(before.openbids).toMatchObject({ signedUp: true, quiet: true });
+      expect([before.charlotte.signedUp, before.beacon.signedUp, before.punta_gorda.signedUp]).toEqual([false, false, false]);
+      await storeEmail({ from_address: 'permits@charlottecountyfl.gov', subject: 'Vendor registration received', received_at: ago(2) });
+      expect((await sites()).charlotte.signedUp).toBe(true);
+    });
+    test('Bonfire and Punta Gorda count when they write from the bid systems they use', async () => {
+      await mockPg('emails').whereRaw("from_address ~* '(bonfirehub|eunasolutions|ionwave|punta)'").update({ from_address: 'other@fixture.example' });
+      await storeEmail({ from_address: 'support.openbids@eunasolutions.com', subject: 'Your bids', received_at: new Date() });
+      const before = await sites();
+      expect([before.bonfire.signedUp, before.punta_gorda.signedUp]).toEqual([false, false]);
+      await storeEmail({ from_address: 'support.procurement@eunasolutions.com', subject: 'Welcome', received_at: new Date() });
+      await storeEmail({ from_address: 'notify@customer.ionwave.net', subject: 'Welcome', received_at: new Date() });
+      const after = await sites();
+      expect([after.bonfire.signedUp, after.punta_gorda.signedUp]).toEqual([true, true]);
+    });
+    test('every site has its logo file', () => {
+      const { SITES } = require('../services/bid-desk/sites');
+      for (const { logo } of SITES) expect(require('fs').existsSync(require('path').join(__dirname, '../../client/public/brands', logo))).toBe(true);
     });
   });
 

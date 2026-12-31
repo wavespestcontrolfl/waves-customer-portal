@@ -28,7 +28,7 @@
  *    page has continued the lead.
  * Outbound services (texts, email, alerts, the AI triage, the lead agent,
  * the property lookup's paid sources) are stubbed. The rows are this suite's own (synthetic names,
- * numbers in the unassigned area code 999) and are removed after. It refuses
+ * numbers no person has, from testPhone) and are removed after. It refuses
  * any database but a private QA one or CI's.
  */
 const mockTriage = jest.fn(async () => null);
@@ -60,6 +60,7 @@ jest.mock('../routes/property-lookup-v2', () => ({
 
 const express = require('express');
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;
@@ -121,9 +122,8 @@ maybeDescribe('quiz hand-off: the price page continues the lead an attach token 
     await quietly(db('customer_accounts').whereIn('id', customers.map((row) => row.account_id).filter(Boolean)).del());
   }, HOOK_MS);
 
-  // Area code 999 is unassigned; the exchange never starts with 0 or 1.
   const syntheticPhone = () => {
-    const phone = `999${200 + Math.floor(Math.random() * 800)}${String(Math.floor(Math.random() * 1e4)).padStart(4, '0')}`;
+    const phone = testPhone().slice(2);
     phones.push(phone);
     return phone;
   };
@@ -401,8 +401,7 @@ maybeDescribe('quiz hand-off: the price page continues the lead an attach token 
       mockTriage.mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
       const continued = quizSubmission();
       const atIntake = quizSubmission();
-      await post('/api/leads', continued);
-      await post('/api/leads', atIntake);
+      for (const body of [continued, atIntake]) expect(await post('/api/leads', body)).toMatchObject({ status: 200 });
       const [{ id: continuedId }] = await leadsOnPhone(continued.phone);
       const [{ id: intakeId }] = await leadsOnPhone(atIntake.phone);
       expect(answers).toHaveLength(2);

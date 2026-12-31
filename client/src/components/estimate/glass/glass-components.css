@@ -1,5 +1,5 @@
 /*
- * Glass component chrome (docs/design/estimate-glass-plan.md, PR C).
+ * Glass component chrome (docs/archive/estimate-glass-plan.md, PR C).
  * Everything is scoped under html[data-glass-theme] — nothing here renders
  * outside the glass theme (now unconditional), same contract as glass-theme.css.
  * Visual specs verbatim from the approved blueprint

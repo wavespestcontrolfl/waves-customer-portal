@@ -28,9 +28,33 @@ const STEP_CARDS = {
     attach: ({ procedures }) => require('./bee-wasp-card').attachBeeWaspCards(procedures),
     withCard: (sop) => require('./bee-wasp-card').withBeeWaspCard(sop),
   },
+  termiteInspection: {
+    attach: ({ procedures }) => require('./termite-inspection-card').attachTermiteInspectionCards(procedures),
+    withCard: (sop) => require('./termite-inspection-card').withTermiteInspectionCard(sop),
+  },
+  assessment: {
+    attach: ({ procedures }) => require('./assessment-card').attachAssessmentCards(procedures),
+    withCard: (sop) => require('./assessment-card').withAssessmentCard(sop),
+  },
+  wdo: {
+    attach: ({ procedures }) => require('./wdo-card').attachWdoCards(procedures),
+    withCard: (sop) => require('./wdo-card').withWdoCard(sop),
+  },
+  plugging: {
+    attach: ({ procedures }) => require('./lawn-job-cards').attachLawnJobCards(procedures, 'plugging'),
+    withCard: (sop) => require('./lawn-job-cards').withLawnJobCard(sop, 'plugging'),
+  },
+  soilTest: {
+    attach: ({ procedures }) => require('./lawn-job-cards').attachLawnJobCards(procedures, 'soilTest'),
+    withCard: (sop) => require('./lawn-job-cards').withLawnJobCard(sop, 'soilTest'),
+  },
   mosquito: {
     attach: ({ procedures }) => require('./mosquito-card').attachMosquitoCards(procedures),
     withCard: (sop, conn, visitId) => require('./mosquito-card').withMosquitoCard(sop, conn, visitId),
+  },
+  trenching: {
+    attach: ({ procedures, visitId, conn }) => require('./trenching-card').attachTrenchingCards(procedures, visitId, conn),
+    withCard: (sop, conn, visitId) => require('./trenching-card').withTrenchingCard(sop, conn, visitId),
   },
   foam: {
     attach: ({ procedures, visitId, conn }) => require('./termite-foam-card').attachFoamCards(procedures, visitId, conn),
@@ -55,6 +79,10 @@ const STEP_CARDS = {
   lawn: {
     attach: ({ entries, visitId, conn }) => require('./lawn-card').attachLawnCard(entries, visitId, conn),
     withCard: (sop, conn, visitId) => require('./lawn-card').withLawnCard(sop, conn, visitId),
+  },
+  rodentSeal: {
+    attach: ({ procedures, visitId, conn }) => require('./rodent-seal-card').attachSealCards(procedures, visitId, conn),
+    withCard: (sop, conn, visitId) => require('./rodent-seal-card').withSealCard(sop, conn, visitId),
   },
   baitStations: {
     attach: ({ procedures, visitId, conn }) => require('./termite-bait-card').attachBaitCards(procedures, visitId, conn),

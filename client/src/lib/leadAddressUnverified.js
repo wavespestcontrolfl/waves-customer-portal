@@ -116,5 +116,5 @@ export function leadAddressUnverifiedNotice(lead) {
   if (!flag) return null;
   const reason = flag.reason.trim().replace(/\s+/g, ' ');
   const sentence = /[.!?]$/.test(reason) ? reason : `${reason}.`;
-  return `Address unverified — ${sentence} Confirm the address on the callback before sending an estimate.`;
+  return `Address unverified. ${sentence} Confirm the address on the callback before sending an estimate.`;
 }

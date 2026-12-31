@@ -129,8 +129,8 @@ describe('LawnVisitReview', () => {
     expect(screen.getByText(/Inspect the patch edge and perform a float test/)).toBeInTheDocument();
     expect(screen.getByText('Photo 1, Photo 2')).toBeInTheDocument();
     expect(screen.getByText('Moderate confidence')).toBeInTheDocument();
-    expect(screen.getByRole('checkbox', { name: 'Keep Irregular browning along the driveway' })).toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'Keep Scattered broadleaf growth' })).not.toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Keep Irregular browning along the driveway' })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Keep Scattered broadleaf growth' })).not.toBeChecked();
 
     const rename = screen.getByLabelText('Finding label for Irregular browning along the driveway');
     expect(rename).toHaveValue('grub activity');
@@ -159,7 +159,7 @@ describe('LawnVisitReview', () => {
     }
     render(<Harness />);
 
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Keep Irregular browning along the driveway' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Keep Irregular browning along the driveway' }));
     fireEvent.change(screen.getByLabelText('Finding label for Irregular browning along the driveway'), { target: { value: '' } });
     fireEvent.change(screen.getByLabelText('Technician note for Irregular browning along the driveway'), { target: { value: '' } });
     fireEvent.change(screen.getByLabelText('Observation'), { target: { value: 'Technician wording' } });

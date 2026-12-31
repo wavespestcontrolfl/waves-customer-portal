@@ -24,7 +24,7 @@ import {
   ActionFeedback,
   Button,
   Card as UiCard,
-  Checkbox,
+  SwitchRow,
   Dialog,
   DialogBody,
   DialogFooter,
@@ -618,7 +618,7 @@ function GeoGridTab() {
                   key={i}
                   data-geo-grid-cell
                   title={
-                    p ? `(${p.latitude}, ${p.longitude}) — rank ${c.label}` : ""
+                    p ? `(${p.latitude}, ${p.longitude}): rank ${c.label}` : ""
                   }
                   style={{
                     background: c.bg,
@@ -668,7 +668,7 @@ function AnnotationChip({ ann }) {
   const color = CHIP_COLORS[ann.type] || "var(--text-secondary)";
   const verdict =
     ann.status === "accepted" ? " ✓" : ann.status === "rejected" ? " ✗" : "";
-  const title = `${ann.type.toLowerCase()} change on ${ann.date}${ann.count > 1 ? ` (×${ann.count})` : ""} — source: ${(ann.sources || []).join(", ")}${ann.status ? ` · experiment ${ann.status}` : ""}`;
+  const title = `${ann.type.toLowerCase()} change on ${ann.date}${ann.count > 1 ? ` (×${ann.count})` : ""} · source: ${(ann.sources || []).join(", ")}${ann.status ? ` · experiment ${ann.status}` : ""}`;
   return (
     <span
       title={title}
@@ -2220,7 +2220,7 @@ function LinkBuildingBoard({ canRun }) {
             className="[flex:1_1_220px]"
           />
           <Input
-            placeholder="Live URL — if link is already placed" aria-label="Live URL"
+            placeholder="Live URL, if link is already placed" aria-label="Live URL"
             value={form.live_url}
             onChange={(e) =>
               setForm({
@@ -2461,39 +2461,39 @@ const REVIEW_RESET_CODES = new Set([
 ]);
 const OUTREACH_CODE_MSG = {
   gate_off: "Outreach is switched off.",
-  gmail_not_connected: "Gmail isn't connected — authorize it first.",
-  rate_limited: "Daily send cap reached — try again later.",
+  gmail_not_connected: "Gmail isn't connected. Authorize it first.",
+  rate_limited: "Daily send cap reached. Try again later.",
   already_sent: "Already sent or in flight.",
   not_actionable: "Prospect is no longer open.",
   no_draft: "No draft to send.",
   invalid_recipient: "Recipient email is invalid.",
   incomplete_draft: "Draft is missing a subject or body.",
-  send_failed: "Send failed (ambiguous) — reconcile it below.",
-  finalize_failed: "Email sent but recording failed — reconcile manually.",
+  send_failed: "Send failed (ambiguous). Reconcile it below.",
+  finalize_failed: "Email sent but recording failed. Reconcile manually.",
   needs_reconcile: "This send is awaiting reconciliation.",
   not_reconcilable: "Nothing to reconcile.",
   send_in_flight: "A send is currently in flight.",
   not_found: "Prospect not found.",
   bad_outcome: "Invalid reconcile outcome.",
   not_authorized:
-    "Not authorized to send yet — the nightly authority bridge decides it, or the inputs changed since.",
+    "Not authorized to send yet. The nightly authority bridge decides it, or the inputs changed since.",
   customer_recipient:
-    "The recipient is a customer contact — outreach never goes to a customer. Re-draft to another address.",
+    "The recipient is a customer contact. Outreach never goes to a customer. Re-draft to another address.",
   recipient_review_required:
-    "The recipient shares a domain with a customer or lead contact — review the match and acknowledge it before sending.",
+    "The recipient shares a domain with a customer or lead contact. Review the match and acknowledge it before sending.",
   recipient_lookup_failed:
-    "The customer-recipient check failed — not sent. Try again.",
+    "The customer-recipient check failed, not sent. Try again.",
   inbox_in_flight:
-    "Another placement already has a conversation with this recipient — one conversation per inbox.",
+    "Another placement already has a conversation with this recipient. One conversation per inbox.",
   recipient_changed:
-    "The draft was re-addressed while you looked at it — reload and send again.",
+    "The draft was re-addressed while you looked at it. Reload and send again.",
   draft_changed:
-    "The draft changed while you looked at it — reload and read the current text before sending.",
-  draft_hash_required: "This card is stale — reload and send again.",
+    "The draft changed while you looked at it. Reload and read the current text before sending.",
+  draft_hash_required: "This card is stale. Reload and send again.",
   path_moved:
-    "The acquisition path changed since the draft — reload and draft again.",
+    "The acquisition path changed since the draft. Reload and draft again.",
   path_unlinked:
-    "Not linked to an acquisition path yet — the registry catch-up links it within the hour.",
+    "Not linked to an acquisition path yet. The registry catch-up links it within the hour.",
 };
 
 // §6.4 / §13 — what the owner sees before a send: the draft review (why it is
@@ -2510,26 +2510,23 @@ function RecipientReview({ review, acked, onAck, disabled }) {
     return (
       <div className="text-ui-body text-zinc-700">
         Recipient is a customer contact (
-        {review.matched.map((m) => m.source).join(", ")}) — outreach never goes
+        {review.matched.map((m) => m.source).join(", ")}). Outreach never goes
         to a customer.
       </div>
     );
   if (review.kind === "ambiguous") {
     return (
-      <label className="flex cursor-pointer items-start gap-1.5 text-ui-body text-zinc-700 has-[:disabled]:cursor-default">
-        <Checkbox
-          checked={Boolean(acked)}
-          disabled={disabled}
-          onChange={(e) => onAck(e.target.checked)}
-          className="mt-0.5"
-        />
-        <span>{`Shares a domain with ${review.matched.length} customer / lead contact${review.matched.length === 1 ? "" : "s"} (${[...new Set(review.matched.map((m) => m.source))].join(", ")}). I reviewed the match — this is a business inbox, not a customer.`}</span>
-      </label>
+      <SwitchRow
+        label={`Shares a domain with ${review.matched.length} customer / lead contact${review.matched.length === 1 ? "" : "s"} (${[...new Set(review.matched.map((m) => m.source))].join(", ")}). I reviewed the match. This is a business inbox, not a customer.`}
+        checked={acked}
+        disabled={disabled}
+        onChange={onAck}
+      />
     );
   }
   return (
     <div className="text-ui-body text-zinc-700">
-      Recipient check unavailable ({review.error || "lookup failed"}) — the send
+      Recipient check unavailable ({review.error || "lookup failed"}). The send
       re-runs it and fails closed.
     </div>
   );
@@ -2551,7 +2548,7 @@ function LegalAttestationLine({ p }) {
   if (!p.legal_attestation) return null;
   return (
     <div className="text-ui-body text-zinc-700">
-      Legal attestation{p.authority_level ? ` (${p.authority_level})` : ""} —
+      Legal attestation{p.authority_level ? ` (${p.authority_level})` : ""}:
       sending attests to the publisher's agreement:{" "}
       {p.legal_terms_url ? (
         <a
@@ -2563,7 +2560,7 @@ function LegalAttestationLine({ p }) {
           read the agreement
         </a>
       ) : (
-        "no agreement url in the evidence — re-investigate before sending"
+        "no agreement url in the evidence. Re-investigate before sending"
       )}
     </div>
   );
@@ -2655,7 +2652,7 @@ function OutreachApprovals({ canRun, onChange }) {
           : outcome === "skip"
             ? "Follow-up skipped."
             : r.retired
-              ? "Not sent — the placement moved on; the follow-up is retired."
+              ? "Not sent: the placement moved on; the follow-up is retired."
               : "Returned to drafts."
         : OUTREACH_CODE_MSG[r.code] || r.error || "Reconcile failed.",
     });
@@ -2674,8 +2671,8 @@ function OutreachApprovals({ canRun, onChange }) {
           style={{
             background: data.gateOn
               ? "var(--waves-tint-success-bg)"
-              : "var(--waves-tint-warn-bg)",
-            color: data.gateOn ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)",
+              : "transparent",
+            color: data.gateOn ? "var(--waves-ring-quality)" : "var(--text-secondary)",
           }}
           className="text-ui-body [padding:4px_10px] rounded-sm"
         >
@@ -2694,8 +2691,8 @@ function OutreachApprovals({ canRun, onChange }) {
       {msg && (
         <div
           style={{
-            border: `1px solid ${msg.ok ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)"}`,
-            color: msg.ok ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)",
+            border: `1px solid ${msg.ok ? "var(--waves-ring-quality)" : "var(--waves-ring-alert)"}`,
+            color: msg.ok ? "var(--waves-ring-quality)" : "var(--waves-ring-alert)",
           }}
           className="text-ui-body [padding:8px_12px] rounded-sm bg-white"
         >
@@ -3049,7 +3046,7 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
       const r = await adminPost(`/admin/backlink-agent/registry/${id}/acquire-anyway`, {});
       setRunResult({
         acquireAnyway: true,
-        text: `${r.domain}: waived ${(r.floors || []).map((f) => `${f.floor} ${f.value} vs ${f.threshold}`).join(", ")} — ${r.bridge?.gated ? "recorded; automatic link work is off, so the bridge decides it once that is on" : r.bridge?.skipped ? "recorded; the nightly bridge decides it" : r.summary_unavailable ? "recorded; the Owner queue below shows what now awaits your decision" : `${r.awaiting} step${r.awaiting === 1 ? "" : "s"} now await your decision in the Owner queue`}`,
+        text: `${r.domain}: waived ${(r.floors || []).map((f) => `${f.floor} ${f.value} vs ${f.threshold}`).join(", ")}. ${r.bridge?.gated ? "recorded; automatic link work is off, so the bridge decides it once that is on" : r.bridge?.skipped ? "recorded; the nightly bridge decides it" : r.summary_unavailable ? "recorded; the Owner queue below shows what now awaits your decision" : `${r.awaiting} step${r.awaiting === 1 ? "" : "s"} now await your decision in the Owner queue`}`,
       });
       if (onMutated) onMutated();
       else
@@ -3128,11 +3125,11 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
                 : runResult.dryRun
                   ? `Preview: ${runResult.selected} selected, up to ${runResult.wouldFetch ?? 0} fetches and ${runResult.wouldCall ?? 0} model calls`
                   : runResult.skipped === "lease_held"
-                    ? "Another investigator run already holds the lease — nothing new was started."
+                    ? "Another investigator run already holds the lease, nothing new was started."
                     : runResult.skipped === "probe_failed"
-                      ? "Could not check the investigator lease (database busy) — nothing was started; try again."
+                      ? "Could not check the investigator lease (database busy), nothing was started; try again."
                       : runResult.started
-                        ? "Investigator started in the background — runs are serialized; refresh the table to see results."
+                        ? "Investigator started in the background. Runs are serialized; refresh the table to see results."
                         : `Investigated ${runResult.investigated}/${runResult.selected}: ${runResult.qualified} qualified, ${runResult.watching} watching, ${runResult.notReproducible} not reproducible, ${runResult.pathsWritten} paths written${runResult.failed?.length ? `, ${runResult.failed.length} failed` : ""}${runResult.skipped ? " (skipped: run already in progress)" : ""}`}
         </div>
       )}
@@ -3286,7 +3283,7 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
                           )}
                           {detail.waiver && (
                             <div className="text-ui-body text-zinc-700">
-                              {`Floors waived by ${detail.waiver.approved_by} on ${formatETDate(detail.waiver.approved_at)}: ${(detail.waiver.overridden_floors || []).map((f) => `${f.floor} ${f.value} vs ${f.threshold}`).join(", ")}${detail.waiver.note ? ` — ${detail.waiver.note}` : ""}`}
+                              {`Floors waived by ${detail.waiver.approved_by} on ${formatETDate(detail.waiver.approved_at)}: ${(detail.waiver.overridden_floors || []).map((f) => `${f.floor} ${f.value} vs ${f.threshold}`).join(", ")}${detail.waiver.note ? `: ${detail.waiver.note}` : ""}`}
                             </div>
                           )}
                           <div>
@@ -3621,7 +3618,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
       clearLocalValue(setNotes, card.domain.id);
       setResult({
         tone: "var(--waves-ring-quality)",
-        text: `Approved ${DIMENSION_LABELS[row.dimension] || row.dimension} on ${card.domain.domain}${r.attached?.length > 1 ? ` (${r.attached.length} locations share the fee)` : ""} — ${bridgeNote(r.bridge)}`,
+        text: `Approved ${DIMENSION_LABELS[row.dimension] || row.dimension} on ${card.domain.domain}${r.attached?.length > 1 ? ` (${r.attached.length} locations share the fee)` : ""}. ${bridgeNote(r.bridge)}`,
       });
       await refresh();
     } catch (e) {
@@ -3641,7 +3638,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
       await adminFetch(`/admin/backlink-agent/prospects/${card.placement.id}/outreach/reconcile`, { method: "POST", body: { outcome: "skip", follow_up: true } });
       setResult({
         tone: "var(--text-secondary)",
-        text: `Skipped the follow-up on ${card.domain.domain} — the conversation settles without it`,
+        text: `Skipped the follow-up on ${card.domain.domain}. The conversation settles without it`,
       });
       await refresh();
     } catch (e) {
@@ -3914,7 +3911,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
                         ? "follow-up"
                         : null;
                     return (
-                      <span className="text-zinc-700 font-normal">{` · ${c.placement.status}${what ? ` — ${what}` : ""}`}</span>
+                      <span className="text-zinc-700 font-normal">{` · ${c.placement.status}${what ? `: ${what}` : ""}`}</span>
                     );
                   })()}
               </div>
@@ -3946,7 +3943,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
                   <span>
                     {p.merchant_binding
                       ? ` · pays ${p.merchant_binding.merchant_account_id || "?"} via ${p.merchant_binding.processor_host || "?"} at ${p.merchant_binding.checkout_origin || "?"}${p.merchant_binding.issuer_merchant_descriptor ? ` (${p.merchant_binding.issuer_merchant_descriptor})` : ""}`
-                      : " · no resolvable merchant — manual settlement only"}
+                      : " · no resolvable merchant: manual settlement only"}
                   </span>
                 )}
                 {p.legal_attestation && (
@@ -3969,7 +3966,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
                 {!p.on_best_path && (
                   <span className="text-zinc-700">
                     {" "}
-                    · not on the current best path — the nightly bridge rotates
+                    · not on the current best path. The nightly bridge rotates
                     it
                   </span>
                 )}
@@ -4160,7 +4157,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
                 <span className="text-ui-body text-ink-secondary">
                   {c.submission_ambiguity
                     ? "Recording a submission verdict does not reopen acquisition for this domain."
-                    : `Domain is ${String(c.domain.agent_state).replace(/_/g, " ")} — a sibling placement is approved or in flight; reject or watch it from the Link Building board`}
+                    : `Domain is ${String(c.domain.agent_state).replace(/_/g, " ")}. A sibling placement is approved or in flight; reject or watch it from the Link Building board`}
                 </span>
               )}
             </div>
@@ -4311,19 +4308,14 @@ function LinkPolicyPanel() {
     );
     if (spec.type === "boolean") {
       return (
-        <label key={name} className="block text-ui-body text-zinc-900">
-          {label}
-          <Checkbox
-            checked={value === true}
-            disabled={saving}
-            onChange={(e) =>
-              setDraft({
-                ...draft,
-                [name]: e.target.checked,
-              })
-            }
-          />
-        </label>
+        <SwitchRow
+          key={name}
+          label={label}
+          name={POLICY_LABELS[name] || name}
+          checked={value === true}
+          disabled={saving}
+          onChange={(on) => setDraft({ ...draft, [name]: on })}
+        />
       );
     }
     if (spec.type === "enum") {
@@ -4628,7 +4620,7 @@ function BacklinkAgentPanel() {
         <KpiCard
           label="Success rate"
           value={`${stats.successRate}%`}
-          color={stats.successRate >= 50 ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)"}
+          color={stats.successRate >= 50 ? "var(--waves-ring-quality)" : "var(--text-secondary)"}
         />{" "}
       </div>}
       {/* Controls */}
@@ -4725,13 +4717,7 @@ function BacklinkAgentPanel() {
           />{" "}
           <div className="flex justify-between items-center [gap:8px] flex-wrap">
             {" "}
-            <label className="text-ui-body text-ink-secondary flex items-center [gap:6px] [min-height:44px]">
-              <Checkbox
-                checked={intakeSeed}
-                onChange={(e) => setIntakeSeed(e.target.checked)}
-              />
-              Investigate first
-            </label>{" "}
+            <SwitchRow label="Investigate first" checked={intakeSeed} onChange={setIntakeSeed} />{" "}
             <div className="flex [gap:8px]">
               {" "}
               <Button
@@ -4932,9 +4918,9 @@ function BacklinkAgentPanel() {
                       background:
                         p.queue_status === "verified"
                           ? "var(--waves-tint-success-bg)"
-                          : "var(--waves-tint-warn-bg)",
+                          : "transparent",
                       color:
-                        p.queue_status === "verified" ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)",
+                        p.queue_status === "verified" ? "var(--waves-ring-quality)" : "var(--text-secondary)",
                     }}
                     className="text-ui-body font-medium [padding:2px_8px] rounded-sm"
                   >
@@ -5507,7 +5493,7 @@ function AnalyticsTab() {
     if (config?.missing?.length) return "Needs setup";
     return "Checking";
   };
-  const dmTone = (config) => (config?.configured ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)");
+  const dmTone = (config) => (config?.configured ? "var(--waves-ring-quality)" : "var(--text-secondary)");
   const dmMetric = (config, key) => fmt(config?.candidates?.[key] || 0);
   const dmResultText = dataManagerResult
     ? `${dataManagerResult.conversionType === "qualified_lead" ? "Qualified lead" : "Completed revenue"}: ${dataManagerResult.synced ? `${fmt(dataManagerResult.sent || 0)} event${Number(dataManagerResult.sent || 0) === 1 ? "" : "s"} validated` : dataManagerResult.error || "Validation failed"}`
@@ -6098,7 +6084,7 @@ function SiteAuditTab() {
                     {p.issue_count_warning > 0 && (
                       <span
                         style={{
-                          background: "var(--waves-tint-warn-bg)",
+                          background: "transparent",
                         }}
                         className="text-ui-body font-medium text-zinc-700 [padding:2px_6px] rounded-sm"
                       >

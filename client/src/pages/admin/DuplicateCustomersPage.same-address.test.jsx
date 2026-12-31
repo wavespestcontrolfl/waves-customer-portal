@@ -104,7 +104,7 @@ it("Merge on a same-address pair names the kind and reports where the phone went
   expect(path).toBe("/admin/customer-duplicates/merge");
   expect(JSON.parse(options.body)).toEqual({ winnerId: "sa-winner", loserId: "sa-loser", kind: "same_address" });
   expect(await screen.findByText(/number \(941\) 555-0102 is saved as a contact on the kept customer/)).toBeInTheDocument();
-  expect(screen.getByText(/held from automated texts — it has not agreed to receive them/)).toBeInTheDocument();
+  expect(screen.getByText(/held from automated texts: it has not agreed to receive them/)).toBeInTheDocument();
 });
 
 it("a merge with no free contact slot tells the office to add the number by hand", async () => {
@@ -112,7 +112,7 @@ it("a merge with no free contact slot tells the office to add the number by hand
   renderPage();
   const card = (await screen.findByText("Blake Sample")).closest("div.rounded-sm");
   await tapAndAnswer(card, "Merge into kept");
-  expect(await screen.findByText(/no free contact slot — add \(941\) 555-0102 to them manually/)).toBeInTheDocument();
+  expect(await screen.findByText(/no free contact slot\. Add \(941\) 555-0102 to them manually/)).toBeInTheDocument();
 });
 
 it("Not a duplicate on a same-address pair uses the existing dismiss endpoint with both ids", async () => {
@@ -231,7 +231,7 @@ it("a phone-less member says 'No phone on file' where the number would show, and
   renderPage();
   expect(await screen.findByText("No phone on file")).toBeInTheDocument();
   expect(screen.getByText("(941) 555-0101")).toBeInTheDocument();
-  expect(screen.getByText("Same address — a phone number is missing")).toBeInTheDocument();
+  expect(screen.getByText("Same address, a phone number is missing")).toBeInTheDocument();
   expect(screen.queryByText("Same address, different phone", { selector: "span.text-ui-body" })).toBeNull();
 });
 
@@ -244,7 +244,7 @@ it("both phone-less: both rows say so", async () => {
 
 it.each([
   ["both_usable", "carried", /with different phones\. All history moves to the kept customer\. Blake Sample’s phone number is saved as a contact on them\./, "winner", "usable", "usable"],
-  ["both_usable", "no_free_slot", /Blake Sample’s phone number will NOT be saved — add it by hand afterwards\./, "winner", "usable", "usable"],
+  ["both_usable", "no_free_slot", /Blake Sample’s phone number will NOT be saved\. Add it by hand afterwards\./, "winner", "usable", "usable"],
   ["both_usable", "already_on_winner", /Blake Sample’s number is already saved on the kept customer\./, "winner", "usable", "usable"],
   ["one_missing", "not_applicable", /Blake Sample has no phone number on file\. All history moves to the kept customer\. Blake Sample has no usable phone number on file, so no number is saved\./, "loser", "usable", "none"],
   ["one_missing", "carried", /Alex Example has no phone number on file\./, "winner", "none", "usable"],
@@ -290,5 +290,5 @@ it("a same-address pair that shares a phone (kept out of the phone list) says so
   expect(text).toMatch(/with the same phone number \(one record is not marked active/);
   expect(text).toMatch(/They already share a phone number, so there is no number to save\./);
   expect(text).not.toMatch(/different phones|saved as a contact|no usable phone/);
-  expect(await screen.findByText(/Merged — They already share a phone number/)).toBeInTheDocument();
+  expect(await screen.findByText(/Merged\. They already share a phone number/)).toBeInTheDocument();
 });

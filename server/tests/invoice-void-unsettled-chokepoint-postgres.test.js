@@ -15,6 +15,7 @@
 //   REPAIR_TEST_DATABASE_URL=postgresql://waves_user@localhost:5432/waves_test \
 //     ../node_modules/.bin/jest --runInBand --coverage=false invoice-void-unsettled-chokepoint-postgres.test.js
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const SKIP = !process.env.REPAIR_TEST_DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
@@ -60,7 +61,7 @@ postgres('voidInvoice({ requireUnsettled: true }) — real Postgres chokepoint',
     await db('customers').insert({
       id: customerId,
       first_name: 'Chokepoint Test',
-      phone: `+1555${String(Date.now()).slice(-7)}${Math.floor(Math.random() * 10)}`,
+      phone: testPhone(),
     });
     const invoiceId = randomUUID();
     await db('invoices').insert({

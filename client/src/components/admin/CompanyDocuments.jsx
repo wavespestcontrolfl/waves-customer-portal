@@ -20,6 +20,7 @@ const GROUPS = [
   ['Employee documents', ['hr', 'onboarding', 'offer_letter', 'policy', 'w4', 'i9'], ['policy', 'form'], true],
   [OTHER, [], [], false],
 ];
+const EMPTY = { Licenses: 'No licenses yet.', Insurance: 'No insurance files yet.', SOPs: 'No SOPs yet.', 'Employee documents': 'No employee documents yet.' };
 const groupOf = (index, value) => (GROUPS.find((group) => group[index].includes(value)) || [OTHER])[0];
 
 const uploadRow = (doc) => ({
@@ -84,7 +85,7 @@ function DocumentGroup({ title, rows, busy, onOpen }) {
       <h3 className="m-0 text-ui-label font-medium text-ink-secondary">{title}</h3>
       {rows.length
         ? <ul className="m-0 list-none divide-y divide-zinc-200 p-0">{rows.map((row) => <DocumentRow key={row.key} row={row} busy={busy} onOpen={onOpen} />)}</ul>
-        : <p className="m-0 py-2 text-ui-body text-ink-secondary">Nothing here yet.</p>}
+        : <p className="m-0 py-2 text-ui-body text-ink-secondary">{EMPTY[title]}</p>}
     </section>
   );
 }

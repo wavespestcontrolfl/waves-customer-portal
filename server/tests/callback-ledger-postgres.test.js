@@ -14,6 +14,7 @@ jest.mock('../services/notification-service', () => ({
 
 run('callback ledger on PostgreSQL', () => {
   const { randomUUID } = require('node:crypto');
+  const { testPhone } = require('./helpers/test-phone');
   const db = require('../models/db');
   let conn, trx, cards, gates, originalGates;
   const phone = '+15555550176';
@@ -99,8 +100,7 @@ run('callback ledger on PostgreSQL', () => {
     await trx('call_commitments').insert(backlog.map(({ callId, id }) => ({ id, call_log_id: callId, commitment_key: `fixture:${id}`,
       party: 'waves', kind: 'callback', status: 'open', source: 'human', description: 'Synthetic backlog',
       callback_due_at: null, created_at: older, updated_at: older })));
-    const customer = await trx('customers').first('id');
-    expect(customer).toBeTruthy();
+    const [customer] = await trx('customers').insert({ first_name: 'Ledger', phone: testPhone() }).returning('id');
     const mine = await seed({ callback_due_at: null });
     await trx('call_log').where({ id: mine.call_log_id }).update({ customer_id: customer.id });
     const [row] = await ledger.listOpenCommitments(trx, { customerId: customer.id, kind: 'callback', prepare: true });

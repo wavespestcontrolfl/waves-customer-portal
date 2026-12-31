@@ -53,7 +53,7 @@ describe.each(["legacy", "admin"])("MobileCardOnFileSheet collections hold (%s)"
     install(() => json({ error: "boom" }, 500));
     renderSheet();
     await screen.findByText("Visa 1111");
-    expect(await screen.findByText(/Couldn't check for a billing hold — reload before charging/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Couldn't check for a billing hold. Reload before charging/i)).toBeInTheDocument();
   });
 
   const chargeButton = () => screen.getByRole("button", { name: presentation === "admin" ? /Charge Visa 1111/i : /^Charge$/ });

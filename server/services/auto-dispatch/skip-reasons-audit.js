@@ -12,7 +12,7 @@ const NO_DATE_LEFT = 'no allowed day left near its original date';
 const STAFF_LOCK = 'staff locked it';
 const STATUS_TEXT = 'its status does not allow a move';
 const REASON_TEXT = {
-  OFFICE_SHARED_HOUR: 'the office put two customers in the same hour',
+  OFFICE_SHARED_HOUR: 'shares an hour with another customer, and a person placed at least one of them',
   CUSTOMER_ASKED_TIME: 'the customer asked for this time',
   WAVES_ASSESSMENT_FIXED: 'Waves Assessment',
   RECURRING_FIRST_VISIT: 'first visit of a plan',

@@ -192,7 +192,7 @@ describe('schema 1.28.0, normalizer, flat view, prompt, replay watch list', () =
   });
 
   test('prompt v30 carries the rule and allows both flags on a shared line that cannot get texts (codex r10 P1)', () => {
-    expect(PROMPT_VERSION).toBe('v39');
+    expect(PROMPT_VERSION).toBe('v40');
     const prompt = buildExtractionPrompt('', '', '');
     expect(prompt).toMatch(/- ani_cannot_text: set true whenever the caller says the line they are calling from cannot receive text messages/);
     expect(prompt).toMatch(/WITH or WITHOUT naming another number to text/);
@@ -418,7 +418,7 @@ describe('processor wiring (source pins; nothing automatic uses the dictated num
     expect(src).toMatch(/text_number_differs: "caller said the line they called from can't get texts/);
     expect(src).not.toContain('texts to the calling line resume');
     const client = fs.readFileSync(path.join(__dirname, '../../client/src/pages/admin/TriageInboxTabV2.jsx'), 'utf8');
-    expect(client).toContain('text_number_differs: "Caller\'s line can\'t get texts — fix the phones"');
+    expect(client).toContain('text_number_differs: "Caller\'s line can\'t get texts: fix the phones"');
     expect(client).toContain('livePhone: item.customer_phone');
     // in the shared tables, not parallel branches
     expect(client).toMatch(/const NO_VERDICT_REASONS = new Set\(\[[^\]]*"text_number_differs"/);

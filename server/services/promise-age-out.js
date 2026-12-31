@@ -1,7 +1,10 @@
 /**
  * Promise age-out (owner 2026-11-16, "do these": "an age-out rule. A promise from September still reads open").
  *
- * An open promise that nobody settled does not stay open forever. Once a night (scheduler.js, 1:44 AM ET) a
+ * Customers' promises only (owner 2026-12-30: "It also needs to be resolved"): what Waves promised stays on the list,
+ * overdue, until someone finishes it, moves it or says why it is not needed. Before that date the rule covered both.
+ *
+ * An open promise that a customer made and nobody settled does not stay open forever. Once a night (scheduler.js, 1:44 AM ET) a
  * promise is dismissed when all of these hold:
  *   - it is open and no person has touched it (human_state IS NULL). A promise the office confirmed, edited,
  *     claimed, snoozed or reopened is the office's and stays;
@@ -10,7 +13,7 @@
  *     (admin-alert-retention.js AGE_DAYS, owner 2026-10-26);
  *   - it is not a promised reschedule link (send_reschedule_link): that worker and its delivery ledger own it;
  *   - on a call, it is live work, not a row a later pass of the call stopped detecting (staleAiRowSql).
- * Call, text and email promises; Waves' promises and the customer's.
+ * Call, text and email promises.
  *
  * The promise is dismissed, never deleted and never marked kept: status 'dismissed', human_state stays NULL, and
  * fulfillment says why ({ kind: 'aged_out', basis, closed_by: 'promise_age_out', closed_at, run, days }). An open
@@ -68,16 +71,16 @@ const lastDateSql = (cc) => `GREATEST(${cc}.created_at, ${cc}.due_at, ${cc}.call
 
 // The whole rule, on a query over call_commitments named `cc` (the table name, or an alias). Every read and every
 // write goes through it. IS NOT TRUE: staleAiRowSql is NULL for a text or email promise (no call to compare with).
-function agedScope(query, cc, cutoff) {
+function agedScope(query, cc, { cutoff, party = 'customer' }) {
   const { staleAiRowSql } = require('./call-commitments');
-  return query.where(`${cc}.status`, 'open').whereNull(`${cc}.human_state`)
+  return query.where(`${cc}.status`, 'open').where(`${cc}.party`, party).whereNull(`${cc}.human_state`)
     .whereNotIn(`${cc}.kind`, WORKER_OWNED_KINDS)
     .whereRaw(`${lastDateSql(cc)} < ?`, [cutoff])
     .whereRaw(`(${staleAiRowSql(cc)}) IS NOT TRUE`);
 }
 
 // The dismissal every channel writes, on one promise. The marker keeps the proof the promise carried as `prior`.
-const dismiss = (conn, row, { cutoff, proof, now }) => agedScope(conn('call_commitments').where({ id: row.id }), 'call_commitments', cutoff).update({
+const dismiss = (conn, row, { cutoff, party, proof, now }) => agedScope(conn('call_commitments').where({ id: row.id }), 'call_commitments', { cutoff, party }).update({
   status: 'dismissed', fulfilled_at: null, updated_at: now,
   fulfillment: conn.raw("?::jsonb || CASE WHEN fulfillment IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('prior', fulfillment) END", [JSON.stringify(proof)]),
 });
@@ -86,7 +89,7 @@ const doneColumns = (trx, now) => require('./notification-service')._private.don
   by: DONE_BY, resolution: RESOLUTION, at: now, keepExisting: true, conn: trx,
 });
 
-// One closer per channel: (conn, row, { cutoff, proof, now }) -> 1 when the promise was dismissed, else 0.
+// One closer per channel: (conn, row, { cutoff, party, proof, now }) -> 1 when the promise was dismissed, else 0.
 const CLOSERS = {
   call: dismiss,
   text: (conn, row, rule) => conn.transaction(async (trx) => {
@@ -118,7 +121,7 @@ function count(counts, row) {
 }
 
 // One page of promises past the limit, in id order, after `afterId`.
-const agedPage = (conn, { cutoff, afterId, limit, scope }) => agedScope(conn('call_commitments as cc'), 'cc', cutoff)
+const agedPage = (conn, { cutoff, party, afterId, limit, scope }) => agedScope(conn('call_commitments as cc'), 'cc', { cutoff, party })
   .modify((q) => { if (afterId) q.where('cc.id', '>', afterId); })
   .modify((q) => { if (scope) scope(q); })
   .orderBy('cc.id').limit(limit)
@@ -127,9 +130,10 @@ const agedPage = (conn, { cutoff, afterId, limit, scope }) => agedScope(conn('ca
 /**
  * dryRun: reads only, and counts what a run would dismiss.
  * scope: narrows the read (a query over `cc`); the tests keep a run to their own fixtures with it.
+ * party: whose promises expire, the customers' by default. The tests recreate a run from before 2026-12-30, which took Waves' too, to undo it.
  * -> { runId, cutoff, dryRun, expired: counts, failed, complete }
  */
-async function runPromiseAgeOut({ now = new Date(), conn = db, dryRun = false, scope = null, batchSize = BATCH_SIZE, maxBatches = MAX_BATCHES } = {}) {
+async function runPromiseAgeOut({ now = new Date(), conn = db, dryRun = false, scope = null, party, batchSize = BATCH_SIZE, maxBatches = MAX_BATCHES } = {}) {
   const runId = now.toISOString();
   const cutoff = new Date(now.getTime() - AGE_OUT_DAYS * DAY_MS);
   const proof = { kind: AGED_OUT_KIND, basis: AGED_OUT_BASIS, closed_by: CLOSED_BY_AGE_OUT, closed_at: runId, run: runId, days: AGE_OUT_DAYS };
@@ -138,10 +142,10 @@ async function runPromiseAgeOut({ now = new Date(), conn = db, dryRun = false, s
   let afterId = null;
   let complete = false;
   for (let batch = 0; batch < maxBatches && !complete; batch += 1) {
-    const rows = await agedPage(conn, { cutoff, afterId, limit: batchSize, scope });
+    const rows = await agedPage(conn, { cutoff, party, afterId, limit: batchSize, scope });
     for (const row of rows) {
       try {
-        if (dryRun || await CLOSERS[channelOf(row)](conn, row, { cutoff, proof, now })) count(expired, row);
+        if (dryRun || await CLOSERS[channelOf(row)](conn, row, { cutoff, party, proof, now })) count(expired, row);
       } catch (err) {
         // The promise stays open and the next run takes it.
         failed += 1;

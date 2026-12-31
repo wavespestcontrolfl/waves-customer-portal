@@ -388,7 +388,7 @@ describe('source guards — booking hook and client defaults', () => {
     expect(getRoute.slice(0, 800)).toContain('technicianOwnsScheduledService(req, req.params.id)');
   });
 
-  test('the booking checkbox is OFF unless the server locks it on, and only the first created group carries the flag', () => {
+  test('the booking card choice is OFF unless the server locks it on, and only the first created group carries the flag', () => {
     expect(createModalSrc).toContain('const [sendCardLink, setSendCardLink] = useState(false);');
     expect(createModalSrc).toContain('const cardRequired = cardAnswer.required;');
     // The first-group rule now lives in the firstGroupSendFlags helper: pin the
@@ -402,8 +402,8 @@ describe('source guards — booking hook and client defaults', () => {
     );
     expect(createModalSrc).toContain('resultsCount: results.length,');
     expect(createModalSrc).toContain('saved: createdGroupKeysRef.current, last: group === groups.at(-1),');
-    // The checkbox must not render while the lane is dark (Codex #2921 P2).
+    // The choice must not render while the lane is dark (Codex #2921 P2).
     expect(createModalSrc).toContain("adminFetch(`/admin/schedule/card-request-availability?customerId=${");
-    expect(createModalSrc).toContain('{cardLinkAvailable && (');
+    expect(createModalSrc).toContain('{cardLinkAvailable && <CardChoice ');
   });
 });

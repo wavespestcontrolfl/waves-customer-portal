@@ -887,6 +887,14 @@ async function updateRule(id, patch = {}) {
   return write(db);
 }
 
+// A built-in rule is only turned off: ensureSeedRules writes a missing one back.
+async function deleteRule(id) {
+  const rule = await db('tax_ledger_rules').where({ id }).first('source');
+  if (!rule) throw httpError(404, 'rule not found');
+  if (rule.source === 'seed') throw httpError(409, 'This rule is built in. Turn it off instead.');
+  await db('tax_ledger_rules').where({ id }).del();
+}
+
 // The Always rule for an expense is written by create-expense (fromLedger +
 // always) once its claim succeeds, so a refused creation leaves no rule.
 function ownerRuleFor(row, decision, categoryId) {
@@ -980,5 +988,5 @@ module.exports = {
   KINDS, DECISIONS, OWNER_PRIORITY, VIEW_SQL, CLASSIFICATION_KEYS, INCOME_REASON, MAX_ENABLED_RULES, PASS_TIME_BUDGET_MS, LOOP_TIME_BUDGET_MS, PASS_CONCURRENCY, PASS_QUEUE, MATCH_HARD_CAP_MS, matchPage,
   NO_LIVE_CANDIDATES_SQL, MATCHER_EXAMINED_SQL, DECIDABLE_SQL, NO_MATCHER_FLAG_SQL, RULE_SNAPSHOT_SQL, NOT_DECIDED_SQL, NOT_DECIDED_OR_LATER_SQL, LATER_KEYS, ON_INCOME_SHELF_SQL, hasOpenDecision, assertPatternFast, probeStrings, PROBE_CONCURRENCY, PROBE_QUEUE, NO_RULE_MESSAGE, MAX_EXAMINE, hasLiveCandidates, matcherExamined, inboxBlock, ownerRuleFor, canonicalPattern,
   compilePattern, compileRules, matchRule, suggestionFor, patternFromDescription,
-  ensureSeedRules, loadRules, applyRules, applyRulesForPattern, applyAfterImport, listRules, createRule, updateRule, decide,
+  ensureSeedRules, loadRules, applyRules, applyRulesForPattern, applyAfterImport, listRules, createRule, updateRule, deleteRule, decide,
 };

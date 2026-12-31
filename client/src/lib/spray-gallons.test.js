@@ -25,6 +25,7 @@ describe('atSprayedGallons', () => {
   test('what Complete waits for', () => {
     expect(sprayAsk(row)).toBe('Pick how many gallons of Spray you sprayed.');
     expect(sprayAsk({ ...row, gallonRate: null })).toBe('Enter the amount for Spray.');
+    expect(sprayAsk({ ...row, ownMix: true })).toBe('Enter the amount for Spray.');
   });
 });
 

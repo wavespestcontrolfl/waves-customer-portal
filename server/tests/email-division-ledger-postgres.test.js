@@ -10,6 +10,7 @@
  * Self-skips without DATABASE_URL (run after `knex migrate:latest`).
  */
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 // The provider call is the only thing mocked: everything else — the
 // suppression classifier the eligibility check reuses included — is real.
@@ -47,7 +48,7 @@ describeOrSkip('email-division ledger (Postgres)', () => {
     await db('customers').insert({
       id: customerId,
       first_name: 'Synthetic', last_name: 'EmailDivision',
-      phone: `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}`,
+      phone: testPhone(),
       email: customerEmail,
       active: true,
       pipeline_stage: 'active_customer', // a live customer — broadcast/alert never go to a bare CRM lead
@@ -309,7 +310,7 @@ describeOrSkip('email-division ledger (Postgres)', () => {
   test('GitHub round P2: an idempotency key already used for another customer is refused, never returned as that customer\'s duplicate', async () => {
     const otherId = randomUUID();
     await db('customers').insert({
-      id: otherId, first_name: 'Synthetic', last_name: 'Other', phone: `+1941556${String(Math.floor(Math.random() * 9000) + 1000)}`,
+      id: otherId, first_name: 'Synthetic', last_name: 'Other', phone: testPhone(),
       email: `${otherId}@example.invalid`, active: true, pipeline_stage: 'active_customer',
     });
     await db('notification_prefs').insert({ customer_id: otherId, email_enabled: true, marketing_offers: true });

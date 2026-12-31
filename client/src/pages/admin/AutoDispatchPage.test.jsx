@@ -144,11 +144,11 @@ it("updates visit protection through the existing endpoint and reloads authorita
   mount();
   await screen.findByText("Original decision");
   fireEvent.click(screen.getByText("Decision details and visit controls"));
-  fireEvent.click(screen.getByRole("checkbox", { name: "Lock this visit from automation" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Lock this visit from automation" }));
   await waitFor(() => expect(adminFetch).toHaveBeenCalledWith("/admin/auto-dispatch/services/visit-1/lock", { method: "PATCH", body: '{"locked":true}' }));
   await screen.findByText("Original decision");
   fireEvent.click(screen.getByText("Decision details and visit controls"));
-  expect(screen.getByRole("checkbox", { name: "Lock this visit from automation" })).toBeChecked();
+  expect(screen.getByRole("switch", { name: "Lock this visit from automation" })).toBeChecked();
 });
 
 it("does not let a stale poll overwrite a visit protection update", async () => {
@@ -169,10 +169,10 @@ it("does not let a stale poll overwrite a visit protection update", async () => 
   fireEvent(window, new Event("focus"));
   await waitFor(() => expect(detailReads).toBe(2));
   fireEvent.click(screen.getByText("Decision details and visit controls"));
-  fireEvent.click(screen.getByRole("checkbox", { name: "Lock this visit from automation" }));
-  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Lock this visit from automation" })).toBeChecked());
+  fireEvent.click(screen.getByRole("switch", { name: "Lock this visit from automation" }));
+  await waitFor(() => expect(screen.getByRole("switch", { name: "Lock this visit from automation" })).toBeChecked());
   await act(async () => stale.resolve({ run, logs: [{ ...decision, auto_dispatch_locked: false }] }));
-  expect(screen.getByRole("checkbox", { name: "Lock this visit from automation" })).toBeChecked();
+  expect(screen.getByRole("switch", { name: "Lock this visit from automation" })).toBeChecked();
 });
 
 it("refreshes the currently selected run when a protection update from the prior run resolves", async () => {
@@ -198,7 +198,7 @@ it("refreshes the currently selected run when a protection update from the prior
   mount();
   await screen.findByText("Original decision");
   fireEvent.click(screen.getByText("Decision details and visit controls"));
-  fireEvent.click(screen.getByRole("checkbox", { name: "Lock this visit from automation" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Lock this visit from automation" }));
   await waitFor(() => expect(adminFetch).toHaveBeenCalledWith(
     "/admin/auto-dispatch/services/visit-1/lock",
     { method: "PATCH", body: '{"locked":true}' },
@@ -280,7 +280,7 @@ it("searches the loaded decisions without a request, and a hidden row keeps its 
   mount();
   await screen.findByText("Second decision");
   fireEvent.click(screen.getAllByText("Decision details and visit controls")[1]);
-  fireEvent.click(screen.getAllByRole("checkbox", { name: "Exclude this visit until re-included" }).at(-1));
+  fireEvent.click(screen.getAllByRole("switch", { name: "Exclude this visit until re-included" }).at(-1));
   expect(await screen.findByText("Lock not saved")).toBeVisible();
   expect(adminFetch).toHaveBeenCalledWith("/admin/auto-dispatch/services/visit-2/exclusion", { method: "PATCH", body: '{"excluded":true}' });
   const requests = adminFetch.mock.calls.length;

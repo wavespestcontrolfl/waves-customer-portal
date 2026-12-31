@@ -213,7 +213,7 @@ describe('CreateAppointmentModal new-caller Book', () => {
     const { onCreated } = mount({ newCallerBooking: true });
     fireEvent.click(screen.getByText('pick suggestion'));
     expect(await screen.findByText('This call')).toBeTruthy();
-    expect(screen.getByLabelText(/•••-0100 · answered by Office/).checked).toBe(true);
+    expect(screen.getByLabelText(/•••-0100 · answered by Office/).getAttribute('aria-checked')).toBe('true');
     await addService();
     const book = await screen.findByRole('button', { name: 'Book' });
     await waitFor(() => expect(book.disabled).toBe(false));

@@ -36,7 +36,8 @@ function formatPixelDetail(pixel) {
   return `Manatee County aerial (${imageryWindow}) · ${parts}`;
 }
 
-function resolveBadgeLabel({ pixelActive, countyPriorActive, aiSf, lotSf }) {
+function resolveBadgeLabel({ pixelActive, countyPriorActive, countyPhoto, aiSf, lotSf }) {
+  if (countyPhoto) return `County photo ${formatSf(countyPhoto.turfSf)}`;
   if (pixelActive) return `County aerial ${formatSf(aiSf)}`;
   if (countyPriorActive) return `County est. ${formatSf(aiSf)}`;
   if (aiSf !== null) return `AI guess ${formatSf(aiSf)}`;
@@ -44,8 +45,9 @@ function resolveBadgeLabel({ pixelActive, countyPriorActive, aiSf, lotSf }) {
   return "AI 0 sf";
 }
 
-function resolveDisplaySource({ confirmed, pixelActive, countyPriorActive, aiSf, lotSf }) {
+function resolveDisplaySource({ confirmed, pixelActive, countyPriorActive, countyPhoto, aiSf, lotSf }) {
   if (confirmed) return "Confirmed";
+  if (countyPhoto) return "County photo";
   if (pixelActive) return "County aerial";
   if (countyPriorActive) return "County estimate";
   if (aiSf !== null) return "Using AI";
@@ -53,8 +55,9 @@ function resolveDisplaySource({ confirmed, pixelActive, countyPriorActive, aiSf,
   return "No estimate";
 }
 
-function resolveSourceDetail({ confirmed, pixelActive, countyPriorActive, pixel, aiSf, lotSf }) {
+function resolveSourceDetail({ confirmed, pixelActive, countyPriorActive, countyPhoto, pixel, aiSf, lotSf }) {
   if (confirmed) return "Confirmed by staff";
+  if (countyPhoto) return `County photo, ${countyPhoto.flown}`;
   if (pixelActive) return formatPixelDetail(pixel);
   if (countyPriorActive) return "Estimated from county records";
   if (aiSf !== null) return "AI satellite guess";
@@ -100,11 +103,36 @@ function resolveTurfModes(enrichedProfile, aiSf, lookupStale) {
   };
 }
 
+// The county photo reading of a home whose satellite picture is older than the house, while the Lot and home boxes
+// still hold the home it was read for (lookupDimsChanged).
+export function countyPhotoSuggestion(profile, dimsChanged) {
+  if (profile?.turfObservation !== "unobservable" || dimsChanged.lot || dimsChanged.building) return undefined;
+  return profile.countyPhotoLawn;
+}
+
+// The lawn size an unconfirmed quote shows: the county photo, then the pricing engine's live answer, then the answer
+// saved with the lookup while its lot still holds.
+export function turfPreviewSf({ profile, dimsChanged, enginePreviewSf, lotSqFt }) {
+  const photo = countyPhotoSuggestion(profile, dimsChanged);
+  if (photo) return photo.turfSf;
+  if (enginePreviewSf !== null) return enginePreviewSf;
+  const saved = profile?.turfObservation === "unobservable" && lotSqFt > 0 && !dimsChanged.lot && !dimsChanged.building;
+  return saved ? profile.turfFallbackPreviewSf : null;
+}
+
+function buildUnverifiedNote({ profile, confirmed, countyPhoto }) {
+  if (confirmed || profile?.turfObservation !== "unobservable") return null;
+  return countyPhoto
+    ? "Read by AI from the county photo. Confirm sq ft before pricing."
+    : "Low confidence — satellite imagery appears to predate construction, so this lot-based estimate is unverified. Confirm sq ft before pricing.";
+}
+
 export function describeTurfProvenance({
   enrichedProfile,
   aiTurfSqFt,
   confirmedTurfSqFt,
   lotEstimateTurfSqFt,
+  countyPhoto = null,
   lookupStale = false,
   onFile = false,
   nowMs = Date.now(),
@@ -117,10 +145,11 @@ export function describeTurfProvenance({
 
   return {
     pixelActive,
-    badgeLabel: resolveBadgeLabel({ pixelActive, countyPriorActive, aiSf, lotSf }),
-    displaySource: onFile ? "On file" : resolveDisplaySource({ confirmed, pixelActive, countyPriorActive, aiSf, lotSf }),
-    sourceDetail: onFile ? "On file" : resolveSourceDetail({ confirmed, pixelActive, countyPriorActive, pixel, aiSf, lotSf }),
+    badgeLabel: resolveBadgeLabel({ pixelActive, countyPriorActive, countyPhoto, aiSf, lotSf }),
+    displaySource: onFile ? "On file" : resolveDisplaySource({ confirmed, pixelActive, countyPriorActive, countyPhoto, aiSf, lotSf }),
+    sourceDetail: onFile ? "On file" : resolveSourceDetail({ confirmed, pixelActive, countyPriorActive, countyPhoto, pixel, aiSf, lotSf }),
     disagreementWarning: buildDisagreementWarning({ pixelActive, confirmed, pixel, aiSf }),
+    unverifiedNote: buildUnverifiedNote({ profile: enrichedProfile, confirmed, countyPhoto }),
     pendingNote: buildPendingNote({ pixelActive, confirmed, diag, nowMs }),
   };
 }

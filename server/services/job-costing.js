@@ -528,6 +528,7 @@ function isStampedZeroVisit(svc) {
 // follow-up, a consultation or a callback never takes a share. An add-on invoice on a covered visit is not
 // added: invoice.js voids a covered visit's invoice that carries extras today (invoiceHasNonBaseCharges).
 function prepaidVisitRevenue(svc, rec, serviceType, ownRevenue) {
+  if (ownRevenue.exact != null) return ownRevenue.exact;
   if (svc.followup_included === true || isAlwaysFreeServiceType(serviceType)) return null;
   if (isConsultationServiceType(serviceType) || isCallbackVisit(svc, rec)) return null;
   return positiveMoney(ownRevenue.prepayShare);
@@ -1044,6 +1045,10 @@ async function loadLinkedInvoiceTotal(db, svc, record) {
   }
 }
 
+// 'exact': only a cost changed (a product corrected after the visit), so a written revenue stands as it is, $0 included.
+const revenueSources = (db, svc, record, opts) => (opts.keepRecordedRevenue === 'exact' && record?.revenue != null
+  ? { exact: Number(record.revenue) } : loadOwnRevenueSources(db, svc, record, opts));
+
 // The visit's own revenue sources. The prepay share is always read: it wins
 // over a recorded amount, and a visit with no term returns at once. The invoice is read only when no share, no
 // recorded revenue that wins (kept, or not recomputed) and no visit price comes first.
@@ -1347,6 +1352,8 @@ async function calcMovementProductsCost(db, serviceRecordId) {
     const movementRows = await db('product_inventory_movements as pim')
       .leftJoin('products_catalog as pc', 'pim.product_id', 'pc.id')
       .where({ service_record_id: serviceRecordId, movement_type: 'usage' })
+      // A corrected product line's first movement was undone: only its replacement is a cost.
+      .whereRaw(require('./inventory-operations').notUndoneSql('pim'))
       .select(
         'pim.product_id',
         'pim.service_product_id',
@@ -1635,13 +1642,15 @@ async function resolveServiceRecord(db, svc, srCols) {
 // key order when historic structured_notes arrive as serialized text.
 function serviceRecordDriveAllocationStamp({ record, ambiguous }) {
   const canonicalRecord = ambiguous ? null : record;
-  const allocation = parseJsonObject(canonicalRecord?.structured_notes).visitDriveCostAllocation;
+  const { visitDriveCostAllocation: allocation, lateProductsSaveKeys } = parseJsonObject(canonicalRecord?.structured_notes);
   return JSON.stringify([
     ambiguous,
     canonicalRecord?.id ?? null,
     allocation?.version ?? null,
     allocation?.packetId ?? null,
     allocation?.ownerServiceId ?? null,
+    // A product corrected after the visit (visit-late-products.js): a costing that began before it read the old products.
+    lateProductsSaveKeys?.length ? lateProductsSaveKeys.at(-1) : null,
   ]);
 }
 
@@ -1778,7 +1787,7 @@ async function calculateJobCost(scheduledServiceId, db, {
   // The visit's own revenue sources (owner ruling 2026-10-31); an intentionally-free visit books $0 and reads none.
   const ownRevenue = intentionallyFree
     ? null
-    : await loadOwnRevenueSources(db, svc, record, { keepRecordedRevenue, recomputeRevenue, customer });
+    : await revenueSources(db, svc, record, { keepRecordedRevenue, recomputeRevenue, customer });
   const revenue = intentionallyFree ? 0 : deriveRevenueFromOwnSources({
     serviceRecord: record, scheduledService: svc, customer, ignoreExistingRevenue: recomputeRevenue, keepRecordedRevenue, ownRevenue,
   });

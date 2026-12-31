@@ -12,10 +12,11 @@ function revealAction(event) {
 }
 
 // Every non-quiet action in a scrolling row gets one width, sized from the longest label,
-// so short labels (Map, Call) do not render narrower than long ones.
+// so short labels (Map, Call) do not render narrower than long ones. 1.1ch a letter: at 0.85 a label of wide letters
+// (Renewed) outgrew the shared width.
 function sharedWidth(shown) {
   const longest = Math.max(0, ...shown.filter((a) => !a.quiet && typeof a.label === "string").map((a) => a.label.length));
-  return { minWidth: `max(88px, calc(${longest * 0.85}ch + 32px))` };
+  return { minWidth: `max(88px, calc(${Math.round(longest * 11) / 10}ch + 32px))` };
 }
 
 export default function ActionSlider({ label, actions, className }) {

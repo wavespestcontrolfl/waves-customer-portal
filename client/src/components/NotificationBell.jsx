@@ -26,6 +26,7 @@ import {
   draftQuoteLinkFor, fullTextFor, linkFor, parsedMetadata, replyLinkFor, staffRoleFromToken,
   voicemailRecordingFor,
 } from '../lib/adminAlertRow';
+import { requestReason } from '../lib/requestReason';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const PUSH_RECEIVED_MESSAGE = 'waves:push-received';
@@ -240,7 +241,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     return fetch(`${API_BASE}${path}`, { ...options, headers: getHeaders() })
       .then(async (r) => {
         if (!r.ok) {
-          const err = new Error(`Request failed (${r.status})`);
+          const err = new Error(requestReason("", r.status, options.method));
           err.status = r.status;
           // The error body carries the server's reason (e.g. a row button's 409 code).
           try {

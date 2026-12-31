@@ -51,7 +51,7 @@ const STEP_WORDS = {
     reason: 'Chinch bugs, the backup after Arena',
     conditions: [
       'Count the bugs first, at the edge of the damaged patch', 'Low for a few new bugs, medium for a confirmed problem, high for heavy bugs with damage',
-      'Also for grubs, at egg hatch', 'By itself in FlowZone #2 or #3', 'Stay 25 ft from water', 'Keep it off anything in bloom', 'Wait 4 weeks before spraying it again, 6 weeks for grubs',
+      'Also for grubs, at egg hatch', 'FlowZone #2 or #3', 'Stay 25 ft from water', 'Keep it off anything in bloom', 'Wait 4 weeks before spraying it again, 6 weeks for grubs',
     ],
   },
   'Arena 50 WDG': {

@@ -43,12 +43,12 @@ function SummaryNotes({ summary }) {
       )}
       {summary?.lastEmailOpenAt && (
         <p className="mb-2 text-14 text-ink-secondary" data-testid="engagement-last-open">
-          Last email open {fmtWhen(summary.lastEmailOpenAt)} (unreliable — Apple Mail fakes opens, so it is not counted).
+          Last email open {fmtWhen(summary.lastEmailOpenAt)} (unreliable: Apple Mail fakes opens, so it is not counted).
         </p>
       )}
       {summary?.lastProviderClickAt && (
         <p className="mb-2 text-14 text-ink-secondary" data-testid="engagement-last-provider-click">
-          Last email link click reported by the email provider {fmtWhen(summary.lastProviderClickAt)} (unfiltered — security scanners click links too, so it is not counted).
+          Last email link click reported by the email provider {fmtWhen(summary.lastProviderClickAt)} (unfiltered: security scanners click links too, so it is not counted).
         </p>
       )}
     </>

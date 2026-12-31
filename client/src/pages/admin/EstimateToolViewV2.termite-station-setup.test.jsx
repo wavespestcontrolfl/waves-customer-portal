@@ -49,7 +49,7 @@ async function openTermite() {
   localStorage.setItem("waves_admin_user", JSON.stringify({ role }));
   const { container } = render(<MemoryRouter><EstimateToolViewV2 initialAddress="123 Main St, Bradenton, FL 34211" /></MemoryRouter>);
   const box = await waitFor(() => {
-    const el = [...container.querySelectorAll('input[type="checkbox"]')].find((i) => /Termite Bait/i.test(i.closest("label")?.textContent || ""));
+    const el = [...container.querySelectorAll('[role="switch"]')].find((i) => /Termite Bait/i.test(i.closest("label")?.textContent || ""));
     if (!el) throw new Error("termite checkbox not rendered");
     return el;
   });

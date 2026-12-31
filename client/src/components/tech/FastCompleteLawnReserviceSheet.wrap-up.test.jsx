@@ -107,11 +107,9 @@ describe('wrapUp key in the context', () => {
     const request = makeRequest();
     await openSheet(request);
     expect(await screen.findByRole('heading', { name: 'Wrap-up' })).toBeTruthy();
-    expect(screen.getByRole('checkbox', { name: 'Send review request' }).checked).toBe(true);
-    expect(screen.queryByRole('checkbox', { name: 'Send completion text' })).toBeNull();
+    expect(screen.getByRole('switch', { name: 'Send review request' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByRole('switch', { name: 'Send completion text' })).toBeNull();
     expect(screen.getAllByRole('heading', { name: 'Time on-site' })).toHaveLength(1);
-    // A free callback invoices nothing: no pay-link row, and the pay link stays at today's true.
-    expect(screen.queryByRole('checkbox', { name: /Include payment link/ })).toBeNull();
     tapRequired();
     const body = await complete(request);
     expect(body).toMatchObject({ ...TODAY, requestReview: true, wrapUpReviewAsk: true });
@@ -119,15 +117,12 @@ describe('wrapUp key in the context', () => {
     for (const key of WRAP_UP_KEYS) expect(body).not.toHaveProperty(key);
   });
 
-  test('a visit that invoices shows the pay-link row, on, and the choice rides the body', async () => {
+  test('a visit that invoices texts the pay link, with nothing to tick', async () => {
     const request = makeRequest();
     await openSheet(request, BILLED_SERVICE);
-    const row = await screen.findByRole('checkbox', { name: /Include payment link/ });
-    expect(row.checked).toBe(true);
-    fireEvent.click(row);
     tapRequired();
-    const body = await complete(request);
-    expect(body).toMatchObject({ sendCompletionSms: true, requestReview: true, wrapUpReviewAsk: true, includePayLink: false });
+    expect(screen.queryByRole('switch', { name: /payment link/ })).toBeNull();
+    expect(await complete(request)).toMatchObject({ sendCompletionSms: true, requestReview: true, wrapUpReviewAsk: true, includePayLink: true });
   });
 
   test('each change rides the body', async () => {
@@ -147,7 +142,7 @@ describe('wrapUp key in the context', () => {
   test('review off posts today\'s requestReview false and no timing', async () => {
     const request = makeRequest();
     await openSheet(request);
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Send review request' }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'Send review request' }));
     tapRequired();
     const body = await complete(request);
     expect(body).toMatchObject(TODAY);
@@ -171,7 +166,7 @@ describe('while the review send time is being re-checked', () => {
   test('the form, Complete, Close and Esc are inert, a second tap does nothing, and nothing is posted', async () => {
     const onClose = vi.fn();
     const request = await startHeldComplete({ onClose });
-    expect(screen.getByRole('checkbox', { name: 'Send review request' }).matches(':disabled')).toBe(true);
+    expect(screen.getByRole('switch', { name: 'Send review request' }).matches(':disabled')).toBe(true);
     expect(completeButton().disabled).toBe(true);
     const before = previewReads(request);
     fireEvent.click(completeButton());

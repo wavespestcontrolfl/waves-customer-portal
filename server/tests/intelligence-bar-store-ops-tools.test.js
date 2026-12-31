@@ -31,7 +31,7 @@ const savedEnv = {};
 let executeStoreOpsTool;
 
 function jsonResponse(body, status = 200) {
-  return { ok: status >= 200 && status < 300, status, json: async () => body };
+  return { ok: status >= 200 && status < 300, status, json: async () => body, text: async () => (body === null ? '' : JSON.stringify(body)) };
 }
 
 beforeAll(() => {
@@ -168,6 +168,21 @@ describe('intelligence bar store ops tools', () => {
     expect(result.production_status).toBe('RELEASE_LIFECYCLE_STATE_PUBLISHED');
     expect(result.pending_release.lifecycle_state).toBe('RELEASE_LIFECYCLE_STATE_NOT_APPROVED');
     expect(result.production_releases).toHaveLength(2);
+  });
+
+  test('an empty 200 reply means a track with no releases, not a failure', async () => {
+    process.env.PLAY_SERVICE_ACCOUNT_JSON = JSON.stringify({ client_email: 'sa@x.iam' });
+    global.fetch
+      .mockResolvedValueOnce(jsonResponse(null)) // production: 200, no body
+      .mockResolvedValueOnce(jsonResponse({ releases: [
+        { releaseName: '1.0-beta', releaseLifecycleState: 'RELEASE_LIFECYCLE_STATE_PUBLISHED', activeArtifacts: [{ versionCode: 5 }] },
+      ] })) // beta
+      .mockResolvedValue(jsonResponse({}, 404));
+
+    const result = await executeStoreOpsTool('get_play_store_status', {});
+    expect(result.error).toBeUndefined();
+    expect(result.production_release).toBeNull();
+    expect(result.tracks.map((t) => t.track)).toEqual(['beta']);
   });
 
   test('a track that 404s is skipped; other tracks still read', async () => {

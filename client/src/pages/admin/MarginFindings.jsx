@@ -8,6 +8,7 @@ import PricingRow from "../../components/admin/PricingRow";
 import { day } from "../../components/dashboard/slide-parts";
 import { adminFetch } from "../../lib/adminFetch";
 import { money, plural } from "./margin-heads";
+import { requestReason } from "../../lib/requestReason";
 
 const SHOWN = 5;
 const NOUNS = { prepaid: "customer", tax: "bill" };
@@ -40,7 +41,7 @@ export default function MarginFindings({ lastPriceRequest }) {
     let current = true;
     lastPriceRequest.current // a price can still be on its way
       .then(() => adminFetch("/admin/job-costs/margins/findings"))
-      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(requestReason("", response.status)))))
       .then((next) => current && setAnswer({ value: next }))
       .catch(() => current && setAnswer({ error: true }));
     return () => { current = false; };

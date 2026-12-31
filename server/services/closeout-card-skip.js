@@ -5,7 +5,7 @@
 //
 // Design invariant (gate writers, never readers):
 //   - GATE_CLOSEOUT_SKIP_CARD_CHARGE gates ONLY accepting/displaying the
-//     closeout skip choice (`skipCardCharge`: 'check' | 'cash' | 'zelle').
+//     closeout skip choice (`skipCardCharge`: 'other' | 'check' | 'cash' | 'zelle').
 //   - Every reader (completion lanes, completion-balance-sweep, stripe.js
 //     chargeInvoiceWithSavedCard, autopay-invoice-hold, report-only-payment-alert)
 //     ALWAYS honors an already-stored `cardChargeSkippedAtCloseout` fact even if
@@ -13,22 +13,26 @@
 //     subsequent visit's balance sweep.
 //   - Cash stays admin-only per the 2026-11-04 technician visibility ruling
 //     (techs get 'check' and 'zelle' only; 'cash' is refused 403 for non-admins).
-//   - Pay-link posture derives strictly from the reason: 'check' and 'cash'
+//   - Pay-link posture derives strictly from the reason: 'other', 'check' and 'cash'
 //     suppress the pay link (report-only SMS, no bill texted); 'zelle' keeps
 //     the pay link so the customer gets the invoice/Zelle instructions.
 
 const crypto = require('node:crypto');
 const { NON_CHARGEABLE_CLOSEOUT_OUTCOMES } = require('./visit-outcomes');
 
-const SKIP_CARD_CHARGE_REASONS = Object.freeze(['check', 'cash', 'zelle']);
-const TECH_SKIP_CARD_CHARGE_REASONS = Object.freeze(['check', 'zelle']);
-const STORED_SKIP_CARD_CHARGE_REASONS = Object.freeze(['check', 'cash', 'zelle', 'invoice_already_sent', 'invoice_pending_send']);
+const SKIP_CARD_CHARGE_REASONS = Object.freeze(['other', 'check', 'cash', 'zelle']);
+const TECH_SKIP_CARD_CHARGE_REASONS = Object.freeze(['other', 'check', 'zelle']);
+const STORED_SKIP_CARD_CHARGE_REASONS = Object.freeze(['other', 'check', 'cash', 'zelle', 'invoice_already_sent', 'invoice_pending_send']);
 const CHECKOUT_INVOICE_SENT_SKIP_ACTION = 'closeout.checkout_invoice_sent_skip_card';
 const CHECKOUT_INVOICE_SENT_SKIP_RELEASE_ACTION = 'closeout.checkout_invoice_sent_skip_release';
 const DEAD_INVOICE_STATUSES = Object.freeze(['void', 'cancelled', 'canceled', 'refunded']);
 const NON_ELIGIBLE_SEND_STATUS_SET = new Set(['paid', 'prepaid', ...DEAD_INVOICE_STATUSES]);
 const CANCELLED_VISIT_STATUS_SET = new Set(['cancelled', 'no_show']);
-const SKIP_REASON_PRIORITY = Object.freeze({ check: 4, cash: 4, zelle: 3, invoice_already_sent: 2, invoice_pending_send: 1 });
+const SKIP_REASON_PRIORITY = Object.freeze({ other: 4, check: 4, cash: 4, zelle: 3, invoice_already_sent: 2, invoice_pending_send: 1 });
+
+// Paid at the visit, so no pay link is texted and the office is told while the bill stays open. The sheet's one checkbox
+// sends 'other' (owner 2026-12-30); 'check', 'cash' and 'zelle' are what it sent before, and closeouts already stored keep them.
+const PAID_AT_VISIT_REASONS = Object.freeze(['other', 'check', 'cash']);
 
 const SKIP_REASON_SET = new Set(SKIP_CARD_CHARGE_REASONS);
 const TECH_SKIP_REASON_SET = new Set(TECH_SKIP_CARD_CHARGE_REASONS);
@@ -95,7 +99,7 @@ function parseSkipCardChargeReason(raw, { isAdmin = false } = {}) {
  * Null = preserve the operator's includePayLink choice unchanged.
  */
 function includePayLinkForSkipReason(reason, fallbackIncludePayLink = true) {
-  if (reason === 'check' || reason === 'cash') return false;
+  if (PAID_AT_VISIT_REASONS.includes(reason)) return false;
   if (reason === 'zelle') return true;
   return fallbackIncludePayLink;
 }
@@ -931,7 +935,7 @@ function isCloseoutSkipChargeError(err) {
 async function handleVisitCompletionCloseoutSkip(database, invoice, visit) {
   const skip = await isInvoiceCardChargeSkippedAtCloseout(database, invoice, { failClosed: true });
   if (!skip.skipped) return { skipped: false, reason: null };
-  if (skip.reason === 'check' || skip.reason === 'cash') {
+  if (PAID_AT_VISIT_REASONS.includes(skip.reason)) {
     await database('service_visits').where({ id: visit.id }).update({ billing_hold: true, updated_at: database.fn.now() });
     return { skipped: true, reason: 'office_required' };
   }
@@ -1005,6 +1009,7 @@ async function logCloseoutCardChargeSkipped({ svc, invoice, source, reason, logg
 }
 
 module.exports = {
+  PAID_AT_VISIT_REASONS,
   SKIP_CARD_CHARGE_REASONS,
   TECH_SKIP_CARD_CHARGE_REASONS,
   STORED_SKIP_CARD_CHARGE_REASONS,

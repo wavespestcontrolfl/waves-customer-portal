@@ -12,6 +12,7 @@ const db = require('../../models/db');
 const { buildOrderSize, loadVerifiedPackSizes, unitLabel } = require('../inventory-order-sizes');
 const { buildStockOutlook, lowReason } = require('./stock-outlook');
 const { lowItem, readPlanProducts, totalsOf } = require('./weekly-buy-list');
+const { notUndoneSql } = require('../inventory-operations');
 const { exceptDrafts } = require('./live-restock-request');
 const { DISPATCHABLE_SOURCES } = require('./order-dispatch');
 
@@ -20,7 +21,7 @@ const amount = (n, unit) => `${Number(Number(n).toFixed(Number(n) < 1 ? 4 : 2))}
 async function readUsedIds(knex) {
   const recent = (table) => knex(table).whereNotNull('product_id').whereRaw("created_at > now() - interval '1 year'").distinct('product_id');
   const rows = await Promise.all([
-    recent('product_inventory_movements').whereIn('movement_type', ['usage', 'restock']),
+    recent('product_inventory_movements').whereIn('movement_type', ['usage', 'restock']).whereRaw(notUndoneSql('product_inventory_movements')),
     recent('service_products'),
   ]);
   return new Set(rows.flat().map((row) => String(row.product_id)));

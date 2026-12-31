@@ -1237,6 +1237,9 @@ function hasPricedLines(container, setupOpts = {}) {
   return containerPricesAnything(container, LINE_COLLECTORS, setupOpts);
 }
 
+/** The priced lines of the one result container an estimate stands on, whichever shape it was saved in. */
+const linesIn = (container) => resolveEstimateLines({ result: container }, { collectors: LINE_COLLECTORS, setupOpts: {} }).rawLines;
+
 async function buildEstimatePricingAudit(estimate, context = {}) {
   const data = parseJson(estimate.estimate_data) || {};
   // Branch on the OUTCOME, not the raw flag: a stored {enabled:true}
@@ -1447,6 +1450,7 @@ module.exports = {
   quotedFieldsFrom,
   buildEstimatePricingAudit,
   hasPricedLines,
+  linesIn,
   buildEstimatePricingRisk,
   buildEstimatePricingRiskBatch,
   getLatestEstimatePricingAuditSnapshot,

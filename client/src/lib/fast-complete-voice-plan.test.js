@@ -47,6 +47,13 @@ describe('amounts', () => {
     expect(result.checks).toEqual([]);
   });
 
+  test('a spoken amount leaves the gallons entered in a different mix', () => {
+    const rows = [houseRow('a', { ownMix: true, plannedGallons: 2, sprayedGallons: 1 })];
+    const { patches } = plan({ rows, products: [product('a', { amount: 0.8, unit: 'fl_oz' })] });
+    expect(patches.a).toMatchObject({ totalAmount: '0.8' });
+    expect(patches.a).not.toHaveProperty('sprayedGallons');
+  });
+
   test('the same amount the sheet already has changes nothing', () => {
     const result = plan({ products: [product('a', { amount: 4, unit: 'fl_oz' })] });
     expect(result.patches).toEqual({});

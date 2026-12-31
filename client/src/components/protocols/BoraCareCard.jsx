@@ -18,7 +18,7 @@ const SIZE = { Attic: "Attic floor, sq ft", Framing: "Wall, ft", Crawlspace: "Fl
 const COVERS = { Attic: 400, Framing: 200, Crawlspace: 400 };
 const COVERS_TEXT = { Attic: "400 sq ft of wood", Framing: "200 ft of wall, 2 ft up", Crawlspace: "400 sq ft of floor" };
 const USED_FOR = { "1:1 mix": "Curative, or any subterranean termites", "2:1 mix": "Foam or mist", "3:1 mix": "Rot in wood under 4 in thick", "5:1 mix": "Preventative" };
-const ATTIC_SPRAYER = { name: "Bora-Care attic sprayer", gallons: 34 };
+const ATTIC_SPRAYER = { name: "Bora-Care attic sprayer", picture: "atticSprayer", gallons: 34 };
 const BG = { name: "B&G", picture: "bg", gallons: 1 };
 
 const number = (n) => n.toLocaleString("en-US", { maximumFractionDigits: 1 });
@@ -60,7 +60,7 @@ const NoPicture = () => <span className="flex h-14 w-14 shrink-0 items-center ju
 const Item = ({ url, name, ...row }) => <OpenRow name={name} {...row} picture={url ? <ProductPhoto url={url} size={56} enlarge={row.href || row.onOpen ? undefined : name} /> : <NoPicture />} />;
 
 const AtticSprayerRows = ({ pictures }) => <>
-  <Item name={ATTIC_SPRAYER.name} note="34 gal tank, 150 ft hose" />
+  <Item url={pictures[ATTIC_SPRAYER.picture]} name={ATTIC_SPRAYER.name} note="34 gal tank, 150 ft hose" />
   <Item url={pictures.remote} name="Pump remote" />
   <Item url={pictures.cable} name="Power cable" />
 </>;
@@ -84,11 +84,10 @@ function Bring({ card, place, mix, layer }) {
       <Item name="Long sleeves, long pants, socks and shoes" />
     </RowCard>
     <RowCard title="Site">
-      <Item url={pictures.light} name="Headlamp or work light" />
+      <Item url={pictures.light} name="Milwaukee light" />
       {place === "Attic" && <Item url={pictures.ladder} name="Ladder" />}
       {!framing && <Item name="Plastic sheeting" />}
       <Item url={pictures.probe} name="Probe or screwdriver" />
-      <Item url={pictures.meter} name="Moisture meter" />
       <Item url={pictures.tape} name="Tape measure" />
       <Item url={pictures.spillKit} name="Spill kit" />
       <Item name="Clean water" note="To rinse skin or eyes" />
@@ -99,7 +98,7 @@ function Bring({ card, place, mix, layer }) {
   </>;
 }
 
-const LOOK = ["Bare wood only. It cannot soak through paint, stain or sealer", "Take a moisture reading before you spray", "Write down the damage, and any wood you cannot reach"];
+const LOOK = ["Bare wood only. It cannot soak through paint, stain or sealer", "Write down the damage, and any wood you cannot reach"];
 const CHECK = {
   Attic: [
     ["Look", LOOK],
@@ -173,7 +172,7 @@ const Spray = ({ place }) => <>
 </>;
 
 const Finish = ({ place, mix, typed }) => <>
-  <SheetRows title="Photos" lines={["Before, with the moisture reading", "After", "Wood you could not treat", "The posted notice"]} />
+  <SheetRows title="Photos" lines={["Before", "After", "Wood you could not treat", "The posted notice"]} />
   <RowCard title="Complete service">
     {sizeOf(typed.size) > 0 && <OpenRow name={SIZE[place]} value={number(sizeOf(typed.size))} />}
     <OpenRow name="Water to Bora-Care" value={findDilutionOption(mix.strength).label} />

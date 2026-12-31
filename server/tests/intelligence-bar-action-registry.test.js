@@ -426,6 +426,8 @@ const SCOPE_SNAPSHOT = {
     'list_field_dev_notes',
     // read_staff_document returns the stored wording of any staff document.
     'read_staff_document',
+    // Bank lines and memos can name a customer; video titles and page addresses are typed text.
+    'get_bank_accounts', 'get_mercury_account', 'get_youtube_stats', 'get_indexnow_status',
   ],
   scoped: ['draft_email_reply', 'get_email_thread', 'get_schedule_view', 'get_stale_leads', 'match_existing_customer', 'query_customers', 'query_leads', 'search_emails'],
   actor_wide: ['search_ib_history'],
@@ -508,6 +510,8 @@ const SCOPE_SNAPSHOT = {
     'mark_en_route',
     // split_visit carries appointment_id: the visit is that customer's own.
     'split_visit',
+    // add_visit_service carries appointment_id: the visit is that customer's own.
+    'add_visit_service',
     // label_visit_photo carries appointment_id: the photo is on that customer's own visit.
     'label_visit_photo',
     // complete_visit carries appointment_id: the visit is that customer's own.
@@ -520,6 +524,8 @@ const SCOPE_SNAPSHOT = {
     'add_customer',
     // book_visit carries service_id or customer_id: the app books it only for that customer.
     'book_visit',
+    // A technician's own visit: each carries service_id (the payment also invoice_id), bound to its customer (APPOINTMENT_SELECTORS).
+    'cancel_my_visit', 'change_visit_price', 'take_visit_payment',
     // remember_customer_decision carries customer_id, and its targets must be that customer's own (planDecision).
     'remember_customer_decision',
     // The Agent Review draft cards carry decision_id: a decision_id is a task record (validateRecordTarget binds the decision's customer to the task customer).

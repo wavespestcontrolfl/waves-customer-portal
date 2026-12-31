@@ -290,7 +290,7 @@ describe('the list at a glance', () => {
   it('a filter with no runs says so in three words; an unreadable queue reads as an error', async () => {
     rows([]);
     const { unmount } = render(<Autopilot />);
-    expect(await screen.findByText('No runs found')).toBeTruthy();
+    expect(await screen.findByText('No activity yet')).toBeTruthy();
     unmount();
     fetch.mockImplementation(async () => ({ ok: true, json: async () => ({ items: [], total: 0, unavailable: true }) }));
     render(<Autopilot />);

@@ -14,6 +14,11 @@ const GATES = ['GATE_LAWN_V13', 'GATE_LAWN_SPOT_RULES', 'GATE_LAWN_TROUBLE_AREAS
 const ARENA = 'Arena 50 WDG';
 const CELSIUS = 'Celsius WG';
 const dayAgo = (n) => etDateString(addETDays(new Date(), -n));
+// The yearly amounts count one calendar year, so "100 days ago" has to be in it. Only Date is held; timers are real.
+function lateInTheYear() {
+  beforeAll(() => { jest.useFakeTimers({ now: new Date('2026-12-28T17:00:00Z'), doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'performance', 'hrtime'] }); });
+  afterAll(() => { jest.useRealTimers(); });
+}
 
 describeDb('places and trouble areas through PostgreSQL', () => {
   const saved = Object.fromEntries(GATES.map((name) => [name, process.env[name]]));
@@ -264,6 +269,7 @@ describeDb('places and trouble areas through PostgreSQL', () => {
   });
 
   describe('Arena: the 56-day interval and the yearly amount, judged per place', () => {
+    lateInTheYear();
     test('an application at the front inside the interval closes the front only', async () => {
       await applied(ARENA, { place: 'front', daysAgo: 10, rate: 0.147 });
       expect(typesOf(await check(ARENA, { place: 'front' }))).toContain('min_interval_days');
@@ -293,6 +299,7 @@ describeDb('places and trouble areas through PostgreSQL', () => {
   });
 
   describe('the plan reader, the place-limit reader and the closeout audit agree', () => {
+    lateInTheYear();
     const svcOf = async () => {
       const visit = await world.visit(0);
       return { id: visit.id, customer_id: world.customerId, property_id: world.property.id, scheduled_date: visit.scheduled_date, service_type: 'Lawn fixture' };

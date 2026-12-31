@@ -33,7 +33,10 @@ jest.mock('../services/setup-fee-alert-reconcile', () => ({
   reconcileSetupFeeAlertForInvoice: jest.fn(async () => {}),
 }));
 
-jest.mock('../services/intelligence-bar/create-invoice-tools', () => ({ recheckApprovedScope: jest.fn(async () => {}) }));
+jest.mock('../services/intelligence-bar/create-invoice-tools', () => ({
+  recheckApprovedScope: jest.fn(async () => {}),
+  assertCreatedBillTo: jest.requireActual('../services/intelligence-bar/create-invoice-tools').assertCreatedBillTo,
+}));
 
 const express = require('express');
 const db = require('../models/db');
@@ -117,6 +120,21 @@ describe('createInvoiceFromBar runs the create handler', () => {
     await expect(router.createInvoiceFromBar({ body: BODY, approved: APPROVED }))
       .resolves.toEqual({ status: 409, json: { error: 'A payer was assigned, so nothing was created.', code: 'IB_SCOPE_CHANGED' } });
     expect(InvoiceService.create).not.toHaveBeenCalled();
+  });
+
+  // Fail-first: with either assertCreatedBillTo call removed from the handler, this is a 201.
+  test.each([
+    ['the lines route', 'create', (approved) => router.createInvoiceFromBar({ body: BODY, approved })],
+    ['the visit route', 'createFromService', (approved) => router.createInvoiceFromServiceFromBar({ body: { serviceRecordId: REC, amount: 85 }, approved })],
+  ])('%s rolls back a draft that would not go to the payer the card named', async (_name, method, run) => {
+    const approved = { ...APPROVED, payerId: 7, payerDueDate: '2099-01-02' };
+    for (const row of [{ payer_id: null }, { payer_id: 8 }, { payer_id: 7, payer_statement_id: 'st-1' }]) {
+      InvoiceService[method].mockResolvedValueOnce(created(row));
+      expect(await run(approved)).toMatchObject({ status: 409, json: { code: 'IB_SCOPE_CHANGED' } });
+    }
+    InvoiceService[method].mockResolvedValueOnce(created({ payer_id: 7 }));
+    expect(await run(approved)).toMatchObject({ status: 201 });
+    if (method === 'createFromService') expect(InvoiceService[method].mock.calls.at(-1)[1]).toMatchObject({ dueDate: '2099-01-02' });
   });
 
   test('the HTTP route never takes the card’s total from the request', async () => {

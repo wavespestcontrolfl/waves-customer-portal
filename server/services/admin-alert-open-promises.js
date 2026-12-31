@@ -156,13 +156,14 @@ async function loadCallsSettled(conn, callSids) {
   const calls = await conn('call_log').whereIn('twilio_call_sid', callSids).select('id', 'twilio_call_sid', 'status', 'metadata');
   const promises = calls.length
     ? await conn('call_commitments').whereIn('call_log_id', calls.map((call) => call.id)).where({ party: 'waves' })
-      .whereRaw(`NOT COALESCE(${require('./call-commitments').staleAiRowSql('call_commitments')}, false)`).select('call_log_id', 'status')
+      .whereRaw(`NOT COALESCE(${require('./call-commitments').staleAiRowSql('call_commitments')}, false)`)
+      .select('call_log_id', 'status', conn.raw(`${require('./promise-visit-done').visitBookedSql('call_commitments')} as booked`))
     : [];
   const covered = calls.length ? await coveredCalls(conn, calls) : new Set();
   for (const call of calls) {
     const own = promises.filter((row) => String(row.call_log_id) === String(call.id));
     settled.set(call.twilio_call_sid, { ended: callEnded(call), covered: covered.has(call.twilio_call_sid),
-      promisesKept: own.length > 0 && own.every((row) => row.status === 'fulfilled') });
+      promisesKept: own.length > 0 && own.every((row) => row.status === 'fulfilled' || row.booked) });
   }
   return settled;
 }

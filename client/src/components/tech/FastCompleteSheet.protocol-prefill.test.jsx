@@ -9,6 +9,7 @@ vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" a
 
 import FastCompleteSheet from './FastCompleteSheet';
 import { keepVisitRates } from '../../lib/visit-rates';
+import { forgetProductPhotos } from '../../lib/productPhotos';
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -194,6 +195,46 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
     expect(screen.getByRole('group', { name: 'Suspend Polyzone' }).textContent).toContain('1 gal · 1.5 fl oz');
     expect(screen.queryByRole('group', { name: 'LESCO Crosscheck Plus' })).toBeNull();
     expect(screen.getByRole('button', { name: '+ LESCO Crosscheck Plus' })).toBeTruthy();
+  });
+
+  test('a re-service\'s + buttons show each product\'s picture', async () => {
+    forgetProductPhotos();
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ photos: { cc: 'https://signed.example/cc' } }) })));
+    try {
+      const svc = { id: 'svc-pics', customerName: 'Pat Jones', serviceType: 'Pest Control Re-Service', serviceKey: 'pest_re_service', status: 'confirmed' };
+      const pick = { id: 'cc', name: 'LESCO Crosscheck Plus', cardStartRate: '', completionApplicationMethod: 'spot_treatment' };
+      const request = mockSheetRequest({
+        service: svc,
+        defaultProducts: { programKey: 'pest', matchedVisit: { visit: 8, reason: 'reservice_ants' }, source: 'none', products: [], cardRates: [pick], pickerProducts: [pick] },
+      });
+      render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
+      const button = await screen.findByRole('button', { name: '+ LESCO Crosscheck Plus' });
+      await waitFor(() => expect(button.querySelector('img')?.getAttribute('src')).toBe('https://signed.example/cc'));
+    } finally {
+      vi.unstubAllGlobals();
+      forgetProductPhotos();
+    }
+  });
+
+  test('on a phone a re-service\'s own product is the first card, once, and a tap brings its card strength', async () => {
+    const width = window.innerWidth;
+    window.innerWidth = 390;
+    try {
+      const svc = { id: 'svc-cards', customerName: 'Pat Jones', serviceType: 'Pest Control Re-Service', serviceKey: 'pest_re_service', status: 'confirmed' };
+      const pick = { id: 'cc', name: 'LESCO Crosscheck Plus', cardStartRate: 0.33, completionApplicationMethod: 'spot_treatment' };
+      const request = mockSheetRequest({
+        service: svc,
+        defaultProducts: { programKey: 'pest', matchedVisit: { visit: 8, reason: 'reservice_ants' }, source: 'none', products: [], cardRates: [pick], pickerProducts: [pick] },
+      });
+      render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
+      const card = await screen.findByRole('group', { name: 'LESCO Crosscheck Plus' });
+      expect(screen.queryByRole('button', { name: '+ LESCO Crosscheck Plus' })).toBeNull();
+      expect(document.querySelector('.tech-product-line')).toBe(card);
+      fireEvent.click(within(card).getByRole('button', { name: /not used/ }));
+      expect((await screen.findByRole('group', { name: 'LESCO Crosscheck Plus' })).textContent).toContain('0.33 fl oz per gallon');
+    } finally {
+      window.innerWidth = width;
+    }
   });
 
   test('a mound drench is never recorded at the mix for around the home: blank until the mix sheet says which mound', async () => {

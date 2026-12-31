@@ -128,6 +128,9 @@ async function conversation(passId, seq, lateFrom) {
   return saved ? { conversationHistory: asHeard(saved), thread_id: saved.threadId, thread_seq: saved.threadSeq } : {};
 }
 
+/** What he said in it, oldest first. The bar can add a line of its own under his words. */
+const hisWords = ({ conversationHistory: turns = [] }) => turns.filter(({ role, content }) => role === 'user' && typeof content === 'string').map(({ content }) => content.split('\n')[0]);
+
 /** The saved turns, with the choices he heard after the question, in that order: "the second one" means one of them. */
 function asHeard({ conversationHistory: turns = [], ...saved }) {
   const last = turns[turns.length - 1];
@@ -162,11 +165,28 @@ async function tellLimitReached() {
     .catch((err) => logger.warn(`[glasses-commands] limit notice not saved (${err.code || err.name || 'error'})`));
 }
 
+/** A technician's bar saves nothing of its own and asks for no money. So the money is set aside here first, and the answer is
+ * kept, for the page to open and for his next words to follow. */
+async function askTechnicianBar(holder, body, wallet, ask) {
+  if (!await Spend.openWallet(wallet, null)) return null; // wallet.refused says why
+  const answered = await ask().catch((err) => { // no money for the next round: the cards made before it still wait
+    if (!err.notSent) throw err;
+    return { status: 200, body: { response: Wallet.whyStopped(err), spokenLimit: true, pendingActions: wallet.cards.map((id) => ({ id })) } };
+  });
+  if (answered.status >= 400) return answered;
+  const taskId = await require('./intelligence-bar/tasks').keep({ actorId: holder.tech.id, sessionId: holder.passId, requestKey: body.request_key,
+    request: { prompt: body.prompt, context: 'tech', dictation_used: true }, response: answered.body })
+    .catch((err) => logger.warn(`[glasses-commands] answer not kept (${err.code || err.name || 'error'})`)); // he still hears it
+  wallet.taskId = taskId; // where the phone finds the cards made before the money ran out
+  return { ...answered, body: { ...answered.body, taskId } };
+}
+
 /** The words through the bar. A long answer pays for each step before it (voice-spend.js) and ends where the money does. */
 async function askBar(holder, body, wallet, spoken) {
   const { queryHandler } = require('../routes/admin-intelligence-bar');
   try {
-    const answered = await Wallet.within(wallet, () => answerOf(queryHandler, barRequest(holder, body, { ...spoken, spokenBudget: (taskId) => Spend.openWallet(wallet, taskId) })));
+    const ask = () => answerOf(queryHandler, barRequest(holder, body, { ...spoken, spokenBudget: (taskId) => Spend.openWallet(wallet, taskId) }));
+    const answered = await Wallet.within(wallet, () => (holder.tech.role === 'technician' ? askTechnicianBar(holder, body, wallet, ask) : ask()));
     if (!wallet.refused) return answered;
   } catch (err) {
     if (!wallet.refused) throw err;
@@ -216,16 +236,18 @@ async function run(holder, { id, words, visitId, photoAt, lateFrom, place }) {
   }
   const earlier = { at: lateFrom, visitId };
   let answered = { status: 500, body: {} };
-  const wallet = { lane: FULL_LANE, keepUsd: KEPT_FOR_SHORT_PATH_USD };
+  let talk = {};
+  const wallet = { lane: FULL_LANE, keepUsd: KEPT_FOR_SHORT_PATH_USD, cards: [] };
   try {
+    talk = await conversation(holder.passId, row.seq, lateFrom);
     answered = await askBar(holder, { prompt: words, context: 'schedule', session_id: holder.passId, request_key: id,
       // Always, whatever the phone sends: this mark puts a card on every change (owner-direct.js, DICTATED WORDS).
       dictation_used: true,
-      pageData: { route: '/admin/schedule', ...(visitId ? { appointment_id: visitId } : {}) }, ...await conversation(holder.passId, row.seq, lateFrom) }, wallet, { spokenEarlier: earlier, spokenPhotoAt: photoAt });
+      pageData: { route: '/admin/schedule', ...(visitId ? { appointment_id: visitId } : {}) }, ...talk }, wallet, { spokenEarlier: earlier, spokenPhotoAt: photoAt });
   } catch (err) {
     logger.error(`[glasses-commands] command failed (${err.code || err.name || 'error'})`);
   }
-  const answer = await require('./glasses-answers').answerAloud(holder, answered)
+  const answer = await require('./glasses-answers').answerAloud(holder, answered, words, hisWords(talk))
     .catch((err) => logger.warn(`[glasses-commands] no sentence made (${err.code || err.name || 'error'})`)) || spokenAnswer(answered.body, answered.status);
   const taskId = answered.body.taskId || wallet.taskId;
   if (await cameTooLate(holder, earlier, answer, answered.body.pendingActions)) return sayAgain({ seq: row.seq, words, lateFrom, startedAt, taskId });

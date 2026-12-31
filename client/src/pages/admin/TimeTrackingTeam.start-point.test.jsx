@@ -153,7 +153,7 @@ describe('TeamTab Can move visits', () => {
   it('shows the saved switch and sends the change on Save', async () => {
     const puts = setup({ ...BASE_TECH, can_move_visits: false });
     fireEvent.click(await personButton('Edit'));
-    const box = screen.getByRole('checkbox', { name: /Can move visits/ });
+    const box = screen.getByRole('switch', { name: /Can move visits/ });
     expect(box).not.toBeChecked();
     fireEvent.click(box);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -164,7 +164,7 @@ describe('TeamTab Can move visits', () => {
   it('a technician who can move visits loads ticked and saves unchanged', async () => {
     const puts = setup({ ...BASE_TECH, can_move_visits: true });
     fireEvent.click(await personButton('Edit'));
-    expect(screen.getByRole('checkbox', { name: /Can move visits/ })).toBeChecked();
+    expect(screen.getByRole('switch', { name: /Can move visits/ })).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].canMoveVisits).toBe(true);

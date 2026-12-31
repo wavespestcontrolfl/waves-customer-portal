@@ -389,6 +389,7 @@ module.exports = {
   FAMILY_LABELS,
   TEMPLATES,
   familyLabel,
+  money,
   getTemplate,
   renderTemplate,
 };

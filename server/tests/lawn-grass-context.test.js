@@ -41,7 +41,6 @@ describe('lawn-grass-context', () => {
 
     const ctx = await loadCustomerGrassContext('cust-1', knex);
     expect(ctx).toEqual({
-      noProgram: false,
       grassType: 'bermuda',
       grassTypeLabel: 'Bermuda',
       // a profile row from before the source column: who set it is unknown
@@ -129,7 +128,6 @@ describe('lawn-grass-context', () => {
     const knex = fakeKnex({});
     const ctx = await loadCustomerGrassContext(null, knex);
     expect(ctx).toEqual({
-      noProgram: false,
       grassType: null,
       grassTypeLabel: null,
       grassTypeSource: null,

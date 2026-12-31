@@ -15,6 +15,8 @@
 const logger = require('../logger');
 const SpokenWallet = require('../intelligence-bar/spoken-wallet');
 const { OPENAI_EMBEDDING, EMBEDDING_DIMS } = require('../../config/models');
+const { ledgerFetchJson } = require('./ledger-fetch');
+const { ledgerCallRejected } = require('../llm-dispatch-metrics');
 
 const OPENAI_EMBEDDINGS_API = 'https://api.openai.com/v1/embeddings';
 const DEFAULT_TIMEOUT_MS = 60 * 1000;
@@ -31,16 +33,17 @@ async function embedTexts(texts, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   if (!input.length) return { ok: true, vectors: [], model: OPENAI_EMBEDDING };
   if (input.length > MAX_INPUTS_PER_REQUEST) return { ok: false, reason: 'too_many_inputs' };
   try {
-    const resp = await fetch(OPENAI_EMBEDDINGS_API, {
+    const data = await ledgerFetchJson('openai', OPENAI_EMBEDDING, () => fetch(OPENAI_EMBEDDINGS_API, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
       body: JSON.stringify({ model: OPENAI_EMBEDDING, input, dimensions: EMBEDDING_DIMS }),
       ...(timeoutMs && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
-    });
-    if (!resp.ok) { logger.warn(`[embed] OpenAI ${resp.status}`); return { ok: false, reason: `openai_${resp.status}` }; }
-    const data = await resp.json();
+    }), { laneId: 'embeddings' });
     const rows = data?.data;
-    if (!Array.isArray(rows) || rows.length !== input.length) return { ok: false, reason: 'bad_response' };
+    if (!Array.isArray(rows) || rows.length !== input.length) {
+      ledgerCallRejected(data, 'invalid_output');
+      return { ok: false, reason: 'bad_response' };
+    }
     // index-sort defensively — the API documents order-preserving output, but
     // a misaligned vector written to the wrong row would poison retrieval.
     const vectors = rows
@@ -48,12 +51,13 @@ async function embedTexts(texts, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
       .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
       .map((r) => r.embedding);
     if (vectors.some((v) => !Array.isArray(v) || v.length !== EMBEDDING_DIMS)) {
+      ledgerCallRejected(data, 'invalid_output');
       return { ok: false, reason: 'bad_response' };
     }
     return { ok: true, vectors, model: OPENAI_EMBEDDING };
   } catch (err) {
     logger.error(`[embed] embedTexts failed: ${err.message}`);
-    return { ok: false, reason: 'error' };
+    return { ok: false, reason: err.status ? `openai_${err.status}` : 'error' };
   }
 }
 

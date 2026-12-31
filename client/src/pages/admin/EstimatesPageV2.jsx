@@ -130,6 +130,7 @@ import {
 import { canFollowUp, estimateStage, isOpenEstimate, isOutWithCustomer } from "./quotes/quote-people";
 import QuotesDashboard from "./quotes/QuotesDashboard";
 import { estimateListWords, estimateSearchFinds, isTypedAmount, readEstimateSearch } from "./quotes/estimateSearch";
+import { requestReason } from "../../lib/requestReason";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -151,7 +152,7 @@ function adminFetch(path, options = {}) {
           /* ignore */
         }
       }
-      throw new Error(serverMsg || `HTTP ${r.status}`);
+      throw new Error(requestReason(serverMsg, r.status, options.method));
     }
     return r.json();
   });
@@ -1300,7 +1301,7 @@ export function EngineReviewModal({ estimate, onClose }) {
         {(engine.marginWarnings || []).length > 0 && (
           <div>
             <div className="text-ui-body text-ink-tertiary mb-2">
-              Margin review (report-only — nothing moved the price)
+              Margin review (report only, nothing moved the price)
             </div>
             <ul className="list-disc pl-5 space-y-1 text-ui-body text-zinc-800">
               {engine.marginWarnings.map((warning, i) => (
@@ -1371,8 +1372,8 @@ export function EngineReviewModal({ estimate, onClose }) {
         {(agentReview?.unverifiedLineCount || 0) > 0 && (
           <div className="text-ui-body text-zinc-800">
             Margin could not be verified on {agentReview.unverifiedLineCount}{" "}
-            priced line{agentReview.unverifiedLineCount === 1 ? "" : "s"} —
-            check the pricing audit before sending.
+            priced line{agentReview.unverifiedLineCount === 1 ? "" : "s"}.
+            Check the pricing audit before sending.
           </div>
         )}
         {!engine.reviewNotes &&
@@ -1564,7 +1565,7 @@ function estimateMenuItems(estimate, on, toggles, navigate) {
       key: "edit",
       label: "Edit",
       icon: <Pencil size={16} strokeWidth={1.75} />,
-      title: "Reopen in the builder — saving updates this estimate and its existing customer link",
+      title: "Reopen in the builder. Saving updates this estimate and its existing customer link",
       onClick: () => on.edit(estimate),
     },
     ...estimateOptionMenuItems(estimate, toggles),
@@ -1846,7 +1847,7 @@ function useEstimateSaves({ confirm, notify, refreshEstimates, actionLocks }) {
     },
   });
   const link = (e) => {
-    if (!e.customerPhone) return notify({ error: true, text: "No phone on file for this estimate — can't text a booking link." });
+    if (!e.customerPhone) return notify({ error: true, text: "No phone on file for this estimate, so we can't text a booking link." });
     return save(e, {
       key: "send-booking", ask: `Text ${e.customerName || "the customer"} a booking link so they can self-schedule?`,
       confirmLabel: "Text booking link", failed: "Send booking link failed",
@@ -1865,7 +1866,7 @@ function useEstimateSaves({ confirm, notify, refreshEstimates, actionLocks }) {
   });
   const call = (e, onCalled) => save(e, {
     key: "call", confirmLabel: "Call", failed: "Call failed",
-    ask: `Call ${e.customerName || "customer"} at ${e.customerPhone}?\n\nWaves will call your phone first — press 1 to connect.`,
+    ask: `Call ${e.customerName || "customer"} at ${e.customerPhone}?\n\nWaves will call your phone first. Press 1 to connect.`,
     work: async () => {
       const r = await adminFetch("/admin/communications/call", {
         method: "POST",

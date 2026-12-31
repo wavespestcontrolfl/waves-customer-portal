@@ -7,9 +7,11 @@
 // again), what was heard from the technician's note, and the spray trace.
 // FastCompleteSheet.jsx composes them with the products and the /complete
 // submit it shares with the re-service sheet.
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { thenTryAgain } from '../../lib/requestReason';
 import TapBar from './TapBar';
-import { Chip, ChoiceSection, PickedCard } from './FastCompleteParts';
+import { BillLeftContext, Chip, ChoiceSection, PickedCard } from './FastCompleteParts';
+import { FieldSwitchRow } from './FieldSwitch';
 import { useBlogPostSearch } from '../schedule/BlogPostPicker';
 import MobilePaymentSheet from '../schedule/MobilePaymentSheet';
 import { ActionFeedback, Button, Field, Input, Textarea, cn } from '../ui';
@@ -202,7 +204,7 @@ function useStagedPhotoAiDraft({ serviceId, request, photos, enabled, onUpdate, 
       const captions = Array.isArray(answer?.captions) ? answer.captions : [];
       if (await applyBlankAiCaptions({ serviceId, request, staged, captions, onUpdate })) onChanged?.();
     } catch {
-      setDescribeError('Photo AI unavailable — type captions manually below each photo.');
+      setDescribeError('Photo AI unavailable. Type captions manually below each photo.');
     } finally {
       inFlightRef.current = false;
       setDescribing(false);
@@ -1108,7 +1110,7 @@ export function FollowupBooking({ suggestion, base, request }) {
           : `Follow-up booked for ${day}. It stays pending until the office confirms it.`,
       });
     } catch (err) {
-      setState({ status: 'failed', message: `${err?.message || 'The follow-up could not be booked.'} Try again.` });
+      setState({ status: 'failed', message: thenTryAgain(err?.message || 'The follow-up could not be booked.') });
     }
   };
   return (
@@ -1134,10 +1136,13 @@ export function FollowupBooking({ suggestion, base, request }) {
 export function InspectionCreditToggle({ checked, locked, onChange }) {
   return (
     <section className="tech-visit-card" aria-label="Inspection credit">
-      <Button type="button" variant="secondary" className="tech-visit-action tech-visit-tip" aria-pressed={checked} disabled={locked} onClick={() => onChange(!checked)}>
-        Credit this inspection toward booked service
-      </Button>
-      <p className="tech-visit-muted">Applies as account credit only if they book. Nothing is credited now.</p>
+      <FieldSwitchRow
+        label="Credit this inspection toward booked service"
+        detail="Applies as account credit only if they book. Nothing is credited now."
+        checked={checked}
+        disabled={locked}
+        onChange={onChange}
+      />
     </section>
   );
 }
@@ -1155,9 +1160,12 @@ function paymentSummary(receipt) {
 // Collect it on the spot via the role-scoped MobilePaymentSheet (owner ruling
 // 2026-11-04: technicians take cards only — Tap to Pay / Card on File — never
 // the public /pay/:token page which offers bank ACH transfer).
-export function CollectPayment({ result, service = null, onCollected = null, onPaymentOpen = null }) {
-  const bill = useMemo(() => collectibleBill(result), [result]);
-  const [sheetOpen, setSheetOpen] = useState(false);
+// It opens by itself (owner 2026-12-30). `opens` false: a second bill on the same screen waits for its button.
+export function CollectPayment({ result, service, onCollected, onPaymentOpen, opens = true }) {
+  const { left, leave } = useContext(BillLeftContext);
+  const settled = (opens && left) || service?.completionInvoiceAlreadySent === true;
+  const bill = useMemo(() => (settled ? null : collectibleBill(result)), [result, settled]);
+  const [sheetOpen, setSheetOpen] = useState(Boolean(bill && opens));
   const [paymentMessage, setPaymentMessage] = useState('');
   useEffect(() => {
     onPaymentOpen?.(sheetOpen);
@@ -1177,9 +1185,12 @@ export function CollectPayment({ result, service = null, onCollected = null, onP
     setSheetOpen(false);
     onCollected?.();
   };
+  const closeSheet = () => {
+    setSheetOpen(false);
+    if (bill.linkWent && opens) leave();
+  };
   return (
     <div data-testid="fast-complete-collect">
-      <p className="tech-visit-muted">The pay link did not reach the customer. They can pay by card now, or the office follows up.</p>
       <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" onClick={() => setSheetOpen(true)}>
         Take payment now ({money(bill.amount)})
       </Button>
@@ -1192,7 +1203,7 @@ export function CollectPayment({ result, service = null, onCollected = null, onP
           invoiceId={bill.invoiceId}
           invoiceToken={bill.invoiceToken || undefined}
           amount={bill.amount}
-          onClose={() => setSheetOpen(false)}
+          onClose={closeSheet}
           onChargeSuccess={handlePaid}
           onPrepaidRecorded={handlePaid}
         />

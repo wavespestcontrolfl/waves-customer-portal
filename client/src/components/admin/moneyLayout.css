@@ -120,6 +120,11 @@
   .money-stat:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 @media (max-width: 767px) {
+  /* Two boxes and part of the third, so the row shows it can be swiped. The fade is with .u-mobile-slider in tokens.css. */
+  .money-stats-slide { display: flex; overflow: auto hidden; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scrollbar-width: none; }
+  .money-stats-slide::-webkit-scrollbar { display: none; }
+  .money-stats-slide > .money-stat { flex: 1 0 42%; width: auto; border-top: 0; scroll-snap-align: start; }
+  .money-stats-slide > .money-stat + .money-stat { border-left: 1px solid var(--border-default); }
   .money-page { --money-gap: 12px; --money-inset: 14px; }
   .money-h1 { font-size: 18px; }
   .money-repeat-title .money-title {

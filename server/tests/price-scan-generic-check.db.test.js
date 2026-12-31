@@ -5,6 +5,8 @@ const describeDb = SKIP ? describe.skip : describe;
 const { randomUUID } = require('crypto');
 const knexFactory = require('knex');
 const { checkGenerics, genericsToScan, strengthsOf } = require('../services/price-scan/generic-check');
+const mockFind = jest.fn(async () => []);
+jest.mock('../services/price-scan/new-products', () => ({ ...jest.requireActual('../services/price-scan/new-products'), findNewProducts: (...args) => mockFind(...args) }));
 const migrations = ['20261224070000_approved_product_generics', '20261224090000_approved_generics_buy_ok', '20261224093000_approved_generics_own_product', '20261228100000_generic_off_for_price']
   .map((name) => require(`../models/migrations/${name}`));
 
@@ -49,6 +51,15 @@ describeDb('approved generics against their brand', () => {
   afterEach(async () => {
     await knex.raw('DROP SCHEMA IF EXISTS ?? CASCADE', [schema]);
     await knex.destroy();
+  });
+
+  test('a new product is compared with the best price we may buy at, not with a generic we may only ask to match', async () => {
+    await price(ids.generic, 32);
+    const best = async () => { await check(); return mockFind.mock.calls.at(-1)[1].priceOf(ids.brand)?.rate; };
+    await pairIs({ buy_ok: true });
+    expect(await best()).toBe(1);
+    await pairIs({ buy_ok: false });
+    expect(await best()).toBe(3.125);
   });
 
   test('cheaper and not cheaper are decided per ounce, not per jug', async () => {

@@ -31,7 +31,7 @@ export default function useWavesBridgeCall({ techLine, request, onBusyChange = n
       setState({ busy: true, serviceId: service.id, note: '', error: '' });
       try {
         await request('/tech/line/call', { method: 'POST', body: JSON.stringify({ scheduledServiceId: service.id }) });
-        setState({ busy: true, serviceId: service.id, note: 'Ringing your phone — press 1 to connect.', error: '' });
+        setState({ busy: true, serviceId: service.id, note: 'Ringing your phone. Press 1 to connect.', error: '' });
         clearTimeout(timerRef.current);
         timerRef.current = setTimeout(() => setState((prev) => ({ ...prev, busy: false })), CALL_LOCK_MS);
         started = true;

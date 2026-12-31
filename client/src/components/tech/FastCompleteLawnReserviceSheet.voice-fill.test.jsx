@@ -171,15 +171,26 @@ describe('lawn re-service, voice fill on', () => {
     expect(body.products).toEqual([expect.objectContaining({ productId: 'celsius', totalAmount: 0.5, amountUnit: 'oz', applicationMethod: 'spot_treatment' })]);
   });
 
-  test('a granule the note names is filled on its one way, with the square feet that way needs', async () => {
+  test('a granule the note names is filled on its one way, and the sheet asks for the square feet that way needs', async () => {
     const request = makeRequest({ fill: read([HEADWAY_THREE]) });
     await openSheet(request);
     typeNote();
     await fill(request);
     expect(isOnVisit('Headway G')).toBe(true);
     expect(within(editorFor('Headway G')).queryByRole('group', { name: 'How' })).toBeNull();
-    // granular broadcast needs square feet: seeded from the lawn size, as a tap would
-    expect(within(editorFor('Headway G')).getByDisplayValue('6400')).toBeTruthy();
+    // With no rate on file 3 lb says nothing of the size, so the whole lawn is not assumed.
+    expect(within(editorFor('Headway G')).getByLabelText('How much?').value).toBe('3');
+    expect(within(editorFor('Headway G')).getByLabelText('Sq ft treated').value).toBe('');
+  });
+
+  test('an added granule with no rate on file asks for its square feet too', async () => {
+    const context = { ...CONTEXT, lastVisit: { ...CONTEXT.lastVisit, products: CONTEXT.lastVisit.products.slice(0, 1) } };
+    const request = makeRequest({ context, fill: read([HEADWAY_THREE]) });
+    await openSheet(request);
+    typeNote();
+    await fill(request);
+    expect(within(editorFor('Headway G')).getByLabelText('Sq ft treated').value).toBe('');
+    expect(completeButton().disabled).toBe(true);
   });
 
   test('a product the note names that is not a tile is added from the catalog', async () => {
@@ -272,6 +283,18 @@ describe('lawn re-service, voice fill on', () => {
     request.fill = { ...read([]), notUsed: ['celsius'] };
     await fill(request, 2);
     expect(isOnVisit('Celsius WG')).toBe(stays);
+  });
+
+  test('a product whose square feet the tech typed stays when a corrected note says it was not used', async () => {
+    const request = makeRequest({ fill: read([HEADWAY_THREE]) });
+    await openSheet(request);
+    typeNote();
+    await fill(request);
+    fireEvent.change(within(editorFor('Headway G')).getByLabelText('Sq ft treated'), { target: { value: '2000' } });
+    typeNote('Did not use Headway.');
+    request.fill = { ...read([]), notUsed: ['headway'] };
+    await fill(request, 2);
+    expect(isOnVisit('Headway G')).toBe(true);
   });
 
   test('saying it again another way (an edited note) brings a turned-off product back', async () => {

@@ -61,9 +61,22 @@ git fetch origin main \
 
 An interrupted install can be resumed in the new checkout with `~/.claude/bin/npm-ci-serial` on the owner's multi-session Mac (or `npm ci` in isolated CI/single-user machines); do not share `node_modules` between worktrees.
 
+## Test app on this machine
+
+For checking a server change by hand ([the `verify` skill](../.claude/skills/verify/SKILL.md)). Nothing on Railway is needed.
+
+| Command | What it does |
+| --- | --- |
+| `npm run verify:setup` | Makes a throwaway Postgres on this machine, migrates it and selects it for this worktree. About 40 seconds. Safe to run again. In a cloud session it installs pgvector if that is missing. |
+| `npm run verify:app` | Opens the built portal against it with made-up accounts and fake Stripe and Twilio, and stays open. Add `-- GATE_NAME=false` to try a switch, `-- --no-build` to keep the last screen build. |
+| `npm run qa:e2e` | Runs every journey against it. |
+| `npm run verify:stop` | Closes the test app and deletes the database. |
+
+`verify:setup` and `verify:stop` refuse to run when `.tmp/dev/database.env` selects any other database.
+
 ## Dev database
 
-Each backend worktree needs its own dedicated Railway dev/preview database.
+A longer-lived database, or one that must match Railway, is set up here instead. Each such worktree needs its own dedicated Railway dev/preview database.
 Provision an empty database or synthetic fixture database, never a production
 copy. Database creation is explicit; worktree creation does not spend money or
 copy database credentials. Place only the selected dev credentials in the
@@ -176,6 +189,7 @@ Start with the [UI contract](design/admin-ui-consistency-contract.md), [navigati
 
 | Change | Command | Report and adjacent screenshots |
 | --- | --- | --- |
+| Any admin screen: pictures on phone and desktop, light and dark | `npm run qa:admin-shot -- "/admin/bids"` ([how](../.claude/skills/ui-verify/SKILL.md)) | `.tmp/admin-shots/<name>/` |
 | Sidebar, Menu, search, pins or role visibility | `node scripts/qa/admin-navigation.cjs` | `.tmp/admin-navigation/browser/verification.json` |
 | Header, action row or section sliders | `node scripts/qa/admin-header-actions.cjs` | `.tmp/admin-header-actions/report.json` |
 | Shared controls, density or theme | `node scripts/qa/design-system.cjs` | `.tmp/design-system/browser/report.json` |

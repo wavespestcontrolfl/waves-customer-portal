@@ -27952,19 +27952,18 @@ function isOnlyShrubProgram(serviceKey, tierKeys) {
 // accept handler can resolve the exact same number. Returns null when there is
 // nothing extra to vary (pest-only, or no non-pest service has >1 tier), or for
 // no-pest bundles — in those cases the existing (non-combo) ladder already
-// covers it. Per-service combos require a pest axis: the billing cadence /
-// interval is driven by the pest cadence, so a no-pest bundle must NOT inherit a
-// placeholder pest cadence (it would mis-resolve billing to quarterly/per-app).
-// One exception: shrubs offered at 4 and 6 visits without pest vary on that alone.
-// Those combinations name no pest cadence and are priced on the bundle's own entry.
+// covers it. Without pest every service with more than one visit count still varies
+// (owner 2026-12-30: "All the 9 and 12 should show"). Those combinations name no pest
+// cadence, so billing never inherits a placeholder one, and are priced on the bundle's own entry.
 function buildServiceCadenceCombos(v1, prefs, resultStats, { pestOnly = false, programMinMonthly, lawnCostFloorArmed, lawnFloorMonthly, lawnNetMinPerVisit, breachAuthorizedPestKey = null } = {}) {
   if (!v1 || !Array.isArray(v1.services)) return null;
   const hasPest = Array.isArray(v1.pestTiers) && v1.pestTiers.length > 0;
   const recurringKeys = Array.from(new Set(v1.services.map(recurringServiceKey).filter(Boolean)));
   const tierBaseMap = nonPestTierBaseMap(resultStats, programMinMonthly, { lawnCostFloorArmed });
-  const shrubsVaryAlone = recurringKeys.length > 1 && shrubChoice.isVisitChoice(resultStats?.ts);
+  const tierCount = (k) => Object.keys(tierBaseMap[k] || {}).length;
+  if (!hasPest && (recurringKeys.length < 2 || !recurringKeys.some((k) => tierCount(k) > 1))) return null;
   const selectableNonPest = recurringKeys.filter(
-    (k) => tierBaseMap[k] && (hasPest || (k === 'tree_shrub' && shrubsVaryAlone)) && (Object.keys(tierBaseMap[k]).length > 1 || isOnlyShrubProgram(k, Object.keys(tierBaseMap[k]))),
+    (k) => tierCount(k) > 1 || isOnlyShrubProgram(k, Object.keys(tierBaseMap[k] || {})),
   );
   if (!selectableNonPest.length) return null;
 
@@ -28510,8 +28509,8 @@ function buildPricingServices(payload = {}, estimate = {}, estData = {}) {
     if (canSplitRecurringSelectableLadder(frequencies, allRecurringKeys)) {
       const hasRecurringPestSection = recurringKeys.includes('pest_control');
       const hasSelectableLadder = frequencies.filter((frequency) => frequency?.key).length > 1;
-      // Without pest only the shrub program can vary (buildServiceCadenceCombos).
-      const ownLadderKeys = recurringKeys.filter((key) => hasServiceCadenceCombos && key !== 'pest_control' && (hasRecurringPestSection || key === 'tree_shrub'));
+      // Without pest, only what the combinations vary: a page copy frozen at send may vary shrubs alone.
+      const ownLadderKeys = recurringKeys.filter((key) => hasServiceCadenceCombos && key !== 'pest_control' && (hasRecurringPestSection || payload.serviceCadenceCombos[0].selection?.[key]));
       const splitSections = recurringRows.map(([key, recurringService]) => {
         const category = categoryForRecurringServiceKey(key) || key;
         // Non-pest services in a bundle expose their OWN cadence ladder (the
@@ -31007,21 +31006,21 @@ const { OPERATOR_TERMITE_TERMS_KEY, includedRowLabel, operatorTermiteTermsReplay
 // The access tier and the on-site minutes leave every row here (the top-level list, the per-service copy, custom quotes);
 // the one-time sanitizer above reads priced rows of the top-level list only.
 const STRIPPED_INTERNAL_KEYS = new Set(['marginFloorMonthly', 'deadAnimalTier', 'onSiteMinutes', 'termiteTermsApplied', OPERATOR_TERMITE_TERMS_KEY, ...INTERNAL_PRICE_OVERRIDE_KEYS]);
+const INTERNAL_KNOB_SERVICES = new Set(['area_addon', 'area_addon_fire_ant_yard', 'plugging']);
 const isWdoStaffNote = (value) => typeof value === 'string' && value.startsWith(WDO_STAFF_NOTE_MARKER);
-function stripInternalMarginFieldsDeep(value, depth = 0) {
+// `keep`: internal keys a staff page needs (a technician's price raises); never passed for a customer.
+function stripInternalMarginFieldsDeep(value, depth = 0, keep = null) {
   if (depth > 6 || !value || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.filter((entry) => !isWdoStaffNote(entry)).map((entry) => stripInternalMarginFieldsDeep(entry, depth + 1));
+  if (Array.isArray(value)) return value.filter((entry) => !isWdoStaffNote(entry)).map((entry) => stripInternalMarginFieldsDeep(entry, depth + 1, keep));
   const out = {};
   for (const [key, nested] of Object.entries(value)) {
-    if (STRIPPED_INTERNAL_KEYS.has(key)) continue;
+    if (STRIPPED_INTERNAL_KEYS.has(key) && !keep?.has(key)) continue;
     if (isWdoStaffNote(nested)) continue;
     // Internal evidence frozen into the send snapshot (one-time pest rule): never customer-facing.
     if (key === 'bandPricedPest' || key === 'oneTimePestCurrentServices' || key === 'oneTimePestChoice') continue;
     // An area add-on row's price knobs include the target margin: internal, like the margin floor.
-    if (key === 'pricingKnobs' && value.service === 'area_addon') continue;
-    if (key === 'pricingKnobs' && value.service === 'area_addon_fire_ant_yard') continue;
-    if (key === 'pricingKnobs' && value.service === 'plugging') continue;
-    out[key] = stripInternalMarginFieldsDeep(nested, depth + 1);
+    if (key === 'pricingKnobs' && INTERNAL_KNOB_SERVICES.has(value.service)) continue;
+    out[key] = stripInternalMarginFieldsDeep(nested, depth + 1, keep);
   }
   return out;
 }
@@ -31231,6 +31230,7 @@ function publicInitialServiceModeField(estimate, defaultServiceMode, estData, pr
 async function buildPricingBundle(estimate, { monthlyBilled = null, now } = {}) {
   let bundle = await buildPricingBundleInner(estimate, now);
   if (!bundle || typeof bundle !== 'object') return bundle;
+  bundle = require('../services/lead-lawn-draft-inputs').holdStaleLawnChoices(bundle, normalizeStoredEstimateData(estimate.estimate_data), estimate);
   bundle = TermiteStationSetup.withSetupPreview(bundle, estimate.estimate_data);
   // A bedroom-band offer freezes the engine's own verdict beside its rows, so a link served from the snapshot alone (no inputs, no
   // lines) keeps the band's one-time path at display and acceptance instead of the new footprint rule (isBedroomBandEstimate).

@@ -136,8 +136,7 @@ describe("completionReportRulesPrompt", () => {
     const text = completionReportRulesPrompt({ code: "report_rules_review", message: 'An amount or measurement: "We applied 2 gallons."' });
     expect(text).toContain("Heads-up on your edits");
     expect(text).toContain('An amount or measurement: "We applied 2 gallons."');
-    expect(text).toContain("OK — send as is.");
-    expect(text).toContain("Cancel — go back and edit the report.");
+    expect(text).not.toMatch(/OK|Cancel/); // the buttons say it
   });
   it("ignores every other error", () => {
     expect(completionReportRulesPrompt({ code: "report_reconcile", message: "x" })).toBeNull();

@@ -21,17 +21,23 @@ Authoritative specs (this skill is the map, those are the law):
   principles; `docs/design/customer-doc-style-guide.md` holds the sizes, colors
   and components (do NOT apply the admin spec to customer surfaces)
 
-## No explanatory text (admin and technician screens, owner 2026-12-24)
+## Anti-slop rules (admin and technician screens)
+
+When the owner says "anti-slop", "AI slop" or "the new admin UI rules", he means these three, then rules 1 to 31 of the [phone-first standard](../../../docs/design/admin-ui-consistency-contract.md#phone-first-standard). Check the screen against each one, not only its colors and font.
+
+### No explanatory text (owner 2026-12-24)
 
 Never put a sentence, subtitle, caption or list of examples under or beside a title, button, switch, row or option. If a label needs explaining, rename the label. The only sentences allowed are errors, warnings, safety information, money owed and confirmation steps. Before showing a screen, delete every other sentence. Never say how something got there, such as "Paired from tip", or show a web address under a name. A picked item comes off with an × in its corner, never a Remove button under it.
 
-## Fewer clicks (admin and technician screens, owner 2026-12-24)
+### Fewer clicks (owner 2026-12-24)
 
 Get the technician and the office where they need to be in as few clicks as possible. This is about clicks to get somewhere (owner 2026-12-28): a link opens the item itself, not a list or a page on the way to it; one step leads to the next; closing something returns people to where they were. Drop-downs and closed sections are not what it means: leave the ones a screen has. If you find one on a screen you are changing, fix it. Clicks that stay: opening a record, switching sections, filters, loading more of a long list, and confirming something that contacts a customer, moves money or deletes. Before showing a screen, count the clicks for its main job. A change never adds one.
 
-## No clutter (admin and technician screens, owner 2026-12-26)
+### No clutter (owner 2026-12-26)
 
 Show no row of zeros: leave counts out until there is something to count. Keep the status dots (owner 2026-12-26): a tag is a dot and a word. Put no box around plain words; a problem is red words. Say a failure once, in one red line with Retry, never "Unavailable" under every number. Name a problem the way staff say it: "Lakewood Ranch is not signed in to Google", never "No GBP credentials for location: bradenton". Shorter words must still be true: check what the code does before you shorten a warning. Keep zeros that answer a question someone asked, such as $0.00 owed, and never show a failed or missing number as zero.
+
+Writing or changing the words on a screen: load `better-microcopy`. It checks each button, question and error against what the code does.
 
 All three rules cover mockups and any screen you change. Customer-facing pages have their own "No clutter" rule at the top of `docs/design/customer-doc-style-guide.md`.
 
@@ -79,15 +85,10 @@ Keep legacy styling during unrelated fixes. Use the current admin contract for a
 
 ## Admin V2 architecture (shipped, default for everyone)
 
-The Tier 1 V2 redesign for Dashboard, Dispatch, Customers + Detail,
-Estimates + `/new`, Communications, and the admin shell is the default. The
-V1 page components, the per-flag gates (`DashboardGate` / `DispatchGate` /
-`CustomersGate` / `EstimatesGate` / `CommunicationsGate` /
-`AdminLayoutGate`), and the V1-only `MobileAdminShell` were deleted.
-`/admin/dashboard|customers|estimates|communications` route directly to
-`*PageV2`; `/admin/dispatch` is `AdminDispatchPage` (Board tab +
-DispatchPageV2 under tabs); `/admin/schedule` redirects to
-`/admin/dispatch?tab=schedule`. The admin shell is `AdminLayoutV2`.
+V2 is the only admin UI; its V1 pages and flags are deleted. The shell is
+`AdminLayoutV2`. `/admin/dashboard|customers|estimates|communications` route
+to `*PageV2`, `/admin/dispatch` is `AdminDispatchPage`, and `/admin/schedule`
+redirects to `/admin/dispatch?tab=schedule`.
 
 `KnowledgeHubPage.jsx` and its `pages/admin/knowledge/*` and
 `pages/admin/knowledge-base/*` slices are Tier 1 as
@@ -100,8 +101,7 @@ and sub-components consumed by V2 (`CompletionPanel` / `RescheduleModal` /
 `EditServiceModal` / `ProtocolPanel` / `MONTH_NAMES` / `STATUS_CONFIG` / `PIPELINE_FILTERS` /
 `DECLINE_REASONS` / `classifyEstimate` / `getUrgencyIndicator` /
 `detectCompetitor` / `PRODUCT_DESCRIPTIONS` / `TRACK_SAFETY_RULES` / `stripLegacyBoilerplate`).
-(`CommunicationsPage.jsx` and `CustomersPage.jsx` were retired after moving `ALL_NUMBERS` / `REPLY_LINE_NUMBERS` / `NUMBER_LABEL_MAP` to `constants/phoneNumbers.js`; the Customers Map and AI Advisor views were removed 2026-12-21.)
-AGENTS.md points here for this inventory, but it is NOT exhaustive —
+This list is NOT exhaustive:
 `SchedulePage.jsx` also exports `completionResumeOwed`/`…Key`/`…Error`,
 `ZoneMarkingStep` and `StationMarkingStep`, and `EstimatePage.jsx` exports
 `declinePayload`, all consumed by V2. Grep for real importers before
@@ -119,10 +119,10 @@ resurrect it, and do not delete these files as "dead code".
 - **Waves Admin V2 palette across all new and refreshed `/admin/*` screens:**
   - Use `components/ui` primitives inside `<UiSurface density="comfortable">` (or `touch` for field-heavy panels) and semantic tokens from `admin-waves.css` (`--waves-navy`, `--waves-ocean`, `--waves-ice`, `--surface-*`, `--text-*`, `--border-*`).
   - Use **Waves blues** for navigation, active selections, progress fills, and section emphasis; `14px` rounded cards (`Card` / `ui-card`).
-  - **Waves yellow (`#FFD700`) with dark-blue (`#04395E`) text** is the one look for every action button (`Button variant="primary"`); a screen may show several. Back and Cancel use `variant="ghost"`. What closes a pop-up or an open box is an X, `CloseButton` or `DialogHeader onClose`, never the word Close (owner 2026-12-26, `check:domain-rules` blocks it). A destructive action is `ghost` plus a confirm step whose yellow button names the action. `secondary` and `danger` are retired on admin screens (phone-first standard, owner 2026-12-19).
+  - **Waves yellow (`#FFD700`) with dark-blue (`#04395E`) text** is the one look for every action button (`Button variant="primary"`); a screen may show several. Back and Cancel use `variant="ghost"`. What closes a pop-up or an open box is an X, `CloseButton` or `DialogHeader onClose`, never the word Close (owner 2026-12-26, `check:domain-rules` blocks it). Every `DialogHeader` gets `onClose`, even when the footer has Cancel: without it there is no X, and no check catches that. A destructive action is `ghost` plus a confirm step whose yellow button names the action. `secondary` and `danger` are retired on admin screens (phone-first standard, owner 2026-12-19).
   - **No hardcoded light hexes** (`bg-[#F4F4F5]`, `text-[#111827]`, inline `color: '#...'`) and **no dark-unsafe SVG fills/strokes** (`fill-zinc-900`, `stroke="#e4e4e7"`) — use `currentColor` and CSS variables so light & dark mode both pass AA contrast (`admin-waves-theme-guard.test.js`).
   - Keep Dec 1 restraints: clean hierarchy, no pill clutter, no decorative icons/emojis, `alert-fg` (red) reserved strictly for genuine alerts/warnings.
-  - **Shared `.tech-field` surfaces** (Today, Field Protocols, Win Card): preserve high-contrast outdoor legibility (`--tf-*` / `--tfx-*`, near-black safety/mix ink in light mode, crisp white in dark mode), and 48px touch targets. Technicians see customer prices on their own visits (owner 2026-12-23); product costs, margins, job costs and revenue stay with the owner.
+  - **Shared `.tech-field` surfaces** (the technician's cards inside Schedule): preserve high-contrast outdoor legibility (`--tf-*` / `--tfx-*`, near-black safety/mix ink in light mode, crisp white in dark mode), and 48px touch targets. Technicians see customer prices on their own visits (owner 2026-12-23); product costs, margins, job costs and revenue stay with the owner.
   - **Legacy bug-fix rule:** small bug fixes on untouched legacy/older screens keep that screen's existing style (no drive-by full restyles inside unrelated bug-fix PRs).
 
 **Exception — Customers V2 status indicators (`/admin/customers` Directory
@@ -149,9 +149,7 @@ Other new and refreshed admin surfaces follow the unified Waves Admin V2 rules a
 DB-backed via `user_feature_flags`, session-cached in memory, fails closed
 (returns `false` if the API is unreachable). No localStorage persistence,
 no percentage rollouts, no environment variants — the schema is
-intentionally minimal. The retired V2 keys (`dashboard-v2`, `dispatch-v2`,
-`customers-v2`, `estimates-v2`, `comms-v2`, `mobile-shell-v2`,
-`admin-shell-v2`) are no longer read by the client; stale rows are inert.
+intentionally minimal.
 
 ## Customer surfaces are GLASS
 

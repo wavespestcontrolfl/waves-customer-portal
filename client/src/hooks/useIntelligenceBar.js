@@ -12,6 +12,7 @@ import { filesToImageParts, MAX_ATTACHMENTS } from '../utils/ibImages';
 import { createRequestIdentity, definitiveFailure, ibSessionId } from '../utils/ibSession';
 import { retainTaskReceipt } from '../utils/ibTaskReceipts';
 import useAskDraftHold from './useAskDraftHold';
+import { requestReason } from '../lib/requestReason';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -25,7 +26,7 @@ function adminFetch(path, options = {}) {
   }).then(async (r) => {
     if (!r.ok) {
       const body = await r.json().catch(() => ({}));
-      const error = new Error(body.message || body.error || `HTTP ${r.status}`);
+      const error = new Error(requestReason(body.message || body.error, r.status, options.method));
       error.status = r.status;
       throw error;
     }

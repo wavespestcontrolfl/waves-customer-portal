@@ -13,13 +13,12 @@
 import { useEffect, useState } from "react";
 import {
   Button,
-  Checkbox,
+  SwitchRow,
   Dialog,
   DialogBody,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Radio,
   Select,
   Textarea,
 } from "../ui";
@@ -29,8 +28,8 @@ import { formatETDate, formatETDateOnly } from "../../lib/timezone";
 
 const REASON_LABELS = {
   price: "Price",
-  results_pest: "Results — pest",
-  results_lawn: "Results — lawn",
+  results_pest: "Results: pest",
+  results_lawn: "Results: lawn",
   service_experience: "Service experience",
   away: "Away / seasonal",
   scheduling_access_communication: "Scheduling, access, or communication",
@@ -208,8 +207,8 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
   const impact = preview?.impact || null;
   const owned = impact?.families || [];
   const prepay = preview?.prepay || null;
-  // "Only these services" with every family checked canonicalizes server-side
-  // to a WHOLE-ACCOUNT cancel (which can also pull visits with no checkbox —
+  // Whole account off with every service on canonicalizes server-side
+  // to a WHOLE-ACCOUNT cancel (which can also pull visits with no switch —
   // commercial/unclassified rows). Never commit that from scoped mode: the
   // button label and the hidden prepay disposition would misstate what the
   // request does. The operator flips to Whole plan mode instead.
@@ -283,29 +282,14 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
             {/* SCOPE */}
             <fieldset className="flex flex-col gap-2 border-0 p-0 m-0 min-w-0">
               <legend className="text-14 font-medium text-ink-secondary mb-1 p-0">Scope</legend>
-              <Radio
-                id="cancel-plan-scope-all"
-                name="cancel-plan-scope"
-                label="Whole account"
-                checked={wholeAccount}
-                onChange={() => setWholeAccount(true)}
-                disabled={running}
-              />
-              <Radio
-                id="cancel-plan-scope-some"
-                name="cancel-plan-scope"
-                label="Only these services"
-                checked={!wholeAccount}
-                onChange={() => setWholeAccount(false)}
-                disabled={running || owned.length < 2}
-              />
+              <SwitchRow label="Cancel the whole account" checked={wholeAccount} disabled={running || owned.length < 2} onChange={setWholeAccount} />
               {!wholeAccount && (
-                <div className="ml-6 flex flex-col gap-1.5">
+                <div className="ml-6">
                   {owned.map((f) => (
-                    <Checkbox
+                    <SwitchRow
                       key={f.key}
-                      id={`cancel-plan-family-${f.key}`}
-                      label={`${f.label}${f.upcomingVisits ? ` — ${f.upcomingVisits} upcoming` : ""}${f.monthlyRate != null ? ` — ${money(f.monthlyRate)}/mo` : ""}`}
+                      label={`Cancel ${f.label}`}
+                      detail={[f.upcomingVisits && `${f.upcomingVisits} upcoming`, f.monthlyRate != null && `${money(f.monthlyRate)}/mo`].filter(Boolean).join(" · ")}
                       checked={families.includes(f.key)}
                       onChange={() => toggleFamily(f.key)}
                       disabled={running}
@@ -316,13 +300,13 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
                       {preview.scopeError === "scope_not_owned"
                         ? "That service is not on the plan any more."
                         : preview.scopeError === "scoped_covers_prepaid"
-                          ? "Upcoming visits in that selection are covered by the annual prepay term — cancel the whole plan instead (a prepaid plan is refunded only within 90 days of its start; after that it ends at the end of paid coverage, no refund), or leave the covered service in place."
-                          : "The services that would stay cannot be priced from the plan-rate ledger — cancel the whole plan, or repair the ledger first."}
+                          ? "Upcoming visits in that selection are covered by the annual prepay term. Cancel the whole plan instead (a prepaid plan is refunded only within 90 days of its start; after that it ends at the end of paid coverage, no refund), or leave the covered service in place."
+                          : "The services that would stay cannot be priced from the plan-rate ledger. Cancel the whole plan, or repair the ledger first."}
                     </div>
                   )}
                   {modeMismatch && (
                     <div className="px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-14">
-                      That selection is every service on the plan — switch to "The whole plan" to cancel the account.
+                      That selection is every service on the plan — turn on "Cancel the whole account" to cancel the account.
                     </div>
                   )}
                 </div>
@@ -351,33 +335,24 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
             {wholeAccount && prepay && (
               <fieldset className="flex flex-col gap-2 border-0 p-0 m-0 min-w-0">
                 <legend className="text-14 font-medium text-ink-secondary mb-1 p-0">Effective</legend>
-                <Radio
-                  id="cancel-plan-effective-term"
-                  name="cancel-plan-effective"
-                  label={`End of paid coverage (${fmtDate(prepay.termEnd)}) — covered visits stay on the calendar, no renewal`}
-                  checked={effectiveDate === "end_of_coverage"}
-                  onChange={() => setEffectiveDate("end_of_coverage")}
-                  disabled={running}
-                />
                 {prepay.endNowAvailable === false ? (
-                  <div className="ml-6 text-14 text-ink-secondary">
-                    Ending now is not offered: this plan started more than 90 days ago, so no refund is owed and the paid visits stay (owner rule).
+                  <div className="text-14 text-ink-secondary">
+                    End of paid coverage ({fmtDate(prepay.termEnd)}). Ending now is not offered: this plan started more than 90 days ago, so no refund is owed and the paid visits stay (owner rule).
                   </div>
                 ) : (
-                  <Radio
-                    id="cancel-plan-effective-now"
-                    name="cancel-plan-effective"
-                    label="Now — pull every visit and record a refund of the unused prepaid value"
+                  <SwitchRow
+                    label="End now, not at the end of paid coverage"
+                    detail={`On pulls every visit and records a refund of the unused prepaid value. Off ends ${fmtDate(prepay.termEnd)}: covered visits stay on the calendar, no renewal.`}
                     checked={effectiveDate === "now"}
-                    onChange={() => setEffectiveDate("now")}
                     disabled={running}
+                    onChange={(on) => setEffectiveDate(on ? "now" : "end_of_coverage")}
                   />
                 )}
                 {effectiveDate === "now" && prepay.refund && (
                   <div className="ml-6 text-14 text-ink-secondary">
                     {prepay.refund.needsManualCalc
                       ? "Refund amount needs a manual calculation (the term has no included-visit count). An office task will say so."
-                      : `${money(prepay.refund.amount)} = ${money(prepay.refund.prepaidAmount)} ÷ ${prepay.refund.includedVisits} visits × ${prepay.refund.remainingVisits} remaining. Recorded on the case and opened as an office task — not refunded automatically.`}
+                      : `${money(prepay.refund.amount)} = ${money(prepay.refund.prepaidAmount)} ÷ ${prepay.refund.includedVisits} visits × ${prepay.refund.remainingVisits} remaining. Recorded on the case and opened as an office task, not refunded automatically.`}
                   </div>
                 )}
               </fieldset>
@@ -390,30 +365,30 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
                   no-communication is sticky-false on the server — lock the
                   drift direction so the screen never disagrees with the
                   execution (adding a waiver / silencing comms stays legal). */}
-              <Checkbox
-                id="cancel-plan-waive-fee"
+              <SwitchRow
                 label="Waive the scheduled-visit fee on pulled visits"
                 checked={waiveLateFee}
-                onChange={(e) => setWaiveLateFee(e.target.checked)}
+                onChange={setWaiveLateFee}
                 disabled={running || (preview?.repairRetry === true && waiveLateFee)}
-              />
+              >
               {preview?.visitFees?.applies && !waiveLateFee && (
-                <div className="ml-6 text-14 text-ink-secondary">
+                <div className="text-14 text-ink-secondary">
                   {preview.visitFees.total != null
                     ? `${money(preview.visitFees.total)} in scheduled-visit fees will be charged on ${preview.visitFees.visits.length} pulled visit${preview.visitFees.visits.length === 1 ? "" : "s"} unless waived.`
-                    : `A scheduled-visit fee may apply to ${preview.visitFees.visits.length} pulled visit${preview.visitFees.visits.length === 1 ? "" : "s"} — the amount could not be verified. Waive it, or the fee rail judges at commit.`}
+                    : `A scheduled-visit fee may apply to ${preview.visitFees.visits.length} pulled visit${preview.visitFees.visits.length === 1 ? "" : "s"}. The amount could not be verified. Waive it, or the fee rail judges at commit.`}
                 </div>
               )}
-              <Checkbox
-                id="cancel-plan-send-confirmation"
+              </SwitchRow>
+              <SwitchRow
                 label="Send the customer the confirmation text and email"
                 checked={sendConfirmation}
-                onChange={(e) => setSendConfirmation(e.target.checked)}
+                onChange={setSendConfirmation}
                 disabled={running || (preview?.repairRetry === true && !sendConfirmation)}
-              />
+              >
               {sendConfirmation && preview && !preview.confirmationChannels.sms && !preview.confirmationChannels.email && (
-                <div className="ml-6 text-14 text-ink-secondary">No phone or email on file — nothing can be sent.</div>
+                <div className="text-14 text-ink-secondary">No phone or email on file. Nothing can be sent.</div>
               )}
+              </SwitchRow>
             </div>
 
             {/* REASON + NOTE */}
@@ -434,7 +409,7 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
 
             {/* PREVIEW FACTS */}
             <div className="px-3 py-2 bg-zinc-50 border-hairline border-zinc-200 rounded-sm">
-              <div className="font-medium text-zinc-900 mb-1">Preview — what pressing the button will do</div>
+              <div className="font-medium text-zinc-900 mb-1">Preview: what pressing the button will do</div>
               {preview?.repairRetry && (
                 <div className="text-14 text-ink-secondary mb-1">
                   A prior cancellation attempt left follow-up steps unfinished — cancelling again retries them.
@@ -448,7 +423,7 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
                   account — showing those numbers under "the selected
                   services" would misstate what the (disabled) button does. */}
               {!loading && preview && preview.eligible && !wholeAccount && families.length === 0 && (
-                <div className="text-ink-secondary">Tick at least one service to preview what cancelling it does.</div>
+                <div className="text-ink-secondary">Turn on at least one service to preview what cancelling it does.</div>
               )}
               {!loading && preview && preview.eligible && impact && (wholeAccount || families.length > 0) && (
                 <div>
@@ -495,8 +470,8 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
               {result.processed && !(result.errors?.length)
                 ? "Done."
                 : result.errors?.includes("review_alert_failed")
-                  ? "Partially done — and the office review alert could NOT be raised. Arrange the follow-up manually."
-                  : "Partially done — the office review alert has the details."}
+                  ? "Partially done, and the office review alert could NOT be raised. Arrange the follow-up manually."
+                  : "Partially done. The office review alert has the details."}
             </div>
             <div>
               <Fact label="Cancelled">{result.scope?.length ? result.scope.join(", ") : "whole account"}</Fact>

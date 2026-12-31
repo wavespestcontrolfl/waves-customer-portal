@@ -568,13 +568,14 @@ describe('checkKeyword', () => {
       return q;
     });
 
-    // Run 1: kw1 drops #2 -> #6 and persists; kw2 fails transiently (returns null).
+    // Run 1: kw1 drops #2 -> #6 and persists; kw2 comes back blank both times it is asked.
     dataforseo.serpOrganic
       .mockImplementationOnce(async () => {
         todayRows.set('kw-1', { organic_position: 6, serp_features: JSON.stringify({ ai_overview: false }), ai_overview_cited: false });
         mockPersistedDrops = [{ keyword: kw1.keyword, city: kw1.primary_city, prev: 2, curr: 6, prev_date: '2026-12-13' }];
         return page([{ type: 'organic', domain: 'www.wavespestcontrol.com', rank_absolute: 6 }]);
       })
+      .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(null);
 
     const run1 = await tracker.trackRanks(1);
@@ -598,7 +599,7 @@ describe('checkKeyword', () => {
     const run2 = await tracker.trackRanks(1);
     expect(run2.tracked).toBe(1);
     expect(run2.alerts).toHaveLength(2);
-    expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(3); // kw1 was reused on retry
+    expect(dataforseo.serpOrganic).toHaveBeenCalledTimes(4); // kw1 was reused on retry
     expect(ownerAlerts.recordOwnerAlert).toHaveBeenCalledTimes(2);
     const refreshed = ownerAlerts.recordOwnerAlert.mock.calls[1][1];
     expect(refreshed.why).toBe('2 priority keywords fell 3 or more places since the prior check.');

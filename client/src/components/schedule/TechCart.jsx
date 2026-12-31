@@ -7,7 +7,7 @@ import { ActionFeedback, Button, CloseButton, Dialog, DialogBody, DialogHeader, 
 import { adminFetch } from '../../utils/admin-fetch';
 import { BranchPick, CartBar, CartLine, branchFor, ReadFailed, StoreHead, byStore, useCart } from './CartParts';
 
-const STATE_WORD = { asked: 'Asked', check: 'Check with the store', approved: 'Ordering', ordered: 'Ordered' };
+const STATE_WORD = { asked: 'Asked', check: 'Check with the store', ready: 'Ready', approved: 'Ordering', ordered: 'Ordered', picked_up: 'Picked up' };
 
 function StoreLines({ lines, right, cart, stockOrders, locked, children }) {
   return (

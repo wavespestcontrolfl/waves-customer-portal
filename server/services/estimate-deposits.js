@@ -1851,6 +1851,7 @@ async function withInvoiceDepositSettlement(invoiceId, callback, database = db) 
         retry.code = 'INVOICE_BUSY_RETRY';
         retry.status = 409;
         retry.statusCode = 409;
+        retry.isOperational = true; // the shared error handler answers 409 with these words, not a 500
         throw retry;
       }
     }

@@ -287,3 +287,16 @@ describe('attachPlannedBlocks — a model error never fails the day feed', () =>
     });
   });
 });
+
+it('plans a job linked with the one before it at that home right after it, and the next stop after both', () => {
+  process.env.GATE_SCHEDULING_CAPACITY = 'plan';
+  const services = [
+    row('pest', '10:00', A, { displayOrder: 0 }), row('termite', '12:00', A, { displayOrder: 1, linkedBeside: 'pest' }),
+    row('next', '11:00', B, { displayOrder: 2 }),
+  ];
+  attachPlannedBlocks(services, EARLY);
+  const [pest, termite, next] = services;
+  expect(pest.plannedArrivalMin).toBe(600);
+  expect(termite).toMatchObject({ plannedArrivalMin: 600 + pest.plannedMinutes, plannedStopKey: pest.plannedStopKey, windowStart: '12:00' });
+  expect(next.plannedArrivalMin).toBe(Math.max(660, termite.plannedArrivalMin + termite.plannedMinutes + driveMin(A, B)));
+});

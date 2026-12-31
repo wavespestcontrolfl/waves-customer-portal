@@ -17,6 +17,8 @@
  * attribution appears ONLY on a measured week.
  */
 
+// The IEM readers ask through patientFetch (node:https); these tests answer it with global.fetch.
+jest.mock('../utils/patient-fetch', () => ({ patientFetch: (...args) => global.fetch(...args) }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const { _private: irrigationPrivate } = require('../services/irrigation-weekly-email');
@@ -119,6 +121,20 @@ describe('Open-Meteo service week — archive first, forecast as fallback', () =
       expect(out.noSource).toBeUndefined();
     } finally {
       delete process.env.OPEN_METEO_API_KEY;
+      if (OLD_MRMS === undefined) delete process.env.GATE_RAIN_MRMS; else process.env.GATE_RAIN_MRMS = OLD_MRMS;
+    }
+  });
+
+  test('only the Monday sweep has the radar asked again later; a page never waits for that', async () => {
+    const OLD_MRMS = process.env.GATE_RAIN_MRMS;
+    process.env.GATE_RAIN_MRMS = 'true';
+    const radar = jest.spyOn(require('../services/mrms-qpe'), 'fetchMrmsDailyRain').mockResolvedValue(null);
+    try {
+      global.fetch = jest.fn(async () => OK([0.1, 0, 0.2, 1.0, 0.05, 0.38, 0.66]));
+      await conditions.fetchServiceWeekWeather({ latitude: 27.51, longitude: -82.51, serviceDate: '2026-07-30' });
+      await conditions.fetchServiceWeekWeather({ latitude: 27.52, longitude: -82.52, serviceDate: '2026-07-30', openMeteoRetry: {} });
+      expect(radar.mock.calls.map(([args]) => args.askLater)).toEqual([false, true]);
+    } finally {
       if (OLD_MRMS === undefined) delete process.env.GATE_RAIN_MRMS; else process.env.GATE_RAIN_MRMS = OLD_MRMS;
     }
   });

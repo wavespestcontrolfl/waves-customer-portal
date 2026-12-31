@@ -26,6 +26,7 @@ const documentTemplates = require('../routes/admin-document-templates');
 const prepPublic = require('../routes/prep-public');
 const prepDraft = require('../models/migrations/20261228235700_prep_beetle_heat_draft');
 const documentDrafts = require('../models/migrations/20261228235800_beetle_document_drafts');
+const requiredTerms = require('../models/migrations/20261230230000_beetle_heat_agreement_required_terms');
 
 const PREP_KEY = 'prep.powderpost_beetle_heat';
 const AGREEMENT_KEY = 'service_agreement.powderpost_beetle_heat';
@@ -66,7 +67,7 @@ function call(router, method, path, req) {
   const versionsOf = async (key) => trx('document_template_versions').where({ template_id: (await document(key)).id }).orderBy('version_number');
   const issue = (key, values) => call(documentTemplates, 'post', '/:key/contracts', { params: { key }, body: { customerId: customer.id, values } });
   const contracts = () => trx('customer_contracts').where({ customer_id: customer.id });
-  const heatValues = { service: { date: '2027-01-10' }, treatment: { areas: 'Den floor, 180 sq ft', price: '$1,295' } };
+  const heatValues = { service: { date: '2027-01-10' }, treatment: { building: 'Main house', areas: 'Den floor, 180 sq ft', price: '$1,295' } };
 
   describe('prep guide', () => {
     test('the library refuses to email it to a customer', async () => {
@@ -126,7 +127,7 @@ function call(router, method, path, req) {
       const [version] = await versionsOf(AGREEMENT_KEY);
       expect(template).toMatchObject({ status: 'draft', requires_signature: true, active_version_id: version.id });
       expect(version.published_at).toBeNull();
-      const context = { customer: { name: 'Test Beetle', address: '1 Test Way' }, ...heatValues };
+      const context = { customer: { name: 'Test Beetle', address: '1 Test Way' }, ...heatValues, issuer: { name: 'Test Signer', date: '2027-01-05' } };
       const { body, unresolvedVariables, usedVariables } = renderDocumentTemplate({ template, version, context });
       expect(unresolvedVariables).toEqual([]);
       expect(usedVariables).toEqual([...template.variables].sort());
@@ -134,6 +135,29 @@ function call(router, method, path, req) {
       expect(body).toContain('at least 133°F, held for one hour, at the coldest probe');
       expect(body).toContain('no guarantee, warranty, retreatment or service plan');
       expect(body).not.toMatch(/5E-14|statute|\bsafe\b/i);
+    });
+
+    test('it carries every term Florida requires, and prints them in bold on page one', async () => {
+      const [{ body }] = await versionsOf(AGREEMENT_KEY);
+      for (const term of [
+        '13649 Luxe Ave #110, Bradenton, FL 34211', 'Building: {{treatment.building}}', 'to control beetles already in the wood',
+        'starts on the day the customer signs it', 'ends when that treatment is finished', 'It does not renew',
+        'the total maximum price', 'There is no renewal fee', 'No reinspections are included',
+        'no responsibility for treating the listed area again', 'Signed electronically for Waves Pest Control, LLC by {{issuer.name}}, authorized representative, on {{issuer.date}}',
+      ]) expect(body).toContain(term);
+      const [, , boldStatements] = body.split('\n\n');
+      expect(boldStatements.split('\n')).toEqual([
+        '**NO WARRANTY OR GUARANTEE IS OFFERED.**', '**THERE ARE LIMITS, CONDITIONS AND EXCLUSIONS. READ EACH SECTION BELOW.**',
+      ]);
+    });
+
+    test('once approved, the send form fills it and the sender signs for Waves', async () => {
+      await trx('document_templates').where({ template_key: AGREEMENT_KEY }).update({ status: 'active' });
+      const req = { params: { key: AGREEMENT_KEY }, body: { customerId: customer.id, values: heatValues }, technician: { name: 'Test Signer' } };
+      expect(await call(documentTemplates, 'post', '/:key/contracts', req)).toMatchObject({ status: 201 });
+      const [contract] = await contracts();
+      expect(contract.contract_text_snapshot).toContain(`by Test Signer, authorized representative, on ${etDateString()}.`);
+      expect(contract.contract_text_snapshot).not.toContain('{{');
     });
 
     test('accepting a beetle estimate starts no termite agreement', async () => {
@@ -182,8 +206,8 @@ function call(router, method, path, req) {
       agreement: Boolean(await document(AGREEMENT_KEY)),
       bora: await Promise.all(BORA_KEYS.map(async (key) => (await versionsOf(key)).length)),
     });
-    const down = async () => { await documentDrafts.down(trx); await prepDraft.down(trx); };
-    const up = async () => { await prepDraft.up(trx); await documentDrafts.up(trx); };
+    const down = async () => { await requiredTerms.down(trx); await documentDrafts.down(trx); await prepDraft.down(trx); };
+    const up = async () => { await prepDraft.up(trx); await documentDrafts.up(trx); await requiredTerms.up(trx); };
 
     test('a second run adds nothing; down removes the untouched drafts and up puts them back', async () => {
       const seeded = await counts();
@@ -207,6 +231,17 @@ function call(router, method, path, req) {
       }
       await down();
       expect(await counts()).toEqual(seeded);
+    });
+
+    test('a draft the office reworded keeps its words, up or down', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const [{ id }] = await versionsOf(AGREEMENT_KEY);
+      await trx('document_template_versions').where({ id }).update({ body: 'Office wording' });
+      await requiredTerms.up(trx);
+      await requiredTerms.down(trx);
+      expect((await versionsOf(AGREEMENT_KEY)).map((version) => version.body)).toEqual(['Office wording']);
+      expect(warn).toHaveBeenCalledTimes(2);
+      warn.mockRestore();
     });
 
     test('a Bora-Care document the office reworded gets no draft', async () => {

@@ -44,10 +44,13 @@ async function ringAdmins(req, visitId, { from, to, moveId }) {
  * later visits too carries its series_moves id. A failed bell never fails the move.
  */
 async function tellOfficeOfSeriesMove(req, visitId, from, results = []) {
-  const move = results.find((entry) => entry.seriesMoveId);
-  if (req.techRole === 'admin' || !move) return;
-  await ringAdmins(req, visitId, { from, to: move.newDate, moveId: move.seriesMoveId })
-    .catch((err) => logger.error(`[tech-move-series] bell failed for visit ${visitId} by ${req.technicianId}: ${err.message}`));
+  if (req.techRole === 'admin') return;
+  // One bell for each plan that moved: a customer's whole day (scope 'customer') can shift several.
+  for (const move of results.filter((entry) => entry.seriesMoveId)) {
+    const id = move.id || visitId;
+    await ringAdmins(req, id, { from, to: move.newDate, moveId: move.seriesMoveId })
+      .catch((err) => logger.error(`[tech-move-series] bell failed for visit ${id} by ${req.technicianId}: ${err.message}`));
+  }
 }
 
 module.exports = { mayMoveSeries, seriesFence, tellOfficeOfSeriesMove };

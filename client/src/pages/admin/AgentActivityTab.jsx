@@ -257,7 +257,7 @@ function useActivityFeed(hours, focusParam) {
     try {
       await adminFetch(`/admin/notifications/${item.notificationId}/done`, { method: "PUT", body: JSON.stringify({ version: item.version }) });
     } catch (e) {
-      setDoneNote(e?.status === 409 ? "That item changed — the feed was refreshed." : "Could not mark that done — try again.");
+      setDoneNote(e?.status === 409 ? "That item changed. The feed was refreshed." : "Could not mark that done. Try again.");
     } finally {
       setDoneBusyId(null);
     }

@@ -174,13 +174,14 @@ describe('schedule-block-reminders unit guards', () => {
       end_time: '14:30:00',
       title: 'CareerSource OJT',
       notes: 'Call Janella',
+      reminder_at: '2026-12-15T18:45:00Z',
     }, { db: adminDb, PushService, AdminAlert });
 
     expect(bells).toHaveLength(1);
     expect(bells[0].spec.action).toBe('CareerSource OJT at 2:00 PM');
     expect(adminDb._techNotifs).toHaveLength(0);
     expect(pushes).toHaveLength(1);
-    expect(pushes[0].payload.tag).toBe(`schedule-block-reminder:${BLOCK_ID}`);
+    expect(pushes[0].payload.tag).toBe(`schedule-block-reminder:${BLOCK_ID}:${ADMIN_ID}:${Date.parse('2026-12-15T18:45:00Z')}`);
     // Each push names the row its person clears.
     expect(pushes[0].payload.alertRef).toEqual({ source: 'bell', ids: [ADMIN_BELL] });
 

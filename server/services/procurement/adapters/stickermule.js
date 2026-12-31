@@ -442,10 +442,13 @@ async function readCharge(number, { fetchImpl = fetch } = {}) {
   return chargedCents(await readOrder(number, (path) => call('GET', path, null, { fetchImpl })));
 }
 
+// The account's newest orders as the vendor lists them (at most one page, no item lines). Read only.
+const recentOrders = async ({ fetchImpl = fetch } = {}) => listOf(await call('GET', `/api/orders?limit=${PAGE_MAX}`, null, { fetchImpl }), 'orders');
+
 // preSubmitTotal 'history': the API confirms no current total before the
 // POST — bindingQuote is the last identical charge, not a live quote. The
 // dispatcher does not auto-place for this class (parks with the figure) unless
 // the owner accepts that residual risk — see order-dispatch.js.
 // packagedQuantity false: `quantity` is the sticker COUNT (the request must be
 // stocked in each) — never a package count.
-module.exports = { key: 'stickermule', configured, preSubmitTotal: 'history', packagedQuantity: false, bindingQuote, place, readCharge, RefusedError, _internals: { call, orderTotalCents, orderLines, listOf, BASE_URL } };
+module.exports = { key: 'stickermule', configured, preSubmitTotal: 'history', packagedQuantity: false, bindingQuote, place, readCharge, recentOrders, RefusedError, _internals: { call, orderTotalCents, orderLines, listOf, BASE_URL } };

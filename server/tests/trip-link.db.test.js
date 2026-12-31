@@ -20,6 +20,7 @@ jest.mock('../middleware/admin-auth', () => ({
 }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const express = require('express');
 const { randomUUID } = require('crypto');
 const migration = require('../models/migrations/20261026210000_trip_link');
@@ -77,7 +78,7 @@ describeDb('trip link (PostgreSQL)', () => {
   async function customer(spot = PIN) {
     const id = randomUUID();
     await mockPg('customers').insert({
-      id, first_name: 'Fixture', last_name: `Customer ${id.slice(0, 4)}`, phone: `+1202555${String(Math.floor(Math.random() * 9000) + 1000)}`,
+      id, first_name: 'Fixture', last_name: `Customer ${id.slice(0, 4)}`, phone: testPhone(),
       address_line1: '100 Fixture Rd', city: 'Fixture City', state: 'FL', zip: '34201',
       latitude: spot ? spot.lat : null, longitude: spot ? spot.lng : null,
     });
@@ -335,6 +336,28 @@ describeDb('trip link (PostgreSQL)', () => {
     expect(night.relinked.map((r) => r.day)).toEqual(['2026-10-10', DAY]);
     expect(await legOf(f.ids.b)).toMatchObject({ status: 'matched' });
     expect(await counts()).toEqual({ legs: 3, links: 4 });
+  });
+
+  test('closed days later but stamped complete at noon of the visit day: the nightly run finds the day by its missing row, and the afternoon stop matches', async () => {
+    const f = await fixture();
+    await mockPg('scheduled_services').where({ id: f.ids.b }).update({ status: 'on_site', completed_at: null });
+    await link();
+    expect(await legOf(f.ids.b)).toBeUndefined();
+    await mockPg('scheduled_services').where({ id: f.ids.b }).update({ status: 'completed', completed_at: new Date(iso('13:00')) }); // before the 15:32 arrival
+    const night = await tripLink.runTripLinkNightly({ now: new Date('2026-10-12T05:40:00Z'), conn: mockPg });
+    expect(night.relinked.map((r) => r.day)).toEqual(['2026-10-10', DAY]);
+    expect(await legOf(f.ids.b)).toMatchObject({ status: 'matched', gps_arrived_at: new Date(iso('15:30')) });
+    // The re-cost that follows still reaches the day the link just filled (no cost card here, so its visits count as skipped).
+    const gates = { GATE_TECH_OPEN_TIME: process.env.GATE_TECH_OPEN_TIME, GATE_TECH_COST_RATES: process.env.GATE_TECH_COST_RATES };
+    process.env.GATE_TECH_OPEN_TIME = 'true'; process.env.GATE_TECH_COST_RATES = 'true';
+    try {
+      const recost = await require('../services/job-cost-recost').recostNightly({ now: new Date('2026-10-12T05:45:00Z'), conn: mockPg });
+      expect(recost).toMatchObject({ days: ['2026-10-11', '2026-10-10'], skipped: (await counts()).legs, failed: 0 });
+    } finally {
+      for (const [key, value] of Object.entries(gates)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    }
+    // Every visit of the day has its row now, so the next night leaves that day alone.
+    expect((await tripLink.runTripLinkNightly({ now: new Date('2026-10-13T05:40:00Z'), conn: mockPg })).relinked.map((r) => r.day)).toEqual(['2026-10-11']);
   });
 
   test('a tracker cleared after a run: the re-run removes that day\'s trip links and the legs read no_vehicle', async () => {

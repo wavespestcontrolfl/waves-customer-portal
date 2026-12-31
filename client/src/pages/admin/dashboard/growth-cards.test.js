@@ -5,7 +5,7 @@ import { customerSlides, profitSlides } from "./growth-cards";
 const spend = { fieldPay: 2500, officePay: 1000, jobs: 2000, office: 800, other: 2300, profit: 1400 };
 const channel = (source, planCustomers, rest) => ({ source, planCustomers, planLifetimeValue: planCustomers * 200, profitAfterCost: planCustomers * 100, costPerPlanCustomer: null, allInSpend: 0, ...rest });
 const capAlloc = {
-  headline: { blendedCac: 63, blendedLtv: 540, blendedLtvCac: 8.6 },
+  headline: { blendedCac: 63, blendedLtv: 540, blendedLtvCac: 8.6, backSoFar: 2.5, adSpend: 300, adPlanCustomers: 0 },
   channels: [
     channel("Google Ads", 9, { costPerPlanCustomer: 112, allInSpend: 1008 }), channel("Google Business", 25, { costPerPlanCustomer: 4, partialCost: true, allInSpend: 100 }),
     channel("Yard sign", 2, { costPerPlanCustomer: 10, allInSpend: 20, profitAfterCost: 9000 }), channel("Facebook ads", 0, { allInSpend: 300, profitAfterCost: -300 }),
@@ -21,7 +21,13 @@ describe("customers won", () => {
     const { Profit, LTV } = customers(capAlloc);
     expect(Profit).toMatchObject({ say: "Google Business makes the most profit, $2,500", note: "1 channel under 5 customers left out" });
     expect(rows(Profit)).toEqual([["Google Business (25)", "$2,500"], ["Google Ads (9)", "$900"]]);
-    expect(LTV.say).toBe("A paid customer is worth $540, 8.6x the cost");
+    expect(LTV).toMatchObject({ say: "$1 of marketing should bring back $8.60 in a year", sub: "Forecast. $2.50 so far. Ads alone: $300 spent, no plan customer." });
+  });
+
+  it("counts what the ads won, says nothing of ads without spend, and rounds no whole dollar into cents", () => {
+    const { LTV } = customers({ ...capAlloc, headline: { ...capAlloc.headline, blendedLtvCac: 5, adPlanCustomers: 1 } });
+    expect(LTV).toMatchObject({ say: "$1 of marketing should bring back $5 in a year", sub: "Forecast. $2.50 so far. Ads alone: $300 spent, 1 plan customer." });
+    expect(customers({ ...capAlloc, headline: { ...capAlloc.headline, adSpend: 0, backSoFar: 0 } }).LTV.sub).toBe("Forecast. $0 so far.");
   });
 
   it("leads the costs with money that won nobody, and marks a cost that is not all recorded", () => {

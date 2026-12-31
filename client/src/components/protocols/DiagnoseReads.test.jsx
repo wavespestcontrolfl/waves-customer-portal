@@ -22,7 +22,7 @@ beforeEach(() => {
 afterEach(cleanup);
 const show = async () => { render(<DiagnoseReads />); fireEvent.click(await screen.findByRole("button", { name: /^Pest/ })); };
 const card = (day) => within(screen.getByRole("region", { name: new RegExp(`Adam · ${day}`) }));
-const pick = (day, name) => act(async () => { fireEvent.click(card(day).getByRole("radio", { name })); });
+const pick = (day, name) => act(async () => { fireEvent.click(card(day).getByRole("switch", { name })); });
 
 it("counts what was right in each service, and leaves out a count of nothing", async () => {
   await show();
@@ -32,12 +32,12 @@ it("counts what was right in each service, and leaves out a count of nothing", a
 
 it("one tap names a read and counts it where it stands; another tap corrects it", async () => {
   await show();
-  expect(card("Dec 27").getByRole("radio", { name: "Ghost Ant" })).not.toBeChecked();
+  expect(card("Dec 27").getByRole("switch", { name: "Ghost Ant" })).not.toBeChecked();
   expect(card("Dec 26").getByText("Wrong")).toBeVisible();
   await pick("Dec 27", /^Ghost Ant/);
   expect(adminFetch).toHaveBeenLastCalledWith("/admin/protocols/diagnose-reads/r1", { method: "POST", body: { answer: "ghost-ant" } });
   expect(card("Dec 27").getByText("Right")).toBeVisible();
-  expect(card("Dec 27").getByRole("radio", { name: "Ghost Ant · opened by itself · Use tapped" })).toBeChecked(); // said only after he answered
+  expect(card("Dec 27").getByRole("switch", { name: "Ghost Ant · opened by itself · Use tapped" })).toBeChecked(); // said only after he answered
   expect(screen.getByRole("button", { name: /^Pest/ })).toHaveTextContent(/^Pest3 of 4 right$/);
   save = async () => reply({ right: false });
   await pick("Dec 27", "Something else");
@@ -50,7 +50,7 @@ it("an answer that did not save changes nothing and says so", async () => {
   save = async () => { throw new Error("offline"); };
   await pick("Dec 27", /^Ghost Ant/);
   expect(screen.getByRole("alert")).toHaveTextContent("Could not save it. Try again.");
-  expect(card("Dec 27").getByRole("radio", { name: /^Ghost Ant/ })).not.toBeChecked();
+  expect(card("Dec 27").getByRole("switch", { name: /^Ghost Ant/ })).not.toBeChecked();
 });
 
 it("another login sees no card; a list that did not load says so", async () => {

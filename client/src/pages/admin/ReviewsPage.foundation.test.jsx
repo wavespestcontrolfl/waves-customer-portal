@@ -630,7 +630,7 @@ describe("Reviews workspace foundation", () => {
     expect(posts).toEqual([]);
     const dialog = await screen.findByRole("dialog", { name: "Mark pending payouts as paid?" });
     expect(dialog).toHaveTextContent("1 pending payout totaling $15");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm Mark Paid" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mark paid" }));
     await waitFor(() => expect(posts.map((p) => p.path)).toEqual(["/api/admin/reviews/incentives/mark-paid"]));
     expect(posts[0].body).toEqual({ ids: ["p-ok"] });
     expect(await screen.findByText("Marked 1 paid; 2 skipped (over the monthly cap)")).toBeInTheDocument();
@@ -890,7 +890,7 @@ describe("Reviews workspace foundation", () => {
     expect(screen.getByText("0 replied")).toBeVisible();
     expect(document.querySelector("details")).toBeNull();
     fireEvent.click(card.getByRole("button", { name: "Dismiss" }));
-    fireEvent.click(within(await screen.findByRole("dialog", { name: "Dismiss this review?" })).getByRole("button", { name: "Dismiss Review" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Dismiss this review?" })).getByRole("button", { name: "Dismiss" }));
     await waitFor(() => expect(screen.queryByText("Riley Open")).toBeNull());
     expect(waiting()).toHaveTextContent(/^1$/);
   });
@@ -922,7 +922,7 @@ describe("Reviews workspace foundation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(posts).toEqual([]);
     const dialog = await screen.findByRole("dialog", { name: "Dismiss this review?" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Dismiss Review" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Dismiss" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not dismiss review: Cannot dismiss right now");
     expect(posts).toEqual(["/api/admin/reviews/rev-dismiss/dismiss"]);

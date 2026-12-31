@@ -348,7 +348,7 @@ function NegativeKeywordsCard({ highlightId }) {
           </div>
           {showHistory &&
             (log.length === 0 ? (
-              <div className="text-ui-body text-ink-secondary">Nothing here yet.</div>
+              <div className="text-ui-body text-ink-secondary">No blocked word history yet.</div>
             ) : (
               <ul aria-label="Blocked word history" className="list-none m-0 p-0">
                 {log.map((row) => (

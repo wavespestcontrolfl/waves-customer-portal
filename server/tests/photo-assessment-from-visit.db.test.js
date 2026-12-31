@@ -43,6 +43,7 @@ jest.mock('../services/pest-identification', () => ({
 }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const express = require('express');
 const sharp = require('sharp');
 const { randomUUID, createHash } = require('crypto');
@@ -62,7 +63,7 @@ async function addCustomer(over = {}) {
   const id = randomUUID();
   const tag = id.slice(0, 8);
   await mockPg('customers').insert({
-    id, first_name: 'Pat', last_name: 'Synthetic', phone: `+1941555${String(parseInt(tag, 16)).slice(-4).padStart(4, '0')}`,
+    id, first_name: 'Pat', last_name: 'Synthetic', phone: testPhone(),
     email: `qa-${tag}@example.test`, active: true, ...CUSTOMER_ADDRESS, ...over,
   });
   return mockPg('customers').where({ id }).first();

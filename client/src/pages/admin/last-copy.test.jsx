@@ -162,15 +162,15 @@ describe('Inventory products', () => {
   it('shows the last list locked, and opens a linked product only on the new values', async () => {
     answers[LIST] = { products: [product()], total: 1 };
     openInventory('&productId=product-1');
-    expect(await screen.findByLabelText('Show on the Bid kit product list (bid work)')).not.toBeChecked();
+    expect(await screen.findByLabelText('On the list')).not.toBeChecked();
     cleanup();
     wait(LIST);
     openInventory('&productId=product-1');
     expect(screen.getAllByText('Synthetic Mix').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: /Edit/ })).toBeDisabled();
-    expect(screen.queryByLabelText('Show on the Bid kit product list (bid work)')).toBeNull();
+    expect(screen.queryByLabelText('On the list')).toBeNull();
     await letGo(LIST, json({ products: [product({ bidList: true })], total: 1 }));
-    expect(await screen.findByLabelText('Show on the Bid kit product list (bid work)')).toBeChecked();
+    expect(await screen.findByLabelText('On the list')).toBeChecked();
     expect(screen.getByRole('button', { name: /Edit/ })).toBeEnabled();
   });
 });

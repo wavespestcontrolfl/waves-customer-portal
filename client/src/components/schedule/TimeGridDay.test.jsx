@@ -196,7 +196,7 @@ describe('TimeGridDay bulk move (date-only)', () => {
     fireEvent.click(screen.getByTitle(/Anytime Customer/), { shiftKey: true });
     const dateInput = screen.getByLabelText(/Move to/);
     fireEvent.change(dateInput, { target: { value: '2026-07-20' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
 
     await waitFor(() => expect(calls).toHaveLength(2));
     const byId = Object.fromEntries(calls.map((c) => [c.url.split('/').slice(-2)[0], c.body]));
@@ -213,7 +213,7 @@ describe('TimeGridDay bulk move (date-only)', () => {
     fireEvent.click(screen.getByTitle(/First Customer/), { shiftKey: true });
     fireEvent.click(screen.getByTitle(/Second Customer/), { shiftKey: true });
     fireEvent.change(screen.getByLabelText(/Move to/), { target: { value: '2026-07-20' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
 
     await waitFor(() => expect(showScheduleSaveNotice).toHaveBeenCalledTimes(1));
     expect(showScheduleSaveNotice).toHaveBeenCalledWith(`Moved. 2 visits have warnings:\n\n${ROUTE}\n\nAlex Tech is off that day.`);
@@ -434,7 +434,7 @@ describe('TimeGridDay visit-group office actions', () => {
     fireEvent.click(screen.getByTitle(/Houser Customer/), { shiftKey: true });
     fireEvent.click(screen.getByTitle(/Houser Pest/), { shiftKey: true });
     expect(screen.queryByRole('button', { name: 'Combine' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Deselect' }));
     fireEvent.click(screen.getByTitle(/Houser Pest/), { shiftKey: true });
     expect(screen.getByRole('button', { name: 'Separate' })).toBeTruthy();
   });

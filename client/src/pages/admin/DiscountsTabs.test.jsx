@@ -84,7 +84,7 @@ describe("DiscountsSection", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
       target: { value: "Summer 25" },
     });
-    fireEvent.click(screen.getByRole("checkbox", { name: "Military" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Military" }));
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
 
     await waitFor(() =>
@@ -236,7 +236,7 @@ describe("DiscountsSection", () => {
     expect(screen.getAllByRole("button", { name: /^Fixture/ })).toHaveLength(1);
     await openRow("Fixture Off");
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Fixture Off");
-    expect(screen.getByRole("checkbox", { name: "Active" })).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: "Active" })).not.toBeChecked();
   });
 
   it("opens the discount a link names, and the list for a link to one it does not have", async () => {
@@ -333,10 +333,10 @@ describe("DiscountsSection", () => {
       stubRefusal("Discount is locked");
       renderScreen();
       await openRow("Summer");
-      fireEvent.click(screen.getByRole("checkbox", { name: "Active" }));
+      fireEvent.click(screen.getByRole("switch", { name: "Active" }));
       fireEvent.click(screen.getByRole("button", { name: "Update" }));
       expect(await screen.findByRole("alert")).toHaveTextContent("Discount is locked");
-      expect(screen.getByRole("checkbox", { name: "Active" })).not.toBeChecked();
+      expect(screen.getByRole("switch", { name: "Active" })).not.toBeChecked();
       expect(JSON.parse(writes()[0][1].body)).toEqual({ is_active: false });
     });
   });
@@ -379,7 +379,7 @@ describe("DiscountsSection", () => {
     const { saves } = stubSharedDiscount({ id: 7, name: "Summer", discount_type: "percentage", amount: "8.00", is_active: true, show_in_estimates: null });
     renderScreen();
     await openRow("Summer");
-    const shown = screen.getByRole("checkbox", { name: "Show in Estimates" });
+    const shown = screen.getByRole("switch", { name: "Show in estimates" });
     expect(shown).toBeChecked();
     fireEvent.click(shown);
     fireEvent.click(screen.getByRole("button", { name: "Update" }));
@@ -391,7 +391,7 @@ describe("DiscountsSection", () => {
     renderScreen();
     await openRow("Summer");
     theySave({ amount: "80.00" });
-    fireEvent.click(screen.getByRole("checkbox", { name: "Active" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Active" }));
     fireEvent.click(screen.getByRole("button", { name: "Update" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("This discount changed since you opened it.");
     expect(saves).toEqual([]);
@@ -399,7 +399,7 @@ describe("DiscountsSection", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Load the latest" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Load the latest" }));
     expect(await screen.findByRole("spinbutton", { name: "Amount (%)" })).toHaveValue(80);
-    fireEvent.click(screen.getByRole("checkbox", { name: "Active" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Active" }));
     fireEvent.click(screen.getByRole("button", { name: "Update" }));
     await waitFor(() => expect(saves).toEqual([{ is_active: true }]));
   });
@@ -462,6 +462,7 @@ describe("DiscountsSection", () => {
     );
     renderScreen();
     await openRow("Summer");
+    fireEvent.click(screen.getByRole("switch", { name: "Promo code" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Code" }), { target: { value: "TAKEN" } });
     fireEvent.click(screen.getByRole("button", { name: "Update" }));
 
@@ -522,7 +523,7 @@ describe("DiscountsSection", () => {
     );
     await act(async () => renderScreen(undefined, onNotice));
     fireEvent.click(screen.getByRole("button", { name: /^Summer/ }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Active" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Active" }));
     const update = () => act(async () => fireEvent.click(screen.getByRole("button", { name: "Update" })));
     await update();
     act(() => vi.advanceTimersByTime(10000));

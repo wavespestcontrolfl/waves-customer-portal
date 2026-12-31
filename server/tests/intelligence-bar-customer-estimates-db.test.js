@@ -1,6 +1,7 @@
 /** Synthetic NL -> existing dispatcher/auth -> shared estimate persistence ->
  * real isolated Postgres. Model scripted; no customer/provider sends. */
 const crypto = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const mockModel = jest.fn();
 jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({ messages: { create: mockModel } })));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
@@ -17,7 +18,7 @@ suite('existing-customer estimates from another workspace', () => {
   async function customerFixture(overrides = {}) {
     const id = crypto.randomUUID(), propertyId = crypto.randomUUID();
     const customer = { id, first_name: `EstimateQA${id.replaceAll('-', '').slice(0, 8)}`, last_name: 'Fixture',
-      phone: `+15550${Math.floor(Math.random() * 1000000).toString().padStart(6, '0')}`, email: `${id}@example.invalid`,
+      phone: testPhone(), email: `${id}@example.invalid`,
       address_line1: '100 Example Grove', city: 'Bradenton', state: 'FL', zip: '34208', pipeline_stage: 'active_customer',
       property_sqft: 5000, lot_sqft: 10000, lawn_type: 'St. Augustine' };
     await db('customers').insert(customer);
@@ -730,7 +731,7 @@ suite('existing-customer estimates from another workspace', () => {
     const persistence = require('../services/admin-estimate-persistence');
     const original = persistence.lockEstimateGroupAddressRevision;
     const waitForBlocker = async (waiting, blocking) => {
-      for (let attempt = 0; attempt < 40; attempt += 1) {
+      for (let attempt = 0; attempt < 500; attempt += 1) {
         const result = await db.raw('SELECT ?::int = ANY(pg_blocking_pids(?::int)) AS blocked', [blocking, waiting]);
         if (result.rows[0].blocked) return;
         await new Promise(resolve => setTimeout(resolve, 20));

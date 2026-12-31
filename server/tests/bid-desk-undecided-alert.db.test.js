@@ -84,7 +84,22 @@ describeDb('undecided bids alert (PostgreSQL)', () => {
     expect((await rows())[0].done_at).not.toBeNull();
   });
 
-  test('silent for a first-day, past-due, historical or decided bid', async () => {
+  test('a new bid due within 2 days rings the same day, once, even after the day has rung', async () => {
+    await bid({ project_title: 'Sample Ridge' });
+    await remindUndecidedBids({ now: NOW });
+    expect(rings()).toBe(1);
+    await bid({ project_title: 'Rush Plaza', created_at: later(HOUR), due_at: later(20 * HOUR) });
+    await bid({ project_title: 'Later Commons', created_at: later(HOUR), due_at: later(5 * DAY) }); // has its first day
+    expect(await remindUndecidedBids({ now: later(HOUR) })).toBe(2);
+    expect((await rows())[0]).toMatchObject({ title: 'Estimates — 2 bids need a decision', body: expect.stringContaining('Next is Rush Plaza, due Oct 2') });
+    expect(rings()).toBe(2);
+    await remindUndecidedBids({ now: later(2 * HOUR) });
+    expect(rings()).toBe(2);
+  });
+
+  test('silent for a first-day, past-due, historical, decided or Check bid', async () => {
+    await bid({ trade_unclear: true });
+    await bid({ trade_unclear: true, created_at: later(-HOUR), due_at: later(20 * HOUR) }); // due within 2 days, still silent
     await bid({ created_at: later(-23 * HOUR) });
     await bid({ due_at: later(-HOUR) });
     await bid({ historical: true });

@@ -59,7 +59,7 @@ function PhotoStatusBar({ unreviewedAi, visibleToCustomer, busy, onDelete }) {
       <div className="flex flex-wrap items-center gap-2">
         {unreviewedAi ? (
           <span className="inline-flex items-center rounded-xs border-hairline border-zinc-400 bg-zinc-100 px-2 py-0.5 text-14 font-medium text-zinc-900">
-            AI draft — check before sending
+            AI draft, check before sending
           </span>
         ) : null}
         {!visibleToCustomer ? (
@@ -323,7 +323,11 @@ export default function EstimateWalkthroughPhotosPanel(props) {
   const actions = useWalkthroughActions(estimateId, photos, { isCurrent, setState, setBusy, setError, setNotice, load });
   const [confirm, confirmDialog] = useConfirmDialog();
   const askDelete = async (photoId) => {
-    if (await confirm('Delete this photo?', { confirmLabel: 'Delete' })) actions.deletePhoto(photoId);
+    // Deleting a published photo also takes it off the customer's estimate link. The server counts what is live but
+    // not which photos, so the question says "if" for any photo the customer could be seeing.
+    const mayBeLive = Number(data.publishedCount || 0) > 0 && photos.some((p) => p.id === photoId && p.visibleToCustomer);
+    const question = mayBeLive ? 'It cannot be brought back. If it is on the customer\'s estimate, it comes off there too.' : 'It cannot be brought back.';
+    if (await confirm(question, { title: 'Delete this photo?', confirmLabel: 'Delete' })) actions.deletePhoto(photoId);
   };
 
   if (!estimateId) {

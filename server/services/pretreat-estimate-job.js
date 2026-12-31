@@ -2,7 +2,7 @@
 
 // The slab job behind a termite pre-treat visit, as it was sold on the estimate: its size, the soil product and the warranty. READ ONLY.
 // Read by the certificate's prefill (admin-projects.js) and the technician's card (pretreat-card.js). The termite foam card finds its own
-// estimate the same way (termite-foam-card.js).
+// estimate the same way (termite-foam-card.js), and so does the trenching card (trenching-card.js).
 
 function preSlabInputConfig(data) {
   const inp = data.engineInputs || data.inputs || data.engineInput || {};
@@ -105,4 +105,4 @@ async function resolveEstimateJob(database, scheduled, jobOf) {
 
 const resolvePretreatEstimateJob = (database, scheduled) => resolveEstimateJob(database, scheduled, preSlabJobFromEstimate);
 
-module.exports = { resolveEstimateJob, resolvePretreatEstimateJob };
+module.exports = { parsedEstimateData, resolveEstimateJob, resolvePretreatEstimateJob };

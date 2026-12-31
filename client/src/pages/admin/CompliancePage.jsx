@@ -23,6 +23,7 @@ import ActionSlider from "../../components/admin/ActionSlider";
 import { API, ErrorState, StatusBadge, downloadFile, fmtDay, headers, plainWords, useFetch, useKeptFetch, useRecordSender } from "./compliance/complianceShared";
 import SoloClearanceTab from "./compliance/SoloClearanceTab";
 import { CertificateList, CertificatesDialog, CourseHoursDialog } from "./compliance/CertificateRecords";
+import { requestReason } from "../../lib/requestReason";
 
 const APPLICATION_PAGE_SIZE = 25;
 const titleCaseCounty = (value) => String(value || "").split("_").filter(Boolean)
@@ -165,7 +166,7 @@ function ProductLimitsTab({ token }) {
         headers: headers(token),
       });
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+      if (!response.ok) throw new Error(requestReason(body.error, response.status));
       if (seq === lookupSeq.current) setResult(body);
     } catch (requestError) {
       console.error(requestError);
@@ -244,12 +245,25 @@ function TrainingLogDialog({ token, technician, onClose }) {
   const url = `${API}/licenses/${technician.id}/training-days`;
   const { data, loading, error, reload } = useFetch(url, token);
   const [form, setForm] = useState(emptyTrainingDay);
+  const [editing, setEditing] = useState(null);
+  const dateRef = useRef(null);
   const { send, saving, saveError, close } = useRecordSender(token, reload, onClose);
   const set = (field) => (event) => setForm((current) => ({ ...current, [field]: event.target.value }));
-  const addDay = async (event) => {
+  const startEdit = (day) => {
+    setEditing(day.id);
+    setForm({ training_date: day.trainingDate, hours: String(day.hours), category: day.category, topics: day.topics, trainer_name: day.trainerName, materials: day.materials || "" });
+    // The form sits under the list, so a long list would leave it off the screen.
+    dateRef.current?.focus();
+    dateRef.current?.form?.scrollIntoView?.({ block: "start" });
+  };
+  const stopEdit = () => { setEditing(null); setForm(emptyTrainingDay()); };
+  const saveDay = async (event) => {
     event.preventDefault();
-    const added = await send(url, { method: "POST", body: JSON.stringify({ ...form, hours: Number(form.hours), materials: form.materials || null }) }, "Couldn't add the day");
-    if (added) setForm((current) => ({ ...emptyTrainingDay(), category: current.category, trainer_name: current.trainer_name }));
+    const body = JSON.stringify({ ...form, hours: Number(form.hours), materials: form.materials || null });
+    const saved = await (editing ? send(`${url}/${editing}`, { method: "PUT", body }, "Couldn't save the day") : send(url, { method: "POST", body }, "Couldn't add the day"));
+    if (!saved) return;
+    setEditing(null);
+    setForm((current) => ({ ...emptyTrainingDay(), category: current.category, trainer_name: current.trainer_name }));
   };
   const removeDay = (day) => send(`${url}/${day.id}`, { method: "DELETE" }, "Couldn't remove the day");
   const summary = data?.summary;
@@ -269,13 +283,13 @@ function TrainingLogDialog({ token, technician, onClose }) {
                 <TD data-label="Category">{day.category}</TD>
                 <TD data-label="Topics" className="text-ink-secondary">{day.topics}{day.materials ? ` (materials: ${day.materials})` : ""}</TD>
                 <TD data-label="Trainer" className="text-ink-secondary">{day.trainerName}</TD>
-                <TD className="text-right"><RemoveDayButton day={day} disabled={saving} onRemove={removeDay} /></TD>
+                <TD className="whitespace-nowrap text-right"><Button variant="ghost" disabled={saving} onClick={() => startEdit(day)}>Edit</Button><RemoveDayButton day={day} disabled={saving || Boolean(editing)} onRemove={removeDay} /></TD>
               </TR>)}</TBody>
             </Table>}
           </>}
-      <form onSubmit={addDay} className="space-y-3">
+      <form onSubmit={saveDay} className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Date" required><Input type="date" value={form.training_date} onChange={set("training_date")} required /></Field>
+          <Field label="Date" required><Input ref={dateRef} type="date" value={form.training_date} onChange={set("training_date")} required /></Field>
           <Field label="Hours" required><Input type="number" step="0.25" min="0.25" max="16" value={form.hours} onChange={set("hours")} required /></Field>
           <Field label="Category" required><Select value={form.category} onChange={set("category")}>{TRAINING_CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}</Select></Field>
         </div>
@@ -285,7 +299,10 @@ function TrainingLogDialog({ token, technician, onClose }) {
           <Field label="Materials used"><Input value={form.materials} onChange={set("materials")} /></Field>
         </div>
         {saveError && <ActionFeedback error>{saveError}</ActionFeedback>}
-        <Button type="submit" loading={saving}>Add day</Button>
+        <div className="flex gap-2">
+          <Button type="submit" loading={saving}>{editing ? "Save" : "Add day"}</Button>
+          {editing && <Button variant="ghost" disabled={saving} onClick={stopEdit}>Cancel</Button>}
+        </div>
       </form>
     </DialogBody>
   </Dialog>;
@@ -431,7 +448,7 @@ function LicensesTab({ token }) {
       body: JSON.stringify(form),
     });
       // A refusal carries the server's reason (a date it cannot read, a license number too long): show it, not only the status number.
-      if (!response.ok) throw new Error((await response.json().catch(() => ({})))?.error || `HTTP ${response.status}`);
+      if (!response.ok) throw new Error(requestReason((await response.json().catch(() => ({})))?.error, response.status, "PUT"));
       setEditing(null);
       reload();
     } catch (requestError) {

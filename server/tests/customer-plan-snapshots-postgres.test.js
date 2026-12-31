@@ -17,6 +17,7 @@ jest.mock('../services/logger', () => ({
 }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const db = require('../models/db');
 const { etMonthStart } = require('../utils/datetime-et');
 const { recordCustomerPlanSnapshots } = require('../services/mrr-snapshot');
@@ -34,7 +35,7 @@ describeDb('customer_plan_snapshots (Postgres)', () => {
         const tag = randomUUID().slice(0, 8);
         const [row] = await trx('customers').insert({
           first_name: 'Jordan', last_name: `Example ${tag}`, email: `jordan.${tag}@example.test`,
-          phone: `+1941${String(parseInt(tag, 16) % 10000000).padStart(7, '0')}`,
+          phone: testPhone(),
           address_line1: `${(parseInt(tag, 16) % 9000) + 100} Example Test Ln`, city: 'Parrish', state: 'FL', zip: '34219',
           active: true, pipeline_stage: 'won', ...overrides,
         }).returning('*');

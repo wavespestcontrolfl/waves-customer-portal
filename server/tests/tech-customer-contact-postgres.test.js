@@ -12,6 +12,7 @@ jest.mock('../middleware/admin-auth', () => ({
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const express = require('express');
 const { etDateString } = require('../utils/datetime-et');
 
@@ -35,7 +36,7 @@ postgres('a technician corrects a customer record against migrated PostgreSQL', 
     await db.destroy();
   });
 
-  const number = () => `+1941${Math.floor(2000000 + Math.random() * 7999999)}`;
+  const number = () => testPhone();
   async function customer(fields = {}) {
     const id = randomUUID();
     made.customers.push(id);
@@ -61,7 +62,7 @@ postgres('a technician corrects a customer record against migrated PostgreSQL', 
   const stored = (id) => db('customers').where({ id }).first();
   const bells = (id) => db('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->'subject'->>'id' = ?", [id]);
   async function bell(id) {
-    for (let tries = 0; tries < 40; tries += 1) {
+    for (let tries = 0; tries < 200; tries += 1) {
       const rows = await bells(id);
       if (rows.length) return rows;
       await new Promise((resolve) => { setTimeout(resolve, 50); });

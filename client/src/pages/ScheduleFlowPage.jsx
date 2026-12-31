@@ -41,6 +41,7 @@ import { useGlassSurface } from '../glass/glass-engine';
 import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import SchedulePicker, { sameSlot, rankBestTimes, SchedulePickerStyles } from '../components/booking/SchedulePicker';
 import { etParts } from '../lib/timezone';
+import { noClearAnswer } from '../lib/noClearAnswer';
 import RescheduleRequestCard from '../components/booking/RescheduleRequestCard';
 import VisitPrepPhotoForm from '../components/visit-prep/VisitPrepPhotoForm';
 import {
@@ -1481,10 +1482,12 @@ function OutOfAreaCard({ token, county, ticket }) {
         // region (Codex #4737 r15 P0) — never a client-supplied county.
         body: JSON.stringify({ email: value, waitlist_ticket: ticket || undefined }),
       });
-      if (!res.ok) throw new Error('failed');
+      if (!res.ok) throw Object.assign(new Error('failed'), { status: res.status });
       setJoined(true);
-    } catch {
-      setError("Something went wrong. Please try again, or text or call us and we'll add you.");
+    } catch (err) {
+      // With no clear answer the customer may be on the list already.
+      const what = noClearAnswer(err) ? 'Something went wrong.' : "We couldn't add you to the list.";
+      setError(`${what} Please try again, or text or call us and we'll add you.`);
     } finally {
       setSubmitting(false);
     }

@@ -14,6 +14,7 @@ import {
   normalizeCategoryKey,
   summarizeHubCounts,
 } from "./integrationsHubCatalog";
+import { requestReason } from "../../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const NoIcon = () => null;
@@ -33,7 +34,7 @@ function fetchAdminJson(path, options = {}) {
       throw Object.assign(new Error("Session expired"), { status: 401 });
     }
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw Object.assign(new Error(data?.error || `HTTP ${response.status}`), { status: response.status });
+    if (!response.ok) throw Object.assign(new Error(requestReason(data?.error, response.status, options.method)), { status: response.status });
     return data;
   });
 }

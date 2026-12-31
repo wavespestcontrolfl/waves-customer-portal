@@ -4199,7 +4199,7 @@ export function SuccessCard({ acceptResult, appointmentLabel = null, firstVisit,
     // 2026-07-12): logo, "You're booked!", the first-visit line, and — for
     // recurring — the app line with store badges. No check-your-phone line.
     <div data-glass="card" style={{ ...estimateCard({ padding: 24, textAlign: 'center' }), borderTop: `4px solid ${W.green}` }}>
-      <img src="/waves-logo.png" alt="Waves" style={{ height: 40, display: 'block', margin: '0 auto' }} />
+      <img src="/waves-logo-small.png" alt="Waves" style={{ height: 40, display: 'block', margin: '0 auto' }} />
       <div style={{ fontSize: 24, fontWeight: 700, color: COLORS.navy, marginTop: 12 }}>
         You're booked!
       </div>

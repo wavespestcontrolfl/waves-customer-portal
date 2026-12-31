@@ -183,10 +183,10 @@ describe("the week detail", () => {
 });
 
 describe("bulk approval selection", () => {
-  it("names each week's checkbox after its technician", async () => {
+  it("names each week's switch after its technician", async () => {
     stub({ weekly: week({}), entries: [] });
     render(<ApprovalsTab showToast={() => {}} />);
-    const box = await screen.findByRole("checkbox", { name: "Select Field Tech for bulk approval" });
+    const box = await screen.findByRole("switch", { name: "Select Field Tech for bulk approval" });
     fireEvent.click(box);
     expect(screen.getByRole("button", { name: "Approve 1 selected" })).toBeInTheDocument();
   });
@@ -241,6 +241,6 @@ describe("bulk approval selection", () => {
     expect(await screen.findByText("Tech signed")).toHaveAttribute("title", "Signed by Sample Signer");
     expect(screen.getAllByText("Tech signed")).toHaveLength(1);
     expect(screen.getAllByText("Awaiting tech sign-off")).toHaveLength(1);
-    expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+    expect(screen.getAllByRole("switch")).toHaveLength(2);
   });
 });

@@ -394,5 +394,6 @@ async function loadBidPacketReadiness({ bid, checklistItems = [], archivedTempla
 module.exports = {
   THIN_MARGIN_THRESHOLD_PCT,
   evaluateBidPacketReadiness,
+  evaluateSingleKitKey,
   loadBidPacketReadiness,
 };

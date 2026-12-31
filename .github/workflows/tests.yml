@@ -263,6 +263,8 @@ jobs:
             tests/customer-dedupe-undo-merge-not-resweeped-2.test.js \
             tests/customer-dedupe-undo-merge-not-resweeped.test.js \
             tests/customer-merge-series-property-scope.test.js \
+            tests/lead-source-edit-postgres.test.js \
+            tests/tax-record-edit-postgres.test.js \
             tests/prepay-switch-refund-setup-fee-double-bill.test.js \
             tests/r1-customers-2-archive-leaves-visits-live.test.js \
             tests/r2-cancel-plan-and-offboarding-2.test.js \
@@ -641,6 +643,7 @@ jobs:
             tests/estimate-proposal-delivery-copy-migration-postgres.test.js \
             tests/estimate-proposal-delivery-subject-migration-postgres.test.js \
             tests/agent-usage-read-postgres.test.js \
+            tests/ai-subscriptions-postgres.test.js \
             tests/llm-cost.test.js \
             tests/misting-layouts-migration-postgres.test.js \
             tests/model-releases-postgres.test.js \
@@ -825,10 +828,9 @@ jobs:
         env:
           IB_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
         run: npx jest --ci --silent --runInBand tests/intelligence-bar-task-recovery-db.test.js tests/intelligence-bar-superseded-cards-db.test.js tests/intelligence-bar-voice-waiting-db.test.js
-      - name: Tool contract tests (202 IB/agent tools vs the migrated schema)
-        # Blocks on critical only (schema drift, missing tables/columns);
-        # execute-smoke warnings (e.g. uuid-typed params fed 'test') are
-        # reported but never fail the job — same policy as the local runner.
+      - name: Tool contract tests (every IB/agent tool vs the migrated schema)
+        # Blocks on critical failures (schema drift, missing tables/columns)
+        # and on warnings, and when a tool file does not load.
         env:
           DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
         working-directory: .
@@ -916,7 +918,7 @@ jobs:
         working-directory: server
         env:
           DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-        # The default 5 s test timeout is raised to 15 s, as in `server-unit`:
+        # jest.config.js gives every test 15 s:
         # the first file in a lane runs while both lanes load modules cold.
         # On 2026-11-20 (#8086) the time split put the 1,974-line
         # admin-schedule-discount-provenance suite first in lane 1, and its
@@ -930,7 +932,7 @@ jobs:
           grep -l 'const SKIP = !process.env.DATABASE_URL' tests/*.test.js \
             | grep -v products-catalog-label-fields \
             | tee /dev/stderr \
-            | xargs npx jest --ci --silent --runInBand --shard=${{ matrix.first }}/6 --testSequencer=./tests/helpers/time-balanced-sequencer.js --testTimeout=15000
+            | xargs npx jest --ci --silent --runInBand --shard=${{ matrix.first }}/6 --testSequencer=./tests/helpers/time-balanced-sequencer.js
       - name: DB-gated suites, lane ${{ matrix.second }} of 6 (serial, against the migrated database)
         id: db-gated-2
         background: true
@@ -941,7 +943,7 @@ jobs:
           grep -l 'const SKIP = !process.env.DATABASE_URL' tests/*.test.js \
             | grep -v products-catalog-label-fields \
             | tee /dev/stderr \
-            | xargs npx jest --ci --silent --runInBand --shard=${{ matrix.second }}/6 --testSequencer=./tests/helpers/time-balanced-sequencer.js --testTimeout=15000
+            | xargs npx jest --ci --silent --runInBand --shard=${{ matrix.second }}/6 --testSequencer=./tests/helpers/time-balanced-sequencer.js
       - name: Wait for both lanes (fails if either failed)
         wait-all:
 
@@ -980,7 +982,7 @@ jobs:
         working-directory: server
         # Recycle cumulative worker heaps between suites before V8 exhausts its limit.
         # Three workers on the 4-vCPU runner: shards took 3-7 min against 5-8 with two.
-        # The default 5 s test timeout is raised to 15 s because a third worker slows
+        # jest.config.js gives every test 15 s, because a third worker slows
         # cold module loads; a test that sets its own timeout keeps it.
         #
         # NODE_OPTIONS lifts V8's old-space limit from its ~4 GB default to 6 GB for the
@@ -998,7 +1000,7 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=6144
           UNIT_TESTS: ${{ needs.scope.outputs.server_unit }}
-        run: npx jest --ci --silent --maxWorkers=3 --filter=./tests/helpers/unit-test-filter.js --shard=${{ matrix.shard }}/${{ strategy.job-total }} --testSequencer=./tests/helpers/time-balanced-sequencer.js --testTimeout=15000
+        run: npx jest --ci --silent --maxWorkers=3 --filter=./tests/helpers/unit-test-filter.js --shard=${{ matrix.shard }}/${{ strategy.job-total }} --testSequencer=./tests/helpers/time-balanced-sequencer.js
       - name: Save Jest's prepared code (main, once a day)
         # A PR cannot save: what it saved would only be visible to itself.
         if: github.ref == 'refs/heads/main' && matrix.shard == 1 && steps.transforms.outputs.save-key != ''
@@ -1340,6 +1342,14 @@ jobs:
             git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags origin "$BEFORE_SHA" || true
             node scripts/check-ai-fences.js --base "$BEFORE_SHA" --remote "$BEFORE_SHA" --head HEAD --skip-god-file
           fi
+      - name: Static ratchets (compat shims, raw admin alerts, staff screens)
+        # Same script as scripts/hooks/pre-push. The staff screen part compares
+        # each changed file with the base, so it runs on PRs only: a push to
+        # main has nothing new to compare and can never turn main red.
+        if: github.event_name != 'push'
+        env:
+          BASE_REF: ${{ github.base_ref || 'main' }}
+        run: node scripts/check-static-ratchets.js --base "origin/${BASE_REF}" --head HEAD
       - name: Changed-function complexity gate
         # Enforces --strict on both PRs and direct pushes to main so new or
         # worsened complexity/nesting/length (15/3/80 new, 20/4 legacy) blocks

@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useState } from "react";
 import { Button, Card, CardBody, CardFooter, CardHeader, CardTitle, Select, UiSurface } from "../../components/ui";
+import { requestReason } from "../../lib/requestReason";
 
 // Service lines (GATE_SERVICE_LINE_MAP=shadow|live, owner 2026-10-25 / 2026-10-30): which
 // technician is the home tech and which covers the gaps for each service line. In shadow,
@@ -29,7 +30,7 @@ function lineFetch(path, opts = {}) {
     },
   }).then(async (r) => {
     if (!r.ok) {
-      const error = new Error(`HTTP ${r.status}`);
+      const error = new Error(requestReason("", r.status, opts.method));
       error.status = r.status;
       try {
         error.data = typeof r.json === "function" ? await r.json() : null;

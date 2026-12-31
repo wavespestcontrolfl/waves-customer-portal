@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 vi.mock("../../components/schedule/RainOutSheet", () => ({ default: ({ service, initialReason, onClose, onDone }) => (
   <div role="dialog" aria-label="Move visit">{service.id} {initialReason}
     <button onClick={() => onDone({ movedCount: 1 })}>Moved</button>
-    <button onClick={() => onDone({ movedCount: 1, notTexted: true })}>Moved, no text</button>
+    <button onClick={() => onDone({ movedCount: 1, needsAttention: true })}>Moved, no text</button>
     <button onClick={onClose}>Close move</button></div>) }));
 const lock = vi.hoisted(() => ({ navigationBusy: false, setNavigationBusy: () => {} }));
 vi.mock("../../components/tech/TechNavigationLock", async (original) => ({ ...(await original()), useTechNavigationLock: () => lock }));

@@ -2,7 +2,7 @@
 // One entrance on the map: where it is, how it opens, and whether routes may use it (owner 2026-12-19).
 import { useRef, useState } from 'react';
 import { InfoSheet } from '../../../components/protocols/SheetRows';
-import { ActionFeedback, Button, Checkbox, Field, Input, Select } from '../../../components/ui';
+import { ActionFeedback, Button, Field, Input, Select, SwitchRow } from '../../../components/ui';
 import { useAdminDialogs } from '../../../hooks/useAdminDialogs';
 import useOneAtATime from '../../../hooks/useOneAtATime';
 import { adminFetch } from '../../../utils/admin-fetch';
@@ -19,7 +19,7 @@ const Options = ({ of }) => Object.entries(of).map(([key, it]) => <option key={k
 function PinFields({ form, onChange, badPoint }) {
   // A leading space never gets in, so a box of spaces is an empty one and the browser asks for it.
   const typed = (key) => ({ value: form[key], onChange: (event) => onChange({ [key]: event.target.value.trimStart() }) });
-  const ticked = (key) => ({ checked: form[key], onChange: (event) => onChange({ [key]: event.target.checked }) });
+  const turned = (key) => ({ checked: form[key], onChange: (on) => onChange({ [key]: on }) });
   const hours = form.hours === 'other' ? { ...HOURS, other: 'Other hours' } : HOURS;
   return (
     <>
@@ -29,9 +29,9 @@ function PinFields({ form, onChange, badPoint }) {
       </Field>
       {form.accessKind !== 'resident_only' && <>
         <Field label="Status"><Select {...typed('status')}><Options of={PIN_STATES} /></Select></Field>
-        <div className="flex gap-6">
-          <Checkbox id="pin-entry" label="Entry" {...ticked('entryOk')} />
-          <Checkbox id="pin-exit" label="Exit" {...ticked('exitOk')} />
+        <div className="grid grid-cols-2 gap-6">
+          <div><SwitchRow label="Entry" {...turned('entryOk')} /></div>
+          <div><SwitchRow label="Exit" {...turned('exitOk')} /></div>
         </div>
       </>}
       <Field label="Hours"><Select {...typed('hours')}><Options of={hours} /></Select></Field>

@@ -1,8 +1,8 @@
-import { useId, useState } from "react";
+import { useState } from "react";
 import {
   ActionFeedback,
   Button,
-  Checkbox,
+  SwitchRow,
   Dialog,
   DialogBody,
   DialogFooter,
@@ -30,7 +30,6 @@ async function post(path, body) {
 const reportSummary = (edits, preview) => (edits.summary ? "" : preview?.summary || "");
 
 function LawnFields({ edits, draft, setDraft, disabled }) {
-  const groupId = useId();
   // One box per line on the report; `names` is every stored finding that line stands for.
   const show = (names, shown) => setDraft((current) => {
     const others = current.hidden_findings.filter((hidden) => !names.includes(hidden));
@@ -41,17 +40,16 @@ function LawnFields({ edits, draft, setDraft, disabled }) {
       {edits.findings.length ? (
         <fieldset className="m-0 min-w-0 border-0 p-0 flex flex-col gap-1">
           <legend className="ui-label p-0 mb-1">Findings on the report</legend>
-          {edits.findings.map((finding, index) => (
-            <Checkbox
+          {edits.findings.map((finding) => (
+            <SwitchRow
               key={finding.name}
-              id={`${groupId}-${index}`}
               label={finding.label}
               checked={!finding.names.every((name) => draft.hidden_findings.includes(name))}
               disabled={disabled}
-              onChange={(event) => show(finding.names, event.target.checked)}
+              onChange={(on) => show(finding.names, on)}
             />
           ))}
-          <div className="text-ui-caption text-ink-secondary">Uncheck a finding to hide it from the customer.</div>
+          <div className="text-ui-caption text-ink-secondary">Turn off a finding to hide it from the customer.</div>
         </fieldset>
       ) : null}
       <Field label="Summary" help={`${draft.summary.length} of ${edits.summary_max} characters. Clear the box to go back to the report's own summary.`}>

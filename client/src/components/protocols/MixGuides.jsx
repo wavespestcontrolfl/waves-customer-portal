@@ -36,7 +36,7 @@ function PalmsAndBeds({ products }) {
 const LOW_TANK = "Under 10 gallons left in the 110 gallon rig: spray it out before topping off.";
 const HERBICIDE_SPRAYER = "FlowZone #1 is for turf herbicides only. Plain water rinse will not clear Celsius, Blindside, or Certainty. Use FlowZone #2 or #3 for non-herbicide mixes.";
 const JAR_TEST = [
-  "A jar test proves physical mixing only — not plant safety or label legality.",
+  "A jar test proves physical mixing only, not plant safety or label legality.",
   "The mix rules do not catch air temperature heat limits, spray-water pH, and wait days after an oil or sulfur spray. Check every label.",
 ];
 

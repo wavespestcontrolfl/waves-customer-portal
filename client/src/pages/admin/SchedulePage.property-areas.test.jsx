@@ -171,7 +171,7 @@ it.each([false, true])('a changed reviewed area clears untouched generated prose
   await act(async () => release(new Response(JSON.stringify(measurements), { status: 200, headers: { 'Content-Type': 'application/json' } })));
   await waitFor(() => expect(screen.getByLabelText('Area treated today (sq ft)')).toHaveValue(1200));
   expect(screen.getByDisplayValue(manual ? notes : 'Original field notes.')).toBeInTheDocument();
-  expect(!!screen.queryByText(/the draft\s+was cleared/)).toBe(!manual);
+  expect(!!screen.queryByText(/The draft\s+was cleared/)).toBe(!manual);
 });
 
 // ── Review round: soil drench, kind binding, explicit coverage, stale-version retry ──

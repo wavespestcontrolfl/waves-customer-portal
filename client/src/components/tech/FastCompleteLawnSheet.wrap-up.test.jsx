@@ -158,12 +158,11 @@ describe('wrapUp key in the context', () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'op-1', role: 'admin' }));
     await openSheet({ request: makeRequest({ nextVisit: { id: 'svc-2', date: '2026-11-05', serviceType: 'Lawn Care' } }) });
     fireEvent.change(await screen.findByLabelText('Adjust time on site (minutes)'), { target: { value: '35' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Include payment link' }));
     fireEvent.change(screen.getByLabelText('Review request timing'), { target: { value: 'tomorrow_8' } });
     await confirmAssessment();
     const body = await complete();
     expect(body).toMatchObject({
-      sendCompletionSms: true, requestReview: true, includePayLink: false, reviewTiming: 'tomorrow_8', reviewDelayMinutes: 0,
+      sendCompletionSms: true, requestReview: true, includePayLink: true, reviewTiming: 'tomorrow_8', reviewDelayMinutes: 0,
       timeOnSite: 35,
     });
     expect(body.reviewScheduledFor).toMatch(/^\d{4}-\d{2}-\d{2}T08:00$/);
@@ -173,8 +172,7 @@ describe('wrapUp key in the context', () => {
   test('re-entry is one line from the labels, with nothing to set and nothing posted', async () => {
     await openSheet({ request: makeRequest({ seeds: { exteriorMinutes: 30, interiorMinutes: 120, labelTime: 'Once watered in and dry' } }) });
     expect(await screen.findByText('Once watered in and dry')).toBeTruthy();
-    expect(screen.queryByText('Re-entry countdown')).toBeNull();
-    expect(screen.queryByRole('button', { name: /re-entry|Exterior/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Outside|Inside/ })).toBeNull();
     await confirmAssessment();
     const body = await complete();
     expect(body).not.toHaveProperty('reentryExteriorMinutes');
@@ -269,7 +267,7 @@ describe('while the review send time is being re-checked', () => {
     const onClose = vi.fn();
     const onViewDetails = vi.fn();
     const request = await startHeldComplete({ onClose, onViewDetails });
-    expect(screen.getByRole('checkbox', { name: 'Send review request' }).matches(':disabled')).toBe(true);
+    expect(screen.getByRole('switch', { name: 'Send review request' }).matches(':disabled')).toBe(true);
     expect(screen.getByRole('button', { name: 'Details' }).disabled).toBe(true);
     expect(completeButton().disabled).toBe(true);
     const before = previewReads();

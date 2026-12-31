@@ -113,7 +113,7 @@ function OfficeDetail({ ask, busy, onAdd, onDecline, onEdit }) {
       <ProductPhoto url={ask.picture} size={160} enlarge={ask.name} />
       {ask.onFile && <div>Similar in {HOME[ask.kind]}: {ask.onFile.name}.{ask.onFile.hidden && " Technicians cannot see it."}</div>}
       {(isOpen || canAdd) && (
-        <div {...swipeHold(true)} className="flex gap-2 overflow-x-auto [&>*]:shrink-0">
+        <div {...swipeHold(true)} className="u-edge-fade flex gap-2 overflow-x-auto [&>*]:shrink-0">
           {isOpen && store && <a href={store} target="_blank" rel="noopener noreferrer" aria-label={`Open the store for ${ask.name}`} className={buttonStyles({ variant: "ghost", className: "no-underline" })}>Store</a>}
           {isOpen && <Button variant="ghost" disabled={busy} onClick={onEdit}>Edit</Button>}
           {canAdd && <Button variant="ghost" disabled={busy} onClick={onAdd}>Add to {HOME[ask.kind]}</Button>}

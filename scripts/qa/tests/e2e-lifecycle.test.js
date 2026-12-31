@@ -5,13 +5,14 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
+const { spawnSync } = require('node:child_process');
 const { EventEmitter } = require('node:events');
 const { createRequire } = require('node:module');
 
 const entry = path.resolve(__dirname, '../e2e.js');
 const realRequire = createRequire(entry);
 
-async function runHarness(t, { seedOnly = false, built = false, pageFails = false, buildCode = 0, buildSignal = null, buildError = false, cleanupOnly = false } = {}) {
+async function runHarness(t, { seedOnly = false, built = false, pageFails = false, buildCode = 0, buildSignal = null, buildError = false, cleanupOnly = false, hold = null } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'waves-qa-lifecycle-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   if (built) {
@@ -42,9 +43,15 @@ async function runHarness(t, { seedOnly = false, built = false, pageFails = fals
     }) },
     './fixtures': { fixtureIdentity: () => ({ runId: 'fixture' }),
       seed: async () => { events.push('seeded'); }, cleanup: async () => {} },
+    // Noon, so a harness test never waits for a run to clear midnight.
+    '../../server/utils/datetime-et': { addETDays: (date) => date, startOfETDay: (date) => new Date(date.getTime() + 12 * 60 * 60 * 1000) },
     knex: () => ({ destroy: async () => { events.push('database-closed'); } }),
     'node:child_process': { spawn: (command, args, options) => {
-      if (command !== 'npm') { events.push('server-started'); return server; }
+      if (command !== 'npm') {
+        events.push('server-started');
+        serverGates = { hold: options.env.GATE_VISIT_HOLD, cron: options.env.GATE_CRON_JOBS };
+        return server;
+      }
       events.push('build-started');
       assert.deepEqual(Array.from(args), ['run', 'build']);
       assert.equal(options.cwd, root);
@@ -59,14 +66,22 @@ async function runHarness(t, { seedOnly = false, built = false, pageFails = fals
       return build;
     } },
   };
-  const processState = { argv: ['node', entry, ...(seedOnly ? ['--seed'] : []), ...(cleanupOnly ? ['--cleanup'] : [])], execPath: process.execPath };
+  let serverGates;
+  const processState = { argv: ['node', entry, ...(seedOnly ? ['--seed'] : []), ...(cleanupOnly ? ['--cleanup'] : []), ...(hold ? ['--hold', ...hold] : [])], execPath: process.execPath, once() {} };
+  let reportName = 'report.json';
+  if (cleanupOnly) reportName = 'cleanup.json';
+  if (hold) reportName = 'hold-report.json';
+  const holdFile = path.join(root, '.tmp/qa/e2e/hold.json');
+  // Stands in for verify:stop: the app closes once hold.json is gone.
+  const closer = hold && setInterval(() => { if (fs.existsSync(holdFile)) { events.push('held-open'); fs.rmSync(holdFile); } }, 20);
+  t.after(() => clearInterval(closer));
   await vm.runInNewContext(fs.readFileSync(entry, 'utf8'), {
     require: (name) => mocks[name] || realRequire(name), process: processState,
     console: { log() {}, error() {} }, URL, AbortSignal, setTimeout, clearTimeout,
     fetch: async () => ({ ok: true }),
   }, { filename: entry });
-  const report = JSON.parse(fs.readFileSync(path.join(root, '.tmp/qa/e2e', cleanupOnly ? 'cleanup.json' : 'report.json'), 'utf8'));
-  return { events, processState, report };
+  const report = JSON.parse(fs.readFileSync(path.join(root, '.tmp/qa/e2e', reportName), 'utf8'));
+  return { events, processState, report, serverGates };
 }
 
 test('seed-only mode succeeds without a frontend build and closes its database', async (t) => {
@@ -113,4 +128,20 @@ test('cleanup-only mode never builds or seeds', async (t) => {
   const result = await runHarness(t, { cleanupOnly: true });
   assert.deepEqual(result.events, ['database-closed']);
   assert.equal(result.processState.exitCode, undefined);
+});
+
+test('the held test app applies the asked-for switch, stays open until told to close, and runs no journey', async (t) => {
+  const result = await runHarness(t, { built: true, hold: ['--no-build', 'GATE_VISIT_HOLD=false'] });
+  assert.deepEqual(result.events, ['seeded', 'server-started', 'held-open', 'server-stopped', 'database-closed']);
+  assert.equal(result.serverGates.hold, 'false');
+  assert.deepEqual(result.report.steps, []);
+  assert.equal(result.processState.exitCode, undefined);
+});
+
+test('the held test app refuses background jobs, secrets and unset switches before anything starts', () => {
+  for (const argument of ['GATE_CRON_JOBS=true', 'STRIPE_SECRET_KEY=sk_test_x', 'GATE_X']) {
+    const result = spawnSync(process.execPath, [entry, '--hold', argument], { encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Expected GATE_NAME=value/);
+  }
 });

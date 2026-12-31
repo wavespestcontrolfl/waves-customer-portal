@@ -3,7 +3,7 @@ import { Button } from '../ui';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { gallonsText } from '../../lib/pest-tanks';
 import AmountTile, { useAmountTap } from './AmountTile';
-import { ProductSlides, useSlide } from './ProductList';
+import { ProductSlides, useSlides } from './ProductList';
 import { Chip } from './FastCompleteParts';
 import SlideRow from './SlideRow';
 import ValueRow from './ValueRow';
@@ -349,9 +349,9 @@ function MixGallonsBox({ state, locked, onMix }) {
 
 // Bora-Care's own line: how strong, how many gallons of mix, and the concentrate and water in them.
 function BoraCareLine({ state, row, planned, locked, onMix, onTile }) {
-  const { groupRef, open, tap } = useAmountTap(BORA_LINE);
-  // On a phone the tile opens this editor, so the way to the gallons is in it.
-  const slide = useSlide(BORA_LINE);
+  const { groupRef, tap } = useAmountTap();
+  // A phone's card has no tap on its amount, so the way to the gallons is under it.
+  const phone = useSlides();
   const asksGallons = state.gallonsOther || !planned;
   const on = row?.active === true;
   const mix = findDilutionOption(state.dilutionLabel);
@@ -361,7 +361,7 @@ function BoraCareLine({ state, row, planned, locked, onMix, onTile }) {
         productId={BORA_LINE} row={row || { name: 'Bora-Care' }} detail={mixDetail(state, row)} off={!!row && !on} added={on} disabled={locked}
         ariaProps={{ 'aria-pressed': on }} onClick={onTile} onAmount={on ? () => { onMix({ gallonsOther: true }); tap(); } : undefined}
       />
-      {(on || !row) && open && (
+      {(on || !row) && (
         <div className="tech-product-line-editor">
           <p className="tech-visit-muted">Water to Bora-Care · 1 gal covers 400 sq ft</p>
           <SlideRow role="group" aria-label="Water to Bora-Care">
@@ -371,7 +371,7 @@ function BoraCareLine({ state, row, planned, locked, onMix, onTile }) {
           </SlideRow>
           {/* The gallons follow the attic's size. A tap on the amount opens the box to correct them (owner 2026-12-28). */}
           {asksGallons && <MixGallonsBox state={state} locked={locked} onMix={onMix} />}
-          {!asksGallons && slide && <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} onClick={() => onMix({ gallonsOther: true })}>Change amount</Button>}
+          {!asksGallons && phone && <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} onClick={() => onMix({ gallonsOther: true })}>Change amount</Button>}
           {on && Number(state.concentrateGal) > 0 && <p className="tech-weed-result">{`${fmtGal(state.concentrateGal)} gal Bora-Care + ${fmtGal(state.concentrateGal * mix.waterParts)} gal water`}</p>}
         </div>
       )}

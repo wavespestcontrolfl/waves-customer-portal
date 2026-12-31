@@ -225,6 +225,10 @@ for (const [name, Sheet] of [['tree/shrub', FastCompleteTreeShrubSheet], ['lawn 
     render(<Sheet service={{ id: 'visit-owed' }} operatorId="tech-a" request={request} collectOnSheet={collectOnSheet}
       onClose={vi.fn()} onCompleted={vi.fn()} onFullForm={vi.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Retry', exact: true }));
+    if (collectOnSheet) {
+      await screen.findByRole('button', { name: 'Tap to Pay on iPhone' });
+      fireEvent.keyDown(document, { key: 'Escape' });
+    }
     await screen.findByRole('button', { name: 'Next stop' });
     if (collectOnSheet) expect(screen.getByRole('button', { name: /Take payment now/ })).toBeInTheDocument();
     else expect(screen.queryByRole('button', { name: /Take payment now/ })).not.toBeInTheDocument();

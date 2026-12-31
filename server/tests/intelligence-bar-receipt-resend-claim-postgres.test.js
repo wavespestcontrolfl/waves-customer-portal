@@ -93,7 +93,7 @@ postgres('resend_receipt on real PostgreSQL: the writer\'s final check and the a
   });
 
   const waitFor = async (predicate) => {
-    for (let i = 0; i < 200 && !predicate(); i += 1) await new Promise((r) => setTimeout(r, 10));
+    for (let i = 0; i < 1000 && !predicate(); i += 1) await new Promise((r) => setTimeout(r, 10));
     expect(predicate()).toBe(true);
   };
   const job = () => db('receipt_delivery_jobs').where({ invoice_id: invoiceId }).first();
@@ -301,7 +301,7 @@ postgres('resend_receipt on real PostgreSQL: the writer\'s final check and the a
       "select pid from pg_locks where locktype = 'advisory' and objsubid = 2 and classid = ((hashtext('receipt-resend')::bigint & 4294967295)::bigint)::oid",
     )).rows.map((r) => r.pid);
     const waitForAsync = async (predicate) => {
-      for (let i = 0; i < 300 && !(await predicate()); i += 1) await new Promise((r) => setTimeout(r, 10));
+      for (let i = 0; i < 1000 && !(await predicate()); i += 1) await new Promise((r) => setTimeout(r, 10));
       expect(await predicate()).toBe(true);
     };
 

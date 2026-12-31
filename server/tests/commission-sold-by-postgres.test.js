@@ -363,10 +363,10 @@ postgres('commission sold by', () => {
       expect(lead.gps_check.distance_m).toBeGreaterThan(30);
       expect(lead.gps_check.distance_m).toBeLessThan(50);
       // No coordinate is stored: no lat/lng key, and neither the truck's nor the house's numbers
-      // (exact strings, so a timestamp such as 17:27:27.485 can never trip it).
+      // (whole values after their key, so a timestamp such as 17:27:27.485 can never trip it).
       const stored = JSON.stringify(lead.gps_check);
       expect(stored).not.toMatch(/"(lat|lng|latitude|longitude)"/);
-      for (const value of [TRUCK_NEAR.lat, HOUSE.lng, HOUSE.lat]) expect(stored).not.toContain(`:${value}`);
+      for (const value of [TRUCK_NEAR.lat, HOUSE.lng, HOUSE.lat]) expect(stored).not.toContain(`":${value}`);
       expect(Object.keys(lead.gps_check).sort()).toEqual([
         'checked_at', 'distance_m', 'mode', 'premise', 'radius_m', 'result', 'scheduled_service_id', 'technician_id', 'truck_reported_at',
       ]);

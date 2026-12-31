@@ -6,6 +6,7 @@
  * DB-gated: skips without DATABASE_URL, runs in CI against the migrated database.
  */
 const fs = require('fs');
+const { testPhone } = require('./helpers/test-phone');
 const os = require('os');
 const path = require('path');
 const { randomUUID } = require('node:crypto');
@@ -40,7 +41,7 @@ describeDb('second-tech-handover --execute on PostgreSQL', () => {
   };
   const customer = async () => {
     const id = randomUUID();
-    await knex('customers').insert({ id, first_name: `Syn${run}`, last_name: 'Test', phone: `+1999${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}` });
+    await knex('customers').insert({ id, first_name: `Syn${run}`, last_name: 'Test', phone: testPhone() });
     created.customers.push(id);
     return id;
   };

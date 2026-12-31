@@ -448,13 +448,13 @@ describe('mobile access to appointment availability', () => {
     }
   });
 
-  it('puts the words on the report and texts nobody unless Text customer is ticked', async () => {
+  it('puts the words on the report and texts nobody unless Text customer is on', async () => {
     const fetchMock = noTreatmentFetch();
     vi.stubGlobal('fetch', fetchMock);
     const onDone = vi.fn();
     try {
       openNoTreatment('The lawn needs plugs before treatments will help.\n\nOur website: https://wavespestcontrol.com', onDone, { text: false });
-      expect(screen.getByLabelText('Text customer').checked).toBe(false);
+      expect(screen.getByLabelText('Text customer').getAttribute('aria-checked')).toBe('false');
       fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
       await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
       // A link belongs to a text, never to the report.

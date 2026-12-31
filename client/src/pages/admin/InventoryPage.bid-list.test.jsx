@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// products_catalog.bid_list in Inventory: an admin ticks "Show on the Bid kit product list (bid work)" and saves it on the
+// products_catalog.bid_list in Inventory: an admin ticks "On the list" and saves it on the
 // product PUT (bidList true or false); a technician's read-only view has no such control.
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -51,8 +51,8 @@ describe('inventory bid kit product list setting', () => {
     mount('admin');
     await screen.findByText('Bid kit product list');
     const box = within(editor());
-    expect(box.getByLabelText('Show on the Bid kit product list (bid work)')).not.toBeChecked();
-    fireEvent.click(box.getByLabelText('Show on the Bid kit product list (bid work)'));
+    expect(box.getByLabelText('On the list')).not.toBeChecked();
+    fireEvent.click(box.getByLabelText('On the list'));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(fetch.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true));
     const [url, init] = fetch.mock.calls.find(([, i]) => i?.method === 'PUT');
@@ -66,8 +66,8 @@ describe('inventory bid kit product list setting', () => {
     mount('admin');
     await screen.findByText('Bid kit product list');
     const box = within(editor());
-    expect(box.getByLabelText('Show on the Bid kit product list (bid work)')).toBeChecked();
-    fireEvent.click(box.getByLabelText('Show on the Bid kit product list (bid work)'));
+    expect(box.getByLabelText('On the list')).toBeChecked();
+    fireEvent.click(box.getByLabelText('On the list'));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(fetch.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true));
     const [, init] = fetch.mock.calls.find(([, i]) => i?.method === 'PUT');

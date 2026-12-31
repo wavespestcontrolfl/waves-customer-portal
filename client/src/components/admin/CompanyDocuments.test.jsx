@@ -46,7 +46,7 @@ describe('Quick Links company documents', () => {
     const insurance = await screen.findByRole('region', { name: 'Insurance' });
     expect(insurance).toHaveTextContent('Synthetic liability policy');
     expect(insurance).toHaveTextContent('Expires Mar 1, 2027');
-    expect(screen.getByRole('region', { name: 'Licenses' })).toHaveTextContent('Nothing here yet.');
+    expect(screen.getByRole('region', { name: 'Licenses' })).toHaveTextContent('No licenses yet.');
     expect(screen.getByRole('region', { name: 'Other company files' })).toHaveTextContent('Synthetic poster');
     const employee = screen.getByRole('region', { name: 'Employee documents' });
     expect(within(employee).getByRole('link', { name: 'Open Synthetic handbook' })).toHaveAttribute('href', '/admin/timetracking?tab=documents&document=w1&version=v1');
@@ -66,13 +66,13 @@ describe('Quick Links company documents', () => {
     expect(onPick).not.toHaveBeenCalled();
   });
 
-  it('a failed read says so, never "Nothing here yet", and can be tried again', async () => {
+  it('a failed read says so, never "No licenses yet", and can be tried again', async () => {
     signIn('admin');
     filesReply = () => reply({ error: 'down' }, 500);
     draw();
     openScreen();
     await screen.findByText('Could not load every document.');
-    expect(screen.queryByText('Nothing here yet.')).not.toBeInTheDocument();
+    expect(screen.queryByText('No licenses yet.')).not.toBeInTheDocument();
     filesReply = () => reply({ documents: FILES });
     fireEvent.click(screen.getByRole('button', { name: /retry|try again/i }));
     expect(await screen.findByText('Synthetic poster')).toBeInTheDocument();

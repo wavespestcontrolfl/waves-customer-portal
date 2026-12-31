@@ -1,15 +1,18 @@
 'use strict';
 
-jest.mock('../services/service-report/visit-promises', () => ({
-  openVisitPromises: jest.fn(),
-}));
+process.env.GATE_CALL_COMMITMENTS = 'true';
+
+// The promise list itself (visit-promises.js) is the real one; only the ledger it reads is mocked.
+jest.mock('../services/call-commitments', () => ({ listOpenCommitments: jest.fn() }));
+jest.mock('../services/sms-operational-actions', () => ({ smsCommitmentsEnabled: () => false }));
 jest.mock('../services/truck-kit', () => ({
   truckKitStatus: jest.fn(),
 }));
 
-const { openVisitPromises } = require('../services/service-report/visit-promises');
+const { listOpenCommitments } = require('../services/call-commitments');
 const truckKit = require('../services/truck-kit');
 const {
+  openArrivalPromises,
   evaluateArrivalPromises,
   evaluateCompanionServices,
   evaluatePreRollGate,
@@ -44,19 +47,34 @@ describe('Tier 1 Build 2 — arrival promises, companion-service check, and paid
     jest.clearAllMocks();
   });
 
-  test('evaluateArrivalPromises works for Lawn & Tree/Shrub and redacts access codes and phones', async () => {
-    openVisitPromises.mockResolvedValue([
-      { id: 'p1', description: 'Check behind pool heater for ants; gate code 4829# call 941-555-1234', source: 'call' },
-      { id: 'p2', description: 'Spot-treat dollarweed by west bed', source: 'text' },
+  const ledger = (table) => ({ whereIn: () => ({ select: async () => (table === 'call_commitments' ? [] : null) }) });
+  const call = (id, description, day) => ({ id, description, call_log_id: `call-${id}`, call_started_at: `2026-12-${day}T15:00:00Z` });
+  const LAWN_STOP = { id: 'svc-lawn-1', customer_id: 'cust-1', service_type: 'Every 6 Weeks Lawn Care Service' };
+
+  test('evaluateArrivalPromises lists the real open promises, newest first, with access codes and phones redacted', async () => {
+    listOpenCommitments.mockResolvedValue([
+      call('p2', 'Spot-treat dollarweed by west bed', 17),
+      call('p1', 'Check behind pool heater for ants; gate code 4829# call 941-555-1234', 18),
     ]);
-    const lines = await evaluateArrivalPromises({}, {
-      id: 'svc-lawn-1', customer_id: 'cust-1', service_type: 'Every 6 Weeks Lawn Care Service',
-    });
+    const lines = await evaluateArrivalPromises(ledger, LAWN_STOP);
     expect(lines[0]).toContain('2 customer promises');
     expect(lines[1]).toContain('Check behind pool heater for ants');
     expect(lines[1]).not.toContain('4829');
     expect(lines[1]).not.toContain('941-555-1234');
     expect(lines[2]).toContain('Spot-treat dollarweed');
+    // The spoken arrival facts (tech-instant-answers.js houseFacts) read the same list.
+    expect(await openArrivalPromises(ledger, LAWN_STOP)).toHaveLength(2);
+    expect(listOpenCommitments).toHaveBeenCalledWith(ledger, expect.objectContaining({ customerId: 'cust-1' }));
+  });
+
+  test('a promised confirmation text never reaches the technician', async () => {
+    listOpenCommitments.mockResolvedValue([call('p1', 'Agent will send an SMS appointment confirmation', 18)]);
+    expect(await evaluateArrivalPromises(ledger, LAWN_STOP)).toEqual(['No open office promises on file for this stop.']);
+  });
+
+  test('a ledger that cannot be read says so', async () => {
+    listOpenCommitments.mockRejectedValue(new Error('down'));
+    expect((await evaluateArrivalPromises(ledger, LAWN_STOP))[0]).toContain('could not be read');
   });
 
   test('evaluateCompanionServices catches unfinished companion service and earlier open on_site stop, ignoring completed stops with stale track_state', async () => {

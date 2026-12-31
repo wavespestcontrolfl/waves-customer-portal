@@ -72,6 +72,17 @@ describe('truck day', () => {
     expect(errands([{ ...mine, stopKey: 'gas', title: 'Get gas' }], { pickups: [] })).toMatchObject([{ key: 'gas', title: 'Get gas', added: { id: 'r1' } }]);
   });
 
+  it('an order that is ready is a card of its own until it is picked up: two at one branch, no visits left, a stop done before it was ready', () => {
+    const ready = (number) => ({ name: 'SiteOne', website: null, stopKey: 'siteone:9', branch: 'Sarasota', ready: { number, by: '2099-01-09', products: [] } });
+    const day = { trucks: [truck()], gas: { t1: { percent: 5 } }, pickups: [ready('M900000001'), ready('M900000002')] };
+    const cards = (visits, more) => row(visits, {}, { ...day, ...more }).errands;
+    expect(cards([visit('a')]).map(({ key }) => key)).toEqual(['gas', 'M900000001', 'M900000002']);
+    expect(cards([visit('a', { status: 'completed' })]).map(({ key }) => key)).toEqual(['M900000001', 'M900000002']);
+    const stop = { stopKey: 'siteone:9', technicianId: 't1', status: 'completed', id: 'r1' };
+    expect(cards([visit('a')], { gas: {}, addedStops: [stop] })).toMatchObject([{ key: 'M900000001', added: null }, { key: 'M900000002', added: null }]);
+    expect(cards([visit('a')], { gas: {}, addedStops: [{ ...stop, status: 'active' }] })).toMatchObject([{ added: { id: 'r1' } }, { added: { id: 'r1' } }]);
+  });
+
   it('low stock is not short', () => {
     expect(row([visit('a')], { a: check({ stock: [{ productId: 'p1', status: 'low' }] }) })).toMatchObject({ short: 0, state: 'ready' });
   });

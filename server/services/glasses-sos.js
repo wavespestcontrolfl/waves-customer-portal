@@ -81,7 +81,7 @@ async function standDown(holder, { id }) {
   const { tech } = holder;
   const [first] = await log(holder, id, 'sos_stand_down').returning('seq');
   if (!first) return { outcome: 'repeat', say: SAY.repeat };
-  const closed = await standDownGlassesSos({ technicianId: tech.id, techName: tech.name || 'Technician', role: tech.role });
+  const closed = await standDownGlassesSos({ technicianId: tech.id, techName: tech.name || 'Technician' });
   return { outcome: 'sos_stood_down', say: closed ? SAY.stoodDown : SAY.noneOpen };
 }
 

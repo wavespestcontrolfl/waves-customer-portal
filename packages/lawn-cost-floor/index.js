@@ -36,7 +36,9 @@ const LAWN_COST_FLOOR_DEFAULTS = {
 // Visits per sold/hidden tier.
 const LAWN_TIER_VISITS = { basic: 4, standard: 6, enhanced: 9, premium: 12 };
 
-// Live Lawn V13 cost basis (2026-11-28 audit): one unified V13 program for
+// FROZEN: everything from here to lawnMaterialCostPerVisit prices the cost FLOOR, and a saved quote that replays with the floor
+// armed sells at it, so changing a figure changes a price already sent. The reported cost reads LAWN_REPORTED_MATERIAL below.
+// Lawn V13 cost basis (2026-11-28 audit): one unified V13 program for
 // every grass track — $22.87/1k/yr whole-lawn product base (12 visits) plus
 // $0.75/1k/visit spot-treatment reserve ($9.00/1k/yr at 12 visits = $31.87/1k/yr).
 // Replaces the retired July 2026 $50/1k protocols.json.lawn budgets.
@@ -126,6 +128,7 @@ function lawnSpotVisitMinutes(turfSqFt) {
 
 // The average visit of a plan: the program spreads granules in February, April, May and October, 4 visits a year on the
 // 9-visit and the 12-visit plan alike, and sprays on the rest. Shorter plans take the 12-visit share.
+// Not counted, for the reported cost only: the 12-visit plan's July potassium (owner 2026-12-30), neither its product nor its shorter visit.
 function lawnPlanVisitMinutes(turfSqFt, visits) {
   const granularShare = 4 / (Number(visits) === 9 ? 9 : 12);
   return granularShare * lawnVisitMinutes(turfSqFt, 'granular') + (1 - granularShare) * lawnVisitMinutes(turfSqFt, 'spray');
@@ -135,32 +138,43 @@ function lawnPlanVisitMinutes(turfSqFt, visits) {
 // 2026-12-02). computeLawnCostFloor below keeps its own minutes: saved cost-plus quotes and a re-armed floor price from them.
 const LAWN_REPORTING_MINUTES = Object.freeze({ onSite: 25, drive: 12 });
 
-// Reported annual cost of a lawn plan. It carries only the default callback reserve: real lawn callbacks (2 of 98 visits,
-// Aug to Dec 2026) cost under $1 a visit, so high pressure or poor condition adds nothing here. It never sets a price.
+// What the program uses, for the REPORTED cost only (owner 2026-12-30): one program and one figure for every grass, at the
+// 2026-12-30 catalog prices. Whole-lawn products per 1,000 sq ft a year (12 visits include July 0-0-50 at 1 lb), plus a flat
+// amount a visit for spot spray (Celsius $3.11, Arena $1.64).
+const LAWN_REPORTED_MATERIAL = Object.freeze({
+  wholeLawnPer1000: Object.freeze({ 9: 14.45, 12: 16.02 }),
+  spotPerVisit: 2.62,
+});
+
+// Shorter plans take their share of the 12-visit figure.
+function lawnReportedAnnualMaterial(lawnSqFt, visits) {
+  const { wholeLawnPer1000, spotPerVisit } = LAWN_REPORTED_MATERIAL;
+  const per1000 = wholeLawnPer1000[visits] ?? wholeLawnPer1000[12] * (visits / 12);
+  return per1000 * ((Number(lawnSqFt) || 0) / 1000) + spotPerVisit * visits;
+}
+
+// Reported annual cost of a lawn plan, with no allowance for return visits (owner 2026-12-28). It never sets a price.
 function computeLawnReportedCost({
   lawnSqFt,
   visits,
-  materialCostPerVisit,
+  annualMaterial = lawnReportedAnnualMaterial(lawnSqFt, visits),
   laborRate,
-  callbackReservePerVisit,
   equipmentReservePerVisit = 0,
   adminAnnual,
   onSiteMinutes = Number(lawnSqFt) > 0 ? lawnPlanVisitMinutes(Number(lawnSqFt), visits) : LAWN_REPORTING_MINUTES.onSite,
   driveMinutes = LAWN_REPORTING_MINUTES.drive,
 }) {
-  const annualMaterial = materialCostPerVisit * visits;
   const annualLabor = (laborRate * onSiteMinutes / 60) * visits;
   const annualDrive = (laborRate * driveMinutes / 60) * visits;
   const annualEquipment = equipmentReservePerVisit * visits;
-  const annualCallbackReserve = callbackReservePerVisit * visits;
   return {
     annualMaterial,
     annualLabor,
     annualDrive,
     annualEquipment,
-    annualCallbackReserve,
+    annualCallbackReserve: 0,
     annualAdmin: adminAnnual,
-    annualCost: annualMaterial + annualLabor + annualDrive + annualEquipment + annualCallbackReserve + adminAnnual,
+    annualCost: annualMaterial + annualLabor + annualDrive + annualEquipment + adminAnnual,
   };
 }
 
@@ -222,6 +236,8 @@ module.exports = {
   lawnMaterialCostPerVisit,
   lawnComplexityMinutes,
   LAWN_REPORTING_MINUTES,
+  LAWN_REPORTED_MATERIAL,
+  lawnReportedAnnualMaterial,
   lawnVisitMinutes,
   lawnSpotVisitMinutes,
   lawnPlanVisitMinutes,

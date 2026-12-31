@@ -183,6 +183,8 @@ old list).
 - `search_staff_documents` is `broad`: issued staff documents are operator text (`staff-document-search.js`).
   It reads only what the login can open on the Staff documents page, never signatures or filled-in forms.
 - `read_staff_document` is `broad`: the stored wording of any staff document, a waiting draft included, owner login only (`staff-document-draft-tools.js`).
+- `get_bank_accounts` and `get_mercury_account` are `broad`, owner login only: bank lines and memos can name a customer. `get_youtube_stats` and
+  `get_indexnow_status` are `broad` for typed titles and page addresses. `get_local_services_ads_results`, `get_gmail_reputation` and `get_sticker_mule_orders` (our own orders) name nobody and are `none` (`outside-account-tools.js`).
 - `get_equipment` is `none`: the company's own trucks, tools and machines (`truck-kit-tools.js`).
 - `search_field_intelligence`, `search_knowledge_base`, `get_restock_queue`,
   `recent_pricing_changes`, `get_estimate_funnel` and `get_lost_analysis` are `broad` (self-sweep of

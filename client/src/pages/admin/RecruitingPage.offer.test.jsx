@@ -895,13 +895,13 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     await screen.findByTestId('offer-card');
     fireEvent.click(within(screen.getByRole('group', { name: 'Move to stage' })).getByRole('button', { name: 'Interview' }));
     const stage = (await screen.findByRole('heading', { name: 'Move to Interview' })).closest('[role="dialog"]');
-    expect(await within(stage).findByRole('checkbox', { name: /^Text/ })).toBeChecked();
+    expect(await within(stage).findByRole('switch', { name: /^Text/ })).toBeChecked();
     fireEvent.click(within(stage).getByRole('button', { name: 'Send' }));
     expect(await within(stage).findByText(/withdraws the offer you sent to Jordan/)).toBeInTheDocument();
-    const text = within(stage).getByRole('checkbox', { name: /^Text/ });
+    const text = within(stage).getByRole('switch', { name: /^Text/ });
     expect(text).not.toBeChecked();
     expect(text).toBeDisabled();
-    expect(within(stage).getByRole('checkbox', { name: /^Email/ })).toBeChecked();
+    expect(within(stage).getByRole('switch', { name: /^Email/ })).toBeChecked();
     fireEvent.click(within(stage).getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(patches).toBe(2));
     const second = calls.filter((c) => c.method === 'PATCH')[1].body;

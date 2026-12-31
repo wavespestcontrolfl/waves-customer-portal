@@ -27,7 +27,7 @@ const sendButtonLabel = (sentOk, sending) => (sentOk ? "Heads-up sent" : sending
 const fallbackHint = (canSendSms) => (
   canSendSms
     ? "Partner heads-up texts are off in Settings ▸ Link Library."
-    : "In-app partner texting is off — copy to text from your phone."
+    : "In-app partner texting is off. Copy to text from your phone."
 );
 
 const previewText = (partner) => (
@@ -87,7 +87,7 @@ function PartnerHeadsUpBarInner({ partner, canSendSms = false, isAdmin = true, g
         copyTimerRef.current = setTimeout(() => setIfMounted(() => setCopied(false)), 2000);
       });
     } catch {
-      setIfMounted(() => setStatus({ ok: false, text: "Copy failed — select the text above." }));
+      setIfMounted(() => setStatus({ ok: false, text: "Copy failed. Select the text above." }));
     }
   };
 

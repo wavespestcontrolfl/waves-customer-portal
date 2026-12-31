@@ -159,19 +159,36 @@ function Conflict({ note, onKeep, onCancel }) {
 
 function SavedNote({ note, busy, onEdit }) {
   return (
-    <div className="ask-bar__panel">
+    <div className="ask-bar__panel" style={onEdit ? undefined : { borderTop: 0 }}>
       <div className="ask-bar__title">
         <span>{byline(note)}</span>
-        <button type="button" className="ask-bar__quiet u-focus-ring" onClick={onEdit} disabled={busy}>Edit</button>
+        {onEdit && <button type="button" className="ask-bar__quiet u-focus-ring" onClick={onEdit} disabled={busy}>Edit</button>}
       </div>
       <p style={{ fontSize: 16, lineHeight: 1.5, margin: 0, whiteSpace: 'pre-wrap' }}>{note.body}</p>
     </div>
   );
 }
 
+// What stands where the bar would be: the note is on its way, it could not be read, or it may only be read.
+function NotInBar({ load, onRetry }) {
+  if (load.status === 'loading') return <p style={lineStyle}>Loading…</p>;
+  if (load.status === 'read') return <div className="ask-bar"><SavedNote note={load.note} /></div>;
+  if (load.status !== 'error') return null;
+  return (
+    <p role="alert" style={{ ...lineStyle, color: C.amber }}>
+      Couldn&apos;t load the note. <button type="button" onClick={onRetry} style={{ ...primaryBtn, marginLeft: 8 }}>Retry</button>
+    </p>
+  );
+}
+
 const IDLE = { busy: false, error: '', saved: false, conflict: null };
 
-const loadedFrom = (data) => ({ status: data?.editable === false ? 'none' : 'ready', note: data?.note || null, customerId: data?.customerId || null, photos: data?.photos });
+// A note that may only be read (a technician outside their visit) shows without the bar.
+const statusOf = (data) => {
+  if (data?.editable !== false) return 'ready';
+  return data.note ? 'read' : 'none';
+};
+const loadedFrom = (data) => ({ status: statusOf(data), note: data?.note || null, customerId: data?.customerId || null, photos: data?.photos });
 const failedLoad = (err) => ({
   status: [403, 404, 422].includes(err?.status) ? 'none' : 'error', note: null, customerId: null, message: err?.status === 422 ? err.message : '',
 });
@@ -318,12 +335,7 @@ export default function HomeNoteSection({ request, path, stopKey, services, bySe
   return (
     <div data-testid="home-note-section" {...swipeHold(pin)}>
       <div style={labelStyle}>About this home</div>
-      {load.status === 'loading' && <p style={lineStyle}>Loading…</p>}
-      {load.status === 'error' && (
-        <p role="alert" style={{ ...lineStyle, color: C.amber }}>
-          Couldn&apos;t load the note. <button type="button" onClick={read} style={{ ...primaryBtn, marginLeft: 8 }}>Retry</button>
-        </p>
-      )}
+      <NotInBar load={load} onRetry={read} />
       {load.status === 'ready' && (
         <NoteBar
           draft={draft.text}

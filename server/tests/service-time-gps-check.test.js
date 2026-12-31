@@ -3,7 +3,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 
 const {
   runMonthlyServiceTimeGpsCheck,
-  _private: { findServiceTimeDrifts, composeGpsDriftAlert, canCloseDriftAlert },
+  _private: { findServiceTimeDrifts, composeGpsDriftAlert, canCloseDriftAlert, sentThisMonth },
 } = require('../services/scheduling/service-time-gps-check');
 
 describe('monthly GPS service-time drift check', () => {
@@ -186,6 +186,16 @@ describe('monthly GPS service-time drift check', () => {
       now: new Date('2026-12-01T12:27:00Z'), sentThisMonth: async () => false, stampSendMarker, ...deps,
     })).rejects.toThrow('connection terminated');
     expect(stampSendMarker).not.toHaveBeenCalled();
+  });
+
+  test('the later ticks of the month (2nd to 7th) do nothing once a run has finished, and run when none has', async () => {
+    const conn = (at) => () => ({ where: () => ({ first: async () => ({ last_sent_at: at }) }) });
+    const now = new Date('2026-12-02T12:27:00Z');
+    expect(await sentThisMonth(now, conn('2026-12-01T12:27:05Z'))).toBe(true);
+    expect(await sentThisMonth(now, conn('2026-11-01T11:27:05Z'))).toBe(false);
+    const loadVisits = jest.fn();
+    await expect(runMonthlyServiceTimeGpsCheck({ now, sentThisMonth: async () => true, loadVisits })).resolves.toEqual({ skipped: 'recent_send' });
+    expect(loadVisits).not.toHaveBeenCalled();
   });
 
   test('canCloseDriftAlert preserves full key:planMinutes identity so misting_plan:30 never clears misting_plan:50', () => {

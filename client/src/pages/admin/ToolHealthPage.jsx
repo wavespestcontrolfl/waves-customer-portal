@@ -25,6 +25,7 @@ import {
 } from "../../components/ui";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { handleAdminUnauthorized } from "../../lib/adminAuth";
+import { midSentence, requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -41,7 +42,7 @@ function adminFetch(path, options = {}) {
       handleAdminUnauthorized(sentToken || "");
       throw new Error("Session expired");
     }
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    if (!r.ok) throw new Error(requestReason("", r.status, options.method));
     return r.json();
   });
 }
@@ -142,7 +143,7 @@ export default function ToolHealthPage() {
           {/* With a snapshot on screen, say which one it is: the header
               already marks the newly picked window. */}
           {data
-            ? `Refresh failed: ${err}. Showing ${TOOL_HEALTH_WINDOWS.find((w) => w.key === loadedHours)?.label} from ${formatRelative(data.generatedAt)}.`
+            ? `Refresh failed: ${midSentence(err)}. Showing ${TOOL_HEALTH_WINDOWS.find((w) => w.key === loadedHours)?.label} from ${formatRelative(data.generatedAt)}.`
             : `Failed to load: ${err}`}
         </ActionFeedback>
       )}

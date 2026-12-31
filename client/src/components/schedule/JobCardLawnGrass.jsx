@@ -94,7 +94,6 @@ function LawnGrassForm({ lawnGrass, officeSize, busy, problem, onSave, onError, 
 }
 
 function boxText({ state, title, grassType, grassLabel, cultivar, lawnSqft }, officeSize) {
-  if (state === "no_program") return [title, "Enter the actual work."];
   if (state === "saved") return [`${[grassLabel, grassType === "st_augustine" && cultivar].filter(Boolean).join(", ")} · ${lawnSqft.toLocaleString("en-US")}\u00a0sq\u00a0ft`, null];
   return [title, `The lawn plan needs it for the mix amounts.${officeSize ? " The office adds the lawn size." : ""}`];
 }

@@ -368,6 +368,29 @@ describe('MobileDispatchList tie-proximity display order', () => {
     expect(names).toEqual(['A Near Customer', 'A Far Customer']);
   });
 
+  it('keeps jobs linked at one home together: no other tech, open hour or reminder between them', () => {
+    fetch.mockResolvedValue({ ok: true, json: async () => ({}) });
+    const job = (id, windowStart, more) => ({
+      ...SERVICE, id, customerName: `${id} Customer`, technicianId: 'tech-1', windowStart, windowEnd: `${Number(windowStart.slice(0, 2)) + 1}:00`, ...more,
+    });
+    const { container } = render(
+      <MobileDispatchList
+        date="2099-07-15"
+        services={[
+          job('Other', '11:00', { technicianId: 'tech-2', displayOrder: 0 }), job('Termite', '14:00', { displayOrder: 1, linkedBeside: 'Pest', linkedJobs: true }),
+          job('Next', '12:00', { displayOrder: 2 }), job('Pest', '10:00', { displayOrder: 0, linkedJobs: true }),
+        ]}
+        reminders={[{ id: 'r1', kind: 'reminder', title: 'Reminder Customer', status: 'active', reminderDate: '2099-07-15', reminderTime: '10:30' }]}
+        technicians={[{ id: 'tech-1', name: 'Tech One' }, { id: 'tech-2', name: 'Tech Two' }]}
+        onCreateSlot={vi.fn()}
+      />,
+    );
+    const text = container.textContent;
+    const order = ['Pest Customer', 'Termite Customer', 'Reminder Customer', 'Other Customer', 'Next Customer'];
+    expect([...order].sort((a, b) => text.indexOf(a) - text.indexOf(b))).toEqual(order);
+    expect(text.slice(text.indexOf('Pest Customer'), text.indexOf('Termite Customer'))).not.toContain('+ Book');
+  });
+
   it('falls back to plain windowStart order when displayOrder is absent (gate off)', () => {
     fetch.mockResolvedValue({ ok: true, json: async () => ({}) });
     const first = { ...SERVICE, id: 'svc-1', customerName: 'First Customer', technicianId: 'tech-1', windowStart: '08:00' };

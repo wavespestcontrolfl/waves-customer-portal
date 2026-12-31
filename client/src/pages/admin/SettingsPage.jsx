@@ -34,7 +34,6 @@ import {
   CardBody,
   CardHeader,
   CardTitle,
-  Checkbox,
   Dialog,
   DialogBody,
   DialogFooter,
@@ -44,6 +43,7 @@ import {
   Input, SearchInput,
   Select,
   Switch,
+  SwitchRow,
   Table,
   TBody,
   TD,
@@ -55,6 +55,7 @@ import {
   buttonStyles,
   cn,
 } from "../../components/ui";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const ANY_WIDTH = { anyWidth: true };
@@ -82,7 +83,7 @@ function adminFetch(path, options = {}) {
     // Reject on any non-2xx so save handlers hit their catch instead of showing
     // "saved" on a 403/500 (the body carries the server's error message).
     if (!r.ok) {
-      throw Object.assign(new Error(data?.error || `Request failed (${r.status})`), { status: r.status });
+      throw Object.assign(new Error(requestReason(data?.error, r.status, options.method)), { status: r.status });
     }
     return data;
   });
@@ -409,10 +410,7 @@ function GateBlackoutOverride({ blackoutWindow, ready, checked, onCheckedChange,
       </ActionFeedback>
       {ready && (
         <>
-          <label className="flex min-h-11 cursor-pointer items-center gap-3 text-ui-body text-ink-primary">
-            <Checkbox checked={checked} onChange={(e) => onCheckedChange(e.target.checked)} />
-            <span>Override blackout window</span>
-          </label>
+          <SwitchRow label="Override blackout window" checked={checked} onChange={onCheckedChange} />
           {checked && (
             <Field label="Override reason" required>
               <Input
@@ -848,7 +846,7 @@ function VisitTimelineSettingsCard({ initial, keep }) {
   };
 
   const reset = async () => {
-    if (!(await ask("Restore visit timeline settings to their defaults?", RESTORE_DEFAULTS_OPTS))) return;
+    if (!(await ask("Restore visit timeline settings to their defaults? This saves right away and replaces your wording.", RESTORE_DEFAULTS_OPTS))) return;
     setBusy("restore");
     setMessage(null);
     try {
@@ -880,8 +878,8 @@ function VisitTimelineSettingsCard({ initial, keep }) {
         <Toggle checked={config.showTechnicianOnSite !== false} onChange={(value) => update({ showTechnicianOnSite: value })} label="Technician on site" />
         <Toggle checked={config.showCustomerContact !== false} onChange={(value) => update({ showCustomerContact: value })} label="Customer contact detail" />
         <Toggle checked={config.showReportGenerated === true} onChange={(value) => update({ showReportGenerated: value })} label="Report generated detail" />
-        <Toggle checked={config.showDuration === true} onChange={(value) => update({ showDuration: value })} label="Duration when reliable" />
-        <Field label="Minimum reliable duration (minutes)" className="my-3 max-w-xs">
+        <Toggle checked={config.showDuration === true} onChange={(value) => update({ showDuration: value })} label="Time on site" />
+        <Field label="Shortest time to show (minutes)" className="my-3 max-w-xs">
           <Input
             type="number" inputMode="numeric"
             min="1"
@@ -889,7 +887,7 @@ function VisitTimelineSettingsCard({ initial, keep }) {
             onChange={(event) => update({ minimumDurationMinutes: event.target.value === "" ? "" : Number(event.target.value) })}
           />
         </Field>
-        <Toggle checked={config.showTimingNoteWhenDurationUnavailable !== false} onChange={(value) => update({ showTimingNoteWhenDurationUnavailable: value })} label="Timing note when duration is unavailable" />
+        <Toggle checked={config.showTimingNoteWhenDurationUnavailable !== false} onChange={(value) => update({ showTimingNoteWhenDurationUnavailable: value })} label="Note when time on site is missing or too short" />
         <Toggle checked={config.showDataSourceNote !== false} onChange={(value) => update({ showDataSourceNote: value })} label="Data source note" />
         <Field label="Data source note text" className="mt-3">
           <Textarea
@@ -1431,6 +1429,35 @@ const readBlackoutDays = async () => {
   return { blackouts: d.blackouts || [], weeklyDaysOff: d.weeklyDaysOff || [], holidays: d.holidays || [] };
 };
 
+const fmtDay = (d) => {
+  try {
+    const [y, m, day] = d.split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, day, 12)).toLocaleDateString("en-US", {
+      weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC",
+    });
+  } catch { return d; }
+};
+
+function BlockedDayRows({ days, busy, onEdit, onRemove }) {
+  if (!days.length) return null;
+  return (
+    <div className="divide-y divide-zinc-200">
+      {days.map((b) => (
+        <div key={b.id} className="flex min-h-14 flex-wrap items-center justify-between gap-3 py-3">
+          <div>
+            <div className="font-medium text-ink-primary u-nums">{fmtDay(b.date)}</div>
+            {b.reason && <div className="text-ui-caption text-ink-secondary">{b.reason}</div>}
+          </div>
+          <div className="flex shrink-0">
+            <Button variant="ghost" aria-label={`Edit ${fmtDay(b.date)}`} onClick={() => onEdit(b)} disabled={busy}>Edit</Button>
+            <Button variant="ghost" className="min-w-11 shrink-0 px-3" aria-label={`Unblock ${fmtDay(b.date)}`} onClick={() => onRemove(b)} disabled={busy}><X size={16} aria-hidden /></Button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function BlackoutDaysTab({ initial, keep }) {
   const { ask, dialog } = useAdminDialogs();
   const [blackouts, setBlackouts] = useState(initial.blackouts);
@@ -1446,6 +1473,14 @@ function BlackoutDaysTab({ initial, keep }) {
   // The day being unblocked: a double-click used to send a second DELETE,
   // whose "Not found" showed as an error after the day was already gone.
   const [removingId, setRemovingId] = useState(null);
+  const [editingId, setEditingId] = useState(null); // the blocked day in the form, or none for a new one
+  const formRef = useRef(null);
+  const fillForm = (day) => {
+    setEditingId(day?.id || null);
+    setDate(day?.date || "");
+    setReason(day?.reason || "");
+    setError(null);
+  };
   // A date or a reason typed and not yet blocked: leaving the tab asks first.
   useUnsavedLeaveGuard(Boolean(date || reason));
   // Only the newest read may land. A read that started before a write
@@ -1537,8 +1572,8 @@ function BlackoutDaysTab({ initial, keep }) {
     setSaving(true);
     setError(null);
     try {
-      const d = await adminFetch("/admin/schedule/blackout-dates", {
-        method: "POST",
+      const d = await adminFetch(`/admin/schedule/blackout-dates${editingId ? `/${editingId}` : ""}`, {
+        method: editingId ? "PUT" : "POST",
         body: JSON.stringify({ date, reason: reason || null }),
       });
       if (d.error) throw new Error(d.error);
@@ -1548,8 +1583,7 @@ function BlackoutDaysTab({ initial, keep }) {
         setBlackouts((prev) => [...prev.filter((b) => b.id !== d.blackout.id && b.date !== d.blackout.date), d.blackout]
           .sort((a, b) => String(a.date).localeCompare(String(b.date))));
       }
-      setDate("");
-      setReason("");
+      fillForm(null);
       load();
     } catch (e) {
       setError({ at: "days", text: e.message });
@@ -1571,21 +1605,13 @@ function BlackoutDaysTab({ initial, keep }) {
       const d = await adminFetch(`/admin/schedule/blackout-dates/${id}`, { method: "DELETE" });
       if (d?.error) throw new Error(d.error);
       setBlackouts((prev) => prev.filter((b) => b.id !== id));
+      if (editingId === id) fillForm(null);
       rereadIfStale();
     } catch (e) {
       setError({ at: "days", text: e.message });
     } finally {
       setRemovingId(null);
     }
-  };
-
-  const fmtDay = (d) => {
-    try {
-      const [y, m, day] = d.split("-").map(Number);
-      return new Date(Date.UTC(y, m - 1, day, 12)).toLocaleDateString("en-US", {
-        weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC",
-      });
-    } catch { return d; }
   };
 
   // Errors show where the tap was: under the form, under the weekday chips, or in the holiday's own row.
@@ -1595,28 +1621,20 @@ function BlackoutDaysTab({ initial, keep }) {
     <Card>
       <CardHeader><CardTitle>Blackout days</CardTitle></CardHeader>
       <CardBody>
-      <div className="mb-4 grid items-end gap-3 md:grid-cols-[minmax(180px,0.6fr)_minmax(240px,1fr)_auto]">
+      <div ref={formRef} className="mb-4 grid items-end gap-3 md:grid-cols-[minmax(180px,0.6fr)_minmax(240px,1fr)_auto]">
         <Field label="Blackout date"><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
         <Field label="Reason (optional)"><Input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} /></Field>
-        <Button onClick={add} loading={saving} disabled={!date}>Block day</Button>
+        <div className="flex gap-2 [&>*]:flex-1">
+          {editingId && <Button variant="ghost" disabled={saving} onClick={() => fillForm(null)}>Cancel</Button>}
+          <Button onClick={add} loading={saving} disabled={!date}>{editingId ? "Save" : "Block day"}</Button>
+        </div>
       </div>
 
       {errorLine("days")}
       {loadError && <ActionFeedback error onRetry={load} className="mb-3">Could not refresh blackout days. {loadError}</ActionFeedback>}
 
-      {blackouts.length > 0 && (
-        <div className="divide-y divide-zinc-200">
-          {blackouts.map((b) => (
-            <div key={b.id} className="flex min-h-14 flex-wrap items-center justify-between gap-3 py-3">
-              <div>
-                <div className="font-medium text-ink-primary u-nums">{fmtDay(b.date)}</div>
-                {b.reason && <div className="text-ui-caption text-ink-secondary">{b.reason}</div>}
-              </div>
-              <Button variant="ghost" className="min-w-11 shrink-0 px-3" aria-label={`Unblock ${fmtDay(b.date)}`} onClick={() => remove(b)} disabled={removingId !== null}><X size={16} aria-hidden /></Button>
-            </div>
-          ))}
-        </div>
-      )}
+      <BlockedDayRows days={blackouts} busy={saving || removingId !== null} onRemove={remove}
+        onEdit={(day) => { fillForm(day); formRef.current?.scrollIntoView?.({ block: "center" }); }} />
 
       <h4 className="mt-6 text-ui-body font-medium text-ink-primary">Weekly days off</h4>
       <div className="my-4 grid grid-cols-7 gap-0.5 md:flex md:gap-2">
@@ -1652,14 +1670,10 @@ function BlackoutDaysTab({ initial, keep }) {
                 {h.observedDate ? ` · observed ${fmtDay(h.observedDate)}` : ""}
               </div>
             </div>
-            <Button
-              onClick={() => toggleHoliday(h.key)}
-              disabled={holidaySaving}
-              aria-pressed={h.closed}
-              aria-label={`${h.name} ${h.closed ? "closed" : "open"}`}
-            >
-              {h.closed ? "Closed" : "Open"}
-            </Button>
+            <label className="flex min-h-11 shrink-0 cursor-pointer items-center gap-2 text-ui-body text-zinc-900">
+              <span>Closed</span>
+              <Switch aria-label={`${h.name} closed`} checked={Boolean(h.closed)} disabled={holidaySaving} onChange={() => toggleHoliday(h.key)} />
+            </label>
             {error?.at === h.key && <ActionFeedback error className="basis-full">{error.text}</ActionFeedback>}
           </div>
         ))}
@@ -1795,7 +1809,7 @@ function ServiceCoverageSettingsTab({ initial, defaults, keep }) {
   };
 
   const reset = async () => {
-    if (!(await ask("Restore service coverage settings to their defaults?", RESTORE_DEFAULTS_OPTS))) return;
+    if (!(await ask("Restore service coverage settings to their defaults? This saves right away and replaces your wording.", RESTORE_DEFAULTS_OPTS))) return;
     setBusy("restore");
     setMessage(null);
     try {
@@ -1885,7 +1899,7 @@ function ServiceCoverageSettingsTab({ initial, defaults, keep }) {
             <CardHeader><CardTitle>Map privacy and notes</CardTitle></CardHeader>
             <CardBody>
             <div className="max-w-xs">
-              <Field label="Map precision">
+              <Field label="Map">
                 <Select
                   value={config.mapPrecisionMode === "hidden" ? "hidden" : "exact"}
                   onChange={(event) => update({ mapPrecisionMode: event.target.value })}
@@ -1895,7 +1909,7 @@ function ServiceCoverageSettingsTab({ initial, defaults, keep }) {
                 </Select>
               </Field>
             </div>
-            <Toggle checked={config.showInaccessibleReasonsToCustomer !== false} onChange={(value) => update({ showInaccessibleReasonsToCustomer: value })} label="Show inaccessible reasons" />
+            <Toggle checked={config.showInaccessibleReasonsToCustomer !== false} onChange={(value) => update({ showInaccessibleReasonsToCustomer: value })} label="Show why an area couldn’t be reached" />
             </CardBody>
           </Card>
 

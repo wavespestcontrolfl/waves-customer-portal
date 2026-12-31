@@ -69,7 +69,7 @@ afterEach(() => {
 });
 
 const change = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
-const selectService = (name) => fireEvent.click(screen.getByRole('checkbox', { name, exact: true }));
+const selectService = (name) => fireEvent.click(screen.getByRole('switch', { name, exact: true }));
 const callsTo = (suffix) => fetchMock.mock.calls.filter(([url]) => String(url).endsWith(suffix));
 const lastBody = (suffix) => JSON.parse(callsTo(suffix).at(-1)[1].body);
 
@@ -147,7 +147,7 @@ describe('estimate dimension boxes govern pricing', () => {
     render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
     selectService('Flea Control Service');
     await lookUp();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Add exterior flea treatment' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Add exterior flea treatment' }));
     await generate();
     expect(lastBody('/calculate-estimate').options).toMatchObject({ fleaExteriorAreaSqFt: 6000, fleaExteriorAreaSource: 'AI_ESTIMATE' });
     change('Lot Sq Ft', '');

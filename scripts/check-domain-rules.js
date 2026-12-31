@@ -135,8 +135,17 @@
  *      baseline `scripts/doc-references-baseline.json`). Correct the doc in the
  *      PR that removes the thing. Not run on Railway.
  *
+ *  26. no-missing-export — a name taken from a relative `require` that the
+ *      module does not export (`scripts/lib/missing-export-guards.js`, shrink-only
+ *      baseline `server/tests/fixtures/missing-export-baseline.json`). A mock
+ *      that invents the name keeps the tests green (issue #12119).
+ *
+ *  27. staff-choices-are-switches — no checkbox or radio input, and no
+ *      role="checkbox", on a staff screen (owner 2026-12-30). Customer and
+ *      applicant pages are allowlisted. A type held in a variable is not seen.
+ *
  * Scope: runtime server/ + client/src (.js/.jsx/.ts/.tsx) for rules 1–4, 9–12,
- * 17–21, 23, 24; server/tests/ and client/src/ `*.test.*` for rules 13–16.
+ * 17–21, 23, 24, 27; runtime server/ for rule 26; server/tests/ and client/src/ `*.test.*` for rules 13–16.
  *
  * Run: `node scripts/check-domain-rules.js` or `npm run check:domain-rules`.
  * Exit code 0 = clean, 1 = violations found.
@@ -190,6 +199,7 @@ const {
   reportPrelaunchFenceViolations,
   reportStalePrelaunchFenceBaseline,
 } = require('./lib/prelaunch-fences');
+const { reportMissingExports } = require('./lib/missing-export-guards');
 
 // =========================================================================
 // What to scan
@@ -521,6 +531,29 @@ function checkCloseWord(file, src, ast) {
   return hits;
 }
 
+// The values a JSX attribute can take, as far as the page says: a plain string, or the strings of an expression.
+function jsxAttrStrings(attr) {
+  const strings = [];
+  if (attr.value) walkAst(attr.value, (node) => { if (typeof node.value === 'string') strings.push(node.value); });
+  return strings;
+}
+
+const BOX_KINDS = new Set(['checkbox', 'radio']);
+function checkStaffBoxes(file, src, ast) {
+  if (!ast) return [];
+  const lines = src.split('\n');
+  const hits = [];
+  walkAst(ast, (node) => {
+    if (node.type !== 'JSXOpeningElement') return;
+    const strings = (name) => node.attributes.filter((attr) => attr.name?.name === name).flatMap(jsxAttrStrings);
+    const box = (node.name.name === 'input' && strings('type').some((type) => BOX_KINDS.has(type))) || strings('role').includes('checkbox');
+    if (!box) return;
+    const { line } = node.loc.start;
+    hits.push({ line, excerpt: lineExcerpt(lines, line) });
+  });
+  return hits;
+}
+
 function isNodeCronSpec(spec) {
   return typeof spec === 'string' && (spec === 'node-cron' || spec.startsWith('node-cron/'));
 }
@@ -729,6 +762,22 @@ const RULES = [
     },
   },
   {
+    id: 'staff-choices-are-switches',
+    scope: 'client',
+    message:
+      'Staff screens have no checkboxes and no radio circles (owner 2026-12-30, rule 29). Use SwitchRow or Switch from components/ui, or FieldSwitch on a technician screen.',
+    // Customer and applicant pages keep theirs. The bell settings' radio is out of sight behind its Off, In app and Phone buttons.
+    allowlist: new Set([
+      ...['billing/AutopayCard', 'billing/SaveCardConsent', 'estimate/AddOnsBlock', 'estimate/HandoffTermsBox', 'estimate/InlineAutoPayCapture', 'portal/CancelFlow', 'portal/ContactAccessControls', 'admin/PushSettingsV2']
+        .map((name) => `client/src/components/${name}.jsx`),
+      ...['CareersInterviewPage', 'CareersOfferPage', 'ContractSignPage', 'EstimateViewPage', 'MovingPage', 'PortalPage'].map((name) => `client/src/pages/${name}.jsx`),
+      'client/src/dev-preview/tokens-preview-main.jsx',
+    ]),
+    check(file, src, ast) {
+      return checkStaffBoxes(file, src, ast);
+    },
+  },
+  {
     id: 'retired-company-name',
     message:
       'Retired company name in runtime code or prompt. Always use "Waves Pest Control" (or "Waves" in customer texts and portal Messages).',
@@ -766,6 +815,7 @@ function needsAstForFile(relPath, src) {
     return src.includes('datetime-et')
       || src.includes('server/utils')
       || (/<a\s/.test(src) && src.includes('/admin'))
+      || /['"](?:checkbox|radio)['"]/.test(src)
       || /[>}'"]\s*Close\s*[<{'"]/.test(src)
       || (mayImportComponentsUi(relPath, src) && /\bD\b/.test(src))
       || RETIRED_COMPANY_NAME_RX.test(src);
@@ -1005,6 +1055,7 @@ function main() {
   violations += reportStalePaidSdkBaseline(paidSdkBaseline, paidSdkScanned);
   violations += reportStaleDirectVisitMoveBaseline(directMoveBaseline, directMoveScanned);
   violations += reportStalePrelaunchFenceBaseline(prelaunchBaseline, prelaunchScanned);
+  violations += reportMissingExports(files.filter((file) => rel(file).startsWith('server/')));
 
   // Rules 13–16 — test hygiene & anti-gaming guards (owner 2026-12-04).
   const testFiles = TEST_SCAN_DIRS.reduce((acc, d) => walkTests(d, acc), []);

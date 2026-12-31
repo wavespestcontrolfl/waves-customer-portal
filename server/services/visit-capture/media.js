@@ -50,7 +50,7 @@ async function wordsOf(video, dir) {
   try { await extractSound(video, sound, MAX_SECONDS); } catch { return { words: [], heard: true }; }
   try {
     const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-    const heard = await transcribeGeminiClip({ buffer: await fs.promises.readFile(sound), mimeType: 'audio/mpeg', customVocabulary: STT_HINTS, apiKey, wordTimes: true, timeoutMs: 90000 });
+    const heard = await transcribeGeminiClip({ buffer: await fs.promises.readFile(sound), mimeType: 'audio/mpeg', customVocabulary: STT_HINTS, apiKey, wordTimes: true, timeoutMs: 90000, laneId: 'visit_capture' });
     const words = heard.timedWords.filter((word) => word.text && Number.isFinite(word.start));
     return { words, heard: words.length > 0 || !heard.text };
   } catch (err) {

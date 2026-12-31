@@ -113,7 +113,7 @@ it('requires every form and preserves the exact photo bodies and key across a re
   const saved = await getVisitCompletionDraft('visit', scope);
   view.unmount();
   mount();
-  expect(await screen.findByText('Incomplete — office follow-up')).toBeInTheDocument();
+  expect(await screen.findByText('Incomplete, office follow-up')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Complete visit' })).toBeEnabled();
   const original = adminFetch.getMockImplementation();
   adminFetch.mockImplementation(async (path, options) => options?.method === 'POST'
@@ -141,11 +141,11 @@ it('does not restore another signed-in operator\'s prepared visit forms', async 
   expect(await getVisitCompletionDraft('visit', 'tech-b')).toBeNull();
 });
 
-async function answerResubmit(message, confirmed) {
+async function answerResubmit(message, confirmed, yes = 'Send as is') {
   await screen.findByText(message);
   expect(adminFetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
   const dialog = within(screen.getByRole('dialog', { name: 'Confirmation' }));
-  fireEvent.click(dialog.getByRole('button', { name: confirmed ? 'Resubmit' : 'Cancel' }));
+  fireEvent.click(dialog.getByRole('button', { name: confirmed ? yes : 'Go back' }));
 }
 
 it.each([true, false])('preserves member reconciliation confirmation (confirmed=%s)', async (confirmed) => {
@@ -164,7 +164,7 @@ it.each([true, false])('preserves member reconciliation confirmation (confirmed=
     return { packetId: 'packet', state: 'effects_pending' };
   });
   fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
-  await answerResubmit('Confirm recorded values', confirmed);
+  await answerResubmit('Confirm recorded values', confirmed, 'Complete anyway');
   if (confirmed) await screen.findByRole('button', { name: 'Resume closeout' });
   else await waitFor(() => expect(screen.getByRole('button', { name: 'Complete visit' })).toBeEnabled());
   const posts = adminFetch.mock.calls.filter(([, options]) => options?.method === 'POST');
@@ -197,7 +197,7 @@ it.each([true, false])('preserves the member edit heads-up confirmation (confirm
   expect(posts.every(([, options]) => options.headers['Idempotency-Key'] === saved.key)).toBe(true);
 });
 
-it('a member whose marked promise changed asks: OK sends it as is, Cancel opens its form again', async () => {
+it('a member whose marked promise changed asks: Send as is sends it, Go back opens its form again', async () => {
   for (const confirmed of [true, false]) {
     cleanup();
     globalThis.indexedDB = new IDBFactory();

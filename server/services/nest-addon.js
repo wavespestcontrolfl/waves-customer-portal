@@ -194,5 +194,5 @@ function sendNestError(err, res, next) {
 }
 
 module.exports = {
-  NEST_KEY, NEST_PRICE, nestField, setCustomerNests, setRemovedNests, closeoutNests, offTheBill, customerGuards, sendNestError,
+  NEST_KEY, NEST_PRICE, pricesThePlan, nestField, setCustomerNests, setRemovedNests, closeoutNests, offTheBill, customerGuards, sendNestError,
 };

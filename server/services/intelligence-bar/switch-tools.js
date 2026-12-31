@@ -5,7 +5,8 @@
  *
  * One admin read over three things already on file: the portal's switches (services/gate-list.js, the Settings → Features
  * list), what each switch's own note says, and owner_decisions, a hand-picked list of the owner's dated decisions. It says
- * on or off and never returns a variable's value. It finds no reason by itself: with none on file, `why` says so.
+ * on or off, or the mode or date that Features page shows (owner 2026-12-30). A list never leaves. It finds no reason by
+ * itself: with none on file, `why` says so.
  */
 const db = require('../../models/db');
 const logger = require('../logger');
@@ -21,8 +22,8 @@ const COMMON = new Set(('a an and are be but can did do does for from get has ha
 const SWITCH_TOOLS = [
   {
     name: 'explain_switch',
-    description: `Say whether a portal feature is switched on or off, the switches its note names, and why, from its own note and the owner's dated decisions. Reads only; never shows a setting's value.
-Use for: "why is this off?", "why isn't the ad filler running?", "is the review bonus on?", "what did I decide about rain moves?", "when did we turn that off?"`,
+    description: `Say whether a portal feature is switched on or off, or which mode or date it is set to (set_to, such as shadow or live), the switches its note names, and why, from its own note and the owner's dated decisions. Reads only; never shows a list or other private value.
+Use for: "why is this off?", "is the route planner live or in shadow?", "why isn't the ad filler running?", "is the review bonus on?", "what did I decide about rain moves?", "when did we turn that off?"`,
     input_schema: {
       type: 'object',
       properties: {
@@ -65,6 +66,12 @@ const NO_REASON = 'No reason is on file. Say you do not know why.';
 
 const forSwitch = (name, decisions) => (decisions || []).filter((d) => d.switches.includes(name)).map(({ date, summary }) => ({ date, summary }));
 
+/** gate-list.js withholds every value but a plain switch word, a date or a version number, so a list has none here. */
+function notPlainlyOn(gate, hidden) {
+  if (hidden || !gate.value?.trim()) return { is_on_note: 'It is not set to plain true or false, and what it is set to is not shown, so it may be running in part.' };
+  return { set_to: gate.value, is_on_note: 'It is set to this, not to a plain on or off. Its note says what this setting does.' };
+}
+
 function describeSwitch(gate, all, decisions) {
   const on = isOn(gate);
   const hidden = PRIVATE.test(`${gate.name.replace(/_/g, ' ')} ${gate.label} ${gate.summary} ${gate.description}`);
@@ -75,7 +82,7 @@ function describeSwitch(gate, all, decisions) {
     what_it_does: hidden ? null : gate.summary,
     ...(hidden ? { note_withheld: 'Its note is about a private subject such as staff pay. It is on the Settings page, under Features.' } : {}),
     is_on: on,
-    ...(on === null ? { is_on_note: 'It is not set to plain true or false (it may be a mode, a date or a list), so it may be running in part.' } : {}),
+    ...(on === null ? notPlainlyOn(gate, hidden) : {}),
     ...(gate.inverted ? { caution: 'This switch turns something off: on means the thing is off.' } : {}),
     ...(gate.set ? {} : { not_set_now: true }),
     // Named in its note, which does not make it a requirement: the note says how the two relate.

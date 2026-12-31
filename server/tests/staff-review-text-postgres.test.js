@@ -15,6 +15,7 @@ jest.mock('../utils/cron-lock', () => ({ ...jest.requireActual('../utils/cron-lo
 jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMessage: jest.fn() }));
 
 const { randomUUID } = require('node:crypto');
+const { withoutIds } = require('./helpers/without-ids');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const Review = require('../services/review-request');
@@ -104,7 +105,7 @@ postgres('review text from the app', () => {
     const visitId = await visit(id, matt, { scheduled_date: day(-60) });
     const { customers } = await staffText.searchCustomers(asTech(matt), { q: 'gan pa' });
     expect(customers).toEqual([{ visitId, name: 'Morgan P.', street: 'Heron Way', city: 'Parrish', visitedOn: day(-60), alreadyReviewed: false }]);
-    expect(JSON.stringify([customers, await staffText.prepare(asTech(matt), { visitId })])).not.toMatch(/941555|12 Heron|Palm\b/);
+    expect(withoutIds([customers, await staffText.prepare(asTech(matt), { visitId })])).not.toMatch(/941555|12 Heron|Palm\b/);
   });
 
   test('a later visit by another technician keeps the credit with that technician; the office can still send', async () => {

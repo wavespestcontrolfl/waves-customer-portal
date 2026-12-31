@@ -7,6 +7,7 @@
  */
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/customer-dedupe', () => ({ duplicatePairEligibility: jest.fn(async () => ({ eligible: false })) }));
+const { expectAsyncCpuUnder } = require('./helpers/cpu-cost');
 const db = require('../models/db');
 const Context = require('../services/intelligence-bar/task-context');
 const ModelContext = require('../services/intelligence-bar/model-context');
@@ -427,16 +428,15 @@ describe('rule 2: same-name customers (11 to 25 rows)', () => {
     const phones = Array.from({ length: 410000 }, (_, i) => `941-777-${String(1000 + (i % 9000))}`).join(' ');
     const big = `update Pat Example notes ${phones}`;
     expect(big.length).toBeGreaterThan(5 * 1024 * 1024 - 1);
-    const started = Date.now();
-    const over = await Context.typedCustomerIds(big, named);
-    expect(Date.now() - started).toBeLessThan(1500);
+    let over;
+    await expectAsyncCpuUnder(1500, async () => { over = await Context.typedCustomerIds(big, named); });
     expect(over).toEqual([id(100)]); // no contact lookup past the budget; the name still picks
     // The typed phones are qualifiers: no direct authority (and none for the stuffed prompt either).
     expect((await Context.resolve({ prompt: big, pageData: {}, selectedTarget: null, ownerDirectScope: true })).groundedCustomerIds).toEqual([]);
     // The whole parse is bounded, not just the contact scan.
-    const startedResolve = Date.now();
-    const resolvedBig = await Context.resolve({ prompt: `update Pat Example notes ${'x '.repeat(2500000)}`, pageData: {}, selectedTarget: null, ownerDirectScope: true });
-    expect(Date.now() - startedResolve).toBeLessThan(1500);
+    const stuffed = `update Pat Example notes ${'x '.repeat(2500000)}`;
+    let resolvedBig;
+    await expectAsyncCpuUnder(1500, async () => { resolvedBig = await Context.resolve({ prompt: stuffed, pageData: {}, selectedTarget: null, ownerDirectScope: true }); });
     expect(resolvedBig.target.customer_id).toBe(id(100));
     // Stuffing after the scan window is never read: the name at the start still grounds.
     expect(await Context.typedCustomerIds(`update Pat Example notes ${'a'.repeat(4000)} ${phones}`, named)).toEqual([id(100)]);

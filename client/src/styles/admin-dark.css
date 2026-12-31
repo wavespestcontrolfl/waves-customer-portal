@@ -75,20 +75,14 @@
     background-color: rgba(0, 0, 0, 0.68);
   }
 
-  /* Switch & Radio high-contrast checked states */
-  html.admin-app[data-admin-theme="dark"] [role="switch"]:not([data-label-switch])[aria-checked="true"] > span {
+  /* Switch high-contrast checked states */
+  html.admin-app[data-admin-theme="dark"] [role="switch"][aria-checked="true"] > span {
     background-color: #111315;
   }
-  html.admin-app[data-admin-theme="dark"] [role="switch"]:not([data-label-switch])[aria-checked="false"] {
+  html.admin-app[data-admin-theme="dark"] [role="switch"][aria-checked="false"] {
     background-color: #3d4450;
   }
-  html.admin-app[data-admin-theme="dark"] [role="switch"]:not([data-label-switch])[aria-checked="false"] > span {
-    background-color: #f4f5f6;
-  }
-  html.admin-app[data-admin-theme="dark"] input[type="radio"]:checked {
-    border-color: #f4f5f6;
-  }
-  html.admin-app[data-admin-theme="dark"] input[type="radio"]:checked::after {
+  html.admin-app[data-admin-theme="dark"] [role="switch"][aria-checked="false"] > span {
     background-color: #f4f5f6;
   }
 

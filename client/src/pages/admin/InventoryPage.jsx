@@ -56,6 +56,7 @@ import {
   unitText,
 } from "./inventoryCompactHelpers";
 import ProductPhoto, { BesideProductPhoto } from "../../components/ProductPhoto";
+import { limitFields, TruckLimits, TruckLines, trucksOf, withLimits } from "./truckStock";
 import ProductStockPanel from "./ProductStockPanel";
 import { blocksPerStockUnit, shownStock, storedStock } from "../../lib/bait-blocks";
 import { readStock } from "../../lib/dry-ounces";
@@ -64,7 +65,7 @@ import {
   Badge,
   Button, CloseButton,
   Card,
-  Checkbox,
+  Switch, SwitchRow,
   Dialog,
   DialogBody,
   DialogFooter,
@@ -96,7 +97,7 @@ import { moaText } from "../../lib/moa-text";
 // tabs in a sub-row. `tab` state still holds the LEAF key, so every
 // {tab === "..."} render block below is unchanged.
 // Vendors is one section with these screens under it.
-const VENDOR_TABS = ["vendors", "approvals", "mapping", "price-match"];
+const VENDOR_TABS = ["vendors", "approvals", "mapping", "price-match", "rebates"];
 const TAB_GROUPS = [
   {
     key: "products",
@@ -148,6 +149,10 @@ const LEAF_META = {
   },
   "price-match": {
     label: "Price match",
+    Icon: Store,
+  },
+  rebates: {
+    label: "Rebates",
     Icon: Store,
   },
   forecast: {
@@ -205,6 +210,7 @@ const OWNER_ONLY_INVENTORY_TABS = new Set([
   "vendors",
   // Emails to the SiteOne rep (admin-price-match.js is requireAdmin).
   "price-match",
+  "rebates",
   // Content authoring (product registry copy, lawn facts/content modules)
   // is owner-only too — its PATCH/PUT surface 403s the technician role.
   "registry",
@@ -245,6 +251,7 @@ function inventoryBookmarkGroup(tab) {
 }
 
 const PriceMatchPage = lazyPanel(() => import("./PriceMatchPage"));
+const RebatesPage = lazyPanel(() => import("./RebatesPage"));
 
 // Sections that take only the toast and the header-count refresh.
 const PLAIN_TABS = {
@@ -254,6 +261,7 @@ const PLAIN_TABS = {
   registry: RegistryTab,
   vendors: VendorsTab,
   "price-match": PriceMatchPage,
+  rebates: RebatesPage,
   approvals: ApprovalsSection,
   limits: ReorderLimitsTab,
   "missed-stock": MissedStockTab,
@@ -425,7 +433,7 @@ function useEditorForm(closeEditor) {
     setForm(values);
   };
   const close = async () => {
-    if (form === opened.current || (await confirm("Close without saving?", { confirmLabel: "Close" }))) closeEditor();
+    if (form === opened.current || (await confirm("Leave without saving?", { confirmLabel: "Leave" }))) closeEditor();
   };
   return { form, setForm, openForm, close, confirmDialog, saving, setSaving };
 }
@@ -1270,10 +1278,10 @@ function ReorderLimitsTab({ showToast, onUpdate }) {
       {data?.forecastError && (
         <div className="text-ui-body text-warn-fg">Lawn schedule: {data.forecastError}</div>
       )}
-      <Checkbox
+      <SwitchRow
         label={`Show all${hidden ? ` (${hidden} hidden)` : ""}`}
         checked={showAll}
-        onChange={(e) => setShowAll(e.target.checked)}
+        onChange={setShowAll}
       />
       {loadError ? (
         <LoadRetry what="suggested limits" error={loadError} onRetry={load} />
@@ -1429,10 +1437,10 @@ function UnitReviewTab({ showToast }) {
                             Save unit
                           </Button>
                           <div className="col-span-full">
-                            <Checkbox
+                            <SwitchRow
                               label="Convert existing stock and low-stock threshold"
                               checked={draft.convertExistingStock !== false}
-                              onChange={(e) => setDraft(product.id, { convertExistingStock: e.target.checked })}
+                              onChange={(on) => setDraft(product.id, { convertExistingStock: on })}
                             />
                           </div>
                         </div>
@@ -1631,7 +1639,7 @@ export function ProductsTab({
   };
   const startEdit = (p, e) => {
     e && e.stopPropagation();
-    const form = { inBlocks: !!blocksPerStockUnit(p), ...Object.fromEntries(EDIT_FIELDS.map((field) => [field, STOCK_AMOUNTS.includes(field) ? shownStock(p, p[field] ?? "").amount : p[field] ?? ""])) };
+    const form = { inBlocks: !!blocksPerStockUnit(p), onTrucks: trucksOf(p).length > 0, ...limitFields(p), ...Object.fromEntries(EDIT_FIELDS.map((field) => [field, STOCK_AMOUNTS.includes(field) ? shownStock(p, p[field] ?? "").amount : p[field] ?? ""])) };
     editStart.current = { ...form, held: p.inventoryOnHand ?? "", product: p };
     setEditing(p.id);
     setEditForm(form);
@@ -1658,7 +1666,7 @@ export function ProductsTab({
     try {
       await adminFetch(`/admin/inventory/${p.id}`, {
         method: "PUT",
-        body: JSON.stringify(changes),
+        body: JSON.stringify(withLimits(start.product, changes)),
       });
       showToast("Product updated");
       setEditing(null);
@@ -1702,7 +1710,7 @@ export function ProductsTab({
       />
       {canAuthor && showAddForm && (
         <Card className="mb-4">
-          <ProductForm title="New product" form={newProduct} setForm={setNewProduct} saving={saving}
+          <ProductForm title="New product" form={{ ...newProduct, onTrucks: stats?.onTrucks }} setForm={setNewProduct} saving={saving}
             onCancel={() => { setShowAddForm(false); ask.backToList(); }} onSave={addProduct}><ItemLookup form={newProduct} setForm={setNewProduct} /></ProductForm>
         </Card>
       )}
@@ -1732,7 +1740,7 @@ export function ProductsTab({
                 <TR key={p.id} className="inv-expanded-row">
                   <TD colSpan={7}>
                     <ProductForm title={p.name} form={editForm} setForm={setEditForm} saving={saving}
-                      onCancel={() => setEditing(null)} onSave={() => saveEdit(p)} />
+                      onCancel={() => setEditing(null)} onSave={() => saveEdit(p)} limits={(parts) => <TruckLimits product={p} {...parts} />} />
                   </TD>
                 </TR>
               );
@@ -1745,7 +1753,7 @@ export function ProductsTab({
                   className={cn("inv-product-row cursor-pointer", isExpanded && "bg-zinc-50")}
                 >
                   <TD className="inv-cell-name font-medium text-zinc-900" data-label="Product">
-                    <ProductNameButton product={p} expanded={isExpanded} />
+                    <ProductNameButton product={p} expanded={isExpanded}><TruckLines product={p} /></ProductNameButton>
                   </TD>
                   <TD className="inv-cell-ingredient text-ink-secondary" data-label="Active Ingredient">
                     {p.activeIngredient}
@@ -2306,8 +2314,8 @@ function OrderOutNote({ late }) {
   return (
     <span className="col-span-full text-ink-secondary text-ui-body">
       {late
-        ? "Late auto-order — receive it, or record a vendor cancellation."
-        : "Order out — receive it when it arrives, or record a vendor cancellation."}
+        ? "Late auto-order. Receive it, or record a vendor cancellation."
+        : "Order out. Receive it when it arrives, or record a vendor cancellation."}
     </span>
   );
 }
@@ -2348,14 +2356,14 @@ const COMPLETION_SERVICE_LINES = [
 function ServiceLineChoices({ name, wholeLabel, lines, onChange }) {
   const picked = lines || [];
   return (
-    <div role="group" aria-label={name} className="grid grid-cols-2 gap-x-3 md:flex md:flex-wrap md:gap-x-5">
-      <Checkbox label={wholeLabel} checked={!lines} onChange={(e) => onChange(e.target.checked ? null : [])} />
+    <div role="group" aria-label={name} className="grid grid-cols-2 gap-x-6 md:grid-cols-4 [&>div]:border-b-0">
+      <SwitchRow label={wholeLabel} checked={!lines} onChange={(on) => onChange(on ? null : [])} />
       {COMPLETION_SERVICE_LINES.map(({ id, label }) => (
-        <Checkbox
+        <SwitchRow
           key={id}
           label={label}
           checked={picked.includes(id)}
-          onChange={(e) => onChange(e.target.checked ? [...picked, id] : picked.filter((x) => x !== id))}
+          onChange={(on) => onChange(on ? [...picked, id] : picked.filter((x) => x !== id))}
         />
       ))}
     </div>
@@ -2424,7 +2432,7 @@ function ProductSettingsEditor({ product, vendors, showToast, onInventoryChanged
       <AutoReorderFields product={product} vendors={vendors} unit={unit} form={form} change={change} />
       {/* products_catalog.no_restock: left out of Running low and the weekly low-stock alert, unless a booked visit needs it. */}
       <DetailSection title="Restock">
-        <Checkbox label="Don't restock. List it only when a booked visit needs it" checked={form.noRestock} onChange={(e) => change({ noRestock: e.target.checked })} />
+        <div className="col-span-full"><SwitchRow label="Don't restock unless a visit needs it" checked={form.noRestock} onChange={(on) => change({ noRestock: on })} /></div>
       </DetailSection>
       <DetailSection title="Left at every visit">
         <Field label={`Used per visit${unit}`}>
@@ -2443,7 +2451,7 @@ function ProductSettingsEditor({ product, vendors, showToast, onInventoryChanged
       </DetailSection>
       {/* products_catalog.bid_list: a product proposed in bids but not applied on a customer visit in the last 12 months. */}
       <DetailSection title="Bid kit product list">
-        <Checkbox label="Show on the Bid kit product list (bid work)" checked={form.bidList} onChange={(e) => change({ bidList: e.target.checked })} />
+        <div className="col-span-full"><SwitchRow label="On the list" checked={form.bidList} onChange={(on) => change({ bidList: on })} /></div>
       </DetailSection>
       <Button onClick={saveProductSettings} disabled={saving || Object.keys(changes).length === 0} variant="primary" className="mb-4 w-full">{saving ? "Saving…" : "Save"}</Button>
     </fieldset>
@@ -2454,15 +2462,15 @@ function AutoReorderFields({ product, vendors, unit, form, change }) {
   const picked = vendors.find((v) => String(v.id) === String(form.autoReorderVendorId));
   const isStickerMule = Number(picked?.code) === 25 || /sticker\s*mule/i.test(String(picked?.name || ""));
   // Turning reorder on with no vendor picked starts on the best-price vendor still in use.
-  const toggle = (e) => {
+  const toggle = (on) => {
     const best = product.vendorPricing.find((vp) => vp.isBest && vendors.some((v) => v.active && v.id === vp.vendorId));
-    change(e.target.checked
+    change(on
       ? { autoReorderEnabled: true, autoReorderVendorId: form.autoReorderVendorId || best?.vendorId || "" }
       : { autoReorderEnabled: false, autoReorderVendorId: product.autoReorderVendorId || "", reorderQuantity: product.reorderQuantity ?? "" });
   };
   return (
     <DetailSection title="Auto-reorder">
-      <Checkbox label="Reorder when low" checked={form.autoReorderEnabled} onChange={toggle} />
+      <div className="col-span-full"><SwitchRow label="Reorder when low" checked={form.autoReorderEnabled} onChange={toggle} /></div>
       {form.autoReorderEnabled && (
         <>
           <VendorSelect label="Reorder from" vendors={vendors} value={form.autoReorderVendorId} onChange={(e) => change({ autoReorderVendorId: e.target.value })}>
@@ -2843,7 +2851,7 @@ function RegistryTab({ showToast }) {
                     </Field>
                   </div>
 
-                  <Field label="Public Summary (why we use it — 1-2 sentences)">
+                  <Field label="Public Summary (why we use it, 1-2 sentences)">
                     <Textarea
                       value={form.publicSummary}
                       onChange={(e) =>
@@ -2898,7 +2906,7 @@ function RegistryTab({ showToast }) {
                           }))
                         }
                         rows={2}
-                        placeholder="Safe once dry — technician confirms timing"
+                        placeholder="Safe once dry, technician confirms timing"
                         className="resize-y"
                       />
                     </Field>
@@ -3030,8 +3038,8 @@ function ApprovalsTab({ showToast, onUpdate, hideEmpty }) {
       if (failed.length || skipped.length) {
         showToast(
           `${verb} ${result?.processed ?? 0} of ${selected.size}` +
-            `${failed.length ? ` — ${failed.length} failed (kept selected)` : ""}` +
-            `${skipped.length ? ` — ${skipped.length} already decided` : ""}`,
+            `${failed.length ? `, ${failed.length} failed (kept selected)` : ""}` +
+            `${skipped.length ? `, ${skipped.length} already decided` : ""}`,
         );
         if (samePage) setSelected(new Set(failed));
       } else {
@@ -3071,7 +3079,7 @@ function ApprovalsTab({ showToast, onUpdate, hideEmpty }) {
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))] gap-3">
           {approvals.map((a) => (
             <PriceChangeCard key={a.id} disabled={deciding} onDecide={(action) => handleAction(a.id, action)}
-              select={<Checkbox aria-label={`Select ${a.product_name} from ${a.vendor_name}`} checked={selected.has(a.id)} onChange={() => toggleSel(a.id)} />}
+              select={<Switch aria-label={`Select ${a.product_name} from ${a.vendor_name}`} checked={selected.has(a.id)} onChange={() => toggleSel(a.id)} />}
               change={{
                 productId: a.product_id, productName: a.product_name, vendorName: a.vendor_name, category: a.category, notes: a.notes, sourceUrl: a.source_url,
                 newPrice: a.new_price, pack: a.new_quantity, savedPrice: a.savedPrice, savedPack: a.savedPack, unitChange: a.unitChange,

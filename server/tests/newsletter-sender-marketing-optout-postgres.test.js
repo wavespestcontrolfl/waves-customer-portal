@@ -40,6 +40,7 @@ jest.mock('../services/conversations', () => ({ recordTouchpoint: jest.fn(async 
 jest.mock('../services/content-scheduler', () => ({ sharePublishedNewsletter: jest.fn(async () => {}) }));
 
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 postgres('newsletter sender — explicit marketing opt-out at send time (real Postgres)', () => {
   const db = require('../models/db');
@@ -56,7 +57,7 @@ postgres('newsletter sender — explicit marketing opt-out at send time (real Po
       first_name: 'Synthetic',
       last_name: 'Optout',
       email: `optout-${tag()}@example.invalid`,
-      phone: `+1555${String(Math.floor(1000000 + Math.random() * 8999999))}`,
+      phone: testPhone(),
       city: 'Venice',
       active: true,
       pipeline_stage: 'active_customer',

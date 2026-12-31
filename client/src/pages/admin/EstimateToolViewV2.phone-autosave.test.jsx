@@ -127,7 +127,7 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
     fireEvent.change(screen.getByLabelText('Service address'), { target: { value: '123 Palm Ave, Bradenton, FL 34203' } });
     fireEvent.click(screen.getByRole('button', { name: 'General Pest' }));
 
-    expect(screen.getByRole('checkbox', { name: 'Pest Control', exact: true })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Pest Control', exact: true })).toBeChecked();
     expect(screen.getByRole('button', { name: 'General Pest' })).toHaveAttribute('aria-pressed', 'true');
 
     // Unmount inside the 200ms debounce window to verify unmount flush.
@@ -144,7 +144,7 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
 
     expect(await screen.findByText('Restored unsent quote draft from this device.')).toBeInTheDocument();
     expect(screen.getByLabelText('Service address')).toHaveValue('123 Palm Ave, Bradenton, FL 34203');
-    expect(screen.getByRole('checkbox', { name: 'Pest Control', exact: true })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Pest Control', exact: true })).toBeChecked();
 
     await waitFor(() => {
       expect(screen.getByPlaceholderText('2000')).toHaveValue(2100);
@@ -158,7 +158,7 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'Discard changes' })); });
     expect(screen.getByLabelText('Service address')).toHaveValue('');
-    expect(screen.getByRole('checkbox', { name: 'Pest Control', exact: true })).not.toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Pest Control', exact: true })).not.toBeChecked();
     expect(localStorage.getItem(`${QUOTE_DRAFT_KEY_PREFIX}adam-1`)).toBeNull();
   });
 
@@ -255,8 +255,8 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
     const first = await open();
     fireEvent.click(screen.getByRole('button', { name: 'Next estimate (keep services)' }));
     expect(screen.getByLabelText('Customer name')).toHaveValue('');
-    expect(screen.getByRole('checkbox', { name: 'Pest Control', exact: true })).toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'Lawn Care', exact: true })).not.toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Pest Control', exact: true })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Lawn Care', exact: true })).not.toBeChecked();
     first.unmount();
     expect(slot()).toContain('Older Unsent');
 
@@ -286,7 +286,7 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
     await waitFor(() => expect(screen.getByPlaceholderText('2000')).toHaveValue(2100));
     expect(screen.getByLabelText('Customer name')).toHaveValue('Sam Neighbor');
     expect(screen.getByLabelText('Customer-visible notes')).toHaveValue('Gate on left side');
-    expect(screen.getByRole('checkbox', { name: 'Pest Control', exact: true })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Pest Control', exact: true })).toBeChecked();
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
     expect(lookups()).toHaveLength(1);
     view.unmount();

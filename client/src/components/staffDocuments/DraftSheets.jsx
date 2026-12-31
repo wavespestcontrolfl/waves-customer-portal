@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { addETDays, etDateString } from '../../lib/timezone';
 import { InfoSheet } from '../protocols/SheetRows';
-import { Button, Checkbox, Field, Input, Select, Textarea } from '../ui';
+import { Button, Field, Input, Select, SwitchRow, Textarea } from '../ui';
 import { useLeave } from './FormParts';
 import { FIELD_KINDS, kindOf } from './draftParts';
 
@@ -68,7 +68,7 @@ export function FieldSheet({ fields, at, onPut, onClose }) {
           {Object.entries(FIELD_KINDS).filter(([kind]) => kind !== 'signature' || !signed).map(([kind, name]) => <option key={kind} value={kind}>{name}</option>)}
         </Select>
       </Field>
-      {form.kind !== 'signature' && <div><Checkbox id="field-required" label="Required" checked={form.required} onChange={(event) => setForm({ ...form, required: event.target.checked })} /></div>}
+      {form.kind !== 'signature' && <div><SwitchRow label="Required" checked={form.required} onChange={(required) => setForm({ ...form, required })} /></div>}
       {others.length > 0 && (
         <Field label="Place">
           <Select {...typed('after')}>

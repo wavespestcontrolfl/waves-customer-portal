@@ -44,10 +44,10 @@ function DraftActions({ draft, busy, run }) {
       <p className="w-full text-ui-body font-medium text-alert-fg">
         {tried
           ? `A send was attempted. It may already have reached ${draft.recipient}. Verify in SendGrid before acting; if it went out, dismiss it (never resend).${stale ? "" : ` Dismiss becomes available ${wait}`}`
-          : `Marked as sending, but the send wasn't attempted. ${stale ? "If it's stuck, reset to re-review." : `A send may be in progress. Reset becomes available ${wait}`}`}
+          : `Marked as sending, but the send wasn't attempted. ${stale ? "If it's stuck, put it back to review." : `A send may be in progress. Back to review becomes available ${wait}`}`}
       </p>
       {stale && tried && <Button variant="ghost" {...button("dismiss")}>Dismiss</Button>}
-      {stale && !tried && <Button {...button("reset")}>Reset</Button>}
+      {stale && !tried && <Button {...button("reset")}>Back to review</Button>}
     </>
   );
 }
@@ -181,7 +181,7 @@ export default function PriceMatchPage() {
         } else if (action === "dismiss") {
           setNotice("Draft dismissed.");
         } else if (action === "reset") {
-          setNotice("Draft reset for re-review.");
+          setNotice("Draft is back to review.");
         }
       } catch (err) {
         // ACTIONABLE send failures (config/recipient) — the email did NOT go out and

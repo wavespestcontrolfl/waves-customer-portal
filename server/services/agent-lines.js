@@ -7,9 +7,11 @@
  *     matters, stale: the line to show then }
  * This morning's row shows its lines. An older row with `on` shows `stale`, so a run that did not happen is never silent.
  * `need` tells the subject line why a section is not good news: 'fix', 'missed' (no run) or 'broken' (unreadable). Good news has none.
+ * Last comes what a chat promised to check and has not answered (agent-checks.js).
  * The email prints; it never acts on a line.
  */
 const logger = require('./logger');
+const { lateSection } = require('./agent-checks');
 const { validDateOnly } = require('../utils/date-only');
 const { etDateString } = require('../utils/datetime-et');
 
@@ -37,7 +39,7 @@ function sectionOf(row, today) {
   return { title, lines: saved.on === true ? [clean(saved.stale, MAX_CHARS) || 'Did not run this morning.'] : [], need: 'missed' };
 }
 
-async function loadAgentLines(conn, nowDate = new Date()) {
+async function savedLines(conn, nowDate) {
   try {
     const rows = await conn('system_settings').whereRaw("key LIKE 'agent!_lines.%' ESCAPE '!'").orderBy('key').select('key', 'value');
     return rows.map((row) => sectionOf(row, etDateString(nowDate))).filter((section) => section.lines.length);
@@ -47,4 +49,9 @@ async function loadAgentLines(conn, nowDate = new Date()) {
   }
 }
 
-module.exports = { PREFIX, loadAgentLines };
+async function loadAgentLines(conn, nowDate = new Date()) {
+  const [saved, late] = await Promise.all([savedLines(conn, nowDate), lateSection(conn, nowDate)]);
+  return late ? [...saved, late] : saved;
+}
+
+module.exports = { PREFIX, savedLines, loadAgentLines };

@@ -37,7 +37,7 @@ export function coversText({ dry, rate }, gallons) {
 
 // "Rust on zoysia" is not for a St. Augustine lawn. A line that also names this lawn's grass stays; so does every line
 // when the grass is mixed or not known.
-const GRASSES = { st_augustine: /st\.? augustine/i, bermuda: /bermuda/i, zoysia: /zoysia/i };
+const GRASSES = { st_augustine: /st\.? augustine/i, bermuda: /bermuda/i, zoysia: /zoysia/i, bahia: /bahia/i };
 const forOtherGrass = (text, own) => Boolean(own) && /\bon (bermuda|zoysia|st\.? augustine)/i.test(text || "") && !own.test(text);
 export const isForGrass = ({ lawnDose, line }, grassType) => !forOtherGrass(lawnDose.reason, GRASSES[grassType]) || GRASSES[grassType].test(line || "");
 // The same for the other uses listed on a product's line.

@@ -10,7 +10,7 @@ import TimeGridDays from './TimeGridDays';
 
 afterEach(_resetAdminReadCacheForTests);
 
-const dnd = vi.hoisted(() => ({ props: null }));
+const dnd = vi.hoisted(() => ({ props: null, drops: {} }));
 const modal = vi.hoisted(() => ({ props: null }));
 vi.mock('./RescheduleConfirmModal', () => ({
   default: (props) => {
@@ -25,7 +25,7 @@ vi.mock('@dnd-kit/core', () => ({
   useSensor: () => ({}),
   useSensors: () => [],
   useDraggable: () => ({ attributes: {}, listeners: {}, setNodeRef: vi.fn(), transform: null, isDragging: false }),
-  useDroppable: () => ({ setNodeRef: vi.fn(), isOver: false }),
+  useDroppable: (options) => { dnd.drops[options.id] = options; return { setNodeRef: vi.fn(), isOver: false }; },
   useDndContext: () => ({ active: null }),
   pointerWithin: vi.fn(),
 }));
@@ -441,3 +441,18 @@ describe('TimeGridDays committed move followed by a failed week read', () => {
   });
 });
 
+
+describe('TimeGridDays drop on the unassigned strip', () => {
+  afterEach(() => localStorage.removeItem('waves_admin_user'));
+
+  it.each([
+    ['admin', false],
+    ['technician', true], // the server refuses a technician's unassign
+  ])('for a login with the role %s, disabled is %s', async (role, disabled) => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'staff-1', role }));
+    fetch.mockResolvedValue(response(week('2026-07-13', 'Rail Customer')));
+    render(<TimeGridDays date="2026-07-13" />);
+    await screen.findByText(/Rail Customer/);
+    expect(dnd.drops['rail-unassigned'].disabled).toBe(disabled);
+  });
+});

@@ -43,7 +43,9 @@ function useStaffPhoto({ id, photoUrl }, { small = false, enabled = true } = {})
 }
 
 // Small list picture. It loads only when its row comes near the screen.
-export function PestPhotoThumb({ photo, large = false }) {
+// `size`: 'small' in a row of several, 'large' beside a paragraph.
+const THUMB_SIZES = { small: 'h-9 w-9 rounded-[8px]', medium: 'h-14 w-14 rounded-[10px]', large: 'h-[72px] w-[72px] rounded-[10px]' };
+export function PestPhotoThumb({ photo, size = 'medium' }) {
   const ref = useRef(null);
   const [near, setNear] = useState(typeof IntersectionObserver === 'undefined');
   const { src } = useStaffPhoto(photo, { small: true, enabled: near });
@@ -56,10 +58,43 @@ export function PestPhotoThumb({ photo, large = false }) {
     return () => observer.disconnect();
   }, [near]);
   return (
-    <span ref={ref} aria-hidden="true" data-testid="pest-photo-thumb" className={cn('block shrink-0 overflow-hidden rounded-[10px] bg-surface-sunken', large ? 'h-[72px] w-[72px]' : 'h-14 w-14')}>
+    <span ref={ref} aria-hidden="true" data-testid="pest-photo-thumb" className={cn('block shrink-0 overflow-hidden bg-surface-sunken', THUMB_SIZES[size])}>
       {src && <img src={src} alt="" className="block h-full w-full object-cover" />}
     </span>
   );
+}
+
+// Whose picture it is and what else it must say. The licenses ask for the name wherever it shows large.
+function PestPhotoCredit({ photo }) {
+  return (
+    <figcaption className="mt-2">
+      {photo.caption && <div>{photo.caption}</div>}
+      {photo.closeRelative && <div className="font-medium">Close relative shown: {photo.closeRelative}</div>}
+      {photo.aiMade && <div className="font-medium">AI picture, not a real case.</div>}
+      {photo.author && <>
+        <div className="text-14 text-ink-secondary">Photo: {photo.author}. Resized.</div>
+        <div className="flex flex-wrap gap-x-5"><DocLink href={photo.licenseUrl}>{photo.license}</DocLink><DocLink href={photo.source}>Source</DocLink></div>
+      </>}
+    </figcaption>
+  );
+}
+
+// One picture as a pop-up shows it: a tile to tap (`onOpen`), or alone and large with its credit.
+export function PestPhotoCard({ photo, name, onOpen }) {
+  const { src, failed, retry } = useStaffPhoto(photo);
+  const picture = <>
+    {src && <img src={src} alt={onOpen ? '' : name} className={cn('block h-full w-full', onOpen ? 'object-cover' : 'object-contain')} />}
+    {failed && 'Tap to try again.'}
+  </>;
+  const frame = 'block w-full overflow-hidden rounded-[14px] border-0 bg-surface-sunken p-0 text-16 text-zinc-900';
+  if (onOpen || failed) {
+    return (
+      <button type="button" aria-label={failed ? `${name}: photo did not load. Tap to try again.` : name} onClick={failed ? retry : onOpen} className={cn(frame, 'aspect-[4/3] cursor-pointer u-focus-ring')}>
+        {picture}
+      </button>
+    );
+  }
+  return <figure className="m-0"><div className={cn(frame, 'h-[min(400px,52dvh)]')}>{picture}</div><PestPhotoCredit photo={photo} /></figure>;
 }
 
 function PestPhotoFigure({ photo, name, wide }) {
@@ -78,15 +113,7 @@ function PestPhotoFigure({ photo, name, wide }) {
         {src && <img src={src} alt="" className="block h-full w-full object-contain" />}
         {failed && 'Photo did not load. Tap to try again.'}
       </button>
-      <figcaption className="mt-2">
-        {photo.caption && <div>{photo.caption}</div>}
-        {photo.closeRelative && <div className="font-medium">Close relative shown: {photo.closeRelative}</div>}
-        {photo.aiMade && <div className="font-medium">AI picture, not a real case.</div>}
-        {photo.author && <>
-          <div className="text-14 text-ink-secondary">Photo: {photo.author}. Resized.</div>
-          <div className="flex flex-wrap gap-x-5"><DocLink href={photo.licenseUrl}>{photo.license}</DocLink><DocLink href={photo.source}>Source</DocLink></div>
-        </>}
-      </figcaption>
+      <PestPhotoCredit photo={photo} />
       {open && src && <PhotoViewer src={src} alt={alt} onClose={() => setOpen(false)} />}
     </figure>
   );
@@ -96,7 +123,7 @@ function PestPhotoFigure({ photo, name, wide }) {
 export function PestPhotoStrip({ photos, name }) {
   if (!photos?.length) return null;
   return (
-    <div className="flex min-w-0 snap-x snap-proximity gap-3 overflow-x-auto">
+    <div className="u-edge-fade flex min-w-0 snap-x snap-proximity gap-3 overflow-x-auto">
       {photos.map((photo) => <PestPhotoFigure key={photo.id} photo={photo} name={name} wide={photos.length === 1} />)}
     </div>
   );

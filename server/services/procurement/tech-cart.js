@@ -27,6 +27,7 @@ const { whyWords, closeStoppedAlerts } = require('./cart-stop');
 const { buyingAllowedBy, aloneStop, cameInStop, onTheirOwn } = require('./tech-auto-buy');
 const { askedQuote, liveQuote, quoteView } = require('./cart-quote');
 const { MAX_LINES } = require('./adapters/siteone-cdp-args');
+const { readyLines } = require('./siteone-ready');
 
 // A tap tells the Mac at once (scripts/siteone-mac-listener.js), which stamps LISTENER_JOB in job_health every minute.
 const ORDER_CHANNEL = 'siteone_cart_order';
@@ -308,12 +309,12 @@ async function buyQuote({ quoteId, totalCents, payCard = null, adminId, bySettin
 
 // The store may have it, so nobody buys it again before looking.
 const mayHaveIt = (row) => row.vo_status === 'needs_review' && isMaybePlaced({ placed_at: row.placed_at, error: row.vo_error });
-// Where a line the office sent stands.
-function sentState(row, now) {
+// Where a line the office sent stands. `ready`: what SiteOne said since (siteone-ready.js), with its own order number.
+function sentState(row, now, ready) {
   if (restockMeta(row.metadata).quick) return { state: 'ordering' };
   const reason = String(row.vo_error || '').split(':')[0];
   if (mayHaveIt(row)) return { state: 'check' };
-  if (row.status === 'ordered') return { state: 'ordered' };
+  if (row.status === 'ordered') return ready.get(row.id) || { state: 'ordered' };
   if (row.vo_status === 'placing') return { state: 'ordering' };
   // Nobody took it in time, and nobody will now: the next run puts it back in the cart.
   if (!row.vo_status && now.getTime() - new Date(restockMeta(row.metadata).cart.at).getTime() > CART_APPROVAL_MS) return { state: 'stopped', why: 'Not ordered in time' };
@@ -347,7 +348,8 @@ const groupedBy = (lines, keyOf) => [...new Set(lines.map(keyOf))].map((key) => 
 async function readOfficeOrders({ lines, now = new Date() }) {
   const sent = () => requests(db).whereIn('prr.status', LIVE_RESTOCK_STATUSES).whereRaw("(prr.source = ? OR prr.metadata->'quick' IS NOT NULL)", [SOURCE_CART_ORDER]);
   const storeIds = officeCartOrdersLive() ? [...new Set(lines.map((line) => line.store?.id).filter(Boolean))] : [];
-  const [sentLines, rows, able, mac] = await Promise.all([
+  const [ready, sentLines, rows, able, mac] = await Promise.all([
+    readyLines({ now }),
     readCartLines(sent(), { now }),
     sent().leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id')
       .leftJoin('vendors as v', db.raw("v.id::text = coalesce(vo.vendor_id::text, prr.metadata->>'vendorId')"))
@@ -365,7 +367,7 @@ async function readOfficeOrders({ lines, now = new Date() }) {
     pickup: await readPickup(orderStores),
     sent: sentLines.filter((line) => byId.has(line.requestId)).map((line) => {
       const row = byId.get(line.requestId);
-      return { ...line, ...sentStore(line, row), ...sentState(row, now), branch: branchOf(row), forName: (restockMeta(row.metadata).cart || { office: true }).office ? null : row.created_by_name, orderNumber: row.external_order_number || null, paidCents: row.placed_at ? row.amount_cents : null };
+      return { ...line, ...sentStore(line, row), orderNumber: row.external_order_number || null, ...sentState(row, now, ready), branch: branchOf(row), forName: (restockMeta(row.metadata).cart || { office: true }).office ? null : row.created_by_name, paidCents: row.placed_at ? row.amount_cents : null };
     }),
   };
 }
@@ -415,11 +417,11 @@ async function decideCart({ requestIds, approve, adminId, now = new Date() }) {
 
 // On its way without the office. Past two hours nobody will buy it any more, and the office has it back.
 const isAuto = ({ auto, at }, now) => Boolean(auto) && now.getTime() - new Date(at).getTime() <= CART_APPROVAL_MS;
-const withState = (lines, rows, now) => {
+const withState = (lines, rows, now, ready = new Map()) => {
   const byId = new Map(rows.map((row) => [row.id, row]));
   return lines.map((line) => {
     const row = byId.get(line.requestId);
-    const state = (mayHaveIt(row) && 'check') || (row.status === 'ordered' && 'ordered') || restockMeta(row.metadata).cart?.state || null;
+    const state = (mayHaveIt(row) && 'check') || (row.status === 'ordered' && (ready.get(row.id)?.state || 'ordered')) || restockMeta(row.metadata).cart?.state || null;
     return { ...line, state, auto: isAuto(restockMeta(row.metadata).cart || {}, now), branch: branchOf(row), techId: String(row.created_by || ''), techName: row.created_by_name, askKey: restockMeta(row.metadata).quote?.id || null, askedAt: restockMeta(row.metadata).cart?.at || null };
   });
 };
@@ -433,9 +435,9 @@ async function readTechCart({ techId, now = new Date() }) {
     // Approved and bought by the office (tech_order_ask with a cart decision) stays in view until it arrives.
     .whereRaw("(prr.source IN (?, ?) OR prr.metadata->'cart'->>'state' = 'approved')", [SOURCE_TECH_CART, SOURCE_CART_ORDER]);
   const viewer = { isAdmin: false, actorId: techId };
-  const [lines, rows, buys] = await Promise.all([readCartLines(mine(), { now, viewer }), mine().leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id').select('prr.*', 'vo.status as vo_status', 'vo.error as vo_error', 'vo.placed_at'), buysOnOwn(techId, now)]);
+  const [ready, lines, rows, buys] = await Promise.all([readyLines({ now }), readCartLines(mine(), { now, viewer }), mine().leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id').select('prr.*', 'vo.status as vo_status', 'vo.error as vo_error', 'vo.placed_at'), buysOnOwn(techId, now)]);
   const known = new Set(rows.map((row) => row.id));
-  const mineNow = withState(lines.filter((line) => known.has(line.requestId)), rows, now);
+  const mineNow = withState(lines.filter((line) => known.has(line.requestId)), rows, now, ready);
   const storeIds = [...new Set(lines.map((line) => line.store?.id).filter(Boolean))];
   const orders = new Map(await Promise.all(storeIds.map(async (id) => [id, await canAutoOrder({ vendorId: id, adapters: cartAdapters() })])));
   const coming = await comingFrom(db, mineNow);

@@ -216,6 +216,11 @@ describe('buildReportAskFacts', () => {
     expect(facts.reentry).toEqual([{ area: 'outside', status: 'dry time has passed' }]);
   });
 
+  test('an outside area marked until dry has no time in the facts', () => {
+    const data = { serviceLine: 'pest', applications: [], dynamicContext: { reentry: { targets: [{ key: 'exterior', label: 'Exterior', untilDry: true }] } } };
+    expect(buildReportAskFacts({ data }).reentry).toEqual([{ area: 'outside', status: 'ready once dry' }]);
+  });
+
   test('never carries amounts, rates, EPA numbers, per-product targets or contact details', () => {
     expect(sheet).not.toMatch(/2\.75|31\.5|oz\/gal|99999|EPA|epa_reg/i);
     expect(sheet).not.toMatch(/ghost|big_headed|big headed|crazy|german_roaches|termites/i);

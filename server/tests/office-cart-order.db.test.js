@@ -194,6 +194,20 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await sent(id)).toMatchObject({ state: 'ordered', store: { id: siteOne.id }, url: null });
   });
 
+  test('once SiteOne emails that it is ready, the line says so with that number, and then that it was picked up', async () => {
+    const id = await put();
+    await order([id]);
+    await mac(21400);
+    const soon = (minutes) => new Date(Date.now() + minutes * 60 * 1000);
+    await mockTrx('emails').insert({
+      gmail_id: randomUUID(), gmail_thread_id: randomUUID(), from_address: 'customersupport@ec.siteone.com', subject: 'Your SiteOne order #M900000001 is ready to go.', received_at: soon(1),
+      authentication_results: 'mx.google.com; dkim=pass header.i=@ec.siteone.com',
+    });
+    expect(await sent(id)).toMatchObject({ state: 'ready', orderNumber: 'M900000001', paidCents: 21400 });
+    await require('../services/procurement/siteone-ready').pickUp({ number: 'M900000001', now: soon(2), conn: mockTrx });
+    expect(await sent(id)).toMatchObject({ state: 'picked_up', orderNumber: 'M900000001' });
+  });
+
   describe('with two SiteOne branches', () => {
     const { branchEnvs } = require('../services/procurement/siteone-branches');
     const branched = { ...env, SITEONE_APPROVED_STORE_ID: '238', SITEONE_CDP_URL: 'http://127.0.0.1:9222', SITEONE_BRANCHES: '238|Lakewood Ranch;9|Sarasota|Sarasota,9' };

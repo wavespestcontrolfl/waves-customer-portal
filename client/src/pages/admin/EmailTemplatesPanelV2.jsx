@@ -28,6 +28,7 @@ import { Plus } from "lucide-react";
 import ActionSlider from "../../components/admin/ActionSlider";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { isEmailView } from "./messageTemplateViews";
+import { requestReason } from "../../lib/requestReason";
 
 // Templates whose preview reports first-visit audience eligibility for an appointment.
 const AUDIENCE_PREVIEW_TEMPLATE_KEYS = ["app_intro"];
@@ -44,7 +45,7 @@ function adminFetch(path, options = {}) {
   }).then(async (r) => {
     const data = await r.json().catch(() => ({}));
     if (!r.ok) {
-      const err = new Error(data?.error || `HTTP ${r.status}`);
+      const err = new Error(requestReason(data?.error, r.status, options.method));
       err.status = r.status;
       err.body = data;
       throw err;

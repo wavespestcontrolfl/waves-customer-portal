@@ -2466,6 +2466,32 @@ describe('estimate PDF copy on the delivery email', () => {
     expect(email.sendTemplate).not.toHaveBeenCalled();
   });
 
+  test('reviewed send: with no saved email, a preview that asked for the PDF still sends the text', async () => {
+    setGates(true);
+    row.status = 'draft';
+    row.customer_email = '';
+    const preview = await invoke('/:id/send-preview', 'get', {}, { attachPdf: '1' });
+    expect(preview.body.canAttachPdf).toBe(false);
+    expect(preview.body.messages.email?.pdfCopy).toBeUndefined();
+    const res = await invoke('/:id/send', 'post', {
+      sendMethod: 'sms', expectedEditVersion: preview.body.editVersion, messageVersion: preview.body.messageVersion,
+    });
+    expect(res.statusCode).toBe(200);
+  });
+
+  test('send preview: a scheduled send that failed on the PDF goes without it next time and says so', async () => {
+    setGates(true);
+    row.status = 'send_failed';
+    row.last_send_error = 'Could not make the estimate PDF. Nothing was sent.';
+    const preview = await invoke('/:id/send-preview', 'get', {}, { attachPdf: '1' });
+    expect(preview.body.canAttachPdf).toBe(false);
+    expect(preview.body.pdfWarning).toMatch(/could not be made last time/);
+    const res = await invoke('/:id/send', 'post', {
+      sendMethod: 'email', expectedEditVersion: preview.body.editVersion, messageVersion: preview.body.messageVersion,
+    });
+    expect(res.statusCode).toBe(200);
+  });
+
   test('reviewed send: 422 ESTIMATE_PDF_FAILED preserves editVersion so retry or unchecking PDF sends cleanly without 409 stale', async () => {
     setGates(true);
     row.status = 'draft';

@@ -18,6 +18,7 @@ import { Button, Card, UiSurface } from '../ui';
 import { adminFetch } from '../../lib/adminFetch';
 import CallBridgeLink from '../admin/CallBridgeLink';
 import { upcomingAppointments, previousAppointments } from './customerAppointments';
+import { requestReason } from '../../lib/requestReason';
 
 function fmtMonthDay(d) {
   if (!d) return '';
@@ -57,7 +58,7 @@ export default function MobileCustomerDetailSheet({ customerId, focusServiceId =
       const focus = focusServiceId ? `?focusServiceId=${encodeURIComponent(focusServiceId)}` : '';
       const r = await adminFetch(`/admin/customers/${customerId}${focus}`);
       const d = await r.json();
-      if (!r.ok) throw new Error(d?.error || `HTTP ${r.status}`);
+      if (!r.ok) throw new Error(requestReason(d?.error, r.status));
       setData(d);
     } catch (e) { setErr(e.message); }
     finally { setLoading(false); }

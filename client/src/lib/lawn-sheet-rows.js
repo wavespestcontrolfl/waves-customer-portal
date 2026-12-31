@@ -7,7 +7,7 @@ import { convertAmount, gallonsOf } from './lawn-weed-gallons';
 import { gallonsText } from './pest-tanks';
 
 const MIN_SQFT = 100;
-const MAX_SQFT = 500000;
+export const MAX_SQFT = 500000;
 
 const rounded = (amount, unit) => {
   const places = unit === 'fl_oz' || unit === 'gal' || unit === 'oz' ? 1000 : 100;
@@ -24,6 +24,12 @@ function typedLawnSqft(text) {
 export function lawnSizeWarnings(text, wholeLawn) {
   if (!text || typedLawnSqft(text)) return [];
   return [`Lawn size must be ${MIN_SQFT} to ${MAX_SQFT.toLocaleString('en-US')} sq ft. ${wholeLawn ? `${wholeLawn.toLocaleString('en-US')} sq ft is used.` : 'None is used.'}`];
+}
+
+/** The square feet typed for what one product went down on, or null. A weed patch can be small, so any size up to the largest lawn counts, and worked-out feet (`areaWorked`) past it too: they say it was too much. */
+export function treatedSqftOf(row) {
+  const sqft = Number(row?.treatedSqft);
+  return sqft > 0 && (row.areaWorked || sqft <= MAX_SQFT) ? sqft : null;
 }
 
 /** This visit's lawn size: the one typed, else the property's. */

@@ -71,9 +71,8 @@ describe("ProtocolMixTable approved generic display", () => {
     expect(genericFirst("Taurus SC", "Navigator SC")).toEqual({ name: "Navigator SC", tag: " (or Taurus SC)", swapped: true });
     expect(genericFirst("Atticus Antapex WSG", "formerly Alpine WSG")).toEqual({ name: "Atticus Antapex WSG", tag: " (formerly Alpine WSG)", swapped: false });
     expect(genericFirst("Velista", null)).toEqual({ name: "Velista", tag: "", swapped: false });
-    expect(splitProtocolStepProduct("Artavia 2 SC (Azoxy) — active large patch, mapped areas")).toEqual({
-      name: "Azoxy 2SC Select", tag: " (or Artavia 2 SC)", swapped: true, rest: " — active large patch, mapped areas",
-    });
+    // Azoxy 2SC Select's label allows less per gallon than our mix (owner 2026-12-30), so Artavia stands alone.
+    expect(splitProtocolStepProduct("Artavia 2 SC (Azoxy) — active large patch, mapped areas")).toBeNull();
     // Same strength, rates and sites on both labels (EPA 91234-365, 100-1489): Asenra first, special order or not.
     expect(splitProtocolStepProduct("Acelepryn Insecticide — caterpillars, recheck in 7 days")).toEqual({
       name: "Atticus Asenra SC",

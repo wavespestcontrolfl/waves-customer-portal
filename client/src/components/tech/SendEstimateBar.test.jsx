@@ -238,7 +238,7 @@ describe('SavedView Review estimate link & FieldFindingPreviewCard', () => {
     expect(screen.getByText(/Spotted on site by Adam \(2026-12-18\)/)).toBeTruthy();
     expect(screen.getByText(/Lawn Care · Thin or brown lawn areas · Grass: St\. Augustine/)).toBeTruthy();
     expect(screen.getByText(/Office note: Back patio edge/)).toBeTruthy();
-    expect(screen.getByText(/Office preview only — not shown to customer\./)).toBeTruthy();
+    expect(screen.getByText(/Office preview only, not shown to customer\./)).toBeTruthy();
     expect(screen.getByAltText('Yard finding photo').getAttribute('src')).toBe('https://signed.example/yard.jpg');
 
     // Once editEstimateId clears (exitEditMode / nextEstimate), stale edit finding disappears and new lead finding shows

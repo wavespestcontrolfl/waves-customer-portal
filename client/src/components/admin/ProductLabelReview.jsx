@@ -7,7 +7,7 @@ import {
   Button,
   Card,
   CardBody,
-  Checkbox,
+  SwitchRow,
   UiSurface,
   buttonStyles,
   useConfirmDialog,
@@ -120,8 +120,8 @@ function RateContext({ direction, source, index, selection }) {
       </div>
     ))}
     {selection && (["table", "prose"].includes(direction.basis) ? (
-      <div className="mt-2 flex min-h-11 items-center">
-        <Checkbox label={`Include passage ${index + 1}`} checked={selection.indexes.includes(index)}
+      <div className="mt-2">
+        <SwitchRow label={`Include passage ${index + 1}`} checked={selection.indexes.includes(index)}
           disabled={selection.disabled} onChange={() => selection.toggle(index)} />
       </div>
     ) : <p className="my-2 text-ui-body font-medium">On hold · Missing context</p>)}
@@ -273,8 +273,8 @@ function DraftDecision({ draft, productId, kind, disabled, replacing, decide, pr
         {indexes.length} of {draft.facts.directions.length} selected. Approval closes this draft.
         {replacing && " This replaces the current rate review."}
       </p>}
-      <Checkbox className="shrink-0" id={`${copy.path}-${productId}`} label={copy.confirm}
-        checked={confirmed} disabled={blocked} onChange={event => setConfirmed(event.target.checked)} />
+      <SwitchRow label={copy.confirm}
+        checked={confirmed} disabled={blocked} onChange={setConfirmed} />
     </>}
     <div className="grid grid-flow-col auto-cols-fr gap-2">
       {!prepared && <Button variant={rates ? "ghost" : "primary"} className="w-full" disabled={disabled} onClick={() => decide("reject")}>

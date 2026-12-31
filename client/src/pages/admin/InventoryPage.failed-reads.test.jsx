@@ -62,7 +62,7 @@ it.each([
 ])('%s: a failed read shows the error and Retry, not an endless spinner', async (query, endpoint, what, spinner) => {
   failing = [endpoint];
   mount(query);
-  expect(await screen.findByRole('alert')).toHaveTextContent(`Failed to load ${what}: HTTP 503`);
+  expect(await screen.findByRole('alert')).toHaveTextContent(`Failed to load ${what}: The server had a problem. Try again.`);
   expect(screen.queryByText(spinner)).not.toBeInTheDocument();
 
   failing = [];
@@ -76,7 +76,7 @@ it.each([
 it('a failed protocols read does not open the deep-linked add form over an empty list', async () => {
   failing = ['/inventory/service-usage'];
   mount('tab=protocols&serviceLine=pest&add=1');
-  expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load product usage: HTTP 503');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load product usage: The server had a problem. Try again.');
   expect(screen.queryByText(/Add a COGS product/)).not.toBeInTheDocument();
 });
 
@@ -88,7 +88,7 @@ it('a forecast that fails for a new window does not keep the old window\'s count
   mount('tab=forecast');
   expect(await screen.findByText('Visits 41')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '30 days' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load the forecast: HTTP 503');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load the forecast: The server had a problem. Try again.');
   expect(screen.queryByText(/41/)).not.toBeInTheDocument();
 });
 

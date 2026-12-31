@@ -1,5 +1,6 @@
 const SKIP = !process.env.DATABASE_URL;
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { createLawnVisitDb } = require('./helpers/lawn-visit-db');
 const pipelineMigration = require('../models/migrations/20260908000030_lawn_assessment_runs_pipeline');
 const ownerMigration = require('../models/migrations/20260909000050_lawn_assessment_runs_pipeline_owner');
@@ -20,7 +21,7 @@ jest.mock('../services/llm/call', () => ({ dispatchWithFallback: jest.fn() }));
 
   async function seed(confirmed = true) {
     const customerId = randomUUID();
-    await db.knex('customers').insert({ id: customerId, first_name: 'Delivery fixture', phone: `+1555${String(parseInt(customerId.slice(0, 6), 16) % 10000000).padStart(7, '0')}` });
+    await db.knex('customers').insert({ id: customerId, first_name: 'Delivery fixture', phone: testPhone() });
     const [assessment] = await db.knex('lawn_assessments').insert({
       customer_id: customerId, service_date: etDateString(), confirmed_by_tech: confirmed,
     }).returning('*');

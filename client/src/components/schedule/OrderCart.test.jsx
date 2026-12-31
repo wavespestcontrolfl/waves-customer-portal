@@ -356,6 +356,16 @@ describe('the order cart', () => {
     await waitFor(() => expect(posts()).toContainEqual(['/r-three/action', { action: 'mark_ordered' }]));
   });
 
+  it('an order the store has ready comes before what is still on its way, and one picked up comes last, each with its number', async () => {
+    const sentLine = (id, state, orderNumber) => line(id, `Synthetic ${id}`, { state, orderNumber, paidCents: 9900 });
+    orders = { orderStores: [], sent: [sentLine('one', 'picked_up', 'M900000003'), sentLine('two', 'ordered', '777'), sentLine('three', 'ready', 'M900000001')] };
+    mount({ at: '/admin/schedule?cart=1' });
+    await screen.findByText('Ready #M900000001');
+    const parts = screen.getAllByRole('region').filter((part) => /North Supply/.test(part.getAttribute('aria-label')));
+    expect(parts.map((part) => within(part).getByText(/#/).textContent)).toEqual(['Ready #M900000001', 'Ordered #777', 'Picked up #M900000003']);
+    expect(parts.flatMap((part) => within(part).queryAllByRole('button'))).toEqual([]);
+  });
+
   it('a line of several containers says its cost is for all of them', async () => {
     lines = [line('a', 'Synthetic spray', { order: { orderSize: size, onList: 'On the list', request: { id: 'r-a', quantity: 156, count: 2 } } })];
     mount({ at: '/admin/schedule?cart=1' });

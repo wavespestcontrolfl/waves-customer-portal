@@ -9,6 +9,7 @@ import { openPlacesHeadline } from "../../lib/adsHeadlines";
 import { readLastList, startLastList } from "../../lib/adminReadCache";
 import KeptRoom from "../KeptRoom";
 import { formatETDateOnly, formatETTime } from "../../lib/timezone";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const LAST = "ads:lsa-simulation";
@@ -143,7 +144,7 @@ export default function AdsLsaSimulationPanel({ pool }) {
     try {
       const res = await fetch(`${API_BASE}/admin/ads/lsa-simulation`, { headers: { Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}` } });
       const body = await res.json().catch(() => undefined);
-      if (!res.ok || body === undefined) throw new Error(body?.error || `HTTP ${res.status}`);
+      if (!res.ok || body === undefined) throw new Error(requestReason(body?.error, res.status));
       if (latest.current !== id) return;
       const next = { data: body, readAt: new Date(), error: "" };
       keep(next);

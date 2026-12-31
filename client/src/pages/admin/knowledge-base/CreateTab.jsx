@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import {
   ActionFeedback,
   Button,
-  Checkbox,
+  SwitchRow,
   DialogBody,
   DialogFooter,
   Field,
@@ -103,19 +103,11 @@ export default function CreateTab({ showFeedback, onCreated, onCancel, onTyped, 
           />
         </Field>
 
-        <Checkbox
-          id="kb-new-visible-to-techs"
-          className="mt-1 self-start"
+        <SwitchRow
+          label="Visible to technicians"
+          detail="Leave off if it shows vendor prices."
           checked={visibleToTechs}
-          onChange={(event) => setVisibleToTechs(event.target.checked)}
-          label={(
-            <>
-              <span className="font-medium">Visible to technicians</span>
-              <span className="block text-ui-caption text-ink-secondary">
-                Leave off if it shows vendor prices.
-              </span>
-            </>
-          )}
+          onChange={(on) => { setVisibleToTechs(on); onTyped?.(); }}
         />
 
         <Field label="Article">

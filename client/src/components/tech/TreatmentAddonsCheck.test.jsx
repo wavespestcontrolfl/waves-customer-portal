@@ -22,7 +22,7 @@ describe('Required Treatment Add-On Check (Same-Driveway PR 1C)', () => {
     { id: 'a2', serviceKey: 'rodent_bait_station', serviceName: 'Rodent Bait Station' },
   ];
 
-  it('blocks closeout until every treatment add-on is Done (+ note) or Not done — tell office, isolates office notes from customer notes, and holds when unavailable', () => {
+  it('blocks closeout until every treatment add-on is Done (+ note) or Not done, tell office, isolates office notes from customer notes, and holds when unavailable', () => {
     expect(treatmentAddonsHoldReason([], {}, true)).toMatch(/reload before closing/i);
     expect(treatmentAddonsHoldReason(addons, {})).toMatch(/Confirm Termite Bait Station/);
     expect(treatmentAddonsHoldReason(addons, { a1: { status: 'done', doneNote: '', officeReason: 'Internal gate code' } })).toMatch(/short treatment note/);
@@ -54,7 +54,7 @@ describe('Required Treatment Add-On Check (Same-Driveway PR 1C)', () => {
     expect(screen.getByTestId('hold').textContent).toMatch(/Confirm Termite Bait Station/);
 
     const doneBtns = screen.getAllByRole('button', { name: 'Done' });
-    const notDoneBtns = screen.getAllByRole('button', { name: 'Not done — tell office' });
+    const notDoneBtns = screen.getAllByRole('button', { name: 'Not done, tell office' });
     fireEvent.click(notDoneBtns[0]);
     fireEvent.change(screen.getByLabelText('Office note for Termite Bait Station'), { target: { value: 'Office secret' } });
     fireEvent.click(doneBtns[0]);

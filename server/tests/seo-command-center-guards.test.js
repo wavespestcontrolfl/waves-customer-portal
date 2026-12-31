@@ -82,11 +82,14 @@ describe('SEO Command Center guards', () => {
       sum: jest.fn(() => queryBuilder),
       groupBy: jest.fn(() => queryBuilder),
       having: jest.fn(() => queryBuilder),
+      whereIn: jest.fn(() => queryBuilder),
+      update: jest.fn(async () => 0),
     });
 
     db.raw = jest.fn((sql) => ({ sql }));
+    db.fn = { now: jest.fn() };
     db.mockImplementation((table) => {
-      expect(table).toBe('gsc_query_page_map');
+      expect(['gsc_query_page_map', 'seo_cannibalization_flags']).toContain(table);
       return queryBuilder;
     });
 

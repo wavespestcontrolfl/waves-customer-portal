@@ -2,7 +2,7 @@
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { ClipboardList } from 'lucide-react';
-import { Badge, Button, SearchInput, cn, useConfirmDialog } from '../ui';
+import { Badge, Button, SearchInput, Switch, SwitchRow, cn, useConfirmDialog } from '../ui';
 import { TierMark } from '../admin/TierShield';
 import { addETDays, etDateString } from '../../lib/timezone';
 import { useBulkSlotConflicts } from './useSlotConflicts';
@@ -184,15 +184,7 @@ function BulkActionFields({
         </select>
       )}
       {bulkAction === 'cancel' && (
-        <label className="flex min-h-11 items-center gap-1.5 text-14 text-ink-primary select-none cursor-pointer">
-          <input
-            type="checkbox"
-            checked={bulkWaiveCardHoldFee}
-            onChange={e => setBulkWaiveCardHoldFee(e.target.checked)}
-            className="h-4 w-4 accent-[var(--waves-ocean)]"
-          />
-          Waive card-hold late-cancel fees (Waves-initiated)
-        </label>
+        <div className="w-full"><SwitchRow label="Waive card-hold late-cancel fees (Waves-initiated)" checked={bulkWaiveCardHoldFee} onChange={setBulkWaiveCardHoldFee} /></div>
       )}
       {bulkAction === 'mark_prepaid' && (
         <>
@@ -234,6 +226,9 @@ function BulkNotices({ bulkAction, bulkDate, bulkConflicts, bulkCancelPlanNotice
   );
 }
 
+// The button names the chosen action, so it never says Apply when it cancels visits.
+const BULK_LABELS = { reassign: 'Reassign', reschedule: 'Reschedule', cancel: 'Cancel visits', mark_prepaid: 'Mark prepaid' };
+
 function BulkBar({ count, busy, listReady, onApply, onClear, fields, notices }) {
   const { bulkAction, setBulkAction, setBulkWaiveCardHoldFee, setBulkNotify, bulkDate, bulkPrepaidAmount } = fields;
   const missingValue = (bulkAction === 'reschedule' && !bulkDate) || (bulkAction === 'mark_prepaid' && !bulkPrepaidAmount);
@@ -253,11 +248,11 @@ function BulkBar({ count, busy, listReady, onApply, onClear, fields, notices }) 
       <BulkActionFields {...fields} />
       {bulkAction && (
         <Button density="comfortable" variant="primary" className="min-h-11" onClick={onApply} disabled={busy || !listReady || missingValue}>
-          {busy ? 'Applying…' : 'Apply'}
+          {busy ? 'Working…' : BULK_LABELS[bulkAction]}
         </Button>
       )}
       <div className="flex-1" />
-      <Button density="comfortable" variant="ghost" onClick={onClear}>Clear</Button>
+      <Button density="comfortable" variant="ghost" onClick={onClear}>Deselect</Button>
       <BulkNotices {...notices} />
     </div>
   );
@@ -413,7 +408,6 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
   };
 
   const allVisibleSelected = sorted.length > 0 && sorted.every(s => selected.has(s.id));
-  const someVisibleSelected = sorted.some(s => selected.has(s.id));
 
   const toggleAll = () => {
     if (allVisibleSelected) setSelected(new Set());
@@ -471,7 +465,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
           const previews = await Promise.allSettled(recurring.map((m) => fetchSeriesMovePreview(m.id, bulkDate)));
           const unreadable = previews.filter((p) => p.status !== 'fulfilled').length;
           if (unreadable > 0) {
-            showScheduleSaveNotice(`Couldn't read the recurring plan for ${unreadable} selected visit${unreadable === 1 ? '' : 's'} — nothing was moved. Try again.`);
+            showScheduleSaveNotice(`Couldn't read the recurring plan for ${unreadable} selected visit${unreadable === 1 ? '' : 's'}. Nothing was moved. Try again.`);
             setBulkBusy(false);
             return;
           }
@@ -601,12 +595,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
             <tr>
               {canBulk && (
                 <th className={cn(thClass, 'w-8')}>
-                  <input type="checkbox" checked={allVisibleSelected}
-                    aria-label="Select all visible appointments"
-                    ref={node => { if (node) node.indeterminate = someVisibleSelected && !allVisibleSelected; }}
-                    disabled={loading || loadError || sorted.length === 0}
-                    onChange={toggleAll}
-                    className="h-4 w-4 accent-[var(--waves-ocean)]" />
+                  <Switch checked={allVisibleSelected} aria-label="Select all visible appointments" disabled={loading || loadError || sorted.length === 0} onChange={toggleAll} />
                 </th>
               )}
               {sortTh('customerName', 'Customer')}
@@ -642,9 +631,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
                 >
                   {canBulk && (
                     <td className={tdClass} onClick={e => e.stopPropagation()}>
-                      <input type="checkbox" checked={isSelected}
-                        onChange={() => toggleSelect(s.id)}
-                        className="h-4 w-4 accent-[var(--waves-ocean)]" />
+                      <Switch checked={isSelected} aria-label={`Select ${s.customerName}, ${s.serviceType}`} onChange={() => toggleSelect(s.id)} />
                     </td>
                   )}
                   <td className={cn(tdClass, 'font-medium text-zinc-900')}>

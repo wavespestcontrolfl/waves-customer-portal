@@ -376,6 +376,7 @@ const DISALLOWED_OPERATOR_INPUT_KEYS = Object.freeze([
     'palmLabTestPalmCountReplay',
     'legacyTermiteBaitPercentDiscount',
     'legacyLawnMinRaiseList',
+    'legacyBahiaLawnPrice',
     'legacyMosquitoWaterFlat',
     'legacyMosquitoPlanPrices',
     'legacySealSpotPrice',

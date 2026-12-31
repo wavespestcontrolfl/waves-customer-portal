@@ -30,7 +30,7 @@ vi.mock('../admin/EstimateToolViewV2', () => ({
 }));
 
 import TechWalkupEstimatePage from './TechWalkupEstimatePage';
-import { sanitizeWalkupCalculateBody, sanitizeWalkupSavePayload } from './walkupEstimateHelpers';
+import { createEstimateTransport, sanitizeWalkupCalculateBody, sanitizeWalkupSavePayload } from './walkupEstimateHelpers';
 import { isPathAdminOnly } from '../../config/adminNavigation';
 
 beforeEach(() => {
@@ -79,6 +79,108 @@ describe('TechWalkupEstimatePage', () => {
     expect(screen.getByText(/Entered by technician\. Email delivery only/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Send by text' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send by email' })).toBeInTheDocument();
+  });
+
+  it("shows a client's estimate the technician may not edit, and sends the version it shows", async () => {
+    const intake = {
+      intakeId: 'estimate-est-9', estimateId: 'est-9', clientEstimate: true, customerName: 'Route Sample', phone: '(941) 555-0142', email: '',
+      address: '12 Sample Way, Bradenton, FL 34205', typedByTech: false, smsAllowed: true, emailAllowed: false, sendCount: 0, maxSends: null,
+      readOnly: { reason: 'The customer accepted this estimate.', token: 'tok', editVersion: 'ver-9', canSend: true, status: 'draft', createdAt: '2026-12-29T15:00:00Z', monthlyTotal: 59 },
+    };
+    const fetchMock = vi.fn(async (url, init) => ({ ok: true, json: async () => (init?.method === 'POST' ? { ok: true, sent: true, channels: { sms: { ok: true } } } : intake) }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderAt('estimate-est-9');
+    expect(await screen.findByText('The customer accepted this estimate.')).toBeInTheDocument();
+    expect(screen.queryByTestId('mock-estimator')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Preview' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(screen.queryByText(/Sends used/)).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send by text' })).not.toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Send by text' }));
+    await waitFor(() => expect(screen.getByText('Estimate sent.')).toBeInTheDocument());
+    const [url, init] = fetchMock.mock.calls.find(([, options]) => options?.method === 'POST');
+    expect(url).toContain('/intakes/estimate-est-9/send');
+    expect(JSON.parse(init.body)).toMatchObject({ channel: 'sms', expectedEditVersion: 'ver-9', shownPhone: '(941) 555-0142' });
+  });
+
+  const CLIENT = {
+    intakeId: 'estimate-est-9', estimateId: 'est-9', clientEstimate: true, canRaisePrices: true, canDiscount: true, customerName: 'Route Sample', phone: '(941) 555-0142', email: '',
+    address: '12 Sample Way, Bradenton, FL 34205', typedByTech: false, smsAllowed: true, emailAllowed: false, sendCount: 0, maxSends: null,
+  };
+  const answers = (...sends) => vi.fn(async (_url, init) => {
+    if (init?.method !== 'POST') return { ok: true, json: async () => CLIENT_NOW };
+    const [status, body] = sends.shift();
+    return { ok: status < 400, status, json: async () => body };
+  });
+  let CLIENT_NOW = CLIENT;
+  const sentBodies = (fetchMock) => fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([, init]) => JSON.parse(init.body));
+  const textButton = () => screen.getByRole('button', { name: 'Send by text' });
+  const openSend = async () => {
+    renderAt('estimate-est-9');
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Walkup Send' }));
+  };
+
+  it('shows every home that goes out together, with its price, and sends the versions it showed', async () => {
+    CLIENT_NOW = { ...CLIENT, group: { versions: { a: 'v1', b: 'v2' }, homes: [
+      { id: 'a', address: '12 Sample Way', status: 'draft', createdAt: '2026-12-29T15:00:00Z', monthlyTotal: 59 },
+      { id: 'b', address: '99 Other Street', status: 'draft', createdAt: '2026-12-29T15:00:00Z', oneTimeTotal: 1800 },
+    ] } };
+    const fetchMock = answers([200, { ok: true, sent: true, channels: { sms: { ok: true } } }]);
+    vi.stubGlobal('fetch', fetchMock);
+    await openSend();
+    expect(await screen.findByText('Sending 2 homes')).toBeInTheDocument();
+    expect(screen.getByText('99 Other Street')).toBeInTheDocument();
+    expect(screen.getByText(/1,800.* one time/)).toBeInTheDocument();
+    fireEvent.click(textButton());
+    await screen.findByText('Estimate sent.');
+    expect(sentBodies(fetchMock)[0].groupVersions).toEqual({ a: 'v1', b: 'v2' });
+    CLIENT_NOW = CLIENT;
+  });
+
+  it('asks the technician to check a flagged price and count the palms, then sends with both answers', async () => {
+    const fetchMock = answers(
+      [409, { code: 'ENGINE_REVIEW_REQUIRED', error: 'Check the sizes and prices before you send it.' }],
+      [409, { code: 'PALM_COUNT_REQUIRED', error: 'Count the palms.' }],
+      [200, { ok: true, sent: true, channels: { sms: { ok: true } } }],
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await openSend();
+    await waitFor(() => expect(textButton()).not.toBeDisabled());
+    fireEvent.click(textButton());
+    await screen.findByText('Check the sizes and prices before you send it.');
+    expect(textButton()).toBeDisabled();
+    fireEvent.click(screen.getByRole('switch', { name: 'I checked the sizes and prices' }));
+    fireEvent.click(textButton());
+    const palms = await screen.findByLabelText('Palms counted');
+    expect(textButton()).toBeDisabled();
+    fireEvent.change(palms, { target: { value: '6' } });
+    fireEvent.click(textButton());
+    await screen.findByText('Estimate sent.');
+    const bodies = sentBodies(fetchMock);
+    expect(bodies[0]).not.toHaveProperty('acknowledgeEngineReview');
+    expect(bodies[2]).toMatchObject({ acknowledgeEngineReview: true, confirmedPalmCount: 6 });
+  });
+
+  it("carries a technician's price changes on a client's estimate, and none on a walk-up quote", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    const manualDiscount = { source: 'legacy_custom', type: 'PERCENT', value: 10, internalReason: 'why' };
+    const linePriceOverrides = { pest_control: { raiseAmount: 10, reason: 'why' } };
+    const calculate = { profile: {}, selectedServices: ['PEST'], options: { manualDiscount, linePriceOverrides }, operatorSetupFeeWaiver: { waiveSetupFee: true, internalReason: 'why' } };
+    const save = { estimateData: { engineRequest: calculate, inputs: { billByInvoice: true }, firstVisitDiscount: { amount: 50 }, result: { x: 1 } }, monthlyTotal: 1, priceChangeReason: 'gone', acknowledgeEngineReview: true };
+    for (const intake of [CLIENT, { intakeId: 'intake-1' }]) {
+      const transport = createEstimateTransport({ intakeId: intake.intakeId, intake });
+      expect([transport.canRaisePrices, transport.canDiscount, transport.isAdminOperator(() => true)]).toEqual([Boolean(intake.clientEstimate), Boolean(intake.clientEstimate), false]);
+      await transport.fetch('/api/admin/estimator/calculate-estimate', { method: 'POST', body: JSON.stringify(calculate) });
+      await transport.fetch('/api/admin/estimates/est-9', { method: 'PUT', body: JSON.stringify(save) });
+    }
+    const [clientCalc, clientSave, walkupCalc, walkupSave] = fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body));
+    expect(clientCalc).toMatchObject({ options: { manualDiscount, linePriceOverrides }, operatorSetupFeeWaiver: { waiveSetupFee: true } });
+    expect(clientSave).toMatchObject({ priceChangeReason: 'gone', acknowledgeEngineReview: true, estimateData: { firstVisitDiscount: { amount: 50 }, inputs: { billByInvoice: false } } });
+    expect(clientSave.monthlyTotal).toBeUndefined();
+    expect(clientSave.estimateData.result).toBeUndefined();
+    for (const body of [walkupCalc, walkupSave]) expect(JSON.stringify(body)).not.toMatch(/why|gone|raiseAmount|"amount"/);
   });
 
   it('surfaces STOP email fallback notice and forwards idempotencyKey and expectedEditVersion', async () => {

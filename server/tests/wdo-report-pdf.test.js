@@ -410,6 +410,12 @@ describe('wdo-report-pdf Section 3 — ticks (parity with the shipped rule)', ()
     expect(keys(undefined)).toEqual([]);
   });
 
+  test('"None" alone marks nothing; anything more is still disclosed', () => {
+    for (const none of ['None', 'none.', ' NONE ']) expect(keys(none)).toEqual([]);
+    expect(keys('None in the attic; shed locked')).toEqual(['attic']);
+    expect(keys('None, shed locked')).toEqual(['other']);
+  });
+
   test('text naming no category is disclosed under Other', () => {
     expect(keys('Locked utility shed was not opened')).toEqual(['other']);
   });
@@ -442,6 +448,12 @@ describe('wdo-report-pdf Section 3 — text placement', () => {
     }
     return { rowText, overflows };
   }
+
+  test('"None" prints on no row and no continuation page', async () => {
+    const { rowText, overflows } = await fillSection3('None');
+    expect(Object.values(rowText).join('')).toBe('');
+    expect(overflows).toEqual([]);
+  });
 
   test('REGRESSION: text never again prints on an unticked Attic row', async () => {
     // Mentions interior/exterior/crawl but never "attic" — the shipped bug put

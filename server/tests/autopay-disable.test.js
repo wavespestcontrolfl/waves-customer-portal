@@ -18,10 +18,10 @@ let calls;
 function fakeTrx() {
   return (table) => {
     const chain = {
-      where: () => chain,
+      where: (filter) => { chain.filter = filter; return chain; },
       forUpdate: () => { calls.push(`${table}:lock`); return chain; },
       first: async () => (table === 'customers' ? customer : undefined),
-      update: async (patch) => { calls.push(`${table}:update`); chain.patch = patch; calls.push({ table, patch }); return 1; },
+      update: async (patch) => { calls.push(`${table}:update`); chain.patch = patch; calls.push({ table, patch, filter: chain.filter }); return 1; },
     };
     return chain;
   };
@@ -40,6 +40,9 @@ test('turning Auto Pay off: customer row locked FIRST, flags cleared, pause clea
   expect(calls.filter((c) => typeof c === 'string')).toEqual(['customers:lock', 'customers:update', 'payment_methods:update']);
   expect(calls.find((c) => c.table === 'customers').patch).toEqual({ autopay_enabled: false, autopay_paused_until: null, autopay_pause_reason: null });
   expect(calls.find((c) => c.table === 'payment_methods').patch).toEqual({ autopay_enabled: false });
+  // Only this customer, and only this customer's saved methods.
+  expect(calls.find((c) => c.table === 'customers').filter).toEqual({ id: 'cust-1' });
+  expect(calls.find((c) => c.table === 'payment_methods').filter).toEqual({ customer_id: 'cust-1' });
   // The log row rides the SAME handle and is required: a failed insert rolls the disable back.
   expect(logAutopay).toHaveBeenCalledWith('cust-1', 'autopay_disabled', { details: { source: 'intelligence_bar', actor_id: 'admin-1' }, db: trx, required: true });
 });

@@ -493,6 +493,9 @@ const MATCH_RULES = [
   { programKey: 'field_nonchemical', visit: 1, reason: 'mud_dauber_removal', serviceKeys: ['mud_dauber_removal'], terms: ['mud dauber', 'mud daubers'] },
   { programKey: 'field_nonchemical', visit: 2, reason: 'area_addon_web_sweep', serviceKeys: ['area_addon_web_sweep'], terms: ['web sweep', 'cobweb sweep'] },
   { programKey: 'field_nonchemical', visit: 3, reason: 'wildlife_trapping', serviceKeys: ['wildlife_trapping'], terms: ['wildlife trapping', 'wildlife removal', 'wildlife'] },
+  // Lawn jobs that put no product down, by catalog key only: their names read as lawn care, whose visits spray.
+  { programKey: 'lawn_jobs', visit: 1, reason: 'plugging', serviceKeys: ['plugging'], terms: [] },
+  { programKey: 'lawn_jobs', visit: 2, reason: 'lawn_soil_test', serviceKeys: ['lawn_soil_test'], terms: [] },
   // The converted mosquito misting system (misting PR 2a): routed by catalog service key, and by the system's own plan phrase
   // for a keyless row. Bare "misting" (the barrier program's 21-day cycle wording) never reaches these.
   { programKey: 'mosquito_misting', visit: 1, reason: 'misting_system_service', serviceKeys: ['mosquito_misting_service'], terms: ['misting service plan'] },

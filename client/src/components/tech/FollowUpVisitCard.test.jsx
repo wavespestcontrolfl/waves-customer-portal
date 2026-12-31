@@ -48,7 +48,7 @@ describe('Follow-up visit in the Wrap-up composer', () => {
     expect(request).toHaveBeenCalledWith('/admin/dispatch/svc-1/followup-visit-line?visitId=visit-1');
 
     typeFollowUp('We will come back and re-treat the ants');
-    fireEvent.click(screen.getByRole('checkbox', { name: /Add the visit to this text/ }));
+    fireEvent.click(screen.getByRole('switch', { name: /Add the visit to this text/ }));
     expect(screen.getByLabelText('Follow-up 1 preview').textContent)
       .toBe(`Hi Sarah, it's Adam from Waves. We will come back and re-treat the ants. ${LINE}`);
     expect(body().visitFollowups).toEqual([{ delayDays: 7, text: 'We will come back and re-treat the ants', attachVisitId: 'visit-1' }]);
@@ -57,7 +57,7 @@ describe('Follow-up visit in the Wrap-up composer', () => {
   test('the switch is off until a visit is booked, and off the text carries no visit', async () => {
     render(<Harness request={vi.fn()} />);
     typeFollowUp('Thanks for having us out');
-    expect(screen.getByRole('checkbox', { name: /Add the visit to this text/ }).disabled).toBe(true);
+    expect(screen.getByRole('switch', { name: /Add the visit to this text/ }).disabled).toBe(true);
     expect(body().visitFollowups).toEqual([{ delayDays: 7, text: 'Thanks for having us out' }]);
   });
 
@@ -66,7 +66,7 @@ describe('Follow-up visit in the Wrap-up composer', () => {
     render(<Harness request={request} />);
     await bookVisit();
     typeFollowUp('See you soon');
-    fireEvent.click(screen.getByRole('checkbox', { name: /Add the visit to this text/ }));
+    fireEvent.click(screen.getByRole('switch', { name: /Add the visit to this text/ }));
     expect(visitComposerProblem({ composerMeta: META, willReview: false, followups: latest.followups })).toMatch(/on or after the visit it names/);
   });
 
@@ -76,7 +76,7 @@ describe('Follow-up visit in the Wrap-up composer', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Save appointment for Sarah' }));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/could not be read back/));
     typeFollowUp('Thanks');
-    expect(screen.getByRole('checkbox', { name: /Add the visit to this text/ }).disabled).toBe(true);
+    expect(screen.getByRole('switch', { name: /Add the visit to this text/ }).disabled).toBe(true);
   });
 
   test('no customer on the composer, no Follow-up visit card', () => {

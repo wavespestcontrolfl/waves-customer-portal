@@ -1,5 +1,5 @@
 /**
- * Glass slot-picker helpers (docs/design/estimate-glass-plan.md, PR C) —
+ * Glass slot-picker helpers (docs/archive/estimate-glass-plan.md, PR C) —
  * pure functions behind the glass components: slot freshness, the
  * real-data scarcity badge, and the slot-aware CTA metadata.
  *

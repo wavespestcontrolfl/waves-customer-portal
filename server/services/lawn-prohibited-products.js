@@ -11,7 +11,8 @@
 // active ingredient, so a catalog row added later is covered without a migration.
 //
 // Residential only: the label bars home lawns, not commercial turf (Ronstar G is registered for
-// commercial turf and landscapes). A customer whose property_type is commercial or business is not
+// commercial turf and landscapes). Chlorothalonil (Manicure 6FL, Quali-Pro Chlorothalonil 720 SFT) reads "Do not use on home lawns" too;
+// its spot sprays on landscape ornamentals are a Tree & Shrub use (owner 2026-12-30: "No home lawns"). A customer whose property_type is commercial or business is not
 // blocked; residential, an unknown type and no type are (the safe side).
 // Turf use, not pricing: the pricing classifier (commercial-helpers.js) calls HOA and multifamily common
 // areas and apartments "commercial", but people live on that turf and the label bars residential
@@ -34,27 +35,31 @@ const isCommercialProperty = (propertyType) => {
 // The yearly count caps, intervals and blackouts live in product_limits (application-limits.js);
 // this module only answers "may this product be on a lawn visit at all".
 
-const OXADIAZON = /\b(ronstar|oxadiazon)\b/i;
+const NOT_FOR_HOME_LAWNS = [['oxadiazon', /\b(ronstar|oxadiazon)\b/i], ['chlorothalonil', /\b(manicure|chlorothalonil)\b/i]];
 
 const CODE = 'lawn_product_not_for_home_lawns';
 
-function isProhibitedOnHomeLawns(product) {
-  if (!product || typeof product !== 'object') return false;
-  return [product.name, product.display_name, product.common_name, product.active_ingredient, product.productName]
-    .some((value) => OXADIAZON.test(String(value || '')));
+// The active ingredient the label bars from home lawns, or undefined.
+function barredActive(product) {
+  if (!product || typeof product !== 'object') return undefined;
+  const words = [product.name, product.display_name, product.common_name, product.active_ingredient, product.productName].map((value) => String(value || ''));
+  return NOT_FOR_HOME_LAWNS.find(([, pattern]) => words.some((value) => pattern.test(value)))?.[0];
 }
+const isProhibitedOnHomeLawns = (product) => barredActive(product) !== undefined;
 
 // null when the product is allowed, else the block the plan and the closeout show.
 // `propertyType` is the customer's property_type; commercial turf is allowed.
 function lawnProhibitedProductBlock(product, { propertyType } = {}) {
-  if (!isProhibitedOnHomeLawns(product) || isCommercialProperty(propertyType)) return null;
+  const active = barredActive(product);
+  if (!active || isCommercialProperty(propertyType)) return null;
   const name = product.name || product.display_name || product.productName || 'This product';
   return {
     code: CODE,
     type: CODE,
     severity: 'block',
+    active,
     productName: name,
-    message: `${name} contains oxadiazon. The label says it is not for use on home lawns. Do not use it on a lawn visit.`,
+    message: `${name} contains ${active}. The label says it is not for use on home lawns. Do not use it on a lawn visit.`,
   };
 }
 
@@ -111,7 +116,7 @@ function lawnProhibitedProductFinding(block) {
     limitType: LIMIT_TYPE,
     productId: block.productId || null,
     productName: block.productName,
-    message: `${block.productName}: the label prohibits residential use (oxadiazon is not for use on home lawns). The visit was recorded and the office was told.`,
+    message: `${block.productName}: the label prohibits residential use (${block.active} is not for use on home lawns). The visit was recorded and the office was told.`,
   };
 }
 

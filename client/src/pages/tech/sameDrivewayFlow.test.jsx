@@ -170,7 +170,7 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
       expect(onOpenService).toHaveBeenCalledWith(svcRow);
       fireEvent.click(screen.getByRole('button', { name: 'Undo Termite Foam' }));
       expect(onCancelHold).toHaveBeenCalledWith(pendingHold);
-      expect(screen.getByRole('button', { name: /Bee \/ Wasp Removal not sent — tap to fix/i }).closest('.tf-hold-pill')).toHaveClass('tf-error');
+      expect(screen.getByRole('button', { name: /Bee \/ Wasp Removal not sent\. tap to fix/i }).closest('.tf-hold-pill')).toHaveClass('tf-error');
     });
 
     // The minute's wait ends one of two ways: this screen asks and hears it went, or the schedule already says completed.
@@ -229,9 +229,25 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
         expect(box.bridge.holds).toHaveLength(0);
       });
 
+      it('the payment screen opens by itself, and closing it takes the row off when the customer has the pay link', async () => {
+        const { box } = await run({ result: { ...owed, completionSmsStatus: 'sent', completionSmsType: 'service_complete_with_invoice' } });
+        expect(await screen.findByRole('button', { name: 'Tap to Pay on iPhone' })).toBeInTheDocument();
+        fireEvent.keyDown(document, { key: 'Escape' });
+        await waitFor(() => expect(box.bridge.holds).toHaveLength(0));
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+
+      it('the payment screen never opens over something already open', async () => {
+        const other = document.body.appendChild(document.createElement('div'));
+        other.setAttribute('role', 'dialog');
+        await run({ result: owed });
+        expect(screen.getByRole('button', { name: 'Pat Rivera: payment due' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Tap to Pay on iPhone' })).toBeNull();
+        other.remove();
+      });
+
       it.each([
         ['nothing is left to do', { result: { success: true, completionSmsStatus: 'sent' } }],
-        ['the pay link went with the report', { result: { ...owed, completionSmsStatus: 'sent', completionSmsType: 'service_complete_with_invoice' } }],
         ['someone else finished it', { result: owed, mine: false }],
       ])('leaves no row when %s', async (_label, given) => {
         const { box } = await run(given);

@@ -90,8 +90,8 @@ test('the Sunday blog content audit is retired with the Blog Audit tab and no lo
 });
 
 test('paid DataForSEO rank, AI Overview, and link-indexer sweeps run weekly on DST-safe Sunday morning slots alongside daily free GSC/GBP syncs', () => {
-  const rankExpr = registrationFor('RankTracker.trackRanks')[0];
-  const aioExpr = registrationFor('AIOverviewTracker.trackDaily')[0];
+  const rankExpr = registrationFor('seo-rank-tracking')[0];
+  const aioExpr = registrationFor('ai-overview-tracking')[0];
   const indexerExpr = registrationFor('link-prospect-indexer')[0];
 
   expect(rankExpr).toBe('5 5 * * 0');

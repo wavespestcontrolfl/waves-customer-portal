@@ -1184,11 +1184,10 @@ describe('runAdminAlertRelevanceSweep', () => {
     await runAdminAlertRelevanceSweep({ now: NOW });
     // The retire pass's query (the re-arm pass reads stamped rows first).
     const q = mockQueries.find((x) => x.table === 'notifications' && x.calls.some(([m, sql]) => m === 'whereRaw' && sql === "metadata->'retired' IS NULL"));
-    const flat = JSON.stringify(q.calls);
     expect(q.calls).toEqual(expect.arrayContaining([['where', { recipient_type: 'admin' }], ['whereRaw', "metadata->'retired' IS NULL", []]]));
     // Read is not done: a row someone opened is still open work.
     expect(q.calls).not.toContainEqual(['whereNull', 'read_at']);
-    expect(flat).toContain("metadata->>'feed'");
+    // Which classes read the Activity list is a nested condition: admin-alert-relevance-db.test.js covers it.
     // created_at is read (a new lead is judged by what came after it), never filtered on.
     expect(JSON.stringify(q.calls.filter(([m]) => m !== 'select'))).not.toContain('created_at');
   });
@@ -2610,6 +2609,18 @@ describe('customer-contact classes', () => {
         expect(await runAdminAlertRelevanceSweep({ now: NOW_AFTER })).toMatchObject({ retired: 1, byClass: { tech_estimate_office_first: 1 } });
         expect(sent).toMatchObject({ done_by: 'relevance', resolution: 'Estimate was sent' });
         expect(draft.done_at ?? null).toBeNull();
+      });
+
+      test('a bell to send it again stays until it is sent after the bell', async () => {
+        const before = new Date('2026-09-27T11:59:00Z');
+        const again = heldBell({ dedupeKey: `tech-estimate-office-first:${TECH_EST}:${before.getTime()}` });
+        mockTables.notifications = [again];
+        mockTables.estimates = [held({ status: 'sent', sent_at: before })];
+        await runAdminAlertRelevanceSweep({ now: NOW_AFTER });
+        expect(again.done_at ?? null).toBeNull();
+        mockTables.estimates[0].sent_at = new Date(new Date(again.created_at).getTime() + 60000);
+        await runAdminAlertRelevanceSweep({ now: NOW_AFTER });
+        expect(again).toMatchObject({ done_by: 'relevance', resolution: 'Estimate was sent' });
       });
     });
 

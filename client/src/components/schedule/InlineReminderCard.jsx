@@ -277,7 +277,7 @@ function MobileReminderCard({ reminder, busy = false, onStatusChange, onEdit, on
           <span className="block text-ink-secondary" style={{ fontSize: 14, marginTop: 1 }}>{serviceLine}</span>
           <span className="block u-nums text-ink-tertiary" style={{ fontSize: 14, marginTop: 3 }}>{windowLabel}</span>
           {reminder.notes && <span className="block text-ink-secondary" style={{ fontSize: 14, marginTop: 4, wordBreak: 'break-word' }}>{reminder.notes}</span>}
-          {showMissingPinHint(reminder) && <span className="block text-amber-700" style={{ fontSize: 14, marginTop: 4 }}>No map pin — drive time not counted</span>}
+          {showMissingPinHint(reminder) && <span className="block text-amber-700" style={{ fontSize: 14, marginTop: 4 }}>No map pin. Drive time not counted</span>}
         </button>
         <MobileReminderActions reminder={reminder} busy={busy} onStatusChange={onStatusChange} onEdit={onEdit} onReassign={onReassign} technicians={technicians} canAssign={canAssign} done={done} />
       </div>
@@ -315,7 +315,7 @@ function DesktopRouteReminderRow({ reminder, busy, onStatusChange, onEdit, showG
           </div>
         )}
         {reminder.notes && <div className="mt-0.5 text-14 text-ink-secondary break-words">{reminder.notes}</div>}
-        {showMissingPinHint(reminder) && <div className="mt-0.5 text-14 text-amber-700">No map pin — drive time not counted</div>}
+        {showMissingPinHint(reminder) && <div className="mt-0.5 text-14 text-amber-700">No map pin. Drive time not counted</div>}
       </div>
       {onStatusChange && !done && <ReminderStatusButtons reminder={reminder} busy={busy} onStatusChange={onStatusChange} />}
     </div>

@@ -20,6 +20,7 @@ import ProductsHead from './ProductsHead';
 import ValueRow from './ValueRow';
 import { TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { useDraftRows, useDraftState } from '../../hooks/useSheetDraft';
+import { reentryProductsOf } from '../../lib/fast-complete-wrap-up';
 
 // The barrier tank is sized from the yard, never from the feet around the home.
 const NO_HOUSE_MIX = {};
@@ -67,7 +68,7 @@ function useProductRows(ctx) {
 function missingAnswer(active) {
   const row = active.find((item) => !rowAmount(item));
   if (!row) return '';
-  return { tank: 'How many gallons did you spray?', dunk: 'How many dunks did you use?' }[row.kind] || `Enter the amount for ${row.name}.`;
+  return { tank: !row.ownMix && 'How many gallons did you spray?', dunk: 'How many dunks did you use?' }[row.kind] || `Enter the amount for ${row.name}.`;
 }
 
 // What is worth a second look: never a hold.
@@ -97,6 +98,7 @@ function MosquitoForm(props) {
       record={() => mosquitoRecord({ typed: ctx.typed, rows: active, yardSqft: Number(products.yard) || null, heard })}
       summary={active.map((row) => row.name).join(', ') || 'Mosquito visit'}
       applicationsRecorded={active.length > 0}
+      reentryProducts={reentryProductsOf(active)}
       picker={picker}
     >
       <ProductsSection products={products} ctx={ctx} locked={locked} picker={picker} />

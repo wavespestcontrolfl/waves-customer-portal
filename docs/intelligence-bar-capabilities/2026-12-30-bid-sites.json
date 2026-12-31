@@ -1,0 +1,22 @@
+[
+ {
+  "id": "caeaf40b8a2af5387134641c",
+  "module": "BidSitesPage.jsx",
+  "ui": {
+   "file": "client/src/pages/admin/BidSitesPage.jsx",
+   "line": 13,
+   "handler": "readSites"
+  },
+  "operation": {
+   "method": "GET",
+   "endpoint": "/admin/bid-desk/sites",
+   "resolution": "literal_or_template"
+  },
+  "status": "reviewed_unmapped",
+  "reviewedFingerprint": "81ExYj9rydOd57LIodshwjEwbZx-7nq0WEPhT3a57aM",
+  "exception": {
+   "review": "client/src/pages/admin/BidSitesPage.test.jsx; server/tests/bid-desk.db.test.js; docs/design/decisions/2026-12-30-bids-sites-and-check.md",
+   "reason": "Admin-only read of the bid sites and when each last wrote. It sends nothing, calls no AI and writes nothing. No Intelligence Bar capability is claimed for it."
+  }
+ }
+]

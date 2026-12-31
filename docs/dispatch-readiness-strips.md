@@ -39,7 +39,7 @@ quantities remain unverified, and a mix rate that does not convert to the stock
 unit leaves only the out and low marks.
 
 A lawn visit whose plan lists nothing says why: `No grass type or lawn size on
-file`, `No lawn program for Bahia` or `Visit is at another address` (red). The
+file` or `Visit is at another address` (red). The
 grass type and size are entered in the box at the top of the Job tab, which
 saves them to the customer's turf profile. `Confirm grass type: St. Augustine`
 (grey) is a one-time lawn whose grass came from the estimate and nobody has

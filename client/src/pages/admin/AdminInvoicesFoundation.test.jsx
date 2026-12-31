@@ -70,8 +70,8 @@ async function dialogFrom(button, title) {
   return within(await screen.findByRole("dialog", { name: title, exact: true }));
 }
 // Answers the page's own question popup. `fill` is typed into its text box first.
-async function answer(button, { fill, says } = {}) {
-  const question = within(await screen.findByRole("dialog", { name: "Confirmation" }));
+async function answer(button, { fill, says, title = "Confirmation" } = {}) {
+  const question = within(await screen.findByRole("dialog", { name: title }));
   if (says) expect(question.getByText(says)).toBeInTheDocument();
   if (fill !== undefined) fireEvent.change(question.getByRole("textbox"), { target: { value: fill } });
   fireEvent.click(question.getByRole("button", { name: button, exact: true }));
@@ -110,7 +110,7 @@ describe("Invoice foundation workflow preservation", () => {
     await openPage(); await expand();
     const release = pending(`POST /api/admin/invoices/${invoice.id}/void`);
     press("Void");
-    await answer("Void", { says: "Void this invoice?" });
+    await answer("Void", { title: "Void this invoice?", says: /payment plan on it is cancelled.*credit or deposit used on it can be used again/ });
     fireEvent.click(screen.getByRole("button", { name: "Paid", exact: true }));
     const lists = () => requests.filter(request => request.key === "GET /api/admin/invoices").map(request => request.url.searchParams.get("status"));
     await waitFor(() => expect(lists()).toEqual([null, "paid"]));
@@ -122,7 +122,7 @@ describe("Invoice foundation workflow preservation", () => {
     await openPage(); await expand();
     const dialog = await dialogFrom("Resend", "Resend invoice");
     await dialog.findByText("billing@example.invalid");
-    fireEvent.click(dialog.getByRole("checkbox", { name: "Send invoice email to someone else" }));
+    fireEvent.click(dialog.getByRole("switch", { name: "Send invoice email to someone else" }));
     fireEvent.change(dialog.getByLabelText("Name"), { target: { value: "Example Accounts" } });
     fireEvent.change(dialog.getByLabelText("Email"), { target: { value: "alternate@example.invalid" } });
     const key = `POST /api/admin/invoices/${invoice.id}/send`, release = pending(key);
@@ -194,7 +194,7 @@ describe("Invoice foundation workflow preservation", () => {
       review_hold: true,
     }];
     await openPage(); await expand();
-    const dialog = await dialogFrom("Send", "Resend invoice — delivery unverified");
+    const dialog = await dialogFrom("Send", "Resend invoice: delivery unverified");
     await dialog.findByText("billing@example.invalid");
     const key = `POST /api/admin/invoices/${invoice.id}/send`;
     overrides.set(key, () => response({ ok: true, sms: { ok: true }, email: { ok: true } }));
@@ -223,7 +223,7 @@ describe("Invoice foundation workflow preservation", () => {
     }];
     await openPage(); await expand();
     const dialog = await dialogFrom("Send", "Resend invoice");
-    expect(screen.queryByRole("dialog", { name: "Resend invoice — delivery unverified" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Resend invoice: delivery unverified" })).not.toBeInTheDocument();
     const key = `POST /api/admin/invoices/${invoice.id}/send`;
     overrides.set(key, () => response({ ok: true, sms: { ok: true }, email: { ok: true } }));
     fireEvent.click(dialog.getByRole("button", { name: /Send/, exact: false }));
@@ -238,7 +238,7 @@ describe("Invoice foundation workflow preservation", () => {
     fireEvent.click(dialog.getByRole("button", { name: "Zelle", exact: true }));
     fireEvent.change(dialog.getByLabelText("Zelle confirmation #"), { target: { value: "SYNTHETIC-123" } });
     fireEvent.change(dialog.getByLabelText("Note (optional)"), { target: { value: "Keep this payment note" } });
-    fireEvent.click(dialog.getByRole("checkbox", { name: /Send receipt now/ }));
+    fireEvent.click(dialog.getByRole("switch", { name: /Send receipt now/ }));
     const key = `POST /api/admin/invoices/${invoice.id}/record-payment`, release = pending(key);
     const submit = dialog.getByRole("button", { name: "Record payment", exact: true });
     act(() => { fireEvent.click(submit); fireEvent.click(submit); });
@@ -247,7 +247,7 @@ describe("Invoice foundation workflow preservation", () => {
     await act(async () => release(response({ error: "Payment unavailable" }, 503)));
     await dialog.findByText("Record payment failed: Payment unavailable");
     expect(dialog.getByLabelText("Note (optional)")).toHaveValue("Keep this payment note");
-    expect(dialog.getByRole("checkbox", { name: /Send receipt now/ })).not.toBeChecked();
+    expect(dialog.getByRole("switch", { name: /Send receipt now/ })).not.toBeChecked();
     expect(requests.find(request => request.key === key).body).toEqual({ method: "zelle", reference: "SYNTHETIC-123", note: "Keep this payment note", sendReceipt: false });
   });
 
@@ -262,7 +262,7 @@ describe("Invoice foundation workflow preservation", () => {
     overrides.delete(read); fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
     await dialog.findByLabelText("Note (optional)");
     fireEvent.change(dialog.getByLabelText("Note (optional)"), { target: { value: "Retain waiver note" } });
-    fireEvent.click(dialog.getByRole("checkbox", { name: "Record the setup fee as waived" }));
+    fireEvent.click(dialog.getByRole("switch", { name: "Record the setup fee as waived" }));
     const key = `POST /api/admin/invoices/${invoice.id}/apply-credit`, release = pending(key);
     fireEvent.click(dialog.getByRole("button", { name: "Apply & mark prepaid" }));
     await act(async () => release(response({ error: "Apply unavailable" }, 503)));
@@ -1089,7 +1089,7 @@ describe("Invoice sends and results tell the truth", () => {
     const dialog = await dialogFrom("Resend", "Resend invoice");
     expect(await dialog.findByText("(941) 555-0123")).toBeInTheDocument();
     expect(dialog.getByText("Goes to the payer once the email is accepted")).toBeInTheDocument();
-    const someoneElse = dialog.getByRole("checkbox", { name: "Send invoice email to someone else" });
+    const someoneElse = dialog.getByRole("switch", { name: "Send invoice email to someone else" });
     fireEvent.click(someoneElse);
     expect(dialog.queryByText("(941) 555-0123")).not.toBeInTheDocument();
     fireEvent.click(someoneElse);
@@ -1372,7 +1372,7 @@ describe("Part payments (GATE_PARTIAL_PAYMENTS)", () => {
     await openPage(); await expand();
     const dialog = await dialogFrom("Add payment", "Add payment");
     expect(dialog.getByLabelText("Amount received")).toHaveValue("120.00");
-    expect(dialog.getByRole("checkbox", { name: /Send receipt now/ })).toBeInTheDocument();
+    expect(dialog.getByRole("switch", { name: /Send receipt now/ })).toBeInTheDocument();
     overrides.set(key, () => response({ ok: true, invoice: rows[0], receipt: { email: { ok: true } } }));
     await dialog.findByText(/billing@example.invalid/);
     fireEvent.click(dialog.getByRole("button", { name: "Record & send receipt", exact: true }));
@@ -1385,7 +1385,7 @@ describe("Part payments (GATE_PARTIAL_PAYMENTS)", () => {
     await openPage(); await expand();
     const dialog = await dialogFrom("Add payment", "Add payment");
     fireEvent.change(dialog.getByLabelText("Amount received"), { target: { value: "45.50" } });
-    expect(dialog.queryByRole("checkbox", { name: /Send receipt now/ })).not.toBeInTheDocument();
+    expect(dialog.queryByRole("switch", { name: /Send receipt now/ })).not.toBeInTheDocument();
     expect(dialog.getByText(/The invoice stays open, reminders continue for what is still owed, and no receipt is sent/)).toBeInTheDocument();
     overrides.set(key, () => response({ ok: true, invoice: rows[0], receipt: null, partial: { amount: 45.5, remaining: 74.5 } }));
     fireEvent.click(dialog.getByRole("button", { name: "Record part payment", exact: true }));

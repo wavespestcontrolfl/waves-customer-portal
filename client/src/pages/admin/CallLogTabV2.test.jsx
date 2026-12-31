@@ -521,7 +521,9 @@ const INTELLIGENCE = {
 };
 
 describe("CallLogTabV2 calls by time", () => {
-  const at = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  // Noon in Florida: near midnight a call from a moment ago is already yesterday's.
+  const NOON = new Date("2026-12-29T17:00:00Z");
+  const at = (days) => new Date(NOON.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
   const call = (id, name, over) => ({ id, first_name: name, direction: "inbound", from_phone: `+1941555010${id}`, answered_by: "human", created_at: at(1), ...over });
   const missed = call("1", "Marcus", { answered_by: "missed" });
   const stale = call("2", "Stale", { answered_by: "missed", created_at: at(9) });
@@ -535,6 +537,7 @@ describe("CallLogTabV2 calls by time", () => {
   let down;
   let writes;
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOON });
     waiting = [missed, stale, older];
     promises = [{ id: "p1", updated_at: "v1", call_log_id: "3", description: "Call Dana about the quote" }];
     recent = [plain, missed, promised, stale];
@@ -564,7 +567,7 @@ describe("CallLogTabV2 calls by time", () => {
       return ok(u.includes("/ai/admin/calls?") ? { calls: recent } : {});
     }));
   });
-  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
   const rowsOf = (root) => [...root.querySelectorAll('[id^="call-row-"]')].map((r) => r.id.slice(9));
   const names = (title) => { const heading = screen.queryByRole("heading", { name: title }); return heading ? rowsOf(heading.closest("section")) : []; };
@@ -679,8 +682,11 @@ describe("CallLogTabV2 calls by time", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Dana/ }));
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
     const done = await waitFor(() => within(document.getElementById("call-intel-3")).getByRole("button", { name: "Done" }));
-    promises = [];
     fireEvent.click(done);
+    const how = await screen.findByRole("dialog", { name: "How was it done?" });
+    expect(toReturn()).toContain("3");
+    promises = [];
+    fireEvent.click(within(how).getByRole("button", { name: "Call" }));
     await waitFor(() => expect(toReturn()).not.toContain("3"));
     expect(allRows()).toContain("3");
   });

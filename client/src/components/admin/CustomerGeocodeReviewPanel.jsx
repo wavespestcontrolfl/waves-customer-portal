@@ -76,7 +76,7 @@ function approveDiscard() {
 // the queue's own customer links here, and the profile/workspace navigation
 // guard in Customer360ProfileV2 (tab switches, All customers, customer
 // switching, closing the profile) — so the wording never drifts between them.
-export const DISCARD_DRAFT_MESSAGE = "This will discard the unsaved address review draft. Continue?";
+export const DISCARD_DRAFT_MESSAGE = "Discard the unsaved address review draft?";
 export async function confirmDiscardDraft(ask) {
   const confirmed = await ask(DISCARD_DRAFT_MESSAGE, { confirmLabel: "Discard draft" });
   if (confirmed) approveDiscard();

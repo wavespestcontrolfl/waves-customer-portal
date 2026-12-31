@@ -6,7 +6,7 @@
 const NO_WATER = 'No watering for 24 hours';
 const PATCH = 'Only the patches on file or found today';
 const EDGE = 'Count first, at the edge of the damage';
-const TETRINO_PACK = 'By itself in FlowZone #2 or #3';
+const TETRINO_PACK = 'FlowZone #2 or #3';
 const TETRINO_STOP = ['Within 25 ft of water', 'Anything in bloom'];
 
 const VELISTA = { product: 'Velista', stop: ['A third time in a row'] };
@@ -15,9 +15,9 @@ const DISPATCH = 'Mix in Dispatch, the wetting agent';
 const SPOTS = [
   { see: 'Large patch', look: 'Brown patches: check the blades and the edge', uses: [
     { product: 'Artavia 2 SC (Azoxy)', line: /large patch/, stop: ['Wind over 15 mph'], how: [PATCH],
-      when: { Jan: 'First', Oct: 'With Velista. Take-all on file too: no Azoxy', Dec: 'No take-all on file, or Velista here in both October and November' } },
+      when: { Jan: 'First', Oct: 'With Velista. Take-all on file too: no Artavia', Dec: 'No take-all on file, or Velista here in both October and November' } },
     { ...VELISTA, line: /large patch/, how: [PATCH],
-      when: { Jan: 'The next visit, after Azoxy', Feb: 'Once, and only if the last large patch spray was Azoxy', Dec: 'Take-all on file, and Velista here in only one of October and November' } },
+      when: { Jan: 'The next visit, after Artavia', Feb: 'Once, and only if the last large patch spray was Artavia', Dec: 'Take-all on file, and Velista here in only one of October and November' } },
   ] },
   { see: 'Take-all', look: 'Take-all areas on file', uses: [
     { product: 'Artavia 2 SC (Azoxy)', line: /mapped take-all areas/, stop: ['Wind over 15 mph'], how: ['Only the areas on file'], when: { Mar: 'First of 2 this spring', Sep: 'First of 2 this fall' } },

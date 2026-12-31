@@ -33,6 +33,9 @@ const CACHE_TTL = 3 * 60 * 60 * 1000; // 3 hours
 // missing reading can read as "dry".
 const MISSING_RAIN_RETRY = 15 * 60 * 1000; // 15 minutes
 const TIMEOUT_MS = 4000;
+// A forecast waits this long for yesterday's rain. The lookup goes on after that,
+// and a late reading is kept for the next fill (_rainMemo).
+const RAIN_WAIT_MS = 5000;
 
 const _cache = new Map(); // key -> signals (each carries its own freshUntil)
 // The fill in progress per coordinate — concurrent requests share it.
@@ -122,12 +125,19 @@ async function fetchOpenMeteoBackup(lat, lng, startedAt) {
  * or comes back empty, rather than dropping a known total (a missing reading
  * can read as "dry"); it is never reused for any other day. Never throws: the
  * NWS signal stands on its own. Logged once per cache fill (not per request).
+ * Answers within RAIN_WAIT_MS.
  */
 async function fetchRecentRainIn(lat, lng, key, day) {
   const known = _rainMemo.get(key);
   const lastGood = known && known.day === day ? known.inches : null;
+  let timer;
+  const waitedEnough = new Promise((resolve) => { timer = setTimeout(() => resolve(lastGood), RAIN_WAIT_MS); });
+  return Promise.race([readRecentRainIn({ lat, lng, key, day, lastGood }), waitedEnough]).finally(() => clearTimeout(timer));
+}
+
+async function readRecentRainIn({ lat, lng, key, day, lastGood }) {
   try {
-    const rain = await fetchMrmsDailyRain({ latitude: lat, longitude: lng, start: day, end: day });
+    const rain = await fetchMrmsDailyRain({ latitude: lat, longitude: lng, start: day, end: day, askLater: true });
     if (!rain) {
       logger.warn?.(`[pest-forecast/weather] MRMS rainfall unavailable for ${key} (${day})`);
       return lastGood;

@@ -8,7 +8,7 @@
 // These pin the settled/collectible split on the Charge button's own copy;
 // the collectible case fails on the pre-fix code (no covered_sibling_invoice
 // branch existed here at all — every case fell through to the generic
-// "No charge — complete from job").
+// "No charge. Complete from job").
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen } from '@testing-library/react';
@@ -66,13 +66,13 @@ function siblingService(state, amountDue = 153.6) {
 describe('MobileCheckoutSheet sibling-covered visit', () => {
   it('a settled (paid) sibling invoice reads as the ordinary no-charge state', () => {
     render(<MobileCheckoutSheet service={siblingService('settled')} onClose={() => {}} />);
-    expect(screen.getByRole('button', { name: 'No charge — complete from job' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'No charge. Complete from job' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: /Combined trip invoice due/i })).not.toBeInTheDocument();
   });
 
   it('a collectible (overdue) sibling invoice says so instead of the ordinary no-charge state', () => {
     render(<MobileCheckoutSheet service={siblingService('collect_on_combined_invoice')} onClose={() => {}} />);
-    expect(screen.getByRole('button', { name: /Combined trip invoice due — collect there, not here/i })).toBeDisabled();
-    expect(screen.queryByRole('button', { name: 'No charge — complete from job' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Combined trip invoice due. Collect there, not here/i })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'No charge. Complete from job' })).not.toBeInTheDocument();
   });
 });

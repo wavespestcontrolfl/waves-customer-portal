@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { useEffect, useId, useRef, useState } from 'react';
-import { Button, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '../ui';
+import { FieldSwitchRow } from '../tech/FieldSwitch';
+import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '../ui';
 import TextBox, { useTextBox } from '../admin/TextBox';
 import { linkSendFields } from '../admin/TextBoxTools';
 import { EXPIRED_PHOTO_TEXT, hasExpiredPhoto, photosToSend } from '../admin/TextPhotos';
@@ -12,6 +13,7 @@ import { bodyHasLink, stripLinkLines } from '../../lib/composerLinks';
 import { postServicePhoto } from '../../lib/service-photo-recovery';
 import { base64ToBlob } from '../../native/wavesAdminGlasses';
 import { attachedVisitInvoice } from './visitInvoice';
+import { requestReason } from '../../lib/requestReason';
 
 // "No treatment needed" on the visit details sheet (owner 2026-12-20): the
 // tech arrived and nothing was applied. One text bar, the one every staff text
@@ -64,7 +66,7 @@ async function post(path, body, headers) {
   const r = await adminFetch(path, { method: 'POST', headers, body });
   const json = await r.json().catch(() => ({}));
   if (r.ok) return json;
-  const refusal = new Error(json?.error || json?.reason || `HTTP ${r.status}`);
+  const refusal = new Error(requestReason(json?.error || json?.reason, r.status, 'POST'));
   // The server answered and nothing left: a refusal before the send, or the provider's definite no.
   refusal.nothingSent = json?.deliveryOutcome ? json.deliveryOutcome === 'not_sent' : r.status < 500;
   refusal.status = r.status;
@@ -188,9 +190,9 @@ function useWords({ service, isAdmin, open, sending, setError }) {
 function Choices({ admin, locked, texting, setTexting, review, setReview, reviewOff }) {
   return (
     <div className="mt-4 grid gap-3">
-      <Checkbox id="no-treatment-text" checked={texting} disabled={locked} onChange={(e) => setTexting(e.target.checked)} label="Text customer" />
+      <FieldSwitchRow checked={texting} disabled={locked} onChange={setTexting} label="Text customer" />
       {admin && texting && (
-        <Checkbox id="no-treatment-review" checked={review} disabled={locked || reviewOff} onChange={(e) => setReview(e.target.checked)} label="Add review link" />
+        <FieldSwitchRow checked={review} disabled={locked || reviewOff} onChange={setReview} label="Add review link" />
       )}
     </div>
   );

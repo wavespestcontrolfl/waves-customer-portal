@@ -373,7 +373,7 @@ describe("WDO report hold on the project page", () => {
     );
     fireEvent.click(await screen.findByRole("button", { name: "Send report + invoice" }));
     fireEvent.click(await screen.findByRole("button", { name: "Send" }));
-    expect(await screen.findByText(/Email delivery outcome is unknown — check that the customer got it before closing/)).toBeInTheDocument();
+    expect(await screen.findByText(/Email delivery outcome is unknown\. Check that the customer got it before closing/)).toBeInTheDocument();
     expect(closedCalled).toBe(0);
   });
 

@@ -2,8 +2,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
-import { Checkbox } from '../ui/Checkbox';
 import { Field } from '../ui/Field';
+import { SwitchRow } from '../ui/FormParts';
 import { Input } from '../ui/Input';
 import { Select } from '../ui/Select';
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table';
@@ -278,9 +278,9 @@ export default function TimeOffPanel({ call, weekStart, weeks, onWeek, refreshKe
         <Field label="Note">
           <Input maxLength={500} autoComplete="off" value={form.note} onChange={set('note')} />
         </Field>
-        {form.kind === 'pto' && <Checkbox
-          id="time-off-illness" label="Illness" checked={form.illness}
-          onChange={event => setForm(prev => ({ ...prev, illness: event.target.checked }))}
+        {form.kind === 'pto' && <SwitchRow
+          label="Illness" checked={form.illness}
+          onChange={illness => setForm(prev => ({ ...prev, illness }))}
         />}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={busy || !ready}>{editing ? 'Save changes' : 'Add time off'}</Button>

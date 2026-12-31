@@ -331,6 +331,61 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
     expect([closedByVisit.done_by, closedByVisit.resolution]).toEqual(['relevance', 'A visit was booked']);
   });
 
+  // Alert audit 2026-12-30: three kinds nothing ever closed.
+  test('closes a quote bell kept in the Activity list, the accept that asked for nothing, and a reschedule-page alert; each waits for its own proof', async () => {
+    const now = new Date();
+    const at = (hours) => new Date(now.getTime() - hours * 60 * 60 * 1000);
+    const tag = Math.random().toString(36).slice(2, 10);
+    const delivered = JSON.stringify({ deliveryState: { firstDeliveredAt: at(40).toISOString(), lastDeliveredAt: at(40).toISOString() } });
+    const day = etDateString(new Date(now.getTime() + 3 * DAY));
+    const sweep = async (...rows) => { await relevance.runAdminAlertRelevanceSweep({ now }); return Promise.all(rows.map(async (row) => (await get(row.id)).resolution)); };
+
+    const customer = await insert('customers', { first_name: 'Clearing', phone: '+15555557031' });
+    const callBell = async (sid, extra) => {
+      await insert('call_log', { direction: 'inbound', from_phone: customer.phone, to_phone: '+15555550100', customer_id: customer.id, status: 'completed', twilio_call_sid: sid, created_at: at(48) });
+      return bell({ category: 'lead', created_at: at(47), link: '/admin/leads', metadata: { callSid: sid, estimator_engine: true, quote_promised: true, feed: 'activity', ...extra } });
+    };
+    const quote = await callBell(`CACLR${tag}`, {});
+    // Another class in the Activity list is still left alone.
+    const otherActivity = await bell({ category: 'alert', created_at: at(47), metadata: { feed: 'activity', dedupeKey: `portal-chat-escalation:${customer.id}`, topic: 'add_service', customerId: customer.id } });
+    expect(await sweep(quote, otherActivity)).toEqual([null, null]);
+    await insert('estimates', { status: 'sent', customer_id: customer.id, sent_at: at(40), estimate_data: delivered });
+    expect(await sweep(quote, otherActivity)).toEqual(['Estimate was sent', null]);
+
+    const mover = await insert('customers', { first_name: 'Mover', phone: '+15555557032' });
+    const visit = (status) => insert('scheduled_services', { customer_id: mover.id, scheduled_date: day, service_type: 'Lawn Care', status, created_at: at(90) });
+    const pageBell = (kind, visitId) => bell({ category: 'ops_digest', created_at: at(20), metadata: { ownerAlert: kind, dedupeKey: `owner-alert:${kind}:${visitId}`, subject: { type: 'visit', id: visitId }, customerId: mover.id } });
+    const [cancelled, moved, waiting] = [await visit('confirmed'), await visit('confirmed'), await visit('confirmed')];
+    const skipped = await pageBell('reschedule-request', (await visit('skipped')).id);
+    const bells = [skipped, await pageBell('reschedule-request', cancelled.id), await pageBell('reschedule-left', moved.id), await pageBell('reschedule-request', waiting.id)];
+    const before = etDateString(new Date(now.getTime() + 2 * DAY));
+    const move = (id, initiated_by, original_date = before, notes = null) => db('reschedule_log').insert({ scheduled_service_id: id, customer_id: mover.id, original_date, new_date: day, initiated_by, notes, created_at: at(10) });
+    // The overnight planner's move answers nobody, and a new technician on the same slot is no move.
+    await move(waiting.id, 'auto_dispatch');
+    await move(waiting.id, 'admin', day);
+    // Nor is a rain-out's placeholder day while the customer picks one.
+    await move(waiting.id, 'admin', before, 'customer_pick');
+    try {
+      expect(await sweep(...bells)).toEqual([null, null, null, null]);
+      await db('scheduled_services').where({ id: cancelled.id }).update({ status: 'cancelled' });
+      await move(moved.id, 'sms_offer_ai');
+      expect(await sweep(...bells)).toEqual([null, 'Visit is cancelled', 'Visit was moved', null]);
+    } finally {
+      await db('reschedule_log').whereIn('scheduled_service_id', [cancelled.id, moved.id, waiting.id]).del();
+    }
+
+    const accepter = await insert('customers', { first_name: 'Accepter', phone: '+15555557033' });
+    const estimate = await insert('estimates', { status: 'accepted', customer_id: accepter.id, accepted_at: at(48), sent_at: at(60) });
+    const accepted = (created_at) => bell({ category: 'estimate', created_at, metadata: { triggerKey: 'estimate_accepted', doneWhen: 'already_done', estimateId: estimate.id, customerId: accepter.id } });
+    const [old, today] = [await accepted(at(47)), await accepted(at(12))];
+    expect(await sweep(old, today)).toEqual([null, null]);
+    await insert('scheduled_services', { customer_id: accepter.id, source_estimate_id: estimate.id, scheduled_date: day, service_type: 'General Pest Control', status: 'confirmed', created_at: at(46) });
+    expect(await sweep(old, today)).toEqual(['Nothing is left to schedule', null]);
+    // The customer leaving does not cut the day short: an overnight accept still gets its 8 AM banner.
+    await db('customers').where({ id: accepter.id }).update({ active: false, pipeline_stage: 'churned' });
+    expect(await sweep(today)).toEqual([null]);
+  });
+
   test('an estimator call bell with no call customer and no lead of its own follows the lead the call is stamped with (metadata lead_id or relay_lead_id) or that carries the call\'s sid; a deleted one leaves it open', async () => {
     const now = new Date();
     const hour = 60 * 60 * 1000;

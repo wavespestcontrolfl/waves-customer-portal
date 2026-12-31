@@ -30,6 +30,8 @@ vi.mock("./RestaurantProspectsPage", () => ({
 }));
 
 
+vi.mock("./BidContractsPage", () => ({ default: () => <div data-testid="contracts">contracts</div> }));
+
 import BidsPage from "./BidsPage";
 import AdminTabRedirect from "../../components/admin/AdminTabRedirect";
 import { registerLeaveGuard } from "../../lib/navigation-guard";
@@ -182,4 +184,10 @@ it("asks before a tab or a view change leaves unsaved work", async () => {
   } finally {
     unregister();
   }
+});
+
+it("opens the Contracts tab for ?tab=contracts", () => {
+  renderAt("/admin/bids?tab=contracts&contract=c1");
+  expect(screen.getByTestId("contracts")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Contracts" })).toHaveAttribute("aria-current", "page");
 });

@@ -17,6 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -51,7 +52,7 @@ function quoteAmountLabel(quote) {
   if (!quote) return null;
   const total = formatUsd(quote.total);
   if (quote.coveredByCredit) {
-    return `Account credit covers the invoice — card charge ${total}`;
+    return `Account credit covers the invoice, card charge ${total}`;
   }
   const surcharge = Number(quote.surcharge || 0);
   if (surcharge > 0) {
@@ -162,7 +163,7 @@ export default function MobileCardOnFileSheet({
       },
     })
       .then((r) =>
-        r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)),
+        r.ok ? r.json() : Promise.reject(new Error(requestReason("", r.status))),
       )
       .then((d) => {
         // A technician charges saved cards only (owner 2026-11-04, D4 A:
@@ -231,7 +232,7 @@ export default function MobileCardOnFileSheet({
         // Number(null) / Number("") coerce to 0, which would slip a null
         // expectedTotal past the server's `!= null` guard.
         if (typeof quote.total !== "number" || !Number.isFinite(quote.total)) {
-          throw new Error("Could not price this charge — no total was quoted");
+          throw new Error("Could not price this charge. No total was quoted");
         }
         setQuotes((prev) => ({ ...prev, [card.id]: quote }));
 

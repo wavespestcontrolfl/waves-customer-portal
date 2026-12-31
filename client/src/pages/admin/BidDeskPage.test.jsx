@@ -410,7 +410,7 @@ it("confirms a date as read and saves a decision with a note", async () => {
     .mockImplementationOnce(() => reply({ ok: true, bid: bid({ due_confirmed: true, status: "no_bid", decision_note: "Out of area" }) }));
   route({ "GET /admin/bid-desk/": () => reply({ bids: LIST }), "GET /admin/bid-desk/b1": () => reply(detail), "PATCH /admin/bid-desk/b1": patch });
   renderPage("/?bid=b1");
-  fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Confirm date" }));
   await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
   expect(patch.mock.calls[0][0].body).toEqual({ confirm_due: true, expected_updated_at: detail.bid.updated_at });
   fireEvent.change(screen.getByLabelText("Decision"), { target: { value: "no_bid" } });
@@ -601,7 +601,7 @@ it("keeps a typed due date when Confirm date as read conflicts with a 409 reload
   });
   renderPage("/?bid=b1");
   fireEvent.change(await screen.findByLabelText("Due date (Eastern time)"), { target: { value: "2026-10-31T11:30" } });
-  fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm date" }));
   expect(await screen.findByText(/Stored due date is now.*your typed date is kept below/i)).toBeInTheDocument();
   expect(screen.getByLabelText("Due date (Eastern time)")).toHaveValue("2026-10-31T11:30");
 });
@@ -679,6 +679,16 @@ it("on a phone lists the name, the trade, the buyer and the due date, and names 
   expect(await screen.findByLabelText("Due date (Eastern time)")).toBeInTheDocument();
 });
 
+it.each([["bid", "2026-10-21T03:59:00.000Z", false], ["bid", null, true], ["new", "2026-10-21T03:59:00.000Z", true]])("a %s bid with an unconfirmed due date of %s: the no-reminders line shows is %s", async (status, due_at, shown) => {
+  route({
+    "GET /admin/bid-desk/": () => reply({ bids: [bid({ status, due_at })] }),
+    "GET /admin/bid-desk/b1": () => reply({ bid: bid({ status, due_at }), emails: [] }),
+  });
+  renderPage("/?bid=b1");
+  await screen.findByLabelText("Due date (Eastern time)");
+  expect(Boolean(screen.queryByText("No reminders until the due date is confirmed."))).toBe(shown);
+});
+
 it("prompts before closing a bid when submission confirmation has unsaved edits", async () => {
   route({
     "GET /admin/bid-desk/": () => reply({ bids: LIST }),
@@ -745,7 +755,7 @@ it("updates packet readiness after a bid save returns refreshed readiness", asyn
   });
   renderPage("/?bid=b1");
   expect(await screen.findByText("Action needed")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm date" }));
   expect(await screen.findByText("Ready to submit")).toBeInTheDocument();
 });
 

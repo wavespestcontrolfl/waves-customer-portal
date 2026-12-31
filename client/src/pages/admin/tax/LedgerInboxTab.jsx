@@ -7,7 +7,8 @@ import {
   Button,
   Card,
   CardBody,
-  Checkbox,
+  Switch,
+  SwitchRow,
   Field,
   Input,
   Select,
@@ -19,6 +20,8 @@ import {
   TD,
 } from "../../../components/ui";
 import { formatETDateOnly } from "../../../lib/timezone";
+import { midSentence, requestReason } from "../../../lib/requestReason";
+import { EditRule } from "./TaxRecordDialogs";
 
 // Tax ledger Inbox: bank rows the rules could not settle on their own.
 // Built on the shared V2 primitives (same surface as the rest of the Tax
@@ -30,6 +33,7 @@ const PAGE = 50;
 const KINDS = ["expense", "personal", "transfer", "income", "review"];
 // The word the owner reads for each kind and decision: the same words as the answer buttons.
 const KIND_LABEL = { expense: "Business", personal: "Personal", transfer: "Transfer", income: "Income", review: "Review", later: "Later", recorded: "Recorded" };
+const KIND_CHOICES = KINDS.map((k) => ({ value: k, label: KIND_LABEL[k] }));
 const VIEWS = [["open", "Open"], ["later", "Later"], ["income", "Income"]];
 const EMPTY = { open: "Nothing to review.", later: "Nothing set aside for later.", income: "No receipts outside the processor." };
 
@@ -49,7 +53,7 @@ function adminFetch(path, options = {}) {
       } catch {
         /* non-JSON error body */
       }
-      throw new Error(detail || `HTTP ${r.status}`);
+      throw new Error(requestReason(detail, r.status, options.method));
     }
     return r.json();
   });
@@ -199,12 +203,11 @@ function InboxRow({ row, categories, busy, error, onAct, view = "open" }) {
           />
         )}
         <ShelfActions row={row} view={view} always={always} busy={held} onAct={act} />
-        <Checkbox
-          id={`always-${row.id}`}
+        <SwitchRow
           label="Always treat this payee this way (not for Later or Recorded)"
           checked={always}
           disabled={held}
-          onChange={(e) => setAlways(e.target.checked)}
+          onChange={setAlways}
         />
         {error && <ActionFeedback error>{error}</ActionFeedback>}
       </CardBody>
@@ -212,7 +215,7 @@ function InboxRow({ row, categories, busy, error, onAct, view = "open" }) {
   );
 }
 
-function RulesTable({ rules, busy, onToggle }) {
+function RulesTable({ rules, busy, onToggle, categories, onSaved }) {
   if (rules.length === 0) return null;
   return (
     <Table layout="records">
@@ -224,6 +227,7 @@ function RulesTable({ rules, busy, onToggle }) {
           <TH>Priority</TH>
           <TH>Hits</TH>
           <TH>On</TH>
+          <TH><span className="sr-only">Edit</span></TH>
         </TR>
       </THead>
       <TBody>
@@ -238,14 +242,14 @@ function RulesTable({ rules, busy, onToggle }) {
             <TD data-label="Priority">{r.priority}</TD>
             <TD data-label="Hits">{r.hits ?? 0}</TD>
             <TD data-label="On">
-              <Checkbox data-swipe-free
-                role="switch"
+              <Switch data-swipe-free
                 aria-label={`Enable rule ${r.pattern}`}
                 checked={!!r.enabled}
                 disabled={busy}
                 onChange={() => onToggle(r)}
               />
             </TD>
+            <TD><EditRule rule={r} disabled={busy} kinds={KIND_CHOICES} categories={categories} onSaved={onSaved} /></TD>
           </TR>
         ))}
       </TBody>
@@ -307,7 +311,7 @@ function RulesPanel({ categories }) {
   return (
     <Card>
       <CardBody className="flex flex-col gap-3 min-w-0">
-        <RulesTable rules={rules} busy={busy} onToggle={toggle} />
+        <RulesTable rules={rules} busy={busy} onToggle={toggle} categories={categories} onSaved={load} />
         <form onSubmit={add} className="flex flex-col gap-2">
           <strong>Add rule</strong>
           <Field label="Pattern" help="The pattern is a case-insensitive regular expression matched against the bank description.">
@@ -393,7 +397,7 @@ function InboxNotices({ status, view, notice, loadError, categoryError, onRetryC
       {notice && <div className="text-sm text-ink-secondary">{notice}</div>}
       {categoryError && (
         <ActionFeedback error onRetry={onRetryCategories}>
-          Categories did not load ({categoryError}); Business needs them.
+          Categories did not load ({midSentence(categoryError)}); Business needs them.
         </ActionFeedback>
       )}
       {loadError && <ActionFeedback error>{loadError}</ActionFeedback>}

@@ -25,6 +25,7 @@ const logger = require('../logger');
 const { DAY_OPEN, DAY_CLOSE } = require('../auto-dispatch/candidate-slots');
 const { etDateString, addETDays, parseETDateTime } = require('../../utils/datetime-et');
 const { fetchFailureReason, retryDroppedConnection } = require('../../utils/fetch-failure');
+const { patientFetch } = require('../../utils/patient-fetch');
 
 const MEASURABLE_IN = 0.01;
 const FETCH_MS = 8000;
@@ -116,7 +117,7 @@ function paced(task, { now = Date.now, sleep = wait, paceMs = PACE_MS } = {}) {
  * read this run", never "no rain" and never a reason to give up on a score. An object (even one with missing hours) is a
  * successful read. Kept 10 minutes; a failure is never kept.
  */
-function fetchHourlyObs(day, { fetchFn = fetch, timeoutMs = FETCH_MS, now = Date.now, sleep, paceMs, includeSpeci = false } = {}) {
+function fetchHourlyObs(day, { fetchFn = patientFetch, timeoutMs = FETCH_MS, now = Date.now, sleep, paceMs, includeSpeci = false } = {}) {
   const cacheKey = includeSpeci ? `${day}:speci` : day;
   const hit = cache.get(cacheKey);
   if (hit && now() - hit.at < CACHE_MS) return hit.promise;

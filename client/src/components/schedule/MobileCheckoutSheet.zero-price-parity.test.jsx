@@ -80,7 +80,7 @@ describe('MobileCheckoutSheet — estimatedPrice: 0 under the removed per_applic
   it('previews no charge — never the acceptance fee — with no extras added', () => {
     render(<MobileCheckoutSheet service={ZERO_PRICE_FEE_FALLBACK_SERVICE} onClose={() => {}} />);
     expect(screen.queryByRole('button', { name: 'Charge $97.20' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'No charge — complete from job' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'No charge. Complete from job' })).toBeDisabled();
   });
 
   // Codex pre-push P1 (round 13): a checkout extra is NOT chargeable on its
@@ -91,7 +91,7 @@ describe('MobileCheckoutSheet — estimatedPrice: 0 under the removed per_applic
     render(<MobileCheckoutSheet service={ZERO_PRICE_FEE_FALLBACK_SERVICE} onClose={() => {}} />);
     expect(screen.queryByRole('button', { name: 'Add Service' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add Item or Discount' })).not.toBeInTheDocument();
-    expect(screen.getByText('This visit bills its application fee at completion — add extras there, or set a price on this visit first.')).toBeInTheDocument();
+    expect(screen.getByText('This visit bills its application fee at completion. Add extras there, or set a price on this visit first.')).toBeInTheDocument();
   });
 });
 
@@ -120,7 +120,7 @@ describe('MobileCheckoutSheet — a payer-billed prediction never offers to coll
   it('disables Charge for an unpriced payer prediction, never offering the predicted fee', () => {
     render(<MobileCheckoutSheet service={PAYER_PREDICTION_SERVICE} onClose={() => {}} />);
     expect(screen.queryByRole('button', { name: /^Charge \$97\.20$/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'No charge — complete from job' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'No charge. Complete from job' })).toBeDisabled();
   });
 
   it('disables Charge via the resolved billedToPayer stamp alone, even with an invoice-kind prediction', () => {
@@ -132,6 +132,6 @@ describe('MobileCheckoutSheet — a payer-billed prediction never offers to coll
       />,
     );
     expect(screen.queryByRole('button', { name: /^Charge \$97\.20$/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'No charge — complete from job' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'No charge. Complete from job' })).toBeDisabled();
   });
 });

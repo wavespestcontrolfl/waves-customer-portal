@@ -952,7 +952,7 @@ async function textBackIfMissed(callSid) {
     if (!row) return { outcome: 'skipped', reason: 'not_found' };
     return await attemptForRow(row, Date.now());
   } catch (err) {
-    logger.warn(`[missed-call-text-back] failed for call ${String(callSid).slice(-6)}: ${err.message}`);
+    logger.warn(`[missed-call-text-back] failed for call ${String(callSid).slice(-6)}: ${err.code || err.name}`);
     return { outcome: 'error' };
   }
 }
@@ -1022,7 +1022,7 @@ async function sweepMissedCallTextBacks({ limit = 50 } = {}) {
         const result = await attemptForRow(r, Date.now());
         if (result.outcome === 'sent') sent += 1;
       } catch (err) {
-        logger.warn(`[missed-call-text-back] sweep attempt failed for call ${String(r.twilio_call_sid || r.id).slice(-6)}: ${err.message}`);
+        logger.warn(`[missed-call-text-back] sweep attempt failed for call ${String(r.twilio_call_sid || r.id).slice(-6)}: ${err.code || err.name}`);
       }
       if (offered === limit) return { sent, offered };
     }

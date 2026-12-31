@@ -84,7 +84,7 @@ async function readPickedPhotos(files, currentCount) {
 }
 
 function UnavailableBriefDisplay({ brief, canRetake, onRetake }) {
-  const note = brief.summary || 'Photo AI could not analyze these photos — inspect the turf by hand before mixing.';
+  const note = brief.summary || 'Photo AI could not analyze these photos. Inspect the turf by hand before mixing.';
   return (
     <div data-testid="lawn-prespray-photo-unavailable" style={S.card}>
       <div style={S.hdr}>
@@ -128,7 +128,7 @@ function PhotoBriefDisplay({ brief, canRetake, onRetake }) {
       )}
       {signals.map((sig) => (
         <p key={sig.code || sig.label} data-testid={sig.code ? `lawn-prespray-signal-${sig.code}` : 'lawn-prespray-signal'} style={{ ...S.row, paddingLeft: 10, borderLeft: `3px solid ${sig.severity === 'warn' ? DARK.amber : DARK.border}` }}>
-          <strong>{sig.label}</strong>{sig.evidence ? ` — ${sig.evidence}` : ''}
+          <strong>{sig.label}</strong>{sig.evidence ? `: ${sig.evidence}` : ''}
         </p>
       ))}
       {findings.length > 0 && findings.map((f, idx) => (

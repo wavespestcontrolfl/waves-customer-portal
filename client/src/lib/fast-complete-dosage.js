@@ -220,7 +220,7 @@ function outsideSprayPatch(row, feet, band) {
   const amountUnit = row.amountUnit === 'tsp' ? 'tsp' : 'fl_oz';
   const perGal = mixedFlOz(row) || sized.perGal;
   return {
-    totalAmount: formatMixAmountForUnit(perGal === sized.perGal ? sized.flOz : flOzIn(perGal, sized.gallons), amountUnit), amountUnit, plannedGallons: sized.gallons, sprayedGallons: '', gallonsOther: false,
+    totalAmount: formatMixAmountForUnit(perGal === sized.perGal ? sized.flOz : flOzIn(perGal, sized.gallons), amountUnit), amountUnit, plannedGallons: sized.gallons, sprayedGallons: '', gallonsOther: false, workedGallons: null, ownMix: false,
     mixRate: String(perGal), rateInput: String(perGal), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true,
   };
 }
@@ -284,6 +284,8 @@ export function pestTankPatches(rows, feet, band = null) {
       plannedGallons: spec.isTaurus ? tanks.taurusGal : tanks.crosscheckGal,
       sprayedGallons: '',
       gallonsOther: false,
+      workedGallons: null,
+      ownMix: false,
       ...((spec.isTaurus || spec.isCrosscheck) && { mixRate: String(each), rateInput: String(each), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true }),
     };
   }
@@ -317,6 +319,8 @@ export function pestGallonsPatches(rows, tank, change) {
       amountUnit,
       amountPicked,
       amountTyped: false,
+      amountFilled: '',
+      workedGallons: null,
       ...(!typedRate && spec.key !== 'surfactant' && { rateInput: String(perGallon), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true }),
     };
   }

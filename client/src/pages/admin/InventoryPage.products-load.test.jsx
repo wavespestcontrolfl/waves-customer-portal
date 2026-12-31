@@ -31,7 +31,7 @@ describe('InventoryPage ProductsTab load failure', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<ProductsTab showToast={vi.fn()} />);
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent(/Failed to load products: HTTP 500/);
+    expect(alert).toHaveTextContent(/Failed to load products: The server had a problem. Try again./);
     expect(screen.queryByText('Loading products...')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(productsCalls).toBe(2));

@@ -12,9 +12,13 @@ function quotedAmount(value) {
   return money.format(Number(value));
 }
 
+const officeHref = (id) => `/admin/estimates?estimateId=${encodeURIComponent(id)}`;
+// A technician opens an estimate on their own estimate screen, never in the office's list.
+export const technicianHref = (id) => `/admin/walkup-estimate/estimate-${encodeURIComponent(id)}`;
+
 // These are the stored quote totals already returned by the customer endpoint.
-// Do not reprice a historical estimate from the customer's current plan.
-export default function Customer360Estimates({ estimates }) {
+// Do not reprice a historical estimate from the customer's current plan. `hrefFor` null: a reader who may not open one.
+export default function Customer360Estimates({ estimates, hrefFor = officeHref }) {
   const [search, setSearch] = useState("");
   const query = search.trim().toLowerCase();
   const matches = estimates.filter((estimate) => [estimate.id, estimate.estimate_slug, estimate.service_interest, estimate.status].join(" ").toLowerCase().includes(query));
@@ -29,7 +33,9 @@ export default function Customer360Estimates({ estimates }) {
       {matches.map((estimate) => <Card key={estimate.id} className="c360-estimate-card">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <AdminLink className="c360-estimate-reference u-focus-ring" href={`/admin/estimates?estimateId=${encodeURIComponent(estimate.id)}`}>#{estimate.estimate_slug || estimate.id.slice(0, 8)}<ArrowUpRight size={17} aria-hidden="true" /></AdminLink>
+            {hrefFor
+              ? <AdminLink className="c360-estimate-reference u-focus-ring" href={hrefFor(estimate.id)}>#{estimate.estimate_slug || estimate.id.slice(0, 8)}<ArrowUpRight size={17} aria-hidden="true" /></AdminLink>
+              : <span className="text-16 font-medium">#{estimate.estimate_slug || estimate.id.slice(0, 8)}</span>}
             <p className="mt-2 text-14 text-ink-secondary">{estimate.service_interest || "Estimate"}</p>
           </div>
           <Badge className="!h-auto !min-h-6 !py-1 normal-case"><span className="inline-block first-letter:uppercase">{estimate.status || "Unknown status"}</span>{estimate.archived_at && " · Archived"}</Badge>
@@ -37,7 +43,7 @@ export default function Customer360Estimates({ estimates }) {
         <dl className="c360-estimate-totals">
           <div><dt>Quoted monthly</dt><dd>{quotedAmount(estimate.monthly_total)}</dd></div>
           <div><dt>Quoted annual recurring</dt><dd>{quotedAmount(estimate.annual_total)}</dd></div>
-          <div><dt>Quoted one-time</dt><dd>{quotedAmount(estimate.onetime_total)}</dd></div>
+          <div><dt>Quoted one-time</dt><dd>{estimate.oneTimePriceHeld ? "Not shown here" : quotedAmount(estimate.onetime_total)}</dd></div>
         </dl>
         <div className="c360-estimate-applications">
           <h3 className="text-16 font-semibold mb-2">Per application</h3>
@@ -52,7 +58,7 @@ export default function Customer360Estimates({ estimates }) {
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 text-14 text-ink-secondary">
           <span>{estimate.created_at ? formatETDate(estimate.created_at, { month: "short", day: "numeric", year: "numeric" }) : "No creation date"}</span>
-          <AdminLink className={buttonStyles({ variant: "primary", density: "comfortable", className: "w-full sm:w-auto" })} href={`/admin/estimates?estimateId=${encodeURIComponent(estimate.id)}`}>Open estimate<ArrowUpRight size={15} aria-hidden="true" /></AdminLink>
+          {hrefFor && <AdminLink className={buttonStyles({ variant: "primary", density: "comfortable", className: "w-full sm:w-auto" })} href={hrefFor(estimate.id)}>Open estimate<ArrowUpRight size={15} aria-hidden="true" /></AdminLink>}
         </div>
       </Card>)}
       {matches.length === 0 && <Card className="p-4 text-14 text-ink-secondary">{query ? "No matching estimates." : "No estimates linked to this customer."}</Card>}

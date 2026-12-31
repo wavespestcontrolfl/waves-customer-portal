@@ -94,13 +94,11 @@ function purchaseGateOn(key) {
   return ['1', 'true', 'on'].includes(String(process.env[PURCHASE_GATED_ROWS[key]] || '').toLowerCase());
 }
 
-// The grass tracks the RECURRING lawn program range sweeps: with GATE_LAWN_V13 on there is no bahia
-// program, so the range no longer prices one. A bermuda or zoysia plan reads the St. Augustine market rows (one lawn price
+// The grass tracks the RECURRING lawn program range sweeps: every track. A bermuda, zoysia or bahia plan reads the St. Augustine market rows (one lawn price
 // lane, owner 2026-11-26) but keeps its own cost, so an armed cost floor can still lift it above them: every track is swept.
 // The one-time rows are one price for every grass (their anchor never takes the floor) and sweep no track.
 function recurringLawnTracks() {
-  const { bahiaHasNoProgram } = require('../lawn-program');
-  return Object.keys(constants.LAWN_BRACKETS).filter((track) => !bahiaHasNoProgram(track));
+  return Object.keys(constants.LAWN_BRACKETS);
 }
 
 // Every price in the WDO size table (all tiers, all construction columns).

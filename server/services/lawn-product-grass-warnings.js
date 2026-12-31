@@ -31,6 +31,9 @@ async function profileAppliesToProperty(knex, customerId, propertyId, strict = f
 
 const KNOWN_GRASS_TYPES = new Set(['st_augustine', 'bermuda', 'zoysia', 'bahia']);
 
+// What to use instead on a lawn that is Bahia. Left out for a patch of it in another lawn: Three-Way is not for St. Augustine.
+const ON_BAHIA_USE = ' Use Three-Way for broadleaf weeds, Certainty for sedge.';
+
 const PRODUCT_GRASS_RULES = Object.freeze([
   Object.freeze({
     key: 'celsius_wg',
@@ -38,9 +41,9 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     pattern: '\\bcelsius\\b',
     restrictOn: Object.freeze(['bahia', 'carpetgrass']),
     cautionOn: Object.freeze([]),
-    restrictedMessage: 'Celsius WG: NOT labeled for Bahiagrass. Do not spray on Bahia.',
+    restrictedMessage: `Celsius WG: NOT labeled for Bahiagrass. Do not spray on Bahia.${ON_BAHIA_USE}`,
     restrictedByGrass: Object.freeze({
-      bahia: 'Celsius WG: NOT labeled for Bahiagrass. Do not spray on Bahia.',
+      bahia: `Celsius WG: NOT labeled for Bahiagrass. Do not spray on Bahia.${ON_BAHIA_USE}`,
       carpetgrass: 'Celsius WG kills carpetgrass. Do not spray on carpetgrass patches.',
     }),
     cautionMessage: '',
@@ -53,7 +56,7 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     restrictOn: Object.freeze([]),
     cautionOn: Object.freeze(['bahia']),
     restrictedMessage: '',
-    cautionMessage: 'Certainty on Bahiagrass (Waves policy): labeled for warm-season turf, but Bahia has no v13 weed program — never tank-mix with Celsius WG on Bahia and verify spot label rate.',
+    cautionMessage: 'Certainty on Bahiagrass (Waves policy): labeled for warm-season turf — never tank-mix with Celsius WG on Bahia and verify spot label rate.',
     unknownGrassMessage: 'Check grass first: on Bahiagrass, Certainty must NOT be tank-mixed with Celsius WG (Waves policy).',
   }),
   Object.freeze({
@@ -62,9 +65,9 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     pattern: '\\bblindside\\b',
     restrictOn: Object.freeze(['bahia', 'carpetgrass']),
     cautionOn: Object.freeze([]),
-    restrictedMessage: 'Blindside: NOT labeled for Bahiagrass (severe turf injury). Do not use on Bahia.',
+    restrictedMessage: `Blindside: NOT labeled for Bahiagrass (severe turf injury). Do not use on Bahia.${ON_BAHIA_USE}`,
     restrictedByGrass: Object.freeze({
-      bahia: 'Blindside: NOT labeled for Bahiagrass (severe turf injury). Do not use on Bahia.',
+      bahia: `Blindside: NOT labeled for Bahiagrass (severe turf injury). Do not use on Bahia.${ON_BAHIA_USE}`,
       carpetgrass: 'Blindside: NOT labeled for carpetgrass (severe turf injury). Do not spray on carpetgrass patches.',
     }),
     cautionMessage: '',
@@ -118,9 +121,9 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     pattern: '\\brecognition\\b',
     restrictOn: Object.freeze(['bahia', 'carpetgrass']),
     cautionOn: Object.freeze(['st_augustine', 'bermuda', 'zoysia']),
-    restrictedMessage: 'Recognition: NOT labeled for Bahiagrass (not in labeled warm-season turf or Waves Bahia program). Do not use on Bahia.',
+    restrictedMessage: 'Recognition: NOT labeled for Bahiagrass (not in its labeled warm-season turf). Do not use on Bahia.',
     restrictedByGrass: Object.freeze({
-      bahia: 'Recognition: NOT labeled for Bahiagrass (not in labeled warm-season turf or Waves Bahia program). Do not use on Bahia.',
+      bahia: 'Recognition: NOT labeled for Bahiagrass (not in its labeled warm-season turf). Do not use on Bahia.',
       carpetgrass: 'Recognition: NOT labeled for carpetgrass. Do not spray on carpetgrass patches.',
     }),
     cautionByGrass: Object.freeze({
@@ -389,7 +392,7 @@ function resolveRuleForGrass(rule, { grassType = null, otherGrasses = [], cultiv
   const pushUnique = (msg) => { if (msg && !messages.includes(msg)) messages.push(msg); };
   pushUnique(known ? confirmedVarietyMessage(rule, known, cultivar) || messageForGrass(rule, known) : rule.unknownGrassMessage);
   for (const patch of patchGrassesOf(known, otherGrasses)) {
-    pushUnique(messageForGrass(rule, patch));
+    pushUnique(messageForGrass(rule, patch).replace(ON_BAHIA_USE, ''));
   }
   if (rule.bermudaPatchMessage && Array.isArray(otherGrasses) && otherGrasses.includes('bermudagrass') && known !== 'bermuda') {
     pushUnique(rule.bermudaPatchMessage);
@@ -510,6 +513,12 @@ async function loadSecondaryPropertyGrass(customerId, verifiedPropertyId, knex) 
   return row?.lawn_type ? buildResolvedProfile(null, row.lawn_type) : { grassType: null, otherGrasses: [] };
 }
 
+// The older lawn text of the customer's own home: the property's own, then the customer's.
+async function homeLawnText(customerId, propertyId, knex) {
+  const home = propertyId ? await knex('customer_properties').where({ id: propertyId, customer_id: customerId }).first('lawn_type') : null;
+  return home?.lawn_type || (await knex('customers').where({ id: customerId }).first('lawn_type'))?.lawn_type || null;
+}
+
 async function readVisitGrassProfile(svc, knex, strict) {
   const { matched, verifiedPropertyId } = await resolveVerifiedProfilePropertyId(svc, knex);
   if (!matched) return { grassType: null, otherGrasses: [] };
@@ -519,10 +528,7 @@ async function readVisitGrassProfile(svc, knex, strict) {
   const found = await require('./customer-pricing-ai').loadTurfProfile(knex, svc.customer_id, { strict: true });
   const profile = normalizeProfileObject(found);
   const hasProfileGrass = Boolean(normalizeGrassType(profile?.grass_type) || normalizeGrassType(profile?.track_key));
-  const legacyRow = hasProfileGrass || typeof knex !== 'function'
-    ? null
-    : await knex('customers').where({ id: svc.customer_id }).first('lawn_type');
-  return buildResolvedProfile(profile, legacyRow?.lawn_type || null);
+  return buildResolvedProfile(profile, hasProfileGrass || typeof knex !== 'function' ? null : await homeLawnText(svc.customer_id, verifiedPropertyId, knex));
 }
 
 // `strict`: a read that failed throws, so it is not taken for a lawn with no grass on file.

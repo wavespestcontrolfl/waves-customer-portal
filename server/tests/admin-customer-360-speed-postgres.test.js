@@ -239,7 +239,7 @@ postgres('Customer 360 speed loader golden parity and query reduction (PostgreSQ
     expect(techRes.statusCode).toBe(200);
     expect(queryHits.tables.property_nutrient_ledger).toBe(1);
     for (const forbidden of [
-      'customer_tags', 'customer_interactions', 'estimates', 'sms_log', 'payment_method_consents', 'customer_contracts',
+      'customer_tags', 'customer_interactions', 'sms_log', 'payment_method_consents', 'customer_contracts',
       'notification_prefs', 'referral_promoters', 'customer_discounts',
       'customer_health_scores',
     ]) {
@@ -247,9 +247,13 @@ postgres('Customer 360 speed loader golden parity and query reduction (PostgreSQ
     }
 
     const expectedTech = techSafe360Payload(adminRes.payload, { technicianId: techA });
-    const { invoices, payments, billingSummary, annualPrepayTerms, prepaidPlans, bookFor, ...rest } = techRes.payload;
+    const { invoices, payments, billingSummary, annualPrepayTerms, prepaidPlans, bookFor, cards, estimates, canOpenEstimates, ...rest } = techRes.payload;
     expect(bookFor).toBeNull(); // the office added this customer
-    expect(rest).toEqual(expectedTech);
+    expect({ cards, estimates, canOpenEstimates }).toEqual({
+      cards: [{ method_type: 'card', card_brand: 'visa', last_four: '4242', exp_month: '12', exp_year: '2045', is_default: true }],
+      estimates: [], canOpenEstimates: false,
+    });
+    expect(rest).toEqual({ ...expectedTech, customer: { ...expectedTech.customer, payerName: null } });
     for (const key of TECH_360_STRIPPED_KEYS) expect(rest).not.toHaveProperty(key);
     expect(rest.customer).toMatchObject({ monthlyRate: 129, billingMode: 'monthly_membership' });
     expect(billingSummary).toEqual(adminRes.payload.billingSummary);

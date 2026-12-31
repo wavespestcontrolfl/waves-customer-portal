@@ -5,7 +5,7 @@ const postgres = SKIP ? describe.skip : describe;
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const { randomUUID } = require('node:crypto');
-const { WEEKLY_CHECKS } = require('../services/number-records');
+const { DAILY_CHECKS, WEEKLY_CHECKS } = require('../services/number-records');
 
 jest.setTimeout(60000);
 const NOW = new Date('2003-12-22T10:30:00Z');
@@ -30,6 +30,7 @@ postgres('records looked at once a week (live Postgres)', () => {
   afterEach(() => trx.rollback());
 
   const check = (key) => WEEKLY_CHECKS.find(([name]) => name === key)[2](trx, NOW);
+  const daily = (key, now = NOW) => DAILY_CHECKS.find(([name]) => name === key)[2](trx, now);
   const visit = async (scheduled_date, fields = {}, revenue = null) => {
     const [id, service_type] = [randomUUID(), fields.service_type || 'Quarterly Pest Control Service'];
     await trx('scheduled_services').insert({ id, customer_id, scheduled_date, service_type, status: 'completed', ...fields });
@@ -53,7 +54,7 @@ postgres('records looked at once a week (live Postgres)', () => {
     await visit('2003-12-01', { annual_prepay_term_id: await paidYear() }, 0);
     await visit('2003-12-01', { estimated_price: 80 }, 80);
     await trx('visit_billing_dispositions').insert({ scheduled_service_id: await visit('2003-12-01', { estimated_price: 80 }, 0), disposition: 'intentionally_free' });
-    expect(await check('number_free')).toEqual({ off: false, line: 'Visits at $0, 90 days: each one has a reason.' });
+    expect(await check('number_free')).toEqual({ off: false, rows: [], line: 'Visits at $0, 90 days: each one has a reason.' });
     await visit('2003-12-02', { estimated_price: 80 }, 0);
     await visit('2003-12-03', {}, 0);
     expect((await check('number_free')).line).toBe('Visits at $0, 90 days: 1 with a price on the visit but $0 in the job costs (Sample Customer); 1 with no price and no reason (Sample Customer).');
@@ -73,7 +74,36 @@ postgres('records looked at once a week (live Postgres)', () => {
     await use({ quantity_applied: 4, quantity_unit: 'fl_oz' });
     await use({ quantity_applied: 4, quantity_unit: 'fl_oz', retracted_at: NOW });
     await use({ product_id: null, product_name_snapshot: 'Old Spray', quantity_applied: 4, quantity_unit: 'fl_oz' });
-    expect(await check('number_rates')).toEqual({ off: true, line: 'Treatment records, 7 days: 2 of 4 products logged with no rate (Old Spray, Sample Spray).' });
+    expect(await check('number_rates')).toMatchObject({ off: true, rows: [{ kind: 'no_rate', table: 'property_application_history' }, { kind: 'no_rate' }], line: 'Treatment records, 7 days: 2 of 4 products logged with no rate (Old Spray, Sample Spray).' });
+  });
+
+  test('treatment records, daily: yesterday\'s visits and yesterday\'s late close-outs, each named on one day only', async () => {
+    const product_id = randomUUID();
+    await trx('products_catalog').insert({ id: product_id, name: 'Sample Spray', category: 'insecticide' });
+    const use = async (application_date, created_at, fields = {}) => {
+      const service_record_id = randomUUID();
+      await trx('service_records').insert({ id: service_record_id, customer_id, service_date: application_date, service_type: 'Quarterly Pest Control Service', status: 'completed' });
+      await trx('property_application_history').insert({ customer_id, service_record_id, product_id, application_date, created_at, quantity_applied: 4, quantity_unit: 'fl_oz', ...fields });
+    };
+    await use('2003-12-20', '2003-12-20T18:00:00Z'); // two days ago
+    await use('2003-12-21', '2003-12-21T18:00:00Z', { application_rate: 0.5, rate_unit: 'fl_oz' });
+    for (const application_method of ['bait_placement', 'station_check', 'station_placement']) await use('2003-12-21', '2003-12-21T18:00:00Z', { application_method });
+    expect(await daily('number_rates')).toEqual({ off: false, rows: [], line: 'Treatment records, yesterday: all 1 products have a rate.' });
+    await use('2003-12-21', '2003-12-21T18:00:00Z', { application_method: 'spot_treatment' });
+    await use('2003-12-02', '2003-12-22T03:00:00Z'); // closed out late, still yesterday evening here
+    await use('2003-12-21', '2003-12-22T08:00:00Z'); // saved this morning: tomorrow's to name
+    expect((await daily('number_rates')).line).toBe('Treatment records, yesterday: 2 of 3 products logged with no rate (Sample Spray).');
+    expect((await daily('number_rates', new Date('2003-12-23T10:30:00Z'))).line).toBe('Treatment records, yesterday: 1 of 1 products logged with no rate (Sample Spray).');
+    expect((await check('number_rates')).line).toBe('Treatment records, 7 days: 4 of 5 products logged with no rate (Sample Spray).');
+  });
+
+  test('sales tax, daily: only the bills made yesterday', async () => {
+    await trx('customers').where({ id: customer_id }).update({ property_type: 'commercial' });
+    await bill({ service_type: 'Quarterly Pest Control Service' }); // Dec 10
+    expect(await daily('number_tax')).toEqual({ off: false, rows: [], line: 'Sales tax, yesterday: all 0 bills have a property type, and the commercial ones their tax.' });
+    const id = await bill({ service_type: 'Quarterly Pest Control Service', created_at: '2003-12-22T03:00:00Z' });
+    expect(await daily('number_tax')).toEqual({ off: true, rows: [{ kind: 'no_tax', table: 'invoices', id }], line: 'Sales tax, yesterday: 1 bill for a commercial property with no tax, about $7 (Sample Customer).' });
+    expect((await daily('number_tax', new Date('2003-12-23T10:30:00Z'))).off).toBe(false);
   });
 
   test('prepaid plans: the first visit counts without a link, and the year booked on it beside the shares is named', async () => {
@@ -82,7 +112,7 @@ postgres('records looked at once a week (live Postgres)', () => {
     await visit('2003-09-01', { annual_prepay_term_id }, 100);
     await visit('2003-12-01', { annual_prepay_term_id }, 100);
     const last = await visit('2004-03-01', { annual_prepay_term_id, status: 'pending' });
-    expect(await check('number_prepaid')).toEqual({ off: false, line: 'Prepaid plans: all 1 match the visits sold and paid.' });
+    expect(await check('number_prepaid')).toEqual({ off: false, rows: [], line: 'Prepaid plans: all 1 match the visits sold and paid.' });
     await trx('job_costs').where({ scheduled_service_id: first }).update({ revenue: 400 });
     await trx('scheduled_services').where({ id: last }).update({ status: 'cancelled' });
     expect((await check('number_prepaid')).line).toBe("Prepaid plans: 1 with fewer visits done and booked than were sold (Sample Customer); 1 with $300 more in the job costs than their visits' share of the year (Sample Customer).");
@@ -99,6 +129,15 @@ postgres('records looked at once a week (live Postgres)', () => {
     expect((await check('number_prepaid')).line).toBe("Prepaid plans: 1 with $200 more in the job costs than their visits' share of the year (Sample Customer).");
   });
 
+  test('prepaid plans: a visit of the year booked after its last day is still one they get, a cancelled one is not', async () => {
+    const annual_prepay_term_id = await paidYear({ coverage_visit_count: 2 });
+    await visit('2003-07-01', { annual_prepay_term_id }, 200);
+    const late = await visit('2004-06-20', { annual_prepay_term_id, status: 'pending' });
+    expect((await check('number_prepaid')).off).toBe(false);
+    await trx('scheduled_services').where({ id: late }).update({ status: 'cancelled' });
+    expect((await check('number_prepaid')).rows).toEqual([{ kind: 'short', table: 'annual_prepay_terms', id: annual_prepay_term_id }]);
+  });
+
   test('prepaid plans: two homes on the same plan keep their own visits', async () => {
     const homes = [randomUUID(), randomUUID()];
     for (const [i, id] of homes.entries()) await trx('customer_properties').insert({ id, customer_id, address_line1: `${i} Sample St`, city: 'Bradenton', zip: '34201', is_primary: i === 0 });
@@ -107,7 +146,7 @@ postgres('records looked at once a week (live Postgres)', () => {
       await visit('2003-07-01', { property_id }, 200); // the first one often has no link
       await visit('2003-10-01', { property_id, annual_prepay_term_id: plans[i] }, 200);
     }
-    expect(await check('number_prepaid')).toEqual({ off: false, line: 'Prepaid plans: all 2 match the visits sold and paid.' });
+    expect(await check('number_prepaid')).toEqual({ off: false, rows: [], line: 'Prepaid plans: all 2 match the visits sold and paid.' });
   });
 
   test('prepaid plans: an ended year still short is named, and so is unbilled work before the next one', async () => {
@@ -135,7 +174,7 @@ postgres('records looked at once a week (live Postgres)', () => {
     await bill({ scheduled_service_id: await visit('2003-12-10', { property_id: home }) });
     await bill({ scheduled_service_id: await visit('2003-12-10', { property_id, service_type: 'Lawn Care Service' }) });
     await bill({ scheduled_service_id: await visit('2003-12-10', { property_id }), tax_amount: 7 });
-    expect(await check('number_tax')).toEqual({ off: false, line: 'Sales tax, 90 days: all 3 bills have a property type, and the commercial ones their tax.' });
+    expect(await check('number_tax')).toEqual({ off: false, rows: [], line: 'Sales tax, 90 days: all 3 bills have a property type, and the commercial ones their tax.' });
     // Taxed only at a business: the customer's own card has no type, so the property has to say it.
     await bill({ scheduled_service_id: await visit('2003-12-10', { property_id, service_type: 'Monthly Mosquito Control Service' }) });
     await bill();

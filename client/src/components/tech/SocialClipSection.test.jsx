@@ -3,7 +3,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import SocialClipSection from './SocialClipSection';
+import { CaptureButtons } from './VisitCapture';
 
 const PATH = '/admin/social-videos/visits/v1/clip';
 const CLIP = { id: 'c1', url: 'https://storage.test/c1.mov', removable: true };
@@ -11,11 +11,11 @@ const file = new File(['a clip'], 'clip.mov', { type: 'video/quicktime' });
 const refused = (status, message) => Object.assign(new Error(message), { status });
 const pick = (picked = file) => fireEvent.change(screen.getByLabelText('Clip file'), { target: { files: [picked] } });
 const show = async (request) => {
-  const view = render(<SocialClipSection serviceId="v1" request={request} />);
+  const view = render(<CaptureButtons capture={{ enabled: false, visit: { serviceId: 'v1', request } }} />);
   await act(async () => {});
   return view;
 };
-const addButton = () => screen.queryByRole('button', { name: '+ Clip' });
+const addButton = () => screen.queryByRole('button', { name: 'Clip' });
 
 afterEach(cleanup);
 
@@ -71,5 +71,11 @@ describe('the clip on Complete service', () => {
     await act(async () => finish({ clip: CLIP }));
     expect(screen.getByLabelText('Clip')).toBeInTheDocument();
     expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('stands beside Video and Photos', async () => {
+    render(<CaptureButtons capture={{ enabled: true, visit: { serviceId: 'v1', request: async () => ({ clip: null }) } }} />);
+    await act(async () => {});
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Video', 'Photos', 'Clip']);
   });
 });

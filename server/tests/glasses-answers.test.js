@@ -13,8 +13,8 @@ const hear = (tool, data, over, status = 200) => answerAloud(holder, { status, b
 const stopOf = (property, over = {}) => ({ customer: { name: 'Ada Fixture' }, property, todays_service: { service_type: 'Lawn Care', time_window: '13:30:00' }, upcoming_visits: [], ...over });
 const past = (over) => ({ customer: 'Ada Fixture', services: [{ date: '2026-11-30', type: 'Lawn Care', tech: null, notes: null, products: [], ...over }] });
 
-beforeEach(() => { Object.assign(process.env, { GATE_IB_PLATFORM: 'true', GATE_GLASSES_COMMANDS: 'true', GATE_GLASSES_ANSWERS: 'true' }); mockTool.mockReset(); });
-afterAll(() => { for (const gate of ['GATE_IB_PLATFORM', 'GATE_GLASSES_COMMANDS', 'GATE_GLASSES_ANSWERS']) delete process.env[gate]; });
+beforeEach(() => { Object.assign(process.env, { GATE_IB_PLATFORM: 'true', GATE_GLASSES_COMMANDS: 'true', GATE_GLASSES_ANSWERS: 'true' }); delete process.env.GATE_GLASSES_READING; mockTool.mockReset(); });
+afterAll(() => { for (const gate of ['GATE_IB_PLATFORM', 'GATE_GLASSES_COMMANDS', 'GATE_GLASSES_ANSWERS', 'GATE_GLASSES_READING']) delete process.env[gate]; });
 
 test('only three lookups have a sentence, reads all: a new one is a decision, so it is added here too', () => {
   expect(spokenLookups({ spokenBudget: () => {} })).toEqual(['get_my_route', 'get_stop_details', 'get_service_history']);
@@ -104,4 +104,34 @@ test.each([
 });
 test('no report on file is not called "never"', async () => {
   expect(await hear('get_service_history', { customer: 'Ada Fixture', services: [] })).toBeNull();
+});
+
+describe('reading aloud has its own switch', () => {
+  const read = (tool, data, words, before) => answerAloud(holder, { status: 200, body: body(tool, data) }, words, before);
+  const rate = { name: 'Fixture SC', uses: [{ use: 'Ants', rates: [{ rate: '10 g per gallon of water' }] }] };
+  test('off: nothing is said; on: a code-made sentence, also with the stop answers off', async () => {
+    expect(await read('get_product_info', rate, 'rate for ants')).toBeNull();
+    Object.assign(process.env, { GATE_GLASSES_READING: 'true', GATE_GLASSES_ANSWERS: 'false' });
+    expect(await read('get_product_info', rate, 'rate for ants')).toEqual({ outcome: 'answered', asksAloud: false, action: 'get_product_info', say: 'Fixture SC, Ants: 10 grams per gallon of water.', ends: null });
+    expect(await hear('get_stop_details', stopOf(null))).toBeNull();
+    const req = { spokenBudget: () => {} };
+    expect(spokenLookups(req)).toEqual(['get_product_info', 'get_protocol', 'search_knowledge_base']);
+    expect(lookupNote(req)).toContain('get_protocol (the steps or safety rules of a visit)');
+  });
+  test('a question back is marked as one, so his next words answer it', async () => {
+    process.env.GATE_GLASSES_READING = 'true';
+    const two = { ...rate, uses: [...rate.uses, { use: 'Fleas', rates: [{ rate: '20 g per gallon of water' }] }] };
+    expect(await read('get_product_info', two, 'mix rate')).toMatchObject({ outcome: 'answered', asksAloud: true, say: 'Fixture SC has 2 rates. Which one? Ants. Fleas.' });
+    expect(await read('get_product_info', two, 'fleas')).toMatchObject({ asksAloud: false });
+  });
+  test('his earlier words come along', async () => {
+    process.env.GATE_GLASSES_READING = 'true';
+    const uses = ['outside', 'lawn'].map((place) => ({ use: `Ants, ${place}`, rates: [{ rate: '10 g per gallon of water' }] }));
+    expect(await read('get_product_info', { ...rate, uses }, 'outside', ['rate for ants'])).toMatchObject({ say: 'Fixture SC, Ants, outside: 10 grams per gallon of water.' });
+  });
+  test('a staff document and a product nobody found stay on the phone', async () => {
+    process.env.GATE_GLASSES_READING = 'true';
+    expect(await read('search_staff_documents', { results: [{ text: 'Rule' }] }, 'heat rule')).toBeNull();
+    expect(await read('get_product_info', { error: 'Not found' }, 'rate')).toBeNull();
+  });
 });

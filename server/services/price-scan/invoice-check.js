@@ -118,8 +118,9 @@ async function loadSiteOneLines(conn, { now = new Date(), since = yearBefore(now
 
 // When a row's price was read. Its snapshot says so while it still holds the row's price; last_checked_at also moves on a
 // stock check, and stays put when only the price was changed.
-const READ_AT_SQL = `COALESCE(CASE WHEN price_snapshots.price = vendor_pricing.price THEN price_snapshots.captured_at END,
-  vendor_pricing.last_checked_at)`;
+const readAtSql = (row) => `COALESCE(CASE WHEN price_snapshots.price = ${row}.price THEN price_snapshots.captured_at END,
+  ${row}.last_checked_at)`;
+const READ_AT_SQL = readAtSql('vendor_pricing');
 const amountOf = (row) => Number(row.price_amount ?? row.price);
 const itemOf = (row) => `${row.vendor_id}|${row.vendor_sku}`;
 
@@ -394,6 +395,12 @@ function bySizes(lines, keyOf) {
   return [...sizes.values()];
 }
 
+// What we could buy at today, SiteOne's price as last read signed in (find-prices.js, which needs this file first).
+async function loadBuyablePrices(catalog, { conn, now }) {
+  const listed = await require('./find-prices').loadListedPrices(catalog, { conn, now });
+  return new Map([...listed].map(([id, rows]) => [id, rows.filter((row) => !isUnavailable(row))]).filter(([, rows]) => rows.length));
+}
+
 async function loadGenerics(conn) {
   return conn('approved_product_generics')
     .select('product_name', 'product_id', 'generic_name', 'generic_product_id', 'former_name', 'buy_ok', 'active', 'approved_on').orderBy('product_name');
@@ -404,9 +411,10 @@ async function loadGenerics(conn) {
 async function loadItems({ conn = dbModule, now = new Date(), days = DEFAULT_WINDOW_DAYS, scoreVendorRows, eachSize = false } = {}) {
   const score = scoreVendorRows || require('../../routes/admin-inventory').scoreVendorRows;
   const since = new Date(0); // every invoice: the first price paid, and the last one before the savings started
-  const [{ lines: allLines, skipped }, catalog, prices, listingKeys, generics] = await Promise.all([
-    loadSiteOneLines(conn, { now, since }), loadMatchCatalog(conn), loadPrices(conn, now), loadListingKeys(conn, now), loadGenerics(conn),
+  const [{ lines: allLines, skipped }, catalog, listingKeys, generics] = await Promise.all([
+    loadSiteOneLines(conn, { now, since }), loadMatchCatalog(conn), loadListingKeys(conn, now), loadGenerics(conn),
   ]);
+  const prices = await loadBuyablePrices(catalog, { conn, now });
   const byId = new Map(catalog.products.map((p) => [p.id, p]));
   const fromDay = etDateString(addETDays(now, 1 - days));
   const lookup = { catalog, listingKeys, byId, generics };
@@ -470,5 +478,5 @@ async function invoiceSpendByProduct(conn = dbModule, { now = new Date() } = {})
 
 module.exports = {
   runInvoiceCheck, loadItems, itemKey, sizesIn, ouncesIn, isOneContainer, invoiceSpendByProduct, loadSiteOneLines, listingKey,
-  PRICE_MAX_AGE_DAYS, loadPrices, loadGenerics, loadListingKeys, productOf, pricesOf, whatToDo, isGenericProduct, namesBrand, beforeTax, // find-prices.js reads prices by the same rules
+  PRICE_MAX_AGE_DAYS, readAtSql, loadPrices, loadGenerics, loadListingKeys, productOf, pricesOf, whatToDo, isGenericProduct, namesBrand, beforeTax, // find-prices.js reads prices by the same rules
 };

@@ -7,6 +7,7 @@ import AdminPriceChangePage from "./AdminPriceChangePage";
 import RealMargins from "./RealMargins";
 import CustomerMargins from "./CustomerMargins";
 import MarginFindings from "./MarginFindings";
+import PriceCheck from "./PriceCheck";
 import RateReviewPage, { useRateReviewAvailable } from "./RateReviewPage";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { getAdminUser } from "../../lib/adminAuth";
@@ -24,7 +25,7 @@ export const PRICING_AREAS = [
   { key: "notices", label: "Notices" },
 ];
 
-const MARGIN_VIEWS = [{ key: "services", label: "Services" }, { key: "customers", label: "Customers" }];
+const MARGIN_VIEWS = [{ key: "services", label: "Services" }, { key: "customers", label: "Customers" }, { key: "check", label: "Price check" }];
 
 // Links saved before the one-row layout carried ?area=logic or only ?section=.
 // Margins has its own tab; every other old section is now part of Prices.
@@ -36,10 +37,10 @@ function areaFromParams(searchParams) {
 
 // The second row of Margins, for the header: what the margins are of. Real margins are the owner's alone, so nobody else has it.
 function useMarginViews(shown, searchParams, setSearchParams) {
-  const customers = shown && searchParams.get("view") === "customers";
+  const asked = shown && MARGIN_VIEWS.find(({ key }) => key === searchParams.get("view"));
   return {
     secondarySections: shown ? MARGIN_VIEWS : [],
-    secondaryActiveKey: customers ? "customers" : "services",
+    secondaryActiveKey: asked ? asked.key : "services",
     secondaryAriaLabel: "Margins of",
     onSecondaryChange: (view) => {
       const nextParams = new URLSearchParams(searchParams);
@@ -51,6 +52,7 @@ function useMarginViews(shown, searchParams, setSearchParams) {
 
 function Margins({ view, isAdmin, sample, onSampleChange, lastPriceRequest }) {
   if (view === "customers") return <CustomerMargins lastPriceRequest={lastPriceRequest} />;
+  if (view === "check") return <PriceCheck lastPriceRequest={lastPriceRequest} />;
   return <div className="space-y-5">{isAdmin && <><MarginFindings lastPriceRequest={lastPriceRequest} /><RealMargins lastPriceRequest={lastPriceRequest} /><h2 className="m-0 text-18 font-medium text-ink-primary">Sample home</h2></>}<MarginCalculator sample={sample} onSampleChange={onSampleChange} lastPriceRequest={lastPriceRequest} /></div>;
 }
 
@@ -95,9 +97,8 @@ export default function PricingHubPage() {
   // Held here so a price can be changed on Prices and checked on the same property.
   const [sample, setSample] = useState(MARGIN_SAMPLE);
   const flaggedService = searchParams.get("service");
-  // A below-floor review prompt from the estimate audit is a warning, so amber; alert
-  // red is for request failures.
-  const flagged = activeArea === "prices" && searchParams.get("focus") === "margin" && <div role="status" className="waves-tint-warn mb-5 rounded-md border px-3 py-2 text-14">Review margin rules{flaggedService ? ` for ${flaggedService.replace(/_/g, " ")}` : ""}. The estimate audit flagged this service below the pricing floor.</div>;
+  // A below-floor review prompt from the estimate audit is a warning: red words, no box.
+  const flagged = activeArea === "prices" && searchParams.get("focus") === "margin" && <div role="status" className="mb-5 text-14 text-alert-fg">Review margin rules{flaggedService ? ` for ${flaggedService.replace(/_/g, " ")}` : ""}. The estimate audit flagged this service below the pricing floor.</div>;
   const pages = {
     margins: <Margins view={margins.secondaryActiveKey} isAdmin={isAdmin} sample={sample} onSampleChange={setSample} lastPriceRequest={lastPriceRequest} />,
     "rate-review": <RateReviewPage embedded />,

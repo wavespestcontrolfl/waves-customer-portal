@@ -18,7 +18,7 @@ const { etDateString, addETDays } = require('../../utils/datetime-et');
 const { resolveServiceLocation, matchServiceLocation } = require('../../config/locations');
 const TWILIO_NUMBERS = require('../../config/twilio-numbers');
 
-const LIST_KEY = 'new_home'; // services/mail/new-home-list.js LIST_KEY
+const LIST_KEY = 'new_home'; // mail_prospects.list_key of the new-home list
 const PLAN = 'pest_quarterly';
 const PRICE_HOLD_DAYS = 60;
 const BATCH_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;

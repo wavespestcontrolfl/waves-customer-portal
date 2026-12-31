@@ -56,6 +56,7 @@ jest.mock('../services/review-request', () => ({ ...jest.requireActual('../servi
 }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('crypto');
 const { etDateString } = require('../utils/datetime-et');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
@@ -107,7 +108,7 @@ postgres('complete_visit on real Postgres', () => {
     const f = { customerId: randomUUID(), id: randomUUID() };
     made.push(f.customerId);
     const service = await mockPg('services').where({ service_key: serviceKey }).first('id', 'name');
-    await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Complete', phone: `+1305555${Math.floor(Math.random() * 9000 + 1000)}`, email: `${f.customerId}@example.invalid`, property_type: 'residential', autopay_enabled: false, billing_mode: price ? 'per_application' : null, per_application_fee: price });
+    await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Complete', phone: testPhone(), email: `${f.customerId}@example.invalid`, property_type: 'residential', autopay_enabled: false, billing_mode: price ? 'per_application' : null, per_application_fee: price });
     const [property] = await mockPg('customer_properties').insert({ customer_id: f.customerId, address_line1: '100 Fixture Street', city: 'Fixture City', zip: '34201', is_primary: true }).returning('*');
     await mockPg('scheduled_services').insert({ id: f.id, customer_id: f.customerId, property_id: property.id, technician_id: techId, service_id: service.id, service_type: service.name, scheduled_date: etDateString(), window_start: '09:00', window_end: '10:00', status: 'confirmed', estimated_duration_minutes: 30, estimated_price: price, is_recurring: serviceKey !== 'pest_re_service', is_callback: serviceKey === 'pest_re_service', ...visit });
     return f;

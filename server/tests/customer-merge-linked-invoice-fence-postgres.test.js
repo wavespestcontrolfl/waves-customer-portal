@@ -3,6 +3,7 @@
 // would move to a payer while its send is in flight defers the merge BEFORE the FK sweep, whichever payers
 // the two records carry. Synthetic rows only, removed afterwards.
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const knex = require('knex');
 
 let mockDatabase;
@@ -71,7 +72,7 @@ postgres('customer merge defers on a linked invoice that would move to a payer w
     await mockDatabase('invoices').insert({ id: invoiceId, customer_id: customerId, invoice_number: `QA-${invoiceId.slice(0, 8)}`, token: `tok-${invoiceId}`, status, total: 80, service_record_id: recordId });
     return invoiceId;
   }
-  const phone = () => `+1999556${String(Math.floor(Math.random() * 9000) + 1000)}`;
+  const phone = testPhone;
 
   test('a stamp the loser\'s invoice carried over is re-judged against the survivor: re-pointed to the survivor\'s payer', async () => {
     const p = phone();

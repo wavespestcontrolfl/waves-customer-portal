@@ -22,12 +22,12 @@
  * weekly pull replaces the table, so a model the feed dropped is unpriced. Per-request fees that are not tokens (web search, image
  * inputs) are not recorded in the ledger and are not included. Rows the ledger has no
  * usage for, and models the feed does not list, are counted as unpriced —
- * never guessed. Image, video and embedding calls write no ledger row, so
- * they are not in these totals. An audio call sent through llm/call.js does
- * write one, and the ledger does not say which of its tokens were audio. A
- * lane that sends audio (AUDIO_INPUT_LANES) has every input token priced at
- * the dearer of the model's text and audio input rate; any other lane prices
- * input at the text rate. Nothing here is customer-facing.
+ * never guessed. Video calls and live dictation (a socket) write no ledger
+ * row, so they are not in these totals. Picture output is counted, unpriced.
+ * The ledger does not say which of a call's tokens were audio: a lane or model
+ * that hears audio (sendsAudio) has every input token priced at the dearer of
+ * the model's text and audio input rate; any other call prices input at the
+ * text rate. Nothing here is customer-facing.
  */
 
 const db = require('../models/db');
@@ -38,14 +38,15 @@ const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-
 
 const PRICES = 'llm_model_prices';
 const LEDGER = 'llm_dispatch_log';
-const FEED_URL = 'https://openrouter.ai/api/v1/models';
+// Plain /models lists text models only. Transcription is left out on purpose: some of those are listed per second of sound, not per token.
+const FEED_URL = 'https://openrouter.ai/api/v1/models?output_modalities=text,embeddings,decisions';
 const FEED_TIMEOUT_MS = 20000;
 // A real feed lists hundreds of models; far fewer usable rows means the
 // response changed shape, and writing it would blank good prices.
 const MIN_FEED_ROWS = 20;
 const PRICE_MAX_AGE_DAYS = 7;
 // OpenRouter id prefix → the ledger's provider column.
-const FEED_PROVIDERS = Object.freeze({ anthropic: 'anthropic', openai: 'openai', google: 'gemini' });
+const FEED_PROVIDERS = Object.freeze({ anthropic: 'anthropic', openai: 'openai', google: 'gemini', typesafe: 'typesafe', cloudflare: 'cloudflare' });
 const LIVE_WORKLOAD = "(workload IS NULL OR workload = 'live')";
 // Same rows the hub sums: per-call rows and per-turn session deltas.
 const ROW_KINDS = ['call', 'session_turn'];
@@ -100,7 +101,8 @@ function normalizeModelId(id) {
 
 // The undated alias a dated key belongs to ("x-20251001" / "x-2025-10-01" → "x").
 function aliasKeyOf(key) {
-  return key.replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/, '');
+  // Jev runs pinned to a patch ("jev-1-13-0"); the feed lists and prices the release ("jev-1-13").
+  return key.replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/, '').replace(/^(jev-\d+-\d+)-\d+$/, '$1');
 }
 
 const RATE_KEYS = ['input', 'output', 'cacheRead', 'cacheWrite', 'reasoning', 'audioInput'];
@@ -301,14 +303,18 @@ function ratesForCall(p, prompt) {
  * Providers disagree on what the counts contain (llm-dispatch-metrics
  * extractUsage):
  *   anthropic  input EXCLUDES cache reads and writes, which are reported beside it
- *   openai     input INCLUDES cached tokens; output INCLUDES reasoning
+ *   openai     input INCLUDES cached tokens; output INCLUDES reasoning (the decision providers report neither)
  *   gemini     input INCLUDES cached tokens; thoughts are billed beside output
  * A missing cache-read / reasoning rate bills at the plain input / output
  * rate (an overestimate, never an underestimate); cache writes with no
  * listed write rate, or an unknown provider → null (unpriced).
  */
 // Lanes whose calls send audio. Their totals price input with audioInputRates.
-const AUDIO_INPUT_LANES = new Set(['call_sound_check']);
+const AUDIO_INPUT_LANES = new Set(['call_sound_check', 'transcription', 'contact_pass', 'tech_dictation', 'voice_fill_transcription', 'social_video_words']);
+const sendsAudio = (r) => AUDIO_INPUT_LANES.has(r.lane_id) || /transcribe/.test(r.model || '');
+
+// Lanes whose output is pictures. Picture tokens cost far more than the listed text output rate, so they are unpriced.
+const IMAGE_OUTPUT_LANES = new Set(['image_gen']);
 
 // Lanes whose calls go through the provider's batch API, billed at half the listed rates.
 const BATCH_LANES = new Set(['station_placement']);
@@ -330,6 +336,7 @@ function totalTokens(provider, t) {
   return promptTokens(provider, t) + n(t.output_tokens) + (provider === 'gemini' ? n(t.reasoning_tokens) : 0);
 }
 
+const DECISION_PROVIDERS = new Set(['typesafe', 'cloudflare']);
 function costUsd(provider, t, p) {
   if (!p || p.input == null || p.output == null) return null;
   const n = (v) => Math.max(0, Number(v) || 0);
@@ -344,7 +351,7 @@ function costUsd(provider, t, p) {
   let perMillion;
   if (provider === 'anthropic') {
     perMillion = input * p.input + cached * cacheRead + cacheWrite * (p.cacheWrite || 0) + output * p.output;
-  } else if (provider === 'openai') {
+  } else if (provider === 'openai' || DECISION_PROVIDERS.has(provider)) {
     perMillion = Math.max(0, input - cached) * p.input + cached * cacheRead + output * p.output;
   } else if (provider === 'gemini') {
     perMillion = Math.max(0, input - cached) * p.input + cached * cacheRead + output * p.output + reasoning * (p.reasoning ?? p.output);
@@ -386,11 +393,12 @@ function laneModelRows(from, to, conn = db, { tierFloor = null, unit = null } = 
   // cache-writing calls are summed apart: a model with no listed write rate
   // leaves only them unpriced, not the whole lane × model
   grouped
-    .groupByRaw(`lane_id, provider, COALESCE(served_model, requested_model), COALESCE(cache_write_tokens, 0) > 0${unit ? ', bucket' : ''}`)
+    .groupByRaw(`lane_id, provider, COALESCE(served_model, requested_model), COALESCE(cache_write_tokens, 0) > 0, billed_key${unit ? ', bucket' : ''}`)
     .select(
       ...bucket,
       'lane_id',
       'provider',
+      'billed_key',
       conn.raw('COALESCE(served_model, requested_model) AS model'),
       conn.raw('COUNT(*)::int AS calls'),
       conn.raw('COUNT(*) FILTER (WHERE NOT ok)::int AS errors'),
@@ -405,6 +413,7 @@ function laneModelRows(from, to, conn = db, { tierFloor = null, unit = null } = 
       'lane_id',
       'row_kind',
       'provider',
+      'billed_key',
       conn.raw('COALESCE(served_model, requested_model) AS model'),
       conn.raw('1 AS calls'),
       conn.raw('(NOT ok)::int AS errors'),
@@ -429,7 +438,8 @@ function rowCost(r, prices) {
   let rates = price && r.per_call ? ratesForCall(price, promptTokens(r.provider, r)) : price;
   // a session turn that reached a tier may be several shorter calls: unknown which rate applies
   if (r.row_kind === 'session_turn' && rates !== price) rates = null;
-  if (AUDIO_INPUT_LANES.has(r.lane_id)) rates = audioInputRates(rates);
+  if (IMAGE_OUTPUT_LANES.has(r.lane_id)) rates = null;
+  if (sendsAudio(r)) rates = audioInputRates(rates);
   if (BATCH_LANES.has(r.lane_id)) rates = batchRates(rates);
   const cost = costUsd(r.provider, r, rates);
   if (cost == null) return { usd: 0, unpricedCalls: Number(r.calls) || 0 };
@@ -721,6 +731,8 @@ async function checkIntradayWindow({ windowStart, windowEnd, baselineStart, dayL
 async function runIntradayLlmCostCheck({ now = new Date(), conn = db } = {}) {
   if (!llmCostTrackingLive()) return { ran: false, reason: 'gate_off' };
   if (!gateEnvValue('GATE_LLM_CALL_LEDGER')) return { ran: false, reason: 'ledger_off' };
+  await require('./llm/credit-out-alert').settleCreditOut(conn, now)
+    .catch((err) => logger.warn(`[llm-cost] credit-out bell close failed: ${err.message}`));
 
   const todayLabel = etDateString(now);
   const todayStart = etMidnight(now);

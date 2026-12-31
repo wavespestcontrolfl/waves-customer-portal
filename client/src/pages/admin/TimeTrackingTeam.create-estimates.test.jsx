@@ -41,7 +41,7 @@ describe('TeamTab Can create estimates', () => {
   it('shows the saved switch and sends the change on Save', async () => {
     const puts = setup({ ...BASE_TECH, can_create_estimates: false });
     fireEvent.click(await personButton('Edit'));
-    const box = screen.getByRole('checkbox', { name: /Can create estimates/ });
+    const box = screen.getByRole('switch', { name: /Can create estimates/ });
     expect(box).not.toBeChecked();
     fireEvent.click(box);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -52,7 +52,7 @@ describe('TeamTab Can create estimates', () => {
   it('a technician who has it loads ticked and saves unchanged', async () => {
     const puts = setup({ ...BASE_TECH, can_create_estimates: true });
     fireEvent.click(await personButton('Edit'));
-    expect(screen.getByRole('checkbox', { name: /Can create estimates/ })).toBeChecked();
+    expect(screen.getByRole('switch', { name: /Can create estimates/ })).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].canCreateEstimates).toBe(true);
@@ -69,14 +69,14 @@ describe('TeamTab Can create estimates', () => {
   it('the add form does not show it: a new technician starts off', async () => {
     setup(BASE_TECH);
     fireEvent.click(await screen.findByRole('button', { name: 'Add technician' }));
-    expect(screen.queryByRole('checkbox', { name: /Can create estimates/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('checkbox', { name: /Can raise estimate prices/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: /Can create estimates/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: /Can raise estimate prices/ })).not.toBeInTheDocument();
   });
 
   it('shows Can raise estimate prices on Edit, leaves it unsent when unknown, and sends boolean on toggle', async () => {
     const puts = setup({ ...BASE_TECH, can_create_estimates: true, can_raise_estimate_prices: false });
     fireEvent.click(await personButton('Edit'));
-    const box = screen.getByRole('checkbox', { name: /Can raise estimate prices/ });
+    const box = screen.getByRole('switch', { name: /Can raise estimate prices/ });
     expect(box).not.toBeChecked();
     fireEvent.click(box);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -88,7 +88,7 @@ describe('TeamTab Can create estimates', () => {
     const puts = setup({ ...BASE_TECH, can_use_office_messages: false });
     const save = async (toggle, n) => {
       fireEvent.click(await personButton('Edit'));
-      const box = screen.getByRole('checkbox', { name: 'Can use office messages' });
+      const box = screen.getByRole('switch', { name: 'Can use office messages' });
       expect(box).not.toBeChecked();
       if (toggle) fireEvent.click(box);
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -107,21 +107,21 @@ describe('TeamTab Can create estimates', () => {
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0]).not.toHaveProperty('canBuySupplies');
     fireEvent.click(await personButton('Edit'));
-    expect(screen.getByRole('checkbox', { name })).not.toBeChecked();
-    fireEvent.click(screen.getByRole('checkbox', { name }));
+    expect(screen.getByRole('switch', { name })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('switch', { name }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(2));
     expect(puts[1].canBuySupplies).toBe(true);
     cleanup();
     setup(BASE_TECH); // any other login: the server does not send it
     fireEvent.click(await personButton('Edit'));
-    expect(screen.queryByRole('checkbox', { name })).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name })).not.toBeInTheDocument();
   });
 
   it('shows Can handle billing on Edit and sends it on toggle', async () => {
     const puts = setup({ ...BASE_TECH, can_manage_billing: false });
     fireEvent.click(await personButton('Edit'));
-    const box = screen.getByRole('checkbox', { name: /Can handle billing/ });
+    const box = screen.getByRole('switch', { name: /Can handle billing/ });
     expect(box).not.toBeChecked();
     fireEvent.click(box);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));

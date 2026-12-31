@@ -29,7 +29,7 @@ successful completion or expiry removes the pending request.
 
 - Measurement: `GATE_SCHEDULE_QUALITY_MEASUREMENTS`.
 - Warning cards: measurement (`GATE_SCHEDULE_QUALITY_MEASUREMENTS`).
-- Guarded repair: `GATE_ROUTE_REORDER` and `GATE_ROUTE_REORDER_REPAIR`.
+- Guarded repair: `GATE_ROUTE_REORDER` and `GATE_ROUTE_REORDER_REPAIR`. Both must be on; `GATE_ROUTE_REORDER` no longer runs a nightly reorder (#8697).
 - Background retry scheduling: the existing `GATE_CRON_JOBS` control.
 
 With both measurement and repair disabled, new requests do no database work

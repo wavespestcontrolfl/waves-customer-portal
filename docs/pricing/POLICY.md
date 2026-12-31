@@ -383,20 +383,24 @@ shadow-only until calibrated against Bouncie/time-tracking actuals.
 ### Lawn brackets — `LAWN_BRACKETS`
 **Where:** `constants.js`, separately for `st_augustine`, `bermuda`,
 `zoysia`, `bahia`. Each code-default track has 20 size rows and three source
-columns: Standard 6x/yr, Enhanced 9x/yr, and Premium 12x/yr. Basic 4x is
-retired. Standard 6x remains an internal pricing anchor but is hidden from new
-residential offers by default; new offers present Enhanced 9x and Premium 12x.
+columns: Standard 6x/yr, Enhanced 9x/yr, and Premium 12x/yr. New quotes price
+every grass on the St. Augustine rows (`LAWN_ONE_LANE`: Bermuda and Zoysia
+since 2026-11-26, Bahia since 2026-12-30); the other rows price only older
+saved quotes. Basic 4x is retired. Standard 6x remains an internal pricing
+anchor but is hidden from new residential offers by default; new offers present
+Enhanced 9x and Premium 12x.
 
 **Rationale.** Bracketing is by raw lawn square footage. Shade affects the
 agronomic protocol and product selection, but it is not a pricing input. The
 tier-pricing structure matches industry norms but the absolute $/visit
-numbers are calibrated to SWFL-specific factors:
+numbers are calibrated to SWFL-specific factors. The Bermuda, Zoysia and
+Bahia notes explain their older rows, not what a new quote pays:
 - St. Augustine dominates the local turf mix (>70% of yards) and is the
   most chemical-intensive (chinch bug + brown patch). Highest baseline.
 - Bermuda is rarer locally; less intensive treatment.
 - Zoysia is premium turf with lower bug pressure but higher fertility
   needs — middle pricing.
-- Bahia is low-input pasture grass; lowest pricing.
+- Bahia is low-input pasture grass; lowest of the older rows.
 
 **How to change.** Update via the admin `/admin/pricing-config/lawn-brackets`
 UI. Changes write to the `lawn_pricing_brackets` table and bust the

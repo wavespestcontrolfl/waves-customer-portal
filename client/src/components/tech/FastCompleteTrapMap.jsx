@@ -105,7 +105,7 @@ export function TrapCaptureCard({ traps, capture, marking, locked = false, child
       <h3 id={titleId} className="tech-visit-section-title">Trap map</h3>
       {(!onMap || traps.unpinned > 0) && <p className="tech-visit-muted" role="status">{summaryOf(traps)}</p>}
       <LoadAgain checks={traps} locked={locked} />
-      {offersCapture(traps) && <CaptureButtons capture={capture} locked={locked} />}
+      {offersCapture(traps) && <CaptureButtons capture={capture} offered locked={locked} />}
       {onMap && <StationMapEditor map={map} locked={locked} inPage hint={instructionFor({ traps, marking })} savesLater />}
       {marking && pinned.length > 0 && <MarkCards traps={traps} pictures={capture.pictures} locked={locked} />}
       <NewCards map={map} locked={locked} />

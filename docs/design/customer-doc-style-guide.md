@@ -9,6 +9,7 @@
 - Say a failure once, in one line with the way to fix it. Never show a failed or missing number as zero.
 - Use the homeowner's words, never a name from our code or systems.
 - Never cut prices, what is included, dates, deadlines, legal terms, permission wording for texts and calls, or product and safety information. Shorter words must still be true.
+- When you write or change words on a customer page, load the `better-microcopy` skill. New customer wording waits for Adam.
 
 ## Charts (McKinsey style, owner 2026-12-28)
 
@@ -148,6 +149,10 @@ Inputs are 48px, r10, 16px text (no iOS zoom), placeholder 14px `#64748B`.
 Every control shows the shared `:focus-visible` ring (2px accent, 2px
 offset). Under `prefers-reduced-transparency` and `forced-colors` cards
 render solid with a real border — the same fallback as no `backdrop-filter`.
+Anything a customer turns on or off, and which saved card or bank account to
+use, is the gold slider (`client/src/components/portal/GoldSwitch.jsx`), never
+a box or a circle (owner 2026-12-30). A box they tick to agree to something (a
+contract, a saved card, texts) stays a box.
 
 ## Glass tiers
 
@@ -206,6 +211,11 @@ Deliberate palette forks (do not "fix"):
 - **Report status-badge palette** (~40 hexes) and status washes on the pay
   family are semantic sets, not drift.
 - **GoogleProfilesCard** Roboto and Stripe iframe font stacks stay literal.
+
+## Product pictures (owner 2026-12-30)
+
+A product picture on a customer page is one of our own, cut out, so the page's or card's color shows behind it.
+Never a white box ([decision](decisions/2026-12-30-no-white-box-behind-a-product.md)).
 
 ## Primitives
 

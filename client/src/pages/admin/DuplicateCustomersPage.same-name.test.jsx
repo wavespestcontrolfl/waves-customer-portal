@@ -161,7 +161,7 @@ it("Merge into kept names the kind, says which address stays and which is not sa
   expect(confirmText).toContain("phone number is saved as a contact");
   expect(confirmText).toContain("This cannot be undone with one tap.");
   expect(await screen.findByText(/number \(941\) 555-0202 is saved as a contact on the kept customer/)).toBeInTheDocument();
-  expect(screen.getByText(/held from automated texts — it has not agreed to receive them/)).toBeInTheDocument();
+  expect(screen.getByText(/held from automated texts: it has not agreed to receive them/)).toBeInTheDocument();
 });
 
 it("Merge + keep address posts to link-as-property with the kind and says the other address becomes a property", async () => {
@@ -174,7 +174,7 @@ it("Merge + keep address posts to link-as-property with the kind and says the ot
   expect(path).toBe("/admin/customer-duplicates/link-as-property");
   expect(JSON.parse(options.body)).toEqual({ winnerId: "sn-winner", loserId: "sn-loser", kind: "same_name" });
   expect(said).toContain("15-84 Sample Crest Loop, Sarasota, 34231 is saved as an additional property");
-  expect(await screen.findByText(/Merged — address saved as a property\. .*is saved as a contact/)).toBeInTheDocument();
+  expect(await screen.findByText(/Merged\. Address saved as a property\. .*is saved as a contact/)).toBeInTheDocument();
 });
 
 it("a merge with no free contact slot tells the office to add the number by hand", async () => {
@@ -182,7 +182,7 @@ it("a merge with no free contact slot tells the office to add the number by hand
   renderPage();
   const card = await loserCard();
   await tapAndAnswer(card, "Merge into kept");
-  expect(await screen.findByText(/no free contact slot — add \(941\) 555-0202 to them manually/)).toBeInTheDocument();
+  expect(await screen.findByText(/no free contact slot\. Add \(941\) 555-0202 to them manually/)).toBeInTheDocument();
 });
 
 it("link-as-property that could not save the address says so", async () => {
@@ -204,7 +204,7 @@ it("a loser with no address offers the plain merge only, and a missing phone is 
   expect(within(card).getByRole("button", { name: "Merge into kept" })).toBeInTheDocument();
   expect(within(card).queryByRole("button", { name: "Merge + keep address" })).toBeNull();
   expect(within(card).getByText("No phone on file · no upcoming visits")).toBeInTheDocument();
-  expect(within(card).getByText("Same name — a phone number is missing")).toBeInTheDocument();
+  expect(within(card).getByText("Same name, a phone number is missing")).toBeInTheDocument();
 });
 
 it("Not a duplicate on a same-name pair uses the existing dismiss endpoint with both ids", async () => {

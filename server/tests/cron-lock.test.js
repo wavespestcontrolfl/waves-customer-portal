@@ -718,6 +718,45 @@ describe('cron-lock runExclusive', () => {
     expect(body).not.toHaveBeenCalled();
     expect(result).toEqual({ skipped: true, reason: 'no_connection' });
   });
+
+  describe('a scheduled run that never started is written to job health', () => {
+    const missed = () => db.raw.mock.calls.filter(([sql]) => sql.includes("'failed'")).map(([, values]) => [values[0], values[4]]);
+
+    test('when the pool has no connection to give', async () => {
+      db.client.acquireConnection.mockRejectedValue(new Error('pool exhausted'));
+      await expect(runExclusive('nightly', jest.fn(), { waitForSlot: true })).resolves.toEqual({ skipped: true, reason: 'no_connection' });
+      expect(missed()).toEqual([['nightly', expect.stringContaining('pool exhausted')]]);
+    });
+
+    test('when the lock check itself fails, and the error still reaches the caller', async () => {
+      const conn = { query: jest.fn().mockRejectedValue(new Error('server closed the connection')) };
+      db.client.acquireConnection.mockResolvedValue(conn);
+      await expect(runExclusive('nightly', jest.fn(), { waitForSlot: true })).rejects.toThrow('server closed the connection');
+      expect(missed()).toEqual([['nightly', expect.stringContaining('server closed the connection')]]);
+    });
+
+    test('when the session is lost before the job starts', async () => {
+      const conn = { query: jest.fn(async ({ text }) => {
+        if (text.includes('INSERT INTO job_health')) throw new Error('connection reset');
+        return { rows: [{ locked: true }] };
+      }) };
+      db.client.acquireConnection.mockResolvedValue(conn);
+      const body = jest.fn();
+      await expect(runExclusive('nightly', body, { waitForSlot: true })).resolves.toEqual({ skipped: true, reason: 'no_connection' });
+      expect(body).not.toHaveBeenCalled();
+      expect(missed()).toEqual([['nightly', expect.stringContaining('connection reset')]]);
+    });
+
+    test('but not when another server is running it, when the job itself fails, or when health is off', async () => {
+      db.client.acquireConnection.mockResolvedValue(mockConnection(false));
+      await runExclusive('nightly', jest.fn(), { waitForSlot: true });
+      db.client.acquireConnection.mockResolvedValue(mockConnection(true));
+      await expect(runExclusive('nightly', async () => { throw new Error('body broke'); }, { waitForSlot: true })).rejects.toThrow('body broke');
+      db.client.acquireConnection.mockRejectedValue(new Error('pool exhausted'));
+      await runExclusive('nightly', jest.fn(), { waitForSlot: true, recordHealth: false });
+      expect(missed()).toEqual([]);
+    });
+  });
 });
 
 // #8256: a transaction that pins one pool connection and reads through the pool beside it (a plan mint on a

@@ -100,7 +100,7 @@ function rowSubtitle(link) {
   if (link.category === "partners") {
     return [link.phone, displayUrl(link.url), link.serviceArea].filter(Boolean).join(" · ");
   }
-  return link.description || displayUrl(link.url) || "Personal link — looked up on insert";
+  return link.description || displayUrl(link.url) || "Personal link, looked up on insert";
 }
 
 function rowBadge(link, busy) {

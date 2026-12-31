@@ -1053,6 +1053,15 @@ describe('default-product reads keep the current technician assignment boundary'
     if (expected === 404) expect(result.body).toEqual({ error: 'Service not found' });
   });
 
+  test('the drawer is told the grass of the visit itself', async () => {
+    const read = jest.spyOn(require('../services/job-card-lawn-grass'), 'visitGrassType').mockResolvedValue('bahia');
+    mockDbCurrent = () => { const q = { where: () => q, leftJoin: () => q, first: async () => ({ id: 'svc-1', service_type: 'Lawn Fungicide Treatment' }) }; return q; };
+    try {
+      expect((await invoke({ serviceId: 'svc-1' }, { techRole: 'admin' }, '/:serviceId/default-products')).body.grassType).toBe('bahia');
+      expect(read).toHaveBeenCalledWith('svc-1', expect.anything());
+    } finally { read.mockRestore(); }
+  });
+
   test('a visit reassigned while defaults resolve is not returned to the former technician', async () => {
     let assigned = 'tech-7';
     resolveCompletionProductDefaults.mockClear();
