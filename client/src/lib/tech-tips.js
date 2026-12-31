@@ -108,7 +108,8 @@ export function techTipSourceLabels(tip) {
 // own (one with a blog post leads), then its line's own group, then the rest in the picker's order. A lawn visit ranks
 // by today's findings, so there the server's order already places the interesting ones. Never one whose words claim
 // work this visit may not have done (`namesWork`) or one covered by the customer's settings (`condition`). Ones this
-// customer already had go last.
+// customer already had go last. A visit sold for one pest (`ownTipsOnly`, owner 2026-12-31) starts only with its service's own
+// tips, so a cockroach treatment never opens on a spider tip or post.
 function tipsForService(library) {
   const groups = rotatedTipGroups(library);
   const tipsIn = (pick) => groups.filter(pick).flatMap((group) => group.tips || []);
@@ -117,7 +118,7 @@ function tipsForService(library) {
   const isLine = (group) => group.id === library?.line;
   const ordered = [
     ...service.filter(hasPost), ...service.filter((tip) => !hasPost(tip)),
-    ...tipsIn(isLine), ...tipsIn((group) => group.id !== 'for_service' && !isLine(group)),
+    ...(library?.ownTipsOnly ? [] : [...tipsIn(isLine), ...tipsIn((group) => group.id !== 'for_service' && !isLine(group))]),
   ].filter((tip) => !tip.namesWork && !tip.condition);
   const tips = library?.line === 'lawn' ? ordered : [...ordered.filter((tip) => tip.hook), ...ordered.filter((tip) => !tip.hook)];
   return unsentTipsFirst(tips, library?.lastSent);

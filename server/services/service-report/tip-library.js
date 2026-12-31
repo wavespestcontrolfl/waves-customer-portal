@@ -913,6 +913,7 @@ const TIPS = Object.freeze([
     id: 'gr_hitchhikers', group: 'roaches', label: "Unpack deliveries outside",
     pests: ['Roaches'], keywords: ["delivery", "grocery", "appliance", "secondhand", "moving"], lines: ["pest"], season: 'all',
     services: ["german_roach", "german_roach_initial", "pest_initial_german_knockdown"],
+    blog: { path: '/pest-control/get-rid-of-german-cockroaches/' },
     sources: [{ fact: 'fact-tip-gr-hitchhikers', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IN1190' }],
     sourcedCopy: "German roaches don't come in from outdoors. UF/IFAS says they're spread entirely by people, riding in on grocery bags and the other things we carry inside. Unpack deliveries in the garage or outside, and get the cardboard out of the house the same day.",
     copy: "German roaches usually ride in: grocery boxes, used appliances, and secondhand furniture. Unpack deliveries in the garage or outside, and get the cardboard out of the house the same day.",
@@ -1974,9 +1975,13 @@ function tipsForVisit({ serviceLine, serviceKey = null, serviceKeys = [], date =
   // the customer reads.
   const shown = (tip) => sourcedView(tip, day, { unrestricted });
   const allGroups = forService.length ? [{ ...FOR_SERVICE_GROUP, primary: true, tips: forService }, ...groups] : groups;
+  // A visit sold for one pest (roaches, fleas, bed bugs) starts with that service's own tip and post, never one about
+  // another pest (owner 2026-12-31). A general pest visit covers them all, so it keeps the whole line.
+  const ownTipsOnly = line === 'pest' && forService.length > 0 && Boolean(serviceKey) && !GENERAL_PEST_SERVICES.includes(serviceKey);
   return {
     line,
     season,
+    ...(ownTipsOnly ? { ownTipsOnly: true } : {}),
     groups: allGroups.map((group) => ({ ...group, tips: group.tips.map(shown) })),
     more: TIPS_HERE.filter((tip) => !listed.has(tip)).map(shown),
   };
