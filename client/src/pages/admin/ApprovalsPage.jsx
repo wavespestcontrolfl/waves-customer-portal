@@ -103,18 +103,18 @@ const without = (id, key = "id") => (list) => list.filter((one) => one[key] !== 
 function listsOf({ requests, checks, board }) {
   const from = (read, list, leave) => list.map((item) => ({ ...item, held: !read.known, leave }));
   const ofBoard = (key, toItem) => from(board, (board.value?.[key] || []).map(toItem), (id) => board.change((was) => ({ ...was, [key]: without(id, "key")(was[key]) })));
-  const promises = from(checks, (checks.value?.needsYou || []).map(promiseItem), (id) => checks.change((was) => ({ ...was, needsYou: without(id)(was.needsYou) })));
+  const { starts = {}, ...told } = checks.value || {};
+  const promises = from(checks, (told.needsYou || []).map(promiseItem), (id) => checks.change((was) => ({ ...was, needsYou: without(id)(was.needsYou) })));
   const asked = from(requests, requests.value?.waiting || []);
-  const starts = checks.value?.starts || {};
   const ended = from(requests, (requests.value?.finished || []).map(endedItem));
   return {
     // A deadline first, then his answers to chats, fixes and questions.
     decide: [...asked.filter(({ note }) => !note), ...promises.filter(({ late }) => !late), ...ofBoard("fixes", fixItem), ...ofBoard("questions", questionItem)],
     read: [...promises.filter(({ late }) => late), ...ofBoard("audits", auditItem)],
-    working: [...asked.filter(({ note }) => note).map(notedItem(starts)), ...(checks.value?.ownerAnswered || []).map(saidItem(starts)), ...(checks.value?.waiting || []).map(comingUp)],
-    kept: from(checks, (checks.value?.savedAnswers || []).map(keptItem)),
+    working: [...asked.filter(({ note }) => note).map(notedItem(starts)), ...(told.ownerAnswered || []).map(saidItem(starts)), ...(told.waiting || []).map(comingUp)],
+    kept: from(checks, (told.savedAnswers || []).map(keptItem)),
     done: ended.filter(({ done }) => done),
-    finished: [...ended.filter(({ done }) => !done), ...(checks.value?.answered || []).map(answeredItem)].sort((a, b) => new Date(b.at) - new Date(a.at)),
+    finished: [...ended.filter(({ done }) => !done), ...(told.answered || []).map(answeredItem)].sort((a, b) => new Date(b.at) - new Date(a.at)),
   };
 }
 
