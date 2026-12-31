@@ -193,6 +193,11 @@ postgres("a technician's actions on their clients' estimates", () => {
     expect((await call('POST', `/${late.id}/follow-up`, { message: 'Any questions?' })).status).toBe(422);
     expect((await read(late.id)).last_follow_up_at).toBeNull();
     expect(mockProvider).toHaveBeenCalledTimes(2);
+    // The customer says yes in that moment: no follow-up either.
+    const won = await estimateFor(me);
+    mockSend.mockImplementationOnce(sendWith({ sent: true }, () => trx('estimates').where({ id: won.id }).update({ status: 'accepted' })));
+    expect((await call('POST', `/${won.id}/follow-up`, { message: 'Any questions?' })).status).toBe(422);
+    expect(mockProvider).toHaveBeenCalledTimes(2);
     // Held back by the sender, though it answers "sent".
     const held = await estimateFor(me);
     mockSend.mockImplementationOnce(sendWith({ sent: true, deliveryOutcome: 'not_sent' }));

@@ -79,15 +79,16 @@ async function saveOwn(req, estimate, save, database = null) {
 }
 
 // Sent or opened, and not a quote the customer started that nobody sent them: those never get a follow-up.
-async function isOutWithCustomer(trx, id) {
+async function assertOut(trx, id) {
   const now = await trx('estimates').where({ id }).first('status', 'source', 'estimate_data');
-  return ['sent', 'viewed'].includes(now.status) && !require('./self-serve-estimates').isUndeliveredSelfServe(now.source, now.estimate_data);
+  const out = ['sent', 'viewed'].includes(now.status) && !require('./self-serve-estimates').isUndeliveredSelfServe(now.source, now.estimate_data);
+  if (!out) throw refusal(409, 'This estimate is not out with the customer.');
 }
 
 // One follow-up text a minute, whoever taps, so two taps never send two.
 const claimFollowUp = (req, estimate) => db.transaction(async (trx) => {
   await fenceOwnEstimate(trx, req, estimate);
-  if (scope.isTechnicianRequest(req) && !await isOutWithCustomer(trx, estimate.id)) throw refusal(409, 'This estimate is not out with the customer.');
+  if (scope.isTechnicianRequest(req)) await assertOut(trx, estimate.id);
   const claim = new Date();
   const claimed = await trx('estimates').where({ id: estimate.id })
     .whereRaw("(last_follow_up_at IS NULL OR last_follow_up_at < now() - interval '1 minute')").update({ last_follow_up_at: claim });
@@ -118,7 +119,7 @@ async function sendInTurn(req, estimate, send) {
   try {
     result = await send({
       preDispatchCheck: verdict(async () => { claim = claim || await claimFollowUp(req, estimate); }),
-      preSendCheck: verdict(({ database } = {}) => saveOwn(req, estimate, () => null, database)),
+      preSendCheck: verdict(({ database } = {}) => saveOwn(req, estimate, (trx) => trx && assertOut(trx, estimate.id), database)),
     });
     // A text the sender held back can still answer "sent".
     if (certaintyOf(result) === 'not_sent') result = { ...result, sent: false };
@@ -144,7 +145,7 @@ async function closeLeadOfLoss(req, estimate) {
     for (const lead of leads.filter((row) => leadMatchesEstimateContact(row, estimate))) {
       await require('./lead-attribution').markLost(lead.id, {
         reason: LEAD_LOST_REASON[req.body.disposition] || 'other', competitor: req.body.competitorName,
-        onlyIf: (q) => open(q).whereRaw('customer_id IS NOT DISTINCT FROM ?', [lead.customer_id]),
+        onlyIf: (q) => open(q).whereRaw('(customer_id, phone, email) IS NOT DISTINCT FROM (?, ?, ?)', [lead.customer_id, lead.phone, lead.email]),
       });
     }
   } catch (err) { logger.warn(`[tech-estimates] lead of lost estimate ${estimate.id} left open (${err.code || err.message})`); }
