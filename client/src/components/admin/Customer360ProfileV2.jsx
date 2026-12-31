@@ -5935,8 +5935,8 @@ function AccessPrefsField({ label, error, group, children }) {
   const Wrapper = group ? "fieldset" : "label";
   const Title = group ? "legend" : "div";
   return (
-    <Wrapper className="block">
-      <Title className="text-14 text-ink-secondary mb-1">{label}</Title>
+    <Wrapper className="block m-0 min-w-0 border-0 p-0">
+      <Title className="p-0 text-14 text-ink-secondary mb-1">{label}</Title>
       {children}
       {error && (
         <div className="mt-1 text-14 text-alert-fg">{error}</div>
@@ -6191,7 +6191,7 @@ function AccessPrefsSwitchRow({ label, checked, onChange }) {
 function AccessPrefsSodHoldLines({ lines }) {
   if (!Array.isArray(lines) || !lines.length) return null;
   return (
-    <ul className="mt-1 space-y-1 text-14 text-ink-secondary" data-testid="sod-hold-lines">
+    <ul className="mt-1 pl-5 space-y-1 text-14 text-ink-secondary" data-testid="sod-hold-lines">
       {lines.map((line) => (
         <li key={line.key}>{line.text}</li>
       ))}
