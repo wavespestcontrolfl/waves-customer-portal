@@ -351,3 +351,21 @@ test('a card with nothing to change has no Edit', async () => {
   expect(await screen.findByRole('button', { name: 'Do it' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
 });
+
+test('an edit that answers after he closed the card opens nothing', async () => {
+  serve([editable(1), item(2)]);
+  const served = fetch.getMockImplementation();
+  let finish;
+  fetch.mockImplementation((path, options) => (String(path).endsWith('/edit') ? new Promise((done) => { finish = () => done(served(path, options)); }) : served(path, options)));
+  page();
+  await press('Decide: Sample change 1');
+  await press('Edit');
+  fireEvent.change(screen.getByLabelText(/Message/), { target: { value: 'New words' } });
+  await press('Save');
+  await press('Close');
+  await press('Decide: Sample change 2');
+  finish();
+  await waitFor(() => expect(fetch.mock.calls.filter(([path]) => String(path).includes('waiting?from=claude')).length).toBeGreaterThan(2));
+  expect(screen.getByText('Sample change 2?')).toBeInTheDocument();
+  expect(screen.queryByText('Sample change edited?')).not.toBeInTheDocument();
+});

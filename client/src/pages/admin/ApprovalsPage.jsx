@@ -204,6 +204,11 @@ export default function ApprovalsPage() {
     setBusy("");
   };
   const decided = (item) => requests.change((was) => ({ ...was, waiting: was.waiting.filter(({ taskId }) => taskId !== item.taskId) }));
+  // He may have closed the card, or opened another, before the answer came.
+  const replaced = (from, made) => {
+    setOpen((now) => (now?.card?.id === from ? madeAgain(now.item, made) : now));
+    requests.reread();
+  };
   const answered = (item) => {
     item.leave(item.id);
     if (next) review(next); else setOpen(null);
@@ -215,7 +220,7 @@ export default function ApprovalsPage() {
       {checks.error && <ActionFeedback error onRetry={checks.reread}>Checks did not load.</ActionFeedback>}
       {board.error && <ActionFeedback error onRetry={board.reread}>Audits and questions did not load.</ActionFeedback>}
       <WaitingLists lists={lists} reads={[requests, checks, board]} busy={busy} onOpen={review} onBack={requests.reread} />
-      {open && <ReviewDialog key={open.card?.id || open.item.id} open={open} left={left} next={next} onClose={() => { setOpen(null); requests.reread(); }} onDecided={decided} onAnswered={answered} onNext={review} onReplaced={(made) => setOpen(madeAgain(open.item, made))} />}
+      {open && <ReviewDialog key={open.card?.id || open.item.id} open={open} left={left} next={next} onClose={() => { setOpen(null); requests.reread(); }} onDecided={decided} onAnswered={answered} onNext={review} onReplaced={(made) => replaced(open.card.id, made)} />}
     </UiSurface>
   );
 }

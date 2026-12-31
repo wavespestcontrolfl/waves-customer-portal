@@ -180,6 +180,16 @@ suite('a change Claude asks for', () => {
       expect((await db('ib_tasks').where({ actor_id: owner }).first('request')).request.asked).toEqual({ lead_id: lead, new_status: 'duplicate' });
     });
 
+    test('asked again after an edit, what he changed it to is a repeat and what the chat first asked is not', async () => {
+      const ask = (status) => use('suggest_change', { change: 'update_lead_status', input: { lead_id: lead, new_status: status }, why: 'Same phone' });
+      const [item] = await waiting();
+      await edit(item.id, { new_status: 'unresponsive' });
+      expect((await ask('unresponsive')).data).toMatchObject({ already_asked: true });
+      expect(await waiting()).toHaveLength(1);
+      expect((await ask('duplicate')).data.already_asked).toBeUndefined();
+      expect(await waiting()).toHaveLength(2);
+    });
+
     test('a refused edit leaves the card as it was, and the key cannot edit', async () => {
       const [item] = await waiting();
       for (const changes of [{ lead_id: crypto.randomUUID() }, { new_status: 'unresponsive', lead_id: lead }, { new_status: 'handled' }]) {
@@ -847,6 +857,26 @@ suite('a change Claude asks for', () => {
       await db('document_template_versions').insert({ template_id: paper, version_number: 2, title, body: `${first.body} Edited.`, staff_metadata: JSON.stringify(first.staff_metadata) });
       await confirm(item.card);
       expect(await versions()).toHaveLength(2);
+    });
+
+    test('the owner edits its wording, never in another document that took its title', async () => {
+      const edit = (id, words) => send('POST', `${IB}/waiting/edit`, staff(), { pending_action_id: id, changes: { 'edits.0.new_text': words } });
+      await suggest([{ old_text: 'The limit is 79.', new_text: 'Truck care is 15%.' }]);
+      const [item] = await waiting();
+      const { pendingAction: card } = (await edit(item.id, 'Truck care is 10%.')).body;
+      expect(JSON.stringify(card.contract.plain.rows)).toContain('Truck care is 10%.');
+      const [{ body, staff_metadata: metadata }] = await db('document_template_versions').where({ template_id: paper });
+      const second = crypto.randomUUID();
+      await db('document_templates').insert({ id: second, template_key: `staff.${second}`, name: title, category: 'staff', document_type: 'policy', audience: 'staff', staff_kind: 'policy', staff_access: 'admin', status: 'active' });
+      try {
+        await db('document_template_versions').where({ template_id: paper }).update({ title: `${title} old` });
+        await db('document_template_versions').insert({ template_id: second, version_number: 1, title, body, staff_metadata: JSON.stringify(metadata) });
+        expect(await edit(card.id, 'Truck care is 5%.')).toMatchObject({ status: 409, body: { code: 'other_record' } });
+        expect((await waiting()).map(({ id }) => id)).toEqual([card.id]);
+      } finally {
+        await db('document_template_versions').where({ template_id: second }).del();
+        await db('document_templates').where({ id: second }).del();
+      }
     });
 
     describe('issuing the draft', () => {

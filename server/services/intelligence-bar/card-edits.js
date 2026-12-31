@@ -12,6 +12,8 @@ const MAX_LINE = 200;
 const MAX_TEXT = 4000;
 const line = (key, label, required = false) => ({ key, label, type: 'line', max: MAX_LINE, required });
 const words = (key, label, max = MAX_TEXT) => ({ key, label, type: 'text', max, required: true });
+// Kept to the letter, spaces too. Nothing at all takes the old words out.
+const wording = (key, label) => ({ key, label, type: 'text', max: MAX_TEXT, required: false, exact: true });
 const has = (value) => value !== undefined && value !== null && value !== '';
 
 // Handled is set by the portal alone. Lost needs its reason, which is not a field here: it is offered only where the card already has one.
@@ -19,12 +21,13 @@ const stages = ({ new_status: now, lost_reason: reason }) => Object.entries(LEAD
   .filter(([value]) => value !== 'handled' && (value !== 'lost' || now === 'lost' || has(reason))).map(([value, label]) => ({ value, label }));
 const message = () => [words('message', 'Message', 1600)];
 
-// `target`: what names the record. One of them must be on the card.
+// `target`: what names the record. One of them must be on the card. `record`: the id on the card (plain-card.js), where the name is only a title.
 const KINDS = {
-  update_lead_status: { target: ['lead_id'], fields: (input) => [{ key: 'new_status', label: 'Status', type: 'choice', options: stages(input), required: true }] },
+  // The reason belongs to Lost alone.
+  update_lead_status: { target: ['lead_id'], after: (next) => { if (next.new_status !== 'lost') delete next.lost_reason; }, fields: (input) => [{ key: 'new_status', label: 'Status', type: 'choice', options: stages(input), required: true }] },
   create_customer: { fields: () => [line('first_name', 'First name', true), line('last_name', 'Last name'), line('phone', 'Phone', true), line('address_line1', 'Street'), line('city', 'City'), line('zip', 'ZIP')] },
   adjust_stock: { target: ['product_id'], fields: (input) => [{ key: has(input.set_total) ? 'set_total' : 'quantity', label: 'Amount', type: 'number', required: true }] },
-  draft_staff_document: { target: ['document'], fields: ({ edits = [] }) => edits.map((edit, n) => words(`edits.${n}.new_text`, edits.length > 1 ? `Wording ${n + 1}` : 'Wording')) },
+  draft_staff_document: { target: ['document'], record: 'document_id', fields: ({ edits = [] }) => edits.map((edit, n) => wording(`edits.${n}.new_text`, edits.length > 1 ? `Wording ${n + 1}` : 'Wording')) },
   send_sms: { target: ['customer_id', 'phone'], fields: message },
   schedule_sms: { target: ['customer_id'], fields: message },
   reply_via_sms: { target: ['customer_id'], fields: message },
@@ -50,8 +53,9 @@ const TAKES = {
   },
   choice: (value, field) => (field.options.some((option) => option.value === value) ? value : undefined),
   line: (value, field) => {
-    const said = typeof value === 'string' ? value.trim() : null;
-    return said !== null && said.length <= field.max && (said || !field.required) ? said : undefined;
+    if (typeof value !== 'string') return undefined;
+    const said = field.exact ? value : value.trim();
+    return said.length <= field.max && (said || !field.required) ? said : undefined;
   },
 };
 TAKES.text = TAKES.line;
@@ -69,9 +73,22 @@ function withChanges(tool, input, changes) {
     const parts = key.split('.');
     const last = parts.pop();
     const holder = at(next, parts.join('.')) || next;
-    if (value === '') delete holder[last]; else holder[last] = value;
+    if (value === '' && !field.exact) delete holder[last]; else holder[last] = value;
   }
+  KINDS[tool].after?.(next);
   return { input: next };
 }
 
-module.exports = { editable, withChanges };
+/** What the request asks for after his change: the same change put into the chat's own input, so a repeat of it is known
+ * (claude-changes.js). A chat that named the record only by words has no fields to change: then it is the card's `input`. */
+function nowAsks(tool, request, changes, input) {
+  return withChanges(tool, request.edited || request.asked || {}, changes).input || input;
+}
+
+/** Whether the card made from an edit is about the record the first one was: a title can have moved to another document. */
+function sameRecord(tool, before, after) {
+  const { record } = KINDS[tool];
+  return !record || Boolean(before?.plain?.[record] && before.plain[record] === after?.plain?.[record]);
+}
+
+module.exports = { editable, withChanges, nowAsks, sameRecord };

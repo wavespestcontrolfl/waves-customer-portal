@@ -407,7 +407,7 @@ WORDS.set_learned_price = ({ preview }) => preview.preview === true && {
   button: preview.raise_new > 0 ? 'Start there' : 'Stop', done: 'New AI drafts use this.', not_done: 'Nothing changed.', says: ['price'],
 };
 WORDS.draft_staff_document = ({ preview }) => preview.preview === true && {
-  title: `Save a draft of ${preview.document}?`,
+  title: `Save a draft of ${preview.document}?`, document_id: preview._version?.document || null,
   rows: preview.edits.flatMap(({ old_text: before, new_text: after }) => [{ label: 'Now', value: before }, { label: 'Draft', value: after || 'Takes those words out' }]),
   lines: [preview.replaces_draft && 'Takes the place of the draft that is waiting.', 'Nobody works from it until you issue it.'],
   button: 'Save draft', done: 'Draft saved.', not_done: 'No draft was saved.', says: [],

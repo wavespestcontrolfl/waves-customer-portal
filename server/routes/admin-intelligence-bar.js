@@ -2938,13 +2938,13 @@ function platformInputRefusal(req, row, input) {
 // a refusal or an error on the way rolls the retirement back, so the card
 // stays expired and a retry can succeed. The proposal is prepared from `row`
 // (the card as just read) before the transaction opens. Returns { status, body }.
-// `changed`: the owner's edit of an open card (/waiting/edit). That card ends in the same transaction, so a refused edit leaves it open.
+// `changed`: the owner's edit of an open card (/waiting/edit), as the card's new `input` and as the request now asks for it (`edited`).
+// That card ends in the same transaction, so a refused edit leaves it open.
 async function showCardAgain(req, row, spoken = null, changed = null) {
   const actor = getAdminActorId(req);
   const rollback = new Error('show again rolled back');
   // A decided card cannot be retired below: nothing to prepare.
-  const proposed = row.status === 'pending' ? await prepareShownAgain(req, row, changed || shownAgainInput(row, spoken), spoken) : {};
-  let answer = null;
+  const proposed = row.status === 'pending' ? await prepareShownAgain(req, row, changed?.input || shownAgainInput(row, spoken), spoken) : {};  let answer = null;
   let retired = null;
   try {
     await db.transaction(async (trx) => {
@@ -2956,6 +2956,11 @@ async function showCardAgain(req, row, spoken = null, changed = null) {
         answer = cardRefusal(stored, { error: 'This action could not be shown again.' });
         throw rollback;
       }
+      if (changed && !CardEdits.sameRecord(row.tool_name, row.contract, stored.clientPayload.contract)) {
+        answer = { status: 409, body: { error: 'The card no longer matches its record. Nothing was changed.', code: 'other_record' } };
+        throw rollback;
+      }
+      if (changed) await trx('ib_tasks').where({ id: row.task_id }).update({ request: trx.raw('request || ?::jsonb', [JSON.stringify({ edited: changed.edited })]) });
       answer = { status: 200, body: { success: true, pendingAction: stored.clientPayload } };
     });
   } catch (err) {
@@ -6019,7 +6024,8 @@ router.post('/waiting/edit', async (req, res, next) => {
     const changed = CardEdits.withChanges(row.tool_name, shownAgainInput(row, task), changes);
     const invalid = changed.error ? changed : platformInputRefusal(req, row, changed.input);
     if (invalid) return res.status(400).json({ error: invalid.error || 'That cannot be changed on this card.', code: invalid.code });
-    const shown = await showCardAgain(req, row, task, changed.input);
+    const edited = CardEdits.nowAsks(row.tool_name, task.request, changes, changed.input);
+    const shown = await showCardAgain(req, row, task, { input: changed.input, edited });
     // Another screen made its own new card from this one: that card does not have his change.
     if (shown.body.replayed) return res.status(409).json({ error: 'This card was opened on another screen. Open it again.', code: 'opened_elsewhere' });
     const card = shown.body.pendingAction;

@@ -1,6 +1,6 @@
 'use strict';
 
-const { editable, withChanges } = require('../services/intelligence-bar/card-edits');
+const { editable, withChanges, sameRecord } = require('../services/intelligence-bar/card-edits');
 const ActionRegistry = require('../services/intelligence-bar/action-registry');
 
 const ID = '11111111-1111-4111-8111-111111111111';
@@ -59,4 +59,23 @@ test('a change goes in where it belongs, the rest stays, and the card itself is 
   expect(withChanges('adjust_stock', CARDS.adjust_stock, { set_total: '4.5' }).input).toEqual({ ...CARDS.adjust_stock, set_total: 4.5 });
   expect(withChanges('create_customer', CARDS.create_customer, { city: '', last_name: ' Sample ' }).input).toEqual({ first_name: 'Test', phone: '+15550700001', last_name: 'Sample' });
   expect(withChanges('update_lead_status', { ...CARDS.update_lead_status, lost_reason: 'Price' }, { new_status: 'lost' }).input.new_status).toBe('lost');
+});
+
+test('document words are kept to the letter, and an edit that only takes words out does not stop the rest', () => {
+  const card = { document: 'Sample page', edits: [{ old_text: 'old', new_text: '' }, { old_text: 'more', new_text: 'less' }] };
+  expect(editable('draft_staff_document', card).every(({ required }) => !required)).toBe(true);
+  expect(withChanges('draft_staff_document', card, { 'edits.1.new_text': ' fewer\n' }).input.edits).toEqual([card.edits[0], { old_text: 'more', new_text: ' fewer\n' }]);
+  expect(withChanges('draft_staff_document', card, { 'edits.1.new_text': '' }).input.edits[1]).toEqual({ old_text: 'more', new_text: '' });
+});
+
+test('a lead moved to anything but Lost keeps no reason for a loss', () => {
+  expect(withChanges('update_lead_status', { lead_id: ID, new_status: 'lost', lost_reason: 'Price' }, { new_status: 'won' }).input).toEqual({ lead_id: ID, new_status: 'won' });
+});
+
+test('a title that moved to another document is not the same record', () => {
+  const pin = (id) => ({ plain: { document_id: id } });
+  expect(sameRecord('draft_staff_document', pin('a'), pin('a'))).toBe(true);
+  expect(sameRecord('draft_staff_document', pin('a'), pin('b'))).toBe(false);
+  expect(sameRecord('draft_staff_document', {}, {})).toBe(false);
+  expect(sameRecord('send_sms', {}, {})).toBe(true);
 });
