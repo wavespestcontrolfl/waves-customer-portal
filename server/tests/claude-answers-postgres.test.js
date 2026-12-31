@@ -20,7 +20,7 @@ suite('his answer starts Claude', () => {
   const rpc = async (key, method, params) => (await send('POST', '/api/mcp-admin', key, { jsonrpc: '2.0', id: 1, method, params })).body.result;
   const use = async (key, name, args = {}) => JSON.parse((await rpc(key, 'tools/call', { name, arguments: args })).content[0].text);
   const names = async (key) => (await rpc(key, 'tools/list')).tools.map(({ name }) => name);
-  const makeKey = async (name, more) => (await send('POST', '/api/admin/claude-access/keys', staff(), { name, ...more })).body.key;
+  const makeKey = async (name, at = 'keys') => (await send('POST', `/api/admin/claude-access/${at}`, staff(), { name })).body.key;
   const checks = async () => (await send('GET', '/api/admin/agents/checks', staff())).body;
   const starts = () => db('claude_answer_starts').where({ technician_id: owner }).orderBy('asked_at');
   const settled = async (count) => { for (let n = 0; n < 60 && sent.length < count; n += 1) await new Promise((done) => { setTimeout(done, 20); }); await new Promise((done) => { setTimeout(done, 60); }); };
@@ -66,7 +66,7 @@ suite('his answer starts Claude', () => {
   beforeEach(async () => {
     await clear();
     full = await makeKey('Full');
-    only = await makeKey('Answers', { cardsOnly: true });
+    only = await makeKey('Answers', 'asking-keys');
     sent = [];
     status = 200;
     Object.assign(process.env, { CLAUDE_ANSWERS_TASK: 'trig_answers', CLAUDE_ANSWERS_KEY: 'start-key' });
@@ -123,7 +123,7 @@ suite('his answer starts Claude', () => {
     test('stays cards-only when it is renewed, and cannot tap a card', async () => {
       const { keys } = (await send('GET', '/api/admin/claude-access', staff())).body;
       expect(keys.map(({ name, cardsOnly }) => [name, cardsOnly])).toEqual([['Answers', true], ['Full', false]]);
-      only = (await send('POST', `/api/admin/claude-access/keys/${keys[0].id}/renew`, staff())).body.key;
+      only = (await send('POST', `/api/admin/claude-access/asking-keys/${keys[0].id}/renew`, staff())).body.key;
       expect(await names(only)).not.toContain('promise_check');
       await rename(only, 'Osprey');
       const [{ card }] = (await send('GET', `${IB}/waiting?from=claude`, staff())).body.waiting;
@@ -134,7 +134,7 @@ suite('his answer starts Claude', () => {
   test('a version from before this refuses a cards-only key, renewed or not', async () => {
     const { MCP_KEY_TYPE } = require('../services/mcp-admin-key');
     const [{ id }] = (await send('GET', '/api/admin/claude-access', staff())).body.keys;
-    const renewed = (await send('POST', `/api/admin/claude-access/keys/${id}/renew`, staff())).body.key;
+    const renewed = (await send('POST', `/api/admin/claude-access/asking-keys/${id}/renew`, staff())).body.key;
     // That version takes only this type.
     expect([full, only, renewed].map((key) => jwt.decode(key).type === MCP_KEY_TYPE)).toEqual([true, false, false]);
     // Its type alone holds it to asking, whatever its row says.
@@ -170,8 +170,23 @@ suite('his answer starts Claude', () => {
     expect(sent).toHaveLength(1);
   });
 
-  test('a key asked for with a mark that is not true or false is not made', async () => {
-    expect((await send('POST', '/api/admin/claude-access/keys', staff(), { name: 'Odd', cardsOnly: 'true' })).status).toBe(400);
+  test('a key that can only ask is never renewed as another kind, nor the other way', async () => {
+    const { keys } = (await send('GET', '/api/admin/claude-access', staff())).body;
+    const renew = async (at, { id }) => (await send('POST', `/api/admin/claude-access/${at}/${id}/renew`, staff())).status;
+    expect([await renew('keys', keys[0]), await renew('asking-keys', keys[1])]).toEqual([404, 404]);
+    expect(await names(only)).toContain('start_answer');
+  });
+
+  test.each([
+    ['nobody took in 15 minutes', { asked_at: "now() - interval '16 minutes'" }],
+    ['Claude said no to', { refused: 'true' }],
+  ])('a start %s is not taken later', async (_what, more) => {
+    const id = await question();
+    await says(id);
+    await settled(1);
+    const [start] = await starts();
+    await db('claude_answer_starts').where({ id: start.id }).update(Object.fromEntries(Object.entries(more).map(([key, value]) => [key, db.raw(value)])));
+    expect((await use(only, 'start_answer', { answer: start.id, me: 'chatnumber1' })).data.go).toBe(false);
   });
 
   test('an answer replaced while a chat takes its start is not handed over', async () => {
@@ -198,7 +213,7 @@ suite('his answer starts Claude', () => {
     expect(more).toEqual([]);
     expect(sent).toEqual([{ url: expect.stringContaining('/trig_answers/fire'), text: `Answer: ${start.id}` }]);
     const said = (await db('agent_checks').where({ id }).first()).owner_answered_at.toISOString();
-    expect((await checks()).starts).toEqual({ [said]: 'starting' });
+    expect((await checks()).starts).toEqual({ [`${id} ${said}`]: 'starting' });
 
     const take = (n) => use(only, 'start_answer', { answer: start.id, me: `chatnumber${n}` });
     const both = await Promise.all([1, 2].map(take));
@@ -206,12 +221,13 @@ suite('his answer starts Claude', () => {
     expect(both.find(({ data }) => data.go).data.check).toMatchObject({ id, ask: 'Bars or lines?', owner_answer: 'Bars', owner_answered_at: said });
     // The one that has it asks again after a lost reply; the other never gets it.
     expect([(await take(1)).data.go, (await take(2)).data.go]).toEqual(both.map(({ data }) => data.go));
-    expect((await checks()).starts).toEqual({ [said]: 'working' });
+    expect((await checks()).starts).toEqual({ [`${id} ${said}`]: 'working' });
     // Another chat sees it is taken, until the one that has it has been silent for two hours.
     const held = async () => (await use(full, 'list_checks')).data.ownerAnswered.map((check) => check.another_chat_has_it);
     expect(await held()).toEqual([true]);
     await db('claude_answer_starts').where({ id: start.id }).update({ claimed_at: db.raw("now() - interval '121 minutes'") });
-    expect([await held(), (await checks()).starts]).toEqual([[undefined], { [said]: 'stopped' }]);
+    expect((await take(both[0].data.go ? 1 : 2)).data.go).toBe(false);
+    expect([await held(), (await checks()).starts]).toEqual([[undefined], { [`${id} ${said}`]: 'stopped' }]);
     expect((await use(only, 'answer_check', { id, answer: 'Bars are first now.', needs_you: false, owner_answered_at: said })).data).toMatchObject({ saved: true });
   });
 

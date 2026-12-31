@@ -460,7 +460,7 @@ test('what he answered shows there too, with when', async () => {
 
 test.each([['starting', /^Claude is starting, Dec 30/], ['working', /^Claude is on it, Dec 30/], ['missed', /^Not picked up, Dec 30/], ['stopped', /^Not finished, Dec 30/]])('what became of the chat his answer started: %s', async (state, words) => {
   const at = '2026-12-31T02:00:00Z';
-  serve([], {}, [], undefined, { ownerAnswered: [asking({ owner_answer: 'Floratam', owner_answered_at: at })], starts: { [at]: state } });
+  serve([], {}, [], undefined, { ownerAnswered: [asking({ owner_answer: 'Floratam', owner_answered_at: at })], starts: { [`${asking().id} ${at}`]: state } });
   page();
   expect(await screen.findByText(words)).toBeInTheDocument();
 });

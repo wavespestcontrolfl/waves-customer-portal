@@ -90,7 +90,7 @@ const comingUp = (check) => ({ id: check.id, title: check.what, fact: when(plann
 // What became of the chat his answer started (server/services/claude-answers.js). No start is no news: a chat still reads it.
 const STARTED = { starting: "Claude is starting", working: "Claude is on it", missed: "Not picked up", stopped: "Not finished" };
 const toldClaude = (at, start) => `${STARTED[start] || "Answered, waiting for Claude"}, ${when(at)}`;
-const saidItem = (starts) => (check) => ({ id: check.id, title: check.ask || check.what, fact: toldClaude(check.owner_answered_at, starts[check.owner_answered_at]) });
+const saidItem = (starts) => (check) => ({ id: check.id, title: check.ask || check.what, fact: toldClaude(check.owner_answered_at, starts[`${check.id} ${check.owner_answered_at}`]) });
 // He can still open the card, with its deadline, and decide it.
 const notedItem = (starts) => (request) => ({ id: request.id, title: request.title, fact: toldClaude(request.note.at, starts[request.note.id]), opens: request });
 const answeredItem = (check) => ({ id: check.id, title: check.what, fact: check.answer, at: check.answered_at });

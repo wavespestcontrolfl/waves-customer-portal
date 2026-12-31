@@ -15,7 +15,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const SavedAnswers = require('./saved-answers');
 const ClaudeAnswers = require('./claude-answers');
-const { startsOf, isTaken } = require('./answer-starts');
+const { startsOf, startKey, isTaken } = require('./answer-starts');
 
 const LATE_AFTER_MS = 60 * 60 * 1000; // a scheduled check starts a chat first
 const FURTHEST_MS = 180 * 86400 * 1000;
@@ -172,8 +172,8 @@ async function listForChats(actor, { page = 1 } = {}) {
   const ownerWantsDifferent = wishes.slice((page - 1) * MAX_WISHES, page * MAX_WISHES).map(({ taskId, card, asked, ...wish }) => (
     { ...wish, asked: JSON.stringify(asked).length > MAX_ASKED ? 'Too long to show here.' : asked }));
   const more = wishes.length > page * MAX_WISHES || Object.values(checks).some((rows) => rows.length === TOOL_ROWS);
-  const taken = (said) => (isTaken(starts[said]) ? { another_chat_has_it: true } : {});
-  return { ...checks, ownerAnswered: checks.ownerAnswered.map((check) => ({ ...check, ...taken(check.owner_answered_at.toISOString()) })),
+  const taken = (key) => (isTaken(starts[key]) ? { another_chat_has_it: true } : {});
+  return { ...checks, ownerAnswered: checks.ownerAnswered.map((check) => ({ ...check, ...taken(startKey({ kind: 'check', about_id: check.id, said: check.owner_answered_at.toISOString() })) })),
     ownerWantsDifferent: ownerWantsDifferent.map((wish) => ({ ...wish, ...taken(wish.request) })), ...(more && { more: `Read every page before you act on any. Next: list_checks with page ${page + 1}.` }) };
 }
 

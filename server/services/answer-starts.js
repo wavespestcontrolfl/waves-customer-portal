@@ -13,13 +13,16 @@ function stateOf({ refused, asked_at: at, claimed_at: claimed }, now) {
   return refused || now - at > PICKED_UP_MS ? 'missed' : 'starting';
 }
 
-/** Each start's state, by which of his answers it is for. */
+/** Which of his answers a start is for: words on a card have an id of their own, an answer to a check only its time. */
+const startKey = ({ kind, about_id: about, said }) => (kind === 'check' ? `${about} ${said}` : said);
+
+/** Each start's state, by startKey. */
 async function startsOf(technicianId, now = new Date()) {
-  const rows = await db('claude_answer_starts').where({ technician_id: technicianId }).where('asked_at', '>', new Date(now.getTime() - SHOWS_MS)).select('said', 'refused', 'asked_at', 'claimed_at');
-  return Object.fromEntries(rows.map((row) => [row.said, stateOf(row, now)]));
+  const rows = await db('claude_answer_starts').where({ technician_id: technicianId }).where('asked_at', '>', new Date(now.getTime() - SHOWS_MS)).select('kind', 'about_id', 'said', 'refused', 'asked_at', 'claimed_at');
+  return Object.fromEntries(rows.map((row) => [startKey(row), stateOf(row, now)]));
 }
 
 /** Whether a chat of its own has this one, or is on its way to it. */
 const isTaken = (state) => state === 'starting' || state === 'working';
 
-module.exports = { startsOf, isTaken };
+module.exports = { startsOf, startKey, stateOf, isTaken };

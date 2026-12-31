@@ -14,6 +14,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { startClaudeTask } = require('./llm/claude-task');
 const { mayAsk } = require('./claude-access');
+const { stateOf, isTaken } = require('./answer-starts');
 
 const MAX_FOR_ONE = 2;
 const MAX_AN_HOUR = 6;
@@ -81,7 +82,8 @@ async function startAnswer(actor, { answer: id, me }) {
   if (!UUID.test(String(id)) || !ME.test(String(me))) return { error: 'Give answer exactly as the message that started you has it, and me as 8 to 40 letters or numbers you made up.', code: 'invalid_input' };
   const found = await db.transaction(async (trx) => {
     const row = await trx('claude_answer_starts').where({ id, technician_id: actor.id }).where((q) => q.whereNull('claimed_at').orWhere({ claimed_by: me })).forUpdate().first();
-    const now = row && await NOW[row.kind](trx, actor, row);
+    // One nobody took in time, or held too long, is another chat's by now (list_checks).
+    const now = row && isTaken(stateOf(row, new Date())) && await NOW[row.kind](trx, actor, row);
     if (now) await trx('claude_answer_starts').where({ id }).update({ claimed_at: row.claimed_at || trx.fn.now(), claimed_by: me });
     return now;
   });

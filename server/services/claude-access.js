@@ -75,13 +75,13 @@ async function makeKey(tech, staffToken, name, cardsOnly = false) {
 const forgetOldKey = (trx, technicianId) => trx('claude_access').where({ technician_id: technicianId }).update({ key_id: null, key_expires_at: null });
 
 /** A new key under the same name; the one before it stops. Null when there is no such key. */
-async function renewKey(tech, staffToken, id) {
+async function renewKey(tech, staffToken, id, cardsOnly = false) {
   const fresh = freshKey();
-  const [renewed] = await db.transaction(async (trx) => {
+  const renewed = await db.transaction(async (trx) => {
     await forgetOldKey(trx, tech.id);
-    return trx('claude_access_keys').where({ technician_id: tech.id, id }).update(fresh).returning('cards_only');
+    return trx('claude_access_keys').where({ technician_id: tech.id, id, cards_only: cardsOnly }).update(fresh);
   });
-  return renewed ? handOver(tech, staffToken, fresh.key_id, renewed.cards_only) : null;
+  return renewed ? handOver(tech, staffToken, fresh.key_id, cardsOnly) : null;
 }
 
 async function save(technicianId, { on, changes, asksFirst, areasOff, connectionsOff }) {
