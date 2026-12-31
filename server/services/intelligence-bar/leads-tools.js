@@ -181,21 +181,23 @@ ALWAYS show the operator the before → after values and get approval before sav
 
 // ─── EXECUTION ──────────────────────────────────────────────────
 
+const RUN = {
+  get_lead_overview: ({ days }) => getLeadOverview(days || 30),
+  query_leads: (input, { readCustomerIds }) => queryLeads(input, readCustomerIds),
+  get_stale_leads: (input, { readCustomerIds }) => getStaleLeads(input, readCustomerIds),
+  get_lead_funnel: ({ days }) => getLeadFunnel(days || 30),
+  get_source_performance: ({ days }) => getSourcePerformance(days || 30),
+  get_lost_analysis: ({ days }) => getLostAnalysis(days || 90),
+  get_response_times: ({ days }) => getResponseTimes(days || 30),
+  update_lead_status: (input, { operationId }) => (input._proof?.repeats ? fileProvenRepeat : updateLeadStatus)(input, operationId),
+  bulk_update_leads: (input) => bulkUpdateLeads(input),
+  update_lead_contact: (input) => updateLeadContact(input),
+};
+
 async function executeLeadsTool(toolName, input, actionContext = {}) {
+  if (!Object.hasOwn(RUN, toolName)) return { error: `Unknown leads tool: ${toolName}` };
   try {
-    switch (toolName) {
-      case 'get_lead_overview': return await getLeadOverview(input.days || 30);
-      case 'query_leads': return await queryLeads(input, actionContext.readCustomerIds);
-      case 'get_stale_leads': return await getStaleLeads(input, actionContext.readCustomerIds);
-      case 'get_lead_funnel': return await getLeadFunnel(input.days || 30);
-      case 'get_source_performance': return await getSourcePerformance(input.days || 30);
-      case 'get_lost_analysis': return await getLostAnalysis(input.days || 90);
-      case 'get_response_times': return await getResponseTimes(input.days || 30);
-      case 'update_lead_status': return await (input._proof?.repeats ? fileProvenRepeat : updateLeadStatus)(input, actionContext.operationId);
-      case 'bulk_update_leads': return await bulkUpdateLeads(input);
-      case 'update_lead_contact': return await updateLeadContact(input);
-      default: return { error: `Unknown leads tool: ${toolName}` };
-    }
+    return await RUN[toolName](input, actionContext);
   } catch (err) {
     logger.error(`[intelligence-bar:leads] Tool ${toolName} failed:`, err);
     return { error: err.message };
