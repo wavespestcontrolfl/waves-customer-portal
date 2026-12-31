@@ -299,6 +299,7 @@ describe('linked jobs at one home', () => {
     ['with no saved home', { propertyId: null }],
     ['of another technician', { technicianId: 'tech-2' }],
     ['not linked', { linkedJobs: undefined }],
+    ['of another visit that day', { linkedVisit: 'afternoon' }],
     ['of a grouped stop', { visitId: 'v1' }],
   ])('a job %s keeps its own place', (_, more) => {
     const rows = [job('pest', '10:00'), other('eleven', '11:00'), job('termite', '12:00', more)];

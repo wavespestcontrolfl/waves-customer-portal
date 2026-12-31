@@ -334,7 +334,7 @@ postgres('one text for a run of homes', () => {
     const at = (home) => ({ lat: HOMES[home][0], lng: HOMES[home][1] });
     const job = (c, home, start, more = {}) => visit(c, home, start, { estimated_price: 100, ...at(home), ...more });
     const perVisit = (homes, more = {}) => makeCustomer(homes, { extra: { billing_mode: 'per_visit' }, ...more });
-    const choose = (rows, linked) => mockPg('linked_day_choices').insert(rows.map((r) => ({ scheduled_service_id: r.id, service_date: TODAY, linked })));
+    const choose = (rows, linked) => mockPg('linked_day_choices').insert(rows.map((r) => ({ scheduled_service_id: r.id, service_date: TODAY, linked, unlinked: !linked })));
     const states = async (rows) => {
       const found = await mockPg('scheduled_services').whereIn('id', rows.map((r) => r.id)).select('id', 'track_state');
       return rows.map((r) => found.find((f) => f.id === r.id).track_state);
@@ -563,7 +563,7 @@ postgres('one text for a run of homes', () => {
         await choose(rows, false);
         await name(rows[1], BOB);
         await withGates(['GATE_CALL_GIVEN_VISIT_TEXTS', 'GATE_ONSITE_CONTACT_AUTO_TEXTS'], () => TrackTransitions.markEnRoute(rows[0].id, { actorType: 'tech', actorId: tech, syncSameDriveway: true }));
-        expect(await states(rows)).toEqual(['en_route', 'en_route']); // the same driveway, as before
+        expect(await states(rows)).toEqual(['en_route', 'scheduled']); // Unlink holds for the technician's own tap too (owner 2026-12-30)
         expect(toldOnTheWay()).not.toContain(BOB);
       });
 
@@ -617,7 +617,7 @@ postgres('one text for a run of homes', () => {
         await withGates(['GATE_IB_PLATFORM', 'GATE_IB_EN_ROUTE'], async () => {
           const card = await ask(rows[0]);
           expect(card).toMatchObject({ preview: true, also_at_this_stop: ['Termite Bait Stations'], stays_behind: [] });
-          const relink = (linked) => mockPg('linked_day_choices').whereIn('scheduled_service_id', rows.map((r) => r.id)).update({ linked });
+          const relink = (linked) => mockPg('linked_day_choices').whereIn('scheduled_service_id', rows.map((r) => r.id)).update({ linked, unlinked: !linked });
           await relink(false);
           const alone = await ask(rows[0]);
           expect(alone).toMatchObject({ preview: true, also_at_this_stop: [] });
@@ -707,6 +707,38 @@ postgres('one text for a run of homes', () => {
           expect(await states(rows)).toEqual(['on_property', before]);
         });
 
+        // Owner 2026-12-30: "How do we unlink it?" His plan: a technician's own On site tap marks only the job tapped.
+        test.each([['the tapped job', 0], ['the other job', 1]])("a technician's own taps leave the other job alone once the office unlinked %s", async (_, i) => {
+          const rows = await prepaid();
+          await choose([rows[i]], false);
+          await tapBoth(rows);
+          await TrackTransitions.markOnProperty(rows[0].id, { actorType: 'tech', actorId: tech, syncSameDriveway: true });
+          expect(await states(rows)).toEqual(['on_property', 'scheduled']);
+        });
+
+        test.each([['an hour apart', '09:00'], ['linked by hand, hours apart', '15:00']])('%s: the On the way leaves the one with its own on-site contact, the arrival marks both', async (_, start) => {
+          const rows = await prepaid(start);
+          if (start === '15:00') await mockPg('linked_day_choices').insert(rows.map((r) => ({ scheduled_service_id: r.id, service_date: TODAY, visit_group: rows[0].id })));
+          await onSiteContact(rows[1], BOB);
+          await withGates(['GATE_CALL_GIVEN_VISIT_TEXTS', 'GATE_ONSITE_CONTACT_AUTO_TEXTS'], () => tapBoth(rows));
+          expect(await states(rows)).toEqual(['en_route', 'scheduled']);
+          await TrackTransitions.markOnProperty(rows[0].id, { actorType: 'tech', actorId: tech, syncSameDriveway: true });
+          expect(await states(rows)).toEqual(['on_property', 'on_property']);
+        });
+
+        test("with the links unreadable, a technician's own On site still marks the job close by, and never an unlinked one", async () => {
+          const broken = jest.spyOn(require('../services/linked-day-jobs'), 'loadDays').mockRejectedValue(new Error('down'));
+          const marked = [];
+          for (const unlinked of [false, true]) {
+            const rows = await prepaid();
+            if (unlinked) await choose([rows[1]], false);
+            await TrackTransitions.markOnProperty(rows[0].id, { actorType: 'tech', actorId: tech, syncSameDriveway: true });
+            marked.push(await states(rows));
+          }
+          broken.mockRestore();
+          expect(marked).toEqual([['on_property', 'on_property'], ['on_property', 'scheduled']]);
+        });
+
         test('driving past marks neither', async () => {
           const rows = await prepaid();
           await tapBoth(rows);
@@ -717,7 +749,7 @@ postgres('one text for a run of homes', () => {
 
       test('a job the office unlinked is left alone', async () => {
         const rows = await pair();
-        await mockPg('linked_day_choices').where({ scheduled_service_id: rows[1].id }).update({ linked: false });
+        await mockPg('linked_day_choices').where({ scheduled_service_id: rows[1].id }).update({ linked: false, unlinked: true });
         await enRoute(rows[0]); await onSite(rows[0]);
         expect(await states(rows)).toEqual(['on_property', 'scheduled']);
       });
