@@ -41,10 +41,10 @@ const onRoute = (visit) => ['en_route', 'on_site'].includes(visit.status) || (!r
 const isOpen = (visit) => !JOIN_INELIGIBLE_STATUSES.includes(visit.status) && onRoute(visit);
 
 /** Whether a job of the stop is still open, or closed so recently that its close-out has not come to its own text yet. */
-async function unfinished(visits, conn) {
+async function unfinished(visits, conn, states = ['running', 'resumable']) {
   if (visits.some(isOpen)) return true;
   for (const { id } of visits.filter(({ status }) => status === 'completed')) {
-    if (['running', 'resumable'].includes((await completionStatusForService({ serviceId: id }, conn)).state)) return true;
+    if (states.includes((await completionStatusForService({ serviceId: id }, conn)).state)) return true;
   }
   return false;
 }
@@ -196,9 +196,14 @@ async function readStop(trx, id) {
 
 /** Whether the texts go now, else when to look again: often on the day itself, then from 7 AM on, when the office is told. */
 async function verdict(trx, { visit, all, holds }) {
-  if (holds.some((hold) => hold.send_requested_at)) return { go: true };
   const waiting = holds.map((hold) => hold.scheduled_service_id);
-  const busy = all.some(isOpen) || await unfinished(all.filter(({ id }) => !waiting.includes(id)), trx);
+  const others = all.filter(({ id }) => !waiting.includes(id));
+  if (holds.some((hold) => hold.send_requested_at)) {
+    // The office sends what is finished. One being closed this moment comes to its own text in seconds, and joins this one.
+    const closing = await unfinished(others.filter((visit) => !isOpen(visit)), trx, ['running']);
+    return closing ? { next: later(WAIT_MS) } : { go: true };
+  }
+  const busy = await unfinished(others, trx);
   if (!busy) return { go: true };
   // The visit's day, or the later one on which a job of the stop was closed last.
   const day = [visit.day, etDateString(holds.at(-1).created_at)].sort().at(-1);
@@ -236,14 +241,16 @@ async function settle(trx, id, text = null) {
   const [first, ...rest] = holds;
   // A job on a linked invoice was told by that invoice's text, sent from another address: it is not news here.
   const billed = await trx('linked_day_jobs').whereIn('scheduled_service_id', all.map((one) => one.id)).whereIn('state', ['billed', 'sent']).pluck('scheduled_service_id');
-  const count = reported.filter((one) => one.status === 'completed' && !billed.includes(one.id)).length;
-  const ask = count > 1 ? { count, day: visit.day, customerId: visit.customer_id, reportUrl: first.report_url } : null;
+  const counted = reported.filter((one) => one.status === 'completed' && !billed.includes(one.id));
+  const ask = counted.length > 1 ? { count: counted.length, day: visit.day, customerId: visit.customer_id, reportUrl: first.report_url } : null;
   // The words were made for exactly this stop, or they are made again.
   if (ask && text?.madeFor !== JSON.stringify(ask)) return { ask };
   const row = smsRow(first, visit.customer_id, ask && text);
   await trx('sms_log').insert(row);
   await mergeNotes(trx, first.service_record_id, { completionSmsDeferredTo: row.scheduled_for.toISOString(), completionSmsBody: row.message_body, completionSmsType: row.message_type, [WAITS]: false });
   await joinTo(trx, first.service_record_id, rest);
+  // Counted, with no text of its own to wait: its report stays linked to this one too.
+  for (const one of counted.filter(({ id: visitId }) => !waiting.includes(visitId))) await mergeNotes(trx, one.report.id, { [LINK]: first.service_record_id });
   await mine().del();
   return { visit, settled: true, sent: first };
 }

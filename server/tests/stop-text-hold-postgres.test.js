@@ -214,6 +214,20 @@ postgres('the finish text of a stop with two or more jobs', () => {
     await attempt().update({ status: 'succeeded' });
     await look(f);
     expect((await queued(f)).map((row) => row.message_body)).toEqual([expect.stringContaining(`your 2 Waves services ${dayNow()} are done`)]);
+    expect(await smsOf(f, 'pest')).toMatchObject({ stopTextOnServiceRecordId: (await recordOf(f.ids.lawn)).id });
+  }));
+
+  test('the office presses Send while another job is being closed: still one text', () => withStop(['lawn', 'pest', 'mosquito'], {}, async (f) => {
+    await finish(f, 'lawn');
+    await finish(f, 'pest', { sendCompletionSms: false });
+    const attempt = () => mockPg('service_completion_attempts').where({ service_id: f.ids.pest });
+    await attempt().update({ status: 'side_effects_running', updated_at: new Date() });
+    await holds(f).update({ send_requested_at: new Date() });
+    await look(f);
+    expect(await queued(f)).toEqual([]);
+    await attempt().update({ status: 'succeeded' });
+    await look(f);
+    expect(await queued(f)).toHaveLength(1);
   }));
 
   test('a job left open overnight: nothing goes by the clock, the office is told once, and its Send lets the finished one go', () => withStop(['lawn', 'pest'], {}, async (f) => {
