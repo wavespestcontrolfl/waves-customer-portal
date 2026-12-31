@@ -27,7 +27,7 @@ const { hasSeveralHomes } = require('./call-notes-by-house');
 // A "gate" with no other word is the neighborhood's gate, as it is for texts and emails
 // (access-code-capture.js PROPERTY_GATE; owner 2026-12-31: a caller's "gate code" was filed
 // as his yard's). Only a gate named as the home's own is the property's.
-const OWN_GATE_WORDS = '(?:front|main|side|back|backyard|rear|driveway|yard|pool|property)';
+const OWN_GATE_WORDS = '(?:front|main|side|back|backyard|rear|driveway|yard|fence|pool|private|own|property|house|home)';
 const GATE_CODE = 'gate(?: code)?(?: is|:)? #?(\\d{3,8})\\b';
 const OWN_GATE = new RegExp(`\\b${OWN_GATE_WORDS} ${GATE_CODE}`, 'i');
 const PLAIN_GATE = new RegExp(`(?<!\\b(?:${OWN_GATE_WORDS}|neighborhood|community|entrance) )\\b${GATE_CODE}`, 'i');

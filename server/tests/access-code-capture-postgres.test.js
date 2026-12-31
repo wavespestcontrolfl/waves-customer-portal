@@ -405,6 +405,14 @@ postgres('access codes section', () => {
       expect((await rows(c.id)).filter((r) => r.source_type === 'sms').map((r) => [r.kind, r.code])).toEqual([['other', '2468']]);
     });
 
+    test('the same digits named for another thing are still filed', async () => {
+      const c = await customer({ prefs: { neighborhood_gate_code: '5566' } });
+      await text(c.id, 'The shed padlock combination is 5566');
+      const read = stub([gateItem({ kind: 'other', code: '5566', quote: 'The shed padlock combination is 5566' })]);
+      expect(await sweep(read)).toMatchObject({ found: 1 });
+      expect((await rows(c.id)).filter((r) => r.source_type === 'sms').map((r) => [r.kind, r.code])).toEqual([['other', '5566']]);
+    });
+
     test('skips a value with an active standing row, but a waiting or dismissed row does not block it', async () => {
       const c = await customer();
       const existing = await found(c.id);

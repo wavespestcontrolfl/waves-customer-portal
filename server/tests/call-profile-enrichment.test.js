@@ -35,6 +35,9 @@ describe('extractCodes (conservative keyword+digits only)', () => {
   test('a gate with no other word is the neighborhood\'s gate, never the yard\'s', () => {
     expect(extractCodes('Access: TJ on site | Gate code: 5566')).toMatchObject({ property_gate_code: null, neighborhood_gate_code: '5566' });
     expect(extractCodes('the gate is 5566')).toMatchObject({ property_gate_code: null, neighborhood_gate_code: '5566' });
+    for (const own of ['Home', 'House', 'Private', 'Fence', 'Side', 'Driveway']) {
+      expect(extractCodes(`${own} gate code: 4545`)).toMatchObject({ property_gate_code: '4545', neighborhood_gate_code: null });
+    }
     // Beside a different community code, the plain gate is the home's own, in either order.
     expect(extractCodes('Community gate code: 1234 | Gate code: 4545')).toMatchObject({ property_gate_code: '4545', neighborhood_gate_code: '1234' });
   });

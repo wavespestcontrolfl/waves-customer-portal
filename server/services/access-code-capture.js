@@ -591,6 +591,8 @@ const PROPERTY_GATE = /\b(?:front|main|side|back|backyard|rear|driveway|yard|fen
 const TEMPORARY_WORDS = /\b(?:today|tomorrow|tonight|temporar(?:y|ily)|one[- ]time|just for|only for|for now|this (?:time|visit|once)|until|for the (?:next|rest))\b/i;
 const ARRIVAL_AT_ENTRY = /\b(?:i['’]?m|i am|we['’]?re|we are)\s+(?:at|outside|in front of)\s+(?:your|the)\s+(?:community|neighborhood|subdivision|entrance|entry|building|complex|development)\b/i;
 const GATE_KINDS = ['neighborhood_gate', 'property_gate'];
+// A quote that names nothing the code opens ("Code 5566", "ok, again, the code is 5566"). "The shed padlock is 5566" names a thing.
+const UNNAMED_QUOTE = /^(?:[\W\d]|\b(?:ok|okay|again|and|so|the|our|my|your|access|entry|code|pin|number|is|its|it's|use)\b)*$/i;
 
 const isOutboundDirection = (d) => String(d || '').toLowerCase().startsWith('outbound');
 const cardLength = (digits) => digits.length >= 13 && digits.length <= 19;
@@ -1202,7 +1204,7 @@ async function fileFoundItems(conn, { message }, items, receipt, { now = new Dat
         if (covered(item, homeId)) return false;
         // Already on the profile: the strict rule saved it, nothing is lost. A code the reader could not
         // name ("Code 5566") is the gate code already there, not a second code (owner 2026-12-31).
-        const fields = (item.kind === 'other' ? GATE_KINDS : [item.kind]).map((kind) => PROFILE_FIELD[kind]);
+        const fields = (item.kind === 'other' && UNNAMED_QUOTE.test(item.quote) ? GATE_KINDS : [item.kind]).map((kind) => PROFILE_FIELD[kind]);
         // Only a standing item is covered by the profile value; a visit-only code
         // for this visit still reaches the tech/office.
         return multiHome || !(item.code && item.life === 'standing' && !item.instructions
