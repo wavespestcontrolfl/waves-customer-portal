@@ -32,7 +32,7 @@ jest.mock('../models/db', () => {
     { raw: jest.fn(), fn: { now: jest.fn() } },
   );
   // The write's transaction: trx('customers') answers the locked profile read (mockProfile.current).
-  const trx = Object.assign(() => ({ where: () => ({ forUpdate: () => ({ first: async () => mockProfile.current }) }) }), { tag: 'TRX' });
+  const trx = Object.assign(() => ({ where: () => { const read = { whereNull: () => read, forUpdate: () => read, first: async () => mockProfile.current }; return read; } }), { tag: 'TRX' });
   dbFn.transaction = jest.fn(async (cb) => cb(trx));
   return dbFn;
 });
@@ -63,9 +63,9 @@ async function run(method, path, params) {
 
 beforeEach(() => jest.clearAllMocks());
 
-test('every route is admin only (requireAdmin in its own stack)', () => {
+test('every route is for the office, and a technician whose customer it is', () => {
   for (const [method, path] of [['get', '/:id/reminder-contacts'], ['post', '/:id/reminder-contacts/:reminderId/stop'], ['post', '/:id/reminder-contacts/:reminderId/restart']]) {
-    expect(layerFor(method, path).route.stack.some((s) => s.handle.isRequireAdmin)).toBe(true);
+    expect(layerFor(method, path).route.stack.some((s) => s.handle === require('../services/technician-visit-scope').ownCustomerOnly)).toBe(true);
   }
 });
 
