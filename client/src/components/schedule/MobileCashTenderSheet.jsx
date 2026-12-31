@@ -9,6 +9,7 @@ import { Button } from '../ui/Button';
 import useModalFocus from '../../hooks/useModalFocus';
 import { useRef, useState } from 'react';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
+import { tenderProblem } from './tenderProblem';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -33,13 +34,9 @@ export default function MobileCashTenderSheet({
 
   async function handleTender() {
     if (savingRef.current || saving) return;
-    if (!invoiceId) {
-      setError('Missing invoice id');
-      return;
-    }
-    // The server records what is owed, so a total this sheet could not show must not be sent.
-    if (!(Number(amount) > 0 && Number.isFinite(Number(amount)))) {
-      setError('The amount is missing. Close this and open the payment again.');
+    const problem = tenderProblem(invoiceId, amount);
+    if (problem) {
+      setError(problem);
       return;
     }
     savingRef.current = true;
