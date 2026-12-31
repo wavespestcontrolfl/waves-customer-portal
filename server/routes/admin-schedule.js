@@ -1954,8 +1954,7 @@ async function linkedNotice(together, dateStr, leadStart, leadId, noticeAt) {
   const fallback = (list) => list.map((job) => ({ scheduledServiceId: job.id, appointmentTime: landsAt(job) }));
   return {
     leadGuards: (list) => (together ? atLanding(list, [{ id: leadId, start: leadStart }]) : list),
-    ownOr: (own) => together?.own || own,
-    labelOr: (own) => together?.label || own,
+    labels: (own) => ({ ownLabel: together?.own || own, serviceLabel: together?.label || together?.own || own }),
     // Several starts: the reminders' words for several visits (reminder-day.js), so nobody reads one window as all of them.
     windowOr: (own) => (jobs.some((job) => job.start !== leadStart) ? own.replace(/^between (.+) and (.+)$/, 'first arrival $1-$2') : own),
     // The visit's link moves that one job alone, so a text about several asks for a reply.
@@ -1988,11 +1987,13 @@ async function linkedNotice(together, dateStr, leadStart, leadId, noticeAt) {
       for (const guard of read ? guards.filter((one) => !own(one)) : []) await reminders.markRescheduleNoticeSent(guard.scheduledServiceId, { guardsByServiceId: { [guard.scheduledServiceId]: guard } });
       if (later.length) await rearmRescheduleReminderWindows(read ? guards.filter(own) : guards, fallback(later));
     },
-    rearm: async () => {
+    rearm: async (leadGuards) => {
+      await rearmRescheduleReminderWindows(leadGuards, fallback([{ id: leadId, start: leadStart }]));
       if (jobs.length) await rearmRescheduleReminderWindows(guards, fallback(jobs));
     },
-    // No text reached anyone: each other job gets its own moved email, with its own home and hour. `first`: how the lead's went.
-    emailEach: async (send, first) => {
+    // No text reached anyone: each job gets its own moved email, with its own home and hour.
+    emailEach: async (send, ownLabel) => {
+      const first = await send(leadId, landsAt({ start: leadStart }), ownLabel, leadStart);
       const told = [first];
       for (const job of jobs) told.push(await send(job.id, landsAt(job), job.label, job.start));
       const missed = told.filter((message) => message !== MOVED_BY_EMAIL).length;
@@ -2020,7 +2021,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
     return { sent: false, error: 'No arrival time is set for this visit, so no reschedule text was sent' };
   }
   const AppointmentReminders = require('../services/appointment-reminders');
-  const { captureReminderGuards, rearmRescheduleReminderWindows } = require('./admin-dispatch');
+  const { captureReminderGuards } = require('./admin-dispatch');
   const noticeTime = `${dateStr}T${start}`;
   // This notice's own stamp: the key of its email version (deliverMoveNoticeEmail).
   const noticeAt = new Date();
@@ -2071,8 +2072,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
         .where({ scheduled_service_id: serviceId })
         .first('service_type')
         .catch(() => null);
-      const ownLabel = others.ownOr(AppointmentReminders.smsServiceLabelStored(reminderRow?.service_type || svc.service_type) || 'service');
-      const serviceLabel = others.labelOr(ownLabel);
+      const { ownLabel, serviceLabel } = others.labels(AppointmentReminders.smsServiceLabelStored(reminderRow?.service_type || svc.service_type) || 'service');
       // GATE_DAY_ONLY_PROMISE part B2: a move to another date more than 24.25 h out promises only the new day, unless the
       // office marked "customer asked for this time" (options.customerAskedTime).
       const dayMove = require('../services/day-only-move-notice');
@@ -2141,12 +2141,11 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
         },
       });
       if (!sent) {
-        const notSent = (id, at, label, from) => rescheduleTextNotSentError(noticeOutcome, {
+        error = await others.emailEach((id, at, label, from) => rescheduleTextNotSentError(noticeOutcome, {
           kind: 'rescheduled', customerId: customer.id, scheduledServiceId: id, apptTime: at, serviceLabel: label,
           arrivalWindow: spokenArrivalWindow(from), notificationEventKey: stopWide.notificationEventKey, noticeAt, sendOutcome: noticeOutcome,
           ...dayMove.dayOnlyArg(dayState),
-        });
-        error = await others.emailEach(notSent, await notSent(serviceId, apptTime, ownLabel, start));
+        }), ownLabel);
       }
     }
   } catch (e) {
@@ -2173,11 +2172,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
     // The covered windows must not survive a send that never happened —
     // re-arm them (guarded) so the cron's fallback reminder still delivers
     // the new time.
-    await rearmRescheduleReminderWindows(guards, [{
-      scheduledServiceId: serviceId,
-      appointmentTime: parseETDateTime(noticeTime),
-    }]);
-    await others.rearm();
+    await others.rearm(guards);
   }
   return { sent, error };
 }

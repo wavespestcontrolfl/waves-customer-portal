@@ -8743,6 +8743,16 @@ export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, in
   );
 }
 
+const RESCHEDULE_REASONS = [
+  { value: "weather_rain", label: "Weather: Rain" },
+  { value: "weather_wind", label: "Weather: Wind" },
+  { value: "customer_request", label: "Customer Request" },
+  { value: "customer_noshow", label: "Customer No-Show" },
+  { value: "gate_locked", label: "Gate Locked" },
+  { value: "tech_callout", label: "Tech Unavailable" },
+  { value: "route_overload", label: "Route Overload" },
+];
+
 export function RescheduleModal({ service, onClose, onRescheduled }) {
   const { dialog, inform } = useVisitDialogs(service.id);
   const [reason, setReason] = useState("customer_request");
@@ -8947,16 +8957,6 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     return `${h % 12 || 12}:${String(min).padStart(2, "0")} ${h >= 12 ? "PM" : "AM"}`;
   }
 
-  const REASONS = [
-    { value: "weather_rain", label: "Weather: Rain" },
-    { value: "weather_wind", label: "Weather: Wind" },
-    { value: "customer_request", label: "Customer Request" },
-    { value: "customer_noshow", label: "Customer No-Show" },
-    { value: "gate_locked", label: "Gate Locked" },
-    { value: "tech_callout", label: "Tech Unavailable" },
-    { value: "route_overload", label: "Route Overload" },
-  ];
-
   return (
     <>
       {dialog}
@@ -8970,7 +8970,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
         seriesConfirmDate={seriesConfirmDate}
         confirmSeriesMove={confirmSeriesMove}
         clearSeriesConfirm={() => setSeriesConfirm(null)}
-        reasons={REASONS}
+        reasons={RESCHEDULE_REASONS}
         manualDate={manualDate}
         setManualDate={(value) => { setManualDate(value); setSeriesConfirm(null); }}
         manualTime={manualTime}
