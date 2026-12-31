@@ -5134,10 +5134,9 @@ function CustomerWorkspaceNavigation({
   );
 }
 // One save at a time, and a good save clears the last error.
-// The review flag is stripped from a technician's copy: the switch would read off for every customer.
 function CustomerReviewSwitch({ isAdmin, c, customerId, setData, setProfileActionErr }) {
   const [saving, setSaving] = useState(false);
-  if (!isAdmin) return null;
+  const Toggle = isAdmin ? Switch : FieldSwitch;
   const patch = (fields) =>
     setData((prev) => (prev ? { ...prev, customer: { ...prev.customer, ...fields } } : prev));
   const save = async (val) => {
@@ -5146,7 +5145,7 @@ function CustomerReviewSwitch({ isAdmin, c, customerId, setData, setProfileActio
     setProfileActionErr("");
     patch({ hasLeftGoogleReview: val, reviewMarkedAt: val ? new Date().toISOString() : null });
     try {
-      await adminFetch(`/admin/customers/${customerId}`, {
+      await adminFetch(`/admin/customers/${customerId}/google-review`, {
         method: "PUT",
         body: JSON.stringify({ hasLeftGoogleReview: val }),
       });
@@ -5167,7 +5166,7 @@ function CustomerReviewSwitch({ isAdmin, c, customerId, setData, setProfileActio
           <div className="text-14 text-ink-secondary mt-1 u-nums">Marked {fmtDate(c.reviewMarkedAt)}</div>
         )}
       </div>
-      <Switch
+      <Toggle
         id="has-left-review-v2"
         aria-labelledby="has-left-review-v2-label"
         checked={!!c.hasLeftGoogleReview}
@@ -5220,9 +5219,7 @@ function CustomerProfileOverview({
         referral={referral}
       />
       {addressReview}
-      {/* GET/PATCH /admin/requests are owner-only: a technician would only
-          see a 403 here. */}
-      {isAdmin && <CustomerRequestsPanel customerId={customerId} />}
+      <CustomerRequestsPanel customerId={customerId} isAdmin={isAdmin} />
       {accountProperties.length > 0 && (
         <div className="mb-4 pb-3 border-b border-hairline border-zinc-200">
           {" "}

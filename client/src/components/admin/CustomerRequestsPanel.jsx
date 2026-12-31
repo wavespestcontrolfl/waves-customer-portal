@@ -79,7 +79,8 @@ async function readRequests(customerId) {
   return (data.requests || []).filter(isOpen);
 }
 
-export default function CustomerRequestsPanel({ customerId }) {
+// The office's Done emails the customer that the request moved on. A technician's closes it and sends nothing.
+export default function CustomerRequestsPanel({ customerId, isAdmin = true }) {
   // The read is keyed by customer, so A's open requests never show under B's
   // profile: Done there would resolve the wrong customer's request and release
   // the wrong estimate add-on dedup lock. Rows from an earlier visit are locked
@@ -125,7 +126,7 @@ export default function CustomerRequestsPanel({ customerId }) {
     try {
       const res = await adminFetch(`/admin/requests/${id}`, {
         method: "PATCH",
-        body: JSON.stringify({ status: "resolved" }),
+        body: JSON.stringify({ status: "resolved", quiet: isAdmin ? undefined : true }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(requestReason(data.error, res.status, "PATCH"));
@@ -147,7 +148,7 @@ export default function CustomerRequestsPanel({ customerId }) {
     } finally {
       setBusyId("");
     }
-  }, [change]);
+  }, [change, isAdmin]);
 
   // Nothing to triage draws nothing. Until the server answers it keeps the room it had last time.
   return (

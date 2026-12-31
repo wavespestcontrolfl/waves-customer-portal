@@ -18,7 +18,7 @@ jest.mock('../middleware/admin-auth', () => ({
   requireAdmin: (req, res, next) => (req.techRole === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' })),
 }));
 
-jest.mock('../services/account-membership-email', () => ({ sendMovingLink: jest.fn(async () => ({ ok: true })) }));
+jest.mock('../services/account-membership-email', () => ({ sendMovingLink: jest.fn(async () => ({ ok: true })), sendRequestUpdated: jest.fn(async () => ({ ok: true })) }));
 
 const { randomUUID } = require('node:crypto');
 const express = require('express');
@@ -46,6 +46,7 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
     app.use('/d', require('../routes/admin-dispatch'));
     app.use('/n', require('../routes/admin-neighborhood-access'));
     app.use('/m', require('../routes/admin-customer-moves'));
+    app.use('/r', require('../routes/admin-requests'));
     app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
     server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}/c`;
@@ -591,6 +592,79 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
         expect((await call(`/../m/${id}/moving-email`, 'POST', {})).status).toBe(404);
         expect([await moves(id), sendMovingLink.mock.calls.length]).toEqual([0, 0]);
       });
+    });
+  });
+
+  describe('the Summary tab for a technician: requests and the review mark', () => {
+    const { sendRequestUpdated } = require('../services/account-membership-email');
+    beforeEach(() => sendRequestUpdated.mockClear());
+    const ask = async (customerId, fields = {}) => (await trx('service_requests').insert({
+      customer_id: customerId, category: 'pest_issue', subject: 'Ants in the kitchen', description: 'Back door code 4821', admin_notes: 'Office only', urgency: 'routine', status: 'new', ...fields,
+    }).returning('*'))[0];
+    const read = (id) => call(`/../r?customerId=${id}&openOnly=true`);
+    const done = (id, body = { status: 'resolved', quiet: true }) => call(`/../r/${id}`, 'PATCH', body);
+    const status = async (id) => (await trx('service_requests').where({ id }).first()).status;
+
+    test('reads their own client\'s open requests, without office notes, a stored code, a card or a staff entry', async () => {
+      const id = await client(mockStaff);
+      await trx('property_preferences').insert({ customer_id: id, garage_code: '4821' });
+      const shown = await ask(id, { photos: JSON.stringify(['data:image/png;base64,aGk=']) });
+      const card = await ask(id, { subject: 'New card', description: 'Use 4242 4242 4242 4242 exp 04/29' });
+      await ask(id, { subject: 'Typed by the office', source: 'admin' });
+      const { requests, total } = (await read(id)).body;
+      expect([total, requests.map((r) => r.id)]).toEqual([1, [shown.id]]);
+      expect(Object.keys(requests[0]).sort()).toEqual(['category', 'createdAt', 'customerId', 'description', 'id', 'locationOnProperty', 'property', 'status', 'subject', 'urgency'].filter((k) => k in requests[0]).sort());
+      expect(JSON.stringify(requests)).not.toMatch(/4821|Office only|example\.invalid/);
+      expect((await call(`/../r/${shown.id}/photos`)).body.photos).toHaveLength(1);
+      expect((await call(`/../r/${card.id}/photos`)).status).toBe(404);
+      expect((await done(card.id)).status).toBe(404);
+    });
+
+    test('a colleague\'s client is refused on every route, and so is the list of everyone', async () => {
+      const id = await client(await technician());
+      const theirs = await ask(id);
+      expect([(await read(id)).status, (await call('/../r?openOnly=true')).status, (await call(`/../r/${theirs.id}/photos`)).status, (await done(theirs.id)).status]).toEqual([404, 404, 404, 404]);
+      expect((await call(`/${id}/google-review`, 'PUT', { hasLeftGoogleReview: true })).status).toBe(404);
+      expect([await status(theirs.id), (await trx('customers').where({ id }).first()).has_left_google_review]).toEqual(['new', false]);
+    });
+
+    test('Done closes it and emails nobody; anything else about a request stays with the office', async () => {
+      const id = await client(mockStaff);
+      const request = await ask(id);
+      for (const body of [{ status: 'resolved' }, { status: 'scheduled', quiet: true }, { adminNotes: 'x' }, { status: 'resolved', quiet: true, adminNotes: 'x' }]) {
+        expect([body, (await done(request.id, body)).status]).toEqual([body, 403]);
+      }
+      expect((await done(request.id)).body).toEqual({ request: { id: request.id, status: 'resolved' }, statusChanged: true });
+      expect([await status(request.id), sendRequestUpdated.mock.calls.length]).toEqual(['resolved', 0]);
+      mockStaff = { ...mockStaff, role: 'admin' };
+      expect((await done((await ask(id)).id, { status: 'resolved' })).status).toBe(200);
+      expect(sendRequestUpdated).toHaveBeenCalledTimes(1);
+    });
+
+    test('a request about a home off their route is not theirs', async () => {
+      const id = await client(mockStaff);
+      const home = (address_line1, is_primary) => trx('customer_properties').insert({ customer_id: id, address_line1, is_primary, city: 'Bradenton', state: 'FL', zip: '34205', address_key: address_line1 }).returning('*').then(([row]) => row);
+      await home('12 Sample Way', true);
+      const other = await home('16 Elsewhere Rd', false);
+      const request = await ask(id, { metadata: JSON.stringify({ property: { id: other.id, address: '16 Elsewhere Rd' } }) });
+      expect((await read(id)).body.requests).toEqual([]);
+      expect((await done(request.id)).status).toBe(404);
+    });
+
+    test('the review mark reads and saves for their own client, and neither save lands once the visit is given away', async () => {
+      const id = await client(mockStaff);
+      expect((await call(`/${id}/google-review`, 'PUT', { hasLeftGoogleReview: 'yes' })).status).toBe(400);
+      expect((await call(`/${id}/google-review`, 'PUT', { hasLeftGoogleReview: true })).body).toEqual({ hasLeftGoogleReview: true, reviewMarkedAt: expect.any(String) });
+      expect((await call(`/${id}`)).body.customer).toMatchObject({ hasLeftGoogleReview: true });
+      const request = await ask(id);
+      const other = await technician();
+      const giveAway = () => { require('../models/db').beforeWrite = () => trx('scheduled_services').where({ customer_id: id }).update({ technician_id: other.id }); };
+      giveAway();
+      expect((await call(`/${id}/google-review`, 'PUT', { hasLeftGoogleReview: false })).status).toBe(404);
+      await trx('scheduled_services').where({ customer_id: id }).update({ technician_id: mockStaff.id });
+      giveAway();
+      expect((await done(request.id)).status).not.toBe(200);
+      expect([await status(request.id), (await trx('customers').where({ id }).first()).has_left_google_review]).toEqual(['new', true]);
     });
   });
 });

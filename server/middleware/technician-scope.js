@@ -178,6 +178,9 @@ const TECHNICIAN_ALLOW_LIST = [
   // technician's own route; the directory itself stays admin-only.
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/neighborhood-access\/visits\/[^/]+\/entries(\/[^/]+\/(worked|wrong))?$/ },
   // The neighborhood's name on the page of a customer on their route (owner 2026-12-30), never its codes.
+  // The customer page's open requests: read them, and close one with no email to the customer (routes/admin-requests.js).
+  { bucket: 'own-visits', methods: ['PATCH'], pattern: /^\/api\/admin\/requests\/[^/]+$/ },
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/requests(\/[^/]+\/photos)?$/ },
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/neighborhood-access\/customers\/[^/]+\/properties$/ },
   // Their Gates tab (owner 2026-12-27): the neighborhoods of their own stops from yesterday to tomorrow, and a code added or corrected there.
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/neighborhood-access\/mine$/ },
@@ -331,11 +334,10 @@ const OFFICE_MESSAGES_ALLOW_LIST = [
   { bucket: 'office-messages', methods: READ, pattern: /^\/api\/admin\/call-recordings\/(audio\/[^/]+|calls\/[^/]+\/intelligence)$/ },
   { bucket: 'office-messages', methods: READ, pattern: /^\/api\/admin\/voicemail\/(summary|returned)$/ },
   { bucket: 'office-messages', methods: ['POST', 'DELETE'], pattern: /^\/api\/admin\/voicemail\/[^/]+\/done$/ },
-  // The Portal tab: its list, a thread, an answer and Mark handled (one route for each kind of item).
+  // The Portal tab: its list, a thread, an answer and Mark handled (one route for each kind of item; a request's is own-visits above).
   { bucket: 'office-messages', methods: READ, pattern: /^\/api\/admin\/portal-inbox(\/summary|\/messages\/[^/]+)?$/ },
   { bucket: 'office-messages', methods: ['POST'], pattern: /^\/api\/admin\/portal-inbox\/(reply|messages\/[^/]+\/handled)$/ },
   { bucket: 'office-messages', methods: ['PUT'], pattern: /^\/api\/ai\/admin\/escalations\/[^/]+$/ },
-  { bucket: 'office-messages', methods: ['PATCH'], pattern: /^\/api\/admin\/requests\/[^/]+$/ },
   { bucket: 'office-messages', methods: ['PUT'], pattern: /^\/api\/admin\/notifications\/[^/]+\/done$/ },
   // The Queue's lead follow-ups.
   { bucket: 'office-messages', methods: READ, pattern: /^\/api\/admin\/leads\/followup-queue$/ },

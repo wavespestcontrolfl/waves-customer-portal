@@ -142,14 +142,16 @@ describe('popup actions', () => {
 });
 
 describe('summary facts', () => {
-  it('shows a technician the pet warning and the balance, and no gate code or review switch', async () => {
+  it('shows a technician the pet warning and the balance, and no gate code', async () => {
     mount('technician');
     await screen.findByRole('heading', { name: /Avery/ });
     expect(screen.getByText(/Pet: Small dog/)).toBeInTheDocument();
     expect(screen.queryByText(/Property gate/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Neighborhood gate/)).not.toBeInTheDocument();
     expect(screen.getByText(/overdue|owed|Balance unverified/)).toBeInTheDocument();
-    expect(screen.queryByText('Already left a Google review')).not.toBeInTheDocument();
+    // The review mark is on Contacts, as in the office.
+    fireEvent.click(screen.getByRole('tab', { name: 'Contacts' }));
+    expect(await screen.findByRole('switch', { name: 'Already left a Google review' })).toBeEnabled();
   });
 
   it('keeps the gate code, the balance and the review switch for an admin', async () => {

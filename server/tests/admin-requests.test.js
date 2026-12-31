@@ -107,12 +107,11 @@ describe('admin requests routes', () => {
     });
   });
 
-  test('rejects technician callers on list, photos, and patch before querying the database', async () => {
+  // A technician's own customers: tech-customer-page-postgres.
+  test('refuses a technician the list of everyone, and any change but the quiet close, before querying the database', async () => {
     await withServer(async (baseUrl) => {
       const listRes = await fetch(`${baseUrl}/admin/requests`, { headers: { Authorization: 'Bearer tech' } });
-      expect(listRes.status).toBe(403);
-      const photosRes = await fetch(`${baseUrl}/admin/requests/${requestId}/photos`, { headers: { Authorization: 'Bearer tech' } });
-      expect(photosRes.status).toBe(403);
+      expect(listRes.status).toBe(404);
       const patchRes = await fetch(`${baseUrl}/admin/requests/${requestId}`, {
         method: 'PATCH',
         headers: { Authorization: 'Bearer tech', 'Content-Type': 'application/json' },
