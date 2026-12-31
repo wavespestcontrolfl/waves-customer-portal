@@ -39,9 +39,6 @@ const exactTime = (value) => (EXACT_TIME.test(String(value)) && !Number.isNaN(ne
 const lateBefore = (now) => new Date(now.getTime() - LATE_AFTER_MS);
 // His answer counts for the question he read: a chat that answers again asks again.
 const HE_ANSWERED = '(owner_answered_at IS NOT NULL AND owner_answered_at >= answered_at)';
-// One he gave before (saved-answers.js) is no reply to this run of a repeating job: the session that has it still reports.
-const BEFORE = ' (his answer before, to: ';
-const HE_REPLIED = `(${HE_ANSWERED} AND position('${BEFORE}' in owner_answer) = 0)`;
 const open = (conn) => conn('agent_checks').whereNull('done_at');
 const waitsOnOwner = (now) => (q) => q.where((late) => late.whereNull('answer').where('due_at', '<', lateBefore(now)))
   .orWhere((said) => said.whereNotNull('answer').where('needs_you', true).whereRaw(`NOT ${HE_ANSWERED}`));
@@ -57,7 +54,7 @@ async function list(technicianId, now = new Date(), rows = MAX_ROWS, page = 0) {
       .where((q) => q.where('needs_you', false).orWhereNotNull('done_at')).orderBy('answered_at', 'desc').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
     SavedAnswers.list(technicianId),
   ]);
-  return { needsYou: needsYou.map((check) => ({ ...check, can_keep: SavedAnswers.canKeep(check) })), waiting, ownerAnswered, answered, savedAnswers };
+  return { needsYou: needsYou.map((check) => ({ ...check, can_keep: !check.job && SavedAnswers.canKeep(check) })), waiting, ownerAnswered, answered, savedAnswers };
 }
 
 /** Whether any check waits on the owner: the bell in Agents stays on while one does. */
@@ -131,7 +128,7 @@ async function usesBefore(trx, actor, check) {
   if (!before) return null;
   const { ask, answer: said, saved_at: when } = before;
   const usedAt = new Date();
-  await trx('agent_checks').where({ id: check.id }).update({ owner_answer: `${said}${BEFORE}${ask})`, owner_answered_at: usedAt });
+  await trx('agent_checks').where({ id: check.id }).update({ owner_answer: `${said} (his answer before, to: ${ask})`, owner_answered_at: usedAt });
   return { saved: true, owner_answer: said, owner_answered_at: usedAt, he_was_asked: ask, he_answered_at: when,
     next: 'He answered this topic before and said to use it again, so he was not asked. If he_was_asked is not the same question, call answer_check again without topic. Else do what it means, then save the result with answer_check. Give owner_answered_at both ways. It approves nothing: a change still needs its own card.' };
 }
@@ -148,10 +145,10 @@ async function answer(actor, { id, answer: said, needs_you: needsYou, start, ask
   const { saved, before } = await db.transaction(async (trx) => {
     const [row] = await trx('agent_checks').where({ id, technician_id: actor.id })
       .where((q) => (saw ? q.where({ owner_answered_at: saw }).whereRaw(HE_ANSWERED) : q.whereRaw(`${HE_ANSWERED} IS NOT TRUE`)))
-      .where((q) => q.whereNull('job').orWhere('claimed_by', String(start || '')).orWhereRaw(HE_REPLIED))
-      .update({ answer: words, needs_you: needsYou, answered_at: new Date(), done_at: null, owner_answer: null, owner_answered_at: null, ...question }).returning([...FIELDS, 'claimed_by']);
-    // Another chat that finishes a job after his reply has no start: a kept answer would shut it out, so he is asked.
-    return { saved: row, before: row && (!row.job || row.claimed_by === start) && await usesBefore(trx, actor, row) };
+      .where((q) => q.whereNull('job').orWhere('claimed_by', String(start || '')).orWhereRaw(HE_ANSWERED))
+      .update({ answer: words, needs_you: needsYou, answered_at: new Date(), done_at: null, owner_answer: null, owner_answered_at: null, ...question }).returning(FIELDS);
+    // A repeating job's run is handed on by his own reply, so he is always asked there.
+    return { saved: row, before: row && !row.job && await usesBefore(trx, actor, row) };
   });
   if (!saved) return { error: 'There is no check with that id that you can answer. Use list_checks: if he answered it, give his owner_answered_at too. A repeating job\'s run also needs the start that took it.', code: 'not_found' };
   // Loaded here: the bell reads this file to know what still waits.
