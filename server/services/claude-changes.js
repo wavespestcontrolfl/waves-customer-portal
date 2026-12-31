@@ -142,8 +142,8 @@ async function suggestChange(actor, { answers, ...asked }) {
   if (refused) return refused;
   const wish = answers && (await wantsDifferent(actor)).find(({ request }) => request === String(answers).toLowerCase());
   if (answers && !wish) return { error: 'No request with that id waits for a new card. Use list_checks.', code: 'not_found' };
-  // The very change he did not want is no answer, even when it came true since.
-  if (wish && wish.change === asked.change && PendingActions.paramsHash(wish.change, wish.asked || {}) === PendingActions.paramsHash(asked.change, asked.input)) return { already_asked: true, ...DIFFERENT(wish.his_words) };
+  // The very change he did not want is no answer, even when it came true since. Issuing a document again can mean a newer draft.
+  if (wish && asked.change !== 'issue_staff_document' && wish.change === asked.change && PendingActions.paramsHash(wish.change, wish.asked || {}) === PendingActions.paramsHash(asked.change, asked.input)) return { already_asked: true, ...DIFFERENT(wish.his_words) };
   const made = await askFor(actor, asked);
   // Not when it failed, may have happened, or is the very card he wanted different.
   if (wish && !made.error && made.changed !== 'unknown' && !made.his_words) {

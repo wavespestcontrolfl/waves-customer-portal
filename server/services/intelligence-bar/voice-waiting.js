@@ -146,7 +146,9 @@ async function noteDifferent(actorId, id, said) {
   const text = typeof said === 'string' ? said.trim() : '';
   if (!text || text.length > MAX_NOTE) return false;
   return db.transaction(async (trx) => {
-    const card = await trx('ib_pending_actions').where({ id, requested_by: String(actorId), status: 'pending' }).whereNotNull('task_id').forUpdate().first('task_id');
+    // The card on his screen can have led to another, once he picked a product: the request is what counts.
+    const card = await trx('ib_pending_actions').where({ requested_by: String(actorId), status: 'pending' })
+      .whereIn('task_id', trx('ib_pending_actions').where({ id, requested_by: String(actorId) }).select('task_id')).forUpdate().first('task_id');
     if (!card) return false;
     return (await trx('ib_tasks').where({ id: card.task_id, actor_id: String(actorId) }).whereRaw("request->>'asked_by' = 'claude'")
       .update({ request: trx.raw('request || ?::jsonb', [JSON.stringify({ note: { id: crypto.randomUUID(), words: text, at: new Date().toISOString() } })]) })) > 0;

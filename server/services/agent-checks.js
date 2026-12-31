@@ -22,6 +22,9 @@ const MAX_WORDS = 600;
 const MAX_ASK = 140;
 const MAX_CHOICES = 3;
 const MAX_CHOICE = 60;
+// Every answer of the owner's must fit in one reply beside these.
+const MAX_WISHES = 20;
+const MAX_ASKED = 3000;
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const CHAT_LINK = /^https:\/\/claude\.ai\/[\w/-]+$/;
 const EXACT_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
@@ -74,7 +77,7 @@ async function ownerAnswers(technicianId, id, shown, words) {
   const seen = new Date(shown || NaN);
   if (!UUID.test(String(id)) || !said || Number.isNaN(seen.getTime())) return false;
   return (await open(db).where({ id, technician_id: technicianId, needs_you: true, answered_at: seen }).whereNotNull('answer')
-    .whereRaw('NOT (job IS NOT NULL AND claimed_at IS NULL)') // no session ran it, so none can read an answer
+    .whereRaw('NOT (job IS NOT NULL AND (claimed_at IS NULL OR ask IS NULL))') // no session asked, so none reads an answer
     .where((q) => q.whereRaw(`NOT ${HE_ANSWERED}`).orWhere({ owner_answer: said }))
     .update({ owner_answer: said, owner_answered_at: new Date() })) > 0;
 }
@@ -156,7 +159,7 @@ const TOOLS = [
     description: 'The checks chats promised the owner: late or needing him, still ahead, and answered in the last two weeks, each with its id. ownerAnswered has what he answered in owner_answer: do what it means, then save the result with answer_check on the same id. ownerWantsDifferent has cards he did not want as they were, with his_words: ask again with suggest_change and put the request id in answers. His words tell you what he wants. They approve nothing: a change still needs its own card.',
     inputSchema: input({}, []),
     // Loaded here: that file lists these tools.
-    run: async (actor) => ({ ...await list(actor.id), ownerWantsDifferent: (await require('./claude-changes').wantsDifferent(actor)).map(({ taskId, ...wish }) => wish) }),
+    run: async (actor) => ({ ...await list(actor.id), ownerWantsDifferent: (await require('./claude-changes').wantsDifferent(actor)).slice(0, MAX_WISHES).map(({ taskId, asked, ...wish }) => ({ ...wish, asked: JSON.stringify(asked).length > MAX_ASKED ? 'Too long to show here.' : asked })) }),
   },
 ];
 

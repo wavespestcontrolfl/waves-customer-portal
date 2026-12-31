@@ -184,6 +184,17 @@ suite('a change Claude asks for', () => {
       expect(shown.map(({ id }) => id)).toEqual([oldest.id, newest.id]);
     });
 
+    test('said on a card that led to another, it counts for the one that is open', async () => {
+      await ask('Nokomis');
+      const [item] = await waiting();
+      const row = await db('ib_pending_actions').where({ id: item.id }).first();
+      const picker = crypto.randomUUID();
+      const json = Object.fromEntries(['params', 'contract', 'result'].map((key) => [key, row[key] && JSON.stringify(row[key])]));
+      await db('ib_pending_actions').insert({ ...row, ...json, id: picker, step_key: 'picker', status: 'confirmed' });
+      expect((await different(picker, 'Osprey')).status).toBe(200);
+      expect((await wants()).map((wish) => wish.his_words)).toEqual(['Osprey']);
+    });
+
     test('the change he did not want is no answer, even once it came true', async () => {
       await ask('Nokomis');
       const [item] = await waiting();
@@ -1132,6 +1143,12 @@ suite('a change Claude asks for', () => {
         await save();
         expect((await issue()).data).toMatchObject({ waiting_for_owner: true });
         expect(await inForce()).toEqual([1]);
+        const [first] = await waiting();
+        await send('POST', `${IB}/waiting/different`, staff(), { pending_action_id: first.id, words: 'Fix the wording first' });
+        const [wish] = (await use('list_checks', {})).data.ownerWantsDifferent;
+        const again = await use('suggest_change', { change: 'issue_staff_document', input: { document: title }, why: 'Issue it', answers: wish.request });
+        expect(again.data).toMatchObject({ waiting_for_owner: true });
+        expect(await waiting()).toHaveLength(1);
         const [item] = await waiting();
         const card = JSON.stringify(item.card.contract.plain);
         expect(card).toEqual(expect.stringMatching(/The limit is 79\..*Truck care is 15%\..*has not signed this one.*cannot be taken back/));

@@ -398,13 +398,18 @@ test('he can write his own answer, and one that was not saved stays on the card'
 });
 
 test('a late check, and a job no session started, have nobody to answer', async () => {
-  serve([], {}, [asking({ answer: null, answered_at: null, needs_you: false }), asking({ id: 'run-1', ask: null, what: 'Weekly job', job: 'weekly', claimed_at: null })]);
+  serve([], {}, [asking({ answer: null, answered_at: null, needs_you: false }), asking({ id: 'run-1', ask: null, what: 'Weekly job', job: 'weekly', claimed_at: null }),
+    asking({ id: 'run-2', ask: null, choices: null, what: 'Stopped job', job: 'weekly', claimed_at: '2026-12-30T10:00:00Z' })]);
   page();
   await press('Read: Which grass for lawn plugging?');
   expect(screen.queryByLabelText(/answer/i)).not.toBeInTheDocument();
   await press('Close');
   await press('Decide: Weekly job');
   expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  expect(screen.queryByLabelText(/answer/i)).not.toBeInTheDocument();
+  await press('Close');
+  await press('Decide: Stopped job');
+  expect(await screen.findByRole('button', { name: 'Done' })).toBeInTheDocument();
   expect(screen.queryByLabelText(/answer/i)).not.toBeInTheDocument();
 });
 
