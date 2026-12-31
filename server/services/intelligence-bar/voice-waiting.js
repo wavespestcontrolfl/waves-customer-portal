@@ -87,7 +87,7 @@ function claudeWords({ contract, tool_name: tool, request, said }, now) {
 }
 
 /** The requests from someone ('spoken' or 'claude') with a card nobody confirmed or cancelled, newest first. */
-async function list(actorId, { from = 'spoken', now = new Date(), conn = db } = {}) {
+async function list(actorId, { from = 'spoken', now = new Date(), conn = db, limit = MAX_ROWS } = {}) {
   if (!live() || (from === 'spoken' && !spokenNow(now))) return [];
   const rows = await conn('ib_pending_actions as card').join('ib_tasks as task', 'task.id', 'card.task_id')
     .where({ 'card.requested_by': String(actorId), 'task.actor_id': String(actorId), 'card.status': 'pending' })
@@ -95,15 +95,15 @@ async function list(actorId, { from = 'spoken', now = new Date(), conn = db } = 
     .orderBy('task.created_at', 'desc').orderBy('card.created_at', 'desc')
     .select('card.*', 'task.created_at as said_at', 'task.request', conn.raw("task.request->>'prompt' as said"));
   // A continued request leaves its replaced cards in the table: they are dropped before the limit counts.
-  const waiting = PendingActions.taskSteps(rows).slice(0, MAX_ROWS).map((row) => ({
+  const waiting = PendingActions.taskSteps(rows).map((row) => ({
     id: row.id, taskId: row.task_id, said: words(row.said), saidAt: row.said_at, tool: row.tool_name,
     ...(from === 'claude' ? claudeWords(row, now) : rowWords(row.contract?.plain, row.said)),
     label: row.contract?.action_label || null,
     expiresInMs: Math.max(0, new Date(row.expires_at).getTime() - Date.now()),
     row,
   }));
-  // What has a deadline comes first, the nearest on top.
-  return waiting.sort((a, b) => (a.due || '9').localeCompare(b.due || '9'));
+  // What has a deadline comes first, the nearest on top, before the limit counts.
+  return waiting.sort((a, b) => (a.due || '9').localeCompare(b.due || '9')).slice(0, limit);
 }
 
 const FINISHED_MS = 14 * 86400 * 1000;

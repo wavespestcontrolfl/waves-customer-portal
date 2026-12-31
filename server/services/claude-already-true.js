@@ -28,11 +28,11 @@ async function invoicesOf(requests, conn) {
   const numbers = requests.map(({ input }) => String(input.invoice_number || '').trim().toUpperCase()).filter(Boolean);
   const rows = await conn('invoices as bill').join('invoice_followup_sequences as seq', 'seq.invoice_id', 'bill.id')
     .where((q) => q.whereIn('bill.id', idsOf(requests, 'invoice_id')).orWhereIn('bill.invoice_number', numbers))
-    .select('bill.id', 'bill.invoice_number', 'seq.status', 'seq.paused_reason', 'seq.paused_until', 'seq.paused_by_admin_id');
+    .select('bill.id', 'bill.invoice_number', 'seq.status', 'seq.paused_reason', 'seq.paused_until', 'seq.paused_by_admin_id', 'seq.stopped_by_admin_id');
   return ({ invoice_id: id, invoice_number: number }) => rows.find((row) => (id ? row.id === String(id).toLowerCase() : row.invoice_number === String(number).trim().toUpperCase()));
 }
 
-// The portal pauses reminders by itself too, with a code for a reason, and lifts that by itself. A pause with an end is another request.
+// The portal pauses and stops reminders by itself too, with a code for a reason, and lifts that by itself. A pause with an end is another request.
 const pausedByPerson = (seq) => !seq.paused_until && Boolean(seq.paused_by_admin_id || /\s/.test(String(seq.paused_reason || '').trim()));
 const reminders = (holds, words) => ({
   fields: ['invoice_id', 'invoice_number', 'reason'],
@@ -64,7 +64,7 @@ function countMatches(input, product) {
 
 const PROOFS = {
   pause_invoice_reminders: reminders((seq) => seq.status === 'paused' && pausedByPerson(seq), 'paused'),
-  stop_invoice_reminders: reminders((seq) => seq.status === 'stopped', 'stopped'),
+  stop_invoice_reminders: reminders((seq) => seq.status === 'stopped' && Boolean(seq.stopped_by_admin_id), 'stopped'),
   update_lead_status: {
     // A note is added to the record, never set, so a request with one always waits.
     fields: ['lead_id', 'lead_name', 'new_status', 'lost_reason'],
@@ -87,14 +87,11 @@ const PROOFS = {
   },
   unschedule_social_post: {
     fields: ['post', 'post_id'],
-    load: async (requests, conn) => conn('social_media_posts').where((q) => q.whereIn('id', idsOf(requests, 'post_id'))
-      .orWhereIn('title', requests.map(({ input }) => String(input.post || '')).filter(Boolean)))
-      .select('id', 'title', 'status', 'publish_status', 'scheduled_for', 'published_at'),
-    // Named by its full name only: part of a name can fit another post.
-    proves: ({ post, post_id: id }, posts) => {
-      const found = posts.filter((row) => (id ? row.id === String(id).toLowerCase() : row.title === post));
-      const [row] = found;
-      return found.length === 1 && (!said(post) || row.title === post) && !row.scheduled_for && !row.published_at && row.status === 'draft' ? 'The post is already off the schedule.' : null;
+    load: async (requests, conn) => byId(await conn('social_media_posts').whereIn('id', idsOf(requests, 'post_id')).select('id', 'status', 'scheduled_for', 'published_at')),
+    // Only by its id: words can fit another post. A card knows the id of the post it named.
+    proves: ({ post_id: id }, posts) => {
+      const row = posts.get(String(id || '').toLowerCase());
+      return row && !row.scheduled_for && !row.published_at && row.status === 'draft' ? 'The post is already off the schedule.' : null;
     },
   },
   adjust_stock: {
@@ -128,8 +125,9 @@ async function alreadyTrue(requests, conn = db) {
 
 /** Takes every waiting request the records already show as done off the owner's list. True when any left. */
 async function clearAlreadyTrue(actorId) {
-  const waiting = (await VoiceWaiting.list(actorId, { from: 'claude' })).filter(({ row }) => !row.request?.keep_open);
-  const asked = (params) => Object.fromEntries(Object.entries(params || {}).filter(([key]) => !key.startsWith('_')));
+  const waiting = (await VoiceWaiting.list(actorId, { from: 'claude', limit: Infinity })).filter(({ row }) => !row.request?.keep_open);
+  const asked = (params = {}) => ({ ...Object.fromEntries(Object.entries(params).filter(([key]) => !key.startsWith('_'))),
+    ...(params._verified_social_unschedule_version && { post_id: params._verified_social_unschedule_version.post }) });
   const proven = await alreadyTrue(waiting.map(({ id, tool, row }) => ({ id, tool, input: asked(row.params) })));
   let cleared = 0;
   for (const [id, evidence] of proven) {

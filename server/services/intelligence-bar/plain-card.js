@@ -503,7 +503,7 @@ function commonWords({ params, preview, contract }) {
   return {
     title: `${title}?`, place,
     rows: [...always.map(asRow), ...stops, ...others.map(asRow)],
-    lines: [...kept, more && 'There is more under Show details.'],
+    lines: [...kept, more && MORE],
     button: title.length <= 28 ? title : 'Confirm', done: 'The change went through.', not_done: 'That did not go through.', says: [],
   };
 }
@@ -571,6 +571,10 @@ function unsaid(contract, says, toolName) {
 const tidy = (list) => [...new Set((list || []).filter(Boolean).map(String))];
 
 /** The plain words for one proposal: always an object, because a card with no words of its own gets the common layout. */
+const MORE = 'There is more under Show details.';
+/** What the contract holds in full beside its short effects, such as a whole email, is named as being there. */
+const longer = (contract, lines) => (contract?.more_effects?.length && !lines.includes(MORE) ? [MORE] : []);
+
 function plainCard({ toolName, params, preview, contract, place = null }) {
   const about = { params: params || {}, preview: preview || {}, contract, place };
   let words = null;
@@ -579,10 +583,11 @@ function plainCard({ toolName, params, preview, contract, place = null }) {
   const rest = unsaid(contract, says, toolName);
   // A tool's own words get the contract's money facts they left out as well.
   const money = words ? factsOf(contract, [JSON.stringify(said)]).filter((f) => (f.kind === 'billing' || /\$\d/.test(f.value)) && !(says.includes('price') && /^price/i.test(f.key))) : [];
+  const lines = tidy([...(said.lines || []), ...rest.lines, ...(words ? uncovered(contract, toolName) : [])]);
   const card = {
     ...said,
     rows: [...(said.rows || []).filter((row) => row && row.value != null), ...money.map(asRow)],
-    lines: tidy([...(said.lines || []), ...rest.lines, ...(words ? uncovered(contract, toolName) : [])]),
+    lines: said.who ? lines : [...lines, ...longer(contract, lines)],
     warnings: tidy([...(said.warnings || []), ...rest.warnings]),
   };
   return Object.fromEntries(Object.entries(card).filter(([, value]) => value != null && value !== false && !(Array.isArray(value) && !value.length)));

@@ -53,7 +53,7 @@ suite('already true', () => {
     expect(await proof('update_lead_status', { lead_id: lead, lead_name: 'Test Already', new_status: 'duplicate' })).toMatch(/^Test Already is already/);
     expect(await proof('adjust_stock', { product_id: product, movement_type: 'correction', set_total: 32, unit: 'oz' })).toMatch(/already at 2 lb/);
     expect(await proof('draft_staff_document', { document: `Test paper ${mark}`, edits: [{ old_text: 'No filming.', new_text: NEW_WORDS }] })).toMatch(/already has these words/);
-    expect(await proof('unschedule_social_post', { post: `Test post ${mark}` })).toMatch(/off the schedule/);
+    expect(await proof('unschedule_social_post', { post: 'part of its name', post_id: post })).toMatch(/off the schedule/);
   });
 
   test.each([
@@ -70,6 +70,7 @@ suite('already true', () => {
     ['one of two edits', 'draft_staff_document', () => ({ document: `Test paper ${mark}`, edits: [{ old_text: 'No filming.', new_text: NEW_WORDS }, { old_text: 'x', new_text: 'Words that are nowhere in it.' }] })],
     ['old words still there', 'draft_staff_document', () => ({ document: `Test paper ${mark}`, edits: [{ old_text: 'Start here.', new_text: NEW_WORDS }] })],
     ['words only taken out', 'draft_staff_document', () => ({ document: `Test paper ${mark}`, edits: [{ old_text: 'No filming.', new_text: '' }] })],
+    ['a post known only by its name', 'unschedule_social_post', () => ({ post: `Test post ${mark}` })],
     ['a text', 'send_sms', () => ({ customer_id: customer, message: 'Hi' })],
     ['a charge', 'charge_saved_card', () => ({ invoice_id: bill })],
     ['a new customer', 'create_customer', () => ({ first_name: 'Test', phone: '+15550700021' })],
@@ -86,9 +87,26 @@ suite('already true', () => {
     await seq().update({ paused_until: null });
   });
 
+  test('only a stop somebody made by hand is a stop for good', async () => {
+    const seq = () => db('invoice_followup_sequences').where({ invoice_id: bill });
+    await seq().update({ status: 'stopped', stopped_reason: 'annual_prepay_covered' });
+    expect(await proof('stop_invoice_reminders', { invoice_id: bill })).toBeNull();
+    const [person] = await db('technicians').insert({ name: `Stopper ${mark}`, role: 'admin', active: true }).returning('id');
+    await seq().update({ stopped_by_admin_id: person.id });
+    expect(await proof('stop_invoice_reminders', { invoice_id: bill })).toMatch(/already stopped/);
+    await seq().update({ status: 'paused', stopped_reason: null, stopped_by_admin_id: null });
+    await db('technicians').where({ id: person.id }).del();
+  });
+
+  test('a card whose post was taken off elsewhere clears by the id it holds', async () => {
+    const card = await ask('unschedule_social_post', { post: 'post', _verified_social_unschedule_version: { post } });
+    await clearAlreadyTrue(actor);
+    expect(await list()).not.toContain(card);
+  });
+
   test('a post that did not go out but is still planned keeps waiting', async () => {
     await db('social_media_posts').where({ id: post }).update({ status: 'compliance_rejected', scheduled_for: new Date() });
-    expect(await proof('unschedule_social_post', { post: `Test post ${mark}` })).toBeNull();
+    expect(await proof('unschedule_social_post', { post_id: post })).toBeNull();
     await db('social_media_posts').where({ id: post }).update({ status: 'draft', scheduled_for: null });
   });
 
@@ -127,6 +145,9 @@ suite('already true', () => {
     const soon = await ask('unschedule_social_post', {}, { title: 'Stop this post?', due: '2098-01-05T17:05:00Z', rows: [] });
     const items = await VoiceWaiting.list(actor, { from: 'claude' });
     expect(items.map((item) => item.id)).toEqual([soon, later, plain]);
+    // The limit never cuts the nearest deadline, however old the request.
+    await db('ib_tasks').where({ actor_id: actor }).whereRaw("request->>'due_at' IS NOT NULL").update({ created_at: new Date('2026-01-01') });
+    expect((await VoiceWaiting.list(actor, { from: 'claude', limit: 2 })).map((item) => item.id)).toEqual([soon, later]);
     expect(items.map(({ no, due }) => [no, Boolean(due)])).toEqual([['Let it post', true], ["Don't add", true], ['Keep the status', false]]);
     expect(items.map(({ fact }) => fact)).toEqual([expect.stringMatching(/^Posts .*12:05 PM/), expect.stringMatching(/^By .*12:00 PM/), 'New → Lost']);
     expect(items[2]).toMatchObject({ title: 'Move Test to Lost?', why: 'The owner asked for this' });

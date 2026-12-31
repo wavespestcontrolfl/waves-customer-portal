@@ -204,6 +204,26 @@ suite('a change Claude asks for', () => {
     } finally { await db('leads').where({ id: lead }).del(); }
   });
 
+  test('two chats that ask for one change at the same moment make one card', async () => {
+    const answers = await Promise.all([rename(), rename(), rename()]);
+    expect(answers.every((one) => one.data?.waiting_for_owner || one.code === 'asking_now')).toBe(true);
+    expect(await waiting()).toHaveLength(1);
+  });
+
+  test('asked for again, the earlier of the two times counts', async () => {
+    const ask = (due) => use('suggest_change', { change: 'update_customer', input: { customer_id: customer, updates: { city: 'Nokomis' } }, why: 'Fix the city', ...(due ? { due_at: due } : {}) });
+    const due = async () => (await waiting())[0].due;
+    await ask();
+    expect(await due()).toBeNull();
+    await ask('2099-02-05T12:00:00Z');
+    expect(await due()).toBe('2099-02-05T12:00:00.000Z');
+    await ask('2099-01-05T12:00:00Z');
+    await ask('2099-03-05T12:00:00Z');
+    await ask();
+    expect(await due()).toBe('2099-01-05T12:00:00.000Z');
+    expect(await waiting()).toHaveLength(1);
+  });
+
   test('a card shown again is not in Finished until it is decided, and then once', async () => {
     const finished = async () => (await send('GET', `${IB}/waiting?from=claude`, staff())).body.finished;
     await rename();
@@ -293,6 +313,15 @@ suite('a change Claude asks for', () => {
       expect(await stage()).toBe('estimate_viewed');
       expect(await waiting()).toEqual([]);
       expect(await db('lead_activities').where({ lead_id: lead, activity_type: 'status_change' })).toHaveLength(1);
+    });
+
+    test('a request made before the quote was opened does not hold the change back, and leaves the list', async () => {
+      await quoteIs({ sent_at: hourAgo });
+      expect((await move('estimate_viewed')).data).toMatchObject({ waiting_for_owner: true });
+      await quoteIs({ sent_at: hourAgo, viewed_at: hourAgo });
+      expect((await move('estimate_viewed')).data).toMatchObject({ changed: true });
+      expect(await waiting()).toEqual([]);
+      expect((await bells())[0].done_at).not.toBeNull();
     });
 
     test.each([

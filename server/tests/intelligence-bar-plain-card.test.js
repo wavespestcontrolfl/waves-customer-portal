@@ -222,3 +222,10 @@ test('cards that had only a general name now name who or what, and a change by a
   expect(stock({ set_total: 2 })).toBe('Set Talak to 2 gal?');
   expect(stock({ delta: 2 })).toBe('Fix a thing?');
 });
+
+test('a card with words kept in full elsewhere says there is more, once, whatever words it has of its own', () => {
+  const contract = contractOf({ effects: [{ kind: 'operational', label: 'step: second' }], more_effects: [{ kind: 'comms', label: 'the whole email' }] });
+  const lines = (toolName) => plainCard({ toolName, preview: { preview: true, customer_name: 'Sam Rivera' }, contract }).lines.filter((line) => line === 'There is more under Show details.');
+  expect(lines('other')).toHaveLength(1);
+  expect(lines('pause_invoice_reminders')).toHaveLength(1);
+});

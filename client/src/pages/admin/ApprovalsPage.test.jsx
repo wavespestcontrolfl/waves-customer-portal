@@ -237,11 +237,13 @@ test('a deadline is red, and the button for no says what stays', async () => {
 test('a card with more to say than its short words shows all of it, with nothing to unfold', async () => {
   const full = card(1);
   full.contract.effects = [{ kind: 'comms', label: 'A long effect nobody may miss' }];
+  full.contract.more_effects = [{ kind: 'comms', label: 'The whole email, to its last word' }];
   full.contract.plain.lines = ['A short line', 'There is more under Show details.'];
   serve([{ ...item(1), card: full }]);
   page();
   await press('Decide: Sample change 1');
   expect(await screen.findByText(/A long effect nobody may miss/)).toBeVisible();
+  expect(screen.getByText(/The whole email, to its last word/)).toBeVisible();
   expect(screen.queryByText(/Show details/)).not.toBeInTheDocument();
 });
 

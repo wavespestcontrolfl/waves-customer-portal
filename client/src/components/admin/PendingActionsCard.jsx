@@ -102,7 +102,8 @@ function groupEffects(effects) {
   return KIND_ORDER.filter((k) => groups.has(k)).map((k) => [k, groups.get(k)]);
 }
 
-function ContractView({ contract, showApproval = true }) {
+// `open`: nothing in it waits behind a tap.
+function ContractView({ contract, showApproval = true, open }) {
   if (!contract) return null;
   const red = contract.tier === "red";
   const tierClass = `inline-block px-2 py-0.5 rounded-sm text-[14px] font-medium border ${
@@ -138,7 +139,7 @@ function ContractView({ contract, showApproval = true }) {
       {Array.isArray(contract.more_effects) && contract.more_effects.length > 0 && (
         // Complete text of every capped/overflow line — nothing the operator
         // approves is hidden; the summary above is just the short form.
-        <details className="mt-1">
+        <details className="mt-1" open={open}>
           <summary className="text-[14px] text-zinc-700 cursor-pointer underline">
             Show more ({contract.more_effects.length} full detail{contract.more_effects.length > 1 ? "s" : ""})
           </summary>
@@ -501,7 +502,7 @@ export default function PendingActionsCard({ actions, onResolved, inTask = false
           return (
             <PlainCard key={action.id} plain={action.contract.plain} status={status} detail={detail} receipt={savedReceipt} titleId={titleId}
               remaining={remaining} number={cardIndex + 1} total={shown.length}
-              why={why} noFold={Boolean(cancelLabel)} cancelLabel={cancelLabel} details={<ContractView contract={action.contract} showApproval={!settled} />}
+              why={why} noFold={Boolean(cancelLabel)} cancelLabel={cancelLabel} details={<ContractView contract={action.contract} showApproval={!settled} open={Boolean(cancelLabel)} />}
               onConfirm={() => decide(action, "confirm")} onCancel={() => decide(action, "cancel")} onCheck={() => checkStatus(action)} />
           );
         }
