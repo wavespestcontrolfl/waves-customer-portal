@@ -26488,7 +26488,7 @@ const CallRecordingProcessor = {
       // …and the same for three cards filed early in the pass: the owed first name, the no-text line, and the
       // number not on file (which a new-number booking replaces). The office or the auto-resolve sweep may have
       // closed one since, and a closed card's reason must not reopen review. Judged under the lock just taken.
-      const settledReasons = await settledCardReasons(trx, call.id, bridgeNeedsConfirmation, ['missing_first_name', 'text_number_differs', 'caller_phone_not_on_file', 'last_name_heard_differently', ALREADY_BOOKED]);
+      const settledReasons = await settledCardReasons(trx, call.id, bridgeNeedsConfirmation, ['missing_first_name', 'text_number_differs', 'last_name_heard_differently', 'caller_phone_not_on_file', ALREADY_BOOKED]);
       const reviewReasonCount = bridgeNeedsConfirmation
         .filter((r) => (r !== 'street_level_address_review' || streetLevelStillHeld)
           && !settledReasons.includes(r)).length;
