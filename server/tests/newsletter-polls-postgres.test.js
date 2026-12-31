@@ -1,23 +1,10 @@
 /**
  * Waves Newsletter polls against real Postgres:
- * - newsletterIssuePolls reads one newsletter type's poll history: the polls
- *   of the newest two issues readers got (by the sender's own reach rule),
- *   and every poll such an issue, or an unsent one a Resume could still mail,
- *   holds. Tokens are read as the sender renders them: either form, either
- *   part, any letter case.
- *   A 'failed' send that reached readers before it stopped counts, and so
- *   does one whose only proof is a reader's spam report; a draft, a send that
- *   reached no reader (a 'sent' one whose recipients all dropped out, or
- *   whose every message hard-bounced) and another type's issue never count.
- *   An issue with no send time sorts by its first delivery stamp.
  * - recordQuizResponse records a poll vote only from an issue that showed
  *   that poll; an issue that showed a poll takes no other quiz's answer; an
  *   issue with no poll keeps the old rule.
- * - The Waves Pest Insider (its real type key) reads its own list from its
- *   own issues, and its votes follow the same rule. An unsent Pest Insider
- *   issue holds its poll while its send row exists.
- * Real Postgres, because these are an ILIKE over the stored bodies, EXISTS
- * and subqueries over the delivery rows, and the vote's row update.
+ * - The Waves Pest Insider's votes follow the same rule.
+ * Real Postgres, because these are the vote's reads and its row update.
  * Runs in CI's DB-gated step or this worktree's private QA database; every
  * test runs in one transaction that is rolled back, so no row stays.
  */
@@ -39,12 +26,11 @@ const { randomUUID } = require('crypto');
 postgres('Waves Newsletter polls (real Postgres)', () => {
   const db = require('../models/db');
   const {
-    newsletterIssuePolls, newsletterLastPoll, pollResultLine, chooseNewsletterPoll, recordQuizResponse,
+    recordQuizResponse,
     NEWSLETTER_POLL_IDS, PEST_INSIDER_POLL_IDS, RETIRED_PEST_INSIDER_POLL_IDS,
   } = require('../services/newsletter-quiz');
-  const { etDateString } = require('../utils/datetime-et');
   const { PEST_INSIDER_TYPE } = require('../config/newsletter-types');
-  const [P1, P2, P3, P4] = NEWSLETTER_POLL_IDS;
+  const [P1, P2] = NEWSLETTER_POLL_IDS;
   const [PI1, PI2] = PEST_INSIDER_POLL_IDS;
   let database;
   const HOUR = 60 * 60 * 1000;
@@ -123,120 +109,6 @@ postgres('Waves Newsletter polls (real Postgres)', () => {
   afterEach(async () => { await db.connection?.rollback(); });
   afterAll(async () => { await database?.destroy(); });
 
-  test('only issues of this type that reached readers count; the newest two decide the gap', async () => {
-    const TYPE = newType();
-    await insertIssues(TYPE, [
-      { poll: P1, sentAt: daysAgo(35) },
-      { poll: null, sentAt: daysAgo(28) },
-      { poll: null, sentAt: daysAgo(21) },
-      // Its deadline stopped it after the first batch: 'failed', yet readers got P2.
-      { poll: P2, status: 'failed', sentAt: daysAgo(14), deliveries: [{ status: 'sent', sentAt: daysAgo(14) }, { status: 'queued' }] },
-      { poll: null, sentAt: daysAgo(7) },
-      // None of these reached a reader of this newsletter, and none can be resumed.
-      { poll: P3, status: 'draft' },
-      // SendGrid dropped its only message (its unsubscribe list): nothing left to mail.
-      { poll: P4, status: 'failed', sentAt: daysAgo(3), deliveries: [{ status: 'unsubscribed' }] },
-      // 'sent', but every recipient dropped out before dispatch. The issue row
-      // reads 'sent' with a send time; only its delivery row says no one got it.
-      { poll: P4, sentAt: daysAgo(2), deliveries: [{ status: 'skipped' }] },
-      { poll: P3, type: newType(), sentAt: daysAgo(1) },
-    ]);
-
-    const history = await newsletterIssuePolls({ newsletterType: TYPE });
-    expect(history.recent).toEqual([null, P2]);
-    expect([...history.used].sort()).toEqual([P1, P2].sort());
-    expect(chooseNewsletterPoll(history)).toBeNull();
-
-    // A second issue without a poll opens the gap: the next poll is P3, even
-    // though a draft and another newsletter type carried it, and P4 stays
-    // unused because no reader got either issue that carried it and neither
-    // can be resumed.
-    await insertIssues(TYPE, [{ poll: null, sentAt: new Date(Date.now() - HOUR) }]);
-    const later = await newsletterIssuePolls({ newsletterType: TYPE });
-    expect(later.recent).toEqual([null, null]);
-    expect(chooseNewsletterPoll(later)).toBe(P3);
-    expect(later.used).not.toContain(P4);
-  });
-
-  test.each([
-    ['its first accepted batch (a worker failed after it)', { status: 'sent', sentAt: daysAgo(1) }],
-    ['the webhook\'s delivery stamp (SendGrid\'s answer was lost)', { status: 'delivered', deliveredAt: daysAgo(1) }],
-  ])('an issue with no send time sorts by %s, not its draft time', async (_name, firstRow) => {
-    const TYPE = newType();
-    await insertIssues(TYPE, [
-      { poll: null, sentAt: daysAgo(14) },
-      { poll: null, sentAt: daysAgo(7) },
-      // Drafted 40 days ago, reached readers yesterday; the issue row has no
-      // sent_at and no schedule.
-      { poll: P1, status: 'failed', createdAt: daysAgo(40), deliveries: [firstRow, { status: 'queued' }] },
-    ]);
-    const history = await newsletterIssuePolls({ newsletterType: TYPE });
-    expect(history.recent).toEqual([P1, null]);
-    expect(chooseNewsletterPoll(history)).toBeNull();
-  });
-
-  test('a poll counts from either body part, in any letter case the sender reads', async () => {
-    const TYPE = newType();
-    await insertIssues(TYPE, [
-      // Past the two-issue window: only the used list keeps P1 from coming back.
-      { poll: P1, upperCase: true, sentAt: daysAgo(35) },
-      { poll: null, sentAt: daysAgo(28) },
-      { poll: null, sentAt: daysAgo(21) },
-      { poll: P2, textOnly: true, sentAt: daysAgo(14) },
-      { poll: null, sentAt: daysAgo(7) },
-    ]);
-    const history = await newsletterIssuePolls({ newsletterType: TYPE });
-    expect(history.recent).toEqual([null, P2]);
-    expect([...history.used].sort()).toEqual([P1, P2].sort());
-    expect(chooseNewsletterPoll(history)).toBeNull();
-  });
-
-  test('an unsent issue a Resume could still mail holds its poll; one with no eligible reader left does not', async () => {
-    const TYPE = newType();
-    const [reader] = await db('newsletter_subscribers')
-      .insert({ email: `poll-test-${randomUUID().slice(0, 8)}@example.invalid`, status: 'active', source: 'public_form' })
-      .returning(['id']);
-    await insertIssues(TYPE, [
-      { poll: null, sentAt: daysAgo(21) },
-      { poll: null, sentAt: daysAgo(14) },
-      // Failed before SendGrid took any message; an active reader's row is
-      // still retryable, and a Resume may mail it after the next issue.
-      { poll: P1, status: 'failed', createdAt: daysAgo(8), deliveries: [{ status: 'queued', subscriberId: reader.id }] },
-      // Failed too, but its retryable row has no active subscriber: a Resume
-      // would mail no one (the sender's outstandingEligibleDeliveries).
-      { poll: P3, status: 'failed', createdAt: daysAgo(9), deliveries: [{ status: 'queued' }, { status: 'skipped' }] },
-    ]);
-    const history = await newsletterIssuePolls({ newsletterType: TYPE });
-    expect(history.recent).toEqual([null, null]);
-    expect(history.used).toEqual([P1]);
-    expect(chooseNewsletterPoll(history)).toBe(P2);
-  });
-
-  test('a poll token of either form in either part counts, as the sender renders it', async () => {
-    const TYPE = newType();
-    const [[row]] = await insertIssues(TYPE, [{ poll: P1, wrongPart: true, sentAt: daysAgo(7) }]);
-    expect(await newsletterIssuePolls({ newsletterType: TYPE })).toEqual({ ids: NEWSLETTER_POLL_IDS, recent: [P1], used: [P1] });
-    // The reader got working vote links, so the vote counts.
-    await expect(recordQuizResponse({ token: row.engagement_token, quizId: P1, answerKey: 'beach' }))
-      .resolves.toEqual({ ok: false, reason: 'no-subscriber' });
-    expect(await db('newsletter_send_deliveries').where({ id: row.id }).first('quiz_id', 'quiz_answer'))
-      .toEqual({ quiz_id: P1, quiz_answer: 'beach' });
-  });
-
-  test('the sender\'s reach rule decides: a hard-bounced issue does not count; a reader\'s spam report does', async () => {
-    const TYPE = newType();
-    await insertIssues(TYPE, [
-      { poll: null, sentAt: daysAgo(21) },
-      // SendGrid took the message (sent_at), then the address hard-bounced.
-      { poll: P1, sentAt: daysAgo(14), deliveries: [{ status: 'bounced', sentAt: daysAgo(14), bouncedAt: daysAgo(14) }] },
-      // The sender lost SendGrid's answer; the reader's own spam report proves the message arrived.
-      { poll: P2, status: 'failed', createdAt: daysAgo(7), deliveries: [{ status: 'complained', complainedAt: daysAgo(6) }] },
-    ]);
-    const history = await newsletterIssuePolls({ newsletterType: TYPE });
-    expect(history.used).toEqual([P2]);
-    expect(history.recent).toEqual([P2, null]);
-  });
-
   test('a poll vote counts only from an issue that carried that poll; a poll issue takes no other quiz\'s answer', async () => {
     const TYPE = newType();
     const [sub] = await db('newsletter_subscribers')
@@ -276,34 +148,17 @@ postgres('Waves Newsletter polls (real Postgres)', () => {
     expect(await tagsOf()).toEqual(expect.arrayContaining(['pest-interested', 'pest:roaches']));
   });
 
-  test('the Waves Pest Insider reads its own list from its own issues, and a vote counts only from the issue that carried its poll', async () => {
+  test('a Waves Pest Insider vote counts only from the issue that carried its poll', async () => {
     await onlyThisTestsPestInsiderIssues();
-    const OTHER = newType();
     const [sub] = await db('newsletter_subscribers')
       .insert({ email: `poll-test-${randomUUID().slice(0, 8)}@example.invalid`, status: 'active', source: 'public_form' })
       .returning(['id']);
-    // The real type key picks the Pest Insider's list.
     const toReader = (sentAt) => [{ status: 'sent', sentAt, subscriberId: sub.id }];
     const [[withPoll], [otherPoll]] = await insertIssues(PEST_INSIDER_TYPE, [
       { poll: PI1, sentAt: daysAgo(28), deliveries: toReader(daysAgo(28)) },
       // A Waves Newsletter poll's token in a Pest Insider issue is not a Pest Insider poll.
       { poll: P1, sentAt: daysAgo(14), deliveries: toReader(daysAgo(14)) },
-      // Another newsletter's issue that carried PI2 does not use PI2 up here.
-      { poll: PI2, type: OTHER, sentAt: daysAgo(7) },
     ]);
-
-    // The stored-body prefilter finds a pi-poll token (it matched only nl-poll before).
-    const history = await newsletterIssuePolls({ newsletterType: PEST_INSIDER_TYPE });
-    expect(history).toEqual({ ids: PEST_INSIDER_POLL_IDS, recent: [null, PI1], used: [PI1] });
-    expect(chooseNewsletterPoll(history)).toBeNull();
-    // And the other way: a Pest Insider poll is not another newsletter's poll.
-    expect(await newsletterIssuePolls({ newsletterType: OTHER })).toEqual({ ids: NEWSLETTER_POLL_IDS, recent: [null], used: [] });
-
-    // A second issue without a Pest Insider poll opens the gap: the next poll is PI2.
-    await insertIssues(PEST_INSIDER_TYPE, [{ poll: null, sentAt: daysAgo(1) }]);
-    const later = await newsletterIssuePolls({ newsletterType: PEST_INSIDER_TYPE });
-    expect(later.recent).toEqual([null, null]);
-    expect(chooseNewsletterPoll(later)).toBe(PI2);
 
     const answerOf = async (row) => db('newsletter_send_deliveries').where({ id: row.id }).first('quiz_id', 'quiz_answer');
     const tagsOf = async () => (await db('newsletter_subscribers').where({ id: sub.id }).first('tags')).tags;
@@ -332,15 +187,11 @@ postgres('Waves Newsletter polls (real Postgres)', () => {
     expect(await answerOf()).toEqual({ quiz_id: PI2, quiz_answer: 'spiders' });
   });
 
-  test('an old issue with a retired poll is still a poll issue: the gap holds, a late vote counts, no other answer replaces it, no result line', async () => {
+  test('an old issue with a retired poll is still a poll issue: a late vote counts, no other answer replaces it', async () => {
     await onlyThisTestsPestInsiderIssues();
     const [RETIRED] = RETIRED_PEST_INSIDER_POLL_IDS;
     const [[row]] = await insertIssues(PEST_INSIDER_TYPE, [{ poll: RETIRED, sentAt: daysAgo(3) }]);
     const answerOf = async () => db('newsletter_send_deliveries').where({ id: row.id }).first('quiz_id', 'quiz_answer');
-    // The history reads it as a poll issue, so the next issue takes no poll; the retired poll is never offered.
-    const history = await newsletterIssuePolls({ newsletterType: PEST_INSIDER_TYPE });
-    expect(history).toEqual({ ids: PEST_INSIDER_POLL_IDS, recent: [RETIRED], used: [RETIRED] });
-    expect(chooseNewsletterPoll(history)).toBeNull();
     // A late vote from that email counts.
     await recordQuizResponse({ token: row.engagement_token, quizId: RETIRED, answerKey: 'ants' });
     expect(await answerOf()).toEqual({ quiz_id: RETIRED, quiz_answer: 'ants' });
@@ -350,81 +201,5 @@ postgres('Waves Newsletter polls (real Postgres)', () => {
         .resolves.toEqual({ ok: false, reason: 'not-in-issue' });
     }
     expect(await answerOf()).toEqual({ quiz_id: RETIRED, quiz_answer: 'ants' });
-    // The next issue reports no result for a retired poll.
-    expect(await newsletterLastPoll({ newsletterType: PEST_INSIDER_TYPE, sendDate: etDateString(new Date()) })).toBeNull();
-  });
-
-  test('the last poll result reads the newest issue readers got: its own votes, one per delivery row, only its poll', async () => {
-    await onlyThisTestsPestInsiderIssues();
-    const voted = (quizId, answer, at = daysAgo(6)) => ({ status: 'sent', sentAt: daysAgo(7), answered: { quizId, answer, at } });
-    await insertIssues(PEST_INSIDER_TYPE, [
-      // An older poll issue: not the newest, so its votes never count.
-      { poll: PI1, sentAt: daysAgo(30), deliveries: [{ status: 'sent', sentAt: daysAgo(30), answered: { quizId: PI1, answer: 'shoe', at: daysAgo(29) } }] },
-      {
-        poll: PI2,
-        sentAt: daysAgo(7),
-        deliveries: [
-          voted(PI2, 'ants'), voted(PI2, 'ants'), voted(PI2, 'spiders'),
-          // Did not vote; a vote for another quiz; an answer the poll does not define.
-          { status: 'sent', sentAt: daysAgo(7) }, voted(PI1, 'shoe'), voted(PI2, 'not-a-key'),
-        ],
-      },
-      // A newer issue nobody got (a draft) does not decide.
-      { poll: PI1, status: 'draft' },
-    ]);
-    const sendDate = etDateString(new Date());
-    const last = await newsletterLastPoll({ newsletterType: PEST_INSIDER_TYPE, sendDate });
-    expect(last).toEqual({ quizId: PI2, counts: { ants: 2, spiders: 1, 'not-a-key': 1 } });
-    expect(pollResultLine(last)).toBe('Last poll: Which pest is the worst house guest? The top answer was Ants.');
-  });
-
-  test('the last poll result is none when the newest issue readers got had no poll, or when it is over 45 days old', async () => {
-    await onlyThisTestsPestInsiderIssues();
-    const sendDate = etDateString(new Date());
-    const vote = (daysOld) => [{ status: 'sent', sentAt: daysAgo(daysOld), answered: { quizId: PI2, answer: 'ants', at: daysAgo(daysOld - 1) } }];
-    await insertIssues(PEST_INSIDER_TYPE, [{ poll: PI2, sentAt: daysAgo(47), deliveries: vote(47) }]);
-    expect(await newsletterLastPoll({ newsletterType: PEST_INSIDER_TYPE, sendDate })).toBeNull();
-    await insertIssues(PEST_INSIDER_TYPE, [{ poll: PI2, sentAt: daysAgo(43), deliveries: vote(43) }]);
-    expect((await newsletterLastPoll({ newsletterType: PEST_INSIDER_TYPE, sendDate })).quizId).toBe(PI2);
-    // The next issue had no poll: the line is for the issue right after a poll issue only.
-    await insertIssues(PEST_INSIDER_TYPE, [{ poll: null, sentAt: daysAgo(2) }]);
-    expect(await newsletterLastPoll({ newsletterType: PEST_INSIDER_TYPE, sendDate })).toBeNull();
-  });
-
-  test('an unsent Waves Pest Insider issue holds its poll while its send row exists; the flagship rule does not change', async () => {
-    await onlyThisTestsPestInsiderIssues();
-    // The same issues under each newsletter's own poll ids.
-    const issues = ([a, b, c, d, e, f]) => [
-      { poll: null, sentAt: daysAgo(28) },
-      { poll: null, sentAt: daysAgo(14) },
-      // Held: a HOLD reply or Cancel schedule made its send a draft again, and
-      // a person can send that draft by hand on any later day.
-      { poll: a, status: 'draft', createdAt: daysAgo(20) },
-      // Failed before any delivery row was written: a Resume mails its whole audience.
-      { poll: b, status: 'failed', createdAt: daysAgo(13) },
-      // Failed with a row no Resume would mail today. A repaired reader link
-      // could change that, so the poll stays held.
-      { poll: c, status: 'failed', createdAt: daysAgo(12), deliveries: [{ status: 'skipped' }] },
-      // Queued for its send day.
-      { poll: d, status: 'scheduled', createdAt: daysAgo(2) },
-      // Claimed by a worker that has not written its delivery rows yet.
-      { poll: e, status: 'sending', createdAt: daysAgo(1) },
-      // 'sent', but every recipient dropped out before dispatch: it can never go out again.
-      { poll: f, sentAt: daysAgo(3), deliveries: [{ status: 'skipped' }] },
-    ];
-    const pi = PEST_INSIDER_POLL_IDS;
-    await insertIssues(PEST_INSIDER_TYPE, issues(pi));
-    const history = await newsletterIssuePolls({ newsletterType: PEST_INSIDER_TYPE });
-    expect(history.recent).toEqual([null, null]);
-    expect([...history.used].sort()).toEqual(pi.slice(0, 5).sort());
-    expect(chooseNewsletterPoll(history)).toBe(pi[5]);
-
-    // A flagship-rule newsletter: a fresh send goes out only on its own
-    // Tuesday, so none of these unsent issues holds a poll.
-    const TYPE = newType();
-    await insertIssues(TYPE, issues(NEWSLETTER_POLL_IDS));
-    const flagship = await newsletterIssuePolls({ newsletterType: TYPE });
-    expect(flagship.used).toEqual([]);
-    expect(chooseNewsletterPoll(flagship)).toBe(P1);
   });
 });

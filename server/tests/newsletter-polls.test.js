@@ -1,18 +1,17 @@
 /**
  * Waves Newsletter polls (owner 2026-11-20: the NL1-NL10 list, "other than
- * that looks good"): the list itself, the every-3rd-issue chooser, what a reader and the archive see, and SendGrid's
- * per-reader size cap. The Waves Pest Insider's own list (PI1-PI6, approved
- * the same day) on the same chooser. The sent-issue query
- * (newsletterIssuePolls) runs against real Postgres in
- * newsletter-polls-postgres.test.js.
+ * that looks good"): the list itself, what a reader and the archive see, and
+ * SendGrid's per-reader size cap. Also the Waves Pest Insider's own list
+ * (PI1-PI6, approved the same day). The vote's writes run against real
+ * Postgres in newsletter-polls-postgres.test.js.
  */
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ error: jest.fn(), info: jest.fn(), warn: jest.fn() }));
 
 const db = require('../models/db');
 const {
-  NEWSLETTER_POLL_IDS, PEST_INSIDER_POLL_IDS, RETIRED_PEST_INSIDER_POLL_IDS, POLL_ID_MARK, POLL_ISSUE_GAP, QUIZ_TOKEN_PATTERN, getQuiz, isPestInsiderPoll,
-  chooseNewsletterPoll, pollInIssue, buildQuizSubstitutions, neutralizeQuizTokens, pollResultLine, recordQuizResponse, newsletterLastPoll,
+  NEWSLETTER_POLL_IDS, PEST_INSIDER_POLL_IDS, RETIRED_PEST_INSIDER_POLL_IDS, QUIZ_TOKEN_PATTERN, getQuiz, isPestInsiderPoll,
+  pollInIssue, buildQuizSubstitutions, neutralizeQuizTokens, pollResultLine, recordQuizResponse,
 } = require('../services/newsletter-quiz');
 const {
   GREETING_NAME_TOKEN, CITY_TOKEN, GRASS_TYPE_TOKEN,
@@ -22,7 +21,7 @@ const { buildEvclickSubstitutions } = require('../services/newsletter-event-clic
 const { unsubscribeUrl } = require('../services/sendgrid-mail');
 
 const TOKEN = '11111111-2222-4333-8444-555555555555';
-const [P1, P2, P3] = NEWSLETTER_POLL_IDS;
+const [P1, P2] = NEWSLETTER_POLL_IDS;
 
 describe('Waves Newsletter polls', () => {
   test('the polls are the list the owner approved on 2026-11-20, in his order, with no sales tag and no booking button', () => {
@@ -48,23 +47,6 @@ describe('Waves Newsletter polls', () => {
       expect(quiz.answers.every((a) => a.tags.length === 0 && /^[a-z0-9-]+$/.test(a.key))).toBe(true);
       expect(quiz.landingCtaSuppressed).toBe(true);
     }
-  });
-
-  test('over 40 weekly issues: a poll in every 3rd issue, each poll once in the owner\'s order, then none', () => {
-    const sent = [];
-    for (let week = 0; week < 40; week += 1) {
-      const recent = sent.slice(-POLL_ISSUE_GAP).reverse();
-      sent.push(chooseNewsletterPoll({ recent, used: sent.filter(Boolean) }));
-    }
-    expect(sent.flatMap((poll, week) => (poll ? [week] : []))).toEqual([0, 3, 6, 9, 12, 15, 18, 21, 24, 27]);
-    expect(sent.filter(Boolean)).toEqual([...NEWSLETTER_POLL_IDS]);
-  });
-
-  test.each([
-    ['the issue before last had a poll', { recent: [null, P1], used: [P1] }, null],
-    ['polls already sent are skipped, whatever order they went out in', { recent: [null, null], used: [P2, P1] }, P3],
-  ])('chooser: %s', (_name, history, want) => {
-    expect(chooseNewsletterPoll(history)).toBe(want);
   });
 
   test('pollInIssue reads a poll token of either form in either part, as the sender renders it, and ignores the other quizzes', () => {
@@ -148,8 +130,6 @@ describe('Waves Pest Insider polls', () => {
     for (const id of [...NEWSLETTER_POLL_IDS, ...PEST_INSIDER_POLL_IDS]) {
       const quiz = getQuiz(id);
       expect(new RegExp(QUIZ_TOKEN_PATTERN).exec(`{{quiz:${id}}}`)[2]).toBe(id);
-      // The history query's prefilter finds a poll only by this mark.
-      expect(id).toContain(POLL_ID_MARK);
       expect(quiz.answers.every((a) => a.tags.length === 0 && /^[a-z0-9-]+$/.test(a.key))).toBe(true);
       expect(quiz.landingCtaSuppressed).toBe(true);
       expect(quiz.emailCta).toBe('Tap one, then confirm. Just for fun.');
@@ -166,22 +146,11 @@ describe('Waves Pest Insider polls', () => {
     expect(getQuiz(P1).landingLine).toBe('Your vote is in. See you in the next Waves Newsletter.');
   });
 
-  test('over 20 issues: a poll in every 3rd issue, each Pest Insider poll once in the owner\'s order, then none', () => {
-    const sent = [];
-    for (let issue = 0; issue < 20; issue += 1) {
-      const recent = sent.slice(-POLL_ISSUE_GAP).reverse();
-      sent.push(chooseNewsletterPoll({ recent, used: sent.filter(Boolean), ids: PEST_INSIDER_POLL_IDS }));
-    }
-    expect(sent.flatMap((poll, issue) => (poll ? [issue] : []))).toEqual([0, 3, 6, 9, 12, 15]);
-    expect(sent.filter(Boolean)).toEqual([...PEST_INSIDER_POLL_IDS]);
-  });
-
   test("each newsletter reads only its own list: a Pest Insider issue's poll is never a Waves Newsletter poll, or the other way round", () => {
     const issue = { html_body: `{{quiz:${P1}}} {{quiz:${PI2}}}`, text_body: '' };
     expect(pollInIssue(issue, PEST_INSIDER_POLL_IDS)).toBe(PI2);
     expect(pollInIssue(issue)).toBe(P1);
     expect(pollInIssue({ html_body: `{{quiz:${PI1}}}`, text_body: '' })).toBeNull();
-    expect(chooseNewsletterPoll({ recent: [], used: [P1, P2], ids: PEST_INSIDER_POLL_IDS })).toBe(PI1);
   });
 });
 
@@ -258,19 +227,15 @@ describe('a retired Waves Pest Insider poll (an email already sent can still car
     return updates;
   }
 
-  test('it keeps its words and its poll rules, and no new issue can pick it or report it', () => {
+  test('it keeps its words and its poll rules, and no new issue can show it or report it', () => {
     expect(RETIRED_PEST_INSIDER_POLL_IDS).toEqual([RETIRED]);
     const quiz = getQuiz(RETIRED);
     expect(`${quiz.question} ${quiz.answers.map((a) => a.label).join(' · ')}`).toBe('Which pest bugs you most this month? Ants · Roaches · Mosquitoes · Spiders');
     expect(quiz).toMatchObject({ poll: true, landingCtaSuppressed: true, landingLine: 'Your vote is in. See you in the next Waves Pest Insider.' });
     expect(quiz.answers.every((a) => a.tags.length === 0)).toBe(true);
-    expect(RETIRED).toContain(POLL_ID_MARK);
-    // Not a current poll: the renderer shows a current poll only, and the planner picks from the current list.
+    // Not a current poll: the renderer shows a current poll only.
     expect(isPestInsiderPoll(RETIRED)).toBe(false);
     expect(PEST_INSIDER_POLL_IDS).not.toContain(RETIRED);
-    for (let used = 0; used <= PEST_INSIDER_POLL_IDS.length; used += 1) {
-      expect(chooseNewsletterPoll({ recent: [], used: PEST_INSIDER_POLL_IDS.slice(0, used), ids: PEST_INSIDER_POLL_IDS })).not.toBe(RETIRED);
-    }
     // The result line never reports it.
     expect(pollResultLine({ quizId: RETIRED, counts: { ants: 3 } })).toBeNull();
   });
@@ -316,57 +281,5 @@ describe('a vote from the same email twice (the last vote counts)', () => {
       ['newsletter_send_deliveries', PI, 'cup-and-card'],
       ['newsletter_send_deliveries', PI, 'shoe'],
     ]);
-  });
-});
-
-describe('newsletterLastPoll (the planner\'s read, on a fake database; real SQL runs in newsletter-polls-postgres.test.js)', () => {
-  const [PI] = PEST_INSIDER_POLL_IDS;
-  // The newest issue readers got (the query's own ordering and reach rule are SQL), and the vote rows.
-  function fakeKnex({ issue, votes = [] }) {
-    const seen = { votes: null, notNull: null, groupBy: null };
-    const issues = {};
-    ['where', 'whereExists', 'orderByRaw', 'limit'].forEach((m) => { issues[m] = jest.fn(() => issues); });
-    issues.select = jest.fn(async () => (issue ? [issue] : []));
-    const voteQuery = {
-      where: jest.fn((cond) => { seen.votes = cond; return voteQuery; }),
-      whereNotNull: jest.fn((col) => { seen.notNull = col; return voteQuery; }),
-      groupBy: jest.fn((col) => { seen.groupBy = col; return voteQuery; }),
-      select: jest.fn(() => voteQuery),
-      count: jest.fn(async () => votes),
-    };
-    const knex = jest.fn((table) => (String(table).startsWith('newsletter_sends') ? issues : voteQuery));
-    knex.raw = jest.fn((sql) => sql);
-    return { knex, seen, issues };
-  }
-  const issueOf = (poll, time) => ({ id: 41, html_body: poll ? `{{quiz:${poll}}}` : '<p>x</p>', text_body: '', issue_time: new Date(time) });
-  const read = (knex) => newsletterLastPoll({ newsletterType: 'pest-insider-monthly', sendDate: '2026-12-03', knex });
-
-  test('the newest issue readers got held a poll: its own answered rows, counted per answer', async () => {
-    const { knex, seen, issues } = fakeKnex({
-      issue: issueOf(PI, '2026-11-19T12:00:00Z'),
-      votes: [{ quiz_answer: 'shoe', n: '3' }, { quiz_answer: 'move-out', n: 1 }],
-    });
-    expect(await read(knex)).toEqual({ quizId: PI, counts: { shoe: 3, 'move-out': 1 } });
-    expect(issues.limit).toHaveBeenCalledWith(1);
-    expect(seen).toEqual({ votes: { send_id: 41, quiz_id: PI }, notNull: 'quiz_answered_at', groupBy: 'quiz_answer' });
-  });
-
-  test('no poll in the newest issue readers got, or no such issue: no read of votes, no result', async () => {
-    for (const issue of [issueOf(null, '2026-11-19T12:00:00Z'), issueOf(NEWSLETTER_POLL_IDS[0], '2026-11-19T12:00:00Z'), null]) {
-      const { knex } = fakeKnex({ issue, votes: [{ quiz_answer: 'shoe', n: 1 }] });
-      expect(await read(knex)).toBeNull();
-      expect(knex).not.toHaveBeenCalledWith('newsletter_send_deliveries');
-    }
-  });
-
-  test('a poll issue 45 days before the new issue (by ET date) counts; 46 days does not', async () => {
-    const votes = [{ quiz_answer: 'shoe', n: 1 }];
-    // 2026-10-19 8:00 AM ET is 45 days before 2026-12-03; the late-evening ET edge is still that ET date.
-    for (const time of ['2026-10-19T12:00:00Z', '2026-10-20T03:30:00Z']) {
-      expect(await read(fakeKnex({ issue: issueOf(PI, time), votes }).knex)).toEqual({ quizId: PI, counts: { shoe: 1 } });
-    }
-    for (const time of ['2026-10-18T12:00:00Z', '2026-10-19T03:30:00Z']) {
-      expect(await read(fakeKnex({ issue: issueOf(PI, time), votes }).knex)).toBeNull();
-    }
   });
 });
