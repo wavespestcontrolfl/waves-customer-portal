@@ -394,6 +394,17 @@ postgres('access codes section', () => {
       expect(filed).toEqual([['door', '#4821'], ['garage', '2468']]);
     });
 
+    test('an unnamed code that is a gate code already on the profile is not filed as a second code', async () => {
+      const c = await customer({ prefs: { neighborhood_gate_code: '5566' } });
+      await text(c.id, 'Code 5566. And 2468 opens the shed');
+      const read = stub([
+        gateItem({ kind: 'other', code: '5566', quote: 'Code 5566' }),
+        gateItem({ kind: 'other', code: '2468', quote: '2468 opens the shed' }),
+      ]);
+      expect(await sweep(read)).toMatchObject({ found: 1 });
+      expect((await rows(c.id)).filter((r) => r.source_type === 'sms').map((r) => [r.kind, r.code])).toEqual([['other', '2468']]);
+    });
+
     test('skips a value with an active standing row, but a waiting or dismissed row does not block it', async () => {
       const c = await customer();
       const existing = await found(c.id);

@@ -1200,12 +1200,13 @@ async function fileFoundItems(conn, { message }, items, receipt, { now = new Dat
       toInsert = items.filter((item) => {
         const homeId = itemPropertyId(item);
         if (covered(item, homeId)) return false;
-        // Already on the profile: the strict rule saved it, nothing is lost.
-        const field = PROFILE_FIELD[item.kind];
+        // Already on the profile: the strict rule saved it, nothing is lost. A code the reader could not
+        // name ("Code 5566") is the gate code already there, not a second code (owner 2026-12-31).
+        const fields = (item.kind === 'other' ? GATE_KINDS : [item.kind]).map((kind) => PROFILE_FIELD[kind]);
         // Only a standing item is covered by the profile value; a visit-only code
         // for this visit still reaches the tech/office.
-        return multiHome || !(field && item.code && item.life === 'standing' && !item.instructions
-          && canonicalLower(prefs[field]) === canonicalLower(item.code));
+        return multiHome || !(item.code && item.life === 'standing' && !item.instructions
+          && fields.some((field) => field && canonicalLower(prefs[field]) === canonicalLower(item.code)));
       });
     }
     await reconcileSource(trx, message, items);
