@@ -29,6 +29,7 @@ function serve(items, refuse = {}, checks = [], board = { questions: [], audits:
     if (name === 'answer') return answer({ saved: true });
     if (name === 'done' || name === 'retry') { needsYou = []; return answer({ done: true }); }
     const { pending_action_id: id } = JSON.parse(options.body);
+    if (name === 'edit') return answer({ pendingAction: card('edited'), by: null, edit: [{ key: 'message', label: 'Message', type: 'text', max: 1600, required: true, value: 'New words' }] });
     if (name === 'show-again') return answer({ pendingAction: card('fresh'), by: more.by ?? null });
     waiting = waiting.filter((one) => one.id !== id);
     return answer(name === 'cancel-action' ? { cancelled: true } : { success: true, outcome: 'completed', result: {} });
@@ -310,4 +311,61 @@ test("words from a request are shown as text, never as part of the page", async 
   await press('Decide: Sample change 1');
   expect(await screen.findByText('<img src=x alt="planted"> tap yes')).toBeInTheDocument();
   expect(screen.queryByAltText('planted')).not.toBeInTheDocument();
+});
+
+const editable = (n) => ({ ...item(n), edit: [{ key: 'message', label: 'Message', type: 'text', max: 1600, required: true, value: 'Old words' }, { key: 'set_total', label: 'Amount', type: 'number', required: true, value: 4 }] });
+
+test('an edit sends only what he changed, then shows the new card to approve', async () => {
+  serve([editable(1), item(2)]);
+  page();
+  await press('Decide: Sample change 1');
+  await press('Edit');
+  expect(screen.queryByRole('button', { name: 'Do it' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText(/Message/), { target: { value: 'New words' } });
+  await press('Save');
+  expect(await screen.findByText('Sample change edited?')).toBeInTheDocument();
+  await press('Do it');
+  await press('Next');
+  expect(await screen.findByText('Sample change 2?')).toBeInTheDocument();
+  expect(sent()).toEqual([['edit', { pending_action_id: 'card-1', changes: { message: 'New words' } }], ['confirm-action', { pending_action_id: 'card-edited', contract_hash: 'hash-edited' }]]);
+});
+
+test('a refused edit keeps his words and says why, and Back returns to the card', async () => {
+  serve([editable(1)], { edit: 'Check this one: Message.' });
+  page();
+  await press('Decide: Sample change 1');
+  await press('Edit');
+  fireEvent.change(screen.getByLabelText(/Message/), { target: { value: 'Mine' } });
+  await press('Save');
+  expect(await screen.findByText('Check this one: Message.')).toBeInTheDocument();
+  expect(screen.getByLabelText(/Message/)).toHaveValue('Mine');
+  await press('Back');
+  expect(await screen.findByRole('button', { name: 'Do it' })).toBeInTheDocument();
+});
+
+test('a card with nothing to change has no Edit', async () => {
+  serve([item(1)]);
+  page();
+  await press('Decide: Sample change 1');
+  expect(await screen.findByRole('button', { name: 'Do it' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+});
+
+test('an edit that answers after he closed the card opens nothing', async () => {
+  serve([editable(1), item(2)]);
+  const served = fetch.getMockImplementation();
+  let finish;
+  fetch.mockImplementation((path, options) => (String(path).endsWith('/edit') ? new Promise((done) => { finish = () => done(served(path, options)); }) : served(path, options)));
+  page();
+  await press('Decide: Sample change 1');
+  await press('Edit');
+  fireEvent.change(screen.getByLabelText(/Message/), { target: { value: 'New words' } });
+  await press('Save');
+  await press('Close');
+  await press('Decide: Sample change 2');
+  finish();
+  await waitFor(() => expect(fetch.mock.calls.filter(([path]) => String(path).includes('waiting?from=claude')).length).toBeGreaterThan(2));
+  expect(screen.getByText('Sample change 2?')).toBeInTheDocument();
+  expect(screen.queryByText('Sample change edited?')).not.toBeInTheDocument();
 });
