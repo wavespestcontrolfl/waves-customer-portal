@@ -497,7 +497,10 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       // Two names that differ only by the code: neither is guessed.
       await trx('property_zones').insert({ customer_id: id, letter: 'B', label: 'Bed by gate 7755K', category: 'perimeter', geometry: '{}', service_lines: ['pest'] });
       await trx('property_preferences').insert({ customer_id: id, garage_code: '7755K' });
-      expect(await refusal([shown])).toMatchObject({ status: 400, body: { error: expect.stringMatching(/Two areas/) } });
+      expect(await refusal([shown])).toMatchObject({ status: 400, body: { error: expect.stringMatching(/Open the map again/) } });
+      await trx('property_zones').where({ customer_id: id }).update({ is_active: false });
+      expect((await refusal([shown])).status).toBe(400);
+      expect(await trx('property_zones').where({ customer_id: id })).toHaveLength(2);
     });
 
     test('an outline is drawn on a visit of their own, never a colleague\'s', async () => {
@@ -627,8 +630,11 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
           expect(await row(id)).toMatchObject({ sod_area: 'By gate K7755', sod_covers: 'part', sod_laid_on: expect.anything() });
         }
         // The holds' own dates are not text, whatever the code.
-        await trx('customers').where({ id }).update({ gate_code: '12' });
-        expect(JSON.stringify((await call(`/${id}/new-sod`)).body.newSod.holdLines)).not.toMatch(/redacted/);
+        for (const gate_code of ['12', 'PART']) {
+          await trx('customers').where({ id }).update({ gate_code });
+          const { holdLines, record } = (await call(`/${id}/new-sod`)).body.newSod;
+          expect([/redacted/.test(JSON.stringify(holdLines)), record.sod_covers]).toEqual([false, 'part']);
+        }
       });
 
       test('is refused when the visit is given away as it is saved', async () => {
