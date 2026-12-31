@@ -87,6 +87,17 @@ describe('MobilePaymentSheet tenders by role', () => {
     expect(screen.getByText('Cash or check: the office records it.')).toBeInTheDocument();
   });
 
+  it('a part payment that takes Zelle away still brings the smaller balance back to cash and check', async () => {
+    stubLocalStorage({ waves_admin_token: 'test-token', waves_admin_user: JSON.stringify({ id: 'u1', role: 'admin' }) });
+    stubInvoiceRead({ available: false, reason: 'unavailable', amountDue: 55 });
+    renderSheet({ invoiceToken: 'tok-admin-1' });
+    fireEvent.click(screen.getByText('Zelle'));
+    await screen.findByText(/can’t be paid by Zelle/);
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByText('$55.00')).toBeInTheDocument();
+    expect(screen.queryByText('$125.00')).not.toBeInTheDocument();
+  });
+
   it('a balance Zelle read again replaces the older one for every other way to pay', async () => {
     stubLocalStorage({ waves_admin_token: 'test-token', waves_admin_user: JSON.stringify({ id: 'u1', role: 'admin' }) });
     stubInvoiceRead({ available: true, recipient: '+19415550100', invoiceNumber: 'WPC-1', amountDue: 95 });

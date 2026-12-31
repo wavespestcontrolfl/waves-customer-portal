@@ -28,7 +28,7 @@ async function readZelle(invoiceId) {
   });
   if (!r.ok) throw new Error('zelle read failed');
   const zelle = await r.json();
-  if (!zelle.available) return { phase: 'none', why: WHY_NOT[zelle.reason] || 'This invoice can’t be paid by Zelle right now.' };
+  if (!zelle.available) return { phase: 'none', amountDue: zelle.amountDue, why: WHY_NOT[zelle.reason] || 'This invoice can’t be paid by Zelle right now.' };
   return { phase: 'ready', ...zelle, src: await makeWavesQr(zelleQrLink(zelle.recipient)) };
 }
 
@@ -42,7 +42,7 @@ function useZelle(invoiceId, onAmountDue) {
     const show = (next) => {
       if (mine !== latest.current) return;
       setState(next);
-      if (next.phase === 'ready') report.current?.(Number(next.amountDue));
+      if (Number.isFinite(next.amountDue)) report.current?.(next.amountDue); // also when Zelle is refused: a part payment does that
     };
     setState({ phase: 'loading' });
     readZelle(invoiceId).then(show, () => show({ phase: 'failed' }));
