@@ -12,6 +12,7 @@ const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { validDateOnly } = require('../utils/date-only');
 const AgentChecks = require('../services/agent-checks');
+const SavedAnswers = require('../services/saved-answers');
 const ClaudeDone = require('../services/claude-done');
 const ClaudeJobs = require('../services/claude-jobs');
 const AgentBoard = require('../services/agent-board');
@@ -75,7 +76,7 @@ router.post('/checks/:id/done', ownerOnly, async (req, res, next) => {
 // What he says to a chat's question. It approves nothing; chats read it with list_checks.
 router.post('/checks/:id/answer', ownerOnly, async (req, res, next) => {
   try {
-    if (!(await AgentChecks.ownerAnswers(req.technicianId, req.params.id, req.body?.answered_at, req.body?.words))) return res.status(409).json({ error: 'That question changed or is already answered. Open it again.' });
+    if (!(await AgentChecks.ownerAnswers(req.technicianId, req.params.id, req.body?.answered_at, req.body?.words, req.body?.next_time))) return res.status(409).json({ error: 'That question changed or is already answered. Open it again.' });
     await ApprovalsBell.settle(req.technicianId);
     return res.json({ answered: true });
   } catch (err) {
@@ -88,6 +89,15 @@ router.post('/done/:id/undo', ownerOnly, async (req, res, next) => {
     const said = await ClaudeDone.undoIt(req.technicianId, req.params.id);
     if (said === 'undone') return res.json({ undone: true });
     return res.status(409).json({ error: said ? 'It changed since, so it was not undone.' : 'That one cannot be undone.' });
+  } catch (err) {
+    return next(err);
+  }
+});
+// Chats stop using this answer and ask him again (services/saved-answers.js).
+router.delete('/saved-answers/:id', ownerOnly, async (req, res, next) => {
+  try {
+    if (!uuidOrNull(req.params.id) || !(await SavedAnswers.remove(req.technicianId, req.params.id))) return res.status(404).json({ error: 'That one is already gone.' });
+    return res.json({ removed: true });
   } catch (err) {
     return next(err);
   }
