@@ -64,7 +64,7 @@ it.each([
 describe('the office\'s menu, for a customer on their route', () => {
   const SENT = {
     ...ROW, status: 'sent', sentAt: '2026-12-25T15:00:00Z', editIntakeId: 'estimate-e1',
-    menu: { customerId: 'c1', customerName: 'Dana Sample', customerPhone: '+19415550131', address: '1 Main St', token: 'tok', source: 'manual', expiresAt: '2099-01-01T00:00:00Z', canWin: false },
+    menu: { customerId: 'c1', customerName: 'Dana Sample', customerPhone: '+19415550131', address: '1 Main St', followedUp: false, source: 'manual', expiresAt: '2099-01-01T00:00:00Z', canWin: false },
   };
   const items = async (row) => {
     adminFetch.mockImplementation(async (path) => (path.endsWith('/mine') ? [row] : { success: true, warnings: [], message: null }));
@@ -78,6 +78,10 @@ describe('the office\'s menu, for a customer on their route', () => {
     expect(await items(SENT)).toEqual(['Follow up', 'Extend estimate', 'Copy', 'Lost']);
     cleanup();
     expect(await items({ ...SENT, menu: { ...SENT.menu, canWin: true } })).toEqual(['Follow up', 'Extend estimate', 'Mark won', 'Copy', 'Lost']);
+  });
+
+  it('drops Follow up once a person has followed up', async () => {
+    expect(await items({ ...SENT, menu: { ...SENT.menu, followedUp: true } })).toEqual(['Extend estimate', 'Copy', 'Lost']);
   });
 
   it('deletes a draft only after the question is answered', async () => {

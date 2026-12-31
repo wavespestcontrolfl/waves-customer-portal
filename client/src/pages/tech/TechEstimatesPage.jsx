@@ -33,7 +33,7 @@ const menuItems = ({ menu, ...row }, on) => {
   if (!menu) return [];
   const estimate = { ...row, ...menu };
   return [
-    followUpMenuItem(estimate, on.follow), extendMenuItem(estimate, on.extend), pickReasonMenuItem(estimate, on.reason),
+    !menu.followedUp && followUpMenuItem(estimate, on.follow), extendMenuItem(estimate, on.extend), pickReasonMenuItem(estimate, on.reason),
     menu.canWin && markWonMenuItem(estimate, on.won), copyLinkMenuItem(estimate, on.copy), markLostMenuItem(estimate, on.lost),
     deleteDraftMenuItem(estimate, on.remove),
   ];

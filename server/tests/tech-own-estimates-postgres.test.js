@@ -108,7 +108,14 @@ postgres("a technician's own estimates against migrated PostgreSQL", () => {
     await estimate({ customer_id: await visitOf(mockStaff, 0, { status: 'cancelled' }), ...open });
 
     expect((await mine()).body).toEqual([expect.objectContaining({ id: today.id, token: today.token, editIntakeId: `estimate-${today.id}`,
-      menu: expect.objectContaining({ token: today.token, canWin: false, disposition: null }) })]);
+      menu: expect.objectContaining({ followedUp: false, canWin: false, disposition: null }) })]);
+    // A text a person sent from it since the customer last looked: the office's own rule hides Follow up.
+    await trx('messaging_audit_log').insert({
+      id: randomUUID(), to_hash: 'x', to_last4: '0131', audience: 'customer', purpose: 'estimate_followup', channel: 'sms', body_hash: 'x', validators_passed: [], validators_failed: [],
+      entry_point: 'admin_estimate_follow_up', provider_message_id: 'SMfixture', estimate_id: today.id, sent_at: new Date(Date.now() + 60000) });
+    const [followed] = (await mine()).body;
+    expect(followed.menu).toMatchObject({ followedUp: true });
+    expect(followed.menu).not.toHaveProperty('token'); // Copy goes by the row's own, which is empty once the page does not open
   });
 
   test('offers Preview only while the page opens', async () => {

@@ -7,13 +7,14 @@
 const db = require('../models/db');
 const scope = require('./technician-visit-scope');
 const { namedToTechnicians, withOffice } = require('./tech-own-estimates');
-const { techHandlesBilling, fenceTechRoute, alertTechBilling } = require('./tech-billing');
+const { techHandlesBilling, alertTechBilling } = require('./tech-billing');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const OPEN = [['GET', '/follow-up-draft'], ['POST', '/follow-up'], ['POST', '/extend'], ['POST', '/mark-accepted'], ['PATCH', ''], ['DELETE', '']]
   .map(([method, action]) => ({ method, pattern: new RegExp(`^/(${UUID})${action}/?$`, 'i'), won: action === '/mark-accepted' }));
 const REASON_FIELDS = ['disposition', 'dispositionNote', 'declineReason', 'competitorName', 'competitorPrice'];
 
+const WITH_OFFICE = 'The office handles this estimate. Ask them.';
 const refusal = (statusCode, message) => Object.assign(new Error(message), { statusCode, isOperational: true });
 const pick = (from, fields) => Object.fromEntries(fields.filter((field) => from?.[field] !== undefined).map((field) => [field, from[field]]));
 
@@ -35,7 +36,7 @@ function limitBody(req, { won }) {
 async function technicianRefusal(req, route) {
   const estimate = await mayUseEstimates(req) && await ownEstimate(req, req.path.match(route.pattern)[1]);
   if (!estimate) return refusal(404, 'Estimate not found');
-  if (withOffice(estimate)) return refusal(409, 'The office handles this estimate. Ask them.');
+  if (withOffice(estimate)) return refusal(409, WITH_OFFICE);
   return route.won && !techHandlesBilling(req) ? refusal(403, 'Only someone who handles billing can mark an estimate won. Ask the office.') : null;
 }
 
@@ -51,28 +52,35 @@ async function estimateAccess(req, res, next) {
   } catch (err) { return next(err); }
 }
 
-// First in a write's own transaction: the customer is still on the technician's route, and stays there until it commits.
-async function fenceOwnEstimate(trx, req, estimate) {
+// In a write's own transaction, on the locked estimate (the estimate before the customer, as an accept locks them): every rule
+// above is asked again, and holds until the write commits.
+async function fenceOwnEstimate(trx, req, { id }) {
   if (!scope.isTechnicianRequest(req)) return;
-  const own = await scope.lockOwnCustomer(trx, req, estimate.customer_id)
-    && await trx('estimates').where({ id: estimate.id, customer_id: estimate.customer_id }).first('id');
-  if (!own) throw refusal(404, 'Estimate not found');
+  const estimate = await namedToTechnicians(trx('estimates as e'), 'e').where('e.id', id).forUpdate().first('e.customer_id', 'e.estimate_group_id', 'e.estimate_data');
+  if (!estimate || !await scope.lockOwnCustomer(trx, req, estimate.customer_id)) throw refusal(404, 'Estimate not found');
+  if (withOffice(estimate)) throw refusal(409, WITH_OFFICE);
 }
 
 // One follow-up text a minute, whoever taps: the turn is taken before the text goes, so two taps never send two.
 const claimFollowUp = (req, estimate) => db.transaction(async (trx) => {
   await fenceOwnEstimate(trx, req, estimate);
+  const claim = new Date();
   const claimed = await trx('estimates').where({ id: estimate.id })
-    .whereRaw("(last_follow_up_at IS NULL OR last_follow_up_at < now() - interval '1 minute')").update({ last_follow_up_at: trx.fn.now() });
+    .whereRaw("(last_follow_up_at IS NULL OR last_follow_up_at < now() - interval '1 minute')").update({ last_follow_up_at: claim });
   if (!claimed) throw refusal(409, 'A follow-up text just went out for this estimate.');
+  return claim;
 });
-const releaseFollowUp = (estimate) => db('estimates').where({ id: estimate.id }).update({ last_follow_up_at: estimate.last_follow_up_at || null });
+// Given back only for a text that surely did not go, and only while the turn is still this one's.
+async function releaseFollowUp(estimate, claim, result = null) {
+  if (result && require('./messaging/send-customer-message').classifyDeliveryCertainty(result) !== 'not_sent') return;
+  await db('estimates').where({ id: estimate.id, last_follow_up_at: claim }).update({ last_follow_up_at: estimate.last_follow_up_at || null });
+}
 
-// A technician's win: the visit is locked as the last step before it commits, and the admins hear about it.
+// A technician's win: every rule is asked again as the last step before it commits, and the admins hear about it.
 const winOnRoute = (req) => (scope.isTechnicianRequest(req)
-  ? { beforeCommit: (trx, { estimate }) => fenceTechRoute(trx, req, estimate.customer_id) } : {});
+  ? { beforeCommit: (trx, { estimate }) => fenceOwnEstimate(trx, req, estimate) } : {});
 const bellForWin = (req, result) => (result.alreadyAccepted ? null
-  : alertTechBilling(req, { customerId: result.estimate?.customer_id, what: 'won estimate', did: 'marked it won' }));
+  : alertTechBilling(req, { customerId: result.estimate?.customer_id, estimateId: result.estimate?.id, what: 'won estimate', did: 'marked it won' }));
 
 // A technician's answer is that it worked, and what to know: never the converted customer, plan or invoice rows.
 const winForCaller = (req, result) => ({ success: true, ...(scope.isTechnicianRequest(req) ? pick(result, ['alreadyAccepted', 'warnings']) : result) });

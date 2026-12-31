@@ -115,13 +115,24 @@ postgres("a technician's actions on their clients' estimates", () => {
 
   test('two follow-up taps send one text; a text that did not go frees the turn', async () => {
     const mine = await estimateFor(me);
-    mockSend.mockResolvedValueOnce({ sent: false, reason: 'blocked' });
+    mockSend.mockResolvedValueOnce({ sent: false, blocked: true, reason: 'blocked' });
     expect((await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).status).toBe(422);
     expect((await read(mine.id)).last_follow_up_at).toBeNull();
     expect((await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).status).toBe(200);
     expect((await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).status).toBe(409);
     expect(mockSend).toHaveBeenCalledTimes(2);
     expect((await read(mine.id)).follow_up_count).toBe(1);
+  });
+
+  test('a text that may have gone keeps the turn, and a late answer never frees a newer one', async () => {
+    const mine = await estimateFor(me);
+    mockSend.mockResolvedValueOnce({ sent: false, deliveryOutcome: 'uncertain', reason: 'timeout' });
+    expect((await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).status).toBe(422);
+    expect((await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).status).toBe(409);
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    const { releaseFollowUp } = require('../services/tech-estimate-actions');
+    await releaseFollowUp(mine, new Date(Date.now() - 90000), { sent: false, blocked: true });
+    expect((await read(mine.id)).last_follow_up_at).not.toBeNull();
   });
 
   test('extends without a text when they choose so, marks lost with a reason, and deletes a draft', async () => {
@@ -144,6 +155,27 @@ postgres("a technician's actions on their clients' estimates", () => {
     await trx('scheduled_services').where({ id: mine.visitId }).update({ technician_id: colleague.id });
     await expect(trx.transaction((inner) => fenceOwnEstimate(inner, req, mine))).rejects.toMatchObject({ statusCode: 404 });
     await expect(trx.transaction((inner) => winOnRoute(req).beforeCommit(inner, { estimate: mine }))).rejects.toMatchObject({ statusCode: 404 });
+    // Still on the route, but the office turned it into a proposal, grouped it or put it away meanwhile.
+    for (const [change, statusCode] of [[{ estimate_data: { proposal: { enabled: true } } }, 409], [{ estimate_group_id: randomUUID() }, 409], [{ archived_at: new Date() }, 404]]) {
+      const row = await estimateFor(me, change);
+      const stale = { ...row, estimate_data: {}, estimate_group_id: null, archived_at: null };
+      await expect(trx.transaction((inner) => fenceOwnEstimate(inner, req, stale))).rejects.toMatchObject({ statusCode });
+    }
+  });
+
+  test('delete, extend and lost all ask again inside the save, and change nothing when refused', async () => {
+    const actions = require('../services/tech-estimate-actions');
+    const draft = await estimateFor(me, { status: 'draft', sent_at: null });
+    const mine = await estimateFor(me);
+    const fence = jest.spyOn(actions, 'fenceOwnEstimate').mockRejectedValue(Object.assign(new Error('The office handles this estimate. Ask them.'), { statusCode: 409 }));
+    try {
+      expect((await call('DELETE', `/${draft.id}`)).status).toBe(409);
+      expect((await call('POST', `/${mine.id}/extend`, { days: 7, silent: true })).status).toBe(409);
+      expect((await call('PATCH', `/${mine.id}`, LOST)).status).toBe(409);
+      expect(fence).toHaveBeenCalledTimes(3);
+    } finally { fence.mockRestore(); }
+    expect(await read(draft.id)).toMatchObject({ status: 'draft' });
+    expect(await read(mine.id)).toMatchObject({ status: 'sent', expires_at: mine.expires_at });
   });
 
   test('marks won only with "Can handle billing", never as a prepaid year, and the admins hear about it', async () => {
@@ -152,10 +184,26 @@ postgres("a technician's actions on their clients' estimates", () => {
     expect((await won()).status).toBe(403);
     expect(mockWin).not.toHaveBeenCalled();
     mockStaff = { ...me, can_manage_billing: true };
-    mockWin.mockResolvedValue({ alreadyAccepted: false, warnings: ['Book the first visit'], estimate: { customer_id: mine.customer_id }, conversion: { secret: 'plan row' } });
+    mockWin.mockResolvedValue({ alreadyAccepted: false, warnings: ['Book the first visit'], estimate: { id: mine.id, customer_id: mine.customer_id }, conversion: { secret: 'plan row' } });
     expect(await won()).toEqual({ status: 200, body: { success: true, alreadyAccepted: false, warnings: ['Book the first visit'] } });
     expect(mockWin.mock.calls[0][0]).toMatchObject({ estimateId: mine.id, source: 'verbal_yes', billingTerm: 'standard', beforeCommit: expect.any(Function) });
     expect(mockBell).toHaveBeenCalledTimes(1);
+    const key = () => mockBell.mock.calls.at(-1)[2].dedupeKey;
+    const first = key();
+    mockWin.mockResolvedValue({ alreadyAccepted: false, warnings: [], estimate: { id: randomUUID(), customer_id: mine.customer_id } });
+    await won();
+    expect(key()).not.toBe(first); // each won estimate rings on its own
+  });
+
+  test('marks won for a customer they added themselves, before any visit is booked', async () => {
+    const { winOnRoute } = require('../services/tech-estimate-actions');
+    const mine = await estimateFor(me);
+    await trx('scheduled_services').where({ id: mine.visitId }).del();
+    const req = { technicianId: me.id, techRole: 'technician' };
+    const commit = () => trx.transaction((inner) => winOnRoute(req).beforeCommit(inner, { estimate: mine }));
+    await expect(commit()).rejects.toMatchObject({ statusCode: 404 });
+    await trx('customers').where({ id: mine.customer_id }).update({ assigned_to: me.id });
+    await expect(commit()).resolves.toBeUndefined();
   });
 
   test('without the estimate switch there is nothing', async () => {

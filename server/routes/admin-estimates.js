@@ -6796,7 +6796,7 @@ router.post('/:id/follow-up', async (req, res, next) => {
     if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
     const refusal = (await followUpRefusal(estimate)) || (await followUpDeadLinkRefusal(estimate, req.body.message));
     if (refusal) return res.status(refusal.status).json(refusal.body);
-    await techActions.claimFollowUp(req, estimate);
+    const claim = await techActions.claimFollowUp(req, estimate);
 
     const longUrl = followUpLongUrl(estimate);
     const viewUrl = await shortenOrPassthrough(longUrl, {
@@ -6818,7 +6818,7 @@ router.post('/:id/follow-up', async (req, res, next) => {
         entity_id: estimate.id,
       });
     if (!msg) {
-      await techActions.releaseFollowUp(estimate);
+      await techActions.releaseFollowUp(estimate, claim);
       return res.status(422).json({ error: 'SMS template estimate_followup_unviewed is missing or inactive' });
     }
 
@@ -6840,7 +6840,7 @@ router.post('/:id/follow-up', async (req, res, next) => {
       metadata: { original_message_type: 'estimate_followup_manual' },
     });
     if (!smsResult.sent) {
-      await techActions.releaseFollowUp(estimate);
+      await techActions.releaseFollowUp(estimate, claim, smsResult);
       return res.status(422).json({ error: smsResult.reason || smsResult.code || 'SMS send blocked/failed' });
     }
     await db('estimates').where({ id: estimate.id }).update({
@@ -7435,7 +7435,7 @@ function draftDeleteError(statusCode, message) {
   return err;
 }
 
-async function deleteDraftEstimateInTransaction(trx, estimateId) {
+async function deleteDraftEstimateInTransaction(trx, estimateId, mayDelete) {
   // Lock one_tap_purchases BEFORE estimates — matching server/services/one-tap-purchase.js
   // confirmation lock order so concurrent delete vs confirm cannot deadlock.
   const lockedOneTapRows = await trx('one_tap_purchases')
@@ -7445,6 +7445,7 @@ async function deleteDraftEstimateInTransaction(trx, estimateId) {
     .select('id', 'status');
   const locked = await trx('estimates').where({ id: estimateId }).forUpdate().first();
   if (!locked) throw draftDeleteError(404, 'Estimate not found');
+  await mayDelete(locked);
   if (
     locked.status !== 'draft'
     || !estimateNeverIssued(locked)
@@ -7509,10 +7510,7 @@ router.delete('/:id', async (req, res, next) => {
     if (oneTapRows.some((r) => r.status === 'completed')) {
       return res.status(400).json({ error: 'This estimate carries a completed one-tap purchase and cannot be deleted.' });
     }
-    await db.transaction(async (trx) => {
-      await techActions.fenceOwnEstimate(trx, req, estimate);
-      await deleteDraftEstimateInTransaction(trx, req.params.id);
-    });
+    await db.transaction((trx) => deleteDraftEstimateInTransaction(trx, req.params.id, (locked) => techActions.fenceOwnEstimate(trx, req, locked)));
     logger.info(`[estimates] Deleted estimate ${req.params.id}`);
     res.json({ success: true });
   } catch (err) {
