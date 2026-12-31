@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 // "Customer will call - put on hold" (GATE_VISIT_HOLD, owner 2026-11-27). Shown on the visit sheet in both apps (the
 // office's Dispatch and the technician's Today). A held visit leaves the route and gets no reminders until the office
-// releases it. Hidden while the server's day feed says visitHold is off. Sends nothing to a customer.
+// or its technician releases it. Hidden while the server's day feed says visitHold is off. Sends nothing to a customer.
 import { useEffect, useState } from 'react';
 import { Badge, Button, Textarea } from '../ui';
 import { requestReason } from '../../lib/requestReason';
@@ -33,7 +33,7 @@ function HoldConfirmPanel({ service, note, busy, error, onNoteChange, onConfirm,
   return (
     <div data-testid="hold-confirm">
       <div className="text-16 font-medium text-ink-primary">
-        Put {service.customerName || 'this visit'} on hold? The visit leaves the route and no reminder texts go out until the office releases it.
+        Put {service.customerName || 'this visit'} on hold? The visit leaves the route and no reminder texts go out until it is released.
       </div>
       <label className="mt-3 block text-14 text-ink-secondary" htmlFor={`hold-note-${service.id}`}>Note</label>
       <Textarea
@@ -68,7 +68,7 @@ function ReleaseHoldPanel({ busy, error, onRelease }) {
   );
 }
 
-export default function VisitHoldControls({ service, enabled = false, adminActions = false, isStoredVisitGroup = false, onChanged, onActiveChange = null }) {
+export default function VisitHoldControls({ service, enabled = false, isStoredVisitGroup = false, onChanged, onActiveChange = null }) {
   const [confirming, setConfirming] = useState(false);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -92,7 +92,6 @@ export default function VisitHoldControls({ service, enabled = false, adminActio
   };
 
   if (held) {
-    if (!adminActions) return null;
     return <ReleaseHoldPanel busy={busy} error={error} onRelease={() => run(`/admin/schedule/${service.id}/hold/release`)} />;
   }
   if (!holdable) return null;

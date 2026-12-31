@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import VisitPriceSheet from './VisitPriceSheet';
+import VisitCorrectionSheet from './VisitCorrectionSheet';
 import VisitSheet from './VisitSheet';
 import { seriesScopeSaveNotice, showScheduleSaveNotice } from './ScheduleSaveNotice';
 // Service-line edit sheet opened from MobileCheckoutSheet per IMG_3730.
@@ -125,10 +126,11 @@ const PRICE_SCOPE_OPTIONS = [
   { key: 'following', label: 'This and following appointments' },
 ];
 
-// priceOnly: a technician's sheet, which holds the price and the reason for it.
+// priceOnly: a technician's sheet, which holds the price and the reason for it, or what can still be put right on a finished visit.
 export default function MobileServiceEditSheet({ priceOnly = false, ...props }) {
   if (!props.service) return null;
-  const Sheet = priceOnly ? VisitPriceSheet : MobileServiceEditModal;
+  const theirs = String(props.service.status || '').toLowerCase() === 'completed' ? VisitCorrectionSheet : VisitPriceSheet;
+  const Sheet = priceOnly ? theirs : MobileServiceEditModal;
   return <Sheet key={props.service.id} {...props} />;
 }
 
