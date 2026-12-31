@@ -18,6 +18,7 @@ const CompletionRecap = require('../services/completion-recap');
 const { buildRecapVisitContext } = require('../services/recap-visit-context');
 const CompletionAttempts = require('../services/completion-attempts');
 const LinkedDayHold = require('./linked-day-hold');
+const StopTextHold = require('./stop-text-hold');
 // How long a NEGATIVE pending_setup_fee marker (a completion mid-mint) stays
 // an in-flight lease that no other completion may adopt: the SAME window after
 // which the owning completion attempt itself is stale and its own retry takes
@@ -16645,7 +16646,9 @@ async function completeScheduledService(completionInput, packetContext = null, l
               completionSmsAcceptedSnapshot.reviewCarried = true;
               await mergeRecordNotesKeys(record.id, droppedDelta);
             }
-            let smsResult = throwIfDeliveryUnverified(await sendCustomerMessage(sendInput));
+            let smsResult = throwIfDeliveryUnverified(await StopTextHold.sendOrHold(sendInput, {
+              payLink: [invoiceCreated, payUrl, allowCompletionInvoiceLink].every(Boolean), send: async () => await sendCustomerMessage(sendInput),
+            }));
             if (smsResult.channel === 'push') {
               sentSmsChannel = 'push';
               completionSmsAcceptedSnapshot.channel = 'push';
@@ -16698,10 +16701,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
           // itself fails, fall through to the ordinary blocked handling.
           let completionHoldQueued = false;
           let completionHoldQueueError = null;
-          if (!smsResult.sent
-            && smsResult.code === 'QUIET_HOURS_HOLD'
-            && smsResult.deferred
-            && smsResult.nextAllowedAt) {
+          if (StopTextHold.isDeferred(smsResult)) {
             try {
               const TWILIO_NUMBERS = require('../config/twilio-numbers');
               // Queue row + 'deferred' notes marker commit ATOMICALLY: the
@@ -16720,8 +16720,9 @@ async function completeScheduledService(completionInput, packetContext = null, l
                 // completion retry despite a definite non-delivery.
                 completionSmsDeliveryUnverifiedAt: null,
               };
+              Object.assign(deferredDelta, StopTextHold.holdNotes(smsResult));
               await db.transaction(async (trx) => {
-                await trx('sms_log').insert({
+                contactReportUrl = await StopTextHold.putAway(trx, smsResult, {
                 customer_id: svc.customer_id,
                 direction: 'outbound',
                 from_phone: TWILIO_NUMBERS.getOutboundNumber(),
@@ -16768,7 +16769,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
                     ? { stamp_receipt_invoice_id: invoice.id }
                     : {}),
                 }),
-                });
+                }, { visitId: svc.id, recordId: record.id, reportUrl: reportSmsUrl || reportUrl, contactReportUrl });
                 await trx('service_records').where({ id: record.id }).update({
                   structured_notes: trx.raw(
                     "COALESCE(structured_notes::jsonb, '{}'::jsonb) || ?::jsonb",
@@ -16793,7 +16794,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
             // Notes marker already committed atomically with the queue row
             // above — only sync the in-memory snapshot here.
             record.structured_notes = { ...sendingNotes, ...smsNotesDelta };
-            logger.info(`[dispatch] Completion SMS for customer ${svc.customer_id} held outside the 8AM-8PM ET send window — queued for ${smsResult.nextAllowedAt}`);
+            logger.info(`[dispatch] Completion SMS for customer ${svc.customer_id} held (${smsResult.code}) — queued for ${smsResult.nextAllowedAt || 'the last job at the stop'}`);
             await notifyContactsOfReport(new Date(smsResult.nextAllowedAt));
           } else if (!smsResult.sent) {
             // A quiet-hours hold whose scheduled-SMS enqueue FAILED is not a
@@ -17392,7 +17393,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
     await sendPayerInvoiceToApIfEligible();
 
     const finalRecordNotes = parseJsonObject(record.structured_notes);
-    const completionSmsStatus = finalRecordNotes.completionSmsStatus
+    const completionSmsStatus = StopTextHold.shownStatus(finalRecordNotes)
       || (suppressTypedCustomerComms && sendCompletionSms
         ? 'suppressed_delivery_mode'
         : (sendCompletionSms ? (svc.cust_phone ? 'not_sent' : 'no_phone') : 'not_requested'));

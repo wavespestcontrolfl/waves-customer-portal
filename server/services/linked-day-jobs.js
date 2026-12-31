@@ -171,6 +171,7 @@ function dayRows(conn, days) {
     .leftJoin('estimates as e', 'e.id', 's.source_estimate_id')
     .leftJoin('linked_day_jobs as h', 'h.scheduled_service_id', 's.id')
     .leftJoin('service_records as hr', 'hr.id', 'h.service_record_id')
+    .leftJoin('stop_text_holds as t', 't.scheduled_service_id', 's.id')
     .leftJoin('linked_day_groups as g', function thatDay() { this.on('g.customer_id', '=', 's.customer_id').andOn('g.service_date', '=', 's.scheduled_date'); })
     .leftJoin('linked_day_choices as l', 'l.scheduled_service_id', 's.id')
     .whereIn('s.scheduled_date', days)
@@ -181,7 +182,7 @@ function dayRows(conn, days) {
   require('./visit-hold').excludeHeld(query, 's');
   return query.select('s.*', 'l.linked as said_invoice', 'l.unlinked', 'l.visit_group', 'l.chosen_by as said_by', 'l.chosen_at as said_at', conn.raw('l.service_date = s.scheduled_date as said_here'), 'h.state as hold_state', 'g.send_requested_at', 'c.first_name', 'c.last_name', 'c.autopay_enabled', 'h.amount as billed_amount', 'g.status as group_status', 'c.billing_mode', 'c.per_application_fee', 'c.monthly_rate', 'c.property_type',
     'p.property_type as home_type',
-    conn.raw('h.submission is not null as unsent'), conn.raw("h.submission #>> '{body,sendCompletionSms}' = 'true' as text_asked"), conn.raw("(hr.structured_notes::jsonb #>> '{completionPricing,amountCents}')::numeric as reviewed_cents"),
+    conn.raw('(h.submission is not null or t.scheduled_service_id is not null) as unsent'), conn.raw('(t.scheduled_service_id is not null and t.send_requested_at is null and s.status = \'completed\') as text_waits'), conn.raw("h.submission #>> '{body,sendCompletionSms}' = 'true' as text_asked"), conn.raw("(hr.structured_notes::jsonb #>> '{completionPricing,amountCents}')::numeric as reviewed_cents"),
     ...homeColumns(conn),
     conn.raw("to_char(s.scheduled_date, 'YYYY-MM-DD') as day"));
 }
@@ -200,8 +201,11 @@ function dayFrom(unsorted, others) {
     if (job.status === 'completed' && job.hold_state !== 'held') job.ownInvoice = onSharedBill(job) ? null : job.ownInvoice || 'Own invoice';
   }
   applyInvoiceAnswers(jobs);
-  const linked = locked ? new Set(jobs.filter(onSharedBill).map((j) => String(j.id))) : linkedSet(jobs, others);
-  return { customerId, day, jobs, linked, visits: visitsOf(jobs, linked), locked };
+  // With linking off, a day open only for a waiting finish text (stop-text-hold.js) links nothing new.
+  const links = live() || jobs.some((job) => job.hold_state);
+  const auto = links ? linkedSet(jobs, others) : new Set();
+  const linked = locked ? new Set(jobs.filter(onSharedBill).map((j) => String(j.id))) : auto;
+  return { customerId, day, jobs, linked, visits: links ? visitsOf(jobs, linked) : [], locked };
 }
 
 /** Every customer's day with two or more live jobs, or one still held: [{ customerId, day, jobs, linked: Set, visits: [Set], locked }]. */
@@ -265,7 +269,9 @@ async function dayOf(req, visitId, conn) {
   if (!visit) return null;
   // A day that is over, or any day with the gate off, shows only while a finished job on it still waits to go out.
   const open = canLinkOn(visit.day) || await conn('linked_day_jobs as j').join('linked_day_groups as g', 'g.id', 'j.group_id')
-    .where({ 'g.customer_id': visit.customer_id, 'g.service_date': visit.day }).whereNotNull('j.submission').first('g.id');
+    .where({ 'g.customer_id': visit.customer_id, 'g.service_date': visit.day }).whereNotNull('j.submission').first('g.id')
+    || await conn('stop_text_holds as t').join('scheduled_services as s', 's.id', 't.scheduled_service_id')
+      .where({ 's.customer_id': visit.customer_id, 's.scheduled_date': visit.day }).first('s.id');
   const found = open ? (await loadDays(conn, [visit.day], visit.customer_id))[0] : null;
   if (!found?.jobs.some((j) => same(j.id, visitId))) return { found: null };
   const { customer, autopay } = await autopayOf(conn, visit.customer_id);
@@ -284,7 +290,8 @@ function totalOf(jobs, count, priceOf = jobPrice) {
 }
 
 // What the office's box showed, prices and Auto Pay included: a tap on a list that has changed since is refused.
-const stampOf = ({ day, jobs, linked, visits, autopay, texts }) => [day, autopay, texts, ...jobs.map((j) => `${j.id}:${linked.has(String(j.id))}:${[...visitWith({ visits }, j.id) || []].sort()}:${Boolean(j.ownInvoice)}:${j.hold_state === 'held'}:${j.status === 'completed'}:${jobPrice(j)}`).sort()].join('|');
+// Whether Send bills is part of it: a yes to only the finish text is never a yes to an invoice.
+const stampOf = ({ day, jobs, linked, visits, autopay, texts }, bills) => [day, autopay, texts, bills, ...jobs.map((j) => `${j.id}:${linked.has(String(j.id))}:${[...visitWith({ visits }, j.id) || []].sort()}:${Boolean(j.ownInvoice)}:${j.hold_state === 'held'}:${j.status === 'completed'}:${jobPrice(j)}:${j.text_waits}`).sort()].join('|');
 
 const isLocked = ({ locked, jobs }) => locked || jobs.some((j) => j.send_requested_at);
 const namesOf = (jobs, homes) => jobs.map((j) => (homes > 1 ? j.address : j.service_type));
@@ -344,13 +351,22 @@ function visitLine(found, visitId, mine) {
   return { count: visit.size, bills: jobs.every((j) => j.ownInvoice === 'Annual prepay') ? 'Prepaid' : (alone && 'Billed separately') || null };
 }
 
+// The finish texts that wait for another job at the stop (stop-text-hold.js), when no bill waits with them. Null while
+// nothing there is open today: they go out by themselves in a moment.
+function textSendOf({ jobs, day }, homes) {
+  const waiting = jobs.filter((j) => j.text_waits);
+  const left = jobs.filter((j) => j.status !== 'completed' && waiting.some((w) => same(w.property_id, j.property_id) && same(w.technician_id, j.technician_id)));
+  if (!waiting.length || (!left.length && day >= etDateString())) return null;
+  return { textOnly: true, jobs: namesOf(waiting, homes), left: namesOf(left, homes), to: [jobs[0].first_name, jobs[0].last_name].filter(Boolean).join(' ') };
+}
+
 function boxOf(req, visitId, found) {
   const { jobs, linked } = found;
   const office = req.techRole === 'admin';
   // A technician reads their own jobs only: another technician's job is counted, never shown, and hides the total.
   const mine = jobs.filter((j) => office || same(j.technician_id, req.technicianId));
   const homes = new Set(mine.map((j) => j.address)).size;
-  const send = office ? sendOf(found, homes) : null;
+  const send = office ? sendOf(found, homes) || textSendOf(found, homes) : null;
   if (mine.length < 2 && !send) return null;
   return {
     jobs: mine.map((j) => ({
@@ -368,7 +384,7 @@ function boxOf(req, visitId, found) {
     count: linked.size,
     visit: visitLine(found, visitId, mine),
     total: totalOf(mine.filter((j) => linked.has(String(j.id))), linked.size),
-    ...(office ? { stamp: stampOf(found), send } : {}),
+    ...(office ? { stamp: stampOf(found, Boolean(sendOf(found, homes))), send } : {}),
   };
 }
 
@@ -438,8 +454,9 @@ const officeChange = (req, visitId, stamp, conn, change, { sending = false } = {
   if (sending) await trx('linked_day_groups').where({ customer_id: before.customerId, service_date: before.day }).forUpdate().first('id');
   // Read again under the lock: the opened job may have moved to another day while the lock was awaited.
   const found = (await dayOf(req, visitId, trx))?.found;
-  if (sending && found && isLocked(found)) throw alreadySent();
-  if (found?.day !== before.day || stampOf(found) !== stamp) throw found && isLocked(found) ? alreadySent() : refuse(409, 'jobs_changed', CHANGED);
+  // The invoice that went out is another job's: a finish text still waiting can go.
+  if (sending && found && isLocked(found) && !textSendOf(found, 1)) throw alreadySent();
+  if (found?.day !== before.day || stampOf(found, Boolean(sendOf(found, 1))) !== stamp) throw !sending && found && isLocked(found) ? alreadySent() : refuse(409, 'jobs_changed', CHANGED);
   await change(trx, found);
   return readBox(req, visitId, trx);
 });
@@ -469,8 +486,13 @@ async function setLink(req, visitId, { jobId, linked, stamp }, conn = db) {
 async function requestSend(req, visitId, { stamp }, conn = db) {
   if (typeof stamp !== 'string') throw refuse(400, 'bad_request', CHANGED);
   return officeChange(req, visitId, stamp, conn, async (trx, found) => {
-    if (!sendOf(found, 1)) throw refuse(409, 'nothing_to_send', CHANGED);
     const now = new Date();
+    if (!sendOf(found, 1)) {
+      if (!textSendOf(found, 1)) throw refuse(409, 'nothing_to_send', CHANGED);
+      await trx('stop_text_holds').whereIn('scheduled_service_id', found.jobs.filter((j) => j.text_waits).map((j) => j.id))
+        .update({ send_requested_at: now, send_requested_by: req.technicianId || null, next_check_at: now, updated_at: now });
+      return;
+    }
     // The prices and the Auto Pay answer the office said yes to: linked-day-release.js asks again when one is not the same by then.
     for (const job of found.jobs.filter((j) => j.hold_state === 'held')) {
       await trx('linked_day_jobs').where({ scheduled_service_id: job.id })

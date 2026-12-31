@@ -20,8 +20,7 @@
  * ONE admin notification when any source hits an alert point — listing
  * the full unhealthy roster for context. Alert points are the first
  * threshold crossing plus a weekly re-ping while still broken, so the
- * daily cron neither spams nor goes quiet on a long-broken source. The
- * autopilot's weekly skip report re-surfaces the same roster.
+ * daily cron neither spams nor goes quiet on a long-broken source.
  */
 
 const db = require('../models/db');

@@ -22,7 +22,7 @@ Every line was checked against `main` on 2026-12-28.
 | Only credit cards carry the card fee. A missed fee is never charged later. | 2026-06-19 | `.claude/skills/waves-billing/SKILL.md` |
 | The Ledger is off every menu. Taxes does that work. Address, code and records stay. | 2026-12-23 | `docs/design/decisions/2026-12-23-ledger-off-the-menu.md` |
 | Costs and EBITDA come from the booked expenses. The six typed monthly costs are gone. | 2026-12-28 | `docs/design/decisions/2026-12-28-costs-come-from-the-books.md` |
-| The monthly score bonus and the stay bonus for technicians are retired. Their gates stay off. | 2026-11-27 | `server/services/gate-list.js` |
+| Technicians' monthly, season and stay bonuses are retired; pay runs cannot add one. | 2026-12-30 | `server/services/tech-rewards-pay-lines.js` |
 
 ## Prices and what is sold
 

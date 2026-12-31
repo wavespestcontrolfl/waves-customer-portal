@@ -465,6 +465,22 @@ async function technicianServicesCustomer(req, customerId) {
   return !!assigned;
 }
 
+// The live customer, locked for a write inside `trx`: null when a technician's route no longer has them. Their visit is locked
+// after the customer, as in a merge, so it cannot be given away before the write commits. A visit someone is changing right now
+// is a 409 to try again, never a wait: a change that holds the visit and wants the customer would deadlock with it.
+const visitBusy = (err) => {
+  if (err?.code !== '55P03') throw err;
+  throw Object.assign(new Error('This visit is being changed right now. Try again in a moment.'), { statusCode: 409, isOperational: true, code: 'visit_busy' });
+};
+async function lockOwnCustomer(trx, req, customerId) {
+  const customer = await trx('customers').where({ id: customerId }).whereNull('deleted_at').forUpdate().first();
+  if (!customer || !isTechnicianRequest(req)) return customer || null;
+  const visit = await technicianCurrentVisitFilter(req, trx('scheduled_services').where({ customer_id: customerId }))
+    .forUpdate().noWait().first('scheduled_services.id').catch(visitBusy);
+  const added = visit || await addedByTechnicianFilter(req, trx('customers').where({ 'customers.id': customerId }).select('customers.id')).first();
+  return added ? customer : null;
+}
+
 // A visit of this customer today or tomorrow: when a customer TEXT rings the technician's phone (owner 2026-12-21). On the
 // wider rule above a plan's later visits would ring it for nearly every text. A visit on hold is off the route.
 async function technicianHasVisitSoon(technicianId, customerId, now = new Date()) {
@@ -628,4 +644,4 @@ async function technicianMayChargeCardOnFile(req, invoice, conn = null) {
   return !(await require('./payment-method-consents').autopayOptedOut(invoice.customer_id, { dbh: database }));
 }
 
-module.exports = { ownCustomerOnly, isTechnicianRequest, adminOnlyFields, technicianCustomerIdsSubquery, TECH_DEAD_ASSIGNMENT_STATUSES, TECH_ACCESS_CODE_ENDED_STATUSES, TECH_ACCESS_WINDOW_DAYS, techAccessCutoff, technicianCurrentVisitFilter, staffPastVisitFilter, addedByTechnicianFilter, technicianServicesCustomer, technicianHasVisitSoon, technicianLiveVisitFilter, technicianVisitRowInScope, lockOwnedLiveVisit, technicianCardOnFileVisitOk, technicianMayChargeCardOnFile, invoiceChargesBookedVisitOnly, technicianMayReadVisitAccessCodes, propertyPrefsMatchVisitHome, visitHasDirectPremiseStamp, visitMatchesPrimaryHomeForTechAccess, loadActiveHomesByCustomerIds, loadTechHomesByCustomerIds, loadTechPrimaryAccessIds, recheckTechFeedAccessRows, visitAllowsAccessCodes, isVisitLiveForTechAccess, sameHomeForTechVisitPrefs, collectStoredAccessCodes, redactFreeTextAccessCodes, stripAccessCodePrefs, stripAccessCodesFromBriefBlock, visitStampMatchesHome };
+module.exports = { ownCustomerOnly, lockOwnCustomer, isTechnicianRequest, adminOnlyFields, technicianCustomerIdsSubquery, TECH_DEAD_ASSIGNMENT_STATUSES, TECH_ACCESS_CODE_ENDED_STATUSES, TECH_ACCESS_WINDOW_DAYS, techAccessCutoff, technicianCurrentVisitFilter, staffPastVisitFilter, addedByTechnicianFilter, technicianServicesCustomer, technicianHasVisitSoon, technicianLiveVisitFilter, technicianVisitRowInScope, lockOwnedLiveVisit, technicianCardOnFileVisitOk, technicianMayChargeCardOnFile, invoiceChargesBookedVisitOnly, technicianMayReadVisitAccessCodes, propertyPrefsMatchVisitHome, visitHasDirectPremiseStamp, visitMatchesPrimaryHomeForTechAccess, loadActiveHomesByCustomerIds, loadTechHomesByCustomerIds, loadTechPrimaryAccessIds, recheckTechFeedAccessRows, visitAllowsAccessCodes, isVisitLiveForTechAccess, sameHomeForTechVisitPrefs, collectStoredAccessCodes, redactFreeTextAccessCodes, stripAccessCodePrefs, stripAccessCodesFromBriefBlock, visitStampMatchesHome };

@@ -11799,11 +11799,12 @@ function DesktopCompletionHeading({ service, admin, onPrepared, onClose }) {
   );
 }
 
-// What the finished screen says went out. "waiting_linked_jobs": the text goes with the customer's last linked job of the day.
+// What the finished screen says went out. "waiting_linked_jobs": the text goes with the customer's last linked job of the day;
+// "waiting_stop_jobs": with the last job at the stop.
 function completionOutcomeLine({ typedDeliveryMode, completionSmsStatus: sms, completionSmsError } = {}, textAsked) {
   if (typedDeliveryMode === "disabled") return "Completion recorded";
   if (typedDeliveryMode === "internal_only") return "Report stored internally";
-  if (!textAsked || sms === "waiting_linked_jobs") return "Report saved";
+  if (!textAsked || ["waiting_linked_jobs", "waiting_stop_jobs"].includes(sms)) return "Report saved";
   if (sms === "blocked" || sms === "failed") return `Report saved. SMS ${sms}${completionSmsError ? `: ${completionSmsError}` : ""}`;
   return "SMS + Report sent";
 }
