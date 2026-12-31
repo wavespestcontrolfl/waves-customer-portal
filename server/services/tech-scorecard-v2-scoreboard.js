@@ -466,7 +466,7 @@ async function readScoreboardV2Snapshot(conn, technicianId, targetMonth, today, 
   const seasonYear = Number(targetMonth.slice(0, 4));
   const busySeason = await readBusySeasonBlock(conn, technicianId, seasonYear, today, getMonth, planEligibility);
   const stayStatus = technician.hireDate
-    ? await stayBonusStatus(conn, technicianId, technician.hireDate, today)
+    ? await stayBonusStatus(conn, technicianId)
     : null;
   const commission = await readCommission(conn, technicianId, today);
   const commissionRecordedThrough = await readCommissionRecordedThrough(conn, technicianId);
