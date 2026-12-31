@@ -455,7 +455,7 @@ async function extendEstimate({
   preserveExpiringSent,
   refusePriceIncrease,
   refuseStaffLoss,
-  anchorFromNow, onlyIfExpired, now,
+  anchorFromNow, onlyIfExpired, now, beforeWrite,
 }) {
   if (!estimate || !estimate.id) throw validationError('Estimate not found');
   if (await fixedBidBlocksExtension(db, estimate)) {
@@ -552,6 +552,7 @@ async function extendEstimate({
   // retry/failure.
   const strippedReturningIds = [];
   await db.transaction(async (trx) => {
+    await beforeWrite?.(trx);
     let anchor;
     let lockedGroup = null;
     if (estimate.estimate_group_id) {

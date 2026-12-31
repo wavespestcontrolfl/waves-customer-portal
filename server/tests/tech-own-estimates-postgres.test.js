@@ -86,6 +86,7 @@ postgres("a technician's own estimates against migrated PostgreSQL", () => {
     expect(body[0]).toEqual({
       id: open.est.id, name: 'Dana Sample', address: '1 Main St', status: 'draft', createdAt: expect.any(String), sentAt: null, acceptedAt: null,
       monthlyTotal: 59, oneTimeTotal: null, oneTimeInstead: false, token: open.est.token, editIntakeId: open.intake.id,
+      menu: null, // not a customer on their route, so there is nothing to do with it from here
     });
     // After its 24 hours a walk-up can be looked at and no longer edited. A visit estimate's page is not opened from here.
     expect(body[1]).toMatchObject({ token: old.est.token, editIntakeId: null, oneTimeTotal: 99 });
@@ -106,7 +107,8 @@ postgres("a technician's own estimates against migrated PostgreSQL", () => {
     await estimate({ customer_id: await visitOf(mockStaff, -9, { status: 'completed' }), ...open });
     await estimate({ customer_id: await visitOf(mockStaff, 0, { status: 'cancelled' }), ...open });
 
-    expect((await mine()).body).toEqual([expect.objectContaining({ id: today.id, token: today.token, editIntakeId: `estimate-${today.id}` })]);
+    expect((await mine()).body).toEqual([expect.objectContaining({ id: today.id, token: today.token, editIntakeId: `estimate-${today.id}`,
+      menu: expect.objectContaining({ token: today.token, canWin: false, disposition: null }) })]);
   });
 
   test('offers Preview only while the page opens', async () => {

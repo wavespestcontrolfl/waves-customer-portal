@@ -4,6 +4,10 @@
  */
 const db = require('../models/db');
 const { technicianCustomerIdsSubquery } = require('./technician-visit-scope');
+const { isCommercialProposalData } = require('./estimate-proposal');
+
+// An estimate for several homes, or a commercial proposal: either can reach a home or a payer off the technician's route.
+const withOffice = ({ estimate_group_id: group, estimate_data: data }) => Boolean(group) || isCommercialProposalData(data);
 
 const LIST_LIMIT = 200;
 const money = (value) => (Number(value) > 0 ? Math.round(Number(value) * 100) / 100 : null);
@@ -21,6 +25,19 @@ function editIdOf(row, now) {
   if (!EDITABLE.has(row.status)) return null;
   if (row.on_route) return `estimate-${row.id}`;
   return row.intake_id && new Date(row.intake_expires_at) > now ? row.intake_id : null;
+}
+
+// What the shared menu goes by (client estimateRowActions.jsx), for an estimate the technician may act on (tech-estimate-actions.js):
+// null for every other one. Why the customer said no is the office's, so only "opened, then ran out" is told, never a reason.
+function menuFields(row, handlesBilling) {
+  if (!row.on_route || withOffice(row)) return null;
+  const openedThenRanOut = row.disposition === 'expired_viewed' && row.disposition_source !== 'staff';
+  return {
+    customerId: row.customer_id, customerName: row.customer_name, customerPhone: row.customer_phone, address: row.address, token: row.token,
+    source: row.source, viewedAt: row.viewed_at, expiresAt: row.expires_at, showOneTimeOption: row.show_one_time_option === true,
+    billByInvoice: row.bill_by_invoice === true, disposition: openedThenRanOut ? row.disposition : null,
+    undeliveredSelfServe: require('./self-serve-estimates').isUndeliveredSelfServe(row.source, row.estimate_data), canWin: handlesBilling,
+  };
 }
 
 function estimateRow(row, now = new Date()) {
@@ -47,7 +64,7 @@ const namedToTechnicians = (query, alias) => query.whereNull(`${alias}.archived_
   .whereRaw('??.source IS DISTINCT FROM ?', [alias, 'one_tap_purchase'])
   .whereNotExists(db('tech_walkup_intakes').whereRaw('estimate_id = ??.id', [alias]).whereNotNull('revoked_at').select(db.raw('1')));
 
-async function listOwnEstimates(technicianId, { now = new Date() } = {}) {
+async function listOwnEstimates(technicianId, { now = new Date(), handlesBilling = false } = {}) {
   const routeCustomers = () => db('customers').whereNull('deleted_at').whereIn('id', technicianCustomerIdsSubquery({ techRole: 'technician', technicianId }, db)).select('id');
   const rows = await namedToTechnicians(db('estimates as e'), 'e')
     .leftJoin('tech_walkup_intakes as w', (join) => join.on('w.estimate_id', 'e.id').andOnVal('w.technician_id', technicianId).andOnNull('w.revoked_at'))
@@ -57,10 +74,11 @@ async function listOwnEstimates(technicianId, { now = new Date() } = {}) {
       .orWhere((made) => made.where('e.created_by_technician_id', technicianId).whereNotExists(db('tech_walkup_intakes').whereRaw('estimate_id = e.id').select(db.raw('1')))))
     .orderBy('e.created_at', 'desc').limit(LIST_LIMIT)
     .select('e.id', 'e.token', 'e.status', 'e.created_at', 'e.sent_at', 'e.accepted_at', 'e.monthly_total', 'e.onetime_total', 'e.show_one_time_option', 'e.address',
-      'e.customer_name', 'w.id as intake_id', 'w.expires_at as intake_expires_at', 'w.submitted_first_name', 'w.submitted_last_name', 'w.submitted_address', 'e.expires_at', 'e.archived_at',
+      'e.customer_name', 'e.customer_id', 'e.customer_phone', 'e.source', 'e.viewed_at', 'e.bill_by_invoice', 'e.disposition', 'e.disposition_source', 'e.estimate_group_id',
+      'w.id as intake_id', 'w.expires_at as intake_expires_at', 'w.submitted_first_name', 'w.submitted_last_name', 'w.submitted_address', 'e.expires_at', 'e.archived_at',
       db.raw('(e.customer_id IN (?)) as on_route', [routeCustomers()]),
-      db.raw("jsonb_build_object('addressUnverified', e.estimate_data->'addressUnverified', 'estimatorEngine', e.estimate_data->'estimatorEngine') as estimate_data"));
-  return rows.map((row) => estimateRow(row, now));
+      db.raw("jsonb_build_object('addressUnverified', e.estimate_data->'addressUnverified', 'estimatorEngine', e.estimate_data->'estimatorEngine', 'proposal', e.estimate_data->'proposal', 'deliveryState', e.estimate_data->'deliveryState') as estimate_data"));
+  return rows.map((row) => ({ ...estimateRow(row, now), menu: menuFields(row, handlesBilling) }));
 }
 
-module.exports = { listOwnEstimates, namedToTechnicians, estimateRow, opens };
+module.exports = { withOffice, listOwnEstimates, namedToTechnicians, estimateRow, opens };

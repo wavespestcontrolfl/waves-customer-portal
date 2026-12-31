@@ -1837,7 +1837,10 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey,
 // The former GET /:id/schedule-source staff carve-out had no UI caller outside
 // the admin-only Pipeline page and returned unscoped customer PII, pricing, and
 // the live estimate token.
-router.use(adminAuthenticate, requireAdmin);
+// A technician reaches six routes here, for an estimate of a customer on their route (owner 2026-12-30): the follow-up text and
+// its draft, extend, mark won, a loss with its reason, and deleting a draft (services/tech-estimate-actions.js).
+const techActions = require('../services/tech-estimate-actions');
+router.use(adminAuthenticate, techActions.estimateAccess);
 
 // Post-commit bell for a save whose engine recompute FAILED (validation audit
 // SEC-002; pre-push codex P1): the resolver fails open and reports the
@@ -6793,6 +6796,7 @@ router.post('/:id/follow-up', async (req, res, next) => {
     if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
     const refusal = (await followUpRefusal(estimate)) || (await followUpDeadLinkRefusal(estimate, req.body.message));
     if (refusal) return res.status(refusal.status).json(refusal.body);
+    await techActions.claimFollowUp(req, estimate);
 
     const longUrl = followUpLongUrl(estimate);
     const viewUrl = await shortenOrPassthrough(longUrl, {
@@ -6813,7 +6817,10 @@ router.post('/:id/follow-up', async (req, res, next) => {
         entity_type: 'estimate',
         entity_id: estimate.id,
       });
-    if (!msg) return res.status(422).json({ error: 'SMS template estimate_followup_unviewed is missing or inactive' });
+    if (!msg) {
+      await techActions.releaseFollowUp(estimate);
+      return res.status(422).json({ error: 'SMS template estimate_followup_unviewed is missing or inactive' });
+    }
 
     const smsResult = await sendCustomerMessage({
       to: estimate.customer_phone,
@@ -6833,6 +6840,7 @@ router.post('/:id/follow-up', async (req, res, next) => {
       metadata: { original_message_type: 'estimate_followup_manual' },
     });
     if (!smsResult.sent) {
+      await techActions.releaseFollowUp(estimate);
       return res.status(422).json({ error: smsResult.reason || smsResult.code || 'SMS send blocked/failed' });
     }
     await db('estimates').where({ id: estimate.id }).update({
@@ -7090,6 +7098,7 @@ router.post('/:id/extend', async (req, res, next) => {
       entryPoint: 'admin_estimate_extend',
       workflow: 'admin_estimate_extend',
       smsMetadata: { original_message_type: 'estimate_extended_manual' },
+      beforeWrite: (trx) => techActions.fenceOwnEstimate(trx, req, estimate),
     });
     if (smsResult.reason === 'template_missing') {
       return res.status(422).json({ error: 'SMS template estimate_extended is missing or inactive' });
@@ -7104,7 +7113,7 @@ router.post('/:id/extend', async (req, res, next) => {
       email: { sent: !!emailResult?.sent, reason: emailResult?.reason || null },
     });
   } catch (err) {
-    if (err.statusCode === 400 || err.statusCode === 409) {
+    if ([400, 404, 409].includes(err.statusCode)) {
       return res.status(err.statusCode).json({ error: err.message });
     }
     next(err);
@@ -7158,10 +7167,12 @@ async function markAcceptedHandler(req, res, next) {
       // switch the accept into a dry run.
       ...(req.acceptExpected && typeof req.acceptExpected === 'object' ? { expected: req.acceptExpected } : {}),
       ...(req.acceptDryRun === true ? { dryRun: true } : {}),
+      ...techActions.winOnRoute(req),
     });
     if (result.dryRun) return res.json({ success: true, ...result });
     clearRouteCacheForRequest(req, ['/admin/dashboard']);
-    res.json({ success: true, ...result });
+    await techActions.bellForWin(req, result);
+    res.json(techActions.winForCaller(req, result));
   } catch (err) {
     // err.code rides along (same shape as POST /:id/send): the converter's
     // fail-closed pricing refusals (PER_APPLICATION_ADD_ON_UNPRICED,
@@ -7406,14 +7417,17 @@ router.patch('/:id', async (req, res, next) => {
       if (!locked || estimateEditVersion(locked) !== estimateEditVersion(estimate)) return 0;
       await assertNoRevisionDuringGroupSend(trx, locked);
       return updateQuery.transacting(trx).update(updates);
-    }) : await updateQuery.update(updates);
+    }) : await db.transaction(async (trx) => {
+      await techActions.fenceOwnEstimate(trx, req, estimate);
+      return updateQuery.transacting(trx).update(updates);
+    });
     if (!updatedCount) {
       return res.status(409).json({ error: 'Estimate changed while you were editing. Refresh and retry.' });
     }
     logger.info(`[estimates] Updated estimate ${req.params.id}: ${JSON.stringify(Object.keys(updates))}`);
     res.json({ success: true });
   } catch (err) {
-    if (err.statusCode === 409) return res.status(409).json({ error: err.message });
+    if ([404, 409].includes(err.statusCode)) return res.status(err.statusCode).json({ error: err.message });
     next(err);
   }
 });
@@ -7498,7 +7512,10 @@ router.delete('/:id', async (req, res, next) => {
     if (oneTapRows.some((r) => r.status === 'completed')) {
       return res.status(400).json({ error: 'This estimate carries a completed one-tap purchase and cannot be deleted.' });
     }
-    await db.transaction((trx) => deleteDraftEstimateInTransaction(trx, req.params.id));
+    await db.transaction(async (trx) => {
+      await techActions.fenceOwnEstimate(trx, req, estimate);
+      await deleteDraftEstimateInTransaction(trx, req.params.id);
+    });
     logger.info(`[estimates] Deleted estimate ${req.params.id}`);
     res.json({ success: true });
   } catch (err) {

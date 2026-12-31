@@ -1,19 +1,25 @@
 // admin-ui-standard: v1
 // Quote row actions shared by the desktop table and the phone list
 // (EstimatesPageV2.jsx), so an action added here reaches both screens.
-import React, { Suspense, useCallback, useState } from "react";
+import React, { Suspense, useCallback, useMemo, useRef, useState } from "react";
 import {
   Archive,
   ArrowLeft,
   CalendarCheck,
   CalendarPlus,
+  Check,
   ClipboardList,
   FileText,
   Flag,
+  Link as LinkIcon,
+  MessageSquare,
   SlidersHorizontal,
+  Trash2,
   X,
 } from "lucide-react";
 import { lazyPanel } from "../../components/LazyPanel";
+import { isPickReasonEstimate } from "./PipelineAnalytics";
+import { canFollowUp, isOutWithCustomer } from "./quotes/quote-people";
 
 const CreateAppointmentModal = lazyPanel(
   () => import("../../components/schedule/CreateAppointmentModal"),
@@ -313,4 +319,110 @@ export function extendMenuItem(estimate, onExtend) {
     icon: <CalendarCheck size={16} strokeWidth={1.75} />,
     onClick: () => onExtend(estimate),
   };
+}
+
+// An estimate already out, and an unsent draft: the actions the office and a technician share (the technician's own Estimates
+// list, TechEstimatesPage.jsx). What a technician may do is the server's (services/tech-estimate-actions.js).
+export const canTextFollowUp = (e) => Boolean(e.customerPhone) && canFollowUp(e);
+export const followUpMenuItem = (estimate, onFollow) => canTextFollowUp(estimate) && {
+  key: "follow-up",
+  label: "Follow up",
+  icon: <MessageSquare size={16} strokeWidth={1.75} />,
+  onClick: () => onFollow(estimate),
+};
+
+export const pickReasonMenuItem = (estimate, onReason) => isPickReasonEstimate(estimate) && {
+  key: "pick-reason",
+  label: "Pick reason",
+  icon: <Flag {...ICON} />,
+  onClick: () => onReason(estimate),
+};
+export function canMarkEstimateWon(estimate) {
+  if (estimate.archivedAt) return false;
+  if (!["sent", "viewed"].includes(estimate.status)) return false;
+  if (isOpenPlanStartQuote(estimate)) return false;
+  if (estimate.riskTypeNeedsReview) return false;
+  if (estimate.expiresAt && new Date(estimate.expiresAt).getTime() <= Date.now()) {
+    return false;
+  }
+  // The server rejects any estimate with a one-time option from manual accept
+  // (recurring-vs-one-time must be recorded via the customer link) — proposals
+  // included. Don't offer a Mark Won that always 400s.
+  if (estimate.showOneTimeOption) return false;
+  // Commercial proposals are won manually even with no linked customer or in
+  // invoice mode — the win auto-creates/promotes the customer and (in invoice
+  // mode) builds the first invoice from the proposal lines (#1917).
+  if (estimate.isCommercialProposal) return true;
+  return !!estimate.customerId && !estimate.billByInvoice;
+}
+export const markWonMenuItem = (estimate, onWon) => canMarkEstimateWon(estimate) && {
+  key: "mark-won",
+  label: "Mark won",
+  icon: <Check {...ICON} />,
+  onClick: () => onWon(estimate),
+};
+// What Mark won does. A commercial proposal win creates the customer when none is linked. It makes no invoice.
+export const wonQuestion = (e) => {
+  const billed = e.isCommercialProposal && e.billByInvoice ? " Each visit is billed when it is done." : "";
+  return `Mark ${e.customerName || "this quote"} won?\n\nTurns on the customer. A new plan sends its welcome email. No text, visit or invoice is made.${billed}`;
+};
+// No token, no customer link.
+export const copyLinkMenuItem = (estimate, onCopy) => isOutWithCustomer(estimate) && Boolean(estimate.token) && {
+  key: "copy-link",
+  label: "Copy",
+  icon: <LinkIcon {...ICON} />,
+  onClick: () => onCopy(estimate),
+};
+// The menus offer this on live sent or viewed quotes only: an archived quote's link no longer opens, and a quote
+// without a token has no customer link (/estimate/<id> 404s for customers).
+export async function copyEstimateLink(estimate, notify) {
+  if (!estimate.token) return;
+  try {
+    await navigator.clipboard.writeText(`${window.location.origin}/estimate/${estimate.token}`);
+    notify({ text: "Estimate link copied." });
+  } catch {
+    notify({ error: true, text: "The estimate link could not be copied." });
+  }
+}
+export const deleteDraftMenuItem = (estimate, onRemove) => estimate.status === "draft" && {
+  key: "delete",
+  label: "Delete draft",
+  icon: <Trash2 {...ICON} />,
+  onClick: () => onRemove(estimate),
+};
+export async function deleteDraftEstimate({ estimate, actionLocks, performDelete, onDeleted, confirm, notify }) {
+  if (
+    !(await confirm(
+      `Delete draft estimate for ${estimate.customerName || "this customer"}?\n\nThis is permanent.`,
+      { confirmLabel: "Delete draft" },
+    ))
+  ) {
+    return;
+  }
+  const lockKey = `delete:${estimate.id}`;
+  if (!actionLocks.enter(lockKey)) return;
+  try {
+    await performDelete();
+    onDeleted?.();
+  } catch (err) {
+    notify({ error: true, text: "Delete failed: " + err.message });
+  } finally {
+    actionLocks.leave(lockKey);
+  }
+}
+// One action at a time per estimate.
+export function useActionLocks() {
+  const ref = useRef(new Set());
+  const [keys, setKeys] = useState(() => new Set());
+  const enter = useCallback((key) => {
+    if (ref.current.has(key)) return false;
+    ref.current.add(key);
+    setKeys(new Set(ref.current));
+    return true;
+  }, []);
+  const leave = useCallback((key) => {
+    if (ref.current.delete(key)) setKeys(new Set(ref.current));
+  }, []);
+  const isBusy = useCallback((key) => keys.has(key), [keys]);
+  return useMemo(() => ({ enter, leave, isBusy }), [enter, leave, isBusy]);
 }

@@ -5,9 +5,15 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FileText } from 'lucide-react';
 import AdminCommandHeader from '../../components/admin/AdminCommandHeader';
-import { ActionFeedback, Button, Card, UiSurface } from '../../components/ui';
+import RowActionsMenu from '../../components/admin/RowActionsMenu';
+import { DeclineModalV2, ExtendEstimateModalV2, FollowUpModalV2 } from '../../components/admin/EstimateModalsV2';
+import { ActionFeedback, Button, Card, UiSurface, useConfirmDialog } from '../../components/ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import { formatETDate } from '../../lib/timezone';
+import {
+  copyEstimateLink, copyLinkMenuItem, deleteDraftEstimate, deleteDraftMenuItem, extendMenuItem, followUpMenuItem, markLostMenuItem,
+  markWonMenuItem, pickReasonMenuItem, useActionLocks, wonQuestion,
+} from '../admin/estimateRowActions';
 
 const money = (value) => value.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: Number.isInteger(value) ? 0 : 2 });
 const STATUS = { sending: 'Sending', viewed: 'Viewed', declined: 'Declined', expired: 'Expired', send_failed: 'Not sent' };
@@ -22,7 +28,53 @@ export function stateOf({ status, createdAt, sentAt, acceptedAt }) {
   return sentAt ? `Sent ${on(sentAt)}` : `Draft ${on(createdAt)}`;
 }
 
-function EstimateRow({ estimate, onEdit }) {
+// The office's own menu, for an estimate of a customer on their route. The server says which (tech-estimate-actions.js).
+const menuItems = ({ menu, ...row }, on) => {
+  if (!menu) return [];
+  const estimate = { ...row, ...menu };
+  return [
+    followUpMenuItem(estimate, on.follow), extendMenuItem(estimate, on.extend), pickReasonMenuItem(estimate, on.reason),
+    menu.canWin && markWonMenuItem(estimate, on.won), copyLinkMenuItem(estimate, on.copy), markLostMenuItem(estimate, on.lost),
+    deleteDraftMenuItem(estimate, on.remove),
+  ];
+};
+
+function useEstimateActions(load) {
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const [popup, setPopup] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const actionLocks = useActionLocks();
+  const open = (kind) => (estimate) => { setNotice(null); setPopup({ kind, estimate }); };
+  const close = () => setPopup(null);
+  const saved = () => { close(); void load(); };
+  const won = async (estimate) => {
+    setNotice(null);
+    if (!(await confirm(wonQuestion(estimate), { confirmLabel: 'Mark won' })) || !actionLocks.enter(`won:${estimate.id}`)) return;
+    try {
+      const { warnings = [] } = await adminFetch(`/admin/estimates/${estimate.id}/mark-accepted`, { method: 'POST', body: JSON.stringify({ source: 'verbal_yes' }) });
+      if (warnings.length) setNotice({ text: warnings.join('\n') });
+      void load();
+    } catch (err) {
+      setNotice({ error: true, text: `Mark won failed: ${err.message}` });
+    } finally { actionLocks.leave(`won:${estimate.id}`); }
+  };
+  const remove = (estimate) => deleteDraftEstimate({
+    estimate, actionLocks, confirm, notify: setNotice, onDeleted: load, performDelete: () => adminFetch(`/admin/estimates/${estimate.id}`, { method: 'DELETE' }),
+  });
+  const { kind, estimate } = popup || {};
+  const dialogs = (
+    <>
+      {confirmDialog}
+      {kind === 'follow' && <FollowUpModalV2 estimate={estimate} onClose={close} onSent={saved} />}
+      {kind === 'extend' && <ExtendEstimateModalV2 estimate={estimate} onClose={close} onExtended={saved} />}
+      {(kind === 'reason' || kind === 'lost') && <DeclineModalV2 estimate={estimate} reasonOnly={kind === 'reason'} onClose={close} onSaved={saved} />}
+    </>
+  );
+  const on = { follow: open('follow'), extend: open('extend'), reason: open('reason'), lost: open('lost'), won, remove, copy: (e) => copyEstimateLink(e, setNotice) };
+  return { on, dialogs, notice };
+}
+
+function EstimateRow({ estimate, onEdit, on }) {
   const preview = () => window.open(`/estimate/${encodeURIComponent(estimate.token)}?adminPreview=1`, '_blank', 'noopener,noreferrer');
   const name = estimate.name || estimate.address || 'Estimate';
   return (
@@ -36,6 +88,7 @@ function EstimateRow({ estimate, onEdit }) {
         <div className="flex gap-2">
           {estimate.editIntakeId && <Button aria-label={`Edit ${name}`} onClick={() => onEdit(estimate.editIntakeId)}>Edit</Button>}
           {estimate.token && <Button aria-label={`Preview ${name}`} onClick={preview}>Preview</Button>}
+          <RowActionsMenu items={menuItems(estimate, on)} label={`More for ${name}`} title={name} />
         </div>
       </div>
     </Card>
@@ -55,15 +108,18 @@ export default function TechEstimatesPage() {
     }
   }, []);
   useEffect(() => { void load(); }, [load]);
+  const { on, dialogs, notice } = useEstimateActions(load);
   return (
     <UiSurface density="comfortable" className="min-h-full pb-36 md:pb-6">
       <AdminCommandHeader title="Estimates" icon={FileText} />
+      {notice && <div className="mb-3 whitespace-pre-line"><ActionFeedback error={notice.error}>{notice.text}</ActionFeedback></div>}
       {error && <ActionFeedback error onRetry={load}>{error}</ActionFeedback>}
       {!error && !estimates && <ActionFeedback>Loading</ActionFeedback>}
       {estimates?.length === 0 && <p className="text-14 text-ink-secondary">No estimates.</p>}
       <div className="space-y-3">
-        {(estimates || []).map((estimate) => <EstimateRow key={estimate.id} estimate={estimate} onEdit={(id) => navigate(`/admin/walkup-estimate/${encodeURIComponent(id)}`)} />)}
+        {(estimates || []).map((estimate) => <EstimateRow key={estimate.id} estimate={estimate} on={on} onEdit={(id) => navigate(`/admin/walkup-estimate/${encodeURIComponent(id)}`)} />)}
       </div>
+      {dialogs}
     </UiSurface>
   );
 }

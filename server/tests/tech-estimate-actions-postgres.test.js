@@ -1,0 +1,166 @@
+// Real migrated PostgreSQL, synthetic records, rolled back after every test. What a technician does with an estimate of a customer
+// on their route (owner 2026-12-30): follow up, extend, mark won with billing, mark lost with a reason, delete a draft. The text
+// and email senders are doubles: nothing leaves.
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
+jest.mock('../models/db', () => {
+  const db = (...args) => db.connection(...args);
+  for (const name of ['raw', 'transaction', 'schema']) Object.defineProperty(db, name, { get: () => (typeof db.connection[name] === 'function' ? db.connection[name].bind(db.connection) : db.connection[name]) });
+  Object.defineProperty(db, 'fn', { get: () => db.connection.fn });
+  return db;
+});
+let mockStaff;
+jest.mock('../middleware/admin-auth', () => ({
+  adminAuthenticate: (req, _res, next) => { Object.assign(req, { technician: mockStaff, technicianId: mockStaff.id, techRole: mockStaff.role }); next(); },
+  requireTechOrAdmin: (_req, _res, next) => next(),
+  requireAdmin: (req, res, next) => (req.techRole === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' })),
+}));
+const mockSend = jest.fn();
+jest.mock('../services/messaging/send-customer-message', () => ({ ...jest.requireActual('../services/messaging/send-customer-message'), sendCustomerMessage: (...args) => mockSend(...args) }));
+const mockBell = jest.fn(async () => null);
+jest.mock('../services/admin-alert-compose', () => ({ ...jest.requireActual('../services/admin-alert-compose'), raiseAdminAlert: (...args) => mockBell(...args) }));
+const mockWin = jest.fn();
+jest.mock('../services/estimate-manual-acceptance', () => ({ ...jest.requireActual('../services/estimate-manual-acceptance'), markEstimateManuallyAccepted: (...args) => mockWin(...args) }));
+
+const { randomUUID } = require('node:crypto');
+const express = require('express');
+const { etDateString, addETDays } = require('../utils/datetime-et');
+
+jest.setTimeout(60000);
+
+postgres("a technician's actions on their clients' estimates", () => {
+  let database;
+  let trx;
+  let me;
+  let colleague;
+  const env = { ...process.env };
+
+  beforeAll(() => {
+    const url = new URL(process.env.DATABASE_URL);
+    if (!['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error('Use a disposable local or CI database');
+    database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 4 } });
+  });
+  beforeEach(async () => {
+    process.env.GATE_WALKUP_TECH_ESTIMATE = 'true';
+    process.env.GATE_TECH_BILLING = 'true';
+    trx = await database.transaction();
+    require('../models/db').connection = trx;
+    me = await technician();
+    colleague = await technician();
+    mockStaff = me;
+    mockSend.mockReset().mockResolvedValue({ sent: true });
+    mockWin.mockReset().mockResolvedValue({ alreadyAccepted: false, warnings: [], estimate: {}, conversion: { secret: 'plan row' } });
+    mockBell.mockClear();
+  });
+  afterEach(async () => { process.env = { ...env }; if (trx) await trx.rollback(); });
+  afterAll(async () => { await database?.destroy(); });
+
+  async function technician(fields = {}) {
+    const id = randomUUID();
+    return (await trx('technicians').insert({ id, name: 'Synthetic Tech', email: `${id}@example.invalid`, role: 'technician', active: true, can_create_estimates: true, ...fields }).returning('*'))[0];
+  }
+  async function estimateFor(owner, fields = {}) {
+    const customerId = randomUUID();
+    await trx('customers').insert({ id: customerId, first_name: 'Dana', last_name: 'Sample', phone: `+1941555${String(Math.random()).slice(2, 6)}` });
+    const [{ id: visitId }] = await trx('scheduled_services').insert({
+      customer_id: customerId, technician_id: owner.id, scheduled_date: etDateString(addETDays(new Date(), 1)), service_type: 'Quarterly Pest Control', status: 'confirmed',
+    }).returning('id');
+    const id = randomUUID();
+    const [row] = await trx('estimates').insert({
+      id, token: `fixture-${id}`, status: 'sent', sent_at: new Date(Date.now() - 86400000), expires_at: new Date(Date.now() + 5 * 86400000), customer_id: customerId,
+      customer_name: 'Dana Sample', customer_phone: '+19415550131', address: '9 Sample Rd, Bradenton, FL', monthly_total: 59, estimate_data: {}, pricing_authority: 'SERVER', ...fields,
+    }).returning('*');
+    return { ...row, visitId };
+  }
+  const read = (id) => trx('estimates').where({ id }).first();
+  async function call(method, path, body) {
+    const app = express();
+    app.use(express.json());
+    app.use('/e', require('../routes/admin-estimates'));
+    app.use((err, _req, res, _next) => res.status(err.statusCode || 500).json({ error: err.message }));
+    const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    try {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/e${path}`, { method, headers: { 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+      return { status: res.status, body: await res.json() };
+    } finally { await new Promise((resolve) => { server.close(resolve); }); }
+  }
+  const LOST = { status: 'declined', disposition: 'declined_price' };
+  const every = (id) => [
+    ['GET', `/${id}/follow-up-draft`], ['POST', `/${id}/follow-up`, { message: 'Any questions?' }], ['POST', `/${id}/extend`, { days: 7, silent: true }],
+    ['POST', `/${id}/mark-accepted`, {}], ['PATCH', `/${id}`, LOST], ['DELETE', `/${id}`],
+  ];
+
+  test("a colleague's client, a group and a commercial proposal are refused on every action, and nothing changes or goes out", async () => {
+    mockStaff = { ...me, can_manage_billing: true };
+    const theirs = await estimateFor(colleague);
+    const group = await estimateFor(me, { estimate_group_id: randomUUID() });
+    const commercial = await estimateFor(me, { estimate_data: { proposal: { enabled: true } } });
+    for (const [row, status] of [[theirs, 404], [group, 409], [commercial, 409]]) {
+      for (const request of every(row.id)) expect([request[1], (await call(...request)).status]).toEqual([request[1], status]);
+      expect(await read(row.id)).toMatchObject({ status: 'sent', expires_at: row.expires_at, last_follow_up_at: null });
+    }
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(mockWin).not.toHaveBeenCalled();
+  });
+
+  test('every other estimates route stays with the office, and so do the other settings on the row', async () => {
+    const mine = await estimateFor(me);
+    for (const request of [['GET', '/'], ['GET', `/${mine.id}/pricing-audit`], ['POST', `/${mine.id}/archive`], ['POST', `/${mine.id}/send-booking-link`], ['PUT', `/${mine.id}`, {}]]) {
+      expect([request[1], (await call(...request)).status]).toEqual([request[1], 403]);
+    }
+    expect((await call('PATCH', `/${mine.id}`, { isPriority: true, billByInvoice: true, showOneTimeOption: true, status: 'sent' })).status).toBe(200);
+    expect(await read(mine.id)).toMatchObject({ is_priority: mine.is_priority, bill_by_invoice: mine.bill_by_invoice, show_one_time_option: mine.show_one_time_option });
+  });
+
+  test('two follow-up taps send one text; a text that did not go frees the turn', async () => {
+    const mine = await estimateFor(me);
+    mockSend.mockResolvedValueOnce({ sent: false, reason: 'blocked' });
+    expect((await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).status).toBe(422);
+    expect((await read(mine.id)).last_follow_up_at).toBeNull();
+    expect((await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).status).toBe(200);
+    expect((await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).status).toBe(409);
+    expect(mockSend).toHaveBeenCalledTimes(2);
+    expect((await read(mine.id)).follow_up_count).toBe(1);
+  });
+
+  test('extends without a text when they choose so, marks lost with a reason, and deletes a draft', async () => {
+    const mine = await estimateFor(me);
+    expect((await call('POST', `/${mine.id}/extend`, { days: 14, silent: true })).status).toBe(200);
+    expect((await read(mine.id)).expires_at.getTime()).toBeGreaterThan(mine.expires_at.getTime());
+    expect(mockSend).not.toHaveBeenCalled();
+    expect((await call('PATCH', `/${mine.id}`, LOST)).status).toBe(200);
+    expect(await read(mine.id)).toMatchObject({ status: 'declined', disposition: 'declined_price' });
+    const draft = await estimateFor(me, { status: 'draft', sent_at: null });
+    expect((await call('DELETE', `/${draft.id}`)).status).toBe(200);
+    expect(await read(draft.id)).toBeUndefined();
+  });
+
+  test('nothing lands once the visit is given away after the first check', async () => {
+    const { fenceOwnEstimate, winOnRoute } = require('../services/tech-estimate-actions');
+    const mine = await estimateFor(me);
+    const req = { technicianId: me.id, techRole: 'technician' };
+    await expect(trx.transaction((inner) => fenceOwnEstimate(inner, req, mine))).resolves.toBeUndefined();
+    await trx('scheduled_services').where({ id: mine.visitId }).update({ technician_id: colleague.id });
+    await expect(trx.transaction((inner) => fenceOwnEstimate(inner, req, mine))).rejects.toMatchObject({ statusCode: 404 });
+    await expect(trx.transaction((inner) => winOnRoute(req).beforeCommit(inner, { estimate: mine }))).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  test('marks won only with "Can handle billing", never as a prepaid year, and the admins hear about it', async () => {
+    const mine = await estimateFor(me);
+    const won = () => call('POST', `/${mine.id}/mark-accepted`, { billingTerm: 'prepay_annual', source: 'verbal_annual_prepay' });
+    expect((await won()).status).toBe(403);
+    expect(mockWin).not.toHaveBeenCalled();
+    mockStaff = { ...me, can_manage_billing: true };
+    mockWin.mockResolvedValue({ alreadyAccepted: false, warnings: ['Book the first visit'], estimate: { customer_id: mine.customer_id }, conversion: { secret: 'plan row' } });
+    expect(await won()).toEqual({ status: 200, body: { success: true, alreadyAccepted: false, warnings: ['Book the first visit'] } });
+    expect(mockWin.mock.calls[0][0]).toMatchObject({ estimateId: mine.id, source: 'verbal_yes', billingTerm: 'standard', beforeCommit: expect.any(Function) });
+    expect(mockBell).toHaveBeenCalledTimes(1);
+  });
+
+  test('without the estimate switch there is nothing', async () => {
+    const mine = await estimateFor(me);
+    await trx('technicians').where({ id: me.id }).update({ can_create_estimates: false });
+    for (const request of every(mine.id)) expect([request[1], (await call(...request)).status]).toEqual([request[1], 404]);
+  });
+});

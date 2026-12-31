@@ -1,0 +1,80 @@
+/**
+ * What a technician does with an estimate already out, from their Estimates list (owner 2026-12-30: "the same screens we do, but
+ * for their clients"): follow up, extend, mark won or lost, give a reason, delete a draft. Only for a customer on their route,
+ * and marking won only with "Can handle billing", because it turns the plan on. An estimate for several homes, or a commercial
+ * proposal, stays with the office: either can reach a home or a payer that is not on the technician's route.
+ */
+const db = require('../models/db');
+const scope = require('./technician-visit-scope');
+const { namedToTechnicians, withOffice } = require('./tech-own-estimates');
+const { techHandlesBilling, fenceTechRoute, alertTechBilling } = require('./tech-billing');
+
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const OPEN = [['GET', '/follow-up-draft'], ['POST', '/follow-up'], ['POST', '/extend'], ['POST', '/mark-accepted'], ['PATCH', ''], ['DELETE', '']]
+  .map(([method, action]) => ({ method, pattern: new RegExp(`^/(${UUID})${action}/?$`, 'i'), won: action === '/mark-accepted' }));
+const REASON_FIELDS = ['disposition', 'dispositionNote', 'declineReason', 'competitorName', 'competitorPrice'];
+
+const refusal = (statusCode, message) => Object.assign(new Error(message), { statusCode, isOperational: true });
+const pick = (from, fields) => Object.fromEntries(fields.filter((field) => from?.[field] !== undefined).map((field) => [field, from[field]]));
+
+async function mayUseEstimates(req) {
+  if (!require('../config/feature-gates').walkupTechEstimateLive()) return false;
+  const tech = await db('technicians').where({ id: req.technicianId, active: true }).first('can_create_estimates');
+  return tech?.can_create_estimates === true;
+}
+
+const ownEstimate = (req, id) => namedToTechnicians(db('estimates as e'), 'e').where('e.id', id)
+  .whereIn('e.customer_id', scope.technicianCustomerIdsSubquery(req, db)).first('e.estimate_group_id', 'e.estimate_data');
+
+// What a technician may ask for: a loss and its reason, or a plain win. Nothing else about the estimate.
+function limitBody(req, { won }) {
+  if (won) req.body = { source: 'verbal_yes' };
+  if (req.method === 'PATCH') req.body = { ...pick(req.body, REASON_FIELDS), ...(req.body?.status === 'declined' ? { status: 'declined' } : {}) };
+}
+
+async function technicianRefusal(req, route) {
+  const estimate = await mayUseEstimates(req) && await ownEstimate(req, req.path.match(route.pattern)[1]);
+  if (!estimate) return refusal(404, 'Estimate not found');
+  if (withOffice(estimate)) return refusal(409, 'The office handles this estimate. Ask them.');
+  return route.won && !techHandlesBilling(req) ? refusal(403, 'Only someone who handles billing can mark an estimate won. Ask the office.') : null;
+}
+
+// In place of requireAdmin on the estimates router: the routes above for a technician, everything else for an admin.
+async function estimateAccess(req, res, next) {
+  const route = scope.isTechnicianRequest(req) && OPEN.find(({ method, pattern }) => method === req.method && pattern.test(req.path));
+  if (!route) return require('../middleware/admin-auth').requireAdmin(req, res, next);
+  try {
+    const refused = await technicianRefusal(req, route);
+    if (refused) return res.status(refused.statusCode).json({ error: refused.message });
+    limitBody(req, route);
+    return next();
+  } catch (err) { return next(err); }
+}
+
+// First in a write's own transaction: the customer is still on the technician's route, and stays there until it commits.
+async function fenceOwnEstimate(trx, req, estimate) {
+  if (!scope.isTechnicianRequest(req)) return;
+  const own = await scope.lockOwnCustomer(trx, req, estimate.customer_id)
+    && await trx('estimates').where({ id: estimate.id, customer_id: estimate.customer_id }).first('id');
+  if (!own) throw refusal(404, 'Estimate not found');
+}
+
+// One follow-up text a minute, whoever taps: the turn is taken before the text goes, so two taps never send two.
+const claimFollowUp = (req, estimate) => db.transaction(async (trx) => {
+  await fenceOwnEstimate(trx, req, estimate);
+  const claimed = await trx('estimates').where({ id: estimate.id })
+    .whereRaw("(last_follow_up_at IS NULL OR last_follow_up_at < now() - interval '1 minute')").update({ last_follow_up_at: trx.fn.now() });
+  if (!claimed) throw refusal(409, 'A follow-up text just went out for this estimate.');
+});
+const releaseFollowUp = (estimate) => db('estimates').where({ id: estimate.id }).update({ last_follow_up_at: estimate.last_follow_up_at || null });
+
+// A technician's win: the visit is locked as the last step before it commits, and the admins hear about it.
+const winOnRoute = (req) => (scope.isTechnicianRequest(req)
+  ? { beforeCommit: (trx, { estimate }) => fenceTechRoute(trx, req, estimate.customer_id) } : {});
+const bellForWin = (req, result) => (result.alreadyAccepted ? null
+  : alertTechBilling(req, { customerId: result.estimate?.customer_id, what: 'won estimate', did: 'marked it won' }));
+
+// A technician's answer is that it worked, and what to know: never the converted customer, plan or invoice rows.
+const winForCaller = (req, result) => ({ success: true, ...(scope.isTechnicianRequest(req) ? pick(result, ['alreadyAccepted', 'warnings']) : result) });
+
+module.exports = { estimateAccess, fenceOwnEstimate, claimFollowUp, releaseFollowUp, winOnRoute, bellForWin, winForCaller };

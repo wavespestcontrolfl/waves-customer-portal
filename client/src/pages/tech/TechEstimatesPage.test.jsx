@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const adminFetch = vi.hoisted(() => vi.fn());
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch }));
@@ -59,4 +59,48 @@ it.each([
   adminFetch.mockRejectedValue(error);
   show();
   expect(await screen.findByText(text)).toBeInTheDocument();
+});
+
+describe('the office\'s menu, for a customer on their route', () => {
+  const SENT = {
+    ...ROW, status: 'sent', sentAt: '2026-12-25T15:00:00Z', editIntakeId: 'estimate-e1',
+    menu: { customerId: 'c1', customerName: 'Dana Sample', customerPhone: '+19415550131', address: '1 Main St', token: 'tok', source: 'manual', expiresAt: '2099-01-01T00:00:00Z', canWin: false },
+  };
+  const items = async (row) => {
+    adminFetch.mockImplementation(async (path) => (path.endsWith('/mine') ? [row] : { success: true, warnings: [], message: null }));
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'More for Dana Sample' }));
+    return within(await screen.findByRole('dialog')).getAllByRole('button').map((button) => button.textContent).filter(Boolean);
+  };
+  const writes = () => adminFetch.mock.calls.filter(([, options]) => options?.method).map(([path, options]) => [options.method, path]);
+
+  it('offers what a sent estimate can take, and Mark won only to someone who handles billing', async () => {
+    expect(await items(SENT)).toEqual(['Follow up', 'Extend estimate', 'Copy', 'Lost']);
+    cleanup();
+    expect(await items({ ...SENT, menu: { ...SENT.menu, canWin: true } })).toEqual(['Follow up', 'Extend estimate', 'Mark won', 'Copy', 'Lost']);
+  });
+
+  it('deletes a draft only after the question is answered', async () => {
+    expect(await items({ ...SENT, status: 'draft', sentAt: null })).toEqual(['Delete draft']);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete draft' }));
+    expect(writes()).toEqual([]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete draft' }));
+    await waitFor(() => expect(writes()).toEqual([['DELETE', '/admin/estimates/e1']]));
+  });
+
+  it('marks won after the question, which says a new plan sends its welcome email', async () => {
+    await items({ ...SENT, menu: { ...SENT.menu, canWin: true } });
+    fireEvent.click(screen.getByRole('button', { name: 'Mark won' }));
+    expect(await screen.findByText(/A new plan sends its welcome email/)).toBeInTheDocument();
+    expect(writes()).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Mark won' }));
+    await waitFor(() => expect(writes()).toEqual([['POST', '/admin/estimates/e1/mark-accepted']]));
+  });
+
+  it('has no menu for any other estimate', async () => {
+    adminFetch.mockResolvedValue([{ ...ROW, menu: null }]);
+    show();
+    await screen.findByText('Dana Sample');
+    expect(screen.queryByRole('button', { name: /^More for/ })).toBeNull();
+  });
 });
