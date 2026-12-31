@@ -1914,10 +1914,17 @@ const PRICE_QUESTION_PATTERN = new RegExp([
 // Scheduling wording is a scheduling question: "How often do you retreat the
 // lawn?", "When will you treat the yard again?".
 const SCHEDULING_QUESTION_PATTERN = /\bhow often\b|\bwhat (?:day|time)\b|\bschedul\w*|\bappointment\b|\bnext (?:visit|treatment|service|application)\b|\bwhen (?:will|do|can|should|is|are) (?:you|the tech|your tech|someone|a tech)\b/i;
+// On an estimate with termite work, repair is a term too: only a purchased bond has it. "Will you repair termite damage?" gets the
+// per-service answer, and no model's own words on repair are served.
+const TERMITE_REPAIR_PATTERN = /\b(?:repair\w*|fix(?:es|ing)?)\b[^.!?]*\b(?:termites?|damaged?|wood\w*|structur\w*)\b|\b(?:termites?|damaged?|wood\w*|structur\w*)\b[^.!?]*\b(?:repair\w*|fix(?:es|ing)?)\b|\bpay\w*\b[^.!?]*\bdamage/i;
+function speaksOfTermiteRepair(text, context) {
+  return TERMITE_REPAIR_PATTERN.test(text)
+    && /termit|bora[- ]?care/i.test(JSON.stringify([context.services, context.recurringServices, context.oneTime, context.guarantees?.serviceTerms]));
+}
 function answersWithServiceTerms(question, context = {}) {
   const q = cleanText(question);
   if (!withoutEstimateWideTerms(context) || PRICE_QUESTION_PATTERN.test(q)) return false;
-  return EXPLICIT_GUARANTEE_PATTERN.test(q)
+  return EXPLICIT_GUARANTEE_PATTERN.test(q) || speaksOfTermiteRepair(q, context)
     || (RECURRENCE_QUESTION_PATTERN.test(q) && !SCHEDULING_QUESTION_PATTERN.test(q));
 }
 
@@ -1926,7 +1933,7 @@ function answersWithServiceTerms(question, context = {}) {
 // re-service) is never served: the deterministic answer for the same question
 // is. Setup and prepay refund wording is not a plan-terms claim.
 function servedModelAnswer(answer, source, question, context) {
-  if (withoutEstimateWideTerms(context) && PLAN_TERMS_COPY.test(answer)) {
+  if (withoutEstimateWideTerms(context) && (PLAN_TERMS_COPY.test(answer) || speaksOfTermiteRepair(answer, context))) {
     return { answer: answerEstimateQuestionFallback(question, context), source: 'fallback' };
   }
   return { answer, source };

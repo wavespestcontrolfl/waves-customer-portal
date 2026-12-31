@@ -60,6 +60,29 @@ describe('Ask Waves routes guarantee questions before the live models', () => {
     expect(result.answer).toContain(`Termite Bond: ${BOND}`);
   });
 
+  const ask = (services, question) => answerEstimateQuestion({
+    database: null, question, estimate: { id: 'synthetic-estimate', status: 'sent', monthly_total: 38 },
+    estData: { result: { recurring: { services } } }, noGuaranteeClaims: true,
+  });
+  const WITH_BOND = [{ service: 'termite_bond', name: 'Termite Bond (5-Year Term)', annual: 216 }];
+  const WITHOUT_BOND = [{ service: 'termite_bait', name: 'Termite Bait Stations', monthly: 35 }];
+
+  test.each(['Will you repair termite damage?', 'Do you fix wood they ate?', 'If there is damage, who repairs it?', 'Will you pay for the damage?'])('repair is a term of the bond only: %s', async (question) => {
+    expect((await ask(WITH_BOND, question)).answer).toContain(`Termite Bond: ${BOND}`);
+    const without = await ask(WITHOUT_BOND, question);
+    expect(without.source).toBe('fallback');
+    expect(without.answer).not.toMatch(/repair/i);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  test('a model answer that promises repair is never served', async () => {
+    dispatch.mockResolvedValue({ ok: true, text: 'We repair all termite damage.' });
+    const result = await ask(WITHOUT_BOND, 'Tell me about the company.');
+    expect(dispatch).toHaveBeenCalled();
+    expect(result.source).toBe('fallback');
+    expect(result.answer).not.toMatch(/repair/i);
+  });
+
   test('a company question that names no guarantee still reaches the model', async () => {
     const result = await answerEstimateQuestion({
       database: null,

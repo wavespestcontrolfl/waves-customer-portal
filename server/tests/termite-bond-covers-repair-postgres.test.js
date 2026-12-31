@@ -3,6 +3,7 @@
 const knexLib = require('knex');
 const migration = require('../models/migrations/20261231150000_termite_bond_covers_repair');
 const outline = require('../models/migrations/20261231151000_termite_bond_repair_outline');
+const script = require('../models/migrations/20261231152000_termite_bond_repair_script');
 
 const { FINAL_BODY, OUTLINE_KEY, OUTLINE_FROM, OUTLINE_TO } = outline._copy;
 const { BOND_KEY, NAME, BODY: FIRST_BODY, REPLACES, fingerprint } = migration._copy;
@@ -89,5 +90,37 @@ describe('the bond says what Florida asks a termite contract to say', () => {
     const { active_version_id: id } = await trx('document_templates').where({ id: template.id }).first();
     expect(await trx('document_template_versions').where({ id }).first()).toMatchObject({ body: old.body.replace(OUTLINE_FROM, () => OUTLINE_TO), title: old.title });
     expect(await trx('document_template_versions').where({ id: old.id }).first()).toMatchObject({ body: old.body });
+  });
+
+  test('a paused bond, or an outline that still denies repair, stops the deploy', async () => {
+    await asBefore();
+    await migration.up(trx);
+    await outline.up(trx);
+    await script.up(trx);
+    await trx('document_templates').where({ template_key: BOND_KEY }).update({ status: 'archived' });
+    await expect(script.up(trx)).rejects.toThrow(/not active/);
+    await trx('document_templates').where({ template_key: BOND_KEY }).update({ status: 'active' });
+    const template = await trx('document_templates').where({ template_key: OUTLINE_KEY }).first();
+    await trx('document_template_versions').where({ id: template.active_version_id }).update({ body: 'Office edit: coverage is retreatment only, no repair.' });
+    await expect(script.up(trx)).rejects.toThrow(/not repaired/);
+  });
+
+  test('the technicians\' script offers repair with the bond only, and an office edit stays', async () => {
+    const { SCRIPT, TONE, OLD_SCRIPT, OLD_TONE } = script._copy;
+    await asBefore();
+    await migration.up(trx);
+    await outline.up(trx);
+    const row = trx('communication_scripts').where({ scenario: 'upsell_termite' });
+    await row.clone().update({ script: OLD_SCRIPT, tone_notes: OLD_TONE });
+    await script.up(trx);
+    expect(await row.clone().first()).toMatchObject({ script: SCRIPT, tone_notes: TONE });
+    expect(SCRIPT).toContain('Our other termite plans cover re-treatment only.');
+    expect(SCRIPT).not.toContain('We do not repair');
+    await row.clone().update({ script: 'We never repair.' });
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    await script.up(trx);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+    expect((await row.clone().first()).script).toBe('We never repair.');
   });
 });
