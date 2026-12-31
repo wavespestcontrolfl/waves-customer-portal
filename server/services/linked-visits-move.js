@@ -180,6 +180,25 @@ async function followUpsLeft(jobs, date) {
   return left.map((visit) => `The follow-up on ${formatETDate(parseETDateTime(`${visit.day}T12:00`))} stayed where it is. Check its date.`);
 }
 
+// After the save, job by job: the mover's own follow-through, the reminder, the shared-hour record and the board. `current`: the jobs
+// not moved again since, for the text; `left`: what staff must look at.
+async function followThrough(req, plans, results, { newDate, notify }) {
+  const current = [];
+  const left = [];
+  for (const [i, { job, window, plan }] of plans.entries()) {
+    await quietly('follow-through', job.id, results[i].postCommit);
+    const expectSchedule = { date: newDate, windowStart: window.start };
+    const sync = () => quietly('reminder', job.id, () => dispatch().syncRescheduleReminder(job.id, newDate, window, { willNotify: notify, expectSchedule }));
+    const synced = await sync() || await sync();
+    if (!synced) left.push(`The reminder for ${job.service_type} may still give the old time. Tell the customer the new one.`);
+    if (synced !== 'stale') current.push(plans[i]); // moved again since: that move tells the customer
+    await quietly('shared hour', job.id, () => dispatch().recordBadPairOverrideIfNeeded({ req, serviceId: job.id, newDate, newWindow: window, technicianId: job.technician_id }));
+    await quietly('board', job.id, () => dispatch().broadcastVisitMove({ result: {}, serviceId: job.id, actor: req, qualityDates: plan.qualityDates }));
+  }
+  left.push(...await quietly('follow-ups', plans[0].job.id, () => followUpsLeft(plans.map(({ job }) => job), newDate)) || []);
+  return { current, left };
+}
+
 /**
  * POST /admin/dispatch/:serviceId/move-together. Throws (code jobs_changed, no_fit or the move's own) with nothing moved.
  */
@@ -196,20 +215,8 @@ async function moveTogether(req, id, { stamp, newDate, newWindow, notifyCustomer
   if (require('./scheduling/arrival-route').arrivalWindowRoutingEnabled()) await require('./scheduling/day-stops').preloadServiceLocations(db, jobs.map((job) => job.id));
   const results = await twice(() => moveInOneTransaction({ req, id, stamp, date: newDate, plans, reason: reasonCode || 'admin' }));
   // Saved by now: nothing below may answer that the jobs did not move.
-  const current = [];
-  const left = [];
-  for (const [i, { job, window, plan }] of plans.entries()) {
-    await quietly('follow-through', job.id, results[i].postCommit);
-    const expectSchedule = { date: newDate, windowStart: window.start };
-    const sync = () => quietly('reminder', job.id, () => dispatch().syncRescheduleReminder(job.id, newDate, window, { willNotify: notify, expectSchedule }));
-    const synced = await sync() || await sync();
-    if (!synced) left.push(`The reminder for ${job.service_type} may still give the old time. Tell the customer the new one.`);
-    if (synced !== 'stale') current.push(plans[i]); // moved again since: that move tells the customer
-    await quietly('shared hour', job.id, () => dispatch().recordBadPairOverrideIfNeeded({ req, serviceId: job.id, newDate, newWindow: window, technicianId: job.technician_id }));
-    await quietly('board', job.id, () => dispatch().broadcastVisitMove({ result: {}, serviceId: job.id, actor: req, qualityDates: plan.qualityDates }));
-  }
+  const { current, left } = await followThrough(req, plans, results, { newDate, notify });
   const notice = notify && current.length > 0 && (await quietly('text', id, () => tellCustomer(current, newDate)) || { sent: false, error: 'The text could not be sent.' });
-  left.push(...await quietly('follow-ups', id, () => followUpsLeft(jobs, newDate)) || []);
   return {
     ids: jobs.map((job) => job.id), warnings: [...new Set([...results.flatMap((r) => r.warnings || []), ...left])],
     ...(notice ? { notificationSent: notice.sent, notificationError: notice.error } : {}),
