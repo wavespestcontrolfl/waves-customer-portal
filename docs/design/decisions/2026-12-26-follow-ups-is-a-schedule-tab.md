@@ -8,4 +8,6 @@
 
 **What the count cannot know:** an unsent closeout is only on the phone it was made on, so two devices can show different numbers.
 
+**Update 2026-12-30:** A closeout that did go out kept its copy, and so its red "Not sent", when the app closed or reloaded during the 60-second hold. Each scan of the device now asks the server about each saved closeout by its own key, and deletes the ones that finished.
+
 **Revisit if:** the difference between devices confuses the office, or technicians get lists of their own to settle.
