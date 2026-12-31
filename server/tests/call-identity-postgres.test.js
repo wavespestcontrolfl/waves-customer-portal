@@ -75,6 +75,10 @@ jest.setTimeout(30000);
       await trx('leads').insert(open());
       expect((await again({ services: [] })).lead).toBeNull();
     });
+    test.each(['other', 'Unknown', 'other + Lawn Care Service'])('stays separate when both name only a placeholder: %s', async (label) => {
+      await trx('leads').insert(open({ service_interest: label }));
+      expect((await again({ services: ['other', 'unknown'] })).lead).toBeNull();
+    });
     test('stays separate when two open leads both fit', async () => {
       await trx('leads').insert([open(), open({ last_name: 'Cruz' })]);
       expect((await again()).lead).toBeNull();
@@ -117,10 +121,10 @@ jest.setTimeout(30000);
     expect((await lookup('Nora', { lastName: 'Tell', services })).lead?.id).toBe(first.id);
   });
   describe('the Needs Review card for a surname heard two ways', () => {
-    const callId = randomUUID(); const procToken = randomUUID();
+    const callId = randomUUID(); const procToken = randomUUID(); const savedLead = { id: randomUUID(), last_name: 'Dell' };
     const cards = () => trx('triage_items').where({ call_log_id: callId, reason_code: 'last_name_heard_differently' });
     const file = (extra = {}) => fileSurnameCard(trx, { reasons: ['last_name_heard_differently'], written: true, callLogId: callId, procToken,
-      lead: { id: randomUUID(), last_name: 'Dell' }, extracted: { first_name: 'Nora', last_name: 'tell' }, extraction: null, ...extra });
+      lead: savedLead, extracted: { first_name: 'Nora', last_name: 'tell' }, extraction: null, ...extra });
     beforeEach(async () => {
       await trx.raw('CREATE TEMP TABLE triage_items (LIKE public.triage_items INCLUDING ALL) ON COMMIT DROP');
       await trx.raw('CREATE TEMP TABLE call_log ON COMMIT DROP AS SELECT * FROM public.call_log WITH NO DATA');
@@ -140,6 +144,20 @@ jest.setTimeout(30000);
       expect(await file()).toEqual([]);
       expect(await file({ extracted: { last_name: 'Bell' } })).toEqual(['last_name_heard_differently']);
       expect(await cards().where({ status: 'open' })).toHaveLength(1);
+    });
+    test.each([
+      ['another lead', { id: randomUUID(), last_name: 'Dell' }],
+      ['another surname saved on the lead', { ...savedLead, last_name: 'Cruz' }],
+    ])('a settled answer does not cover %s', async (_name, other) => {
+      await file();
+      await cards().update({ status: 'resolved', resolution_source: 'human' });
+      expect(await file({ lead: other })).toEqual(['last_name_heard_differently']);
+      expect(await cards().where({ status: 'open' })).toHaveLength(1);
+    });
+    test('a card that cannot be saved fails the pass for a retry, without the names in the error', async () => {
+      await trx.raw("ALTER TABLE triage_items ADD CONSTRAINT refuse CHECK (reason_code <> 'last_name_heard_differently')");
+      const failed = await file().catch((err) => err);
+      expect(failed).toMatchObject({ abortProcessing: true, message: 'surname card not saved: 23514' });
     });
     test('a reprocess refreshes an open card, and leaves one being worked on alone', async () => {
       await file();
