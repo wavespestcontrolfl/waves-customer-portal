@@ -291,7 +291,7 @@ function totalOf(jobs, count, priceOf = jobPrice) {
 
 // What the office's box showed, prices and Auto Pay included: a tap on a list that has changed since is refused.
 // Whether Send bills is part of it: a yes to only the finish text is never a yes to an invoice.
-const stampOf = ({ day, jobs, linked, visits, autopay, texts }, bills) => [day, autopay, texts, bills, ...jobs.map((j) => `${j.id}:${linked.has(String(j.id))}:${[...visitWith({ visits }, j.id) || []].sort()}:${Boolean(j.ownInvoice)}:${j.hold_state === 'held'}:${j.status === 'completed'}:${jobPrice(j)}:${j.text_waits}`).sort()].join('|');
+const stampOf = ({ day, jobs, linked, visits, autopay, texts }, bills) => [day, autopay, texts, bills, ...jobs.map((j) => `${j.id}:${j.start}:${linked.has(String(j.id))}:${[...visitWith({ visits }, j.id) || []].sort()}:${Boolean(j.ownInvoice)}:${j.hold_state === 'held'}:${j.status === 'completed'}:${jobPrice(j)}:${j.text_waits}`).sort()].join('|');
 
 const isLocked = ({ locked, jobs }) => locked || jobs.some((j) => j.send_requested_at);
 const namesOf = (jobs, homes) => jobs.map((j) => (homes > 1 ? j.address : j.service_type));
@@ -422,7 +422,8 @@ function answersAfter(found, tap) {
   // An Unlink of a job that shares no invoice changes nobody's place on one.
   const invoice = linked || found.linked.has(jobId) ? setAfter(found, linkable, tap) : null;
   const visit = linked ? visitAfter(found, { ...tap, invoice }) : new Set();
-  const group = randomUUID();
+  // A hand-made visit that grows keeps its id: one of its jobs may be on another day.
+  const group = found.jobs.find((job) => visit.has(String(job.id)) && job.visit_group)?.visit_group || randomUUID();
   // The office's own answer for another day, for a partner that is still there, and not about today's invoice.
   const waits = (job, id) => job.choice == null && job.said_by && job.said_invoice != null && !found.linked.has(id) && !invoice.has(id);
   return found.jobs.map((job) => {
@@ -471,6 +472,10 @@ async function setLink(req, visitId, { jobId, linked, stamp }, conn = db) {
     // One moment for the whole tap: it is how linked-visit.js knows, after a move, which answers were given together.
     const said = { service_date: found.day, chosen_by: req.technicianId || null, chosen_at: new Date() };
     const answers = answersAfter(found, tap);
+    // Two hand-made visits became one: their jobs on other days come along.
+    const { visit_group: group } = answers.find((one) => one.id === tap.jobId) || {};
+    const merged = found.jobs.filter((one) => one.visit_group && one.visit_group !== group && answers.some((a) => a.id === String(one.id) && a.visit_group === group));
+    if (group && merged.length) await trx('linked_day_choices').whereIn('visit_group', merged.map((one) => one.visit_group)).update({ visit_group: group });
     const save = (billed) => answers.filter((job) => job.billed === billed)
       .map(({ id, linked: onInvoice, unlinked, visit_group }) => ({ scheduled_service_id: id, linked: onInvoice, unlinked, visit_group, ...said }));
     const insert = (rows, columns) => rows.length && trx('linked_day_choices').insert(rows).onConflict('scheduled_service_id').merge(columns);

@@ -576,6 +576,28 @@ describeOrSkip('the Same-day jobs box', () => {
       expect([onInvoice(await box()), await visitsOn(today)]).toEqual(['ab', []]);
     });
 
+    test('a job linked to a hand-made pair while one of the two is on another day: all three are one visit once it is back', async () => {
+      await db('customers').where({ id: ids.customer }).update({ billing_mode: 'annual_prepay' });
+      const e = await another({ window_start: '20:00', window_end: '21:00' });
+      await move(ids.b, { window_start: '13:00', window_end: '14:00' });
+      await move(ids.c, { window_start: '17:00', window_end: '18:00' });
+      await link('office', ids.b, true);
+      await link('office', e, true, ids.c);
+      await move(ids.b, { scheduled_date: day(1) });
+      await link('office', ids.c, true);
+      expect(await visitsOn(today)).toEqual([[ids.a, ids.c, e].sort()]);
+      await move(ids.b, { scheduled_date: today });
+      expect(await visitsOn(today)).toEqual([[ids.a, ids.b, ids.c, e].sort()]);
+    });
+
+    test('a Link from a box whose jobs changed times since is refused', async () => {
+      await pair('annual_prepay');
+      const stamp = await seenBy(ids.b);
+      await move(ids.c, { window_start: '09:30', window_end: '10:30' });
+      expect(await call('office', `/${ids.b}/same-day-jobs`, { jobId: ids.b, linked: true, stamp })).toMatchObject({ status: 409 });
+      expect((await link('office', ids.b, true, ids.b)).status).toBe(200);
+    });
+
     test("what a close-out saved on another day does not let a job slide onto the office's own invoice", async () => {
       await db('linked_day_choices').insert({ scheduled_service_id: ids.c, service_date: day(1), linked: false });
       await link('office', ids.b, false);
