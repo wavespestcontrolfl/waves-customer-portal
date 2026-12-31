@@ -67,7 +67,7 @@ describe('Ask Waves routes guarantee questions before the live models', () => {
   const WITH_BOND = [{ service: 'termite_bond', name: 'Termite Bond (5-Year Term)', annual: 216 }];
   const WITHOUT_BOND = [{ service: 'termite_bait', name: 'Termite Bait Stations', monthly: 35 }];
 
-  test.each(['Will you repair termite damage?', 'Do you fix wood they ate?', 'If there is damage, who repairs it?', 'Will you pay for the damage?', 'Are repairs included?', 'Do you cover termite damage?', 'How much will you pay for termite damage?', 'How much will you pay for repairs?', 'How much of the repair cost is covered?'])('repair is a term of the bond only: %s', async (question) => {
+  test.each(['Will you repair termite damage?', 'Do you fix wood they ate?', 'If there is damage, who repairs it?', 'Will you pay for the damage?', 'Are repairs included?', 'Do you cover termite damage?', 'How much will you pay for termite damage?', 'How much will you pay for repairs?', 'How much of the repair cost is covered?', 'How much will the bond pay for repairs?', 'Will you fix my house if termites eat it?'])('repair is a term of the bond only: %s', async (question) => {
     expect((await ask(WITH_BOND, question)).answer).toContain(`Termite Bond: ${BOND}`);
     const without = await ask(WITHOUT_BOND, question);
     expect(without.source).toBe('fallback');

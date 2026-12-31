@@ -1916,7 +1916,7 @@ const PRICE_QUESTION_PATTERN = new RegExp([
 const SCHEDULING_QUESTION_PATTERN = /\bhow often\b|\bwhat (?:day|time)\b|\bschedul\w*|\bappointment\b|\bnext (?:visit|treatment|service|application)\b|\bwhen (?:will|do|can|should|is|are) (?:you|the tech|your tech|someone|a tech)\b/i;
 // On an estimate with termite work, repair is a term too: only a purchased bond has it. Whatever the wording, a question about damage
 // or repair gets the per-service answer, and no model's own words on either are served.
-const TERMITE_REPAIR_PATTERN = /\bdamage|\brepair|\bfix(?:es|ing)?\b[^.!?]*\b(?:wood|structur)|\b(?:wood|structur)[^.!?]*\bfix(?:es|ing)?\b/i;
+const TERMITE_REPAIR_PATTERN = /\bdamage|\brepair|\bfix(?:es|ing)?\b[^.!?]*\b(?:wood|structur|house|home)|\b(?:wood|structur|house|home)[^.!?]*\bfix(?:es|ing)?\b/i;
 function speaksOfTermiteRepair(text, context) {
   if (!TERMITE_REPAIR_PATTERN.test(text)) return false;
   const rows = [context.services, context.recurringServices, context.oneTime?.items].flat().filter(Boolean);
@@ -1924,7 +1924,7 @@ function speaksOfTermiteRepair(text, context) {
     || /termit|bora[- ]?care/i.test(JSON.stringify([rows, context.guarantees?.serviceTerms])); // a row the display merge left out
 }
 // The one price question about repair: what the bond itself costs. Any other amount ("How much of the repair cost is covered?") is a term.
-const BOND_PRICE_PATTERN = /^(?!.*\b(?:cover\w*|damage\w*|you\s+(?:\w+\s+)?pay)\b).*\b(?:bond|warranty|agreement|plan)\b/i;
+const BOND_PRICE_PATTERN = /^(?!.*\b(?:cover|damage|pay))(?=.*\b(?:cost|price|charge|fee|how much is\b)).*\b(?:bond|warranty|agreement|plan)\b/i;
 // "Can a damaged station hurt my dog?" is a safety question, answered from the label facts.
 const HARM_PATTERN = /\bsafe(?:ly|ty)?\b|\btoxic|\bpoison|\bharm|\bhurt|\bdangerous|\b(?:pets?|dogs?|cats?|kids?|child(?:ren)?|bab(?:y|ies))\b/i;
 function answersWithServiceTerms(question, context = {}) {
