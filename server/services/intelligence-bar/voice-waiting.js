@@ -117,9 +117,9 @@ const ENDED_OTHERWISE = { partially_completed: 'Partly done. Look at the record.
 /** What Claude did without asking (claude-done.js). Undo never reaches the ad reports: their stage only moves forward. */
 function doneWords({ undone_at: undone, tool_name: tool, contract }) {
   const isLead = tool === 'update_lead_status';
-  if (undone) return isLead ? 'You undid this. Ad reports still show the later status.' : 'You undid this.';
-  if (!isLead) return 'Draft saved. It is not issued.';
-  return `${contract?.plain?.from} → ${contract?.plain?.to}${contract?.plain?.to === 'Duplicate' ? '. Undo does not change the ad reports.' : ''}`;
+  if (undone) return isLead ? 'You undid this. That does not change the ad reports.' : 'You undid this.';
+  if (!isLead) return 'Draft saved';
+  return `${contract?.plain?.from} → ${contract?.plain?.to}. Undo does not change the ad reports.`;
 }
 
 /** How one of Claude's requests ended, in the owner's words. */
@@ -142,8 +142,9 @@ async function finished(actorId, now = new Date()) {
     .where({ 'card.requested_by': String(actorId), 'task.actor_id': String(actorId) }).whereIn('card.status', ['confirmed', 'cancelled'])
     .where('card.updated_at', '>=', new Date(now.getTime() - FINISHED_MS)).where((q) => { WAITS.claude(q); })
     .orderBy('card.updated_at', 'desc').select('card.*', 'task.request', 'done.id as done_id', 'done.undone_at');
-  // A product picker only led to the card after it.
-  return PendingActions.taskSteps(rows).filter((row) => !row.result?.chosen_product_id).filter((row, n) => n < MAX_FINISHED || row.result?.already_true || row.done_id).map((row) => ({
+  let shown = 0;
+  // A product picker only led to the card after it. What Claude did alone has its own list.
+  return PendingActions.taskSteps(rows).filter((row) => !row.result?.chosen_product_id).filter((row) => row.result?.already_true || row.done_id || (shown += 1) <= MAX_FINISHED).map((row) => ({
     id: row.id, title: String(row.contract?.plain?.title || row.summary || '').replace(/\?$/, ''), fact: row.done_id ? doneWords(row) : row.result?.ended || ending(row), at: row.updated_at,
     reopens: Boolean(row.result?.already_true), done: row.done_id && { id: row.done_id, undone: Boolean(row.undone_at) },
   }));
@@ -171,6 +172,9 @@ async function wantsDifferent(actorId) {
     .map(({ id, taskId, title, tool, note, row }) => ({ request: note.id, card: { id }, taskId, title, change: tool, asked: row.request.edited || row.request.asked || null, his_words: note.words, said_at: note.at, due_at: new Date(row.request.due_at || 0) > new Date() ? row.request.due_at : undefined }));
 }
 
+/** Whether a waiting card for this kind of change has his words or his edit on it, or came in the place of one that had his words. */
+const heSaid = async (actorId, change, conn = db) => (await list(actorId, { from: 'claude', limit: Infinity, conn })).some(({ tool, note, row }) => tool === change && (note || row.request.edited || row.request.in_its_place));
+
 /** Ends one of his waiting cards by itself. `unless` is read after the card is locked, so words he wrote or a card he put back
  * at the same moment count. True when it ended. */
 async function endCard(actorId, card, result, unless, bindings = []) {
@@ -191,7 +195,7 @@ const askedAgain = (actorId, { request, taskId }) => endCard(actorId, { task_id:
 async function replaceWith(actorId, wish, { id: mine, own }) {
   return db.transaction(async (trx) => {
     const rows = await trx('ib_pending_actions').whereIn('id', [wish.card.id, mine]).where({ requested_by: String(actorId) }).orderBy('id').forUpdate()
-      .select('id', 'status', 'contract_hash', trx.raw('created_at::text AS made_at, updated_at::text AS ended_at'));
+      .select('id', 'task_id', 'status', 'contract_hash', trx.raw('created_at::text AS made_at, updated_at::text AS ended_at'));
     const old = rows.find(({ id }) => id === wish.card.id);
     const made = rows.find(({ id }) => id === mine);
     if (!old || !made) return 'late';
@@ -203,6 +207,7 @@ async function replaceWith(actorId, wish, { id: mine, own }) {
     // Canceled on another screen already: nothing came in the place of his card.
     if (!same && read && made.status !== 'cancelled' && (byMine || old.status === 'pending')) {
       await his(old.id).update({ status: 'cancelled', result: JSON.stringify({ ended: `${DIFFERENT} Claude made a new card.` }), updated_at: trx.fn.now() });
+      await trx('ib_tasks').where({ id: made.task_id }).update({ request: trx.raw(`request || '{"in_its_place": true}'::jsonb`) });
       return null;
     }
     if (own) await his(mine).where({ status: 'pending' }).del();
@@ -224,4 +229,4 @@ async function reopen(actorId, id) {
   });
 }
 
-module.exports = { live, deadline, fromClaude, stillWaiting, requestFor, restockProduct, isRunning, list, finished, noteDifferent, wantsDifferent, askedAgain, replaceWith, endCard, reopen, WAITS_UNTIL_HOUR };
+module.exports = { live, deadline, fromClaude, stillWaiting, requestFor, restockProduct, isRunning, list, finished, noteDifferent, wantsDifferent, heSaid, askedAgain, replaceWith, endCard, reopen, WAITS_UNTIL_HOUR };

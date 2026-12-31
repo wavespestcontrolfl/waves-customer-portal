@@ -835,13 +835,13 @@ suite('a change Claude asks for', () => {
       test('is listed, and Undo puts the status back once and is counted; the same request asks from then on', async () => {
         expect((await opened()).data).toMatchObject({ changed: true });
         const [row] = await done();
-        expect(row).toMatchObject({ fact: 'Contacted → Quote opened', done: { undone: false } });
+        expect(row).toMatchObject({ fact: 'Contacted → Quote opened. Undo does not change the ad reports.', done: { undone: false } });
         expect((await undo(row.done.id, key)).status).toBe(401);
         expect((await undo(row.done.id, staff(other))).status).toBe(403);
         expect(await stage()).toBe('estimate_viewed');
         expect((await Promise.all([undo(row.done.id), undo(row.done.id)])).map(({ status }) => status).sort()).toEqual([200, 409]);
         expect(await stage()).toBe('contacted');
-        expect(await done()).toEqual([expect.objectContaining({ fact: 'You undid this. Ad reports still show the later status.', done: { id: row.done.id, undone: true } })]);
+        expect(await done()).toEqual([expect.objectContaining({ fact: 'You undid this. That does not change the ad reports.', done: { id: row.done.id, undone: true } })]);
         expect((await move('estimate_viewed')).data).toMatchObject({ waiting_for_owner: true });
         expect(await stage()).toBe('contacted');
       });
@@ -886,6 +886,23 @@ suite('a change Claude asks for', () => {
         expect((await move('estimate_viewed')).data).toMatchObject({ waiting_for_owner: true });
       });
 
+      test('what he writes on one of these just after the look counts too', async () => {
+        const ClaudeDone = require('../services/claude-done');
+        const real = ClaudeDone.reserve;
+        await quoteIs({ sent_at: hourAgo, viewed_at: hourAgo });
+        await move('lost');
+        const [item] = await waiting();
+        const spy = jest.spyOn(ClaudeDone, 'reserve').mockImplementationOnce(async (...args) => {
+          await send('POST', `${IB}/waiting/different`, staff(), { pending_action_id: item.id, words: 'Not yet' });
+          return real(...args);
+        });
+        const said = await move('estimate_viewed');
+        spy.mockRestore();
+        expect(said.data?.changed).not.toBe(true);
+        expect(await stage()).toBe('contacted');
+        expect(await done()).toEqual([]);
+      });
+
       test('while he wants one of these different, the others ask', async () => {
         await quoteIs({ sent_at: hourAgo, viewed_at: hourAgo });
         await move('lost');
@@ -893,6 +910,33 @@ suite('a change Claude asks for', () => {
         await send('POST', `${IB}/waiting/different`, staff(), { pending_action_id: item.id, words: 'Not yet' });
         expect((await move('estimate_viewed')).data).toMatchObject({ waiting_for_owner: true });
         expect(await stage()).toBe('contacted');
+      });
+
+      test('thirty of them do not push out the requests that ended', async () => {
+        await move('lost');
+        const [item] = await waiting();
+        await db('ib_pending_actions').where({ id: item.id }).update({ status: 'cancelled', updated_at: db.raw("now() - interval '1 day'") });
+        const [card] = await db('ib_pending_actions').where({ id: item.id });
+        const [task] = await db('ib_tasks').where({ id: card.task_id });
+        for (let n = 0; n < 30; n += 1) {
+          const ids = { id: crypto.randomUUID(), task_id: crypto.randomUUID() };
+          await db('ib_tasks').insert({ ...task, id: ids.task_id, request_key: crypto.randomUUID(), request: JSON.stringify(task.request) });
+          await db('ib_pending_actions').insert({ ...card, ...ids, params: JSON.stringify(card.params), contract: JSON.stringify(card.contract), result: null, status: 'confirmed', updated_at: new Date() });
+          await db('claude_done').insert({ technician_id: owner, change: 'update_lead_status', target: lead, action_id: ids.id, undo: '{}' });
+        }
+        const { finished } = (await send('GET', `${IB}/waiting?from=claude`, staff())).body;
+        expect(finished.filter((row) => row.done)).toHaveLength(30);
+        expect(finished.map(({ id }) => id)).toContain(item.id);
+      });
+
+      test('a failed look for the repeat keeps the phone out of the answer', async () => {
+        const Sweep = require('../services/lead-repeat-sweep');
+        const spy = jest.spyOn(Sweep, 'resolveRepeatRoot').mockRejectedValueOnce(Object.assign(new Error('select where phone = 9415550142'), { code: '57014' })).mockRejectedValueOnce(new Error('select where phone = 9415550142'));
+        const ClaudeDone = require('../services/claude-done');
+        await db('leads').where({ id: lead }).update({ status: 'new', estimate_id: null, response_time_minutes: null, first_contact_at: hourAgo });
+        await expect(ClaudeDone.fileRepeat(lead, null)).rejects.toThrow('The lead could not be read or changed (57014).');
+        await expect(ClaudeDone.fileRepeat(lead, null)).rejects.toThrow('The lead could not be read or changed (Error).');
+        spy.mockRestore();
       });
 
       test('ten an hour, counted one at a time, then it asks', async () => {
@@ -1456,7 +1500,7 @@ suite('a change Claude asks for', () => {
 
   describe('a staff document', () => {
     const paper = crypto.randomUUID();
-    const title = `Synthetic letter ${paper.slice(0, 8)}`;
+    const title = `Synthetic letter ${paper.slice(0, 8).replace(/\d/g, 'x')}`;
     const versions = () => db('document_template_versions').where({ template_id: paper }).orderBy('version_number').select('version_number', 'body', 'published_at');
     const suggest = (edits) => use('suggest_change', { change: 'draft_staff_document', input: { document: title, edits }, why: 'New score wording' });
     beforeAll(async () => {
@@ -1491,17 +1535,54 @@ suite('a change Claude asks for', () => {
       beforeEach(async () => {
         await db('claude_done').where({ technician_id: owner }).del();
         await db('document_template_versions').where({ template_id: paper }).update({ body: plainBody });
+        await db('document_templates').where({ id: paper }).update({ staff_kind: 'procedure' });
       });
-      afterAll(() => db('claude_done').where({ technician_id: owner }).del());
+      afterAll(async () => {
+        await db('claude_done').where({ technician_id: owner }).del();
+        await db('document_templates').where({ id: paper }).update({ staff_kind: 'policy' });
+        await db.transaction(async (trx) => { await trx.raw("SET LOCAL session_replication_role = 'replica'"); await trx('audit_log').where({ resource_id: paper }).del(); });
+      });
 
       test('the draft is saved at once, not issued, and Undo takes it back', async () => {
         expect((await edit('Hands free only.', 'Hands free only. Park to type.')).data).toMatchObject({ changed: true });
         expect(await versions()).toEqual([expect.objectContaining({ version_number: 1 }), expect.objectContaining({ version_number: 2, published_at: null })]);
         const { fact, done } = await row();
-        expect(fact).toBe('Draft saved. It is not issued.');
+        expect(fact).toBe('Draft saved');
         // A second change would replace that draft, so it asks.
         expect((await edit('Ask the office first.', 'Ask Sam first.')).data).toMatchObject({ waiting_for_owner: true });
         expect((await send('POST', `/api/admin/agents/done/${done.id}/undo`, staff())).body).toEqual({ undone: true });
+        expect(await versions()).toHaveLength(1);
+        // Its number is not used again, so a chat that read it cannot take another draft for it.
+        await edit('Hands free only.', 'Hands free only. Park to talk.');
+        const [item] = await waiting();
+        expect((await confirm(item.card)).status).toBe(200);
+        expect((await versions()).map(({ version_number: n }) => n)).toEqual([1, 3]);
+      });
+
+      test.each(['policy', 'form'])('a %s always asks', async (kind) => {
+        await db('document_templates').where({ id: paper }).update({ staff_kind: kind });
+        expect((await edit('Hands free only.', 'Hands free only. Park to type.')).data).toMatchObject({ waiting_for_owner: true });
+        expect(await versions()).toHaveLength(1);
+      });
+
+      test('a card he edited waits for his tap, whatever a chat sends', async () => {
+        await edit('Ask the office first.', 'Pay the office first.');
+        const [item] = await waiting();
+        await db('ib_tasks').where({ id: item.row?.task_id || (await db('ib_pending_actions').where({ id: item.id }).first()).task_id })
+          .update({ request: db.raw('request || ?::jsonb', [JSON.stringify({ edited: { document: title } })]) });
+        expect((await edit('Hands free only.', 'Hands free only. Park to type.')).data).toMatchObject({ waiting_for_owner: true });
+        expect(await versions()).toHaveLength(1);
+      });
+
+      test('the new card for one he wanted different still needs his tap when a chat sends it again', async () => {
+        await edit('Ask the office first.', 'Pay the office first.');
+        const [item] = await waiting();
+        await send('POST', `${IB}/waiting/different`, staff(), { pending_action_id: item.id, words: 'Say Sam' });
+        const [{ request }] = (await use('list_checks', {})).data.ownerWantsDifferent;
+        const input = { document: title, edits: [{ old_text: 'Hands free only.', new_text: 'Hands free only. Park to type.' }] };
+        const again = (more) => use('suggest_change', { change: 'draft_staff_document', input, why: 'He said so', ...more });
+        expect((await again({ answers: request })).data).toMatchObject({ waiting_for_owner: true });
+        expect((await again({})).data).toMatchObject({ waiting_for_owner: true });
         expect(await versions()).toHaveLength(1);
       });
 
@@ -1509,7 +1590,7 @@ suite('a change Claude asks for', () => {
         await edit('Hands free only.', 'Hands free only. Park to type.');
         const { done } = await row();
         const [first] = await db('document_template_versions').where({ template_id: paper });
-        await db('document_template_versions').insert({ template_id: paper, version_number: 3, title, body: `${first.body} Edited.`, staff_metadata: JSON.stringify(first.staff_metadata) });
+        await db('document_template_versions').insert({ template_id: paper, version_number: 9, title, body: `${first.body} Edited.`, staff_metadata: JSON.stringify(first.staff_metadata) });
         expect((await send('POST', `/api/admin/agents/done/${done.id}/undo`, staff())).status).toBe(409);
         expect(await versions()).toHaveLength(3);
       });
@@ -1524,6 +1605,15 @@ suite('a change Claude asks for', () => {
         ['a heading that says pay', '## Weekly', '## Monthly', '## Weekly pay {#when}\n\nAsk Sam.'],
         ['a number put in a heading', '## Phones', '## Phones after 9'],
         ['a deposit', 'Hands free only.', 'Hands free only. Direct deposit moves to Monday.'],
+        ['a share of sales, in words', 'Hands free only.', 'Hands free only. Technicians receive ten percent of every sale.'],
+        ['a part under 401(k)', 'Weekly.', 'Monthly.', '## 401(k) {#k}\n\nWeekly.'],
+        ['a part under W-2', 'Weekly.', 'Monthly.', '## W-2 {#w}\n\nWeekly.'],
+        ['profit sharing', 'Hands free only.', 'Hands free only. Technicians qualify for profit sharing.'],
+        ['comp time', 'Hands free only.', 'Hands free only. Staff accrue comp time on weekends.'],
+        ['a shift differential', 'Hands free only.', 'Hands free only. A shift differential applies on weekends.'],
+        ['an amount for a job', 'Hands free only.', 'Hands free only. Technicians get a flat amount per completed job.'],
+        ['taxes', 'Hands free only.', 'Hands free only. We withhold taxes from every check.'],
+        ['a number in words', 'Hands free only.', 'Hands free only. You get one extra day off per month.'],
         ['more for Sundays', 'Hands free only.', 'Hands free only. You get time and a half on Sundays.'],
         ['a line after one about pay', 'Every week.', 'Every month.', 'When is payday?\n\nEvery week.'],
       ])('%s asks', async (_what, from, to, more = '') => {
@@ -1550,7 +1640,7 @@ suite('a change Claude asks for', () => {
         const bar = require('../routes/admin-intelligence-bar');
         const propose = bar.proposeForClaude;
         const second = crypto.randomUUID();
-        await db('document_templates').insert({ id: second, template_key: `staff.${second}`, name: title, category: 'staff', document_type: 'policy', audience: 'staff', staff_kind: 'policy', staff_access: 'admin', status: 'active' });
+        await db('document_templates').insert({ id: second, template_key: `staff.${second}`, name: title, category: 'staff', document_type: 'policy', audience: 'staff', staff_kind: 'procedure', staff_access: 'admin', status: 'active' });
         const spy = jest.spyOn(bar, 'proposeForClaude').mockImplementationOnce(async (...args) => {
           const [first] = await db('document_template_versions').where({ template_id: paper });
           await db('document_template_versions').where({ template_id: paper }).update({ title: `${title} old` });
@@ -1569,6 +1659,21 @@ suite('a change Claude asks for', () => {
           });
           await db('document_templates').where({ id: second }).del();
         }
+      });
+
+      test('a draft saved between the card and the write is not replaced: it asks', async () => {
+        const Pending = require('../services/intelligence-bar/pending-actions');
+        const create = Pending.createPendingAction;
+        const spy = jest.spyOn(Pending, 'createPendingAction').mockImplementationOnce(async (...args) => {
+          const made = await create(...args);
+          const [first] = await db('document_template_versions').where({ template_id: paper });
+          await db('document_template_versions').insert({ template_id: paper, version_number: 2, title, body: `${plainBody} Office.`, staff_metadata: JSON.stringify(first.staff_metadata) });
+          return made;
+        });
+        const { data } = await edit('Hands free only.', 'Hands free only. Park to type.');
+        spy.mockRestore();
+        expect(data).toMatchObject({ waiting_for_owner: true });
+        expect(await versions()).toHaveLength(2);
       });
 
       test('a draft saved just after the look is not replaced: it asks', async () => {

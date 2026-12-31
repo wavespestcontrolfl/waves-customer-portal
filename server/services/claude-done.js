@@ -5,7 +5,7 @@
  *   - a lead's status that the portal's own records prove: its quote went out or was opened, or it repeats an open lead by
  *     the nightly sweep's own rule (lead-repeat-sweep.js). A phone that only matches a customer asks: a customer can want
  *     a second service.
- *   - a new draft of a staff document, when no draft waits and nothing in it can be about pay. It is never issued here.
+ *   - a new draft of a staff document, for a step-by-step procedure, when no draft waits and nothing near the words can be about pay. It is never issued here.
  * At most 10 an hour; after that, and for anything he undid once, it is a card. The write checks the proof again.
  * What undoes it is saved in the transaction that writes the change, so there is never a change here without its Undo.
  * This list is separate from the "Ask me first" switch and never reads it.
@@ -36,12 +36,15 @@ async function quoteProves(id, status) {
 // Closed as a duplicate before and open now: a person opened it again.
 const wasDuplicate = (id) => db('lead_activities').where({ lead_id: id }).whereRaw("(description ILIKE '%duplicate%' OR metadata->>'status' = 'duplicate')").first('id');
 
+// A database error's message holds the phone it looked for, so only its code or name goes on.
+const noPhone = (err) => { throw new Error(`The lead could not be read or changed (${err.code || err.name}).`); };
+
 /** The lead and the open one it repeats, or null. Only a lead the nightly sweep would look at, and never one with
  * a quote or one a person opened again. */
 async function repeatOf(id) {
   const lead = await applyLeadsAwaitingContactFilter(db('leads'), db).where({ id }).whereNull('estimate_id').first();
   if (!lead || await wasDuplicate(id)) return null;
-  const { root } = await sweep.resolveRepeatRoot(db, lead);
+  const { root } = await sweep.resolveRepeatRoot(db, lead).catch(noPhone);
   return root ? { lead, root } : null;
 }
 
@@ -52,8 +55,9 @@ async function leadProof(input) {
   return proof ? { target: input.lead_id.toLowerCase(), pins: { _proof: proof } } : null;
 }
 
-// Any number or word that can be about pay sends the draft to him. Too many cards is the safe mistake.
-const MAYBE_PAY = /\d|[$%]|\b(?:\w*pa(?:y|id)\w*|stipends?|allowances?|per diem|gratuit\w*|spiffs?|severance|garnish\w*|retirement|401k?|insurance|wages?|salar\w*|commission\w*|bonus\w*|hour\w*|overtime|offer\w*|compensat\w*|rates?|tips?|reimburs\w*|mileage|pto|vacation|holidays?|leave|sick|benefits?|raises?|incentives?|rewards?|deduct\w*|earn\w*|money|dollars?|cash|split|share\w*|deposit\w*|half|double|triple|premium\w*|draws?|1099|w-?2)\b/i;
+// Policies and forms, where pay terms are kept, always ask. In a procedure any number or word that can be about pay asks too.
+// Too many cards is the safe mistake.
+const MAYBE_PAY = /\d|[$%]|\b(?:\w*pa(?:y|id)\w*|stipends?|allowances?|per diem|gratuit\w*|spiffs?|severance|garnish\w*|retirement|401k?|insurance|wages?|salar\w*|commission\w*|bonus\w*|hour\w*|overtime|offer\w*|compensat\w*|rates?|tips?|reimburs\w*|mileage|pto|vacation|holidays?|leave|sick|benefits?|raises?|incentives?|rewards?|deduct\w*|earn\w*|money|dollars?|cash|split|share\w*|deposit\w*|half|double|percent\w*|receive\w*|sales?|sold|target\w*|quota\w*|loans?|advance\w*|fines?|charg\w*|cost\w*|fees?|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|triple|premium\w*|tax\w*|withh\w*|days? off|time off|comp|profit\w*|accru\w*|equity|stock options?|one|per|amounts?|differential\w*|flat|gets?|given|owed?|draws?|1099|w-?2)\b/i;
 const LEVEL = /^(#+) /;
 /** Every heading over a place in the document: they can say what its words do not. */
 function headingsOver(body, at) {
@@ -69,19 +73,19 @@ function around(body, at, length) {
   const start = body.lastIndexOf('\n\n', Math.max(0, body.lastIndexOf('\n\n', at) - 1));
   const end = body.indexOf('\n\n', at + length);
   const near = body.slice(Math.max(0, start), end < 0 ? undefined : end).split('\n');
-  // A numbered heading is not pay.
-  return [...headingsOver(body, at), ...near].map((line) => (LEVEL.test(line) ? line.replace(/\d/g, '') : line)).join('\n');
+  // The number a heading starts with is not pay. 401(k) and W-2 are.
+  return [...headingsOver(body, at), ...near].map((line) => (LEVEL.test(line) ? line.replace(/^#+ \d+[.)] /, '') : line)).join('\n');
 }
 
 async function draftProof({ document, edits, version: read }) {
-  const papers = await db('document_templates as paper').where('paper.audience', 'staff').whereIn('paper.staff_kind', ['policy', 'procedure', 'form'])
+  const papers = await db('document_templates as paper').where('paper.audience', 'staff').where('paper.staff_kind', 'procedure')
     .join('document_template_versions as version', 'version.template_id', 'paper.id').distinctOn('paper.id')
     .orderBy([{ column: 'paper.id' }, { column: 'version.version_number', order: 'desc' }])
     .select('paper.id', 'version.id as version_id', 'version.version_number', 'version.title', 'version.body', 'version.published_at');
   const [paper, ...more] = papers.filter(({ title }) => title.trim().toLowerCase() === String(document).trim().toLowerCase());
   if (!paper || more.length || !paper.published_at || (read && read !== paper.version_number)) return null;
   // A year in the title is not pay.
-  const words = [paper.title.replace(/\d/g, '')];
+  const words = [paper.title.replace(/\b20\d\d\b/g, '')];
   let body = paper.body;
   // Each edit is read where it lands, after the ones before it, as the save makes them.
   for (const { old_text: from, new_text: to } of edits) {
@@ -121,16 +125,18 @@ const version = () => running.getStore()?.version;
 async function keep(trx, actionId, undo) {
   const { place } = running.getStore() || {};
   if (!place) return;
-  const [row] = await trx('claude_done').where({ id: place }).update({ action_id: actionId, undo: JSON.stringify(undo) }).returning(['change', 'target']);
+  const [row] = await trx('claude_done').where({ id: place }).update({ action_id: actionId, undo: JSON.stringify(undo) }).returning(['change', 'target', 'technician_id']);
   // Undone while this waited for the record: his no counts, and nothing of this is kept.
-  if (await trx('claude_done').where(row).whereNotNull('undone_at').first('id')) throw new Error('The owner undid this same change. Nothing was changed. Ask again and he gets a card.');
+  if (await trx('claude_done').where({ change: row.change, target: row.target }).whereNotNull('undone_at').first('id')) throw new Error('The owner undid this same change. Nothing was changed. Ask again and he gets a card.');
+  // So does what he said to a card like it in the meantime.
+  if (await require('./intelligence-bar/voice-waiting').heSaid(row.technician_id, row.change, trx)) throw new Error('The owner just wrote on a request like this one. Nothing was changed. Ask again and he gets a card.');
 }
 
 /** Files the repeat with the nightly sweep's own locked write, if it is still one. The sweep never files that lead again. */
 async function fileRepeat(leadId, actionId) {
   const repeat = await repeatOf(leadId);
   if (!repeat) return { filed: false };
-  const { filed } = await sweep.fileRepeat(db, { ...repeat, by: 'Intelligence Bar', also: (trx, move) => keep(trx, actionId, { was: 'new', now: 'duplicate', move, quote: null, root: String(repeat.root.id) }) });
+  const { filed } = await sweep.fileRepeat(db, { ...repeat, by: 'Intelligence Bar', also: (trx, move) => keep(trx, actionId, { was: 'new', now: 'duplicate', move, quote: null, root: String(repeat.root.id) }) }).catch(noPhone);
   return { filed, lead: repeat.lead };
 }
 
