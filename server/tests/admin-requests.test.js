@@ -111,7 +111,7 @@ describe('admin requests routes', () => {
   test('refuses a technician the list of everyone, and any change but the quiet close, before querying the database', async () => {
     await withServer(async (baseUrl) => {
       const listRes = await fetch(`${baseUrl}/admin/requests`, { headers: { Authorization: 'Bearer tech' } });
-      expect(listRes.status).toBe(404);
+      expect(listRes.status).toBe(403);
       const patchRes = await fetch(`${baseUrl}/admin/requests/${requestId}`, {
         method: 'PATCH',
         headers: { Authorization: 'Bearer tech', 'Content-Type': 'application/json' },

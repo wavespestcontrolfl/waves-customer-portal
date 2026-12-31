@@ -15,7 +15,7 @@ const db = require('../models/db');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
 const { closeRequestAlertsOnResolve, isOfficeOnly } = require('../services/portal-inbox');
-const { isTechnicianRequest, technicianServicesCustomer } = require('../services/technician-visit-scope');
+const { isTechnicianRequest } = require('../services/technician-visit-scope');
 const { ownRouteOnly } = require('../services/tech-messages');
 const { requestsForTechnician, requestOnRoute, lockRequestHome } = require('../services/customers/tech-customer-requests');
 const { requestProperty } = require('../services/service-request-property');
@@ -98,16 +98,20 @@ const onRoute = (req, request, save) => db.transaction(async (trx) => {
 const requestForLogin = (req, row) => (isTechnicianRequest(req) && row ? { id: row.id, status: row.status } : row);
 
 // GET /api/admin/requests — list service requests for staff triage.
+// A technician reads one customer's, on their route. Everyone's list is the office's.
+async function listForTechnician(req, res, { customerId, limit, page }) {
+  if (!customerId) return res.status(403).json({ error: 'Admin access required' });
+  const list = await requestsForTechnician(req, customerId, { limit, offset: (page - 1) * limit });
+  return list ? res.json({ ...list, limit, page }) : res.status(404).json({ error: 'Customer not found' });
+}
+
 router.get('/', async (req, res, next) => {
   try {
     const { value, error } = listSchema.validate(req.query, { stripUnknown: true });
     if (error) return res.status(400).json({ error: error.details[0].message });
+    if (isTechnicianRequest(req)) return await listForTechnician(req, res, value);
     const { status, openOnly, customerId, limit, page } = value;
     const offset = (page - 1) * limit;
-    if (isTechnicianRequest(req)) {
-      if (!customerId || !await technicianServicesCustomer(req, customerId)) return res.status(404).json({ error: 'Customer not found' });
-      return res.json({ ...await requestsForTechnician(req, customerId, { limit, offset }), limit, page });
-    }
 
     let query = db('service_requests')
       .leftJoin('customers', 'service_requests.customer_id', 'customers.id')

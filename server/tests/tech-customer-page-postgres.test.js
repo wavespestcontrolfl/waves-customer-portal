@@ -778,6 +778,14 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       expect((await call(`/../f/${id}/documents/${bond.id}/download-url`)).body.url).toMatch(/^https/);
       expect((await call(`/../f/${id}/documents/${invoiceFile.id}/download-url`)).status).toBe(404);
       expect((await asAdmin(() => list(id))).documents).toHaveLength(2);
+      // The office's own files and a landlord's agreement never use up a page.
+      expect((await call(`/../f/${id}/documents?limit=1`)).body.documents.map((d) => d.id)).toEqual([bond.id]);
+      // The one home on file, but a visit stamped for another address: not proven, so with the office.
+      await trx('customer_properties').insert({ customer_id: id, address_line1: '12 Sample Way', is_primary: true, city: 'Bradenton', state: 'FL', zip: '34205', address_key: '12 Sample Way|34205' });
+      expect((await list(id)).documents).toHaveLength(1);
+      await trx('scheduled_services').where({ customer_id: id }).update({ service_address_line1: '16 Elsewhere Rd', service_address_city: 'Bradenton', service_address_zip: '34205' });
+      expect(await list(id)).toMatchObject({ documents: [], withOffice: true });
+      await trx('scheduled_services').where({ customer_id: id }).update({ service_address_line1: '12 Sample Way' });
       // A gate code someone wrote in a file's name or note, or an agreement's title.
       await trx('property_preferences').insert({ customer_id: id, garage_code: '4821' });
       await trx('customer_documents').where({ id: bond.id }).update({ title: 'Bond, gate 4821', description: 'Use 4821', file_name: 'gate-4821.pdf' });
@@ -861,6 +869,7 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       await trx('service_requests').where({ id: shown.id }).update({ created_at: minutesAgo(60) });
       expect((await call(`/../r?customerId=${id}&limit=1`)).body.requests.map((r) => r.id)).toEqual([shown.id]); // older than the office's own
       await trx('service_requests').where({ id: shown.id }).update({ metadata: JSON.stringify({ property: { label: 'Lake house 4821' } }) });
+      expect((await trx('service_requests').where({ customer_id: id })).length).toBe(5);
       const { requests, total } = (await read(id)).body;
       expect([total, requests.map((r) => r.id)]).toEqual([1, [shown.id]]);
       expect(Object.keys(requests[0]).sort()).toEqual(['category', 'createdAt', 'customerId', 'description', 'id', 'locationOnProperty', 'property', 'status', 'subject', 'urgency'].filter((k) => k in requests[0]).sort());
@@ -873,7 +882,12 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
     test('a colleague\'s client is refused on every route, and so is the list of everyone', async () => {
       const id = await client(await technician());
       const theirs = await ask(id);
-      expect([(await read(id)).status, (await call('/../r?openOnly=true')).status, (await call(`/../r/${theirs.id}/photos`)).status, (await done(theirs.id)).status]).toEqual([404, 404, 404, 404]);
+      expect([(await read(id)).status, (await call('/../r?openOnly=true')).status, (await call(`/../r/${theirs.id}/photos`)).status, (await done(theirs.id)).status]).toEqual([404, 403, 404, 404]);
+      // Their own, archived since: the visit is still there.
+      const gone = await client(mockStaff);
+      const left = await ask(gone);
+      await trx('customers').where({ id: gone }).update({ deleted_at: new Date() });
+      expect([(await read(gone)).status, (await call(`/../r/${left.id}/photos`)).status, (await done(left.id)).status]).toEqual([404, 404, 404]);
       expect((await call(`/${id}/google-review`, 'PUT', { hasLeftGoogleReview: true })).status).toBe(404);
       expect([await status(theirs.id), (await trx('customers').where({ id }).first()).has_left_google_review]).toEqual(['new', false]);
     });
@@ -894,6 +908,7 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
     test('a request about a home off their route is not theirs', async () => {
       const id = await client(mockStaff);
       const home = (address_line1, is_primary) => trx('customer_properties').insert({ customer_id: id, address_line1, is_primary, city: 'Bradenton', state: 'FL', zip: '34205', address_key: address_line1 }).returning('*').then(([row]) => row);
+      await trx('scheduled_services').where({ customer_id: id }).update({ service_address_line1: '12 Sample Way', service_address_city: 'Bradenton', service_address_zip: '34205' });
       const main = await home('12 Sample Way', true);
       const other = await home('16 Elsewhere Rd', false);
       const request = await ask(id, { metadata: JSON.stringify({ property: { id: other.id, address: '16 Elsewhere Rd' } }) });
@@ -903,12 +918,16 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       expect((await read(id)).body.requests.map((r) => r.id)).toEqual([mainMove.id]);
       expect([(await done(move.id)).status, (await done(noHome.id)).status]).toEqual([404, 404]);
       expect((await done(request.id)).status).toBe(404);
-      await trx('scheduled_services').where({ customer_id: id }).update({ service_address_line1: '12 Sample Way', service_address_city: 'Bradenton', service_address_zip: '34205' });
       // Theirs with a visit there, until that visit is given away under the tap.
       const colleague = await technician();
       await trx('scheduled_services').insert({ id: randomUUID(), customer_id: id, technician_id: mockStaff.id, scheduled_date: etDateString(new Date()), service_type: 'Lawn Care', status: 'confirmed',
         service_address_line1: '16 Elsewhere Rd', service_address_city: 'Bradenton', service_address_state: 'FL', service_address_zip: '34205' });
       expect((await read(id)).body.requests).toHaveLength(4);
+      // Only the second home is theirs: the main home's request is not, on the list or by its id.
+      await trx('scheduled_services').where({ customer_id: id }).whereNot({ service_type: 'Lawn Care' }).update({ technician_id: colleague.id });
+      expect((await read(id)).body.requests.map((r) => r.id).sort()).toEqual([request.id, move.id].sort());
+      expect((await done(mainMove.id)).status).toBe(404);
+      await trx('scheduled_services').where({ customer_id: id }).update({ technician_id: mockStaff.id });
       require('../models/db').beforeWrite = () => trx('scheduled_services').where({ customer_id: id, service_type: 'Lawn Care' }).update({ technician_id: colleague.id });
       expect((await done(request.id)).status).toBe(404);
       expect(await status(request.id)).toBe('new');

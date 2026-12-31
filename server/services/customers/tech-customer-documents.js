@@ -9,7 +9,7 @@ const docs = require('../customer-documents');
 const { isNonCustomerContract } = require('../../config/contract-third-party');
 const { customerCodeRedactor } = require('../customer-code-redactor');
 const { isTechnicianRequest } = require('../technician-visit-scope');
-const { visitsEveryHome } = require('./tech-customer-home');
+const { homesVisited } = require('./tech-customer-home');
 
 const FILE_FIELDS = ['id', 'documentType', 'documentTypeLabel', 'title', 'description', 'fileName', 'fileSizeBytes', 'createdAt', 'hasFile',
   'emailSendState', 'emailedAt', 'emailedTo', 'canEmail'];
@@ -22,16 +22,16 @@ const theirs = (file) => docs.ALLOWED_UPLOAD_TYPES.includes(file.documentType);
 
 
 async function documentsForTechnician(req, customerId, page) {
-  if (!await visitsEveryHome(req, customerId)) return { documents: [], agreements: [], withOffice: true };
+  if (!(await homesVisited(req, customerId)).every) return { documents: [], agreements: [], withOffice: true };
   const [hide, files, contracts] = await Promise.all([
     customerCodeRedactor(db, customerId),
-    docs.listCustomerDocuments(customerId, page),
+    docs.listCustomerDocuments(customerId, { ...page, types: docs.ALLOWED_UPLOAD_TYPES }),
     db('customer_contracts').where({ customer_id: customerId, contract_type: 'document_template' })
-      .orderBy('created_at', 'desc').limit(20).select(...Object.values(AGREEMENT_COLUMNS), 'recipient_type'),
+      .orderBy('created_at', 'desc').select(...Object.values(AGREEMENT_COLUMNS), 'recipient_type'),
   ]);
   return {
-    documents: files.filter(theirs).map((file) => Object.fromEntries(FILE_FIELDS.map((field) => [field, FILE_TEXTS.includes(field) ? hide(file[field]) : file[field]]))),
-    agreements: contracts.filter((row) => !isNonCustomerContract(row))
+    documents: files.map((file) => Object.fromEntries(FILE_FIELDS.map((field) => [field, FILE_TEXTS.includes(field) ? hide(file[field]) : file[field]]))),
+    agreements: contracts.filter((row) => !isNonCustomerContract(row)).slice(0, 20)
       .map((row) => Object.fromEntries(Object.entries(AGREEMENT_COLUMNS).map(([field, column]) => [field, field === 'title' ? hide(row.title) : row[column]]))),
   };
 }
@@ -39,7 +39,7 @@ async function documentsForTechnician(req, customerId, page) {
 // One file by its id: false when it is not on the list above.
 async function mayUseFile(req, customerId, docId) {
   const row = await db('customer_documents').where({ id: docId, customer_id: customerId }).first();
-  return Boolean(row) && theirs(docs.serializeCustomerDocument(row)) && visitsEveryHome(req, customerId);
+  return Boolean(row) && theirs(docs.serializeCustomerDocument(row)) && (await homesVisited(req, customerId)).every;
 }
 
 // A download is named after the file, so a code in its name is hidden there too.
