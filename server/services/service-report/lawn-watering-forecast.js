@@ -144,7 +144,9 @@ function forecastWindow(instruction, { afterHold = false } = {}) {
   // The customer is asked to look at the rain by the checkpoint, not the
   // deadline: no sentence unless there are at least 6 hours to the checkpoint.
   // Never before the printed hold ends: "it has not rained, run it" must not come while the lawn is on hold.
-  const checkpointMs = Math.max(deadlineMs - CHECKPOINT_HOURS_BEFORE_DEADLINE * HOUR_MS, held ? toMs(instruction.holdUntil) : 0);
+  // Every zone on file still has to finish between the checkpoint and the deadline.
+  const runMs = Math.max(CHECKPOINT_HOURS_BEFORE_DEADLINE * HOUR_MS, finitePositive(instruction.allZonesMinutes) * 60000);
+  const checkpointMs = Math.max(deadlineMs - runMs, held ? toMs(instruction.holdUntil) : 0);
   if (checkpointMs - fromMs < MIN_CHECKPOINT_WINDOW_HOURS * HOUR_MS) return null;
   const checkpointLabel = formatWhen(new Date(checkpointMs), new Date(completedMs));
   if (typeof checkpointLabel !== 'string' || !checkpointLabel) return null;

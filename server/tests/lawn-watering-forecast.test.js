@@ -246,6 +246,19 @@ describe('GATE_LAWN_WATERING_TEXT_FORECAST: two sources must agree; after a time
     expect(out).toMatchObject({ checkpointAt: instruction.holdUntil, checkpointLabel: 'Thu 4 AM' });
   });
 
+  test('the checkpoint leaves time to water every zone on file before the deadline', async () => {
+    const checkpoint = async (zones) => {
+      const instruction = buildWateringInstruction({
+        rules: [{ mode: 'hold', hold_hours: 24, source: 'owner' }, { mode: 'water_in', water_in_inches: 0.5, water_in_by_hours: 24, source: 'label' }],
+        completedAt: '2026-10-09T19:00:00Z', // Fri 3 PM, due Sun 3 PM
+        runtime: { headTypes: ['rotor'], zones },
+      });
+      return (await resolveWaterInForecast({ instruction, latitude: 27.5, longitude: -82.5, fetchForecast: async () => ok(1), afterHold: true })).checkpointLabel;
+    };
+    expect(await checkpoint(null)).toBe('Sun 9 AM');
+    expect(await checkpoint(6)).toBe('Sun 7 AM'); // 6 x 80 minutes is 8 hours
+  });
+
   test('a same-day hold that waits for drying, or the after-hold read not asked for: no sentence and no forecast read', async () => {
     const fetchForecast = jest.fn(async () => ok(0.5));
     const dry = { ...heldInstruction(), holdUntil: null, holdEndsAt: null, expiresAt: null };

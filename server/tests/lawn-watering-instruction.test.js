@@ -683,6 +683,8 @@ describe('a hold starts watering again at 4 AM (owner 2026-12-30: "it shouldn\'t
   test('every zone on file has to finish by the deadline from a 4 AM start', () => {
     const rules = [DRY24, { mode: 'water_in', water_in_inches: 0.5, water_in_by_hours: 24, source: 'owner' }];
     const label = (zones) => at('2026-10-09T13:33:00Z', rules, { runtime: { headTypes: ['rotor'], zones } }).holdUntilLabel;
+    expect(at('2026-10-09T13:33:00Z', rules, { runtime: { headTypes: ['rotor'], zones: 4 } }).allZonesMinutes).toBe(320);
+    expect(at('2026-10-09T13:33:00Z', rules, { runtime: { headTypes: ['rotor'] } })).not.toHaveProperty('allZonesMinutes');
     expect(label(null)).toBe('Sun 4 AM');
     expect(label(4)).toBe('Sun 4 AM'); // 4 x 80 minutes ends at 9:20, before 10 AM
     expect(label(5)).toBe('Sat 10 AM'); // 10:40 is too late: the hold keeps its own end

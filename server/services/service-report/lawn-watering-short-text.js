@@ -23,7 +23,7 @@
  * Every sentence is GSM-7 (ASCII apostrophe and fractions).
  */
 
-const { formatInches, _private: { formatWhen, WEEKDAYS, runMinutes, MORNING_START, MORNING_LATEST_START } } = require('./lawn-watering-instruction');
+const { formatInches, _private: { formatWhen, WEEKDAYS, morningRunEndMs, MORNING_START } } = require('./lawn-watering-instruction');
 const { etDateString, etParts, parseETDateTime, addETDays } = require('../../utils/datetime-et');
 const { rainFrom } = require('./lawn-watering-forecast');
 const { countSegments } = require('../messaging/segment-counter');
@@ -137,10 +137,7 @@ function shortWateringText(instruction, { morningWindow = null } = {}) {
  * completion day (6+ days out is ambiguous as a bare weekday and keeps the
  * deadline wording) to find the first morning (4 AM start, 6 AM at the latest) where:
  *   - 04:00 starts at or after `max(holdUntil || completedAt, nowMs, minStartMs)`
- *   - 06:00 finishes by `waterInBy`
- *   - `04:00 + prescribed cycle` finishes by `waterInBy` (so multi-zone rotor
- *     cycles starting at 4 AM fit before the product deadline without being
- *     falsely rejected by the 2-hour start window).
+ *   - the run finishes by `waterInBy` (morningRunEndMs: one zone from 6 AM, every zone on file from 4 AM).
  * Always recommends `<Day> morning starting at 4 AM` regardless of county
  * drought rules; never recommends evening watering; same-day deadlines with no
  * qualifying morning return null so the text keeps its "by <deadline>" wording.
@@ -161,14 +158,12 @@ function morningWindowPhrase(instruction, opts = {}) {
   const completed = Date.parse(instruction.completedAt);
   const deadline = Date.parse(instruction.waterInBy);
   if (![floor, completed, deadline].every(Number.isFinite) || floor > deadline) return null;
-  const cycleMs = runMinutes(instruction.minutes) * 60000;
   const completedDate = new Date(completed);
   for (let offset = 0; offset < MAX_WEEKDAY_OFFSET; offset += 1) {
     const day = etDateString(addETDays(completedDate, offset));
     const start = parseETDateTime(`${day}T${MORNING_START}`);
     if (start.getTime() > deadline) return null;
-    const windowEnd = parseETDateTime(`${day}T${MORNING_LATEST_START}`);
-    if (start.getTime() >= floor && windowEnd.getTime() + cycleMs <= deadline) {
+    if (start.getTime() >= floor && morningRunEndMs(day, instruction) <= deadline) {
       return `${WEEKDAYS[etParts(start).dayOfWeek]} ${MORNING_PHRASE}`;
     }
   }

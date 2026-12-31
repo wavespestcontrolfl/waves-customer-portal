@@ -208,6 +208,12 @@ describe('morningWindowPhrase (always 4-6 AM regardless of drought rules, owner 
     expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T05:30'))).toBeNull();
   });
 
+  test('every zone on file has to finish by the deadline from 4 AM', () => {
+    const zones = (allZonesMinutes) => at('2026-11-12T14:00', '2026-11-13T10:00', null, { minutes: { rotor: 80 }, allZonesMinutes });
+    expect(morningWindowPhrase(zones(320))).toBe('Fri morning starting at 4 AM');
+    expect(morningWindowPhrase(zones(400))).toBeNull(); // ends 10:40 AM
+  });
+
   test('nowMs floor prevents naming a 4-6 AM window that already started on a delayed send', () => {
     const inst = at('2026-11-12T14:00', '2026-11-13T12:00');
     // Delayed send at Fri 1:30 AM -> Fri 4 AM is still ahead -> picks Fri 4-6 AM

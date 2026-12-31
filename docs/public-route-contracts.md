@@ -4273,7 +4273,7 @@ drying allowance: a label direction shortens any such hold, a "for best
 results" window (`label_window: 'best_results'`) only our own rule. A hold
 whose part above the minimum is the label's own "for best results" line
 (`label_best_results`) then goes first and that window follows it (a
-hold-then-water-in, the deadline counted from the printed hold end). Late in
+hold-then-water-in, the deadline counted from the hold's own end). Late in
 the day a same-day deadline may read "by 11:59 PM tonight", and a minimum
 marked `advisory` may end by 9 PM to leave a 3-hour run. A hold that still
 leaves no deadline keeps the visit no claim, as before. (3) A hold's

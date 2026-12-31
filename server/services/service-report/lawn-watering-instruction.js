@@ -467,6 +467,8 @@ function applyWaterIn(out, { waterIns, runtime, plainWhenNoSetup, at, holdEnd, t
     : waterInDeadline(at, waterIns, Math.min(...waterIns.map((r) => finitePositive(r.water_in_by_hours, 24))), holdEnd, { timedEnd });
   if (!by) return null;
   out.minutes = detail.minutes;
+  const allZones = allZonesMinutes(detail.minutes, runtime);
+  if (allZones) out.allZonesMinutes = allZones;
   out.waterInInches = inches;
   out.waterInBy = by.toISOString();
   out.waterInByLabel = formatWhen(by, at);
@@ -608,11 +610,21 @@ function allZonesMinutes(minutes, runtime) {
   return finitePositive(runtime && runtime.zones, 0) * Math.max(finitePositive(measured, 0), finitePositive(spray, 0), finitePositive(rotor, 0));
 }
 
+// When a morning's run is done: one zone may start as late as 6 AM, and every
+// zone on file starts at 4 AM. The text's morning (lawn-watering-short-text.js) reads it too.
+function morningRunEndMs(day, instruction) {
+  const at = (time) => parseETDateTime(`${day}T${time}`).getTime();
+  return Math.max(
+    at(MORNING_LATEST_START) + runMinutes(instruction.minutes) * 60000,
+    at(MORNING_START) + finitePositive(instruction.allZonesMinutes, 0) * 60000,
+  );
+}
+
 // M. The hold as printed: it ends at the first 4 AM at or after its own end,
 // with no drying condition. When a water-in's run would not fit between that
 // morning and its deadline, the hold's own end stays; the drying condition
 // stays with it only when the clock time alone does not cover drying.
-function morningHold(hold, at, { short, long, out, runtime }) {
+function morningHold(hold, at, { short, long, out }) {
   if (!hold) return null;
   const end = hold.effectiveEnd;
   let day = end;
@@ -621,10 +633,7 @@ function morningHold(hold, at, { short, long, out, runtime }) {
     day = addETDays(end, 1);
     start = parseETDateTime(`${etDateString(day)}T${MORNING_START}`);
   }
-  const latestStart = parseETDateTime(`${etDateString(day)}T${MORNING_LATEST_START}`);
-  // One zone may start as late as 6 AM; every zone on file has to fit from 4 AM.
-  const runEnd = Math.max(latestStart.getTime() + runMinutes(out.minutes) * 60000, start.getTime() + allZonesMinutes(out.minutes, runtime) * 60000);
-  const fits = (!short || runEnd <= Date.parse(out.waterInBy))
+  const fits = (!short || morningRunEndMs(etDateString(day), out) <= Date.parse(out.waterInBy))
     && (!long || start.getTime() < long.by.getTime());
   // Rain counts from a recorded end only, never from the drying allowance.
   const ownEnd = hold.timedEnd && hold.timedEnd.getTime() === end.getTime() ? end : null;
@@ -886,7 +895,7 @@ function buildWateringInstruction({ rules, completedAt, runtime = null, plainWhe
   const long = longs.length ? longWaterIn(longs, at) : null;
   // A long water-in due inside the hold cannot be followed. Gate off: as before.
   if (labelFirst && longInsideHold(long, decided.hold)) return longClash(out, { list, resolved, holds, longs });
-  const hold = morningHold(decided.hold, at, { short, long, out, runtime });
+  const hold = morningHold(decided.hold, at, { short, long, out });
   Object.assign(out, yieldedField({ list, resolved, yielded, waterIns }));
   out.ruleSource = ruleSourceOf([...holds, ...waterIns, ...longs]);
   if (long && !short) applyLongOnly(out, long);
@@ -959,5 +968,5 @@ module.exports = {
   isValidMowHold,
   GENERIC_MINUTES_PER_QUARTER_INCH,
   LONG_WINDOW_HOURS,
-  _private: { ceilToHour, floorToHour, formatWhen, WEEKDAYS, minutesFor, runMinutes, deadlineAfter, buildMowHold, MORNING_START, MORNING_LATEST_START },
+  _private: { ceilToHour, floorToHour, formatWhen, WEEKDAYS, minutesFor, morningRunEndMs, deadlineAfter, buildMowHold, MORNING_START, MORNING_LATEST_START },
 };
