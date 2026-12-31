@@ -9,7 +9,7 @@ import useKeptRead from "../../hooks/useKeptRead";
 import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch } from "../../utils/admin-fetch";
-import { AllDone, promiseItem, RowList, useAgentChecks, when } from "./agents/AgentChecks";
+import { AllDone, planned, promiseItem, RowList, useAgentChecks, when } from "./agents/AgentChecks";
 import { AnswerCard, auditItem, fixItem, questionItem, useAgentBoard } from "./agents/AgentBoard";
 
 // A row with no card to open shows all of its words.
@@ -70,7 +70,7 @@ async function readRequests() {
   return waiting.map((item) => (item.card ? { ...item, card: { ...item.card, receivedAt } } : item));
 }
 
-const comingUp = (check) => ({ id: check.id, title: check.what, fact: when(check.due_at) });
+const comingUp = (check) => ({ id: check.id, title: check.what, fact: when(planned(check)) });
 const answeredItem = (check) => ({ id: check.id, title: check.what, fact: check.answer });
 const without = (id, key = "id") => (list) => list.filter((one) => one[key] !== id);
 

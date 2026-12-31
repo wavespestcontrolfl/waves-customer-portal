@@ -440,6 +440,7 @@
   {"endpoint":"/admin/rate-review/batches","blocked":[],"query":[]},
   {"endpoint":"/admin/rate-review/batches/:key","blocked":[],"query":[]},
   {"endpoint":"/admin/rate-review/batches/:key/rows/:rowId/letter-preview","blocked":[],"query":["forShare"]},
+  {"endpoint":"/admin/rebates","blocked":[],"query":[]},
   {"endpoint":"/admin/referrals/analytics","blocked":[],"query":["endDate","startDate"]},
   {"endpoint":"/admin/referrals/charts","blocked":[],"query":["period"]},
   {"endpoint":"/admin/referrals/inbound","blocked":[],"query":[]},
