@@ -247,14 +247,18 @@ describe('the model check for a person', () => {
     expect(dispatchWithFallback.mock.calls.at(-1)[1].text).toContain('He never got out of the truck');
   });
 
-  test('gate codes and card numbers never leave, from the new text or an earlier one', async () => {
+  test.each([
+    ['The gate code is 4821', ['My card is 4242 4242 4242 4242']],
+    ['4242 4242', ['My card is 4242 4242']],
+    ['My card is 4242-4242', ['4242.4242']],
+    ['4821', ['The gate code is']],
+    ['The gate code is\n4821', []],
+  ])('gate codes and card numbers never leave, in one text or split over two: %s', async (body, earlier) => {
     dispatchWithFallback.mockResolvedValue({ ok: true, json: { needs_person: false } });
-    await personCheck('The gate code is 4821', ['My card is 4242 4242 4242 4242']);
-    expect(dispatchWithFallback.mock.calls.at(-1)[1].text).not.toMatch(/4821|4242 4242/);
-    await personCheck('4242 4242', ['My card is 4242 4242', 'Good morning']);
+    await personCheck(body, [...earlier, 'You get 1 star']);
     const sent = dispatchWithFallback.mock.calls.at(-1)[1].text;
-    expect(sent).not.toMatch(/4242 4242/);
-    expect(sent).toContain('Good morning');
+    expect(sent).not.toMatch(/4821|42/);
+    expect(sent).toContain('You get 1 star');
   });
 
   test('a thrown error holds it', async () => {

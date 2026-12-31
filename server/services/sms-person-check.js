@@ -41,16 +41,13 @@ const SCHEMA = {
 /** 'yes', 'no' or 'unknown'. @param {string[]} earlier the customer's other recent texts, newest first */
 async function personCheck(body, earlier = []) {
   try {
-    // Gate codes, card numbers and the like stay here. Before the cut, and oldest first, so a number split over two texts is caught.
+    // This question never needs a number, so none leaves: no card or gate code can slip through, split over texts or not. A lone digit ("1 star") stays.
     const { redactAccessCodes } = require('./context-aggregator');
-    const { scrubSegments } = require('../utils/pan-scrub');
-    const inOrder = [...earlier.slice(0, 5)].reverse().concat(body);
-    const [newest, ...before] = scrubSegments(inOrder.map((text) => ({ text: String(text || '') }))).segments
-      .map(({ text }) => redactAccessCodes(text)).reverse();
+    const clean = (text, max) => redactAccessCodes(String(text || '')).replace(/\d(?:[^a-z]*\d)+/gi, '#').slice(0, max);
     const response = await require('./llm/call').dispatchWithFallback(TEXT_POLICIES.reviewPraiseClassifier, {
       laneId: 'sms_person_check',
       system: SYSTEM,
-      text: JSON.stringify({ new_text: newest.slice(0, 1600), earlier_texts: before.map((text) => text.slice(0, 600)) }),
+      text: JSON.stringify({ new_text: clean(body, 1600), earlier_texts: earlier.slice(0, 5).map((text) => clean(text, 600)) }),
       jsonMode: true,
       jsonSchema: SCHEMA,
       maxTokens: 120,
