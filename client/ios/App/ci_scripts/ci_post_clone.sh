@@ -23,7 +23,7 @@ set -euo pipefail
 
 # The version this repository ships next. Raise it when App Review approves
 # this one; App Store Connect refuses an upload to a closed version.
-DEFAULT_MARKETING_VERSION="1.10"
+DEFAULT_MARKETING_VERSION="1.11"
 # Waves Pest Control LLC. Public: the same id is in ios/WavesPay.
 DEFAULT_TEAM_ID="BMNXJ4Q89M"
 
@@ -66,6 +66,10 @@ pod --version
 
 export WAVES_IOS_MARKETING_VERSION="${WAVES_IOS_MARKETING_VERSION:-$DEFAULT_MARKETING_VERSION}"
 export WAVES_IOS_TEAM_ID="${WAVES_IOS_TEAM_ID:-$DEFAULT_TEAM_ID}"
+# Every cloud build carries the Lock Screen visit card and the alert receipts,
+# so a release cannot lose one to a missing workflow setting. "0" leaves one out.
+export WAVES_IOS_VISIT_CARD="${WAVES_IOS_VISIT_CARD:-1}"
+export WAVES_IOS_ALERT_RECEIPT="${WAVES_IOS_ALERT_RECEIPT:-1}"
 
 bash scripts/mobile/bootstrap-ios.sh
 
