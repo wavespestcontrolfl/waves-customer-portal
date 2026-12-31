@@ -11,6 +11,7 @@ const {
   botRelayAniForHold,
   persistAiCallerRelayStamp,
   hasDistinctSecondaryContactPhone,
+  partnerNamedClient,
 } = require('../services/call-ai-caller');
 const {
   computeDeterministicTriageFlags,
@@ -496,5 +497,55 @@ describe('Triage flags and estimate auto-send guards', () => {
     expect(pickDueStep(baseLead, [], now)).toBe(1);
     expect(pickDueStep({ ...baseLead, extracted_data: { ai_caller_relay: true } }, [], now)).toBeNull();
     expect(pickDueStep({ ...baseLead, extracted_data: JSON.stringify({ ai_caller_relay: true }) }, [], now)).toBeNull();
+  });
+
+  describe('a call from a referral partner', () => {
+    const referralPartner = { contact_name: 'Jordan Example', business_name: 'Example Plumbing', phone_e164: '+12395550141', active: true };
+    const call = { direction: 'inbound', from_phone: '+12395550141' };
+    const client = { first_name: 'Casey', last_name: 'Rivera', phone: '+12395550142' };
+    const homeowner = (over) => detectAiCallerRelay({ referralPartner, call, ...over }).homeowner;
+
+    test('the client is the other person on the call, never the partner by number or by name', () => {
+      const himself = [{ first_name: 'Gordon', phone: '+12395550141' }, { first_name: 'Jordan' }, { first_name: 'Jordan', last_name: 'Example' }];
+      expect(homeowner({ secondaryContacts: [...himself, client] })).toMatchObject({ full_name: 'Casey Rivera', phone: '+12395550142' });
+      expect(homeowner({ secondaryContacts: himself })).toBeNull();
+    });
+
+    test('the client keeps the number only one extraction heard', () => {
+      const { phone, ...nameOnly } = client;
+      expect(homeowner({ v2Extraction: { secondary_contacts: [nameOnly] }, secondaryContacts: [client] })).toMatchObject({ first_name: 'Casey', phone });
+      expect(homeowner({ v2Extraction: { secondary_contacts: [{ phone }] }, secondaryContacts: [client] })).toMatchObject({ full_name: 'Casey Rivera', phone });
+      expect(homeowner({ phone, extracted: { first_name: 'Casey', last_name: 'Rivera' }, secondaryContacts: [nameOnly] })).toMatchObject({ full_name: 'Casey Rivera', phone });
+      expect(homeowner({ phone: '+12395550148', extracted: { first_name: 'Casey', last_name: 'Rivera' }, secondaryContacts: [client] })).toBeNull();
+    });
+
+    test('a first name in one place and the whole contact in the other are one client; two people are not', () => {
+      const whole = { first_name: 'Casey', last_name: 'Rivera', phone_e164: client.phone };
+      expect(homeowner({ v2Extraction: { secondary_contact: { first_name: 'Casey' }, secondary_contacts: [whole] } })).toMatchObject({ full_name: 'Casey Rivera', phone: client.phone });
+      expect(homeowner({ v2Extraction: { secondary_contact: whole, secondary_contacts: [{ first_name: 'Casey' }] } })).toMatchObject({ full_name: 'Casey Rivera', phone: client.phone });
+      expect(homeowner({ v2Extraction: { secondary_contact: { first_name: 'Dana' }, secondary_contacts: [whole] } })).toBeNull();
+    });
+
+    test('a seller named to let us in is not the client, whichever extraction says so', () => {
+      const seller = { ...client, role: 'home_seller' };
+      expect(homeowner({ secondaryContacts: [seller] })).toBeNull();
+      expect(homeowner({ secondaryContacts: [client], v2Extraction: { secondary_contacts: [{ first_name: 'Casey', last_name: 'Rivera', phone_e164: client.phone, role: 'home_seller' }] } })).toBeNull();
+      expect(homeowner({ phone: seller.phone, extracted: { first_name: seller.first_name, last_name: seller.last_name }, secondaryContacts: [seller] })).toBeNull();
+    });
+
+    test('a client written down as the caller counts only on another number, with another name and no business', () => {
+      const asCaller = (over = {}) => homeowner({ extracted: client, phone: client.phone, ...over });
+      expect(asCaller()).toMatchObject({ full_name: 'Casey Rivera', phone: '+12395550142' });
+      expect(asCaller({ phone: call.from_phone })).toBeNull();
+      expect(asCaller({ extracted: { ...client, first_name: 'Jordan', last_name: null } })).toBeNull();
+      expect(asCaller({ v2Extraction: { caller: { organization_name: 'Example Plumbing' } } })).toBeNull();
+    });
+
+    test('his own number is one to call back, and a visit or bill on file is still not a new lead', () => {
+      const relay = detectAiCallerRelay({ referralPartner, call, secondaryContacts: [client] });
+      expect(botRelayAniForHold(call, relay)).toBeNull();
+      expect(partnerNamedClient(relay, { call_type: 'other' })).toBe(true);
+      expect(partnerNamedClient(relay, { call_type: 'billing' })).toBe(false);
+    });
   });
 });

@@ -96,6 +96,7 @@ describe('PR 2/2 — Estimator AI-relay draft projection & YELLOW review', () =>
       lead: { first_name: 'Stale', last_name: 'Lead', email: 'stale@example.com' },
     };
     expect(resolveDraftCustomerName({ customer_name: 'Gemini' }, unnamedRelay)).toBe('AI assistant call (see transcript)');
+    expect(resolveDraftCustomerName({}, { ...unnamedRelay, aiCallerRelay: { detected: true, assistant: 'referral_partner', homeowner: null } })).toBe('Referral partner call (see transcript)');
     expect(resolveDraftCustomerEmail(unnamedRelay)).toBeNull();
     expect(resolveDraftCustomerId(unnamedRelay)).toBeNull();
   });

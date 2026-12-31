@@ -179,8 +179,8 @@ function CallSource({ call, technician }) {
   );
 }
 
-// A caller nobody knows can become a lead, from an admin login.
-const canCreateLead = (call, technician) => !technician && !call.first_name && !call.customer_id && Boolean(getCallBackTarget(call));
+// A caller nobody knows can become a lead, from an admin login. A referral partner is known, and is not the client.
+const canCreateLead = (call, technician) => !technician && !call.first_name && !call.customer_id && !call.partner_name && Boolean(getCallBackTarget(call));
 
 // 'blocked' is amber, not alert red: nothing broke, but nothing ran either —
 // the operator has to hit Reprocess. alert-fg stays reserved for a genuine
@@ -388,6 +388,7 @@ function getCallDisplayName(call) {
     : "";
 
   if (linkedName) return linkedName;
+  if (call.partner_name) return call.partner_name; // the name on file, not the one heard on the call
   if (extractedName) return extractedName;
   return formatPhone(call.direction === "outbound"
     ? call.to_phone || call.from_phone || "Unknown"
