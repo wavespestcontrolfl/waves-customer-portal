@@ -283,7 +283,6 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
   const effectiveDays =
     days === "custom" ? Number.parseInt(customDays, 10) || 0 : days;
   const valid = effectiveDays >= 1 && effectiveDays <= 180;
-  const hasPhone = !!estimate.customerPhone;
 
   const handleExtend = async () => {
     if (inFlightRef.current || !valid) return;
@@ -298,7 +297,7 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
           body: JSON.stringify({ days: effectiveDays, silent }),
         },
       );
-      onExtended?.(result);
+      onExtended?.({ ...result, silent });
     } catch (err) {
       setActionError("Could not extend the estimate: " + err.message);
     } finally {
@@ -384,7 +383,7 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
           </div>
         )}{" "}
         <SwitchRow
-            label={`Skip the customer SMS (just extend silently; Waves voice text is sent by default${hasPhone ? "" : "; no phone on file so this would be skipped anyway"}).`}
+            label="Skip the text and email to the customer"
             checked={silent}
             onChange={setSilent}
           />{" "}
@@ -397,9 +396,9 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
         >
           {sending
             ? "Extending…"
-            : silent || !hasPhone
+            : silent
               ? `Extend +${effectiveDays}d`
-              : `Extend +${effectiveDays}d & text`}
+              : `Extend +${effectiveDays}d & send`}
         </Button>
       </EstimateActionFooter>
     </Dialog>

@@ -1,4 +1,8 @@
 jest.mock('../models/db', () => jest.fn());
+// Taking a turn before the text goes is proven on PostgreSQL (tech-estimate-actions-postgres.test.js).
+jest.mock('../services/tech-estimate-actions', () => ({
+  ...jest.requireActual('../services/tech-estimate-actions'), estimateAccess: (_req, _res, next) => next(), sendInTurn: jest.fn(async (_req, _estimate, send) => send({})),
+}));
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, res, next) => next(),
   requireTechOrAdmin: (req, res, next) => next(),
