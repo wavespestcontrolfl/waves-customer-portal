@@ -526,7 +526,6 @@
   {"method":"POST","endpoint":"/admin/inventory/approvals/:id/approve","fields":[]},
   {"method":"POST","endpoint":"/admin/inventory/approvals/:id/reject","fields":["notes"]},
   {"method":"POST","endpoint":"/admin/inventory/approvals/bulk","fields":["action","ids"]},
-  {"method":"PUT","endpoint":"/admin/inventory/auto-order-policy","fields":["approvedItems","enabled","expectedRevision","maxMonthlyCents","maxPerOrderCents"]},
   {"method":"POST","endpoint":"/admin/inventory/item-asks","fields":[]},
   {"method":"PUT","endpoint":"/admin/inventory/item-asks/:id","fields":[]},
   {"method":"POST","endpoint":"/admin/inventory/item-asks/:id/action","fields":[]},

@@ -2279,17 +2279,15 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // NIGHTLY 3:55AM ET — Property-enrichment backfill: up to
-  // PROPERTY_BACKFILL_BATCH (default 20) existing NULL customer_properties
-  // rows of real customers get the full property lookup + COALESCE
-  // fill-only patch (lat/lng/property_type), upcoming-visit rows first.
-  // Inert unless GATE_PROPERTY_ENRICH_BACKFILL is set (checked inside the
-  // sweep — single source of truth; independent of the per-call
-  // GATE_CALL_PROPERTY_LOOKUP lane). Real nightly LLM spend — the batch
-  // cap is the budget. runExclusive: a deploy overlap must not double-buy
-  // the same batch. Re-run when a deploy kills it mid-run: the retry gets
-  // only the part of the batch the killed run left, and the attempt cooldown
-  // shields rows the killed run already tried.
+  // NIGHTLY 3:55AM ET — Property lookup recovery: call-created
+  // customer_properties rows whose lookup a crash or deploy dropped get it
+  // again, up to PROPERTY_BACKFILL_BATCH (default 20), upcoming-visit rows
+  // first. Inert unless GATE_CALL_PROPERTY_LOOKUP is set (checked inside the
+  // sweep). Real LLM spend — the batch cap is the budget. The paid fill-in of
+  // every other empty row was retired (owner 2026-12-30). runExclusive: a
+  // deploy overlap must not double-buy the same batch. Re-run when a deploy
+  // kills it mid-run: the retry gets only the part of the batch the killed
+  // run left, and the attempt cooldown shields rows it already tried.
   // =========================================================================
   const runPropertyEnrichBackfill = async ({ afterKill = false } = {}) => {
     try {
@@ -2298,10 +2296,10 @@ function initScheduledJobs() {
         return afterKill ? lookup.sweepUnenrichedPropertiesAfterKill() : lookup.sweepUnenrichedProperties();
       });
       if (res && !res.skipped) {
-        logger.info(`Property-enrich ${res.mode === 'call_time_recovery' ? 'call-time recovery' : 'backfill'}: ${res.enriched}/${res.processed} enriched (${res.cooledDown} cooled, ${res.parked} parked, ${res.failed} failed)`);
+        logger.info(`Property lookup recovery: ${res.enriched}/${res.processed} enriched (${res.cooledDown} cooled, ${res.parked} parked, ${res.failed} failed)`);
       }
     } catch (err) {
-      logger.error(`Property-enrich backfill failed: ${err.message}`);
+      logger.error(`Property lookup recovery failed: ${err.message}`);
     }
   };
   cron.schedule('55 3 * * *', () => runPropertyEnrichBackfill(), { timezone: 'America/New_York' });

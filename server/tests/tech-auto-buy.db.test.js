@@ -52,7 +52,7 @@ const SKIP = !process.env.DATABASE_URL;
   });
   const run = (place, env = GATES) => dispatchCartOrders({
     conn: mockTrx, env, notify: async () => ({ id: randomUUID() }), onlyAdapters: ['siteone'],
-    registry: { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, packagedQuantity: true, preSubmitTotal: 'vendor', place } },
+    registry: { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, place } },
   });
   // The tap, the store's total, and the decision about it.
   const tapped = async (totalCents = 6420, price = 60) => {
@@ -237,7 +237,7 @@ const SKIP = !process.env.DATABASE_URL;
     await settleTechBuys({ now: late });
     expect((await row(id)).metadata.cart).toMatchObject({ state: 'approved', at });
     const place = store(6420);
-    expect(await dispatchCartOrders({ conn: mockTrx, env: GATES, notify: async () => ({ id: randomUUID() }), onlyAdapters: ['siteone'], clock: () => new Date(new Date(at).getTime() + 2.1 * HOUR), registry: { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, packagedQuantity: true, preSubmitTotal: 'vendor', place } } })).toMatchObject([{ status: 'returned', reason: 'approval_expired' }]);
+    expect(await dispatchCartOrders({ conn: mockTrx, env: GATES, notify: async () => ({ id: randomUUID() }), onlyAdapters: ['siteone'], clock: () => new Date(new Date(at).getTime() + 2.1 * HOUR), registry: { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, place } } })).toMatchObject([{ status: 'returned', reason: 'approval_expired' }]);
     expect(place).not.toHaveBeenCalled();
   });
 
@@ -395,7 +395,7 @@ const SKIP = !process.env.DATABASE_URL;
     await settleTechBuys({ now: new Date(Date.now() + 2 * HOUR + 60000) });
     const asked = await put('C-3');
     await tap(asked);
-    await answerQuotes(mockTrx, 0, { env: GATES, adapter: { packagedQuantity: true, quoteOrder: async () => { throw Object.assign(new Error('stopped'), { refuse: 'by_request' }); } } });
+    await answerQuotes(mockTrx, 0, { env: GATES, adapter: { quoteOrder: async () => { throw Object.assign(new Error('stopped'), { refuse: 'by_request' }); } } });
     await settleTechBuys();
     expect(await Promise.all([test, silent, asked].map(async (id) => { const { cart } = (await row(id)).metadata; return [cart.why, cart.auto]; }))).toEqual([['switch_changed', undefined], ['approval_expired', undefined], ['by_request', undefined]]);
     expect(await alerts('tech-cart:')).toHaveLength(2);

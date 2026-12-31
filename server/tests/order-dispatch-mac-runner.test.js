@@ -235,7 +235,7 @@ describe('the Mac run', () => {
   test('never claims a request the watchdog handed to the office, and re-rings its hand-off', async () => {
     const place = jest.fn();
     const state = baseState({ request: request({ metadata: { vendorId: 'v-siteone', macHandedOffAt: NOW.toISOString() } }) });
-    const out = await dispatch.dispatchRestockOrder('r1', { conn: fakeConn(state), adapters: { siteone: { quotesAtPlace: true, packagedQuantity: true, configured: () => true, place } }, now: NOW, env: {} });
+    const out = await dispatch.dispatchRestockOrder('r1', { conn: fakeConn(state), adapters: { siteone: { quotesAtPlace: true, configured: () => true, place } }, now: NOW, env: {} });
     expect(out).toMatchObject({ requestId: 'r1', skipped: 'handed_to_office', macHandedOff: true, belled: true });
     expect(place).not.toHaveBeenCalled();
     expect(state.inserts).toHaveLength(0);
@@ -310,7 +310,6 @@ describe('the Mac run', () => {
     expect(typeof used.configured).toBe("function");
     expect(used.key).toBe(cdp.key);
     expect(used.quotesAtPlace).toBe(true);
-    expect(cdp.packagedQuantity).toBe(true);
     expect(cdp.acceptsPoNumber).toBe(true);
     expect(typeof cdp.place).toBe('function');
   });

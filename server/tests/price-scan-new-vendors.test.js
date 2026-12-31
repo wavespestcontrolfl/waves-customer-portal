@@ -235,6 +235,26 @@ describe('Shopify additions: Golf Course Lawn Store + Gemplers', () => {
   });
 });
 
+describe('Shopify additions: A to Z Lawn Supply + Pest Control Superstore', () => {
+  const { up } = require('../models/migrations/20261231140000_two_more_price_stores');
+
+  test('both seeded stores are read by the Shopify reader', async () => {
+    const seeded = [];
+    const query = { insert: (rows) => { seeded.push(...rows); return query; }, onConflict: () => query, ignore: async () => {} };
+    await up(Object.assign(() => query, { schema: { hasTable: async () => true } }));
+    expect(seeded.map((store) => [store.website, store.price_scraping_enabled, shopify.baseOrigin(store)])).toEqual([
+      ['https://www.atozlawnsupply.com', true, 'https://www.atozlawnsupply.com'],
+      ['https://pestcontrolsuperstore.com', true, 'https://pestcontrolsuperstore.com'],
+    ]);
+  });
+
+  test('shipping: free to the 48 states, or an estimate where the store names no price', () => {
+    expect(shippingFor({ vendorHost: 'www.atozlawnsupply.com', price: 20, quantity: '5 lb' })).toMatchObject({ amount: 0, basis: 'free' });
+    expect(shippingFor({ vendorHost: 'pestcontrolsuperstore.com', price: 20, quantity: '5 lb' })).toMatchObject({ basis: 'estimated' });
+    expect(shippingFor({ vendorHost: 'pestcontrolsuperstore.com', price: 20, quantity: '5 lb' }).amount).toBeGreaterThan(0);
+  });
+});
+
 describe('search wait covers every configured link selector', () => {
   function fakePage({ waitFails = true } = {}) {
     const calls = { wait: [] };
