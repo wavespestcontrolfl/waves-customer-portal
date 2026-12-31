@@ -114,7 +114,9 @@ async function keep(trx, actionId, undo) {
 /** Files the repeat with the nightly sweep's own locked write, if it is still one. The sweep never files that lead again. */
 async function fileRepeat(leadId, actionId) {
   const repeat = await repeatOf(leadId);
-  return repeat ? sweep.fileRepeat(db, { ...repeat, by: 'Intelligence Bar', also: (trx, move) => keep(trx, actionId, { was: 'new', now: 'duplicate', move }) }) : { filed: false };
+  if (!repeat) return { filed: false };
+  const { filed } = await sweep.fileRepeat(db, { ...repeat, by: 'Intelligence Bar', also: (trx, move) => keep(trx, actionId, { was: 'new', now: 'duplicate', move }) });
+  return { filed, lead: repeat.lead };
 }
 
 const lastMove = (conn, leadId) => conn('lead_activities').where({ lead_id: leadId, activity_type: 'status_change' }).max('id as id').first();

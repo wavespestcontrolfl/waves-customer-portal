@@ -191,7 +191,7 @@ async function executeLeadsTool(toolName, input, actionContext = {}) {
       case 'get_source_performance': return await getSourcePerformance(input.days || 30);
       case 'get_lost_analysis': return await getLostAnalysis(input.days || 90);
       case 'get_response_times': return await getResponseTimes(input.days || 30);
-      case 'update_lead_status': return await updateLeadStatus(input, actionContext.operationId);
+      case 'update_lead_status': return await (input._proof?.repeats ? fileProvenRepeat : updateLeadStatus)(input, actionContext.operationId);
       case 'bulk_update_leads': return await bulkUpdateLeads(input);
       case 'update_lead_contact': return await updateLeadContact(input);
       default: return { error: `Unknown leads tool: ${toolName}` };
@@ -500,8 +500,8 @@ async function resolveLeadForUpdate({ lead_id, lead_name }) {
 
 
 // A repeat no one tapped (claude-done.js) is filed the way the nightly sweep files it: both leads locked and read again.
-async function fileProvenRepeat(lead, operationId) {
-  const { filed } = await ClaudeDone.fileRepeat(lead.id, operationId);
+async function fileProvenRepeat({ lead_id: id }, operationId) {
+  const { filed, lead } = await ClaudeDone.fileRepeat(id, operationId);
   return filed ? { success: true, lead: `${lead.first_name} ${lead.last_name || ''}`.trim(), old_status: 'new', new_status: 'duplicate', lost_reason: null }
     : { error: 'Lead changed while the update was being applied. Re-check the lead and rebuild the confirmation card.', code: 'lead_changed', preview_changed: true };
 }
@@ -525,8 +525,6 @@ async function updateLeadStatus(input, operationId) {
       preview_changed: true,
     };
   }
-
-  if (input._proof?.repeats) return fileProvenRepeat(lead, operationId);
 
   const oldStatus = lead.status;
   const updates = { status: new_status, updated_at: new Date() };
