@@ -115,9 +115,9 @@ async function visitState(id) {
 
 /** Holds the text of an alert that a proven phone's provider took. A repeat of the same alert changes nothing. */
 async function arm(input, providerMessageId) {
-  const wait = WAIT_MINUTES[typeOf(input)];
   const notificationId = /^push:([0-9a-f-]{36})$/.exec(String(providerMessageId || ''))?.[1];
-  if (!wait || !notificationId || !appBackupTextsLive()) return;
+  const wait = notificationId && WAIT_MINUTES[typeOf(input)];
+  if (!wait || !appBackupTextsLive()) return;
   try {
     const bell = await db('notifications').where({ id: notificationId }).first('metadata');
     if (bell?.metadata?.pushConfirms !== true) return;

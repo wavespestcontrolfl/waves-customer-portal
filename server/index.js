@@ -1973,10 +1973,9 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
         stagedSweepRunning = true;
         try {
           await require('./services/staged-service-completion').sweepDueStagedCompletions();
-          // Then the linked jobs and the finish texts whose last job just closed, with their gates off too: none strands.
+          // Then the linked jobs and the finish texts whose last job just closed, with their gates off too: none strands. Last, alerts no phone confirmed.
           // A failure of one does not keep the next back.
-          await require('./services/linked-day-release').releaseDueGroups().finally(() => require('./services/stop-text-hold').releaseDue())
-            .finally(() => require('./services/messaging/app-backup-text').releaseDue()); // alerts no phone confirmed
+          await require('./services/linked-day-release').releaseDueGroups().finally(() => require('./services/stop-text-hold').releaseDue()).finally(() => require('./services/messaging/app-backup-text').releaseDue());
         } catch (err) {
           logger.error(`[staged-complete] sweep failed: ${err.message}`);
         } finally {
