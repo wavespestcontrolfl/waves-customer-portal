@@ -37,6 +37,7 @@ const COUNTS = 'Rain and regular watering count.';
 const MORNING_PHRASE = 'morning starting at 4 AM';
 const MORNING_BEST = 'Early morning is the best time to water.';
 const MAX_WEEKDAY_OFFSET = 6;
+const TIGHT_START_MS = 2 * 60 * 60 * 1000; // 4 AM to the latest advertised start, 6 AM
 
 const ascii = (text) => text.replace(/’/g, "'").replace(/½/g, '1/2').replace(/¼/g, '1/4').replace(/¾/g, '3/4');
 const label = (value) => (typeof value === 'string' && value.trim() !== '' ? value : null);
@@ -211,7 +212,7 @@ function humanWhenPhrase(morningWindow, byLabel, includeOffDay, hold) {
     // No clock time right after "dry": it reads as when people may go back on the lawn.
     if (hold && (hold.dryOnly || hold.waitsForDry)) return includeOffDay ? `${day} morning (ok on an off day)` : `${day} morning`;
     // The hold sentence has just said "until Fri 4 AM".
-    if (hold && hold.until === `${day} 4 AM`) return includeOffDay ? 'that morning (ok on an off day)' : 'that morning';
+    if (hold && hold.until === `${day} 4 AM`) return `${hold.tight ? 'right away' : 'that morning'}${includeOffDay ? ' (ok on an off day)' : ''}`;
     return includeOffDay ? `${day} morning (start 4 AM, ok on an off day)` : `${day} morning (start 4 AM)`;
   }
   if (morningWindow) {
@@ -242,7 +243,9 @@ function parseHoldInfo(instruction) {
     return until === DRY_LABEL ? { dryOnly: true } : null;
   }
   const waitsForDry = typeof instruction.holdUntilPlanLabel === 'string' && instruction.holdUntilPlanLabel !== until;
-  return { dryOnly: false, until, waitsForDry };
+  // Every zone on file fits only from 4 AM sharp, not from 6 AM: the text says "right away".
+  const slackMs = Date.parse(instruction.waterInBy) - Date.parse(instruction.holdUntil) - (Number(instruction.allZonesMinutes) || 0) * 60000;
+  return { dryOnly: false, until, waitsForDry, tight: slackMs < TIGHT_START_MS };
 }
 
 function humanForecastLine(instruction, forecastLine) {

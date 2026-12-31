@@ -222,6 +222,19 @@ describe('GATE_LAWN_WATERING_RULE on the report payload', () => {
       expect(regenerated.reportV2.banner.lines[1]).toBe('Run each zone about 15 minutes.');
     });
 
+    test('the zone count on file sets the all-zones run time; a former home\'s count is never used', async () => {
+      process.env.GATE_LAWN_WATERING_RULE = 'true';
+      const build = async (extra) => {
+        const out = {};
+        await buildReportV1Data(serviceWith(WATER_IN), 'token-w1', makeKnex(fixtures([{ ...PREFS(['rotor'])[0], irrigation_zones: 4, ...extra }])), { wateringInstructionOut: out });
+        return out.instruction;
+      };
+      expect((await build({})).allZonesMinutes).toBe(160);
+      const moved = await build({ irrigation_home_changed_at: '2026-09-01T12:00:00Z', irrigation_confirmed_fields: ['irrigation_system_type'] });
+      expect(moved.minutes.rotor).toBe(40);
+      expect(moved).not.toHaveProperty('allZonesMinutes');
+    });
+
     test('gate rollback then back on: the preserved snapshot replays, not a regenerated instruction', async () => {
       const service = serviceWith(WATER_IN);
       const out = {};

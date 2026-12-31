@@ -703,6 +703,12 @@ describe('a hold starts watering again at 4 AM (owner 2026-12-30: "it shouldn\'t
     expect(r.lines[0]).toBe('Skip your turf watering until 5 PM tonight, and not before today’s treatment has dried.');
   });
 
+  test('a visit closed at 1 AM with a same-day water-in keeps the drying condition', () => {
+    const r = at('2026-09-30T05:00:00Z', [{ mode: 'hold', hold_until: 'dry', hold_hours: 2, source: 'label' }, { mode: 'water_in', water_in_inches: 0.25, water_in_by_hours: 24, water_in_same_day: true, source: 'label' }]);
+    expect(r.state).toBe('hold_then_water_in');
+    expect(r.lines[0]).toMatch(/not before today’s treatment has dried\.$/);
+  });
+
   test('a same-day water-in cannot wait for the morning: it still follows drying', () => {
     const r = at('2026-09-30T14:10:00Z', [{ mode: 'hold', hold_until: 'dry', source: 'label' }, { mode: 'water_in', water_in_inches: 0.25, water_in_by_hours: 24, water_in_same_day: true, source: 'label' }]);
     expect(r.lines[0]).toBe('Skip your turf watering until today’s treatment has dried.');

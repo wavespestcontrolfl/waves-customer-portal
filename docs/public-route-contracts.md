@@ -4370,7 +4370,8 @@ percent, chosen by code with no model. Neither replaces or alters the instructio
 completion beside the instruction (`structured_notes.lawnWateringFreeze
 .wateringInstruction.forecast`, first writer wins with the rest of the freeze,
 replayed verbatim) asking the customer to check the rain by a CHECKPOINT six hours
-before the water-in deadline, so a full cycle still fits in the label window if the
+before the water-in deadline (earlier when every zone on file takes longer, never
+before a hold's printed end), so a full cycle still fits in the label window if the
 rain did not come ("About 0.4 inch of rain is forecast by Wed 8 AM. If at least ¼
 inch has fallen by then, it counts as watering in today's treatment. If it has not,
 run the watering above right away."). It exists only when completion to checkpoint

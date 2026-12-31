@@ -354,6 +354,9 @@ describe('humanWateringText (GATE_LAWN_WATERING_TEXT_VOICE)', () => {
     });
     expect(body).toBe(`Hey, it's Matt with Waves. ${KEEP_WATERED} Hold off watering until Sat 4 AM, then run about 1/4 inch that morning (ok on an off day).`);
     expect(countSegments(body).segmentCount).toBe(2);
+    // Three 80-minute rotor zones due at 8 AM fit only from 4 AM sharp.
+    const tight = humanWateringText({ ...held, waterInBy: '2026-12-05T13:00:00.000Z', waterInByLabel: 'Sat 8 AM', allZonesMinutes: 240 }, { morningWindow: 'Sat morning starting at 4 AM', techFirstName: 'Matt', reentryRule: 'watered_in_and_dry' });
+    expect(tight).toContain('Hold off watering until Sat 4 AM, then run about 1/4 inch right away (ok on an off day).');
   });
 
   test('spray-only hold and no-change render cleanly within 1 segment', () => {
