@@ -1,20 +1,23 @@
 /**
  * The service requests a technician reads and finishes for a customer on their route (owner 2026-12-30: "the same screens we do,
- * but for their clients"). Left with the office: one with card details, one staff typed in, one about a home the technician does
- * not visit, and a move, which holds the new address (its card on the Property tab says what a technician may know). The office's
+ * but for their clients"), the ones the visit's own "Customer asked" shows (visit-customer-asked.js): what the customer asked on
+ * the portal about a service or a visit. Left with the office: a call, a cancellation, billing, a move (it holds the new address),
+ * what staff typed in, one with card details, and one about a home the technician does not visit. The office's
  * notes and who it is assigned to never leave the office.
  */
 const db = require('../../models/db');
 const scope = require('../technician-visit-scope');
 const { isOfficeOnly } = require('../portal-inbox');
 const { customerCodeRedactor } = require('../customer-code-redactor');
-const { requestProperty, requestPropertyId } = require('../service-request-property');
+const { requestProperty } = require('../service-request-property');
+const { writtenByCustomer, RESCHEDULE_SOURCE } = require('../visit-customer-asked');
 const { OPEN_REQUEST_TERMINAL_STATUSES } = require('../estimate-add-service-request');
-const { homesVisited, lockVisitedHome } = require('./tech-customer-home');
+const { homesVisited, isAboutTheirs, lockVisitedHome } = require('./tech-customer-home');
 
 // Photos are read one request at a time, never with the list.
 const LISTED = ['id', 'customer_id', 'category', 'urgency', 'status', 'created_at', 'subject', 'description', 'location_on_property', 'metadata'];
-const open = (customerId) => db('service_requests').where({ customer_id: customerId }).whereNotIn('status', OPEN_REQUEST_TERMINAL_STATUSES);
+const open = (customerId) => db('service_requests').where({ customer_id: customerId }).whereNotIn('status', OPEN_REQUEST_TERMINAL_STATUSES)
+  .where((made) => made.where(writtenByCustomer).orWhere({ source: RESCHEDULE_SOURCE }));
 
 function requestForTechnician(row, hide) {
   const property = requestProperty(row.metadata);
@@ -31,12 +34,11 @@ const isLiveOnRoute = async (req, customerId) => await scope.technicianServicesC
 
 // Which of these a technician may see. One that names no home is theirs when they visit every home.
 async function theirs(req, customerId, rows) {
-  const [{ visited, every }, officeOnly] = await Promise.all([
+  const [homes, officeOnly] = await Promise.all([
     homesVisited(req, customerId),
     Promise.all(rows.map(({ id }) => isOfficeOnly('request', id))),
   ]);
-  const isTheirs = (home) => (home ? visited.some(({ id }) => id === home) : every);
-  return rows.filter((row, i) => !officeOnly[i] && row.category !== 'moving' && isTheirs(requestPropertyId(row.metadata)));
+  return rows.filter((row, i) => !officeOnly[i] && isAboutTheirs(homes, row.metadata));
 }
 
 // Open ones only. The page is cut after the office's own are taken out, so it is never empty while there is one to show.
@@ -57,6 +59,6 @@ async function requestOnRoute(req, id) {
 }
 
 // Inside a save: the customer, and the home the request is about, are still on their route, and stay so until it commits.
-const lockRequestHome = (trx, req, request) => lockVisitedHome(trx, req, request.customer_id, requestPropertyId(request.metadata));
+const lockRequestHome = (trx, req, request) => lockVisitedHome(trx, req, request.customer_id, request.metadata);
 
 module.exports = { requestsForTechnician, requestOnRoute, lockRequestHome };

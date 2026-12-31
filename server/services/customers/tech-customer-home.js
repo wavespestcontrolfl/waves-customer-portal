@@ -8,6 +8,9 @@ const scope = require('../technician-visit-scope');
 const linkage = require('../estimate-property-linkage');
 const { customerCodeRedactor } = require('../customer-code-redactor');
 const { resolveVisitPropertyScope, sameResolvedProperty } = require('../service-report/visit-property-scope');
+const { accountProvesSinglePremises } = require('../reservice-property-scope');
+const { requestPropertyId } = require('../service-request-property');
+const { storedAddressMatches } = require('../visit-customer-asked');
 
 const VISIT_COLUMNS = ['id', 'customer_id', 'technician_id', 'status', 'scheduled_date', 'property_id', 'source_estimate_id',
   'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip'].map((name) => `scheduled_services.${name}`);
@@ -68,21 +71,28 @@ async function homesOnRoute(req, customerId, homes, conn = db, options = {}) {
 }
 
 // The homes they visit, the main one by a visit too, and whether that is every one: what a request or a file is read by, which
-// can say more than the page. A visit that names no home is at the only one there is.
+// can say more than the page. A visit that names no home is at the main one. One home on file proves nothing by itself: another
+// can be known only from a visit's address, an estimate or the customer's own flag (reservice-property-scope.js).
 async function homesVisited(req, customerId, conn = db, options = {}) {
   const homes = await conn('customer_properties').where({ customer_id: customerId, active: true });
   const places = await visitPlaces(req, customerId, conn, options);
-  const only = homes.length === 1 && (!places.length || places.some((place) => !place.hasEvidence));
-  const visited = only ? homes : homes.filter((home) => isAt(home, places));
-  return { visited, every: visited.length === homes.length };
+  if (await accountProvesSinglePremises(conn, customerId)) return { visited: homes, every: true };
+  const unnamed = places.some((place) => !place.hasEvidence);
+  const visited = homes.filter((home) => (home.is_primary && unnamed) || isAt(home, places));
+  return { visited, every: homes.length > 1 && visited.length === homes.length };
 }
 
-// The same inside a save or a send, about one home or, with none named, all of them.
-async function lockVisitedHome(trx, req, customerId, propertyId = null) {
-  if (!await scope.lockOwnCustomer(trx, req, customerId)) return false;
-  const { visited, every } = await homesVisited(req, customerId, trx, { lock: true });
-  return propertyId ? visited.some((home) => home.id === propertyId) : every;
+// Whether something is theirs: about the home it names, still at the address it was filed for, or, with none named, about any of them.
+function isAboutTheirs({ visited, every }, metadata) {
+  const id = requestPropertyId(metadata);
+  if (!id) return every;
+  const home = visited.find((row) => row.id === id);
+  return Boolean(home) && storedAddressMatches({ metadata }, { key: linkage.normalizedStampedStreet(home.address_line1, home.address_line2, home.city, home.zip) });
 }
+
+// The same inside a save or a send.
+const lockVisitedHome = async (trx, req, customerId, metadata = null) => Boolean(await scope.lockOwnCustomer(trx, req, customerId))
+  && isAboutTheirs(await homesVisited(req, customerId, trx, { lock: true }), metadata);
 
 async function homesForTechnician(req, customerId, homes) {
   const hide = await customerCodeRedactor(db, customerId);
@@ -90,4 +100,4 @@ async function homesForTechnician(req, customerId, homes) {
     .map((home) => ({ ...Object.fromEntries(HOME_FIELDS.map((field) => [field, home[field]])), label: hide(home.label) }));
 }
 
-module.exports = { homeNoteForTechnician, writeHomeNote, homesForTechnician, homesOnRoute, homesVisited, lockVisitedHome };
+module.exports = { homeNoteForTechnician, writeHomeNote, homesForTechnician, homesOnRoute, homesVisited, isAboutTheirs, lockVisitedHome };
