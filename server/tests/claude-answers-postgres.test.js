@@ -162,6 +162,14 @@ suite('his answer starts Claude', () => {
     expect(Object.values((await checks()).starts)).toEqual(['missed']);
   });
 
+  test('answers that started nothing do not use up the starts', async () => {
+    const id = await question();
+    await db('claude_answer_starts').insert([...Array(7)].map((_, n) => ({ technician_id: owner, kind: 'check', about_id: id, said: `old-${n}`, refused: true })));
+    expect(await says(id)).toBe(200);
+    await settled(1);
+    expect(sent).toHaveLength(1);
+  });
+
   test('a key asked for with a mark that is not true or false is not made', async () => {
     expect((await send('POST', '/api/admin/claude-access/keys', staff(), { name: 'Odd', cardsOnly: 'true' })).status).toBe(400);
   });
@@ -199,6 +207,11 @@ suite('his answer starts Claude', () => {
     // The one that has it asks again after a lost reply; the other never gets it.
     expect([(await take(1)).data.go, (await take(2)).data.go]).toEqual(both.map(({ data }) => data.go));
     expect((await checks()).starts).toEqual({ [said]: 'working' });
+    // Another chat sees it is taken, until the one that has it has been silent for two hours.
+    const held = async () => (await use(full, 'list_checks')).data.ownerAnswered.map((check) => check.another_chat_has_it);
+    expect(await held()).toEqual([true]);
+    await db('claude_answer_starts').where({ id: start.id }).update({ claimed_at: db.raw("now() - interval '121 minutes'") });
+    expect([await held(), (await checks()).starts]).toEqual([[undefined], { [said]: 'stopped' }]);
     expect((await use(only, 'answer_check', { id, answer: 'Bars are first now.', needs_you: false, owner_answered_at: said })).data).toMatchObject({ saved: true });
   });
 

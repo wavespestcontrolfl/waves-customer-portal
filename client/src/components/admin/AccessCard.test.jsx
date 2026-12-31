@@ -26,7 +26,7 @@ beforeEach(() => {
     if (path === '/claude-access/keys') {
       const { name, cardsOnly } = JSON.parse(body);
       if (server.access.keys.some((key) => key.name === name)) return reply(409);
-      server.access = { ...server.access, keys: [...server.access.keys, { ...KEY, id: `k${server.access.keys.length + 1}`, name, cardsOnly }] };
+      server.access = { ...server.access, keys: [...server.access.keys, { ...KEY, id: `k${server.access.keys.length + 1}`, name, ...(server.old ? {} : { cardsOnly }) }] };
       return reply(200, { key: 'the-secret-key', access: server.access });
     }
     if (path.endsWith('/renew')) return reply(200, { key: 'the-renewed-key', access: server.access });
@@ -66,6 +66,26 @@ it('makes a key that can only ask, and says so on it', async () => {
   expect(server.sent).toEqual([['POST', '/claude-access/keys', { name: 'Answers', cardsOnly: true }]]);
   fireEvent.click(screen.getByRole('button', { name: /close/i }));
   expect(within(screen.getByRole('group', { name: 'Answers' })).getByText('Can only ask')).toBeVisible();
+});
+
+it('never shows the full key an older server makes when asked for one that can only ask', async () => {
+  server.old = true;
+  render(<AccessCard />);
+  fireEvent.change(await screen.findByLabelText('Key name'), { target: { value: 'Answers' } });
+  fireEvent.click(screen.getByRole('switch', { name: 'Can only ask' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+  expect(await screen.findByRole('alert')).toBeVisible();
+  expect(screen.queryByDisplayValue('the-secret-key')).toBeNull();
+});
+
+it('nor when it renews one', async () => {
+  server.access.keys = [{ ...KEY, cardsOnly: true }];
+  render(<AccessCard />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Renew' }));
+  server.access = { ...server.access, keys: [KEY] };
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Renew' }));
+  expect(await screen.findByRole('alert')).toBeVisible();
+  expect(screen.queryByDisplayValue('the-renewed-key')).toBeNull();
 });
 
 it('turns one area off and leaves the ones already off alone', async () => {

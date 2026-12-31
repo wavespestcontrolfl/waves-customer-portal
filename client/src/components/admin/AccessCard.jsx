@@ -149,15 +149,17 @@ function ClaudeAccess({ access, setAccess, ask }) {
     if (!asksFirst && !(await ask("Let Claude make changes without asking you? That includes charges, refunds, deletes and messages to customers.", { confirmLabel: "Allow" }))) return;
     await save({ asksFirst });
   };
-  const showKey = async (path, options) => {
+  // A server from before "Can only ask" answers with a full key: that one is never shown.
+  const showKey = async (path, options, { name, cardsOnly }) => {
     const made = await call(path, options);
     setAccess(made.access);
+    if (cardsOnly && !made.access.keys.find((key) => key.name === name)?.cardsOnly) throw new Error("not held to asking");
     setNewKey(made.key);
   };
-  const addKey = (name, cardsOnly) => run(() => showKey("/admin/claude-access/keys", { method: "POST", body: { name, cardsOnly } }));
-  const renewKey = async ({ id, name }) => {
+  const addKey = (name, cardsOnly) => run(() => showKey("/admin/claude-access/keys", { method: "POST", body: { name, cardsOnly } }, { name, cardsOnly }));
+  const renewKey = async ({ id, name, cardsOnly }) => {
     if (!(await ask(`Make a new key for ${name}? The one it uses now stops working. Your other keys keep working.`, { confirmLabel: "Renew" }))) return;
-    await run(() => showKey(`/admin/claude-access/keys/${id}/renew`, { method: "POST" }));
+    await run(() => showKey(`/admin/claude-access/keys/${id}/renew`, { method: "POST" }, { name, cardsOnly }));
   };
   const deleteKey = async ({ id, name }) => {
     if (!(await ask(`Delete the key for ${name}? It stops working right away.`, { confirmLabel: "Delete" }))) return;

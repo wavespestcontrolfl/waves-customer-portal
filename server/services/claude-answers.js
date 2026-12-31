@@ -17,8 +17,6 @@ const { mayAsk } = require('./claude-access');
 
 const MAX_FOR_ONE = 2;
 const MAX_AN_HOUR = 6;
-const PICKED_UP_MS = 15 * 60 * 1000;
-const SHOWS_MS = 14 * 86400 * 1000;
 const ME = /^[a-z0-9]{8,40}$/i;
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
@@ -27,12 +25,12 @@ function account() {
   return task && key ? { task, key } : null;
 }
 
-/** This answer's row, or null when it has one or there were enough. One at a time per owner, or two answers count the same place. */
+/** This answer's row, or null when it has one or there were enough. One that started nothing does not count. One at a time per owner, or two answers count the same place. */
 async function place(technicianId, row) {
   return db.transaction(async (trx) => {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`claude-answers:${technicianId}`]);
     const starts = trx('claude_answer_starts').where({ technician_id: technicianId });
-    const [{ one, hour }] = await starts.select(trx.raw('count(*) FILTER (WHERE about_id = ?)::int AS one', [row.about_id]), trx.raw("count(*) FILTER (WHERE asked_at > now() - interval '1 hour')::int AS hour"));
+    const [{ one, hour }] = await starts.select(trx.raw('count(*) FILTER (WHERE NOT refused AND about_id = ?)::int AS one', [row.about_id]), trx.raw("count(*) FILTER (WHERE NOT refused AND asked_at > now() - interval '1 hour')::int AS hour"));
     if (one >= MAX_FOR_ONE || hour >= MAX_AN_HOUR) return null;
     return (await trx('claude_answer_starts').insert({ technician_id: technicianId, ...row }).onConflict(['about_id', 'said']).ignore().returning('id'))[0] || null;
   });
@@ -54,13 +52,6 @@ async function wake(technicianId, row) {
   } catch (err) {
     logger.warn(`[claude-answers] not started: ${err.code || err.name}`);
   }
-}
-
-/** What became of each start, by which of his answers it is for. Worked out at each read, so nothing polls. */
-async function list(technicianId, now = new Date()) {
-  const rows = await db('claude_answer_starts').where({ technician_id: technicianId }).where('asked_at', '>', new Date(now.getTime() - SHOWS_MS)).select('said', 'refused', 'asked_at', 'claimed_at');
-  const stateOf = ({ refused, asked_at: at, claimed_at: claimed }) => (claimed ? 'working' : refused || now - at > PICKED_UP_MS ? 'missed' : 'starting');
-  return Object.fromEntries(rows.map((row) => [row.said, stateOf(row)]));
 }
 
 // Each locks what his words are on, so he or another chat cannot replace them before the start is taken.
@@ -107,4 +98,4 @@ const TOOLS = [
   },
 ];
 
-module.exports = { wake, list, TOOLS };
+module.exports = { wake, TOOLS };

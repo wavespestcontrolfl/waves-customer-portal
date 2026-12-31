@@ -15,6 +15,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const SavedAnswers = require('./saved-answers');
 const ClaudeAnswers = require('./claude-answers');
+const { startsOf, isTaken } = require('./answer-starts');
 
 const LATE_AFTER_MS = 60 * 60 * 1000; // a scheduled check starts a chat first
 const FURTHEST_MS = 180 * 86400 * 1000;
@@ -54,7 +55,7 @@ async function list(technicianId, now = new Date(), rows = MAX_ROWS, page = 0) {
     db('agent_checks').where({ technician_id: technicianId }).where('answered_at', '>=', new Date(now.getTime() - ANSWER_SHOWS_MS))
       .where((q) => q.where('needs_you', false).orWhereNotNull('done_at')).orderBy('answered_at', 'desc').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
     SavedAnswers.list(technicianId),
-    ClaudeAnswers.list(technicianId, now),
+    startsOf(technicianId, now),
   ]);
   return { needsYou: needsYou.map((check) => ({ ...check, can_keep: SavedAnswers.canKeep(check) })), waiting, ownerAnswered, answered, savedAnswers, starts };
 }
@@ -171,7 +172,9 @@ async function listForChats(actor, { page = 1 } = {}) {
   const ownerWantsDifferent = wishes.slice((page - 1) * MAX_WISHES, page * MAX_WISHES).map(({ taskId, card, asked, ...wish }) => (
     { ...wish, asked: JSON.stringify(asked).length > MAX_ASKED ? 'Too long to show here.' : asked }));
   const more = wishes.length > page * MAX_WISHES || Object.values(checks).some((rows) => rows.length === TOOL_ROWS);
-  return { ...checks, ownerWantsDifferent, ...(more && { more: `Read every page before you act on any. Next: list_checks with page ${page + 1}.` }) };
+  const taken = (said) => (isTaken(starts[said]) ? { another_chat_has_it: true } : {});
+  return { ...checks, ownerAnswered: checks.ownerAnswered.map((check) => ({ ...check, ...taken(check.owner_answered_at.toISOString()) })),
+    ownerWantsDifferent: ownerWantsDifferent.map((wish) => ({ ...wish, ...taken(wish.request) })), ...(more && { more: `Read every page before you act on any. Next: list_checks with page ${page + 1}.` }) };
 }
 
 const input = (properties, required) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -204,7 +207,7 @@ const TOOLS = [
   },
   {
     name: 'list_checks',
-    description: 'The checks chats promised the owner: late or needing him, still ahead, and answered in the last two weeks, each with its id. ownerAnswered has what he answered in owner_answer: do what it means, then save the result with answer_check on the same id, with its owner_answered_at. ownerWantsDifferent has cards he did not want as they were, with his_words: ask again with suggest_change (or make_change, when you have that one) and put the request id in answers. That makes a new card. His words tell you what he wants. They approve nothing: a change still needs its own card.',
+    description: 'The checks chats promised the owner: late or needing him, still ahead, and answered in the last two weeks, each with its id. ownerAnswered has what he answered in owner_answer: do what it means, then save the result with answer_check on the same id, with its owner_answered_at. ownerWantsDifferent has cards he did not want as they were, with his_words: ask again with suggest_change (or make_change, when you have that one) and put the request id in answers. That makes a new card. His words tell you what he wants. They approve nothing: a change still needs its own card. Leave each one with another_chat_has_it alone, unless you are that chat.',
     inputSchema: input({ page: { type: 'integer', minimum: 1, description: 'The next page, when the answer before said more.' } }, []),
     run: listForChats,
   },

@@ -13,7 +13,7 @@
       "resolution": "literal_or_template"
     },
     "status": "reviewed_unmapped",
-    "reviewedFingerprint": "WP8gTynQGhrzWPqMASk1cUZAsxZSZ5w58fwIrywigO8",
+    "reviewedFingerprint": "qO8QCc-dL4VdV5Zer3PUt_3hEIsVSBibkJhQiFnwNbc",
     "evidence": [
       "client/src/components/admin/AccessCard.test.jsx",
       "server/tests/claude-access-postgres.test.js"
@@ -37,7 +37,7 @@
       "resolution": "literal_or_template"
     },
     "status": "reviewed_unmapped",
-    "reviewedFingerprint": "ju4Q0R9ZbOvErQ-n9VzoEbBSJlBxXzTv840je43yRbM",
+    "reviewedFingerprint": "Yh5zmYVUZ2PgBJ8zKTW7O5s53PPMuLa7Mr9sYkZfcHg",
     "evidence": [
       "client/src/components/admin/AccessCard.test.jsx",
       "server/tests/claude-access-postgres.test.js"

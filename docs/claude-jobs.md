@@ -45,7 +45,7 @@ When Adam answers a chat's question under Agents, Waiting, or says what a card s
 
 - That chat holds a key that can only ask. It looks things up and makes cards. The server refuses it every change, with "Ask me first" on or off.
 - One start for each answer, two for one question, six an hour. Past that the answer waits for any chat, as before.
-- With no chat in 15 minutes the row says "Not picked up". Nothing is sent twice and no answer is lost: `list_checks` still gives it.
+- With no chat in 15 minutes the row says "Not picked up". Nothing is sent twice and no answer is lost: `list_checks` still gives it. A chat that took it and is silent for two hours shows "Not finished". Until then other chats see `another_chat_has_it` and leave it alone.
 
 ## Set-up, once
 
