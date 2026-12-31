@@ -90,10 +90,12 @@ async function sweep(now = new Date()) {
   const admins = await db('technicians').where({ role: 'admin', active: true }).orderBy('created_at').select('id', 'email');
   const owner = admins.find(({ email }) => isFullAccessEmail(email));
   if (!owner) return;
-  const due = await unstarted().whereNull('answer').where('run_at', '<=', now)
+  // Another login became the owner's: the unfinished runs are theirs now, or the old one's would never start and ring the wrong bell.
+  await db('agent_checks').whereNotNull('job').whereNull('answer').whereNull('done_at').whereNot({ technician_id: owner.id }).update({ technician_id: owner.id });
+  const due = await unstarted().where({ technician_id: owner.id }).whereNull('answer').where('run_at', '<=', now)
     .where((q) => q.whereNull('asked_at').orWhere('asked_at', '<=', new Date(now.getTime() - START_WAIT_MS))).select('*');
   for (const run of due) await moveOn(run, now);
-  const stuck = await db('agent_checks').whereNotNull('job').whereNotNull('claimed_at').whereNull('answer').where('due_at', '<=', now).select('*');
+  const stuck = await db('agent_checks').where({ technician_id: owner.id }).whereNotNull('job').whereNotNull('claimed_at').whereNull('answer').where('due_at', '<=', now).select('*');
   for (const run of stuck) await giveUp(run, NOT_FINISHED, now);
   for (const job of JOBS) await planNext(owner.id, job, now);
 }

@@ -351,6 +351,25 @@ suite('a change Claude asks for', () => {
       expect(await db('agent_checks').where({ id }).first()).toMatchObject({ answer: 'Nobody started it.' });
     });
 
+    test('Drop pressed on an old screen does not hide a job a session has since taken', async () => {
+      const id = await due();
+      await Jobs.sweep();
+      await take(asked[0]);
+      expect((await send('POST', `/api/admin/agents/checks/${id}/done`, staff())).status).toBe(404);
+      expect((await db('agent_checks').where({ id }).first()).done_at).toBeNull();
+      await use('answer_check', { id, answer: 'Done.', needs_you: true, start: asked[0].start });
+      expect((await send('POST', `/api/admin/agents/checks/${id}/done`, staff())).status).toBe(200);
+    });
+
+    test('runs planned under an earlier owner login move to the current one', async () => {
+      const id = await due();
+      const other = await db('technicians').whereNot({ id: owner }).first('id');
+      await db('agent_checks').where({ id }).update({ technician_id: other.id });
+      await Jobs.sweep();
+      expect(asked).toMatchObject([{ run: id }]);
+      expect((await db('agent_checks').where({ id }).first()).technician_id).toBe(owner);
+    });
+
     test('a run the owner dropped is never started', async () => {
       const id = await due();
       await db('agent_checks').where({ id }).update({ done_at: new Date() });
