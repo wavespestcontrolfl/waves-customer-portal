@@ -1,0 +1,12 @@
+# Technicians act on their own customers' estimates
+
+Owner 2026-12-30: the technician gets "the same screens we do, but for their clients".
+
+Each estimate on the technician's Estimates list has the office's row menu: follow up, extend, copy the link, mark won, lost with a
+reason, and delete a draft. The menu, its questions and its pop-ups are the office's own parts, moved to one shared file.
+
+- Only for a customer on their route, and only while they may make estimates. Any other row has no menu.
+- Mark won also needs "Can handle billing", because it turns the plan on. The admins get a bell. The question now says a new plan sends
+  its welcome email, for the office too.
+- An estimate for several homes and a commercial proposal stay with the office: either can reach a home or a payer off the route.
+- One follow-up text a minute for each estimate, whoever taps, so two taps never send two.

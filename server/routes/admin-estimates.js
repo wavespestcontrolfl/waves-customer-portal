@@ -7417,10 +7417,7 @@ router.patch('/:id', async (req, res, next) => {
       if (!locked || estimateEditVersion(locked) !== estimateEditVersion(estimate)) return 0;
       await assertNoRevisionDuringGroupSend(trx, locked);
       return updateQuery.transacting(trx).update(updates);
-    }) : await db.transaction(async (trx) => {
-      await techActions.fenceOwnEstimate(trx, req, estimate);
-      return updateQuery.transacting(trx).update(updates);
-    });
+    }) : await db.transaction((trx) => techActions.fenceOwnEstimate(trx, req, estimate).then(() => updateQuery.transacting(trx).update(updates)));
     if (!updatedCount) {
       return res.status(409).json({ error: 'Estimate changed while you were editing. Refresh and retry.' });
     }

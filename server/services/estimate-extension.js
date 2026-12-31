@@ -548,8 +548,7 @@ async function extendEstimate({
   // expires_at < newExpiry guard: never move an expiry backwards), (b)
   // resurrecting a row a concurrent accept/decline/archive just made
   // terminal (status + archived_at guards), or (c) reporting success over a
-  // concurrent sweep flip (status guard). Zero rows → 409, callers surface
-  // retry/failure.
+  // concurrent sweep flip (status guard). Zero rows → 409, callers say so.
   const strippedReturningIds = [];
   await db.transaction(async (trx) => {
     await beforeWrite?.(trx);
