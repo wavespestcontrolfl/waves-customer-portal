@@ -4217,7 +4217,7 @@ function AppNotificationSettings({ prefs, app, saving, onSave }) {
     <div style={{ marginTop: 8, borderBottom: `1px solid ${PORTAL_SHELL.border}` }}>
       {setup && <AppAlertSetupRow setup={setup} busy={prefs.pushEnabled === false ? saving : app.busy} />}
       {showMore && prefs.appBackupTexts && VISIT_APP_CHANNEL_KEYS.some((key) => prefs[key] === 'push') && (
-        <p style={{ margin: '6px 0 4px', fontSize: 16, lineHeight: 1.5, color: B.glassNavy }}>If an alert doesn’t reach your phone, we’ll text you.</p>
+        <p style={{ margin: '14px 0 4px', fontSize: 16, lineHeight: 1.5, color: B.glassNavy }}>If an alert doesn’t reach your phone, we’ll text you.</p>
       )}
       {showMore && <AppAlertMoreSettings prefs={prefs} app={app} saving={saving} onSave={onSave} />}
     </div>
