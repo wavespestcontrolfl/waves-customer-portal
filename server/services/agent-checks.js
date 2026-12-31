@@ -149,8 +149,9 @@ async function answer(actor, { id, answer: said, needs_you: needsYou, start, ask
     const [row] = await trx('agent_checks').where({ id, technician_id: actor.id })
       .where((q) => (saw ? q.where({ owner_answered_at: saw }).whereRaw(HE_ANSWERED) : q.whereRaw(`${HE_ANSWERED} IS NOT TRUE`)))
       .where((q) => q.whereNull('job').orWhere('claimed_by', String(start || '')).orWhereRaw(HE_REPLIED))
-      .update({ answer: words, needs_you: needsYou, answered_at: new Date(), done_at: null, owner_answer: null, owner_answered_at: null, ...question }).returning(FIELDS);
-    return { saved: row, before: row && await usesBefore(trx, actor, row) };
+      .update({ answer: words, needs_you: needsYou, answered_at: new Date(), done_at: null, owner_answer: null, owner_answered_at: null, ...question }).returning([...FIELDS, 'claimed_by']);
+    // Another chat that finishes a job after his reply has no start: a kept answer would shut it out, so he is asked.
+    return { saved: row, before: row && (!row.job || row.claimed_by === start) && await usesBefore(trx, actor, row) };
   });
   if (!saved) return { error: 'There is no check with that id that you can answer. Use list_checks: if he answered it, give his owner_answered_at too. A repeating job\'s run also needs the start that took it.', code: 'not_found' };
   // Loaded here: the bell reads this file to know what still waits.

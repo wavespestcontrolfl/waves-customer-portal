@@ -15,7 +15,7 @@ const { MAYBE_PAY } = require('./claude-done');
 const TOPIC = /^[a-z]+(?:-[a-z]+){1,6}$/;
 const MAX_TOPIC = 60;
 const DAYS = 90;
-const LOOKS = /(?:^|-)(?:charts?|graphs?|colors?|titles?|headings?|names?|wording|words|layouts?|styles?|formats?|fonts?|icons?|pictures?|columns?|length|tables?|summar(?:y|ies)|dashboards?|reports?|screens?|pages?)(?:-|$)/;
+const LOOKS = /(?:^|-)(?:charts?|graphs?|colors?|titles?|headings?|wording|layouts?|styles?|formats?|fonts?|icons?|columns?|length)(?:-|$)/;
 const ALWAYS_HIS = new RegExp(`[$%@]|\\d{4,}|\\b(?:${[
   'pay\\w*', 'paid', 'wage\\w*', 'salar\\w*', 'commission\\w*', 'bonus\\w*', 'tips?', 'hir(?:e|es|ed|ing)', 'fir(?:e|es|ed|ing)', 'raises?', 'dut(?:y|ies)', 'rewards?',
   'money', 'cash', 'cost\\w*', 'pric\\w*', 'spend\\w*', 'spent', 'buy\\w*', 'bought', 'order\\w*', 'purchas\\w*', 'charg\\w*', 'refund\\w*', 'debit\\w*', 'transfer\\w*', 'funds?', 'bank\\w*', 'cards?', 'credit\\w*', 'discount\\w*', 'free', 'fees?', 'bill\\w*', 'invoic\\w*', 'quot\\w*', 'estimat\\w*', 'dollars?', 'budget\\w*', 'subscri\\w*', 'upgrad\\w*',
@@ -26,7 +26,7 @@ const ALWAYS_HIS = new RegExp(`[$%@]|\\d{4,}|\\b(?:${[
   'publish\\w*', 'post(?:s|ed|ing)?', 'public\\w*', 'ads?', 'advert\\w*', 'reviews?', 'reviewed', 'websites?',
   'law\\w*', 'legal\\w*', 'licen[sc]\\w*', 'permits?', 'tax\\w*', 'insur\\w*', 'contracts?', 'sign\\w*',
   'safe\\w*', 'unsafe', 'danger\\w*', 'chemical\\w*', 'pesticid\\w*', 'products?', 'rates?', 'dos(?:e|es|age)', 'mix\\w*', 'labels?', 'spray\\w*', 'ounces?', 'oz', 'gallons?',
-  'who', 'whom', 'see', 'visib\\w*', 'shar\\w*', 'hid(?:e|den)', 'staff', 'admins?', 'team', 'technicians?', 'employees?',
+  'who', 'whom', 'see', 'visib\\w*', 'shar\\w*', 'hid(?:e|den)', 'staff', 'admins?', 'team', 'managers?', 'everyone', 'groups?', 'roles?', 'audience', 'views?', 'open\\w*', 'technicians?', 'employees?',
   'rules?', 'allow\\w*', 'always', 'never',
 ].join('|')})\\b`, 'i');
 

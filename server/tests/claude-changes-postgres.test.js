@@ -1451,8 +1451,12 @@ suite('a change Claude asks for', () => {
         expect(await kept()).toEqual([]);
       });
 
-      test('who can see something is his to say each time', async () => {
-        const { id } = await ask({ topic: 'dashboard-visibility', ask: 'Who can see this dashboard?', choices: ['All staff', 'Admins only'] });
+      test.each([
+        [{ topic: 'chart-visibility', ask: 'Who can see this chart?', choices: ['All staff', 'Admins only'] }],
+        [{ topic: 'report-audience', ask: 'Which one for this?', choices: ['The first', 'The second'] }],
+        [{ topic: 'chart-style', ask: 'Which group can view this chart?', choices: ['Managers only', 'Everyone'] }],
+      ])('who can see something is his to say each time: %j', async (more) => {
+        const { id } = await ask(more);
         expect((await shown(id)).can_keep).toBe(false);
       });
 
@@ -1465,6 +1469,17 @@ suite('a change Claude asks for', () => {
         expect(data.owner_answer).toBe('Bars');
         expect((await report({ owner_answered_at: data.owner_answered_at })).code).toBe('not_found');
         expect((await report({ owner_answered_at: data.owner_answered_at, start: '1-aaaaaaaa' })).data).toMatchObject({ saved: true });
+      });
+
+      test('a chat that finishes a job after his reply asks him again, so it is never shut out', async () => {
+        const { id } = await promise({ what: 'Which chart?' });
+        await db('agent_checks').where({ id }).update({ job: 'synthetic', run_at: new Date(), claimed_by: '1-aaaaaaaa', claimed_at: new Date() });
+        const question = { id, answer: 'Both fit.', needs_you: true, ask: 'Which chart goes first?', choices: ['Bars', 'Lines'], topic: 'first-chart' };
+        await use('answer_check', { ...question, start: '1-aaaaaaaa' });
+        await says(id, 'Bars');
+        const { owner_answered_at: at } = await db('agent_checks').where({ id }).first();
+        expect((await use('answer_check', { ...question, owner_answered_at: at.toISOString() })).data.owner_answer).toBeUndefined();
+        expect(await shown(id)).toBeTruthy();
       });
 
       test('Remove on an old screen leaves the answer he gave since', async () => {
