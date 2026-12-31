@@ -276,7 +276,7 @@ describe('humanWateringText (GATE_LAWN_WATERING_TEXT_VOICE)', () => {
       techFirstName: 'Matt Schwab',
       reentryRule: 'watered_in_and_dry',
     });
-    expect(body).toBe(`Hey, it's Matt with Waves. ${KEEP_WATERED} Run about 1/4 inch Fri morning (start at 4 AM, ok on an off day).`);
+    expect(body).toBe(`Hey, it's Matt with Waves. ${KEEP_WATERED} Run about 1/4 inch Fri morning (start 4 AM, ok on an off day).`);
     const seg = countSegments(body);
     expect(seg.encoding).toBe('GSM_7');
     expect(seg.segmentCount).toBeLessThanOrEqual(2);
@@ -288,7 +288,7 @@ describe('humanWateringText (GATE_LAWN_WATERING_TEXT_VOICE)', () => {
       { morningWindow: MORNING, techFirstName: 'Adam', reentryRule: 'watered_in_and_dry', petProfile: THREE_NAMED_DOGS },
     );
     expect(named).toBe(
-      "Hey, it's Adam with Waves. Keep people, Biscuit, Mochi, and Clover off the lawn until it's watered in and dry. Run Fri morning (start at 4 AM, ok on an off day): spray zones about 15 min, rotors about 40 min.",
+      "Hey, it's Adam with Waves. Keep people, Biscuit, Mochi, and Clover off the lawn until it's watered in and dry. Run Fri morning (start 4 AM, ok on an off day): spray zones about 15 min, rotors about 40 min.",
     );
     expect(countSegments(named).encoding).toBe('GSM_7');
     expect(countSegments(named).segmentCount).toBeLessThanOrEqual(2);
@@ -303,7 +303,7 @@ describe('humanWateringText (GATE_LAWN_WATERING_TEXT_VOICE)', () => {
       },
     );
     expect(unnamed).toBe(
-      "Hey, it's Adam with Waves. Keep people and your 3 dogs off the lawn until it's dry. Run about 1/4 inch Fri morning (start at 4 AM, ok on an off day).",
+      "Hey, it's Adam with Waves. Keep people and your 3 dogs off the lawn until it's dry. Run about 1/4 inch Fri morning (start 4 AM, ok on an off day).",
     );
     expect(countSegments(unnamed).segmentCount).toBe(1);
 
@@ -320,7 +320,7 @@ describe('humanWateringText (GATE_LAWN_WATERING_TEXT_VOICE)', () => {
       { ...base, amountOnly: false, minutes: { measured: 20 } },
       { morningWindow: MORNING, techFirstName: 'Matt', reentryRule: 'watered_in_and_dry' },
     );
-    expect(measured).toBe(`Hey, it's Matt with Waves. ${KEEP_WATERED} Run about 20 min per zone Fri morning (start at 4 AM, ok on an off day).`);
+    expect(measured).toBe(`Hey, it's Matt with Waves. ${KEEP_WATERED} Run about 20 min per zone Fri morning (start 4 AM, ok on an off day).`);
     expect(countSegments(measured).encoding).toBe('GSM_7');
     expect(countSegments(measured).segmentCount).toBeLessThanOrEqual(2);
 
@@ -328,7 +328,7 @@ describe('humanWateringText (GATE_LAWN_WATERING_TEXT_VOICE)', () => {
       { ...base, amountOnly: false, minutes: { spray: 15, rotor: 40 } },
       { morningWindow: MORNING, techFirstName: 'Adam', reentryRule: 'watered_in_and_dry' },
     );
-    expect(mixed).toBe(`Hey, it's Adam with Waves. ${KEEP_WATERED} Run Fri morning (start at 4 AM, ok on an off day): spray zones about 15 min, rotors about 40 min.`);
+    expect(mixed).toBe(`Hey, it's Adam with Waves. ${KEEP_WATERED} Run Fri morning (start 4 AM, ok on an off day): spray zones about 15 min, rotors about 40 min.`);
     expect(countSegments(mixed).segmentCount).toBeLessThanOrEqual(2);
   });
 
@@ -362,7 +362,7 @@ describe('humanWateringText (GATE_LAWN_WATERING_TEXT_VOICE)', () => {
     for (const rule of ['default', null, undefined, 'custom']) {
       const body = humanWateringText(base, { morningWindow: MORNING, techFirstName: 'Matt', reentryRule: rule });
       expect(body).not.toMatch(/Keep people and pets off/i);
-      expect(body).toBe("Hey, it's Matt with Waves. Run about 1/4 inch Fri morning (start at 4 AM, ok on an off day).");
+      expect(body).toBe("Hey, it's Matt with Waves. Run about 1/4 inch Fri morning (start 4 AM, ok on an off day).");
     }
   });
 
@@ -417,6 +417,13 @@ describe('humanWateringText (GATE_LAWN_WATERING_TEXT_VOICE)', () => {
     const hold = { state: 'hold', holdUntil: '2026-11-13T09:00:00.000Z', holdUntilLabel: 'Fri 4 AM' };
     const body = humanWateringText(hold, { techFirstName: 'Adam', reentryRule: 'dry', petProfile: THREE_NAMED_DOGS });
     expect(body).toBe("Hey, it's Adam with Waves. Keep people, Biscuit, Mochi, and Clover off the lawn until it's dry. Hold off watering until Fri 4 AM.");
+  });
+
+  test('the early-morning sentence never costs a second segment', () => {
+    const hold = { state: 'hold', holdUntil: '2026-11-13T09:00:00.000Z', holdUntilLabel: 'Fri 4 AM' };
+    const body = humanWateringText(hold, { techFirstName: 'Matt', reentryRule: 'watered_in_and_dry' });
+    expect(body).toBe(`Hey, it's Matt with Waves. ${KEEP_WATERED} Hold off watering until Fri 4 AM.`);
+    expect(countSegments(body).segmentCount).toBe(1);
   });
 
   test('owner 2026-12-30: every hold a visit can build, at every hour, says 4 AM and never "dry" about watering', () => {

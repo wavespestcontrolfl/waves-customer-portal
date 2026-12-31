@@ -217,7 +217,7 @@ function humanWhenPhrase(morningWindow, byLabel, includeOffDay, hold) {
     if (hold && (hold.dryOnly || hold.waitsForDry)) return includeOffDay ? `${day} morning (ok on an off day)` : `${day} morning`;
     // The hold sentence has just said "until Fri 4 AM".
     if (hold && hold.until === `${day} 4 AM`) return includeOffDay ? 'that morning (ok on an off day)' : 'that morning';
-    return includeOffDay ? `${day} morning (start at 4 AM, ok on an off day)` : `${day} morning (start at 4 AM)`;
+    return includeOffDay ? `${day} morning (start 4 AM, ok on an off day)` : `${day} morning (start 4 AM)`;
   }
   if (morningWindow) {
     return includeOffDay ? `${morningWindow} (ok on an off day)` : morningWindow;
@@ -323,8 +323,8 @@ function assembleHumanBody(instruction, opts) {
 }
 
 const TRIM_PASSES = Object.freeze([
-  { keepOffTier: 'primary', shortLead: false, includeOffDay: true, includeRain: true, preferInches: false, morningBest: MORNING_BEST },
-  // The early-morning sentence goes before the pets' names do.
+  { keepOffTier: 'primary', shortLead: false, includeOffDay: true, includeRain: true, preferInches: false, morningBest: MORNING_BEST, maxSegments: 1 },
+  // The early-morning sentence goes first: it never costs a second segment, or the pets their names.
   { keepOffTier: 'primary', shortLead: false, includeOffDay: true, includeRain: true, preferInches: false },
   { keepOffTier: 'primary', shortLead: true, includeOffDay: true, includeRain: true, preferInches: false },
   { keepOffTier: 'countFallback', shortLead: false, includeOffDay: true, includeRain: true, preferInches: false },
@@ -339,7 +339,7 @@ function genericSegmentFloor(instruction, { morningWindow, forecastLine, tech, k
     const body = assembleHumanBody(instruction, { ...pass, morningWindow, forecastLine, tech, keepOff });
     if (!body) continue;
     const { encoding, segmentCount } = countSegments(body);
-    if (encoding === 'GSM_7' && segmentCount <= maxSegments) return segmentCount;
+    if (encoding === 'GSM_7' && segmentCount <= Math.min(maxSegments, pass.maxSegments || maxSegments)) return segmentCount;
   }
   return maxSegments;
 }
@@ -371,7 +371,7 @@ function humanWateringText(instruction, opts = {}) {
     });
     if (!body) continue;
     const { encoding, segmentCount } = countSegments(body);
-    if (encoding === 'GSM_7' && segmentCount <= budget) return body;
+    if (encoding === 'GSM_7' && segmentCount <= Math.min(budget, pass.maxSegments || budget)) return body;
   }
   return null;
 }

@@ -234,6 +234,18 @@ describe('GATE_LAWN_WATERING_TEXT_FORECAST: two sources must agree; after a time
     expect(await resolve(instruction, async () => nws([95, 95], COMPLETED), { afterHold: true })).toBeNull();
   });
 
+  test('the checkpoint is never before the printed hold ends', async () => {
+    // 8 AM visit: the hold ends Wed 8 AM and prints Thu 4 AM; the deadline is Thu 8 AM, so 6 hours before it is Thu 2 AM.
+    const instruction = buildWateringInstruction({
+      rules: [{ mode: 'hold', hold_hours: 24, source: 'owner' }, { mode: 'water_in', water_in_inches: 0.25, water_in_by_hours: 24, source: 'label' }],
+      completedAt: '2026-10-06T12:00:00Z',
+      plainWhenNoSetup: true,
+    });
+    expect(instruction).toMatchObject({ holdUntilLabel: 'Thu 4 AM', waterInByLabel: 'Thu 8 AM' });
+    const out = await resolveWaterInForecast({ instruction, latitude: 27.5, longitude: -82.5, fetchForecast: async () => ok(0.5), afterHold: true });
+    expect(out).toMatchObject({ checkpointAt: instruction.holdUntil, checkpointLabel: 'Thu 4 AM' });
+  });
+
   test('a same-day hold that waits for drying, or the after-hold read not asked for: no sentence and no forecast read', async () => {
     const fetchForecast = jest.fn(async () => ok(0.5));
     const dry = { ...heldInstruction(), holdUntil: null, holdEndsAt: null, expiresAt: null };
