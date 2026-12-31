@@ -24,6 +24,7 @@ jest.mock('../services/account-membership-email', () => ({ sendMovingLink: jest.
 const { randomUUID } = require('node:crypto');
 const express = require('express');
 const { etDateString, addETDays } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 
 jest.setTimeout(120000);
 
@@ -653,7 +654,7 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
         // A changed area beside a new date: neither is saved.
         const yesterday = etDateString(addETDays(new Date(), -1));
         expect((await save(id, { sodArea: 'Side yard', sodLaidOn: yesterday, mowingNotes: 'x' })).body.rejected).toMatchObject([{ field: 'mowingNotes' }, { field: 'sodArea' }]);
-        expect(etDateString((await row(id)).sod_laid_on)).toBe(etDateString(new Date()));
+        expect(dateOnlyString((await row(id)).sod_laid_on)).toBe(etDateString(new Date()));
         // Clearing the date, or picking the whole lawn, would clear the area with it: the whole sod change is refused.
         for (const change of [{ sodLaidOn: null }, { sodCovers: 'whole' }]) {
           expect(await save(id, change)).toMatchObject({ status: 400, body: { rejected: [{ field: 'sodArea' }] } });
