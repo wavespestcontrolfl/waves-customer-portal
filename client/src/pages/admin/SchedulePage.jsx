@@ -141,7 +141,7 @@ import PestMixSheet, { usePickedHomeFeet } from "../../components/admin/PestMixS
 import HomeNoteSection from "../tech/HomeNoteSection";
 import { createPortal } from "react-dom";
 import RescheduleDialogView from "../../components/schedule/RescheduleDialogView";
-import { moveTogether, useLinkedJobs } from "../../components/schedule/linkedJobs";
+import { saveMove, useLinkedJobs } from "../../components/schedule/linkedJobs";
 
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import { completionDraftKey } from "../../lib/completion-drafts";
@@ -8853,13 +8853,10 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     sendingRef.current = true;
     setSending(true);
     try {
-      // `stamp`: every linked job the window listed. Without it, this visit alone.
-      const result = body.stamp
-        ? await moveTogether(service.id, body)
-        : await adminFetch(
+      const result = await saveMove(service.id, body, () => adminFetch(
         `/admin/dispatch/${service.id}/reschedule`,
         { method: "POST", body: JSON.stringify(body) },
-      );
+      ));
       if (body.notifyCustomer && result?.notificationSent === false) {
         await inform(
           `Appointment moved, but SMS notification failed: ${result.notificationError || "customer was not notified"}`,
@@ -8888,7 +8885,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
         });
       } else {
         console.error(e);
-        if (e.code === "jobs_changed") linked.recheck();
+        linked.refused(e);
         await inform(
           `Reschedule failed: ${e.message || "the slot may have just been taken, pick another"}`,
         );

@@ -1948,6 +1948,7 @@ async function linkedNotice(together, dateStr) {
   const { captureReminderGuards, rearmRescheduleReminderWindows } = require('./admin-dispatch');
   const guards = jobs.length ? await captureReminderGuards(jobs.map((job) => job.id)) : [];
   return {
+    labelOr: (own) => together?.label || own,
     meta: (leadId) => (jobs.length ? { linked_scheduled_service_ids: [leadId, ...jobs.map((job) => job.id)] } : {}),
     stillThere: async () => {
       if (!jobs.length) return true;
@@ -2034,7 +2035,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
         .where({ scheduled_service_id: serviceId })
         .first('service_type')
         .catch(() => null);
-      const serviceLabel = options.together?.label || AppointmentReminders.smsServiceLabelStored(reminderRow?.service_type || svc.service_type) || 'service';
+      const serviceLabel = others.labelOr(AppointmentReminders.smsServiceLabelStored(reminderRow?.service_type || svc.service_type) || 'service');
       // GATE_DAY_ONLY_PROMISE part B2: a move to another date more than 24.25 h out promises only the new day, unless the
       // office marked "customer asked for this time" (options.customerAskedTime).
       const dayMove = require('../services/day-only-move-notice');

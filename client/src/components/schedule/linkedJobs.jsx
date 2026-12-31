@@ -32,11 +32,14 @@ export function useLinkedJobs(serviceId, path) {
       .then((together) => { if (live) setFound({ together }); }, () => { if (live) setFound({ failed: true }); });
     return () => { live = false; };
   }, [serviceId, path, turn]);
-  return { ...found, recheck: () => setTurn((n) => n + 1) };
+  const recheck = () => setTurn((n) => n + 1);
+  return { ...found, recheck, refused: (err) => { if (err?.code === 'jobs_changed') recheck(); } };
 }
 
-// "Move both". Answers what the server saved; throws its reason, with `code`, when nothing moved.
-export async function moveTogether(serviceId, body) {
+// Saves a move: every job the window listed when `body` carries their `stamp`, else `alone()`, the window's own request for this
+// visit. Answers what the server saved; throws its reason, with `code`, when nothing moved.
+export async function saveMove(serviceId, body, alone) {
+  if (!body.stamp) return alone();
   const r = await adminFetch(`/admin/dispatch/${serviceId}/move-together`, { method: 'POST', body });
   const json = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(requestReason(json?.error, r.status, 'POST')), { code: json?.code });
