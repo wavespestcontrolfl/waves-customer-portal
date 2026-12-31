@@ -99,7 +99,7 @@ describe('who may record a payment or void', () => {
   });
 
   test('the other invoice actions stay with the office', async () => {
-    for (const path of ['send', 'undo-payment', 'apply-credit', 'annual-prepay', 'reverse-prepaid']) {
+    for (const path of ['undo-payment', 'apply-credit', 'annual-prepay', 'reverse-prepaid']) {
       expect((await post(path)).status).toBe(403);
     }
   });

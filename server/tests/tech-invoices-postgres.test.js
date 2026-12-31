@@ -125,6 +125,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
       await db(table).whereIn('customer_id', customers).del().catch(() => {});
     }
     await db('customers').whereIn('id', customers).del().catch(() => {});
+    await db('notifications').whereRaw("metadata->>'technicianId' = ANY(?)", [staff]).del();
     await db('technicians').whereIn('id', staff).del().catch(() => {});
     await db.destroy();
   });

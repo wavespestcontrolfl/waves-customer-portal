@@ -6,7 +6,7 @@
 const db = require('../models/db');
 const { isTechnicianRequest, technicianServicesCustomer } = require('./technician-visit-scope');
 const { billingTech, techHandlesBilling, fenceTechRoute, refusePayerInvoice, whileOnRoute, alertTechBilling } = require('./tech-billing');
-const { invoiceHeldForChemicalReview, isStaleClaimReviewHold } = require('./invoice-helpers');
+const { invoiceHeldForChemicalReview, isStaleClaimReviewHold, invoiceWithdrawnFromCustomer } = require('./invoice-helpers');
 
 const pick = (source, keys) => Object.fromEntries(keys.filter((key) => source?.[key] !== undefined).map((key) => [key, source[key]]));
 
@@ -28,7 +28,7 @@ function techInvoice(invoice) {
     line_items: linesOf(invoice.line_items).map((line) => pick(line, LINE_KEYS)),
     active_payment_plan: plan ? pick(plan, ['id', 'payment_amount', 'payment_frequency']) : null,
     // Billed to a third party: yes or no, never who.
-    payer_billed: Boolean(invoice.payer_id || invoice.payer_statement_id || /^payer_billed:/.test(sendError || '')),
+    payer_billed: Boolean(invoice.payer_id || invoice.payer_statement_id || invoiceWithdrawnFromCustomer(invoice)),
     review_hold: isStaleClaimReviewHold(invoice),
     chemical_review_hold: invoiceHeldForChemicalReview(invoice),
     ...(sendError ? { scheduled_send_error: 'Ask the office.' } : {}),
