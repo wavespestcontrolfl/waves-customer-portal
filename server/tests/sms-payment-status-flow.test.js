@@ -3,6 +3,9 @@
  * a status the model did not copy back as a violation, the final draft records the sentences it copied (the snapshot every
  * send seam rechecks), a draft that never converges is held, and gate-off is untouched.
  */
+// These run without a texts table: the hold for a person (sms-draft-guardrails.test.js covers it) is off here.
+process.env.AGENT_REVIEW_LLM_DRAFTS = 'false';
+
 const GATE = 'GATE_SMS_REAL_ANSWERS';
 const COPY = 'We received your $120.00 card payment on Sep 12, 2026.';
 const PARAPHRASE = 'Yes, we got your $120.00 payment from Sep 12 - thank you!';
