@@ -229,6 +229,9 @@ describeDb('photo assessments for a technician (PostgreSQL)', () => {
       expect(offer).toMatchObject({ status: 200, body: { enabled: true, on_site: true, built: [], photos: [expect.any(Object)] } });
       const ids = offer.body.photos.map((photo) => photo.id);
       expect((await build(id, ids, 'pest')).status).toBe(403);
+      await mockPg('scheduled_services').where({ id }).update({ status: 'confirmed' });
+      expect((await build(id, ids)).status).toBe(409); // not before they arrive
+      await mockPg('scheduled_services').where({ id }).update({ status: 'on_site' });
       expect(mockLadder).not.toHaveBeenCalled();
 
       const made = await build(id, ids);
@@ -258,7 +261,7 @@ describeDb('photo assessments for a technician (PostgreSQL)', () => {
           first = oneBuildAtATime(id, () => new Promise((done) => { finish = done; started(); }));
         });
         mockPg = mine;
-        expect((await build(id, ids)).status).toBe(409);
+        expect((await build(id.toUpperCase(), ids)).status).toBe(409);
         expect(runCards).not.toHaveBeenCalled();
         finish('built');
         expect(await first).toBe('built');

@@ -51,6 +51,7 @@ async function visitBuildFor(req) {
   if (!await mayUseVisit(req, photos?.scheduled_service_id)) return { error: 'Visit not found', status: 404 };
   const loaded = await loadAssessmentVisit(photos.scheduled_service_id);
   if (loaded.error) return loaded;
+  if (!['on_site', 'completed'].includes(loaded.visit.status)) return { error: 'Start the visit first.', status: 409 };
   if ((await builtFromVisit(loaded.visit)).length) return { error: 'This visit already has an assessment. Close this and open it again to review it.', status: 409 };
   return { body: { visit_photos: photos, note, photos: sent, message_photos: texted }, photoCards: true };
 }
@@ -58,7 +59,7 @@ async function visitBuildFor(req) {
 // One build of a visit at a time, whoever taps: each is paid for, and a finished one is all `builtFromVisit` can see. The lock
 // is held until the build is saved or fails, so the next tap finds it.
 const oneBuildAtATime = (visitId, build) => db.transaction(async (trx) => {
-  const { rows } = await trx.raw('SELECT pg_try_advisory_xact_lock(hashtext(?), hashtext(?::text)) AS free', ['visit-assessment-build', String(visitId)]);
+  const { rows } = await trx.raw('SELECT pg_try_advisory_xact_lock(hashtext(?), hashtext(?::text)) AS free', ['visit-assessment-build', String(visitId).toLowerCase()]);
   return rows[0].free ? build() : { error: 'This visit is being built right now. Give it a minute, then open it again.', status: 409 };
 });
 
