@@ -895,6 +895,32 @@ suite('a change Claude asks for', () => {
         expect(await stage()).toBe('contacted');
       });
 
+      test('thirty of them do not push out the requests that ended', async () => {
+        await move('lost');
+        const [item] = await waiting();
+        await db('ib_pending_actions').where({ id: item.id }).update({ status: 'cancelled', updated_at: db.raw("now() - interval '1 day'") });
+        const [card] = await db('ib_pending_actions').where({ id: item.id });
+        const [task] = await db('ib_tasks').where({ id: card.task_id });
+        for (let n = 0; n < 30; n += 1) {
+          const ids = { id: crypto.randomUUID(), task_id: crypto.randomUUID() };
+          await db('ib_tasks').insert({ ...task, id: ids.task_id, request_key: crypto.randomUUID(), request: JSON.stringify(task.request) });
+          await db('ib_pending_actions').insert({ ...card, ...ids, params: JSON.stringify(card.params), contract: JSON.stringify(card.contract), result: null, status: 'confirmed', updated_at: new Date() });
+          await db('claude_done').insert({ technician_id: owner, change: 'update_lead_status', target: lead, action_id: ids.id, undo: '{}' });
+        }
+        const { finished } = (await send('GET', `${IB}/waiting?from=claude`, staff())).body;
+        expect(finished.filter((row) => row.done)).toHaveLength(30);
+        expect(finished.map(({ id }) => id)).toContain(item.id);
+      });
+
+      test('a failed look for the repeat keeps the phone out of the answer', async () => {
+        const Sweep = require('../services/lead-repeat-sweep');
+        const spy = jest.spyOn(Sweep, 'resolveRepeatRoot').mockRejectedValue(Object.assign(new Error('select where phone = 9415550142'), { code: '57014' }));
+        const ClaudeDone = require('../services/claude-done');
+        await db('leads').where({ id: lead }).update({ status: 'new', estimate_id: null, response_time_minutes: null, first_contact_at: hourAgo });
+        await expect(ClaudeDone.fileRepeat(lead, null)).rejects.toThrow('The lead could not be read or changed (57014).');
+        spy.mockRestore();
+      });
+
       test('ten an hour, counted one at a time, then it asks', async () => {
         const ClaudeDone = require('../services/claude-done');
         const places = await Promise.all(Array.from({ length: 11 }, () => ClaudeDone.reserve(owner, 'update_lead_status', crypto.randomUUID())));
@@ -1438,7 +1464,7 @@ suite('a change Claude asks for', () => {
         expect((await edit('Hands free only.', 'Hands free only. Park to type.')).data).toMatchObject({ changed: true });
         expect(await versions()).toEqual([expect.objectContaining({ version_number: 1 }), expect.objectContaining({ version_number: 2, published_at: null })]);
         const { fact, done } = await row();
-        expect(fact).toBe('Draft saved. It is not issued.');
+        expect(fact).toBe('Draft saved');
         // A second change would replace that draft, so it asks.
         expect((await edit('Ask the office first.', 'Ask Sam first.')).data).toMatchObject({ waiting_for_owner: true });
         expect((await send('POST', `/api/admin/agents/done/${done.id}/undo`, staff())).body).toEqual({ undone: true });
@@ -1464,6 +1490,7 @@ suite('a change Claude asks for', () => {
         ['a heading that says pay', '## Weekly', '## Monthly', '## Weekly pay {#when}\n\nAsk Sam.'],
         ['a number put in a heading', '## Phones', '## Phones after 9'],
         ['a deposit', 'Hands free only.', 'Hands free only. Direct deposit moves to Monday.'],
+        ['a share of sales, in words', 'Hands free only.', 'Hands free only. Technicians receive ten percent of every sale.'],
         ['more for Sundays', 'Hands free only.', 'Hands free only. You get time and a half on Sundays.'],
         ['a line after one about pay', 'Every week.', 'Every month.', 'When is payday?\n\nEvery week.'],
       ])('%s asks', async (_what, from, to, more = '') => {
@@ -1509,6 +1536,21 @@ suite('a change Claude asks for', () => {
           });
           await db('document_templates').where({ id: second }).del();
         }
+      });
+
+      test('a draft saved between the card and the write is not replaced: it asks', async () => {
+        const Pending = require('../services/intelligence-bar/pending-actions');
+        const create = Pending.createPendingAction;
+        const spy = jest.spyOn(Pending, 'createPendingAction').mockImplementationOnce(async (...args) => {
+          const made = await create(...args);
+          const [first] = await db('document_template_versions').where({ template_id: paper });
+          await db('document_template_versions').insert({ template_id: paper, version_number: 2, title, body: `${plainBody} Office.`, staff_metadata: JSON.stringify(first.staff_metadata) });
+          return made;
+        });
+        const { data } = await edit('Hands free only.', 'Hands free only. Park to type.');
+        spy.mockRestore();
+        expect(data).toMatchObject({ waiting_for_owner: true });
+        expect(await versions()).toHaveLength(2);
       });
 
       test('a draft saved just after the look is not replaced: it asks', async () => {

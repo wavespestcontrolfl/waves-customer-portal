@@ -196,8 +196,8 @@ async function askOnce(actor, asked) {
 async function commit(actor, asked, pins = null) {
   const made = await prepare(actor, asked, true, pins);
   if (made.error) return made;
-  const { executed, outcome, result, warning, error } = made.direct;
-  if (executed === false) return { error, code: result?.code || 'not_changed' };
+  const { executed, outcome, result, warning, error, code } = made.direct;
+  if (executed === false) return { error, code: result?.code || code || 'not_changed' };
   if (executed !== true) return { changed: 'unknown', next: 'It may or may not have happened. Do not send it again. Look the record up and tell the owner what you found.' };
   return { changed: true, what: made.clientPayload.summary, outcome, result, ...(warning ? { warning, next: 'Tell the owner about the warning. Do not send it again.' } : {}) };
 }

@@ -36,12 +36,15 @@ async function quoteProves(id, status) {
 // Closed as a duplicate before and open now: a person opened it again.
 const wasDuplicate = (id) => db('lead_activities').where({ lead_id: id }).whereRaw("(description ILIKE '%duplicate%' OR metadata->>'status' = 'duplicate')").first('id');
 
+// A database error's message holds the phone it looked for, so only its code goes on to the logs.
+const noPhone = (err) => { throw err.code ? new Error(`The lead could not be read or changed (${err.code}).`) : err; };
+
 /** The lead and the open one it repeats, or null. Only a lead the nightly sweep would look at, and never one with
  * a quote or one a person opened again. */
 async function repeatOf(id) {
   const lead = await applyLeadsAwaitingContactFilter(db('leads'), db).where({ id }).whereNull('estimate_id').first();
   if (!lead || await wasDuplicate(id)) return null;
-  const { root } = await sweep.resolveRepeatRoot(db, lead);
+  const { root } = await sweep.resolveRepeatRoot(db, lead).catch(noPhone);
   return root ? { lead, root } : null;
 }
 
@@ -53,7 +56,7 @@ async function leadProof(input) {
 }
 
 // Any number or word that can be about pay sends the draft to him. Too many cards is the safe mistake.
-const MAYBE_PAY = /\d|[$%]|\b(?:\w*pa(?:y|id)\w*|stipends?|allowances?|per diem|gratuit\w*|spiffs?|severance|garnish\w*|retirement|401k?|insurance|wages?|salar\w*|commission\w*|bonus\w*|hour\w*|overtime|offer\w*|compensat\w*|rates?|tips?|reimburs\w*|mileage|pto|vacation|holidays?|leave|sick|benefits?|raises?|incentives?|rewards?|deduct\w*|earn\w*|money|dollars?|cash|split|share\w*|deposit\w*|half|double|triple|premium\w*|draws?|1099|w-?2)\b/i;
+const MAYBE_PAY = /\d|[$%]|\b(?:\w*pa(?:y|id)\w*|stipends?|allowances?|per diem|gratuit\w*|spiffs?|severance|garnish\w*|retirement|401k?|insurance|wages?|salar\w*|commission\w*|bonus\w*|hour\w*|overtime|offer\w*|compensat\w*|rates?|tips?|reimburs\w*|mileage|pto|vacation|holidays?|leave|sick|benefits?|raises?|incentives?|rewards?|deduct\w*|earn\w*|money|dollars?|cash|split|share\w*|deposit\w*|half|double|percent\w*|receive\w*|sales?|sold|target\w*|quota\w*|loans?|advance\w*|fines?|charg\w*|cost\w*|fees?|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|triple|premium\w*|draws?|1099|w-?2)\b/i;
 const LEVEL = /^(#+) /;
 /** Every heading over a place in the document: they can say what its words do not. */
 function headingsOver(body, at) {
@@ -130,7 +133,7 @@ async function keep(trx, actionId, undo) {
 async function fileRepeat(leadId, actionId) {
   const repeat = await repeatOf(leadId);
   if (!repeat) return { filed: false };
-  const { filed } = await sweep.fileRepeat(db, { ...repeat, by: 'Intelligence Bar', also: (trx, move) => keep(trx, actionId, { was: 'new', now: 'duplicate', move, quote: null, root: String(repeat.root.id) }) });
+  const { filed } = await sweep.fileRepeat(db, { ...repeat, by: 'Intelligence Bar', also: (trx, move) => keep(trx, actionId, { was: 'new', now: 'duplicate', move, quote: null, root: String(repeat.root.id) }) }).catch(noPhone);
   return { filed, lead: repeat.lead };
 }
 
