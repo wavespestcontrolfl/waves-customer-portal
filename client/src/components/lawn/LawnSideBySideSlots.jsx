@@ -4,15 +4,13 @@
 // Front, Close-up and Problem spot, each required or optional as the slot says.
 import React, { useEffect, useState } from "react";
 import useModalFocus from "../../hooks/useModalFocus";
-import { Button } from "../ui";
+import { Button, CloseButton } from "../ui";
 import { shotIsFull } from "../../lib/lawn-photo-shots";
-import { slotSatisfied } from "./lawnPhotoRequirement";
 
 import "./lawn-assessment-controls.css";
 
 // Same spot, same view: the photo slider compares Front across visits (owner 2026-12-22).
 const SAME_SPOT_HINT = "Stand where you stood last time. Keep some driveway in view.";
-const PILL_OUTLINE = "lawn-assessment-action lawn-assessment-outline";
 
 function formatShortDate(day) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day || ""))) return "";
@@ -58,7 +56,7 @@ function SideBySideZoomModal({ photo, onClose }) {
       <div onClick={(e) => e.stopPropagation()} className="flex max-h-[90vh] w-full max-w-md flex-col gap-3 rounded-[16px] bg-white p-3">
         <div className="flex items-center justify-between gap-2">
           <div className="text-14 font-medium text-zinc-900">{photo.title}</div>
-          <Button type="button" variant="secondary" className={PILL_OUTLINE} onClick={onClose}>Close</Button>
+          <CloseButton onClick={onClose} />
         </div>
         <img src={photo.url} alt={photo.title} className="max-h-[70vh] w-full rounded-[12px] object-contain" />
       </div>
@@ -66,120 +64,118 @@ function SideBySideZoomModal({ photo, onClose }) {
   );
 }
 
-function SideBySidePair({ shot, prior, today, addDisabled, disabled, confirming, onAdd, onRemoveToday, onZoom }) {
-  if (!prior && !today) return null;
+// × in a photo's corner.
+export function RemovePhoto({ label, disabled, onClick }) {
   return (
-    <div className="grid grid-cols-2 gap-2" data-testid={`lawn-side-by-side-${shot.key}`}>
-      <div className="flex flex-col overflow-hidden rounded-[10px] border border-[#E5E5E5] bg-[#F5F5F5]">
-        {prior ? (
-          <button
-            type="button"
-            data-testid={prior.isBaseline ? "lawn-baseline-front-thumb" : `lawn-prior-${shot.key}-thumb`}
-            aria-label={prior.isBaseline ? "Preview Visit 1 front lawn angle" : `Zoom ${shot.label} from previous visit`}
-            onClick={() => onZoom(prior.isBaseline
-              ? { url: prior.url, ariaLabel: "Visit 1 front lawn reference", title: `Match Visit 1 angle${prior.date ? ` (${prior.date})` : ""}` }
-              : { url: prior.url, title: `${shot.label} — ${prior.caption}` })}
-            className="block w-full border-0 bg-transparent p-0 text-left"
-          >
-            <img src={prior.url} alt={`${shot.label} ${prior.caption}`} className="block h-28 w-full object-cover" />
-            <span className="block truncate px-2 py-1 text-14 font-medium text-zinc-700">{prior.caption}</span>
-          </button>
-        ) : (
-          <div className="flex h-28 items-center justify-center px-2 text-center text-14 text-zinc-500">No prior {shot.label.toLowerCase()} photo</div>
-        )}
-      </div>
-      <div className="relative flex flex-col overflow-hidden rounded-[10px] border border-[#E5E5E5] bg-white">
-        {today ? (
-          <>
-            <img src={today.photo.preview} alt={`Today ${shot.label}`} className="block h-28 w-full object-cover" />
-            <span className="block truncate px-2 py-1 text-14 font-medium text-zinc-900">Today</span>
-            <button
-              type="button"
-              disabled={disabled || confirming}
-              onClick={() => onRemoveToday(today.index)}
-              aria-label={`Remove ${shot.label} photo`}
-              className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full border-0 bg-zinc-900 p-0 text-14 leading-none text-white disabled:opacity-50"
-            >
-              x
-            </button>
-          </>
-        ) : (
-          <button
-            type="button"
-            disabled={addDisabled}
-            onClick={onAdd}
-            aria-label={`Add today ${shot.label} photo`}
-            className="flex h-full min-h-[112px] w-full flex-col items-center justify-center gap-1 border-0 bg-zinc-50 p-2 text-14 font-medium text-zinc-900 disabled:opacity-50"
-          >
-            <span>+ Today</span>
-          </button>
-        )}
-      </div>
+    <button type="button" disabled={disabled} onClick={onClick} aria-label={label} className="absolute right-0 top-0 flex h-12 w-12 items-start justify-end border-0 bg-transparent p-1 disabled:opacity-50">
+      <span aria-hidden="true" className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-900 text-14 leading-none text-white">×</span>
+    </button>
+  );
+}
+
+const PICTURE = "block w-full object-cover";
+const CAPTION = "block truncate px-3 py-1 text-14 font-medium text-zinc-900";
+
+// Last visit's photo, which a tap opens large.
+function PriorPhoto({ shot, prior, onZoom }) {
+  const opened = prior.isBaseline
+    ? { url: prior.url, ariaLabel: "Visit 1 front lawn reference", title: `Match Visit 1 angle${prior.date ? ` (${prior.date})` : ""}` }
+    : { url: prior.url, title: `${shot.label}: ${prior.caption}` };
+  return (
+    <button
+      type="button"
+      data-testid={prior.isBaseline ? "lawn-baseline-front-thumb" : `lawn-prior-${shot.key}-thumb`}
+      aria-label={prior.isBaseline ? "Preview Visit 1 front lawn angle" : `Zoom ${shot.label} from previous visit`}
+      onClick={() => onZoom(opened)}
+      className="block w-full border-0 bg-transparent p-0 text-left"
+    >
+      <img src={prior.url} alt={`${shot.label} ${prior.caption}`} className={`${PICTURE} h-48`} />
+      <span className={CAPTION}>{prior.caption}</span>
+    </button>
+  );
+}
+
+// Today's photo in its slot. Beside last visit's it says so.
+function TodayPhoto({ shot, today, beside, disabled, onRemove }) {
+  return (
+    <div className="relative">
+      <img src={today.photo.preview} alt={`Today ${shot.label}`} className={`${PICTURE} ${beside ? "h-48" : "h-56"}`} />
+      {beside && <span className={CAPTION}>Today</span>}
+      <RemovePhoto label={`Remove ${shot.label} photo`} disabled={disabled} onClick={() => onRemove(today.index)} />
     </div>
   );
 }
 
+// A slot with room for a photo: its name and Add.
+function SlotAdd({ shot, needed, beside, disabled, onAdd }) {
+  return (
+    <div className="flex items-center gap-3 p-3">
+      <div className="min-w-0 flex-1 text-16 font-medium text-zinc-900">
+        {shot.label}
+        {needed && <span className="block text-14 font-normal text-ink-secondary">Required</span>}
+      </div>
+      <Button variant="primary" className="lawn-assessment-action min-w-24" aria-label={beside ? `Add today ${shot.label} photo` : `Add photo for ${shot.label}`} disabled={disabled} onClick={onAdd}>Add</Button>
+    </div>
+  );
+}
+
+// `menus`: the choices under the photo that is in, which name it too.
+function ShotSlide({ shot, prior, today, full, disabled, addDisabled, onAdd, onRemove, onZoom, menus }) {
+  return (
+    <li data-testid={`lawn-shot-${shot.key}`} className="lawn-shot-slide">
+      {(prior || today) && (
+        <div className={`grid ${prior && today ? "grid-cols-2 gap-1" : ""}`} data-testid={`lawn-side-by-side-${shot.key}`}>
+          {prior && <PriorPhoto shot={shot} prior={prior} onZoom={onZoom} />}
+          {today && <TodayPhoto shot={shot} today={today} beside={Boolean(prior)} disabled={disabled} onRemove={onRemove} />}
+        </div>
+      )}
+      <span className="sr-only">{shot.key === "front" && prior ? SAME_SPOT_HINT : shot.instruction}</span>
+      {!full && <SlotAdd shot={shot} needed={shot.required && !today} beside={Boolean(prior && !today)} disabled={addDisabled} onAdd={onAdd} />}
+      {menus}
+    </li>
+  );
+}
+
+/** The photos of a visit in one row that slides, each shown once: a slide for every slot, then one for each photo that is in no slot.
+ *  `menusFor(index)`: the choices under a photo. */
 export default function LawnSideBySideSlots({
-  slots, photos, photoCap, lastVisitPhotos, baselineFrontPhoto, troubleAnchor,
-  readingShots, disabled, confirming, onAddSlot, onRemovePhoto, troubleRow, gaugeRow,
+  slots, photos, photoCap, lastVisitPhotos, baselineFrontPhoto, readingShots, disabled, confirming, onAddSlot, onRemovePhoto, menusFor, troubleRow,
 }) {
   const [zoomed, setZoomed] = useState(null);
   const firstPriorUrl = lastVisitPhotos?.[0]?.url || baselineFrontPhoto?.url || "";
   useEffect(() => { setZoomed(null); }, [firstPriorUrl]);
+  const held = disabled || confirming;
+  const inSlot = new Map(slots.map((shot) => [shot.key, photos.findIndex((photo) => (shot.keys || [shot.key]).includes(photo?.zone))]));
+  const others = photos.map((photo, index) => ({ photo, index })).filter(({ index }) => ![...inSlot.values()].includes(index));
 
   return (
     <>
-      <ul data-testid="lawn-shot-list" aria-label="Lawn photo shots" className="m-0 flex list-none flex-col gap-2 p-0">
-        {slots.map((shot) => {
-          const added = slotSatisfied(photos, shot);
-          const keys = shot.keys || [shot.key];
-          const todayIdx = photos.findIndex((p) => keys.includes(p?.zone));
-          const today = todayIdx >= 0 ? { index: todayIdx, photo: photos[todayIdx] } : null;
-          const prior = priorPhotoForSlot(shot, lastVisitPhotos, baselineFrontPhoto);
-          const addDisabled = disabled || confirming || photos.length >= photoCap || shotIsFull(photos, shot.key) || readingShots.includes(shot.key);
-          const onAdd = () => onAddSlot(shot.key);
-          return (
-            <li
-              key={shot.key}
-              data-testid={`lawn-shot-${shot.key}`}
-              className={`flex flex-col gap-2 rounded-[12px] border px-3 py-2 ${added ? "border-[#111111] bg-[#F5F5F5]" : "border-[#E5E5E5] bg-white"}`}
-            >
-              <header className="flex items-start gap-2">
-                <div className="min-w-0 flex-1">
-                  <div className="text-14 font-medium text-zinc-900">
-                    {shot.label}
-                    {added ? " (added)" : (shot.required ? " · Required" : " · Optional")}
-                  </div>
-                  <div className="sr-only">{shot.key === "front" && prior ? SAME_SPOT_HINT : shot.instruction}</div>
-                </div>
-                {/* Beside last visit's photo, "+ Today" is the add button. */}
-                {(!prior || today) && <Button
-                  variant="secondary"
-                  className={PILL_OUTLINE}
-                  aria-label={`Add photo for ${shot.label}`}
-                  disabled={addDisabled}
-                  onClick={onAdd}
-                >
-                  Add
-                </Button>}
-              </header>
-              <SideBySidePair
-                shot={shot}
-                prior={prior}
-                today={today}
-                addDisabled={addDisabled}
-                disabled={disabled}
-                confirming={confirming}
-                onAdd={onAdd}
-                onRemoveToday={onRemovePhoto}
-                onZoom={setZoomed}
+      {(slots.length > 0 || others.length > 0) && (
+        <ul data-testid="lawn-shot-list" aria-label="Lawn photo shots" className="lawn-shot-slides u-scroll-strip">
+          {slots.map((shot) => {
+            const index = inSlot.get(shot.key);
+            const full = shotIsFull(photos, shot.key);
+            return (
+              <ShotSlide
+                key={shot.key} shot={shot} prior={priorPhotoForSlot(shot, lastVisitPhotos, baselineFrontPhoto)}
+                today={index >= 0 ? { index, photo: photos[index] } : null} full={full} disabled={held}
+                addDisabled={held || photos.length >= photoCap || readingShots.includes(shot.key)}
+                onAdd={() => onAddSlot(shot.key)} onRemove={onRemovePhoto} onZoom={setZoomed} menus={index >= 0 && menusFor(index)}
               />
-              {shot.key === "trouble" && troubleRow}
+            );
+          })}
+          {others.map(({ photo, index }) => (
+            <li key={`${photo.name}-${index}`} className="lawn-shot-slide">
+              <div className="relative">
+                <img src={photo.preview} alt="" className={`${PICTURE} h-56`} />
+                <RemovePhoto label="Remove assessment photo" disabled={held} onClick={() => onRemovePhoto(index)} />
+              </div>
+              {menusFor(index)}
             </li>
-          );
-        })}
-        {gaugeRow}
-      </ul>
+          ))}
+        </ul>
+      )}
+      {slots.some((shot) => shot.key === "trouble") && troubleRow}
       <SideBySideZoomModal photo={zoomed} onClose={() => setZoomed(null)} />
     </>
   );

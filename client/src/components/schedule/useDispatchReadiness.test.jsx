@@ -5,7 +5,7 @@ import useDispatchReadiness from './useDispatchReadiness';
 
 const service = (id, status = 'confirmed') => ({ id, status });
 const response = visits => ({ ok: true, json: async () => ({ enabled: true, visits }) });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 describe('page readiness reader', () => {
   it('fetches bounded batches once for both layouts and skips completed visits', async () => {
@@ -41,6 +41,36 @@ describe('page readiness reader', () => {
     await waitFor(() => expect(label(result.current)).toBe('No grass type on file'));
     rerender({ ...props, refreshKey: 1 });
     await waitFor(() => expect(label(result.current)).toBe('Weather unknown'));
+  });
+
+  it('never shows a check past its age while a resumed page reads again', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(response([{ serviceId: 'one', issues: [{ label: 'Weather hold' }] }]))
+      .mockReturnValue(new Promise(() => {})));
+    const props = { services: [service('one')], date: '2026-09-04', active: true };
+    const { result } = renderHook(input => useDispatchReadiness(input), { initialProps: props });
+    await waitFor(() => expect(result.current?.one?.issues[0]?.label).toBe('Weather hold'));
+    now.mockReturnValue(1_000_000 + 60_000);
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    expect(result.current.one.issues[0].label).toBe('Weather hold');
+    now.mockReturnValue(1_000_000 + 10 * 60_000);
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    expect(result.current.one.pending).toBe(true);
+    now.mockRestore();
+  });
+
+  it('makes one read of the events a page back on screen gets', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const fetch = vi.fn(async () => response([{ serviceId: 'one', issues: [] }]));
+    vi.stubGlobal('fetch', fetch);
+    const props = { services: [service('one')], date: '2026-09-04', active: true };
+    renderHook(input => useDispatchReadiness(input), { initialProps: props });
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    now.mockReturnValue(1_030_000);
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    now.mockRestore();
   });
 
   it('hides on gate-off and does no work outside the day view', async () => {

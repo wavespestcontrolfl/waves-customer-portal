@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
 
 import RecruitingPage from './RecruitingPage';
 
@@ -45,6 +46,7 @@ async function openApplicant() {
 
 describe('Recruiting applicant dialog footer', () => {
   beforeEach(() => {
+    _resetAdminReadCacheForTests();
     localStorage.setItem('waves_admin_token', 'synthetic-token');
     vi.stubGlobal('fetch', vi.fn(async (url) => {
       if (url.includes('/admin/careers?status=')) {
@@ -61,21 +63,20 @@ describe('Recruiting applicant dialog footer', () => {
     localStorage.clear();
   });
 
-  it('puts every other stage in one sliding row, the usual next stage first, with Close beside it', async () => {
+  it('puts every other stage in one sliding row, the usual next stage first, with the X outside the footer', async () => {
     const dialog = await openApplicant();
     const row = await within(dialog).findByRole('group', { name: 'Move to stage' });
     const names = within(row).getAllByRole('button').map((button) => button.textContent);
     expect(names).toEqual(['Interview', 'New', 'Offer', 'Hired', 'Rejected', 'Withdrawn']);
     expect(row).toHaveClass('u-mobile-slider');
-    expect(within(row).queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Close' }).closest('.ui-dialog-footer')).toBe(row.closest('.ui-dialog-footer'));
+    expect(within(dialog).getByRole('button', { name: 'Close' }).closest('.ui-dialog-footer')).toBeNull();
   });
 
   it('keeps the applicant and stage dialog buttons clear of the bottom 140 px of a phone', async () => {
     const dialog = await openApplicant();
-    expect(within(dialog).getByRole('button', { name: 'Close' }).closest('.ui-dialog-footer')).toHaveClass(PHONE_FOOTER);
+    expect((await within(dialog).findByRole('group', { name: 'Move to stage' })).closest('.ui-dialog-footer')).toHaveClass(PHONE_FOOTER);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Interview' }));
-    const confirm = await screen.findByRole('button', { name: 'Confirm' });
+    const confirm = await screen.findByRole('button', { name: 'Move' });
     expect(confirm.closest('.ui-dialog-footer')).toHaveClass(PHONE_FOOTER);
   });
 

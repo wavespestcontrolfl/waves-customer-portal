@@ -61,7 +61,7 @@ const V13_SUMMARY = {
     { productId: 'are', applicationMode: 'spot', ratePer1000: null, rateUnit: 'label_rate', gates: { trigger: 'chinch_20_to_25_per_sqft' } },
     { productId: 'cel', applicationMode: 'spot', ratePer1000: 0.085, rateUnit: 'oz', gates: { annualCounter: 'celsius_oz_per_1000' } },
     { productId: 'nis', applicationMode: 'spot', ratePer1000: null, rateUnit: 'label_rate', gates: { concentration: '0.25% v/v', tankMixWith: 'Celsius WG' } },
-    { productId: 'tet', productName: TETRINO, ratePer1000: 0.367, rateUnit: 'fl oz', gates: { sunnyTurfOnly: true, minDistanceFromWaterFt: 25, applyAlone: true } },
+    { productId: 'tet', productName: TETRINO, ratePer1000: 0.367, rateUnit: 'fl oz', carrierGalPer1000: 2, gates: { sunnyTurfOnly: true, minDistanceFromWaterFt: 25, applyAlone: true } },
   ],
 };
 
@@ -124,6 +124,18 @@ test('March tank sheet: Nutra-TECH is the v13 6 fl oz per 1,000, not the catalog
   expect(dim2.jobMix).toMatchObject({ ratePer1000: 0.5, rateSource: 'protocol_rate', amount: 5 });
 });
 
+test('?pdf=1 answers the same sheet as a PDF, at the address the sheet gives', async () => {
+  expect((await lawnMix({ month: '3', lawnSqft: '5000' })).pdfUrl).toMatch(/^\/api\/admin\/protocols\/lawn-mix\?(?=.*month=3)(?=.*lawnSqft=5000).*pdf=1$/);
+  const res = { json: jest.fn(), setHeader: jest.fn(), send: jest.fn() };
+  const next = jest.fn();
+  await handler({ query: { track: 'bermuda', month: '3', pdf: '1' } }, res, next);
+  expect(next).not.toHaveBeenCalled();
+  expect(res.json).not.toHaveBeenCalled();
+  expect(res.setHeader).toHaveBeenCalledWith('Content-Type', 'application/pdf');
+  expect(res.setHeader).toHaveBeenCalledWith('Content-Disposition', expect.stringMatching(/^attachment; filename="waves-lawn-mix-mar-[\d-]+\.pdf"$/));
+  expect(res.send.mock.calls[0][0].subarray(0, 5).toString()).toBe('%PDF-');
+});
+
 test('a lb_n month derives from the N target: February 24-0-11 is 2.083 lb per 1,000 (0.5 lb N), not the 4.2 lb catalog default', async () => {
   const body = await lawnMix({ month: '2' });
   expect(itemFor(body, F24).jobMix).toMatchObject({ rateSource: 'target_n_analysis', amountUnit: 'lb' });
@@ -138,11 +150,11 @@ test('May: the LESCO 44-0-0 polymer bag derives 2.273 lb per 1,000 from the 1.0 
   expect(body.materialCostSummary).toMatchObject({ pricedLineCount: 0 });
 });
 
-test('April on a 9x plan (?visitsPerYear=9): Dimension 18-0-10 at 2.778 lb per 1,000 (0.5 lb N), no 24-0-11, no cadence warning', async () => {
+test('April on a 9x plan (?visitsPerYear=9): Dimension 18-0-10 at 4.056 lb per 1,000 (0.73 lb N), no 24-0-11, no cadence warning', async () => {
   const body = await lawnMix({ month: '4', visitsPerYear: '9' });
   expect(body.selectedItems.map((item) => item.product.name)).toEqual([DIMENSION]);
   expect(itemFor(body, DIMENSION).jobMix).toMatchObject({ rateSource: 'target_n_analysis', amountUnit: 'lb' });
-  expect(itemFor(body, DIMENSION).jobMix.ratePer1000).toBeCloseTo(2.7778, 3);
+  expect(itemFor(body, DIMENSION).jobMix.ratePer1000).toBeCloseTo(4.0556, 2);
   expect(itemFor(body, F44)).toBeUndefined();
   expect(itemFor(body, F24)).toBeUndefined();
   expect(body.warnings.map((w) => w.code)).not.toContain('lawn_v13_plan_cadence_unknown');
@@ -307,7 +319,7 @@ test.each([
 
 test('May Tetrino with current evidence is sunny-turf-only: 10,000 sq ft with no turf profile is the half, 1.835 fl oz, not 3.67', async () => {
   const body = await lawnMix({ month: '5', ...TETRINO_SELECTION });
-  expect(itemFor(body, TETRINO).jobMix).toMatchObject({ ratePer1000: 0.367, rateSource: 'protocol_rate', amount: 1.835 });
+  expect(itemFor(body, TETRINO).jobMix).toMatchObject({ ratePer1000: 0.367, rateSource: 'protocol_rate', amount: 1.835, carrierGallons: 10 });
   // A row without the flag is whole-lawn: January Nutra-TECH is still the full 60.
   expect(itemFor(await lawnMix({ month: '1' }), NUTRA).jobMix.amount).toBe(60);
 });
@@ -460,11 +472,9 @@ describe('the city hold on the tank sheet', () => {
   });
 });
 
-test('July is the scout visit on the tank sheet: no whole-lawn product, the inspection line, and no 0-0-50 anywhere (20261007189000)', async () => {
+test('July is a spreader visit on the tank sheet: one whole-lawn line, the 0-0-50 at 1.0 lb (20261230223000)', async () => {
   const body = await lawnMix({ month: '7' });
-  expect(JSON.stringify(body)).not.toMatch(/0-0-50|[Pp]otash/);
-  expect(body.items.filter((item) => item.role === 'base' && item.product)).toEqual([]);
-  expect(body.items.some((item) => item.role === 'base' && /^Scout visit/.test(item.raw))).toBe(true);
+  expect(body.items.filter((item) => item.role === 'base').map((item) => item.raw)).toEqual(['LESCO Elite 0-0-50 AM 18% S SOP Turfgrass Granular Fertilizer — 1.0 lb per 1,000 sq ft (0.5 lb K2O), spreader']);
 });
 
 // A visit on a 9x rounds series (recurring_pattern lawn_rounds_9) takes the step of its ROUND whatever calendar month the client sends
@@ -496,7 +506,7 @@ describe('a 9x rounds visit takes the step of its round on the tank sheet', () =
     const body = await lawnMix({ month: '3', track: 'st_augustine', scheduledServiceId: VISIT });
     expect(body.month).toBe('Apr');
     expect(body.selectedItems.map((item) => item.product.name)).toEqual([DIMENSION]);
-    expect(itemFor(body, DIMENSION).jobMix.ratePer1000).toBeCloseTo(2.7778, 3);
+    expect(itemFor(body, DIMENSION).jobMix.ratePer1000).toBeCloseTo(4.0556, 2);
     expect(lastWindowCall().roundStep).toMatchObject({ month: 4, spotMonth: 2 });
     expect(secondary(body)).toContain('Celsius WG');
     expect(secondary(body)).not.toContain('Certainty Turf Herbicide');
@@ -713,14 +723,14 @@ describe('the tank sheet fill amounts on the v13 program', () => {
     });
   });
 
-  test('May: Tetrino per 100 gal and per 110 gal; Arena on its line\'s 4 gal; Celsius on the FlowZone test; the surfactant as 0.25% of the fill', async () => {
+  test('May: Tetrino on its row\'s 2 gal, per 100 gal and per 110 gal; Arena on its line\'s 4 gal; Celsius on the FlowZone test; the surfactant as 0.25% of the fill', async () => {
     const body = await lawnMix({ month: '5' });
     // amount = rate per 1,000 sq ft x (tank gallons / carrier gal per 1,000 sq ft)
     expect(itemFor(body, TETRINO).tankAmounts).toMatchObject({
       application: 'spray', bigTank: true, ratePer1000: 0.367, rateSource: 'protocol_rate', applyAlone: true, mixWith: null,
-      per100Gal: { gallons: 100, amount: 36.7, amountUnit: 'fl oz', carrierGalPer1000: 1, carrierSource: 'calibration' },
-      fullTank: { gallons: 110, amount: 40.37 },
-      backpack4Gal: { gallons: 4, amount: 1.104, carrierGalPer1000: 1.33 },
+      per100Gal: { gallons: 100, amount: 18.35, amountUnit: 'fl oz', carrierGalPer1000: 2, carrierSource: 'row' },
+      fullTank: { gallons: 110, amount: 20.185 },
+      backpack4Gal: { gallons: 4, amount: 0.734, carrierGalPer1000: 2 },
     });
     // A spot row (the plan gives it no job quantity) still has its fill amounts on the sheet, and its plan state rides along.
     const arena = itemFor(body, 'Arena 50 WDG');
@@ -746,7 +756,7 @@ describe('the tank sheet fill amounts on the v13 program', () => {
     }));
   });
 
-  test('no sprayer picked and the big tanks differ (owner 2026-11-27: 2.0 and 4.0): a named amount per tank and each tank\'s line', async () => {
+  test('no sprayer picked and the big tanks differ (owner 2026-11-27: 2.0 and 4.0): a named amount per tank, Tetrino on its row\'s 2 gal in both, and each tank\'s line', async () => {
     const tanks = [
       { id: 'cal-1', equipment_system_id: 'tank1', system_name: '110-Gallon Spray Tank #1', system_type: 'tank', carrier_gal_per_1000: 2, tank_capacity_gal: 110, calibration_status: 'field_verified', expires_at: null, verification_notes: 'Tank counts.' },
       { id: 'cal-2', equipment_system_id: 'tank2', system_name: 'Udor tank #2', system_type: 'tank', carrier_gal_per_1000: 4, tank_capacity_gal: 110, calibration_status: 'owner_estimate', expires_at: null },
@@ -755,7 +765,8 @@ describe('the tank sheet fill amounts on the v13 program', () => {
     db.mockImplementation((table) => (table === 'equipment_calibrations as ec' ? readQuery(tanks) : base(table)));
     const body = await lawnMix({ month: '5' });
     const { tankOptions } = itemFor(body, TETRINO).tankAmounts;
-    expect(tankOptions.map((option) => [option.sprayerName, option.fullTank.amount])).toEqual([['110-Gallon Spray Tank #1', 20.185], ['Udor tank #2', 10.092]]);
+    expect(tankOptions.map((option) => [option.sprayerName, option.fullTank.amount])).toEqual([['110-Gallon Spray Tank #1', 20.185], ['Udor tank #2', 20.185]]);
+    expect(itemFor(body, TETRINO).tankAmounts.volumeChecks).toContainEqual(expect.objectContaining({ sprayerName: 'Udor tank #2', labelGalPer1000: 2, sprayerGalPer1000: 4 }));
     expect(body.warnings).toEqual(expect.arrayContaining([
       expect.objectContaining({ code: 'sprayer_number', message: '110-Gallon Spray Tank #1: 2 gal per 1,000 sq ft, from tank counts.' }),
       expect.objectContaining({ code: 'other_tank_sprayer_number', message: 'Udor tank #2: 4 gal per 1,000 sq ft, owner estimate.' }),

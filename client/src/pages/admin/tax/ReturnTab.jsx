@@ -19,6 +19,7 @@ import {
 } from "../../../components/ui";
 import { etParts, formatETDateOnly } from "../../../lib/timezone";
 import { useAdminDialogs } from "../../../hooks/useAdminDialogs";
+import { requestReason } from "../../../lib/requestReason";
 
 // Federal return: the year's inputs, the return the
 // server computes from the books, the FreeTaxUSA entry sheet, the carryovers
@@ -46,7 +47,7 @@ function adminFetch(path, options = {}) {
       } catch {
         /* non-JSON error body */
       }
-      throw new Error(detail || `HTTP ${r.status}`);
+      throw new Error(requestReason(detail, r.status, options.method));
     }
     return r.json();
   });
@@ -69,11 +70,11 @@ const CARRY = [
   ["home_office", "home_office_carry_in", "Home office carried in"],
 ];
 const ADJUSTMENTS = [
-  ["outside_gross_receipts", "Outside gross receipts (Line 1)", "For example a prior processor"],
-  ["outside_processing_fees", "Outside processing fees (Line 10)", "For example prior processor fees"],
-  ["other_schedule_c_income", "Other business income (Line 6)", "Rebates, store credits"],
-  ["startup_amortization", "Start-up amortization (Other expenses)", "IRC 195"],
-  ["prior_macrs_other", "Prior-year MACRS (Line 13)", "Not in the equipment register"],
+  ["outside_gross_receipts", "Outside gross receipts (Line 1)"],
+  ["outside_processing_fees", "Outside processing fees (Line 10)"],
+  ["other_schedule_c_income", "Other business income (Line 6)"],
+  ["startup_amortization", "Start-up amortization (Other expenses)"],
+  ["prior_macrs_other", "Prior-year MACRS not in Equipment (Line 13)"],
 ];
 
 // "2026-04-10" -> "Apr 10, 2026"
@@ -124,13 +125,13 @@ function bodyFrom(form) {
 function defaultText(c) {
   return c.default_source === "prior_year"
     ? `${money(c.default_value)} from the ${c.default_from_year} filed return`
-    : "$0.00 (no filed return for last year)";
+    : "$0.00";
 }
 
 function sourceText(c) {
-  if (!c) return "";
+  if (!c || (c.source !== "entered" && c.default_source !== "prior_year")) return ""; // the empty box already shows Default $0.00
   if (c.source === "entered") return `Your number. Clear the box to use the default: ${defaultText(c)}.`;
-  return `Default: ${defaultText(c)}. Type a number, even 0, to use your own.`;
+  return `Default: ${defaultText(c)}.`;
 }
 
 function Row({ label, value, strong, testId }) {
@@ -163,12 +164,12 @@ function Lines({ ret }) {
         </TR>
       </THead>
       <TBody>
-        {ret.schedule_c.map((l, i) => (
+        {ret.schedule_c.filter((l) => l.line === "31" || Number(l.amount) !== 0).map((l, i) => (
           <Row key={`c${l.line}-${i}`} label={`Schedule C line ${l.line}: ${l.label}`} value={money(l.amount)} strong={l.line === "31"} />
         ))}
-        {rows.map(([label, v, strong]) => <Row key={label} label={label} value={money(v)} strong={strong} />)}
+        {rows.filter(([, v, strong]) => strong || Number(v) !== 0).map(([label, v, strong]) => <Row key={label} label={label} value={money(v)} strong={strong} />)}
         <Row label="Total tax (income tax + self-employment tax)" value={money(ret.total_tax)} strong testId="total-tax" />
-        <Row label="Estimated payments made" value={money(-ret.estimates_paid)} />
+        {Number(ret.estimates_paid) !== 0 && <Row label="Estimated payments made" value={money(-ret.estimates_paid)} />}
         <Row label={ret.owed < 0 ? "Refund" : "Balance due"} value={money(Math.abs(ret.owed))} strong testId="owed" />
       </TBody>
     </Table>
@@ -177,13 +178,13 @@ function Lines({ ret }) {
 
 function Carryouts({ ret }) {
   const co = ret.carry_out;
+  const carried = [["Net operating loss", co.nol], ["QBI loss", co.qbi_loss], ["Section 179", co.sec179], ["Home office", co.home_office]]
+    .filter(([, amount]) => Number(amount) !== 0);
+  if (!carried.length) return null;
   return (
     <div className="flex flex-col gap-1 text-sm" data-testid="carry-out">
       <strong>Carried to {ret.year + 1}</strong>
-      <div>Net operating loss: {money(co.nol)}</div>
-      <div>QBI loss: {money(co.qbi_loss)}</div>
-      <div>Section 179: {money(co.sec179)}</div>
-      <div>Home office: {money(co.home_office)}</div>
+      {carried.map(([label, amount]) => <div key={label}>{label}: {money(amount)}</div>)}
     </div>
   );
 }
@@ -325,7 +326,7 @@ function YearForm({ detail, disabled, busy, onSave, onDirty }) {
             {FILING.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
           </Select>
         </Field>
-        <Field label="Other income" help="Wages, interest" className="flex-1 min-w-[180px]">
+        <Field label="Other income (wages, interest)" className="flex-1 min-w-[180px]">
           <Input inputMode="decimal" disabled={disabled} value={form.other_income} onChange={set("other_income")} />
         </Field>
         <Field label="Estimated payments made" className="flex-1 min-w-[180px]">
@@ -334,8 +335,8 @@ function YearForm({ detail, disabled, busy, onSave, onDirty }) {
       </div>
       <strong className="pt-2">Outside sales &amp; filing adjustments (optional)</strong>
       <div className="flex flex-wrap items-start gap-2">
-        {ADJUSTMENTS.map(([col, label, help]) => (
-          <Field key={col} label={label} help={help} className="flex-1 min-w-[200px]">
+        {ADJUSTMENTS.map(([col, label]) => (
+          <Field key={col} label={label} className="flex-1 min-w-[200px]">
             <Input inputMode="decimal" disabled={disabled} value={form[col]} onChange={set(col)} />
           </Field>
         ))}
@@ -346,7 +347,7 @@ function YearForm({ detail, disabled, busy, onSave, onDirty }) {
           <Field label={label}>
             <Input placeholder={`Default ${money(detail.carry_in[key]?.default_value)}`} inputMode="decimal" disabled={disabled} value={form[col]} onChange={set(col)} />
           </Field>
-          <div className="text-sm text-ink-secondary" data-testid={`source-${key}`}>{sourceText(detail.carry_in[key])}</div>
+          {sourceText(detail.carry_in[key]) && <div className="text-sm text-ink-secondary" data-testid={`source-${key}`}>{sourceText(detail.carry_in[key])}</div>}
         </div>
       ))}
       <Field label="Year notes">
@@ -430,7 +431,6 @@ export default function ReturnTab() {
           {detail && (
             <YearForm detail={detail} disabled={filed} busy={busy} onSave={(body) => run(() => put(`${T}/tax-years/${year}`, body))} onDirty={setDirty} />
           )}
-          {filed && <div className="text-sm text-ink-secondary">This year is marked filed. Unmark it to change the numbers above.</div>}
           {error && <ActionFeedback error>{error}</ActionFeedback>}
         </CardBody>
       </Card>

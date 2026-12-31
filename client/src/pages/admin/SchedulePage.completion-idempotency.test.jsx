@@ -35,8 +35,8 @@ describe("completion reconcile prompt", () => {
     });
     expect(text).toContain("8 traps");
     expect(text).toContain("records 6");
-    expect(text).toContain("OK — complete anyway");
-    expect(text).toContain("Cancel — go back");
+    expect(text).toContain("complete it anyway, the recorded values win");
+    expect(text).toContain("go back and fix the fields");
   });
 
   it("ignores every other error", () => {
@@ -196,7 +196,7 @@ describe("completion draft state", () => {
   it("treats outbound-message and pest-rating changes as draft content", () => {
     expect(completionPreferencesNeedDraft()).toBe(false);
     expect(completionPreferencesNeedDraft({ sendSms: false })).toBe(true);
-    expect(completionPreferencesNeedDraft({ includePayLink: false })).toBe(true);
+    expect(completionPreferencesNeedDraft({ skipCardCharge: true })).toBe(true);
     expect(completionPreferencesNeedDraft({ requestReview: false })).toBe(true);
     expect(completionPreferencesNeedDraft({ clientPestRating: 0 })).toBe(true);
     // First visit: the prefilled 5 is the default, not tech input — but

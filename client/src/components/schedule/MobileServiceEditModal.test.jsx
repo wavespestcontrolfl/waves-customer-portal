@@ -53,7 +53,7 @@ describe('MobileServiceEditModal save payload', () => {
   it('rewrites serviceType only from a tier the tech chose', async () => {
     const onSaved = vi.fn();
     render(<MobileServiceEditModal desktopVisible service={SERVICE} onClose={vi.fn()} onSaved={onSaved} />);
-    fireEvent.click(screen.getByRole('button', { name: /Quarterly/ }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Quarterly' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(lastPutBody().serviceType).toBe('Lawn Care - Track B — Quarterly');
@@ -211,13 +211,13 @@ describe('MobileServiceEditModal save payload', () => {
       if (priceEdited) editPrice('199');
       const shown = baseSeries && gateOn && priceEdited;
       if (shown) {
-        const group = screen.getByRole('radiogroup', { name: GROUP });
-        expect(within(group).getByRole('radio', { name: 'This appointment only' })).toHaveAttribute('aria-checked', 'true');
-        expect(within(group).getByRole('radio', { name: 'This and following appointments' })).toHaveAttribute('aria-checked', 'false');
+        const group = screen.getByRole('group', { name: GROUP });
+        expect(within(group).getByRole('switch', { name: 'This appointment only' })).toHaveAttribute('aria-checked', 'true');
+        expect(within(group).getByRole('switch', { name: 'This and following appointments' })).toHaveAttribute('aria-checked', 'false');
         // No helper line: the label and the two rows are the whole section.
         expect(group.parentElement).toHaveTextContent(/^Apply price change toThis appointment onlyThis and following appointments$/);
       } else {
-        expect(screen.queryByRole('radiogroup', { name: GROUP })).not.toBeInTheDocument();
+        expect(screen.queryByRole('group', { name: GROUP })).not.toBeInTheDocument();
         expect(screen.queryByText(GROUP)).not.toBeInTheDocument();
       }
       // One-offs and boosters never ask the server.
@@ -240,8 +240,8 @@ describe('MobileServiceEditModal save payload', () => {
       view = render(<MobileServiceEditModal desktopVisible service={CHILD} onClose={vi.fn()} onSaved={onSaved} />);
       await summarySettled(2);
       editPrice('199');
-      fireEvent.click(screen.getByRole('radio', { name: 'This and following appointments' }));
-      expect(screen.getByRole('radio', { name: 'This and following appointments' })).toHaveAttribute('aria-checked', 'true');
+      fireEvent.click(screen.getByRole('switch', { name: 'This and following appointments' }));
+      expect(screen.getByRole('switch', { name: 'This and following appointments' })).toHaveAttribute('aria-checked', 'true');
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(2));
       expect(putBodies()[1]).toMatchObject({ estimatedPrice: 199, priceServiceScope: 'following' });
@@ -251,9 +251,9 @@ describe('MobileServiceEditModal save payload', () => {
       render(<MobileServiceEditModal desktopVisible service={CHILD} onClose={vi.fn()} onSaved={onSaved} />);
       await summarySettled(3);
       editPrice('199');
-      expect(screen.getByRole('radiogroup', { name: GROUP })).toBeInTheDocument();
+      expect(screen.getByRole('group', { name: GROUP })).toBeInTheDocument();
       editPrice('99.00');
-      expect(screen.queryByRole('radiogroup', { name: GROUP })).not.toBeInTheDocument();
+      expect(screen.queryByRole('group', { name: GROUP })).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(3));
       expect(putBodies()[2]).not.toHaveProperty('priceServiceScope');
@@ -281,7 +281,7 @@ describe('MobileServiceEditModal save payload', () => {
       render(<MobileServiceEditModal desktopVisible service={PARENT} onClose={vi.fn()} onSaved={onSaved} />);
       await summarySettled();
       editPrice('199');
-      expect(screen.queryByRole('radiogroup', { name: GROUP })).not.toBeInTheDocument();
+      expect(screen.queryByRole('group', { name: GROUP })).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(onSaved).toHaveBeenCalled());
       expect(putBodies()[0]).not.toHaveProperty('priceServiceScope');
@@ -297,7 +297,7 @@ describe('MobileServiceEditModal save payload', () => {
       render(<MobileServiceEditModal desktopVisible service={CHILD} onClose={vi.fn()} onSaved={onSaved} />);
       await summarySettled();
       editPrice('199');
-      fireEvent.click(screen.getByRole('radio', { name: 'This and following appointments' }));
+      fireEvent.click(screen.getByRole('switch', { name: 'This and following appointments' }));
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       fireEvent.click(await screen.findByRole('button', { name: 'Change the whole stop' }));
       await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
@@ -316,7 +316,7 @@ describe('MobileServiceEditModal save payload', () => {
       render(<MobileServiceEditModal desktopVisible service={PARENT} onClose={vi.fn()} onSaved={onSaved} />);
       await summarySettled();
       editPrice('199');
-      fireEvent.click(screen.getByRole('radio', { name: 'This and following appointments' }));
+      fireEvent.click(screen.getByRole('switch', { name: 'This and following appointments' }));
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(onSaved).toHaveBeenCalled());
       expect(saveNotice.shown).toEqual([
@@ -325,7 +325,7 @@ describe('MobileServiceEditModal save payload', () => {
     });
   });
 
-  const tierRow = (name) => screen.getAllByRole('button').find((b) => within(b).queryByText(name, { exact: true }));
+  const tierRow = (name) => screen.getByRole('switch', { name }).closest('label');
 
   // Owner ruling 2026-09-01: never bill monthly — "Monthly" is a cadence.
   describe('the Monthly tier', () => {
@@ -334,8 +334,8 @@ describe('MobileServiceEditModal save payload', () => {
       render(<MobileServiceEditModal desktopVisible service={{ ...SERVICE, serviceType: 'Pest Control — Billed Monthly' }} onClose={vi.fn()} onSaved={onSaved} />);
       expect(screen.queryByText('Billed Monthly')).not.toBeInTheDocument();
       // The selected tier shows the price; the others read "Variable".
-      expect(within(tierRow('Monthly')).getByText('$99.00')).toBeInTheDocument();
-      expect(within(tierRow('Quarterly')).getByText('Variable')).toBeInTheDocument();
+      expect(within(tierRow('Monthly')).getByText(/\$99\.00$/)).toBeInTheDocument();
+      expect(within(tierRow('Quarterly')).getByText(/Variable$/)).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(onSaved).toHaveBeenCalled());
       expect(lastPutBody()).not.toHaveProperty('serviceType');
@@ -354,7 +354,7 @@ describe('MobileServiceEditModal save payload', () => {
   describe('the tier the sheet opens on', () => {
     // The selected tier is the one row that shows the price.
     const selectedTiers = () => ['Monthly', 'Bi-Monthly', 'Quarterly', 'Semiannual', 'One-Time Service']
-      .filter((name) => within(tierRow(name)).queryByText('$99.00'));
+      .filter((name) => within(tierRow(name)).queryByText(/\$99\.00$/));
 
     it('a Bi-Monthly label opens on Bi-Monthly, not Monthly', () => {
       render(<MobileServiceEditModal desktopVisible service={{ ...SERVICE, serviceType: 'Pest Control — Bi-Monthly' }} onClose={vi.fn()} onSaved={vi.fn()} />);

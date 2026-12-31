@@ -11,7 +11,7 @@ jest.mock('../models/db', () => new Proxy(function db() {}, {
 }));
 const techCart = require('../services/procurement/tech-cart');
 const operations = require('../services/inventory-operations');
-const { priceAndBuy } = require('./helpers/cart-two-taps');
+const { answerQuotes, priceAndBuy } = require('./helpers/cart-two-taps');
 const { shareOut, dispatchCartOrders, returnDeadOrders } = require('../services/procurement/cart-order-dispatch');
 const { withLiveSwitches } = require('../scripts/siteone-mac-order-run');
 const { dispatchRestockOrder, monthlySpentCents, recoverStalePlacing, _internals: { adapterKeyFor } } = require('../services/procurement/order-dispatch');
@@ -21,7 +21,7 @@ const { purchaseOrderMatches } = require('../services/purchase-receipts/siteone-
 jest.setTimeout(60000);
 const HOUR = 3600 * 1000;
 const FINAL = 'final claim check';
-const GATES = { AUTO_ORDER_MAX_PER_ORDER_CENTS: '35000', AUTO_ORDER_MAX_MONTHLY_CENTS: '40000', GATE_OFFICE_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac' };
+const GATES = { AUTO_ORDER_MAX_PER_ORDER_CENTS: '35000', AUTO_ORDER_MAX_WEEKLY_CENTS: '40000', GATE_OFFICE_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac' };
 const env = { ...GATES };
 
 test('the parts of a total always add up to it', () => {
@@ -62,7 +62,7 @@ const SKIP = !process.env.DATABASE_URL;
   const failure = (message, props) => Object.assign(new Error(message), props);
   const run = (place, { now = new Date(), using = env, onlyAdapters = ['siteone'] } = {}) => dispatchCartOrders({
     conn: mockTrx, env: using, notify, clock: typeof now === 'function' ? now : () => now, onlyAdapters,
-    registry: { siteone: place ? { key: 'siteone', configured: () => true, quotesAtPlace: true, packagedQuantity: true, preSubmitTotal: 'vendor', place } : { remoteRunner: 'mac' } },
+    registry: { siteone: place ? { key: 'siteone', configured: () => true, quotesAtPlace: true, place } : { remoteRunner: 'mac' } },
   });
   const three = async () => { const ids = [await put('A-1', 30), await put('B-2', 50), await put('C-3', 60)]; await tap(ids, 14000, 15120); return ids; };
   const expectBackInCart = async (ids, stop) => {
@@ -163,10 +163,10 @@ const SKIP = !process.env.DATABASE_URL;
     await tap(big, 30000, 32000);
     expect(await run(store(32000))).toMatchObject([{ status: 'placed' }]); // three checks of $320 are still $320 of the $400
     const more = [await put('C-3', 40), await put('D-4', 40)];
-    process.env.AUTO_ORDER_MAX_MONTHLY_CENTS = '50000'; // the month filled up after the tap
+    process.env.AUTO_ORDER_MAX_WEEKLY_CENTS = '50000'; // the week filled up after the tap
     await tap(more, 8000, 8001);
-    process.env.AUTO_ORDER_MAX_MONTHLY_CENTS = '40000';
-    expect(await run(store(8001))).toMatchObject([{ reason: 'over_monthly_cap' }]);
+    process.env.AUTO_ORDER_MAX_WEEKLY_CENTS = '40000';
+    expect(await run(store(8001))).toMatchObject([{ reason: 'over_weekly_cap' }]);
     await tap(more, 8000);
     expect(await run(store(8000))).toMatchObject([{ status: 'placed' }]);
   });
@@ -206,7 +206,7 @@ const SKIP = !process.env.DATABASE_URL;
   test('a line is never bought on its own, outside its order', async () => {
     const [id] = await three();
     const place = store(3000);
-    const adapters = { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, packagedQuantity: true, preSubmitTotal: 'vendor', place } };
+    const adapters = { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, place } };
     expect(await dispatchRestockOrder(id, { conn: mockTrx, adapters, env, notify })).toMatchObject({ skipped: 'cart_order' });
     expect(place).not.toHaveBeenCalled();
   });
@@ -337,7 +337,7 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await run(place)).toEqual([]);
   });
 
-  test.each([['given in a test run', (cart) => cart], ['that does not say which it was', ({ testRun: _unknown, ...cart }) => cart]])('an approval %s, still waiting when ordering turns live, buys nothing', async (_what, stored) => {
+  test.each([['given in a test run', (cart) => cart], ['that does not say which it was', ({ test: _unknown, ...cart }) => cart]])('an approval %s, still waiting when ordering turns live, buys nothing', async (_what, stored) => {
     const ids = await three();
     await expect(run(jest.fn(async () => { throw failure('Chrome is not reachable', { runLevel: true, clicked: false }); }))).rejects.toThrow('Chrome is not reachable');
     for (const id of ids) { const { metadata } = await row(id); await mockTrx('product_restock_requests').where({ id }).update({ metadata: JSON.stringify({ ...metadata, cart: stored(metadata.cart) }) }); }
@@ -349,6 +349,34 @@ const SKIP = !process.env.DATABASE_URL;
     process.env.SITEONE_BOT_DRY_RUN = 'false';
     try { await tap(ids, 14000, 15120); } finally { delete process.env.SITEONE_BOT_DRY_RUN; }
     expect(await run(place, { using: live })).toMatchObject([{ status: 'placed' }]); // a fresh tap, live
+  });
+
+  test('the way to pay that was shown is the one that buys: any other goes back to the cart, and an order paid by card is never tried twice', async () => {
+    const CARD = 'Spark-4321';
+    const withCard = { ...env, SITEONE_SAVED_CARD: CARD };
+    const ids = [await put('A-1', 30), await put('B-2', 50)];
+    const place = store(8600);
+    const price = async (payCard) => {
+      await techCart.orderOfficeCart({ requestIds: ids, shownCents: 8000 });
+      await answerQuotes(mockTrx, 8600, { adapter: { quoteOrder: async () => ({ totalCents: 8600, inStock: 2, payCard }) } });
+      return { quoteId: (await row(ids[0])).metadata.quote.id, totalCents: 8600, adminId: admin };
+    };
+    // Shown Pay at Branch, then the card was set; and the other way around.
+    for (const [shown, using] of [[null, withCard], [CARD, env], [CARD, { ...env, SITEONE_SAVED_CARD: 'Other-8765' }]]) {
+      await techCart.buyQuote({ ...await price(shown), payCard: shown });
+      expect(await run(place, { using })).toMatchObject([{ reason: 'switch_changed' }]);
+      await expectBackInCart(ids, { why: 'switch_changed' });
+    }
+    expect(place).not.toHaveBeenCalled();
+    // The screen says which one Buy approves; a page from before cards says none.
+    const quote = await price(CARD);
+    for (const payCard of [undefined, 'Other-8765']) await expect(techCart.buyQuote({ ...quote, payCard })).rejects.toMatchObject({ code: 'quote_changed' });
+    await techCart.buyQuote({ ...quote, payCard: CARD });
+    const unclear = store(8600, { atClick: failure('declined?', { ambiguous: true }) });
+    expect(await run(unclear, { using: withCard })).toMatchObject([{ status: 'needs_review', reason: 'ambiguous_after_submit' }]);
+    await run(unclear, { using: withCard });
+    expect(unclear).toHaveBeenCalledTimes(1);
+    expect((await ledger(ids)).reduce((sum, r) => sum + r.amount_cents, 0)).toBe(8600);
   });
 
   test('declining what a technician asked for clears the alert that its order had stopped', async () => {

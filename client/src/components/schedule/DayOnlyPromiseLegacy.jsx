@@ -8,7 +8,7 @@ export function ToldBadgeLegacy({ told, currentDate, colors, style }) {
     <span
       data-testid="told-badge"
       style={{
-        display: 'inline-block', fontSize: 12, fontWeight: 500, padding: '2px 8px', borderRadius: 4,
+        display: 'inline-block', fontSize: 14, fontWeight: 500, padding: '2px 8px', borderRadius: 4,
         border: `1px solid ${colors?.border || '#E4E4E7'}`, color: colors?.text || '#18181B', ...style,
       }}
     >

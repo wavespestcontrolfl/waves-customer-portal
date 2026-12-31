@@ -222,7 +222,7 @@ async function syncSiblingEmails(trx, { before, siblings = [], newEmail, req }) 
     const sibResult = await applyOperatorCustomerEmail(trx, {
       customerId: sib.id, email: newEmail, source: 'Customer app profile edit', rowAllowed: (row) => ownsActiveRow(row, req),
     });
-    if (sibResult.outcome === 'updated' || (sibResult.emailSync && sibResult.outcome !== 'unchanged' && sibResult.outcome !== 'email_in_use' && sibResult.outcome !== 'not_allowed' && sibResult.outcome !== 'customer_not_found')) {
+    if (sibResult.outcome === 'changed') {
       await stripeSync.enqueue(trx, sib.id, newEmail, 'app_email_change');
       syncs.push({ customerId: sib.id, emailSync: sibResult.emailSync });
     }

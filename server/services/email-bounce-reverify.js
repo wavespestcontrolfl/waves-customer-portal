@@ -18,8 +18,8 @@
  * confirms with the customer, then updates the record (house rule: owner
  * sends all customer communication).
  *
- * Dark behind GATE_CALL_BOUNCE_REVERIFY (each run re-transcribes audio =
- * real provider spend; bounces are rare, but the switch is the owner's).
+ * On by default (owner 2026-07-11); GATE_CALL_BOUNCE_REVERIFY=false turns it
+ * off (each run re-transcribes audio = real provider spend; bounces are rare).
  * Best-effort everywhere: this runs off the bounce webhook path and must
  * never throw into it.
  */

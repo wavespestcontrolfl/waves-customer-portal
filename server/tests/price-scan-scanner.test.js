@@ -2,7 +2,6 @@ const {
   hasProof,
   buildReportItem,
   scanProduct,
-  reportItemsFromScan,
 } = require('../services/price-scan/scanner');
 const { getAdapter } = require('../services/price-scan/adapters/registry');
 const { extractSizeToken } = require('../services/price-scan/extract');
@@ -103,7 +102,7 @@ describe('scanner scanProduct', () => {
     const vendors = [{ id: 'uuid-vendor-1', name: 'DoMyOwn', url: cand.source_url }];
     const scan = await scanProduct(product, vendors, { fetchCandidate: () => Promise.resolve(cand) });
     expect(scan.verified[0].vendor_id).toBe('uuid-vendor-1');
-    expect(reportItemsFromScan(product, scan)[0].vendor_id).toBe('uuid-vendor-1');
+    expect(buildReportItem(product, scan.verified[0]).vendor_id).toBe('uuid-vendor-1');
   });
 
   test('wrong-product candidate is skipped as unverified', async () => {
@@ -158,24 +157,17 @@ describe('scanner scanProduct', () => {
   });
 
   test('non-USD candidate is skipped before opportunity ranking', async () => {
-    const cad = { ...goodCandidate, currency: 'CAD', price: 70, vendor_id: 'foreign' };
+    const cad = { ...goodCandidate, currency: 'CAD', price: 70, vendor_id: 'foreign', other_packs: [{ ...goodCandidate, currency: 'CAD', quantity: '20 oz' }] };
     const vendors = [{ vendor_id: 'foreign', name: 'CA Shop', url: 'https://ca.example/p' }];
     const scan = await scanProduct(product, vendors, { fetchCandidate: fetchFrom({ foreign: cad }) });
     expect(scan.verified).toHaveLength(0);
     expect(scan.opportunity.isOpportunity).toBe(false);
     expect(scan.skipped[0]).toMatchObject({ reason: 'non_usd', detail: 'CAD' });
+    expect(scan.otherPacks).toEqual([]); // nor is another pack of it a price to keep or count
   });
 
   test('throws if no fetchCandidate is injected', async () => {
     await expect(scanProduct(product, [], {})).rejects.toThrow(/fetchCandidate/);
-  });
-
-  test('reportItemsFromScan only emits verified, proof-bearing items', async () => {
-    const vendors = [{ vendor_id: 'domyown', name: 'DoMyOwn', url: goodCandidate.source_url }];
-    const scan = await scanProduct(product, vendors, { fetchCandidate: fetchFrom({ domyown: goodCandidate }) });
-    const items = reportItemsFromScan(product, scan);
-    expect(items).toHaveLength(1);
-    expect(items[0].source_url).toBe(goodCandidate.source_url);
   });
 });
 
@@ -227,5 +219,30 @@ describe('veseris login-URL host guard (security)', () => {
     expect(isTrustedVeserisLoginUrl('https://notveseris.com/login')).toBe(false);
     expect(isTrustedVeserisLoginUrl('garbage')).toBe(false);
     expect(isTrustedVeserisLoginUrl(null)).toBe(false);
+  });
+});
+
+describe('the other pack sizes of a page', () => {
+  const { scanProduct: scan } = require('../services/price-scan/scanner');
+  const product = { name: 'Zorvex TC Insecticide', productName: 'Zorvex TC Insecticide', quantity: '1 gal', baseline: { vendor: 'SiteOne', price: 90, quantity: '1 gal' } };
+  const pack = (name, quantity, price) => ({ name, quantity, price, availability: 'in_stock', source_url: `https://chemicalwarehouse.com/products/z?variant=${price}`, vendor_id: 'v1', vendor: 'Store' });
+  const run = (candidate) => scan(product, [{ vendor_id: 'v1', name: 'Store', website: 'https://chemicalwarehouse.com' }], { fetchCandidate: async () => candidate });
+
+  test('are kept, and never become the ask: that is one item in one size', async () => {
+    const big = pack('Zorvex TC Insecticide', '2.5 gallon', 100);
+    const result = await run({ ...pack('Zorvex TC Insecticide', '1 gallon', 95), other_packs: [big, { ...big, source_url: null }] });
+    expect(result.otherPacks).toEqual([big]);
+    expect(result.verified.map((one) => one.quantity)).toEqual(['1 gallon']);
+    expect(result.opportunity.isOpportunity).toBe(false);
+  });
+  test('are one per size: ours, in stock, at the lowest price', async () => {
+    const ours = pack('Zorvex TC Insecticide 2.5 gal', '2.5 gal', 180);
+    const others = [pack('Quilbar Fungicide 2.5 gal', '2.5 gal', 20), { ...ours, price: 150, availability: 'out_of_stock' }, { ...ours, price: 190 }, ours];
+    const result = await run({ ...pack('Zorvex TC Insecticide', '1 gallon', 95), other_packs: others });
+    expect(result.otherPacks).toEqual([ours]);
+  });
+  test('are not kept when the page is another product', async () => {
+    const other = pack('Quilbar Fungicide', '2.5 gallon', 100);
+    expect((await run({ ...other, other_packs: [other] })).otherPacks).toEqual([]);
   });
 });

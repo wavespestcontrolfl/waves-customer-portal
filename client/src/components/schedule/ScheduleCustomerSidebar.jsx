@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import AdminLink from '../admin/AdminLink';
+import LateProducts from './LateProducts';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -20,6 +21,7 @@ import { ScheduleAppointmentNoteField, useSyncedAppointmentNote } from './Schedu
 import { CardLabel } from '../admin/brandMarks';
 import { cardBrandLabel } from '../../lib/cardBrand';
 import EmailBouncedNote from './EmailBouncedNote';
+import { requestReason } from '../../lib/requestReason';
 
 function SidebarContactActions({ phone, customerId, officeActions, onOpenCustomer360 }) {
   const inRouter = useInRouterContext();
@@ -193,7 +195,7 @@ export default function ScheduleCustomerSidebar({
     adminFetch(`/admin/customers/${service.customerId}${focus}`)
       .then(async (r) => {
         const json = await r.json();
-        if (!r.ok) throw new Error(json?.error || `HTTP ${r.status}`);
+        if (!r.ok) throw new Error(requestReason(json?.error, r.status));
         if (!cancelled) setData(json);
       })
       .catch((err) => { if (!cancelled) setError(err.message || 'Failed to load customer'); })
@@ -307,7 +309,7 @@ export default function ScheduleCustomerSidebar({
       });
       if (!r.ok) {
         const json = await r.json().catch(() => ({}));
-        throw new Error(json?.error || `HTTP ${r.status}`);
+        throw new Error(requestReason(json?.error, r.status, 'PATCH'));
       }
       setNoteSavedAt(Date.now());
       onSavedNote?.(service, note);
@@ -321,7 +323,7 @@ export default function ScheduleCustomerSidebar({
   if (!service) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[1000] pointer-events-none font-sans">
+    <div className="ui-dialog fixed inset-0 z-[1000] pointer-events-none font-sans">
       <div aria-hidden="true" onClick={onClose} className="pointer-events-auto fixed inset-0 bg-black/10" />
       <aside
         className="pointer-events-auto fixed right-0 top-0 h-[100dvh] max-h-[100dvh] w-full max-w-[430px] bg-white shadow-2xl border-l border-hairline border-zinc-200 overflow-y-auto box-border pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
@@ -358,13 +360,13 @@ export default function ScheduleCustomerSidebar({
           <div className="space-y-3 mb-5">
             {phone && (
               <div>
-                <div className="u-label text-ink-tertiary mb-1">Phone</div>
+                <div className="text-14 font-medium text-ink-tertiary mb-1">Phone</div>
                 <CallBridgeLink phone={phone} customerIdHint={service.customerId} customerName={service.customerName} className="text-14 text-zinc-900 hover:underline">{phone}</CallBridgeLink>
               </div>
             )}
             {email && (
               <div>
-                <div className="u-label text-ink-tertiary mb-1">Email</div>
+                <div className="text-14 font-medium text-ink-tertiary mb-1">Email</div>
                 <a href={`mailto:${email}`} className="text-14 text-zinc-900 hover:underline break-words">{email}</a>
                 <EmailBouncedNote bounced={service.emailBounced} office={officeActions} className="text-14 text-alert-fg" />
               </div>
@@ -377,7 +379,7 @@ export default function ScheduleCustomerSidebar({
             <div className="text-14 text-ink-secondary mt-1">{fmtDateLong(service.scheduledDate)}</div>
             {address && (
               <div className="mt-4">
-                <div className="u-label text-ink-tertiary mb-1">Location</div>
+                <div className="text-14 font-medium text-ink-tertiary mb-1">Location</div>
                 <a
                   href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`}
                   target="_blank"
@@ -392,7 +394,7 @@ export default function ScheduleCustomerSidebar({
             <ScheduleAccessSection service={service} variant="panel" />
             {service.technicianName && (
               <div className="mt-4">
-                <div className="u-label text-ink-tertiary mb-1">Staff</div>
+                <div className="text-14 font-medium text-ink-tertiary mb-1">Staff</div>
                 <div className="text-14 text-zinc-900">{service.technicianName}</div>
               </div>
             )}
@@ -421,7 +423,7 @@ export default function ScheduleCustomerSidebar({
             </div>
             {siblingNeedsReview && (
               <div className="text-14 text-alert-fg mt-1">
-                Combined-trip invoice needs review — resolve on Customer 360 before charging.
+                Combined-trip invoice needs review. Resolve on Customer 360 before charging.
               </div>
             )}
             {siblingCoverage && siblingCoverage.collectible && (
@@ -448,7 +450,7 @@ export default function ScheduleCustomerSidebar({
                 Take payment
               </AdminLink>
             )}
-          </Section>
+          </Section><LateProducts service={service} place="panel" />
 
           <Section title="Client notes">
             <ScheduleAppointmentNoteField

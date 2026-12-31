@@ -31,7 +31,7 @@ describe("Admin billing failure and draft boundaries", () => {
     vi.stubGlobal("fetch", fetch);
     renderRecovery();
     await screen.findByText("Visits couldn't be loaded.");
-    expect(screen.queryByText("0 visits · 0 customers · $0.00")).not.toBeInTheDocument();
+    expect(screen.queryByText("0 visits · $0.00")).not.toBeInTheDocument();
     expect(screen.queryByText(/No uninvoiced visits/)).not.toBeInTheDocument();
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -79,7 +79,7 @@ describe("Admin billing failure and draft boundaries", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Create draft", exact: true }));
     await screen.findByText("Avery Example: Invoice failed");
     if (nextAction === "show older visits") {
-      fireEvent.click(screen.getByRole("button", { name: "Show older visits" }));
+      fireEvent.click(screen.getByRole("button", { name: "Load older visits" }));
       await screen.findByRole("button", { name: "Create draft", exact: true });
     } else {
       fireEvent.click(screen.getByRole("button", { name: "Mark free", exact: true }));
@@ -128,7 +128,7 @@ describe("Admin billing failure and draft boundaries", () => {
     });
     vi.stubGlobal("fetch", fetch);
     renderRecovery();
-    await screen.findByText("Marked as billed on WPC-2026-0601, which is now void — bill this visit or mark it free");
+    await screen.findByText("Billed on WPC-2026-0601, which is now void. Bill this visit or mark it free.");
     // A status-only visit finishes its closeout first: no Billed elsewhere button.
     const elsewhereButtons = await screen.findAllByRole("button", { name: "Billed elsewhere" });
     expect(elsewhereButtons).toHaveLength(2);
@@ -165,7 +165,7 @@ describe("Admin billing failure and draft boundaries", () => {
     });
     vi.stubGlobal("fetch", fetch);
     renderRecovery();
-    const hint = "Prepay bill WPC-TEST-0646 covers this visit — mark it billed elsewhere on that bill, do not bill it again";
+    const hint = "Prepay bill WPC-TEST-0646 covers this visit. Mark it billed elsewhere, do not bill it again.";
     await screen.findByText(hint);
     expect(screen.getAllByText(/^Prepay bill /)).toHaveLength(1);
 

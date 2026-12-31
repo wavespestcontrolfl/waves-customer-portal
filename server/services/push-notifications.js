@@ -172,9 +172,13 @@ async function sendSubscription(sub, notification, options) {
 // One staff device's alert. `alertRef` (what the alert speaks for) stays on the server; an iPhone that can take alerts
 // down gets the record's key instead (shown-alerts.js).
 // `techAlert` (the kind, alert-sounds.js TECH_ALERT_SOUNDS) stays here too: it picks the sound.
-async function sendStaffAlert(sub, { alertRef, techAlert, ...content }, options) {
+// `elsewhere`: the words for a device the staff app has not verified (tech-visit-notifications.js onNamedDevice).
+// `adminAlert`: theirs as an admin, so it goes out while technician alerts are off (tech-alerts.js).
+async function sendStaffAlert(sub, { alertRef, techAlert, adminAlert, elsewhere, ...words }, options) {
+  if (require('./tech-alerts').silenced({ techAlert, adminAlert })) return { sent: true, muted: true };
   // Turned down by this person: nothing goes out, and the sender has nothing left to retry.
   if (await require('./alert-choice-scope').turnedDown(sub.admin_user_id, techAlert)) return { sent: true, muted: true };
+  const content = elsewhere && !(await require('./tech-visit-notifications').onNamedDevice(sub)) ? { ...words, ...elsewhere } : words;
   const sound = content.silent ? null : require('./alert-sounds').soundForTechAlert(techAlert);
   const shown = sound ? { ...content, sound } : content;
   const alertKey = alertRef ? await require('./shown-alerts').recordShownAlert(sub, alertRef) : null;
@@ -213,7 +217,7 @@ async function contactDevicesAllowed(subs, purpose, customerId, database = db) {
   const ContactPrefs = require('./contact-notification-prefs');
   if (!purpose.allowed || !ContactPrefs.contactPrefsLive()) return holderSubs;
   const {
-    findServiceContactSlotByPhoneKey, contactSlotMayLogIn, slotWithheldFromReports, withAccountPrimaryContact,
+    findServiceContactSlotByPhoneKey, contactSlotMayLogIn, serviceReportWithheldFromSlot, withAccountPrimaryContact,
     getServiceContactSlots, phoneKeyOf,
   } = require('./customer-contact');
   const kept = [];
@@ -246,7 +250,7 @@ async function contactDevicesAllowed(subs, purpose, customerId, database = db) {
     if (!contactSlotMayLogIn(customer, sub.contact_phone_key)) continue;
     const key = phoneKeyOf(sub.contact_phone_key);
     const slots = getServiceContactSlots(customer).filter((s) => s.phone && phoneKeyOf(s.phone) === key);
-    if (purpose.column === 'service_completed' && slots.some((s) => slotWithheldFromReports(customer, s))) continue;
+    if (purpose.column === 'service_completed' && slots.some((s) => serviceReportWithheldFromSlot(customer, s))) continue;
     // Push rides the contact's TEXT choice: a purpose they declined, texts
     // off, or an email-only delivery choice all hold the push too.
     if (!ContactPrefs.contactAllows(prefRows.get(id).get(String(sub.contact_phone_key)) || null, purpose.column, 'sms')) continue;

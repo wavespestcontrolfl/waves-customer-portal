@@ -52,7 +52,7 @@ function installFetch({ calls = [CALL], catalog = [ASSESSMENT, PEST] } = {}) {
     if (url.endsWith('/admin/technicians')) return Promise.resolve(json({ technicians: [] }));
     if (url.endsWith('/admin/discounts')) return Promise.resolve(json([]));
     if (url.endsWith('/annual-prepay-availability')) return Promise.resolve(json({ enabled: false }));
-    if (url.endsWith('/card-request-availability')) return Promise.resolve(json({ enabled: false }));
+    if (url.includes('/card-request-availability')) return Promise.resolve(json({ enabled: false }));
     if (url.endsWith('/admin/dispatch/slot-check')) return Promise.resolve(json({ ok: true, results: [{ conflicts: [] }] }));
     if (url.includes('/admin/schedule/find-time')) return Promise.resolve(json({ gated: true }));
     if (url.endsWith('/admin/schedule/preview') && options.method === 'POST') {
@@ -213,7 +213,7 @@ describe('CreateAppointmentModal new-caller Book', () => {
     const { onCreated } = mount({ newCallerBooking: true });
     fireEvent.click(screen.getByText('pick suggestion'));
     expect(await screen.findByText('This call')).toBeTruthy();
-    expect(screen.getByLabelText(/•••-0100 · answered by Office/).checked).toBe(true);
+    expect(screen.getByLabelText(/•••-0100 · answered by Office/).getAttribute('aria-checked')).toBe('true');
     await addService();
     const book = await screen.findByRole('button', { name: 'Book' });
     await waitFor(() => expect(book.disabled).toBe(false));

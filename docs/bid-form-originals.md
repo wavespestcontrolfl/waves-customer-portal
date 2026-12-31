@@ -17,8 +17,8 @@ scope PDFs. Filled fields, signed or flattened packets, annotations on the
 selected page, altered boxes and unreviewed actions are refused. The North Port
 original's unsigned signature fields and original JavaScript remain unchanged.
 
-The admin proposal editor exposes the download while the existing commercial
-bid-builder gate is enabled. Save an authored proposal with one-time building
+The admin proposal editor always offers the download (its gate was removed
+2026-11-29, #8934). Save an authored proposal with one-time building
 lines, an explicit validity date, and a form-row mapping for every priced line.
 The route compares the saved edit version before and after generation.
 
@@ -37,7 +37,7 @@ only to the requesting device; this neither submits the bid nor delivers it to
 a customer. Signatures, dates, discounts and legal attestations stay blank for
 manual completion. Save uses `updateFieldAppearances:false` so inspecting blank
 fields does not regenerate appearances on untouched packet pages. Uploaded
-originals are limited to 12 MB and 100 pages. The gate remains off by default.
+originals are limited to 12 MB and 100 pages.
 
 The upload and local download are reviewed portal-only exceptions in
 `docs/intelligence-bar-capabilities.json`: Intelligence Bar has no retained

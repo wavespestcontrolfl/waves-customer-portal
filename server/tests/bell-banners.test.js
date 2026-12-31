@@ -69,27 +69,33 @@ describe('isNightQuiet', () => {
 test('the banner kinds: two reminders and the stuck-booking alert keep the night quiet; new-lead emails and website quotes do not', () => {
   expect(BELL_BANNER_KINDS).toEqual({
     estimate_accepted: { nightQuiet: true, nextMorning: true },
-    dispute_opened: { nightQuiet: true },
-    sms_operational_followup: { nightQuiet: true },
-    call_commitment_overdue: { nightQuiet: true },
+    dispute_opened: { nightQuiet: true, nextMorning: true },
+    // What a technician's phone would have said, while technician alerts are off (tech-alerts.js, owner 2026-12-26).
+    tech_alert_office: { nightQuiet: true },
+    sms_operational_followup: { nightQuiet: true, nextMorning: true },
+    call_commitment_overdue: { nightQuiet: true, nextMorning: true },
     // Owner 2026-11-04.
     new_lead_email: { nightQuiet: false },
     // A website quote, like a web form lead (owner 2026-11-19).
     new_lead_quote: { nightQuiet: false },
     // A customer stuck booking from an estimate (estimate-stuck-alert.js, owner 2026-11-05).
-    estimate_stuck: { nightQuiet: true },
+    estimate_stuck: { nightQuiet: true, nextMorning: true },
     // An upset caller on a live call, at any hour, its own gate GATE_LIVE_CALL_UPSET_ALERT (owner 2026-11-16).
     live_call_upset: { nightQuiet: false, gate: 'liveCallUpsetAlertLive' },
     // The next step after an office person's call (live-call-early-summary.js, owner 2026-11-26).
     live_call_next_step: { nightQuiet: true },
     // A phone-yes card filed, or time short on it (call-phone-yes-bell.js, owner 2026-11-18).
-    call_phone_yes: { nightQuiet: true },
+    call_phone_yes: { nightQuiet: true, nextMorning: true },
     // Live office-hours transfer whose context failed to save (relay-transfer.js).
     sandy_transfer_no_context: { nightQuiet: false },
     // Happy customer SMS ready for 1-tap review ask approval (review-praise-card.js, GATE_REVIEW_PRAISE_CARD).
     review_praise_card: { nightQuiet: true, gate: 'reviewPraiseCardLive' },
     // Booked lead callback 15-minute reminder (lead-callback-scheduler.js, owner 2026-12-21).
     lead_callback_reminder: { nightQuiet: true },
+    // Bids with no decision, one a day (bid-desk/undecided-alert.js).
+    bids_undecided: { nightQuiet: true },
+    // A job or look-up that touches customers, money or the schedule broke (broken-work-alert.js, owner 2026-12-30).
+    broken_work: { nightQuiet: true, nextMorning: true },
   });
   expect(Object.isFrozen(BELL_BANNER_KINDS)).toBe(true);
 });

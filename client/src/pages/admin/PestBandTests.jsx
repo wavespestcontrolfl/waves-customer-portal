@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ActionFeedback, Button, Card, Field, Input, Select, useConfirmDialog } from "../../components/ui";
+import { ActionFeedback, Button, Field, Input, Select, useConfirmDialog } from "../../components/ui";
 import { formatETDate } from "../../lib/timezone";
 // Water tests of a backpack on the 6 ft outside pest band, one per nozzle, pressure and technician (owner 2026-12-23). They set the
 // Crosscheck mix on pest visits (server/services/pest-band-sprayer.js); the general calibration above is not used for it.
@@ -83,7 +83,7 @@ function SystemTests({ systemId, initialTests, readOnly, request }) {
     });
   };
   return (
-    <Card className="mb-4 p-4">
+    <div className="mt-5">
       <div className="text-14 font-medium">Pest band test (6 ft outside)</div>
       <div className="mb-3 text-14 text-ink-secondary">Target 1.5 gal per 1,000 sq ft. Test with water. Over 1.6, the app lowers the Crosscheck mix to stay on the label.</div>
       {tests.map((test) => <TestRow key={test.id} test={test} readOnly={readOnly} busy={busy} onRemove={remove} />)}
@@ -91,7 +91,7 @@ function SystemTests({ systemId, initialTests, readOnly, request }) {
       {error && <ActionFeedback error className="mt-3">{error}</ActionFeedback>}
       {!readOnly && <TestForm technicians={technicians} busy={busy} onSave={save} />}
       {confirmDialog}
-    </Card>
+    </div>
   );
 }
 

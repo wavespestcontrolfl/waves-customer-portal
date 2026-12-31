@@ -1,5 +1,6 @@
 import React, { useCallback, useRef, useState } from "react";
 import { uuid } from "../../utils/ibSession";
+import { Button } from "../ui";
 
 /**
  * Intelligence Bar "add to knowledge gaps" prompt. Shown when a knowledge
@@ -13,9 +14,6 @@ import { uuid } from "../../utils/ibSession";
  * tap, and save status) lives in useKnowledgeGaps, owned by the palette, so
  * closing and reopening the palette never mints a new key or forgets a
  * locked text: a retry always resends the same text under the same key.
- *
- * Dual-styled like ToolActivityList: `variant="dark"` matches the desktop
- * palette, `variant="light"` the mobile sheet.
  */
 
 export const KNOWLEDGE_GAP_MAX = 300;
@@ -85,14 +83,12 @@ export function useKnowledgeGaps() {
   return { gaps, load, reset, update };
 }
 
-function GapRow({ gap, update, save, dark }) {
+function GapRow({ gap, update, save }) {
   const { requestKey, draft, submitted, status, error } = gap;
   const text = submitted ?? normalize(draft);
   // Same rule as the route: the weekly email lists a gap by its letters and
   // digits (any script), so one with none could never be listed.
   const savable = text.length >= 3 && /[\p{L}\p{N}]/u.test(text);
-  const muted = dark ? "#64748B" : "#71717A";
-  const border = dark ? "#CBD5E1" : "#D4D4D8";
 
   async function onSave() {
     if (status === "saving" || !savable) return;
@@ -110,7 +106,7 @@ function GapRow({ gap, update, save, dark }) {
 
   if (status === "saved") {
     return (
-      <div role="listitem" style={{ color: muted }}>
+      <div role="listitem" style={{ color: "var(--text-secondary)" }}>
         Added to Monday's knowledge-gaps list: "{text}"
       </div>
     );
@@ -128,34 +124,21 @@ function GapRow({ gap, update, save, dark }) {
         style={{
           flex: "1 1 220px",
           minWidth: 0,
-          padding: "6px 8px",
-          border: `1px solid ${border}`,
-          borderRadius: 6,
+          padding: "10px 8px",
+          border: "1px solid var(--border-default)",
+          borderRadius: 10,
           font: "inherit",
           // Mobile Safari zooms the page on focus below 16px.
-          fontSize: dark ? "inherit" : 16,
+          fontSize: 16,
           color: "inherit",
           background: "transparent",
         }}
       />
-      <button
-        type="button"
-        onClick={onSave}
-        disabled={status === "saving" || !savable}
-        style={{
-          padding: "6px 12px",
-          border: `1px solid ${border}`,
-          borderRadius: 6,
-          font: "inherit",
-          cursor: status === "saving" || !savable ? "default" : "pointer",
-          background: "transparent",
-          color: "inherit",
-        }}
-      >
+      <Button variant="primary" onClick={onSave} disabled={status === "saving" || !savable}>
         {status === "saving" ? "Adding…" : status === "error" ? "Retry" : "Add to knowledge gaps"}
-      </button>
+      </Button>
       {status === "error" && (
-        <div role="alert" style={{ flexBasis: "100%", color: "#B91C1C" }}>
+        <div role="alert" className="text-alert-fg" style={{ flexBasis: "100%" }}>
           {error}
         </div>
       )}
@@ -163,32 +146,27 @@ function GapRow({ gap, update, save, dark }) {
   );
 }
 
-export default function KnowledgeGapPrompt({ gaps, update, save, variant = "dark" }) {
+export default function KnowledgeGapPrompt({ gaps, update, save }) {
   if (!Array.isArray(gaps) || !gaps.length || typeof save !== "function" || typeof update !== "function") return null;
-  const dark = variant === "dark";
-  const muted = dark ? "#64748B" : "#71717A";
-  const text = dark ? "#334155" : "#27272A";
-  const border = dark ? "#E2E8F0" : "#E4E4E7";
-
   return (
     <div
       style={{
-        margin: dark ? "12px 0 0" : "14px 0 0",
+        margin: "14px 0 0",
         padding: "8px 10px",
-        border: `1px solid ${border}`,
-        borderRadius: 8,
+        border: "1px solid var(--border-default)",
+        borderRadius: 14,
         fontFamily: "Roboto, Arial, sans-serif",
         fontSize: 14,
         lineHeight: 1.5,
-        color: text,
+        color: "var(--text-primary)",
       }}
     >
-      <div style={{ color: muted, marginBottom: 6 }}>
+      <div style={{ color: "var(--text-secondary)", marginBottom: 6 }}>
         The knowledge base had nothing on this. Add it to the weekly gaps list? Edit out any customer details first.
       </div>
       <div role="list" aria-label="Knowledge gaps" style={{ display: "grid", gap: 8 }}>
         {gaps.map((g) => (
-          <GapRow key={g.requestKey} gap={g} update={update} save={save} dark={dark} />
+          <GapRow key={g.requestKey} gap={g} update={update} save={save} />
         ))}
       </div>
     </div>

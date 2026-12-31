@@ -24,10 +24,10 @@ const CONDITIONAL_TREATMENT_RE = /\b(?:only\s+(?:for|when|on|if|where)|if\s+just
 
 const DETERMINISTIC_LABEL_WARNINGS = Object.freeze([
   {
-    match: /manicure\s*6\s*fl|50534-209|10404-100/i,
+    match: /manicure\s*6\s*fl|50534-209|10404-100|chlorothalonil\s*720|53883-310/i,
     when: ({ serviceType }) => String(serviceType || '').toLowerCase().includes('lawn'),
     severity: 'mismatch',
-    warning: 'Ornamentals-only label: LESCO Manicure 6FL is prohibited on home lawns. Verify target site before mixing.',
+    warning: 'Ornamentals-only label: chlorothalonil (Manicure 6FL, Chlorothalonil 720) is prohibited on home lawns. Verify target site before mixing.',
   },
   {
     match: /spectator|propiconazole\s*41\.8|10404-110/i,

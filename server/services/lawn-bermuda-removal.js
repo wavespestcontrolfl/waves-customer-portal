@@ -33,7 +33,7 @@
  */
 const featureGates = require('../config/feature-gates');
 const { detectServiceLine } = require('./service-report/service-line-configs');
-const { LAWN_V13_VERSION } = require('./lawn-program');
+const { LAWN_V13_VERSION, isBahiaGrass } = require('./lawn-program');
 
 const RECOGNITION = 'Recognition Post Emergent Herbicide';
 const FUSILADE = 'Fusilade II Post Emergent Liquid Herbicide';
@@ -150,8 +150,9 @@ const withStepProducts = (windowProducts, stepProducts) => (stepProducts
 
 // The track the ACTIVE turf profile's grass says (St. Augustine or Zoysia), or null. The
 // request's own track never decides eligibility: a caller's track that differs from the
-// profile's opens nothing.
+// profile's opens nothing, and neither does a record that names bahia in either field.
 const profileTrack = (profile) => {
+  if (isBahiaGrass(profile?.track_key)) return null;
   const grass = String(profile?.grass_type || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
   return BERMUDA_REMOVAL_TRACKS.includes(grass) ? grass : null;
 };
@@ -612,8 +613,8 @@ async function refuseStepSprayOnRecap(trx, recordId, { existing = false } = {}) 
 }
 
 // After a completion ledgered its sprays: the label-rate WARNING for Recognition (its yearly
-// maximum, judged on the history as it now stands, this spray included), as advisory messages
-// for the completion response. Never a block, never a refusal: gate off, no Recognition
+// maximum, judged on the history as it now stands, this spray included), as { message, current, max }
+// for the completion response and the office. Never a block, never a refusal: gate off, no Recognition
 // recorded, an unreadable account or no warning all give none.
 async function rateAdvisories(knex, serviceId, productIds = []) {
   if (!bermudaRemovalLive()) return [];
@@ -631,7 +632,7 @@ async function rateAdvisories(knex, serviceId, productIds = []) {
       // After the write: the whole calendar year, later sprays included (a backdated completion).
       program: BERMUDA_GROUP, propertyId: visit.effective_property_id || null, wholeYear: true,
     }));
-    return result.warnings.filter((warning) => warning.type === 'annual_max_rate').map((warning) => warning.message);
+    return result.warnings.filter((warning) => warning.type === 'annual_max_rate').map(({ message, current, max }) => ({ message, current, max }));
   } catch (err) {
     return [];
   }

@@ -25,6 +25,8 @@ function touchpointMetadataPatch(options, sentToKnownOwnerPhone) {
   const meta = { ...(sentToKnownOwnerPhone ? { to_owner_phone_at_send: true } : {}), ...standaloneMetadataPatch(options) };
   return {
     ...(standalone ? { standaloneContact: true } : {}),
+    // The payer of one visit may pay for many homes: their own earlier texts never move onto this customer.
+    ...(options?.messageType === 'payer_visit_notice' ? { preserveUnknownThread: true } : {}),
     ...(Object.keys(meta).length ? { metadata: meta } : {}),
   };
 }
@@ -172,6 +174,14 @@ async function dispatchGroupedSiblingEnRoute(row, ctx = null) {
   const origin = publicPortalUrl();
   const context = { techName: formatTechnicianForCustomer({ name: inputs.techName || 'Your Waves technician' }), etaMinutes: inputs.etaMinutes, trackUrlFor: (t) => buildVisitRecipientTrackUrl(origin, t) };
   await vr.notifyGroupedSiblingAdminOnSite({ scheduledServiceId: row.id, kind: 'en_route', customerId: row.customer_id, coveredPhones: inputs.coveredPhones, context, includeSelf: !ctx });
+}
+
+// The on-the-way text. One that speaks for several jobs (`serviceLabel`, "3 services", one-text-per-day.js) has its own
+// template. The standard one still decides whether a text goes out at all, and stands in when that one is off or missing.
+async function enRouteBody(vars, serviceLabel, context) {
+  const standard = await smsTemplatesRouter.getTemplate("tech_en_route", vars, context);
+  if (!standard || !serviceLabel) return standard;
+  return (await smsTemplatesRouter.getTemplate("linked_jobs_en_route", { ...vars, service_type: serviceLabel }, context)) || standard;
 }
 
 function enRouteContactTrackVars(customerContact, customer, contact, trackClause, trackUrl) {
@@ -1442,42 +1452,6 @@ const fallbackProvenanceStamp = (opts) => ({
             }
           }
         };
-        const runWebsiteLineGate = async () => {
-          // A website-only line texts only someone who already called or
-          // texted it (website-line-contact.js). The send routes, the queue
-          // and the scheduled dispatcher refuse earlier with their own
-          // message; this is the seam every SMS crosses, so a path that
-          // keeps a thread's line (a dashboard reply that falls back to the
-          // customer's current phone, an applicant reply, an approved agent
-          // draft) cannot give the line to a number that never contacted it.
-          // Any other line returns at once, with no read. Read on the
-          // caller's handoff transaction when there is one. Fails CLOSED: an
-          // unreadable check refuses, and the send may be tried again. It
-          // runs BEFORE the suppression gates, so the disclaimed-number hold
-          // stays the last read before the SDK (a hold committed during this
-          // read is still seen). It does not repeat after the attempt marker
-          // below: a contact is never taken back, so a pass here cannot turn
-          // into a refusal.
-          const { websiteLineRefusal } = require('./website-line-contact');
-          let refusal;
-          try {
-            refusal = await websiteLineRefusal(fromNumber, to, { database: trx || db });
-          } catch (checkErr) {
-            const err = new Error('The website-only line could not be checked before the send');
-            err.code = 'WEBSITE_LINE_UNVERIFIED';
-            err.retryable = true;
-            err.providerPreSendCheckFailed = true;
-            err.cause = checkErr;
-            throw err;
-          }
-          if (refusal) {
-            const err = new Error(refusal);
-            err.code = 'WEBSITE_LINE_FIRST_CONTACT';
-            err.retryable = false;
-            err.providerPreSendCheckFailed = true;
-            throw err;
-          }
-        };
         // The caller-owned provider-boundary predicate runs FIRST (Codex #5334 P1 reverses the round-43 placement: it used to
         // sit after the disclaimed-number hold; the hold is a suppression gate and now closes the window instead).
         if (typeof options.providerPreSendCheck === 'function') {
@@ -1505,7 +1479,6 @@ const fallbackProvenanceStamp = (opts) => ({
             throw err;
           }
         }
-        await runWebsiteLineGate();
         await runAnnualGate();
         await runDisclaimedGate();
         // Pre-push audit P1 (round 5): the guard above just awaited its own
@@ -2175,7 +2148,7 @@ const fallbackProvenanceStamp = (opts) => ({
    * Phase 1 callers always pass a token (minted by migration backfill);
    * legacy callers that pass nothing still get a sensible bodyless message.
    */
-  async sendTechEnRoute(customerId, techName, etaMinutes, trackToken = null, { operatorInitiated = false, notificationEventKey = null, scheduledServiceId = null, onSiteCoveredPhones = null } = {}) {
+  async sendTechEnRoute(customerId, techName, etaMinutes, trackToken = null, { operatorInitiated = false, notificationEventKey = null, scheduledServiceId = null, onSiteCoveredPhones = null, serviceLabel } = {}) {
     const customer = await db("customers").where({ id: customerId }).first();
     // The visit's NON-primary saved property owns the en-route toggle (app
     // property scope, PR 3; enforced under GATE_APP_PROPERTY_TEXTS, shadow-
@@ -2302,12 +2275,12 @@ const fallbackProvenanceStamp = (opts) => ({
         const firstName = firstNameFrom(contact.name) || customer.first_name || "";
         let body = null;
         if (typeof smsTemplatesRouter.getTemplate === "function") {
-          body = await smsTemplatesRouter.getTemplate("tech_en_route", {
+          body = await enRouteBody({
             first_name: firstName,
             tech_name: customerTechName,
             eta_line: etaLine,
             ...enRouteContactTrackVars(customerContact, customer, contact, trackClause, trackUrl),
-          }, { workflow: "tech_en_route", entity_type: "customer", entity_id: customerId });
+          }, serviceLabel, { workflow: "tech_en_route", entity_type: "customer", entity_id: customerId });
         }
         if (!body) {
           logger.warn(

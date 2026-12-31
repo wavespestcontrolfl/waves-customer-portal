@@ -455,7 +455,7 @@ async function extendEstimate({
   preserveExpiringSent,
   refusePriceIncrease,
   refuseStaffLoss,
-  anchorFromNow, onlyIfExpired, now,
+  anchorFromNow, onlyIfExpired, now, beforeWrite,
 }) {
   if (!estimate || !estimate.id) throw validationError('Estimate not found');
   if (await fixedBidBlocksExtension(db, estimate)) {
@@ -548,12 +548,11 @@ async function extendEstimate({
   // expires_at < newExpiry guard: never move an expiry backwards), (b)
   // resurrecting a row a concurrent accept/decline/archive just made
   // terminal (status + archived_at guards), or (c) reporting success over a
-  // concurrent sweep flip (status guard). Zero rows → 409, callers surface
-  // retry/failure.
+  // concurrent sweep flip (status guard). Zero rows → 409, callers say so.
   const strippedReturningIds = [];
   await db.transaction(async (trx) => {
-    let anchor;
-    let lockedGroup = null;
+    await beforeWrite?.(trx);
+    let anchor; let lockedGroup = null;
     if (estimate.estimate_group_id) {
       // Proposal saves and grouped sends take this lock before row locks.
       // Hold it through both writes so a new fixed hold cannot split the offer.
@@ -745,8 +744,7 @@ async function extendEstimate({
           await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['estimate-group-send', String(estimate.estimate_group_id)]);
         }
         const row = await trx('estimates')
-          .where({ id: estimate.id })
-          .whereNull('archived_at')
+          .where({ id: estimate.id }).whereNull('archived_at')
           .whereRaw(ADDRESS_UNVERIFIED_ABSENT_SQL)
           .whereRaw(REPRICE_PENDING_ABSENT_SQL)
           .whereRaw(DELIVERY_CLAIM_NOT_LIVE_SQL)
@@ -783,6 +781,7 @@ async function extendEstimate({
           if (siblings.some((sib) => estimateOffCustomerSurface({ estimate_data: sib.estimate_data }))) return false;
           visibleSiblingIds = siblings.map((sib) => sib.id);
         }
+        await beforeWrite?.(trx, { sending: true });
         const claimedAt = new Date().toISOString();
         const CLAIM_STAMP_SQL = "jsonb_set(COALESCE(estimate_data, '{}'::jsonb), '{estimatorEngine}', COALESCE(estimate_data->'estimatorEngine', '{}'::jsonb) || jsonb_build_object('delivering_at', ?::text, 'delivering_token', ?::text), true)";
         await trx('estimates').where({ id: estimate.id }).update({
@@ -966,7 +965,15 @@ async function extendEstimate({
   return { newExpiry, status: revivedStatus || estimate.status, smsResult, emailResult };
 }
 
+function isExtendEligibleRow(estimate = {}) {
+  return !estimate.archived_at
+    && !require('./proposal-bid').hasFixedBidValidity(estimate)
+    && ['sent', 'viewed', 'expired'].includes(estimate.status)
+    && (estimate.status !== 'expired' || Boolean(estimate.sent_at || estimate.viewed_at));
+}
+
 module.exports = {
+  isExtendEligibleRow,
   fixedBidBlocksExtension,
   extensionDeliverableUnderGate,
   extendEstimate,

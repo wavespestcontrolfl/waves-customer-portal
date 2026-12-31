@@ -48,7 +48,7 @@ The link Adam is describing already exists end-to-end — minus the dollar amoun
 | Piece | State | Where |
 |---|---|---|
 | Per-appointment "secure your appointment" link (`/secure/:token`): saves card, records v10 consent, enrolls Auto Pay | Built, dark (`APPOINTMENT_CARD_REQUEST` + inactive `secure_appointment_card` SMS template) | `server/services/appointment-card-request.js`, `server/routes/secure-card-public.js`, `client/src/pages/SecureAppointmentPage.jsx` |
-| New Appointment sheet checkbox "Text card-on-file link (Auto Pay setup)" (the screenshot) | Built, hidden while lane dark | `CreateAppointmentModal.jsx:6044-6045`, `admin-schedule.js:8980-8987` |
+| New Appointment sheet checkbox "Text card link" (the screenshot) | Built, hidden while lane dark | `CreateAppointmentModal.jsx:6044-6045`, `admin-schedule.js:8980-8987` |
 | Per-visit admin "Text card / Auto Pay link" button + status card | Built | `SchedulePage.jsx:1201`, `MobileAppointmentDetailSheet.jsx:501`, `admin-schedule.js:7777` |
 | AI call pipeline auto-sends the same link post-booking | Built, wired | `call-recording-processor.js:9049` |
 | /book wizard inline card step | Built | `booking.js:2586` |

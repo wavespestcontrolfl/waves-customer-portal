@@ -50,7 +50,7 @@ const FIXTURES = {
     service: { completionRate: 80, completed: 4, scheduled: 5, callbackRate: 0, callbacks: 0 },
     billing: { collectionRate: 90, issuedCount: 10, collectedCount: 9, collected: 900, billed: 1000, autopayPct: 40, autopayCount: 70, customerBase: 173 },
     financial: { grossMarginWeighted: 55, grossMarginAvg: 52, revPerJob: 120, jobsDone: 4, rpmh: 118 },
-    retention: { pct: 98, lost: 1 },
+    retention: { pct: 98, lost: 1, of: 50 },
     ar: { days: 12, open: 2660, overdueCount: 5 },
     quality: { ratedHighPct: null, csatAvg: null, csatResponses: 0 },
     leaderboard: [],
@@ -101,7 +101,7 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
   });
 
   it.each([
-    ["Growth", "/admin/ads/capital-allocation", "lead sources", "No leads in the last 90 days", { channels: [] }, "No leads in the last 90 days"],
+    ["Growth", "/admin/ads/capital-allocation", "lead sources", "No leads in the last 90 days", { channels: [{ sourceKey: "ads", source: "Google Ads", profitAfterCost: 1200 }] }, "Lead source"],
     ["Cash", "/admin/billing-health", "billing health", "0 billable · 0 charged this month", { summary: { total_billable: 7 } }, "7 billable · 0 charged this month"],
   ])("shows loading and recovery for deferred %s feed %s", async (tab, path, label, falseEmpty, value, loadedText) => {
     const fetchFixture = adminFetch.getMockImplementation();
@@ -111,7 +111,6 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     render(<MemoryRouter initialEntries={["/admin/dashboard?tab=today"]}><DashboardPageV2 /></MemoryRouter>);
     await screen.findByRole("heading", { name: "Dashboard", level: 1 });
     fireEvent.click(navButton(tab));
-    if (label === "lead sources") fireEvent.click(await screen.findByText("Lead sources", {}, { timeout: 20000 }));
     await screen.findByText(`Loading ${label}…`, {}, { timeout: 20000 });
     expect(screen.queryByText(falseEmpty)).not.toBeInTheDocument();
     // Shared, already-loaded KPI tiles remain available beside the held feed.

@@ -138,12 +138,27 @@ it("drops the previous person's suggested reply as soon as the recipient changes
     ? response({ draft: { decisionId: "d1", suggestedMessage: "Reply meant for the gate" } }) : late.promise);
   await setup();
   fireEvent.click(screen.getByText("Please check the gate")); await tick();
-  expect(screen.getByRole("button", { name: "Use Draft" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Use" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   fireEvent.click(screen.getByText("Ants in the kitchen"));
   expect(screen.queryByText("Reply meant for the gate")).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Use Draft" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Use" })).not.toBeInTheDocument();
   late.release(response({}));
+});
+
+it("shows a suggested reply without repeating the open chat's text or the agent's internal labels", async () => {
+  agentDraft = () => response({ draft: {
+    decisionId: "d1", workflow: "customer_sms_triage", scenarioLabel: "customer_nudge",
+    inboundMessage: "How long do I keep the pups inside?", suggestedMessage: "Until the yard is dry.",
+  } });
+  await setup();
+  fireEvent.click(screen.getByText("Please check the gate")); await tick();
+  const card = screen.getByTestId("agent-draft");
+  expect(card).toHaveTextContent("Suggested reply");
+  expect(card).not.toHaveTextContent("How long do I keep the pups inside?");
+  expect(card).not.toHaveTextContent(/triage|nudge|trigger|agent/i);
+  fireEvent.click(screen.getByRole("button", { name: "Use" }));
+  expect(screen.getByLabelText("Text message")).toHaveValue("Until the yard is dry.");
 });
 
 const searchFor = async (text) => {

@@ -82,7 +82,6 @@ const cardFor = (url) => {
 
 function fixture(url) {
   const path = new URL(url, "http://localhost").pathname;
-  if (path.endsWith("/intelligence-bar/quick-actions")) return { actions: [] };
   if (path.endsWith("/job-card/products")) return { products: [{ id: "alpha", name: "Fixture alpha", category: "x" }] };
   if (path.endsWith("/job-card/mix")) return { enabled: true, amount: 1.5, unit: "oz", gallons: 110, sprayCheck: { verdict: "ok" }, rotationWarnings: [], tank: { calibrated: true } };
   if (path.includes("/protocols/job-card/")) return jobCardOff ? { enabled: false } : cardFor(url);
@@ -145,8 +144,7 @@ describe("a lawn stop's one screen", () => {
     expect(screen.getByRole("heading", { name: "Fixture account" })).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Service sections" })).toBeNull();
     expect(screen.getByLabelText("Use Fixture optional")).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "SOP" })).toBeInTheDocument(); // the steps are one tap away
-    expect(screen.queryByText("September visit")).toBeNull();
+    expect(await screen.findByText("September visit")).toBeInTheDocument(); // the steps are on the screen
     expect(await screen.findByText("1.25 of 4 lb per 1,000")).toBeInTheDocument();
     expect(asked("/treatment-plans/")).toHaveLength(1);
     cleanup();
@@ -166,7 +164,7 @@ describe("a lawn stop's one screen", () => {
     await mount();
     const name = await screen.findByRole("button", { name: "Certainty" });
     // Out or low, the row itself has Order (owner 2026-12-26).
-    expect(within(screen.getByText("Out of stock")).getByRole("button", { name: "Order" })).toBeInTheDocument();
+    expect(within(screen.getByText("Out of stock").parentElement).getByRole("button", { name: "Order" })).toBeInTheDocument();
     expect(screen.queryByText("Wear gloves.")).toBeNull();
     fireEvent.click(name);
     const sheet = within(screen.getByRole("dialog", { name: "Certainty Turf Herbicide" }));
@@ -309,13 +307,13 @@ describe("Use ticks on the one screen", () => {
   it("while a tick is re-read the protocol shows nothing from the old card", async () => {
     protocolOn = true;
     await mount();
-    expect(await screen.findByRole("button", { name: "SOP" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Steps" })).toBeInTheDocument();
     hold = deferred();
     fireEvent.click(await screen.findByLabelText("Use Fixture optional"));
     await screen.findAllByText("Checking the amounts…");
-    expect(screen.queryByRole("button", { name: "SOP" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Steps" })).toBeNull();
     await act(async () => { hold.release(); });
-    expect(await screen.findByRole("button", { name: "SOP" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Steps" })).toBeInTheDocument();
   });
 
   it("while a tick is re-read a governed add-on row shows no rate from the old card", async () => {

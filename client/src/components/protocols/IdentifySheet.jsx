@@ -2,6 +2,7 @@
 // One photo, named: a pest, a weed or lawn problem, a product label or a gate code (owner 2026-12-24). Photos are never kept.
 // A label can also be checked against the job before it is mixed. Each photo is one paid read, so nothing is read twice by itself.
 import React, { useEffect, useRef, useState } from "react";
+import { PHOTO_TOOLS_KEY } from "../../lib/adminAuth";
 import { adminFetch } from "../../lib/adminFetch";
 import { fileToImagePart } from "../../utils/ibImages";
 import { ActionFeedback, Button, Select } from "../ui";
@@ -9,19 +10,31 @@ import PestPhotoForm from "./PestPhotoForm";
 import SheetRows, { CopyText, InfoSheet, OpenRow, RowCard } from "./SheetRows";
 
 const SERVICES = { lawn: "Lawn care", tree_shrub: "Tree & shrub", pest: "Pest", termite: "Termite", rodent: "Rodent", mosquito: "Mosquito" };
-const GRASSES = { st_augustine: "St. Augustine", bermuda: "Bermuda", zoysia: "Zoysia", bahia: "Bahia" };
-const LEVELS = { high: "High", medium: "Medium", low: "Low" };
+export const GRASSES = { st_augustine: "St. Augustine", bermuda: "Bermuda", zoysia: "Zoysia", bahia: "Bahia" };
+export const LEVELS = { high: "High", medium: "Medium", low: "Low" };
 const OFFLINE = "Check your connection and try again.";
 
-/** What the server says about Identify for this login, or null while it is off, not known yet or out of reach. */
+// Diagnose keeps photos for later with no signal, so what the server last said about it is kept for this login. Nothing else works then.
+const keepTools = (tools) => { try { localStorage.setItem(PHOTO_TOOLS_KEY, JSON.stringify(tools)); } catch { /* storage unavailable */ } };
+function keptTools() {
+  try { const tools = JSON.parse(localStorage.getItem(PHOTO_TOOLS_KEY)); return tools?.diagnose ? tools : null; } catch { return null; }
+}
+
+/** What the server says about the photo tools for this login: undefined until it answers, null when they are off. Out of reach: null too,
+ *  unless this login has Diagnose. */
 export function useIdentify() {
-  const [identify, setIdentify] = useState(null);
+  const [identify, setIdentify] = useState();
   useEffect(() => {
     const controller = new AbortController();
     adminFetch("/tech/snap-id", { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null))
-      .then((answer) => { if (answer?.enabled && !controller.signal.aborted) setIdentify(answer); })
-      .catch(() => {});
+      .then((answer) => {
+        if (controller.signal.aborted) return;
+        const tools = answer?.enabled ? answer : null;
+        if (answer) keepTools(tools);
+        setIdentify(tools);
+      })
+      .catch(() => { if (!controller.signal.aborted) setIdentify(keptTools()); });
     return () => controller.abort();
   }, []);
   return identify;
@@ -60,15 +73,16 @@ function usePhotoReader() {
 
 const options = (list) => Object.entries(list).map(([value, name]) => <option key={value} value={value}>{name}</option>);
 
-// The job a product label is checked for, and on a lawn its grass.
-function LabelJob({ job, onJob, busy, onCheck }) {
+// The job a product label is checked for, and on a lawn its grass. `known`: what the stop already says, which is not asked.
+export function LabelJob({ job: picked, known, onJob, busy, onCheck }) {
+  const job = { serviceType: known?.line || picked.serviceType, grassType: known?.grassType || picked.grassType };
   const lawn = job.serviceType === "lawn";
   return (
     <div className="space-y-3">
-      <Select aria-label="Service" value={job.serviceType} onChange={(event) => onJob({ serviceType: event.target.value, grassType: "" })}>
+      {!known?.line && <Select aria-label="Service" value={job.serviceType} onChange={(event) => onJob({ serviceType: event.target.value, grassType: "" })}>
         <option value="">Service</option>{options(SERVICES)}
-      </Select>
-      {lawn && <Select aria-label="Grass type" value={job.grassType} onChange={(event) => onJob({ ...job, grassType: event.target.value })}>
+      </Select>}
+      {lawn && !known?.grassType && <Select aria-label="Grass type" value={job.grassType} onChange={(event) => onJob({ ...job, grassType: event.target.value })}>
         <option value="">Grass type</option>{options(GRASSES)}
       </Select>}
       <Button className="w-full" disabled={busy || !job.serviceType || (lawn && !job.grassType)} onClick={onCheck}>Check</Button>
@@ -103,7 +117,7 @@ function OurProtocol({ protocol }) {
 }
 
 // What a label warns about comes right under its name: that is the question a jug is photographed for.
-function Found({ result }) {
+export function Found({ result }) {
   const { protocol } = result;
   const label = result.category === "label";
   const rules = [...result.safetyNotes, ...(protocol?.safetyRules || []), protocol?.approvedProducts?.length > 0 && protocol.labelReminder];
@@ -120,7 +134,7 @@ function Found({ result }) {
 }
 
 // The owner may keep this photo as an example in the Pest ID list, for a pest or a lawn finding only.
-function SaveExample({ file, result }) {
+export function SaveExample({ file, result }) {
   const [step, setStep] = useState("");
   if (!["pest", "weed_lawn"].includes(result.category)) return null;
   if (step === "saved") return <ActionFeedback>Saved. Approve it in Pest ID photos.</ActionFeedback>;
@@ -130,10 +144,10 @@ function SaveExample({ file, result }) {
   </>;
 }
 
-// On a visit, what it is and what that visit has for it; off one, how to treat it too.
-const Result = ({ result, use }) => (use ? <><Found result={{ ...result, protocol: null }} />{use([result.name])}</> : <Found result={result} />);
+// On a visit, what it is and the way to its other products; off one, how to treat it too.
+const Result = ({ result, use }) => (use ? <><Found result={{ ...result, protocol: null }} />{use()}</> : <Found result={result} />);
 
-/** `line` is the service line of the view it was opened from, and starts a label check. `use(names)`: on a visit, what that visit has for it. */
+/** `line` is the service line of the view it was opened from, and starts a label check. `use()`: on a visit, the way to its other products. */
 export default function IdentifySheet({ title = "Identify", mode = "auto", line = "", canSaveExample = false, use, layer, onClose }) {
   const { busy, error, retry, photo, result, read } = usePhotoReader();
   const [job, setJob] = useState({ serviceType: line, grassType: "" });

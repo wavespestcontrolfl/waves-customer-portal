@@ -14,14 +14,13 @@ const { AREAS, SEVERITIES, WHO, DONE_WHEN } = require('../services/admin-alert-c
 const REPO_ROOT = path.join(__dirname, '..', '..');
 const entries = Object.entries(TRIGGER_REGISTRY);
 
-// The 7 types that were `informational: true` before the rule existed (a fact, not work), plus waiting_summary
-// (owner 2026-11-03): the 8 AM count banner, push only, no bell row, so it is a note, not work,
-// plus open_visits_nudge (owner 2026-11-04): the owner's open-visit nudge banner, same reason,
+// The 7 types that were `informational: true` before the rule existed (a fact, not work),
+// plus open_visits_nudge (owner 2026-11-04): the owner's open-visit nudge banner, push only, no bell row, so it is a note,
 // plus estimate_call_today (owner 2026-11-19): the 9 AM Call today count banner, push only, same reason.
 const FYI_KEYS = [
   'job_application_withdrawn', 'job_interview_booked', 'job_complete', 'newsletter_proof_approved',
-  'one_tap_purchase_completed', 'payment_refunded', 'payment_succeeded', 'waiting_summary', 'open_visits_nudge',
-  'estimate_call_today', 'card_spend_daily_digest',
+  'one_tap_purchase_completed', 'payment_refunded', 'payment_succeeded', 'open_visits_nudge',
+  'estimate_call_today', 'card_spend_daily_digest', 'tech_alert_office',
 ];
 
 describe('trigger registry catalog contract', () => {

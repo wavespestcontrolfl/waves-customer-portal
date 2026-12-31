@@ -2,13 +2,13 @@
 // vendor it drives that vendor's adapter to fetch a candidate price, verifies
 // the candidate against the product spec (verifyMatch trust gate), ranks the
 // verified candidates against the SiteOne baseline (compare.findOpportunity),
-// and shapes them into /report items (integrations-vendor-price-worker contract).
+// and shapes them into the items keep-prices.js stores.
 //
 // The Playwright I/O lives in the adapters and is injected here as
 // `deps.fetchCandidate`, so this orchestration — and the proof-of-price gating —
 // stay pure and unit-tested. The live browser wiring is in runScan().
 
-const { verifyMatch, deriveNormalizedUnitPrice } = require('./extract');
+const { verifyMatch, isSameProduct, bestPerSize, deriveNormalizedUnitPrice, packAmount, basisOf } = require('./extract');
 const { findOpportunity, isUnavailable } = require('./compare');
 const { selectAdapterKey, getAdapter } = require('./adapters/registry');
 
@@ -50,14 +50,11 @@ function buildReportItem(product, candidate) {
 
   // ONLY the scraped size — never borrow product.quantity (the expected size).
   // A name+EPA match (verifyMatch sizeKnown=false) can be a different pack;
-  // borrowing the expected size would fabricate a $/oz. And without a parseable
-  // size we can't compute normalized_unit_price — the downstream approver then
-  // falls back to TOTAL price for best-price ordering, so a sizeless price could
-  // be approved as products_catalog.best_price. Don't emit it; it stays in
-  // scan.verified (for the Mark email) but out of the /report approval path.
+  // borrowing the expected size would fabricate a unit price. A pack we cannot
+  // read is not reported: only its total could be compared. A count ("12 count")
+  // is a pack too, but has no price per ounce.
   const quantity = candidate.quantity || null;
-  const normalizedUnitPrice = deriveNormalizedUnitPrice(price, quantity);
-  if (normalizedUnitPrice == null) return null;
+  if (!packAmount(quantity)) return null;
 
   return {
     vendor_id: vendorId,
@@ -72,9 +69,16 @@ function buildReportItem(product, candidate) {
     price_type: candidate.price_type || 'public',
     availability_status: availabilityStatus,
     quantity,
-    normalized_unit_price: normalizedUnitPrice,
+    normalized_unit_price: deriveNormalizedUnitPrice(price, quantity),
     source_type: SOURCE_TYPE,
   };
+}
+
+// The other pack sizes of a page that is this product. Only kept (keep-prices.js), for the screens that compare per ounce: the
+// ask to SiteOne's rep stays one item in one size (owner 2026-12-29).
+function provenPacks({ other_packs: packs = [] }, product) {
+  const per = basisOf(product);
+  return bestPerSize(packs.filter((pack) => hasProof(pack) && packAmount(pack.quantity)?.per === per && isSameProduct(pack, product)));
 }
 
 // Scan one product across vendors. Returns verified candidates, the
@@ -92,6 +96,7 @@ async function scanProduct(product, vendors, deps = {}) {
   }
   const verified = [];
   const skipped = [];
+  const otherPacks = [];
 
   for (const vendor of vendors || []) {
     const adapter = getAdapter(selectAdapterKey(vendor));
@@ -100,7 +105,7 @@ async function scanProduct(product, vendors, deps = {}) {
       candidate = await fetchCandidate(adapter, vendor, product);
     } catch (err) {
       // A bot check or payload shape drift is reported distinctly from transient
-      // network errors so the weekly breakdown flags blocks and schema drift loudly.
+      // network errors so the run's breakdown flags blocks and schema drift loudly.
       const reason = (err && ERROR_SKIP_REASONS[err.code]) || 'fetch_error';
       skipped.push({ vendor: vendorLabel(vendor), reason, detail: err.message });
       continue;
@@ -116,6 +121,7 @@ async function scanProduct(product, vendors, deps = {}) {
       skipped.push({ vendor: vendorLabel(vendor), reason: 'non_usd', detail: currency });
       continue;
     }
+    otherPacks.push(...provenPacks(candidate, product));
     const verdict = verifyMatch(
       {
         name: candidate.name,
@@ -127,7 +133,7 @@ async function scanProduct(product, vendors, deps = {}) {
       product,
     );
     if (!verdict.matched) {
-      skipped.push({ vendor: vendorLabel(vendor), reason: 'unverified', signals: verdict.signals, source_url: candidate.source_url });
+      skipped.push({ vendor: vendorLabel(vendor), reason: 'unverified', signals: verdict.signals, source_url: candidate.source_url, price: candidate.price });
       continue;
     }
     if (!hasProof(candidate)) {
@@ -145,15 +151,7 @@ async function scanProduct(product, vendors, deps = {}) {
   }
 
   const opportunity = findOpportunity(product.baseline, verified);
-  return { product: product.name || product.productName || null, verified, skipped, opportunity };
-}
-
-// Turn a scan result into /report items — only the verified, proof-bearing
-// candidates. PURE. The caller POSTs these to integrations-vendor-price-worker.
-function reportItemsFromScan(product, scan) {
-  return (scan && scan.verified ? scan.verified : [])
-    .map((c) => buildReportItem(product, c))
-    .filter(Boolean);
+  return { product: product.name || product.productName || null, verified, otherPacks, skipped, opportunity };
 }
 
 // A desktop Chrome user agent whose version MATCHES the launched Chromium. A fixed stale
@@ -168,7 +166,7 @@ function desktopUserAgent(browserVersion) {
 }
 
 // Live BATCH entry: launch ONE headless browser and scan many products through it
-// (a shared context, one page per fetch), so a weekly run doesn't pay a browser
+// (a shared context, one page per fetch), so a run doesn't pay a browser
 // launch per product. Lazy-requires playwright so importing scanner.js (engine +
 // pure helpers) never needs a browser — a missing browser rejects the whole batch
 // once (the caller maps that to a clean skip), while a per-PRODUCT scrape failure
@@ -215,12 +213,11 @@ async function runScanMany(specs, opts = {}) {
       }
     };
     for (const spec of specs || []) {
-      try {
-        const scan = await scanProduct(spec.product, spec.vendors, { fetchCandidate });
-        results.push({ product: spec.product, scan });
-      } catch (error) {
-        results.push({ product: spec.product, error });
-      }
+      if (spec.pauseMs) await new Promise((resolve) => { setTimeout(resolve, spec.pauseMs); });
+      const result = await scanProduct(spec.product, spec.vendors, { fetchCandidate })
+        .then((scan) => ({ product: spec.product, scan }), (error) => ({ product: spec.product, error }));
+      results.push(result);
+      await opts.onResult?.(spec, result); // progress.js keeps it, in case the run is cut short
     }
   } finally {
     if (browser) await browser.close().catch(() => {});
@@ -244,6 +241,5 @@ module.exports = {
   desktopUserAgent,
   buildReportItem,
   scanProduct,
-  reportItemsFromScan,
   runScan,
 };

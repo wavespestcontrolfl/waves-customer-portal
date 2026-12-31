@@ -1,0 +1,1816 @@
+[
+ {
+  "slug": "drought-irrigation-stress",
+  "answer": "use",
+  "check": "Is the soil dry?",
+  "sign": "Folded, blue-gray blades",
+  "where": "Over the dry spots.",
+  "first": "Fix the sprinklers first.",
+  "never": "Never spray weeds on dry grass.",
+  "use": {
+   "products": [
+    "Hydretain Liquid"
+   ],
+   "amount": "9 fl oz per 1,000 sq ft, watered in",
+   "label": null,
+   "repeat": null,
+   "limits": null
+  },
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/LH025",
+   "https://gcmonline.com/course/environment/news/wetting-agents-water-infiltration",
+   "https://gcmonline.com/course/environment/news/wetting-agents-water-conservation"
+  ]
+ },
+ {
+  "slug": "chinch-bug",
+  "answer": "use",
+  "check": "Part the grass at the edge",
+  "sign": "Tiny black bugs, white wings",
+  "where": "Do the can count first. Then over the patch and its edge. St. Augustine only.",
+  "use": {
+   "products": [
+    "Arena 50 WDG"
+   ],
+   "amount": "0.22 oz (6.2 g) per 1,000 sq ft",
+   "label": {
+    "epa": "59639-152",
+    "low": 0.22,
+    "high": 0.29,
+    "unit": "oz/1,000 sq ft",
+    "quote": "Chinch Bugs including: Hairy, Southern: 9.6 to 12.8 oz/A (0.3 to 0.4 lb ai/A); 0.22 to 0.29 oz/1,000 sq ft; 6.2 to 8.3 grams/1,000 sq ft"
+   },
+   "repeat": "Once a year",
+   "limits": null
+  },
+  "sources": [
+   "https://blogs.ifas.ufl.edu/duvalco/2023/04/25/managing-chinch-bugs/",
+   "https://blogs.ifas.ufl.edu/entnemdept/2025/08/06/chinch-bug-challenges-continue-in-2025/",
+   "https://extension.msstate.edu/publications/insect-control-commercial-turf"
+  ]
+ },
+ {
+  "slug": "large-patch",
+  "answer": "use",
+  "check": "Pull blades at the edge",
+  "sign": "Blades slide out, rotted base",
+  "where": "Wet the base of the blades.",
+  "never": "Never feed it nitrogen in fall or winter.",
+  "use": {
+   "products": [
+    "Headway Fungicide"
+   ],
+   "amount": "3 fl oz per 1,000 sq ft",
+   "label": {
+    "epa": "100-1216",
+    "low": 1.5,
+    "high": 3.0,
+    "unit": "fl oz/1,000 sq ft",
+    "quote": "Brown Patch (Rhizoctonia solani) and other Rhizoctonia (R. spp.) diseases such as Large Patch, Zoysia Patch, Leaf & Sheath Spot (R. zeae) | 1.5-3 fl oz product per 1,000 sq ft | 14-28 days. For Large Patch of all warm-season turfgrasses, make 1 or 2 applications in the fall prior to infection or when conditions are favorable for infection."
+   },
+   "repeat": "14 to 28 days, with a fungicide from another group",
+   "limits": "Never right after Artavia, Heritage or Headway: they are one group. 23.75 fl oz per 1,000 sq ft a year at most. Our lawn program uses Artavia, then Velista, for this"
+  },
+  "sources": [
+   "https://edis.ifas.ufl.edu/publication/LH044",
+   "https://www.turffiles.ncsu.edu/diseases-in-turf/large-patch-in-turf/",
+   "https://hgic.clemson.edu/factsheet/brown-patch-large-patch-diseases-of-lawns/"
+  ]
+ },
+ {
+  "slug": "take-all-root-rot",
+  "answer": "use",
+  "check": "Pull a plug at the edge",
+  "sign": "Roots short and black",
+  "where": "Over the thin areas, watered in lightly.",
+  "first": "No spray cures black roots. Mow high and fix the water. In fall this protects new roots.",
+  "never": "Never put lime on it.",
+  "use": {
+   "products": [
+    "Heritage WDG"
+   ],
+   "amount": "0.4 oz (11.3 g) per 1,000 sq ft",
+   "label": {
+    "epa": "100-1093",
+    "low": 0.4,
+    "high": 0.4,
+    "unit": "oz product/1,000 sq ft",
+    "quote": "Take-all root rot Bermudagrass Decline (Gaeumannomyces spp.) | Use Rate (oz product/1,000 sq ft): 0.4 | Application Interval (days): 28"
+   },
+   "repeat": "28 days, with a fungicide from another group",
+   "limits": "It prevents, it does not cure. Never right after Artavia, Heritage or Headway: they are one group. 3.67 oz per 1,000 sq ft a year at most. Our lawn program uses Artavia, then Headway or Artavia, for this"
+  },
+  "sources": [
+   "https://edis.ifas.ufl.edu/publication/LH079",
+   "https://site.extension.uga.edu/colquitthomeowners/2025/07/take-all-root-rot/"
+  ]
+ },
+ {
+  "slug": "bermudagrass",
+  "answer": "adam",
+  "check": "Trace a runner",
+  "sign": "Fine blades, wiry runners",
+  "line": "We treat it only on a lawn with the bermuda removal add-on, in April and June.",
+  "sources": [
+   "https://sodsolutionspro.com/revolutionizing-turfgrass-management-recognitions-impact-on-bermudagrass-control/",
+   "https://www.greencastonline.com/products/recognition-herbicide/turf"
+  ]
+ },
+ {
+  "slug": "doveweed",
+  "answer": "use",
+  "check": "Look at the flower",
+  "sign": "Glossy blades, small purple flower",
+  "where": "On the weed.",
+  "never": "Never on bahia.",
+  "use": {
+   "products": [
+    "Celsius WG"
+   ],
+   "amount": "0.113 oz (3.2 g) per 1,000 sq ft",
+   "label": {
+    "epa": "101563-141",
+    "low": 0.113,
+    "high": 0.113,
+    "unit": "oz/1,000 sq ft",
+    "quote": "Weeds controlled at 0.113 oz (3.2 g) of product per 1,000 sq ft ... Doveweed Murdannia nudiflora"
+   },
+   "repeat": "Once more, 2 to 4 weeks later, at the low rate only",
+   "limits": "0.17 oz per 1,000 sq ft a year at most, so after this only one low spray (0.057 oz) is left. No rain or watering for 24 hours after"
+  },
+  "sources": [
+   "https://hgic.clemson.edu/factsheet/doveweed/",
+   "https://www.cambridge.org/core/journals/weed-technology/article/postemergence-control-and-glyphosate-tolerance-of-doveweed-murdannia-nudiflora/99DE7B67D31F99DD8EE6B210231BAF97",
+   "https://www.lsuagcenter.com/topics/lawn_garden/commercial_horticulture/turfgrass/turfgrass-weeds/broadleaf-weeds/doveweed"
+  ]
+ },
+ {
+  "slug": "purple-nutsedge",
+  "answer": "use",
+  "check": "Roll the stem",
+  "sign": "Three-sided stem, purple-brown seed head",
+  "where": "On the weed.",
+  "never": "Never pull it. That makes more.",
+  "use": {
+   "products": [
+    "Certainty Turf Herbicide"
+   ],
+   "amount": "0.028 oz (0.79 g) per 1,000 sq ft + surfactant",
+   "label": {
+    "epa": "59639-226",
+    "low": 1.25,
+    "high": 1.25,
+    "unit": "oz/acre",
+    "quote": "apply this product at 1.25 ounces (0.9375 ounce active ingredient) per acre after weeds have reached the 3- to 8-leaf stage of growth."
+   },
+   "repeat": "In 4 to 10 weeks if it comes back",
+   "limits": "2 a lawn in 365 days at most, Sertay counted with it. Not in February or from June to September. No surfactant at 90 F and up. St. Augustine can yellow for a while. No rain or watering for 24 hours after"
+  },
+  "sources": [
+   "https://www.cambridge.org/core/journals/weed-technology/article/purple-nutsedge-cyperus-rotundus-and-falsegreen-kyllinga-kyllinga-gracillima-control-in-bermudagrass-turf/D7D41474E54A59A0D4B0F20121BA3F36",
+   "https://blogs.ifas.ufl.edu/orangeco/2018/09/28/the-lowdown-on-sedge-in-turf/",
+   "https://repository.lsu.edu/plantsoil_pubs/779/"
+  ]
+ },
+ {
+  "slug": "yellow-nutsedge",
+  "answer": "use",
+  "check": "Roll the stem",
+  "sign": "Three-sided stem, yellow seed head",
+  "where": "On the weed.",
+  "never": "Never mow 2 days before or after.",
+  "use": {
+   "products": [
+    "Sedgehammer Halosulfuron-methyl 75% Post Emergent Soluble Herbicide"
+   ],
+   "amount": "0.0305 oz (0.86 g) per 1,000 sq ft",
+   "label": {
+    "epa": "81880-1",
+    "low": 0.67,
+    "high": 1.33,
+    "unit": "oz/A",
+    "quote": "Apply SEDGEHAMMER as a postemergence spray at 2/3 - 1 1/3 oz/A (0.031 - 0.062 lb ai/A) using a properly calibrated sprayer after nutsedge has reached the 3 - 8 leaf stage of growth, for control of purple and yellow nutsedge"
+   },
+   "repeat": "6 weeks later if it comes back",
+   "limits": "5.33 oz an acre a year at most. No mowing 2 days before or after. No rain or watering for 24 hours after"
+  },
+  "sources": [
+   "https://turf.caes.uga.edu/content/dam/caes-subsite/georgiaturf/docs/pcrp2026/2026_Weed_Postemergence.pdf",
+   "https://blogs.ifas.ufl.edu/orangeco/2018/09/28/the-lowdown-on-sedge-in-turf/",
+   "https://www.cambridge.org/core/journals/weed-science/article/yellow-nutsedge-cyperus-esculentus-tuber-production-and-viability-in-response-to-postemergence-herbicides/99C6F432FC4B06C6DD2EFB5FFE23B3C0"
+  ]
+ },
+ {
+  "slug": "crabgrass",
+  "answer": "use",
+  "check": "Look at the seed head",
+  "sign": "Seed head like fingers from one point",
+  "where": "Over young plants only, 5 shoots or fewer.",
+  "never": "Never use quinclorac on St. Augustine.",
+  "use": {
+   "products": [
+    "Quali-Pro Dithiopyr 2EW"
+   ],
+   "amount": "0.73 fl oz per 1,000 sq ft",
+   "label": {
+    "epa": "53883-500",
+    "low": 1.0,
+    "high": 2.0,
+    "unit": "pt/acre",
+    "quote": "For preemergence grass and broadleaf weed control, apply CSI 21-405 Dimension 2EW as single or sequential application at 1 to 2 pints (0.25 to 0.5 lb active ingredient) per acre. When applied at 2 pints per acre this product has demonstrated postemergent crabgrass control through the 3 to 5 tiller stage of growth in the western, southern and transition regions where warm-season turfgrasses are the predominate species."
+   },
+   "repeat": "5 to 10 weeks later if needed",
+   "limits": "2 pints an acre each time and 6 pints an acre a year at most. Not on Tifgreen 328 bermuda. Add 0.25% surfactant. No rain or watering for 24 hours after"
+  },
+  "sources": [
+   "https://edis.ifas.ufl.edu/publication/EP141",
+   "https://www.turffiles.ncsu.edu/weeds-in-turf/large-crabgrass/"
+  ]
+ },
+ {
+  "slug": "sod-webworm",
+  "answer": "use",
+  "check": "Look for caterpillars in the thatch",
+  "sign": "Ragged blades, small tan moths",
+  "where": "On the spots they are eating, late in the day.",
+  "never": "Never water or mow for 24 hours.",
+  "use": {
+   "products": [
+    "Acelepryn Insecticide"
+   ],
+   "amount": "0.09 fl oz (2.65 mL) per 1,000 sq ft",
+   "label": {
+    "epa": "100-1489",
+    "low": 0.05,
+    "high": 0.09,
+    "unit": "fl oz/1,000 sq ft",
+    "quote": "0.05 – 0.09 fl oz per 1000 sq ft"
+   },
+   "repeat": "Not sooner than 7 days; multi-week residual covers hatches",
+   "limits": "Max 38.3 fl oz/A (0.5 lb ai/A)/yr. Delay watering/mowing 24 hr. Safe on St. Augustine and bees. Avoid runoff."
+  },
+  "sources": [
+   "https://www.umass.edu/agriculture-food-environment/book/export/html/9745",
+   "https://extension.uga.edu/programs-services/landscape-pest-management/pests-turfgrass/sod-webworms.html",
+   "https://gardeningsolutions.ifas.ufl.edu/care/pests-and-diseases/pests/tropical-sod-webworm/"
+  ]
+ },
+ {
+  "slug": "fall-armyworm",
+  "answer": "use",
+  "check": "Look for caterpillars on the blades",
+  "sign": "Browns fast, upside-down Y on the head",
+  "where": "Over the damage and past its edge.",
+  "never": "Never water or mow for 24 hours.",
+  "use": {
+   "products": [
+    "Acelepryn Insecticide"
+   ],
+   "amount": "0.09 fl oz (2.65 mL) per 1,000 sq ft",
+   "label": {
+    "epa": "100-1489",
+    "low": 0.05,
+    "high": 0.09,
+    "unit": "fl oz/1,000 sq ft",
+    "quote": "0.05 – 0.09 fl oz per 1000 sq ft"
+   },
+   "repeat": "Not sooner than 7 days; residual covers weeks of hatches",
+   "limits": "Max 38.3 fl oz/A (0.5 lb ai/A)/yr. Delay watering/mowing 24 hr. Safe on St. Augustine and bees. Avoid runoff."
+  },
+  "sources": [
+   "https://bygl.osu.edu/node/1867",
+   "https://nash.ces.ncsu.edu/news/fall-armyworms-on-the-move/",
+   "https://gardeningsolutions.ifas.ufl.edu/care/pests-and-diseases/pests/fall-armyworms/"
+  ]
+ },
+ {
+  "slug": "white-grub",
+  "answer": "use",
+  "check": "Pull the grass up",
+  "sign": "Lifts like carpet, white grubs below",
+  "where": "On a spreader visit, watered in the same day.",
+  "never": "Never leave it dry on the lawn.",
+  "use": {
+   "products": [
+    "Dylox 6.2 G Granular Insecticide"
+   ],
+   "amount": "3 lb per 1,000 sq ft",
+   "label": {
+    "epa": "5481-641",
+    "low": 3.0,
+    "high": 3.0,
+    "unit": "lb/1,000 sq ft",
+    "quote": "3 pounds per 1,000 sq ft of turf."
+   },
+   "repeat": "Not sooner than 7 days",
+   "limits": "2 a year on a lawn at most, for all pests together. Water it in the same day. No hand or chest spreader"
+  },
+  "sources": [
+   "https://www.umass.edu/agriculture-food-environment/turf/fact-sheets/current-insecticide-approaches-for-white-grub-control",
+   "https://hgic.clemson.edu/factsheet/white-grub-management-in-turfgrass/",
+   "https://www.turffiles.ncsu.edu/insects/white-grubs-in-turf/"
+  ]
+ },
+ {
+  "slug": "mole-cricket",
+  "answer": "use",
+  "check": "Push on the raised soil",
+  "sign": "Raised, winding tunnels",
+  "where": "On the tunnels only, late in the day, on dry grass.",
+  "never": "Never water it in.",
+  "use": {
+   "products": [
+    "Advion Insect Granule"
+   ],
+   "amount": "3 lb per 1,000 sq ft",
+   "label": {
+    "epa": "100-1483",
+    "low": 0.38,
+    "high": 4.6,
+    "unit": "lb/1,000 sq ft",
+    "quote": "Apply Advion Insect Granular Bait at a rate of 0.38 to 4.6 lb product per 1000 sq ft. as a limited area treatment."
+   },
+   "repeat": "Once a year on each spot",
+   "limits": "For small young ones, mid June through July only. Big ones, or fall: note it for Dylox on the next spreader visit. A spot bait, never the whole lawn. If the soil is dry, water the spot lightly before. No watering for 3 days after. 4.6 lb per 1,000 sq ft a year at most"
+  },
+  "sources": [
+   "https://fieldreport.caes.uga.edu/publications/C918/mole-crickets-in-turf/",
+   "https://extension.msstate.edu/publications/insect-control-commercial-turf",
+   "https://hgic.clemson.edu/factsheet/mole-cricket-management-in-turfgrass/"
+  ]
+ },
+ {
+  "slug": "sting-nematode",
+  "answer": "adam",
+  "check": "Check the roots",
+  "sign": "Thin yellow patches, stubby roots",
+  "line": "Lab test first.",
+  "sources": [
+   "https://turfnet.com/news/florida-wisconsin-research-projects-to-shed-light-on-nematode-dollar-spot-management/",
+   "https://content.ces.ncsu.edu/nematodes-in-turf-1",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC3873905/"
+  ]
+ },
+ {
+  "slug": "gray-leaf-spot",
+  "answer": "use",
+  "check": "Look at one blade",
+  "sign": "Tan spots with a dark edge",
+  "where": "Over the sick areas.",
+  "never": "Never feed it nitrogen while it is sick.",
+  "use": {
+   "products": [
+    "Headway Fungicide"
+   ],
+   "amount": "3 fl oz per 1,000 sq ft",
+   "label": {
+    "epa": "100-1216",
+    "low": 1.5,
+    "high": 3.0,
+    "unit": "fl oz/1,000 sq ft",
+    "quote": "Gray Leaf Spot (Pyricularia grisea) | 1.5-3 fl oz product per 1,000 sq ft | 14-28 days"
+   },
+   "repeat": "14 to 28 days, with a fungicide from another group",
+   "limits": "Never right after Artavia, Heritage or Headway: they are one group. 23.75 fl oz per 1,000 sq ft a year at most. Our lawn program uses Artavia for this"
+  },
+  "sources": [
+   "https://edis.ifas.ufl.edu/publication/PP126",
+   "https://hgic.clemson.edu/factsheet/gray-leaf-spot-on-st-augustinegrass/",
+   "https://www.turffiles.ncsu.edu/diseases-in-turf/gray-leaf-spot-in-turf/"
+  ]
+ },
+ {
+  "slug": "overwatering",
+  "answer": "leave",
+  "check": "Push a finger in the soil",
+  "sign": "Pale, thin and always wet",
+  "line": "Cut the watering.",
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/LH025",
+   "https://ask.ifas.ufl.edu/publication/SS586",
+   "https://fieldreport.caes.uga.edu/news/water-logged-lawns/"
+  ]
+ },
+ {
+  "slug": "mower-scalping",
+  "answer": "leave",
+  "check": "Look at the cut height",
+  "sign": "Tan stubble on the high spots",
+  "line": "Raise the mower.",
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/LH028",
+   "https://ask.ifas.ufl.edu/publication/LH010",
+   "https://hgic.clemson.edu/factsheet/mowing-lawns/"
+  ]
+ },
+ {
+  "slug": "shade-thinning",
+  "answer": "leave",
+  "check": "Look up",
+  "sign": "Long, thin blades under trees",
+  "line": "More light, or mulch it.",
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/EP072",
+   "https://hgic.clemson.edu/factsheet/st-augustinegrass/"
+  ]
+ },
+ {
+  "slug": "potassium-deficiency-palm",
+  "answer": "use",
+  "check": "Which fronds are yellow?",
+  "sign": "Old ones: orange specks",
+  "where": "Spread it under the leaves.",
+  "never": "Never cut the yellow fronds.",
+  "use": {
+   "products": [
+    "LESCO 0-0-16 Palm & Tropical Ornamental Fertilizer (#510513)"
+   ],
+   "amount": "1.5 lb per 100 sq ft under canopy",
+   "label": null,
+   "repeat": "Every 3 months for 6 months, then transition",
+   "limits": "Safe on St. Augustine; zero N/P fits SWFL summer blackouts; water in; sweep off concrete to avoid staining; never pile at trunk."
+  },
+  "sources": [
+   "https://edis.ifas.ufl.edu/publication/EP261",
+   "https://edis.ifas.ufl.edu/publication/EP269"
+  ]
+ },
+ {
+  "slug": "magnesium-deficiency-palm",
+  "answer": "use",
+  "check": "Which fronds are yellow?",
+  "sign": "Old ones: yellow edges, green middle",
+  "where": "Spread it under the leaves.",
+  "never": "Never June to September. Use LESCO 0-0-16 then.",
+  "use": {
+   "products": [
+    "LESCO 8-0-12 Palm & Tropical Ornamental Fertilizer (#511542)"
+   ],
+   "amount": "small palm (8 to 10 ft wide) ½ lb, medium (11 to 15 ft) 1 lb, large (16 ft or wider) 2 lb",
+   "label": null,
+   "repeat": "Every 3 months (offset 6 weeks from kieserite)",
+   "limits": "Companion maintenance and preventer; safe on St. Augustine; obey June-Sept N blackout ordinances (switch to 0-0-16+6Mg in summer); sweep off concrete."
+  },
+  "better": {
+   "products": [
+    "Kieserite"
+   ],
+   "amount": "3 lb per palm broadcast under canopy",
+   "label": null,
+   "repeat": "4 to 6 times per year",
+   "limits": "Safe on St. Augustine when broadcast evenly and watered in; offset 6 weeks from palm fertilizer to prevent salt burn; recovery takes 1-2 years.",
+   "line": "Works better."
+  },
+  "sources": [
+   "https://edis.ifas.ufl.edu/publication/EP266",
+   "https://edis.ifas.ufl.edu/publication/EP261"
+  ]
+ },
+ {
+  "slug": "manganese-deficiency-palm",
+  "answer": "use",
+  "check": "Which fronds are yellow?",
+  "sign": "New ones: weak, frizzled",
+  "where": "Spread it under the leaves.",
+  "never": "Never go over. Too much hurts the palm.",
+  "use": {
+   "products": [
+    "Southern Ag Manganese Sulfate"
+   ],
+   "amount": "small palm ½ to 1 lb, medium 1 to 3 lb, large 3 to 6 lb, spread under the leaves",
+   "label": null,
+   "repeat": null,
+   "limits": null
+  },
+  "sources": [
+   "https://edis.ifas.ufl.edu/publication/EP267",
+   "https://southernag.com/product/manganese-sulfate/"
+  ]
+ },
+ {
+  "slug": "ganoderma-butt-rot",
+  "answer": "adam",
+  "check": "Look low on the trunk",
+  "sign": "Hard shelf growing on the trunk",
+  "line": "No cure. Do not plant another palm there.",
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/PP100",
+   "https://hgic.clemson.edu/factsheet/palm-diseases-nutritional-problems/"
+  ]
+ },
+ {
+  "slug": "lethal-bronzing",
+  "answer": "adam",
+  "check": "Look at the fruit and flowers",
+  "sign": "Early fruit drop, black flowers",
+  "line": "Healthy palms nearby only, never the sick one.",
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/PP163"
+  ]
+ },
+ {
+  "slug": "iron-deficiency-palm",
+  "answer": "use",
+  "check": "Which fronds are yellow?",
+  "sign": "New ones: yellow, old ones green",
+  "where": "On the soil under the leaves, watered in.",
+  "never": "Never over 1 lb a tree. Never on concrete: it stains.",
+  "use": {
+   "products": [
+    "Sequestar 6% Fe EDDHA Soluble Micronutrient"
+   ],
+   "amount": "0.5 oz per inch of trunk width at chest height",
+   "label": null,
+   "repeat": "Annually in spring or when chlorosis returns",
+   "limits": "Max 1 lb/tree; use low rate on sandy soil to avoid palm phytotoxicity; stains concrete/walls dark red-brown; safe on St. Augustine when irrigated."
+  },
+  "sources": [
+   "https://edis.ifas.ufl.edu/publication/EP265",
+   "https://brandt.co/media/3247/21007brn025_brandt_brandt-sequestar-6-fe-eddha_lbl_2015-05_ghs_25lb.pdf",
+   "https://www.carlinsales.com/PDF/20-595%20330Label.pdf"
+  ]
+ },
+ {
+  "slug": "boron-deficiency-palm",
+  "answer": "adam",
+  "check": "Look at the newest leaf",
+  "sign": "New leaf stays shut, hooked tips",
+  "line": "Soil test first. Too much hurts the palm.",
+  "sources": [
+   "https://edis.ifas.ufl.edu/publication/EP264",
+   "https://edis.ifas.ufl.edu/publication/EP266",
+   "https://brandt.co/media/2047/solubor-label.pdf"
+  ]
+ },
+ {
+  "slug": "fusarium-wilt-of-palms",
+  "answer": "adam",
+  "check": "Look at one frond",
+  "sign": "Brown on one side only",
+  "line": "No cure. Clean the saw between palms.",
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/PP139",
+   "https://ask.ifas.ufl.edu/publication/PP278",
+   "https://ipm.ucanr.edu/PMG/PESTNOTES/pn74148.html"
+  ]
+ },
+ {
+  "slug": "thielaviopsis-trunk-rot",
+  "answer": "adam",
+  "check": "Stand clear. Look for soft, dark trunk",
+  "sign": "Dark rot at a cut, or the top fell off",
+  "line": "Keep people, pets and cars clear. The palm can fall without warning.",
+  "urgent": true,
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/PP143",
+   "https://ipm.ucanr.edu/PMG/PESTNOTES/pn74148.html"
+  ]
+ },
+ {
+  "slug": "palm-bud-rot",
+  "answer": "adam",
+  "check": "Tug the newest leaf",
+  "sign": "Newest leaf wilts and pulls out",
+  "line": "Never inject the sick palm.",
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/PP144",
+   "https://hgic.clemson.edu/factsheet/palm-diseases-nutritional-problems/"
+  ]
+ },
+ {
+  "slug": "palm-aphid",
+  "answer": "use",
+  "check": "Rub a bump",
+  "sign": "Comes off. White fringe",
+  "where": "Under the fronds and at the base of the new leaf.",
+  "never": "Never spray it above 90 F.",
+  "use": {
+   "products": [
+    "TriTek Spray Oil Emulsion (OMRI)"
+   ],
+   "amount": "1.92 fl oz per gallon",
+   "label": {
+    "epa": "48813-1",
+    "low": 1.0,
+    "high": 2.0,
+    "unit": "gal/100 gal water",
+    "quote": "SHADE TREES, SHRUBS, ORNAMENTALS, FLOWER AND FOLIAGE PLANTS, CHRISTMAS TREES ... Ornamentals*, Shade Trees, Shrubs ... Aphids ... 1-2 Gallons of BRANDT STS HORTICULTURAL OIL per 100 Gallons of Water (Sublabel B Residential: 2.5-5.0 Tbsp. per 1 Gallon of Water)"
+   },
+   "repeat": "As needed when populations rebound",
+   "limits": "Do not spray drought-stressed palms or above 90 F; never mix with sulfur, captan, or foliar NPK; aquatic hazard."
+  },
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/IN924",
+   "https://gardeningsolutions.ifas.ufl.edu/care/pests-and-diseases/pests/natural-pest-control-with-oils/",
+   "https://ir4.cals.ncsu.edu/ehc/RegSupport/ResearchSummary/AphidEfficay2015.pdf"
+  ]
+ },
+ {
+  "slug": "palm-leaf-skeletonizer",
+  "answer": "use",
+  "check": "Look under the frond",
+  "sign": "Brown tubes of silk and droppings",
+  "where": "Under the fronds. Wash the tubes off first.",
+  "use": {
+   "products": [
+    "Acelepryn Insecticide"
+   ],
+   "amount": "0.16 fl oz (4.7 mL) per gallon",
+   "label": {
+    "epa": "100-1489",
+    "low": 2.0,
+    "high": 16.0,
+    "unit": "fl oz/100 gal",
+    "quote": "2 - 16 fl oz per 100 gallons"
+   },
+   "repeat": "Reapply after 7 days or more if feeding continues",
+   "limits": "Max 16 fl oz/A per app, 38.3 fl oz/A/yr; add spreader-sticker for waxy fronds; low bee toxicity"
+  },
+  "sources": [
+   "https://blogs.ifas.ufl.edu/leeco/2023/11/02/palm-leaf-skeletonizer/",
+   "https://content.ces.ncsu.edu/palm-leaf-skeletonizer",
+   "https://arborjet.com/wp-content/uploads/2024/05/TREE-age-G4_2ee.pdf"
+  ]
+ },
+ {
+  "slug": "palmetto-weevil",
+  "answer": "adam",
+  "check": "Look at the crown",
+  "sign": "Crown leans or falls over",
+  "line": "Stay out from under it. The top can fall. No product saves it.",
+  "sources": [
+   "https://edis.ifas.ufl.edu/publication/IN139"
+  ]
+ },
+ {
+  "slug": "royal-palm-bug",
+  "answer": "use",
+  "check": "Look at the newest fronds",
+  "sign": "New fronds brown and ragged",
+  "where": "Pour it slowly at the base of the trunk.",
+  "never": "Never treat a palm in bloom.",
+  "use": {
+   "products": [
+    "Safari 20 SG"
+   ],
+   "amount": "7 g per inch of trunk width at chest height",
+   "label": {
+    "low": 3,
+    "high": 12,
+    "unit": "g per inch DBH",
+    "quote": "3 - 12 grams (1.25 - 5.0 level teaspoons) per inch of trunk diameter at breast height (DBH)",
+    "epa": "86203-11"
+   },
+   "repeat": "Once per spring outbreak; holds 75+ days",
+   "limits": "Max 2.7 lb (0.54 lb ai)/A/yr; never treat blooming palms (bee hazard); avoid saturated soil or leaching."
+  },
+  "sources": [
+   "https://journals.flvc.org/fshs/en/article/view/86802",
+   "https://edis.ifas.ufl.edu/publication/IN254"
+  ]
+ },
+ {
+  "slug": "cold-damage",
+  "answer": "leave",
+  "check": "Was there a freeze?",
+  "sign": "Brown on the most open side",
+  "line": "Wait for spring. Do not feed it.",
+  "sources": [
+   "https://gardeningsolutions.ifas.ufl.edu/lawns/problems-and-solutions/cold-damage-to-turf/",
+   "https://ask.ifas.ufl.edu/publication/LH010",
+   "https://www.turffiles.ncsu.edu/news/cold-temperature-damage-and-spring-green-up-of-warm-season-grasses/"
+  ]
+ },
+ {
+  "slug": "palm-leaf-spots",
+  "answer": "use",
+  "check": "Rub a spot",
+  "sign": "No bump. Tan, dark edge",
+  "where": "On the fronds.",
+  "first": "Keep sprinklers off the leaves first. It protects new leaves only.",
+  "never": "Never cut spotted fronds off a hungry palm.",
+  "use": {
+   "products": [
+    "Badge SC Bactericide/Fungicide"
+   ],
+   "amount": "0.551 fl oz (16.2 mL) per 1,000 sq ft",
+   "label": {
+    "epa": "10163-396",
+    "low": 1.5,
+    "high": 6.0,
+    "unit": "pt./A",
+    "quote": "For ornamental crops in dormancy, apply as a thorough cover spray at rates ranging from 1.5 to 6 pt./A (0.43 – 1.70 lb Cu/A) of BADGE SC. When new growth is present, apply as a thorough cover spray at rates ranging from 1.5 to 2 pt./A (0.43 – 0.57 lb Cu/A) of BADGE SC."
+   },
+   "repeat": "Every 7-14 days during wet weather; rotate with Heritage",
+   "limits": "Max 2 lb Cu/A per app, 20 lb/A/yr; pH >=6.5; avoid metal/houses; no Aliette mix; safe near St. Augustine."
+  },
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/PP141",
+   "https://hgic.clemson.edu/factsheet/palm-diseases-nutritional-problems/"
+  ]
+ },
+ {
+  "slug": "palm-petiole-blight",
+  "answer": "leave",
+  "check": "Look at the leaf stalk",
+  "sign": "Long brown streak on the stalk",
+  "line": "Cut off the sick frond and clean the saw.",
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/PP145",
+   "https://ipm.ucanr.edu/PMG/PESTNOTES/pn74148.html"
+  ]
+ },
+ {
+  "slug": "graphiola-false-smut",
+  "answer": "leave",
+  "check": "Rub a bump",
+  "sign": "Stays on. Yellow threads",
+  "line": "Leave it. It only marks the leaves.",
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/PP140",
+   "https://hgic.clemson.edu/factsheet/palm-diseases-nutritional-problems/"
+  ]
+ },
+ {
+  "slug": "mealybug",
+  "answer": "use",
+  "check": "Look where the leaves join",
+  "sign": "White cotton at the joints",
+  "where": "Under the leaves and into the joints.",
+  "never": "Never while bees are on it.",
+  "use": {
+   "products": [
+    "TriStar 8.5 SL Insecticide"
+   ],
+   "amount": "0.085 fl oz (2.5 mL) per gallon",
+   "label": {
+    "low": 8.5,
+    "high": 8.5,
+    "unit": "fl oz/100 gal",
+    "quote": "Mealybugs, such as Citrus, Obscure, Longtail, Pink Hybiscus, and Madeira mealybugs | 8.5 | Fluid Ounces of TriStar 8.5 SL Insecticide per 100 Gallons",
+    "epa": "8033-106"
+   },
+   "repeat": "Repeat in 7 to 14 days for hatching crawlers; max 4/yr",
+   "limits": "Max 92.5 fl oz/acre/yr; do not spray while bees visit; not for bearing fruit trees; test surfactant on a small area first."
+  },
+  "sources": [
+   "https://ir4.cals.ncsu.edu/ehc/RegSupport/ResearchSummary/MealybugEfficacy2023.pdf",
+   "https://content.ces.ncsu.edu/mealybugs"
+  ]
+ },
+ {
+  "slug": "tea-scale",
+  "answer": "use",
+  "check": "Look under the leaf",
+  "sign": "White and brown flecks, stuck on",
+  "where": "Pour it on the soil at the base.",
+  "never": "Never treat a plant in bloom.",
+  "use": {
+   "products": [
+    "Zylam Insecticide"
+   ],
+   "amount": "0.4 fl oz per foot of shrub height",
+   "label": {
+    "epa": "2217-937",
+    "low": 0.18,
+    "high": 0.4,
+    "unit": "fl.oz. per foot of shrub height",
+    "quote": "Shrubs: Soil Application Rates (soil drench or soil injection) 0.18 to 0.4 fl.oz. per foot of shrub height"
+   },
+   "repeat": "Every 2-3 months if live scales persist (max 3/season)",
+   "limits": "Max 78.9 fl oz/acre/yr (0.54 lb ai), 3 apps/season. Apply after bloom; never to flowering plants or foraging bees. Moist soil."
+  },
+  "sources": [
+   "https://content.ces.ncsu.edu/armored-scale-identification-and-management-on-ornamental-plants",
+   "https://hgic.clemson.edu/factsheet/camellia-diseases-insect-pests/",
+   "https://site.caes.uga.edu/entomologyresearch/2022/11/tea-scale-biology-and-management-in-nursery-and-landscape/"
+  ]
+ },
+ {
+  "slug": "florida-wax-scale",
+  "answer": "use",
+  "check": "Look at the twigs",
+  "sign": "Thick waxy domes",
+  "where": "Pour it on the soil at the base.",
+  "never": "Never treat a plant in bloom.",
+  "use": {
+   "products": [
+    "Zylam Insecticide"
+   ],
+   "amount": "0.4 fl oz per foot of shrub height",
+   "label": {
+    "epa": "2217-937",
+    "low": 0.18,
+    "high": 0.4,
+    "unit": "fl.oz. per foot of shrub height",
+    "quote": "Shrubs: Soil Application Rates (soil drench or soil injection) 0.18 to 0.4 fl.oz. per foot of shrub height"
+   },
+   "repeat": "Repeat at next crawler hatch if live juicy scales remain",
+   "limits": "Max 78.9 fl oz/acre/yr (0.54 lb ai), 3 apps/season. Not on blooming plants or foraging bees. Pull back mulch; moist soil."
+  },
+  "sources": [
+   "https://hgic.clemson.edu/factsheet/holly-diseases-insect-pests/",
+   "https://fieldreport.caes.uga.edu/publications/C1186/biology-and-management-of-scale-insects-in-ornamentals/",
+   "https://lubbock.tamu.edu/florida_wax_scale_l5479/"
+  ]
+ },
+ {
+  "slug": "cycad-aulacaspis-scale",
+  "answer": "use",
+  "check": "Look under the frond",
+  "sign": "White crust on a sago",
+  "where": "Pour it on the soil at the base.",
+  "never": "Never use Merit. It fails on this scale.",
+  "use": {
+   "products": [
+    "Zylam Insecticide"
+   ],
+   "amount": "0.4 fl oz per foot of cycad height",
+   "label": {
+    "epa": "2217-937",
+    "low": 0.18,
+    "high": 0.4,
+    "unit": "fl.oz. per foot of shrub height",
+    "quote": "Shrubs: Soil Application Rates (soil drench or soil injection) 0.18 to 0.4 fl.oz. per foot of shrub height"
+   },
+   "repeat": "Every 2-3 months while live scales persist (max 3/season)",
+   "limits": "Max 78.9 fl oz/acre/yr (0.54 lb ai), 3 apps/season. Not on blooming plants or foraging bees. Apply to moist soil; pull back mulch."
+  },
+  "sources": [
+   "https://www.ctahr.hawaii.edu/oc/freepubs/pdf/IP-36.pdf",
+   "https://gardeningsolutions.ifas.ufl.edu/care/pests-and-diseases/pests/cycad-aulacaspis-scale/",
+   "https://fieldreport.caes.uga.edu/publications/C1186/biology-and-management-of-scale-insects-in-ornamentals/"
+  ]
+ },
+ {
+  "slug": "ficus-whitefly",
+  "answer": "use",
+  "check": "Shake a branch",
+  "sign": "Tiny white bugs fly up",
+  "where": "On the soil along the hedge.",
+  "never": "Never treat a plant in bloom. Never spray what you just drenched.",
+  "use": {
+   "products": [
+    "Safari 20 SG"
+   ],
+   "amount": "0.5 oz (14 g) per foot of hedge height for every 100 ft of hedge",
+   "label": {
+    "low": 0.25,
+    "high": 1,
+    "unit": "oz per foot of hedge height per 100 linear feet of hedge",
+    "quote": "0.25 - 1.0 oz per foot of hedge height per 100 linear feet of hedge",
+    "epa": "86203-11"
+   },
+   "repeat": null,
+   "limits": "28.1 g per 1,000 sq ft of beds a year at most, Zylam counted with it"
+  },
+  "sources": [
+   "https://cisr.ucr.edu/sites/g/files/rcwecm2631/files/2019-07/ficus_whitefly_feb2010_fact_sheet.pdf",
+   "https://blogs.ifas.ufl.edu/miamidadeco/2022/02/10/do-you-remember-the-ficus-whitefly/"
+  ]
+ },
+ {
+  "slug": "spiraling-whitefly",
+  "answer": "use",
+  "check": "Look under the leaf",
+  "sign": "White wax in circles",
+  "where": "On the soil at the trunk.",
+  "never": "Never treat a plant in bloom. Never spray bifenthrin on the leaves.",
+  "use": {
+   "products": [
+    "Safari 20 SG"
+   ],
+   "amount": "6 g per inch of trunk width at chest height",
+   "label": {
+    "low": 3,
+    "high": 12,
+    "unit": "g per inch DBH",
+    "quote": "3 - 12 grams (1.25 - 5.0 level teaspoons) per inch of trunk diameter at breast height (DBH)",
+    "epa": "86203-11"
+   },
+   "repeat": null,
+   "limits": "28.1 g per 1,000 sq ft of beds a year at most, Zylam counted with it"
+  },
+  "sources": [
+   "https://www.growertalks.com/Article/?articleid=19111",
+   "https://www.swcaonline.com/files/Rugose.pdf",
+   "https://sfyl.ifas.ufl.edu/agriculture/whiteflies/"
+  ]
+ },
+ {
+  "slug": "aphid",
+  "answer": "use",
+  "check": "Look at the new growth",
+  "sign": "Soft specks in clusters",
+  "where": "On the new growth and under the leaves.",
+  "never": "Never while bees are on it.",
+  "use": {
+   "products": [
+    "TriStar 8.5 SL Insecticide"
+   ],
+   "amount": "0.04 fl oz (1.15 mL) per gallon",
+   "label": {
+    "low": 4.0,
+    "high": 4.0,
+    "unit": "fl oz/100 gal",
+    "quote": "Aphids, such as Green Peach, Wooly, Melon, and Cotton aphid | 4.0 | Fluid Ounces of TriStar 8.5 SL Insecticide per 100 Gallons",
+    "epa": "8033-106"
+   },
+   "repeat": "Every 7 days if needed; max 4 apps/year",
+   "limits": "Max 92.5 fl oz/acre/yr; do not spray while bees visit; not for bearing fruit trees; keep off water."
+  },
+  "sources": [
+   "https://ir4.cals.ncsu.edu/ehc/RegSupport/ResearchSummary/AphidEfficay2015.pdf",
+   "https://ipm.ucanr.edu/home-and-landscape/aphids/",
+   "https://gardeningsolutions.ifas.ufl.edu/care/pests-and-diseases/pests/thrips/"
+  ]
+ },
+ {
+  "slug": "sooty-mold",
+  "answer": "sign",
+  "check": "Look under the leaf for bugs",
+  "sign": "Black coat that wipes off",
+  "line": "Find the bug that makes it. Rain washes it off.",
+  "opens": [
+   "aphid",
+   "ficus-whitefly",
+   "florida-wax-scale",
+   "mealybug",
+   "spiraling-whitefly"
+  ],
+  "sources": [
+   "https://content.ces.ncsu.edu/sooty-molds",
+   "https://ipm.ucanr.edu/home-and-landscape/sooty-mold/",
+   "https://ask.ifas.ufl.edu/publication/IN1149"
+  ]
+ },
+ {
+  "slug": "chilli-thrips",
+  "answer": "use",
+  "check": "Tap a new shoot on paper",
+  "sign": "New leaves curled and bronze",
+  "where": "On the buds and both sides of the leaves.",
+  "never": "Never use bifenthrin for it.",
+  "use": {
+   "products": [
+    "Conserve SC"
+   ],
+   "amount": "0.11 fl oz (3.2 mL) per gallon",
+   "label": {
+    "low": 11,
+    "high": 11,
+    "unit": "fl oz/100 gal",
+    "quote": "(3) chilli ... 0.1 fl oz/gallon (11 fl oz/100 gallons, 44 fl oz/acre)",
+    "epa": "62719-291"
+   },
+   "repeat": "7 days; rotate class after 2 straight sprays",
+   "limits": "Min 7-day interval; max 2 consecutive Group 5 sprays then rotate; bee toxic 3 hr wet; keep off water."
+  },
+  "sources": [
+   "https://journals.flvc.org/flaent/article/view/105175",
+   "https://edis.ifas.ufl.edu/publication/IN833"
+  ]
+ },
+ {
+  "slug": "spider-mites",
+  "answer": "use",
+  "check": "Tap a leaf on paper",
+  "sign": "Fine pale dots, specks that move",
+  "where": "On both sides of the leaves.",
+  "never": "Never use bifenthrin. It makes more mites.",
+  "use": {
+   "products": [
+    "Floramite Miticide 1 qt"
+   ],
+   "amount": "0.06 fl oz (1.75 mL) per gallon",
+   "label": {
+    "epa": "70506-537",
+    "low": 4.0,
+    "high": 8.0,
+    "unit": "fl oz/100 gal",
+    "quote": "Mix 4 - 8 fl oz FLORAMITE SC in 100 gal of water (1/4 – 1/2 tsp/gal) and apply as a full coverage spray to the foliage using a volume of 1 to 4 qts of final solution per 100 sq ft (or 100 to 400 gal per acre)."
+   },
+   "repeat": "Up to 28-day residual; max 2 sprays/year",
+   "limits": "Max 2 applications/crop/year; buffer tank water to pH 5.5–6.5; toxic to fish/birds; spares predatory mites; fails on flat/broad mites."
+  },
+  "sources": [
+   "https://ir4.cals.ncsu.edu/ehc/RegSupport/ResearchSummary/MiteEfficacy2019.pdf",
+   "https://extension.msstate.edu/publications/insect-pests-ornamental-plants-the-home-landscape",
+   "https://www.ohp.com/Products/floramite.php"
+  ]
+ },
+ {
+  "slug": "broad-mite",
+  "answer": "use",
+  "check": "Look at the newest leaves",
+  "sign": "New leaves hard, curled down",
+  "where": "On the new shoots and under the leaves.",
+  "never": "Never while bees are on it.",
+  "use": {
+   "products": [
+    "Avid Insecticide"
+   ],
+   "amount": "0.04 fl oz (1.15 mL) per gallon",
+   "label": {
+    "epa": "100-896",
+    "low": 4.0,
+    "high": 4.0,
+    "unit": "fl oz/100 gal",
+    "quote": "Mites:1 4 fl. oz./100 gal. ... Tarsonemid Mites:3 Cyclamen Broad Mites ... Do not apply less than 8 fl. oz. or more than 16 fl. oz./A."
+   },
+   "repeat": "Every 7 days on new flush; rotate after 2–3 weeks",
+   "limits": "8–16 fl oz/A/application, max 252 fl oz/A/yr; highly toxic to bees/fish—avoid blooms and water; label states Agricultural/Commercial use."
+  },
+  "sources": [
+   "https://ir4.cals.ncsu.edu/ehc/RegSupport/ResearchSummary/MiteEfficacy2019.pdf",
+   "https://edis.ifas.ufl.edu/publication/IN340"
+  ]
+ },
+ {
+  "slug": "micronutrient-chlorosis-shrubs",
+  "answer": "use",
+  "check": "Which leaves are yellow?",
+  "sign": "New ones: yellow, green veins",
+  "where": "On the soil under the shrub, watered in.",
+  "never": "Never let it touch concrete. It stains.",
+  "use": {
+   "products": [
+    "Sequestar 6% Fe EDDHA Soluble Micronutrient"
+   ],
+   "amount": "2 oz per small shrub watered in",
+   "label": null,
+   "repeat": "Annually in spring or when chlorosis returns",
+   "limits": "Use up to 2 oz/inch trunk diameter for large shrubs; stains concrete/stucco dark red-brown; safe near St. Augustine when irrigated immediately."
+  },
+  "sources": [
+   "https://edis.ifas.ufl.edu/publication/EP265",
+   "https://brandt.co/media/3247/21007brn025_brandt_brandt-sequestar-6-fe-eddha_lbl_2015-05_ghs_25lb.pdf",
+   "https://southernag.com/product/manganese-sulfate/"
+  ]
+ },
+ {
+  "slug": "phytophthora-root-rot",
+  "answer": "use",
+  "check": "Check the roots",
+  "sign": "Thin top, dark soft roots",
+  "where": "Pour it over the roots.",
+  "use": {
+   "products": [
+    "Quali-Pro Mefenoxam 2 AQ"
+   ],
+   "amount": "0.012 fl oz (0.35 mL) per gallon",
+   "label": {
+    "epa": "53883-433",
+    "low": 0.98,
+    "high": 1.96,
+    "unit": "fl oz/100 gal",
+    "quote": "Drench: Mix 0.98 – 1.96 fl oz Quali-Pro Mefenoxam 2 AQ with 100 gals of water and apply 1 pt solution per sq ft to the soil surface. For growth media depth greater than 4 inches, apply 1.47 – 1.96 pts solution per sq ft."
+   },
+   "repeat": "Every 2 to 3 months; rotate FRAC groups",
+   "limits": "Max 12.3 lb ai/A/yr; max 2 sequential apps; azaleas max 1.23 fl oz/100 gal every 3 mo; non-bearing citrus only."
+  },
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/PP123",
+   "https://ipm.ucanr.edu/home-and-landscape/phytophthora-root-and-crown-rot/",
+   "https://ask.ifas.ufl.edu/publication/PP154"
+  ]
+ },
+ {
+  "slug": "anthracnose",
+  "answer": "use",
+  "check": "Look at one spot",
+  "sign": "Dark, sunken spots",
+  "where": "On the leaves and twigs.",
+  "first": "Pick up sick leaves first. It protects new leaves only.",
+  "use": {
+   "products": [
+    "Armada 50 WDG"
+   ],
+   "amount": "0.06 oz (1.7 g) per gallon",
+   "label": {
+    "epa": "101563-142",
+    "range": "3 to 9 oz per 100 gallons"
+   },
+   "repeat": null,
+   "limits": null
+  },
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/EP659",
+   "https://ask.ifas.ufl.edu/publication/EP663"
+  ]
+ },
+ {
+  "slug": "leaf-spot-fungi",
+  "answer": "use",
+  "check": "Look at one spot",
+  "sign": "Round tan spots, purple edge",
+  "where": "On the leaves.",
+  "first": "Pick up sick leaves first. It protects new leaves only.",
+  "use": {
+   "products": [
+    "Armada 50 WDG"
+   ],
+   "amount": "0.06 oz (1.7 g) per gallon",
+   "label": {
+    "epa": "101563-142",
+    "range": "3 to 9 oz per 100 gallons"
+   },
+   "repeat": null,
+   "limits": null
+  },
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/EP663",
+   "https://blogs.ifas.ufl.edu/hillsboroughco/2026/04/07/managing-foliar-leaf-spots-in-viburnum-production-what-florida-nursery-trials-reveal/",
+   "https://ask.ifas.ufl.edu/publication/PP267"
+  ]
+ },
+ {
+  "slug": "botryosphaeria-canker",
+  "answer": "leave",
+  "check": "Scrape a dead branch",
+  "sign": "Single branches die, others green",
+  "line": "Cut below the dead wood and clean the pruners.",
+  "sources": [
+   "https://www.pubs.ext.vt.edu/450/450-726/450-726.html",
+   "https://ipm.ucanr.edu/home-and-landscape/canker-diseases/"
+  ]
+ },
+ {
+  "slug": "oleander-caterpillar",
+  "answer": "use",
+  "check": "Look for the caterpillar",
+  "sign": "Orange with black hairs",
+  "where": "On the leaves they are eating.",
+  "never": "Never touch the sap.",
+  "use": {
+   "products": [
+    "DiPel PRO DF Biological Insecticide"
+   ],
+   "amount": "2 tsp per gallon",
+   "label": {
+    "epa": "73049-39",
+    "range": "1 to 4 tsp per gallon"
+   },
+   "repeat": null,
+   "limits": null
+  },
+  "sources": [
+   "https://blogs.ifas.ufl.edu/collierco/files/2018/03/Oleander-Insect-Pests.pdf",
+   "https://auf.isa-arbor.com/content/43/6/242",
+   "https://gardeningsolutions.ifas.ufl.edu/care/pests-and-diseases/pests/bt-and-spinosad/"
+  ]
+ },
+ {
+  "slug": "sri-lankan-weevil",
+  "answer": "use",
+  "check": "Shake a branch",
+  "sign": "Gray-white weevil, notched leaves",
+  "where": "On the leaves and twigs.",
+  "never": "Never on a plant in bloom or on citrus.",
+  "use": {
+   "products": [
+    "LESCO Crosscheck Plus"
+   ],
+   "amount": "0.5 fl oz (14.7 mL) per 1,000 sq ft",
+   "label": {
+    "epa": "10404-120",
+    "low": 0.25,
+    "high": 0.5,
+    "unit": "fl oz/1,000 sq ft",
+    "quote": "Weevils 13 0.25 – 0.5 Fluid Ounces per 1,000 square feet"
+   },
+   "repeat": "Once more a year at most, if heavy feeding returns; rotate chemical class",
+   "limits": "1 fl oz per 1,000 sq ft a year at most, all bifenthrin together. Safe on St. Augustine; not for edible fruit/citrus; toxic to bees and fish; keep off drains and water"
+  },
+  "sources": [
+   "https://edis.ifas.ufl.edu/publication/IN1016",
+   "https://blogs.ifas.ufl.edu/charlotteco/2023/02/02/the-telltale-leaf-notcher/"
+  ]
+ },
+ {
+  "slug": "citrus-leafminer",
+  "answer": "adam",
+  "check": "Look at a young leaf",
+  "sign": "Silver winding trail",
+  "line": "Fruit tree.",
+  "sources": [
+   "https://www.lsuagcenter.com/topics/family_home/hazards_and_threats/recovery_assistance/agriculture/crops/citrus-leaf-miner-management",
+   "https://ipm.ucanr.edu/PMG/PESTNOTES/pn74137.html",
+   "https://fieldreport.caes.uga.edu/publications/C1145/how-to-control-citrus-leafminers/"
+  ]
+ },
+ {
+  "slug": "deep-planting-mulch-volcano",
+  "answer": "leave",
+  "check": "Look for where the roots start",
+  "sign": "Mulch piled on the trunk",
+  "line": "Pull the mulch off the trunk.",
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/EP625",
+   "https://ask.ifas.ufl.edu/publication/EP507",
+   "https://hgic.clemson.edu/factsheet/planting-trees-correctly/"
+  ]
+ },
+ {
+  "slug": "ghost-ant",
+  "answer": "use",
+  "check": "Look at the body color",
+  "sign": "Dark head, pale body and legs",
+  "where": "Along the trail and where they come in.",
+  "never": "Never spray on or near the bait.",
+  "use": {
+   "products": [
+    "Advion Ant Bait Gel"
+   ],
+   "amount": "0.5 g per spot along the trail",
+   "label": {
+    "epa": "100-1498",
+    "low": 0.1,
+    "high": 1.0,
+    "unit": "g/spot",
+    "quote": "Apply 0.1 to 1.0 gram spots of Advion Ant Gel or approximately 1/4” in diameter spots."
+   },
+   "repeat": null,
+   "limits": null
+  },
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/IN532",
+   "https://ask.ifas.ufl.edu/publication/IG080"
+  ]
+ },
+ {
+  "slug": "bigheaded-ant",
+  "answer": "use",
+  "check": "Look for sand piles",
+  "sign": "Sand piles, a few big heads",
+  "where": "Over the dry lawn.",
+  "never": "Never spray over the bait.",
+  "use": {
+   "products": [
+    "Advion Fire Ant Bait"
+   ],
+   "amount": "0.55 oz (15.5 g) per 1,000 sq ft",
+   "label": {
+    "low": 1.5,
+    "high": 1.5,
+    "unit": "lb/acre",
+    "quote": "Advion Fire Ant Bait may be applied to control imported fire ants, bigheaded ants, pavement ants, and turfgrass ants",
+    "epa": "100-1481"
+   },
+   "repeat": null,
+   "limits": null
+  },
+  "better": {
+   "products": [
+    "Extinguish Plus"
+   ],
+   "amount": "2.4 to 4 oz per 5,000 sq ft",
+   "label": {
+    "epa": "2724-496",
+    "low": 2,
+    "high": 4,
+    "unit": "oz/5,000 sq ft",
+    "quote": "RF-2012 Bait controls imported and native fire ants and ants, including harvester ants, big-headed ants, and Argentine ants."
+   },
+   "repeat": "After 30 days",
+   "limits": "Dry lawn, no watering for 24 hours",
+   "line": "Another choice."
+  },
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/IN712/pdf",
+   "https://journals.flvc.org/flaent/article/download/75801/73459/",
+   "https://www.ars.usda.gov/research/publications/publication/?seqNo115=419493"
+  ]
+ },
+ {
+  "slug": "tawny-crazy-ant",
+  "answer": "use",
+  "check": "Watch how they run",
+  "sign": "Reddish brown, runs in zigzags",
+  "where": "Outside: 1 ft up, 1 ft out.",
+  "use": {
+   "products": [
+    "Taurus SC"
+   ],
+   "amount": "0.8 fl oz per gallon, 2 quarts per 160 ft",
+   "label": {
+    "epa": "53883-279",
+    "low": 0.4,
+    "high": 0.8,
+    "unit": "fl oz per gallon (at 2 quarts per 160 linear feet)",
+    "quote": "Ants (acrobat, Argentine, big-headed, carpenter, crazy, odorous, pavement, pharaoh, and thief)"
+   },
+   "repeat": null,
+   "limits": "2 a year at a home at most at this rate, every Taurus, Navigator and Termidor spray counted. If you cannot see the home's history, ask Adam"
+  },
+  "sources": [
+   "https://www.ars.usda.gov/research/publications/publication/?seqNo115=344522",
+   "https://ask.ifas.ufl.edu/publication/IN889/pdf",
+   "https://www.lsuagcenter.com/articles/page1536013346210"
+  ]
+ },
+ {
+  "slug": "longhorn-crazy-ant",
+  "answer": "use",
+  "check": "Look at the legs",
+  "sign": "Dark, very long legs",
+  "where": "Outside: 1 ft up, 1 ft out.",
+  "never": "Never spray bifenthrin on the trail.",
+  "use": {
+   "products": [
+    "Taurus SC"
+   ],
+   "amount": "0.8 fl oz per gallon, 2 quarts per 160 ft",
+   "label": {
+    "epa": "53883-279",
+    "low": 0.4,
+    "high": 0.8,
+    "unit": "fl oz per gallon (at 2 quarts per 160 linear feet)",
+    "quote": "Ants (acrobat, Argentine, big-headed, carpenter, crazy, odorous, pavement, pharaoh, and thief)"
+   },
+   "repeat": null,
+   "limits": "2 a year at a home at most at this rate, every Taurus, Navigator and Termidor spray counted. If you cannot see the home's history, ask Adam"
+  },
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/IN299/pdf",
+   "https://urbanentomology.tamu.edu/urban-pests/ants/crazy/"
+  ]
+ },
+ {
+  "slug": "fire-ant",
+  "answer": "use",
+  "check": "Look at the mound. Do not touch it",
+  "sign": "Fluffy mound, no hole on top",
+  "where": "Over the dry lawn.",
+  "never": "Never on wet grass.",
+  "use": {
+   "products": [
+    "Advion Fire Ant Bait"
+   ],
+   "amount": "0.55 oz (15.5 g) per 1,000 sq ft",
+   "label": {
+    "epa": "100-1481",
+    "low": 1.5,
+    "high": 1.5,
+    "unit": "lb/acre",
+    "quote": "1.5 pounds of product per acre; Individual Mound Treatment: 4 level tablespoons (1/2 oz) per mound"
+   },
+   "repeat": "Every 12-16 weeks as needed (7 days if rained out)",
+   "limits": "Max 6 lb/A/yr (4 apps); 10 ft grass buffer to water; no rain/irrigation 2-3 hr; safe on St. Augustine"
+  },
+  "sources": [
+   "https://fireant.tamu.edu/controlmethods/products/advion/",
+   "https://hgic.clemson.edu/factsheet/fire-ant-management-in-the-home-lawn/",
+   "https://ask.ifas.ufl.edu/publication/IN352"
+  ]
+ },
+ {
+  "slug": "carpenter-ant",
+  "answer": "use",
+  "check": "Look at the size",
+  "sign": "Very big, reddish front, black back",
+  "where": "Outside: 1 ft up, 1 ft out.",
+  "use": {
+   "products": [
+    "Taurus SC"
+   ],
+   "amount": "0.8 fl oz per gallon, 2 quarts per 160 ft",
+   "label": {
+    "epa": "53883-279",
+    "low": 0.4,
+    "high": 0.8,
+    "unit": "fl oz per gallon (at 2 quarts per 160 linear feet)",
+    "quote": "Ants (acrobat, Argentine, big-headed, carpenter, crazy, odorous, pavement, pharaoh, and thief)"
+   },
+   "repeat": null,
+   "limits": "2 a year at a home at most at this rate, every Taurus, Navigator and Termidor spray counted. If you cannot see the home's history, ask Adam"
+  },
+  "sources": [
+   "https://www.entm.purdue.edu/ants/pubs/Buczkowski-2019-Pest_Management_Science.pdf",
+   "https://ask.ifas.ufl.edu/publication/IN455/pdf"
+  ]
+ },
+ {
+  "slug": "white-footed-ant",
+  "answer": "use",
+  "check": "Look at the feet",
+  "sign": "Black, only the feet are pale",
+  "where": "Along the trail and where they come in.",
+  "never": "Never spray on or near the bait.",
+  "use": {
+   "products": [
+    "Advion Ant Bait Gel"
+   ],
+   "amount": "0.5 g per spot along the trail",
+   "label": {
+    "epa": "100-1498",
+    "range": "0.1 to 1 g per spot"
+   },
+   "repeat": null,
+   "limits": null
+  },
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/IN551",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC4592605/",
+   "https://ask.ifas.ufl.edu/publication/IG080"
+  ]
+ },
+ {
+  "slug": "pharaoh-ant",
+  "answer": "use",
+  "check": "Look at the body color",
+  "sign": "Yellow all over, dark tail end",
+  "where": "Along the trail, in every room they use.",
+  "never": "Never spray them. They split and spread.",
+  "use": {
+   "products": [
+    "Advion Ant Bait Gel"
+   ],
+   "amount": "0.5 g per spot along the trail",
+   "label": {
+    "epa": "100-1498",
+    "low": 0.1,
+    "high": 1.0,
+    "unit": "g/spot",
+    "quote": "Apply 0.1 to 1.0 gram spots of Advion Ant Gel or approximately 1/4” in diameter spots."
+   },
+   "repeat": null,
+   "limits": null
+  },
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/IN533",
+   "https://extension.umn.edu/insects-infest-homes/ants",
+   "https://ipm.ucanr.edu/PMG/PESTNOTES/pn7411.html"
+  ]
+ },
+ {
+  "slug": "german-cockroach",
+  "answer": "use",
+  "check": "Look behind the head",
+  "sign": "Small, two dark stripes",
+  "where": "Cracks, hinges, under sinks, behind appliances.",
+  "never": "Never spray on or near the bait.",
+  "use": {
+   "products": [
+    "Advion Evolution Cockroach Gel Bait"
+   ],
+   "amount": "3 spots (0.5 g each) per 10 linear ft",
+   "label": {
+    "epa": "100-1484",
+    "low": 1,
+    "high": 5,
+    "unit": "spots (0.5 g each) per 10 linear feet",
+    "quote": "Advion® Cockroach Gel Bait is designed to control pest species of cockroaches, including German and American cockroaches."
+   },
+   "repeat": "Inspect on follow-up; reapply fresh bait as consumed",
+   "limits": "keep from kids, pets, food contact surfaces, washed areas, and surfaces over 120-130 F; rotate off Group 22A."
+  },
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/IN1190",
+   "https://entomology.rutgers.edu/personnel/changlu-wang/docs/Wang2013BaitingSuccessPCT.pdf",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC13516818/"
+  ]
+ },
+ {
+  "slug": "american-cockroach",
+  "answer": "use",
+  "check": "Look behind the head",
+  "sign": "Big, red-brown, pale band",
+  "where": "Mulch and a 7 ft band around the house.",
+  "never": "Never spray over the granules.",
+  "use": {
+   "products": [
+    "Advion Insect Granule"
+   ],
+   "amount": "2.3 lb per 1,000 sq ft",
+   "label": {
+    "epa": "100-1483",
+    "low": 1.15,
+    "high": 4.6,
+    "unit": "lb/1,000 sq ft",
+    "quote": "Apply bait as scatter treatment at rate of 0.38 lb to 4.6 lb of product per 1,000 sq ft. The minimum application rate for cockroaches is 1.15 lb product per 1,000 sq ft"
+   },
+   "repeat": "After 7 days if needed",
+   "limits": "Max 4.6 lb/1,000 sq ft/yr; safe on St. Augustine; keep off impervious surfaces, water, and away from pets and children."
+  },
+  "sources": [
+   "https://www.lsuagcenter.com/articles/page1685994523851",
+   "https://extension.msstate.edu/sites/default/files/document/2026-01/P3346_web.pdf",
+   "https://sciforum.net/paper/22706"
+  ]
+ },
+ {
+  "slug": "smokybrown-cockroach",
+  "answer": "use",
+  "check": "Look behind the head",
+  "sign": "Big, dark all over, no band",
+  "where": "Mulch and a 7 ft band around the house.",
+  "never": "Never spray over the granules.",
+  "use": {
+   "products": [
+    "Advion Insect Granule"
+   ],
+   "amount": "2.3 lb per 1,000 sq ft",
+   "label": {
+    "epa": "100-1483",
+    "low": 1.15,
+    "high": 4.6,
+    "unit": "lb/1,000 sq ft",
+    "quote": "Apply bait as scatter treatment at rate of 0.38 lb to 4.6 lb of product per 1,000 sq ft. The minimum application rate for cockroaches is 1.15 lb product per 1,000 sq ft"
+   },
+   "repeat": "After 7 days if needed",
+   "limits": "Max 4.6 lb/1,000 sq ft/yr; safe on St. Augustine; keep off impervious surfaces, water, and away from pets and children."
+  },
+  "sources": [
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC8231608/",
+   "https://entnemdept.ufl.edu/projex/gallery/dl/cockroaches/text/smokybrown_cockroach.htm"
+  ]
+ },
+ {
+  "slug": "asian-cockroach",
+  "answer": "use",
+  "check": "Does it fly to light?",
+  "sign": "Like a German roach, but outside",
+  "where": "Mulch, leaves and a 7 ft band around the house.",
+  "never": "Never spray over the granules.",
+  "use": {
+   "products": [
+    "Advion Insect Granule"
+   ],
+   "amount": "2.3 lb per 1,000 sq ft",
+   "label": {
+    "epa": "100-1483",
+    "low": 1.15,
+    "high": 4.6,
+    "unit": "lb/1,000 sq ft",
+    "quote": "Apply bait as scatter treatment at rate of 0.38 lb to 4.6 lb of product per 1,000 sq ft. The minimum application rate for cockroaches is 1.15 lb product per 1,000 sq ft"
+   },
+   "repeat": "After 7 days if needed",
+   "limits": "Max 4.6 lb/1,000 sq ft/yr; safe on St. Augustine; keep off impervious surfaces, water, and away from kids and pets."
+  },
+  "sources": [
+   "https://entnemdept.ufl.edu/projex/gallery/dl/cockroaches/text/asian_cockroach.htm",
+   "https://etd.auburn.edu/handle/10415/3078?show=full",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC4981077/"
+  ]
+ },
+ {
+  "slug": "black-widow",
+  "answer": "use",
+  "check": "Look at the belly. Do not touch it",
+  "sign": "Shiny black, red hourglass",
+  "where": "Where webs attach, cracks and eaves. Pull webs first.",
+  "never": "Never near storm drains.",
+  "use": {
+   "products": [
+    "Onslaught Fastcap"
+   ],
+   "amount": "1 fl oz per gallon of water",
+   "label": {
+    "epa": "1021-2574",
+    "low": 0.5,
+    "high": 1.0,
+    "unit": "fl oz/gal",
+    "quote": "Spiders and other listed Crawling Insects: Light Infestation 0.5 fl. oz. / gallon, Heavy Infestation 1.0 fl. oz. / gallon (1 gallon / 1,000 sq. ft.); Outdoors: 0.5 to 1 fl. oz. / gallon"
+   },
+   "repeat": "Every 7 days as needed (voids 14 days)",
+   "limits": "toxic to bees and fish; no storm drains; 25 ft water buffer; dry before reentry; respirator for enclosed handwand."
+  },
+  "sources": [
+   "https://entomology.mgcafe.uky.edu/ef623",
+   "https://www.mgk.com/product/onslaught-fastcap-spider-scorpion-insecticide/"
+  ]
+ },
+ {
+  "slug": "brown-widow",
+  "answer": "use",
+  "check": "Look for a spiky egg sac",
+  "sign": "Tan, orange hourglass, spiky sacs",
+  "where": "Where webs attach and eaves. Crush the sacs first.",
+  "never": "Never spray seats people touch.",
+  "use": {
+   "products": [
+    "Onslaught Fastcap"
+   ],
+   "amount": "1 fl oz per gallon of water",
+   "label": {
+    "epa": "1021-2574",
+    "low": 0.5,
+    "high": 1.0,
+    "unit": "fl oz/gal",
+    "quote": "Spiders and other listed Crawling Insects: Light Infestation 0.5 fl. oz. / gallon, Heavy Infestation 1.0 fl. oz. / gallon (1 gallon / 1,000 sq. ft.); Outdoors: 0.5 to 1 fl. oz. / gallon"
+   },
+   "repeat": "Every 7 days as needed (voids 14 days)",
+   "limits": "toxic to bees and fish; no storm drains; 25 ft water buffer; dry before reentry; respirator for enclosed handwand."
+  },
+  "sources": [
+   "https://sfyl.ifas.ufl.edu/sarasota/natural-resources/chemicals-in-the-environment/integrated-pest-management/brown-widow-spider/",
+   "https://ipm.ucanr.edu/home-and-landscape/widow-spiders-and-their-relatives/"
+  ]
+ },
+ {
+  "slug": "paper-wasp",
+  "answer": "use",
+  "check": "Look at the nest",
+  "sign": "Open comb, no shell",
+  "where": "On the nest, evening or early morning.",
+  "never": "Never stand under the nest.",
+  "use": {
+   "products": [
+    "PT Wasp-Freeze II"
+   ],
+   "amount": "Spray until the nest is wet, from 6 to 15 ft",
+   "label": {
+    "low": 6,
+    "high": 15,
+    "unit": "ft from the nest",
+    "quote": "WASPS AND HORNETS: Stand a safe distance, 6 - 15 ft from the nest, and not directly underneath. ... Treat the nest until thoroughly wet.",
+    "epa": "499-550"
+   },
+   "repeat": null,
+   "limits": null
+  },
+  "sources": [
+   "https://ask.ifas.ufl.edu/publication/IN1112",
+   "https://entomology.ca.uky.edu/ef620",
+   "https://hgic.clemson.edu/factsheet/paper-wasps/"
+  ]
+ },
+ {
+  "slug": "yellowjacket",
+  "answer": "use",
+  "check": "Watch the hole",
+  "sign": "In and out of a hole in the ground",
+  "where": "At the nest entrance, after dark.",
+  "never": "Never plug the hole while they live.",
+  "use": {
+   "products": [
+    "Delta Dust"
+   ],
+   "amount": "3 grams per square yard at nest entrance",
+   "label": {
+    "epa": "101563-6",
+    "low": 2,
+    "high": 3,
+    "unit": "grams per square yard",
+    "quote": "The amount to be applied will vary with the site but should usually be in the range of 2 - 3 grams of K-Othrine Dust Insecticide per square yard (or 0.5 lbs per 1000 square feet)."
+   },
+   "repeat": "Check 1-2 days after treatment; retreat only if activity continues",
+   "limits": "Waterproof in wet soil; do not treat overhead nests; toxic to bees on blooms; no rain or runoff to water"
+  },
+  "sources": [
+   "https://entomology.ca.uky.edu/ef620",
+   "https://ask.ifas.ufl.edu/publication/IG099"
+  ]
+ },
+ {
+  "slug": "cat-flea",
+  "answer": "use",
+  "check": "Walk in white socks",
+  "sign": "Tiny, dark, jumps",
+  "where": "Floors, and where pets rest.",
+  "never": "Never spray the pet.",
+  "use": {
+   "products": [
+    "Atticus Antapex WSG",
+    "Tekko Pro IGR"
+   ],
+   "amount": "10 g + 0.66 fl oz (19.5 mL) per gallon, 1 gallon per 1,000 sq ft",
+   "label": [
+    {
+     "epa": "91234-401",
+     "low": 10,
+     "high": 10,
+     "unit": "g per gallon",
+     "quote": "FINISHED DILUTION (grams per gallon): Fleas 10"
+    },
+    {
+     "epa": "53883-335",
+     "low": null,
+     "high": 0.667,
+     "unit": "fl oz per 1,000 sq ft",
+     "quote": "General Surface Application (carpets, furniture, pet sleeping areas & throw rugs): 1 oz. per gal. of water, 1 gal. per 1,500 ft2"
+    }
+   ],
+   "repeat": "Tekko on the first treatment only. For the follow-up, use the Flea card",
+   "limits": null
+  },
+  "sources": [
+   "https://entomology.ca.uky.edu/ef602",
+   "https://ask.ifas.ufl.edu/publication/IG087",
+   "https://ipm.ucanr.edu/PMG/PESTNOTES/pn7419.html"
+  ]
+ },
+ {
+  "slug": "millipede",
+  "answer": "use",
+  "check": "Look at its shape. Do not touch it",
+  "sign": "Dark, round and long, or in a coil",
+  "where": "Outside wall and a band around the house.",
+  "never": "Never spray inside for them.",
+  "use": {
+   "products": [
+    "LESCO Crosscheck Plus"
+   ],
+   "amount": "1.0 fl oz per gallon, 1 gallon per 1,000 sq ft",
+   "label": {
+    "epa": "10404-120",
+    "low": 0.33,
+    "high": 1.0,
+    "unit": "fl oz/gal",
+    "quote": "Use a 0.02% to 0.06% dilution (0.33 to 1 fluid oz. per gallon of water) for residual pest control in buildings and structures"
+   },
+   "repeat": "Not on grass again this year: one spray at this rate is the whole year's limit there",
+   "limits": "1 fl oz per 1,000 sq ft a year at most on grass, all bifenthrin together; safe on St. Augustine; toxic to fish/bees; no blooming plants, storm drains, or rain."
+  },
+  "sources": [
+   "https://edis.ifas.ufl.edu/publication/IG093",
+   "https://www.aces.edu/blog/topics/home/controlling-millipedes/",
+   "https://fieldreport.caes.uga.edu/publications/B1088/millipedes-and-centipedes/"
+  ]
+ },
+ {
+  "slug": "florida-blue-centipede",
+  "answer": "use",
+  "check": "Count legs on one ring",
+  "sign": "Flat, bluish, one pair a ring",
+  "where": "Outside wall and a band around the house.",
+  "never": "Never touch it. It bites.",
+  "use": {
+   "products": [
+    "LESCO Crosscheck Plus"
+   ],
+   "amount": "0.5 fl oz per gallon, 1 gallon per 1,000 sq ft",
+   "label": {
+    "epa": "10404-120",
+    "low": 0.33,
+    "high": 1.0,
+    "unit": "fl oz/gal",
+    "quote": "Use a 0.02% to 0.06% dilution (0.33 to 1 fluid oz. per gallon of water) for residual pest control in buildings and structures"
+   },
+   "repeat": "Not more than once every 7 days if activity returns",
+   "limits": "Max 44 fl oz/acre/yr on turf; safe on St. Augustine; toxic to fish/bees; no blooming plants, storm drains, or rain."
+  },
+  "sources": [
+   "https://entomology.ca.uky.edu/ef645",
+   "https://edis.ifas.ufl.edu/publication/IG093",
+   "https://fieldreport.caes.uga.edu/publications/B1088/millipedes-and-centipedes/"
+  ]
+ },
+ {
+  "slug": "earwig",
+  "answer": "use",
+  "check": "Look at the tail end",
+  "sign": "Pincers on the tail",
+  "where": "Outside wall and a band around the house.",
+  "never": "Never spray inside for them.",
+  "use": {
+   "products": [
+    "LESCO Crosscheck Plus"
+   ],
+   "amount": "0.5 fl oz per gallon, 1 gallon per 1,000 sq ft",
+   "label": {
+    "epa": "10404-120",
+    "low": 0.33,
+    "high": 1.0,
+    "unit": "fl oz/gal",
+    "quote": "Use a 0.02% to 0.06% dilution (0.33 to 1 fluid oz. per gallon of water) for residual pest control in buildings and structures"
+   },
+   "repeat": "Not more than once every 7 days if activity returns",
+   "limits": "Max 44 fl oz/acre/yr on turf; safe on St. Augustine; toxic to fish/bees; no blooming plants, storm drains, or rain."
+  },
+  "sources": [
+   "https://edis.ifas.ufl.edu/publication/IN245",
+   "https://edis.ifas.ufl.edu/publication/IG093",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC4553577/"
+  ]
+ },
+ {
+  "slug": "silverfish",
+  "answer": "use",
+  "check": "Watch how it runs",
+  "sign": "Silver, carrot shape, wiggles",
+  "where": "Cracks and voids.",
+  "never": "Never in the open.",
+  "use": {
+   "products": [
+    "Advion Insect Granule"
+   ],
+   "amount": "up to 2 oz per 10 ft in cracks and voids",
+   "label": {
+    "epa": "100-1483",
+    "low": null,
+    "high": 2,
+    "unit": "oz per 10 linear feet",
+    "quote": "Crack & Crevice and Void Application - Apply bait into cracks and crevices or voids\nat a rate up to 2 oz per 10 linear feet"
+   },
+   "repeat": null,
+   "limits": null
+  },
+  "sources": [
+   "https://ipm.ucanr.edu/home-and-landscape/silverfish-and-firebrats/",
+   "https://edis.ifas.ufl.edu/publication/IG094",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC7142507/"
+  ]
+ }
+]

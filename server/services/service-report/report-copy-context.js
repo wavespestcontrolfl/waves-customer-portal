@@ -250,6 +250,9 @@ const DETERMINISTIC_METHOD_LABELS = {
   pin_stream: 'pin stream application',
 };
 
+// Square feet the sheet worked out are never the customer's to read.
+const measuredArea = (selected) => (selected?.sprayEntry?.estimatedSqft ? null : selected?.areaValue);
+
 // Re-entry / rainfast / active-ingredient data for the products applied today.
 // Matched by catalog id (preferred) or name, and filtered to APPROVED,
 // label-verified rows only. The same query also binds each selected application
@@ -318,7 +321,7 @@ async function loadProductSafety(products, knex) {
       if (!role) return [];
       const method = cleanText(redactAccessCodes(selected?.applicationMethod));
       const area = cleanText(redactAccessCodes(selected?.applicationArea));
-      const areaValueText = cleanText(redactAccessCodes(selected?.areaValue));
+      const areaValueText = cleanText(redactAccessCodes(measuredArea(selected)));
       const areaValue = Number(areaValueText);
       const positiveMeasurement = Number.isFinite(areaValue) && areaValue > 0;
       return [{
@@ -678,6 +681,7 @@ async function buildReportCopyContext({
 
 module.exports = {
   buildReportCopyContext,
+  loadPriorVisits,
   formatReiForPrompt,
   SWFL_SEASON_BY_MONTH,
 };

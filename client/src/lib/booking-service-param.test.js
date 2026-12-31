@@ -20,6 +20,12 @@ describe('normalizeServiceId', () => {
     expect(SERVICE_PARAM_ALIASES[alias]).toBe(id);
   });
 
+  it('opens the Cockroach Treatment for the old cleanout name, and keeps the id a sent quote links with', () => {
+    const roaches = [...IDS, 'cockroach_control', 'german_roach'];
+    expect(normalizeServiceId('german-roach-cleanout', roaches)).toBe('cockroach_control');
+    expect(normalizeServiceId('german_roach', roaches)).toBe('german_roach');
+  });
+
   it('keeps every exact catalog id working', () => {
     for (const id of IDS) expect(normalizeServiceId(id, IDS)).toBe(id);
   });

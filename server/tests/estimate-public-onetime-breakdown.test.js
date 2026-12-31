@@ -3885,7 +3885,7 @@ describe('public estimate one-time breakdown', () => {
     // The one-time hero price card and its guarantee line are retired on
     // one-time-only pages (owner 2026-08-27 — the itemized card leads), so
     // neither the service note nor the warranty assurance renders in the hero.
-    const noteOccurrences = (html.match(/Includes pre-slab soil treatment for the measured slab area\./g) || []).length;
+    const noteOccurrences = (html.match(/Includes pre-slab soil treatment for the measured treatment area\./g) || []).length;
     const warrantyOccurrences = (html.match(/Warranty terms depend on the selected warranty option\./g) || []).length;
     expect(noteOccurrences).toBe(0);
     expect(warrantyOccurrences).toBe(0);
@@ -6242,7 +6242,7 @@ describe('public estimate one-time breakdown', () => {
       noGuaranteeClaims: true,
     });
     const terms = context.recurringServices.flatMap((row) => row.purchasedTerms || []);
-    expect(terms).toEqual(term === 'none' ? [] : ['Purchased termite bond: 5-year term with re-treatment coverage.']);
+    expect(terms).toEqual(term === 'none' ? [] : ['Purchased termite bond: 5-year term covering re-treatment and repair of new subterranean termite damage, up to $1,000,000 in total.']);
     if (term === '5yr') {
       expect(context.recurringServices.find((row) => row.label === 'Termite Bond'))
         .toMatchObject({ service: 'termite_bond_5yr', monthly: 18, perApplication: 54 });

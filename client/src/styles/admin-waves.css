@@ -9,6 +9,12 @@ html.admin-app,
   --waves-gold-border: #e0bd00;
   --waves-gold-ink: #04395e;
 }
+/* The Tailwind rounded-* scale reads these, so no admin screen draws square corners.
+   A customer (glass) page previewed under /admin has no shell and keeps its own corners. */
+html.admin-app:not([data-glass-theme]), html:has(.admin-shell-v2) {
+  --corner-control: 10px;
+  --corner-panel: 14px;
+}
 .admin-shell-v2,
 html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *),
 html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-field, .tech-field *) {
@@ -36,6 +42,10 @@ html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-fiel
   --waveguard-platinum-light: #e3f4ff;
   --waveguard-platinum-dark: #6fb4de;
   --waveguard-platinum-ink: #0b2f4f;
+  /* A service in the program, with no tier. */
+  --waveguard-program-light: #5cc4f2;
+  --waveguard-program-dark: #0a7ab8;
+  --waveguard-program-ink: #04395e;
   --waves-ocean: #065a8c;
   --waves-sky: #009cde;
   --waves-bar: #4599d8;
@@ -537,13 +547,6 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) >
 
 html.admin-app:has(.admin-shell-v2) .ui-dialog :is(.ui-dialog-title, legend):not(.tech-field *) { color: var(--waves-navy); }
 html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-field *) { border-radius: 14px; }
-:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) input[type="checkbox"].appearance-none:checked:not(.tech-field *) {
-  background-color: var(--waves-ocean);
-  border-color: var(--waves-ocean);
-}
-:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) input[type="checkbox"].appearance-none:checked:not(.tech-field *)::after {
-  border-color: var(--surface-primary);
-}
 
 /* A filter, view switch, or menu trigger stays secondary in every state. */
 :is(.admin-shell-v2, :where(html.admin-app:has(.admin-shell-v2)) .ui-dialog) :is(.ui-btn-secondary, .ui-btn-primary:is([aria-current], [aria-pressed], [aria-expanded], [role="tab"])):not(.tech-field, .tech-field *) {
@@ -633,7 +636,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
   .admin-shell-v2 .waves-slides { scroll-behavior: smooth; }
 }
 @keyframes waves-chart-rise { from { clip-path: inset(100% 0 0 0); } to { clip-path: inset(0); } }
-.admin-shell-v2 .waves-bar-track { background-color: var(--waves-bar-track); }
+html.admin-app:has(.admin-shell-v2) .waves-bar-track { background-color: var(--waves-bar-track); }
 .admin-shell-v2 .waves-slides { display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; }
 .admin-shell-v2 .waves-slides::-webkit-scrollbar { display: none; }
 .admin-shell-v2 .waves-slides > * { flex: 0 0 100%; min-width: 0; scroll-snap-align: start; scroll-snap-stop: always; }
@@ -669,9 +672,6 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
 .admin-shell-v2 .waves-ring-ocean { stroke: var(--waves-ocean); }
 .admin-shell-v2 .waves-ring-quality { stroke: var(--waves-ring-quality); }
 .admin-shell-v2 .waves-ring-reports { stroke: var(--waves-ring-reports); }
-.admin-shell-v2 .waves-ring-tier-gold { stroke: var(--waves-ring-gold); }
-.admin-shell-v2 .waves-ring-tier-silver { stroke: var(--waves-ocean); }
-.admin-shell-v2 .waves-ring-tier-none { stroke: var(--text-tertiary); }
 .admin-shell-v2 .waves-ring-ink { color: var(--waves-navy); }
 .admin-shell-v2 .tech-field .waves-ring-track { stroke: var(--tf-line, #d4d4d8); }
 .admin-shell-v2 .tech-field .waves-ring-ocean { stroke: var(--tf-ink, #18181b); }
@@ -683,7 +683,7 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
 /* Complete Service overlays opened inside Waves Admin V2 (Fast Complete lanes,
    photos, photo marks, and treatment zone). Strictly scoped to .admin-shell-v2
    so other surfaces keep their own look. */
-.admin-shell-v2.tech-visit-surface:not(.tech-visit-surface--dark), .admin-shell-v2 .tech-visit-surface:not(.tech-visit-surface--dark), .admin-shell-v2.tech-tz-modal-root, .admin-shell-v2 .tech-lawn-sheet, .admin-shell-v2 .tech-wrapup {
+.admin-shell-v2.tech-visit-surface, .admin-shell-v2 .tech-visit-surface, .admin-shell-v2.tech-tz-modal-root, .admin-shell-v2 .tech-lawn-sheet, .admin-shell-v2 .tech-wrapup {
   --tech-page: var(--surface-page);
   --tech-bg: var(--surface-primary);
   --tech-card: var(--surface-primary);
@@ -729,9 +729,6 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
   --tech-warn-text: #713f12;
   --tech-error-text: #b91c1c;
   --tech-error-bg: #fef2f2;
-  --tech-danger-bg: #dc2626;
-  --tech-danger-border: #b91c1c;
-  --tech-danger-fg: #ffffff;
   --tech-wrapup-control-radius: 10px;
   --tech-wrapup-btn-radius: 10px;
   --tech-wrapup-btn-bg: var(--surface-primary);
@@ -742,8 +739,6 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
   --tech-wrapup-chip-border: var(--border-default);
   --tech-wrapup-chip-bg: var(--surface-primary);
   --tech-wrapup-preview-bg: var(--surface-page);
-  --tech-lawn-header-bg: var(--surface-primary);
-  --tech-lawn-header-border: var(--border-default);
   --tech-lawn-card-radius: 14px;
   --tech-lawn-control-radius: 10px;
   --tech-lawn-btn-radius: 10px;
@@ -771,7 +766,7 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
 }
 
 @media not print {
-  html.admin-app[data-admin-theme="dark"] .admin-shell-v2.tech-visit-surface:not(.tech-visit-surface--dark), html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .tech-visit-surface:not(.tech-visit-surface--dark), html.admin-app[data-admin-theme="dark"] .admin-shell-v2.tech-tz-modal-root, html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .tech-lawn-sheet, html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .tech-wrapup {
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2.tech-visit-surface, html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .tech-visit-surface, html.admin-app[data-admin-theme="dark"] .admin-shell-v2.tech-tz-modal-root, html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .tech-lawn-sheet, html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .tech-wrapup {
     color-scheme: dark;
     --tech-input-bg: #14171a;
     --tech-text: var(--text-primary);
@@ -787,7 +782,6 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
     --tech-warn-text: #fcd34d;
     --tech-error-text: #f87171;
     --tech-error-bg: rgba(239, 68, 68, 0.16);
-    --tech-danger-border: #ef4444;
     --tech-wrapup-chip-border: var(--border-strong);
     --tech-wrapup-preview-bg: #14171a;
     --tech-lawn-selected-fg: #111315;
@@ -803,83 +797,6 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
     background-color: var(--tech-selected-bg);
     border-color: var(--tech-selected-border);
     color: var(--tech-selected-fg);
-  }
-  /* Rodent Inspection Mode in Waves Admin V2: preserves low-glare obsidian
-     surfaces with tinted Ocean selection and Gold primary CTA in both themes. */
-  .admin-shell-v2.tech-visit-surface.tech-visit-surface--dark, .admin-shell-v2 .tech-visit-surface.tech-visit-surface--dark, html.admin-app[data-admin-theme="dark"] .admin-shell-v2.tech-visit-surface.tech-visit-surface--dark, html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .tech-visit-surface.tech-visit-surface--dark, .admin-shell-v2.tech-visit-surface.tech-visit-surface--dark .tech-wrapup, html.admin-app[data-admin-theme="dark"] .admin-shell-v2.tech-visit-surface.tech-visit-surface--dark .tech-wrapup {
-    color-scheme: dark;
-    --surface-page: #111315;
-    --surface-primary: #181b1f;
-    --surface-hover: #22262c;
-    --border-default: #2c313a;
-    --border-strong: #3d4450;
-    --text-primary: #f4f5f6;
-    --text-secondary: #b4bac4;
-    --text-tertiary: #9aa2af;
-    --waves-navy: #e2ecf8;
-    --waves-ocean: #7dd3fc;
-    --waves-sky: #0284c7;
-    --waves-bar: #4da6e6;
-    --waves-bar-soft: #2f5f86;
-    --waves-bar-track: #2a3440;
-    --waves-ice: rgba(56, 189, 248, 0.18);
-    --waves-ice-border: rgba(125, 211, 252, 0.55);
-    --tech-page: #111315;
-    --tech-bg: #181b1f;
-    --tech-card: #181b1f;
-    --tech-input-bg: #14171a;
-    --tech-subtle: #22262c;
-    --tech-border: #2c313a;
-    --tech-border-strong: #3d4450;
-    --tech-text: #f4f5f6;
-    --tech-title-color: #e2ecf8;
-    --tech-muted: #b4bac4;
-    --tech-faint: #9aa2af;
-    --tech-section-color: #b4bac4;
-    --tech-accent: #7dd3fc;
-    --tech-focus: #7dd3fc;
-    --tech-link-color: #7dd3fc;
-    --tech-card-radius: 14px;
-    --tech-control-radius: 10px;
-    --tech-btn-radius: 10px;
-    --tech-btn-weight: 600;
-    --tech-btn-transform: none;
-    --tech-btn-tracking: 0;
-    --tech-btn-bg: #181b1f;
-    --tech-btn-border: #3d4450;
-    --tech-cta-bg: var(--waves-gold);
-    --tech-cta-bg-hover: var(--waves-gold-hover);
-    --tech-cta-border: var(--waves-gold-border);
-    --tech-cta-fg: var(--waves-gold-ink);
-    --tech-cta-disabled-bg: #22262c;
-    --tech-cta-disabled-border: #3d4450;
-    --tech-cta-disabled-fg: #9aa2af;
-    --tech-cta-disabled-opacity: 1;
-    --tech-selected-bg: rgba(56, 189, 248, 0.18);
-    --tech-selected-border: rgba(125, 211, 252, 0.55);
-    --tech-selected-fg: #e2ecf8;
-    --tech-selected-subfg: #b4bac4;
-    --tech-inline-primary-bg: rgba(56, 189, 248, 0.24);
-    --tech-inline-primary-border: rgba(125, 211, 252, 0.55);
-    --tech-inline-primary-fg: #e2ecf8;
-    --tech-warn-bg: rgba(217, 119, 6, 0.2);
-    --tech-warn-line: rgba(252, 211, 77, 0.45);
-    --tech-warn-text: #fcd34d;
-    --tech-error-text: #f87171;
-    --tech-error-bg: rgba(239, 68, 68, 0.16);
-    --tech-danger-bg: #dc2626;
-    --tech-danger-border: #ef4444;
-    --tech-danger-fg: #ffffff;
-    --tech-wrapup-control-radius: 10px;
-    --tech-wrapup-btn-radius: 10px;
-    --tech-wrapup-btn-bg: #181b1f;
-    --tech-wrapup-btn-border: #3d4450;
-    --tech-wrapup-btn-transform: none;
-    --tech-wrapup-btn-tracking: 0;
-    --tech-wrapup-btn-weight: 600;
-    --tech-wrapup-chip-border: #3d4450;
-    --tech-wrapup-chip-bg: #181b1f;
-    --tech-wrapup-preview-bg: #14171a;
   }
 
   /* Full CompletionPanel (desktop & mobile) and VisitCloseoutSheet opened inside Waves Admin V2. */
@@ -1000,10 +917,22 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
   overflow-wrap: anywhere;
 }
 .admin-shell-v2 .waves-cs-contact strong { font-size: 17px; font-weight: 600; }
-.admin-shell-v2 .waves-cs-contact a:not(.waves-cs-contact-btn) {
+.admin-shell-v2 .waves-cs-contact :is(a:not(.waves-cs-contact-btn), .tech-visit-header-link) {
   color: var(--tech-link-color, var(--waves-ocean));
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+/* On touch the name and service are dialog buttons (44px floor) and the address is a link: one row height for all
+   three keeps their spacing even. Each keeps a 44px hit area: the name and service grow upward (they open the same
+   record), the address downward into the gap above the buttons. */
+@media (pointer: coarse) {
+  .admin-shell-v2 .waves-cs-contact { gap: 0; }
+  .admin-shell-v2 .waves-cs-contact > .waves-cs-contact-actions { margin-top: 12px; }
+  .admin-shell-v2 .waves-cs-contact :is(a:not(.waves-cs-contact-btn), .tech-visit-header-link) {
+    position: relative; box-sizing: border-box; display: inline-flex; align-items: center; min-height: 32px; padding-block: 5px; vertical-align: top;
+  }
+  .admin-shell-v2 .waves-cs-contact :is(a:not(.waves-cs-contact-btn), .tech-visit-header-link)::before { content: ""; position: absolute; inset: -12px 0 0; }
+  .admin-shell-v2 .waves-cs-contact > a:not(.waves-cs-contact-btn)::before { inset: 0 0 -12px; }
 }
 .admin-shell-v2 .waves-cs-contact-actions {
   display: flex;
@@ -1018,7 +947,8 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
 .admin-shell-v2 .waves-cs-contact-actions.u-mobile-slider.u-mobile-slider > span:not(:first-child) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A picked tip or blog sits on the light blue fill here, so its wording and its × take the button's own text color. */
 .admin-shell-v2 .ui-action.tech-visit-action.tech-visit-tip[aria-pressed='true'] .tech-visit-tip-copy { color: inherit; }
-.admin-shell-v2 .tech-picked > .ui-action.tech-visit-action.tech-picked-remove { color: var(--waves-ocean); }
+.admin-shell-v2 .tech-picked > .ui-action.tech-visit-action.tech-picked-remove,
+.admin-shell-v2 .tech-lawn-sheet .tech-picked > .ui-action.tech-visit-action.tech-picked-remove { color: var(--waves-ocean); }
 html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .tech-picked > .ui-action.tech-visit-action.tech-picked-remove { color: var(--tech-selected-fg); }
 @media (min-width: 768px) {
   .admin-shell-v2 .waves-cs-contact-actions { flex-wrap: wrap; }
@@ -1050,6 +980,7 @@ html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .tech-picked > .ui-actio
   font-weight: 600;
 }
 /* Visit actions use gold. Choice chips retain their blue pressed states. */
+html.admin-app[data-admin-theme="dark"] .admin-shell-v2:is(.tech-visit-surface, .waves-complete-panel) .ui-control.lawn-assessment-action[aria-pressed="true"] { background: var(--waves-ocean); border-color: var(--waves-ocean); color: #111315; }
 .admin-shell-v2:is(.tech-visit-surface, .waves-complete-panel) .ui-control.lawn-assessment-outline:not([aria-pressed]),
 .admin-shell-v2.tech-visit-surface .tech-visit-header--compact .tech-visit-header-actions .tech-visit-action {
   border: 1px solid var(--waves-gold-border);

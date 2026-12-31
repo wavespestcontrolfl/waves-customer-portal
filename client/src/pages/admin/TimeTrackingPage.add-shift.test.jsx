@@ -9,6 +9,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EntriesTab } from "./staff/EntriesTab";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -17,6 +18,7 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), {
 
 beforeEach(() => localStorage.setItem("waves_admin_token", "synthetic-token"));
 afterEach(() => {
+  _resetAdminReadCacheForTests();
   cleanup();
   vi.unstubAllGlobals();
   localStorage.clear();

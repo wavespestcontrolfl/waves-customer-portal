@@ -149,10 +149,10 @@ test('lawn_pricing_v2 carries the area add-on catalog beside the Bermuda flag, b
         expect(response.status).toBe(200);
         expect(response.json.areaAddOns.enabled).toBe(enabled);
         expect(response.json.areaAddOns.visitContexts).toEqual(['standalone', 'sameTripAddOn']);
-        expect(response.json.areaAddOns.items.map((item) => item.key)).toEqual(Object.keys(AREA_ADDONS.items));
+        expect(response.json.areaAddOns.items.map((item) => item.key)).toEqual([]); // none of the six is sold now
         expect(response.json.subFeaturesAvailable).toHaveProperty('bermudaSuppression');
       }
-      const { items } = (await call(baseUrl, 'GET', '/lawn_pricing_v2', { role: 'admin' })).json.areaAddOns;
+      const items = require('../services/pricing-engine/service-pricing').areaAddOnCatalog();
       expect(items.find((item) => item.key === 'bed_pre_emergent')).toEqual({
         key: 'bed_pre_emergent', name: 'Bed Pre-Emergent Weed Control', category: 'lawn_care', areaLabel: 'bed', tiers: [1000, 2000, 3500], maxPerYear: 4, minDaysApart: 60, limitText: '4 in 12 months, at least 60 days apart', requiresGrassTrack: null,
       });
@@ -190,24 +190,6 @@ test('lawn_pricing_v2 carries poolCageTwoSizes only while GATE_CAGE_TWO_SIZES is
     });
   } finally {
     if (prior === undefined) delete process.env.GATE_CAGE_TWO_SIZES; else process.env.GATE_CAGE_TWO_SIZES = prior;
-  }
-});
-
-test('lawn_pricing_v2 offers bahia as a new lawn plan only while GATE_LAWN_V13 is off', async () => {
-  const prior = process.env.GATE_LAWN_V13;
-  mockPricingConfigRow = { config_key: 'lawn_pricing_v2', data: {} };
-  try {
-    await withServer(async (baseUrl) => {
-      for (const [gate, offered] of [[undefined, true], ['false', true], ['1', true], ['true', false]]) {
-        if (gate === undefined) delete process.env.GATE_LAWN_V13; else process.env.GATE_LAWN_V13 = gate;
-        const response = await call(baseUrl, 'GET', '/lawn_pricing_v2', { role: 'admin' });
-        expect(response.status).toBe(200);
-        expect(response.json.subFeaturesAvailable.bahiaOffered).toBe(offered);
-        expect(response.json.subFeaturesAvailable).toHaveProperty('bermudaSuppression');
-      }
-    });
-  } finally {
-    if (prior === undefined) delete process.env.GATE_LAWN_V13; else process.env.GATE_LAWN_V13 = prior;
   }
 });
 
@@ -440,9 +422,7 @@ const BAHIA_REPLAY_CLAIM = {
   services: { lawn: { track: 'bahia', tier: 'enhanced' } },
   savedEstimateReplay: true, addedServiceKeys: ['mosquito'],
 };
-// quickQuote prices through the engine's own binding with no per-line review field, so the reviewed
-// line is read off the full /estimate response.
-test('GATE_LAWN_V13 on: a bahia lawn claiming to be a replay is still reviewed', async () => {
+test('GATE_LAWN_V13 on: a posted bahia lawn claiming to be a replay is priced as a new quote, with no review', async () => {
   process.env.GATE_LAWN_V13 = 'true';
   try {
     const engine = require('../services/pricing-engine');
@@ -452,8 +432,9 @@ test('GATE_LAWN_V13 on: a bahia lawn claiming to be a replay is still reviewed',
     });
     const result = spy.mock.results[0].value;
     const lawn = result.lineItems.find((line) => line.service === 'lawn_care');
-    expect(lawn.manualReviewReasons).toContain('lawn_v13_bahia_no_program');
-    expect(lawn.requiresCustomQuote).toBe(true);
+    expect(spy.mock.calls[0][0]).not.toHaveProperty('savedEstimateReplay');
+    expect(lawn).toMatchObject({ track: 'bahia', requiresManualReview: false });
+    expect(lawn.requiresCustomQuote).toBeUndefined();
     spy.mockRestore();
   } finally { delete process.env.GATE_LAWN_V13; }
 });

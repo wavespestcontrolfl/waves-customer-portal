@@ -5,16 +5,18 @@ import { Fragment, useState, useEffect, useRef, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { etDateString, formatETDate, formatETDateOnly, formatETDateTime } from "../../lib/timezone";
-import { SeoReadState, SeoRefreshFailed, useSeoAction, useSeoRead } from "./seo/seoRequests";
+import { SeoKept, SeoReadState, SeoRefreshFailed, useSeoAction, useSeoKept, useSeoRead } from "./seo/seoRequests";
 import {
   Search,
   UploadCloud,
+  X,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
 import NamedSearchesTable from "../../components/admin/NamedSearchesTable";
 import { SourceLabel, sourceMark } from "../../components/admin/brandMarks";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
+import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { LINKS_SECTIONS, SEO_SECTIONS, resolveSeoView, seoSearch, seoUsageTab } from "./seo/seoSections";
 import { SeoLoad, SeoPaged, SeoSearchBox, useSeoPages, useSeoSearch } from "./seo/SeoLongList";
@@ -22,12 +24,13 @@ import {
   ActionFeedback,
   Button,
   Card as UiCard,
-  Checkbox,
+  SwitchRow,
   Dialog,
   DialogBody,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  Field,
   Input, SearchInput,
   Select,
   Table,
@@ -39,7 +42,9 @@ import {
   Textarea,
   UiSurface,
 } from "../../components/ui";
-import { VisitsExhibit, useVisits } from "./seo/SeoExhibits";
+import { BarRows, Exhibit } from "../../components/dashboard/exhibits";
+import { linkTextHeadline, linkTextRows } from "../../lib/adsHeadlines";
+import { VisitsExhibit, readVisits } from "./seo/SeoExhibits";
 const SEODashboardPage = lazyPanel(() => import("./SEODashboardPage"));
 // Pillar 3 V2 — real Google-map heat map overlay. Lazy so the Maps SDK only
 // loads when a user opens the Geo-Grid tab's Map view (not on every SEO page).
@@ -140,7 +145,7 @@ function KpiCard({ label, value, sub, color }) {
   );
 }
 // ── Stub tabs that fetch from existing endpoints ──
-function SeoAdvisorRunBar({ lastRun, generating, onRun }) {
+function SeoAdvisorRunBar({ lastRun, generating, ready, onRun }) {
   const lastRunDate = lastRun && formatETDateOnly(String(lastRun).slice(0, 10), { month: "long", day: "numeric", year: "numeric" });
   return (
     <UiCard className="flex flex-wrap items-center justify-between gap-3 p-4">
@@ -149,7 +154,7 @@ function SeoAdvisorRunBar({ lastRun, generating, onRun }) {
         {lastRunDate && <div>Last run {lastRunDate}</div>}
       </div>
       {onRun && (
-        <Button onClick={onRun} disabled={generating}>
+        <Button onClick={onRun} disabled={generating || !ready}>
           {generating ? "Getting advice..." : "Get advice"}
         </Button>
       )}
@@ -158,37 +163,11 @@ function SeoAdvisorRunBar({ lastRun, generating, onRun }) {
 }
 
 function AdvisorTab() {
-  const [report, setReport] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
+  const read = useSeoKept("advisor", () => adminFetch("/admin/seo/advisor"));
+  const report = read.data?.report;
   const [generating, setGenerating] = useState(false);
   const [generateError, setGenerateError] = useState(null);
-  const [reloadKey, setReloadKey] = useState(0);
   const canRunSeoActions = isAdminUser();
-  useEffect(() => {
-    setLoading(true);
-    setLoadError(null);
-    adminFetch("/admin/seo/advisor")
-      .then((d) => setReport(d.report))
-      .catch((e) => setLoadError(e.message || "Advisor report failed to load."))
-      .finally(() => setLoading(false));
-  }, [reloadKey]);
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading SEO advisor...
-      </div>
-    );
-  if (loadError)
-    return (
-      <ActionFeedback
-        error
-        onRetry={() => setReloadKey((n) => n + 1)}
-        className="justify-center [padding:40px] text-center"
-      >
-        {`SEO advisor unavailable: ${loadError}`}
-      </ActionFeedback>
-    );
   const generate = async () => {
     if (!canRunSeoActions) return;
     setGenerating(true);
@@ -203,7 +182,7 @@ function AdvisorTab() {
       : `GSC sync failed: ${sync?.error || "Search Console is not configured"}.`;
     try {
       const r = await adminPost("/admin/seo/advisor/generate", {});
-      if (r.report) setReport({ date: r.report.date || etDateString(), report_data: r.report });
+      if (r.report) read.change(() => ({ report: { date: r.report.date || etDateString(), report_data: r.report } }));
       if (syncFailure)
         setGenerateError(
           r.report
@@ -224,15 +203,18 @@ function AdvisorTab() {
     <SeoAdvisorRunBar
       lastRun={report?.date}
       generating={generating}
+      ready={read.known} // a saved report still on its way would replace a new one
       onRun={canRunSeoActions ? generate : null}
     />
   );
+  if (read.data == null && !read.loading) return <SeoReadState read={read} what="SEO advisor" />;
   if (!report)
     return (
       <div className="flex flex-col [gap:20px]">
         {" "}
         {generateFeedback}
         {runBar}
+        <SeoKept read={read} what="SEO advisor" />
       </div>
     );
   const data = report.report_data || {};
@@ -251,6 +233,7 @@ function AdvisorTab() {
       {" "}
       {generateFeedback}
       {runBar}
+      <SeoKept read={read} what="SEO advisor">
       <UiCard className="p-6">
         {" "}
         <div className="flex items-center [gap:20px]">
@@ -303,6 +286,7 @@ function AdvisorTab() {
           ))}
         </UiCard>
       )}
+      </SeoKept>
     </div>
   );
 }
@@ -634,7 +618,7 @@ function GeoGridTab() {
                   key={i}
                   data-geo-grid-cell
                   title={
-                    p ? `(${p.latitude}, ${p.longitude}) — rank ${c.label}` : ""
+                    p ? `(${p.latitude}, ${p.longitude}): rank ${c.label}` : ""
                   }
                   style={{
                     background: c.bg,
@@ -684,7 +668,7 @@ function AnnotationChip({ ann }) {
   const color = CHIP_COLORS[ann.type] || "var(--text-secondary)";
   const verdict =
     ann.status === "accepted" ? " ✓" : ann.status === "rejected" ? " ✗" : "";
-  const title = `${ann.type.toLowerCase()} change on ${ann.date}${ann.count > 1 ? ` (×${ann.count})` : ""} — source: ${(ann.sources || []).join(", ")}${ann.status ? ` · experiment ${ann.status}` : ""}`;
+  const title = `${ann.type.toLowerCase()} change on ${ann.date}${ann.count > 1 ? ` (×${ann.count})` : ""} · source: ${(ann.sources || []).join(", ")}${ann.status ? ` · experiment ${ann.status}` : ""}`;
   return (
     <span
       title={title}
@@ -848,7 +832,7 @@ function MonitorPages({ pages }) {
 }
 function RankingsMonitorTab() {
   const [period, setPeriod] = useState(90);
-  const read = useSeoRead(() => adminFetch(`/admin/seo/rankings-monitor?period=${period}`), period);
+  const read = useSeoKept("monitor", () => adminFetch(`/admin/seo/rankings-monitor?period=${period}`), period);
   const data = read.data;
   // The period buttons stay on screen in every state, so a failed or empty window can be left.
   const periodRow = (dates) => (
@@ -863,7 +847,7 @@ function RankingsMonitorTab() {
       {dates}
     </div>
   );
-  if (read.loading || !data)
+  if (!data)
     return (
       <div className="flex flex-col [gap:16px]">
         {periodRow()}
@@ -877,11 +861,9 @@ function RankingsMonitorTab() {
     return (
       <div className="flex flex-col [gap:16px]">
         {periodRow()}
-        <UiCard className="[padding:40px] text-center">
-          <div className="text-ink-secondary">
-            No page data in this window.
-          </div>
-        </UiCard>
+        <SeoKept read={read} what="Monitor">
+          <UiCard className="p-10 text-center text-ink-secondary">No page data in this window.</UiCard>
+        </SeoKept>
       </div>
     );
   const s = data.summary || {};
@@ -901,6 +883,7 @@ function RankingsMonitorTab() {
           {current?.from} → {current?.to} vs {prior?.from} → {prior?.to}
         </div>,
       )}
+      <SeoKept read={read} what="Monitor">
       <div className="seo-kpi-grid-4 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(4,_1fr)] [gap:12px]">
         <KpiCard
           label="Clicks"
@@ -924,6 +907,7 @@ function RankingsMonitorTab() {
         />
       </div>
       <MonitorPages pages={data.pages} />
+      </SeoKept>
     </div>
   );
 }
@@ -1096,41 +1080,9 @@ function BacklinkOverviewPanel({ data }) {
   return (
     <>
       {data.anchorDistribution && (
-        <UiCard className="p-6">
-          {" "}
-          <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            Anchor text distribution
-          </div>
-          {Object.entries(data.anchorDistribution).map(([type, count]) => (
-            <div
-              key={type}
-              className="flex items-center [gap:10px] [margin-bottom:6px]"
-            >
-              {" "}
-              <div className="[width:100px] text-ui-body text-zinc-900 text-right">
-                {type.replace("_", " ")}
-              </div>{" "}
-              <div className="[flex:1] [height:14px] bg-zinc-100 rounded-xs">
-                {" "}
-                <div
-                  style={{
-                    background:
-                      type === "branded"
-                        ? "var(--waves-ring-quality)"
-                        : type === "keyword_rich"
-                          ? "var(--waves-ring-gold)"
-                          : "var(--waves-ocean)",
-                    width: `${Math.min(100, (count / Math.max(data.total, 1)) * 100)}%`,
-                  }}
-                  className="[height:100%] rounded-xs"
-                />{" "}
-              </div>{" "}
-              <div className="[width:30px] text-ui-body text-ink-secondary">
-                {count}
-              </div>{" "}
-            </div>
-          ))}
-        </UiCard>
+        <Exhibit headline={linkTextHeadline(data.anchorDistribution)}>
+          <BarRows rows={linkTextRows(data.anchorDistribution)} />
+        </Exhibit>
       )}
       {(data.recentToxic || []).length > 0 && (
         <UiCard className="p-6">
@@ -1796,7 +1748,7 @@ function CitationRow({ c, canEdit, editing, onToggle }) {
       </span>
       {canEdit && (
         <Button variant={editing ? "ghost" : "primary"} onClick={onToggle}>
-          {editing ? "Close" : "Edit"}
+          {editing ? <X size={20} role="img" aria-label="Close" /> : "Edit"}
         </Button>
       )}
     </div>
@@ -1887,63 +1839,37 @@ const SCAN_WORDS = {
   409: "A link scan is already running.",
   502: "The scan came back incomplete, so lost links were not checked.",
 };
+// An answer with nothing in it is a failed read too.
+const readBacklinks = () =>
+  adminFetch("/admin/seo/backlinks").then((data) => {
+    if (!data) throw new Error("nothing came back.");
+    return data;
+  });
 function BacklinksTab({ subTab }) {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const read = useSeoKept("links", readBacklinks);
+  const { data } = read;
   const scan = useSeoAction(SCAN_WORDS);
-  const [llmDash, setLlmDash] = useState(null);
-  const [llmError, setLlmError] = useState(false);
+  // Read the first time the LLM Mentions sub-tab is opened, and kept while the others are.
+  const [askedMentions, setAskedMentions] = useState(false);
+  if (subTab === "llm" && !askedMentions) setAskedMentions(true);
+  const mentions = useSeoKept("mentions", () => adminFetch("/admin/seo/llm-mentions"), "", askedMentions);
   const llmScan = useSeoAction();
-  const citationEditor = useCitationEditor(() => adminFetch("/admin/seo/backlinks").then(setData));
+  const citationEditor = useCitationEditor(read.reload);
   const canRunSeoActions = isAdminUser();
-  const [loadError, setLoadError] = useState(null);
-  const [reloadKey, setReloadKey] = useState(0);
-  useEffect(() => {
-    setLoading(true);
-    setLoadError(null);
-    adminFetch("/admin/seo/backlinks")
-      .then(setData)
-      .catch((e) => setLoadError(e.message || "Backlink data failed to load."))
-      .finally(() => setLoading(false));
-  }, [reloadKey]);
-
-  // Lazy-load citation evidence the first time the
-  // LLM Mentions sub-tab is opened.
-  useEffect(() => {
-    if (subTab !== "llm" || llmDash || llmError) return;
-    adminFetch("/admin/seo/llm-mentions")
-      .then(setLlmDash)
-      .catch(() => setLlmError(true));
-  }, [subTab, llmDash, llmError]);
   const handleLlmScan = () =>
     llmScan.run(async () => {
       const answer = await adminPost("/admin/seo/llm-mentions/scan", {});
       if (answer?.result?.skipped) throw new Error("Nothing was scanned: AI scans are switched off.");
-      setLlmDash(await adminFetch("/admin/seo/llm-mentions"));
-      setData(await adminFetch("/admin/seo/backlinks"));
+      await Promise.all([mentions.reload(), read.reload()]);
     });
   const handleScan = () =>
     scan.run(async () => {
       await adminPost("/admin/seo/backlinks/scan", {});
-      setData(await adminFetch("/admin/seo/backlinks"));
+      await read.reload();
     });
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading backlinks...
-      </div>
-    );
-  // A failed read leaves no data, and an answer with nothing in it is a failed read too.
-  if (!data)
-    return (
-      <ActionFeedback
-        error
-        onRetry={() => setReloadKey((n) => n + 1)}
-        className="justify-center [padding:40px] text-center"
-      >
-        {`Backlinks unavailable: ${loadError || "nothing came back."}`}
-      </ActionFeedback>
-    );
+  // Outreach and Agent read their own lists.
+  if (subTab === "prospects") return <LinkBuildingBoard canRun={canRunSeoActions} />;
+  if (subTab === "agent") return <BacklinkAgentPanel />;
   return (
     <div className="flex flex-col [gap:16px]">
       {subTab === "overview" && canRunSeoActions && (
@@ -1952,40 +1878,45 @@ function BacklinksTab({ subTab }) {
         </Button>
       )}
       {scan.error && <ActionFeedback error>{scan.error}</ActionFeedback>}
-      {/* A scan that found nothing still leaves a snapshot. */}
-      {subTab === "overview" && ([data.total, data.snapshots].flat().some(Boolean) ? (
-        <>
-          <BacklinkStatsRow data={data} />
-          <BacklinkOverviewPanel data={data} />
-        </>
+      {data ? (
+        <SeoKept read={read} what="Backlinks">
+          {subTab === "overview" && <LinksOverview data={data} />}
+          {subTab === "citations" && (
+            <CitationsPanel
+              data={data}
+              canRunSeoActions={canRunSeoActions}
+              editor={citationEditor}
+            />
+          )}
+          {subTab === "gaps" && <BacklinkGapsPanel data={data} />}
+          {subTab === "llm" && (
+            <LlmMentionsPanel
+              data={data}
+              llmDash={mentions.data}
+              llmError={Boolean(mentions.error)}
+              llmScanning={llmScan.busy}
+              scanError={llmScan.error}
+              handleLlmScan={handleLlmScan}
+              canRunSeoActions={canRunSeoActions}
+              onRetry={mentions.reload}
+            />
+          )}
+        </SeoKept>
       ) : (
-        <UiCard className="p-8 text-center text-ink-secondary">No links scanned yet</UiCard>
-      ))}
-      {subTab === "citations" && (
-        <CitationsPanel
-          data={data}
-          canRunSeoActions={canRunSeoActions}
-          editor={citationEditor}
-        />
+        <SeoReadState read={read} what="Backlinks" />
       )}
-      {subTab === "gaps" && <BacklinkGapsPanel data={data} />}
-      {subTab === "llm" && (
-        <LlmMentionsPanel
-          data={data}
-          llmDash={llmDash}
-          llmError={llmError}
-          llmScanning={llmScan.busy}
-          scanError={llmScan.error}
-          handleLlmScan={handleLlmScan}
-          canRunSeoActions={canRunSeoActions}
-          onRetry={() => setLlmError(false)}
-        />
-      )}
-      {subTab === "prospects" && (
-        <LinkBuildingBoard canRun={canRunSeoActions} />
-      )}
-      {subTab === "agent" && <BacklinkAgentPanel />}
     </div>
+  );
+}
+// A scan that found nothing still leaves a snapshot.
+function LinksOverview({ data }) {
+  if (![data.total, data.snapshots].flat().some(Boolean))
+    return <UiCard className="p-8 text-center text-ink-secondary">No links scanned yet</UiCard>;
+  return (
+    <>
+      <BacklinkStatsRow data={data} />
+      <BacklinkOverviewPanel data={data} />
+    </>
   );
 }
 function aeoRate(value) {
@@ -2259,7 +2190,7 @@ function LinkBuildingBoard({ canRun }) {
         </div>
         {canRun && (
           <div className="flex [gap:8px]">
-            <MobileCreateAction hideOnMobile={view === "approvals"} onClick={() => setAdding((a) => !a)}>+ Add prospect</MobileCreateAction>
+            <MobileCreateAction aria-label="Add prospect" hideOnMobile={view === "approvals"} onClick={() => setAdding((a) => !a)}>+ Prospect</MobileCreateAction>
             <Button onClick={runVerify} disabled={busy}>
               {busy ? "Verifying..." : "Verify"}
             </Button>
@@ -2289,7 +2220,7 @@ function LinkBuildingBoard({ canRun }) {
             className="[flex:1_1_220px]"
           />
           <Input
-            placeholder="Live URL — if link is already placed" aria-label="Live URL"
+            placeholder="Live URL, if link is already placed" aria-label="Live URL"
             value={form.live_url}
             onChange={(e) =>
               setForm({
@@ -2530,39 +2461,39 @@ const REVIEW_RESET_CODES = new Set([
 ]);
 const OUTREACH_CODE_MSG = {
   gate_off: "Outreach is switched off.",
-  gmail_not_connected: "Gmail isn't connected — authorize it first.",
-  rate_limited: "Daily send cap reached — try again later.",
+  gmail_not_connected: "Gmail isn't connected. Authorize it first.",
+  rate_limited: "Daily send cap reached. Try again later.",
   already_sent: "Already sent or in flight.",
   not_actionable: "Prospect is no longer open.",
   no_draft: "No draft to send.",
   invalid_recipient: "Recipient email is invalid.",
   incomplete_draft: "Draft is missing a subject or body.",
-  send_failed: "Send failed (ambiguous) — reconcile it below.",
-  finalize_failed: "Email sent but recording failed — reconcile manually.",
+  send_failed: "Send failed (ambiguous). Reconcile it below.",
+  finalize_failed: "Email sent but recording failed. Reconcile manually.",
   needs_reconcile: "This send is awaiting reconciliation.",
   not_reconcilable: "Nothing to reconcile.",
   send_in_flight: "A send is currently in flight.",
   not_found: "Prospect not found.",
   bad_outcome: "Invalid reconcile outcome.",
   not_authorized:
-    "Not authorized to send yet — the nightly authority bridge decides it, or the inputs changed since.",
+    "Not authorized to send yet. The nightly authority bridge decides it, or the inputs changed since.",
   customer_recipient:
-    "The recipient is a customer contact — outreach never goes to a customer. Re-draft to another address.",
+    "The recipient is a customer contact. Outreach never goes to a customer. Re-draft to another address.",
   recipient_review_required:
-    "The recipient shares a domain with a customer or lead contact — review the match and acknowledge it before sending.",
+    "The recipient shares a domain with a customer or lead contact. Review the match and acknowledge it before sending.",
   recipient_lookup_failed:
-    "The customer-recipient check failed — not sent. Try again.",
+    "The customer-recipient check failed, not sent. Try again.",
   inbox_in_flight:
-    "Another placement already has a conversation with this recipient — one conversation per inbox.",
+    "Another placement already has a conversation with this recipient. One conversation per inbox.",
   recipient_changed:
-    "The draft was re-addressed while you looked at it — reload and send again.",
+    "The draft was re-addressed while you looked at it. Reload and send again.",
   draft_changed:
-    "The draft changed while you looked at it — reload and read the current text before sending.",
-  draft_hash_required: "This card is stale — reload and send again.",
+    "The draft changed while you looked at it. Reload and read the current text before sending.",
+  draft_hash_required: "This card is stale. Reload and send again.",
   path_moved:
-    "The acquisition path changed since the draft — reload and draft again.",
+    "The acquisition path changed since the draft. Reload and draft again.",
   path_unlinked:
-    "Not linked to an acquisition path yet — the registry catch-up links it within the hour.",
+    "Not linked to an acquisition path yet. The registry catch-up links it within the hour.",
 };
 
 // §6.4 / §13 — what the owner sees before a send: the draft review (why it is
@@ -2579,26 +2510,23 @@ function RecipientReview({ review, acked, onAck, disabled }) {
     return (
       <div className="text-ui-body text-zinc-700">
         Recipient is a customer contact (
-        {review.matched.map((m) => m.source).join(", ")}) — outreach never goes
+        {review.matched.map((m) => m.source).join(", ")}). Outreach never goes
         to a customer.
       </div>
     );
   if (review.kind === "ambiguous") {
     return (
-      <label className="flex cursor-pointer items-start gap-1.5 text-ui-body text-zinc-700 has-[:disabled]:cursor-default">
-        <Checkbox
-          checked={Boolean(acked)}
-          disabled={disabled}
-          onChange={(e) => onAck(e.target.checked)}
-          className="mt-0.5"
-        />
-        <span>{`Shares a domain with ${review.matched.length} customer / lead contact${review.matched.length === 1 ? "" : "s"} (${[...new Set(review.matched.map((m) => m.source))].join(", ")}). I reviewed the match — this is a business inbox, not a customer.`}</span>
-      </label>
+      <SwitchRow
+        label={`Shares a domain with ${review.matched.length} customer / lead contact${review.matched.length === 1 ? "" : "s"} (${[...new Set(review.matched.map((m) => m.source))].join(", ")}). I reviewed the match. This is a business inbox, not a customer.`}
+        checked={acked}
+        disabled={disabled}
+        onChange={onAck}
+      />
     );
   }
   return (
     <div className="text-ui-body text-zinc-700">
-      Recipient check unavailable ({review.error || "lookup failed"}) — the send
+      Recipient check unavailable ({review.error || "lookup failed"}). The send
       re-runs it and fails closed.
     </div>
   );
@@ -2620,7 +2548,7 @@ function LegalAttestationLine({ p }) {
   if (!p.legal_attestation) return null;
   return (
     <div className="text-ui-body text-zinc-700">
-      Legal attestation{p.authority_level ? ` (${p.authority_level})` : ""} —
+      Legal attestation{p.authority_level ? ` (${p.authority_level})` : ""}:
       sending attests to the publisher's agreement:{" "}
       {p.legal_terms_url ? (
         <a
@@ -2632,7 +2560,7 @@ function LegalAttestationLine({ p }) {
           read the agreement
         </a>
       ) : (
-        "no agreement url in the evidence — re-investigate before sending"
+        "no agreement url in the evidence. Re-investigate before sending"
       )}
     </div>
   );
@@ -2641,14 +2569,20 @@ function LegalAttestationLine({ p }) {
 // Raw POST that returns the parsed body even on non-2xx, so we can read the
 // structured {code}. (adminFetch throws on non-2xx and loses the code.)
 async function outreachPost(path, body) {
-  const r = await fetch(`${API_BASE}${path}`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body || {}),
-  });
+  let r;
+  try {
+    r = await fetch(`${API_BASE}${path}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body || {}),
+    });
+  } catch {
+    // No answer at all (a dropped connection). Answer like a refusal, so the caller says so and is not left busy.
+    return { ok: false, status: 0, data: { error: "No answer from the server. Check your connection, then try again." } };
+  }
   let data = {};
   try {
     data = await r.json();
@@ -2718,7 +2652,7 @@ function OutreachApprovals({ canRun, onChange }) {
           : outcome === "skip"
             ? "Follow-up skipped."
             : r.retired
-              ? "Not sent — the placement moved on; the follow-up is retired."
+              ? "Not sent: the placement moved on; the follow-up is retired."
               : "Returned to drafts."
         : OUTREACH_CODE_MSG[r.code] || r.error || "Reconcile failed.",
     });
@@ -2737,8 +2671,8 @@ function OutreachApprovals({ canRun, onChange }) {
           style={{
             background: data.gateOn
               ? "var(--waves-tint-success-bg)"
-              : "var(--waves-tint-warn-bg)",
-            color: data.gateOn ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)",
+              : "transparent",
+            color: data.gateOn ? "var(--waves-ring-quality)" : "var(--text-secondary)",
           }}
           className="text-ui-body [padding:4px_10px] rounded-sm"
         >
@@ -2757,8 +2691,8 @@ function OutreachApprovals({ canRun, onChange }) {
       {msg && (
         <div
           style={{
-            border: `1px solid ${msg.ok ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)"}`,
-            color: msg.ok ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)",
+            border: `1px solid ${msg.ok ? "var(--waves-ring-quality)" : "var(--waves-ring-alert)"}`,
+            color: msg.ok ? "var(--waves-ring-quality)" : "var(--waves-ring-alert)",
           }}
           className="text-ui-body [padding:8px_12px] rounded-sm bg-white"
         >
@@ -2935,38 +2869,18 @@ function OutreachDraftModal({ prospect, onClose, onSaved }) {
   return (
     <Dialog open onClose={onClose} size="lg">
       <DialogHeader>
-        <DialogTitle>Outreach draft — {prospect.target_domain}</DialogTitle>
-        <p className="[margin:4px_0_0] text-ui-body text-ink-secondary">
-          One-to-one only. Saving does not send; an admin approves + sends from
-          the primary inbox.
-        </p>
+        <DialogTitle>Outreach draft for {prospect.target_domain}</DialogTitle>
       </DialogHeader>
       <DialogBody className="space-y-3">
-        <label className="block text-ui-body text-ink-secondary">
-          Recipient email
-          <Input
-            value={to}
-            onChange={(e) => setTo(e.target.value)}
-            placeholder="editor@example.com"
-            className="[margin-top:4px]"
-          />
-        </label>
-        <label className="block text-ui-body text-ink-secondary">
-          Subject
-          <Input
-            value={subject}
-            onChange={(e) => setSubject(e.target.value)}
-            className="[margin-top:4px]"
-          />
-        </label>
-        <label className="block text-ui-body text-ink-secondary">
-          Body
-          <Textarea
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            className="[margin-top:4px] resize-y"
-          />
-        </label>
+        <Field label="Recipient email">
+          <Input type="email" value={to} onChange={(e) => setTo(e.target.value)} />
+        </Field>
+        <Field label="Subject">
+          <Input value={subject} onChange={(e) => setSubject(e.target.value)} />
+        </Field>
+        <Field label="Body">
+          <Textarea value={body} onChange={(e) => setBody(e.target.value)} className="resize-y" />
+        </Field>
         {err && <ActionFeedback error>{err}</ActionFeedback>}
       </DialogBody>
       <DialogFooter>
@@ -2978,7 +2892,7 @@ function OutreachDraftModal({ prospect, onClose, onSaved }) {
           loading={busy}
           disabled={!to || !subject || !body}
         >
-          {busy ? "Saving…" : "Save"}
+          Save
         </Button>
       </DialogFooter>
     </Dialog>
@@ -3132,7 +3046,7 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
       const r = await adminPost(`/admin/backlink-agent/registry/${id}/acquire-anyway`, {});
       setRunResult({
         acquireAnyway: true,
-        text: `${r.domain}: waived ${(r.floors || []).map((f) => `${f.floor} ${f.value} vs ${f.threshold}`).join(", ")} — ${r.bridge?.gated ? "recorded; automatic link work is off, so the bridge decides it once that is on" : r.bridge?.skipped ? "recorded; the nightly bridge decides it" : r.summary_unavailable ? "recorded; the Owner queue below shows what now awaits your decision" : `${r.awaiting} step${r.awaiting === 1 ? "" : "s"} now await your decision in the Owner queue`}`,
+        text: `${r.domain}: waived ${(r.floors || []).map((f) => `${f.floor} ${f.value} vs ${f.threshold}`).join(", ")}. ${r.bridge?.gated ? "recorded; automatic link work is off, so the bridge decides it once that is on" : r.bridge?.skipped ? "recorded; the nightly bridge decides it" : r.summary_unavailable ? "recorded; the Owner queue below shows what now awaits your decision" : `${r.awaiting} step${r.awaiting === 1 ? "" : "s"} now await your decision in the Owner queue`}`,
       });
       if (onMutated) onMutated();
       else
@@ -3211,11 +3125,11 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
                 : runResult.dryRun
                   ? `Preview: ${runResult.selected} selected, up to ${runResult.wouldFetch ?? 0} fetches and ${runResult.wouldCall ?? 0} model calls`
                   : runResult.skipped === "lease_held"
-                    ? "Another investigator run already holds the lease — nothing new was started."
+                    ? "Another investigator run already holds the lease, nothing new was started."
                     : runResult.skipped === "probe_failed"
-                      ? "Could not check the investigator lease (database busy) — nothing was started; try again."
+                      ? "Could not check the investigator lease (database busy), nothing was started; try again."
                       : runResult.started
-                        ? "Investigator started in the background — runs are serialized; refresh the table to see results."
+                        ? "Investigator started in the background. Runs are serialized; refresh the table to see results."
                         : `Investigated ${runResult.investigated}/${runResult.selected}: ${runResult.qualified} qualified, ${runResult.watching} watching, ${runResult.notReproducible} not reproducible, ${runResult.pathsWritten} paths written${runResult.failed?.length ? `, ${runResult.failed.length} failed` : ""}${runResult.skipped ? " (skipped: run already in progress)" : ""}`}
         </div>
       )}
@@ -3369,7 +3283,7 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
                           )}
                           {detail.waiver && (
                             <div className="text-ui-body text-zinc-700">
-                              {`Floors waived by ${detail.waiver.approved_by} on ${formatETDate(detail.waiver.approved_at)}: ${(detail.waiver.overridden_floors || []).map((f) => `${f.floor} ${f.value} vs ${f.threshold}`).join(", ")}${detail.waiver.note ? ` — ${detail.waiver.note}` : ""}`}
+                              {`Floors waived by ${detail.waiver.approved_by} on ${formatETDate(detail.waiver.approved_at)}: ${(detail.waiver.overridden_floors || []).map((f) => `${f.floor} ${f.value} vs ${f.threshold}`).join(", ")}${detail.waiver.note ? `: ${detail.waiver.note}` : ""}`}
                             </div>
                           )}
                           <div>
@@ -3704,7 +3618,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
       clearLocalValue(setNotes, card.domain.id);
       setResult({
         tone: "var(--waves-ring-quality)",
-        text: `Approved ${DIMENSION_LABELS[row.dimension] || row.dimension} on ${card.domain.domain}${r.attached?.length > 1 ? ` (${r.attached.length} locations share the fee)` : ""} — ${bridgeNote(r.bridge)}`,
+        text: `Approved ${DIMENSION_LABELS[row.dimension] || row.dimension} on ${card.domain.domain}${r.attached?.length > 1 ? ` (${r.attached.length} locations share the fee)` : ""}. ${bridgeNote(r.bridge)}`,
       });
       await refresh();
     } catch (e) {
@@ -3724,7 +3638,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
       await adminFetch(`/admin/backlink-agent/prospects/${card.placement.id}/outreach/reconcile`, { method: "POST", body: { outcome: "skip", follow_up: true } });
       setResult({
         tone: "var(--text-secondary)",
-        text: `Skipped the follow-up on ${card.domain.domain} — the conversation settles without it`,
+        text: `Skipped the follow-up on ${card.domain.domain}. The conversation settles without it`,
       });
       await refresh();
     } catch (e) {
@@ -3997,7 +3911,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
                         ? "follow-up"
                         : null;
                     return (
-                      <span className="text-zinc-700 font-normal">{` · ${c.placement.status}${what ? ` — ${what}` : ""}`}</span>
+                      <span className="text-zinc-700 font-normal">{` · ${c.placement.status}${what ? `: ${what}` : ""}`}</span>
                     );
                   })()}
               </div>
@@ -4029,7 +3943,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
                   <span>
                     {p.merchant_binding
                       ? ` · pays ${p.merchant_binding.merchant_account_id || "?"} via ${p.merchant_binding.processor_host || "?"} at ${p.merchant_binding.checkout_origin || "?"}${p.merchant_binding.issuer_merchant_descriptor ? ` (${p.merchant_binding.issuer_merchant_descriptor})` : ""}`
-                      : " · no resolvable merchant — manual settlement only"}
+                      : " · no resolvable merchant: manual settlement only"}
                   </span>
                 )}
                 {p.legal_attestation && (
@@ -4052,7 +3966,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
                 {!p.on_best_path && (
                   <span className="text-zinc-700">
                     {" "}
-                    · not on the current best path — the nightly bridge rotates
+                    · not on the current best path. The nightly bridge rotates
                     it
                   </span>
                 )}
@@ -4243,7 +4157,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
                 <span className="text-ui-body text-ink-secondary">
                   {c.submission_ambiguity
                     ? "Recording a submission verdict does not reopen acquisition for this domain."
-                    : `Domain is ${String(c.domain.agent_state).replace(/_/g, " ")} — a sibling placement is approved or in flight; reject or watch it from the Link Building board`}
+                    : `Domain is ${String(c.domain.agent_state).replace(/_/g, " ")}. A sibling placement is approved or in flight; reject or watch it from the Link Building board`}
                 </span>
               )}
             </div>
@@ -4394,19 +4308,14 @@ function LinkPolicyPanel() {
     );
     if (spec.type === "boolean") {
       return (
-        <label key={name} className="block text-ui-body text-zinc-900">
-          {label}
-          <Checkbox
-            checked={value === true}
-            disabled={saving}
-            onChange={(e) =>
-              setDraft({
-                ...draft,
-                [name]: e.target.checked,
-              })
-            }
-          />
-        </label>
+        <SwitchRow
+          key={name}
+          label={label}
+          name={POLICY_LABELS[name] || name}
+          checked={value === true}
+          disabled={saving}
+          onChange={(on) => setDraft({ ...draft, [name]: on })}
+        />
       );
     }
     if (spec.type === "enum") {
@@ -4554,15 +4463,43 @@ function LinkPolicyPanel() {
     </UiCard>
   );
 }
+const NO_AGENT = { stats: null, queue: [], profiles: [], targets: [] };
+// The four lists of the agent. One that fails keeps what `last` holds, and `failed` says so. `confirmed` names the lists the
+// server has answered since the panel opened: a last copy it has not is still locked.
+async function readAgent(last, confirmed) {
+  const answers = await Promise.allSettled([
+    adminFetch("/admin/backlink-agent/stats").then((stats) => ({ stats })),
+    adminFetch("/admin/backlink-agent/queue?limit=50").then((d) => ({ queue: d.items || [] })),
+    adminFetch("/admin/backlink-agent/profiles").then((d) => ({ profiles: d.profiles || [] })),
+    adminFetch("/admin/backlink-agent/targets").then((d) => ({ targets: d.targets || [] })),
+  ]);
+  const answered = Object.assign({}, ...answers.map((a) => a.value));
+  return {
+    ...last,
+    ...answered,
+    confirmed: [...confirmed, ...Object.keys(answered)],
+    failed: answers.some((a) => a.status === "rejected"),
+  };
+}
+// `loadError` is why the last press failed, else that a list could not be read. Reading again clears it.
+function useAgentLists() {
+  const last = useRef(NO_AGENT);
+  const read = useSeoKept("agent", () => readAgent(last.current, read.known ? last.current.confirmed : []));
+  last.current = read.data || NO_AGENT;
+  const [pressError, setPressError] = useState(null);
+  const loadError = pressError || (last.current.failed && "Some backlink data could not be loaded.");
+  const loadData = () => {
+    setPressError(null);
+    return read.reload();
+  };
+  const held = (list) => !read.known || !last.current.confirmed.includes(list);
+  return { ...last.current, read, known: read.known, held, loadError, loadData, setPressError };
+}
 function BacklinkAgentPanel() {
-  const [stats, setStats] = useState(null);
+  const { stats, queue, profiles, targets, read, known, held, loadError, loadData, setPressError } = useAgentLists();
   // one refresh key for the Registry card and the Owner queue: a mutation in either reloads both
   const [linkRefresh, setLinkRefresh] = useState(0);
   const bumpLinkRefresh = () => setLinkRefresh((n) => n + 1);
-  const [queue, setQueue] = useState([]);
-  const [profiles, setProfiles] = useState([]);
-  const [targets, setTargets] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [urlInput, setUrlInput] = useState("");
   const [newTarget, setNewTarget] = useState("");
   const [processing, setProcessing] = useState(false);
@@ -4572,50 +4509,21 @@ function BacklinkAgentPanel() {
   const [intakeSeed, setIntakeSeed] = useState(false);
   const [intakeBusy, setIntakeBusy] = useState(false);
   const [intakeResult, setIntakeResult] = useState(null);
-  const [loadError, setLoadError] = useState(null);
-  const loadRequest = useRef(0);
-  const invalidateLoad = () => {
-    loadRequest.current += 1;
-  };
-  const loadData = () => {
-    const request = ++loadRequest.current;
-    setLoadError(null);
-    return Promise.allSettled([
-      adminFetch("/admin/backlink-agent/stats"),
-      adminFetch("/admin/backlink-agent/queue?limit=50"),
-      adminFetch("/admin/backlink-agent/profiles"),
-      adminFetch("/admin/backlink-agent/targets"),
-    ]).then(([s, q, p, t]) => {
-      if (request !== loadRequest.current) return;
-      if (s.status === "fulfilled") setStats(s.value);
-      if (q.status === "fulfilled") setQueue(q.value.items || []);
-      if (p.status === "fulfilled") setProfiles(p.value.profiles || []);
-      if (t.status === "fulfilled") setTargets(t.value.targets || []);
-      if ([s, q, p, t].some((result) => result.status === "rejected")) {
-        setLoadError("Some backlink data could not be loaded.");
-      }
-      setLoading(false);
-    });
-  };
-  useEffect(() => {
-    loadData();
-  }, []);
   useVisiblePageRefresh(
     () => {
-      if (loading || processing || intakeBusy) return undefined;
+      if (!known || processing || intakeBusy) return undefined;
       return loadData();
     },
     { intervalMs: 120_000 },
   );
   // A press that fails says why on the line the load uses, and the lists are read again either way.
   const change = async (work) => {
-    invalidateLoad();
-    const failed = await work().then(
+    const refused = await work().then(
       () => null,
       (e) => e?.message || "That did not work.",
     );
     await loadData();
-    if (failed) setLoadError(failed);
+    if (refused) setPressError(refused);
   };
   const handleAddUrls = () => {
     const urls = urlInput
@@ -4631,7 +4539,6 @@ function BacklinkAgentPanel() {
   };
   const runIntake = async (dryRun) => {
     if (!intakeText.trim()) return;
-    if (!dryRun) invalidateLoad();
     setIntakeBusy(true);
     try {
       const r = await adminPost("/admin/backlink-agent/opportunities/bulk", {
@@ -4650,7 +4557,6 @@ function BacklinkAgentPanel() {
     }
   };
   const handleProcess = async () => {
-    invalidateLoad();
     setProcessing(true);
     try {
       await adminPost("/admin/backlink-agent/process", { limit: 3 });
@@ -4660,7 +4566,7 @@ function BacklinkAgentPanel() {
       }, 3000);
     } catch (e) {
       setProcessing(false);
-      loadData().then(() => setLoadError(e?.message || "That did not work."));
+      loadData().then(() => setPressError(e?.message || "That did not work."));
     }
   };
   const handleRetry = (id) => change(() => adminPost(`/admin/backlink-agent/queue/${id}/retry`, {}));
@@ -4690,12 +4596,6 @@ function BacklinkAgentPanel() {
     failed: "var(--waves-ring-alert)",
     skipped: "var(--text-secondary)",
   };
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading backlink agent...
-      </div>
-    );
   return (
     <div className="flex flex-col [gap:16px]">
       {/* Stats */}
@@ -4720,7 +4620,7 @@ function BacklinkAgentPanel() {
         <KpiCard
           label="Success rate"
           value={`${stats.successRate}%`}
-          color={stats.successRate >= 50 ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)"}
+          color={stats.successRate >= 50 ? "var(--waves-ring-quality)" : "var(--text-secondary)"}
         />{" "}
       </div>}
       {/* Controls */}
@@ -4728,7 +4628,7 @@ function BacklinkAgentPanel() {
         {" "}
         <Button
           onClick={handleProcess}
-          disabled={processing || (stats?.pending || 0) === 0}
+          disabled={processing || !stats?.pending}
         >
           {processing
             ? "Processing..."
@@ -4764,6 +4664,7 @@ function BacklinkAgentPanel() {
             />{" "}
             <Button onClick={handleAddTarget}>Add target</Button>{" "}
           </div>
+          <HoldUntilFresh noted held={held("targets")}>
           {targets.length > 0 && (
             <div className="grid [grid-template-columns:repeat(auto-fit,_minmax(180px,_1fr))] [gap:8px]">
               {targets.map((target) => (
@@ -4797,6 +4698,7 @@ function BacklinkAgentPanel() {
               ))}
             </div>
           )}
+          </HoldUntilFresh>
         </UiCard>
         {/* Registry intake — paste box + CSV (plan v2 step 2) */}
         <UiCard className="p-6">
@@ -4815,13 +4717,7 @@ function BacklinkAgentPanel() {
           />{" "}
           <div className="flex justify-between items-center [gap:8px] flex-wrap">
             {" "}
-            <label className="text-ui-body text-ink-secondary flex items-center [gap:6px] [min-height:44px]">
-              <Checkbox
-                checked={intakeSeed}
-                onChange={(e) => setIntakeSeed(e.target.checked)}
-              />
-              Investigate first
-            </label>{" "}
+            <SwitchRow label="Investigate first" checked={intakeSeed} onChange={setIntakeSeed} />{" "}
             <div className="flex [gap:8px]">
               {" "}
               <Button
@@ -4896,11 +4792,13 @@ function BacklinkAgentPanel() {
         <UiCard className="p-6">
           {" "}
           <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            Queue ({queue.length})
+            Queue{read.data && ` (${queue.length})`}
           </div>{" "}
           {/* overflowX spelled explicitly (overflow-y alone computes x to auto
               but never serializes "overflow-x: auto", so the index.css
               scroll-shadow affordance selector would miss this wrapper). */}
+          <HoldUntilFresh held={held("queue")}>
+          {!read.data && <SeoReadState read={read} what="Queue" />}
           <div className="[max-height:400px] overflow-y-auto overflow-x-auto">
             {queue.length > 0 && (
               <Table layout="records" className="[width:100%] [border-collapse:collapse] text-ui-body">
@@ -4983,6 +4881,7 @@ function BacklinkAgentPanel() {
               </Table>
             )}
           </div>{" "}
+          </HoldUntilFresh>
         </UiCard>
         {/* Profiles */}
         {profiles.length > 0 && (
@@ -5019,9 +4918,9 @@ function BacklinkAgentPanel() {
                       background:
                         p.queue_status === "verified"
                           ? "var(--waves-tint-success-bg)"
-                          : "var(--waves-tint-warn-bg)",
+                          : "transparent",
                       color:
-                        p.queue_status === "verified" ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)",
+                        p.queue_status === "verified" ? "var(--waves-ring-quality)" : "var(--text-secondary)",
                     }}
                     className="text-ui-body font-medium [padding:2px_8px] rounded-sm"
                   >
@@ -5261,41 +5160,28 @@ function RefreshAuditTab() {
   );
 }
 // ── By Site — inbound calls + leads per fleet domain ──
+function SeoPeriods({ choices, days, onPick }) {
+  return (
+    <div className="seo-analytics-period u-mobile-slider flex [gap:8px]">
+      {choices.map((d) => (
+        <Button key={d} onClick={() => onPick(d)} aria-pressed={days === d}>
+          {d}d
+        </Button>
+      ))}
+    </div>
+  );
+}
 function BySiteTab() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [days, setDays] = useState(30);
-  const [loadError, setLoadError] = useState(null);
-  const [reloadKey, setReloadKey] = useState(0);
-  useEffect(() => {
-    setLoading(true);
-    setLoadError(null);
-    adminFetch(`/admin/seo/site-rollup?days=${days}`)
-      .then(setData)
-      .catch((e) => setLoadError(e.message || "Site rollup failed to load."))
-      .finally(() => setLoading(false));
-  }, [days, reloadKey]);
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading site rollup...
-      </div>
-    );
-  if (loadError)
-    return (
-      <ActionFeedback
-        error
-        onRetry={() => setReloadKey((n) => n + 1)}
-        className="justify-center [padding:40px] text-center"
-      >
-        {`Site rollup unavailable: ${loadError}`}
-      </ActionFeedback>
-    );
+  const read = useSeoKept("sites", () => adminFetch(`/admin/seo/site-rollup?days=${days}`), days);
+  const { data } = read;
+  const periods = <SeoPeriods choices={[7, 30, 90]} days={days} onPick={setDays} />;
   if (!data)
     return (
-      <UiCard className="[padding:40px] text-center">
-        <div className="text-ink-secondary">No rollup data yet.</div>
-      </UiCard>
+      <div className="flex flex-col [gap:16px]">
+        {periods}
+        <SeoReadState read={read} what="Site rollup" />
+      </div>
     );
   const t = data.totals || {};
   const sites = data.sites || [];
@@ -5316,16 +5202,8 @@ function BySiteTab() {
   );
   return (
     <div className="flex flex-col [gap:16px]">
-      <div className="seo-analytics-period u-mobile-slider flex [gap:8px]">
-        {[7, 30, 90].map((d) => (
-          <Button
-            key={d}
-            onClick={() => setDays(d)} aria-pressed={days === d}
-          >
-            {d}d
-          </Button>
-        ))}
-      </div>
+      {periods}
+      <SeoKept read={read} what="Site rollup">
       <div className="seo-kpi-grid-4 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(4,_1fr)] [gap:12px]">
         <KpiCard
           label="Inbound calls"
@@ -5486,63 +5364,38 @@ function BySiteTab() {
           )}
         </div>
       )}
+      </SeoKept>
     </div>
   );
 }
 // ── GA4 Analytics Tab ──
+// Each part that fails says so in its own place.
+async function readAnalytics(days) {
+  const failed = (e) => ({ error: e.message });
+  const [overview, traffic, pages, localPerformance, dataManager, visits] = await Promise.all([
+    adminFetch(`/admin/analytics/overview?period=${days}`).catch(failed),
+    adminFetch(`/admin/analytics/sources?period=${days}`).catch(failed),
+    adminFetch(`/admin/analytics/landing-pages?period=${days}`).catch(failed),
+    adminFetch(`/admin/analytics/local-performance?period=${days}`).catch(failed),
+    adminFetch(`/admin/analytics/data-manager/readiness?period=${days}`).catch(failed),
+    readVisits(days),
+  ]);
+  return { overview, traffic, pages, localPerformance, dataManager, visits };
+}
 function AnalyticsTab() {
-  const [overview, setOverview] = useState(null);
-  const [traffic, setTraffic] = useState(null);
-  const [pages, setPages] = useState(null);
-  const [localPerformance, setLocalPerformance] = useState(null);
-  const [dataManager, setDataManager] = useState(null);
   const [dataManagerBusy, setDataManagerBusy] = useState(null);
   const [dataManagerResult, setDataManagerResult] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [days, setDays] = useState(30);
-  const [visits, loadVisits] = useVisits(days);
-  useEffect(() => {
-    setLoading(true);
-    Promise.all([
-      adminFetch(`/admin/analytics/overview?period=${days}`).catch((e) => ({
-        error: e.message,
-      })),
-      adminFetch(`/admin/analytics/sources?period=${days}`).catch((e) => ({
-        data: [],
-        error: e.message,
-      })),
-      adminFetch(`/admin/analytics/landing-pages?period=${days}`).catch(
-        (e) => ({
-          data: [],
-          error: e.message,
-        }),
-      ),
-      adminFetch(`/admin/analytics/local-performance?period=${days}`).catch(
-        (e) => ({
-          error: e.message,
-        }),
-      ),
-      adminFetch(`/admin/analytics/data-manager/readiness?period=${days}`).catch((e) => ({
-        error: e.message,
-      })),
-      loadVisits(),
-    ])
-      .then(([o, t, p, l, dm]) => {
-        setOverview(o);
-        setTraffic(t);
-        setPages(p);
-        setLocalPerformance(l);
-        setDataManager(dm);
-        setLoading(false);
-      })
-      .catch(() => setLoading(false));
-  }, [days]);
-  if (loading)
+  const read = useSeoKept("analytics", () => readAnalytics(days), days);
+  const periods = <SeoPeriods choices={[7, 14, 28, 30, 90]} days={days} onPick={setDays} />;
+  if (!read.data)
     return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading analytics...
+      <div className="flex flex-col [gap:16px]">
+        {periods}
+        <SeoReadState read={read} what="Analytics" />
       </div>
     );
+  const { overview, traffic, pages, localPerformance, dataManager, visits } = read.data;
   const totals = overview?.totals || overview?.data || {};
   const data = {
     sessions: totals.sessions,
@@ -5640,24 +5493,15 @@ function AnalyticsTab() {
     if (config?.missing?.length) return "Needs setup";
     return "Checking";
   };
-  const dmTone = (config) => (config?.configured ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)");
+  const dmTone = (config) => (config?.configured ? "var(--waves-ring-quality)" : "var(--text-secondary)");
   const dmMetric = (config, key) => fmt(config?.candidates?.[key] || 0);
   const dmResultText = dataManagerResult
     ? `${dataManagerResult.conversionType === "qualified_lead" ? "Qualified lead" : "Completed revenue"}: ${dataManagerResult.synced ? `${fmt(dataManagerResult.sent || 0)} event${Number(dataManagerResult.sent || 0) === 1 ? "" : "s"} validated` : dataManagerResult.error || "Validation failed"}`
     : null;
   return (
     <div className="flex flex-col [gap:16px]">
-      {/* Period selector */}
-      <div className="seo-analytics-period u-mobile-slider flex [gap:8px]">
-        {[7, 14, 28, 30, 90].map((d) => (
-          <Button
-            key={d}
-            onClick={() => setDays(d)} aria-pressed={days === d}
-          >
-            {d}d
-          </Button>
-        ))}
-      </div>
+      {periods}
+      <SeoKept read={read} what="Analytics">
       {analyticsNotices.length > 0 && (
         <UiCard className="[padding:16px] text-zinc-700">
           <div className="text-ui-body font-medium text-zinc-900">
@@ -5855,7 +5699,7 @@ function AnalyticsTab() {
           </UiCard>
         </>
       )}
-      <VisitsExhibit windows={visits} days={days} onRetry={loadVisits} />
+      <VisitsExhibit windows={visits} days={days} onRetry={read.reload} />
       {/* KPI Row */}
       <div className="seo-kpi-grid-3 grid max-sm:!grid-cols-1 [grid-template-columns:repeat(3,_1fr)] [gap:12px]">
         {[
@@ -5997,6 +5841,7 @@ function AnalyticsTab() {
           </div>{" "}
         </UiCard>
       )}
+      </SeoKept>
     </div>
   );
 }
@@ -6239,7 +6084,7 @@ function SiteAuditTab() {
                     {p.issue_count_warning > 0 && (
                       <span
                         style={{
-                          background: "var(--waves-tint-warn-bg)",
+                          background: "transparent",
                         }}
                         className="text-ui-body font-medium text-zinc-700 [padding:2px_6px] rounded-sm"
                       >

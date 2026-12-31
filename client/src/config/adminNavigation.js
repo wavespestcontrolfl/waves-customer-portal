@@ -214,7 +214,7 @@ export const ADMIN_NAV_ITEMS = {
   },
   agents: {
     id: "agents",
-    keywords: ["agent ops", "ai"],
+    keywords: ["agent ops", "ai", "approvals", "waiting", "claude", "requests", "review", "checking"],
     path: "/admin/agents",
     label: "Agents",
     icon: Bot,
@@ -373,11 +373,11 @@ const FIELD_OPS_ITEM_IDS = [
 ];
 
 const NAV_SECTION_DEFINITIONS = [
-  { section: "Daily", itemIds: ["schedule", "communications", "pipeline", "customers", "dashboard"] },
+  { section: "Daily", itemIds: ["schedule", "communications", "pipeline", "customers", "agents", "dashboard"] },
   { section: "Money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes"] },
   { section: "Field", itemIds: FIELD_OPS_ITEM_IDS },
   { section: "Growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids"] },
-  { section: "Company", itemIds: ["staff", "agents", "settings"] },
+  { section: "Company", itemIds: ["staff", "settings"] },
 ];
 
 // Order on the mobile bottom bar:
@@ -463,7 +463,7 @@ const WORKSPACE_GROUPS = [
     label: "Daily",
     icon: Calendar,
     alwaysOpen: true,
-    itemIds: ["schedule", "communications", "pipeline", "customers", "dashboard"],
+    itemIds: ["schedule", "communications", "pipeline", "customers", "agents", "dashboard"],
     section: "Daily",
   },
   {
@@ -491,7 +491,7 @@ const WORKSPACE_GROUPS = [
     id: "teamSystem",
     label: "Company",
     icon: Users,
-    itemIds: ["staff", "agents", "settings"],
+    itemIds: ["staff", "settings"],
     section: "Manage",
   },
 ];
@@ -510,10 +510,11 @@ const MOBILE_BUSINESS_GROUPS = [
 const TECH_SCHEDULE_LINKS = [
   { id: "scheduleTruck", path: "/admin/dispatch?tab=truck", label: "Truck", icon: Truck },
   { id: "scheduleScoreboard", path: "/admin/dispatch?tab=scoreboard", label: "Scoreboard", icon: Star },
+  { id: "scheduleProgram", path: "/admin/dispatch?tab=program", label: "Program", icon: Calendar },
   { id: "scheduleProtocols", path: "/admin/dispatch?tab=protocols", label: "SOPs", icon: ClipboardList },
   { id: "scheduleReports", path: "/admin/dispatch?tab=reports", label: "Reports", icon: FileText },
 ];
-// The technician's own estimates, for one the office lets make them.
+// The technician's estimates, for one the office lets make them.
 const TECH_ESTIMATES_LINK = { id: "techEstimates", path: "/admin/walkup-estimate", label: "Estimates", icon: FileText };
 const MOBILE_SYSTEM_IDS = ["agents", "settings"];
 

@@ -111,7 +111,7 @@ function pendingWorkQueries(dbh, { customerId, threadKey, excludeDecisionId = nu
 
   const openCallCommitment = dbh('call_commitments as cc')
     .join('call_log as cl', 'cc.call_log_id', 'cl.id')
-    .where({ 'cc.status': 'open' })
+    .where({ 'cc.status': 'open' }).whereRaw(`NOT ${require('./promise-visit-done').visitBookedSql('cc')}`)
     .where(function sameCustomerOrThread() {
       this.where('cl.customer_id', customerId);
       if (threadKey) {

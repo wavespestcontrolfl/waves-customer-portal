@@ -264,24 +264,16 @@ describe('POST /api/public/quote/calculate: flea size from the server lookup whe
       expect(line(generateWithFleaRecord(generateEstimate, { ...cleared, homeSqFt: 1700 }, record))).toMatchObject({ footprintUsed: 1700, footprintSource: 'homeSqFt' });
     });
 
-    test('the stand-alone cockroach package (keyed): the lookup\'s measured home does not change it (footprint price, same size check)', async () => {
+    test('the stand-alone cockroach package (keyed) is $350 with no home size, a measured one or a confirmed one', async () => {
       mockCatalogRows = { cockroach_control: { service_key: 'cockroach_control', name: 'Cockroach Treatment Service', instant: true, booking_enabled: true } };
       const keyed = (extra = {}) => quote({ serviceKey: 'cockroach_control', homeSqFt: 2000, stories: 2, buildingSizeConfirmed: false, enriched: {}, services: {}, ...extra });
-      // No lookup measurement: the 2,000 sq ft placeholder is a guess, so the package parks for the team (unchanged).
-      mockServerLookup = null;
-      const unmeasured = await keyed();
-      expect(unmeasured).toMatchObject({ quote_required: true });
-      expect(storedDraft().quoteRequiredReason).toBe('building_size_unmeasured_pest_footprint');
-      const unmeasuredRow = storedRow('pest_initial_roach');
-      // The server lookup measured 2,800 sq ft: the same answer and the same row.
-      mockServerLookup = LOOKUP_2800;
-      const measured = await keyed();
-      expect(measured.quote_required).toBe(unmeasured.quote_required);
-      expect(measured.one_time_total).toBe(unmeasured.one_time_total);
-      expect(storedRow('pest_initial_roach')).toEqual(unmeasuredRow);
-      // A customer-confirmed 2,000 sq ft two-story home prices its 1,000 sq ft footprint: $202.50.
-      const confirmed = await keyed({ buildingSizeConfirmed: true });
-      expect(confirmed.one_time_total).toBe(202.5);
+      for (const [lookup, extra] of [[null, {}], [LOOKUP_2800, {}], [null, { buildingSizeConfirmed: true }]]) {
+        mockServerLookup = lookup;
+        const answer = await keyed(extra);
+        expect(answer.quote_required).toBeFalsy();
+        expect(answer.one_time_total).toBe(350);
+        expect(storedRow('pest_initial_roach')).toMatchObject({ price: 350 });
+      }
     });
 
     test('the public size ceiling applies to the measured home a line prices on: a 24,000 sq ft measurement behind the placeholder goes to the team, as a posted 24,000 does', async () => {
@@ -315,7 +307,7 @@ describe('POST /api/public/quote/calculate: flea size from the server lookup whe
       }
     });
 
-    test('a commercial building keeps its measured footprint: a 6,000 sq ft one-story hotel, two rooms, light chemical, is $992 (not $962 on the 2,000 placeholder)', async () => {
+    test('a commercial building keeps its measured footprint: a 6,000 sq ft one-story hotel, two rooms, light chemical, is $1,134, never priced on the 2,000 placeholder', async () => {
       const saved = process.env.GATE_COMMERCIAL_ONETIME_SCOPED;
       process.env.GATE_COMMERCIAL_ONETIME_SCOPED = 'true';
       try {
@@ -326,9 +318,9 @@ describe('POST /api/public/quote/calculate: flea size from the server lookup whe
           services: { bedBug: { rooms: 2, method: 'chemical', severity: 'light', prepStatus: 'ready', occupancyType: 'hotel' } },
         });
         const row = storedRow('bed_bug');
-        expect(row).toMatchObject({ price: 992, footprintUsed: 6000, footprintSource: 'footprint', homeSizeBasis: 'ground_floor' });
+        expect(row).toMatchObject({ price: 1134, footprintUsed: 6000, footprintSource: 'footprint', homeSizeBasis: 'ground_floor' });
         expect(row.fleaPostedHomeSqFt).toBeUndefined();
-        expect(hotel.one_time_total).toBe(992);
+        expect(hotel.one_time_total).toBe(1134);
       } finally {
         if (saved === undefined) delete process.env.GATE_COMMERCIAL_ONETIME_SCOPED; else process.env.GATE_COMMERCIAL_ONETIME_SCOPED = saved;
       }

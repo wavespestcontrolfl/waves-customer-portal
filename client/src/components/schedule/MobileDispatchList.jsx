@@ -11,21 +11,23 @@ import { HoldUntilFresh, usePhoneListPosition } from '../../hooks/usePhoneListRe
 import { canMarkEnRoute, canRescheduleVisit, compactDayStop } from './visitActions';
 import { Badge, buttonStyles, cn } from '../ui';
 import { TierMark } from '../admin/TierShield';
+import NoCardMark from '../admin/NoCardMark';
 import { serviceColor } from '../../lib/service-colors';
 import { isETToday } from '../../lib/timezone';
-import { callViaBridge } from '../admin/CallBridgeLink';
-import { callFromTechLine } from './techLineCall';
+import { visitCall } from './visitCall';
 import InlineTechPicker from './InlineTechPicker';
 import DriveLine, { lateMessageVisit } from './DriveLine';
 import StockOrderRow from './StockOrderRow';
 import { ScheduleAccessLine } from './ScheduleAccess';
 import { openHoursForTech, hourToHHMM, useHourClock, NOT_OCCUPYING } from './openHours';
 import { formatTimeWindow } from './timeWindow';
+import { toldEarlierText } from './dayOnlyPromise';
 import { paidReportNotSent } from './visitInvoice';
 import { stopDirectionsHref } from '../../lib/directionsHref';
 import { interleaveMobileRows, mergeCallbackBlockReminders } from './inlineReminders';
 import { RouteReminderRow } from './InlineReminderCard';
 import { customerMessageHref, stopPhone } from './customerMessageHref';
+import { onPersonsDay } from './StopScope';
 import ScheduleStatusTicker from './ScheduleStatusTicker';
 import './phoneSchedule.css';
 
@@ -81,12 +83,23 @@ function effectiveStarts(services) {
   return eff;
 }
 
+// The job a linked one sits right under (server `linkedBeside`), while it is on the list too.
+const linkedLeader = (service, services) => (service.linkedBeside && services.find((s) => s.id === service.linkedBeside)) || null;
+
 // Full lexicographic key (start, displayOrder, original index): a total
 // order, so another tech's equal-time row sitting between two of one tech's
-// stops can't shield that pair from being put in displayOrder.
+// stops can't shield that pair from being put in displayOrder. Jobs linked at
+// one home then go right under the first of them.
 export function sortByWindow(services) {
-  const eff = effectiveStarts(services);
-  return services
+  const under = new Map();
+  services.forEach((s) => {
+    const leader = linkedLeader(s, services);
+    if (leader) under.set(leader, [...(under.get(leader) || []), s].sort((a, b) => a.displayOrder - b.displayOrder));
+  });
+  const placed = new Set([...under.values()].flat());
+  const own = services.filter((s) => !placed.has(s));
+  const eff = effectiveStarts(own);
+  return own
     .map((s, i) => ({
       s,
       i,
@@ -101,7 +114,7 @@ export function sortByWindow(services) {
       if (a.order !== b.order) return a.order < b.order ? -1 : 1;
       return a.i - b.i;
     })
-    .map((x) => x.s);
+    .flatMap((x) => [x.s, ...(under.get(x.s) || [])]);
 }
 
 // "AT" for Alex Tech: two techs sharing a first initial still read apart.
@@ -153,12 +166,10 @@ function MessageStopButton({ compact, service, onMessage, requireCustomerId, cla
   );
 }
 
-// Waves rings the office's or the technician's own phone first; each asks before it dials.
 function CallStopButton({ service, office, className, style }) {
-  const phone = stopPhone(service);
-  if (!phone) return null;
+  const call = visitCall(service, office);
+  if (!call) return null;
   const name = String(service.customerName || '').trim();
-  const call = () => (office ? callViaBridge(phone, name, undefined, service.customerId) : callFromTechLine(service, phone, name));
   return (
     <button type="button" className={className} style={style} aria-label={name ? `Call ${name}` : 'Call customer'} onClick={call}>
       <ButtonLabel>Call</ButtonLabel>
@@ -264,7 +275,8 @@ function RainCloud({ rain }) {
 }
 
 function VisitSummary({ service, compact, tags }) {
-  const label = compact ? [serviceDisplayName(service), service.technicianName].filter(Boolean).join(' · ') : serviceDisplayName(service);
+  const label = compact ? [serviceDisplayName(service), service.technicianId ? service.technicianName : 'Unassigned'].filter(Boolean).join(' · ') : serviceDisplayName(service);
+  const told = toldEarlierText(service);
   const rain = service.rainAtStop;
   const rainLine = (!compact || Number.isFinite(rain)) && (
     <span className="phone-visit-rain block u-nums text-ink-tertiary" style={{ fontSize: 14, marginTop: 3 }}>
@@ -282,20 +294,21 @@ function VisitSummary({ service, compact, tags }) {
   return (
     <>
       {label && <span className="block text-ink-secondary" style={{ fontSize: 14, marginTop: 1 }}>{label}</span>}
+      {told && <span className="block text-ink-secondary u-nums" style={{ fontSize: 14, marginTop: 1 }}>{told}</span>}
       {/* The day card's tags share the rain line, so the time keeps its corner (owner 2026-12-21). */}
       {tags ? <span className="phone-visit-facts">{rainLine}<span className="phone-visit-tags">{tags}</span></span> : rainLine}
     </>
   );
 }
 
-function VisitHeading({ service, displayName, done, compact, children }) {
+function VisitHeading({ service, displayName, quiet, done, compact, children }) {
   const time = compact && <span className="phone-visit-time u-nums">{formatWindow(service)}</span>;
   const progress = time && visitProgressTag(service, done);
   return (
     <>
       {progress && <span className="flex items-center gap-2">{progress}{time}</span>}
       <span className="flex items-baseline gap-2 flex-wrap">
-        <span className={'phone-visit-name font-bold text-16 ' + (done ? 'text-ink-tertiary' : 'text-zinc-900')}>
+        <span className={'phone-visit-name font-bold text-16 ' + (quiet ? 'text-ink-tertiary' : 'text-zinc-900')}>
           {displayName}
         </span>
         {!progress && time}
@@ -339,29 +352,14 @@ function EnRouteStopButton({ service, compact, showEnRoute, onEnRoute, className
   );
 }
 
-// Everything to know about the stop, on every row that is still open (owner 2026-12-24).
-function BriefStopButton({ service, onBrief, className, style }) {
-  if (!canBrief(service, onBrief)) return null;
-  const name = String(service.customerName || '').trim();
-  return (
-    <button type="button" className={className} style={style}
-      aria-label={name ? `Brief for ${name}` : 'Brief'} onClick={() => onBrief(service)}>
-      <ButtonLabel>Brief</ButtonLabel>
-    </button>
-  );
-}
-
-const canBrief = (service, onBrief) => Boolean(onBrief) && !NOT_OCCUPYING.has(service.status);
-
 const STOP_ACTION_BTN_CLASS = buttonStyles({
   variant: 'primary', density: 'comfortable', className: 'stop-action-btn flex-col shrink-0 min-h-12',
 });
 
-function stopActionFlags({ service, compact, onReschedule, onEnRoute, onBlockTime, onBrief, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu }) {
+function stopActionFlags({ service, compact, onReschedule, onEnRoute, onBlockTime, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu }) {
   const flags = {
     showNavigate: Boolean(service.address),
     showEnRoute: Boolean(onEnRoute) && canMarkEnRoute(service) && (!compact || isETToday(service.scheduledDate)),
-    showBrief: canBrief(service, onBrief),
     showMessage: Boolean(onMessage && customerMessageHref(service, { requireCustomerId: !canAssign })),
     showCall: Boolean(stopPhone(service)),
     showMove: Boolean(canAssign && onReschedule && canRescheduleVisit(service)),
@@ -378,7 +376,7 @@ function stopActionFlags({ service, compact, onReschedule, onEnRoute, onBlockTim
 
 // The owner's order (2026-12-24): Map, En route, Move, Block, Call, Text. Three show whole before a slide.
 function StopActionSlider(props) {
-  const { service, compact, onReschedule, onEnRoute, onBlockTime, onBrief, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu, onRefresh } = props;
+  const { service, compact, onReschedule, onEnRoute, onBlockTime, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu, onRefresh } = props;
   const { showEnRoute, showAudit, showProtocol, canAssignTechnician, hasActions } = stopActionFlags(props);
   if (!hasActions) return null;
   const btnStyle = compact ? { height: 48 } : { height: 56, gap: 2, flex: '0 0 100px', width: 100, paddingInline: 10 };
@@ -401,7 +399,6 @@ function StopActionSlider(props) {
         compact={compact} service={service} onMessage={onMessage} requireCustomerId={!canAssign}
         className={STOP_ACTION_BTN_CLASS} style={btnStyle}
       />
-      <BriefStopButton service={service} onBrief={onBrief} className={STOP_ACTION_BTN_CLASS} style={btnStyle} />
       {showProtocol && (
         <button
           type="button"
@@ -411,10 +408,10 @@ function StopActionSlider(props) {
           }}
           className={STOP_ACTION_BTN_CLASS}
           style={btnStyle}
-          title="Products"
-          aria-label="Products"
+          title="Brief"
+          aria-label={service.customerName ? `Brief for ${service.customerName}` : 'Brief'}
         >
-          <ButtonLabel>Products</ButtonLabel>
+          <ButtonLabel>Brief</ButtonLabel>
         </button>
       )}
       {showAudit && (
@@ -442,7 +439,7 @@ function prepaidBadgeTitle(service, open) {
   if (service.prepaidSeriesContext?.totalCoveredVisits > 1) {
     return `Visit ${service.prepaidSeriesContext.visitNumber || '?'} of ${service.prepaidSeriesContext.totalVisitsInSeries} on a prepaid plan`;
   }
-  return open ? 'Prepaid — visit still open' : 'Prepaid';
+  return open ? 'Prepaid, visit still open' : 'Prepaid';
 }
 
 // Where the visit stands right now. Null until the tech is on the way.
@@ -459,7 +456,9 @@ function VisitFactTags({ service, done, owesCompletion }) {
   const hasPrepaid = prepaidVal != null && Number(prepaidVal) > 0;
   return (
     <>
+      {service.status === 'skipped' && <Badge tone="neutral">Skipped</Badge>}
       <TierMark tier={service.tier} />
+      <NoCardMark service={service} />
       {service.linkedJobs && <Badge tone="accent">Linked</Badge>}
       {owesCompletion?.(service) && <Badge tone="alert" active>Closeout owed</Badge>}
       {paidReportNotSent(service) && <Badge tone="warn" active>Paid, report not sent</Badge>}
@@ -531,12 +530,14 @@ function AppointmentRow(props) {
   const { service, dayCard, owesCompletion, onOpenStopMenu } = props;
   const name = String(service.customerName || '').trim();
   const customerMissing = !name;
-  const needsAttention =
-    service.status === 'skipped' || !service.technicianId || customerMissing;
+  const skipped = service.status === 'skipped';
+  const done = service.status === 'completed';
+  const quiet = done || skipped;
+  const needsAttention = !skipped && (!service.technicianId || customerMissing);
 
   const accent = needsAttention
     ? 'var(--waves-ring-alert)'
-    : service.status === 'completed'
+    : quiet
     ? 'var(--text-tertiary)'
     : serviceColor(service.serviceType).bg;
 
@@ -545,7 +546,6 @@ function AppointmentRow(props) {
   // 2026-10-05, idea 6): grey name and a "Done" tag. Badges and buttons
   // (Closeout owed, Audit) keep full strength, and a visit that still owes
   // its closeout stays unfolded.
-  const done = service.status === 'completed';
   const folds = done && !owesCompletion?.(service);
   // Long-press opens the stop menu like More (owner 2026-12-03); a 10 px move, a scroll or a cancelled pointer drops it.
   const longPress = useRef({ timer: null, x: 0, y: 0, triggered: false, onScroll: null });
@@ -603,7 +603,7 @@ function AppointmentRow(props) {
           <StopBody
             {...props} press={press} padding={dayCard ? '10px' : '12px 14px'}
             heading={(
-              <VisitHeading service={service} displayName={displayName} done={done} compact={dayCard}>
+              <VisitHeading service={service} displayName={displayName} quiet={quiet} done={done} compact={dayCard}>
                 {badges}
               </VisitHeading>
             )}
@@ -612,6 +612,28 @@ function AppointmentRow(props) {
         )}
       </div>
     </div>
+  );
+}
+
+// The day's skipped visits, folded to one line under the last stop (owner
+// 2026-12-29): off the route, but still there when the customer calls.
+function SkippedVisits({ visits, ...props }) {
+  const [open, setOpen] = useState(false);
+  if (!visits.length) return null;
+  return (
+    <>
+      <div className={'bg-white border-b border-hairline border-zinc-200' + (props.dayCard ? ' phone-day-stop' : '')}>
+        <button
+          type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
+          className="flex items-center w-full border-0 text-left bg-white active:bg-zinc-50 u-focus-ring"
+          style={{ minHeight: 48, padding: '6px 14px' }}
+        >
+          <span className="u-nums font-medium text-ink-secondary" style={{ fontSize: 14 }}>{visits.length} skipped</span>
+          <ChevronDown size={18} aria-hidden className="ml-auto shrink-0 text-ink-secondary" style={open ? { transform: 'rotate(180deg)' } : undefined} />
+        </button>
+      </div>
+      {open && visits.map((service) => <AppointmentRow key={service.id} {...props} service={service} />)}
+    </>
   );
 }
 
@@ -659,22 +681,23 @@ function OpenHourRow({ hour, onBook, free }) {
 
 // Appointments in list order with each open hour placed before the first
 // visit that starts after it. Windowless visits sort last, after the whole
-// hourly timeline, so any hours still pending go in ahead of them.
+// hourly timeline, so any hours still pending go in ahead of them. Each row
+// keeps the `start` it is placed by: a linked job's is its first one's.
 function withOpenHours(sorted, openHours) {
   const rows = [];
   const pending = [...openHours];
   sorted.forEach((svc) => {
-    const start = parseHHMM(svc.windowStart);
+    const start = parseHHMM((linkedLeader(svc, sorted) || svc).windowStart);
     while (pending.length && (start == null || pending[0] * 60 < start)) {
       rows.push({ hour: pending.shift() });
     }
-    rows.push({ svc });
+    rows.push({ svc, start });
   });
   pending.forEach((hour) => rows.push({ hour }));
   return rows;
 }
 
-function MobileDayEntry({ entry, prevName, compactDay, dateStr, visitsById, reminderBusyId, onReminderStatusChange, onEditReminder, onReassignReminder, onEdit, onReschedule, onBlockTime, onEnRoute, onBrief, onProtocol, onViewAudit, onMessage, onMessageLate, owesCompletion, technicians, canAssign, onOpenStopMenu, onRefresh, onCreateSlot, freeFor, soleFreeTech }) {
+function MobileDayEntry({ entry, prevName, compactDay, dateStr, visitsById, reminderBusyId, onReminderStatusChange, onEditReminder, onReassignReminder, onEdit, onReschedule, onBlockTime, onEnRoute, onProtocol, onViewAudit, onMessage, onMessageLate, owesCompletion, technicians, canAssign, onOpenStopMenu, onRefresh, onCreateSlot, freeFor, soleFreeTech }) {
   if (entry.type === 'reminder') {
     return (
       <Fragment>
@@ -705,7 +728,7 @@ function MobileDayEntry({ entry, prevName, compactDay, dateStr, visitsById, remi
       <AppointmentRow
         dayCard={compactDay}
         compact={compactDay && onOpenStopMenu && compactDayStop(svc, dateStr)}
-        service={svc} onEdit={onEdit} onReschedule={onReschedule} onBlockTime={onBlockTime} onEnRoute={onEnRoute} onBrief={onBrief} onProtocol={onProtocol}
+        service={svc} onEdit={onEdit} onReschedule={onReschedule} onBlockTime={onBlockTime} onEnRoute={onEnRoute} onProtocol={onProtocol}
         onViewAudit={onViewAudit} onMessage={lateVisit === svc ? undefined : onMessage} owesCompletion={owesCompletion}
         technicians={technicians} canAssign={canAssign} onOpenStopMenu={onOpenStopMenu} onRefresh={onRefresh}
       />
@@ -713,10 +736,10 @@ function MobileDayEntry({ entry, prevName, compactDay, dateStr, visitsById, remi
   );
 }
 
-function DaySegment({ dateStr, onlyTechId, compactDay, dayWeather = null, dayPlan, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, onEdit, onReschedule, onBlockTime, onEnRoute, onBrief, onProtocol, onViewAudit, onMessage, onMessageLate, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours }) {
-  // One person's day lists their stops; an open hour is still judged against every visit.
-  const shown = useMemo(() => (services || []).filter((s) => !onlyTechId || String(s.technicianId ?? '') === onlyTechId), [services, onlyTechId]);
-  const sorted = useMemo(() => sortByWindow(shown), [shown]);
+function DaySegment({ dateStr, onlyTechId, compactDay, dayWeather = null, dayPlan, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, onEdit, onReschedule, onBlockTime, onEnRoute, onProtocol, onViewAudit, onMessage, onMessageLate, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours }) {
+  // One person's day lists their stops and the unassigned ones; an open hour is still judged against every visit.
+  const shown = useMemo(() => (services || []).filter((s) => !onlyTechId || onPersonsDay(s, onlyTechId)), [services, onlyTechId]);
+  const [sorted, skipped] = useMemo(() => [false, true].map((skip) => sortByWindow(shown.filter((s) => (s.status === 'skipped') === skip))), [shown]);
   const now = useHourClock();
   // Techs marked out for the day can't take a booking; with the whole roster
   // out there is no open hour to offer.
@@ -763,8 +786,8 @@ function DaySegment({ dateStr, onlyTechId, compactDay, dayWeather = null, dayPla
     ? (freeTechs.get(hour) || []).map((id) => working.find((t) => t.id === id)).filter(Boolean)
     : null);
   const driveLabel = useMemo(() => dayDriveLabel(shown, displayReminders, onlyTechId ? null : dayDriveMinutes), [shown, displayReminders, onlyTechId, dayDriveMinutes]);
-  // The desktop summary bar's split (completed / still to run); a cancelled,
-  // skipped or no-show visit is neither.
+  // The desktop summary bar's split (completed / still to run); a cancelled
+  // or no-show visit is neither.
   const doneCount = sorted.filter((s) => s.status === 'completed').length;
   const leftCount = sorted.filter((s) => !NOT_OCCUPYING.has(s.status)).length;
   const visitsById = useMemo(() => new Map((services || []).map((s) => [s.id, s])), [services]);
@@ -792,13 +815,16 @@ function DaySegment({ dateStr, onlyTechId, compactDay, dayWeather = null, dayPla
             key={entry.type === 'reminder' ? `rem-${entry.reminder.id}` : (entry.item.svc ? entry.item.svc.id : `open-${entry.item.hour}`)}
             entry={entry} prevName={displayRows[i - 1]?.item?.svc?.customerName} compactDay={compactDay} dateStr={dateStr} visitsById={visitsById}
             reminderBusyId={reminderBusyId} onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} onReassignReminder={onReassignReminder}
-            onEdit={onEdit} onReschedule={onReschedule} onBlockTime={onBlockTime} onEnRoute={onEnRoute} onBrief={onBrief} onProtocol={onProtocol} onViewAudit={onViewAudit}
+            onEdit={onEdit} onReschedule={onReschedule} onBlockTime={onBlockTime} onEnRoute={onEnRoute} onProtocol={onProtocol} onViewAudit={onViewAudit}
             onMessage={onMessage} onMessageLate={onMessageLate} owesCompletion={owesCompletion} technicians={technicians}
             canAssign={canAssign} onOpenStopMenu={onOpenStopMenu} onRefresh={onRefresh}
             onCreateSlot={onCreateSlot} freeFor={freeFor} soleFreeTech={soleFreeTech}
           />
         ))
       )}
+      <SkippedVisits
+        visits={skipped} dayCard={compactDay} onEdit={onEdit} onProtocol={onProtocol} onViewAudit={onViewAudit} onMessage={onMessage}
+        owesCompletion={owesCompletion} technicians={technicians} canAssign={canAssign} onOpenStopMenu={onOpenStopMenu} onRefresh={onRefresh} />
     </section>
   );
 }

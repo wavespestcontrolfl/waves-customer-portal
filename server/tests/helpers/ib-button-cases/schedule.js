@@ -68,6 +68,20 @@ module.exports = {
     read: async (h, s) => (await h.db('scheduled_services').where({ customer_id: s.customer.id })).map((v) => ({ date: ymd(v.scheduled_date), price: Number(v.estimated_price) })),
     expect: () => [{ date: DAY(), price: 149 }],
   }),
+  'create_appointment (nobody named)': onCustomer('book a one-time pest visit at 9', {
+    gates: ['GATE_UNASSIGNED_VISIT_GUARD', 'GATE_MULTI_TECH_CONFIRM'],
+    sends: 1,
+    seed: async (cast) => {
+      const s = await person(cast, 'Auto', { latitude: 27.3364, longitude: -82.5307 });
+      s.tech = await tech(cast);
+      await cast.oneTimePestService(149);
+      await cast.db('notification_prefs').insert({ customer_id: s.customer.id, appointment_confirmation_channel: 'sms', appointment_confirmation_channel_explicit: true }).onConflict('customer_id').merge();
+      return s;
+    },
+    input: (s) => ({ customer_id: s.customer.id, scheduled_date: DAY(), service_type: 'One-Time Pest Control Service', time_window: '9:00 AM' }),
+    read: async (h, s) => (await h.db('scheduled_services').where({ customer_id: s.customer.id })).map((v) => ({ date: ymd(v.scheduled_date), assigned: Boolean(v.technician_id) })),
+    expect: () => [{ date: DAY(), assigned: true }],
+  }),
   reschedule_appointment: onCustomer('move the visit one day later at 1 PM', {
     seed: (cast) => booked(cast),
     input: (s) => ({ appointment_id: s.visit.id, new_date: LATER(), new_time_window: '1:00 PM' }),
@@ -132,6 +146,19 @@ module.exports = {
     }),
     expect: () => ({ status: 'completed', stock: 46, invoices: 0 }),
   }),
+  label_visit_photo: onCustomer('that photo is termite tubes on the garage wall', {
+    gates: ['GATE_IB_LABEL_PHOTO'],
+    seed: async (cast) => {
+      const s = await booked(cast);
+      s.photo = uuid();
+      await cast.db('scheduled_service_photo_staging').insert({ id: s.photo, scheduled_service_id: s.visit.id, technician_id: s.tech.id, photo_type: 'progress', s3_key: `synthetic/${s.photo}.jpg`, image_sha256: 'a'.repeat(64), captured_at: new Date() });
+      cast.onRetire((db) => db('scheduled_service_photo_staging').where({ id: s.photo }).del());
+      return s;
+    },
+    input: (s) => ({ appointment_id: s.visit.id, label: 'Termite tubes on the garage wall', photo_type: 'issue' }),
+    read: (h, s) => h.db('scheduled_service_photo_staging').where({ id: s.photo }).first('caption', 'photo_type'),
+    expect: () => ({ caption: 'Termite tubes on the garage wall', photo_type: 'issue' }),
+  }),
   split_visit: onCustomer('separate the lawn service from the pest visit', {
     gates: ['GATE_IB_SPLIT_VISIT'],
     seed: async (cast) => {
@@ -144,6 +171,18 @@ module.exports = {
     input: (s) => ({ appointment_id: s.lawn.id }),
     read: async (h, s) => ({ shared: Number((await h.db('scheduled_services').where({ visit_id: s.stop.id }).count('id as n').first()).n), stop: (await h.db('service_visits').where({ id: s.stop.id }).first()).status }),
     expect: () => ({ shared: 0, stop: 'dissolved' }),
+  }),
+  add_visit_service: onCustomer('add a nest removal for $95 to the next pest visit', {
+    gates: ['GATE_IB_ADD_VISIT_SERVICE'],
+    seed: async (cast) => {
+      const s = await booked(cast, { primary_line_price: 149, create_invoice_on_complete: true });
+      s.extra = await cast.db('services').where({ is_active: true, pricing_type: 'variable', billing_type: 'one_time' }).whereNot('service_key', 'like', 'area_addon%').whereNotIn('service_key', ['mosquito_misting_refill', ...require('../../../services/package-followup-booking').PACKAGE_FOLLOWUP_SERVICE_KEYS]).orderBy('service_key').first();
+      return s;
+    },
+    input: (s) => ({ appointment_id: s.visit.id, service_id: s.extra.id, price: 95 }),
+    card: [/Visit total: \$149\.00 → \$244\.00, before any tax/, /Nothing is sent, charged or billed now/],
+    read: async (h, s) => ({ price: (await theVisit(h, s)).price, lines: (await h.db('scheduled_service_addons').where({ scheduled_service_id: s.visit.id })).map((a) => `${a.service_id === s.extra.id}:${Number(a.estimated_price)}:${a.recurring_pattern}`).join() }),
+    expect: () => ({ price: 244, lines: 'true:95:one_time' }),
   }),
   reprice_future_visits: onCustomer('make the pest visits $159 from now on', {
     gates: ['GATE_IB_REPRICE_VISITS'],

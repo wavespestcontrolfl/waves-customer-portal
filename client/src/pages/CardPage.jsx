@@ -5,8 +5,8 @@
  * completed visit and fronted by the tech on record: logo centered between
  * Text/Call pills, tech identity with share (referral link — never the
  * personal card token) and save-contact (vCard) glyphs, app + social links,
- * and a demoted, centered review ask at the foot — a Waves-themed inverted
- * QR (white dots on glass, logo center) targeting the /l short link that
+ * and a demoted, centered review ask at the foot — the shared Waves QR
+ * targeting the /l short link that
  * resolves to the Google review page for the office nearest the customer.
  *
  * The review block hides itself for customers flagged has_left_google_review.
@@ -14,9 +14,9 @@
  * signing configured (walletAvailable) AND the UA is an Apple platform.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import QRCode from 'qrcode';
+import WavesQr, { makeWavesQr } from '../components/WavesQr';
 import { SOCIAL_ICON_PATHS, APP_STORE_URL, PLAY_STORE_URL } from '../components/BrandFooter';
 import { WAVES_FL_LICENSE_LINE } from '../constants/business';
 import { PublicStateCard } from '../components/brand';
@@ -32,99 +32,16 @@ const AQUA = '#9BD4EA';
 // so the marks stay consistent across surfaces.
 const APPLE_GLYPH_PATH = 'M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z';
 
-/**
- * Inverted glass QR: real matrix (error-correction H) drawn as white rounded
- * dots on the frosted chip, custom rounded finder rings, and a white center
- * knockout carrying the Waves logo. Modern iOS/Android cameras read inverted
- * codes; email/print variants stay classic navy-on-white.
- */
-function GlassQr({ value, size = 96 }) {
-  const canvasRef = useRef(null);
-
+function ReviewQr({ value }) {
+  const [src, setSrc] = useState('');
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || !value) return;
-    let qr;
-    try {
-      qr = QRCode.create(value, { errorCorrectionLevel: 'H' });
-    } catch {
-      return;
-    }
-    const n = qr.modules.size;
-    const dpr = Math.min(window.devicePixelRatio || 1, 3);
-    const px = size * dpr;
-    canvas.width = px;
-    canvas.height = px;
-    // Spec-required 4-module quiet zone INSIDE the canvas — scanners enforce
-    // it, and the chip padding alone doesn't count (Codex P2 #2588 r2).
-    const QUIET = 4;
-    const m = px / (n + QUIET * 2);
-    const off = QUIET * m;
-    const ctx = canvas.getContext('2d');
-    const fg = 'rgba(255,255,255,0.94)';
-    ctx.clearRect(0, 0, px, px);
-
-    const rr = (x, y, w, h, r) => {
-      ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(x, y, w, h, r);
-      else ctx.rect(x, y, w, h);
-    };
-
-    // Finder zones (7×7 + 1-module separator) render as styled rings below —
-    // skip their dot-modules here.
-    const inFinderZone = (r, c) =>
-      (r < 8 && c < 8) || (r < 8 && c >= n - 8) || (r >= n - 8 && c < 8);
-
-    ctx.fillStyle = fg;
-    for (let r = 0; r < n; r++) {
-      for (let c = 0; c < n; c++) {
-        if (inFinderZone(r, c)) continue;
-        if (!qr.modules.get(r, c)) continue;
-        ctx.beginPath();
-        ctx.arc(off + c * m + m / 2, off + r * m + m / 2, m * 0.4, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-
-    const finder = (row, col) => {
-      ctx.fillStyle = fg;
-      rr(off + col * m, off + row * m, 7 * m, 7 * m, 2.2 * m);
-      ctx.fill();
-      ctx.globalCompositeOperation = 'destination-out';
-      rr(off + (col + 1) * m, off + (row + 1) * m, 5 * m, 5 * m, 1.5 * m);
-      ctx.fill();
-      ctx.globalCompositeOperation = 'source-over';
-      rr(off + (col + 2) * m, off + (row + 2) * m, 3 * m, 3 * m, m);
-      ctx.fill();
-    };
-    finder(0, 0);
-    finder(0, n - 7);
-    finder(n - 7, 0);
-
-    // Center knockout + logo (EC level H absorbs the occlusion).
-    const w = px * 0.3;
-    const cx = (px - w) / 2;
-    ctx.globalCompositeOperation = 'destination-out';
-    rr(cx - 6, cx - 6, w + 12, w + 12, (w + 12) * 0.28);
-    ctx.fill();
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = '#FFFFFF';
-    rr(cx - 3, cx - 3, w + 6, w + 6, (w + 6) * 0.26);
-    ctx.fill();
-    const logo = new Image();
-    logo.onload = () => {
-      try { ctx.drawImage(logo, cx, cx, w, w); } catch { /* decode edge */ }
-    };
-    logo.src = '/waves-logo.png';
-  }, [value, size]);
-
-  return (
-    <canvas
-      ref={canvasRef}
-      style={{ width: size, height: size, display: 'block' }}
-      aria-label="Scan to review Waves Pest Control on Google"
-    />
-  );
+    let cancelled = false;
+    makeWavesQr(value)
+      .then((data) => { if (!cancelled) setSrc(data); })
+      .catch(() => { if (!cancelled) setSrc(''); });
+    return () => { cancelled = true; };
+  }, [value]);
+  return src ? <WavesQr src={src} label="Leave a Google review" size={160} /> : null;
 }
 
 const GLASS_MATERIAL = {
@@ -292,7 +209,6 @@ function CardPageInner({ token }) {
           .wcard-scene { background: Canvas !important; color: CanvasText !important; }
           .wcard-surface { background: Canvas !important; color: CanvasText !important; border: 1px solid CanvasText !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; box-shadow: none !important; }
           .wcard-tap { background: ButtonFace !important; color: ButtonText !important; border: 1px solid ButtonText !important; }
-          .wcard-qr { background: #04395E !important; border: 1px solid CanvasText !important; forced-color-adjust: none; }
         }
         @media print {
           .wcard-scene { background: #FFFFFF !important; padding: 16px !important; min-height: 0 !important; }
@@ -325,7 +241,7 @@ function CardPageInner({ token }) {
             />
           </div>
           <img
-            src="/waves-logo.png"
+            src="/waves-logo-small.png"
             alt="Waves Pest Control"
             style={{ height: 54, width: 54, objectFit: 'contain', justifySelf: 'center', filter: 'drop-shadow(0 2px 6px rgba(1,16,28,0.35))' }}
           />
@@ -490,14 +406,8 @@ function CardPageInner({ token }) {
               <span style={{ fontSize: 16, fontWeight: 600, color: 'rgba(255,255,255,0.88)' }}>
                 {techFirst ? `Did ${techFirst} take good care of you?` : 'Did we take good care of you?'}
               </span>
-              <div className="wcard-qr" data-glass-motion="fade" style={{
-                background: 'rgba(255,255,255,0.09)',
-                border: '1px solid rgba(255,255,255,0.24)',
-                boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.22)',
-                borderRadius: 20,
-                padding: 11,
-              }}>
-                <GlassQr value={data.reviewUrl} size={96} />
+              <div className="wcard-qr" data-glass-motion="fade" style={{ width: 160, height: 160 }}>
+                <ReviewQr value={data.reviewUrl} />
               </div>
               <a
                 className="wcard-tap"

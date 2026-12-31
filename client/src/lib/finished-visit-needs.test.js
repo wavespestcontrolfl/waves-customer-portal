@@ -18,7 +18,7 @@ describe('what a finished visit still needs', () => {
     ['an unpaid bill with no pay link sent', BILL, {}, 'payment due'],
     ['an unpaid bill on a screen that does not say where it collects', BILL, { collects: undefined }, 'payment due'],
     ['a pay link that did not go out', { ...BILL, completionSmsType: 'service_complete_with_invoice', completionSmsStatus: 'blocked' }, {}, 'payment due'],
-    ['a pay link that went out', { ...BILL, completionSmsType: 'service_complete_with_invoice' }, {}, ''],
+    ['an unpaid bill whose pay link went out', { ...BILL, completionSmsType: 'service_complete_with_invoice' }, {}, 'payment due'],
     ['a bill taken on another screen', BILL, { collects: false }, ''],
     ['a paid bill', { ...BILL, invoiceStatus: 'paid' }, {}, ''],
     ['a prepaid bill', { ...BILL, invoiceStatus: 'prepaid' }, {}, ''],
@@ -27,7 +27,7 @@ describe('what a finished visit still needs', () => {
     ['a text that did not go', { customerText: { sent: false, queued: false } }, {}, 'report not sent'],
     ['a follow-up this visit can book', FOLLOW_UP, { followupBooking: true }, 'follow-up to book'],
     ['a follow-up this visit cannot book', FOLLOW_UP, {}, ''],
-    ['a product warning', { ...SENT, completionAdvisories: ['Over the label ceiling'] }, {}, 'check products'],
+    ['a product warning, which is for the office only', { ...SENT, completionAdvisories: ['Over the label ceiling'] }, {}, ''],
     ['a new lead, for a technician', NEW_LEAD, {}, ''],
     ['a bill and a product warning', { ...BILL, completionAdvisories: ['Over the label ceiling'] }, {}, 'payment due'],
   ])('%s', (_label, result, at, expected) => {

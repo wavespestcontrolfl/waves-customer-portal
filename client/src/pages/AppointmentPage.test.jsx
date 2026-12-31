@@ -91,7 +91,9 @@ describe('AppointmentPage upcoming visit', () => {
     renderPage();
 
     // The server sends the canonical range; the page prints what it is given.
-    expect(await screen.findByText(/2-hour arrival window · 9:00 AM - 11:00 AM/)).toBeInTheDocument();
+    const time = await screen.findByText('9:00 AM - 11:00 AM');
+    // The time comes first, with the label on its own line under it (owner 2026-12-28).
+    expect(time.nextElementSibling).toHaveTextContent(/^2-hour arrival window$/);
     const promise = screen.getByText(/in this 2-hour window/);
     // Confirm sits right under the date, above everything else about the visit.
     const confirm = screen.getByRole('button', { name: 'Confirm this appointment' });

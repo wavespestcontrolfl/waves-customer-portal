@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useId, useState } from 'react';
 import {
   MAX_FOLLOWUP_DAYS,
   MAX_PENDING_FOLLOWUPS,
@@ -15,6 +15,7 @@ import ReviewAiRewriteBar from './ReviewAiRewriteBar';
 import TapBar from './TapBar';
 import { FollowUpVisitCard, VisitLineSwitch, useFollowUpVisit } from './FollowUpVisitCard';
 import '../../styles/tech-workflow.css';
+import { useDraftState } from '../../hooks/useSheetDraft';
 
 const REVIEW_DAY_CHIPS = [
   { label: 'Auto', value: '' },
@@ -30,12 +31,12 @@ const FOLLOWUP_DAY_CHIPS = [
 ];
 
 export function useVisitFollowUpComposerState() {
-  const [reviewCustomNote, setReviewCustomNote] = useState('');
-  const [reviewDelayDays, setReviewDelayDays] = useState('');
-  const [reviewFollowupCount, setReviewFollowupCount] = useState('');
+  const [reviewCustomNote, setReviewCustomNote] = useDraftState('reviewNote', '');
+  const [reviewDelayDays, setReviewDelayDays] = useDraftState('reviewDelay', '');
+  const [reviewFollowupCount, setReviewFollowupCount] = useDraftState('reviewFollowups', '');
   const [aiSkipReason, setAiSkipReason] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
-  const [followups, setFollowups] = useState([]);
+  const [followups, setFollowups] = useDraftState('followups', []);
   const addFollowup = () => setFollowups((prev) => [...prev, { id: `fu-${Date.now()}-${prev.length}`, delayDays: '7', text: '' }]);
   const setFirstFollowup = (text, delayDays = '7') => setFollowups((prev) => {
     if (!prev.length) return text ? [{ id: 'fu-slot-0', delayDays: String(delayDays ?? '7'), text }] : [];
@@ -136,7 +137,7 @@ function ReviewComposerCard({ state, disabled, ...rest }) {
         disabled={disabled}
         note={(
           <>
-            <label htmlFor={noteId} className="tech-visit-muted">Personal middle line (optional — Waves adds greeting &amp; link)</label>
+            <label htmlFor={noteId} className="tech-visit-muted">Personal middle line (optional, Waves adds greeting &amp; link)</label>
             <textarea id={noteId} rows={2} disabled={disabled} className="ui-control tech-visit-control tech-followup-textarea" placeholder="e.g. Swept the spider webs around your lanai" value={state.reviewCustomNote} onChange={(e) => state.setReviewCustomNote(e.target.value)} />
           </>
         )}
@@ -312,7 +313,7 @@ function ComposerStatusCard({ isAdmin, previewStatus, onRetryPreview, disabled }
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
             <p className="tech-visit-muted" style={{ margin: 0 }}>Could not load custom review and follow-up options.</p>
             {typeof onRetryPreview === 'function' && (
-              <Button type="button" variant="secondary" className="tech-visit-action" disabled={disabled} onClick={onRetryPreview}>
+              <Button type="button" variant="primary" className="tech-visit-action" disabled={disabled} onClick={onRetryPreview}>
                 Retry
               </Button>
             )}
@@ -362,7 +363,7 @@ function FollowUpSectionCard({ meta, state, visit, disabled }) {
       ))}
       {canAddSecond && (
         <div>
-          <Button type="button" variant="secondary" className="tech-visit-action tech-followup-add" onClick={state.addFollowup}>
+          <Button type="button" variant="primary" className="tech-visit-action tech-followup-add" onClick={state.addFollowup}>
             + Add 2nd follow-up text
           </Button>
         </div>
@@ -390,7 +391,7 @@ function ComposerCards({ meta, state, showReviewCard, allowFollowups, reviewHint
       {showReviewCard && (
         <ReviewComposerSlot compactReview={compactReview} meta={meta} state={state} reviewHint={reviewHint} disabled={disabled} request={request} />
       )}
-      {allowFollowups && <FollowUpVisitCard meta={meta} followUpVisit={followUpVisit} disabled={disabled} />}
+      <FollowUpVisitCard meta={meta} followUpVisit={followUpVisit} disabled={disabled} />
       {allowFollowups && <FollowUpSectionCard meta={meta} state={state} visit={followUpVisit.visit} disabled={disabled} />}
     </div>
   );

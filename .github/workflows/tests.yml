@@ -50,6 +50,13 @@ concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# A code download that slows to a crawl is dropped, and actions/checkout tries again (3 tries in all). Without this, one
+# stuck `git fetch` used up its job's whole time limit and cancelled the run (2026-12-28: 3 runs, no test had failed).
+# A normal download takes under 45 s in all, so it can never spend 60 s below 1 MB a second.
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000000 # bytes a second
+  GIT_HTTP_LOW_SPEED_TIME: 60 # seconds
+
 # No job writes to the repo, so the token stays read-only (actions: read lets
 # `gates` find the last finished main run when deciding mobile build scope).
 permissions:
@@ -248,7 +255,6 @@ jobs:
             tests/admin-customers-archive-billing-winddown.test.js \
             tests/admin-customers-churn-canonical-winddown.test.js \
             tests/admin-dispatch-day-feed-tech-scope.pg.test.js \
-            tests/admin-ical-history-tech-authz.pg.test.js \
             tests/admin-tax-rates-effective-date.test.js \
             tests/audit-repro/r2-card-charge-refund-tails-2-manual-payment-ignores-claim.test.js \
             tests/complete-scheduled-service-declined-station-checks.test.js \
@@ -257,6 +263,8 @@ jobs:
             tests/customer-dedupe-undo-merge-not-resweeped-2.test.js \
             tests/customer-dedupe-undo-merge-not-resweeped.test.js \
             tests/customer-merge-series-property-scope.test.js \
+            tests/lead-source-edit-postgres.test.js \
+            tests/tax-record-edit-postgres.test.js \
             tests/prepay-switch-refund-setup-fee-double-bill.test.js \
             tests/r1-customers-2-archive-leaves-visits-live.test.js \
             tests/r2-cancel-plan-and-offboarding-2.test.js \
@@ -324,12 +332,15 @@ jobs:
                   { cwd: 'server', env: { ...process.env, SERVICE_GEOCODE_TEST_DATABASE_URL: `${base}${name}` } });
                 // Suites that accept only a private waves_qa_ database (sweep #7246 B1).
                 run(['../node_modules/jest/bin/jest.js', '--ci', '--runInBand', '--no-coverage',
-                  'tests/aeo-measurement-db.test.js', 'tests/completion-read-recovery-postgres.test.js'],
-                  { cwd: 'server', env: { ...process.env, AEO_TEST_DATABASE_URL: `${base}${name}`, COMPLETION_READ_TEST_DATABASE_URL: `${base}${name}` } });
+                  'tests/aeo-measurement-db.test.js', 'tests/completion-read-recovery-postgres.test.js',
+                  'tests/twilio-compliance-history-postgres.test.js', 'tests/sms-solicitation-digest-postgres.test.js'],
+                  { cwd: 'server', env: { ...process.env, AEO_TEST_DATABASE_URL: `${base}${name}`, COMPLETION_READ_TEST_DATABASE_URL: `${base}${name}`, SMS_COMPLIANCE_QA_URL: `${base}${name}`, SMS_SOLICITATION_QA_URL: `${base}${name}` } });
                 // Managed-QA suites: the local-dev interlock, with this database as the worktree's own.
                 run(['../node_modules/jest/bin/jest.js', '--ci', '--runInBand', '--no-coverage',
-                  'tests/callback-bridge-postgres.test.js', 'tests/staff-onboarding-postgres.test.js'],
-                  { cwd: 'server', env: { ...process.env, DATABASE_URL: `${base}${name}`, WAVES_LOCAL_DEV: '1', WAVES_WORKTREE_ID: name.slice('waves_qa_'.length), CALLBACK_BRIDGE_POSTGRES: '1', WAVES_STAFF_DOCUMENT_TEST_DB: '1' } });
+                  'tests/callback-bridge-postgres.test.js', 'tests/staff-onboarding-postgres.test.js',
+                  'tests/callback-alerts-postgres.test.js', 'tests/callback-ledger-postgres.test.js',
+                  'tests/staff-documents-postgres.test.js'],
+                  { cwd: 'server', env: { ...process.env, DATABASE_URL: `${base}${name}`, WAVES_LOCAL_DEV: '1', WAVES_WORKTREE_ID: name.slice('waves_qa_'.length), CALLBACK_BRIDGE_POSTGRES: '1', CALLBACK_ALERTS_POSTGRES: '1', CALLBACK_LEDGER_POSTGRES: '1', WAVES_STAFF_DOCUMENT_TEST_DB: '1' } });
               } finally { await client.query(`DROP DATABASE "${name}" WITH (FORCE)`); }
               // The SMS unread suites build their own tables, so they need an EMPTY
               // waves_qa_ database, reached through 127.0.0.1.
@@ -338,7 +349,7 @@ jobs:
               try {
                 run(['../node_modules/jest/bin/jest.js', '--ci', '--runInBand', '--no-coverage',
                   'tests/inbound-sms-unread-postgres.test.js', 'tests/sms-pending-conversations-postgres.test.js',
-                  'tests/sms-spam-block-postgres.test.js'],
+                  'tests/sms-spam-block-postgres.test.js', 'tests/admin-communications-log-fallback-postgres.test.js'],
                   { cwd: 'server', env: { ...process.env, UNREAD_TEST_DATABASE_URL: `postgresql://waves:waves@127.0.0.1:5432/${empty}` } });
               } finally { await client.query(`DROP DATABASE "${empty}" WITH (FORCE)`); }
             } finally {
@@ -528,6 +539,7 @@ jobs:
             tests/lawn-trouble-areas.db.test.js \
             tests/lawn-v13-april-polymer-n.db.test.js \
             tests/lawn-v13-calendar-and-blackout-fixes.db.test.js \
+            tests/lawn-v13-chinch-arena-then-tetrino.db.test.js \
             tests/lawn-v13-chinch-tetrino-rate.db.test.js \
             tests/lawn-v13-count-caps.db.test.js \
             tests/lawn-v13-dec-large-patch-k.db.test.js \
@@ -609,7 +621,6 @@ jobs:
           APP_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5433/waves_test
         run: |
           grep -l 'process.env.REPAIR_TEST_DATABASE_URL' tests/*.test.js \
-            | grep -v termite-annual-renewal-decline-coverage-postgres \
             | tee /dev/stderr \
             | xargs npx jest --ci --silent --runInBand
           npx jest --ci --silent --runInBand \
@@ -632,6 +643,7 @@ jobs:
             tests/estimate-proposal-delivery-copy-migration-postgres.test.js \
             tests/estimate-proposal-delivery-subject-migration-postgres.test.js \
             tests/agent-usage-read-postgres.test.js \
+            tests/ai-subscriptions-postgres.test.js \
             tests/llm-cost.test.js \
             tests/misting-layouts-migration-postgres.test.js \
             tests/model-releases-postgres.test.js \
@@ -665,6 +677,7 @@ jobs:
             tests/intelligence-bar-newsletter-hold-postgres.test.js \
             tests/intelligence-bar-blog-publish-postgres.test.js \
             tests/intelligence-bar-social-post-postgres.test.js \
+            tests/intelligence-bar-social-unschedule-postgres.test.js \
             tests/intelligence-bar-en-route-postgres.test.js \
             tests/intelligence-bar-shelf-counts-postgres.test.js \
             tests/intelligence-bar-split-visit-postgres.test.js \
@@ -815,10 +828,9 @@ jobs:
         env:
           IB_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
         run: npx jest --ci --silent --runInBand tests/intelligence-bar-task-recovery-db.test.js tests/intelligence-bar-superseded-cards-db.test.js tests/intelligence-bar-voice-waiting-db.test.js
-      - name: Tool contract tests (202 IB/agent tools vs the migrated schema)
-        # Blocks on critical only (schema drift, missing tables/columns);
-        # execute-smoke warnings (e.g. uuid-typed params fed 'test') are
-        # reported but never fail the job — same policy as the local runner.
+      - name: Tool contract tests (every IB/agent tool vs the migrated schema)
+        # Blocks on critical failures (schema drift, missing tables/columns)
+        # and on warnings, and when a tool file does not load.
         env:
           DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
         working-directory: .
@@ -826,7 +838,7 @@ jobs:
       - name: Intelligence Bar real-database outcome regressions (scripted model)
         env:
           IB_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-        run: npx jest --ci --runInBand server/tests/intelligence-bar-platform-db.test.js server/tests/invoice-property-history-db.test.js server/tests/customer-properties-db.test.js server/tests/intelligence-bar-properties-db.test.js server/tests/intelligence-bar-inventory-db.test.js server/tests/intelligence-bar-customer-estimates-db.test.js server/tests/intelligence-bar-billing-reader-db.test.js
+        run: npx jest --ci --runInBand server/tests/intelligence-bar-platform-db.test.js server/tests/invoice-property-history-db.test.js server/tests/customer-properties-db.test.js server/tests/customer-properties-reclaimed-db.test.js server/tests/intelligence-bar-properties-db.test.js server/tests/intelligence-bar-inventory-db.test.js server/tests/intelligence-bar-customer-estimates-db.test.js server/tests/intelligence-bar-billing-reader-db.test.js
       - name: Wait for the two background lanes (fails if either failed)
         wait-all:
 
@@ -906,7 +918,7 @@ jobs:
         working-directory: server
         env:
           DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-        # The default 5 s test timeout is raised to 15 s, as in `server-unit`:
+        # jest.config.js gives every test 15 s:
         # the first file in a lane runs while both lanes load modules cold.
         # On 2026-11-20 (#8086) the time split put the 1,974-line
         # admin-schedule-discount-provenance suite first in lane 1, and its
@@ -920,7 +932,7 @@ jobs:
           grep -l 'const SKIP = !process.env.DATABASE_URL' tests/*.test.js \
             | grep -v products-catalog-label-fields \
             | tee /dev/stderr \
-            | xargs npx jest --ci --silent --runInBand --shard=${{ matrix.first }}/6 --testSequencer=./tests/helpers/time-balanced-sequencer.js --testTimeout=15000
+            | xargs npx jest --ci --silent --runInBand --shard=${{ matrix.first }}/6 --testSequencer=./tests/helpers/time-balanced-sequencer.js
       - name: DB-gated suites, lane ${{ matrix.second }} of 6 (serial, against the migrated database)
         id: db-gated-2
         background: true
@@ -931,7 +943,7 @@ jobs:
           grep -l 'const SKIP = !process.env.DATABASE_URL' tests/*.test.js \
             | grep -v products-catalog-label-fields \
             | tee /dev/stderr \
-            | xargs npx jest --ci --silent --runInBand --shard=${{ matrix.second }}/6 --testSequencer=./tests/helpers/time-balanced-sequencer.js --testTimeout=15000
+            | xargs npx jest --ci --silent --runInBand --shard=${{ matrix.second }}/6 --testSequencer=./tests/helpers/time-balanced-sequencer.js
       - name: Wait for both lanes (fails if either failed)
         wait-all:
 
@@ -970,7 +982,7 @@ jobs:
         working-directory: server
         # Recycle cumulative worker heaps between suites before V8 exhausts its limit.
         # Three workers on the 4-vCPU runner: shards took 3-7 min against 5-8 with two.
-        # The default 5 s test timeout is raised to 15 s because a third worker slows
+        # jest.config.js gives every test 15 s, because a third worker slows
         # cold module loads; a test that sets its own timeout keeps it.
         #
         # NODE_OPTIONS lifts V8's old-space limit from its ~4 GB default to 6 GB for the
@@ -988,7 +1000,7 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=6144
           UNIT_TESTS: ${{ needs.scope.outputs.server_unit }}
-        run: npx jest --ci --silent --maxWorkers=3 --filter=./tests/helpers/unit-test-filter.js --shard=${{ matrix.shard }}/${{ strategy.job-total }} --testSequencer=./tests/helpers/time-balanced-sequencer.js --testTimeout=15000
+        run: npx jest --ci --silent --maxWorkers=3 --filter=./tests/helpers/unit-test-filter.js --shard=${{ matrix.shard }}/${{ strategy.job-total }} --testSequencer=./tests/helpers/time-balanced-sequencer.js
       - name: Save Jest's prepared code (main, once a day)
         # A PR cannot save: what it saved would only be visible to itself.
         if: github.ref == 'refs/heads/main' && matrix.shard == 1 && steps.transforms.outputs.save-key != ''
@@ -1102,6 +1114,9 @@ jobs:
       - name: Email workspace synthetic scenarios
         if: ${{ !cancelled() }}
         run: node scripts/qa/admin-email-workspace.cjs
+      - name: Admin navigation, search and role visibility
+        if: ${{ !cancelled() }}
+        run: node scripts/qa/admin-navigation.cjs
       - name: Estimate interaction and PDF previews
         if: ${{ !cancelled() }}
         env:
@@ -1116,7 +1131,8 @@ jobs:
           path: |
             .tmp/qa/
             .tmp/email-workspace/
-          # Both paths live under a dot-directory, which upload-artifact@v4
+            .tmp/admin-navigation/
+          # These paths live under a dot-directory, which upload-artifact@v4
           # skips unless hidden files are opted in.
           include-hidden-files: true
           retention-days: 7
@@ -1326,6 +1342,14 @@ jobs:
             git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags origin "$BEFORE_SHA" || true
             node scripts/check-ai-fences.js --base "$BEFORE_SHA" --remote "$BEFORE_SHA" --head HEAD --skip-god-file
           fi
+      - name: Static ratchets (compat shims, raw admin alerts, staff screens)
+        # Same script as scripts/hooks/pre-push. The staff screen part compares
+        # each changed file with the base, so it runs on PRs only: a push to
+        # main has nothing new to compare and can never turn main red.
+        if: github.event_name != 'push'
+        env:
+          BASE_REF: ${{ github.base_ref || 'main' }}
+        run: node scripts/check-static-ratchets.js --base "origin/${BASE_REF}" --head HEAD
       - name: Changed-function complexity gate
         # Enforces --strict on both PRs and direct pushes to main so new or
         # worsened complexity/nesting/length (15/3/80 new, 20/4 legacy) blocks

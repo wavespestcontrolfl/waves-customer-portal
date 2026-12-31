@@ -68,8 +68,8 @@ describe.each([[1024, 'desktop'], [390, 'phone']])('the review box at %i px (%s)
   it('a customer never asked sees "First review ask", on, and an untouched submit adds no reason', async () => {
     stubFetch({ ...PREVIEW, firstReviewAsk: true });
     const onSubmit = await renderPanel();
-    const box = await screen.findByRole('checkbox', { name: 'First review ask' });
-    expect(box.checked).toBe(true);
+    const box = await screen.findByRole('switch', { name: 'First review ask' });
+    expect(box.getAttribute('aria-checked')).toBe('true');
     const body = await submit(onSubmit);
     expect(body.requestReview).toBe(true);
     expect(body).not.toHaveProperty('reviewOptOutReason');
@@ -78,9 +78,9 @@ describe.each([[1024, 'desktop'], [390, 'phone']])('the review box at %i px (%s)
   it('turning it off asks to confirm "Complaint on site"; cancelling keeps it on', async () => {
     stubFetch({ ...PREVIEW, firstReviewAsk: true });
     const onSubmit = await renderPanel();
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'First review ask' }));
-    await answer('Cancel', /Complaint on site/);
-    expect(screen.getByRole('checkbox', { name: 'First review ask' }).checked).toBe(true);
+    fireEvent.click(await screen.findByRole('switch', { name: 'First review ask' }));
+    await answer('Keep on', /Complaint on site/);
+    expect(screen.getByRole('switch', { name: 'First review ask' }).getAttribute('aria-checked')).toBe('true');
     const body = await submit(onSubmit);
     expect(body.requestReview).toBe(true);
     expect(body).not.toHaveProperty('reviewOptOutReason');
@@ -89,13 +89,13 @@ describe.each([[1024, 'desktop'], [390, 'phone']])('the review box at %i px (%s)
   it('confirming turns it off, keeps the label, and the submit carries the reason; turning it on again drops the reason', async () => {
     stubFetch({ ...PREVIEW, firstReviewAsk: true });
     const onSubmit = await renderPanel();
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'First review ask' }));
-    await answer('OK', /Complaint on site/i);
-    expect(screen.getByRole('checkbox', { name: 'First review ask' }).checked).toBe(false);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'First review ask' }));
-    expect(screen.getByRole('checkbox', { name: 'First review ask' }).checked).toBe(true);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'First review ask' }));
-    await answer('OK', /Complaint on site/i);
+    fireEvent.click(await screen.findByRole('switch', { name: 'First review ask' }));
+    await answer('Turn off', /Complaint on site/i);
+    expect(screen.getByRole('switch', { name: 'First review ask' }).getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(screen.getByRole('switch', { name: 'First review ask' }));
+    expect(screen.getByRole('switch', { name: 'First review ask' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('switch', { name: 'First review ask' }));
+    await answer('Turn off', /Complaint on site/i);
     const body = await submit(onSubmit);
     expect(body.requestReview).toBe(false);
     expect(body.reviewOptOutReason).toBe('complaint_on_site');
@@ -104,7 +104,7 @@ describe.each([[1024, 'desktop'], [390, 'phone']])('the review box at %i px (%s)
   it('a customer asked before keeps today\'s box: no confirm, no reason', async () => {
     stubFetch({ ...PREVIEW, firstReviewAsk: false });
     const onSubmit = await renderPanel();
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Send review request' }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'Send review request' }));
     expect(screen.queryByRole('dialog', { name: 'Confirmation' })).toBeNull();
     const body = await submit(onSubmit);
     expect(body.requestReview).toBe(false);
@@ -114,7 +114,7 @@ describe.each([[1024, 'desktop'], [390, 'phone']])('the review box at %i px (%s)
   it('gate off (the preview carries no verdict): today\'s box and body', async () => {
     stubFetch(PREVIEW);
     const onSubmit = await renderPanel();
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Send review request' }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'Send review request' }));
     expect(screen.queryByRole('dialog', { name: 'Confirmation' })).toBeNull();
     const body = await submit(onSubmit);
     expect(body.requestReview).toBe(false);
@@ -131,8 +131,8 @@ describe.each([[1024, 'desktop'], [390, 'phone']])('GATE_REVIEW_ALREADY_REVIEWED
   it('a customer marked as reviewed sees "Already left a Google review" with the date, off and greyed; the submit asks for nothing', async () => {
     stubFetch({ ...PREVIEW, firstReviewAsk: false, alreadyReviewed: { reviewedOn: '2025-01-01' }, firstAskReasons: BOTH_REASONS });
     const onSubmit = await renderPanel();
-    const box = await screen.findByRole('checkbox', { name: 'Already left a Google review (Jan 1, 2025)' });
-    expect(box.checked).toBe(false);
+    const box = await screen.findByRole('switch', { name: 'Already left a Google review (Jan 1, 2025)' });
+    expect(box.getAttribute('aria-checked')).toBe('false');
     expect(box.disabled).toBe(true);
     const body = await submit(onSubmit);
     expect(body.requestReview).toBe(false);
@@ -142,9 +142,9 @@ describe.each([[1024, 'desktop'], [390, 'phone']])('GATE_REVIEW_ALREADY_REVIEWED
   it('a first ask turned off asks "already reviewed" first; OK posts that reason', async () => {
     stubFetch({ ...PREVIEW, firstReviewAsk: true, alreadyReviewed: null, firstAskReasons: BOTH_REASONS });
     const onSubmit = await renderPanel();
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'First review ask' }));
-    await answer('OK', /already leave a Google review/);
-    expect(screen.getByRole('checkbox', { name: 'First review ask' }).checked).toBe(false);
+    fireEvent.click(await screen.findByRole('switch', { name: 'First review ask' }));
+    await answer('Already reviewed', /already leave a Google review/);
+    expect(screen.getByRole('switch', { name: 'First review ask' }).getAttribute('aria-checked')).toBe('false');
     const body = await submit(onSubmit);
     expect(body.requestReview).toBe(false);
     expect(body.reviewOptOutReason).toBe('already_left_review');
@@ -153,13 +153,13 @@ describe.each([[1024, 'desktop'], [390, 'phone']])('GATE_REVIEW_ALREADY_REVIEWED
   it('Cancel on "already reviewed", then OK on the complaint, posts the complaint; Cancel on both keeps the ask on', async () => {
     stubFetch({ ...PREVIEW, firstReviewAsk: true, alreadyReviewed: null, firstAskReasons: BOTH_REASONS });
     const onSubmit = await renderPanel();
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'First review ask' }));
-    await answer('Cancel', /already leave a Google review/);
-    await answer('Cancel', /complaint on site/i);
-    expect(screen.getByRole('checkbox', { name: 'First review ask' }).checked).toBe(true);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'First review ask' }));
-    await answer('Cancel', /already leave a Google review/);
-    await answer('OK', /Complaint on site/i);
+    fireEvent.click(await screen.findByRole('switch', { name: 'First review ask' }));
+    await answer('No', /already leave a Google review/);
+    await answer('Keep on', /complaint on site/i);
+    expect(screen.getByRole('switch', { name: 'First review ask' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('switch', { name: 'First review ask' }));
+    await answer('No', /already leave a Google review/);
+    await answer('Turn off', /Complaint on site/i);
     const body = await submit(onSubmit);
     expect(body.requestReview).toBe(false);
     expect(body.reviewOptOutReason).toBe('complaint_on_site');
@@ -178,13 +178,13 @@ describe('a saved draft (autosave and restore)', () => {
   it('the confirmed reason is saved with the draft and restored: the box stays off and the submit carries it', async () => {
     stubFetch({ ...PREVIEW, firstReviewAsk: true });
     await renderPanel();
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'First review ask' }));
-    await answer('OK', /Complaint on site/i);
+    fireEvent.click(await screen.findByRole('switch', { name: 'First review ask' }));
+    await answer('Turn off', /Complaint on site/i);
     fireEvent.change(screen.getByPlaceholderText('Notes about this service...'), { target: { value: 'Draft note' } });
     await waitFor(() => expect(JSON.parse(localStorage.getItem(draftKey) || '{}')).toMatchObject({ requestReview: false, reviewOptOutReason: 'complaint_on_site' }), { timeout: 3000 });
     cleanup();
     const onSubmit = await restore();
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'First review ask' }).checked).toBe(false));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'First review ask' }).getAttribute('aria-checked')).toBe('false'));
     const body = await submit(onSubmit);
     expect(body.requestReview).toBe(false);
     expect(body.reviewOptOutReason).toBe('complaint_on_site');
@@ -195,7 +195,7 @@ describe('a saved draft (autosave and restore)', () => {
     stubFetch({ ...PREVIEW, firstReviewAsk: true, alreadyReviewed: null, firstAskReasons: BOTH_REASONS });
     const onSubmit = await restore();
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes('send-time-preview'))).toBe(true));
-    expect(screen.getByRole('checkbox', { name: 'First review ask' }).checked).toBe(false);
+    expect(screen.getByRole('switch', { name: 'First review ask' }).getAttribute('aria-checked')).toBe('false');
     const body = await submit(onSubmit);
     expect(body.requestReview).toBe(false);
     expect(body.reviewOptOutReason).toBe('already_left_review');
@@ -205,7 +205,7 @@ describe('a saved draft (autosave and restore)', () => {
     localStorage.setItem(draftKey, JSON.stringify({ serviceId: service.id, notes: 'Older draft', requestReview: false, reviewOptOutReason: 'made_up' }));
     stubFetch({ ...PREVIEW, firstReviewAsk: true });
     const onSubmit = await restore();
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'First review ask' }).checked).toBe(true));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'First review ask' }).getAttribute('aria-checked')).toBe('true'));
     const body = await submit(onSubmit);
     expect(body.requestReview).toBe(true);
     expect(body).not.toHaveProperty('reviewOptOutReason');
@@ -215,7 +215,7 @@ describe('a saved draft (autosave and restore)', () => {
     localStorage.setItem(draftKey, JSON.stringify({ serviceId: service.id, notes: 'Older draft', requestReview: false }));
     stubFetch({ ...PREVIEW, firstReviewAsk: true });
     const onSubmit = await restore();
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'First review ask' }).checked).toBe(true));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'First review ask' }).getAttribute('aria-checked')).toBe('true'));
     const body = await submit(onSubmit);
     expect(body.requestReview).toBe(true);
     expect(body).not.toHaveProperty('reviewOptOutReason');
@@ -230,7 +230,7 @@ describe('a saved draft (autosave and restore)', () => {
       return previewReads === 1 ? { ok: false, json: async () => null } : { ok: true, json: async () => ({ ...PREVIEW, firstReviewAsk: true }) };
     }));
     const onSubmit = await restore();
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'First review ask' }).checked).toBe(true));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'First review ask' }).getAttribute('aria-checked')).toBe('true'));
     expect(previewReads).toBeGreaterThanOrEqual(2);
     expect((await submit(onSubmit)).requestReview).toBe(true);
   });
@@ -240,7 +240,7 @@ describe('a saved draft (autosave and restore)', () => {
     stubFetch({ ...PREVIEW, firstReviewAsk: false });
     const onSubmit = await restore();
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes('send-time-preview'))).toBe(true));
-    expect(screen.getByRole('checkbox', { name: 'Send review request' }).checked).toBe(false);
+    expect(screen.getByRole('switch', { name: 'Send review request' }).getAttribute('aria-checked')).toBe('false');
     const body = await submit(onSubmit);
     expect(body.requestReview).toBe(false);
   });
@@ -251,7 +251,7 @@ describe('the preview read names the visit', () => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 });
     stubFetch({ ...PREVIEW, firstReviewAsk: true });
     await renderPanel();
-    await screen.findByRole('checkbox', { name: 'First review ask' });
+    await screen.findByRole('switch', { name: 'First review ask' });
     const urls = fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/admin/reviews/send-time-preview'));
     expect(urls.length).toBeGreaterThan(0);
     expect(urls[0]).toContain('serviceId=first-ask-visit');

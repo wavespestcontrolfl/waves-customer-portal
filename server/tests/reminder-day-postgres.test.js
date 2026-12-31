@@ -15,6 +15,7 @@ jest.mock('../services/appointment-email', () => ({ sendAppointmentReminderEmail
 jest.mock('../services/short-url', () => ({ shortenOrPassthrough: jest.fn(async (url) => url), existingShortUrlFor: jest.fn(async () => null) }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('node:crypto');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 
@@ -99,7 +100,7 @@ postgres('one reminder for a customer\'s day', () => {
     const id = randomUUID();
     await mockPg('customers').insert({
       id, first_name: 'Jordan', last_name: 'Synthetic', email: `${id}@example.invalid`,
-      phone: `+1941555${String(Math.floor(1000 + Math.random() * 8999))}`, active: true, property_type: 'residential',
+      phone: testPhone(), active: true, property_type: 'residential',
       address_line1: '1 Example Court', city: 'Parrish', state: 'FL', zip: '34219', pipeline_stage: 'active_customer',
       autopay_enabled: false, line_type: 'mobile', ...extra,
     });
@@ -144,6 +145,7 @@ postgres('one reminder for a customer\'s day', () => {
   const texts = () => sendCustomerMessage.mock.calls.map(([m]) => m).filter((m) => made.customers.includes(m.customerId));
   const about = () => texts().map((m) => m.appointmentId);
   const emails = () => sendAppointmentReminderEmail.mock.calls.map(([m]) => m.scheduledServiceId).filter((id) => made.rows.includes(id));
+  const labels = () => sendAppointmentReminderEmail.mock.calls.map(([m]) => m).filter((m) => made.rows.includes(m.scheduledServiceId)).map((m) => m.serviceLabel);
   const sentFlag = async (row, col = 'reminder_24h_sent') => (await mockPg('appointment_reminders').where({ scheduled_service_id: row.id }).first())[col];
   // The page opened from the day text about this visit (its link carries the signed key), or from any other link to it.
   const dayKeyOf = (row) => texts().filter((m) => m.appointmentId === row.id).map((m) => m.body.match(/\?day=([0-9a-f]+)/)?.[1]).filter(Boolean).pop();
@@ -158,7 +160,8 @@ postgres('one reminder for a customer\'s day', () => {
     await scan(); await scan('12:15');
     expect(about()).toEqual([a.id]);
     expect(emails()).toEqual([a.id]);
-    expect(texts()[0].body).toBe(`Hi Jordan, your Waves Quarterly Pest Control is tomorrow, between 8:00 AM and 10:00 AM.\n\nEverything about your visit: ${texts()[0].body.match(/visit: (\S+)/)[1]}`);
+    expect(texts()[0].body).toBe(`Hi Jordan, your 3 Waves services are tomorrow, first arrival 8:00 AM-10:00 AM.\n\nEverything about your visit: ${texts()[0].body.match(/visit: (\S+)/)[1]}`);
+    expect(labels()).toEqual(['3 services']);
     expect(texts()[0].body).toContain(`/appointment/${a.reschedule_token}`);
     expect(await Promise.all([a, b, d].map((v) => sentFlag(v)))).toEqual([true, true, true]);
     expect(await list(a)).toEqual([
@@ -459,7 +462,8 @@ postgres('one reminder for a customer\'s day', () => {
     const [told, last] = [legs.told(), legs.last()];
     legs.restore();
     expect([about(), told]).toEqual([[a.id], [b.id]]);
-    expect(last).toMatchObject({ kind: 'reminder_24h', dayOnly: false, excludePhones: [expect.stringMatching(/^\+1941555/)] });
+    const { phone } = await mockPg('customers').where({ id: a.customer_id }).first('phone');
+    expect(last).toMatchObject({ kind: 'reminder_24h', dayOnly: false, excludePhones: [phone] });
   });
 
   test('a covered lawn visit at another home with no stamped address never brings the own home\'s lawn sentence', async () => {
@@ -522,6 +526,7 @@ postgres('one reminder for a customer\'s day', () => {
     const [a] = [await visit(c, 1, '08:00'), await visit(c, 0, '09:00', { service_type: 'Lawn Care' })];
     await scan();
     expect(about()).toEqual([a.id]);
+    expect(texts()[0].body).toContain('your 2 Waves services are tomorrow, first arrival 8:00 AM-10:00 AM.');
     expect(texts()[0].body).toMatch(/unlock the gate.* inside while we treat\./);
     expect(dayKeyOf(a)).toBeTruthy();
     expect((await dayVisitsField(a, dayKeyOf(a))).lawnPrep).toMatchObject({ petsOnFile: false });
@@ -535,7 +540,8 @@ postgres('one reminder for a customer\'s day', () => {
     const [a, b] = [await visit(c, 0, '08:00', { day }), await visit(c, 1, '09:00', { day })];
     await scan();
     expect(about()).toEqual([a.id]);
-    expect(texts()[0].body).not.toMatch(/8:00/);
+    expect(texts()[0].body).not.toMatch(/8:00|first arrival/);
+    expect(texts()[0].body).toContain('your 2 Waves services are ');
     expect(texts()[0].metadata.digest_members.map((m) => [m.scheduled_service_id, m.promise_level, m.rendered_slot_ms])).toEqual([[a.id, 'day', null], [b.id, 'day', null]]);
     expect((await list(a)).map((v) => v.arrivalWindow)).toEqual([null, null]);
     delete process.env.GATE_DAY_ONLY_PROMISE;
@@ -737,6 +743,20 @@ postgres('one reminder for a customer\'s day', () => {
     expect(emails()).not.toContain(quiet.id);
   });
 
+  test('the count is the visits the text stands for: a second service saved at the same hour counts, a quiet home, one already reminded and a placeholder do not', async () => {
+    const c = await makeCustomer(['own_home', RENTAL, 'family_home']);
+    const saved = { suppressed_by_sibling: true, reminder_72h_sent: true, reminder_24h_sent: true };
+    await visit(c, 0, '08:00'); await visit(c, 0, '08:00', { service_type: 'Lawn Care', reminder: saved });
+    await visit(c, 1, '11:00'); await visit(c, 2, '14:00');
+    await visit(c, 2, '14:00', { service_type: 'Mosquito', reminder: { reminder_72h_sent: true, reminder_24h_sent: true } });
+    // Saved under the quiet home's own reminder, at the first stop's hour; and a visit with no hour yet, parked on that hour.
+    await visit(c, 1, '08:00', { service_type: 'Mosquito', reminder: saved });
+    await visit(c, 0, '08:00', { service_type: 'Termite', window_start: null, window_end: null, reminder: { ...saved, windows_preclosed: true } });
+    await scan();
+    expect(texts()).toHaveLength(1);
+    expect(texts()[0].body).toContain('your 3 Waves services are tomorrow');
+  });
+
   test('72 hours: one text whose link is the page that lists the day', async () => {
     const day = dayPlus(3);
     const c = await makeCustomer(['own_home', RENTAL]);
@@ -744,6 +764,7 @@ postgres('one reminder for a customer\'s day', () => {
     await scan();
     expect(about()).toEqual([a.id]);
     expect(texts()[0].purpose).toBe('appointment_reminder_72h');
+    expect(texts()[0].body).toMatch(/^Hi Jordan, your 2 Waves services are \w+, \w+ \d+, first arrival 8:00 AM-10:00 AM\./);
     expect(texts()[0].body).toContain(`Everything about your visit: `);
     expect(texts()[0].body).toContain(`/appointment/${a.reschedule_token}`);
     expect(texts()[0].body).not.toMatch(/\/reschedule\//);

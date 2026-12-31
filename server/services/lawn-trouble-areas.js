@@ -5,7 +5,10 @@
  * program), all for the technician sheet and the office: nothing here reaches a customer text, a report
  * or a public payload.
  *
- *   1. A PLACE on every spot-treatment row: one of a closed list (PLACES). The lawn has no named zone model
+ * Since 2026-12-26 (owner: "we shouldn't have to do ... front, back, left, right") the sheet asks for no place: the yearly limits are
+ * read for the whole lawn, the context's place list is empty and /complete asks for none. Places on record keep working as below.
+ *
+ *   1. A PLACE on a spot-treatment row, where one was sent: one of a closed list (PLACES). The lawn has no named zone model
  *      (the treatment-zone map holds drawn outlines, the photo shots hold three views), so the list is fixed.
  *      The place rides the /complete product row as `areaPlaces` (a list: one spray that went on the Front and the Back is ONE application
  *      at both places; an older client's single `areaPlace` reads as a list of one), is stored on the product record
@@ -17,8 +20,8 @@
  *   3. The yearly LIMITS per place: the v13 caps (count 2, the Arena 56-day interval, the Arena yearly
  *      amount) are judged per (property, place) for spot rows with a place (application-limits
  *      checkLimits opts.place). A ledger row with no place on record counts at EVERY place. This module
- *      reads the plan's own limit reader once per place, so the sheet warns instantly; /complete refuses
- *      no limit (owner 2026-10-30), the closeout audit judges the recorded row at its place and tells the office.
+ *      reads the plan's own limit reader for the whole lawn, so the sheet warns instantly; /complete refuses
+ *      no limit (owner 2026-10-30), the closeout audit judges a recorded row at its place, if it has one, and tells the office.
  *
  * No limit value is added or changed here. A limit read that fails is the existing "unknown": the sheet
  * and the completion keep their old behavior (record, flag the office); it is never read as "allowed".
@@ -96,9 +99,6 @@ async function propertyOf(knex, svc, { strict = false } = {}) {
   return resolved.get(svc);
 }
 
-// The closed list as the context sends it (the sheet draws no place of its own).
-const placeChoices = () => PLACES.map((place) => ({ id: place.id, label: place.label }));
-
 // ── type of an area ─────────────────────────────────────────────────────────
 
 const CATEGORY_TYPE = Object.freeze({ herbicide: 'weeds', fungicide: 'fungus', insecticide: 'other_insect' });
@@ -114,7 +114,7 @@ const sourceOf = (value) => (value === 'guide_card' ? 'guide_card' : 'tech_tap')
 function troubleTypeFor({ category, hint = null, takeAll = false, chinch = false, chinchOnly = false }) {
   const byCategory = CATEGORY_TYPE[String(category || '').trim().toLowerCase()] || null;
   // The server's own staged sets decide the special products, whatever the sheet said: a take-all row is always take_all, and the chinch
-  // ladder's chinch-only first rung is always chinch. The shared later rung (Talak is also the caterpillar product) is chinch only when
+  // ladder's chinch-only first rung is always chinch. The shared later rung (Tetrino is also the grub product) is chinch only when
   // the sheet says so AND the server confirms it is a rung of the ladder. The hint is never trusted to CREATE take_all or chinch.
   if (takeAll) return 'take_all';
   if (chinchOnly) return 'chinch';
@@ -524,69 +524,34 @@ async function recordStore(trx, { svc, record, products, inserted, catalog, conf
   }
 }
 
-// ── the limits, per place ───────────────────────────────────────────────────
+// ── the yearly limits ───────────────────────────────────────────────────────
 
 /**
- * The plan's own limit reader (v13VisitLimits) for some products at each place: `{ wide, byPlace }`, where `wide`
- * is the per-lawn read (a Map of product id -> hard blocks, as the plan reads it) and `byPlace[place]` the same
- * map judged at that place. A product blocked nowhere lawn-wide cannot be blocked at a place (the history at a
- * place is a part of the lawn's), so only the products blocked lawn-wide are read again, once per place. A read
- * that fails comes back as a block with no limit type, exactly as in the plan (fail closed, per product).
- * `products` are `{ id, name }`; `rows` the staged v13 protocol rows.
+ * The words of each product's own yearly limit, read for the whole lawn (owner 2026-12-26: a spray names no side), as
+ * `{ [productId]: words }`, by the plan's own limit reader (v13VisitLimits). A typeless block (an unreadable limit) is not
+ * listed: the sheet's unreadable handling stays. `products` are `{ id, name }`, `rows` the staged v13 protocol rows.
  */
-async function cappedByPlace({ knex, svc, products, rows }) {
-  const engine = require('./waveguard-plan-engine');
-  const lines = (list) => list.map((product) => ({ selected: true, product }));
-  const list = [...new Map((products || []).filter((p) => p?.id).map((p) => [String(p.id), p])).values()];
-  const wide = (await engine.v13VisitLimits(knex, svc, lines(list), rows, {})).capped;
-  const blocked = list.filter((product) => wide.has(String(product.id)));
-  const byPlace = {};
-  for (const place of PLACE_IDS) {
-    byPlace[place] = blocked.length
-      ? (await engine.v13VisitLimits(knex, svc, lines(blocked), rows, {}, { place })).capped
-      : wide;
+async function limitWarnings({ knex, svc, products, rows }) {
+  const list = [...new Map(products.map((product) => [String(product.id), product])).values()];
+  if (!list.length) return {};
+  const lines = list.map((product) => ({ selected: true, product }));
+  const { capped } = await require('./waveguard-plan-engine').v13VisitLimits(knex, svc, lines, rows, {});
+  const words = {};
+  for (const [id, blocks] of capped) {
+    const block = (blocks || []).find(refusesAtPlace);
+    if (block) words[id] = block.message || 'A yearly limit is reached for this product.';
   }
-  return { wide, byPlace };
+  return words;
 }
 
 /**
- * The context's `blocked` map: `{ [productId]: { [place]: message } }` for the products a TYPED limit closes at a
- * place (only those the lawn-wide read blocked can be), from a cappedByPlace result. A typeless block (an unreadable
- * limit) is not listed: the sheet's existing unreadable handling stays. Pure.
+ * The troubleAreas block of the lawn Fast Complete context, or `{}` (gate off): the lawn's known areas and the
+ * products a yearly limit warns about. `places` is empty since 2026-12-26 (owner: no Front / Back / Left / Right on a spray),
+ * so a sheet still open from before asks for none.
+ *   { troubleAreas: { v: 1, places: [], known, knownUnavailable, limitWarned } }
  */
-function blockedMap({ wide, byPlace }) {
-  const out = {};
-  for (const [id, place, block] of typedBlocks({ wide, byPlace })) (out[id] = out[id] || {})[place] = block.message || 'A yearly limit is reached for this place.';
-  return out;
-}
-
-/**
- * The limit type of each entry of blockedMap, `{ [productId]: { [place]: limitType } }` (same keys). The sheet needs it because a
- * block of the yearly AMOUNT (`annual_max_rate`) depends on the dose the tech enters, while a count or an interval block does not:
- * a refresh judges the program dose, so the chip reopens when the row's own dose changes. Pure.
- */
-function blockedTypeMap({ wide, byPlace }) {
-  const out = {};
-  for (const [id, place, block] of typedBlocks({ wide, byPlace })) (out[id] = out[id] || {})[place] = block.type;
-  return out;
-}
-
-function* typedBlocks({ wide, byPlace }) {
-  for (const [id] of wide) {
-    for (const place of PLACE_IDS) {
-      const block = (byPlace[place].get(id) || []).find(refusesAtPlace);
-      if (block) yield [id, place, block];
-    }
-  }
-}
-
-/**
- * The troubleAreas block of the lawn Fast Complete context, or `{}` (gate off): the closed list of places, the
- * lawn's known areas and the products a limit closes at a place.
- *   { troubleAreas: { v: 1, places, known, knownUnavailable, blocked } }
- */
-async function buildContextBlock({ knex, svc, seed = null, readFailures, extraIds = null, products = seed?.products || [], rows = seed?.rows || new Map() }) {
-  // Gate off, or a visit whose property cannot be resolved: no troubleAreas, so the sheet asks for no place (see propertyOf).
+async function buildContextBlock({ knex, svc, seed = null, readFailures, products = seed?.products || [], rows = seed?.rows || new Map() }) {
+  // Gate off, or a visit whose property cannot be resolved: no troubleAreas (see propertyOf).
   const propertyId = await propertyOf(knex, svc);
   if (!propertyId) return {};
   const failed = (what, name) => (err) => {
@@ -594,33 +559,9 @@ async function buildContextBlock({ knex, svc, seed = null, readFailures, extraId
     readFailures.add(name);
     return null;
   };
-  // Products the sheet names that the month's recipe does not (Search-added rows, sent after /complete refused a place) are read too.
-  const named = await withSearched(knex, products, extraIds).catch(failed('searched products', 'trouble_area_limits')) || products;
   const known = await loadActive(knex, propertyId).catch(failed('known areas', 'trouble_areas'));
-  const read = await cappedByPlace({ knex, svc, products: named, rows }).catch(failed('place limits', 'trouble_area_limits'));
-  return { troubleAreas: { v: 1, places: placeChoices(), known: known || [], knownUnavailable: known === null, blocked: read ? blockedMap(read) : {}, blockedTypes: read ? blockedTypeMap(read) : {} } };
-}
-
-const MAX_SEARCHED_PRODUCTS = 20;
-
-// The products plus the named ids not already among them, with their catalog names ({ id, name }). Ids that are not uuids are ignored.
-async function withSearched(knex, products, ids) {
-  const wanted = [...new Set((Array.isArray(ids) ? ids : []).map((id) => String(id).toLowerCase()).filter((id) => UUID_RE.test(id)))].slice(0, MAX_SEARCHED_PRODUCTS)
-    .filter((id) => !products.some((product) => String(product.id).toLowerCase() === id));
-  if (!wanted.length) return products;
-  const found = await knex('products_catalog').whereIn('id', wanted).select('id', 'name');
-  return [...products, ...found.map((row) => ({ id: row.id, name: row.name }))];
-}
-
-/**
- * The per-place blocks of products the sheet names (`ids`), in the context's shape: every product read has an entry (empty = open at every
- * place), a typed block names the place. Used by the treatment-guide answer for Search-added rows outside the month's recipe.
- */
-async function searchedPlaceBlocks({ knex, svc, rows, ids }) {
-  const products = await withSearched(knex, [], ids);
-  if (!products.length) return { blocked: {}, types: {} };
-  const result = await cappedByPlace({ knex, svc, products, rows });
-  return { blocked: { ...Object.fromEntries(products.map((product) => [String(product.id), {}])), ...blockedMap(result) }, types: blockedTypeMap(result) };
+  const limitWarned = await limitWarnings({ knex, svc, products, rows }).catch(failed('limits', 'trouble_area_limits'));
+  return { troubleAreas: { v: 1, places: [], known: known || [], knownUnavailable: known === null, limitWarned: limitWarned || {} } };
 }
 
 // ── the /complete preflight ─────────────────────────────────────────────────
@@ -678,20 +619,14 @@ async function unmappedRefusal({ knex, svc, spots, propertyId }) {
   return null;
 }
 
-// Every spot row names a closed-list place, or the first refusal.
+// A place a row names is on the closed list, or the first refusal. A row that names none is fine (owner 2026-12-26).
 function placeRefusal(spots) {
   for (const row of spots) {
     const places = placesOfInput(row);
-    if (!places.length) return requiredRefusal((typeof row.name === 'string' && row.name.trim()) || null);
     if (!places.every(isPlace)) return { status: 400, payload: { error: 'That place is not on the list. Pick Front, Back, Left side or Right side.', code: 'lawn_place_invalid' } };
   }
   return null;
 }
-
-const requiredRefusal = (name) => ({
-  status: 400,
-  payload: { error: `Pick where on the lawn ${name || 'the spot treatment'} went.`, code: 'lawn_place_required' },
-});
 
 // The row as the completion will record it on the ledger (compliance.createComplianceRecords): the rate and its unit, the typed
 // quantity in its base unit (a "/gal" mix concentration is stored as the base unit) and the spot area rounded to whole square feet.
@@ -725,8 +660,8 @@ function refusesAtPlace(block) {
 const blocksAtPlace = (blocks) => (blocks || []).filter((block) => !block.type || refusesAtPlace(block));
 
 /**
- * The /complete preflight of the places (called from preflightLawnFastCompletion while the gate is live): every spot
- * row names a closed-list place (400 lawn_place_required / lawn_place_invalid) and a take-all row sits on a mapped one.
+ * The /complete preflight of the places (called from preflightLawnFastCompletion while the gate is live): a place a spot row
+ * still names is on the closed list (400 lawn_place_invalid) and a take-all row on an unmapped one is logged.
  * A yearly limit never refuses here (owner 2026-10-30, after 09-28 "make these all a warning"): the sheet shows the limit's
  * words as a warning, the completion records the application, and the closeout audit (complete-scheduled-service.js,
  * recordedProductLimitFindings, after the commit) judges it AT its place and tells the office. Returns `{ status, payload }` or null.
@@ -736,8 +671,8 @@ async function preflightPlaces({ knex = db, svc, products }) {
   const propertyId = await propertyOf(knex, svc);
   if (!propertyId) return null;
   const spots = await spotRowsOf(knex, products);
-  const missing = placeRefusal(spots);
-  if (missing) return missing;
+  const invalid = placeRefusal(spots);
+  if (invalid) return invalid;
   return unmappedRefusal({ knex, svc, spots, propertyId });
 }
 
@@ -752,7 +687,6 @@ module.exports = {
   proposedRow,
   isPlace,
   placeLabel,
-  placeChoices,
   troubleTypeFor,
   loadActive,
   loadActiveAsOf,
@@ -770,12 +704,9 @@ module.exports = {
   placeFields,
   ledgerPlace,
   recordStore,
-  cappedByPlace,
   propertyOf,
-  blockedMap,
-  blockedTypeMap,
   buildContextBlock,
-  searchedPlaceBlocks,
+  limitWarnings,
   preflightPlaces,
   spotRowsOf,
 };

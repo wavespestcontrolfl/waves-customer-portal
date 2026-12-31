@@ -44,12 +44,17 @@ jest.mock('../services/appointment-card-request', () => ({
   isSecureCardLaneReady: (...args) => mockLaneReady(...args),
   visitCardLinkClosedReason: (...args) => mockClosedReason(...args),
 }));
-const mockMarkTerms = jest.fn(async () => ({ marked: false }));
-jest.mock('../services/in-person-handoff', () => ({ markTermsRequired: (...args) => mockMarkTerms(...args) }));
+const mockCardScreen = { cardLinkForVisit: jest.fn(), textCardLinkForVisit: jest.fn(), cardLinkSaved: jest.fn() };
+jest.mock('../services/visit-card-link', () => mockCardScreen);
 const mockOnAutopay = jest.fn(async () => false);
 jest.mock('../services/autopay-eligibility', () => ({
   customerOnAutopay: (...args) => mockOnAutopay(...args),
 }));
+
+const mockAskRequired = jest.fn(async () => false);
+const mockAccountPayer = jest.fn(async () => ({}));
+jest.mock('../services/booking-payer', () => ({ ...jest.requireActual('../services/booking-payer'), accountPayer: (...args) => mockAccountPayer(...args) }));
+jest.mock('../services/new-customer-card-ask', () => ({ newCustomerCardAskRequired: (...args) => mockAskRequired(...args) }));
 
 const fs = require('fs');
 const path = require('path');
@@ -238,6 +243,24 @@ describe('GET /admin/schedule/card-request-availability', () => {
   });
 });
 
+describe('GET /admin/schedule/card-request-availability: the locked card ask', () => {
+  test('answers for the customer in the window, and never while no card link can go out', async () => {
+    jest.clearAllMocks();
+    mockLaneReady.mockResolvedValue(true);
+    mockAskRequired.mockImplementation(async (id) => id === 'new-customer');
+    stubTables({});
+    await withServer(async (baseUrl) => {
+      const read = async (query) => (await fetch(`${baseUrl}/admin/schedule/card-request-availability${query}`)).json();
+      expect(await read('?customerId=new-customer')).toEqual({ enabled: true, cardRequired: true });
+      mockAccountPayer.mockResolvedValueOnce({ payer: { id: 7 } });
+      expect(await read('?customerId=old-customer')).toEqual({ enabled: true, payer: { id: 7 } });
+      mockLaneReady.mockResolvedValue(false);
+      expect(await read('?customerId=new-customer')).toEqual({ enabled: false });
+    });
+    mockAskRequired.mockResolvedValue(false);
+  });
+});
+
 describe('POST /admin/schedule/:id/card-request', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -295,155 +318,56 @@ describe('POST /admin/schedule/:id/card-request', () => {
   });
 });
 
-describe('Book at the Table (GATE_IN_PERSON_CARD)', () => {
-  const OLD = process.env.GATE_IN_PERSON_CARD;
-  beforeEach(() => {
-    jest.clearAllMocks();
-    mockLaneReady.mockResolvedValue(true);
+describe('the card screen: POST /admin/schedule/:id/card-request/in-person and /text (GATE_IN_PERSON_CARD)', () => {
+  const VISIT = { id: 'svc-1', customer_id: 'cust-1' };
+  const ROUTES = [['in-person', 'cardLinkForVisit'], ['in-person/text', 'textCardLinkForVisit']];
+  const post = (baseUrl, path, role = 'admin') => fetch(`${baseUrl}/admin/schedule/svc-1/card-request/${path}`, { method: 'POST', headers: { 'x-test-role': role } });
+  const priorGate = process.env.GATE_IN_PERSON_CARD;
+  beforeEach(() => { jest.clearAllMocks(); process.env.GATE_IN_PERSON_CARD = 'true'; });
+  afterAll(() => { if (priorGate === undefined) delete process.env.GATE_IN_PERSON_CARD; else process.env.GATE_IN_PERSON_CARD = priorGate; });
+
+  test.each(ROUTES)('%s: a dark gate answers 404 and does nothing', async (path, act) => {
     delete process.env.GATE_IN_PERSON_CARD;
-  });
-  afterAll(() => {
-    if (OLD === undefined) delete process.env.GATE_IN_PERSON_CARD; else process.env.GATE_IN_PERSON_CARD = OLD;
-  });
-
-  test('availability: gate on adds inPerson that follows lane readiness; enabled is unchanged', async () => {
-    stubTables({});
-    process.env.GATE_IN_PERSON_CARD = 'true';
+    stubTables({ scheduled_services: VISIT });
     await withServer(async (baseUrl) => {
-      let response = await fetch(`${baseUrl}/admin/schedule/card-request-availability`);
-      await expect(response.json()).resolves.toEqual({ enabled: true, inPerson: true });
-      mockLaneReady.mockResolvedValue(false);
-      response = await fetch(`${baseUrl}/admin/schedule/card-request-availability`);
-      await expect(response.json()).resolves.toEqual({ enabled: false, inPerson: false });
-    });
-  });
-
-  test('availability: names each service New Appointment books as its own visit, only while its gate is on', async () => {
-    stubTables({});
-    await withServer(async (baseUrl) => {
-      const read = async () => (await (await fetch(`${baseUrl}/admin/schedule/card-request-availability`)).json()).visitPerService;
-      expect(await read()).toBeUndefined();
-      try {
-        process.env.GATE_BOOK_EACH_SERVICE = 'true';
-        const kinds = (await read()).map((source) => new RegExp(source));
-        const kindOf = (key) => kinds.findIndex((kind) => kind.test(key));
-        const keys = ['pest_general_quarterly', 'lawn_care_recurring', 'tree_shrub_program', 'mosquito_monthly', 'termite_bait_quarterly', 'termite_liquid', 'rodent_bait_quarterly', 'rodent_trapping', 'rodent_exclusion'];
-        expect(new Set(keys.map(kindOf)).size).toBe(keys.length);
-        expect(keys.map(kindOf)).not.toContain(-1);
-        expect(['wdo_inspection', 'pest_re_service', 'rodent_bait_setup'].map(kindOf)).toEqual([-1, -1, -1]);
-      } finally {
-        delete process.env.GATE_BOOK_EACH_SERVICE;
-      }
-    });
-  });
-
-  test('availability: names the station visits a pest sheet finishes, by their own gates', async () => {
-    stubTables({});
-    await withServer(async (baseUrl) => {
-      const read = async () => (await (await fetch(`${baseUrl}/admin/schedule/card-request-availability`)).json()).stationsWithPest;
-      try {
-        process.env.GATE_FINISH_PEST_AND_TERMITE = 'true';
-        expect(await read()).toEqual(['termite']);
-        process.env.GATE_FINISH_PEST_AND_BAIT = 'true';
-        expect(await read()).toEqual(['termite', 'rodent']);
-      } finally {
-        delete process.env.GATE_FINISH_PEST_AND_TERMITE;
-        delete process.env.GATE_FINISH_PEST_AND_BAIT;
-      }
-    });
-  });
-
-  test('availability: gate off keeps the exact old body (no inPerson key)', async () => {
-    stubTables({});
-    await withServer(async (baseUrl) => {
-      const response = await fetch(`${baseUrl}/admin/schedule/card-request-availability`);
-      await expect(response.json()).resolves.toEqual({ enabled: true });
-    });
-  });
-
-  test('gate off → 404 {enabled:false}, funnel never invoked', async () => {
-    stubTables({ scheduled_services: { id: 'svc-1' } });
-    await withServer(async (baseUrl) => {
-      const response = await fetch(`${baseUrl}/admin/schedule/svc-1/card-request/in-person`, { method: 'POST' });
+      const response = await post(baseUrl, path);
       expect(response.status).toBe(404);
       await expect(response.json()).resolves.toEqual({ enabled: false });
     });
-    expect(mockRequestCard).not.toHaveBeenCalled();
+    expect(mockCardScreen[act]).not.toHaveBeenCalled();
   });
 
-  test('link_created → inline delivery with inPerson, secureUrl returned', async () => {
-    process.env.GATE_IN_PERSON_CARD = 'true';
-    stubTables({ scheduled_services: { id: 'svc-1' } });
-    mockRequestCard.mockResolvedValue({
-      requested: true, action: 'link_created', reason: 'created', secureUrl: 'https://portal.example.test/secure/abc', cancelFeeLine: 'fee',
-    });
+  test.each(ROUTES)('%s: the office and a technician on a visit of their own', async (path, act) => {
+    stubTables({ scheduled_services: VISIT });
+    mockCardScreen[act].mockResolvedValue({ action: 'sent', reason: 'sent' });
     await withServer(async (baseUrl) => {
-      const response = await fetch(`${baseUrl}/admin/schedule/svc-1/card-request/in-person`, { method: 'POST' });
-      expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toEqual({
-        requested: true, action: 'link_created', reason: 'created', secureUrl: 'https://portal.example.test/secure/abc',
-      });
+      expect((await post(baseUrl, path)).status).toBe(200);
+      const response = await post(baseUrl, path, 'technician');
+      await expect(response.json()).resolves.toEqual({ action: 'sent', reason: 'sent' });
     });
-    expect(mockRequestCard).toHaveBeenCalledWith({
-      scheduledServiceId: 'svc-1', trigger: 'admin', delivery: 'inline', inPerson: true,
-    });
-    // The visit's request is marked for the estimate terms (the service decides if it needs them).
-    expect(mockMarkTerms).toHaveBeenCalledWith('svc-1');
+    expect(mockCardScreen[act].mock.calls).toEqual([[VISIT, { technician: false }], [VISIT, { technician: true }]]);
   });
 
-  test('a refused terms mark hands out no page: skipped / customer_already_chose', async () => {
-    // The customer already saved a card or chose prepay on their own phone through an
-    // earlier link, so the terms cannot be held for this request.
-    process.env.GATE_IN_PERSON_CARD = 'true';
-    stubTables({ scheduled_services: { id: 'svc-1' } });
-    mockRequestCard.mockResolvedValue({ requested: true, action: 'link_created', reason: 'reused', secureUrl: 'https://portal.example.test/secure/abc' });
-    mockMarkTerms.mockResolvedValueOnce({ marked: false, refused: true });
+  test.each(ROUTES)("%s: 404 for a technician on someone else's visit", async (path, act) => {
+    stubTables({ scheduled_services: VISIT }, { ownsVisit: false });
+    await withServer(async (baseUrl) => { expect((await post(baseUrl, path, 'technician')).status).toBe(404); });
+    expect(mockCardScreen[act]).not.toHaveBeenCalled();
+  });
+
+  test('a failure fails the call, so the screen offers Retry', async () => {
+    stubTables({ scheduled_services: VISIT });
+    mockCardScreen.cardLinkForVisit.mockRejectedValue(new Error('read failed'));
+    await withServer(async (baseUrl) => { expect((await post(baseUrl, 'in-person')).status).toBe(500); });
+  });
+
+  test('the state read answers whether the link on the screen is done', async () => {
+    stubTables({ scheduled_services: VISIT, customers: { id: 'cust-1' } });
+    mockCardScreen.cardLinkSaved.mockResolvedValue(true);
     await withServer(async (baseUrl) => {
-      const response = await fetch(`${baseUrl}/admin/schedule/svc-1/card-request/in-person`, { method: 'POST' });
-      expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toEqual({ requested: false, action: 'skipped', reason: 'customer_already_chose' });
+      const body = await (await fetch(`${baseUrl}/admin/schedule/svc-1/card-request?requestId=req-1`)).json();
+      expect(body.saved).toBe(true);
     });
-  });
-
-  test('a failed terms mark fails the call (the sheet offers Try again) instead of leaving the gate off', async () => {
-    process.env.GATE_IN_PERSON_CARD = 'true';
-    stubTables({ scheduled_services: { id: 'svc-1' } });
-    mockRequestCard.mockResolvedValue({ requested: true, action: 'link_created', reason: 'created', secureUrl: 'https://portal.example.test/secure/abc' });
-    mockMarkTerms.mockRejectedValueOnce(new Error('read failed'));
-    await withServer(async (baseUrl) => {
-      const response = await fetch(`${baseUrl}/admin/schedule/svc-1/card-request/in-person`, { method: 'POST' });
-      expect(response.status).toBe(500);
-    });
-  });
-
-  test('auto_secured and skipped pass through with no secureUrl', async () => {
-    process.env.GATE_IN_PERSON_CARD = 'true';
-    stubTables({ scheduled_services: { id: 'svc-1' } });
-    mockRequestCard.mockResolvedValueOnce({ requested: false, action: 'auto_secured', reason: 'saved_method_satisfied' });
-    mockRequestCard.mockResolvedValueOnce({ requested: false, action: 'skipped', reason: 'payer_billed' });
-    await withServer(async (baseUrl) => {
-      let response = await fetch(`${baseUrl}/admin/schedule/svc-1/card-request/in-person`, { method: 'POST' });
-      await expect(response.json()).resolves.toEqual({ requested: false, action: 'auto_secured', reason: 'saved_method_satisfied' });
-      response = await fetch(`${baseUrl}/admin/schedule/svc-1/card-request/in-person`, { method: 'POST' });
-      await expect(response.json()).resolves.toEqual({ requested: false, action: 'skipped', reason: 'payer_billed' });
-    });
-    // No pending request was handed out, so there is nothing to mark.
-    expect(mockMarkTerms).not.toHaveBeenCalled();
-  });
-
-  test('unknown visit → 404, funnel never invoked', async () => {
-    process.env.GATE_IN_PERSON_CARD = 'true';
-    stubTables({ scheduled_services: undefined });
-    await withServer(async (baseUrl) => {
-      const response = await fetch(`${baseUrl}/admin/schedule/nope/card-request/in-person`, { method: 'POST' });
-      expect(response.status).toBe(404);
-    });
-    expect(mockRequestCard).not.toHaveBeenCalled();
-  });
-
-  test('the route is admin-only (requireAdmin on the registration)', () => {
-    const src = fs.readFileSync(path.join(__dirname, '../routes/admin-schedule.js'), 'utf8');
-    expect(src).toContain("router.post('/:id/card-request/in-person', requireAdmin,");
+    expect(mockCardScreen.cardLinkSaved).toHaveBeenCalledWith(VISIT, 'req-1');
   });
 });
 
@@ -464,8 +388,9 @@ describe('source guards — booking hook and client defaults', () => {
     expect(getRoute.slice(0, 800)).toContain('technicianOwnsScheduledService(req, req.params.id)');
   });
 
-  test('the booking checkbox is OFF by default and only the first created group carries the flag', () => {
+  test('the booking card choice is OFF unless the server locks it on, and only the first created group carries the flag', () => {
     expect(createModalSrc).toContain('const [sendCardLink, setSendCardLink] = useState(false);');
+    expect(createModalSrc).toContain('const cardRequired = cardAnswer.required;');
     // The first-group rule now lives in the firstGroupSendFlags helper: pin the
     // definition, the card flag that rides on it, and the call-site wiring, so the
     // guard still proves only the first created group carries the link.
@@ -477,8 +402,8 @@ describe('source guards — booking hook and client defaults', () => {
     );
     expect(createModalSrc).toContain('resultsCount: results.length,');
     expect(createModalSrc).toContain('saved: createdGroupKeysRef.current, last: group === groups.at(-1),');
-    // The checkbox must not render while the lane is dark (Codex #2921 P2).
-    expect(createModalSrc).toContain("adminFetch('/admin/schedule/card-request-availability')");
-    expect(createModalSrc).toContain('{cardLinkAvailable && (');
+    // The choice must not render while the lane is dark (Codex #2921 P2).
+    expect(createModalSrc).toContain("adminFetch(`/admin/schedule/card-request-availability?customerId=${");
+    expect(createModalSrc).toContain('{cardLinkAvailable && <CardChoice ');
   });
 });

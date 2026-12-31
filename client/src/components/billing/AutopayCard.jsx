@@ -59,6 +59,7 @@ import {
   redirectToSetupIntentAction,
   setupIntentIncompleteMessage,
 } from '../../lib/stripeSetupActions';
+import { GoldSwitch } from '../portal/GoldSwitch';
 import SaveCardConsent from './SaveCardConsent';
 import WalletCardSaveButton, { bindPaymentTabChange } from './WalletCardSaveButton';
 import { annualPrepayRenewalLine } from '../../lib/annualPrepayRenewal';
@@ -740,20 +741,18 @@ export default function AutopayCard({
                   const pendingBank = isBankMethod(pm.method_type) && ['pending_verification', 'verification_failed'].includes(pm.ach_status);
                   return (
                     <label key={pm.id} style={{
-                      display: 'flex', alignItems: 'center', gap: 10, padding: 12,
+                      display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '4px 12px',
                       border: `1px solid ${selectedCard === pm.id ? PORTAL_BILLING.softBorder : PORTAL_BILLING.borderStrong}`,
                       background: selectedCard === pm.id ? PORTAL_BILLING.soft : PORTAL_BILLING.surface,
                       borderRadius: 8, cursor: pendingBank ? 'not-allowed' : 'pointer',
                       opacity: pendingBank ? 0.6 : 1,
                     }}>
-                      <input type="radio" name="autopay-card" checked={selectedCard === pm.id}
-                        disabled={pendingBank}
-                        onChange={() => setSelectedCard(pm.id)} />
                       <span style={{ fontSize: 14, color: PORTAL_BILLING.body }}>
                         {isBankMethod(pm.method_type)
                           ? `${pm.bank_name || 'Bank account'} ending in ${pm.last4}${pm.ach_status === 'verification_failed' ? ' - verification failed' : (pendingBank ? ' - verification pending' : '')}`
                           : `${cardBrandLabel(pm.brand)} ending in ${pm.last4}${pm.exp_month && pm.exp_year ? ` - exp ${String(pm.exp_month).padStart(2, '0')}/${String(pm.exp_year).slice(-2)}` : ''}`}
                       </span>
+                      <GoldSwitch on={selectedCard === pm.id} disabled={pendingBank} disabledCursor="not-allowed" onChange={() => setSelectedCard(pm.id)} />
                     </label>
                   );
                 })

@@ -205,7 +205,7 @@ describe("finding 3: payment plan uses what is still owed", () => {
     expect(dialog.getByLabelText("Payment amount")).toHaveValue(16.67);
 
     fireEvent.click(
-      dialog.getByRole("button", { name: "Create plan", exact: true }),
+      dialog.getByRole("button", { name: "Create & email plan", exact: true }),
     );
     await waitFor(() =>
       expect(
@@ -234,7 +234,7 @@ describe("finding 3: payment plan uses what is still owed", () => {
     const amount = dialog.getByLabelText("Payment amount");
     expect(amount).toHaveValue(6.67);
     const create = dialog.getByRole("button", {
-      name: "Create plan",
+      name: "Create & email plan",
       exact: true,
     });
     expect(create).toBeEnabled();
@@ -324,8 +324,8 @@ describe("finding 6: receipt delivery is reported per channel", () => {
     expect(screen.queryByText("Receipt sent")).not.toBeInTheDocument();
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     // Only the failed channel stays selected.
-    const emailBox = dialog.getByRole("checkbox", { name: /Email/ });
-    const smsBox = dialog.getByRole("checkbox", { name: /SMS/ });
+    const emailBox = dialog.getByRole("switch", { name: /Email/ });
+    const smsBox = dialog.getByRole("switch", { name: /^Text/ });
     expect(emailBox).not.toBeChecked();
     expect(smsBox).toBeChecked();
     // A text carries no note.
@@ -377,8 +377,8 @@ describe("finding 6: receipt delivery is reported per channel", () => {
       ).length,
     ).toBeGreaterThan(0);
     expect(screen.queryByText("Receipt sent")).not.toBeInTheDocument();
-    expect(dialog.getByRole("checkbox", { name: /Email/ })).not.toBeChecked();
-    expect(dialog.getByRole("checkbox", { name: /SMS/ })).not.toBeChecked();
+    expect(dialog.getByRole("switch", { name: /Email/ })).not.toBeChecked();
+    expect(dialog.getByRole("switch", { name: /^Text/ })).not.toBeChecked();
     expect(
       dialog.getByRole("button", { name: "Send receipt", exact: true }),
     ).toBeDisabled();
@@ -413,8 +413,8 @@ describe("finding 6: receipt delivery is reported per channel", () => {
       ).length,
     ).toBeGreaterThan(0);
     expect(screen.queryByText(/selected to retry/)).not.toBeInTheDocument();
-    expect(dialog.getByRole("checkbox", { name: /Email/ })).not.toBeChecked();
-    expect(dialog.getByRole("checkbox", { name: /SMS/ })).not.toBeChecked();
+    expect(dialog.getByRole("switch", { name: /Email/ })).not.toBeChecked();
+    expect(dialog.getByRole("switch", { name: /^Text/ })).not.toBeChecked();
     expect(
       dialog.getByRole("button", { name: "Send receipt", exact: true }),
     ).toBeDisabled();
@@ -447,8 +447,8 @@ describe("finding 6: receipt delivery is reported per channel", () => {
         )
       ).length,
     ).toBeGreaterThan(0);
-    expect(dialog.getByRole("checkbox", { name: /Email/ })).toBeChecked();
-    expect(dialog.getByRole("checkbox", { name: /SMS/ })).toBeChecked();
+    expect(dialog.getByRole("switch", { name: /Email/ })).toBeChecked();
+    expect(dialog.getByRole("switch", { name: /^Text/ })).toBeChecked();
   });
 
   it("closes with the plain confirmation when every requested channel was sent", async () => {

@@ -3,11 +3,15 @@ import { useState } from 'react';
 import { directionsHref } from '../../lib/directionsHref';
 import { discountLines, priceRows } from '../../lib/estimatePriceRows';
 import { serviceByKey } from '../../lib/estimateServiceCatalog';
+import { formatPhone } from '../../lib/formatPhone';
 import { MapsMark } from '../admin/brandMarks';
+import { renderWithDidYouMean, splitApproximate } from '../admin/DidYouMean';
+import MoreMatches from '../admin/MoreMatches';
 import PricingRow from '../admin/PricingRow';
 import ScopeQuestionPrompt from '../admin/ScopeQuestionPrompt';
-import { ActionFeedback, Button, Card } from '../ui';
-import { Ask, Figure, NoteBox, NumberAnswer, PickRow, RULES, ServiceList, SwipeRow, TalkBox } from './QuickEstimateParts';
+import { ActionFeedback, Button, Card, CloseButton, cn } from '../ui';
+import PropertyFacts from './PropertyFacts';
+import { Ask, DiscountPick, Figure, LawnSize, NoteBox, NumberAnswer, PersonPick, RULES, ServiceList, SwipeRow, TalkBox } from './QuickEstimateParts';
 import useQuickEstimate from './useQuickEstimate';
 
 /**
@@ -21,16 +25,14 @@ const NOTE_MAX = 1000;
 const HEADING = 'm-0 text-18 font-medium text-ink-primary';
 const personName = (row) => [row.firstName ?? row.first_name, row.lastName ?? row.last_name].filter(Boolean).join(' ').trim() || 'No name';
 
-// A phone number never breaks at the end of a line.
-const wholePhone = (phone) => String(phone || '').replace(/-/g, '\u2011').replace(/ /g, '\u00a0');
-
 function FindCustomer({ tool, onDone, onCancel }) {
   const { who } = tool;
   const text = who.search;
-  const people = [
-    ...who.customers.slice(0, 8).map((row) => ({ key: row.id, name: personName(row), facts: [row.address, wholePhone(row.phone)].filter(Boolean).join(', '), pick: () => who.pickCustomer(row) })),
-    ...who.leads.slice(0, 8).map((row) => ({ key: row.id, name: personName(row), facts: ['Lead', row.address, wholePhone(row.phone)].filter(Boolean).join(', '), pick: () => who.pickLead(row) })),
-  ];
+  // Sound-alike customers go last, after every exact match.
+  const people = splitApproximate([
+    ...who.customers.map((row) => ({ ...row, facts: row.address, pick: () => who.pickCustomer(row) })),
+    ...who.leads.map((row) => ({ ...row, facts: ['Lead', row.address].filter(Boolean).join(', '), pick: () => who.pickLead(row) })),
+  ]).rows;
   const searching = who.status === 'loading' || who.leadStatus === 'loading';
   const failed = who.status === 'error';
   return (
@@ -40,14 +42,19 @@ function FindCustomer({ tool, onDone, onCancel }) {
         onChange={who.setSearch} onSay={(said) => who.setSearch(said.trim().replace(/[.!?]+$/, ''))} onEnter={() => {}}>
         {() => null}
       </TalkBox>
-      {searching && <p role="status" className="m-0 text-14 text-ink-secondary">Searching…</p>}
-      {failed && <ActionFeedback error onRetry={() => who.setSearch(`${text} `)}>Search failed.</ActionFeedback>}
-      {people.length > 0 && <Card className={RULES}>{people.map((row) => <PickRow key={row.key} name={row.name} facts={row.facts} onPick={() => { row.pick(); onDone(); }} />)}</Card>}
-      {who.status === 'done' && !searching && !people.length && <p role="status" className="m-0 text-16 text-ink-secondary">No match</p>}
-      <div className="grid grid-cols-1 gap-2 sm:max-w-[320px]">
+      <div className={cn('grid gap-2 sm:max-w-[420px]', onCancel && 'grid-cols-2')}>
         <Button variant="primary" className="min-h-[48px]" onClick={() => tool.openDetails('customer')}>New customer</Button>
         {onCancel && <Button variant="ghost" className="min-h-[48px]" onClick={onCancel}>Cancel</Button>}
       </div>
+      {searching && <p role="status" className="m-0 text-14 text-ink-secondary">Searching…</p>}
+      {failed && <ActionFeedback error onRetry={() => who.setSearch(`${text} `)}>Search failed.</ActionFeedback>}
+      {people.length > 0 && (
+        <Card className={RULES}>
+          {renderWithDidYouMean(people, (row) => <PersonPick name={personName(row)} phone={formatPhone(row.phone)} facts={row.facts} onPick={() => { row.pick(); onDone(); }} />)}
+          <MoreMatches {...who.paging} className="!px-4" />
+        </Card>
+      )}
+      {who.status === 'done' && !searching && !people.length && <p role="status" className="m-0 text-16 text-ink-secondary">No match</p>}
     </section>
   );
 }
@@ -79,10 +86,12 @@ function pricedRows(tool, quick) {
 }
 
 const countText = (count) => (count ? `${count} a year` : '');
-function rowFacts(service, row, tool) {
-  const facts = [countText(row.count)];
+// The customer picks how many a year, so the usual number is not shown; another number changes the price, so it is.
+const usualCount = ({ change }, count) => Boolean(change?.spokenOnly) && change.options[0].count === count;
+function rowFacts(service, row) {
+  const facts = [usualCount(service, row.count) ? '' : countText(row.count)];
   if (row.yearly) facts.push('Price for a year');
-  if (service.lines[0] === 'lawn_care' && tool.lawnSqFt > 0) facts.push(`${tool.lawnSqFt.toLocaleString('en-US')} sq ft`);
+  facts.push(row.limit);
   if (row.missing) facts.push('No price');
   return facts.filter(Boolean).join(', ');
 }
@@ -96,10 +105,9 @@ function ServiceRow({ row, tool, quick }) {
   const { service } = row;
   const [open, setOpen] = useState(false);
   const { change } = service;
-  const isLawn = service.size === 'lawn';
   return (
     <SwipeRow name={service.label} onRemove={() => quick.remove(service.key)}>
-      <PricingRow name={service.label} facts={rowFacts(service, row, tool)} figure={rowFigure(row)} open={open} onToggle={() => setOpen(!open)}>
+      <PricingRow name={service.label} facts={rowFacts(service, row)} figure={rowFigure(row)} open={open} onToggle={() => setOpen(!open)}>
         <div className="space-y-4 px-4 pb-4">
           {change && !change.spokenOnly && (
             <div role="group" aria-label={change.label}>
@@ -110,12 +118,6 @@ function ServiceRow({ row, tool, quick }) {
                   return <Button key={option.value} variant={on ? 'primary' : 'ghost'} aria-pressed={on} className="min-h-[48px] min-w-[64px]" onClick={() => quick.answer(service.key, { [change.field]: option.value })}>{option.label}</Button>;
                 })}
               </div>
-            </div>
-          )}
-          {isLawn && (
-            <div>
-              <div className="text-14 text-ink-secondary">Lawn sq ft</div>
-              <NumberAnswer label="Lawn sq ft" start={tool.lawnSqFt || ''} onSave={(value) => tool.set('measuredTurfSf', value)} />
             </div>
           )}
           <div className="flex flex-wrap gap-2">
@@ -137,8 +139,8 @@ function QuestionCard({ question, tool, quick }) {
   const save = (value) => (service ? quick.answer(service.key, { [question.field]: value }) : tool.set(question.field, value));
   return (
     <Ask title={service?.label} question={question.label} answers={(question.options || []).map((option) => ({ label: option.label, onPick: () => save(option.value) }))}>
-      {question.number && <NumberAnswer key={question.field} label={question.label} onSave={save} />}
-      {question.size && tool.lookupStatus.type === 'err' && <Button variant="primary" className="mt-2 min-h-[48px]" onClick={() => tool.lookup()}>Look up</Button>}
+      {question.field === 'plugArea' && <LawnSize sqFt={tool.lawnSqFt} source={tool.lawnSource} />}
+      {question.number && <NumberAnswer key={question.field} label={question.label} zero={question.zero} onSave={save} />}
     </Ask>
   );
 }
@@ -193,7 +195,6 @@ function Prices({ tool, quick, onAgain }) {
     <Card className={RULES}>
       {rows.filter((row) => row.service.key !== asked).map((row) => <ServiceRow key={row.service.key} row={row} tool={tool} quick={quick} />)}
       {tool.estimate && extras.map((row) => <PlainRow key={row.key} name={row.name} facts={countText(row.count)} figure={rowFigure(row)} />)}
-      {tool.estimate && !quick.held && discountLines(tool.estimate).map((line) => <DiscountRow key={line.key} line={line} onRemove={line.key === 'given' ? () => quick.setDiscount('') : undefined} />)}
       {quick.removed && (
         <div role="status" className="flex min-h-14 items-center justify-between py-1 pl-4 pr-1 text-16 text-ink-secondary">
           <span>{quick.removed.label} removed</span>
@@ -204,6 +205,25 @@ function Prices({ tool, quick, onAgain }) {
       {!quick.issues.length && open && <QuestionCard question={open} tool={tool} quick={quick} />}
       {quick.foreignDiscount && <Ask question="This discount needs the office" answers={[{ label: 'Take it off', onPick: () => quick.setDiscount('') }]} />}
     </Card>
+  );
+}
+
+// WaveGuard, and the discount somebody gave. An estimate holds one of those, so a second pick replaces it.
+function Discounts({ tool, quick }) {
+  const [picking, setPicking] = useState(false);
+  const lines = tool.estimate && !quick.held ? discountLines(tool.estimate) : [];
+  const choices = tool.discounts.filter((row) => row.discount_key !== quick.given);
+  if (!lines.length && !choices.length) return null;
+  return (
+    <section aria-labelledby="quick-discounts" className="space-y-2">
+      <div className="flex min-h-11 items-center justify-between">
+        <h2 id="quick-discounts" className={HEADING}>Discounts</h2>
+        {picking && <CloseButton onClick={() => setPicking(false)} />}
+        {!picking && choices.length > 0 && <Button variant="primary" onClick={() => setPicking(true)}>{quick.given ? 'Change' : 'Add'}</Button>}
+      </div>
+      {picking && <Card className={RULES}>{choices.map((row) => <DiscountPick key={row.discount_key} row={row} onDiscount={(key) => { quick.setDiscount(key); setPicking(false); }} />)}</Card>}
+      {!picking && lines.length > 0 && <Card className={RULES}>{lines.map((line) => <DiscountRow key={line.key} line={line} onRemove={line.key === 'given' ? () => quick.setDiscount('') : undefined} />)}</Card>}
+    </section>
   );
 }
 
@@ -255,6 +275,7 @@ function Problems({ tool, quick }) {
   return (
     <>
       {tool.loadError && <ActionFeedback error onRetry={tool.retryLoad}>{tool.loadError}</ActionFeedback>}
+      {quick.services.length > 0 && tool.lookupStatus.type === 'err' && <ActionFeedback error onRetry={() => tool.lookup()}>Property lookup failed</ActionFeedback>}
       {quick.price.problem && <ActionFeedback error onRetry={quick.price.retry}>{quick.price.problem}</ActionFeedback>}
       {tool.reopenNotice && <ActionFeedback>{tool.reopenNotice}</ActionFeedback>}
       {tool.saveError && <ActionFeedback error>{tool.saveError}</ActionFeedback>}
@@ -271,18 +292,18 @@ function WhatTheyNeed({ tool, quick }) {
   const status = statusLine(tool, quick);
   return (
     <>
-      <section className="space-y-3" aria-label="Services">
+      <section className="space-y-2" aria-labelledby="quick-services">
+        <h2 id="quick-services" className={HEADING}>Services</h2>
         <TalkBox key={again} startOpen={again > 0} listed={!hasServices && !quick.issues.length} label="Search services" title="Say what they need" value={text} onChange={setText} onSay={hear} onEnter={hear}>
           {(close) => (
-            <Card className="overflow-hidden">
-              <ServiceList text={text} services={quick.offered.filter((service) => !onList.has(service.key))} discounts={tool.discounts.filter((row) => row.discount_key !== quick.given)}
-                onService={(key) => { quick.add(key); setText(''); close(); }} onDiscount={(key) => { quick.setDiscount(key); setText(''); close(); }} />
-            </Card>
+            <ServiceList text={text} services={quick.offered} onList={onList} discounts={tool.discounts.filter((row) => row.discount_key !== quick.given)}
+              onService={(key) => { if (onList.has(key)) quick.remove(key); else quick.add(key); setText(''); close(); }} onDiscount={(key) => { quick.setDiscount(key); setText(''); close(); }} />
           )}
         </TalkBox>
       </section>
       {tool.scopeOpen && <ScopeQuestionPrompt {...tool.scope} />}
       <Prices tool={tool} quick={quick} onAgain={() => setAgain((n) => n + 1)} />
+      {hasServices && <Discounts tool={tool} quick={quick} />}
       {status && <p role="status" className="m-0 px-4 text-14 text-ink-secondary">{status}</p>}
       <Problems tool={tool} quick={quick} />
       {hasServices && <ClientNote tool={tool} />}
@@ -299,6 +320,7 @@ export default function EstimateTalkPanel({ tool }) {
   return (
     <div className="max-w-[720px] space-y-4 pb-7">
       <CustomerCard tool={tool} onChange={tool.canChangeCustomer ? () => setChanging(true) : undefined} />
+      <PropertyFacts tool={tool} />
       <WhatTheyNeed tool={tool} quick={quick} />
     </div>
   );

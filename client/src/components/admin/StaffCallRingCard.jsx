@@ -1,10 +1,14 @@
 // admin-ui-standard: v1
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { ActionFeedback, Badge, Card, CardBody, Switch } from "../../components/ui";
+import KeptRoom from "../KeptRoom";
+import useKeptRead from "../../hooks/useKeptRead";
+import KeptRows from "./KeptRows";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const staffRingHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`, "Content-Type": "application/json" });
-async function parseJsonOrThrow(r) { const body = await r.json().catch(() => null); if (!r.ok) throw new Error(body?.error || `HTTP ${r.status}`); return body; }
+async function parseJsonOrThrow(r, method) { const body = await r.json().catch(() => null); if (!r.ok) throw Object.assign(new Error(requestReason(body?.error, r.status, method)), { status: r.status }); return body; }
 function staffRingSummary(staffList) {
   if (staffList.length === 0) return "No staff forwarding numbers configured.";
   const active = staffList.filter((m) => m.enabled).map((m) => m.label);
@@ -34,20 +38,13 @@ function StaffCallRingRow({ member, busy, onToggle }) {
 }
 
 export default function StaffCallRingCard() {
-  const [staffRing, setStaffRing] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const read = useKeptRead("settings:staff-ring", () => fetch(`${API_BASE}/admin/settings/call-routing/staff-ring`, { headers: staffRingHeaders() }).then((r) => parseJsonOrThrow(r)), { anyWidth: true });
+  const staffRing = read.value;
   const [error, setError] = useState("");
   const [savingPhone, setSavingPhone] = useState(null);
   const [localToast, setLocalToast] = useState("");
 
   const notify = (msg) => { setLocalToast(msg); setTimeout(() => setLocalToast(""), 2500); };
-
-  useEffect(() => {
-    fetch(`${API_BASE}/admin/settings/call-routing/staff-ring`, { headers: staffRingHeaders() })
-      .then(parseJsonOrThrow).then(setStaffRing)
-      .catch((e) => setError(e.message || "Couldn't load staff call ring settings."))
-      .finally(() => setLoading(false));
-  }, []);
 
   const toggleStaffPhone = async (member, nextEnabled) => {
     setSavingPhone(member.phone);
@@ -55,8 +52,8 @@ export default function StaffCallRingCard() {
     try {
       const r = await fetch(`${API_BASE}/admin/settings/call-routing/staff-ring`, {
         method: "PUT", headers: staffRingHeaders(), body: JSON.stringify({ phone: member.phone, enabled: nextEnabled }),
-      }).then(parseJsonOrThrow);
-      setStaffRing(r);
+      }).then((answer) => parseJsonOrThrow(answer, "PUT"));
+      read.change(() => r);
       notify(nextEnabled ? `${member.label} turned on for calls` : `${member.label} paused for calls`);
     } catch (e) { setError(e.message || "Couldn't update staff call ring."); } finally { setSavingPhone(null); }
   };
@@ -71,10 +68,8 @@ export default function StaffCallRingCard() {
           <div className="text-16 font-medium text-ink-primary">Incoming call ring</div>
           {staffRing && staffList.length > 0 && <Badge tone={pausedCount === 0 ? "strong" : "neutral"}>{pausedCount === 0 ? "All on" : `${pausedCount} paused`}</Badge>}
         </div>
-        {loading && !staffRing ? (
-          <div className="text-14 text-ink-tertiary py-2">Loading staff phones…</div>
-        ) : (
-          <>
+        <KeptRoom id="staff-ring" waiting={!staffRing && !read.error}>
+          <KeptRows read={read} what="staff phones" failed={(message, retry) => <ActionFeedback error onRetry={retry}>Could not load staff phones. {message}</ActionFeedback>}>
             {staffRing && <div data-testid="staff-ring-status" className="p-3 mb-3 bg-zinc-50 border-hairline border-zinc-200 rounded-md text-14 text-ink-primary font-medium">{staffRingSummary(staffList)}</div>}
             {error && <ActionFeedback error className="mb-3">{error}</ActionFeedback>}
             {localToast && <ActionFeedback className="mb-3">{localToast}</ActionFeedback>}
@@ -83,8 +78,8 @@ export default function StaffCallRingCard() {
                 {staffList.map((member) => <StaffCallRingRow key={member.phone} member={member} busy={savingPhone !== null} onToggle={toggleStaffPhone} />)}
               </div>
             )}
-          </>
-        )}
+          </KeptRows>
+        </KeptRoom>
       </CardBody>
     </Card>
   );

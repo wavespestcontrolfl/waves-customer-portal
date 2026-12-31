@@ -89,7 +89,17 @@ it("does not let staff pick a retired program's row on an old quote", async () =
   const row = await screen.findByText(/\/app x 4$/);
   fireEvent.click(row.parentElement);
   expect(calculated()).toHaveLength(0);
-  expect(screen.getByLabelText("Program")).toHaveValue("standard");
+});
+
+it("has no program field when the customer gets both programs, and staff mark 4x by tapping its price row", async () => {
+  source.result.results.ts.push({ pa: 80, v: 4, ann: 320, mo: 26.67, name: "4x", tier: "four_x", selected: false });
+  open();
+  const row = await screen.findByText(/\/app x 4$/);
+  expect(screen.getByLabelText("Access")).toBeInTheDocument();
+  expect(screen.queryByLabelText(/^Program/)).not.toBeInTheDocument();
+  fireEvent.click(row.parentElement);
+  await waitFor(() => expect(calculated()).toHaveLength(1));
+  expect(calculated()[0].options).toMatchObject({ treeShrubTier: "four_x", treeShrubOfferFourAndSix: true });
 });
 
 it("hides an old 9x price row that carries no program key, unless it was the plan quoted", async () => {

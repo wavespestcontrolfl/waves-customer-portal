@@ -26,6 +26,7 @@ run('callback reminder transitions on PostgreSQL', () => {
     db.raw = trx.raw.bind(trx); db.transaction = trx.transaction.bind(trx);
     customerId = randomUUID();
     await trx('customers').insert({ id: customerId, first_name: 'Synthetic', last_name: 'Callback', phone: '+15555550176', email: `${customerId}@example.invalid` });
+    await trx('technicians').insert({ name: 'Synthetic Callback Staff', employment_status: 'active' });
     const list = ledger.listOpenCommitments;
     jest.spyOn(ledger, 'listOpenCommitments').mockImplementation((c, opts) => list(c, { ...opts, customerId }));
     // Keep the production advisory lock/probe/refresh; replace delivery only.
@@ -214,7 +215,8 @@ run('callback reminder transitions on PostgreSQL', () => {
 
   test('an undated open card is judged by the legacy implicit deadline: counted as a card, rung by the watchdog, not duplicated in the fallback', async () => {
     const ledger = require('../services/call-commitments');
-    const row = await seed({ callback_due_at: null });
+    // Made a week ago: the sweep gives the card its office-hours deadline, and yesterday's can still be ahead after a weekend.
+    const row = await seed({ callback_due_at: null, created_at: new Date(now.getTime() - 7 * 86400000) });
     await trx('call_log').where({ id: row.call_log_id }).update({ disposition: 'callback_task_created',
       created_at: new Date(now.getTime() - 60000), updated_at: ago });
     const load = require('../services/unworked-comms-watcher')._private.loadCallbackCalls;

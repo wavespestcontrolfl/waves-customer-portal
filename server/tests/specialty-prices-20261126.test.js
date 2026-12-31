@@ -37,8 +37,10 @@ const HOME = (overrides = {}) => ({
 const lineOf = (est, service) => est.lineItems.find((l) => l.service === service);
 
 // ── 1. bed bug ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// Room 1 is the price of quotes made before 2026-12-28 (bed-bug-prices-20261228.test.js has the new minimum).
+const ROOM_ONE_BEFORE = { legacyBedBugPrices1228: true };
 const bedBug = (rooms, extra = {}) => priceBedBugTreatment({ footprint: 2000, stories: 1 }, {
-  rooms, method: 'CHEMICAL', severity: 'moderate', prepStatus: 'ready', occupancyType: 'singleFamily', ...extra,
+  rooms, method: 'CHEMICAL', severity: 'moderate', prepStatus: 'ready', occupancyType: 'singleFamily', ...ROOM_ONE_BEFORE, ...extra,
 });
 
 describe('bed bug chemical: each added room adds a flat $349 to the first-room price', () => {

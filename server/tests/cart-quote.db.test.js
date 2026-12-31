@@ -1,6 +1,7 @@
 // The two taps, on the migrated PostgreSQL: the store's own total first, then Buy at exactly that total. Everything is in one
 // transaction that is rolled back; the store is a stand-in and nothing is ever sent.
 const { randomUUID } = require('crypto');
+const { withoutIds } = require('./helpers/without-ids');
 const knex = require('knex');
 
 let mockTrx;
@@ -17,7 +18,7 @@ const { _internals: { adapterKeyFor } } = require('../services/procurement/order
 const { storeSays, answerQuotes } = require('./helpers/cart-two-taps');
 
 jest.setTimeout(60000);
-const ENV = { AUTO_ORDER_MAX_PER_ORDER_CENTS: '35000', AUTO_ORDER_MAX_MONTHLY_CENTS: '40000', GATE_TECH_CART_ORDERS: 'true', GATE_OFFICE_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac' };
+const ENV = { AUTO_ORDER_MAX_PER_ORDER_CENTS: '35000', AUTO_ORDER_MAX_WEEKLY_CENTS: '40000', GATE_TECH_CART_ORDERS: 'true', GATE_OFFICE_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac' };
 const SKIP = !process.env.DATABASE_URL;
 (SKIP ? describe.skip : describe)('price first, then Buy, on PostgreSQL', () => {
   let conn;
@@ -35,7 +36,7 @@ const SKIP = !process.env.DATABASE_URL;
   const two = async () => { const ids = [await put('A-1', 60), await put('B-2', 80)]; await techCart.orderOfficeCart({ requestIds: ids, shownCents: 14000 }); return ids; };
   const shown = async () => { const { lines } = await buildOrderCart(); return (await techCart.readOfficeOrders({ lines })).quotes[siteOne.id] || null; };
   const buy = async (id, totalCents, over = {}) => techCart.buyQuote({ quoteId: (await quoteOf(id)).id, totalCents, adminId: admin, ...over });
-  const fails = (props) => ({ packagedQuantity: true, quoteOrder: jest.fn(async () => { throw Object.assign(new Error('stopped'), props); }) });
+  const fails = (props) => ({ quoteOrder: jest.fn(async () => { throw Object.assign(new Error('stopped'), props); }) });
 
   beforeAll(async () => { conn = knex({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } }); });
   beforeEach(async () => {
@@ -91,7 +92,7 @@ const SKIP = !process.env.DATABASE_URL;
     const ids = await two();
     await put('C-3', 10);
     expect(await shown()).toBeNull();
-    const slow = { packagedQuantity: true, quoteOrder: async () => { await techCart.orderOfficeCart({ requestIds: ids, shownCents: 14000 }); return { totalCents: 15120 }; } };
+    const slow = { quoteOrder: async () => { await techCart.orderOfficeCart({ requestIds: ids, shownCents: 14000 }); return { totalCents: 15120 }; } };
     await answerQuotes(mockTrx, 0, { adapter: slow });
     expect(await quoteOf(ids[0])).toMatchObject({ state: 'asked' }); // tapped again meanwhile: the late answer is not its price
   });
@@ -99,13 +100,13 @@ const SKIP = !process.env.DATABASE_URL;
   test('an item the store does not have is named, and nothing can be bought', async () => {
     const ids = await two();
     await answerQuotes(mockTrx, 0, { adapter: fails({ refuse: 'not_available', vendorSku: 'B-2' }) });
-    expect(await shown()).toMatchObject({ state: 'stopped', why: 'Not in stock', name: 'Synthetic B-2' });
+    expect(await shown()).toMatchObject({ state: 'stopped', why: 'Not in stock', name: 'Synthetic B-2', byHand: true });
     await expect(buy(ids[0], 15120)).rejects.toMatchObject({ code: 'quote_changed' });
   });
 
   test('a product the branch is short of is named before Buy, and can still be bought', async () => {
     const ids = await two();
-    const adapter = { packagedQuantity: true, quoteOrder: async () => ({ totalCents: 15120, inStock: 1, short: ['B-2'] }) };
+    const adapter = { quoteOrder: async () => ({ totalCents: 15120, inStock: 1, short: ['B-2'] }) };
     await answerQuotes(mockTrx, 0, { adapter });
     expect(await shown()).toMatchObject({ state: 'ready', inStock: 1, short: ['Synthetic B-2'] });
     expect(await buy(ids[0], 15120)).toEqual({ state: 'approved' });
@@ -130,6 +131,13 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await quoteOf(ids[0])).toMatchObject({ state: 'stopped', why: 'cart_not_empty' });
   });
 
+  test('the cart is told which stops a new Order fixes, and no others', async () => {
+    const id = await put('A-1', 60);
+    const after = async (why) => { await mockTrx('product_restock_requests').where({ id }).update({ metadata: JSON.stringify({ stop: { why } }) }); return (await shown()).byHand; };
+    for (const why of ['switch_changed', 'dry_run', 'approval_expired', 'cart_changed', 'over_approved']) expect(await after(why)).toBe(false);
+    for (const why of ['by_request', 'sku_not_found', 'no_price', 'over_weekly_cap', 'cart_not_empty', 'card_not_listed', 'payment_prompt', 'never seen']) expect(await after(why)).toBe(true);
+  });
+
   test.each(['GATE_OFFICE_CART_ORDERS', 'GATE_AUTO_ORDER', 'GATE_AUTO_ORDER_SITEONE'])('%s switched off before the Mac came: the store is not opened', async (gate) => {
     const ids = await two();
     delete process.env[gate];
@@ -141,7 +149,7 @@ const SKIP = !process.env.DATABASE_URL;
 
   test('a price check that left something in the store cart gives no Buy: the order would find it there', async () => {
     const ids = await two();
-    await answerQuotes(mockTrx, 0, { adapter: { packagedQuantity: true, quoteOrder: async () => ({ totalCents: 15120, evidence: { cart_left_for_owner: true } }) } });
+    await answerQuotes(mockTrx, 0, { adapter: { quoteOrder: async () => ({ totalCents: 15120, evidence: { cart_left_for_owner: true } }) } });
     expect(await shown()).toMatchObject({ state: 'stopped', why: 'Empty the store cart first' });
     await expect(buy(ids[0], 15120)).rejects.toMatchObject({ code: 'quote_changed' });
   });
@@ -189,12 +197,15 @@ const SKIP = !process.env.DATABASE_URL;
   test('a total over a limit is shown without Buy, and refused when it is tapped anyway', async () => {
     const ids = await two();
     await answerQuotes(mockTrx, 35001);
-    expect(await shown()).toMatchObject({ state: 'blocked', totalCents: 35001, why: 'Over the limit for one order' });
+    expect(await shown()).toMatchObject({ state: 'blocked', totalCents: 35001, why: 'Over the limit for one order', byHand: true });
     await expect(buy(ids[0], 35001)).rejects.toMatchObject({ code: 'over_per_order_cap' });
     process.env.AUTO_ORDER_MAX_PER_ORDER_CENTS = '90000';
     expect(await shown()).toMatchObject({ state: 'ready' });
-    process.env.AUTO_ORDER_MAX_MONTHLY_CENTS = '35000';
-    expect(await shown()).toMatchObject({ state: 'blocked', why: 'Over the limit for this month' });
+    process.env.AUTO_ORDER_MAX_WEEKLY_CENTS = '35000';
+    expect(await shown()).toMatchObject({ state: 'blocked', why: 'Over the limit for this week' });
+    await expect(buy(ids[0], 35001)).rejects.toMatchObject({ code: 'over_weekly_cap' }); // the office cannot buy past it either
+    delete process.env.AUTO_ORDER_MAX_WEEKLY_CENTS;
+    expect(await shown()).toMatchObject({ state: 'blocked', why: 'No spending limit is set' });
   });
 
   test("a technician's Ask is priced for the office, who buys it; the office then sees it on order, and for whom", async () => {
@@ -203,7 +214,7 @@ const SKIP = !process.env.DATABASE_URL;
     await answerQuotes(mockTrx, 6420);
     const { asked, quotes } = await techCart.readOfficeApprovals();
     expect(quotes[asked[0].askKey]).toMatchObject({ state: 'ready', totalCents: 6420 });
-    expect(JSON.stringify(await techCart.readTechCart({ techId: tech }))).not.toMatch(/cents|quote|6420/i);
+    expect(withoutIds(await techCart.readTechCart({ techId: tech }))).not.toMatch(/cents|quote|6420/i);
     delete process.env.GATE_TECH_CART_ORDERS;
     await expect(buy(id, 6420)).rejects.toMatchObject({ code: 'switched_off' });
     process.env.GATE_TECH_CART_ORDERS = 'true';

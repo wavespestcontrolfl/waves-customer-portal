@@ -4,6 +4,10 @@ import { Calculator } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { MARGIN_SAMPLE, MarginCalculator } from "./PricingLogicPage";
 import AdminPriceChangePage from "./AdminPriceChangePage";
+import RealMargins from "./RealMargins";
+import CustomerMargins from "./CustomerMargins";
+import MarginFindings from "./MarginFindings";
+import PriceCheck from "./PriceCheck";
 import RateReviewPage, { useRateReviewAvailable } from "./RateReviewPage";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { getAdminUser } from "../../lib/adminAuth";
@@ -21,12 +25,35 @@ export const PRICING_AREAS = [
   { key: "notices", label: "Notices" },
 ];
 
+const MARGIN_VIEWS = [{ key: "services", label: "Services" }, { key: "customers", label: "Customers" }, { key: "check", label: "Price check" }];
+
 // Links saved before the one-row layout carried ?area=logic or only ?section=.
 // Margins has its own tab; every other old section is now part of Prices.
 function areaFromParams(searchParams) {
   const area = searchParams.get("area");
   if (area && area !== "logic") return area;
   return searchParams.get("section") === "margins" ? "margins" : "prices";
+}
+
+// The second row of Margins, for the header: what the margins are of. Real margins are the owner's alone, so nobody else has it.
+function useMarginViews(shown, searchParams, setSearchParams) {
+  const asked = shown && MARGIN_VIEWS.find(({ key }) => key === searchParams.get("view"));
+  return {
+    secondarySections: shown ? MARGIN_VIEWS : [],
+    secondaryActiveKey: asked ? asked.key : "services",
+    secondaryAriaLabel: "Margins of",
+    onSecondaryChange: (view) => {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.set("view", view);
+      setSearchParams(nextParams);
+    },
+  };
+}
+
+function Margins({ view, isAdmin, sample, onSampleChange, lastPriceRequest }) {
+  if (view === "customers") return <CustomerMargins lastPriceRequest={lastPriceRequest} />;
+  if (view === "check") return <PriceCheck lastPriceRequest={lastPriceRequest} />;
+  return <div className="space-y-5">{isAdmin && <><MarginFindings lastPriceRequest={lastPriceRequest} /><RealMargins lastPriceRequest={lastPriceRequest} /><h2 className="m-0 text-18 font-medium text-ink-primary">Sample home</h2></>}<MarginCalculator sample={sample} onSampleChange={onSampleChange} lastPriceRequest={lastPriceRequest} /></div>;
 }
 
 export default function PricingHubPage() {
@@ -55,9 +82,11 @@ export default function PricingHubPage() {
     document.activeElement?.blur?.();
     const nextParams = new URLSearchParams(searchParams);
     nextParams.delete("section");
+    nextParams.delete("view");
     nextParams.set("area", area);
     setSearchParams(nextParams);
   };
+  const margins = useMarginViews(isAdmin && activeArea === "margins", searchParams, setSearchParams);
 
   // Prices stays behind the other tabs once it was opened. Margins waits for the last price
   // request, so it never shows numbers from before a save.
@@ -68,11 +97,10 @@ export default function PricingHubPage() {
   // Held here so a price can be changed on Prices and checked on the same property.
   const [sample, setSample] = useState(MARGIN_SAMPLE);
   const flaggedService = searchParams.get("service");
-  // A below-floor review prompt from the estimate audit is a warning, so amber; alert
-  // red is for request failures.
-  const flagged = activeArea === "prices" && searchParams.get("focus") === "margin" && <div role="status" className="waves-tint-warn mb-5 rounded-md border px-3 py-2 text-14">Review margin rules{flaggedService ? ` for ${flaggedService.replace(/_/g, " ")}` : ""}. The estimate audit flagged this service below the pricing floor.</div>;
+  // A below-floor review prompt from the estimate audit is a warning: red words, no box.
+  const flagged = activeArea === "prices" && searchParams.get("focus") === "margin" && <div role="status" className="mb-5 text-14 text-alert-fg">Review margin rules{flaggedService ? ` for ${flaggedService.replace(/_/g, " ")}` : ""}. The estimate audit flagged this service below the pricing floor.</div>;
   const pages = {
-    margins: <MarginCalculator sample={sample} onSampleChange={setSample} lastPriceRequest={lastPriceRequest} />,
+    margins: <Margins view={margins.secondaryActiveKey} isAdmin={isAdmin} sample={sample} onSampleChange={setSample} lastPriceRequest={lastPriceRequest} />,
     "rate-review": <RateReviewPage embedded />,
     notices: <AdminPriceChangePage embedded />,
   };
@@ -86,6 +114,7 @@ export default function PricingHubPage() {
           activeKey={activeArea}
           onSectionChange={selectArea}
           ariaLabel="Pricing areas"
+          {...margins}
       />
       {flagged}
       {pricesOpened && <div data-swipe-free className="contents"><PricingLogicPanel open={activeArea === "prices"} lastRequest={lastPriceRequest} /></div>}

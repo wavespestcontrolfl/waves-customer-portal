@@ -1,11 +1,15 @@
 // admin-ui-standard: v1
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { ActionFeedback, Badge, Button, Card } from "../ui";
+import KeptRows from "./KeptRows";
+import useKeptRead from "../../hooks/useKeptRead";
 import AdsGapRulePanel from "./AdsGapRulePanel";
+import AdsLsaAgentPanel from "./AdsLsaAgentPanel";
 import AdsLsaSimulationPanel from "./AdsLsaSimulationPanel";
 import { ChartGrid } from "../dashboard/ChartsTab";
 import { routeFillSlides } from "./route-fill-slides";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const STATUS_META = {
@@ -16,7 +20,7 @@ const STATUS_META = {
   mode_mismatch: { label: "Mode mismatch", tone: "alert" },
   never_ran: { label: "Not run yet", tone: "neutral" },
 };
-const PORTFOLIO_LABELS = { ok: "Under cap", warning_80: "80% warning", tripped: "Cap reached", sync_stale: "Sync stale", awaiting_sync: "Awaiting sync", unavailable: "Unavailable" };
+const PORTFOLIO_LABELS = { ok: "Under cap", warning_80: "80% warning", tripped: "Cap reached", sync_stale: "Sync stale", awaiting_sync: "Awaiting sync", unavailable: "Could not be read" };
 const PORTFOLIO_TONE = { tripped: "alert", sync_stale: "alert", warning_80: "warn", awaiting_sync: "warn", ok: "ok" };
 const ROW_TONE = { alert: "text-alert-fg font-medium", ok: "text-green-700 font-medium", warn: "text-amber-700 font-medium", default: "text-ink-primary" };
 const MODE_LABEL = { base: "Normal", spent: "Spent", stop: "1% stop" };
@@ -128,7 +132,7 @@ function StatusCard({ data }) {
 }
 
 function cpaRowText(cpa) {
-  if (!cpa || cpa.status === "unavailable") return { text: "Unavailable", tone: "default" };
+  if (!cpa || cpa.status === "unavailable") return { text: "Not in the last check", tone: "default" };
   if (cpa.status === "tripped" || cpa.status === "latched") return { text: `Locked (${fmtDollars(cpa.spend)} spent)`, tone: "alert" };
   if (cpa.status === "warning_500") return { text: `Warning (${fmtDollars(cpa.spend)} · 0 wins)`, tone: "warn" };
   return { text: "No recorded warning", tone: "default" };
@@ -150,7 +154,7 @@ function recoveryRowText(hold) {
 function skippedPushMessage(c) {
   const skipped = c.decision?.push?.skipped || c.decision?.pushSkipped;
   if (!skipped) return null;
-  if (skipped === "manual_budget_edit") return "Recovery skipped — manual Google budget edit detected; keeping current budget.";
+  if (skipped === "manual_budget_edit") return "Recovery skipped: manual Google budget edit detected; keeping current budget.";
   return `Budget update skipped (${String(skipped).replace(/_/g, " ")}); no change sent.`;
 }
 
@@ -209,42 +213,20 @@ function RecentChangesCard({ changes }) {
   );
 }
 
-export default function AdsRouteFillTab() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const reqIdRef = useRef(0);
+async function readRouteFill() {
+  const res = await fetch(`${API_BASE}/admin/ads/route-fill`, { headers: authHeaders() });
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body) throw Object.assign(new Error(requestReason(body?.error, res.status)), { status: res.ok ? 502 : res.status });
+  return body;
+}
 
-  const load = useCallback(async () => {
-    const id = ++reqIdRef.current;
-    setLoading(true);
-    setError("");
-    try {
-      const res = await fetch(`${API_BASE}/admin/ads/route-fill`, { headers: authHeaders() });
-      const body = await res.json().catch(() => null);
-      if (reqIdRef.current !== id) return;
-      if (!res.ok || !body) throw new Error(body?.error || `HTTP ${res.status}`);
-      setData(body);
-    } catch (err) {
-      if (reqIdRef.current !== id) return;
-      setError(`Route Fill status did not load: ${err?.message || "request failed"}`);
-      setData(null);
-    } finally {
-      if (reqIdRef.current === id) setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { load(); return () => { reqIdRef.current += 1; }; }, [load]);
-
-  if (loading) return <div className="py-10 text-center text-ui-body text-ink-secondary">Loading Route Fill status...</div>;
-  if (error || !data) return <Card className="p-4"><ActionFeedback error onRetry={load}>{error || "Route Fill status could not load."}</ActionFeedback></Card>;
-
+function RouteFill({ data }) {
   const alerts = [...collectHealthAlerts(data.health, data.gates), ...collectPortfolioAlerts(data.portfolio, data.gates), ...collectCampaignAlerts(data.campaigns)];
   const campaigns = data.campaigns || [];
   const showPerLineCapacity = !data.capacityPool?.sharedPool;
 
   return (
-    <div className="flex flex-col gap-5 pb-8">
+    <div className="flex flex-col gap-5">
       {alerts.length > 0 && (
         <div className="flex flex-col gap-3" role="region" aria-label="Route Fill alerts">
           {alerts.map((item) => (
@@ -255,6 +237,7 @@ export default function AdsRouteFillTab() {
           ))}
         </div>
       )}
+      <AdsLsaAgentPanel agent={data.lsaAgent} />
       <AdsLsaSimulationPanel pool={data.capacityPool} />
       <ChartGrid slides={routeFillSlides(data)} fit />
       <StatusCard data={data} />
@@ -264,7 +247,18 @@ export default function AdsRouteFillTab() {
         </div>
       )}
       <RecentChangesCard changes={data.recentBudgetChanges || []} />
-      <AdsGapRulePanel onHoldChanged={load} />
+    </div>
+  );
+}
+
+const failed = (why, retry) => <Card className="p-4"><ActionFeedback error onRetry={retry}>Route Fill status did not load: {why}</ActionFeedback></Card>;
+
+export default function AdsRouteFillTab() {
+  const read = useKeptRead("ads:route-fill", readRouteFill, { anyWidth: true });
+  return (
+    <div className="flex flex-col gap-5 pb-8">
+      <KeptRows read={read} what="Route Fill status" failed={failed}><RouteFill data={read.value} /></KeptRows>
+      {read.value && !read.error && <AdsGapRulePanel onHoldChanged={read.reread} />}
     </div>
   );
 }

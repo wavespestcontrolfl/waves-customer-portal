@@ -9,12 +9,13 @@ import {
   Badge,
   Button,
   Card,
-  Checkbox,
   Field,
   Input, SearchInput,
   Select,
+  SwitchRow,
   Textarea,
   UiSurface,
+  cn,
 } from "../../components/ui";
 import LawnVisitReview, { createVisitReview, visitReviewPayload } from "../../components/lawn/LawnVisitReview";
 import { formatETDateOnly } from "../../lib/timezone";
@@ -103,6 +104,15 @@ function resizeImage(dataUrl, maxEdge = 1600, quality = 0.85) {
 // Keep them in sync — the API rejects anything outside the closed set.
 // sun_exposure uses 'heavy_shade' (not 'shade') so the value name
 // signals severity to the future plan engine.
+const PRESSURE_HISTORY = [
+  ["known_chinch_history", "Chinch bug history"],
+  ["known_disease_history", "Disease history"],
+  ["known_drought_stress", "Drought stress history"],
+];
+
+// Boxes with a long label or a note take the whole row.
+const WIDE_PROFILE_BOXES = ["track_key", "cultivar", "municipality", "county", "annual_n_budget_target"];
+
 const TURF_PROFILE_OPTIONS = {
   grass_type: [
     "st_augustine",
@@ -171,7 +181,7 @@ function CustomerSearch({ value, onChange, onSecondaryNav }) {
     if (!onSecondaryNav) return undefined;
     onSecondaryNav({
       actions: [
-        { key: "new-assessment", label: "New Assessment", icon: Plus, onClick: () => searchRef.current?.focus() },
+        { key: "new-assessment", label: "Assessment", "aria-label": "New Assessment", icon: Plus, onClick: () => searchRef.current?.focus() },
       ],
     });
     return () => onSecondaryNav(null);
@@ -591,8 +601,8 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
                   className="max-w-full shrink-0"
                   actions={[
                     { key: "assess", label: "Assess", onClick: () => startAssessment(c) },
-                    { key: "profile", label: "Profile", onClick: () => { setSelectedCustomer(c); loadTurfProfile(c.id); } },
-                    { key: "history", label: "History", onClick: () => { setSelectedCustomer(c); loadHistory(c.id); } },
+                    { key: "profile", label: "Profile", variant: "row", onClick: () => { setSelectedCustomer(c); loadTurfProfile(c.id); } },
+                    { key: "history", label: "History", variant: "row", onClick: () => { setSelectedCustomer(c); loadHistory(c.id); } },
                   ]}
                 />
               </Card>
@@ -765,7 +775,7 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
           {/* No visit today (the office's customer list): the confirm route texts
               the customer their lawn report, since no visit text will follow. */}
           {!selectedCustomer.serviceId && (
-            <div role="note" className="waves-tint-warn mb-3 rounded-[10px] border p-3 text-ui-body">
+            <div role="note" className="mb-3 text-ui-body text-alert-fg">
               No visit today: Confirm also texts the customer their lawn report.
             </div>
           )}
@@ -793,7 +803,7 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
         <div>
           {" "}
           <h2 className="mb-3 text-18 font-medium text-zinc-900">
-            {selectedCustomer.firstName} {selectedCustomer.lastName} —
+            {selectedCustomer.firstName} {selectedCustomer.lastName}:
             Assessment History
           </h2>
           {!history?.length ? (
@@ -833,7 +843,7 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
         <div className="mx-auto max-w-[520px]">
           {" "}
           <h2 className="mb-3 text-18 font-medium text-zinc-900">
-            {selectedCustomer.firstName} {selectedCustomer.lastName} — Turf
+            {selectedCustomer.firstName} {selectedCustomer.lastName}: Turf
             Profile
           </h2>
           {profileLoading ? (
@@ -842,6 +852,7 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
             </ActionFeedback>
           ) : (
             <Card className="p-4">
+              <div className="grid grid-cols-2 items-end gap-x-4">
               {/* Selects */}
               {[
                 ["grass_type", "Grass type", TURF_PROFILE_OPTIONS.grass_type],
@@ -856,7 +867,7 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
                   TURF_PROFILE_OPTIONS.irrigation_type,
                 ],
               ].map(([key, label, opts]) => (
-                <Field key={key} label={label} className="mb-3">
+                <Field key={key} label={label} className={cn("mb-3", key === "grass_type" && "col-span-2")}>
                   <Select
                     value={turfProfile[key] || ""}
                     // Reviewing the grass without changing it (Bahia → Bahia
@@ -906,7 +917,7 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
                 <Field
                   key={key}
                   label={label}
-                  className="mb-3"
+                  className={cn("mb-3", WIDE_PROFILE_BOXES.includes(key) && "col-span-2")}
                   help={
                     key === "county"
                       ? "Sets the watering-restriction jurisdiction. After an address change, re-enter it here to confirm it for the new home."
@@ -935,33 +946,25 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
                   />
                 </Field>
               ))}
+              </div>
               {/* Boolean history flags */}
-              <fieldset className="mb-3 mt-2 grid gap-2 border-0 p-0">
+              <fieldset className="mb-3 mt-2 border-0 p-0">
                 <legend className="mb-1 text-ui-body font-medium text-zinc-900">
                   Known pressure history
                 </legend>
-                {[
-                  ["known_chinch_history", "Chinch bug history"],
-                  ["known_disease_history", "Disease history"],
-                  ["known_drought_stress", "Drought stress history"],
-                ].map(([key, label]) => (
-                  <Checkbox
-                    key={key}
-                    label={label}
-                    checked={!!turfProfile[key]}
-                    onChange={(e) => updateProfileField(key, e.target.checked)}
-                  />
+                {PRESSURE_HISTORY.map(([key, label]) => (
+                  <SwitchRow key={key} label={label} checked={turfProfile[key]} onChange={(on) => updateProfileField(key, on)} />
                 ))}
               </fieldset>
               {bermudaRemovalAvailable && (bermudaRemovalEligibleGrass || turfProfile.bermuda_removal === true) && (
                   <div className="mb-3">
-                    <Checkbox
+                    <SwitchRow
                       label="Bermuda removal add-on (April and June spot spray)"
                       checked={turfProfile.bermuda_removal === true}
                       disabled={bermudaRemovalSaving || !turfProfile.id}
                       // Turning it ON is only for St. Augustine and Zoysia; an already-enabled switch on any
                       // other grass stays visible so an admin can turn it OFF (the server allows that).
-                      onChange={(e) => { if (!e.target.checked || bermudaRemovalEligibleGrass) saveBermudaRemoval(e.target.checked); }}
+                      onChange={(on) => { if (!on || bermudaRemovalEligibleGrass) saveBermudaRemoval(on); }}
                     />
                     <div className="mt-1 text-ui-caption text-ink-secondary">
                       {!turfProfile.id

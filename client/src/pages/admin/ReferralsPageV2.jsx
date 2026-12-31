@@ -1,10 +1,16 @@
 // admin-ui-standard: v1
+import MoreMatches from "../../components/admin/MoreMatches";
+import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
+import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Gift } from "lucide-react";
 import ActionSlider from "../../components/admin/ActionSlider";
+import { TierMark } from "../../components/admin/TierShield";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { ActionFeedback, Button, SearchInput, cn, useConfirmDialog } from "../../components/ui";
+import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
+import { readLastList, startLastList } from "../../lib/adminReadCache";
 import { getAdminUser } from "../../lib/adminAuth";
 import { formatPhone } from "../../lib/formatPhone";
 import { formatETDate } from "../../lib/timezone";
@@ -21,6 +27,7 @@ import { useNotice } from "./referrals/useNotice";
 import { useReferralDraft } from "./referrals/useReferralDraft";
 import { useReferralSettings } from "./referrals/useReferralSettings";
 import { useReferralsData } from "./referrals/useReferralsData";
+import { requestReason } from "../../lib/requestReason";
 
 const API = import.meta.env.VITE_API_URL || "/api";
 
@@ -38,7 +45,7 @@ function af(path, opts = {}) {
         .json()
         .catch(() => ({}))
         .then((body) => {
-          throw new Error(body?.error || `HTTP ${r.status}`);
+          throw new Error(requestReason(body?.error, r.status, opts.method));
         });
     }
     return r.json();
@@ -70,7 +77,7 @@ function adminPost(path, body) {
     body: JSON.stringify(body || {}),
   }).then(async (r) => {
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+    if (!r.ok) throw new Error(requestReason(data.error, r.status, "POST"));
     return data;
   });
 }
@@ -129,28 +136,14 @@ const SUGGESTION_HEADINGS = { link: "Owner of the link code", code: "Owner of th
 function InboundReferralCard({ item, step2, onDone, onResult }) {
   const [chosen, setChosen] = useState(null);
   const [search, setSearch] = useState(item.evidence.spokenName || "");
-  const [results, setResults] = useState([]);
   const [busy, setBusy] = useState(false);
   const [dismissing, setDismissing] = useState(false);
   const [error, setError] = useState(""); // why the last search, confirm or removal failed
   const running = useRef(false);
 
-  const searchSeq = useRef(0); // only the newest text's answer shows, never older rows under new text
-  const runSearch = async (q) => {
-    const seq = ++searchSeq.current;
-    setSearch(q);
-    setResults([]);
-    if (q.trim().length < 2) return;
-    try {
-      const r = await af(
-        `/admin/customers?search=${encodeURIComponent(q.trim())}&limit=8`,
-      );
-      if (seq !== searchSeq.current) return;
-      setResults((r.customers || []).filter((c) => c.id !== item.customerId));
-    } catch (e) {
-      if (seq === searchSeq.current) setError(e.message);
-    }
-  };
+  // The customer who came in is not the one who referred them.
+  const found = useCustomerSuggestions(search);
+  const results = found.results.filter((c) => c.id !== item.customerId);
 
   // One request at a time. The card stays busy until the lists are read again, so a confirmed customer cannot be
   // confirmed twice; a refusal shows on the card, with the choice kept for another try.
@@ -200,7 +193,7 @@ function InboundReferralCard({ item, step2, onDone, onResult }) {
         </Link>
         <div className="text-ink-secondary">
           {item.city ? `${item.city} · ` : ""}
-          {`${item.plan.tier} ${fd(item.plan.monthlyRate)}/mo · `}
+          <TierMark tier={item.plan.tier} />{` ${fd(item.plan.monthlyRate)}/mo · `}
           {item.creditsNow ? "plan visit done" : "no completed plan visit yet"}
         </div>
       </div>
@@ -238,8 +231,9 @@ function InboundReferralCard({ item, step2, onDone, onResult }) {
               )}
             </div>
           )}
-          <SearchInput aria-label="Search referrers" value={search} onChange={(e) => runSearch(e.target.value)} />
-          {results.map((c) =>
+          <SearchInput aria-label="Search referrers" value={search} onChange={(e) => setSearch(e.target.value)} />
+          {found.failed && <ActionFeedback error>Customers could not be searched. Change the text to try again.</ActionFeedback>}
+          {renderWithDidYouMean(results, (c) =>
             pickRow({
               customerId: c.id,
               name: `${c.firstName || ""} ${c.lastName || ""}`.trim(),
@@ -247,6 +241,7 @@ function InboundReferralCard({ item, step2, onDone, onResult }) {
               phone: c.phone,
             }),
           )}
+          <MoreMatches {...found.paging} />
           {dismissing ? (
             <div className="space-y-2">
               <div>Remove {firstName} from this list for good?</div>
@@ -270,15 +265,19 @@ function InboundReferralCard({ item, step2, onDone, onResult }) {
 // the mailing address only: the note never names the friend, so the friend is not on this card or in its data.
 // It reads its own list when the Queue opens and shows nothing when no note is owed.
 // One page of the list (200 notes, oldest first). `after` is the nextCursor of the page before; "": the first.
+const ANY_WIDTH = { anyWidth: true };
+const NOTES_KEY = "referrals:notes";
+const lastNotes = () => readLastList(NOTES_KEY, ANY_WIDTH);
 const thankYouNotesPage = (after) => af(`/admin/referrals/thank-you-notes?after=${encodeURIComponent(after)}`);
 
-function ThankYouNotes({ refreshKey, flash }) {
+// onRead: the first page has answered or failed, so nothing more will push the queue under it down.
+function useThankYouNotes({ refreshKey, flash, onRead }) {
   // The card shows exactly one page, as the server last answered it: the rows, the count of every note owed and
   // the position of the next page come from one statement. Nothing is kept from an earlier read and nothing is
   // counted on this side, so two logins working the list cannot leave a written note or an old count on the card
   // past the next read.
   const [after, setAfter] = useState(""); // the position this page starts after; "": the oldest notes
-  const [page, setPage] = useState({ notes: [], total: 0, nextCursor: null });
+  const [page, setPage] = useState(() => lastNotes() || { notes: [], total: 0, nextCursor: null });
   const [failed, setFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [busyId, setBusyId] = useState(null); // the note a mark is being saved for
@@ -289,6 +288,7 @@ function ThankYouNotes({ refreshKey, flash }) {
   useEffect(() => {
     let current = true;
     setLoading(true);
+    const keep = startLastList(NOTES_KEY, ANY_WIDTH);
     thankYouNotesPage(after)
       .then((answer) => {
         if (!current) return;
@@ -300,19 +300,23 @@ function ThankYouNotes({ refreshKey, flash }) {
           setAfter("");
           return;
         }
-        setPage({ notes, total, nextCursor: answer.nextCursor || null });
+        const next = { notes, total, nextCursor: answer.nextCursor || null };
+        setPage(next);
+        if (!after) keep(next);
         setFailed(false);
         setLoading(false);
+        onRead();
       })
       .catch(() => {
         if (!current) return;
         setFailed(true);
         setLoading(false);
+        onRead();
       });
     return () => {
       current = false;
     };
-  }, [after, reloadKey, refreshKey]);
+  }, [after, reloadKey, refreshKey, onRead]);
 
   const goTo = (position) => {
     if (!idle) return;
@@ -337,9 +341,15 @@ function ThankYouNotes({ refreshKey, flash }) {
     setReloadKey((k) => k + 1);
   };
 
+  const retry = () => setReloadKey((k) => k + 1);
+  return { page, after, failed, busyId, idle, goTo, markWritten, retry };
+}
+
+function ThankYouNotes(props) {
+  const { page, after, failed, busyId, idle, goTo, markWritten, retry } = useThankYouNotes(props);
   const { notes, total, nextCursor } = page;
   if (failed) {
-    return <ErrorRow what="thank-you notes to write" onRetry={() => setReloadKey((k) => k + 1)} />;
+    return <ErrorRow what="thank-you notes to write" onRetry={retry} />;
   }
   if (total === 0) return null;
   return (
@@ -379,21 +389,29 @@ function ThankYouNotes({ refreshKey, flash }) {
   );
 }
 
-function QueueTab({ inbound, queue, errors, isAdmin, version, rows, onRetry, flash, onStatus, onReject, onConvert }) {
+function QueueTab({ loading, held, inbound, queue, errors, isAdmin, version, rows, onRetry, flash, onStatus, onReject, onConvert }) {
   // What the last inbound confirm did, shown where its card was until the next confirm or another tab.
   const [result, setResult] = useState(null);
+  // The notes sit between the two lists, so all three are drawn together.
+  const [notesRead, setNotesRead] = useState(() => Boolean(lastNotes()));
+  const onNotesRead = useCallback(() => setNotesRead(true), []);
+  const waiting = loading || !notesRead;
   return <div className="space-y-4">
     {result && <ActionFeedback error={result.error}>{result.text}</ActionFeedback>}
-    {errors.inbound && <ErrorRow what="inbound referrals needing confirmation" onRetry={onRetry} />}
-    {inbound.items.length > 0 && (
-      <Section title={`Needs confirmation (${inbound.items.length})`}>
-        {inbound.items.map((item) => (
-          <InboundReferralCard key={item.customerId} item={item} step2={inbound.step2} onDone={onRetry} onResult={setResult} />
-        ))}
-      </Section>
+    {!waiting && errors.inbound && <ErrorRow what="inbound referrals needing confirmation" onRetry={onRetry} />}
+    {!waiting && inbound.items.length > 0 && (
+      <HoldUntilFresh held={held}>
+        <Section title={`Needs confirmation (${inbound.items.length})`}>
+          {inbound.items.map((item) => (
+            <InboundReferralCard key={item.customerId} item={item} step2={inbound.step2} onDone={onRetry} onResult={setResult} />
+          ))}
+        </Section>
+      </HoldUntilFresh>
     )}
-    <ThankYouNotes refreshKey={version} flash={flash} />
-    <QueueSection queue={queue} failed={errors.queue} isAdmin={isAdmin} rows={rows} onRetry={onRetry} onStatus={onStatus} onReject={onReject} onConvert={onConvert} />
+    <div className="empty:hidden" hidden={waiting}><ThankYouNotes refreshKey={version} flash={flash} onRead={onNotesRead} /></div>
+    {waiting ? <PhoneListLoading>Loading referrals…</PhoneListLoading> : <HoldUntilFresh held={held}>
+      <QueueSection queue={queue} failed={errors.queue} isAdmin={isAdmin} rows={rows} onRetry={onRetry} onStatus={onStatus} onReject={onReject} onConvert={onConvert} />
+    </HoldUntilFresh>}
   </div>;
 }
 
@@ -404,15 +422,15 @@ export default function ReferralsPageV2() {
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = tabFromUrl(searchParams.get("tab"));
   const data = useReferralsData(af);
-  const { stats, promoters, queue, inbound, payouts, loading, load } = data;
+  const { stats, promoters, queue, inbound, payouts, loading, known, load } = data;
   const loadErrors = data.errors;
   const [search, setSearch] = useState("");
   // Promoters tab rows. `promoters` stays the unsearched first page (the
   // Overview's Top promoters reads it); `promoterRows` follows the search box
   // and "Load more".
-  const [promoterRows, setPromoterRows] = useState([]);
+  const [promoterRows, setPromoterRows] = useState(promoters);
   const [promoterPage, setPromoterPage] = useState(1);
-  const [promoterHasMore, setPromoterHasMore] = useState(false);
+  const [promoterHasMore, setPromoterHasMore] = useState(data.promotersMore);
   const [promoterBusy, setPromoterBusy] = useState(false);
   const [promoterError, setPromoterError] = useState(false);
   const [firstPageFailed, setFirstPageFailed] = useState(false);
@@ -425,7 +443,7 @@ export default function ReferralsPageV2() {
   const [convertModal, setConvertModal] = useState(null);
   const [enrollModal, setEnrollModal] = useState(false);
 
-  const { custSearch, setCustSearch, custResults, setCustResults, custReq, resetCustSearch } = useCustomerSearch();
+  const { custSearch, custFound, setCustSearch, resetCustSearch } = useCustomerSearch();
 
   // Dialog + payout request state. A request in flight disables its control;
   // a failure stays inside the dialog (or beside the payout) with the draft kept.
@@ -511,22 +529,9 @@ export default function ReferralsPageV2() {
 
   // Editing the text also drops the convert dialog's picked customer, so the
   // field can never show one name while Convert sends another customer's id.
-  const searchCustomers = async (q) => {
-    const req = ++custReq.current;
+  const searchCustomers = (q) => {
     setCustSearch(q);
-    setCustResults([]);
     setConvertModal((m) => (m?.customerId ? { ...m, customerId: "" } : m));
-    if (q.trim().length < 2) return;
-    try {
-      const r = await af(
-        `/admin/customers?search=${encodeURIComponent(q)}&limit=8`,
-      );
-      if (req !== custReq.current) return;
-      setCustResults(r.customers?.length ? r.customers : "none");
-    } catch {
-      if (req !== custReq.current) return;
-      setCustResults(null); // null = the search failed
-    }
   };
 
   const [confirm, confirmDialog] = useConfirmDialog();
@@ -683,38 +688,27 @@ export default function ReferralsPageV2() {
     tierSelectRef.current?.focus();
   };
 
-  if (loading) {
-    return (
-      <PageFrame>
-        <AdminCommandHeader title="Referrals" icon={Gift} />
-        <ActionFeedback className="py-6">Loading referral program...</ActionFeedback>
-      </PageFrame>
-    );
-  }
+  const queueLabel = loading || loadErrors.queue || loadErrors.inbound ? "Queue" : `Queue (${queue.length + inbound.items.length})`;
+  const header = (
+    <AdminCommandHeader swipe title="Referrals" icon={Gift} activeKey={tab} onSectionChange={openTab} ariaLabel="Referrals section"
+      sections={REFERRALS_TABS.map(({ key, label }) => ({ key, label: key === "queue" ? queueLabel : label }))} />
+  );
 
   // Row controls are off while a row saves and while the lists are being read again.
   const rowState = { busy: rowBusy, locked: rowBusy !== null || data.refreshing, error: rowError };
-  const queueLabel = loadErrors.queue || loadErrors.inbound ? "Queue" : `Queue (${queue.length + inbound.items.length})`;
 
   return (
     <PageFrame>
-      <AdminCommandHeader swipe
-        title="Referrals"
-        icon={Gift}
-        sections={REFERRALS_TABS.map(({ key, label }) => ({ key, label: key === "queue" ? queueLabel : label }))}
-        activeKey={tab}
-        onSectionChange={openTab}
-        ariaLabel="Referrals section"
-      />
+      {header}
       <div className="space-y-4">
         {notice && <ActionFeedback error={notice.error}>{notice.text}</ActionFeedback>}
         {tab === "queue" && <SubmitAction onClick={() => setSubmitOpen(true)} />}
         {{
           dashboard: () => <DashboardTab stats={stats} errors={loadErrors} onRetry={load} />,
-          queue: () => <QueueTab inbound={inbound} queue={queue} errors={loadErrors} isAdmin={isAdmin} version={data.version} rows={rowState} onRetry={load} flash={flash}
+          queue: () => <QueueTab loading={loading} held={!known} inbound={inbound} queue={queue} errors={loadErrors} isAdmin={isAdmin} version={data.version} rows={rowState} onRetry={load} flash={flash}
             onStatus={handleStatusChange} onReject={async (r) => { if (await confirm(...rejectQuestion(r))) handleStatusChange(r.id, "rejected"); }}
             onConvert={(r) => setConvertModal({ id: r.id, name: friendName(r), customerId: "", tier: "", monthlyValue: "" })} />,
-          promoters: () => <PromotersTab rows={promoterRows} search={search} onSearch={setSearch} busy={promoterBusy} error={promoterError}
+          promoters: () => <PromotersTab rows={promoterRows} held={!known && !loading} search={search} onSearch={setSearch} busy={promoterBusy || loading} error={promoterError}
             firstPageError={firstPageFailed} hasMore={promoterHasMore} onReload={load} onEnroll={() => setEnrollModal(true)}
             onRetry={() => fetchPromoters(...promoterLast.current)}
             onMore={() => fetchPromoters(searchSeen.current, promoterPage + 1)}>
@@ -725,11 +719,11 @@ export default function ReferralsPageV2() {
         }[tab]()}
       </div>
       {convertModal && <ConvertDialog draft={convertModal} onDraft={(change) => setConvertModal((m) => ({ ...m, ...change }))}
-        search={custSearch} onSearch={searchCustomers} results={custResults} onPick={pickConvertCustomer} tierRef={tierSelectRef}
+        search={custSearch} onSearch={searchCustomers} found={custFound} onPick={pickConvertCustomer} tierRef={tierSelectRef}
         pending={convertPending} error={convertError} onConvert={handleConvert} onClose={closeConvert} />}
-      {enrollModal && <EnrollDialog search={custSearch} onSearch={searchCustomers} results={custResults} onPick={handleEnroll}
+      {enrollModal && <EnrollDialog search={custSearch} onSearch={searchCustomers} found={custFound} onPick={handleEnroll}
         pending={enrollPending} error={enrollError} onClose={closeEnroll} />}
-      {submitOpen && <SubmitDialog draft={draft} search={custSearch} onSearch={searchCustomers} results={custResults}
+      {submitOpen && <SubmitDialog draft={draft} search={custSearch} onSearch={searchCustomers} found={custFound}
         onPick={(c) => { draft.pick(c); resetCustSearch(); }}
         submitting={submitting} error={submitError} onSubmit={handleSubmitRef} onClose={closeSubmit} />}
       {confirmDialog}

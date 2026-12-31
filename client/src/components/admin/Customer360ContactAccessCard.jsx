@@ -2,7 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { adminFetch } from '../../utils/admin-fetch';
 import { formatPhone } from '../../lib/formatPhone';
-import { ActionFeedback, Badge, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Input } from '../ui';
+import { ActionFeedback, Badge, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Input, Switch, SwitchRow } from '../ui';
 
 const ACCESS_LABELS = {
   none: 'No login',
@@ -31,7 +31,7 @@ function contactSubline(contact) {
     return 'Full portal access active';
   }
   if (!contact.phoneKey) return 'Phone number required for app login';
-  if (!contact.eligibleForFullAccess) return 'Visit alerts only (tenant or managed-property slot)';
+  if (!contact.eligibleForFullAccess) return 'No full access (tenant or managed-property slot)';
   return contact.accessLevel === 'view_only' ? 'Can view visits and service reports' : 'Cannot sign into the app';
 }
 
@@ -77,7 +77,7 @@ function ContactAccessRow({ contact, onEdit }) {
           )}
           <div className="text-14 text-ink-secondary mt-1">{contactSubline(contact)}</div>
         </div>
-        {contact.phoneKey && (
+        {onEdit && contact.phoneKey && (
           <Button
             variant="primary"
             className="w-full sm:w-auto sm:self-start shrink-0"
@@ -95,23 +95,18 @@ function ContactAccessRow({ contact, onEdit }) {
 function VerificationFields({ verificationMethod, note, saving, onMethodChange, onNoteChange }) {
   return (
     <>
-      <fieldset className="border-0 p-0 m-0 space-y-2">
+      <fieldset className="border-0 p-0 m-0">
         <legend className="p-0 text-14 font-medium text-zinc-900 mb-2">
           Primary holder verification
         </legend>
         {VERIFICATION_CHOICES.map((opt) => (
-          <label key={opt.value} className="flex items-center gap-3 text-14 text-zinc-900 cursor-pointer">
-            <input
-              type="radio"
-              name="contact-verification-method"
-              value={opt.value}
-              checked={verificationMethod === opt.value}
-              disabled={saving}
-              onChange={() => onMethodChange(opt.value)}
-              className="h-4 w-4 accent-[color:var(--waves-ocean)]"
-            />
-            <span>{opt.label}</span>
-          </label>
+          <SwitchRow
+            key={opt.value}
+            label={opt.label}
+            checked={verificationMethod === opt.value}
+            disabled={saving}
+            onChange={(on) => onMethodChange(on ? opt.value : '')}
+          />
         ))}
       </fieldset>
       <label className="block">
@@ -155,23 +150,16 @@ function ContactAccessDialog({
                 return (
                   <label
                     key={choice.value}
-                    className={`flex items-start gap-3 p-3 rounded-sm border-hairline ${
+                    className={`flex items-center justify-between gap-3 p-3 rounded-sm border-hairline ${
                       nextLevel === choice.value ? 'border-[color:var(--waves-ocean)] bg-[color:var(--waves-ice)]' : 'border-zinc-200 bg-white'
                     } ${disabledChoice ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
                   >
-                    <input
-                      type="radio"
-                      name="contact-access-level"
-                      value={choice.value}
-                      checked={nextLevel === choice.value}
-                      disabled={disabledChoice}
-                      onChange={() => onLevelChange(choice.value)}
-                      className="mt-1 h-4 w-4 accent-[color:var(--waves-ocean)]"
-                    />
                     <span className="min-w-0">
                       <span className="block text-14 font-medium text-zinc-900">{choice.title}</span>
                       <span className="block text-14 text-ink-secondary">{choice.desc}</span>
                     </span>
+                    {/* A contact always has one level, so only turning one on does something. */}
+                    <Switch aria-label={choice.title} checked={nextLevel === choice.value} disabled={disabledChoice} onChange={() => onLevelChange(choice.value)} />
                   </label>
                 );
               })}
@@ -202,7 +190,7 @@ function ContactAccessDialog({
   );
 }
 
-function useContactAccessList(customerId, isAdmin, refreshKey) {
+function useContactAccessList(customerId, refreshKey) {
   const [enabled, setEnabled] = useState(false);
   const [contacts, setContacts] = useState([]);
   const [loadErr, setLoadErr] = useState('');
@@ -211,7 +199,7 @@ function useContactAccessList(customerId, isAdmin, refreshKey) {
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (!isAdmin || !customerId) return;
+    if (!customerId) return;
     const seq = ++seqRef.current;
     setEnabled(false);
     setContacts([]);
@@ -229,7 +217,7 @@ function useContactAccessList(customerId, isAdmin, refreshKey) {
         setContacts([]);
         setLoadErr(e?.message || 'Could not load contact app access');
       });
-  }, [customerId, isAdmin, refreshKey, attempt]);
+  }, [customerId, refreshKey, attempt]);
 
   return { enabled, contacts, setContacts, loadErr, retryLoad: () => setAttempt((n) => n + 1), statusNotice, setStatusNotice, seqRef };
 }
@@ -238,8 +226,9 @@ function saveErrorMessage(err) {
   return err?.body?.error || err?.message || 'Could not update app access.';
 }
 
+// A technician reads who may sign in; only the office changes it (owner 2026-12-18).
 export default function Customer360ContactAccessCard({ customerId, isAdmin, refreshKey }) {
-  const { enabled, contacts, setContacts, loadErr, retryLoad, statusNotice, setStatusNotice, seqRef } = useContactAccessList(customerId, isAdmin, refreshKey);
+  const { enabled, contacts, setContacts, loadErr, retryLoad, statusNotice, setStatusNotice, seqRef } = useContactAccessList(customerId, refreshKey);
   const [editing, setEditing] = useState(null);
   const [nextLevel, setNextLevel] = useState('view_only');
   const [verificationMethod, setVerificationMethod] = useState('');
@@ -247,7 +236,7 @@ export default function Customer360ContactAccessCard({ customerId, isAdmin, refr
   const [saving, setSaving] = useState(false);
   const [modalErr, setModalErr] = useState('');
 
-  if (!isAdmin || (!enabled && !loadErr) || (enabled && !contacts.length && !loadErr)) return null;
+  if ((!enabled && !loadErr) || (enabled && !contacts.length && !loadErr)) return null;
 
   const closeModal = () => { if (!saving) { setEditing(null); setModalErr(''); } };
   const openEditor = (contact) => {
@@ -288,13 +277,14 @@ export default function Customer360ContactAccessCard({ customerId, isAdmin, refr
       <div className="text-16 font-semibold mb-2">
         App access (on-location contacts)
       </div>
+      {!isAdmin && <div className="text-14 text-ink-secondary mb-2">The office gives and removes app access.</div>}
       {loadErr && <ActionFeedback error onRetry={retryLoad}>{loadErr}</ActionFeedback>}
       {statusNotice && <div role="status" className="text-14 text-zinc-900 mb-2">{statusNotice}</div>}
       {contacts.map((contact) => (
         <ContactAccessRow
           key={`${contact.slot}-${contact.phoneKey || contact.email || contact.name}`}
           contact={contact}
-          onEdit={openEditor}
+          onEdit={isAdmin ? openEditor : null}
         />
       ))}
       <ContactAccessDialog

@@ -11,8 +11,8 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 
-vi.mock("./ContentCalendar", () => ({ default: () => <div>Calendar</div> }));
 vi.mock("./AutonomousContentReviewPage", () => ({
   default: () => <div>Autopilot</div>,
 }));
@@ -77,6 +77,7 @@ function openEditor(post) {
 }
 
 beforeEach(() => {
+  _resetAdminReadCacheForTests();
   localStorage.setItem("waves_admin_token", "synthetic-token");
   routes = {};
   stubFetch();
@@ -592,12 +593,15 @@ describe("Posts list (BLOG-08, BLOG-12)", () => {
     const search = screen.getByRole("searchbox", { name: "Search posts" });
     search.focus();
     fireEvent.change(search, { target: { value: "t" } });
-    await screen.findByText("Loading posts...");
+    // The rows of the search before stay in place, locked, until this one has answered.
+    expect(screen.getByText("Synthetic termite guide").closest("[data-held]")).not.toBeNull();
     expect(screen.getByRole("searchbox", { name: "Search posts" })).toBe(search);
     expect(document.activeElement).toBe(search);
     fireEvent.change(search, { target: { value: "termite" } });
     expect(search).toHaveValue("termite");
     await act(async () => release());
+    expect(await screen.findByText("No posts found")).toBeInTheDocument();
+    expect(screen.queryByText("Synthetic termite guide")).toBeNull();
   });
 
   it("each post is a button with its title, town and day: no topic, keyword, word count or score", async () => {

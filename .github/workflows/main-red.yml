@@ -30,7 +30,7 @@ jobs:
           if [ -z "$TOKEN" ]; then echo "::warning::CLAUDE_MAIN_RED_TOKEN is not set, so no alert was sent."; exit 0; fi
           # No retry: a call that timed out may still have arrived, and would alert twice.
           curl --fail-with-body -sS -m 60 -X POST \
-            https://api.anthropic.com/v1/claude_code/routines/trig_01T2B88aubxoEveiR2ie532E/fire \
+            https://api.anthropic.com/v1/claude_code/routines/trig_0153FTUSJeKMxZ3z8BAXbDsK/fire \
             -H "Authorization: Bearer $TOKEN" \
             -H 'anthropic-version: 2023-06-01' \
             -H 'anthropic-beta: experimental-cc-routine-2026-04-01' \

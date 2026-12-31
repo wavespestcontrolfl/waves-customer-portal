@@ -134,5 +134,5 @@ test('the scheduler runs under the cron lock, hourly 7:40-18:40 ET and logs only
   expect(block).toContain("runExclusive('bid-desk-charlotte'");
   expect(block).toContain('runCharlotteDates');
   expect(block).toContain('safeError(err)');
-  expect(block).toContain("recordJobEnd('bid-desk-charlotte'");
+  expect(block).toMatch(/reason !== 'lease_held'[\s\S]*throw error;/);
 });

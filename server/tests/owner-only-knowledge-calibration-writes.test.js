@@ -4,7 +4,6 @@
 jest.mock('../models/db', () => jest.fn(() => { throw new Error('no db in this test'); }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/knowledge-base', () => new Proxy({}, { get: () => jest.fn(async () => ({})) }));
-jest.mock('../services/knowledge/wiki-compiler', () => new Proxy({}, { get: () => jest.fn(async () => ({})) }));
 jest.mock('../services/knowledge/wiki-qa', () => ({ query: jest.fn(async () => ({ answer: 'fixture answer' })) }));
 jest.mock('../services/knowledge/knowledge-gaps-weekly', () => ({ withoutSavedGaps: jest.fn((rows) => rows) }));
 jest.mock('../services/knowledge/wiki-linter', () => ({}));

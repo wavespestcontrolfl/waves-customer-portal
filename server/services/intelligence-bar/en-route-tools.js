@@ -26,7 +26,8 @@ const EN_ROUTE_TOOLS = [
 Find the visit first and pass its appointment_id. If the customer has more than one visit today, ask which. Never pick one.
 Effects: the visit shows En route on the board and the customer's tracker, and other visits at the same stop move with it.
 Refused: a visit on another day, one already en route, on site or finished, one on hold, and one waiting on an address check.
-Use for: "mark Dana en route", "Jose is heading to the Smith house", "tell her he's on the way".`,
+When the operator says that THEY are on the way ("I'm on my way to Dana", "heading to my next stop"), look up their own route first. Their next stop is the next visit of today that is not on site or finished.
+Use for: "I'm on my way to the Smiths", "mark Dana en route", "Jose is heading to the Smith house", "tell her he's on the way".`,
     input_schema: {
       type: 'object',
       properties: { appointment_id: { type: 'string', format: 'uuid', description: "The visit's id, from a schedule lookup" } },
@@ -38,6 +39,7 @@ Use for: "mark Dana en route", "Jose is heading to the Smith house", "tell her h
 
 const refusal = (error, code, extra = {}) => ({ error, code, ...extra });
 const nameOf = (row) => [row.first_name, row.last_name].filter(Boolean).join(' ') || 'the customer';
+const streetOf = (row) => row.service_address_line1 || row.address_line1 || null;
 const OPEN_STATUSES = ['pending', 'confirmed', 'rescheduled'];
 
 function loadVisit(id) {
@@ -45,7 +47,7 @@ function loadVisit(id) {
     .leftJoin('customers as c', 's.customer_id', 'c.id')
     .leftJoin('technicians as t', 's.technician_id', 't.id')
     .first('s.id', 's.customer_id', 's.property_id', 's.technician_id', 's.visit_id', 's.status', 's.track_state', 's.scheduled_date', 's.window_start',
-      's.service_type', 's.track_sms_sent_at', 'c.first_name', 'c.last_name', 't.name as tech_name');
+      's.service_type', 's.track_sms_sent_at', 's.service_address_line1', 'c.address_line1', 'c.first_name', 'c.last_name', 't.name as tech_name');
 }
 
 async function visitRefusal(visit) {
@@ -74,10 +76,10 @@ async function messageSetting(visit) {
   return reminders.apptChannel(channels?.en_route_channel) === 'sms' ? 'off' : 'on';
 }
 
-// The other open visits grouped with this one, and whether the page moves each along (visit-groups.js fanOutLiveTransition):
+// The other open visits linked with this one at the same home (same-driveway-siblings.js), or grouped with it, and whether the page moves each along (visit-groups.js fanOutLiveTransition):
 // same technician and place, and not a booking still waiting for the office's approval.
 async function sameStop(visit) {
-  if (!visit.visit_id) return [];
+  if (!visit.visit_id) return require('../same-driveway-siblings').linkedEnRouteSiblings(db, visit);
   const { isPendingOutboundReviewBooking } = require('../call-booking-source-actions');
   const rows = await db('scheduled_services').where({ visit_id: visit.visit_id }).whereNot('id', visit.id).whereIn('status', OPEN_STATUSES).orderBy('id')
     .select('id', 'service_type', 'status', 'source_action', 'customer_confirmed', 'technician_id', 'customer_id', 'property_id', 'scheduled_date');
@@ -114,6 +116,7 @@ async function buildPlan(input) {
     appointment_id: visit.id,
     customer_name: nameOf(visit),
     service: visit.service_type,
+    street: streetOf(visit),
     technician: visit.tech_name || null,
     starts: visit.window_start ? String(visit.window_start).slice(0, 5) : null,
     message,
@@ -121,7 +124,7 @@ async function buildPlan(input) {
     stays_behind: stop.filter((row) => !row.moves).map((row) => row.service),
     still_on_site: open?.customer || null,
     app_intro_email: intro,
-    _version: { id: visit.id, customer: visit.customer_id, technician: visit.technician_id || null, visit: visit.visit_id || null, status: visit.status, day: dateOnlyString(visit.scheduled_date), start: visit.window_start || null, service: visit.service_type, message, stop: stop.map((row) => [row.id, row.moves]), open: open?.id || null, intro },
+    _version: { id: visit.id, customer: visit.customer_id, technician: visit.technician_id || null, visit: visit.visit_id || null, status: visit.status, day: dateOnlyString(visit.scheduled_date), start: visit.window_start || null, service: visit.service_type, street: streetOf(visit), message, stop: stop.map((row) => [row.id, row.moves]), open: open?.id || null, intro },
     note: 'PREVIEW ONLY: nothing was changed and nothing was sent.',
   };
 }
@@ -146,9 +149,30 @@ function cardLines(preview) {
   return lines.filter(([, text]) => text).map(([kind, text]) => ({ kind, text }));
 }
 
+const MESSAGE_ALOUD = {
+  on: (p) => `${p.customer_name} is told now that ${p.technician || 'their Waves technician'} is on the way.`,
+  off: (p) => `${p.customer_name} has these messages turned off and is not told.`,
+  already_sent: (p) => `${p.customer_name} was told today already and is not told again.`,
+};
+
+/** The whole card for the ear, before two presses on the glasses confirm it (owner "Yes." 2026-12-28, "Don't have it
+ * switched off."). Who and which street come first: a wrong one is a message to the wrong home. */
+function cardAloud(preview) {
+  return [`On the way to ${[preview.customer_name, preview.street].filter(Boolean).join(', ')}, ${preview.service || 'visit'}.`,
+    MESSAGE_ALOUD[preview.message](preview),
+    preview.app_intro_email && 'They may also get the email about the app.',
+    !preview.technician && 'No technician is on this visit.',
+    preview.also_at_this_stop.length > 0 && `Also for ${preview.also_at_this_stop.join(' and ')}.`,
+    preview.stays_behind.length > 0 && `Not for ${preview.stays_behind.join(' and ')}.`,
+    preview.still_on_site && `${preview.still_on_site} is still marked on site.`,
+    'Press twice to confirm.'].filter(Boolean).join(' ');
+}
+
+const movingIds = (plan) => plan._version.stop.filter(([, moves]) => moves).map(([id]) => id);
+
 // The visits the card said would move along but that did not.
 async function leftBehind(plan) {
-  const ids = plan._version.stop.filter(([, moves]) => moves).map(([id]) => id);
+  const ids = movingIds(plan);
   if (!ids.length) return [];
   const rows = await db('scheduled_services').whereIn('id', ids).orderBy('id').select('id', 'service_type', 'status');
   return rows.filter((row) => row.status !== 'en_route').map((row) => row.service_type);
@@ -172,7 +196,9 @@ async function readBack(plan, messageOutcome) {
   const message = messageResult(plan, visit, messageOutcome);
   const behind = await leftBehind(plan);
   const warning = [message.warning && `Marked En route, but: ${message.warning}`, behind.length > 0 && `Not moved with it: ${behind.join(', ')}.`].filter(Boolean).join(' ');
-  return { success: true, appointment_id: visit.id, customer_name: plan.customer_name, ...message, ...(warning ? { warning } : {}) };
+  // `said` and `aloud` are for the glasses (glasses-commands.js confirm): `aloud` = it went through, but he has to look.
+  return { success: true, appointment_id: visit.id, customer_name: plan.customer_name, ...message, ...(warning ? { warning, aloud: warning }
+    : { said: message.message_sent ? `Done. ${plan.customer_name} was told.` : 'Done. No message went out.' }) };
 }
 
 // The approved visit by column, which the handler compares again under the visit's row lock (admin-schedule.js lockApprovedVisit).
@@ -188,7 +214,7 @@ async function commit(input, actionContext) {
   }
   let messageOutcome = null;
   try {
-    const result = await require('../../routes/admin-schedule').markEnRouteFromBar({ visitId: plan.appointment_id, actor: actionContext.technicianId || null, approved: approvedVisit(plan._version) });
+    const result = await require('../../routes/admin-schedule').markEnRouteFromBar({ visitId: plan.appointment_id, actor: actionContext.technicianId || null, approved: approvedVisit(plan._version), approvedSiblingIds: movingIds(plan) });
     if (result.status !== 200) return { failed: true, code: 'not_marked', error: `Nothing was changed: ${result.json?.error || 'the visit could not be marked En route'}` };
     messageOutcome = result.messageOutcome;
   } catch (err) {
@@ -212,4 +238,4 @@ async function executeEnRouteTool(toolName, input = {}, actionContext = {}) {
   }
 }
 
-module.exports = { EN_ROUTE_TOOLS, executeEnRouteTool, cardLines };
+module.exports = { EN_ROUTE_TOOLS, executeEnRouteTool, cardLines, cardAloud };

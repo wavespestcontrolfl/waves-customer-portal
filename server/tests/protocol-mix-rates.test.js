@@ -5,7 +5,7 @@
 // the close-out (lineMeta.labelRatePerGallon / tankRatePerGallon).
 const protocols = require('../config/protocols.json');
 
-const SPRAYERS = new Set(['bg_1_gal', 'mist_blower_3_7_gal', 'flowzone_4_gal', 'rig_100_gal']);
+const SPRAYERS = new Set(['bg_1_gal', 'mist_blower_3_7_gal', 'flowzone_4_gal', 'rig_100_gal', 'tank_110_2']);
 const UNITS = new Set(['fl oz', 'g', 'oz']);
 
 function cards() {
@@ -83,6 +83,12 @@ describe('protocol card mix rates', () => {
     // Termite trenching is never weaker than 0.06% (0.8 fl oz per gal).
     expect(row('termite', 3, 'Termidor SC').perGallon.amount).toBe(0.8);
     expect(row('termite', 3, 'Taurus SC').perGallon.amount).toBe(0.8);
+    // Pre-slab soil goes out of Tank #2 with the Udor, a coarse tip and under 25 psi (owner 2026-12-27; both labels); trenching does not change.
+    for (const product of ['Termidor SC', 'Taurus SC']) {
+      expect(row('termite', 7, product).sprayers).toEqual(['tank_110_2']);
+      expect(row('termite', 3, product).sprayers).toEqual(['flowzone_4_gal', 'tank_110_2']);
+    }
+    expect(protocols.termite.visits.find((v) => v.visit === 7).notes).toMatch(/^Spray the soil with the Udor on Tank #2: coarse tip, under 25 PSI at the nozzle/);
     // Every mosquito spray goes out of the Invatech, never the FlowZone (owner 2026-12-26).
     // Antapex and Gentrol never go in the 4 gal FlowZone, nor what shares their tank (owner 2026-12-26).
     const inside = Object.values(protocols).flatMap((program) => program?.visits || []).flatMap((visit) => visit.mixRates || []).filter((mix) => /antapex|gentrol/i.test(mix.product));
@@ -98,6 +104,12 @@ describe('protocol card mix rates', () => {
     expect(palmRows).toHaveLength(6);
     expect(palmRows.every((r) => !r.perGallon && /assessment-only reference/i.test(r.dose))).toBe(true);
     expect(row('palm_injection', 2, 'Arborjet Arbor OTC Fungicide 5 oz').limit).toMatch(/non-food palms only/i);
+    // Owner 2026-12-28: no Arbor-OTC on coconut palms until the office confirms the label. No line may list coconut as one of its palms.
+    const coconut = 'No Arbor-OTC on coconut palms until the office confirms the label.';
+    for (const visit of [2, 4]) expect(row('palm_injection', visit, 'Arborjet Arbor OTC Fungicide 5 oz').limit).toContain(coconut);
+    const mainService = protocols.palm_injection.notes.find((line) => line.startsWith('Main service: Arbor-OTC'));
+    expect(mainService).toContain(coconut);
+    expect(mainService.replace(coconut, '')).not.toMatch(/coconut/i);
   });
 
   // Owner 2026-12-26: the label (EPA 100-1483) starts cockroaches at 2.3 lb on the Mole Cricket Bait version and 1.15 lb on the

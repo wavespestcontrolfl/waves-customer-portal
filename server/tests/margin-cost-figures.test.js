@@ -107,7 +107,7 @@ describe('lawn', () => {
 
   test('high pressure and poor condition add no callback cost to the reported margin', () => {
     const [easy, hard] = [EASY, HARD].map((property) => priceLawnCare(property, LAWN));
-    expect(hard.costs.annualCallbackReserve).toBe(18); // $2 a visit
+    expect(hard.costs.annualCallbackReserve).toBe(0); // no return allowance (owner 2026-12-28)
     expect(hard.costs).toEqual(easy.costs);
     expect(hard.margin).toBe(easy.margin);
   });

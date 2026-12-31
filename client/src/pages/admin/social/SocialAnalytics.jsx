@@ -1,14 +1,15 @@
 // admin-ui-standard: v1
-import React, { useCallback, useEffect, useState } from "react";
+import React from "react";
 import { SourceLabel } from "../../../components/admin/brandMarks";
 import { BarRow, CHART_BAR } from "../../../components/dashboard/chartPrimitives";
 import SmoothLine from "../../../components/dashboard/SmoothLine";
 import { BarRows, Exhibit, TONE } from "../../../components/dashboard/exhibits";
-import YouTubeShortsCard from "../../../components/social/YouTubeShortsCard";
 import { ActionFeedback, UiSurface } from "../../../components/ui";
 import { MIN_BASE } from "../../../lib/chartHeadlines";
 import { socialHeadline, weeklyPostsHeadline } from "../../../lib/teamHeadlines";
 import { formatETDate, formatETDateOnly } from "../../../lib/timezone";
+import KeptRows from "../../../components/admin/KeptRows";
+import useKeptRead from "../../../hooks/useKeptRead";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { platformLabel } from "./labels";
 
@@ -81,7 +82,7 @@ function WeeklyPosts({ weeks }) {
   const places = CHANNELS.map((channel) => ({ label: platformLabel(channel), posts: weeks.reduce((sum, { platforms }) => sum + (platforms[channel] || 0), 0) }));
   return (
     <Exhibit headline={weeklyPostsHeadline({ places, total: weeks.reduce((sum, { posts }) => sum + posts, 0), since: weekLabel(weeks[0].week) })}>
-      <SmoothLine points={weeks.map(({ week, posts }) => ({ key: week, name: `Week of ${weekLabel(week)}`, label: weekLabel(week), value: posts, text: String(posts), spoken: counted(posts, "post") }))} />
+      <SmoothLine unfinished points={weeks.map(({ week, posts }) => ({ key: week, name: `Week of ${weekLabel(week)}`, label: weekLabel(week), value: posts, text: String(posts), spoken: counted(posts, "post") }))} />
       <ul className={`${LIST} mt-4`}>
         {CHANNELS.map((channel) => <ChannelWeeks key={channel} channel={channel} weeks={weeks} />)}
       </ul>
@@ -100,9 +101,10 @@ function reactions({ likes, comments, shares }) {
 // The weights are the server's (social-engagement.js, scoreCounts).
 function PostRanking({ posts, measured }) {
   const ranked = measured > 0;
+  const top = ranked && posts[0].engagement?.score > 0 && reactions(posts[0].engagement);
   const best = Math.max(1, ...posts.map(({ engagement }) => engagement?.score || 0));
   return (
-    <Exhibit headline={ranked ? { say: "Top posts", sub: "Scored on likes, comments and shares" } : { say: "Recent posts", sub: "No likes or comments counted yet" }}>
+    <Exhibit headline={ranked ? { say: top ? `The top post got ${top}` : "Top posts", sub: "Posts scored on likes, comments and shares" } : { say: "Recent posts", sub: "No likes or comments counted yet" }}>
       <ul className={LIST}>
         {posts.map(({ id, title, publishedAt, engagement }) => {
           const label = title || "Untitled";
@@ -133,25 +135,21 @@ function Charts({ data }) {
       {Object.keys(byPlatform).length > 0 && <PlatformResults byPlatform={byPlatform} />}
       {weeklyPosts.length > 0 && <WeeklyPosts weeks={weeklyPosts} />}
       {topPosts.length > 0 && <PostRanking posts={topPosts} measured={summary.engagementSyncedPosts || 0} />}
-      <YouTubeShortsCard />
     </>
   );
 }
 
-export default function SocialAnalytics() {
-  const [{ data, loading, error }, setState] = useState({ loading: true });
-  const load = useCallback(() => {
-    setState({ loading: true });
-    adminFetch("/admin/social-media/analytics")
-      .then((result) => setState({ data: result }))
-      .catch((failure) => setState({ error: failure.message || "request failed" }));
-  }, []);
-  useEffect(() => {
-    load();
-  }, [load]);
+const ANY_WIDTH = { anyWidth: true };
+const readAnalytics = () => adminFetch("/admin/social-media/analytics");
 
-  if (loading) return <p role="status" className="m-0 py-8 text-center text-14 text-ink-secondary">Loading analytics...</p>;
-  if (error) return <ActionFeedback error onRetry={load}>Analytics unavailable: {error}</ActionFeedback>;
-  if (!data) return <p className="m-0 py-8 text-center text-14 text-ink-secondary">No analytics data yet</p>;
-  return <UiSurface className="grid grid-cols-1 gap-4"><Charts data={data} /></UiSurface>;
+export default function SocialAnalytics() {
+  const read = useKeptRead("social:analytics", readAnalytics, ANY_WIDTH);
+  const failed = (why, retry) => <ActionFeedback error onRetry={retry}>Analytics unavailable: {why || "request failed"}</ActionFeedback>;
+  return (
+    <KeptRows read={read} what="analytics" failed={failed}>
+      {read.value
+        ? <UiSurface className="grid grid-cols-1 gap-4"><Charts data={read.value} /></UiSurface>
+        : <p className="m-0 py-8 text-center text-14 text-ink-secondary">No analytics data yet</p>}
+    </KeptRows>
+  );
 }

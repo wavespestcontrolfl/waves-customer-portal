@@ -6,6 +6,9 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SettingsPage from "./SettingsPage";
 import { trackAdminPageView } from "../../lib/adminUsage";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+afterEach(_resetAdminReadCacheForTests);
 
 vi.mock("../../hooks/useIsMobile", () => ({ default: () => true }));
 vi.mock("../../lib/adminUsage", () => ({ trackAdminPageView: vi.fn() }));
@@ -50,6 +53,8 @@ beforeEach(() => {
         }],
       });
     }
+    if (path === "/admin/claude-access") return response({ on: true, changes: true, keys: [], areas: [] });
+    if (path === "/admin/glasses/passes") return response({ phones: [] });
     if (path === "/admin/gbp/locations") return response({ locations: [] });
     if (path === "/admin/settings/linkedin/status") return response({ configured: false });
     if (path === "/admin/schedule/blackout-dates") return response({ blackouts: [], weeklyDaysOff: [0], holidays: [] });

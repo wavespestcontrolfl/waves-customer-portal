@@ -6,6 +6,7 @@ const { auditServiceCatalogChange, auditServicePackageChange } = require('./audi
 const { closeoutRulesInForce, inferCloseoutDefaults } = require('./service-closeout-requirements');
 const { refreshCatalogNames } = require('./service-catalog-names');
 const { assertCurrentCopy, nextVersion, recordChanged } = require('../utils/record-version');
+const { addETDays, etDateString } = require('../utils/datetime-et');
 const { cleanSearchInput } = require('../../shared/search-query.cjs');
 const { filterAndRankServices } = require('../../shared/service-search.cjs');
 const logger = require('./logger');
@@ -525,6 +526,25 @@ function recurrenceWords(recurrence) {
 // (an add-on with no pattern rides the parent's) — so a legacy
 // "Quarterly Trees & Shrubs" or "Tree & Shrub Care" booked quarterly still
 // grandfathers its customer. Rows are per customer, so matching runs in JS.
+// A German roach cleanout is one job over several visits, not a plan: whoever already has one on the books or done in the
+// last six months still gets the rest of its visits (sold before it became Cockroach Treatment, or a restaurant's).
+async function holdsGermanRoachCleanout(customerId, retiredRows) {
+  const row = retiredRows.find((one) => one.service_key === 'german_roach');
+  if (!row) return false;
+  const { retiredSaleKeyForLabel } = require('./pricing-engine/retired-sale-catalog');
+  const visits = () => db('scheduled_services as v').where('v.customer_id', customerId)
+    .whereNotIn('v.status', ['cancelled', 'no_show'])
+    .where('v.scheduled_date', '>=', etDateString(addETDays(new Date(), -180)));
+  const lines = [
+    ...await visits().select('v.service_id', 'v.service_key_snapshot', 'v.service_type as label'),
+    ...await visits().join('scheduled_service_addons as a', 'a.scheduled_service_id', 'v.id')
+      .select('a.service_id', 'a.service_key_snapshot', 'a.service_name as label'),
+  ];
+  // One booked by typing its name has no catalog row or key.
+  return lines.some((line) => line.service_id === row.id || line.service_key_snapshot === 'german_roach'
+    || retiredSaleKeyForLabel(line.label) === 'german_roach');
+}
+
 async function retiredSaleKeysHeldBy(customerId, retiredRows = null) {
   if (!customerId || !UUID_RE.test(String(customerId))) return new Set();
   const { retiredSaleServiceKeys, retiredSaleKeyForLabel, labelMayNameRetiredSale } = require('./pricing-engine/retired-sale-catalog');
@@ -575,7 +595,9 @@ async function retiredSaleKeysHeldBy(customerId, retiredRows = null) {
     }
     return null;
   };
-  return new Set((Array.isArray(rows) ? rows : []).map(keyOf).filter(Boolean));
+  const held = new Set((Array.isArray(rows) ? rows : []).map(keyOf).filter(Boolean));
+  if (await holdsGermanRoachCleanout(cid, retired)) held.add('german_roach');
+  return held;
 }
 
 /**
@@ -595,7 +617,7 @@ async function retiredServicesNotHeldBy({ customerId, serviceIds, serviceTypes, 
   // Free-text bookings (Intelligence Bar, lead booking without a catalog
   // pick): exact key / name / short_name only, the first tier of
   // resolveServiceType — a partial match would refuse unrelated services.
-  const { retiredSaleServiceKeys, retiredSaleKeyForLabel, labelMayNameRetiredSale } = require('./pricing-engine/retired-sale-catalog');
+  const { retiredSaleServiceKeys, retiredSaleKeyForLabel, labelMayNameRetiredSale, retiredKeySpelledOut } = require('./pricing-engine/retired-sale-catalog');
   const bookingCadence = recurrenceWords(recurrence);
   const labelled = (serviceTypes || [])
     // A line with no pattern of its own rides the booking's recurrence,
@@ -617,7 +639,7 @@ async function retiredServicesNotHeldBy({ customerId, serviceIds, serviceTypes, 
   const lower = (v) => String(v || '').trim().toLowerCase();
   const retired = (Array.isArray(retiredRows) ? retiredRows : []).filter((r) => ids.has(String(r.id))
     || names.has(lower(r.name)) || (r.short_name && names.has(lower(r.short_name)))
-    || [...names].some((n) => n.replace(/\s+/g, '_') === r.service_key)
+    || [...names].some((n) => retiredKeySpelledOut(n) === r.service_key)
     || labelKeys.has(r.service_key));
   if (!retired.length) return [];
   const held = await retiredSaleKeysHeldBy(customerId, retired);
@@ -948,9 +970,7 @@ async function getDropdown({ sellable = false, sellableCustomerId = null } = {})
   // same sellable, customer-scoped filter the booking pickers read.
   const filtered = sellable === true || sellable === 'true';
   if (filtered) query = applySellableFilter(query, await retiredSaleKeysHeldBy(sellableCustomerId));
-  const rows = await query
-    .orderBy('sort_order', 'asc')
-    .orderBy('name', 'asc');
+  const rows = await query.orderBy('name', 'asc');
   if (!filtered) return rows;
   // Flag the grandfathered exception rows, as getServices does, so a selector
   // can tell "this customer holds the retired plan" from "it is not offered".

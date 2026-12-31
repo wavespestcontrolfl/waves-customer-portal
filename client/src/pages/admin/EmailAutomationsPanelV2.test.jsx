@@ -192,7 +192,7 @@ describe('Automations panel editor', () => {
     expect(within(editor).getByRole('textbox', { name: 'Test address' })).toHaveValue('contact@wavespestcontrol.com');
     // A step the new-lead switch controls says so in plain words and has no tick of its own: only step 1 has one.
     expect(editor).toHaveTextContent('Sent only while new-lead follow-ups are switched on.');
-    expect(within(editor).getAllByRole('checkbox', { name: 'Send this step' })).toHaveLength(1);
+    expect(within(editor).getAllByRole('switch', { name: 'Send this step' })).toHaveLength(1);
 
     expect(editor).not.toHaveTextContent(/Sent after sign-up|Onboarding|key:|GATE_|SendGrid|Fires |skipped/);
     expect(editor.querySelectorAll('[class~="uppercase"], [placeholder]')).toHaveLength(0);
@@ -332,7 +332,7 @@ describe('Automations panel actions', () => {
   const CUSTOMER = { id: 'cust-1', firstName: 'Blake', lastName: 'Sample', email: 'blake@example.invalid' };
   const openSendBox = async (extra = {}) => {
     const stub = stubPanel({ writes: {
-      'GET /admin/customers?search=blake&limit=8&suggest=1': response({ customers: [CUSTOMER, { ...CUSTOMER, id: 'cust-2', lastName: 'Noaddress', email: null }] }),
+      'GET /admin/customers?search=blake&suggest=1&view=compact&limit=100&page=1': response({ customers: [CUSTOMER, { ...CUSTOMER, id: 'cust-2', lastName: 'Noaddress', email: null }] }),
       ...extra,
     } });
     render(<EmailAutomationsPanelV2 />);
@@ -517,6 +517,29 @@ describe('Automations panel actions', () => {
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Could not reload the steps. Close and reopen this window.');
     expect(within(dialog).getByText('Saved.')).toBeInTheDocument();
     expect(within(dialog).getByDisplayValue('Hello there')).toBeInTheDocument();
+  });
+
+  it('holds the AI draft box open while a draft is on its way, so the draft cannot land on top of hand edits', async () => {
+    let land;
+    stubPanel({ writes: {
+      'POST /admin/automations/draft-ai': () => new Promise((resolve) => { land = () => resolve(response({ draft: { subject: 'Drafted subject' } })); }),
+    } });
+    render(<EmailAutomationsPanelV2 />);
+    await openEditor();
+    const editor = await screen.findByRole('dialog', { name: 'Welcome sequence' });
+    fireEvent.click(await within(editor).findByRole('button', { name: 'Draft' }));
+    const box = await screen.findByRole('dialog', { name: 'Draft with AI' });
+    fireEvent.change(within(box).getByLabelText('What should this email say?'), { target: { value: 'Thank them for signing up' } });
+    fireEvent.click(within(box).getByRole('button', { name: 'Draft' }));
+    await waitFor(() => expect(within(box).getByRole('button', { name: 'Cancel' })).toBeDisabled());
+
+    // Before: Escape closed the box, and the draft still replaced the step's words when it landed.
+    fireEvent.keyDown(document.activeElement, { key: 'Escape' });
+    expect(screen.getByRole('dialog', { name: 'Draft with AI' })).toBeInTheDocument();
+
+    land();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Draft with AI' })).not.toBeInTheDocument());
+    expect(within(editor).getByLabelText('Subject')).toHaveValue('Drafted subject');
   });
 
   it('adds one step when Add step is pressed twice', async () => {

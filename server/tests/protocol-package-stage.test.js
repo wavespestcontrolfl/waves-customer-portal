@@ -113,11 +113,11 @@ describe('isLaterPackageVisit', () => {
     expect(await later([row(knockdown), self()])).toBe(false);
     // Every package key counts.
     for (const key of PACKAGE_SERVICE_KEYS) {
-      const name = { flea_tick: 'Flea Control Service', bed_bug_treatment: 'Bed Bug Treatment Service' }[key] || 'Cockroach Treatment Service';
+      const name = { flea_tick: 'Flea Control Service', bed_bug_treatment: 'Bed Bug Treatment Service', bed_bug_heat_treatment: 'Bed Bug Heat Treatment Service' }[key] || 'Cockroach Treatment Service';
       const visit = { service_type: name, service_key_snapshot: key };
       expect([key, await later([row(visit), self(visit)])]).toEqual([key, true]);
     }
-    expect([...PACKAGE_SERVICE_KEYS].sort()).toEqual(['bed_bug_treatment', 'cockroach_control', 'flea_tick', 'german_roach', 'german_roach_initial', 'vehicle_german_roach']);
+    expect([...PACKAGE_SERVICE_KEYS].sort()).toEqual(['bed_bug_heat_treatment', 'bed_bug_treatment', 'cockroach_control', 'flea_tick', 'german_roach', 'german_roach_initial', 'vehicle_german_roach']);
     // Every service the booking side auto-books a visit 2 for is a package here.
     for (const key of PACKAGE_FOLLOWUP_SERVICE_KEYS) expect(PACKAGE_SERVICE_KEYS.has(key)).toBe(true);
   });

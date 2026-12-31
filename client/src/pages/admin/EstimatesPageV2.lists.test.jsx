@@ -126,19 +126,21 @@ it("offers no 1× option or invoice mode on a customer's own plan quote, even on
     fireEvent.click(screen.getByRole("button", { name: "Close actions menu" }));
 
   await menuFor("Own Mint");
-  expect(screen.queryByRole("button", { name: "1× Option: Off" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Invoice mode: Off" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("switch", { name: "1× Option" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("switch", { name: "Invoice mode" })).not.toBeInTheDocument();
   closeMenu();
   fireEvent.click(screen.getByRole("button", { name: "Own Mint", exact: true }));
   // The server refuses turning one back off too, so an option already on is not listed either.
   await menuFor("Own Mint On");
-  expect(screen.queryByRole("button", { name: "1× Option: On" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Invoice mode: On" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("switch", { name: "1× Option" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("switch", { name: "Invoice mode" })).not.toBeInTheDocument();
   closeMenu();
   fireEvent.click(screen.getByRole("button", { name: "Own Mint On", exact: true }));
   await menuFor("Staff Quote");
-  expect(screen.getByRole("button", { name: "1× Option: Off" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Invoice mode: Off" })).toBeInTheDocument();
+  expect(screen.getByRole("switch", { name: "1× Option" })).not.toBeChecked();
+  // Saved at once, so PageSwipe must not count it as a form's unsaved switch.
+  expect(screen.getByRole("switch", { name: "1× Option" }).closest(".ui-switch-row")).toBeNull();
+  expect(screen.getByRole("switch", { name: "Invoice mode" })).not.toBeChecked();
 });
 
 const names = (container) => Array.from(container.querySelectorAll("[data-person]")).map((row) => within(row).getAllByRole("button")[0].textContent);

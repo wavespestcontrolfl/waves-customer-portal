@@ -79,7 +79,7 @@ const SIGNED_COPY_MD_THEME = {
 export function SignedCopyView({ copy, onClose }) {
   return (
     <Dialog open={Boolean(copy)} onClose={onClose} layer={130} size="lg" className="signed-offer-dialog">
-      <DialogHeader className="waves-field-no-print">
+      <DialogHeader className="waves-field-no-print" onClose={onClose}>
         <DialogTitle>Signed copy</DialogTitle>
       </DialogHeader>
       <DialogBody className="signed-offer-dialog-body">
@@ -96,16 +96,13 @@ export function SignedCopyView({ copy, onClose }) {
           </FieldDocumentBody>
         )}
       </DialogBody>
-      <DialogFooter className="waves-field-no-print">
-        {!isNativeApp() && (
+      {!isNativeApp() && (
+        <DialogFooter className="waves-field-no-print">
           <Button size="sm" onClick={() => window.print()}>
-            Print / Save PDF
+            Print
           </Button>
-        )}
-        <Button size="sm" variant="ghost" onClick={onClose}>
-          Close
-        </Button>
-      </DialogFooter>
+        </DialogFooter>
+      )}
     </Dialog>
   );
 }
@@ -244,7 +241,7 @@ function OfferActions({ offer, draft, busy, stale, canAct, canMakeOffer, onMakeO
     <ActionSlider
       label="Offer actions"
       actions={[
-        canMakeOffer && { key: "make", label: "Make an offer", onClick: onMakeOffer, disabled: busy || stale },
+        canMakeOffer && { key: "make", label: "+ Offer", onClick: onMakeOffer, disabled: busy || stale },
         offer.status === "draft" && { key: "edit", label: "Open the draft", onClick: onEdit, disabled: busy || stale },
         offer.signedAt && { key: "signed", label: "View signed copy", onClick: onViewSigned, disabled: busy },
         canAct && CAN_REVISE.includes(offer.status) && !draft && { key: "revise", label: "Revise", onClick: onRevise, disabled: busy },
@@ -345,7 +342,7 @@ export default function OfferTimeline({ applicationId, firstName, offer, draft, 
     });
 
   return (
-    <div className="rounded-[14px] border border-solid border-zinc-200 p-3 mb-4" data-testid="offer-card">
+    <div className="border-t border-hairline border-zinc-200 py-4" data-testid="offer-card">
       <div className="flex flex-wrap items-center gap-2 mb-2">
         <span className="text-14 font-medium text-zinc-900">Offer</span>
         <Badge>{STATUS_LABEL[offer.status] || offer.status}</Badge>

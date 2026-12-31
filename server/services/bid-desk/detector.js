@@ -8,7 +8,8 @@
  *
  * Fields are read ONLY from the fixed provider templates:
  *   BuildingConnected   "<GC> has invited you to bid on <Project>: <Package>", "Location: ...", "Job Walk: <date>",
- *                       "Bid Due: <date>", "Lead: <name> | <email>"
+ *                       "Bid Due: <date>", "Lead: <name> | <email>". The real text part is hard-wrapped, with each label above
+ *                       its value; buildingconnectedLines puts each back on one line first
  *   Procore             "Bid Due: <weekday>, <date> at <time>", "Project Name <x>", "Bid Form Name <x>"
  *   VendorLink          "SOLICITATION NOTIFICATION", then the agency's name and address, then "BID NUMBER: <x>",
  *                       "BID TITLE: <x>", "BID OPENING DUE DATE/TIME: <mm/dd/yyyy> at <h:mm AM>, Local Time, <city>"
@@ -19,7 +20,8 @@
  *   OpenGov             "<Agency> has invited you to the following opportunity:" or "<Agency> has just released the
  *                       following opportunity:", then the title on the next line (no number, no dates)
  *   Charlotte County    "Addendum Notification for <Bid|Quote> <26-676>", "An addendum has been added to Charlotte County
- *                       Purchasing Request for <Bid|Quote>: <20260676> - <Title>", the division's address in the header
+ *                       Purchasing Request for <Bid|Quote>: <20260676> - <Title>", the division's address in the header.
+ *                       A new bid's notice is read from its subject only: "Charlotte County Purchasing Request for Bid <27-162>"
  *   MyFloridaMarketPlace "Advertisement Posted - <ITB-17464>" from dms.myflorida.com, labelled lines: "Organization:",
  *                       "Advertisement Number:", "Advertisement Type:", "Title:", "Close Date: <Mon d, yyyy>",
  *                       "Agency Contact:", "Email:"
@@ -34,8 +36,10 @@
  * (an invitation to bid or to negotiate, or a request for proposals or quotes, is read; an Agency Decision, a request
  * for information or a meeting notice is not). Its "Address:" line is the agency's own office, not the work site, so it is never a location. A
  * notice whose labels no longer parse falls back to bid words in the subject, so a real bid is never lost.
- * Every other email (a city RFQ, an HOA RFP, a portal notice) leaves the fields null: a date guessed out of free
- * text would become a deadline somebody trusts. A date we do read is stored with the exact line it came from.
+ * Mail that asks us directly for a price, with none of the bid words, is a bid when its subject names our work and its body
+ * asks (directRequest). Every other email (a city RFQ, an HOA RFP, a portal notice) leaves the fields null, except the
+ * number an agency puts in its own subject (agencyFields): a date guessed out of free text would become a deadline
+ * somebody trusts. A date we do read is stored with the exact line it came from.
  * Dates are America/New_York wall time; a date with no time is stored at 23:59 ET.
  */
 const { parseETDateTime, validCalendarDate } = require('../../utils/datetime-et');
@@ -48,7 +52,11 @@ const BLUEBOOK_DOMAIN = 'thebluebook.com';
 const OPENGOV_DOMAIN = 'opengov.com';
 const CHARLOTTE_DOMAIN = 'charlottecountyfl.gov';
 const MFMP_DOMAIN = 'dms.myflorida.com';
-const PORTAL_DOMAINS = ['bonfirehub.com', 'opengov.com', 'demandstar.com', 'bidnetdirect.com', 'internationaleprocurement.com', 'myflorida.com'];
+// Portals that name the work in the subject and may leave out every bid word ("Ocala Housing Authority, FL - Lawn Care
+// and Grounds Maintenance Services"): our trade in the subject is enough. DemandStar is now Euna OpenBids and still mails
+// from demandstar.com; Bonfire is now Euna Procurement; Lee County posts on Ion Wave; Charlotte County schools on Beacon Bid.
+const TITLE_PORTAL_DOMAINS = ['bonfirehub.com', 'demandstar.com', 'eunasolutions.com', 'ionwave.net', 'bidnetdirect.com', 'internationaleprocurement.com', 'beaconbid.com'];
+const PORTAL_DOMAINS = [...TITLE_PORTAL_DOMAINS, 'opengov.com', 'myflorida.com'];
 // The public agency portals the Bid Desk reads. spam-blocker treats each one as a government sender, so a model's spam
 // label never trashes or auto-blocks a bid notice (one VendorLink label blocked the portal, and its Gmail filter then
 // trashed every later notice: inbox replay 2026-10-28).
@@ -56,6 +64,10 @@ const PUBLIC_PORTAL_DOMAINS = [VENDORLINK_DOMAIN, ...PORTAL_DOMAINS];
 const GOV_SUFFIXES = ['.gov', '.fl.us'];
 const INTERNAL_SUBJECT = /^\s*(?:FIX|ACT|FYI|OK)\s*:/;
 const BID_WORDS = /\b(?:RFP|RFQ|ITB|IFB|ITN)\b|invitation to bid|bid invite|request for (?:proposal|quote|qualifications)|addend(?:um|ums|a)\b|pre-?bid/i;
+// Ordinary words a contractor or manager uses ("Bid Request - Termite"). Not for OpenGov, whose notices are judged by trade.
+const BID_REQUEST_WORDS = /\bbid requests?\b|\brequests? for bids?\b/i;
+// Words that name a bid only from a government or bid-portal sender ("No solicitation" from anyone else is not one).
+const GOV_BID_WORDS = /\bsolicitations?\b|\bnew bids?\s*:/i;
 // Subject patterns for the kind of message once an email is known to be about a bid.
 const ADDENDUM_WORDS = /\baddend(?:um|ums|a)\b|\bdate change\b|\b(?:due date|deadline|bid date|bid due)\b.{0,40}\b(?:change[sd]?|extended|extension|revised|moved|postponed)\b|\b(?:extended|extension|revised|postponed)\b.{0,40}\b(?:due|deadline|bid)\b/i;
 const PROVIDER_BID_BODY = /^\s*Bid Due\s*:|has invited you to bid on|sent your company a message about|invitation to bid/im;
@@ -77,10 +89,37 @@ const REMINDER_WORDS = /\breminder\b|\bdue (?:soon|tomorrow|today)\b|\bclosing s
 const OG_NOTICE = /^(.{2,160}?) has (?:invited you to|just released) the following opportunity:?$/i;
 // Work we bid on, read from an OpenGov broadcast title ("Pest Control Services", "Mole Cricket Application",
 // "Grounds Maintenance", "Lot Mowing"). A title without one of these is another trade's work.
-const TRADE_WORDS = /\b(?:pests?|termites?|mosquito(?:es)?|rodents?|rats?|exterminat\w*|fumigat\w*|insects?|insecticides?|bed ?bugs?|wildlife|mole crickets?|lawns?|turf|weeds?|herbicides?|fertiliz\w*|landscap\w*|grounds|mow(?:ing)?|vegetation|trees?|shrubs?)\b/i;
+const TRADE_WORDS = /\b(?:pests?|termites?|termiticides?|mosquito(?:es)?|rodents?|rats?|exterminat\w*|fumigat\w*|insects?|insecticides?|bed ?bugs?|wildlife|mole crickets?|lawns?|turf|weeds?|herbicides?|fertiliz\w*|landscap\w*|grounds|mow(?:ing)?|vegetation|trees?|shrubs?)\b/i;
+// A direct request: a builder, a manager or a city writes to us by name and leaves out every bid word above ("Pest Control
+// Vendor Needed", "Pre-Pour Termiticide Treatment", "PR27-02 Mole Cricket Application"). The subject must name our work and
+// the body must ask us for a price or for a company to do it. A business address only: a homeowner who wants a quote
+// writes from a personal one and is a lead, not a bid.
+const DIRECT_ASK = new RegExp([
+  "\\b(?:we|i)(?:['\u2019]re| are| am|['\u2019]d| would| will)?(?: also)? (?:need|require|like|seeking|requesting|looking for|soliciting|accepting) (?:to (?:get|obtain|receive|request) )?(?:an? |your )(?:[\\w,&/-]+ ){0,6}?(?:contractors?|vendors?|compan(?:y|ies)|providers?|proposals?|quotes?|quotations?|estimates?|bids?|pricing)\\b",
+  "(?<!(?:who|that|manager|owner|one) )\\bis (?:looking for|seeking|in need of|requesting|soliciting) (?:an? )?(?:[\\w,&/-]+ ){0,6}?(?:contractors?|vendors?|providers?|proposals?|quotes?|bids?)\\b",
+  "\\b(?:please|could you|can you) (?:provide|send|submit|email)(?: us| me)? (?:with )?(?:an? |your )?(?:\\w+ ){0,3}?(?:proposals?|quotes?|quotations?|estimates?|bids?|pricing)\\b",
+  "\\b(?:attached|following|this|our|the|an?) requests? for (?:quotes?|quotations?|proposals?|bids?)\\b",
+].join('|'), 'i');
+// A seller writes the same words about our trade ("we are looking for a pest control company to send our leads to").
+// Whole selling phrases only: a buyer may say "I found you on Google" or sign for a county commission.
+const SALES_PITCH = new RegExp([
+  '\\b(?:exclusive|qualified|shared|more|new|our|your|free|pay[\\s-]per)(?: \\w+)? leads?\\b', '\\blead (?:gen\\w*|sites?)\\b', '\\bseo\\b', '\\bunsubscribe\\b', '\\bopt[\\s-]?out\\b',
+  '\\bguest posts?\\b', '\\bbacklinks?\\b', '\\b(?:rank\\w*|calls?|traffic|first page|page one)\\b.{0,30}\\bgoogle\\b', '\\bgoogle (?:ads|rankings?|premier|partner)\\b',
+  '\\bdigital marketing\\b', '\\bmarketing (?:agency|services)\\b', '\\bfree (?:audit|trial|website)\\b', '\\bnew customers\\b', '\\bmore (?:customers|jobs|calls|bookings)\\b',
+  '\\bwe help (?:[\\w&-]+ ){0,4}(?:companies|businesses|exterminators)\\b',
+].join('|'), 'i');
+const PERSONAL_DOMAINS = ['gmail.com', 'yahoo.com', 'hotmail.com', 'outlook.com', 'live.com', 'msn.com', 'aol.com', 'icloud.com', 'me.com', 'mac.com', 'comcast.net', 'verizon.net', 'att.net', 'bellsouth.net', 'protonmail.com', 'proton.me', 'ymail.com', 'gmx.com', 'mail.com'];
+const NO_REPLY = /^(?:do[-_.]?not[-_.]?reply|no[-_.]?reply|notifications?|alerts?|mailer|newsletter)\b/;
+// Our own domain, and the bid sites: their mail is read by their own rules, never as a person writing to us.
+const NOT_A_PERSON = [OWN_ADDRESS.split('@')[1], BC_DOMAIN, PROCORE_DOMAIN, BLUEBOOK_DOMAIN, ...PUBLIC_PORTAL_DOMAINS];
+// The mail before the thread it quotes: our own reply below a homeowner's thanks says "quote" too.
+const QUOTED_MAIL = /^(?:from|sent):\s|^-{2,}\s*original message|^on .{5,200}\bwrote:$|^_{10,}$/i;
+// The number an agency gives a solicitation, in its subject ("PR27-02", "RFQ 26-114", "ITB-2026-08").
+const AGENCY_NUMBER = /\b((?:PR|RFP|RFQ|ITB|IFB|ITN|BID)[\s#-]*(?:no\.?\s*)?\d{2,4}-\d{1,6}(?:-\d{1,4})?)\b/i;
 // Charlotte County Purchasing notice lines.
 const CC_NOTICE = /^Addendum Notification for (?:Bid|Quote|Proposal|RFP|RFQ|ITB|ITN)\s+(\d{2}-\d{2,5})$/i;
 const CC_ADDED = /^An addendum has been added to Charlotte County Purchasing Request for (?:Bid|Quote|Proposal)s?\s*:\s*(?:\d{6,10}\s*-\s*)?(.+?)\.?$/i;
+const CC_REQUEST = /^Charlotte County Purchasing Request for (?:Bid|Quote|Proposal)\s+(\d{2}-\d{2,5})$/i;
 const CC_DIVISION = /^Charlotte County Purchasing\b/i;
 // MFMP Advertisement Type values that are a solicitation we may bid on, as the state names them ("Invitation to Bid",
 // "State Term Contract Request for Quotes", "Request for Statement of Qualifications"). Agency Decision, Request for
@@ -146,36 +185,53 @@ function parseDateET(text, { defaultTime = '23:59' } = {}) {
 }
 
 const ENTITIES = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+function decodeEntities(text) {
+  return text.replace(/&(#\d+|#x[0-9a-f]+|[a-z]+);/gi, (whole, code) => {
+    if (code[0] === '#') {
+      const value = code[1].toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+      return Number.isFinite(value) && value > 0 && value < 0x110000 ? String.fromCodePoint(value) : ' ';
+    }
+    return ENTITIES[code.toLowerCase()] ?? whole;
+  });
+}
+
 function htmlToText(html) {
-  return String(html || '')
+  return decodeEntities(String(html || '')
     .replace(/<(?:style|script)[\s\S]*?<\/(?:style|script)>/gi, ' ')
     .replace(/<br\s*\/?>|<\/(?:p|div|tr|li|h[1-6]|table|ul|ol)>/gi, '\n')
     .replace(/<\/t[dh]>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&(#\d+|#x[0-9a-f]+|[a-z]+);/gi, (whole, code) => {
-      if (code[0] === '#') {
-        const value = code[1].toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
-        return Number.isFinite(value) && value > 0 && value < 0x110000 ? String.fromCodePoint(value) : ' ';
-      }
-      return ENTITIES[code.toLowerCase()] ?? whole;
-    });
+    .replace(/<[^>]+>/g, ' '));
 }
 
 function bodyText(email) {
   return String(email.body_text || '').trim() ? String(email.body_text) : htmlToText(email.body_html);
 }
 
-function bodyLines(email) {
-  const text = String(email.body_text || '').trim() ? String(email.body_text) : htmlToText(email.body_html);
-  return text.split(/\r?\n/).map((line) => line.replace(/[ \t ]+/g, ' ').trim()).filter(Boolean);
+const cleanLines = (text) => text.split(/\r?\n/).map((line) => line.replace(/[ \t\u00a0]+/g, ' ').trim()).filter(Boolean);
+const bodyLines = (email) => cleanLines(bodyText(email));
+
+// BuildingConnected's text part breaks the invite sentence across lines, puts the project above a dashed rule and each
+// label above its value, and leaves "&amp;" in names. Each of those paragraphs comes back as one line.
+const BC_SENTENCE_END = /\b(?:has invited you to bid on|sent your company a message about):?$/i;
+const BC_LABEL_ALONE = /^(?:Location|Bid Due|Job Walk|Lead)\s*:$/i;
+function buildingconnectedLines(email) {
+  return decodeEntities(bodyText(email)).split(/\r?\n[ \t\u00a0]*\r?\n/).flatMap((paragraph) => {
+    const lines = cleanLines(paragraph);
+    const rule = lines.findIndex((line) => /^-{5,}$/.test(line));
+    if (rule !== -1) return [lines.slice(0, rule).join(' '), ...lines.slice(rule + 1)].filter(Boolean);
+    const joined = lines.join(' ');
+    return BC_SENTENCE_END.test(joined) || BC_LABEL_ALONE.test(lines[0]) ? [joined] : lines;
+  });
 }
 
 // Blue Book's text part is only a stub ("IF you can't see this email login to ..."); the invite is in the HTML
 // part. Its lines are both parts, text first.
 function bluebookLines(email) {
-  const html = htmlToText(email.body_html).split(/\r?\n/).map((line) => line.replace(/[ \t\u00a0]+/g, ' ').trim()).filter(Boolean);
-  return [...(String(email.body_text || '').trim() ? bodyLines(email) : []), ...html];
+  return [...(String(email.body_text || '').trim() ? bodyLines(email) : []), ...cleanLines(htmlToText(email.body_html))];
 }
+
+const TEMPLATE_LINES = { bluebook: bluebookLines, buildingconnected: buildingconnectedLines };
+const templateLines = (template, email) => (TEMPLATE_LINES[template] || bodyLines)(email);
 
 const domainOf = (address) => {
   const at = String(address || '').toLowerCase().trim().lastIndexOf('@');
@@ -225,7 +281,10 @@ function detectBidEmail(email = {}) {
   const domain = domainOf(from);
   if (inDomain(domain, 'github.com') || from.endsWith('@github.com')) return { bid: false, reason: 'github' };
 
-  const { source, reason } = bidSource(email, senderKind(email), BID_WORDS.test(subject));
+  const sender = senderKind(email);
+  const bidWords = BID_WORDS.test(subject) || (sender !== 'opengov' && BID_REQUEST_WORDS.test(subject)) || (GOV_SENDERS.has(sender) && GOV_BID_WORDS.test(subject))
+    || (TRADE_WORDS.test(subject) && TITLE_PORTAL_DOMAINS.some((root) => inDomain(domain, root)));
+  const { source, reason } = bidSource(email, sender, bidWords);
   if (!source) return { bid: false, reason };
   return { bid: true, source, kind: classifyKind(email), reason: 'matched' };
 }
@@ -242,13 +301,31 @@ function mfmpSource(email, bidWords) {
   return bidWords ? { source: 'gov_email' } : { reason: 'not_bid' };
 }
 
+/** A builder, manager or city asking us by name for a price (DIRECT_ASK). */
+function directRequest(email) {
+  const from = String(email.from_address || '').toLowerCase().trim();
+  const domain = domainOf(from);
+  if (!TRADE_WORDS.test(String(email.subject || '')) || NO_REPLY.test(from)) return false;
+  if (!domain || PERSONAL_DOMAINS.includes(domain) || NOT_A_PERSON.some((root) => inDomain(domain, root))) return false;
+  const lines = bodyLines(email);
+  const quoted = lines.findIndex((line) => QUOTED_MAIL.test(line));
+  const text = lines.slice(0, quoted === -1 ? undefined : quoted).join(' ').slice(0, 6000);
+  return DIRECT_ASK.test(text) && !SALES_PITCH.test(text);
+}
+
+// Ordinary mail: bid words in the subject, or somebody asking us directly.
+function plainSource(email, sender, bidWords) {
+  if (!bidWords && !directRequest(email)) return { reason: 'not_bid' };
+  return { source: GOV_SENDERS.has(sender) ? 'gov_email' : 'email_subject' };
+}
+
 // The source a bid from this sender would carry, or why the email is not a bid.
 function bidSource(email, sender, bidWords) {
   const subject = String(email.subject || '');
   // BuildingConnected / Procore also send account and marketing mail: a bid needs a bid line in the body or bid
   // words in the subject.
   if (sender === 'buildingconnected' || sender === 'procore') {
-    return bidWords || PROVIDER_BID_BODY.test(subject) || PROVIDER_BID_BODY.test(bodyText(email))
+    return bidWords || PROVIDER_BID_BODY.test(subject) || PROVIDER_BID_BODY.test(templateLines(sender, email).join('\n'))
       ? { source: sender } : { reason: 'provider_not_bid' };
   }
   if (sender === 'vendorlink') {
@@ -272,8 +349,7 @@ function bidSource(email, sender, bidWords) {
     return { reason: 'provider_not_bid' };
   }
   if (sender === 'mfmp') return mfmpSource(email, bidWords);
-  if (bidWords) return { source: GOV_SENDERS.has(sender) ? 'gov_email' : 'email_subject' };
-  return { reason: 'not_bid' };
+  return plainSource(email, sender, bidWords);
 }
 
 // ---------- parsing ----------
@@ -341,21 +417,16 @@ function parseBuildingConnected(lines) {
   }
   const location = labelledValues(lines, 'Location')[0];
   if (location) out.location = location.value;
-  // "Lead: <name> | <email>" on one line, or "Lead: <name>" with the email on the next line
-  // ("Estimator • name@gc.com"). The "Sender Details" block of a message names the person, then the email.
-  const leadIndex = lines.findIndex((line) => /^Lead\s*:/i.test(line));
-  if (leadIndex !== -1) {
-    const sameLine = /^Lead\s*:\s*(.+?)(?:\s*\|\s*(\S+@\S+))?\s*$/i.exec(lines[leadIndex]);
-    if (sameLine) out.buyer_name = sameLine[1].replace(EMAIL_IN_LINE, '').replace(/[|•]\s*$/, '').trim() || out.buyer_name;
-    const emailMatch = EMAIL_IN_LINE.exec(lines[leadIndex]) || EMAIL_IN_LINE.exec(lines[leadIndex + 1] || '');
-    if (emailMatch) out.buyer_email = emailMatch[1].toLowerCase();
-  } else {
-    const sender = lines.findIndex((line) => /^Sender Details$/i.test(line));
-    if (sender !== -1) {
-      const emailMatch = lines.slice(sender + 1, sender + 4).map((line) => EMAIL_IN_LINE.exec(line)).find(Boolean);
-      if (emailMatch) out.buyer_email = emailMatch[1].toLowerCase();
-    }
+  // "Lead: <name> | <email>" on one line, or "Lead: <name>" with a title, phone lines and then the email below it. The
+  // "Sender Details" block of a message names the person the same way.
+  const lead = lines.findIndex((line) => /^Lead\s*:/i.test(line));
+  if (lead !== -1) {
+    const name = lines[lead].replace(/^Lead\s*:\s*/i, '').replace(EMAIL_IN_LINE, '').replace(/[|•]\s*$/, '').trim();
+    out.buyer_name = name || out.buyer_name;
   }
+  const contact = lead !== -1 ? lead : lines.findIndex((line) => /^Sender Details$/i.test(line));
+  const emailMatch = contact === -1 ? null : lines.slice(contact, contact + 8).map((line) => EMAIL_IN_LINE.exec(line)).find(Boolean);
+  if (emailMatch) out.buyer_email = emailMatch[1].toLowerCase();
   return out;
 }
 
@@ -468,7 +539,10 @@ function parseOpenGov(lines) {
 
 // "Addendum Notification for Bid 26-676", then "... Request for Bid: 20260676 - <Title>". The division's address line
 // (with its phone number dropped) is the location.
-function parseCharlotteCounty(lines) {
+// A new bid's notice carries its number in the subject; the county's list then gives the due date (charlotte-county.js).
+function parseCharlotteCounty(lines, subject) {
+  const request = CC_REQUEST.exec(String(subject || '').trim());
+  if (request) return { gc_or_agency: 'Charlotte County Purchasing Division', solicitation_number: request[1] };
   const out = {};
   const value = (re) => lines.map((line) => re.exec(line)).find(Boolean)?.[1]?.trim() || null;
   out.solicitation_number = value(CC_NOTICE);
@@ -539,11 +613,13 @@ const TEMPLATE_PARSERS = {
 
 // The cross-thread identity of a bid. Only a provider template names the GC and the project (read only when the
 // sender is the provider's own domain), so only a template email groups across threads: every other email (a city
-// RFQ, an HOA RFP, a portal notice titled "Invitation to Bid") groups by its own Gmail thread and nothing else.
+// RFQ, an HOA RFP, a portal notice titled "Invitation to Bid") groups by its own Gmail thread, or by the agency's own
+// number when it carries one (agencyFields), and nothing else.
 // A display name or a generic subject is never an identity. The package is part of the key (one project can carry
 // Termite Treatment and Access Control); group_base lets a later email that names no package join the project's
 // only bid. Long parts are bounded with a hash (keyPart).
 function groupKeys(fields) {
+  if (fields.agency_domain) return { ...numberKeys({ ...fields, gc_or_agency: fields.agency_domain }), org: null };
   const org = normalizeTitle(fields.gc_or_agency);
   const title = normalizeTitle(fields.project_title);
   if (!org || !title) return { org: org || null, group_base: null, group_key: null };
@@ -568,11 +644,32 @@ function mfmpKeys(fields, lines) {
   return { org: org || null, group_base: key, group_key: key };
 }
 
-function templateFields(template, lines) {
-  if (!template) return { fields: {}, due: null, jobWalk: null };
+// The agency and its number: a new bid's notice from Charlotte County has no title, and its addenda must still join it.
+function numberKeys(fields) {
+  const org = normalizeTitle(fields.gc_or_agency);
+  const number = normalizeTitle(fields.solicitation_number);
+  const key = org && number ? `${keyPart(org)}|${keyPart(number)}` : null;
+  return { org: org || null, group_base: key, group_key: key };
+}
+
+// A city or county that writes to us itself names the solicitation by its number, in the first email and in each addendum
+// (they arrive as separate threads). Its own domain and that number are the identity. The sender must pass the strict
+// check, or a forged addendum could move a bid's date. Never a portal: it mails for many agencies that share numbers.
+function agencyFields(email) {
+  const domain = domainOf(email.from_address);
+  if (email.provider_verified_strict !== true || !GOV_SUFFIXES.some((suffix) => domain.endsWith(suffix))) return {};
+  const number = AGENCY_NUMBER.exec(String(email.subject || ''))?.[1];
+  // "PR27-02", "PR 27-02" and "PR #27-02" are one number.
+  return number ? { agency_domain: domain, solicitation_number: number.toUpperCase().replace(/^([A-Z]+)[^\d]*/, '$1 ') } : {};
+}
+
+const TEMPLATE_KEYS = { mfmp: mfmpKeys, charlotte_county: numberKeys };
+
+function templateFields(template, lines, email) {
+  if (!template) return { fields: agencyFields(email), due: null, jobWalk: null };
   const due = { vendorlink: vendorlinkDue, bluebook: bluebookDue, mfmp: mfmpDue }[template];
   return {
-    fields: TEMPLATE_PARSERS[template](lines),
+    fields: TEMPLATE_PARSERS[template](lines, email.subject),
     due: due ? due(lines) : firstDate(labelledValues(lines, 'Bid Due', { allowBare: template === 'procore' }), '23:59'),
     // MFMP's notice has no job walk line, so none is read from it (a stray line in a changed template is not a date).
     jobWalk: template === 'mfmp' ? null : firstDate(labelledValues(lines, 'Job Walk'), '23:59'),
@@ -581,15 +678,15 @@ function templateFields(template, lines) {
 
 /**
  * The fields readable from this email. Every key is present; anything not read from a fixed template is null.
- * due_source_line is the exact body line the due date came from (null when no due date was read).
+ * due_source_line is the exact body line the due date came from (null when no due date was read); due_day_only is true
+ * when that line named a day and no hour.
  */
 function parseBidEmail(email = {}) {
   const detected = detectBidEmail(email);
   const kindOfSender = senderKind(email);
   const template = TEMPLATE_PARSERS[kindOfSender] ? kindOfSender : null;
-  const lines = { bluebook: bluebookLines }[template] || (template ? bodyLines : () => []);
-  const bodyOf = lines(email);
-  const { fields, due, jobWalk } = templateFields(template, bodyOf);
+  const lines = template ? templateLines(template, email) : [];
+  const { fields, due, jobWalk } = templateFields(template, lines, email);
   const pick = (key) => fields[key] || null;
   return {
     template,
@@ -604,9 +701,10 @@ function parseBidEmail(email = {}) {
     location: pick('location'),
     due_at: due?.at || null,
     due_source_line: due?.line || null,
+    due_day_only: due?.hasTime === false,
     job_walk_at: jobWalk?.at || null,
     questions_due_at: null,
-    ...(template === 'mfmp' ? mfmpKeys(fields, bodyOf) : groupKeys(fields)),
+    ...(TEMPLATE_KEYS[template] || groupKeys)(fields, lines),
   };
 }
 

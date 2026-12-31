@@ -81,8 +81,17 @@ function auditSourceFor(entry) {
   return { fixIn: 'protocols', label: 'Protocols', link: '/admin/service-library?tab=protocols' };
 }
 
+// The words an entry was written from (fact-register rows keep them in
+// metadata). Without them the reviewer calls every "quoted above" missing.
+function sourceQuoteOf(entry) {
+  let meta = entry.metadata;
+  if (typeof meta === 'string') { try { meta = JSON.parse(meta); } catch { meta = null; } }
+  return cleanText(meta && meta.quote);
+}
+
 function buildAuditPrompt(entry, now = new Date()) {
   const source = auditSourceFor(entry);
+  const quote = sourceQuoteOf(entry);
   return `You are auditing a knowledge base entry for a pest control & lawn care company (Waves Pest Control) in Southwest Florida. Review this entry for accuracy.
 
 Today's date: ${etDateString(now)}. Timestamps on or before today are not errors — judge the content, not when it was verified.
@@ -93,7 +102,12 @@ Title: ${entry.title}
 Category: ${entry.category}
 Content:
 ${entry.content}
+${quote ? `
+SOURCE QUOTE (stored with this entry; "quoted above" in the content means these words):
+${quote}
 
+Flag a statement the quote contradicts or does not support. Do not flag one the quote states, or a missing quote or citation.
+` : ''}
 Respond ONLY with a JSON object (no markdown fences):
 {
   "status": "pass" | "flag" | "update-needed",
@@ -219,7 +233,7 @@ function protocolEntry(programKey, track, tags) {
 
 // What a corpus marker says its chunks hold: 'legacy' for the old program, or 'v13:' plus the sorted
 // track keys of the v13 recipe. The track set is part of the marker so a recipe that gains or loses a
-// track (v13 dropped bahia) marks an already-indexed corpus stale, and the next 15-minute reconcile
+// track (v13 files no bahia copy) marks an already-indexed corpus stale, and the next 15-minute reconcile
 // rebuilds it, instead of waiting for the nightly sync with the removed text still searchable.
 // '+reclaimed' is added while the chunks hold the reclaimed-water wording (absent = the original wording, the marker unchanged).
 function lawnCorpusMarker(v13, reclaimed = false) {

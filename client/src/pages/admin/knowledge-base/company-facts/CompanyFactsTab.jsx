@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionFeedback, Button, Card, CardBody, CardHeader, CardTitle, useConfirmDialog } from "../../../../components/ui";
+import { HoldUntilFresh, PhoneListLoading } from "../../../../hooks/usePhoneListReturn";
 import { useUnsavedLeaveGuard } from "../../../../hooks/useUnsavedLeaveGuard";
 import { adminFetch } from "../../../../utils/admin-fetch";
 import { LEAVE_UNSAVED } from "../config";
@@ -33,9 +34,12 @@ function AddDraft({ onSaved, onCancel, onTyped }) {
 }
 
 function FactList({ list, status, onDone, onStale, onEditing, focusId }) {
-  if (list.loading) return <ActionFeedback className="min-h-11">Loading facts…</ActionFeedback>;
   if (list.error && !list.facts.length) return <ActionFeedback error onRetry={list.reload}>{list.error}</ActionFeedback>;
-  if (!list.facts.length) return <p className="text-ui-body text-ink-secondary">{status.empty}</p>;
+  if (!list.facts.length) {
+    return list.loading
+      ? <PhoneListLoading>Loading facts…</PhoneListLoading>
+      : <p className="text-ui-body text-ink-secondary">{status.empty}</p>;
+  }
   return (
     <div className="grid grid-cols-1 gap-3">
       {list.facts.map((fact) => (
@@ -132,14 +136,14 @@ export default function CompanyFactsTab({ showFeedback, status: statusKey, onSta
         />
       )}
 
-      {statusKey === "approved" && !list.loading && !list.error && <HowItWillRead facts={list.facts} />}
+      {statusKey === "approved" && !list.error && <HowItWillRead facts={list.loading ? null : list.facts} />}
       {notice && (
         <ActionFeedback className="mb-3">
           <span>The new draft is in Drafts. </span>
           <Button variant="ghost" onClick={showNew}>Show it</Button>
         </ActionFeedback>
       )}
-      <FactList list={list} status={status} onDone={done} onStale={() => nowRef.current.reload(true)} onEditing={onEditing} focusId={focusId} />
+      <HoldUntilFresh held={list.loading} noted={!list.facts.length}><FactList list={list} status={status} onDone={done} onStale={() => nowRef.current.reload(true)} onEditing={onEditing} focusId={focusId} /></HoldUntilFresh>
     </div>
   );
 }

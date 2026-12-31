@@ -673,7 +673,7 @@ describe('P1-14: find-time records tech_absent in rejections_by_date', () => {
         { serviceId: 'not-a-uuid', serviceName: 'Lawn Fertilization' },
         { serviceType: 'Mosquito Barrier' },
       ]);
-      expect(cats).toEqual([['lawn'], ['mosquito']]);
+      expect(cats).toEqual([['lawn.lawn_care', 'lawn'], ['mosquito.recurring', 'mosquito']]);
       expect(summarizeHintDays([], {
         from: '2026-12-03',
         to: '2026-12-03',

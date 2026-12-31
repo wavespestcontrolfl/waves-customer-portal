@@ -21,8 +21,9 @@ export function whyConfirm({ status, markedWrongAt, markedWrongBy, conflict, sta
 const pointText = (point) => (point ? `${point.lat}, ${point.lng}` : '');
 export const mapHref = (point) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${point.lat},${point.lng}`)}`;
 
+/** What the boxes of an entrance start from. `shown` is the code they are typed over, so a correction says which code it corrects. */
 export const formOf = ({ gateLabel, accessType, code, instructions, gateLocation }) => ({
-  gateLabel, accessType, code: code || '', instructions: instructions || '', gateLocation: pointText(gateLocation),
+  gateLabel, accessType, code: code || '', instructions: instructions || '', gateLocation: pointText(gateLocation), shown: code,
 });
 
 /** What an add or an edit sends. A code goes only with a keypad: a pass or QR code is never stored. The map point always goes, so an
@@ -36,12 +37,18 @@ export function bodyOf({ gateLabel, accessType, code, instructions, gateLocation
   };
 }
 
+/** What a technician sends: a keypad code and its name. `shown` is the code they corrected. */
+export const ownBodyOf = ({ gateLabel, code, shown, unconfirmed }) => ({ gateLabel, code, ...(shown && { shown }), ...(unconfirmed && { unconfirmed: true }) });
+
 /** Whether something was typed: `form` as it is now, `had` as it opened. */
 export const isChanged = (form, had) => Boolean(form) && JSON.stringify(bodyOf(form)) !== JSON.stringify(bodyOf(had));
+
+// The directory, or only the neighborhoods on a technician's own route now (owner 2026-12-27).
+export const gatesPath = (own) => `/admin/neighborhood-access${own ? '/mine' : ''}`;
 
 export const reason = (error) => (error.status ? error.message : 'Check your connection and try again.');
 
 export const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 
 // How many homes a neighborhood has. None yet is not said.
-export const homesOf = ({ propertyCount }) => propertyCount > 0 && plural(propertyCount, 'property', 'properties');
+export const homesOf = ({ propertyCount }) => propertyCount > 0 && plural(propertyCount, 'home', 'homes');

@@ -71,7 +71,13 @@ describe('CareersInterviewPage — open state', () => {
     const slotButton = screen.getByRole('button', { name: '4:30 PM' });
     expect(slotButton).toHaveAttribute('aria-pressed', 'false');
 
-    fireEvent.click(screen.getByRole('radio', { name: /Phone call/i }));
+    // The address shows before a choice, and picking one way to interview clears the other.
+    expect(screen.getByText('In person: 13649 Luxe Ave #110, Bradenton')).toBeInTheDocument();
+    const [phone, inPerson] = ['Phone call', 'In person'].map((name) => screen.getByRole('button', { name }));
+    fireEvent.click(inPerson);
+    fireEvent.click(phone);
+    expect(phone).toHaveAttribute('aria-pressed', 'true');
+    expect(inPerson).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(slotButton);
     expect(slotButton).toHaveAttribute('aria-pressed', 'true');
 
@@ -98,7 +104,7 @@ describe('CareersInterviewPage — booking failure clears the selected slot', ()
     renderPage();
 
     expect(await screen.findByText(/Hi Jordan/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('radio', { name: /Phone call/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Phone call/i }));
     const slotButton = screen.getByRole('button', { name: '4:30 PM' });
     fireEvent.click(slotButton);
     expect(slotButton).toHaveAttribute('aria-pressed', 'true');
@@ -127,7 +133,7 @@ describe('CareersInterviewPage — a slow slot refresh never undoes a booking th
 
     renderPage();
     expect(await screen.findByText(/Hi Jordan/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('radio', { name: /Phone call/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Phone call/i }));
     fireEvent.click(screen.getByRole('button', { name: '4:30 PM' }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm interview time' }));
     await screen.findByText(/no longer available/i);
@@ -151,7 +157,7 @@ describe('CareersInterviewPage — a lost booking response is re-read, not repor
   async function pickAndConfirm() {
     renderPage();
     expect(await screen.findByText(/Hi Jordan/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('radio', { name: /Phone call/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Phone call/i }));
     fireEvent.click(screen.getByRole('button', { name: '4:30 PM' }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm interview time' }));
   }
@@ -212,7 +218,7 @@ describe('CareersInterviewPage — book returns 404 (application left the Interv
     renderPage();
 
     expect(await screen.findByText(/Hi Jordan/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('radio', { name: /Phone call/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Phone call/i }));
     fireEvent.click(screen.getByRole('button', { name: '4:30 PM' }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm interview time' }));
 
@@ -248,11 +254,11 @@ describe('CareersInterviewPage — withdraw', () => {
     renderPage();
 
     fireEvent.click(await screen.findByText(/no longer interested/i));
-    expect(screen.getByText(/Are you sure/i)).toBeInTheDocument();
+    expect(screen.getByText('Withdraw your application?')).toBeInTheDocument();
 
     // Cancel backs out without calling withdraw.
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByText(/Are you sure/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('Withdraw your application?')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByText(/no longer interested/i));
     fireEvent.click(screen.getByRole('button', { name: 'Yes, withdraw' }));

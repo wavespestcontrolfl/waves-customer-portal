@@ -12,6 +12,7 @@
 // only its units. The server's unit list has no tsp, so an amount a tech
 // enters in tsp is sent as fl oz (6 tsp = 1 fl oz).
 import { blockText, blocksPerStockUnit } from "./bait-blocks";
+import { byName } from "./by-name";
 import { formatMeasuredAmount } from "./mix-amount";
 import { TSP_PER_FL_OZ, submittedAmount } from "./measure-units";
 import { defaultApplicationMethodForLine, isDryFormProduct, resolveRatePrefill } from "./product-rate-prefill";
@@ -50,6 +51,9 @@ export function productGroup(product) {
   if (HIDDEN_CATEGORIES.has(key) || isNotForHomes(product)) return "hidden";
   return PEST_CATEGORIES.has(key) ? "pest" : "other";
 }
+
+/** On a termite station visit the stations and monitors are listed too: an install can put a HexPro in the ground. */
+export const stationProductGroup = (product) => (categoryKey(product) === "termite monitoring" ? "pest" : productGroup(product));
 
 // The categories a lawn visit applies, listed first in the lawn-aware picker.
 // Everything else (pest baits, termiticides, ...) waits behind "Show other
@@ -264,6 +268,12 @@ export function amountText(amount, unit) {
 }
 
 const G_PER_OZ = 28.3495;
+/** The warning for products about to be recorded with no amount, else null. It never holds Complete; Inventory lists them as Missed. */
+export function noAmountNote(rows) {
+  const names = rows.map((row) => row.name).filter(Boolean);
+  return names.length ? `No amount entered for ${names.join(", ")}.` : null;
+}
+
 /** A row's amount as people read it: "4 fl oz", "8 blocks". Celsius worked out from gallons is kept in grams, for the exact record, and read in ounces. */
 export function rowAmount(row) {
   if (row.dimension === "block") return blockText(row.totalAmount);
@@ -334,8 +344,6 @@ export function stockHolds(product, amountUnit) {
   if (stock === "oz" || amount === "oz") return stock !== "count" && amount !== "count";
   return stock === amount;
 }
-
-export const byName = (a, b) => String(a.name || "").localeCompare(String(b.name || ""));
 
 function matchesTextTokens(raw, tokens) {
   return matchesAllCatalogTokens(tokenizeCatalogText(raw), tokens)

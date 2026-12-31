@@ -5,6 +5,7 @@ const db = require('../models/db');
 const { authenticate } = require('../middleware/auth');
 const logger = require('../services/logger');
 const NotificationService = require('../services/notification-service');
+const nestAddon = require('../services/nest-addon');
 const { normalizeServiceType } = require('../utils/service-normalizer');
 const { qualifyingKeysForRow } = require('../services/waveguard-existing-services');
 const { normalizePropertyType } = require('../services/pricing-engine/commercial-helpers');
@@ -81,6 +82,7 @@ const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-
 const { dateOnlyStamp } = require('../services/service-report/time-format');
 const { calendarIcsAvailable, arrivalWindowEndsAt, UPCOMING_STATUSES, groupedIcsVerdict } = require('../services/appointment-ics-eligibility');
 const { dayOnlyIds, dayOnlyFields, shownSlotFor } = require('../services/time-display');
+const { toldStarts } = require('../services/scheduling/told-window');
 
 // Add-to-calendar link for a visit row, or null. The eligibility verdict is
 // NOT re-derived here — services/appointment-ics-eligibility.js owns it and
@@ -211,9 +213,11 @@ function calendarExpiryFor(hidden, row, expiresAt) {
 }
 
 /** The hour fields and day-only fields of one visit entry, spread into the entry (nothing is added for a shown hour). */
-function timeFieldsFor(hidden, row) {
+/** `told` = toldStarts() of the payload's rows: a visit moved later after its customer was told keeps the told start. */
+function timeFieldsFor(hidden, row, told) {
+  const known = told.has(String(row.id)) ? { ...row, window_start: `${told.get(String(row.id))}:00` } : row;
   return {
-    windowStart: hourOf(hidden, row, 'window_start'),
+    windowStart: hourOf(hidden, known, 'window_start'),
     windowEnd: hourOf(hidden, row, 'window_end'),
   };
 }
@@ -286,7 +290,7 @@ router.get('/', async (req, res, next) => {
     // says nothing about billing.
     const cancellable = await hasCancellableWork(req.customerId);
     // GATE_DAY_ONLY_PROMISE (part C1): ONE bulk read for this payload (both branches below).
-    const hidden = await dayOnlyIds(db, upcoming);
+    const [hidden, told] = await Promise.all([dayOnlyIds(db, upcoming), toldStarts(db, upcoming)]);
 
     if (allProperties) {
       // Coverage projection only (see listQuerySchema): nothing actionable —
@@ -307,7 +311,7 @@ router.get('/', async (req, res, next) => {
           date: s.scheduled_date,
           // Arrival windows stay: the Year-at-a-glance calendar prints them
           // (a time of day is not a cross-house action). Day-only visits show the day alone.
-          ...timeFieldsFor(hidden, s),
+          ...timeFieldsFor(hidden, s, told),
           serviceType: normalizeServiceType(s.service_type),
           status: s.status,
           isRecurring: s.is_recurring === true,
@@ -408,7 +412,7 @@ router.get('/', async (req, res, next) => {
       upcoming: upcoming.map(s => ({
         id: s.id,
         date: s.scheduled_date,
-        ...timeFieldsFor(hidden, s),
+        ...timeFieldsFor(hidden, s, told),
         // Set only while the visit waits for the customer's pick (see above).
         customerPickBy: customerPickByIso(s),
         serviceType: normalizeServiceType(s.service_type),
@@ -618,12 +622,13 @@ router.post('/:id/confirm', async (req, res, next) => {
 });
 
 // =========================================================================
-function buildRescheduleRequestInsert(customerId, service, scope, preferredDate, notes) {
+function buildRescheduleRequestInsert(req, service, scope, preferredDate, notes) {
+  const contactSender = require('../services/service-contact-events').contactSenderOf(req.contactSession);
   const propertyId = service.property_id
     ? String(service.property_id)
     : (scope?.property?.is_primary === true && scope.property.id ? String(scope.property.id) : null);
   return {
-    customer_id: customerId,
+    customer_id: req.customerId,
     category: 'schedule_change',
     subject: `Reschedule request: ${normalizeServiceType(service.service_type)}`,
     description: [
@@ -635,7 +640,9 @@ function buildRescheduleRequestInsert(customerId, service, scope, preferredDate,
     photos: JSON.stringify([]),
     status: 'new',
     source: 'customer_portal_reschedule',
-    ...(propertyId ? { metadata: JSON.stringify({ propertyId, scheduledServiceId: String(service.id) }) } : {}),
+    ...(propertyId || contactSender ? { metadata: JSON.stringify({
+      ...(propertyId ? { propertyId, scheduledServiceId: String(service.id) } : {}), contactSender,
+    }) } : {}),
   };
 }
 
@@ -756,7 +763,7 @@ router.post('/:id/reschedule', async (req, res, next) => {
       let request;
       if (!deduped) {
         [request] = await trx('service_requests')
-          .insert(buildRescheduleRequestInsert(req.customerId, service, scope, preferredDate, notes))
+          .insert(buildRescheduleRequestInsert(req, service, scope, preferredDate, notes))
           .returning('*');
       }
 
@@ -914,7 +921,7 @@ router.get('/account-next', async (req, res, next) => {
       if (!nextByCustomer.has(key)) nextByCustomer.set(key, row);
     }
     // GATE_DAY_ONLY_PROMISE (part C1): ONE bulk read, for the visits this payload shows.
-    const hidden = await dayOnlyIds(db, [...nextByCustomer.values()]);
+    const [hidden, told] = await Promise.all([dayOnlyIds(db, [...nextByCustomer.values()]), toldStarts(db, [...nextByCustomer.values()])]);
     res.json({
       properties: properties.map((p) => {
         const n = nextByCustomer.get(String(p.id)) || null;
@@ -926,7 +933,7 @@ router.get('/account-next', async (req, res, next) => {
           next: n ? {
             id: n.id,
             date: n.scheduled_date,
-            ...timeFieldsFor(hidden, n),
+            ...timeFieldsFor(hidden, n, told),
             customerPickBy: customerPickByIso(n),
             serviceType: normalizeServiceType(n.service_type),
             status: n.status,
@@ -972,7 +979,7 @@ router.get('/properties-next', async (req, res, next) => {
       .orderBy('scheduled_services.window_start', 'asc') : [];
     const nextByKey = assignVisitsToEntries(entries, rows);
     // GATE_DAY_ONLY_PROMISE (part C1): ONE bulk read, for the visits this payload shows.
-    const hidden = await dayOnlyIds(db, [...nextByKey.values()].filter(Boolean));
+    const [hidden, told] = await Promise.all([dayOnlyIds(db, [...nextByKey.values()].filter(Boolean)), toldStarts(db, [...nextByKey.values()])]);
     res.json({
       properties: entries.map((e) => {
         const n = nextByKey.get(e.key) || null;
@@ -983,7 +990,7 @@ router.get('/properties-next', async (req, res, next) => {
           next: n ? {
             id: n.id,
             date: n.scheduled_date,
-            ...timeFieldsFor(hidden, n),
+            ...timeFieldsFor(hidden, n, told),
             customerPickBy: customerPickByIso(n),
             serviceType: normalizeServiceType(n.service_type),
             status: n.status,
@@ -1058,7 +1065,7 @@ router.get('/next', async (req, res, next) => {
       return res.json(projectNextPayload(req, empty));
     }
     // GATE_DAY_ONLY_PROMISE (part C1): ONE read for this payload (both branches below).
-    const hidden = await dayOnlyIds(db, [nextService]);
+    const [hidden, told] = await Promise.all([dayOnlyIds(db, [nextService]), toldStarts(db, [nextService])]);
     if (allProperties) {
       // Coverage projection only — no reschedule/calendar bearer links.
       return res.json({
@@ -1066,7 +1073,7 @@ router.get('/next', async (req, res, next) => {
         next: {
           id: nextService.id,
           date: nextService.scheduled_date,
-          ...timeFieldsFor(hidden, nextService),
+          ...timeFieldsFor(hidden, nextService, told),
           serviceType: normalizeServiceType(nextService.service_type),
           status: nextService.status,
           isRecurring: nextService.is_recurring === true,
@@ -1083,7 +1090,7 @@ router.get('/next', async (req, res, next) => {
       next: {
         id: nextService.id,
         date: nextService.scheduled_date,
-        ...timeFieldsFor(hidden, nextService),
+        ...timeFieldsFor(hidden, nextService, told),
         customerPickBy: customerPickByIso(nextService),
         serviceType: normalizeServiceType(nextService.service_type),
         status: nextService.status,
@@ -1103,6 +1110,8 @@ router.get('/next', async (req, res, next) => {
         // GATE_VISIT_PREP_PHOTOS (dark): additive only. Gate off = key
         // absent, payload byte-identical to before this lane.
         ...(await appPrepPhotosField(nextService, req.customer?.active === true)),
+        // GATE_MUD_DAUBER_ADDON: key absent when nests are not offered on this visit.
+        ...(await nestAddon.nestField(nextService.id)),
         ...dayOnlyFields(hidden.has(String(nextService.id))),
       },
     };
@@ -1181,6 +1190,18 @@ const visitPrepAppLimiter = require('express-rate-limit')({
   legacyHeaders: false,
   keyGenerator: (req) => `visit-prep-app:${req.customerId}`,
   message: { error: 'Too many attempts. Please try again in a minute.' },
+});
+
+// PUT /:id/nests: the customer sets how many mud dauber nests to remove at their visit (GATE_MUD_DAUBER_ADDON). An unknown,
+// foreign or other-property visit is the same 404; the service refuses one that cannot take nests now.
+router.put('/:id/nests', nestAddon.customerGuards((req) => `nests-app:${req.customerId}`), async (req, res, next) => {
+  try {
+    if (!VISIT_ID_RE.test(String(req.params.id || ''))) return res.status(404).json({ error: 'Not found' });
+    const rowQuery = db('scheduled_services').where({ id: req.params.id, customer_id: req.customerId });
+    applyPropertyPredicate(rowQuery, await sessionRecordScope(req));
+    if (!(await rowQuery.first('id'))) return res.status(404).json({ error: 'Not found' });
+    return res.json({ nests: await nestAddon.setCustomerNests({ visitId: req.params.id, customerId: req.customerId, count: req.body?.count, was: req.body?.was }) });
+  } catch (err) { return nestAddon.sendNestError(err, res, next); }
 });
 
 router.post(

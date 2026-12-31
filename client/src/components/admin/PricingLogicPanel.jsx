@@ -30,6 +30,7 @@ import { formatETDateTime } from "../../lib/timezone";
 import { cn } from "../ui/cn";
 import PricingRow from "./PricingRow";
 import { fieldLabel, isPercent, isShown, labelsIn, listText, percentProblem, settingFacts, settingTitle, sharedColumns, sizeKey, sizeLabel, toStored, toTyped, unitOf, valueText } from "./pricingWords";
+import { requestReason } from "../../lib/requestReason";
 
 const canEditPricing = () => getAdminUser()?.role === "admin";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -46,7 +47,7 @@ const af = (p, o = {}) =>
     // A 401/403/500 JSON body is not data — throw so a technician's 403 on
     // save is reported instead of reading as success (same as PricingLogicPage).
     const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error(body.error || `HTTP ${r.status}`), { status: r.status });
+    if (!r.ok) throw Object.assign(new Error(requestReason(body.error, r.status, o.method)), { status: r.status });
     return body;
   });
 
@@ -155,12 +156,13 @@ const prettyJson = (value) => {
 // the code, not these fields. The one-time lawn multiple and its treatment multipliers are the same since the one-price lawn rule
 // (owner 2026-11-26): they price only quotes made before it.
 const FIELD_HELP = {
-  "onetime_pest.floor": "Applies to quotes made before 11-26 and to apartment/condo (bedroom-priced) quotes. New house quotes use a fixed $199 / 1.8x / 10% minimum.",
+  "onetime_pest.floor": "Applies to quotes made before 11-26 and to apartment/condo (bedroom-priced) quotes. New house quotes use a fixed $199 / 1.8x / 10% minimum. A customer already on a plan pays at least $149 instead, on quotes made from 12-28.",
+  "onetime_mosquito.floor": "A customer already on a plan pays at least $149 instead, on quotes made from 12-28.",
   "onetime_pest.multiplier": "Applies to quotes made before 11-26 and to apartment/condo (bedroom-priced) quotes. New house quotes use a fixed $199 / 1.8x / 10% minimum.",
   "onetime_lawn.recurringPerAppMultiplier": "Applies to quotes made before the one-price lawn rule, as do the treatment multipliers below. New quotes use a fixed 1.8x of the St. Augustine price, plus 20% for insect or fungus work.",
 };
-// The lawn tables that price only quotes made before the one-price lawn rule: a new quote for these grasses reads the St. Augustine table.
-const LAWN_TABLES_FOR_OLD_QUOTES = ["bermuda", "zoysia"];
+// The lawn tables that price only quotes made before the date shown: a newer quote for these grasses reads the St. Augustine table.
+const LAWN_TABLES_FOR_OLD_QUOTES = { bermuda: "11-26", zoysia: "11-26", bahia: "12-30" };
 const fieldHelp = (configKey, field) => FIELD_HELP[`${configKey}.${field}`] || "";
 
 // Main coloured a changelog category by what it means: bug red, leak amber,
@@ -236,7 +238,7 @@ function EditCell({ value, unit, disabled, locked, onSave }) {
     if (edited) onSave(type === "number" ? toStored(typed, unit) : typed);
   };
   if (draft !== null) return <span className="inline-flex flex-col items-end"><span className="inline-flex items-center gap-1"><Input autoFocus aria-invalid={Boolean(problem)} aria-describedby={problem ? problemId : undefined} type={type} value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={finish} onKeyDown={(event) => { if (event.key === "Enter") finish(); if (event.key === "Escape") setDraft(null); }} className="w-20 text-right u-nums" />{percent && <span aria-hidden>%</span>}</span>{problem && <span id={problemId} role="alert" className="text-14 text-alert-fg">{problem}</span>}</span>;
-  return <button type="button" disabled={disabled} aria-busy={locked} onClick={open} className="min-h-11 min-w-11 rounded-sm px-2 text-right text-ui-body text-zinc-900 u-focus-ring u-nums enabled:hover:bg-zinc-100 disabled:cursor-default aria-busy:opacity-50" title={canEditPricing() ? "Click to edit" : "Read-only — pricing edits are admin-only"}>{type === "number" ? valueText(value, unit) : value}</button>;
+  return <button type="button" disabled={disabled} aria-busy={locked} onClick={open} className="min-h-11 min-w-11 rounded-sm px-2 text-right text-ui-body text-zinc-900 u-focus-ring u-nums enabled:hover:bg-zinc-100 disabled:cursor-default aria-busy:opacity-50" title={canEditPricing() ? "Click to edit" : "Read-only. Pricing edits are admin-only"}>{type === "number" ? valueText(value, unit) : value}</button>;
 }
 
 // One stored value: a switch for yes or no, a box for a number or a word, a dash
@@ -334,7 +336,7 @@ function LawnBracketsTab({ rows, save, locked }) {
   if (rows.length === 0) return <ActionFeedback>No lawn prices found.</ActionFeedback>;
   return <Card><CardHeader><CardTitle className="text-16">Monthly lawn prices</CardTitle></CardHeader><CardBody className="space-y-4">
     <Tabs value={activeTrack} onValueChange={setPicked}><TabList aria-label="Lawn type" className="u-scroll-strip">{trackKeys.map((track) => <Tab key={track} value={track} className="shrink-0">{LAWN_NAMES[track] || track}</Tab>)}</TabList></Tabs>
-    {LAWN_TABLES_FOR_OLD_QUOTES.includes(activeTrack) && <p className="text-ui-body text-ink-secondary">This table prices only quotes made before the one-price lawn rule. New {LAWN_NAMES[activeTrack]} quotes use the St. Augustine table.</p>}
+    {LAWN_TABLES_FOR_OLD_QUOTES[activeTrack] && <p className="text-ui-body text-ink-secondary">This table prices only quotes made before {LAWN_TABLES_FOR_OLD_QUOTES[activeTrack]}. New {LAWN_NAMES[activeTrack]} quotes use the St. Augustine table.</p>}
     <Table key={activeTrack} aria-label="Monthly lawn prices"><THead><TR><TH className="!px-1">Sq ft</TH>{LAWN_TIERS.map(([tier, times]) => <TH key={tier} align="right" className="!px-1">{times} visits</TH>)}</TR></THead><TBody>{rows.filter((row) => row.track === activeTrack).map((row) => <TR key={row.id}><TD nums className="!px-1 !py-1 !align-middle">{row.sqft.toLocaleString()}</TD>{LAWN_TIERS.map(([tier]) => <TD key={tier} align="right" className="!px-1 !py-1"><ValueCell unit="money" value={numberOrNull(row.prices[tier])} locked={locked} onSave={(value) => handleCellUpdate(row.sqft, tier, value)} /></TD>)}</TR>)}</TBody></Table>
   </CardBody></Card>;
 }

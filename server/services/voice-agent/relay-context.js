@@ -650,6 +650,8 @@ async function findUniqueCustomerByAni(phone) {
   // account holder's own line.
   const tier = matchedColumn === AUTHENTICATING_PHONE_COL ? 'full' : 'redacted';
   if (tier !== 'full') {
+    // A referral partner saved as someone's contact is calling as the partner (services/call-referral-partner.js).
+    if (await require('../call-referral-partner').partnerForPhone(phone, db)) return null;
     logger.info(
       `[voice-relay-context] ${maskPhone(phone)} matched customer ${row.id} on a contact slot `
       + `(${matchedColumn || 'unattributable'}) — REDACTED tier, not an authentication boundary`
@@ -795,6 +797,7 @@ async function loadNextAppointment(customerId) {
   // GATE_DAY_ONLY_PROMISE (part D): a visit whose customer was told only the day is stated as the date alone, never an
   // hour (day-only-ai-context.js). A failed read also says only the day.
   const dayOnly = (await require('../day-only-ai-context').loadDayOnlyCheck(db, [row]))(row);
+  const [known] = await require('../scheduling/told-window').atToldStart(db, [row]);
   return {
     date: speakDate(row.scheduled_date),
     service: promptSafeUntrusted(normalizeServiceType(row.service_type) || row.service_type, 60) || null,
@@ -806,7 +809,7 @@ async function loadNextAppointment(customerId) {
     ...(dayOnly ? { windowDayOnly: true } : {}),
     window: dayOnly ? null : (() => {
       const { arrivalWindowRange } = require('../../utils/sms-time-format');
-      const range = arrivalWindowRange(row.window_start);
+      const range = arrivalWindowRange(known.window_start);
       if (!range) return null;
       const [start, end] = range.split('-');
       const spokenStart = speakClock(clockMinutes(start));
@@ -1558,7 +1561,6 @@ async function lookupCustomersText(input = {}, ctx = {}) {
 // ── get_pricing — the estimator's own engine, nothing else ────────────────
 
 const PRICEABLE_SERVICES = ['pest_control', 'lawn_care', 'mosquito', 'tree_shrub', 'termite_bait'];
-const TURF_V2_ONE_TIME_SERVICES = ['fire_ant_yard', 'web_sweep'];
 const PEST_FREQUENCIES = ['quarterly', 'bimonthly', 'monthly'];
 
 // ⭐ ENGINE LOW-CONFIDENCE MARKERS NEVER AUTO-APPLY — and a price read down the
@@ -1600,79 +1602,11 @@ function positiveNumber(value) {
  * db-bridge. One service per call (list pricing, no bundle discount implied).
  * Missing inputs → say what's missing, never guess.
  */
-function turfV2CustomQuoteReply(prefix, customQuote) {
-  return prefix + customQuote(
-    'Do NOT state a price. Capture the lead and tell the caller a Waves team member will follow up with exact pricing.',
-    'Do NOT state a price. This is a practice line: tell the caller to call or text the Waves office for exact pricing. Do not promise a callback.',
-  );
-}
-
-function priceWebSweepVoiceText(homeSqFt, lotSqFt, customQuote) {
-  const { generateEstimate } = require('../pricing-engine');
-  const { priceAreaAddOn } = require('../pricing-engine/service-pricing');
-  const standalone = generateEstimate({
-    homeSqFt: homeSqFt || 2000, lotSqFt: lotSqFt || 8000, propertyType: 'single_family', features: {},
-    services: { areaAddOns: [{ key: 'web_sweep' }], areaAddOnVisit: 'standalone' },
-  }).lineItems.find((l) => l && l.addOnKey === 'web_sweep');
-  const sameVisit = priceAreaAddOn('web_sweep', { visitContext: 'sameTripAddOn' });
-  if (!Number.isFinite(standalone?.price) || !Number.isFinite(sameVisit?.price)) {
-    return turfV2CustomQuoteReply('This one needs a custom quote — ', customQuote);
-  }
-  return `Web Sweep (pool cage, lanai, and eaves): ${fmtMoney(standalone.price)} as its own visit, or ${fmtMoney(sameVisit.price)} when added onto another scheduled pest visit. Quote ONLY these numbers — do not negotiate or discount.`;
-}
-
-function priceFireAntVoiceText(homeSqFt, lotSqFt, lawnSqFt, customQuote) {
-  if (!lawnSqFt) {
-    return 'Cannot price fire ant yard treatment yet — still needed: the approximate lawn/yard square footage (lawn_sqft). Ask the caller, then call get_pricing again. Do NOT guess or estimate a price yourself.';
-  }
-  if (lawnSqFt > 20000) return turfV2CustomQuoteReply('A yard above 20,000 square feet needs a custom quote. ', customQuote);
-  const { generateEstimate } = require('../pricing-engine');
-  const { priceAreaAddOn } = require('../pricing-engine/service-pricing');
-  const standalone = generateEstimate({
-    homeSqFt: homeSqFt || 2000, lotSqFt: Math.max(lotSqFt || 0, lawnSqFt, 5000), lawnSqFt, measuredTurfSf: lawnSqFt,
-    propertyType: 'single_family', features: {}, services: { fireAnt: { areaSqFt: lawnSqFt } },
-  }).lineItems.find((l) => l && l.service === 'area_addon_fire_ant_yard');
-  const sameVisit = priceAreaAddOn('fire_ant_yard', { areaSqFt: lawnSqFt, visitContext: 'sameTripAddOn' });
-  if (standalone?.quoteRequired || !Number.isFinite(standalone?.price) || sameVisit?.quoteRequired || !Number.isFinite(sameVisit?.price)) {
-    return turfV2CustomQuoteReply('This one needs a custom quote — ', customQuote);
-  }
-  return `Fire Ant Yard Treatment (annual Topchoice broadcast, up to ${standalone.tierSqFt.toLocaleString()} sq ft lawn tier, lawn-care lane): ${fmtMoney(standalone.price)} as a standalone visit, or ${fmtMoney(sameVisit.price)} when added onto a scheduled lawn-care visit for lawn-plan members. Quote ONLY these numbers — do not negotiate or discount.`;
-}
-
-function priceTurfV2OneTimeText(service, input, customQuote) {
-  const statedType = String(input.property_type || '').trim().toLowerCase();
-  if (statedType && !PRICEABLE_PROPERTY_TYPES.includes(statedType)) {
-    return turfV2CustomQuoteReply('That property type is outside standard residential pricing — it needs a custom quote. ', customQuote);
-  }
-  const homeSqFt = positiveNumber(input.home_sqft);
-  const lotSqFt = positiveNumber(input.lot_sqft);
-  const lawnSqFt = positiveNumber(input.lawn_sqft);
-  if ((homeSqFt && homeSqFt > 20000) || (lotSqFt && lotSqFt > 200000) || (lawnSqFt && lawnSqFt > 200000)) {
-    return turfV2CustomQuoteReply('A property this size is beyond standard residential pricing — it needs a custom quote. ', customQuote);
-  }
-  return service === 'web_sweep'
-    ? priceWebSweepVoiceText(homeSqFt, lotSqFt, customQuote)
-    : priceFireAntVoiceText(homeSqFt, lotSqFt, lawnSqFt, customQuote);
-}
-
-function resolveEarlyPricingReply(service, input, customQuote) {
-  const { turfPricingV2Live } = require('../../config/feature-gates');
-  const turfV2 = Boolean(turfPricingV2Live && turfPricingV2Live());
-  if (turfV2 && TURF_V2_ONE_TIME_SERVICES.includes(service)) {
-    return priceTurfV2OneTimeText(service, input, customQuote);
-  }
-  if (PRICEABLE_SERVICES.includes(service)) return null;
-  const supported = turfV2 ? [...PRICEABLE_SERVICES, ...TURF_V2_ONE_TIME_SERVICES] : PRICEABLE_SERVICES;
-  const kind = turfV2 ? 'services' : 'recurring plans';
-  return `I can price these ${kind}: ${supported.join(', ')}. Call get_pricing again with one of those as \`service\`.`;
-}
-
 async function pricingText(input = {}, { practiceLine = false } = {}) {
   // A practice line files no lead and promises no callback: its custom-quote answers point to the office.
   const customQuote = (production, practice) => (practiceLine ? practice : production);
   const service = String(input.service || '').trim();
-  const earlyReply = resolveEarlyPricingReply(service, input, customQuote);
-  if (earlyReply) return earlyReply;
+  if (!PRICEABLE_SERVICES.includes(service)) return `I can price these recurring plans: ${PRICEABLE_SERVICES.join(', ')}. Call get_pricing again with one of those as \`service\`.`;
   const homeSqFt = positiveNumber(input.home_sqft);
   const lotSqFt = positiveNumber(input.lot_sqft);
   const lawnSqFt = positiveNumber(input.lawn_sqft);
@@ -1778,9 +1712,11 @@ async function pricingText(input = {}, { practiceLine = false } = {}) {
   const { generateEstimate } = require('../pricing-engine');
   const est = generateEstimate(engineInput);
   const line = (est && est.lineItems || []).find((l) => l && l.service === service);
-  if (!line || line.requiresManualReview || line.quoteRequired || line.requiresQuote
-    || engineLineIsLowConfidence(line)) {
-    return customQuote(
+  // A missing line reads as low confidence.
+  if (engineLineIsLowConfidence(line) || line.requiresManualReview || line.quoteRequired || line.requiresQuote) {
+    // Both visit counts are always offered (owner 2026-12-30). A caller's bed size is never known
+    // here, so the engine marks every shrub price medium and this answer is the usual one.
+    return (service === 'tree_shrub' ? 'Tree and shrub care comes at 4 or 6 visits a year, and the caller picks. Tell them that. ' : '') + customQuote(
       'This one needs a custom quote — do not state a price. Tell the caller a Waves team member will go over exact pricing on the follow-up call.',
       'This one needs a custom quote — do not state a price. This is a practice line: tell the caller to call or text the Waves office for exact pricing. Do not promise a callback.',
     );

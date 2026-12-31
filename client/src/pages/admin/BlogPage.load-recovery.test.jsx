@@ -4,13 +4,14 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
+import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
 import BlogPage from './BlogPage';
 import useRenderedTabBeacon from '../../hooks/useRenderedTabBeacon';
 
 function LocationProbe() { const location = useLocation(); const navigate = useNavigate(); return <><output data-testid="location">{location.pathname}{location.search}{location.hash}</output><button onClick={() => navigate(-1)}>Browser back</button></>; }
 
 vi.mock('../../hooks/useRenderedTabBeacon', () => ({ default: vi.fn() }));
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => { _resetAdminReadCacheForTests(); cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 it('distinguishes unavailable posts from an empty list and retries', async () => {
   let unavailable = true;

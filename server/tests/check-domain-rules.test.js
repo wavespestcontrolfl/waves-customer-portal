@@ -122,6 +122,62 @@ describe('check-domain-rules promoted AST gates', () => {
     });
   });
 
+  describe('close-is-an-x', () => {
+    const file = 'client/src/pages/admin/SamplePage.jsx';
+
+    test('flags a button that shows the word Close, always or in one state', () => {
+      for (const jsx of [
+        '<Button onClick={onClose}>Close</Button>',
+        '<button type="button">\n  Close\n</button>',
+        "<Button>{open ? 'Close' : 'Edit'}</Button>",
+        "<Button>{open ? 'Close' : saved ? 'Edit' : 'Add'}</Button>",
+        "<Button>{open && 'Close'}</Button>",
+        '<Button><span>Close</span></Button>',
+        '<Button><span className="not-sr-only">Close</span></Button>',
+        '<Button><X /><span className="max-md:sr-only">Close</span></Button>',
+        '<Button><X /><span className="sr-only md:not-sr-only">Close</span></Button>',
+        "<Button>{(open && 'Close') || 'Edit'}</Button>",
+        "<Button>{busy && <Spinner />} Close{all ? ' all' : ''}</Button>",
+        '<Button><><X /> Close</></Button>',
+        '<Button>{open ? <span>Close</span> : <Pencil />}</Button>',
+      ]) expect(ruleIds(file, `const a = ${jsx};`)).toEqual(['close-is-an-x']);
+    });
+
+    test('allows the X and labels where Close is part of the work', () => {
+      for (const jsx of [
+        '<CloseButton onClick={onClose} />',
+        '<button aria-label="Close"><X /></button>',
+        '<button><X /><span className="sr-only">Close</span></button>',
+        '<Button>Close without cancelling</Button>',
+        '<Button>Close project</Button>',
+        '<Button><span>Close</span> project</Button>',
+        '<Button>Close<span> without cancelling</span></Button>',
+        '<Button>Close {name}</Button>',
+        '<Go label="Close" to={finish} />',
+      ]) expect(ruleIds(file, `const a = ${jsx};`)).toEqual([]);
+    });
+  });
+
+  describe('staff-choices-are-switches', () => {
+    const file = 'client/src/pages/admin/SamplePage.jsx';
+
+    test('flags a checkbox or a radio circle on a staff screen, however its type is written', () => {
+      for (const jsx of [
+        '<input type="checkbox" checked={on} />',
+        "<input type={'radio'} />",
+        "<input type={many ? 'checkbox' : 'radio'} />",
+        '<div role="checkbox" aria-checked={on} />',
+      ]) expect(ruleIds(file, `const a = ${jsx};`)).toEqual(['staff-choices-are-switches']);
+    });
+
+    test('allows switches, other inputs and customer pages', () => {
+      for (const jsx of ['<SwitchRow label="Taxable" checked={on} />', '<input type="date" />', '<input type={kind} />']) {
+        expect(ruleIds(file, `const a = ${jsx};`)).toEqual([]);
+      }
+      expect(ruleIds('client/src/pages/MovingPage.jsx', 'const a = <input type="checkbox" />;')).toEqual([]);
+    });
+  });
+
   describe('no-direct-node-cron', () => {
     const file = 'server/services/sample-job.js';
 

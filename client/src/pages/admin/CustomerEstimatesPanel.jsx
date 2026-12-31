@@ -11,7 +11,7 @@ import { Link } from "react-router-dom";
 import {
   Phone,
   MessageSquare,
-  FilePlus2,
+  Plus,
   ExternalLink,
   ChevronLeft,
   PhoneCall,
@@ -36,6 +36,7 @@ import { formatETDate } from "../../lib/timezone";
 import { GmailMark, SourceMark } from "../../components/admin/brandMarks";
 import CallBridgeLink from "../../components/admin/CallBridgeLink";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
+import { requestReason } from "../../lib/requestReason";
 
 const STATUS_TONES = {
   draft: "neutral",
@@ -139,7 +140,7 @@ export default function CustomerEstimatesPanel({
       const d = await summaryRes.json();
       if (seq !== loadSeqRef.current || controller.signal.aborted) return;
       if (!summaryRes.ok)
-        throw new Error(d?.error || `HTTP ${summaryRes.status}`);
+        throw new Error(requestReason(d?.error, summaryRes.status));
       setData(d);
       if (commsRes && commsRes.ok) {
         const cd = await commsRes.json();
@@ -336,7 +337,7 @@ export default function CustomerEstimatesPanel({
                     if (callingRef.current) return;
                     const ok = await ask(
                       `Call ${c.first_name || ""} ${c.last_name || ""}`.trim() +
-                        ` at ${c.phone}?\n\nWaves will call your phone first — press 1 to connect.`,
+                        ` at ${c.phone}?\n\nWaves will call your phone first. Press 1 to connect.`,
                       { confirmLabel: "Call" },
                     );
                     if (!ok) return;
@@ -381,7 +382,7 @@ export default function CustomerEstimatesPanel({
                 </Button>
               )}
               <Link
-                to={prefillHref}
+                to={prefillHref} aria-label="New estimate"
                 className={buttonStyles({
                   variant: "primary",
                   density: "comfortable",
@@ -389,8 +390,8 @@ export default function CustomerEstimatesPanel({
                 })}
               >
                 {" "}
-                <FilePlus2 size={14} strokeWidth={1.75} />
-                New estimate
+                <Plus size={14} strokeWidth={1.75} />
+                Estimate
               </Link>{" "}
               <Link
                 to={`/admin/customers?customerId=${encodeURIComponent(c.id)}`}
@@ -500,7 +501,7 @@ export default function CustomerEstimatesPanel({
                     ))}
                     {comms.length > 10 && (
                       <div className="text-ui-body text-ink-tertiary text-center pt-1">
-                        + {comms.length - 10} more — open thread to see all
+                        + {comms.length - 10} more. Open thread to see all
                       </div>
                     )}
                   </div>
@@ -605,7 +606,7 @@ function EstimateHistoryRow({ estimate: e, onDeleted }) {
                   });
                   if (!r.ok) {
                     const errBody = await r.json().catch(() => ({}));
-                    throw new Error(errBody.error || `HTTP ${r.status}`);
+                    throw new Error(requestReason(errBody.error, r.status, "DELETE"));
                   }
                   onDeleted?.();
                 } catch (err) {

@@ -245,7 +245,7 @@ async function stopAnswer(conn, kind, stop, now = new Date()) {
     return { title: atStop(stop) ? 'Current stop' : 'Next stop', lines: nextStopLines(stop) };
   }
   if (kind === 'mix_sheet') {
-    const sheet = await stopMixSheet(stop.id);
+    const sheet = await stopMixSheet(stop.id, { productWarnings: false });
     return { title: INSTANT_ANSWER_KINDS.mix_sheet, lines: sheet ? [present('Service', stop.service_type), ...mixSheetLines(sheet)].filter(Boolean) : ['The mix sheet could not be read. Open the stop\'s Job tab.'] };
   }
   if (kind === 'departure_check') {

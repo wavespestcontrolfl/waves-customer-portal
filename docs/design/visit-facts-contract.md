@@ -126,7 +126,11 @@ the SAME unconditional block (`if (serviceRecordCols.advisory &&
 useServiceReportV1)`, not gated on typed vs. untyped) that computes the
 product-label REI / service-line default and applies the tech's stepper
 override. `reentry.js` reads both back to build the customer-facing
-"ready at …" summary the report and the delivery paths use.
+"ready at …" summary the report and the delivery paths use. Outside lawn,
+when every product's label says until dry and no person set the minutes,
+`advisory.reentry_until_dry` is stored beside them and the report says
+"once dry" instead of a time (`withOnceDry`,
+`server/services/reentry-label-seed.js`).
 
 `technician_notes` is **not** a customer-facing fact. The column is the
 tech's notes box, which can hold access or billing notes, and AGENTS.md
@@ -190,8 +194,9 @@ remain internal-only bookkeeping.)
 Each measurement names its unit fact (`qualifiedBy`): a value without its
 unit is not interpretable, and the test fails if a measurement is registered
 without one. The dark pest "what to expect" section needs method, area and target on
-each product. All three are here. **Targets on the full form are prefilled
-from the product label. They describe the product mix, not pests found.**
+each product. All three are here. **Targets on the full form come from the
+product label, and it has no box to change them (#11978). They describe the
+product mix, not pests found.**
 
 The four identity/regulatory facts are resolved server-side from the catalog
 row the tech picked (`completionCatalogRowsById`), never typed by the tech —
@@ -396,7 +401,7 @@ product facts and photos, plus:
 ### One-time pest (`one_time_pest`)
 Catalog: `one_time_pest_control`, `fire_ant`, `tick_control`,
 `bee_wasp_removal`, `mud_dauber_removal`, `pest_initial_cleanout`,
-`bed_bug_treatment`. These use the basic form: the typed one-time pest form
+`bed_bug_treatment`, `bed_bug_heat_treatment`. These use the basic form: the typed one-time pest form
 was retired on 2026-07-30 and bed bug on 2026-07-31. Facts are the same as
 recurring pest, without the `pests_found_where` gap entry.
 

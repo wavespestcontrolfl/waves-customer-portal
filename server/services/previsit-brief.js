@@ -63,6 +63,7 @@
 const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
+const { noteMiss } = require('./read-misses');
 const { labelAnimalWarningsForVisit } = require('./lawn-label-animal-lines');
 const { grassBriefWarningsForVisit } = require('./lawn-product-grass-warnings');
 const { lawnPreSprayBriefFactField } = require('./lawn-prespray-brief');
@@ -191,7 +192,7 @@ async function pastVisitMarks(dbh, svc, viewedDay, recordIds) {
     .leftJoin('services as catalog', 'catalog.id', 'ss.service_id')
     .where('sr.customer_id', svc.customer_id)
     .whereIn('sr.id', recordIds)
-    .select('sr.id', 'sr.is_callback', 'sr.service_data', 'ss.scheduled_date as visit_date',
+    .select('sr.id', 'sr.scheduled_service_id', 'sr.is_callback', 'sr.service_data', 'ss.scheduled_date as visit_date',
       'catalog.service_key', 'ss.service_key_snapshot');
   return new Map(rows.map((r) => [String(r.id), { ...r, viewedDay: (calendarDay(r.visit_date) || '') >= viewedDay }]));
 }
@@ -206,6 +207,7 @@ async function loadPastVisits(dbh, svc) {
     });
     const earlier = (services || []).filter((v) => { const day = calendarDay(v.date); return day && day < viewedDay; });
     const marks = await pastVisitMarks(dbh, svc, viewedDay, earlier.map((v) => v.id));
+    const diagnoses = await require('./diagnose-reads').diagnosesByVisit([...marks.values()].map((mark) => mark.scheduled_service_id), dbh);
     return earlier
       // A record the marks read did not return is not provably this customer's past visit: left out.
       .filter((v) => marks.has(String(v.id)) && !marks.get(String(v.id)).viewedDay)
@@ -220,9 +222,11 @@ async function loadPastVisits(dbh, svc) {
           notes: previewText(pastVisitNoteText(v.notes)),
           products: pastVisitProductNames(v.products),
           callback: pastVisitIsFreeReturn(mark, isReserviceVisit),
+          diagnoses: diagnoses.get(mark.scheduled_service_id) || [],
         };
       });
   } catch (err) {
+    noteMiss();
     logger.warn(`[previsit-brief] visit-facts past visits unreadable for customer ${svc.customer_id}: ${err.code || err.name || 'error'}`);
     return null;
   }
@@ -249,6 +253,7 @@ async function withVisitHomePets(dbh, svc, prefs) {
       pets_structured: pets.map((pet) => Object.fromEntries(Object.entries(pet).map(([k, v]) => [k, typeof v === 'string' ? redact(v) : v]))),
     };
   } catch (err) {
+    noteMiss();
     logger.warn(`[previsit-brief] visit-facts home pets unreadable for customer ${svc.customer_id}: ${err.code || err.name || 'error'}`);
     return prefs;
   }
@@ -266,6 +271,7 @@ async function deterministicVisitFacts(svc, dbh = db, opts = {}) {
     prefs = await withVisitHomePets(dbh, svc, await loadPrefsForVisit(dbh, await dbh('property_preferences').where({ customer_id: svc.customer_id }).first()));
   } catch (err) {
     prefsUnavailable = true;
+    noteMiss();
     logger.warn(`[previsit-brief] visit-facts property_preferences unreadable for customer ${svc.customer_id}: ${err.message}`);
   }
   const history = await loadRecentServiceRecords(dbh, svc.customer_id, svc.service_type);
@@ -287,6 +293,7 @@ async function deterministicVisitFacts(svc, dbh = db, opts = {}) {
     try {
       products = dedupeHistoryProducts(await loadProductHistory(dbh, [lastRecord.id]));
     } catch (err) {
+      noteMiss();
       logger.warn(`[previsit-brief] visit-facts product history unreadable for record ${lastRecord.id}: ${err.message}`);
     }
     lastVisit = {
@@ -319,6 +326,7 @@ async function deterministicVisitFacts(svc, dbh = db, opts = {}) {
     try {
       customerFlagged = await require('./visit-prep').customerFlaggedFacts(svc, dbh);
     } catch (err) {
+      noteMiss();
       logger.warn(`[previsit-brief] visit-facts customerFlagged unreadable for service ${svc.id}: ${err.message}`);
     }
   }
@@ -487,6 +495,7 @@ async function loadRecentServiceRecords(dbh, customerId, serviceType) {
     const { last, lineRecords, visitLine } = await loadRecentLineServices(dbh, customerId, serviceType, { limit: 5 });
     return { available: true, last, lineRecords, visitLine };
   } catch (err) {
+    noteMiss();
     logger.warn(`[previsit-brief] service history unreadable for customer ${customerId}: ${err.message}`);
     return { available: false, last: null, lineRecords: [], visitLine: null };
   }
@@ -772,7 +781,6 @@ async function loadLawnWindowGuidance(dbh, svc) {
     const { roundRouting } = require('./waveguard-plan-engine');
     const roundsCatchUp = require('./lawn-rounds-catchup');
     const grass = await loadCustomerGrassContext(svc.customer_id, dbh, { strict: true });
-    if (grass.noProgram) return { ...NO_LAWN_GUIDANCE, reason: 'lawn_v13_bahia_no_program' };
     const scheduledDay = calendarDay(svc.scheduled_date);
     const serviceDate = scheduledDay ? parseETDateTime(`${scheduledDay}T12:00`) : new Date();
     const assignedWindowKey = svc.lawn_protocol_window_key || null;

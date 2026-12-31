@@ -1300,12 +1300,12 @@ async function runPending(options) {
   return { sent, skipped };
 }
 
-// One batch row through fireStep, counted the way runPending always has (1 =
-// sent), except a row fireStep refused because its customer is on an open
-// customer-level schedule (0): nothing was claimed or sent.
+// One batch row through fireStep, for runPending's log counts: 1 when a text,
+// app notice or email newly went out, else 0 (refused, held, paused, queued for
+// the send window, delivered earlier, or an outcome the provider never confirmed).
 async function fireCounted(row) {
-  const out = await fireStep(row, { ownedMicrodeposit: row.owned_microdeposit === true });
-  return out && out.ownedBy ? 0 : 1;
+  const out = await fireStep(row, { ownedMicrodeposit: row.owned_microdeposit === true, report: {} });
+  return Object.values(out?.legs || {}).some((leg) => leg.state === 'sent') ? 1 : 0;
 }
 
 // ── micro-deposit verification nudges on a combined schedule ─────────────
@@ -2114,20 +2114,6 @@ function reminderSmsBody({ mdPending, ctx, step, row }) {
 }
 
 // The text leg of the bar's report when the sender blocked or deferred it.
-// The SMS/App leg's last check before the provider: the invoice is still self-pay (every send), and for the Intelligence Bar's
-// approved send-now (bar) the Eastern 8 AM-8 PM window again. operatorInitiated skips the canonical sender's window validator
-// (the Invoices page's own Send-now keeps that exemption), and a card confirmed at 7:59 PM can wait on locks past 8 PM.
-function followupDispatchCheck(invoiceId, bar) {
-  const ownership = invoiceHelpers.selfPayAtDispatch(invoiceId, db);
-  if (!bar) return ownership;
-  return async (ctx) => {
-    if (!require('./messaging/send-window').isWithinSendWindowET()) {
-      return { ok: false, code: 'OUTSIDE_SEND_WINDOW', reason: 'the bar\'s approved send is not sent between 8 PM and 8 AM Eastern' };
-    }
-    return ownership(ctx);
-  };
-}
-
 function blockedSmsLeg(sendResult, { smsDeferredOwned, smsOutcomeMayHaveDelivered }) {
   if (smsDeferredOwned) return { state: 'queued', reason: 'send_window' };
   if (smsOutcomeMayHaveDelivered) return { state: 'unknown', reason: legReason(sendResult.code) || 'provider_unconfirmed' };
@@ -2588,7 +2574,7 @@ async function fireTouch(row, { operatorInitiated = false, claimStamp = null, ve
           // by automated touches; the exemption is threaded so the two paths cannot diverge.)
           ...(operatorInitiated ? { operatorInitiated: true } : {}),
           ...(holdExempt ? { holdExempt } : {}),
-          preDispatchCheck: followupDispatchCheck(row.invoice_id, bar),
+          preDispatchCheck: invoiceHelpers.selfPayAtDispatch(row.invoice_id, db),
           ...followupPaymentSendHooks({ invoiceId: row.invoice_id, channel, operatorInitiated, mdPending, defaultDatabase: db }),
         });
       } catch (err) {
@@ -2685,7 +2671,7 @@ async function fireTouch(row, { operatorInitiated = false, claimStamp = null, ve
         // round-trip and the contact-ledger writes are awaited after the
         // re-read above, and this rail holds no claim a Bill-To writer
         // fences on. Fail-closed, with no lock held across provider I/O.
-        preDispatchCheck: followupDispatchCheck(row.invoice_id, bar),
+        preDispatchCheck: invoiceHelpers.selfPayAtDispatch(row.invoice_id, db),
         ...followupPaymentSendHooks({ invoiceId: row.invoice_id, channel: 'sms', operatorInitiated, mdPending, defaultDatabase: db }),
       }) : null;
       if (sendResult && heldByDisputeHold(sendResult)) {

@@ -13,28 +13,29 @@
 // what the tech does not say stays blank. No type in the note shows a reminder
 // that never holds Complete. No activity score is asked or sent.
 //
-// The posted notice is always a tap, never read from the note, and a trench or
-// rod job waits for Yes (the server refuses it otherwise).
+// The posted notice opens on Yes (owner 2026-12-27) and is never read from the note. A trench or
+// rod job marked No waits for Yes (the server refuses it otherwise).
 //
 // Context, visit identity and the catalog come from GET
 // /admin/dispatch/:id/termite-treatment/fast-context. The sheet itself is shared
 // with the termite inspection (FastCompleteTermiteParts.jsx).
-import React, { useCallback, useId, useMemo, useState } from 'react';
+import React, { useCallback, useId, useMemo } from 'react';
 import { amountText, productUnits } from '../../lib/fast-complete-products';
-import { PEST_GALLON_CHOICES } from '../../lib/pest-sheet-rows';
 import {
   PROTOCOL_PRODUCTS, SOIL_MIXES, TERMITE_FINDINGS_TYPE, USUAL_DEPTH_FT, WORK_CHOICES, epaOf, hasSoilMixes, isSoilRun, labelGallons, readTermiteNote,
   rowAmount, strengthOf, termiteFindings, termiteProductKind, termiteProducts, trenchSize, withSoilMix,
 } from '../../lib/termite-short-form';
 import AmountTile, { useAmountTap } from './AmountTile';
+import { ProductSlides, SlideName } from './ProductList';
 import { AmountEntry, Chip, OtherProductButton, useProductPicker } from './FastCompleteParts';
 import GallonsPicker from './GallonsPicker';
 import ProductsHead from './ProductsHead';
 import SlideRow from './SlideRow';
 import { ChoiceChips, TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { Input } from '../ui';
+import { useDraftRows } from '../../hooks/useSheetDraft';
+import { reentryProductsOf } from '../../lib/fast-complete-wrap-up';
 
-const WORK = 'termite treatment';
 // `photoType` is the record's own before / after; the notice is told apart by its caption.
 const PHOTO_SLOTS = [
   { key: 'termite_before', label: 'Before', caption: 'The area before you treat', photoType: 'before' },
@@ -43,8 +44,7 @@ const PHOTO_SLOTS = [
 ];
 
 // The tech's words for the typed form's posted_notice options.
-const NOTICE_CHOICES = [{ value: 'Yes', label: 'Yes' }, { value: 'No', label: 'No' }, { value: 'Not applicable', label: 'Not needed' }];
-const TYPE_REMINDER = 'Your note doesn’t say which termites. Add it if you know. You can still finish.';
+const NOTICE_CHOICES = [{ value: 'Yes', label: 'Yes' }, { value: 'No', label: 'No' }];
 
 // `active` is null until the tech taps the product: it is on while the work is what it is `usualFor`.
 function productRow(product, { usualFor = [], added = false } = {}) {
@@ -77,7 +77,7 @@ function treatmentContext(data) {
 const madeWay = (row, added) => (row.active === null && row.info.kind === 'mix' && added.info.kind === 'mix' ? { ...row, active: false } : row);
 
 function useProductRows(ctx, form) {
-  const [typed, setRows] = useState(ctx.rows);
+  const [typed, setRows] = useDraftRows('rows', ctx.rows, { products: ctx.products, build: (product) => productRow(product, { added: true }) });
   const rows = useMemo(() => withLabelGallons(typed.map((row) => turnedOn(row, form.work)), form).map((row) => withSoilMix(row, form.work)), [typed, form]);
   const updateRow = useCallback((productId, patch) => setRows((prev) => prev.map((row) => (row.productId === productId ? { ...row, ...patch } : row))), []);
   const addProduct = useCallback((product) => setRows((prev) => (prev.some((row) => row.productId === product.id)
@@ -87,7 +87,6 @@ function useProductRows(ctx, form) {
 }
 
 function noticeHold(work, notice) {
-  if (!notice) return 'Was the notice posted?';
   return isSoilRun(work) && notice !== 'Yes' ? 'Post the notice, then tap Yes.' : '';
 }
 
@@ -122,13 +121,13 @@ function missingTreatment(form, active) {
 }
 
 export default function FastCompleteTermiteTreatmentSheet(props) {
-  return <TermiteSheet {...props} work={WORK} contextPath="termite-treatment" contextExtra={treatmentContext} form={TreatmentForm} />;
+  return <TermiteSheet {...props} contextPath="termite-treatment" contextExtra={treatmentContext} form={TreatmentForm} />;
 }
 
 function TreatmentForm(props) {
   const { service, ctx, locked, dictationPending, onFullForm, isMobile } = props;
-  const state = useTermiteForm({ service, initial: { feet: String(ctx.feet), depth: ctx.depth, notice: '' }, readNote: readTermiteNote });
-  const { setField, said, heard } = state;
+  const state = useTermiteForm({ service, initial: { feet: String(ctx.feet), depth: ctx.depth, notice: 'Yes' }, readNote: readTermiteNote });
+  const { setField, heard } = state;
   const form = useMemo(() => ({ ...state.form, work: heard.work || ctx.work }), [state.form, heard.work, ctx.work]);
   const products = useProductRows(ctx, form);
   const { active } = products;
@@ -141,19 +140,18 @@ function TreatmentForm(props) {
   return (
     <TermiteVisitForm
       {...props}
-      placeholder="What you treated and saw"
       slots={PHOTO_SLOTS}
+      capture="termite_treatment"
       state={state}
-      heardNames={[said.termite, ...said.evidence, ...said.areas].filter(Boolean)}
       missing={missingTreatment(form, active)}
-      reminder={heard.termite ? '' : TYPE_REMINDER}
       record={record}
       summary={active.map((row) => row.name).join(', ')}
       applicationsRecorded={active.length > 0}
+      reentryProducts={reentryProductsOf(active)}
       picker={picker}
     >
       <ProductsSection products={products} form={form} locked={locked} setField={setField} picker={picker} />
-      <ChoiceChips title="Notice posted?" columns={3} choices={NOTICE_CHOICES} value={form.notice} locked={locked} onPick={(value) => setField('notice', value)} />
+      <ChoiceChips title="Notice posted?" choices={NOTICE_CHOICES} value={form.notice} locked={locked} onPick={(value) => setField('notice', value)} />
     </TermiteVisitForm>
   );
 }
@@ -186,9 +184,9 @@ function ProductsSection({ products, form, locked, setField, picker }) {
     <section className="tech-visit-choice-section">
       <ProductsHead search={picker.inlineSearch} />
       {isSoilRun(form.work) && <SoilFields form={form} locked={locked} setField={setField} />}
-      <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-pest-lines">
+      <ProductSlides rows={rows.map((row) => ({ ...row, ...rowAmount(row) }))}>
         {rows.map((row) => <ProductLine key={row.productId} row={row} work={form.work} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} />)}
-      </div>
+      </ProductSlides>
       {!picker.inlineSearch && <OtherProductButton {...picker.button} popover={picker.popover} />}
     </section>
   );
@@ -221,13 +219,14 @@ function ProductLine({ row, work, locked, onChange }) {
   return (
     <div ref={groupRef} role="group" aria-label={row.name} className="tech-product-line">
       <AmountTile
-        row={row} detail={lineDetail(row)} off={!row.active} added={row.active} disabled={locked}
-        ariaProps={{ 'aria-pressed': row.active, 'aria-label': row.active ? undefined : `${row.name} — not used` }}
+        productId={row.productId} row={row} detail={lineDetail(row)} off={!row.active} added={row.active} disabled={locked}
+        ariaProps={{ 'aria-pressed': row.active, 'aria-label': row.active ? undefined : `${row.name}, not used` }}
         onClick={() => { shut(); onChange({ active: !row.active }); }}
         onAmount={row.active ? tap : undefined}
       />
       {row.active && (
         <div className="tech-product-line-editor">
+          <SlideName name={row.name} />
           {row.info.kind === 'mix' ? <MixAmount row={row} work={work} editing={editing} locked={locked} onChange={onChange} /> : <UsedAmount row={row} locked={locked} onChange={onChange} />}
           {!row.info.strength && <TextBox label="Strength" placeholder="e.g. 0.06%" value={row.strength} locked={locked} onChange={(strength) => onChange({ strength })} />}
           {!row.product?.epa_reg_number && <TextBox label="EPA number" placeholder="On the label" value={row.epa} locked={locked} onChange={(epa) => onChange({ epa })} />}
@@ -255,7 +254,7 @@ function MixAmount({ row, work, editing, locked, onChange }) {
         </SlideRow>
       )}
       {/* Along the foundation the gallons come from the feet and depth, so they are typed only to change them. */}
-      {!soil && <GallonsPicker quiet row={{ sprayedGallons: typed, gallonsOther: row.gallonsOther }} ask="Gallons sprayed" options={PEST_GALLON_CHOICES} locked={locked} onChange={({ sprayedGallons = typed, gallonsOther = row.gallonsOther }) => onChange({ gallons: sprayedGallons, gallonsOther })} />}
+      {!soil && <GallonsPicker row={{ sprayedGallons: typed, gallonsOther: row.gallonsOther }} ask="Gallons sprayed" locked={locked} onChange={({ sprayedGallons = typed, gallonsOther = row.gallonsOther }) => onChange({ gallons: sprayedGallons, gallonsOther })} />}
       {soil && (editing || !(Number(typed) > 0)) && <Input className="tech-visit-control" type="number" inputMode="decimal" min="0" step="any" aria-label="Gallons sprayed" placeholder="Gallons" disabled={locked} value={typed} onChange={(e) => onChange({ gallons: e.target.value })} />}
     </>
   );

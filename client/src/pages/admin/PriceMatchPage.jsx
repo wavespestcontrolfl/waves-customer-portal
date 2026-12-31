@@ -1,69 +1,58 @@
+// admin-ui-standard: v1
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
-import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Send,
-  XCircle,
-  RotateCcw,
-  ChevronRight,
-  ExternalLink,
-  AlertTriangle,
-  X,
-} from "lucide-react";
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import ActionSlider from "../../components/admin/ActionSlider";
-import { BrandName } from "../../components/admin/BrandLogo";
+import PriceMatchDraft, { DraftRow } from "../../components/admin/PriceMatchDraft";
+import PriceMatchHistory from "../../components/admin/PriceMatchHistory";
 import PriceMatchWeek from "../../components/admin/PriceMatchWeek";
-import {
-  UiSurface,
-  Button,
-  Badge,
-  Card,
-  CardHeader,
-  CardBody,
-  ActionFeedback,
-  buttonStyles,
-  cn,
-} from "../../components/ui";
+import { ActionFeedback, Button, Card, CardBody, CardHeader, CloseButton, UiSurface } from "../../components/ui";
 import { adminFetch } from "../../utils/admin-fetch";
 
-// status query -> human label. 'active' = pending + sending (a stuck send stays visible).
-const FILTERS = [
-  { key: "active", label: "Active" },
-  { key: "sent", label: "Sent" },
-  { key: "dismissed", label: "Dismissed" },
-  { key: "all", label: "All" },
-];
+// The server frees a stuck send only when its claim is older than this. A claim with no time is never freed.
+const STALE_CLAIM_MS = 10 * 60 * 1000;
+const claimAge = (draft) => (draft.claimed_at ? Date.now() - new Date(draft.claimed_at).getTime() : NaN);
 
-function fmt(ts) {
-  if (!ts) return "—";
-  try {
-    return new Date(ts).toLocaleString("en-US", {
-      timeZone: "America/New_York",
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    });
-  } catch {
-    return String(ts);
-  }
-}
+// Send and Dismiss ask first: one emails an outside rep, the other keeps the draft's items off the next ones.
+// Reset only puts a draft back in line, so it has no question.
+const QUESTIONS = {
+  send: (draft) => [`Email this price-match request to ${draft.recipient}?`, { confirmLabel: "Send" }],
+  dismiss: () => ["Dismiss this draft? Its items stay off new drafts for 90 days, unless the saving grows by 3 cents on the dollar.", { confirmLabel: "Dismiss" }],
+};
 
-// Defensive parse — the column is jsonb (returns an array), but tolerate a string.
-function parseMatches(m) {
-  if (Array.isArray(m)) return m;
-  if (typeof m === "string") {
-    try {
-      return JSON.parse(m);
-    } catch {
-      return [];
-    }
+// What can be done with a waiting draft. `busy` names the action in flight; `run` takes the next one.
+function DraftActions({ draft, busy, run }) {
+  // The server lets go of a stuck send only once its claim is ten minutes old (its own STALE_CLAIM_MS). Until then
+  // the screen says how long to wait, not a button that would only be refused.
+  const age = claimAge(draft);
+  const stale = age > STALE_CLAIM_MS;
+  const minutes = Math.max(1, Math.ceil((STALE_CLAIM_MS - age) / 60000)) || 10;
+  const wait = `in about ${minutes} minute${minutes === 1 ? "" : "s"}.`;
+  const button = (action) => ({ loading: busy === action, disabled: Boolean(busy), onClick: () => run(draft, action) });
+  if (draft.status === "pending") {
+    return ( // two choices share the width of a phone
+      <>
+        <Button className="max-md:flex-1" {...button("send")}>Send</Button>
+        <Button variant="ghost" className="max-md:flex-1" {...button("dismiss")}>Dismiss</Button>
+      </>
+    );
   }
-  return [];
+  if (draft.status !== "sending") return null;
+  const tried = Boolean(draft.send_attempted_at);
+  return (
+    <>
+      <p className="w-full text-ui-body font-medium text-alert-fg">
+        {tried
+          ? `A send was attempted. It may already have reached ${draft.recipient}. Verify in SendGrid before acting; if it went out, dismiss it (never resend).${stale ? "" : ` Dismiss becomes available ${wait}`}`
+          : `Marked as sending, but the send wasn't attempted. ${stale ? "If it's stuck, put it back to review." : `A send may be in progress. Back to review becomes available ${wait}`}`}
+      </p>
+      {stale && tried && <Button variant="ghost" {...button("dismiss")}>Dismiss</Button>}
+      {stale && !tried && <Button {...button("reset")}>Back to review</Button>}
+    </>
+  );
 }
 
 export default function PriceMatchPage() {
-  const [filter, setFilter] = useState("active");
-  const [recipient, setRecipient] = useState(null);
   const [drafts, setDrafts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [readError, setReadError] = useState(null);
@@ -74,8 +63,7 @@ export default function PriceMatchPage() {
   const [detail, setDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
-  const [busy, setBusy] = useState(false); // an action (send/dismiss/reset) is in flight
-  const [confirmSend, setConfirmSend] = useState(false);
+  const [busy, setBusy] = useState(false); // what is in flight: "asking" while a question is open, then send, dismiss or reset
   const [scanning, setScanning] = useState(false); // a manual scan trigger is in flight
 
   // Always-current selection, so an in-flight refresh can't clobber the pane after
@@ -87,14 +75,10 @@ export default function PriceMatchPage() {
     if (selectedIdRef.current !== id) {
       detailRequest.current += 1;
       setDetail(null);
+      setDetailLoading(Boolean(id)); // from the start, or the page says it couldn't load
     }
     selectedIdRef.current = id;
     setSelectedId(id);
-    if (!id) {
-      setDetail(null);
-      setDetailLoading(false);
-      setConfirmSend(false);
-    }
   }, []);
 
   const refreshDetail = useCallback(async (id, { foreground = false } = {}) => {
@@ -116,28 +100,27 @@ export default function PriceMatchPage() {
     }
   }, []);
 
-  // Monotonic load id — a slow earlier request (e.g. operator switched tabs) must
-  // not overwrite the list with the wrong filter's results when it lands last.
+  // Monotonic load id — a slow earlier request must not overwrite a newer list
+  // when it lands last.
   const loadSeqRef = useRef(0);
 
   const foregroundRead = useRef(0);
+  // The earlier emails read again with every read of this list after the first: `seq - 1` below is 0 for the first
+  // and rises from then on. What left the list is not enough to go by: a draft can be written and sent from another
+  // tab between two reads.
+  const [again, setAgain] = useState(0);
   const loadDrafts = useCallback(async ({ background = false } = {}) => {
     const seq = ++loadSeqRef.current;
     if (!background) { foregroundRead.current = seq; setLoading(true); setReadError(null); }
     try {
-      const data = await adminFetch(`/admin/price-match/drafts?status=${filter}`);
+      const data = await adminFetch("/admin/price-match/drafts?status=active");
       if (seq !== loadSeqRef.current) return; // superseded by a newer load
-      const nextDrafts = (data && data.drafts) || [];
-      const currentSelectedId = selectedIdRef.current;
-      if (
-        currentSelectedId &&
-        !nextDrafts.some((draft) => draft.id === currentSelectedId)
-      ) {
-        selectDraft(null);
-      }
+      const nextDrafts = data?.drafts || [];
+      // The open draft left the list: its pane goes with it. Clearing an empty selection changes nothing.
+      if (!nextDrafts.some((draft) => draft.id === selectedIdRef.current)) selectDraft(null);
       setDrafts(nextDrafts);
-      setRecipient((data && data.recipient) || null);
       setReadError(null);
+      setAgain(seq - 1);
       if (background && selectedIdRef.current)
         await refreshDetail(selectedIdRef.current);
     } catch (err) {
@@ -146,34 +129,42 @@ export default function PriceMatchPage() {
     } finally {
       if (!background && seq === foregroundRead.current) setLoading(false);
     }
-  }, [filter, selectDraft, refreshDetail]);
+  }, [selectDraft, refreshDetail]);
 
   useEffect(() => {
     loadDrafts();
   }, [loadDrafts]);
+  // The draft to act on opens by itself once the screen has its first list. Never later: a draft
+  // that opened after a send would put its own Send button where the last one was. Before the screen is
+  // drawn, so its line in the list is never shown for a moment and then taken away.
+  const opened = useRef(false);
+  useLayoutEffect(() => {
+    if (opened.current || loading || readError) return;
+    opened.current = true;
+    if (drafts[0] && !selectedIdRef.current) selectDraft(drafts[0].id);
+  }, [loading, readError, drafts, selectDraft]);
   useVisiblePageRefresh(() => loadDrafts({ background: true }), {
-    intervalMs: 60000, enabled: !loading && !busy && !scanning && !confirmSend,
+    intervalMs: 60000, enabled: !loading && !busy && !scanning,
   });
   useEffect(() => {
-    if (busy || scanning || confirmSend) {
+    if (busy || scanning) {
       loadSeqRef.current += 1;
       interactionVersion.current += 1;
     }
-  }, [busy, scanning, confirmSend]);
+  }, [busy, scanning]);
 
   // Selection and poll reads share a sequence so an older response cannot
   // restore stale controls after a newer read or mutation.
   useEffect(() => {
     if (!selectedId) return;
-    setConfirmSend(false);
     void refreshDetail(selectedId, { foreground: true });
     return () => { detailRequest.current += 1; };
   }, [selectedId, refreshDetail]);
 
-  // send | dismiss | reset. The send target is an external rep, so send is two-step.
+  // send | dismiss | reset, once its question (if it has one) is answered yes.
   const act = useCallback(
     async (id, action) => {
-      setBusy(true);
+      setBusy(action);
       setActionError(null);
       setNotice(null);
       try {
@@ -184,13 +175,13 @@ export default function PriceMatchPage() {
         if (action === "send") {
           setNotice(
             res && res.reconcile
-              ? "Email sent, but its status couldn't be recorded automatically — verify in SendGrid before any resend."
-              : `Price-match request sent to ${recipient || "the rep"}.`,
+              ? "Email sent, but its status couldn't be recorded automatically. Verify in SendGrid before any resend."
+              : `Price-match request sent to ${res?.draft?.recipient || "the rep"}.`,
           );
         } else if (action === "dismiss") {
           setNotice("Draft dismissed.");
         } else if (action === "reset") {
-          setNotice("Draft reset to pending for re-review.");
+          setNotice("Draft is back to review.");
         }
       } catch (err) {
         // ACTIONABLE send failures (config/recipient) — the email did NOT go out and
@@ -208,19 +199,37 @@ export default function PriceMatchPage() {
         } else if (err.status === 409) {
           // Benign state race (already sent/sending, claim lost, or not stale enough
           // to reset/dismiss) — resynced above; just note it.
-          setNotice("That draft already changed state — showing the latest.");
+          setNotice("That draft already changed state. Showing the latest.");
         } else {
           // Ambiguous failure (e.g. a transport error left the backend holding the
           // draft in 'sending'); surface it (resynced above so the pane reflects it).
           setActionError(err.message || `Could not ${action} the draft`);
         }
-      } finally {
-        setBusy(false);
-        setConfirmSend(false);
       }
     },
-    [recipient, loadDrafts, refreshDetail],
+    [loadDrafts, refreshDetail],
   );
+
+  // An answer counts only for the draft as it was read when asked: a read that replaced it drops the answer.
+  const { ask, dialog } = useAdminDialogs(detail);
+  // One action at a time, held here as well as on the buttons. While a question is open nothing may change the
+  // draft under it (no poll, no late read), and only an explicit yes goes on to the server.
+  const working = useRef(false);
+  const run = useCallback(async (draft, action) => {
+    if (working.current) return;
+    working.current = true;
+    try {
+      const question = QUESTIONS[action];
+      if (question) {
+        setBusy("asking");
+        if ((await ask(...question(draft))) !== true) return;
+      }
+      await act(draft.id, action);
+    } finally {
+      working.current = false;
+      setBusy(false);
+    }
+  }, [ask, act]);
 
   // Manually trigger the weekly scan to validate it before the cron is enabled.
   // 'select' = fast preview of which products would be scanned; 'run' = full live
@@ -235,7 +244,7 @@ export default function PriceMatchPage() {
         const names = (res && res.products) || [];
         const vendorList = (res && res.vendors) || [];
         const preview = names.length
-          ? ` — ${names.slice(0, 8).join(", ")}${names.length > 8 ? "…" : ""}`
+          ? ` (${names.slice(0, 8).join(", ")}${names.length > 8 ? "…" : ""})`
           : "";
         const across = vendorList.length
           ? ` across ${vendorList.join(", ")}`
@@ -244,9 +253,7 @@ export default function PriceMatchPage() {
           `Selection preview: ${(res && res.evaluated) || 0} product${res && res.evaluated === 1 ? "" : "s"} would be scanned${across}${preview}.`,
         );
       } else {
-        setNotice(
-          "Scan started — new drafts will appear here automatically.",
-        );
+        setNotice("Scan started. New drafts will appear here automatically.");
       }
     } catch (err) {
       setActionError(err.message || "Could not start the scan");
@@ -255,336 +262,61 @@ export default function PriceMatchPage() {
     }
   }, []);
 
-  const matches = detail ? parseMatches(detail.matches) : [];
-  const proofRows = matches.filter(
-    (m) => m && m.competitor && m.competitor.source_url,
-  );
-
-  // The backend protects a fresh claim: reset/dismiss only act once claimed_at is
-  // older than the stale window (server STALE_CLAIM_MS). Gate the recovery controls
-  // on the same window so a fresh 'sending' row shows a wait state instead of a
-  // button that just 409s. (Recomputed as the draft list updates.)
-  const STALE_CLAIM_MS = 10 * 60 * 1000;
-  const claimedAtMs =
-    detail && detail.claimed_at ? new Date(detail.claimed_at).getTime() : null;
-  const staleElapsed =
-    !claimedAtMs || Number.isNaN(claimedAtMs)
-      ? true
-      : Date.now() - claimedAtMs >= STALE_CLAIM_MS;
-  const staleInMin =
-    !claimedAtMs || Number.isNaN(claimedAtMs)
-      ? 0
-      : Math.max(
-          1,
-          Math.ceil((STALE_CLAIM_MS - (Date.now() - claimedAtMs)) / 60000),
-        );
-
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
-      <PriceMatchWeek />
-      <ActionSlider
-        label="Scan actions"
-        className="mb-4"
-        actions={[
-          { key: "run", label: scanning ? "Starting…" : "Run scan", disabled: scanning, onClick: () => triggerScan("run") },
-          { key: "preview", label: "Preview scan", quiet: true, disabled: scanning, onClick: () => triggerScan("select") },
-        ]}
-      />
-      <p className="mb-5 max-w-[720px] text-ui-body text-ink-secondary">
-        Lower prices at other stores, each with a proof link, ready to send to{" "}
-        {recipient ? <strong className="font-medium">{recipient}</strong> : "Mark"}. The list is emailed to you every
-        Monday. Mark gets nothing unless you forward it or send it here.
-      </p>
-      <div
-        className="mb-5 flex md:flex-wrap gap-2 u-mobile-slider"
-        role="group"
-        aria-label="Draft status"
-      >
-        {FILTERS.map((f) => (
-          <Button
-            key={f.key}
-            aria-pressed={filter === f.key}
-            onClick={() => {
-              setFilter(f.key);
-              selectDraft(null);
-            }}
-          >
-            {f.label}
-          </Button>
-        ))}
-      </div>
-      {readError && (
-        <ActionFeedback error onRetry={busy || scanning ? undefined : loadDrafts} className="mb-4">
-          {readError}
-        </ActionFeedback>
-      )}
-      {actionError && (
-        <ActionFeedback error className="mb-4">{actionError}</ActionFeedback>
-      )}
-      {notice && (
-        <div className="mb-4 flex items-start justify-between gap-3">
-          <ActionFeedback>{notice}</ActionFeedback>
-          <Button
-            variant="ghost"
-            aria-label="Dismiss notice"
-            onClick={() => setNotice(null)}
-          >
-            <X size={18} aria-hidden="true" />
-          </Button>
-        </div>
-      )}
-      <div className="grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
-        <Card className="min-w-0 overflow-hidden">
-          <CardHeader>
-            <h2 className="text-ui-body font-medium">Drafts</h2>
-          </CardHeader>
-          {loading ? (
-            <CardBody>
-              <p role="status" className="text-ui-body text-ink-secondary">
-                Loading…
-              </p>
-            </CardBody>
-          ) : drafts.length === 0 ? (
-            <CardBody>
-              <p className="text-ui-body text-ink-secondary">
-                No drafts in this view.
-              </p>
-            </CardBody>
-          ) : (
-            drafts.map((d) => (
-              <Button
-                key={d.id}
-                variant="ghost"
-                aria-pressed={selectedId === d.id}
-                onClick={() => selectDraft(d.id)}
-                className={cn(
-                  "h-auto w-full justify-start whitespace-normal rounded-none border-b border-l-2 border-hairline border-zinc-200 p-4 text-left",
-                  selectedId === d.id
-                    ? "border-l-zinc-900 bg-zinc-100"
-                    : "border-l-transparent",
-                )}
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="mb-1 flex flex-wrap items-center gap-2">
-                    <Badge tone={d.status === "sending" ? "strong" : "neutral"}>
-                      {d.status}
-                    </Badge>
-                    <span className="text-ui-caption font-normal text-ink-secondary u-nums">
-                      {d.included_count} item{d.included_count === 1 ? "" : "s"}
-                    </span>
-                  </div>
-                  <div className="break-words text-ui-body font-medium text-ink-primary">
-                    {d.subject}
-                  </div>
-                  <div className="mt-1 text-ui-caption font-normal text-ink-secondary u-nums">
-                    {d.status === "sent"
-                      ? `Sent ${fmt(d.sent_at)}`
-                      : `Created ${fmt(d.created_at)}`}
-                  </div>
-                </div>
-                <ChevronRight
-                  size={18}
-                  aria-hidden="true"
-                  className="shrink-0 text-ink-secondary"
-                />
-              </Button>
-            ))
-          )}
-        </Card>
-        <Card className="min-w-0 overflow-hidden" aria-label="Draft review">
-          <CardHeader>
-            <h2 className="text-ui-body font-medium">Review</h2>
-          </CardHeader>
-          {!selectedId ? (
-            <CardBody>
-              <p className="text-ui-body text-ink-secondary">
-                Select a draft to review what will be sent.
-              </p>
-            </CardBody>
-          ) : detailLoading ? (
-            <CardBody>
-              <p role="status" className="text-ui-body text-ink-secondary">
-                Loading…
-              </p>
-            </CardBody>
-          ) : !detail ? (
-            <CardBody>
-              <p className="text-ui-body text-ink-secondary">
-                Couldn't load this draft.
-              </p>
-            </CardBody>
-          ) : (
-            <CardBody>
-              <div className="mb-2 flex flex-wrap items-center gap-2">
-                <Badge
-                  tone={detail.status === "sending" ? "strong" : "neutral"}
-                >
-                  {detail.status}
-                </Badge>
-                <span className="break-words text-ui-caption text-ink-secondary u-nums">
-                  To {detail.recipient} · {detail.included_count} item
-                  {detail.included_count === 1 ? "" : "s"} ·{" "}
-                  {detail.status === "sent"
-                    ? `sent ${fmt(detail.sent_at)}`
-                    : `created ${fmt(detail.created_at)}`}
-                  {detail.sent_by ? ` by ${detail.sent_by}` : ""}
-                </span>
-              </div>
-              <h3 className="mb-3 break-words text-ui-body font-medium">
-                {detail.subject}
-              </h3>
-              <div className="ui-record-actions mb-4">
-                {detail.status === "pending" && !confirmSend && (
-                  <>
-                    <Button
-                      disabled={busy}
-                      onClick={() => setConfirmSend(true)}
-                    >
-                      <Send size={16} aria-hidden="true" />
-                      Send to rep…
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => act(detail.id, "dismiss")}
-                    >
-                      <XCircle size={16} aria-hidden="true" />
-                      Dismiss
-                    </Button>
-                  </>
-                )}
-                {detail.status === "pending" && confirmSend && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="basis-full break-words text-ui-body font-medium">
-                      Email this price-match request to {detail.recipient}?
-                    </span>
-                    <Button
-                      disabled={busy}
-                      onClick={() => act(detail.id, "send")}
-                    >
-                      <Send size={16} aria-hidden="true" />
-                      {busy ? "Sending…" : "Confirm send"}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => setConfirmSend(false)}
-                    >
-                      Cancel
-                    </Button>
-                  </div>
-                )}
-                {detail.status === "sending" && !detail.send_attempted_at && (
-                  <>
-                    <span className="flex items-start gap-2 text-ui-body font-medium text-alert-fg">
-                      <AlertTriangle
-                        size={18}
-                        aria-hidden="true"
-                        className="shrink-0"
-                      />{" "}
-                      Claimed but the send wasn't attempted
-                      {staleElapsed
-                        ? " — if it's stuck, reset to re-review."
-                        : ` — a send may be in progress. Reset becomes available in ~${staleInMin}m.`}
-                    </span>
-                    {staleElapsed && (
-                      <Button
-                        variant="ghost"
-                        disabled={busy}
-                        onClick={() => act(detail.id, "reset")}
-                      >
-                        <RotateCcw size={16} aria-hidden="true" />
-                        Reset
-                      </Button>
-                    )}
-                  </>
-                )}
-                {detail.status === "sending" && detail.send_attempted_at && (
-                  <>
-                    <span className="flex items-start gap-2 text-ui-body font-medium text-alert-fg">
-                      <AlertTriangle
-                        size={18}
-                        aria-hidden="true"
-                        className="shrink-0"
-                      />{" "}
-                      A send was attempted — it may already have reached{" "}
-                      {detail.recipient}. Verify in SendGrid before acting; if
-                      it went out, dismiss it (never resend).
-                      {staleElapsed
-                        ? ""
-                        : ` Dismiss becomes available in ~${staleInMin}m.`}
-                    </span>
-                    {staleElapsed && (
-                      <Button
-                        variant="ghost"
-                        disabled={busy}
-                        onClick={() => act(detail.id, "dismiss")}
-                      >
-                        <XCircle size={16} aria-hidden="true" />
-                        Dismiss
-                      </Button>
-                    )}
-                  </>
-                )}
-                {detail.status === "sent" && (
-                  <span className="break-all text-ui-body font-medium">
-                    Sent{detail.message_id ? ` · ${detail.message_id}` : ""}
-                  </span>
-                )}
-                {detail.status === "dismissed" && (
-                  <span className="text-ui-body text-ink-secondary">
-                    Dismissed — not sent.
-                  </span>
-                )}
-              </div>
-              {proofRows.length > 0 && (
-                <Card className="mb-4 overflow-hidden">
-                  <CardHeader>
-                    <h4 className="text-ui-body font-medium">Proof links</h4>
-                  </CardHeader>
-                  {proofRows.map((m, i) => (
-                    <div
-                      key={i}
-                      className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline border-zinc-200 p-3 last:border-b-0"
-                    >
-                      <span className="min-w-0 break-words text-ui-body">
-                        {m.product ||
-                          (m.competitor && m.competitor.name) ||
-                          "Item"}
-                        {m.competitor && m.competitor.vendor ? (
-                          <span className="text-ink-secondary">
-                            {" "}
-                            · <BrandName name={m.competitor.vendor} />
-                          </span>
-                        ) : null}
-                      </span>
-                      <a
-                        href={m.competitor.source_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={buttonStyles({
-                          variant: "ghost",
-                          density: "comfortable",
-                        })}
-                      >
-                        View listing{" "}
-                        <ExternalLink size={16} aria-hidden="true" />
-                      </a>
-                    </div>
-                  ))}
-                </Card>
-              )}
-              <h4 className="mb-2 text-ui-body font-medium">Email preview</h4>
-              <iframe
-                title="Price-match email preview"
-                srcDoc={detail.html}
-                sandbox=""
-                className="h-[560px] w-full rounded-md border border-hairline border-zinc-200 bg-white"
+      <PriceMatchWeek>
+        {/* Side by side on a wide screen, once a draft is open. */}
+        <div className="mb-4 grid min-w-0 grid-cols-1 items-start gap-4 xl:has-[>:nth-child(2)]:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
+          <Card className="min-w-0 overflow-hidden">
+            <CardHeader>
+              <h2 className="text-ui-body font-medium">Email for Mark</h2>
+            </CardHeader>
+            <CardBody className="grid gap-3">
+              <ActionSlider
+                label="Scan actions"
+                actions={[
+                  { key: "run", label: scanning ? "Starting…" : "Run scan", disabled: scanning, onClick: () => triggerScan("run") },
+                  { key: "preview", label: "Preview scan", disabled: scanning, onClick: () => triggerScan("select") },
+                ]}
               />
+              {readError && (
+                <ActionFeedback error onRetry={busy || scanning ? undefined : loadDrafts}>{readError}</ActionFeedback>
+              )}
+              {actionError && <ActionFeedback error>{actionError}</ActionFeedback>}
+              {notice && (
+                <div className="flex items-start justify-between gap-3">
+                  <ActionFeedback>{notice}</ActionFeedback>
+                  <CloseButton label="Dismiss notice" onClick={() => setNotice(null)} />
+                </div>
+              )}
+              {loading && <p role="status" className="text-ui-body text-ink-secondary">Loading…</p>}
             </CardBody>
+            {/* A line is there to open another draft. The only one waiting, once open, is all in the box after this one. */}
+            {!loading && drafts.filter((d) => drafts.length > 1 || d.id !== selectedId).map((d) => (
+              <DraftRow key={d.id} draft={d} pressed={selectedId === d.id} onClick={() => selectDraft(d.id)} />
+            ))}
+          </Card>
+          {selectedId && (
+            <Card className="min-w-0 overflow-hidden" aria-label="Draft review">
+              <CardBody>
+                {detailLoading ? (
+                  <p role="status" className="text-ui-body text-ink-secondary">Loading…</p>
+                ) : detail ? (
+                  <PriceMatchDraft draft={detail}>
+                    <DraftActions draft={detail} busy={busy} run={run} />
+                  </PriceMatchDraft>
+                ) : (
+                  <ActionFeedback error onRetry={() => refreshDetail(selectedId, { foreground: true })}>
+                    Couldn't load this draft.
+                  </ActionFeedback>
+                )}
+              </CardBody>
+            </Card>
           )}
-        </Card>
-      </div>
+        </div>
+        <PriceMatchHistory again={again} />
+      </PriceMatchWeek>
+      {dialog}
     </UiSurface>
   );
 }

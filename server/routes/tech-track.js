@@ -41,7 +41,7 @@ const config = require('../config');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const trackTransitions = require('../services/track-transitions');
-const { technicianVisitRowInScope } = require('../services/technician-visit-scope');
+const { technicianVisitRowInScope, isTechnicianRequest } = require('../services/technician-visit-scope');
 
 // The status-flip / rain-out legs below are the technician's own field taps:
 // they never admitted an admin who is not the row's assigned technician
@@ -342,11 +342,11 @@ const {
   sanitizeCustomerFacingPhotoCaption,
   updateStagedServicePhotoCaption,
   deleteStagedServicePhoto,
-  uploadServicePhotoForVisit,
   parseExpectedServicePhotoVisit,
   servicePhotoVisitSnapshot,
   VALID_PHOTO_TYPES,
 } = require('../services/service-photos');
+const { uploadVisitPhoto } = require('../services/lawn-front-photo');
 const {
   photoMarksGateOn,
   markKindsForLane,
@@ -984,7 +984,7 @@ router.post('/:id/photos', (req, res, next) => {
       return res.status(403).json({ error: 'Not assigned to this service' });
     }
     const caption = sanitizeCustomerFacingPhotoCaption(req.body.caption);
-    const result = await uploadServicePhotoForVisit({
+    const result = await uploadVisitPhoto({
       scheduledServiceId: req.params.id,
       actor: { techRole: req.techRole, technicianId: req.technicianId },
       expectedVisit: req.body.expectedVisit,
@@ -1168,37 +1168,43 @@ async function resolvePhotoReconciliationHandoffs(serviceId, serviceRecordId, ac
 // narrative once every closeout photo has landed. Returns { photoSummary }
 // on success (a no-op shape when nothing was pending) or { error: { status,
 // body } } for the fail-closed 409 when photos are still missing.
-async function reconcilePhotoSummary(record, { abandonMissingPhotos = false } = {}) {
+async function reconcilePhotoSummary(recordId, { abandonMissingPhotos = false } = {}) {
   const {
     hasPendingPhotoSummary, restorePhotoSummaryAfterRecovery, abandonPhotoSummaryRecovery,
     completionPhotosFullyRecovered,
   } = require('../services/service-report/photo-summary-recovery');
-  const serviceData = parseJsonColumn(record.service_data);
-  if (!hasPendingPhotoSummary(serviceData)) {
-    return { photoSummary: { pending: false, restored: false } };
-  }
-  if (abandonMissingPhotos) {
-    abandonPhotoSummaryRecovery(serviceData);
-    await db('service_records').where({ id: record.id }).update({ service_data: JSON.stringify(serviceData) });
-    return { photoSummary: { pending: true, restored: false, abandoned: true } };
-  }
-  // The uploader dedupes on (service_record_id, image_sha256) across
-  // every photo_type, so a recovered image whose bytes already exist on
-  // the record as e.g. a 'progress' row never gains an 'after' row —
-  // verify hashes over the whole record, not only 'after' rows.
-  const recordRows = await db('service_photos')
-    .where({ service_record_id: record.id })
-    .select('image_sha256', 'photo_type');
-  const recovered = completionPhotosFullyRecovered(parseJsonColumn(record.structured_notes), {
-    afterPhotoCount: recordRows.filter((row) => row.photo_type === 'after').length,
-    presentImageHashes: recordRows.map((row) => row.image_sha256),
+  // Read and rewritten under the record's row lock (the one the upload path
+  // takes): a report edit that commits in between is kept, not overwritten.
+  return db.transaction(async (trx) => {
+    const record = await trx('service_records').where({ id: recordId }).forUpdate()
+      .first('service_data', 'structured_notes');
+    const serviceData = parseJsonColumn(record?.service_data);
+    if (!hasPendingPhotoSummary(serviceData)) {
+      return { photoSummary: { pending: false, restored: false } };
+    }
+    if (abandonMissingPhotos) {
+      abandonPhotoSummaryRecovery(serviceData);
+      await trx('service_records').where({ id: recordId }).update({ service_data: JSON.stringify(serviceData) });
+      return { photoSummary: { pending: true, restored: false, abandoned: true } };
+    }
+    // The uploader dedupes on (service_record_id, image_sha256) across
+    // every photo_type, so a recovered image whose bytes already exist on
+    // the record as e.g. a 'progress' row never gains an 'after' row —
+    // verify hashes over the whole record, not only 'after' rows.
+    const recordRows = await trx('service_photos')
+      .where({ service_record_id: recordId })
+      .select('image_sha256', 'photo_type');
+    const recovered = completionPhotosFullyRecovered(parseJsonColumn(record.structured_notes), {
+      afterPhotoCount: recordRows.filter((row) => row.photo_type === 'after').length,
+      presentImageHashes: recordRows.map((row) => row.image_sha256),
+    });
+    if (!recovered) {
+      return { error: { status: 409, body: { error: 'Closeout photos are still missing', code: 'photos_still_missing' } } };
+    }
+    restorePhotoSummaryAfterRecovery(serviceData);
+    await trx('service_records').where({ id: recordId }).update({ service_data: JSON.stringify(serviceData) });
+    return { photoSummary: { pending: true, restored: true } };
   });
-  if (!recovered) {
-    return { error: { status: 409, body: { error: 'Closeout photos are still missing', code: 'photos_still_missing' } } };
-  }
-  restorePhotoSummaryAfterRecovery(serviceData);
-  await db('service_records').where({ id: record.id }).update({ service_data: JSON.stringify(serviceData) });
-  return { photoSummary: { pending: true, restored: true } };
 }
 
 // Steps 2 & 3 of the reconcile contract above: invalidate the cached PDF and,
@@ -1354,14 +1360,14 @@ router.post('/:id/photos/reconcile', async (req, res, next) => {
     record = await loadPhotoRecoveryRecord(
       svc.id, expectedServiceRecordId,
       ['id', 'scheduled_service_id', 'customer_id', 'technician_id',
-        'service_line', 'service_data', 'structured_notes'],
+        'service_line', 'structured_notes'],
     );
     const recordFailure = await photoRecoveryRecordFailure({
       record, expectedServiceRecordId, expectedVisit: req.body?.expectedVisit, svc,
     });
     if (recordFailure) return res.status(recordFailure.status).json(recordFailure.body);
 
-    const summary = await reconcilePhotoSummary(record, {
+    const summary = await reconcilePhotoSummary(record.id, {
       abandonMissingPhotos: req.body?.abandonMissingPhotos === true,
     });
     if (summary.error) return res.status(summary.error.status).json(summary.error.body);
@@ -1861,8 +1867,9 @@ router.post('/:id/treatment-zone', upload.fields([
       // The report flow's trace is judged with the report: refused once the
       // visit is completed.
       openVisitOnly: payload.openVisitOnly === true,
+      mayTrace: (visit) => technicianVisitRowInScope(req, visit),
     }).catch((err) => {
-      if (err?.code === 'visit_property_changed' || err?.code === 'visit_completed') return { refused: err };
+      if (['visit_property_changed', 'visit_completed', 'visit_reassigned'].includes(err?.code)) return { refused: err };
       throw err;
     });
     if (row?.refused) {
@@ -1884,7 +1891,7 @@ router.post('/:id/treatment-zone', upload.fields([
       .first('id');
     if (completedRecord) await invalidateServiceReportPdfCache(completedRecord.id);
 
-    return res.json({ treatmentZone: row });
+    return res.json({ treatmentZone: ownPictures(req, row) });
   } catch (err) {
     logger.error(`[tech-track] treatment zone save failed: ${err.message}`);
     return next(err);
@@ -2023,6 +2030,11 @@ router.get('/:id/geocode', async (req, res, next) => {
   }
 });
 
+// A picture's address names the visit it was drawn on: one copied from another visit stays out of a technician's answer.
+const ownPictures = (req, row) => (isTechnicianRequest(req) ? {
+  ...row, ...Object.fromEntries(['snapshot_s3_key', 'mask_s3_key'].map((key) => [key, row[key]?.includes(`/${row.scheduled_service_id}/`) ? row[key] : null])),
+} : row);
+
 router.get('/:id/treatment-zone', async (req, res, next) => {
   try {
     // Read stays 200 with enabled:false when the gate is off so the modal
@@ -2044,13 +2056,14 @@ router.get('/:id/treatment-zone', async (req, res, next) => {
       }
       return res.json({ treatmentZone: null, enabled: true, ...(reusableOutline ? { reusableOutline } : {}) });
     }
+    const mine = ownPictures(req, row);
     let snapshotUrl = null;
-    if (row.snapshot_s3_key && config.s3?.bucket) {
+    if (mine.snapshot_s3_key && config.s3?.bucket) {
       snapshotUrl = await getSignedUrl(s3, new GetObjectCommand({
-        Bucket: config.s3.bucket, Key: row.snapshot_s3_key,
+        Bucket: config.s3.bucket, Key: mine.snapshot_s3_key,
       }), { expiresIn: 3600 });
     }
-    return res.json({ treatmentZone: { ...row, snapshotUrl }, enabled: true });
+    return res.json({ treatmentZone: { ...mine, snapshotUrl }, enabled: true });
   } catch (err) {
     logger.error(`[tech-track] treatment zone fetch failed: ${err.message}`);
     return next(err);
@@ -2104,6 +2117,7 @@ router.post('/:id/dictation', async (req, res, next) => {
     const result = await transcribeWithOpenAI(req.file.buffer, {
       model: process.env.OPENAI_DICTATION_MODEL || 'gpt-transcribe',
       prompt: DICTATION_TRANSCRIPTION_PROMPT,
+      laneId: 'tech_dictation',
       mimeType: baseType,
       filename,
     });

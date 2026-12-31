@@ -98,13 +98,14 @@ const { parseETDateTime, addETDays, etDateString } = require('../utils/datetime-
 // rejected row's bound values (a customer's service address).
 const errTag = (err) => (err && (err.code || err.name)) || 'error';
 
-const PACKAGE_FOLLOWUP_SERVICE_KEYS = Object.freeze(['cockroach_control', 'flea_tick', 'bed_bug_treatment', 'vehicle_german_roach']);
+const PACKAGE_FOLLOWUP_SERVICE_KEYS = Object.freeze(['cockroach_control', 'flea_tick', 'bed_bug_treatment', 'bed_bug_heat_treatment', 'vehicle_german_roach']);
 const PACKAGE_FOLLOWUP_MINUTES = Object.freeze({
   cockroach_control: SERVICE_TIME_STANDARDS.cockroachFollowUp.planMinutes,
   flea_tick: SERVICE_TIME_STANDARDS.fleaTickFollowUp.planMinutes,
   vehicle_german_roach: SERVICE_TIME_STANDARDS.vehicleRoachFollowUp.planMinutes,
   german_roach: SERVICE_TIME_STANDARDS.germanRoachFollowUp.planMinutes,
   bed_bug_treatment: 30,
+  bed_bug_heat_treatment: 30,
 });
 // scheduled_services.source_action is varchar(30).
 const PACKAGE_FOLLOWUP_SOURCE_ACTION = 'package_followup_auto';
@@ -520,6 +521,7 @@ async function assertNoLivePackageChildLocked(trx, parentIds = [], message) {
 }
 
 module.exports = {
+  resolvePackageCatalogRow,
   ensurePackageFollowUpVisit,
   bookCleanoutFollowUpOnEstimateLink, bookFollowUpAfterEstimateLink,
   hasLivePackageChild,

@@ -4,6 +4,7 @@ const db = require('../models/db');
 const logger = require('../services/logger');
 const timeTracking = require('../services/time-tracking');
 const timesheetApproval = require('../services/timesheet-approval');
+const { autoApproveSignedWeek } = require('../services/timesheet-auto-approve');
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const { etDateString, addETDays, parseETDateTime, etWeekStart } = require('../utils/datetime-et');
 const { STAFF_WORK_DATE_SQL, staffWorkDate } = require('../utils/staff-time-work-date');
@@ -493,8 +494,9 @@ router.get('/pending-signoff', async (req, res, next) => {
 // ---------------------------------------------------------------------------
 // POST /sign-week { weekStart: 'YYYY-MM-DD', signature: 'Tech Name' }
 //
-// Tech acknowledges their own week before admin approval. Sign-off is
-// informational; admin still has to approve to lock entries. A
+// Tech acknowledges their own week before admin approval. An admin still
+// approves to lock entries, except a week with no problems when
+// GATE_TIMESHEET_AUTO_APPROVE is on (services/timesheet-auto-approve.js). A
 // previously-signed week that's later disputed or unlocked has these
 // columns cleared so the tech re-signs after the correction.
 // ---------------------------------------------------------------------------
@@ -507,6 +509,7 @@ router.post('/sign-week', async (req, res, next) => {
       signature,
       reviewToken,
     });
+    await autoApproveSignedWeek({ technicianId: req.technicianId, weekStart });
     const payload = req.techRole !== 'admin' && result?.weekly
       ? { ...result, weekly: withoutOwnerMoney(result.weekly) }
       : result;

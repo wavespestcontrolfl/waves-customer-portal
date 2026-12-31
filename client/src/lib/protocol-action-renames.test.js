@@ -41,6 +41,16 @@ describe("remapRestoredActionLabels", () => {
     expect(remapRestoredActionLabels([old], offered)).toEqual({ labels: [], renames: {}, dropped: [old] });
   });
 
+  it("drops an old Delta Dust tick at a nest, and keeps an Antapex one under its new words (owner 2026-12-28)", () => {
+    const dust = "Yellowjacket ground nest or chest-height wall void: puff Delta Dust (4–6 puffs) into entrance and surrounding soil";
+    const antapex = "Yellowjacket overhead void (soffit or eave): inject Atticus Antapex WSG 30 g per gallon (about 0.5 gal) via B&G; keep out of electrical hazards";
+    const nest = protocols.bee_wasp.visits.find((visit) => visit.visit === 1);
+    const offered = [nest.primary, nest.secondary].flatMap((text) => text.split("\n"));
+    const { labels, dropped } = remapRestoredActionLabels([dust, antapex], offered);
+    expect(dropped).toEqual([dust]);
+    expect(labels).toEqual([expect.stringMatching(/^Yellowjacket nest in a wall.*Antapex/)]);
+  });
+
   it("names a current card line for every former line", () => {
     const stale = Object.entries(FORMER).filter(([, to]) => ![...cardLines].some((line) => line === to || line.startsWith(`${to} (`)));
     expect(stale).toEqual([]);

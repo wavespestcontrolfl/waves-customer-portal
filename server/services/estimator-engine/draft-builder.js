@@ -39,12 +39,13 @@ const { FALLBACK_SQFT_SOURCES, SQFT_SOURCES, _private: { pricingSafePropertyType
 const { validateEstimateDeliveryOptions } = require('../estimate-delivery-options');
 const { callAutoSendShadowVerdict } = require('./call-auto-send-shadow');
 const { isNanpTollFreeNumber } = require('../../utils/phone');
-const { AI_CALLER_REVIEW_WARNING, cleanRelayedPhone } = require('../call-ai-caller');
+const { AI_CALLER_REVIEW_WARNING, PARTNER_REVIEW_WARNING, cleanRelayedPhone, isPartnerRelay } = require('../call-ai-caller');
 const AI_CALLER_DRAFT_FALLBACK_NAME = 'AI assistant call (see transcript)';
+const PARTNER_DRAFT_FALLBACK_NAME = 'Referral partner call (see transcript)';
 
 function pushContactPhoneLaneReason(reasons, intent, context) {
   if (context?.aiCallerRelay?.detected) {
-    reasons.push(AI_CALLER_REVIEW_WARNING);
+    reasons.push(isPartnerRelay(context.aiCallerRelay) ? PARTNER_REVIEW_WARNING : AI_CALLER_REVIEW_WARNING);
     return;
   }
   const composerLast10 = phoneLookupValues(intent.customer_phone).last10;
@@ -59,7 +60,8 @@ function resolveDraftCustomerName(intent, context) {
     const leadName = context.leadIsForThisCall
       ? [context?.lead?.first_name, context?.lead?.last_name].filter(Boolean).join(' ').trim()
       : '';
-    return context.aiCallerRelay.homeowner?.full_name || leadName || AI_CALLER_DRAFT_FALLBACK_NAME;
+    return context.aiCallerRelay.homeowner?.full_name || leadName
+      || (isPartnerRelay(context.aiCallerRelay) ? PARTNER_DRAFT_FALLBACK_NAME : AI_CALLER_DRAFT_FALLBACK_NAME);
   }
   return intent.customer_name || 'Unknown caller';
 }
@@ -77,6 +79,7 @@ const { PRICING_BASIS: UNIT_BAND_PRICING_BASIS } = require('../pricing-engine/un
 const { sameStreetAddress } = require('./address-compare');
 const { scopeUnresolvedVerdict, businessReviewReasons } = require('./business-scope-engine');
 const { withNewTermiteBaitOffer } = require('../pricing-engine/new-termite-bait-offer');
+const { withBothShrubPrograms, bothShrubProgramsSaved } = require('../pricing-engine/new-tree-shrub-offer');
 const {
   unitScopeGuardrailsEnabled,
   hasPrimaryStreetNumber,
@@ -102,9 +105,9 @@ const COMPS_BAND_LOW = 0.5;
 const COMPS_BAND_HIGH = 2.0;
 const CALIBRATION_WARN_ABS_DELTA_PCT = 15;
 
-// Owner 2026-11-28 final one-lawn-track ruling: only Bahia and Paspalum carry
-// product-label restrictions that require manual program review before sending.
-const LABEL_RESTRICTED_LAWN_TRACKS = Object.freeze(new Set(['bahia', 'paspalum']));
+// Owner 2026-11-28 one-lawn-track ruling, and 2026-12-30 for Bahia ("It's all the same"): only Paspalum still
+// needs a manual program review before sending. Bahia's label limits are warnings on the visit's products.
+const LABEL_RESTRICTED_LAWN_TRACKS = Object.freeze(new Set(['paspalum']));
 
 // Routine operational / field-access notes belong on the technician brief and
 // draft notes — never as pricing-lane blockers holding clean residential quotes
@@ -121,6 +124,8 @@ const OPERATIONAL_ONLY_CONSTRAINT_FLAGS = Object.freeze(new Set([
   'lockbox_access',
   'preferred_day_or_time',
   'text_only_contact',
+  // Bahia runs the one lawn program (owner 2026-12-30); its label limits are warnings on the visit's products.
+  'bahia_grass_label_restriction',
 ]));
 
 function splitConstraintFlags(flags = []) {
@@ -412,7 +417,8 @@ function buildEngineInput({
   lookupEnriched = null, unitBandPricing = null,
   // Opt-in, set by the call-agent pipeline only. The tech estimate tool and
   // the moving re-price share this mapper and price the count they were given.
-  quarterlyPestStart = false,
+  // learnedRaises: the raises the owner approved for new AI drafts (learned-prices.js), same callers.
+  quarterlyPestStart = false, learnedRaises,
 }) {
   // profileDescribesQuotedProperty is POSITIVELY established by the caller
   // (the trusted profile's saved address street-matches the final quoted
@@ -443,7 +449,7 @@ function buildEngineInput({
     : (intent.services || {});
 
   return {
-    services: servicesWithTreeShrubPalms(withNewTermiteBaitOffer(quotedServices, { isCommercial }), { isCommercial, lookupEnriched }),
+    services: servicesWithTreeShrubPalms(withBothShrubPrograms(withNewTermiteBaitOffer(quotedServices, { isCommercial }), { isCommercial }), { isCommercial, lookupEnriched }),
     isCommercial,
     category: intent.category || (isCommercial ? 'COMMERCIAL' : 'RESIDENTIAL'),
     // Freshly-resolved type (lookup/extraction) beats the profile's saved
@@ -607,7 +613,7 @@ function buildEngineInput({
     // positive-integer check dressed every fallback guess as a real lookup.
     storiesSource: storiesSourceForPricing(propertyFacts),
     address: intent.address || null,
-    leadSource: 'call_pipeline',
+    leadSource: 'call_pipeline', ...require('../learned-prices').learnedOverrides(learnedRaises, intent),
   };
 }
 
@@ -1044,8 +1050,8 @@ function classifyLane({ intent, propertyFacts, engineResult, engineInput = null,
     reasons.push(`turf area is a heuristic estimate (${lowTurfLines.map((l) => `${l.service}: ${l.turfBasis || 'unknown basis'}`).join(', ')}) — verify treated area before send`);
   }
   // Owner 2026-11-28 final one-lawn-track ruling: standard residential grasses
-  // price on the unified lawn track without review; only label-restricted
-  // tracks (bahia, paspalum) yellow-flag when coerced to the unified table.
+  // price on the unified lawn track without review; only the label-restricted
+  // track (paspalum) yellow-flags when coerced to the unified table.
   pushRestrictedLawnTrackReason(reasons, intent.services?.lawn?.track, lines.find((l) => l.service === 'lawn_care'));
   pushRestrictedLawnTrackReason(reasons, intent.services?.oneTimeLawn?.track, lines.find((l) => l.service === 'one_time_lawn'));
   const { pricingFlags } = splitConstraintFlags(intent.constraint_flags);
@@ -1650,7 +1656,7 @@ async function createDraftEstimate({ intent, engineInput, engineResult, totals, 
       ...(oneTimeChoiceShown ? { show_one_time_option: true } : {}),
       estimate_data: JSON.stringify({
         engineInputs: storedEngineInputs,
-        engineResult,
+        engineResult, ...bothShrubProgramsSaved(engineResult),
         agentDraft: true,
         // Mirror of leads.estimate_id — send/view/accept advancement falls
         // back to phone/email matching without it, which deliberately no-ops

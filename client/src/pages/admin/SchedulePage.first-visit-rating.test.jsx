@@ -64,7 +64,7 @@ describe('first-visit pest activity rating', () => {
     const labels = pressed();
     expect(labels.length).toBeGreaterThan(0);
     expect(new Set(labels)).toEqual(new Set(['Rate pest activity 5 out of 5']));
-    expect(screen.getAllByText(/First visit — starts at 5/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/First visit. Starts at 5/).length).toBeGreaterThan(0);
   });
 
   it('leaves the picker empty when it is not a first visit', async () => {
@@ -72,7 +72,7 @@ describe('first-visit pest activity rating', () => {
     await answer({ allowed: true, firstVisit: false });
     expect(screen.getAllByRole('button', { name: 'Rate pest activity 3 out of 5' }).length).toBeGreaterThan(0);
     expect(pressed()).toEqual([]);
-    expect(screen.queryByText(/First visit — starts at 5/)).toBeNull();
+    expect(screen.queryByText(/First visit. Starts at 5/)).toBeNull();
   });
 
   it('never overwrites a restored draft where the tech cleared the rating', async () => {

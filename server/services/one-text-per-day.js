@@ -59,7 +59,7 @@ const logger = require('./logger');
 const { etDateString } = require('../utils/datetime-et');
 const auditLog = require('./audit-log');
 const { oneTextPerCustomerDayLive, firstStopRunTextLive } = require('../config/feature-gates');
-const { loadRun, homesAhead, homeStamp } = require('./first-stop-run');
+const { loadRun, homesAhead, homeStamp, linkedDay } = require('./first-stop-run');
 const { RETAINED_HISTORY_STATUSES } = require('./visit-context/statuses');
 
 const TRACK_TEXTS = {
@@ -218,8 +218,9 @@ async function standDown(ref, covering, kind, named, fence) {
  *  2. Read the visit through the caller's attempt `fence`; gone or changed: send, record no proof.
  *  3. Look for another visit's delivered row (same customer, address, ET day, kind, technician).
  *  4. Found: stamp the guard, write the covered audit row, return COVERED_BY_DAY.
- *  5. Else run the sender ONCE (a throw propagates; it is never run twice). An arrived text that stands
- *     for several visits gets their merged label (`sendFn({ serviceLabel })`; gate off: no argument).
+ *  5. Else run the sender ONCE (a throw propagates; it is never run twice). A text that stands for several
+ *     visits gets their label (`sendFn({ serviceLabel })`; gate off: no argument): the merged names on an arrived
+ *     text for one home, "3 services" on either text for several homes or for linked jobs.
  *  6. Only on success, and only if the visit still matches the fence after the provider call, write the
  *     delivered proof (critical, retried once) with the provider message ids, so an "undelivered"
  *     status callback can void it (`recordBouncedTrackText`).
@@ -248,10 +249,28 @@ async function sendTrackTextOnce(svc, kind, sendFn, { fence = null, technicianId
     ref = null;
   }
   if (!ref) return sendFn();
-  const scope = { ...(await namedScope(ref, kind, named)), namedRun: await runScope(ref, run, kind) };
+  const scope = withCount({ ...(await namedScope(ref, kind, named)), namedRun: await runScope(ref, run, kind) });
   const result = await (scope.label ? sendFn({ serviceLabel: scope.label }) : sendFn());
   if (result && result.success === true) await proveIfCurrent(svc, fence, ref, kind, named, result, namedByDelivery(kind, result, scope, ref));
   return result;
+}
+
+// A text for several homes, or for linked jobs at one, says how many services it speaks for (owner 2026-12-27: "for your
+// 3 services"): their names are often all the same, and one name would read as one service.
+function withCount(scope) {
+  const count = new Set([...scope.ids, ...Object.keys(scope.namedRun || {})]).size;
+  return count > 1 && (scope.namedRun || scope.linked) ? { ...scope, label: `${count} services` } : scope;
+}
+
+// Are these visits of one home linked jobs? A failed read is "no": the text names the services, as without links.
+async function areLinked(ref, ids) {
+  try {
+    const found = await linkedDay(db, ref.customer_id, ref.day);
+    return Boolean(found) && ids.every((id) => found.linked.has(id));
+  } catch (err) {
+    logger.warn(`[one-text-per-day] linked jobs unreadable for ${ref.id} (services named instead): ${err.message}`);
+    return false;
+  }
 }
 
 // The run of homes this visit is in now, or null (gate off, one home, or a failed read: today's rules then).
@@ -390,6 +409,7 @@ function otherVisitsOfTheText(ref, kind, technicianId) {
  *    service and covers only the sender.
  *  - on the way: it names no service, so it stands for every live visit of that customer, property, ET
  *    day and technician at the moment it is delivered (no label). A visit added afterwards is not covered.
+ *  - linked jobs at this home: every one of them, counted instead of named (withCount), for either text.
  * Any lookup failure: the sender alone (the text goes out as it would without the rule).
  */
 async function namedScope(ref, kind, technicianId) {
@@ -398,7 +418,8 @@ async function namedScope(ref, kind, technicianId) {
     const others = await otherVisitsOfTheText(ref, kind, technicianId);
     if (!others.length) return alone;
     const ids = [String(ref.id), ...others.map((v) => String(v.id))];
-    if (kind !== 'arrived') return { ids, label: null };
+    const linked = await areLinked(ref, ids);
+    if (kind !== 'arrived' || linked) return { ids, label: null, linked };
     const { buildServiceLabel } = require('./appointment-reminders');
     const labels = [await buildServiceLabel(ref.id, ref.service_type)];
     const namedIds = [String(ref.id)];

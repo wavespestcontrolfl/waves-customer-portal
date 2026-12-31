@@ -55,7 +55,7 @@ postgres('Inventory products (live Postgres)', () => {
     const layer = router.stack.find((l) => l.route?.path === path && l.route.methods[method]);
     const res = { statusCode: 200, status: jest.fn((code) => { res.statusCode = code; return res; }), json: jest.fn((body) => { res.body = body; return res; }) };
     const next = jest.fn();
-    await layer.route.stack[0].handle({ params: {}, query: {}, body: {}, techRole: 'admin', technicianId: null, ...req }, res, next);
+    await layer.route.stack.at(-1).handle({ params: {}, query: {}, body: {}, techRole: 'admin', technicianId: null, ...req }, res, next);
     if (next.mock.calls[0]?.[0]) throw next.mock.calls[0][0];
     return res;
   }
@@ -121,6 +121,114 @@ postgres('Inventory products (live Postgres)', () => {
     expect(res.statusCode).toBe(409);
     expect(res.body.error).toContain(`has ${label}.`);
     expect(await exists(product)).toBe(true);
+  });
+
+  test('Missing Documents lists exactly the products whose row says one is missing, and a saved link takes it off', async () => {
+    const url = 'https://maker.example/label.pdf';
+    const names = ['meal', 'blank', 'full', 'sign', 'retired'];
+    const facts = [{}, { label_url: ' ', sds_url: url }, { label_url: url, sds_url: url }, { category: 'supplies' }, { active: false }];
+    const added = [];
+    for (const [i, fields] of facts.entries()) added.push(await addProduct({ name: `Zqsynthetic ${names[i]}`, ...fields }));
+    const list = async (stock) => (await call('get', '/', { query: { search: 'Zqsynthetic', stock } })).body.products;
+    const said = Object.fromEntries((await list()).map((p) => [p.name.split(' ')[1], p.missingDocuments]));
+    expect(said).toEqual({ meal: ['No label', 'No safety sheet'], blank: ['No label'], full: [], sign: [], retired: [] });
+    expect((await list('missing_documents')).map((p) => p.name)).toEqual(['Zqsynthetic blank', 'Zqsynthetic meal']);
+
+    const count = async () => (await call('get', '/stats')).body.products.missingDocuments;
+    const before = await count();
+    const save = router.stack.filter((l) => l.route?.path === '/:id' && l.route.methods.put).pop().route.stack[0].handle;
+    const res = { status: () => res, json: jest.fn() };
+    await save({ params: { id: added[1].id }, query: {}, body: { labelUrl: url }, techRole: 'admin' }, res, (err) => { throw err; });
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
+    expect((await list('missing_documents')).map((p) => p.name)).toEqual(['Zqsynthetic meal']);
+    expect(await count()).toBe(before - 1);
+  });
+
+  describe('archive and restore', () => {
+    const post = async (action, product) => {
+      const layer = router.stack.find((l) => l.route?.path === `/:id/${action}`);
+      const res = { statusCode: 200, status: (code) => { res.statusCode = code; return res; }, json: (body) => { res.body = body; return res; } };
+      await layer.route.stack.at(-1).handle({ params: { id: product.id }, techRole: 'admin', technicianId: null }, res, (err) => { throw err; });
+      return res;
+    };
+    const listed = async (query = {}, techRole = 'admin') => (
+      (await call('get', '/', { techRole, query: { search: 'Zqarchive', ...query } })).body.products.map((p) => p.name)
+    );
+    const row = (product) => trx('products_catalog').where({ id: product.id }).first();
+    const empty = { name: 'Zqarchive Herbicide', inventory_on_hand: 0, tech_selectable: true };
+
+    test('a product that cannot be deleted leaves the list and its counts with its history, and comes back', async () => {
+      const product = await addProduct(empty);
+      await addMovement(product);
+      const counts = async () => { const { total, archived } = (await call('get', '/stats')).body.products; return [total, archived]; };
+      const [total, archived] = await counts();
+
+      expect((await post('archive', product)).body).toEqual({ success: true });
+      expect(await listed()).toEqual([]);
+      expect(await listed({}, 'technician')).toEqual([]);
+      expect(await listed({ stock: 'archived' }, 'technician')).toEqual([]);
+      expect(await listed({ stock: 'archived' })).toEqual([product.name]);
+      expect((await call('get', '/', { query: { search: 'Zqarchive', stock: 'archived' } })).body.products[0].archivedAt).toEqual(expect.any(Date));
+      expect(await counts()).toEqual([total - 1, archived + 1]);
+      expect((await row(product)).active).toBe(false);
+      expect(await countOf('product_inventory_movements', product.id)).toBe(1);
+
+      expect((await post('restore', product)).body).toEqual({ success: true });
+      expect(await listed()).toEqual([product.name]);
+      expect(await counts()).toEqual([total, archived]);
+      expect(await row(product)).toMatchObject({ active: true, archived_at: null, active_before_archive: null });
+      expect(await trx('audit_log').where({ resource_id: product.id }).orderBy('action').pluck('action'))
+        .toEqual(['products_catalog.archived', 'products_catalog.restored']);
+    });
+
+    test('a product retired before it was archived, even twice, is still retired when it comes back', async () => {
+      const product = await addProduct({ ...empty, active: false });
+      await post('archive', product);
+      await post('archive', product);
+      await post('restore', product);
+      expect(await row(product)).toMatchObject({ active: false, archived_at: null });
+    });
+
+    test.each([
+      ['stock on hand', { inventory_on_hand: 2 }, null],
+      ['an open order', {}, ['product_restock_requests', { status: 'ordered' }]],
+      ['a service that uses it', {}, ['service_product_usage', { service_type: 'Synthetic Service', usage_amount: 1, usage_unit: 'oz' }]],
+    ])('a product with %s is not archived', async (reason, fields, record) => {
+      const product = await addProduct({ ...empty, ...fields });
+      if (record) await trx(record[0]).insert({ product_id: product.id, ...record[1] });
+      const res = await post('archive', product);
+      expect(res.statusCode).toBe(409);
+      expect(res.body.error).toBe(`Zqarchive Herbicide still has ${reason}, so it was not archived.`);
+      expect(await row(product)).toMatchObject({ active: true, archived_at: null });
+    });
+
+    test.each([
+      ['received, with a second shipment still due', 'received', { landedAfterReceive: '2026-01-02T12:00:00Z' }, 409],
+      ['cancelled, with the vendor order still out', 'cancelled', {}, 409],
+      ['received in full', 'received', {}, 200],
+      ['cancelled, with the vendor order cancelled too', 'cancelled', { revokedAt: '2026-01-02T12:00:00Z' }, 200],
+    ])('a request %s: archive follows the Restock list', async (_name, status, evidence, expected) => {
+      const product = await addProduct(empty);
+      const [request] = await trx('product_restock_requests').insert({ product_id: product.id, status }).returning('id');
+      await trx('vendor_orders').insert({ restock_request_id: request.id, adapter: 'synthetic', status: 'placed', placed_at: new Date('2026-01-02T12:00:00Z'), evidence: JSON.stringify(evidence) });
+      const res = await post('archive', product);
+      expect(res.statusCode).toBe(expected);
+      if (expected === 409) expect(res.body.error).toBe('Zqarchive Herbicide still has an open order, so it was not archived.');
+    });
+
+    test('a name taken since is not doubled by a restore', async () => {
+      const product = await addProduct(empty);
+      await post('archive', product);
+      await addProduct({ ...empty, name: 'zqarchive herbicide ' });
+      const res = await post('restore', product);
+      expect(res.statusCode).toBe(409);
+      expect(res.body.error).toBe('Another product is now named Zqarchive Herbicide, so it was not restored.');
+      expect((await row(product)).archived_at).not.toBeNull();
+    });
+
+    test('an unknown product is a 404', async () => {
+      expect((await post('archive', { id: '00000000-0000-4000-8000-000000000000' })).statusCode).toBe(404);
+    });
   });
 
   test.each([[0, 0], [7, 7], [14.25, 14.25]])('a counted total of %p leaves exactly that on hand', async (setTotal, expected) => {

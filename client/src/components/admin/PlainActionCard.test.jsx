@@ -30,6 +30,16 @@ it('asks the question in plain words, keeps the warning outside the fold and the
   expect(screen.queryByRole('button', { name: 'Confirm' })).toBeNull();
 });
 
+it('has no fold when the words already say the whole contract, and the result still says who', async () => {
+  render(<PendingActionsCard actions={[{ ...action, contract: { ...contract, plain: { ...plain, who: 'Sam Rivera, number ending 0100' } } }]} />);
+  expect(screen.queryByText('Show details')).toBeNull();
+  expect(screen.getByText('Pat Lee is already booked at 12 PM that day.')).toBeVisible();
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({ success: false, outcome: 'failed', result: {} })));
+  fireEvent.click(screen.getByRole('button', { name: 'Move anyway' }));
+  expect(await screen.findByText('Not moved.')).toBeVisible();
+  expect(screen.getByText('Sam Rivera, number ending 0100')).toBeVisible();
+});
+
 it('says what happened after the tap, and still echoes the contract hash', async () => {
   const fetch = await tap({ success: true, outcome: 'completed', result: {} });
   expect(await screen.findByText("Done. Sam's visit is moved.")).toBeVisible();
@@ -46,6 +56,14 @@ it('a refusal says what did not happen, why, and what to do next', async () => {
 it('a refusal with no reason says the reason is not known', async () => {
   await tap({ success: false, outcome: 'failed', result: {} });
   expect(await screen.findByText('The bar was not told why.')).toBeVisible();
+});
+
+it('an expired card says so and what it was for, with nothing left to confirm or open', () => {
+  render(<PendingActionsCard actions={[{ ...action, receipt: { outcome: 'expired', result: null } }]} />);
+  expect(screen.getByText('This card expired.')).toBeVisible();
+  expect(screen.getByText("Move Sam Rivera's pest visit")).toBeVisible();
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(document.querySelector('details')).toBeNull();
 });
 
 it('an unknown outcome offers only a check', async () => {

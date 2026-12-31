@@ -130,8 +130,11 @@ router.get('/promoters', async (req, res, next) => {
         'customers.waveguard_tier',
         'customers.city'
       )
-      .orderBy('referral_promoters.total_referrals_converted', 'desc')
-      // Tie-break so pages never repeat or skip rows with equal conversions.
+      // Most new customers first, then most referrals sent, then everyone else A to Z (owner 2026-12-27).
+      .orderByRaw('COALESCE(referral_promoters.total_referrals_converted, 0) DESC')
+      .orderByRaw('COALESCE(referral_promoters.total_referrals_sent, 0) DESC')
+      .orderByRaw('LOWER(TRIM(referral_promoters.first_name)), LOWER(TRIM(referral_promoters.last_name))')
+      // Tie-break so pages never repeat or skip rows with the same name.
       .orderBy('referral_promoters.id', 'asc');
 
     if (status !== 'all') query = query.where('referral_promoters.status', status);

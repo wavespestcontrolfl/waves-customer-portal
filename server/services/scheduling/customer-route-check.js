@@ -91,7 +91,7 @@ function newReport(surface, mode, offered) {
     surface: surface || '-', mode, offered,
     removed: 0, graceRemoved: 0, keptUnverified: 0, keptOther: 0, targetLate: 0, dayEnd: 0, baselineLate: 0, evaluated: 0, errors: 0,
     byReason: {}, floorKept: false, timedOut: false, error: null, skipped: null,
-    firstStopHour: null, removedSlots: [],
+    firstStopHour: null, removedSlots: [], unverifiedDates: [],
   };
 }
 
@@ -154,7 +154,7 @@ function tally(report, result, slotInfo) {
       lateVisitId: result.lateness.newlyLateStopIds.join(','), mixed: mixed.join(',') });
     return true;
   }
-  if (reason === 'route_unverified') report.keptUnverified += 1;
+  if (reason === 'route_unverified') { report.keptUnverified += 1; report.unverifiedDates.push(slotInfo.date); }
   else if (KEPT_COUNTER[reason]) report[KEPT_COUNTER[reason]] += 1;
   else report.keptOther += 1;
   return false;
@@ -243,6 +243,7 @@ async function evaluateSlot({ arrivalRoute, slot, index, load, durationMinutes, 
     report.evaluated += 1;
     report.byReason.route_unverified = (report.byReason.route_unverified || 0) + 1;
     report.keptUnverified += 1;
+    report.unverifiedDates.push(info.date);
     failGrace();
     return { timedOut: false, firstStopHour: null };
   }
@@ -312,7 +313,7 @@ function floorBlocks({ slots, remove, graceRemove = new Set(), pick, today, floo
  * @param {object} args
  * @param {string} args.surface   'book' | 'reschedule' | 'reservice' | 'inspection' |
  *                                'commercial_first_visit' | 'voice' | 'estimate' (route list + ASAP windows together) |
- *                                'route_check' (the hourly route check's slot-rule asks, /book's own rules; a label only)
+ *                                'route_check' (the hourly route check's slot-rule asks, /book's own rules)
  * @param {Array}  args.slots     the picker's offered slots (any shape pick() can read)
  * @param {object} args.target    { prospective: { lat, lng, estimated_duration_minutes },
  *                                  excludeServiceIds?, excludeEstimateId? } for a new
@@ -364,15 +365,17 @@ async function filterOfferedSlots({ surface, slots, target, durationMinutes, tod
  * list still holds a slot that did not pass it, or null when none does. A check that filters nothing (shadow) holds the
  * picker's own list, so it is null too, as is a skipped one (no slots, arrival windows off, no target), which flags
  * nothing. Otherwise: the check's own error, its time budget, a route it could not load or score, a slot with no
- * technician, or the floor.
+ * technician, or the floor. `from` (YYYY-MM-DD): the first date the caller counts. A route that cannot be scored on an
+ * earlier date (today's, while a stop is under way) says nothing about the dates it counts.
  */
-function uncheckedReason(report) {
+function uncheckedReason(report, { from } = {}) {
   if (!report) return 'no_report';
   if (report.mode !== 'on') return null;
   if (report.error) return `error ${String(report.error).slice(0, 120)}`;
   if (report.timedOut) return 'timed_out';
   if (report.errors) return `errors=${report.errors}`;
-  if (report.keptUnverified) return `kept_unverified=${report.keptUnverified}`;
+  const unverified = from ? report.unverifiedDates.filter((date) => date >= from).length : report.keptUnverified;
+  if (unverified) return `kept_unverified=${unverified}`;
   return report.floorKept ? 'floor_kept' : null;
 }
 

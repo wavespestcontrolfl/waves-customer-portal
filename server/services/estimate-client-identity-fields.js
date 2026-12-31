@@ -34,6 +34,8 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'fleaSizeBasisReplay',
   // The price and visits a saved German roach cleanout was sold with (estimate-german-roach-replay).
   'germanRoachReplay',
+  // The price a saved stand-alone cockroach treatment was sold at (same module).
+  'cockroachReplay',
   // Route-set flea inputs of the public website quote (the server lookup's measured home beside the substituted 2,000 default).
   'fleaMeasuredHomeSqFt',
   'homeSqFtIsDefault',
@@ -57,7 +59,7 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'oneTimePestLargeHomeBracketsReplay',
   'oneTimePestMemberPerkUnclampedReplay',
   'catalogPricing',
-  // The GATE_LAWN_V13 bahia review exemption and GATE_ESTIMATOR_NEW_SERVICES_V1 saved-quote replay:
+  // The saved-quote replay (GATE_ESTIMATOR_NEW_SERVICES_V1 among its readers):
   // a stored estimate replayed as sold (savedEstimateReplay), minus the service lines that same replay ADDS
   // (addedServiceKeys), scoped to the new-service keys already saved on the row (savedNewServicesV1Keys).
   // Only the server replay branches set them.
@@ -91,6 +93,8 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'legacyWholeHomeSizing',
   // One lawn price lane (new quotes only, owner 2026-11-26): server-derived from its own stamp, same rule.
   'legacyLawnOneLane',
+  // Bahia on the one lawn price (new quotes only, owner 2026-12-30): server-derived from its own stamp, same rule.
+  'legacyBahiaLawnPrice',
   // Specialty prices stamp (bed bug rooms, mosquito above 2 acres, wasp level; 2026-11-26): server-derived from its own stamp, same rule.
   'legacySpecialty1126',
   'specialty1126CurrentServices',
@@ -120,11 +124,15 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'legacyMosquitoPlanPrices',
   // Spot sealing at $175 (new quotes only, owner 2026-12-25): server-derived from its own stamp, same rule.
   'legacySealSpotPrice',
+  // The plan customer's $149 one-time minimum (new quotes only, owner 2026-12-28): server-derived from their own stamps, same rule.
+  ...require('./pricing-engine/one-time-minimum').STAMPS,
   // Lawn Plugging V2 replay state (GATE_TURF_PRICING_V2, owner 2026-12-02): server-derived from stored rows only.
   'pluggingV2Replay',
   'pluggingPricingKnobs',
   // Bed bug subcontract 1.25x vendor floor after size modifiers (new quotes only, 2026-12-02): server-derived from its own stamp.
   'legacyBedBugSubcontractFloor',
+  // Bed bug heat by sq ft and the $549 first chemical room (new quotes only, owner 2026-12-28): server-derived from its own stamp, same rule.
+  'legacyBedBugPrices1228',
   // Existing recurring pest member free Tier-1 Paper Wasp / Mud Dauber (GATE_MEMBER_FREE_TIER1_WASP, 2026-12-02): server-derived stamps & usage only.
   'memberFreeTier1Wasp',
   'legacyMemberFreeTier1Wasp',

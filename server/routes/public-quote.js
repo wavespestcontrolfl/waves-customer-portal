@@ -193,6 +193,7 @@ async function findPriorOpenWizardLeadId(dbh, { email, phone, address, serviceKe
 }
 const { COCKROACH_PACKAGE_VISITS, publicSelectableService, quoteServicesForKey, mergeKeyedRequestOptions, LAWN_TRACKS } = require('../services/public-services-menu');
 const { NEW_TERMITE_BAIT_OFFER, savedTermitePlanFields } = require('../services/pricing-engine/new-termite-bait-offer');
+const { withBothShrubPrograms, bothShrubProgramsSaved } = require('../services/pricing-engine/new-tree-shrub-offer');
 const logger = require('../services/logger');
 const { generateEstimate, normalizeRoachType, constants: pricingConstants } = require('../services/pricing-engine');
 const { commercialLowConfidenceRequiresSiteQuote } = require('../services/estimate-delivery-options');
@@ -1228,7 +1229,7 @@ const SIMPLE_PUBLIC_QUOTE_LABELS = Object.entries({
   trenching: 'Termite Trenching', preSlab: 'Pre-Slab Termite Treatment', oneTimeLawn: 'One-Time Lawn Treatment',
   dethatching: LAWN_QUESTION_LABEL, plugging: 'Lawn Plugging Service', topDressing: LAWN_QUESTION_LABEL,
   lawnPestControl: 'Lawn Pest Control', oneTimeMosquito: 'One-Time Mosquito Treatment',
-  bedBug: 'Bed Bug Treatment Service', rodentInspection: 'Rodent Inspection Service', fireAnt: 'Fire Ant Yard Treatment',
+  bedBug: 'Bed Bug Treatment Service', rodentInspection: 'Rodent Inspection Service',
 });
 
 function buildPublicQuoteServiceInterest(services = {}) {
@@ -1241,9 +1242,6 @@ function buildPublicQuoteServiceInterest(services = {}) {
   // scale, so the lead label reads that scale's configured name (pre-push
   // codex P1 — the two names are admin-editable independently).
   if (services.pestInitialRoach) parts.push(publicQuoteRoachDisplayName('regular_standalone'));
-  if (Array.isArray(services.areaAddOns) && services.areaAddOns.some((e) => e?.key === 'web_sweep')) {
-    parts.push('Web Sweep');
-  }
   return [...new Set(parts)].join(' + ');
 }
 
@@ -1369,7 +1367,6 @@ const RESIDENTIAL_VERIFICATION_REASONS = new Set([
   'unit_in_multi_unit_building',
   'low_confidence_turf_requires_field_verification',
   'unknown_grass_type_priced_st_augustine',
-  'lawn_v13_bahia_no_program',
   ...Object.values(COUNTY_BAIT_REASONS),
 ]);
 // The RESIDENTIAL Tree & Shrub open-parcel holds (Codex #6398 r22): a
@@ -1403,7 +1400,6 @@ const RESIDENTIAL_VERIFICATION_LABELS = Object.freeze({
   mosquito_treatable_area_unverified: 'needs outdoor area check',
   unit_in_multi_unit_building: 'condo or multi-unit home',
   unknown_grass_type_priced_st_augustine: 'grass type needs check',
-  lawn_v13_bahia_no_program: 'Bahia grass needs manual review',
   open_parcel_basis_unconfirmed_footprint: 'needs home footprint check',
   open_parcel_basis_footprint_over_half_lot: 'needs planting-bed area check',
   ...sameMessage(Object.values(COUNTY_BAIT_REASONS), 'termite station count needs check'),
@@ -1412,7 +1408,7 @@ const RESIDENTIAL_VERIFICATION_LABELS = Object.freeze({
 const MANUAL_QUOTE_MESSAGES = Object.freeze({
   low_confidence_turf_requires_field_verification: 'Lawn pricing depends on your treatable turf area, and we could not measure it reliably from records alone — the Waves team will confirm it and send your exact price shortly.',
   [PLUGGING_AREA_REQUIRED_REASON]: 'Lawn plugging is priced by the square feet that need plugs — the Waves team will confirm that area with you and send your exact price shortly.',
-  ...sameMessage(['unknown_grass_type_priced_st_augustine', 'lawn_v13_bahia_no_program'], 'Your grass type needs a quick look from our team before we finalize lawn pricing — we\'ll send your exact price shortly.'),
+  unknown_grass_type_priced_st_augustine: 'Your grass type needs a quick look from our team before we finalize lawn pricing — we\'ll send your exact price shortly.',
   ...sameMessage(['lot_size_requires_verification', 'mosquito_treatable_area_unverified'], 'Your property\'s outdoor area needs a quick confirmation before we price this service — the Waves team will follow up with your exact price.'),
   ...sameMessage(['home_size_above_public_limit', 'stories_estimated', 'flea_home_over_4000_sqft_review'], 'A home this size is priced by our team — we\'ll review it and send your exact price shortly.'),
   ...sameMessage(Object.values(COUNTY_BAIT_REASONS), 'Termite stations are counted from the outside walls of your home, and we want to check that measurement first — we\'ll send your exact price shortly.'),
@@ -1457,15 +1453,6 @@ function publicDraftExtraLineFields(item) {
   };
 }
 
-function applyTurfV2KeyedServices(engineInput, services) {
-  if (services.fireAnt) {
-    engineInput.services.fireAnt = {};
-  }
-  if (Array.isArray(services.areaAddOns) && services.areaAddOns.some((e) => e?.key === 'web_sweep')) {
-    engineInput.services.areaAddOns = [{ key: 'web_sweep' }];
-    engineInput.services.areaAddOnVisit = 'standalone';
-  }
-}
 function dropKeyedOnlyServices(bodyServices) {
   if (!bodyServices || typeof bodyServices !== 'object') return bodyServices;
   if (!KEYED_ONLY_SERVICE_KEYS.some((k) => k in bodyServices)) return bodyServices;
@@ -2234,12 +2221,12 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         && !(Number.isInteger(treeShrubPalms) && treeShrubPalms > 0 && treeShrubPalms <= 200)) {
         return res.status(400).json({ error: 'Palm count must be a whole number between 1 and 200.' });
       }
-      engineInput.services.treeShrub = {
+      engineInput.services = withBothShrubPrograms({ ...engineInput.services, treeShrub: {
         tier: publicQuoteTreeShrubTierInput(services.treeShrub.tier),
         access: services.treeShrub.access || 'easy',
         ...(Number.isFinite(treeShrubCount) && treeShrubCount > 0 ? { treeCount: treeShrubCount } : {}),
         ...(palmsSupplied ? { palmCount: treeShrubPalms } : {}),
-      };
+      } }, engineInput);
     }
     if (services.palm) {
       const parsedPalm = parsePublicQuotePalmInput(services.palm);
@@ -2325,7 +2312,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     if (services.pestInitialRoach) {
       // Standalone cockroach package: species, severity and the per-estimate
       // price override are staff-scoped (they move the price / scale) — the
-      // site always prices the native regular_standalone scale. The
+      // site always prices the native treatment. The
       // promised count and the verified catalog identity are FROZEN into
       // the input (the draft stores engineInput verbatim and regenerates
       // from it on send / view), so the estimate the customer accepts says
@@ -2339,7 +2326,6 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         catalogServiceKey: keyedService.service_key,
       };
     }
-    applyTurfV2KeyedServices(engineInput, services);
     if (services.bedBug) {
       engineInput.services.bedBug = publicQuoteBedBugInput(services.bedBug);
     }
@@ -3578,7 +3564,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
                 ? { legacySpecialty1126: estimate.pricingMetadata.legacySpecialty1126 }
                 : {}),
               // Termite bait % discount exclusion (new quotes only, owner 2026-11-28): its own stamp.
-              ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyRodentAudit1202', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacySealSpotPrice', 'legacyBedBugSubcontractFloor', 'palmPricingV2', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
+              ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyRodentAudit1202', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyBahiaLawnPrice', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacySealSpotPrice', ...require('../services/pricing-engine/one-time-minimum').STAMPS, 'legacyBedBugSubcontractFloor', 'legacyBedBugPrices1228', 'palmPricingV2', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
               // Year-1 no-5% annual prepay stamp (GATE_NO_YEAR1_PREPAY_DISCOUNT, 2026-11-27).
               ...require('../services/estimate-floor-signal-replay').savedYear1PrepayNoPercentSignal({ pricingMetadata: estimate.pricingMetadata }),
             } }
@@ -3594,7 +3580,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
             ...(typeof item.legacyWholeHomeSizing === 'boolean' ? { legacyWholeHomeSizing: item.legacyWholeHomeSizing } : {}),
             ...(typeof item.legacyLawnOneLane === 'boolean' ? { legacyLawnOneLane: item.legacyLawnOneLane } : {}),
             ...(typeof item.legacySpecialty1126 === 'boolean' ? { legacySpecialty1126: item.legacySpecialty1126 } : {}),
-            ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyRodentAudit1202', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacySealSpotPrice', 'legacyBedBugSubcontractFloor', 'pestLargeHomeBrackets', 'oneTimePestMemberPerkUnclamped', 'palmPricingV2', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
+            ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyRodentAudit1202', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyBahiaLawnPrice', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacySealSpotPrice', ...require('../services/pricing-engine/one-time-minimum').STAMPS, 'legacyBedBugSubcontractFloor', 'legacyBedBugPrices1228', 'pestLargeHomeBrackets', 'oneTimePestMemberPerkUnclamped', 'palmPricingV2', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
             annual: item.annualAfterDiscount ?? item.annual ?? null,
             monthly: item.monthlyAfterDiscount ?? item.monthly ?? null,
             price: item.priceAfterDiscount ?? item.price ?? null,
@@ -3785,7 +3771,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
           reason: quoteRequiredReason || 'manual_quote_required',
         }];
         estimateDataObj.result = buildQuoteRequiredEstimateResult(estimate, specLines);
-      }
+      } else Object.assign(estimateDataObj, bothShrubProgramsSaved(estimate));
       const existingEst = await db('estimates')
         .where({ source: 'quote_wizard', status: 'draft' })
         .whereRaw("estimate_data->>'lead_id' = ?", [lead.id])
@@ -4092,7 +4078,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         // contact from the lead's creation, not only from this bell, and only within 15 minutes of that creation.
         // bannerKind: a row that rings also sends ONE phone banner, at any hour, like a web form lead (bell-banners.js
         // kind new_lead_quote); the row keeps it as `choiceKey`, for that alert's own setting.
-        { icon: '\u{1F4B0}', link: `/admin/leads?lead=${lead.id}`, bannerKind: 'new_lead_quote', metadata: { leadId: lead.id, ...(duplicateOfLeadId ? { duplicateOfLeadId } : { createdLead: lead.lead_type === 'quote_wizard' }) } }
+        { icon: '\u{1F4B0}', link: `/admin/leads?lead=${lead.id}`, bannerKind: 'new_lead_quote', metadata: { area: 'Leads', severity: 'needs-you', who: 'person', leadId: lead.id, ...(duplicateOfLeadId ? { duplicateOfLeadId } : { createdLead: lead.lead_type === 'quote_wizard' }) } }
       );
     } catch (e) {
       logger.error(`[public-quote] Admin notify failed: ${e.message}`);

@@ -1,9 +1,13 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ActionFeedback, Badge, Button, Checkbox, Field, Input, Select } from "../../components/ui";
+import { ActionFeedback, Badge, Button, Field, Input, SearchInput, Select, SwitchRow } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
 import { buildKitIndex, pillForLine } from "./bidChecklistKit";
 import { etDatetimeLocalValue } from "../../lib/timezone";
+import usePagedSearch from "../../hooks/usePagedSearch";
+import MoreMatches from "../../components/admin/MoreMatches";
+import { requestReason } from "../../lib/requestReason";
 
 // Bid Desk checklist panel. It records what the operator knows about a bid: the solicitation type, the
 // questions and site-visit dates, the estimate and proposal, the documents that came by email, a checklist and the
@@ -113,11 +117,12 @@ function Details({ bid, busy, save, onDirtyChange }) {
     onDirtyChange?.("details", dirty);
     return () => onDirtyChange?.("details", false);
   }, [dirty, onDirtyChange]);
-  const set = (key) => (event) => {
+  const put = (key, value) => {
     setUnchanged(false);
     setConflictNote("");
-    setForm((f) => ({ ...f, [key]: event.target.type === "checkbox" ? event.target.checked : event.target.value }));
+    setForm((f) => ({ ...f, [key]: value }));
   };
+  const set = (key) => (event) => put(key, event.target.value);
   return (
     <div className="grid gap-3 md:grid-cols-2">
       <Field id="bid-type" label="Solicitation type">
@@ -140,12 +145,11 @@ function Details({ bid, busy, save, onDirtyChange }) {
         <Field id="bid-walk" label="Site visit or job walk (Eastern time)">
           <Input type="datetime-local" value={form.walk ?? ""} onChange={set("walk")} />
         </Field>
-        <Checkbox id="bid-walk-mandatory" label="Mandatory" checked={!!form.mandatory} onChange={set("mandatory")} />
+        <SwitchRow label="Mandatory" checked={form.mandatory} onChange={(on) => put("mandatory", on)} />
         {bid.job_walk_at && !bid.job_walk_confirmed && (
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone="warn">Unconfirmed</Badge>
-            <span className="text-ui-caption text-ink-secondary">Read from the invite. No reminder until you confirm it.</span>
-            <Button size="sm" disabled={busy} onClick={() => save({ jobWalkConfirmed: true }, "Site visit date confirmed")}>Confirm site visit date</Button>
+            <span className="text-ui-body text-warn-fg">No reminder until you confirm it.</span>
+            <Button size="sm" disabled={busy} onClick={() => save({ jobWalkConfirmed: true }, "Site visit date confirmed")}>Confirm visit</Button>
           </div>
         )}
       </div>
@@ -165,7 +169,7 @@ function Details({ bid, busy, save, onDirtyChange }) {
             setUnchanged(false);
             setConflictNote("");
             save(body, "Bid details saved");
-          }}>Save bid details</Button>
+          }}>Save details</Button>
         </div>
         {unchanged && <ActionFeedback>Nothing changed</ActionFeedback>}
         {conflictNote && <ActionFeedback error>{conflictNote}</ActionFeedback>}
@@ -174,36 +178,22 @@ function Details({ bid, busy, save, onDirtyChange }) {
   );
 }
 
+const findEstimates = async (words, page, { limit }) => {
+  const res = await adminFetch(`/admin/bid-desk/estimates?q=${encodeURIComponent(words)}&limit=${limit}&page=${page}`);
+  if (!res.ok) throw new Error(requestReason("", res.status));
+  const { estimates, total } = await res.json();
+  return { rows: estimates, total };
+};
+
 function EstimateLink({ bid, estimate, busy, save }) {
   const [query, setQuery] = useState("");
-  const [found, setFound] = useState(null);
-  const [searching, setSearching] = useState(false);
-  const [error, setError] = useState("");
-  const searchSeqRef = useRef(0);
-  const search = async () => {
-    const seq = ++searchSeqRef.current;
-    setSearching(true);
-    setError("");
-    try {
-      const res = await adminFetch(`/admin/bid-desk/estimates?q=${encodeURIComponent(query.trim())}`);
-      const body = await res.json().catch(() => ({}));
-      if (seq !== searchSeqRef.current) return;
-      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
-      setFound(body.estimates || []);
-    } catch (err) {
-      if (seq !== searchSeqRef.current) return;
-      setFound(null);
-      setError(`Search failed: ${err.message}`);
-    } finally {
-      if (seq === searchSeqRef.current) setSearching(false);
-    }
-  };
+  const found = usePagedSearch({ search: query, ask: findEstimates, off: Boolean(bid.estimate_id && estimate) });
   if (bid.estimate_id && estimate) {
     return (
       <div className="flex flex-wrap items-center gap-2 text-ui-body">
         <span>{[estimate.slug, estimate.name].filter(Boolean).join(" · ") || "Linked estimate"}</span>
         {estimate.status && <Badge>{estimate.status}</Badge>}
-        <Link className="underline" to={estimate.proposal_path}>Open proposal</Link>
+        <Link className="text-[var(--waves-ocean)] underline" to={estimate.proposal_path}>Open proposal</Link>
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => save({ estimateId: null }, "Estimate unlinked")}>Unlink</Button>
       </div>
     );
@@ -213,23 +203,26 @@ function EstimateLink({ bid, estimate, busy, save }) {
       <div className="flex flex-wrap items-end gap-2">
         <div className="min-w-0 basis-full md:basis-80">
           <Field id="bid-estimate-search" label="Estimate number or customer">
-            <Input value={query} onChange={(event) => setQuery(event.target.value)} autoComplete="off" />
+            <SearchInput aria-label="Estimate number or customer" value={query} onChange={(event) => setQuery(event.target.value)} />
           </Field>
         </div>
-        <Button disabled={busy || searching || query.trim().length < 2} onClick={search}>Search estimates</Button>
-        <Link className="pb-1 text-ui-body underline" to="/admin/pipeline?tab=new">Create commercial proposal</Link>
+        <Link className="pb-1 text-ui-body text-[var(--waves-ocean)] underline" to="/admin/pipeline?tab=new">Create commercial proposal</Link>
       </div>
-      {error && <ActionFeedback error>{error}</ActionFeedback>}
-      {found && found.length === 0 && <div className="text-ui-body text-ink-secondary">No estimate matches.</div>}
-      {found && found.length > 0 && (
-        <ul className="grid gap-1">
-          {found.map((row) => (
-            <li key={row.id} className="flex flex-wrap items-center gap-2 text-ui-body">
-              <span>{[row.slug, row.name].filter(Boolean).join(" · ") || row.id}</span>
-              <Button size="sm" disabled={busy} onClick={() => save({ estimateId: row.id }, "Estimate linked")}>Link</Button>
-            </li>
-          ))}
-        </ul>
+      {found.loading && <ActionFeedback>Searching…</ActionFeedback>}
+      {found.failed && <ActionFeedback error onRetry={found.retry}>Search failed.</ActionFeedback>}
+      {found.status === "done" && found.results.length === 0 && <div className="text-ui-body text-ink-secondary">No estimate matches.</div>}
+      {found.results.length > 0 && (
+        <div className="max-h-72 overflow-y-auto rounded-md border-hairline border-zinc-200">
+          <ul className="m-0 list-none divide-y divide-zinc-200 p-0">
+            {found.results.map((row) => (
+              <li key={row.id} className="flex min-h-11 items-center justify-between gap-2 px-3 py-1 text-ui-body">
+                <span className="min-w-0 truncate">{[row.slug, row.name].filter(Boolean).join(" · ") || row.id}</span>
+                <Button size="sm" className="shrink-0" disabled={busy} onClick={() => save({ estimateId: row.id }, "Estimate linked")}>Link</Button>
+              </li>
+            ))}
+          </ul>
+          <MoreMatches {...found.paging} />
+        </div>
       )}
     </div>
   );
@@ -268,7 +261,6 @@ function Documents({ documents }) {
       });
     }
   };
-  if (!documents.length) return <div className="text-ui-body text-ink-secondary">No files came with the emails on this bid.</div>;
   return (
     <>
       <ul className="grid gap-1">
@@ -295,7 +287,7 @@ function EditRow({ item, busy, onSave, onCancel }) {
   const [source, setSource] = useState(item.source_text || "");
   const [required, setRequired] = useState(!!item.required);
   return (
-    <form className="grid gap-2 rounded-sm border-hairline border-zinc-200 px-3 py-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]" onSubmit={async (event) => {
+    <form className="grid gap-2 py-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]" onSubmit={async (event) => {
       event.preventDefault();
       if (await onSave(item, { label: label.trim(), sourceText: source.trim(), required })) onCancel();
     }}>
@@ -305,7 +297,7 @@ function EditRow({ item, busy, onSave, onCancel }) {
       <Field id={`edit-source-${item.id}`} label="Quote or page from the solicitation">
         <Input value={source} maxLength={2000} onChange={(event) => setSource(event.target.value)} />
       </Field>
-      <Checkbox id={`edit-required-${item.id}`} label="Required" checked={required} onChange={(event) => setRequired(event.target.checked)} />
+      <SwitchRow label="Required" checked={required} onChange={setRequired} />
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={busy || !label.trim()}>Save</Button>
         <Button type="button" size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
@@ -373,12 +365,12 @@ function ChecklistRow({ item, kit, first, last, busy, onTick, onNotes, onArchive
   if (editing) return <li data-section={item.section}><EditRow item={item} busy={busy} onSave={onEdit} onCancel={() => setEditing(false)} /></li>;
   return (
     // A stop check (a go / no-go question) sits first and is shaded so it reads apart from the paperwork lines.
-    <li data-section={item.section} className={`grid gap-1 rounded-sm border-hairline border-zinc-200 px-3 py-2${item.section === "stop" ? " bg-zinc-50" : ""}`}>
+    <li data-section={item.section} className={`grid gap-1 border-b-hairline border-zinc-200 py-3${item.section === "stop" ? " bg-zinc-50" : ""}`}>
       <div className="flex flex-wrap items-start gap-2">
-        <Checkbox data-swipe-free id={`check-${item.id}`} label={item.label} checked={!!item.checked_at} disabled={busy} onChange={(event) => onTick(item, event.target.checked)} />
+        <div data-swipe-free className="w-full"><SwitchRow label={item.label} checked={!!item.checked_at} disabled={busy} onChange={(on) => onTick(item, on)} /></div>
         {!item.required && <Badge>Optional</Badge>}
         <KitPill templateKey={item.template_key} kit={kit} />
-        <span className="ml-auto flex gap-1">
+        <span className="flex gap-1 max-md:w-full md:ml-auto">
           <Button size="sm" variant="ghost" disabled={busy || first} aria-label={`Move up: ${item.label}`} onClick={() => onMove(item, -1)}>Up</Button>
           <Button size="sm" variant="ghost" disabled={busy || last} aria-label={`Move down: ${item.label}`} onClick={() => onMove(item, 1)}>Down</Button>
           <Button size="sm" variant="ghost" disabled={busy} aria-label={`Edit: ${item.label}`} onClick={() => setEditing(true)}>Edit</Button>
@@ -411,7 +403,7 @@ function AddRow({ busy, onAdd, onDirtyChange }) {
       <Field id="bid-add-source" label="Quote or page from the solicitation">
         <Input value={source} maxLength={2000} onChange={(event) => setSource(event.target.value)} />
       </Field>
-      <Button type="submit" disabled={busy || !label.trim()}>Add line</Button>
+      <Button type="submit" disabled={busy || !label.trim()}>Add</Button>
     </form>
   );
 }
@@ -422,24 +414,22 @@ function Checklist({ bidId, bid, items, progress, missing, busy, run, invite, ki
   // "Add missing lines" is offered whenever the bid has template lines it does not carry (an unset type means the base
   // ten), even with no live lines left (a line added and removed must not leave the page with no way to start).
   const addMissing = missing > 0 && (
-    <Button size="sm" variant="ghost" disabled={busy} onClick={() => start("?add=missing")}>Add missing lines for this type</Button>
+    <Button size="sm" variant="ghost" disabled={busy} onClick={() => start("?add=missing")}>Add missing</Button>
   );
   return (
     <>
       {items.length === 0 ? (
         <div className="flex flex-wrap items-center gap-2 text-ui-body">
-          <span className="text-ink-secondary">No checklist yet. It starts from the lines for the solicitation type{bid.solicitation_type ? ` (${TYPE_LABEL[bid.solicitation_type]})` : ""}.</span>
-          <Button disabled={busy} onClick={() => start("")}>Start checklist</Button>
+          <Button disabled={busy} onClick={() => start("")}>Start</Button>
           {addMissing}
         </div>
       ) : (
         <>
           <div className="mb-2 flex flex-wrap items-center gap-2 text-ui-body">
-            <Badge tone={progress.required > 0 && progress.checked === progress.required ? "strong" : "neutral"}>{progress.checked}/{progress.required}</Badge>
-            <span className="text-ink-secondary">required lines checked</span>
+            <span className="font-medium">{progress.checked} of {progress.required} required lines checked</span>
             {addMissing}
           </div>
-          <ul className="grid gap-2">
+          <ul className="m-0 grid list-none p-0">
             {items.map((item, index) => (
               <ChecklistRow key={item.id} item={item} kit={kit} first={index === 0} last={index === items.length - 1} busy={busy} onDirtyChange={onDirtyChange}
                 onTick={(row, checked) => run(() => act(`/${row.id}`, "PATCH", { checked }))}
@@ -458,13 +448,13 @@ function Checklist({ bidId, bid, items, progress, missing, busy, run, invite, ki
       )}
       <AddRow busy={busy} onDirtyChange={onDirtyChange} onAdd={(row) => run(() => act("", "POST", row))} />
       {invite && items.length > 0 && progress.checked < progress.required && (
-        <div className="mt-2 text-ui-caption text-warn-fg">{progress.required - progress.checked} required lines are not checked yet. You can still mark the bid submitted.</div>
+        <div className="mt-2 text-ui-body text-warn-fg">{progress.required - progress.checked} required {progress.required - progress.checked === 1 ? "line is" : "lines are"} not checked</div>
       )}
     </>
   );
 }
 
-function Submission({ bid, busy, save, invite, onDirtyChange }) {
+function Submission({ bid, busy, save, onDirtyChange }) {
   const [at, setAt] = useState(() => etDatetimeLocalValue(bid.submitted_at));
   const [confirmation, setConfirmation] = useState(() => bid.submission_confirmation || "");
   const [conflictNote, setConflictNote] = useState("");
@@ -487,7 +477,6 @@ function Submission({ bid, busy, save, invite, onDirtyChange }) {
   }, [dirty, onDirtyChange]);
   return (
     <>
-      {invite && <div className="mb-2 text-ui-body text-ink-secondary">Record when the bid was handed in and the confirmation number. Neither is required.</div>}
       <div className="grid gap-3 md:grid-cols-[minmax(0,16rem)_minmax(0,1fr)_auto] md:items-end">
         <Field id="bid-submitted-at" label="Submitted (Eastern time)">
           <Input type="datetime-local" value={at} onChange={(event) => { setConflictNote(""); setAt(event.target.value); }} />
@@ -506,7 +495,7 @@ function Submission({ bid, busy, save, invite, onDirtyChange }) {
  * @param bid       the bid row (with the checklist columns)
  * @param extras    { checklist, progress, estimate, documents } from the bid's reply
  * @param save      (body, doneMessage) => Promise<boolean>: a PATCH of the bid, by the page
- * @param invite    true while the Decision field says Submitted: the submission record is invited, never required
+ * @param invite    true while the Decision field says Submitted: the checklist names what is still open, and never blocks
  */
 export default function BidChecklistPanel({ bidId, bid, extras, save, busy: parentBusy, invite, onProgress, onReadiness, reloadSeqRef, onDirtyChange }) {
   const localSeqRef = useRef(0);
@@ -589,7 +578,7 @@ export default function BidChecklistPanel({ bidId, bid, extras, save, busy: pare
         return false;
       }
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(body.error, res.status, "POST"));
       await refresh();
       // A plain answer from the server (for example, every template line was removed) is shown, not an error.
       if (body.message) setMessage({ text: body.message, error: false });
@@ -607,13 +596,13 @@ export default function BidChecklistPanel({ bidId, bid, extras, save, busy: pare
     <div data-testid="bid-checklist-panel">
       <Section title="Bid details"><Details bid={bid} busy={disabled} save={save} onDirtyChange={reportDirty} /></Section>
       <Section title="Estimate and proposal"><EstimateLink bid={bid} estimate={state.estimate} busy={disabled} save={save} /></Section>
-      <Section title="Documents"><Documents documents={state.documents} /></Section>
+      {state.documents?.length > 0 && <Section title="Documents"><Documents documents={state.documents} /></Section>}
       <Section title="Checklist">
         <Checklist bidId={bidId} bid={bid} items={state.checklist} progress={state.progress} missing={state.missing ?? 0} busy={disabled} run={run} invite={invite} kit={kit} onDirtyChange={reportDirty} />
         {message.text && <ActionFeedback error={message.error} className="mt-2">{message.text}</ActionFeedback>}
         {refreshError && <ActionFeedback error className="mt-2">{refreshError}</ActionFeedback>}
       </Section>
-      <Section title="Submission record"><Submission bid={bid} busy={disabled} save={save} invite={invite} onDirtyChange={reportDirty} /></Section>
+      <Section title="Submission record"><Submission bid={bid} busy={disabled} save={save} onDirtyChange={reportDirty} /></Section>
     </div>
   );
 }

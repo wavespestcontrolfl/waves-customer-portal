@@ -30,14 +30,14 @@ describe('get_mix_coach (Waves Vision Wave 2B)', () => {
       missingLawnSqftStops: 2,
       estimatedRigLoads: {
         tank_110_1: { gallons: 30, fullTanks: 0.27, carrierGalPer1000: 2.0 },
-        tank_110_2: { gallons: null, fullTanks: null, carrierGalPer1000: 4.0, treeShrubStops: 1 },
+        tank_110_2: { gallons: null, fullTanks: null, carrierGalPer1000: 4.0 },
         flowzone_4_gal: { gallons: 1.5, fills: 1 },
         bg_1_gal: { gallons: 0.25, fills: 1 },
       },
       routeWarnings: [
         '1 North Port lawn stop(s) on today\'s route — check Apr 1–Sep 30 nitrogen/phosphorus fertilizer blackout rules.',
         '2 lawn stop(s) have no recorded turf sq ft — Tank #1 load excludes unmeasured lawns.',
-        '1 Tree & Shrub stop(s) scheduled — size Tank #2 from each property\'s bed/canopy notes and T&S job card.',
+        '1 Tree & Shrub stop(s) scheduled — bring FlowZone #2 or #3 (never #1), no 110-gal tank unless it is a separately quoted tree job.',
       ],
       mixSafety: null,
     });
@@ -58,7 +58,8 @@ describe('get_mix_coach (Waves Vision Wave 2B)', () => {
     expect(out.speak).toContain('1 tree and shrub stop(s)');
     expect(out.speak).toContain('North Port lawn stop(s)');
     expect(out.speak).not.toContain('no recorded turf sq ft');
-    expect(out.speak).not.toContain('size Tank #2 from each property');
+    expect(out.speak).toContain('1 tree and shrub stop(s): bring FlowZone 2 or 3, never 1, and no 110-gallon tank unless it is a separately quoted tree job.');
+    expect(out.speak).not.toMatch(/Tank #?2/);
     expect(JSON.stringify(out)).not.toMatch(/price|cost|phone|address/i);
   });
 
@@ -87,6 +88,16 @@ describe('get_mix_coach (Waves Vision Wave 2B)', () => {
     const retired = await getMixCoach({ calc: 'top_off', rig_id: 'Pro-Trade 2-gal' });
     expect(retired.blocked).toBe(true);
     expect(retired.code).toBe('retired_rig');
+  });
+
+  test('top_off on the FlowZone says its default is the pest mix, unless the carrier was given', async () => {
+    const ask = { calc: 'top_off', rig_id: 'flowzone_4_gal', current_gal: 0, target_gal: 4, rate_per_1000: 2 };
+    for (const [rig_id, target_gal] of [['flowzone_4_gal', 4], ['bg_1_gal', 1]]) {
+      expect((await getMixCoach({ ...ask, rig_id, target_gal })).speak).toMatch(/^Pest mix only.*For tree and shrub, ask again at 4 gallons per 1,000 sq ft\. Top off/);
+    }
+    const shrub = await getMixCoach({ ...ask, carrier_gal_per_1000: 4 });
+    expect(shrub.speak).not.toContain('Pest mix');
+    expect(shrub.result.productToAdd).toBe(2);
   });
 
   test('top_off computes deterministic partial top-off using Tank 1 rig defaults and echoes inputs', async () => {
@@ -145,7 +156,7 @@ describe('get_mix_coach (Waves Vision Wave 2B)', () => {
       missingLawnSqftStops: 0,
       estimatedRigLoads: {
         tank_110_1: { gallons: 18, fullTanks: 0.16, carrierGalPer1000: 2.0 },
-        tank_110_2: { gallons: null, fullTanks: null, carrierGalPer1000: 4.0, treeShrubStops: 0 },
+        tank_110_2: { gallons: null, fullTanks: null, carrierGalPer1000: 4.0 },
         flowzone_4_gal: { gallons: 0, fills: 0 },
         bg_1_gal: { gallons: 0, fills: 0 },
       },

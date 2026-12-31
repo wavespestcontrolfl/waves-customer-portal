@@ -122,7 +122,7 @@ describe("CustomerGeocodeReviewPanel", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Synthetic Customer" }));
     const dialog = await screen.findByRole("dialog", { name: "Confirmation" });
-    expect(dialog).toHaveTextContent("This will discard the unsaved address review draft. Continue?");
+    expect(dialog).toHaveTextContent("Discard the unsaved address review draft?");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(onSelectCustomer).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Evidence")).toHaveValue("Do not lose this draft.");
@@ -254,7 +254,7 @@ describe("CustomerGeocodeReviewPanel", () => {
     expect(screen.queryByText("Showing 26–26 of 26")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Previous" })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("button", { name: "Page two Customer" })).toBeInTheDocument();
     expect(screen.getByText("Showing 26–26 of 26")).toBeInTheDocument();
     expect(urls.filter((url) => url.includes("offset=25"))).toHaveLength(2);
@@ -352,7 +352,7 @@ describe("CustomerGeocodeReviewPanel", () => {
     expect(screen.getByLabelText("Evidence")).toHaveValue("Preserve this customer confirmation.");
     expect(screen.getByRole("button", { name: "Verify pin" })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Latest saved pin: 27.55, -82.65")).toBeInTheDocument();
     expect(screen.getByLabelText("Address")).toHaveValue("100 Test Ave");
     expect(screen.getByLabelText("Latitude")).toHaveValue("27.49");
@@ -462,14 +462,14 @@ describe("CustomerGeocodeReviewPanel", () => {
     expect(screen.queryByRole("button", { name: "Other Queue" })).not.toBeInTheDocument();
     expect(screen.queryByText("Showing 1–2 of 26")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("current saved review is unavailable");
     expect(screen.getByLabelText("Evidence")).toHaveValue("Preserve this directory site note.");
     expect(screen.getByRole("button", { name: "Verify pin" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "I reviewed the latest record" })).not.toBeInTheDocument();
     expect(screen.queryByText("Showing 1–2 of 26")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("200 Directory Refresh Ave, Bradenton, FL, 34205")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "I reviewed the latest record" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Verify pin" })).toBeDisabled();
@@ -610,7 +610,7 @@ describe("CustomerGeocodeReviewPanel", () => {
     expect(screen.getByRole("button", { name: "Verify pin" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "I reviewed the latest record" })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("200 Recovered Ave, Bradenton, FL, 34205")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "I reviewed the latest record" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Verify pin" })).toBeDisabled();
@@ -757,7 +757,7 @@ describe("CustomerGeocodeReviewPanel", () => {
     // link belonging to the row that opened it.
     fireEvent.click(screen.getByRole("button", { name: "Other Queue" }));
     const dialog = await screen.findByRole("dialog", { name: "Confirmation" });
-    expect(dialog).toHaveTextContent("This will discard the unsaved address review draft. Continue?");
+    expect(dialog).toHaveTextContent("Discard the unsaved address review draft?");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(onSelectCustomer).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Evidence")).toHaveValue("Keep this row's draft open.");
@@ -831,7 +831,7 @@ describe("CustomerGeocodeReviewPanel", () => {
     expect(onResolved).toHaveBeenCalledOnce();
     const getsAfterSave = getCalls;
 
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     // Recovery must retry the profile reload itself, not another
@@ -855,7 +855,7 @@ describe("CustomerGeocodeReviewPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Verify pin" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("the customer profile could not refresh");
 
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("alert")).toHaveTextContent("the customer profile could not refresh");
   });
@@ -878,7 +878,7 @@ describe("CustomerGeocodeReviewPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Verify pin" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("the customer profile could not refresh");
 
-    const refreshButton = screen.getByRole("button", { name: "Refresh" });
+    const refreshButton = screen.getByRole("button", { name: "Retry" });
     fireEvent.click(refreshButton);
     // The retry is now in flight — a second click must not start another
     // reload (previously, the profile's stale-response guard would abort

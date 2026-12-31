@@ -208,14 +208,16 @@ function deliberateEstimate(stop) {
 // Lines on a visit that are bills, not work: "Termite Bond Service (1-Year Term)", "Prior Unbilled Visit", setup fees, memberships.
 const BILLING_ONLY = /\bbond\b|unbilled|\bfees?\b|membership|guarantee|discount|\bcredit\b/;
 
+/** The services booked inside the visit that are work, not bills. */
+const addOnWork = (stop) => (stop.property_sizing?.addOnVisits || []).filter((addOn) => !BILLING_ONLY.test(String(addOn.service_type || '').toLowerCase()));
+
 /** Minutes of the services booked inside the visit (property-sizing-sync.js attachAddOnVisits), each at its own table time for this
  *  home (owner 2026-12-26). A line the table does not name adds nothing. */
 function addOnMinutes(stop, own) {
   // A misting plan visit's stored 31 to 59 minutes is already its combined time.
   if (/misting/.test(planningName(stop)) && own > PLANNING_MINUTES.mistingServicePlan) return 0;
   const { scheduled_date } = stop;
-  return (stop.property_sizing?.addOnVisits || [])
-    .filter((addOn) => !BILLING_ONLY.test(String(addOn.service_type || '').toLowerCase()))
+  return addOnWork(stop)
     .reduce((sum, addOn) => sum + (tableMinutes({ ...addOn, scheduled_date }, { newVisit: addOn.is_new_visit === true }) ?? 0), 0);
 }
 
@@ -289,4 +291,4 @@ function newVisitMinutes(name, allowanceMinutes, propertySizing = null) {
   return Math.min(resolved, allowance);
 }
 
-module.exports = { PLANNING_MINUTES, tableMinutes, plannedWorkMinutes, placedVisitMinutes, newVisitMinutes, planningTableLive };
+module.exports = { PLANNING_MINUTES, addOnWork, tableMinutes, plannedWorkMinutes, placedVisitMinutes, newVisitMinutes, planningTableLive };

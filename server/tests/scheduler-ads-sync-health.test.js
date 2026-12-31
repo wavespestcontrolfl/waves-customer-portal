@@ -18,7 +18,9 @@ jest.mock('../config/feature-gates', () => ({
   adsNegativesLive: jest.fn(() => false),
   adPaidClicksLive: jest.fn(() => false),
   lsaLeadFeedbackEnabled: jest.fn(() => false),
+  lsaGapFillMode: jest.fn(() => 'off'),
 }));
+jest.mock('../services/ads/lsa-gap-fill', () => ({ runLsaGapFill: jest.fn().mockResolvedValue({}) }));
 jest.mock('../services/ads/campaign-link', () => ({ linkCampaigns: jest.fn().mockResolvedValue({ checked: 0, linked: { gclid_click_view: 0 }, unlinked: 0 }) }));
 jest.mock('../services/ads/negative-keyword-actions', () => ({ syncOwnerWords: jest.fn().mockResolvedValue({ pushed: 0, failed: 0, removed: 0, googleFailed: 0 }) }));
 // Pass-through lock that (like the real runExclusive) records a failed body
@@ -204,11 +206,43 @@ describe('Local Services Ads 5:10 and 6:10 cron', () => {
     expect(logger.error).not.toHaveBeenCalled();
   });
 
-  test('a failed sync fails the job (job_health failed) and the tick does not throw', async () => {
-    googleLsa.runDailySync.mockRejectedValue(new Error('invalid_grant'));
-    await lsaTick()();
-    expect(mockJobOutcomes['google-lsa-sync']).toBe('failed: invalid_grant');
-    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Google Local Services sync failed: invalid_grant'));
+  describe('a failed run', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    test('tries once more five minutes later, and the job then reads success', async () => {
+      googleLsa.runDailySync.mockRejectedValueOnce(new Error('read: The service is currently unavailable.'));
+      const done = lsaTick()();
+      await jest.advanceTimersByTimeAsync(4 * 60000);
+      expect(googleLsa.runDailySync).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(60000);
+      await done;
+      expect(googleLsa.runDailySync).toHaveBeenCalledTimes(2);
+      expect(mockJobOutcomes['google-lsa-sync']).toBe('success');
+      expect(logger.error).not.toHaveBeenCalled();
+    });
+
+    test('that fails both times fails the job (job_health failed) and the tick does not throw', async () => {
+      googleLsa.runDailySync.mockRejectedValue(new Error('invalid_grant'));
+      const done = lsaTick()();
+      await jest.advanceTimersByTimeAsync(5 * 60000);
+      await done;
+      expect(googleLsa.runDailySync).toHaveBeenCalledTimes(2);
+      expect(mockJobOutcomes['google-lsa-sync']).toBe('failed: invalid_grant');
+      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Google Local Services sync failed: invalid_grant'));
+    });
+  });
+
+  test('the Local Services agent runs after the sync only with its switch on, and its failure is told, not thrown', async () => {
+    const { runLsaGapFill } = require('../services/ads/lsa-gap-fill');
+    const run = lsaTick();
+    await run();
+    expect(runLsaGapFill).not.toHaveBeenCalled();
+    gates.lsaGapFillMode.mockReturnValue('shadow');
+    runLsaGapFill.mockRejectedValueOnce(new Error('no answer'));
+    try { await run(); } finally { gates.lsaGapFillMode.mockReturnValue('off'); }
+    expect([mockJobOutcomes['google-lsa-sync'], mockJobOutcomes['lsa-gap-fill']]).toEqual(['success', 'failed: no answer']);
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('no answer'));
   });
 
   test('not configured is a silent no-op: no lock, no job_health row', async () => {

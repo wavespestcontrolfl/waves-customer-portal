@@ -4,11 +4,13 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApprovalsTab } from "./staff/ApprovalsTab";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 
 const weekStart = "2026-10-19";
 const button = (name) => screen.findByRole("button", { name });
 
 afterEach(() => {
+  _resetAdminReadCacheForTests();
   cleanup();
   vi.unstubAllGlobals();
   localStorage.clear();
@@ -41,7 +43,7 @@ function setup(status = "pending") {
 }
 
 async function askToApprove() {
-  fireEvent.click(await screen.findByRole("checkbox", { name: /Select Field Tech/ }));
+  fireEvent.click(await screen.findByRole("switch", { name: /Select Field Tech/ }));
   fireEvent.click(await button("Approve 1 selected"));
 }
 

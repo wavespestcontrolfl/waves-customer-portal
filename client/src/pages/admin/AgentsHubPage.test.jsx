@@ -6,7 +6,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./AutoDispatchPage", () => ({ default: () => <div>Auto-Dispatch workspace</div> }));
@@ -18,8 +18,10 @@ vi.mock("./PendingDraftsTab", () => ({
   default: () => <div>Drafts workspace</div>,
 }));
 vi.mock("./agents/AgentControlCenterTab", () => ({
-  default: ({ view }) => <div>{view === "models" ? "Models" : "Areas"} overview</div>,
+  default: ({ areas, view }) => <div>{areas ? `${view === "models" ? "Models" : "Areas"} overview` : "Reading"}</div>,
 }));
+vi.mock("./ApprovalsPage", () => ({ default: () => <div>Waiting workspace</div> }));
+vi.mock("./agents/AgentSubscriptions", () => ({ default: () => <div>Subscriptions workspace</div> }));
 vi.mock("./AgentActivityTab", () => ({
   default: () => <div>Activity workspace</div>,
 }));
@@ -50,15 +52,28 @@ function LocationSpy() {
   return <output data-testid="search">{useLocation().search}</output>;
 }
 
-function renderHub(entry = "/admin/agents") {
+function renderHub(entry = "/admin/agents", ownerLogin = false) {
   render(
     <MemoryRouter initialEntries={[entry]}>
       <Routes>
-        <Route path="/admin/agents" element={<><AgentsHubPage /><LocationSpy /></>} />
+        <Route element={<Outlet context={{ user: { role: "admin", ownerLogin } }} />}>
+          <Route path="/admin/agents" element={<><AgentsHubPage /><LocationSpy /></>} />
+        </Route>
       </Routes>
     </MemoryRouter>,
   );
 }
+
+describe("AgentsHubPage Subscriptions", () => {
+  it("opens for the owner's login only", async () => {
+    renderHub("/admin/agents?tab=subscriptions", true);
+    expect(await screen.findByText("Subscriptions workspace")).toBeInTheDocument();
+    cleanup();
+    renderHub("/admin/agents?tab=subscriptions");
+    expect(await screen.findByText("Areas overview")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Subscriptions" })).toBeNull();
+  });
+});
 
 describe("AgentsHubPage Overview views", () => {
   it("opens ?tab=models as the Models view of Overview, and Areas switches back", async () => {
@@ -82,18 +97,28 @@ describe("AgentsHubPage Overview views", () => {
     expect(screen.queryByRole("button", { name: "Models" })).toBeNull();
   });
 
-  it("holds Overview on Loading until the hub probe answers, whatever feature flags it sends", async () => {
+  it("starts Overview reading beside the hub probe and gives it the areas when they arrive, whatever feature flags it sends", async () => {
     let answer;
     adminFetch.mockImplementation((path) => {
       if (path === "/admin/agents/control/hub") return new Promise((resolve) => { answer = resolve; });
       throw new Error(`unexpected fetch ${path}`);
     });
     renderHub();
-    expect(screen.getByText("Loading…")).toBeInTheDocument();
-    expect(screen.queryByText("Areas overview")).toBeNull();
+    expect(screen.getByText("Reading")).toBeInTheDocument();
     answer({ features: {}, areas: HUB.areas });
     expect(await screen.findByText("Areas overview")).toBeInTheDocument();
-    expect(screen.queryByText("Loading…")).toBeNull();
+  });
+
+  it("opens again on the areas it last saw, and keeps them when the new probe fails", async () => {
+    localStorage.setItem("waves_admin_token", "synthetic-token");
+    renderHub();
+    await screen.findByText("Areas overview");
+    cleanup();
+    adminFetch.mockRejectedValue(new Error("offline"));
+    renderHub();
+    expect(screen.getByText("Areas overview")).toBeInTheDocument();
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("offers Retry when the hub probe fails, then opens the Control center", async () => {
@@ -228,5 +253,23 @@ describe("Dispatch oversight", () => {
     renderHub("/admin/agents?tab=dispatch");
     expect(screen.queryByRole("button", { name: "Dispatch" })).not.toBeInTheDocument();
     expect(screen.queryByText("Auto-Dispatch workspace")).not.toBeInTheDocument();
+  });
+});
+
+describe("AgentsHubPage for the owner", () => {
+  it.each(["", "?tab=checking"])("opens on Waiting, also from a saved Checking link (%s), and keeps Overview and Runs", async (search) => {
+    renderHub(`/admin/agents${search}`, true);
+    expect(await screen.findByText("Waiting workspace")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Checking" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    expect(await screen.findByText("Areas overview")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Runs" })).toBeInTheDocument();
+  });
+
+  it.each(["needs-you", "checking"])("another admin has no such tab, even by link (%s)", async (tab) => {
+    renderHub(`/admin/agents?tab=${tab}`);
+    expect(await screen.findByText("Areas overview")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Waiting" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Checking" })).toBeNull();
   });
 });

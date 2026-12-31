@@ -398,6 +398,7 @@ async function processCandidate(candidate) {
       await finish(id, { status: 'failed', kind, confidence, error: 'lead_write_returned_no_lead' });
       return { status: 'failed' };
     }
+    await require('./lead-funnel-bridge').stampTextedAdLead(db, out.leadId);
     // The lead is written; the bell is owed until it is raised (ringOwed).
     const owed = out.created ? 'created_unrung' : 'updated_unrung';
     await finish(id, { status: owed, attempts: 0, kind, confidence, lead_id: out.leadId, extracted: JSON.stringify(extracted) });

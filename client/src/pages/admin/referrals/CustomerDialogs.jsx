@@ -2,6 +2,8 @@
 import {
   ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, SearchInput, Select,
 } from "../../../components/ui";
+import { renderWithDidYouMean } from "../../../components/admin/DidYouMean";
+import MoreMatches from "../../../components/admin/MoreMatches";
 import { formatPhone } from "../../../lib/formatPhone";
 
 const RESULT = "block min-h-11 w-full cursor-pointer border-0 border-b border-solid border-hairline border-zinc-200 bg-surface-card px-3 py-2 text-left text-14 text-zinc-900 last:border-b-0 hover:bg-surface-hover disabled:opacity-50 u-focus-ring";
@@ -10,21 +12,22 @@ const RESULT = "block min-h-11 w-full cursor-pointer border-0 border-b border-so
 export const customerDisplayName = (c) =>
   [c.firstName, c.lastName].filter(Boolean).join(" ");
 
-// null = the search failed; "none" = it found nobody.
-export function CustomerResults({ customers, onPick, disabled }) {
-  if (!customers) return <ActionFeedback error className="mt-2">Customers could not be searched. Change the text to try again.</ActionFeedback>;
-  if (customers === "none") return <ActionFeedback className="mt-2">No customers match this search</ActionFeedback>;
-  if (!customers.length) return null;
+// `found` is what useCustomerSuggestions answers.
+export function CustomerResults({ found, onPick, disabled }) {
+  if (found.failed) return <ActionFeedback error className="mt-2">Customers could not be searched. Change the text to try again.</ActionFeedback>;
+  if (found.status !== "done") return null;
+  if (!found.results.length) return <ActionFeedback className="mt-2">No customers match this search</ActionFeedback>;
   return <div className="mt-2 max-h-60 overflow-y-auto rounded-md border-hairline border-zinc-200">
-    {customers.map((c) => (
+    {renderWithDidYouMean(found.results, (c) => (
       <button type="button" key={c.id} className={RESULT} disabled={disabled} onClick={() => onPick(c)}>
         {customerDisplayName(c)}{c.phone && <span className="text-ink-secondary"> · {formatPhone(c.phone)}</span>}
       </button>
     ))}
+    <MoreMatches {...found.paging} />
   </div>;
 }
 
-export function ConvertDialog({ draft, onDraft, search, onSearch, results, onPick, tierRef, pending, error, onConvert, onClose }) {
+export function ConvertDialog({ draft, onDraft, search, onSearch, found, onPick, tierRef, pending, error, onConvert, onClose }) {
   return <Dialog open onClose={onClose}>
     <DialogHeader><DialogTitle>Convert referral</DialogTitle></DialogHeader>
     <DialogBody className="space-y-4">
@@ -33,7 +36,7 @@ export function ConvertDialog({ draft, onDraft, search, onSearch, results, onPic
         <Field label="Friend's customer record">
           <SearchInput aria-label="Friend's customer record" autoFocus value={search} onChange={(e) => onSearch(e.target.value)} />
         </Field>
-        <CustomerResults customers={results} onPick={onPick} />
+        <CustomerResults found={found} onPick={onPick} />
       </div>
       <Field label="WaveGuard tier">
         <Select ref={tierRef} value={draft.tier} onChange={(e) => onDraft({ tier: e.target.value })}>
@@ -53,15 +56,14 @@ export function ConvertDialog({ draft, onDraft, search, onSearch, results, onPic
   </Dialog>;
 }
 
-export function EnrollDialog({ search, onSearch, results, onPick, pending, error, onClose }) {
+export function EnrollDialog({ search, onSearch, found, onPick, pending, error, onClose }) {
   return <Dialog open onClose={onClose}>
-    <DialogHeader><DialogTitle>Enroll customer</DialogTitle></DialogHeader>
+    <DialogHeader onClose={onClose} closeDisabled={pending}><DialogTitle>Enroll customer</DialogTitle></DialogHeader>
     <DialogBody className="space-y-2">
       <SearchInput aria-label="Search customers to enroll" autoFocus value={search} onChange={(e) => onSearch(e.target.value)} />
-      <CustomerResults customers={results} disabled={pending} onPick={(c) => onPick(c.id)} />
+      <CustomerResults found={found} disabled={pending} onPick={(c) => onPick(c.id)} />
       {pending && <ActionFeedback>Enrolling...</ActionFeedback>}
       {error && <ActionFeedback error>{error}</ActionFeedback>}
     </DialogBody>
-    <DialogFooter><Button variant="ghost" onClick={onClose} disabled={pending}>Cancel</Button></DialogFooter>
   </Dialog>;
 }

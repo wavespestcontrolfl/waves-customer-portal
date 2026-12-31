@@ -32,6 +32,7 @@ const { findLiveRestockRequest } = require('./procurement/live-restock-request')
 const { AUTO_REORDER_SOURCE } = require('./procurement/auto-reorder');
 const { validCalendarDate } = require('../utils/datetime-et');
 const { restockMeta } = require('./inventory-restock-queue');
+const { TRAPS_RETURNED_SOURCE } = require('./trap-stock-usage');
 
 // The office alert a pest, lawn or tree & shrub visit raises for a product it took below zero
 // (complete-scheduled-service.js notifyOfficeOfStockShortfalls) is keyed by product.
@@ -177,6 +178,9 @@ async function clearStockShortfallAlert(trx, productId, stockAfter, unit, opts =
   await checkUnverifiedArrivalAfterMovement(trx, productId, stockAfter, unit, opts);
 }
 
+// A movement that a later one reversed (metadata.undoOfMovementId) never happened. `alias`: the movement table's name in the query.
+const notUndoneSql = (alias) => `NOT EXISTS (SELECT 1 FROM product_inventory_movements undo WHERE undo.product_id = ${alias}.product_id AND undo.metadata->>'undoOfMovementId' = ${alias}.id::text)`;
+
 const optionalText = Joi.string().allow('', null);
 // The portal's receive composer sends numeric text. Joi converts that text
 // while rejecting booleans, arrays, blanks and non-finite/malformed amounts.
@@ -279,7 +283,6 @@ function adjustmentPlan(product, input, { allowConversion = true } = {}) {
   const converted = convertedQuantity(amount, enteredUnit, inventoryUnit);
   const signedDelta = input.movementType === 'damaged_lost' || input.quantity < 0 ? -converted.amount : converted.amount;
   const delta = round4(isCount ? converted.amount - stockBefore : signedDelta);
-  if (isCount && delta === 0 && product.inventory_on_hand != null) throw inventoryError('The stock count is unchanged; nothing to adjust');
   return { stockBefore, stockAfter: round4(stockBefore + delta), delta, enteredUnit, inventoryUnit,
     conversionConfidence: converted.confidence, enteredQuantity: isCount ? input.setTotal : input.quantity };
 }
@@ -300,8 +303,21 @@ function adjustmentPreview(product, input, options) {
   return { ...preview, _version: versionFor(product, preview) };
 }
 
+// With two trucks in use a count, a loss or a correction is for one of them (truck-split-changes.js names it), whoever sends it.
+// A restock may come first and be asked about after. A visit putting traps back is never held up, and an undone restock never was on a truck.
+async function refuseCompanyWide(conn, { movementType }, { technicianId, source, extraMetadata }) {
+  if (movementType === 'restock' || technicianId || source === TRAPS_RETURNED_SOURCE || extraMetadata?.undoOfMovementId) return;
+  await require('./truck-split').refuseTotal(conn);
+}
+
+const movementHolder = (conn, { movementType }, technicianId) => (movementType === 'restock' ? require('./truck-split').deliveredTo(technicianId, conn) : technicianId);
+
+// Refuses what adjustStock would, for a change that may not reach it (truck-split-changes.js).
+const checkAdjustment = (product, raw, options) => adjustmentPlan(product, validated(adjustmentSchema, raw), options);
+
 async function previewStockAdjustment(productId, raw, options = {}) {
   const input = validated(adjustmentSchema, raw);
+  await refuseCompanyWide(db, input, options);
   return adjustmentPreview(await loadProduct(productId), input, options);
 }
 
@@ -354,8 +370,17 @@ function adjustmentDigest(input) {
 
 const adjustmentHref = product => `/admin/inventory?tab=products&search=${encodeURIComponent(product.name)}&productId=${product.id}`;
 
+// One draft's key and what it asked for, as saved on the movement; null when the caller sent no key. truck-split.js uses
+// it for a truck's count and a move, whose saved numbers are not the ones typed.
+function idempotencyOf(input, options) {
+  const idempotencyKey = idempotencyKeyFrom(options);
+  return idempotencyKey && { idempotencyKey, idempotencyDigest: crypto.createHash('sha256').update(JSON.stringify(input)).digest('base64url') };
+}
+
 // An earlier send of the same draft already saved this movement: answer with it and change nothing.
-async function savedAdjustment(trx, product, key, digest) {
+async function savedAdjustment(trx, product, draft) {
+  if (!draft) return null;
+  const { idempotencyKey: key, idempotencyDigest: digest } = draft;
   const movement = await trx('product_inventory_movements').where({ product_id: product.id })
     .whereRaw("metadata->>'idempotencyKey' = ?", [key]).first();
   if (!movement) return null;
@@ -373,17 +398,18 @@ async function adjustStock(productId, raw, options = {}) {
   const digest = idempotencyKey && adjustmentDigest(input);
   const run = async (trx) => {
     const product = await loadProduct(productId, trx, true);
-    const replay = idempotencyKey && await savedAdjustment(trx, product, idempotencyKey, digest);
+    const replay = await savedAdjustment(trx, product, idempotencyKey && { idempotencyKey, idempotencyDigest: digest });
     if (replay) return replay;
+    await refuseCompanyWide(trx, input, options);
     const preview = adjustmentPreview(product, input, options);
     assertVersion(preview._version, options.expectedVersion);
     const plan = adjustmentPlan(product, input, options);
     const [updated] = await trx('products_catalog').where({ id: productId }).update({
       inventory_on_hand: plan.stockAfter, inventory_unit: plan.inventoryUnit, updated_at: new Date(),
     }).returning('*');
+    const holder = await movementHolder(trx, input, technicianId);
     const [movement] = await trx('product_inventory_movements').insert({
-      product_id: productId, movement_type: input.movementType,
-      ...(technicianId ? { technician_id: technicianId } : {}),
+      product_id: productId, movement_type: input.movementType, technician_id: holder,
       quantity: input.movementType === 'correction' ? plan.delta : Math.abs(plan.delta),
       unit: plan.inventoryUnit, stock_before: plan.stockBefore, stock_after: plan.stockAfter,
       lot_number: input.lotNumber || null,
@@ -406,7 +432,7 @@ async function adjustStock(productId, raw, options = {}) {
 
 /**
  * Admin-only attribution of an existing restock movement to a technician (or
- * clearing to null). Locks and updates ONLY product_inventory_movements.technician_id;
+ * clearing to null). Locks the product, updates ONLY product_inventory_movements.technician_id;
  * NEVER mutates products_catalog.inventory_on_hand.
  */
 async function attributeMovementTechnician(movementId, technicianId, options = {}) {
@@ -419,6 +445,8 @@ async function attributeMovementTechnician(movementId, technicianId, options = {
     : requireUuid(technicianId, 'technicianId', 'invalid_technician_id');
 
   const run = async (trx) => {
+    // The product first, as every stock change takes it: a truck's count never reads this restock half named.
+    await trx('products_catalog').whereIn('id', trx('product_inventory_movements').where({ id }).select('product_id')).forUpdate().select('id');
     const movement = await trx('product_inventory_movements').where({ id }).forUpdate().first();
     if (!movement) throw inventoryError('Inventory movement not found', 404, 'movement_not_found');
     if (movement.movement_type !== 'restock') {
@@ -428,6 +456,7 @@ async function attributeMovementTechnician(movementId, technicianId, options = {
     if (nextTechnicianId !== null) {
       const tech = await trx('technicians').where({ id: nextTechnicianId }).first('id');
       if (!tech) throw inventoryError('Technician not found', 404, 'technician_not_found');
+      if (!await require('./truck-split').deliveredTo(tech.id, trx)) throw inventoryError('That technician has no truck now. Pick another one.', 409, 'trucks_changed');
       resolvedTechId = tech.id;
     }
     const [updated] = await trx('product_inventory_movements')
@@ -518,6 +547,7 @@ async function recordGarageTechTransfer(productId, raw, options = {}) {
         note,
         enteredQuantity: input.quantity,
         enteredUnit,
+        ...options.extraMetadata,
       },
     }).returning('*');
 
@@ -764,6 +794,7 @@ async function createCatalogProduct(fields, options = {}) {
     }).returning('*');
 
     if (initialStock != null) {
+      await require('./truck-split').refuseTotal(trx);
       await trx('product_inventory_movements').insert({
         product_id: inserted.id,
         movement_type: 'correction',
@@ -813,8 +844,8 @@ function validateTransition(request, action, guard) {
 // ledger's placed_at: the vendor's confirmation can arrive after the invoice has posted, and that invoice is the
 // very delivery the request is waiting for. Receiving the request then would count the delivery twice. A receipt
 // the inventory-agent undo reversed (a correction carrying undoOfMovementId) no longer counts. Oldest first.
-// A movement's created_at is its transaction's start, so a receipt whose transaction began just before the request
-// was created can post after it and still be stamped earlier. The window opens this long before the earliest
+// A movement written before 2026-12-31 is stamped with its transaction's start, so a receipt whose transaction began just
+// before the request was created can have posted after it and still be stamped earlier. The window opens this long before the earliest
 // creation to catch that interleave; the warning only asks, and Receive anyway stays.
 const RECEIPT_WINDOW_MARGIN_MS = 60 * 60 * 1000;
 
@@ -827,7 +858,7 @@ async function receiptStockAddedSince(conn, request, order) {
     .where({ [`${movements}.product_id`]: request.product_id, [`${movements}.movement_type`]: 'restock' })
     .whereIn(conn.raw(`${movements}.metadata->>'source'`), Object.values(SOURCES))
     .where(`${movements}.created_at`, '>=', since)
-    .whereRaw(`NOT EXISTS (SELECT 1 FROM ${movements} u WHERE u.product_id = ${movements}.product_id AND u.metadata->>'undoOfMovementId' = ${movements}.id::text)`)
+    .whereRaw(notUndoneSql(movements))
     .orderBy(`${movements}.created_at`, 'asc').select('id', 'quantity', 'unit', 'created_at', conn.raw(`${movements}.metadata->>'purchasedOn' as purchased_on`));
 }
 
@@ -861,7 +892,7 @@ async function assertNotAlreadyCounted(conn, request, input) {
   const fingerprint = rows.length ? receiptFingerprint(rows, request, order) : null;
   if (closing ? fingerprint === input.confirmFingerprint : (!rows.length || (input.confirm && input.confirmFingerprint === fingerprint))) return;
   // The listed receipt was undone: closing "already counted" would now lose that stock.
-  if (!rows.length) throw inventoryError('The receipts for this product changed while you looked. Reload the Order tab.', 409, 'receipts_changed');
+  if (!rows.length) throw inventoryError('The receipts for this product changed while you looked. Reload the Buy tab.', 409, 'receipts_changed');
   const { formatETDate } = require('../utils/datetime-et');
   const byUnit = new Map();
   for (const row of rows) byUnit.set(row.unit, [...(byUnit.get(row.unit) || []), row]);
@@ -975,7 +1006,7 @@ async function assertCountChangeable(trx, request) {
   if (request.status !== 'open') throw inventoryError(`This request is already ${request.status}. Refresh the list.`, 409, 'request_not_open');
   const automatic = require('./procurement/order-dispatch').DISPATCHABLE_SOURCES.includes(request.source)
     || await trx('vendor_orders').where({ restock_request_id: request.id }).first('id');
-  if (automatic) throw inventoryError('An automatic order handles this one. Change it on the Order tab.', 409, 'auto_order_amount');
+  if (automatic) throw inventoryError('An automatic order handles this one. Change it on the Buy tab.', 409, 'auto_order_amount');
 }
 
 // `shownQuantity`: the amount the screen showed, so two people changing one line never overwrite each other.
@@ -1021,9 +1052,9 @@ async function changeRestockCount(requestId, raw, options = {}) {
   });
 }
 
-module.exports = { previewStockAdjustment, adjustStock, attributeMovementTechnician, recordGarageTechTransfer,
+module.exports = { previewStockAdjustment, checkAdjustment, adjustStock, idempotencyOf, savedAdjustment, attributeMovementTechnician, recordGarageTechTransfer,
   previewRestockRequest, createRestockRequest,
   previewRestockAction, updateRestockRequest, changeRestockCount, productIdentity, createCatalogProduct,
   lockCatalogCreate, findActiveProductByExactName, findAliasByNormalizedName, createProductAlias, stockShortfallKey,
-  clearStockShortfallAlert, notifyUnverifiedStockArrival, unverifiedArrivalKey,
+  clearStockShortfallAlert, notUndoneSql, notifyUnverifiedStockArrival, unverifiedArrivalKey,
   cleanAlertWord, firstNameOf, techRestockAskKey, notifyTechRestockAsk, closeTechRestockAskBell, receiptStockAddedSince };

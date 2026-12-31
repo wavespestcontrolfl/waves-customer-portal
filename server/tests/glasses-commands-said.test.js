@@ -71,7 +71,45 @@ describe('a card, a question, a failure', () => {
   });
 });
 
+describe('a card that pressing twice may confirm', () => {
+  const aloud = 'Finish quarterly pest control for Ada. No bill. Press twice to finish and send.';
+  const finish = card({ tool: 'complete_visit', contract: { action_label: 'Complete a pest visit', plain: { title: "Complete Ada's visit?", aloud } } });
+  const said = (cards) => spokenAnswer(full('Here is the card.', [], { pendingActions: cards }));
+  beforeEach(() => Object.assign(process.env, { GATE_IB_PLATFORM: 'true', GATE_GLASSES_COMMANDS: 'true', GATE_GLASSES_PRESS_FINISH: 'true' }));
+  afterEach(() => { for (const gate of ['GATE_IB_PLATFORM', 'GATE_GLASSES_COMMANDS', 'GATE_GLASSES_PRESS_FINISH']) delete process.env[gate]; });
+
+  test('is said in full and waits for the press', () => {
+    expect(said([finish])).toMatchObject({ outcome: 'card', say: aloud, ends: 'press', cardId: 'c1', cardHash: 'h1' });
+  });
+  test.each([
+    ['a card without words for the ear', () => [card()]],
+    ['a second card beside it', () => [finish, card({ id: 'c2' })]],
+    ['the switch off', () => { delete process.env.GATE_GLASSES_PRESS_FINISH; return [finish]; }],
+    ['commands from the glasses off', () => { delete process.env.GATE_GLASSES_COMMANDS; return [finish]; }],
+  ])('%s ends on the phone', (_label, cards) => {
+    expect(said(cards())).toMatchObject({ ends: 'phone', say: expect.stringMatching(/on your phone\.$/) });
+  });
+  test('"on my way" takes the press with the switch for finishing visits off, and only that one does', () => {
+    delete process.env.GATE_GLASSES_PRESS_FINISH;
+    const going = card({ tool: 'mark_en_route', contract: { action_label: 'x', plain: { title: 'x', aloud: 'On the way to Ada. Press twice to confirm.' } } });
+    expect(said([going])).toMatchObject({ say: 'On the way to Ada. Press twice to confirm.', ends: 'press' });
+    expect(said([going, finish]).ends).toBe('phone');
+    expect(Object.keys(policy).filter((name) => 'press_with_own_gate' in policy[name])).toEqual(['mark_en_route']);
+  });
+  test('what is still missing is asked aloud, and nothing else about the visit is', () => {
+    const missing = (response) => spokenAnswer(full(response, [], { toolActivity: [{ tool: 'complete_visit', status: 'error' }, { tool: 'query_stock', status: 'done' }] }));
+    expect(missing('How much Suspend did you use?')).toMatchObject({ say: 'How much Suspend did you use?', asksAloud: true, ends: null });
+    expect(missing('I finished the visit.').say).toBe(SAY.onPhone);
+    delete process.env.GATE_GLASSES_PRESS_FINISH;
+    expect(missing('How much Suspend did you use?').say).toBe(SAY.onPhone);
+  });
+});
+
 describe('one bar, two ways in', () => {
+  test('two changes may ask aloud, three cards have words for the ear: a new one is a decision, so it is added here too', () => {
+    expect(Object.keys(policy).filter((name) => 'asks_aloud' in policy[name]).sort()).toEqual(['complete_visit', 'label_visit_photo']);
+    expect(fs.readFileSync(path.join(__dirname, '../services/intelligence-bar/plain-card.js'), 'utf8').match(/\baloud: require\(/g)).toHaveLength(3);
+  });
   test('say_aloud is on reads only: a new one is a decision, so it is added here too', () => {
     const marked = Object.entries(policy).filter(([, entry]) => 'say_aloud' in entry);
     expect(marked.every(([, entry]) => entry.say_aloud === true && entry.kind === 'read')).toBe(true);

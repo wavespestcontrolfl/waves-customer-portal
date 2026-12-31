@@ -8,6 +8,9 @@ import { useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import Panel from "./EmailTemplatesPanelV2";
 import { messagesHash, templateNavigation } from "./messageTemplateViews";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+afterEach(_resetAdminReadCacheForTests);
 
 // The page owns the view; this stands in for it.
 function EmailTemplatesPanelV2({ navigation, ...props }) {

@@ -39,7 +39,7 @@ const mapWith = (...numbers) => ({
 });
 
 // `maps`: what each load of the property's map answers, the last one again after that.
-async function open({ serviceKey = 'rodent_trapping', trapsOut = false, maps = null } = {}) {
+async function open({ serviceKey = 'rodent_trapping', trapsOut = false, maps = null, films = false } = {}) {
   const calls = [];
   const request = vi.fn(async (path, options) => {
     calls.push({ path, options });
@@ -51,6 +51,8 @@ async function open({ serviceKey = 'rodent_trapping', trapsOut = false, maps = n
     }
     if (path.endsWith('/property-map')) return { available: true, stations: [] };
     if (path.endsWith('/complete')) return { success: true };
+    if (films && path.includes('/visit-captures/')) return { enabled: true };
+    if (films && path.includes('/social-videos/')) return { clip: null };
     return {};
   });
   render(<FastCompleteRodentTrappingSheet service={SERVICE} request={request} operatorId="tech-1" onClose={vi.fn()} onCompleted={vi.fn()} onFullForm={vi.fn()} />);
@@ -64,14 +66,14 @@ async function open({ serviceKey = 'rodent_trapping', trapsOut = false, maps = n
 }
 const tap = (name) => fireEvent.click(screen.getByRole('button', { name }));
 const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
-const note = (value) => fireEvent.change(screen.getByPlaceholderText(/where the traps are/), { target: { value } });
+const note = (value) => fireEvent.change(screen.getByPlaceholderText('What did you find?'), { target: { value } });
 const footer = () => document.querySelector('.tech-visit-complete');
 const page = () => document.querySelector('.tech-visit-form-area').textContent;
 async function addPhoto(label) {
   fireEvent.change(screen.getByLabelText(`${label} photo file`), { target: { files: [new File(['x'], `${label}.jpg`, { type: 'image/jpeg' })] } });
   await screen.findByRole('button', { name: `Retake ${label} photo` });
 }
-const finish = async () => { fireEvent.click(footer()); await screen.findByText('Rodent trapping complete'); };
+const finish = async () => { fireEvent.click(footer()); await screen.findByText('Service complete'); };
 const accepted = (values) => validateTypedFindings({ type: 'rodent_trapping', values, expectedType: 'rodent_trapping', enforceRequired: true });
 
 const NO_MAP = [new Error('network')];
@@ -158,6 +160,12 @@ describe('the trap map on the form', () => {
     expect(body().termiteStations).toEqual([{ id: 't1', status: 'activity', touched: true }, { id: 't2', status: 'ok' }, { id: 't3', status: 'inaccessible', touched: true }]);
     expect(values(body())).toEqual({ species: 'Unknown', trap_visit_type: 'Follow-up check', traps_checked: '2', trap_actions: 'All traps removed (final check)' });
     expect(accepted(values(body()))).toEqual({ ok: true, errors: [], missing: [] });
+  });
+
+  test.each([['none yet', []], ['two already out', [1, 2]]])('one Clip button: traps on the map, %s', async (_label, out) => {
+    await open({ maps: [mapWith(...out)], films: true });
+    await screen.findByRole('button', { name: 'Clip' });
+    expect(screen.getAllByRole('button', { name: 'Clip' })).toHaveLength(1);
   });
 
   test('retiring a trap asks first, and Cancel puts the map back', async () => {

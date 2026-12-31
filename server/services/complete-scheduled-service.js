@@ -18,6 +18,7 @@ const CompletionRecap = require('../services/completion-recap');
 const { buildRecapVisitContext } = require('../services/recap-visit-context');
 const CompletionAttempts = require('../services/completion-attempts');
 const LinkedDayHold = require('./linked-day-hold');
+const StopTextHold = require('./stop-text-hold');
 // How long a NEGATIVE pending_setup_fee marker (a completion mid-mint) stays
 // an in-flight lease that no other completion may adopt: the SAME window after
 // which the owning completion attempt itself is stale and its own retry takes
@@ -111,6 +112,7 @@ async function applyCardHoldChargeOutcome(invoice, holdCharge) {
   return null;
 }
 const lawnProhibited = require('./lawn-prohibited-products');
+const officeFindings = require('./completion-office-findings');
 const { detectServiceLine, getServiceLineConfig, getAdvisoryDefaults, isSprayApplicationMethod, isNonBaitPesticideProduct, isTermiteNoReentryServiceType } = require('../services/service-report/service-line-configs');
 const {
   FIRST_VISIT_DEFAULT_RATING, confirmFirstVisitUnderLock, firstVisitDefaultRating,
@@ -190,9 +192,11 @@ const {
 } = require('../services/track-transition-alerts');
 const { finiteDate, positiveMinutesBetween, buildCompletionLifecycleUpdates } = require('../utils/service-duration-capture');
 const { minutesFromElapsed } = require('../utils/duration-minutes');
+const { isBedBugServiceKey } = require('../utils/bed-bug-heat-service');
 const {
   baseQuantityUnit,
   convertInventoryQuantity,
+  productUseInStock,
 } = require('../services/inventory-units');
 // Shared with job-costing's application-history fallback, so both price a
 // recorded amount the same way.
@@ -1506,24 +1510,24 @@ function freezeReportProductFacts({ productIds, submitted = [], catalogById, pla
   return facts;
 }
 
-async function actualProductBlackoutBlocks(svc, submittedProducts = [], database = db) {
+// `read`: how a query that fails is answered: with the fallback, or (savepointRead) with the error.
+async function actualProductBlackoutBlocks(svc, submittedProducts = [], database = db, read = failSoftRead) {
   const productIds = [...new Set((submittedProducts || []).map((p) => p.productId).filter(Boolean))];
   if (!productIds.length) return [];
 
   // Sequential: savepoints on one transaction connection cannot interleave.
-  const profile = await failSoftRead(database, (k) => k('customer_turf_profiles')
+  const profile = await read(database, (k) => k('customer_turf_profiles')
     .where({ customer_id: svc.customer_id, active: true })
     .first(), null);
-  const catalogProducts = await failSoftRead(database, (k) => k('products_catalog')
+  const catalogProducts = await read(database, (k) => k('products_catalog')
     .whereIn('id', productIds)
     .select('id', 'name', 'analysis_n', 'analysis_p'), []);
-  if (!profile) return [];
 
   // Same jurisdiction resolution as the plan (stamped visit address outranks
-  // the profile; a county-less profile falls back to the treated address's
+  // the profile, and stands alone for a lawn with none; a county-less profile falls back to the treated address's
   // county via address-county).
   const jurisdiction = resolveOrdinanceJurisdiction(svc, profile);
-  const ordinances = await failSoftRead(database, (k) => getApplicableOrdinances(k, jurisdiction), []);
+  const ordinances = await read(database, (k) => getApplicableOrdinances(k, jurisdiction), []);
   if (!ordinances.length) return [];
 
   const productById = new Map(catalogProducts.map((product) => [String(product.id), product]));
@@ -2068,7 +2072,7 @@ async function deductProductInventory(trx, {
   if (notDeductibleWarning) return { ...snapshot, warning: notDeductibleWarning };
 
   const inventoryUnit = inventoryProduct.inventory_unit || amountUnit;
-  const deductedAmount = convertInventoryQuantity(amount, amountUnit, inventoryUnit, { unitWeightOz: inventoryProduct.unit_weight_oz });
+  const deductedAmount = productUseInStock(inventoryProduct, amount, amountUnit, inventoryUnit);
   if (deductedAmount == null) {
     return {
       ...snapshot,
@@ -2147,6 +2151,122 @@ async function deductProductInventory(trx, {
     remainingStock: stockAfter,
     warning: insufficient ? 'Inventory went below zero after deduction.' : null,
   };
+}
+
+// ── One product line of a visit ─────────────────────────────────────────────
+// The completion's products loop and the products added or corrected after a visit is finished (visit-late-products.js) write a
+// line through these, so a late line lands in the same columns, the same stock movement and the same nutrient row.
+// `ctx`: { catalogById, cols, serviceLine, isIncompleteVisit, addOnTags, placesOn, record, svc, applicationDate, targetsOf, turfProfileFor, onFinding }.
+function productLineError(message, code = null) {
+  const err = new Error(message);
+  err.isOperational = true;
+  err.statusCode = 400;
+  if (code) err.code = code;
+  return err;
+}
+
+// The treated area of a line. Linear feet are optional on a perimeter spray (owner 2026-10-22, "make feet optional"): a spray with no
+// trace and no typed feet is recorded with no length (area_value null). A length that is sent must still be a positive number of feet.
+function productLineArea(ctx, p, product, applicationMethod) {
+  const areaValue = [null, undefined, ''].includes(p.areaValue) ? null : Number(p.areaValue);
+  const areaUnit = p.areaUnit || null;
+  if (ctx.isIncompleteVisit) return { areaValue, areaUnit };
+  const measured = Number.isFinite(areaValue) && areaValue > 0;
+  if (requiresLinearFtForReportApplication(applicationMethod) && areaValue != null && !(measured && areaUnit === 'linear_ft')) {
+    throw productLineError(`Linear feet must be a positive number for ${product.name}`, 'linear_ft_invalid');
+  }
+  const isAddOnRow = Boolean(ctx.addOnTags?.get?.(areaAddOnGovernedRate.productRowKey(p)));
+  if (!isAddOnRow && requiresSqftForReportApplication(applicationMethod, ctx.serviceLine) && !(measured && areaUnit === 'sqft')) {
+    // Owner ruling 2026-11-26 (warn, never block): allow completion when broadcast/lawn sqft is omitted and alert tech & office.
+    logger.warn(`[dispatch] non-blocking missing treated sqft on ${ctx.svc.id}: ${product.name}`);
+    ctx.onFinding(missingAreaSqftFinding(product));
+  }
+  return { areaValue, areaUnit };
+}
+
+// The amount was parsed once, strictly, before the first write (normalizeProductAmounts); NaN here is a line that never went through it.
+// A "/gal" unit is a mix concentration: a total recorded against it is the amount of concentrate, so store the base quantity unit —
+// inventory deduction and the FDACS ledger can't use a dilution as a quantity unit.
+function productLineAmount(p, product) {
+  // Shared closeout allowlist — the pest recap validates against the same vocabulary (codex P1 r11).
+  const { isValidRateUnit } = require('../services/inventory-units');
+  const amount = p.totalAmount != null && p.totalAmount !== '' ? Number(p.totalAmount) : null;
+  const unit = baseQuantityUnit(p.amountUnit || p.rateUnit || null);
+  if (amount != null && (!Number.isFinite(amount) || amount <= 0)) throw productLineError(`Invalid product total amount for ${product.name}`);
+  if (unit && !isValidRateUnit(unit)) throw productLineError(`Invalid product amount unit for ${product.name}`);
+  return { amount, unit };
+}
+
+function selectableLineProduct(ctx, p) {
+  const { isValidRateUnit } = require('../services/inventory-units');
+  if (p.rateUnit && !isValidRateUnit(p.rateUnit)) throw productLineError(`Invalid product unit for ${p.name || p.productId}`);
+  const product = ctx.catalogById.get(canonicalProductId(p.productId));
+  if (!product) throw productLineError(`Product not found: ${p.productId}`);
+  assertSelectableProductForCompletion(product);
+  if (product.active === false) {
+    // Owner ruling 2026-11-26 (warn, never block): record applied products even if deactivated in the catalog; warn tech & office.
+    logger.warn(`[dispatch] non-blocking inactive product recorded on ${ctx.svc.id}: ${product.name}`);
+    ctx.onFinding(inactiveProductFinding(product));
+  }
+  return product;
+}
+
+// The columns a line is saved with, and the ONE decision for it (owner 2026-11-26): a line over its product's ceiling is recorded in
+// service_products and the FDACS ledger as entered, and skipped by every derived sink: stock, movement, job cost and nutrient ledger.
+function productLineRow(ctx, p, product = selectableLineProduct(ctx, p)) {
+  const applicationMethod = inferServiceReportApplicationMethod(product, p, ctx.serviceLine);
+  const { areaValue, areaUnit } = productLineArea(ctx, p, product, applicationMethod);
+  const { amount, unit } = productLineAmount(p, product);
+  const overCeiling = isOverVisitLimit(p, { amount, amountUnit: unit, product });
+  const optional = {
+    product_id: product.id,
+    application_method: applicationMethod,
+    application_area: p.applicationArea || p.area || null,
+    epa_reg_number: product.epa_reg_number || product.epa_registration_number || null,
+    zone_ids: Array.isArray(p.zoneIds) ? p.zoneIds : [],
+    targets: ctx.targetsOf(p),
+    area_value: Number.isFinite(areaValue) && areaValue > 0 ? areaValue : null,
+    area_unit: areaUnit,
+  };
+  const row = {
+    product_name: product.name,
+    product_category: product.category || p.category || null,
+    active_ingredient: product.active_ingredient || null,
+    moa_group: product.moa_group || null,
+    ...require('./lawn-weed-mix').recordedStrength(p, { amount, unit, overCeiling }),
+    total_amount: amount,
+    amount_unit: unit,
+    ...Object.fromEntries(Object.entries(optional).filter(([column]) => ctx.cols[column])),
+    ...areaAddOnGovernedRate.addOnProductColumns(ctx.cols, ctx.addOnTags, p),
+    // GATE_LAWN_TROUBLE_AREAS: the place a spot treatment went, beside the product record (nothing is added while the gate is off).
+    ...require('../services/lawn-trouble-areas').placeFields({ cols: ctx.cols, applicationMethod, input: p, enabled: ctx.placesOn }),
+  };
+  return { row, product, overCeiling };
+}
+
+// What a saved line takes: its nutrient row and its stock. Returns the deduction the visit's notes keep, or null with `moveStock` false
+// (a correction that left the amount alone).
+async function applyProductLine(trx, ctx, p, { serviceProduct, product, overCeiling, moveStock = true }) {
+  if (!overCeiling) {
+    await recordServiceProductNutrients(trx, {
+      customerId: ctx.svc.customer_id,
+      turfProfile: ctx.turfProfileFor(p),
+      serviceRecord: ctx.record,
+      serviceProduct,
+      product,
+      applicationDate: ctx.applicationDate,
+      blackoutStatus: p.blackoutStatus || null,
+    });
+  }
+  if (!moveStock) return null;
+  return deductProductInventory(trx, { product, productInput: p, serviceProduct, serviceRecord: ctx.record, scheduledService: ctx.svc, overCeiling });
+}
+
+// `extra`: columns only a late line sets (its applied_at is the visit's day).
+async function recordProductLine(trx, ctx, p, extra = {}) {
+  const line = productLineRow(ctx, p);
+  const [serviceProduct] = await trx('service_products').insert({ service_record_id: ctx.record.id, ...line.row, ...extra }).returning('*');
+  return { serviceProduct, deduction: await applyProductLine(trx, ctx, p, { ...line, serviceProduct }) };
 }
 
 function normalizeOfficeApproval(input) {
@@ -2481,12 +2601,11 @@ async function productLimitFindings({ svc, productId, productName, serviceDate, 
 }
 
 // Every finding for the products a closeout recorded (ids from its ledger rows or its submitted
-// list). Never throws: a failed batch read is one 'unavailable' finding. A lawn visit under GATE_LAWN_V13 audits every product it
-// is given. Any other visit (a Tree & Shrub or pest host, or a lawn visit with the gate off) is audited ONLY when the caller says
-// a row of the closeout is tagged to an area add-on (`addOnRows: true`), and then for the products it is given, which are the
-// tagged rows' products (recordedProductLimitFindings): a host with no add-on row reads nothing, as before.
+// list). Never throws: a failed batch read is one 'unavailable' finding. Every product it is given is audited, except on a lawn
+// visit with GATE_LAWN_V13 off: that one is audited ONLY when the caller says a row of the closeout is tagged to an area add-on
+// (`addOnRows: true`), for the tagged rows' products (recordedProductLimitFindings).
 async function submittedProductLimitFindings({ svc, productIds = [], serviceDate = null, database = db, places = null, addOnRows } = {}) {
-  if (!svc || (!lawnHostAudited(svc) && addOnRows !== true)) return [];
+  if (!svc || (!hostAudited(svc) && addOnRows !== true)) return [];
   const ids = [...new Set((productIds || []).filter(Boolean).map(String))].filter((id) => UUID_SHAPE.test(id));
   if (!ids.length) return [];
   let limited;
@@ -2504,8 +2623,9 @@ async function submittedProductLimitFindings({ svc, productIds = [], serviceDate
   return findings;
 }
 
-// The hard-limit audit has always covered lawn visits under GATE_LAWN_V13.
-const lawnHostAudited = (svc) => require('../config/feature-gates').lawnV13Live?.() === true && detectServiceLine(svc.service_type) === 'lawn';
+// The hard-limit audit covers every visit's products (owner 2026-12-26: technicians are not warned, so the office is told),
+// a lawn visit's under GATE_LAWN_V13.
+const hostAudited = (svc) => detectServiceLine(svc.service_type) !== 'lawn' || require('../config/feature-gates').lawnV13Live?.() === true;
 
 // Product id -> every place its recorded rows name (a row names a list of places; a row with none is left out: it is judged lawn-wide).
 function placesByProduct(rows) {
@@ -2518,21 +2638,21 @@ function placesByProduct(rows) {
 }
 
 // The findings for the products a committed closeout recorded, read from its ledger rows (so a
-// resume re-derives them). Lawn visits under GATE_LAWN_V13, and, whatever the host's line or the gate, the products of the rows
-// tagged to an area add-on (`addOnRows: true`). Never throws: ANY failure on the
+// resume re-derives them): every visit's, and on a lawn visit with GATE_LAWN_V13 off only the products of the rows tagged to an
+// area add-on (`addOnRows: true`). Never throws: ANY failure on the
 // way (the ledger lookup included) is one 'unavailable' finding, so the closeout still carries the
 // flag and the office still hears about it.
 async function recordedProductLimitFindings({ svc, record, database = db, addOnRows } = {}) {
   if (!svc || !record?.id) return [];
-  const lawnHost = lawnHostAudited(svc);
-  if (!lawnHost && addOnRows !== true) return [];
+  const wholeVisit = hostAudited(svc);
+  if (!wholeVisit && addOnRows !== true) return [];
   try {
     // GATE_LAWN_TROUBLE_AREAS: the place each spot application was recorded at, so the audit judges it there.
     const placed = require('../config/feature-gates').lawnTroubleAreasLive();
     const recorded = await savepointRead(database, (k) => k('property_application_history')
       .where({ service_record_id: record.id }).whereNull('retracted_at').whereNotNull('product_id').distinct(...(placed ? ['product_id', 'treated_place', 'treated_places'] : ['product_id'])));
-    // Not a lawn host under the gate: only the add-on rows' products.
-    const tagged = lawnHost ? null : await savepointRead(database, (k) => areaAddOnGovernedRate.taggedProductIds(k, record.id));
+    // A lawn visit with the gate off: only the add-on rows' products.
+    const tagged = wholeVisit ? null : await savepointRead(database, (k) => areaAddOnGovernedRate.taggedProductIds(k, record.id));
     const rows = (recorded || []).filter((row) => !tagged || tagged.has(String(row.product_id)));
     return await submittedProductLimitFindings({
       svc,
@@ -2694,6 +2814,9 @@ const FINDING_ACTION = {
   [areaAddOnGovernedRate.APPLICATION_REQUIRED_CODE]: () => 'review unrecorded chemical add-on',
   [tsFertilizerEvidence.NUTRIROOT_REVIEW_LIMIT_TYPE]: () => 'review NutriRoot application',
 };
+Object.assign(FINDING_ACTION, officeFindings.ACTION);
+Object.assign(FINDING_WHY, officeFindings.WHY);
+Object.assign(FINDING_DETAIL, officeFindings.DETAIL);
 FINDING_WHY[lawnProhibited.LIMIT_TYPE] = (name) => `${name} was recorded on a home lawn, and its label prohibits residential use.`;
 FINDING_WHY[BERMUDA_STEP_LIMIT_TYPE] = () => 'Bermuda removal was recorded past its yearly or 42-day limit.';
 FINDING_WHY[BERMUDA_PAIR_TYPE] = () => 'Bermuda removal was recorded without both required paired products.';
@@ -2721,7 +2844,16 @@ const NAME_KEYED_LIMIT_TYPES = new Set([
   areaAddOnGovernedRate.ACTUALS_CODE,
   areaAddOnGovernedRate.APPLICATION_REQUIRED_CODE,
 ]);
-const limitFindingDedupeKey = (record, finding) => `application-limit-finding:${record.id}:${finding.code}:${finding.productId || (NAME_KEYED_LIMIT_TYPES.has(finding.limitType) && finding.productName) || 'all'}:${finding.limitType || 'all'}`;
+const limitFindingDedupeKey = (record, finding) => `application-limit-finding:${record.id}:${finding.code}:${finding.dedupeId || finding.productId || (NAME_KEYED_LIMIT_TYPES.has(finding.limitType) && finding.productName) || 'all'}:${finding.limitType || 'all'}`;
+
+// What the yearly limit reads of a recorded visit look at.
+const closeoutLimitOpts = (svc, record) => ({
+  propertyId: svc.property_id || null,
+  serviceType: svc.service_type || null,
+  serviceKey: svc.service_key_snapshot || null,
+  serviceCategory: svc.service_category_snapshot || null,
+  closeout: { recordId: record.id, day: record.service_date || svc.scheduled_date }, // the day the ledger rows carry
+});
 
 async function notifyOfficeOfLimitFindings({ svc, record, findings }) {
   const { raiseAdminAlert } = require('../services/admin-alert-compose');
@@ -2779,6 +2911,19 @@ async function notifyOfficeOfLimitFindings({ svc, record, findings }) {
       logger.error(`[dispatch] application-limit finding notification failed (non-blocking): ${err.message}`);
     }
   }
+}
+
+// The yearly amounts, the rule warnings the completion saved, and the label limits of what the visit recorded: one alert each.
+async function notifyOfficeOfRuleFindings({ svc, record, yearlyFindings, saved }) {
+  const approved = officeFindings.approvedHighRates(saved.manager);
+  const labelFindings = (await require('./completion-label-audit').recordedLabelFindings({
+    svc, record, database: db,
+    // A saved check of the plan alone does not say what was put down.
+    bansOn: saved.blackout?.blocks?.some(({ code }) => /^actual_/.test(code)) ? null : (k, visit, ids) => actualProductBlackoutBlocks(visit, ids.map((productId) => ({ productId })), k, savepointRead),
+  }))
+    .filter((finding) => finding.code !== 'high_rate_warning' || !approved.has(String(finding.productId)));
+  const ruleFindings = officeFindings.savedRuleFindings(saved);
+  await notifyOfficeOfLimitFindings({ svc, record, findings: officeFindings.oneEach([...yearlyFindings, ...ruleFindings, ...labelFindings]) });
 }
 
 // What one flagged deduction says it entered: the combined amount and each contributing line when the product's lines are over
@@ -4816,10 +4961,9 @@ async function completeScheduledService(completionInput, packetContext = null, l
     // job_complete notification — the same two suppressions the
     // issued-invoice closeout gets. In-process callers only; strictly `true`.
     const systemQuietCloseout = completionInput.systemQuietCloseout === true;
-    // "This mode never mints" for both invoice deciders below: a formless
-    // closeout (the issued-invoice closeout, whose invoice IS the visit's, or a
-    // no-treatment closeout), a bait station inspection only and a system quiet closeout (nobody's bill).
-    const { findingsWaived, formlessCloseout, neverMints } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile });
+    // neverMints holds for both invoice deciders below: an issued-invoice or no-treatment closeout,
+    // a bait station inspection only and a system quiet closeout (nobody's bill).
+    const { findingsWaived, formOwed, bannedReportWords, formlessCloseout, neverMints, customerWords, unsentReport, deliveryMode } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, isBackfill: isBackfillCompletion, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile, serviceType: svc.service_type });
     const quietCloseoutActivity = !!issuedInvoiceCloseout || systemQuietCloseout;
     const typedFindingsType = issuedInvoiceCloseout ? null : (completionProfile?.findingsType || null);
     const typedIndicator = typedFindingsType
@@ -4852,7 +4996,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
       // assessment on customer-copy rules would strand valid internal
       // notes — same reasoning as the caption gate's fresh-consultation
       // skip below.
-      if (!typedFindingsType && !isIncompleteVisit && !isInternalOnlyCompletion) {
+      if (!formOwed && !isIncompleteVisit && !isInternalOnlyCompletion) {
         const untypedCopySources = [
           ...(Array.isArray(observations) ? observations : []),
           ...(Array.isArray(recommendations) ? recommendations : []),
@@ -4872,7 +5016,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
             : []),
         ];
         const untypedViolations = [...new Set(
-          untypedCopySources.flatMap((entry) => ActivityIndicators.findBannedCustomerCopy(entry)),
+          untypedCopySources.flatMap((entry) => bannedReportWords(entry)),
         )];
         if (untypedViolations.length) {
           return {
@@ -4942,7 +5086,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
           },
         };
       }
-      if (typedFindingsType && !findingsWaived && structuredFindings == null) {
+      if (formOwed && structuredFindings == null) {
         return {
           status: 422,
           body: {
@@ -5181,7 +5325,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
       // internal-only posture is the existing "disabled delivery" lane and
       // is frozen on the record (pre-push P1).
       completionMode: issuedInvoiceCloseout ? 'internal_only' : completionProfile?.completionMode,
-      profileDeliveryMode: completionProfile?.deliveryMode,
+      profileDeliveryMode: deliveryMode,
       specialtyDeliveryDisabled: process.env.SPECIALTY_REPORT_DELIVERY_DISABLED === 'true',
       profileCategory: completionProfile?.category,
     });
@@ -6803,7 +6947,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
           const used = Number(annualN?.used || 0);
           if (Number.isFinite(limit) && limit > 0 && actualVisitN > 0 && used + actualVisitN > limit) {
             actualAnnualNBlocks.push({
-              code: 'actual_annual_n_budget_exceeded',
+              code: 'actual_annual_n_budget_exceeded', pounds: { added: actualVisitN.toFixed(2), total: (used + actualVisitN).toFixed(2), limit },
               message: `Applied products add ${actualVisitN.toFixed(2)} lb N/1k (${(used + actualVisitN).toFixed(2)} of ${limit} lb N/1k for the year) — actuals exceed the annual N budget.`,
             });
           }
@@ -6820,10 +6964,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
       const combinedAnnualNBlocks = [...annualNBlocks, ...actualAnnualNBlocks];
       // Advisory, not a lockout (same rules as the blackout gate above).
       if (combinedAnnualNBlocks.length) {
-        const mappedNBlocks = combinedAnnualNBlocks.map((block) => ({
-          code: block.code,
-          message: block.message,
-        }));
+        const mappedNBlocks = combinedAnnualNBlocks.map(({ code, message, pounds }) => ({ code, message, ...(pounds && { pounds }) }));
         waveguardNLimitApproval = (normalizedNLimitApproval && completionInput.actor.techRole === 'admin')
           ? {
             ...normalizedNLimitApproval,
@@ -7191,7 +7332,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
         // — on timeout (or error) we fall back to the deterministic recap.
         // A frozen report note is the customer copy: the recap (and its text)
         // is that screened note, so no model reads the raw note for a recap.
-        let effectiveCustomerRecap = reportNotePick ? reportNotePick.text : customerRecap;
+        let effectiveCustomerRecap = reportNotePick ? reportNotePick.text : customerWords;
         // An invoice-issued closeout has no form, no products and no
         // application evidence behind it, and renders no report — a
         // generated recap would spend an LLM call (plus its six-second
@@ -8153,7 +8294,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
             customerRequestedReview: (isIncompleteVisit || isInternalOnlyCompletion || (isBackfillCompletion && !lateCloseReviewKept)) ? null : (customerRequestedReview || null),
             incompleteReason,
             customerConcernText: concernText || null,
-            customerRecap: effectiveCustomerRecap || null,
+            customerRecap: effectiveCustomerRecap || null, ...unsentReport,
             timeOnSite: packetDurationAllocation ? packetDurationAllocation.allocatedMinutes : (effectiveTimeOnSite || null),
             ...(packetDurationAllocation ? {
               visitDurationAllocation: {
@@ -8259,7 +8400,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
             ...(await require('./lawn-fast-complete').tetrinoScoutFreezeFor(lawnFast, products)),
             // GATE_LAWN_REPORT_FACTS: which spot rows' area the technician recorded as the spot's extent (a typed amount
             // is not an area), so the card never states a whole-lawn fallback as the spot.
-            ...require('./service-report/lawn-report-facts').spotAreaFreeze(lawnFast), ...require('./lawn-weed-mix').sprayedGallonsFreeze(products), // and the gallons sprayed on each weed spot, as recorded
+            ...require('./service-report/lawn-report-facts').spotAreaFreeze(lawnFast), ...require('./lawn-weed-mix').sprayedGallonsFreeze(products), ...require('./lawn-weed-mix').sprayEntriesFreeze(products), // and the gallons sprayed on each weed spot, and what was entered and worked out for each product
             // Tech-speed telemetry from the typed CompletionPanel (contract
             // §10) — opaque client timings, persisted for budget analysis.
             ...(completionTelemetry && typeof completionTelemetry === 'object' && !Array.isArray(completionTelemetry) ? { completionTelemetry } : {}),
@@ -8957,15 +9098,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
             const noReentryTermiteVisit = !reentryApplicationsRecorded
               && getServiceLineConfig(svc.service_type).id === 'termite'
               && isTermiteNoReentryServiceType(svc.service_type);
-            let advisoryDefaultsForVisit = productReentryMin != null
-              ? {
-                ...lineAdvisoryDefaults,
-                exterior_reentry_min: Math.max(
-                  Number(lineAdvisoryDefaults?.exterior_reentry_min) || 0,
-                  productReentryMin,
-                ),
-              }
-              : lineAdvisoryDefaults;
+            let advisoryDefaultsForVisit = require('./reentry-label-seed').raiseToLabel(lineAdvisoryDefaults, productReentryMin);
             // Tech re-entry steppers (owner rule 2026-08-11): an adjusted
             // side overrides its computed default and carries the same
             // per-side reentry_adjusted marker the admin correction writes,
@@ -8998,7 +9131,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
                     ? { exterior_reentry_min: Math.max(techExterior, productReentryMin || 0) }
                     : {}),
                   ...(techInterior !== undefined
-                    ? { interior_reentry_min: techInterior }
+                    ? { interior_reentry_min: Math.max(techInterior, productReentryMin || 0) }
                     : {}),
                   reentry_adjusted: {
                     exterior: techExterior !== undefined,
@@ -9022,7 +9155,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
             // dry-down timer on an interior visit (codex P2 r6). The stable
             // profile key is authoritative; the label regex is the fallback
             // for unresolved profiles (codex P2 r8).
-            const interiorOnlyVisit = completionProfile?.serviceKey === 'bed_bug_treatment'
+            const interiorOnlyVisit = isBedBugServiceKey(completionProfile?.serviceKey)
               || /\bbed\s*bugs?\b/i.test(String(svc.service_type || ''));
             try {
               // A report-flow completion counts only the trace it judged
@@ -9059,7 +9192,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
               applications: products || [],
               tracedExteriorZone,
             });
-            recordInsert.advisory = serializeJsonb(advisoryNormalized);
+            recordInsert.advisory = serializeJsonb(await require('./reentry-label-seed').withOnceDry(trx, { advisory: advisoryNormalized, products, serviceLine: reportServiceLine }));
             // Diff against the visit's PRE-normalization advisory (tech
             // override included) so a stepper adjustment alone doesn't log
             // as a scope normalization.
@@ -9124,13 +9257,13 @@ async function completeScheduledService(completionInput, packetContext = null, l
         // old (customer_id, technician_id, service_date) soft-join
         // collided on same-day same-customer-same-tech double visits.
         [record] = await trx('service_records').insert(recordInsert).returning('*');
+        await require('./corrects-visit').linkIfReservice(trx, svc);
         // "Already left a review" (GATE_REVIEW_ALREADY_REVIEWED): the tech's off reason for a first review ask
         // marks the customer as reviewed in this transaction, beside the record that says why, so every later
         // ask skips them (already_reviewed). An existing mark keeps its own date.
         if (reviewFirstAskLock?.optOutReason
           && reviewFirstAskLock.optOutReason === require('./review-request').ALREADY_LEFT_REVIEW_REASON) {
-          await trx('customers')
-            .where({ id: svc.customer_id })
+          await trx('customers').where({ id: svc.customer_id })
             .where((q) => q.whereNull('has_left_google_review').orWhere('has_left_google_review', false))
             .update({ has_left_google_review: true, review_marked_at: new Date(), updated_at: new Date() });
         }
@@ -9415,138 +9548,34 @@ async function completeScheduledService(completionInput, packetContext = null, l
         const insertedServiceProducts = [];
         if (products?.length) {
           const seenProductIds = new Set();
-          // Shared closeout allowlist (inventory-units.js) — the pest
-          // recap validates against the same vocabulary (codex P1 r11).
-          const { isValidRateUnit } = require('../services/inventory-units');
           // GATE_LAWN_TROUBLE_AREAS: a visit whose property cannot be resolved records no place (the gate acts as off for that visit).
           const placesOn = !!(await savepointRead(trx, (k) => require('../services/lawn-trouble-areas').propertyOf(k, svc)).catch(() => null));
+          const lineContext = {
+            // Same read set the report identity snapshot froze from.
+            catalogById: completionCatalogRowsById, cols: serviceProductCols, serviceLine: reportServiceLine, isIncompleteVisit, addOnTags, placesOn,
+            record, svc, applicationDate: svc.scheduled_date, targetsOf: spotTargets.of,
+            onFinding: (finding) => pushUniqueLawnFinding(lawnWarningFindings, finding),
+            turfProfileFor: (p) => (lawnDefaultsEnabled ? {
+              ...turfProfile,
+              lawn_sqft: nutrientTreatedSqft(p.areaValue, p.areaUnit || null, lawnCompletionArea === undefined ? turfProfile?.lawn_sqft : lawnCompletionArea),
+            } : turfProfile),
+          };
           for (const p of products) {
             if (!p.productId) continue;
             // One row per product AND add-on: a host row and an add-on row of the same product are two applications.
             const rowIdentity = areaAddOnGovernedRate.productRowIdentity(addOnTags, p);
             if (seenProductIds.has(rowIdentity)) continue;
             seenProductIds.add(rowIdentity);
-            const isResolvedAreaAddOnRow = Boolean(addOnTags?.get?.(areaAddOnGovernedRate.productRowKey(p)));
-            if (p.rateUnit && !isValidRateUnit(p.rateUnit)) {
-              const err = new Error(`Invalid product unit for ${p.name || p.productId}`);
-              err.isOperational = true; err.statusCode = 400;
-              throw err;
-            }
-            // Same read set the report identity snapshot froze from.
-            const product = completionCatalogRowsById.get(canonicalProductId(p.productId));
-            if (!product) {
-              const err = new Error(`Product not found: ${p.productId}`);
-              err.isOperational = true; err.statusCode = 400;
-              throw err;
-            }
-            assertSelectableProductForCompletion(product);
-            if (product.active === false) {
-              // Owner ruling 2026-11-26 (warn, never block): record applied
-              // products even if deactivated in the catalog; warn tech & office.
-              logger.warn(`[dispatch] non-blocking inactive product recorded on ${svc.id}: ${product.name}`);
-              pushUniqueLawnFinding(lawnWarningFindings, inactiveProductFinding(product));
-            }
-            const applicationMethod = inferServiceReportApplicationMethod(product, p, reportServiceLine);
-            const areaValue = p.areaValue != null && p.areaValue !== '' ? Number(p.areaValue) : null;
-            const areaUnit = p.areaUnit || null;
-            // Linear feet are optional on a perimeter spray (owner 2026-10-22, "make feet optional"): a spray
-            // with no trace and no typed feet is recorded with no length (area_value null). A length that is
-            // sent must still be a positive number of linear feet.
-            if (
-              !isIncompleteVisit
-              && requiresLinearFtForReportApplication(applicationMethod)
-              && areaValue != null
-              && (!Number.isFinite(areaValue) || areaValue <= 0 || areaUnit !== 'linear_ft')
-            ) {
-              const err = new Error(`Linear feet must be a positive number for ${product.name}`);
-              err.isOperational = true; err.statusCode = 400;
-              err.code = 'linear_ft_invalid';
-              throw err;
-            }
-            if (
-              !isIncompleteVisit
-              && !isResolvedAreaAddOnRow
-              && requiresSqftForReportApplication(applicationMethod, reportServiceLine)
-              && (!Number.isFinite(areaValue) || areaValue <= 0 || areaUnit !== 'sqft')
-            ) {
-              // Owner ruling 2026-11-26 (warn, never block): allow completion
-              // when broadcast/lawn sqft is omitted and alert tech & office.
-              logger.warn(`[dispatch] non-blocking missing treated sqft on ${svc.id}: ${product.name}`);
-              pushUniqueLawnFinding(lawnWarningFindings, missingAreaSqftFinding(product));
-            }
-            // The amount was parsed once, strictly, before the first write (normalizeProductAmounts); NaN here is a line
-            // that never went through it, and is refused below.
-            const appliedAmount = p.totalAmount != null && p.totalAmount !== ''
-              ? Number(p.totalAmount)
-              : null;
-            // A "/gal" unit is a mix concentration: a total recorded against
-            // it is the amount of concentrate, so store the base quantity
-            // unit — inventory deduction and the FDACS ledger can't use a
-            // dilution as a quantity unit.
-            const appliedAmountUnit = baseQuantityUnit(p.amountUnit || p.rateUnit || null);
-            if (appliedAmount != null && (!Number.isFinite(appliedAmount) || appliedAmount <= 0)) {
-              const err = new Error(`Invalid product total amount for ${product.name}`);
-              err.isOperational = true; err.statusCode = 400;
-              throw err;
-            }
-            if (appliedAmountUnit && !isValidRateUnit(appliedAmountUnit)) {
-              const err = new Error(`Invalid product amount unit for ${product.name}`);
-              err.isOperational = true; err.statusCode = 400;
-              throw err;
-            }
-            // The ONE decision for this line (owner 2026-11-26): a line over its product's ceiling is recorded in service_products
-            // and the FDACS ledger as entered, and skipped by every derived sink: stock, movement, job cost and the nutrient ledger.
-            const overCeiling = isOverVisitLimit(p, { amount: appliedAmount, amountUnit: appliedAmountUnit, product });
-            const serviceProductInsert = {
-              service_record_id: record.id,
-              product_name: product.name,
-              product_category: product.category || p.category || null,
-              active_ingredient: product.active_ingredient || null,
-              moa_group: product.moa_group || null,
-              application_rate: p.rate ? parseFloat(p.rate) : null,
-              rate_unit: p.rateUnit || null,
-              total_amount: appliedAmount,
-              amount_unit: appliedAmountUnit,
-            };
-            if (serviceProductCols.product_id) serviceProductInsert.product_id = product.id;
-            if (serviceProductCols.application_method) serviceProductInsert.application_method = applicationMethod;
-            if (serviceProductCols.application_area) serviceProductInsert.application_area = p.applicationArea || p.area || null;
-            if (serviceProductCols.epa_reg_number) serviceProductInsert.epa_reg_number = product.epa_reg_number || product.epa_registration_number || null;
-            if (serviceProductCols.zone_ids) serviceProductInsert.zone_ids = Array.isArray(p.zoneIds) ? p.zoneIds : [];
-            if (serviceProductCols.targets) serviceProductInsert.targets = spotTargets.of(p);
-            if (serviceProductCols.area_value) {
-              serviceProductInsert.area_value = Number.isFinite(areaValue) && areaValue > 0 ? areaValue : null;
-            }
-            if (serviceProductCols.area_unit) serviceProductInsert.area_unit = areaUnit;
-            Object.assign(serviceProductInsert, areaAddOnGovernedRate.addOnProductColumns(serviceProductCols, addOnTags, p));
-            // GATE_LAWN_TROUBLE_AREAS: the place a spot treatment went, beside the product record (nothing is added while the gate is off).
-            Object.assign(serviceProductInsert, require('../services/lawn-trouble-areas').placeFields({ cols: serviceProductCols, applicationMethod, input: p, enabled: placesOn }));
-            const [serviceProduct] = await trx('service_products').insert(serviceProductInsert).returning('*');
+            const { serviceProduct, deduction } = await recordProductLine(trx, lineContext, p);
             insertedServiceProducts.push(serviceProduct);
-
-            if (!overCeiling) await recordServiceProductNutrients(trx, {
-              customerId: svc.customer_id,
-              turfProfile: lawnDefaultsEnabled ? {
-                ...turfProfile,
-                lawn_sqft: nutrientTreatedSqft(p.areaValue, areaUnit, lawnCompletionArea === undefined ? turfProfile?.lawn_sqft : lawnCompletionArea),
-              } : turfProfile,
-              serviceRecord: record,
-              serviceProduct,
-              product,
-              applicationDate: svc.scheduled_date,
-              blackoutStatus: p.blackoutStatus || null,
-            });
-
-            inventoryDeductions.push(await deductProductInventory(trx, {
-              product, productInput: p, serviceProduct, serviceRecord: record, scheduledService: svc, overCeiling,
-            }));
+            inventoryDeductions.push(deduction);
           }
         }
 
-        // The traps a visit puts out or brings back have no product line (trap-stock-usage.js), so stock moves here.
-        inventoryDeductions.push(...await require('./trap-stock-usage').moveVisitTraps(trx, {
-          isIncompleteVisit, visitPerformed, trapsUsed: completionInput.body.trapsUsed, sections: [typedFindings, ...validatedCompanions], loggedProducts: [...completionCatalogRowsById.values()],
-          deduct: deductProductInventory, serviceRecord: record, scheduledService: svc,
+        // Traps, exclusion materials and new termite stations have no product line, so their stock moves here (visit-stock-usage.js).
+        inventoryDeductions.push(...await require('./visit-stock-usage').moveUnlistedStock(trx, {
+          isIncompleteVisit, visitPerformed, trapsUsed: completionInput.body.trapsUsed, materialsUsed: completionInput.body.materialsUsed, sections: [typedFindings, ...validatedCompanions], loggedProducts: [...completionCatalogRowsById.values()],
+          deduct: deductProductInventory, serviceRecord: record, scheduledService: svc, completionProfile, visitOutcome, stationEntries: termiteStations, stationRosterSeen,
         }));
 
         // 2b. FDACS compliance ledger (property_application_history) — the
@@ -10832,6 +10861,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
     // wrote (not the request body). The advisory is rebuilt from the computed
     // violation every time, so a retry response still carries it; the dispatch alert
     // is deduped durably per job and ingredient. Never blocks, never messages a customer.
+    let yearlyFindings = []; // for the office, raised below once the limit findings are known
     if (record?.id) {
       const reportSharedCap = async (trx = null) => {
         const connection = trx || db;
@@ -10841,7 +10871,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
           if (!item) throw new Error('Visit member completion record changed');
         }
         const ledgered = await connection('property_application_history')
-          .where({ service_record_id: record.id }).whereNull('retracted_at').whereNotNull('product_id').distinct('product_id');
+          .where({ service_record_id: record.id }).whereNull('retracted_at').whereNotNull('product_id').distinct('product_id').orderBy('product_id');
         if (!ledgered.length) return;
         const LimitChecker = require('../services/application-limits');
         const { createAlert } = require('../services/dispatch-alerts');
@@ -10849,20 +10879,17 @@ async function completeScheduledService(completionInput, packetContext = null, l
         // The bermuda removal label-rate warning (Recognition's yearly maximum), read after the
         // spray is ledgered: an advisory line in the same list, never a block.
         const bermudaRate = await require('./lawn-bermuda-removal').rateAdvisories(connection, svc.id, ledgered.map((row) => row.product_id));
-        applicationLimitAdvisory = withLimitAdvisoryBlocks(applicationLimitAdvisory, bermudaRate.map((message) => ({ code: 'application_limit_bermuda_annual_rate', message })));
+        applicationLimitAdvisory = withLimitAdvisoryBlocks(applicationLimitAdvisory, bermudaRate.map(({ message }) => ({ code: 'application_limit_bermuda_annual_rate', message })));
+        yearlyFindings.push(...officeFindings.bermudaRateFindings(bermudaRate));
         const reported = new Set();
         const reportedSums = new Set();
         const { extractYearlySumAdvisoryLines } = require('./yearly-chemical-sum-warnings');
-        const checkOpts = {
-          propertyId: svc.property_id || null,
-          serviceType: svc.service_type || null,
-          serviceKey: svc.service_key_snapshot || null,
-          serviceCategory: svc.service_category_snapshot || null,
-        };
+        const checkOpts = closeoutLimitOpts(svc, record);
         for (const { product_id: productId } of ledgered) {
           const { blocks, warnings } = await LimitChecker.checkLimits(svc.customer_id, productId, capDate, connection, checkOpts);
           const sumLines = extractYearlySumAdvisoryLines(warnings, reportedSums);
-          if (sumLines.length) applicationLimitAdvisory = withLimitAdvisoryBlocks(applicationLimitAdvisory, sumLines);
+          if (sumLines.length) applicationLimitAdvisory = withLimitAdvisoryBlocks(applicationLimitAdvisory, sumLines.map(({ code, message }) => ({ code, message })));
+          yearlyFindings.push(...officeFindings.yearlySumFindings(extractYearlySumAdvisoryLines(warnings), productId));
           for (const v of blocks.filter((b) => b.type === 'annual_max_rate' && b.matchType === 'active_ingredient')) {
             if (reported.has(v.matchValue)) continue;
             reported.add(v.matchValue);
@@ -10906,13 +10933,19 @@ async function completeScheduledService(completionInput, packetContext = null, l
       if (limitFindings.length) {
         applicationLimitAdvisory = withLimitAdvisoryBlocks(applicationLimitAdvisory, limitFindings.map((finding) => ({ code: finding.code, message: finding.message, productId: finding.productId })));
         await notifyOfficeOfLimitFindings({ svc, record, findings: limitFindings });
+        yearlyFindings = officeFindings.notAlreadyRung(yearlyFindings, limitFindings);
       }
     }
 
     // The office alert for each product this pest, lawn or tree & shrub visit took below zero. Never blocks. Decided
     // from the committed record (notifyOfficeOfStockShortfalls picks the visit's line), so a resume (or a packet's
     // effects phase) still alerts the office.
-    if (record?.id) await notifyOfficeOfStockShortfalls({ svc, record });
+    // Then the yearly amounts and the saved rule warnings (a ban, bees, a label rate, the yearly nitrogen): the office only
+    // (owner 2026-12-26), one alert each for a record. From the ledger and the saved record, so a retry or a resume rings once.
+    if (record?.id) {
+      await notifyOfficeOfStockShortfalls({ svc, record });
+      await notifyOfficeOfRuleFindings({ svc, record, yearlyFindings, saved: { blackout: waveguardBlackoutApproval, nLimit: waveguardNLimitApproval, manager: waveguardManagerApproval, treeShrub: treeShrubCloseoutWarnings } });
+    }
 
     // An area add-on row recorded above the add-on's governed rate (protocols.json area_addon): the same
     // flag and office notification, and the same rule: the work is done, so it never blocks.
@@ -11724,10 +11757,10 @@ async function completeScheduledService(completionInput, packetContext = null, l
             else invoiceCreated = true;
           }
           if (holdExistingUnpaid && !recapReviewOnly) {
-            // Unverified chemical add-on hold: keep existingCompletionInvoice for
+            // Unconfirmed add-on hold: keep existingCompletionInvoice for
             // dedupe and office alert context, but do NOT expose it to account credit,
             // autopay, card-hold capture, or pay-link delivery until office review.
-            logger.warn(`[dispatch] visit ${svc.id}: held collection/delivery on existing unpaid invoice ${existingCompletionInvoice.id} pending chemical add-on billing review`);
+            logger.warn(`[dispatch] visit ${svc.id}: held collection/delivery on existing unpaid invoice ${existingCompletionInvoice.id} pending add-on billing review`);
             invoice = null;
             payUrl = null;
             invoiceCreated = false;
@@ -12173,7 +12206,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
     };
     const shouldInvoice = !run.noBill && shouldAutoInvoiceCompletion(completionInvoiceGateInput);
     // Shared counterfactual gate input with all three hold suppressors cleared
-    // together so competing holds (e.g., chemical add-on hold + unminted setup
+    // together so competing holds (e.g., add-on hold + unminted setup
     // fee hold or refunded-invoice hold) cannot mutually silence office alerts.
     const completionGateWithoutHoldSuppressors = {
       ...completionInvoiceGateInput,
@@ -12229,8 +12262,8 @@ async function completeScheduledService(completionInput, packetContext = null, l
         const released = await CompletionAttempts.releaseCompletionAttemptForResume(completionAttempt, holdPersistErr);
         return ({ status: 503, body: {
           error: released
-            ? 'This visit\'s chemical add-on billing hold could not be saved — the closeout is saved but NOT finalized. Retry the closeout in a moment.'
-            : `This visit's chemical add-on billing hold could not be saved — the closeout is saved but NOT finalized. Retry in about ${Math.ceil(CompletionAttempts.STALE_SIDE_EFFECTS_MS / 60000)} minutes.`,
+            ? 'This visit\'s add-on billing hold could not be saved — the closeout is saved but NOT finalized. Retry the closeout in a moment.'
+            : `This visit's add-on billing hold could not be saved — the closeout is saved but NOT finalized. Retry in about ${Math.ceil(CompletionAttempts.STALE_SIDE_EFFECTS_MS / 60000)} minutes.`,
           code: 'chemical_addon_billing_alert_failed',
           ...(released ? {} : { retryAfterMs: CompletionAttempts.STALE_SIDE_EFFECTS_MS }),
           serviceRecordId: record.id,
@@ -12248,7 +12281,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
       && ((anyUnpaidHeldOnVisit && !annualPrepayCovered)
         || (!shouldInvoice && shouldAutoInvoiceCompletion(completionGateWithoutHoldSuppressors)));
     if (chemicalAddOnBillingHoldApplies) {
-      logger.warn(`[dispatch] visit ${svc.id}: chemical add-on had no recorded product application — ${anyUnpaidHeldOnVisit ? 'collection on existing unpaid invoice' : 'automatic invoicing'} held for office billing review`);
+      logger.warn(`[dispatch] visit ${svc.id}: add-on not done or not confirmed — ${anyUnpaidHeldOnVisit ? 'collection on existing unpaid invoice' : 'automatic invoicing'} held for office billing review`);
       // This billing alert is the ONLY durable office work item for a held bill,
       // so fail closed (release for resume + 503) if persistence returns null or throws.
       // The service_record is already committed and the alert is deduplicated by visit id.
@@ -12274,8 +12307,8 @@ async function completeScheduledService(completionInput, packetContext = null, l
         const released = await CompletionAttempts.releaseCompletionAttemptForResume(completionAttempt, err);
         return ({ status: 503, body: {
           error: released
-            ? 'This visit\'s chemical add-on billing review alert could not be saved — the closeout is saved but NOT finalized. Retry the closeout in a moment.'
-            : `This visit's chemical add-on billing review alert could not be saved — the closeout is saved but NOT finalized. Retry in about ${Math.ceil(CompletionAttempts.STALE_SIDE_EFFECTS_MS / 60000)} minutes.`,
+            ? 'This visit\'s add-on billing review alert could not be saved — the closeout is saved but NOT finalized. Retry the closeout in a moment.'
+            : `This visit's add-on billing review alert could not be saved — the closeout is saved but NOT finalized. Retry in about ${Math.ceil(CompletionAttempts.STALE_SIDE_EFFECTS_MS / 60000)} minutes.`,
           code: 'chemical_addon_billing_alert_failed',
           ...(released ? {} : { retryAfterMs: CompletionAttempts.STALE_SIDE_EFFECTS_MS }),
           serviceRecordId: record.id,
@@ -12913,7 +12946,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
             'billing',
             'Completed first visit needs manual billing — setup fee was never invoiced',
             alertBody,
-            { link: `/admin/customers?customerId=${svc.customer_id}`, bell: true, metadata: { ...(billBothPlain ? { buttons: require('../services/setup-fee-bill-button').billButtons({ applicationCents: expectedAppCentsThisVisit, feeCents: expectedSetupFeeCents, visit: svc }) } : {}), scheduledServiceId: svc.id, serviceRecordId: record.id, sourceEstimateId: unmintedSetupFeeObligation.estimateId, expectedSetupFeeCents, feeOnOpenInvoice: openFeeCoverage.feeOnOpenInvoice, openFeeCents: openFeeCoverage.openFeeCents, ...(unrecordedChemicalAddOnHold ? { chemicalHoldVisitIds: [String(svc.id)] } : {}), ...(expectedAppCentsThisVisit > 0 ? { expectedApplicationCentsByVisit: { [String(svc.id)]: expectedAppCentsThisVisit } } : {}), ...(liveOnVisit ? { liveBesideInvoiceId: liveOnVisit.id } : {}), customerId: svc.customer_id, dedupeKey }, connection: trx },
+            { link: `/admin/customers?customerId=${svc.customer_id}`, bell: true, metadata: { area: 'Billing', severity: 'needs-you', who: 'person', ...(billBothPlain ? { buttons: require('../services/setup-fee-bill-button').billButtons({ applicationCents: expectedAppCentsThisVisit, feeCents: expectedSetupFeeCents, visit: svc }) } : {}), scheduledServiceId: svc.id, serviceRecordId: record.id, sourceEstimateId: unmintedSetupFeeObligation.estimateId, expectedSetupFeeCents, feeOnOpenInvoice: openFeeCoverage.feeOnOpenInvoice, openFeeCents: openFeeCoverage.openFeeCents, ...(unrecordedChemicalAddOnHold ? { chemicalHoldVisitIds: [String(svc.id)] } : {}), ...(expectedAppCentsThisVisit > 0 ? { expectedApplicationCentsByVisit: { [String(svc.id)]: expectedAppCentsThisVisit } } : {}), ...(liveOnVisit ? { liveBesideInvoiceId: liveOnVisit.id } : {}), customerId: svc.customer_id, dedupeKey }, connection: trx },
           );
           if (!created) throw new Error('unminted-setup-fee notification insert failed');
           return true;
@@ -14415,13 +14448,13 @@ async function completeScheduledService(completionInput, packetContext = null, l
         });
       } catch (e) { logger.warn(`[dispatch] Could not back-link invoice to service_record: ${e.message}`); }
       if (unpaidPreMintedOnChemicalHold) {
-        // Unverified chemical add-on hold: keep the pre-minted unpaid invoice
+        // Unconfirmed add-on hold: keep the pre-minted unpaid invoice
         // linked to the service_record, but withhold credit application,
         // autopay collection, and pay-link delivery until office review.
         invoice = null;
         payUrl = null;
         invoiceCreated = false;
-        logger.warn(`[dispatch] visit ${svc.id}: held collection/delivery on pre-minted invoice ${preMintedInvoice.id} pending chemical add-on billing review`);
+        logger.warn(`[dispatch] visit ${svc.id}: held collection/delivery on pre-minted invoice ${preMintedInvoice.id} pending add-on billing review`);
       } else {
         preMintedInvoice = await applyPrepaidCreditToInvoice(preMintedInvoice);
         const prepaidOutcome = await resolvePrepaidInvoiceOutcome(preMintedInvoice, { checkSettled: true });
@@ -16613,7 +16646,9 @@ async function completeScheduledService(completionInput, packetContext = null, l
               completionSmsAcceptedSnapshot.reviewCarried = true;
               await mergeRecordNotesKeys(record.id, droppedDelta);
             }
-            let smsResult = throwIfDeliveryUnverified(await sendCustomerMessage(sendInput));
+            let smsResult = throwIfDeliveryUnverified(await StopTextHold.sendOrHold(sendInput, {
+              payLink: [invoiceCreated, payUrl, allowCompletionInvoiceLink].every(Boolean), send: async () => await sendCustomerMessage(sendInput),
+            }));
             if (smsResult.channel === 'push') {
               sentSmsChannel = 'push';
               completionSmsAcceptedSnapshot.channel = 'push';
@@ -16666,10 +16701,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
           // itself fails, fall through to the ordinary blocked handling.
           let completionHoldQueued = false;
           let completionHoldQueueError = null;
-          if (!smsResult.sent
-            && smsResult.code === 'QUIET_HOURS_HOLD'
-            && smsResult.deferred
-            && smsResult.nextAllowedAt) {
+          if (StopTextHold.isDeferred(smsResult)) {
             try {
               const TWILIO_NUMBERS = require('../config/twilio-numbers');
               // Queue row + 'deferred' notes marker commit ATOMICALLY: the
@@ -16688,8 +16720,9 @@ async function completeScheduledService(completionInput, packetContext = null, l
                 // completion retry despite a definite non-delivery.
                 completionSmsDeliveryUnverifiedAt: null,
               };
+              Object.assign(deferredDelta, StopTextHold.holdNotes(smsResult));
               await db.transaction(async (trx) => {
-                await trx('sms_log').insert({
+                contactReportUrl = await StopTextHold.putAway(trx, smsResult, {
                 customer_id: svc.customer_id,
                 direction: 'outbound',
                 from_phone: TWILIO_NUMBERS.getOutboundNumber(),
@@ -16736,7 +16769,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
                     ? { stamp_receipt_invoice_id: invoice.id }
                     : {}),
                 }),
-                });
+                }, { visitId: svc.id, recordId: record.id, reportUrl: reportSmsUrl || reportUrl, contactReportUrl });
                 await trx('service_records').where({ id: record.id }).update({
                   structured_notes: trx.raw(
                     "COALESCE(structured_notes::jsonb, '{}'::jsonb) || ?::jsonb",
@@ -16761,7 +16794,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
             // Notes marker already committed atomically with the queue row
             // above — only sync the in-memory snapshot here.
             record.structured_notes = { ...sendingNotes, ...smsNotesDelta };
-            logger.info(`[dispatch] Completion SMS for customer ${svc.customer_id} held outside the 8AM-8PM ET send window — queued for ${smsResult.nextAllowedAt}`);
+            logger.info(`[dispatch] Completion SMS for customer ${svc.customer_id} held (${smsResult.code}) — queued for ${smsResult.nextAllowedAt || 'the last job at the stop'}`);
             await notifyContactsOfReport(new Date(smsResult.nextAllowedAt));
           } else if (!smsResult.sent) {
             // A quiet-hours hold whose scheduled-SMS enqueue FAILED is not a
@@ -17360,7 +17393,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
     await sendPayerInvoiceToApIfEligible();
 
     const finalRecordNotes = parseJsonObject(record.structured_notes);
-    const completionSmsStatus = finalRecordNotes.completionSmsStatus
+    const completionSmsStatus = StopTextHold.shownStatus(finalRecordNotes)
       || (suppressTypedCustomerComms && sendCompletionSms
         ? 'suppressed_delivery_mode'
         : (sendCompletionSms ? (svc.cust_phone ? 'not_sent' : 'no_phone') : 'not_requested'));
@@ -17888,6 +17921,11 @@ module.exports.isPestStockAdvisoryCompletion = isPestStockAdvisoryCompletion;
 module.exports.isLawnTsStockAdvisoryCompletion = isLawnTsStockAdvisoryCompletion;
 module.exports.isStockAdvisoryCompletion = isStockAdvisoryCompletion;
 module.exports.vetProductAmounts = vetProductAmounts;
+module.exports.recordProductLine = recordProductLine;
+module.exports.productLineRow = productLineRow;
+module.exports.applyProductLine = applyProductLine;
+module.exports.notifyOfficeOfRuleFindings = notifyOfficeOfRuleFindings;
+module.exports.closeoutLimitOpts = closeoutLimitOpts;
 module.exports.canonicalizeProductLines = canonicalizeProductLines;
 module.exports.exceedsVisitLimit = exceedsVisitLimit;
 module.exports.deductionAdvisoryMessages = deductionAdvisoryMessages;

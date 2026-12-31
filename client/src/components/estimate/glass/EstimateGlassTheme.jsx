@@ -1,6 +1,6 @@
 /**
  * EstimateGlassTheme — dark-launched liquid-glass theme for the customer
- * estimate page (PR A of docs/design/estimate-glass-plan.md; visual only,
+ * estimate page (PR A of docs/archive/estimate-glass-plan.md; visual only,
  * strict 1:1 on data/behavior/copy).
  *
  * The estimate page is inline-styled throughout, so a class-based restyle
@@ -43,8 +43,8 @@ const TINT = {
 const PAGE_BG = ['rgb(250, 248, 243)', 'rgb(250, 250, 250)', 'rgb(248, 250, 251)', 'rgb(250, 251, 252)', 'rgb(247, 249, 251)'];
 // Section titles that render as styled divs rather than real h2/h3 — the
 // theme normalizes them onto the heading scale (visual only; text untouched).
-const DIV_H2 = new Set(["Skip parts you don't need", 'Skip parts you don’t need']);
-const DIV_H3 = new Set(['Add lawn care']);
+const DIV_H2 = new Set(['Search by date or time — no calling, no hold music, no back-and-forth', "Skip parts you don't need", 'Skip parts you don’t need']);
+const DIV_H3 = new Set(['It’s all in the Waves app', "It's all in the Waves app", 'Add Lawn Care and save more']);
 const FIELD_DOCUMENT_BOUNDARY = '.waves-field-document, .waves-field-document-body';
 
 const ownText = (el) => {

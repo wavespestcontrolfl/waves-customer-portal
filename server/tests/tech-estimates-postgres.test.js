@@ -41,6 +41,7 @@ jest.mock('../services/short-url', () => ({ ...jest.requireActual('../services/s
 jest.mock('../services/automation-runner', () => ({ ...jest.requireActual('../services/automation-runner'), enrollCustomer: jest.fn(async () => null) }));
 
 const SKIP = !process.env.DATABASE_URL;
+const { withoutIds } = require('./helpers/without-ids');
 const postgres = SKIP ? describe.skip : describe;
 
 postgres('the technician estimate tool (migrated PostgreSQL)', () => {
@@ -49,6 +50,7 @@ postgres('the technician estimate tool (migrated PostgreSQL)', () => {
   const lookupRoutes = require('../routes/property-lookup-v2');
   const { etDateString } = require('../utils/datetime-et');
   const router = require('../routes/tech-estimates');
+  const { writeCapabilities } = require('../services/technician-capabilities');
 
   let database; let trx; let server; let baseUrl; let ids; let lookupSpy;
 
@@ -107,9 +109,7 @@ postgres('the technician estimate tool (migrated PostgreSQL)', () => {
       id: technicianId, name: 'Synthetic Tech', email: `${technicianId}@example.invalid`, role: 'technician',
       active: true, employment_status: 'active', can_create_estimates: true,
     });
-    await trx('technician_capabilities').insert({
-      technician_id: technicianId, service_category: 'general', capability_level: 'qualified', active: true, source: 'admin',
-    });
+    await writeCapabilities(trx, technicianId, [{ service_category: 'general', state: 'qualified' }], null);
     const routeCustomer = await customer('100 Test Lane');
     const otherCustomer = await customer('200 Test Lane');
     const otherTechnician = randomUUID();
@@ -446,7 +446,7 @@ postgres('the technician estimate tool (migrated PostgreSQL)', () => {
       const mine = await priceThenCreate({ visitId: ids.routeVisit, services: ['PEST'] });
       const otherId = randomUUID();
       await trx('technicians').insert({ id: otherId, name: 'Synthetic Other', email: `${otherId}@example.invalid`, role: 'technician', active: true, employment_status: 'active', can_create_estimates: true });
-      await trx('technician_capabilities').insert({ technician_id: otherId, service_category: 'general', capability_level: 'qualified', active: true, source: 'admin' });
+      await writeCapabilities(trx, otherId, [{ service_category: 'general', state: 'qualified' }], null);
       mockCaller.id = otherId;
       const theirs = await priceThenCreate({ prospect: PROSPECT, services: ['PEST'] });
       expect(theirs.saved.status).toBe(200);
@@ -476,7 +476,7 @@ postgres('the technician estimate tool (migrated PostgreSQL)', () => {
       const row = await estimateRow(saved.body.id);
       expect(row).toMatchObject({ customer_id: ids.routeCustomer, customer_name: 'Synthetic Fixture', customer_phone: '+19415550101' });
       expect(row.customer_email).toMatch(/@example\.invalid$/);
-      expect(JSON.stringify(saved.body)).not.toMatch(/5550101|example\.invalid/);
+      expect(withoutIds(saved.body)).not.toMatch(/5550101|example\.invalid/);
       // A stored number the save would refuse is left off: the estimate still saves, with no phone.
       await trx('customers').where({ id: ids.routeCustomer }).update({ phone: '(141) 555-0101' });
       const second = await priceThenCreate({ visitId: ids.routeVisit, services: ['OT_PEST'] });
@@ -615,7 +615,8 @@ postgres('the technician estimate tool (migrated PostgreSQL)', () => {
       const row = await estimateRow(id);
       expect(res.body).toEqual({ id, status: 'sent', sentAt: row.sent_at.toISOString() });
       expect(row.status).toBe('sent');
-      expect(JSON.stringify(res.body)).not.toMatch(new RegExp(`${row.token}|http|9415550\\d{3}`));
+      expect(JSON.stringify(res.body)).not.toContain(row.token);
+      expect(withoutIds(res.body)).not.toMatch(/http|9415550\d{3}/);
       expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
       expect(sendCustomerMessage.mock.calls[0][0]).toMatchObject({
         to: CUSTOMER_PHONE, channel: 'sms', audience: 'customer', customerId: ids.routeCustomer, estimateId: id, entryPoint: 'tech_estimate_send',
@@ -627,14 +628,14 @@ postgres('the technician estimate tool (migrated PostgreSQL)', () => {
       expect(tool.text_request_confirmed_at).toBeNull();
       const audits = await auditRows('tech_estimate.sent');
       expect(audits).toHaveLength(1);
-      expect(JSON.stringify(audits[0])).not.toMatch(/9415550\d{3}/);
+      expect(withoutIds(audits[0])).not.toMatch(/9415550\d{3}/);
       expect(ownerSpy).toHaveBeenCalledTimes(1);
       expect(await ownerSpy.mock.results[0].value).toMatchObject({ ok: true });
       const lines = await trx('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'ownerAlert' = 'tech-estimate-sent'");
       expect(lines).toHaveLength(1);
       expect(lines[0].title).toBe('Estimates — look over the estimate to Synthetic Fixture');
       expect(lines[0].body).toBe('Synthetic texted this estimate from the route.');
-      expect(JSON.stringify(lines[0])).not.toMatch(/9415550\d{3}|\$\d/);
+      expect(withoutIds(lines[0])).not.toMatch(/9415550\d{3}|\$\d/);
       expect((await counts()).audit_log).toBe(before.audit_log + 1);
       expect(await bells(id)).toEqual([]);
     });
@@ -700,26 +701,13 @@ postgres('the technician estimate tool (migrated PostgreSQL)', () => {
       expect((await auditRows('tech_estimate.sent'))[0].metadata).toEqual(expect.objectContaining({ new_person: true }));
     });
 
-    test('outside 8 AM to 8 PM ET: 409 outside_hours, nothing sent or claimed, and the same draft sends inside the window', async () => {
+    test('the text goes at any hour: a technician sends it by hand (owner 2026-12-26)', async () => {
       const id = await draft();
       sendTool._private.clock.now = () => OUTSIDE;
-      expect(await send(id)).toEqual({ status: 409, body: { error: 'Texts go out between 8 AM and 8 PM. Send it then, or ask the office.', code: 'outside_hours' } });
-      expect(sendCustomerMessage).not.toHaveBeenCalled();
-      expect((await estimateRow(id)).status).toBe('draft');
-      expect((await read(`/${id}`)).body.canSend).toBe(true);
       // A visit's estimate has a customer: no text-request confirmation is asked for.
       expect((await read(`/${id}`)).body.needsTextRequest).toBe(false);
-      sendTool._private.clock.now = () => INSIDE;
       expect((await send(id)).status).toBe(200);
-    });
-
-    test('the window holding the text at its edge puts the draft back, still his to send', async () => {
-      const id = await draft();
-      sendCustomerMessage.mockResolvedValueOnce({ sent: false, code: 'QUIET_HOURS_HOLD', reason: 'Automated SMS is limited to 8:00 AM-8:00 PM ET', retryable: true, deferred: true });
-      expect((await send(id)).body.code).toBe('outside_hours');
-      expect((await estimateRow(id)).status).toBe('draft');
-      expect(await bells(id)).toEqual([]);
-      expect((await send(id)).status).toBe(200);
+      expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
     });
 
     test('a rule refused the text (opt-out): office_sends, parked as send_failed, ONE bell the sweep keeps open, never retried from the phone', async () => {

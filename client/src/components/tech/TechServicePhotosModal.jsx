@@ -77,7 +77,7 @@ function PendingPhotoRecovery({ photo, serviceId, uploading, deviceSaveState, re
       <p className="tech-visit-muted">{photo.file.name}</p>
       {!uploading && <div className="tech-visit-actions">
         {!handedOff && <Button className="tech-visit-action tech-visit-primary" onClick={onRetry} disabled={discarding}>Retry</Button>}
-        {(handedOff || !hasUploadReceipt(photo)) && <Button variant="secondary" className="tech-visit-action" onClick={onDiscard} loading={discarding}>{handedOff ? 'Dismiss' : 'Discard'}</Button>}
+        {(handedOff || !hasUploadReceipt(photo)) && <Button variant="ghost" className="tech-visit-action" onClick={onDiscard} loading={discarding}>{handedOff ? 'Dismiss' : 'Discard'}</Button>}
       </div>}
     </div>
     {handedOff && <p role="status" className="tech-visit-muted">The photo remains attached to this visit. The office owns the remaining report updates. Dismiss removes only this saved notice from this device.</p>}
@@ -90,7 +90,7 @@ function batchOutcomeText(uploaded, skippedCaption, stoppedRemaining) {
   const parts = [];
   if (uploaded) parts.push(`${uploaded} photo${uploaded === 1 ? '' : 's'} uploaded`);
   if (skippedCaption && uploaded) parts.push('typed caption skipped on multi-upload');
-  if (stoppedRemaining > 0) parts.push(`${stoppedRemaining} remaining not started — retry or reselect`);
+  if (stoppedRemaining > 0) parts.push(`${stoppedRemaining} remaining not started. Retry or reselect`);
   return parts.join(' · ');
 }
 
@@ -115,7 +115,7 @@ function useBatchPhotoUpload({ photosCount, photoType, caption, visitSnapshot, v
       return;
     }
     if (!visitReadReady) {
-      setErrorMsg('Visit details did not finish loading — refresh and try again.');
+      setErrorMsg('Visit details did not finish loading. Refresh and try again.');
       return;
     }
     const batch = files.slice(0, remaining);
@@ -135,7 +135,7 @@ function useBatchPhotoUpload({ photosCount, photoType, caption, visitSnapshot, v
       }
       setStatusMsg(batchOutcomeText(uploaded, Boolean(caption.trim()), stoppedRemaining));
       if (skippedCount > 0 && stoppedRemaining === 0) {
-        setErrorMsg(`Only ${remaining} photo slot${remaining === 1 ? '' : 's'} left — ${skippedCount} extra skipped.`);
+        setErrorMsg(`Only ${remaining} photo slot${remaining === 1 ? '' : 's'} left. ${skippedCount} extra skipped.`);
       }
     } finally {
       setBatchUploading(false);
@@ -195,7 +195,7 @@ function AttachedPhotos({ photos, loading, loadError, onReload, marksSupported, 
   if (loadError) return <>
     {title('')}
     <ActionFeedback error className="tech-visit-feedback">{loadError}</ActionFeedback>
-    <Button variant="secondary" className="tech-visit-action" onClick={onReload}>Retry</Button>
+    <Button variant="primary" className="tech-visit-action" onClick={onReload}>Retry</Button>
   </>;
   return <>
     {title(` (${photos.length})`)}
@@ -209,7 +209,7 @@ function AttachedPhotos({ photos, loading, loadError, onReload, marksSupported, 
           </a>
           <div className="flex flex-wrap gap-2">
             {/* Existing marking gate and eligible photo types stay authoritative. */}
-            {marksSupported && MARKABLE_PHOTO_TYPES.has(photo.photo_type) && <Button variant="secondary" className="tech-visit-action" aria-label="Mark spots" onClick={(event) => { event.currentTarget.focus(); onMark(photo); }}>Mark</Button>}
+            {marksSupported && MARKABLE_PHOTO_TYPES.has(photo.photo_type) && <Button variant="primary" className="tech-visit-action" aria-label="Mark spots" onClick={(event) => { event.currentTarget.focus(); onMark(photo); }}>Mark</Button>}
             {photo.staged && <Button variant="ghost" className="tech-visit-action" disabled={locked} aria-label={`Delete ${photo.photo_type} photo`} onClick={() => { onError(''); remove(photo); }}>Delete</Button>}
           </div>
         </article>)}
@@ -250,8 +250,8 @@ function useMarksSupported(serviceId) {
 }
 
 // `onPhotoSaved({ id, staged, photoType, caption })` runs after each upload; `children` lead the window.
-export default function TechServicePhotosModal({ serviceId, customerName, onClose, darkSurface, defaultPhotoType, onPhotoSaved, children }) {
-  const { portalClasses, inspectionAttr } = useTechSurfacePortal(darkSurface);
+export default function TechServicePhotosModal({ serviceId, customerName, onClose, defaultPhotoType, onPhotoSaved, children }) {
+  const portalClasses = useTechSurfacePortal();
   const isMobile = useIsMobile();
   const [photos, setPhotos] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -297,7 +297,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
 
   const uploadSucceeded = useCallback((data, photo) => {
     setStatusMsg(data.photo?.staged
-      ? 'Photo saved — it will attach when the visit is completed'
+      ? 'Photo saved. It will attach when the visit is completed'
       : 'Photo uploaded');
     onPhotoSaved?.({ id: data.photo?.id, staged: Boolean(data.photo?.staged), photoType: photo.photoType, caption: photo.caption });
     setCaption('');
@@ -375,7 +375,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
   // inline layout object.
   return createPortal(
     <UiSurface
-      density="touch" data-inspection-mode={inspectionAttr}
+      density="touch"
       className={cn('tech-visit-surface tech-visit-overlay tech-service-photos', isMobile && 'tech-visit-overlay--fullscreen', ...portalClasses)}
       style={{ '--tech-vh': `1${DVH}` }}
       onClick={(event) => {
@@ -433,7 +433,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
           <PhotosOnPhone serviceId={serviceId} staffId={deviceIdentity.staffId} completed={completedVisit} locked={locked} addBlocked={glassesBlocked} onAdd={(file) => uploadSelectedPhoto(file, { photoType, caption })} />
         </div>
       </section>
-      {markTarget && <TechPhotoMarksModal serviceId={serviceId} photo={markTarget} darkSurface={darkSurface} onClose={() => setMarkTarget(null)} />}
+      {markTarget && <TechPhotoMarksModal serviceId={serviceId} photo={markTarget} onClose={() => setMarkTarget(null)} />}
       {confirmDialog}
     </UiSurface>, document.body,
   );

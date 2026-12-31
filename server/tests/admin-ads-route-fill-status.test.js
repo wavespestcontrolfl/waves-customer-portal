@@ -39,6 +39,9 @@ jest.mock('../services/ads/route-fill-status', () => {
 });
 jest.mock('../models/db', () => jest.fn(() => { throw new Error('route handler reads via route-fill-status service'); }));
 
+const mockPanel = jest.fn(async () => null);
+jest.mock('../services/ads/lsa-gap-fill', () => ({ loadAgentPanel: (...args) => mockPanel(...args) }));
+
 const express = require('express');
 const adsRouter = require('../routes/admin-ads');
 const { buildRouteFillStatus } = jest.requireActual('../services/ads/route-fill-status');
@@ -210,12 +213,20 @@ describe('GET /api/admin/ads/route-fill route', () => {
 
     const adminRes = await fetch(`${baseUrl}/api/admin/ads/route-fill`);
     expect(adminRes.status).toBe(200);
-    expect(await adminRes.json()).toEqual(sample);
+    expect(await adminRes.json()).toEqual({ ...sample, lsaAgent: null });
 
     mockCurrentRole = 'technician';
     const techRes = await fetch(`${baseUrl}/api/admin/ads/route-fill`);
     expect(techRes.status).toBe(403);
-    expect(mockBuildStatus).toHaveBeenCalledTimes(1);
+    expect([mockBuildStatus, mockPanel].map((fn) => fn.mock.calls.length)).toEqual([1, 1]);
+  });
+
+  test('the Local Services agent comes with it; one that cannot be read says so and the status still shows', async () => {
+    mockCurrentRole = 'admin';
+    mockBuildStatus.mockResolvedValue({ status: 'watch_only' });
+    mockPanel.mockResolvedValueOnce({ mode: 'shadow' }).mockRejectedValueOnce(new Error('timeout'));
+    const read = async () => (await fetch(`${baseUrl}/api/admin/ads/route-fill`)).json();
+    expect([await read(), await read()]).toEqual([{ status: 'watch_only', lsaAgent: { mode: 'shadow' } }, { status: 'watch_only', lsaAgent: { failed: true } }]);
   });
 });
 

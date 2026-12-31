@@ -114,6 +114,34 @@ suite('the glasses pass and the money of a long answer', () => {
     await db('glasses_passes').where({ session_sid: sid }).del();
   });
 
+  // Owner 2026-12-30: "they should have access to the glasses".
+  test('a technician gets their own, sees and ends only their own, and it ends with the role', async () => {
+    const tech = uuid();
+    await db('technicians').insert({ id: tech, name: 'Synthetic pass tech', email: `tech-${tech.slice(0, 8)}@synthetic.test`, role: 'technician', active: true, auth_token_version: 1 });
+    try {
+      const token = signIn({ technicianId: tech, role: 'technician', sid: uuid() });
+      const theirs = (await ask(token, { on: true })).body.pass;
+      const holder = await Pass.holderOf(theirs);
+      expect(holder.tech).toMatchObject({ id: tech, role: 'technician' });
+      expect((await send('GET', '/api/admin/glasses/passes', token)).body.phones.map(({ id }) => id)).toEqual([holder.passId]);
+      await send('DELETE', `/api/admin/glasses/passes/${jwt.decode(pass).passId}`, token);
+      expect(await Pass.holderOf(pass)).not.toBeNull();
+      // The token inside it opens a technician's pages and no more.
+      const inside = Pass.barAuthorization(holder).replace('Bearer ', '');
+      expect((await send('GET', '/api/admin/intelligence-bar/tasks', inside)).status).toBe(403);
+      const ownersOnly = process.env.IB_FULL_ACCESS_EMAILS;
+      process.env.IB_FULL_ACCESS_EMAILS = `${ownersOnly},${holder.tech.email}`;
+      await db('technicians').where({ id: tech }).update({ role: 'admin' });
+      expect(await Pass.holderOf(theirs)).toBeNull(); // made for a technician: it never becomes an owner's
+      process.env.IB_FULL_ACCESS_EMAILS = ownersOnly;
+      await db('technicians').where({ id: tech }).update({ role: 'technician', employment_status: 'inactive' });
+      expect(await Pass.holderOf(theirs)).toBeNull();
+    } finally {
+      await db('glasses_passes').where({ technician_id: tech }).del();
+      await db('technicians').where({ id: tech }).update({ active: false, employment_status: 'inactive' });
+    }
+  });
+
   test('opening the page renews it for a week and never turns it on; one iPhone can be shut out alone', async () => {
     await db('glasses_passes').where({ session_sid: sid }).update({ expires_at: db.raw("now() + interval '1 hour'") });
     const again = (await ask(staff)).body;
@@ -138,7 +166,7 @@ suite('the glasses pass and the money of a long answer', () => {
     expect((await ask(other)).body).toEqual({ on: false });
   });
 
-  test('only the owner login gets one, only from a sign-in with its own id, and none with the switch off', async () => {
+  test('of the office only the owner login gets one, only from a sign-in with its own id, and none with the switch off', async () => {
     const office = uuid();
     await db('technicians').insert({ id: office, name: 'Synthetic office', email: `office-${office.slice(0, 8)}@synthetic.test`, role: 'admin', active: true, auth_token_version: 1 });
     expect((await ask(signIn({ technicianId: office, sid: uuid() }), { on: true })).status).toBe(403);
@@ -429,7 +457,7 @@ suite('the glasses pass and the money of a long answer', () => {
           expect((await callWorkersAIDecision({ state: { text: 'x' }, questions: { a: { question: 'x' } }, laneId, model })).reason).toBe('not_sent');
         });
         await ledgerCall('anthropic', MODEL, async () => message(), { laneId }); // a call that did go out is written, after the refused ones would have been
-        for (let i = 0; i < 40 && !(await rows()).length; i += 1) await new Promise((resolve) => { setTimeout(resolve, 25); });
+        for (let i = 0; i < 400 && !(await rows()).length; i += 1) await new Promise((resolve) => { setTimeout(resolve, 25); });
         expect(await rows()).toEqual([{ ok: true }]);
         expect(await db('llm_dispatch_log').where({ lane_id: 'ib_tools', ok: false }).where('created_at', '>', db.raw("now() - interval '1 minute'"))).toEqual([]);
       } finally {

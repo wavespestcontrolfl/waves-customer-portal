@@ -1,4 +1,4 @@
-// Pure shipping model for the weekly Price Match scan. The scan compares DELIVERED
+// Pure shipping model for the daily Price Match scan. The scan compares DELIVERED
 // prices (sticker price + shipping to the Lakewood Ranch, FL shop) against the SiteOne
 // baseline, so a cheaper sticker price that loses after freight is not an opportunity.
 //
@@ -110,7 +110,12 @@ const RULES = [
   { id: 'intermountainturf', type: 'estimated', hosts: ['intermountainturf.com'], names: [/intermountain/i] },
   { id: 'seedworldusa', type: 'estimated', hosts: ['seedworldusa.com'], names: [/seed\s*world/i] },
   { id: 'forestrydistributing', type: 'estimated', hosts: ['forestrydistributing.com'], names: [/forestry\s*distributing/i] },
-  { id: 'keystone', type: 'estimated', hosts: ['keystonepestsolutions.com'], names: [/keystone/i] },
+  { id: 'keystone', type: 'estimated', hosts: ['keystonepestsolutions.com'], names: [/keystone/i], note: 'some items ship free, check the item page' },
+  // Its pages say free shipping on "most" orders and its policy names no rule (read 2026-12-30): an estimate.
+  { id: 'mypestwarehouse', type: 'estimated', hosts: ['mypestwarehouse.com'], names: [/my\s*pest\s*warehouse/i], note: 'free on most orders, check at checkout' },
+  // Policies read 2026-12-30: free standard shipping to the 48 states; free over $500, and no price named below that.
+  { id: 'atozlawnsupply', type: 'free', hosts: ['atozlawnsupply.com'], names: [/a\s*to\s*z\s*lawn/i], note: 'free shipping' },
+  { id: 'pestcontrolsuperstore', type: 'estimated', hosts: ['pestcontrolsuperstore.com'], names: [/pest\s*control\s*superstore/i], note: 'free over $500' },
   { id: 'walmart', type: 'walmart_policy', hosts: ['walmart.com'], names: [/walmart/i], threshold: WALMART_FREE_OVER_USD },
 ];
 

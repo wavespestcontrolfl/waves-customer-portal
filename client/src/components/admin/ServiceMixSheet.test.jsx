@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import React from "react";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ServiceMixSheet from "./ServiceMixSheet";
 import { VisitRatesContext } from "./useVisitRate";
 import { visitGallonRate } from "../../lib/visit-rates";
 import { visitProductRates } from "../../lib/visit-product-rates";
 import { mixTable } from "../../lib/protocol-mix-amounts";
 import protocols from "../../../../server/config/protocols.json";
+import { forgetProductPhotos } from "../../lib/productPhotos";
 
 afterEach(cleanup);
 
@@ -21,12 +22,12 @@ function show(program, visit, visitId = null) {
 }
 const mixes = () => screen.getAllByRole("heading", { name: /^Mix/ }).map((title) => within(title.closest("section")).getAllByText(/^Add /).map((amount) => amount.textContent));
 
-it("bed bug: the mattress spray and the one that never goes on a mattress are two mixes", () => {
+it("bed bug: Crossfire alone, on treatment 1 and on a follow-up", () => {
   show("bed_bug", 2);
-  expect(mixes()).toEqual([["Add 13 fl oz"], ["Add 20 g"]]);
+  expect(mixes()).toEqual([["Add 13 fl oz"]]);
   cleanup();
   show("bed_bug", 3);
-  expect(mixes()).toHaveLength(2);
+  expect(mixes()).toHaveLength(1);
 });
 
 it("products the program puts in one tank stay one mix", () => {
@@ -37,9 +38,23 @@ it("products the program puts in one tank stay one mix", () => {
   }
 });
 
-it("a wasp nest, its residual and carpenter bee wood are never one tank, nor are a roach job's inside and outside sprays", () => {
+it("a roach tank says how long the mix keeps, and no wait of Complete EC3 (owner 2026-12-27)", () => {
+  show("cockroach", 1);
+  expect(screen.getByText(/Use the mix within 48 hours/)).toBeInTheDocument();
+  expect(screen.queryByText(/21 days/)).toBeNull();
+});
+
+it("a gallon with Gentrol in it covers 1,500 sq ft; without it, 1,000 (owner 2026-12-30)", () => {
+  show("cockroach", 1);
+  expect(screen.getByText("1 gal treats 1,500 sq ft of sprayed area.")).toBeInTheDocument();
+  cleanup();
+  show("cockroach", 4);
+  expect(screen.getAllByText("1 gal treats 1,000 sq ft of sprayed area.").length).toBeGreaterThan(0);
+});
+
+it("at a nest only the surfactant goes in the Crosscheck tank, and never one tank for a roach job's inside and outside sprays", () => {
   show("bee_wasp", 1);
-  expect(mixes().every((mix) => mix.length === 1)).toBe(true);
+  expect(mixes().map((mix) => mix.length).sort()).toEqual([1, 1, 2]);
   cleanup();
   show("cockroach", 2);
   expect(mixes().every((mix) => mix.length === 1)).toBe(true);
@@ -57,8 +72,7 @@ it("every mix says the gallons its amounts are for, and how a product is let dow
   cleanup();
   show("bed_bug", 2);
   expect(screen.getByText("Amounts for 1 gal.")).toBeInTheDocument();
-  expect(screen.getByText("1 gal covers 1,000 sq ft.")).toBeInTheDocument();
-  expect(screen.getByText("13 fl oz plus 115 fl oz of water makes 1 gal")).toBeInTheDocument();
+  expect(screen.getByText(/^13 fl oz plus 115 fl oz of water makes 1 gal, for 1,000 sq ft/)).toBeInTheDocument();
 });
 
 describe("a pest re-service where the customer mentioned spiders", () => {
@@ -109,4 +123,103 @@ describe("a pest re-service where the customer mentioned spiders", () => {
     expect(amounts).toEqual(["0.5 – 1 fl oz in 1 gal", "1.34 – 2.66 fl oz in 4 gal"]);
     expect(mixTable([onslaught]).rows[0].amounts).toEqual({ bg_1_gal: "0.5 to 1 fl oz", flowzone_4_gal: "1.34 to 2.66 fl oz" });
   });
+});
+
+describe("a pest re-service where the customer mentioned ants", () => {
+  const ROOM = { high: 0, low: 1, count: 1, eligible: true, eligibleHigh: true };
+  const plan = protocols.pest.visits.find(({ visit }) => visit === 8);
+  const showAnts = ({ text = "Ants in the kitchen", taurusYearly = ROOM, visitId = null } = {}) => {
+    // The server cuts High from the Taurus row where the year has no room for it (pest-tank-sizing.js).
+    const cut = ({ tankSteps: _steps, highNote: _note, ...row }) => ({ ...row, perGallon: { amount: 0.4, unit: "fl oz" } });
+    const mixRates = plan.mixRates.map((row) => ({ ...(row.product === "Taurus SC" && !taurusYearly?.eligibleHigh ? cut(row) : row), productId: idOf(row.product) }));
+    const products = [...new Set(mixRates.map(({ product }) => product))].map((name) => ({ id: idOf(name), name, verdict: "ok" }));
+    render(<VisitRatesContext.Provider value={visitId}><ServiceMixSheet colors={{}} card={{ serviceLine: "pest", products, pestSizing: { taurusYearly }, notes: { customerRequest: { text } }, protocol: { procedure: { mixRates, forPest: "ants" }, addons: [] } }} /></VisitRatesContext.Provider>);
+  };
+  const side = (name) => within(screen.getByRole("heading", { name }).closest("section"));
+  const amount = (name) => side(name).getByText(/^Add /).textContent;
+  const slide = (name, at) => fireEvent.change(side(name).getByRole("slider"), { target: { value: String(at) } });
+  beforeEach(() => localStorage.clear());
+
+  it("outside is Taurus in the 4 gal at the two label rates, and Low is where it opens", () => {
+    showAnts();
+    expect(screen.getByText(/They mentioned ants\./)).toBeInTheDocument();
+    expect(amount("Outside")).toBe("Add 1.6 fl oz");
+    expect(side("Outside").getByText(/1,280 linear ft/)).toBeInTheDocument();
+    slide("Outside", 1);
+    expect(amount("Outside")).toBe("Add 3.2 fl oz");
+    expect(side("Outside").getByRole("alert")).toBeInTheDocument();
+  });
+
+  it("inside is 10 g for house ants with no slider, and 10, 15 or 20 g for carpenter ants", () => {
+    showAnts({ text: "Ants all over the house" });
+    expect(amount("Inside")).toBe("Add 10 g");
+    expect(side("Inside").queryByRole("slider")).toBeNull();
+    fireEvent.click(side("Inside").getByRole("button", { name: /Carpenter ants/ }));
+    expect([0, 1, 2].map((at) => { slide("Inside", at); return amount("Inside"); })).toEqual(["Add 10 g", "Add 15 g", "Add 20 g"]);
+    expect(side("Inside").getByText(/10 g packets are for Low only/)).toBeInTheDocument();
+    expect(side("Inside").getByText(/Not for Pharaoh ants/)).toBeInTheDocument();
+  });
+
+  it("opens on the ant the customer named, and going back to house ants takes the stronger rate off the finish", () => {
+    showAnts({ text: "Carpenter ants in the house", visitId: "visit-a" });
+    const kept = () => visitGallonRate("visit-a", "atticus-antapex-wsg")?.amount;
+    slide("Inside", 2);
+    expect(kept()).toBe(20);
+    fireEvent.click(side("Inside").getByRole("button", { name: /House ants/ }));
+    expect(kept()).toBe(10);
+  });
+
+  it("a home with no room for High is offered Low only; with no room at all, or no count, no amount", () => {
+    showAnts({ taurusYearly: { high: 1, low: 1, count: 2, eligible: true, eligibleHigh: false } });
+    expect(amount("Outside")).toBe("Add 1.6 fl oz");
+    expect(side("Outside").queryByRole("slider")).toBeNull();
+    expect(side("Outside").getByText("Low only: this home has had 2 Taurus treatments this year.")).toBeInTheDocument();
+    cleanup();
+    showAnts({ taurusYearly: { high: 2, low: 0, count: 2, eligible: false, eligibleHigh: false } });
+    expect(side("Outside").queryByText(/^Add /)).toBeNull();
+    expect(side("Outside").getByRole("alert")).toHaveTextContent("yearly label limit reached (2 this year)");
+    cleanup();
+    showAnts({ taurusYearly: null });
+    expect(side("Outside").queryByText(/^Add /)).toBeNull();
+    expect(amount("Inside")).toBe("Add 10 g");
+  });
+
+  it("fire ant mounds: 1 fl oz to a mound in either tank, in 1 gal for a small one and 2 for a big one, and the finish keeps that strength", () => {
+    showAnts({ text: "Fire ants by the mailbox", visitId: "visit-f" });
+    const mounds = side("Fire ant mounds");
+    const tap = (name) => fireEvent.click(mounds.getByRole("button", { name }));
+    const kept = () => visitGallonRate("visit-f", "lesco-crosscheck-plus")?.amount;
+    expect(mounds.getByText("1 gal does 1 mound.")).toBeInTheDocument();
+    expect([amount("Fire ant mounds"), kept()]).toEqual(["Add 1 fl oz", 1]);
+    tap(/^4 gal/);
+    expect(amount("Fire ant mounds")).toBe("Add 4 fl oz");
+    tap(/Over 12 in/);
+    expect(mounds.getByText("4 gal does 2 mounds, 2 gal on each.")).toBeInTheDocument();
+    expect([amount("Fire ant mounds"), kept()]).toEqual(["Add 2 fl oz", 0.5]);
+    tap(/^1 gal/);
+    expect(mounds.getByText("Each mound takes 2 gal: fill twice.")).toBeInTheDocument();
+    expect(amount("Fire ant mounds")).toMatch(/^Add 0?\.5 fl oz$|^Add 1 tbsp$|^Add 3 tsp$/);
+    expect(mounds.queryByRole("slider")).toBeNull();
+    expect(side("Outside").getByText("Not for fire ants")).toBeInTheDocument();
+  });
+
+  it("the mounds lead the sheet when the customer named fire ants, and come last when they did not", () => {
+    const order = () => screen.getAllByRole("heading").map((heading) => heading.textContent).filter((text) => /Inside|Outside|mounds/.test(text));
+    showAnts({ text: "Fire ants by the mailbox" });
+    expect(order()).toEqual(["Fire ant mounds", "Inside", "Outside"]);
+    cleanup();
+    showAnts();
+    expect(order()).toEqual(["Inside", "Outside", "Fire ant mounds"]);
+  });
+});
+
+it("a closed 'only if needed' row shows its product's picture", async () => {
+  forgetProductPhotos();
+  vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true, status: 200, json: async () => ({ photos: { "tekko-pro-igr": "data:image/webp;base64,dGVra28=" } }) });
+  const mixRates = protocols.cockroach.visits[0].mixRates.map((row) => ({ ...row, productId: idOf(row.product) }));
+  const products = mixRates.map(({ product }) => ({ id: idOf(product), name: product, verdict: "ok" }));
+  render(<ServiceMixSheet colors={{}} card={{ serviceLine: "pest", products, protocol: { procedure: { mixRates }, addons: [] } }} />);
+  await waitFor(() => expect(screen.getByText("Out of Gentrol? Use Tekko").closest("summary").querySelector("img")).toHaveAttribute("src", "data:image/webp;base64,dGVra28="));
+  vi.restoreAllMocks();
+  forgetProductPhotos();
 });

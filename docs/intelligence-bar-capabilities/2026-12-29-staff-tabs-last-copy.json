@@ -1,0 +1,170 @@
+[
+  {
+    "id": "9286a0401711ef14b4c7a75c",
+    "module": "staff",
+    "ui": {
+      "file": "client/src/pages/admin/staff/AnalyticsTab.jsx",
+      "line": 317,
+      "handler": "readAnalytics"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/timetracking/analytics",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "MymDeWWhHl3rPngYZLIsj_qSK3ccPuI8prxGxR0Ont8",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/StaffTabs.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook so the page can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of the staff dashboard, weeks to approve, roster, entries, documents, analytics or week by day. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "b6a7dd2e8a6e1a9756c2f128",
+    "module": "staff",
+    "ui": {
+      "file": "client/src/pages/admin/staff/AnalyticsTab.jsx",
+      "line": 318,
+      "handler": "readAnalytics"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/timetracking/analytics/comparison",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "JWtZU48-NZwOrhUQKDe-wpJS-H845fQhZfHD5aiD0so",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/StaffTabs.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook so the page can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of the staff dashboard, weeks to approve, roster, entries, documents, analytics or week by day. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "f834f71bafd372ceeb0ca880",
+    "module": "staff",
+    "ui": {
+      "file": "client/src/pages/admin/staff/ApprovalsTab.jsx",
+      "line": 46,
+      "handler": "useWeekCards"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/timesheets/pending",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "snFppakzo0Fsjiu3Me2R2dhQYqys_Xvo7tyg7OgwOgw",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/StaffTabs.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook so the page can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of the staff dashboard, weeks to approve, roster, entries, documents, analytics or week by day. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "c23c06c5655f635f115bd5b5",
+    "module": "staff",
+    "ui": {
+      "file": "client/src/pages/admin/staff/DashboardTab.jsx",
+      "line": 125,
+      "handler": "readDashboard"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/timetracking",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "Tn_PwESClhOvrFyvGMLkuIdEWEIR_AD2PYeEIoH5Lso",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/StaffTabs.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook so the page can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of the staff dashboard, weeks to approve, roster, entries, documents, analytics or week by day. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "cf8e1ce7c42270111f007309",
+    "module": "staff",
+    "ui": {
+      "file": "client/src/pages/admin/staff/TeamTab.jsx",
+      "line": 19,
+      "handler": "readTeam"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/timetracking/technicians",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "OTnGbqy0Chey14u-B5TdgBtu--01oLgWY6X2Vp612c4",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/StaffTabs.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook so the page can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of the staff dashboard, weeks to approve, roster, entries, documents, analytics or week by day. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "41e626c39d055771ccd4e752",
+    "module": "staff",
+    "ui": {
+      "file": "client/src/pages/admin/staff/TimesheetTab.jsx",
+      "line": 24,
+      "handler": "readWeek"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/timetracking",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "Tn_PwESClhOvrFyvGMLkuIdEWEIR_AD2PYeEIoH5Lso",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/StaffTabs.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook so the page can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of the staff dashboard, weeks to approve, roster, entries, documents, analytics or week by day. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "7175c62bd43d7925776099b1",
+    "module": "staff",
+    "ui": {
+      "file": "client/src/pages/admin/staff/TimesheetTab.jsx",
+      "line": 23,
+      "handler": "readWeek"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/timetracking/daily",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "IyIV6lz17J9WxAW79cIsod_jRE4mlBtRklwGmFcGngk",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/StaffTabs.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook so the page can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of the staff dashboard, weeks to approve, roster, entries, documents, analytics or week by day. No Intelligence Bar capability is claimed for it."
+    }
+  }
+]

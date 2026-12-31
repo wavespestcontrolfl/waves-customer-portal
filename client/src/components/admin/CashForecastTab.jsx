@@ -8,12 +8,14 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { ActionFeedback, Button, Card, Field, Input, Select, Table, THead, TBody, TR, TH, TD, useConfirmDialog } from "../ui";
+import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch } from "../../lib/adminFetch";
 import ActionSlider from "./ActionSlider";
 import { MobileCreateAction, MobileInlineFormReveal } from "./AdminMobileActionSlot";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 import { ChartGrid } from "../dashboard/ChartsTab";
 import { LINE_WORDS, forecastSlides } from "./forecast-slides";
+import { midSentence, requestReason } from "../../lib/requestReason";
 
 // Is the tab available? Owner only: the Banking page asks once per load, and the forecast inputs read
 // answers 200 (other staff get 403).
@@ -37,7 +39,7 @@ export function useCashForecastAvailable() {
 async function readJson(path, options) {
   const r = await adminFetch(path, options);
   const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
+  if (!r.ok) throw new Error(requestReason(body.error, r.status, options?.method));
   return body;
 }
 
@@ -336,7 +338,7 @@ function PlannedItems({ inputs, onChanged }) {
         )))}
       {editing === "new"
         ? <MobileInlineFormReveal><ItemForm inputs={inputs} initial={EMPTY_ITEM} onSave={create} onCancel={() => setEditing(null)} /></MobileInlineFormReveal>
-        : <div style={{ marginTop: 8 }}><MobileCreateAction type="button" onClick={() => setEditing("new")}>Add a planned item</MobileCreateAction></div>}
+        : <div style={{ marginTop: 8 }}><MobileCreateAction aria-label="Add a planned item" type="button" onClick={() => setEditing("new")}>+ Item</MobileCreateAction></div>}
       {error && <ActionFeedback error className="mt-2">{error}</ActionFeedback>}
       {confirmDialog}
     </Card>
@@ -425,6 +427,7 @@ export default function CashForecastTab() {
     }
   }, []);
   useEffect(() => { load(); }, [load]);
+  useVisiblePageRefresh(load, { intervalMs: 0 });
 
   if (!forecast || !inputs) {
     return (
@@ -437,11 +440,8 @@ export default function CashForecastTab() {
   const floorCents = inputs.settings.floor_cents;
   return (
     <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, marginBottom: 12 }}>
-        <div style={muted}>As of {formatETDateTime(forecast.fetched_at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ET</div>
-        <Button type="button" variant="primary" onClick={load} disabled={loading}>Refresh</Button>
-      </div>
-      {error && <ActionFeedback error onRetry={load} className="mb-4">The forecast could not be read again: {error}. These numbers are from the last read.</ActionFeedback>}
+      <div className="mb-3" style={muted}>As of {formatETDateTime(forecast.fetched_at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ET</div>
+      {error && <ActionFeedback error onRetry={load} className="mb-4">The forecast could not be read again: {midSentence(error)}. These numbers are from the last read.</ActionFeedback>}
       <div style={{ opacity: loading ? 0.6 : 1 }}>
         <div className="mb-4"><ChartGrid slides={forecastSlides(forecast, { floorCents, hasHire })} fit /></div>
         <MissingData missing={forecast.missing} />

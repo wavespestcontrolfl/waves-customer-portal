@@ -248,6 +248,6 @@ async function insertSeriesPost(row) {
 }
 
 module.exports = {
-  SOURCE_TYPE, ID_RE, validateSeriesPost, insertSeriesPost, seriesGuidOf, findSeriesPost,
+  SOURCE_TYPE, ID_RE, validateSeriesPost, validateCopy, insertSeriesPost, seriesGuidOf, findSeriesPost,
 };
 module.exports._private = { dbRow, validateGbpLocation, validateMediaUrl, validateSchedule };

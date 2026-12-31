@@ -1,6 +1,7 @@
 jest.mock('../models/db', () => jest.fn());
 
 const liveStatus = require('../services/content/content-registry-live-status');
+const { expectCpuUnder } = require('./helpers/cpu-cost');
 const liveCli = require('../scripts/check-content-registry-live-status');
 
 function response(status, body = '', headers = {}, url = '') {
@@ -629,27 +630,19 @@ describe('soft-404 heading detector (shared with the citation auditor)', () => {
       '<h1><template></template>', '<template><template></template>', '<div>', '<li><ul>', '<b><i>', '<table><td>',
       '<script>', '<style>', '</template>', '<h1><!--', '<title><script></script>', '<<<<', '<!---->', '<p><h1>'];
     for (const junk of junks) {
-      const started = Date.now();
-      notFoundHeading(junk.repeat(Math.ceil(600000 / junk.length)));
-      expect(Date.now() - started).toBeLessThan(1500); // ~200 ms in Jest; the quadratic scan this guards took 3.5–5 s
+      expectCpuUnder(1500, () => { notFoundHeading(junk.repeat(Math.ceil(600000 / junk.length))); }); // ~200 ms in Jest; the quadratic scan this guards took 3.5–5 s
     }
     for (const html of [`<h1>${'<'.repeat(80000)}</h1>`, `<title>${'<a'.repeat(100000)}</title>`, `<svg>${'<svg/>'.repeat(60000)}`]) {
-      const t0 = Date.now();
-      notFoundHeading(html);
-      expect(Date.now() - t0).toBeLessThan(1500);
+      expectCpuUnder(1500, () => { notFoundHeading(html); });
     }
     for (const html of [`<div a="${'>'.repeat(300000)}`, `${'<a b=">" '.repeat(60000)}`, `${'<a b=c '.repeat(80000)}`,
       `<svg>${'<svg a=">"'.repeat(60000)}`, `<template>${'<template a=">"'.repeat(60000)}`,
       `${'<title>'.repeat(80000)}`, `${'</x'.repeat(150000)}`, `<script>${'</scriptx'.repeat(60000)}`, `${'<svg>'.repeat(100000)}`,
       `${'<svg>'.repeat(60000)}${'</x>'.repeat(60000)}`, `${'<template>'.repeat(60000)}${'</svg>'.repeat(60000)}`]) {
-      const t0 = Date.now();
-      notFoundHeading(html);
-      expect(Date.now() - t0).toBeLessThan(1500);
+      expectCpuUnder(1500, () => { notFoundHeading(html); });
     }
     // deep nesting, then the matching closes (the exhausted-search case)
-    const started = Date.now();
-    notFoundHeading(`${'<template>'.repeat(30000)}${'</template>'.repeat(30000)}`);
-    expect(Date.now() - started).toBeLessThan(1500); // ~200 ms in Jest; the quadratic scan this guards took 3.5–5 s
+    expectCpuUnder(1500, () => { notFoundHeading(`${'<template>'.repeat(30000)}${'</template>'.repeat(30000)}`); }); // ~200 ms in Jest; the quadratic scan this guards took 3.5–5 s
   });
   test('a heading left open runs to the end of the document', () => {
     expect(notFoundHeading('<html><body><h1>Page not found')).toBe(true);

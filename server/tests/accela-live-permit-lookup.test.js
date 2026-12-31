@@ -490,6 +490,23 @@ describe('performPropertyLookup — live permit wiring, refresh carry-forward, a
     expect(res.enriched.enclosurePermit).toMatchObject({ permitNo: 'BRSE-99-00103' });
   });
 
+  test('runs when the home size came from the web, and not when the county has it', async () => {
+    const base = trioRecord.current();
+    const sized = (sourceType) => () => ({ ...base, squareFootage: 3000, _fieldEvidence: { squareFootage: { value: 3000, sourceType, evidence: [] } } });
+    const liveFn = jest.fn(async () => ({
+      outcome: 'found', agency: 'NORTHPORT', poolPermits: null,
+      facts: { source: 'accela_live', agency: 'NORTHPORT', agencyLabel: 'North Port', permitNo: 'BRNEW-99-00101', conditionedSqft: 4661 },
+    }));
+    trioRecord.current = sized('county');
+    await performPropertyLookup(ADDRESS, { refresh: true, livePermitLookup: true, _livePermitLookupFn: liveFn });
+    expect(liveFn).not.toHaveBeenCalled();
+    trioRecord.current = sized('listing');
+    const res = await performPropertyLookup(ADDRESS, { refresh: true, livePermitLookup: true, _livePermitLookupFn: liveFn });
+    expect(liveFn).toHaveBeenCalledTimes(1);
+    expect(res.enriched.homeSqFt).toBe(4661);
+    trioRecord.current = () => base;
+  });
+
   test('carries forward prior live permit facts across both Accela outage and non-opted-in refreshes', async () => {
     const priorFacts = {
       source: 'accela_live',

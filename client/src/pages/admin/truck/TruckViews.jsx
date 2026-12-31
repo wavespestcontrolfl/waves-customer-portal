@@ -8,6 +8,7 @@ import SegmentBar from '../../../components/schedule/SegmentBar';
 import { OrderControl, segmentsLeft } from '../../../components/schedule/StockOrderRow';
 import { useStockOrders } from '../../../components/schedule/StockOrders';
 import CountControl from './CountControl';
+import TankCard from './TankCard';
 import StopSlide from './StopSlide';
 import { CHARGED, amountText } from './truckDay';
 import '../../../components/schedule/phoneSchedule.css';
@@ -90,6 +91,9 @@ function ProductSection({ title, items, row, onCounted }) {
   );
 }
 
+// What a truck began with when the second one started is the whole company's list, so those wait for a visit that uses one.
+const stockShown = (row) => row.onTruck?.filter((item) => !item.fromStart || row.products.some(({ productId }) => productId === item.productId));
+
 // Then what is missing, what to bring, what to load and what is on the truck already.
 export function TruckNeeds({ row, isAdmin, later, onCounted }) {
   return (
@@ -101,9 +105,10 @@ export function TruckNeeds({ row, isAdmin, later, onCounted }) {
           {row.gates.map((stop) => <GateTile key={stop.key} stop={stop} isAdmin={isAdmin} />)}
         </Section>
       )}
-      {row.bring.length > 0 && <Section title="Bring">{row.bring.map((item) => <Slide key={item.key} picture={gearPicture(item)} name={gearName(item, later)} note={notMeasured(item)} />)}</Section>}
+      {row.tanks?.map((tank, index) => <TankCard key={`${row.technicianId} ${tank.key}`} title={row.tanks.length > 1 ? `Tank ${index + 1}` : 'Tank'} tank={tank} later={later} note={index ? null : notMeasured(row)} />)}
+      {row.bring.length > 0 && <Section title="Bring">{row.bring.map((item) => <Slide key={item.key} picture={gearPicture(item)} name={gearName(item, later)} note={notMeasured(item) || item.note || item.flow} />)}</Section>}
       <ProductSection title="Load" items={row.load} row={row} onCounted={onCounted} />
-      <ProductSection title="Stock" items={row.onTruck?.map((item) => ({ ...item, need: item.amount }))} row={row} onCounted={onCounted} />
+      <ProductSection title="Stock" items={stockShown(row)?.map((item) => ({ ...item, need: item.amount }))} row={row} onCounted={onCounted} />
     </>
   );
 }

@@ -9,10 +9,10 @@ function TreatmentTitle({ picked, D }) {
   return <div style={{ fontSize: 16, fontWeight: 500, color: name ? D.heading : D.red }}>{name ? `Treatment: ${name}` : "No treatment picked"}</div>;
 }
 
-function TreatmentChoices({ value, busy, onPick, D }) {
+export function TreatmentChoices({ label, options, value, busy, onPick, D }) {
   return (
-    <div role="group" aria-label="Pick a treatment" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-      {TREATMENTS.map(([key, name]) => {
+    <div role="group" aria-label={label} style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+      {options.map(([key, name]) => {
         const on = key === value;
         return (
           <button
@@ -75,7 +75,7 @@ export default function JobCardLawnTreatment({ lawnTreatment, serviceId, request
       {replaced === lawnTreatment ? <div role="status">Saved. Updating the job card…</div> : (
         <>
           <TreatmentTitle picked={picked} D={D} />
-          {asking && <TreatmentChoices value={choice || picked} busy={busy} onPick={setChoice} D={D} />}
+          {asking && <TreatmentChoices label="Pick a treatment" options={TREATMENTS} value={choice || picked} busy={busy} onPick={setChoice} D={D} />}
           {error && <div role="alert" style={{ color: D.red }}>{error}</div>}
           {asking
             ? <SaveRow busy={busy} blocked={busy || !choice || choice === picked} onSave={save} onCancel={changing ? cancel : null} D={D} />

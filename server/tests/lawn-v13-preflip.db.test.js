@@ -82,9 +82,9 @@ describe('the v13 dithiopyr season against the yearly cap (no database)', () => 
   });
 
   // June Dimension 2EW and January Stonewall 4FL retired: dithiopyr is March 2EW (22.7%) plus the 9x April granular (17.0%).
-  test('12x and 9x dithiopyr seasons stay well under the cap (22.7% and 39.7%) with two pre-emergent passes a year', () => {
+  test('12x and 9x dithiopyr seasons stay well under the cap (22.7% and 47.4%) with two pre-emergent passes a year', () => {
     expect(Math.round(season(12) * 1000) / 10).toBe(22.7);
-    expect(Math.round(season(9) * 1000) / 10).toBe(39.7);
+    expect(Math.round(season(9) * 1000) / 10).toBe(47.4);
     expect(octoberMigration.OCT_RATE).toBeLessThan(octoberMigration.MAX_LABEL);
   });
 });
@@ -518,7 +518,7 @@ describeDb('v13 pre-flip fixes through PostgreSQL', () => {
         .update({ gates: JSON.stringify({ targetN: '0.75 lb N/1000', blackoutSensitive: true, northPortBlocked: true, planVisitsPerYear: 12 }) });
     });
 
-    test.each([['Every 6 Weeks Lawn Care Service', DIMENSION, 27.778, F24], ['Monthly Lawn Care Service', F24, 31.25, DIMENSION]])(
+    test.each([['Every 6 Weeks Lawn Care Service', DIMENSION, 40.556, F24], ['Monthly Lawn Care Service', F24, 31.25, DIMENSION]])(
       '%s: plans %s (%s lb on 10,000 sq ft) and not %s',
       async (serviceType, expected, amount, other) => {
         setGates();
@@ -896,9 +896,9 @@ describeDb('v13 pre-flip fixes through PostgreSQL', () => {
     // October no longer plans the Dimension granular (20261122120000): only the 9x April step counts against the dithiopyr cap.
     describe('the plan counts the 9x April Dimension step against the yearly dithiopyr cap', () => {
       test.each([
-        ['at 68.1% (1.5 fl oz)', 1.5, 'warn', /is 68\.1% of the yearly label cap; this application brings it to 85%/],
-        ['at 90.7% (2.0 fl oz)', 2, 'block', /is 90\.7% of the yearly label cap; this application brings it to 107\.7% — THIS APPLICATION WOULD EXCEED IT/],
-      ])('April on the 9x plan: the DERIVED 2.78 lb (0.5 lb N / 18%, 17.0%) counts, history %s', async (label, fluidOz, outcome, message) => {
+        ['at 68.1% (1.5 fl oz)', 1.5, 'warn', /is 68\.1% of the yearly label cap; this application brings it to 92\.8%/],
+        ['at 90.7% (2.0 fl oz)', 2, 'block', /is 90\.7% of the yearly label cap; this application brings it to 115\.5% — THIS APPLICATION WOULD EXCEED IT/],
+      ])('April on the 9x plan: the DERIVED 4.06 lb (0.73 lb N / 18%, 24.8%) counts, history %s', async (label, fluidOz, outcome, message) => {
         setGates();
         const { scheduled, customerId } = await visit('2026-04-14', { service_type: 'Every 6 Weeks Lawn Care Service' });
         await applied(customerId, DIM_2EW, '2026-03-10', fluidOz, 'fl oz');
@@ -909,7 +909,7 @@ describeDb('v13 pre-flip fixes through PostgreSQL', () => {
         } else {
           expect(codes(result)).not.toContain('lawn_v13_annual_limit');
           expect(result.propertyGate.warnings.find((w) => w.code === 'lawn_v13_limit_warning' && /yearly label cap/.test(w.message)).message).toMatch(message);
-          expect(item(result, DIMENSION).mix).toMatchObject({ amount: 27.778 });
+          expect(item(result, DIMENSION).mix).toMatchObject({ amount: 40.556 });
         }
       });
 
@@ -1583,7 +1583,7 @@ describeDb('v13 pre-flip fixes through PostgreSQL', () => {
         setGates();
         const { scheduled } = await visit('2026-04-14', { service_type: 'Every 6 Weeks Lawn Care Service' });
         const result = await plan(scheduled);
-        expect(item(result, DIMENSION).mix).toMatchObject({ amount: 27.778 });
+        expect(item(result, DIMENSION).mix).toMatchObject({ amount: 40.556 });
         expect(item(result, STW_037)).toBeUndefined();
       });
     });

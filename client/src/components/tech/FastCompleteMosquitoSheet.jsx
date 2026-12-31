@@ -10,16 +10,18 @@
 // server rule still runs. The mosquito level is not asked, and what is read from
 // the note (lib/mosquito-short-form.js) is not shown (both owner 2026-12-23). Standing
 // water is not asked either: the note says it (owner 2026-12-24).
-import React, { useCallback, useId, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { productUnits } from '../../lib/fast-complete-products';
 import { MOSQUITO_SHORT_FORM, isCounted, mosquitoRecord, protocolRows, readMosquitoNote, rowAmount, yardPatches } from '../../lib/mosquito-short-form';
 import { OtherProductButton, useProductPicker } from './FastCompleteParts';
+import { ProductWarning } from '../ProductWarnings';
 import PestProductLines from './PestProductLines';
 import ProductsHead from './ProductsHead';
+import ValueRow from './ValueRow';
 import { TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
-import { Input } from '../ui';
+import { useDraftRows, useDraftState } from '../../hooks/useSheetDraft';
+import { reentryProductsOf } from '../../lib/fast-complete-wrap-up';
 
-const WORK = 'mosquito visit';
 // The barrier tank is sized from the yard, never from the feet around the home.
 const NO_HOUSE_MIX = {};
 const noMethod = () => '';
@@ -33,7 +35,7 @@ const PHOTO_SLOTS = [
 function mosquitoContext(data) {
   return {
     products: (Array.isArray(data?.products) ? data.products : []).filter(Boolean), typed: data?.typed === true,
-    yardSqft: Number(data?.yardSqft) > 0 ? Number(data.yardSqft) : null, yardEstimated: data?.yardEstimated === true, mix: data?.mix, mixNote: data?.mixNote || '',
+    yardSqft: Number(data?.yardSqft) > 0 ? Number(data.yardSqft) : null, yardEstimated: data?.yardEstimated === true, mix: data?.mix, mixNote: data?.mixNote || '', mixUnread: data?.mixUnread === true,
   };
 }
 
@@ -43,8 +45,8 @@ function addedRow(product) {
 }
 
 function useProductRows(ctx) {
-  const [rows, setRows] = useState(() => protocolRows(ctx.products, ctx.mix, ctx.yardSqft));
-  const [yard, setYard] = useState(() => String(ctx.yardSqft || ''));
+  const [rows, setRows] = useDraftRows('rows', () => protocolRows(ctx.products, ctx.mix, ctx.yardSqft), { products: ctx.products, build: addedRow });
+  const [yard, setYard] = useDraftState('yard', () => String(ctx.yardSqft || ''));
   const [editingId, setEditingId] = useState(null);
   const scaleRows = useCallback((patches) => setRows((prev) => prev.map((row) => ({ ...row, ...patches[row.productId] }))), []);
   // A typed amount still leaves the tank's gallons there to tap.
@@ -66,7 +68,7 @@ function useProductRows(ctx) {
 function missingAnswer(active) {
   const row = active.find((item) => !rowAmount(item));
   if (!row) return '';
-  return { tank: 'How many gallons did you spray?', dunk: 'How many dunks did you use?' }[row.kind] || `Enter the amount for ${row.name}.`;
+  return { tank: !row.ownMix && 'How many gallons did you spray?', dunk: 'How many dunks did you use?' }[row.kind] || `Enter the amount for ${row.name}.`;
 }
 
 // What is worth a second look: never a hold.
@@ -74,7 +76,7 @@ const reminderFor = (heard) => (heard.refused
   ? `The report can’t say “${heard.refused}”, so that line is left off. Reword it if the customer should see it.` : '');
 
 export default function FastCompleteMosquitoSheet(props) {
-  return <TermiteSheet {...props} work={WORK} contextPath="mosquito" contextExtra={mosquitoContext} serviceLine="mosquito" savedAs={MOSQUITO_SHORT_FORM} form={MosquitoForm} />;
+  return <TermiteSheet {...props} contextPath="mosquito" contextExtra={mosquitoContext} serviceLine="mosquito" savedAs={MOSQUITO_SHORT_FORM} form={MosquitoForm} />;
 }
 
 function MosquitoForm(props) {
@@ -88,14 +90,15 @@ function MosquitoForm(props) {
   return (
     <TermiteVisitForm
       {...props}
-      placeholder="What you sprayed and saw"
       slots={PHOTO_SLOTS}
+      capture="mosquito"
       state={state}
       missing={missingAnswer(active)}
       reminder={reminderFor(heard)}
       record={() => mosquitoRecord({ typed: ctx.typed, rows: active, yardSqft: Number(products.yard) || null, heard })}
       summary={active.map((row) => row.name).join(', ') || 'Mosquito visit'}
       applicationsRecorded={active.length > 0}
+      reentryProducts={reentryProductsOf(active)}
       picker={picker}
     >
       <ProductsSection products={products} ctx={ctx} locked={locked} picker={picker} />
@@ -105,22 +108,18 @@ function MosquitoForm(props) {
 
 // The size the planned gallons come from.
 function YardField({ estimated, value, locked, onChange }) {
-  const id = useId();
-  return (
-    <div className="tech-home-feet">
-      <label htmlFor={id} className="tech-product-editor-label">{estimated ? 'Square feet to spray (estimate)' : 'Square feet to spray'}</label>
-      <Input id={id} className="tech-visit-control" type="number" inputMode="numeric" min="0" disabled={locked} value={value} onChange={(e) => onChange(e.target.value)} />
-    </div>
-  );
+  return <ValueRow label={estimated ? 'Square feet to spray (estimate)' : 'Square feet to spray'} min="0" disabled={locked} value={value} onChange={(e) => onChange(e.target.value)} />;
 }
 
 function ProductsSection({ products, ctx, locked, picker }) {
   const { rows, yard, editingId, changeYard, updateRow, scaleRows } = products;
   const estimated = ctx.yardEstimated && yard === String(ctx.yardSqft);
+  // Past sprays that did not load are a failed read, not a product warning.
+  const mixNote = ctx.mixNote && <p className="tech-brief-warning" role="status">{ctx.mixNote}</p>;
   return (
     <section className="tech-visit-choice-section">
       <ProductsHead search={picker.inlineSearch} />
-      {ctx.mixNote && <p className="tech-brief-warning" role="status">{ctx.mixNote}</p>}
+      <ProductWarning instead={ctx.mixUnread && mixNote}>{mixNote}</ProductWarning>
       {rows.some((row) => row.kind === 'tank') && <YardField estimated={estimated} value={yard} locked={locked} onChange={changeYard} />}
       <PestProductLines rows={rows} dosageCtx={NO_HOUSE_MIX} editingId={editingId} locked={locked} methodOf={noMethod} doseOf={noDose} how={noDose} onRow={updateRow} onScale={scaleRows} />
       {!picker.inlineSearch && <OtherProductButton {...picker.button} popover={picker.popover} />}

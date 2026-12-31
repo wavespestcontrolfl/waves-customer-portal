@@ -2,6 +2,9 @@
  * "Finish Dana P.?" on real PostgreSQL (owner 2026-12-23): the truck left a visit still marked On site. DB-gated: skips
  * without DATABASE_URL, runs in CI. Every row is synthetic and removed afterwards; push is mocked, so nothing is sent.
  */
+// These are the alerts as a technician gets them; tech-alerts-off*.test.js covers the switch off.
+process.env.GATE_TECH_ALERTS = 'true';
+
 const SKIP = !process.env.DATABASE_URL;
 const describeDb = SKIP ? describe.skip : describe;
 
@@ -17,6 +20,7 @@ jest.mock('../services/push-notifications', () => ({
 }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const db = require('../models/db');
 const logger = require('../services/logger');
 const PushService = require('../services/push-notifications');
@@ -50,7 +54,7 @@ describeDb('the truck left a stop still marked On site', () => {
   const makeVisit = async (technicianId, extra = {}) => {
     const customerId = randomUUID();
     customerIds.push(customerId);
-    await db('customers').insert({ id: customerId, first_name: 'Dana', last_name: 'Placeholder', phone: `+1941${String(Math.random()).slice(2, 9)}`, latitude: STOP.lat, longitude: STOP.lng });
+    await db('customers').insert({ id: customerId, first_name: 'Dana', last_name: 'Placeholder', phone: testPhone(), latitude: STOP.lat, longitude: STOP.lng });
     const id = randomUUID();
     await db('scheduled_services').insert({
       id, technician_id: technicianId, customer_id: customerId, scheduled_date: etDateString(new Date(now)), service_type: 'Fixture Pest', status: 'on_site',
@@ -103,6 +107,29 @@ describeDb('the truck left a stop still marked On site', () => {
       title: 'Finish your last stop?', body: 'On site 34 min. Tap to close out.',
       url: `/admin/dispatch?tab=schedule&date=${etDateString(new Date(now))}&completeService=${visit}&completeSheet=1&onSiteMinutes=34`,
     })]);
+  });
+
+  test('technician alerts off: nothing on the phone, and one admin notification that opens the closeout', async () => {
+    delete process.env.GATE_TECH_ALERTS;
+    try {
+      const [tech, visit] = await leftScene();
+      await drive(tech, visit, 900);
+      await ask();
+      await ask(1);
+      expect(PushService.sendToAdminUser).not.toHaveBeenCalled();
+      const told = () => db('notifications').whereRaw("metadata->>'technicianId' = ?", [tech.id]);
+      expect(await told()).toEqual([expect.objectContaining({
+        title: 'Schedule — QA left Dana Placeholder still open', body: 'On site 34 min, and the visit is not closed out', link: expect.stringContaining(`completeService=${visit}`),
+      })]);
+      expect(await cards(tech.id)).toHaveLength(1);
+      // Closed out: the notice goes by itself.
+      await db('scheduled_services').where({ id: visit }).update({ status: 'completed' });
+      await ask(2);
+      expect((await told())[0].done_at).toBeTruthy();
+      await told().del();
+    } finally {
+      process.env.GATE_TECH_ALERTS = 'true';
+    }
   });
 
   test.each([

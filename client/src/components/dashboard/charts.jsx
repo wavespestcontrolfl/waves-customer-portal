@@ -3,6 +3,8 @@
 // green = revenue and healthy, blue = main data, amber = soft warning, red = failing only.
 
 import { useState } from 'react';
+import { channelHeadline } from '../../lib/adsHeadlines';
+import { BarRows, Exhibit } from './exhibits';
 import {
   Area,
   AreaChart,
@@ -509,9 +511,9 @@ function AttributionTotals({ calls, leads }) {
     ['Won revenue', whenKnown(leads?.total_revenue != null, fmtMoneyCompact(leads?.total_revenue))],
   ];
   return (
-    <dl className="m-0 mb-4 grid grid-cols-2 gap-2 md:grid-cols-4">
+    <dl className="m-0 mb-4 grid grid-cols-2 gap-4 md:grid-cols-4">
       {tiles.map(([label, value, note]) => (
-        <div key={label} className="waves-surface-tile p-3 text-14 text-ink-secondary">
+        <div key={label} className="text-14 text-ink-secondary">
           <dt>{label}</dt>
           <dd className="m-0 mt-1">
             <span className="u-nums text-22 font-medium text-zinc-900">{value}</span>
@@ -585,7 +587,7 @@ export function AttributionScorecard({ callsBySource, leadsBySource, channelMix,
   const [showAll, setShowAll] = useState(false);
   const [sort, setSort] = useState({ key: 'leads', dir: 'desc' });
   const rows = mergeAttributionRows(callsBySource?.sources || [], leadsBySource?.sources || []);
-  if (!rows.length) return <EmptyState>No attribution data in this window</EmptyState>;
+  if (!rows.length) return null;
   const byLeads = rows.filter((r) => r.leads > 0).sort((a, b) => b.leads - a.leads);
   const channels = channelMix?.channels || [];
   return (
@@ -609,12 +611,11 @@ export function AttributionScorecard({ callsBySource, leadsBySource, channelMix,
       </Button>
       {channels.length > 0 && (
         <div className="mt-4 border-0 border-t border-solid border-[var(--border-default)] pt-4">
-          <div className="mb-3 text-14 font-medium text-ink-secondary">Channel mix · first contact</div>
-          <ul className="m-0 list-none space-y-3 p-0">
-            {channels.map((c) => (
-              <BarRow as="li" key={c.channel} label={<span className="capitalize">{c.channel}</span>} value={`${fmtInt(c.leads)} · ${c.pctOfTotal}%`} share={c.pctOfTotal} />
-            ))}
-          </ul>
+          <Exhibit card={false} headline={channelHeadline(channels)}>
+            <BarRows max={100} rows={channels.map((c) => (
+              { key: c.channel, label: <span className="capitalize">{c.channel.replace(/_/g, ' ')}</span>, amount: c.pctOfTotal, value: `${fmtInt(c.leads)} · ${c.pctOfTotal}%` }
+            ))} />
+          </Exhibit>
         </div>
       )}
     </UiSurface>

@@ -143,9 +143,9 @@ describe('office cost math', () => {
 });
 
 describe('office categories', () => {
-  test('the list is exactly the six office categories; field and non-office costs are not in it', () => {
-    expect(svc.OFFICE_CATEGORIES).toEqual(['Legal & Professional', 'Office Expenses', 'Utilities', 'Software & Technology', 'AI Tools', 'Home Office']);
-    for (const out of ['Insurance', 'Vehicle', 'Advertising', 'Interest', 'Taxes & Licenses', 'Supplies', 'Tools & Equipment', 'Uniforms', 'Depreciation']) {
+  test('the list is exactly the six office categories, the office rent included; field and non-office costs are not in it', () => {
+    expect(svc.OFFICE_CATEGORIES).toEqual(['Legal & Professional', 'Office Expenses', 'Rent', 'Utilities', 'Software & Technology', 'AI Tools']);
+    for (const out of ['Insurance', 'Vehicle', 'Advertising', 'Interest', 'Taxes & Licenses', 'Supplies', 'Tools & Equipment', 'Uniforms', 'Depreciation', 'Home Office']) {
       expect(svc.OFFICE_CATEGORIES).not.toContain(out);
     }
   });
@@ -473,10 +473,10 @@ describe('runDailyFinancialSnapshots', () => {
   };
 
   test.each([
-    ['the 1st', '2026-12-01T10:35:00Z', 3],
-    ['the 2nd: the pair, then the refresh', '2026-12-02T10:35:00Z', 4],
-    ['the 7th, pair missing: the catch-up, then the refresh', '2026-12-07T10:35:00Z', 4],
-    ['the 8th', '2026-12-08T10:35:00Z', 3],
+    ['the 1st', '2026-12-01T10:35:00Z', 12],
+    ['the 2nd: the pair, then the refresh', '2026-12-02T10:35:00Z', 13],
+    ['the 7th, pair missing: the catch-up, then the refresh', '2026-12-07T10:35:00Z', 13],
+    ['the 8th', '2026-12-08T10:35:00Z', 12],
   ])('%s', async (_n, now, transactions) => {
     mockBuildPnl.mockResolvedValue(PNL);
     const { db, state } = dailyDb();

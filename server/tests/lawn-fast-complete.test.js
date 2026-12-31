@@ -282,7 +282,7 @@ describe('buildLawnFastContext', () => {
           {
             product: { id: P_HERB, name: 'Test Weed Spray' }, applicationMethod: 'spot_treatment', raw: '  If sedge: Test Weed Spray ',
             substitution: { originalProductName: 'Celsius WG' },
-            gateNotes: [{ key: 'tankMixWith', severity: 'note', text: 'Tank mix with NIS.' }, { key: 'x', text: '' }],
+            gateNotes: [{ key: 'tankMixWith', severity: 'note', text: 'Tank mix with NIS.' }, { key: 'concentration', text: 'Concentration 0.25% v/v.' }, { key: 'noWaterIn', text: 'Do not water this in.' }, { key: 'x', text: '' }],
             mix: { amount: 0.4, amountUnit: 'oz', ratePer1000: 0.085, rateUnit: 'oz', treatedSqft: 4000 },
           },
           { product: { name: 'No id' }, mix: {} },
@@ -293,7 +293,7 @@ describe('buildLawnFastContext', () => {
     expect(ctx.plannedProducts.items.map((item) => item.productId)).toEqual([P_GRAN]);
     expect(ctx.plannedProducts.addOns).toEqual([expect.objectContaining({
       productId: P_HERB, applicationMethod: 'spot_treatment', amount: 0.4, amountUnit: 'oz', ratePer1000: 0.085, rateUnit: 'oz', treatedSqft: 4000, areaUnit: 'sqft',
-      line: 'If sedge: Test Weed Spray', substituteFor: 'Celsius WG', gateNotes: ['Tank mix with NIS.'], approvedForReport: true,
+      line: 'If sedge: Test Weed Spray', substituteFor: 'Celsius WG', gateNotes: ['Do not water this in.'], approvedForReport: true,
     })]);
     expect(ctx.plannedProducts.month).toBe(10);
   });
@@ -482,6 +482,21 @@ describe('buildLawnFastContext', () => {
       expect(buildPlanForService).toHaveBeenCalledTimes(1);
       expect(ctx.plannedProducts).toEqual({ source: 'plan', items: [], addOns: [], month: 10 });
     });
+
+    // Owner 2026-12-29: every recurring lawn has the month's products first, and nothing is picked for it.
+    test('a recurring lawn with no program names the month\'s products for the order of its tabs, less a take-all fungicide and a held Group 11 one', async () => {
+      const line = (id, raw) => ({ product: { id, name: raw }, raw });
+      const HELD = uuid(43);
+      buildPlanForService.mockResolvedValue({ completionDefaults: { eligible: false, items: [], addOns: [], monthLines: [line(P_GRAN, 'Feed'), line(P_HERB, 'Weed spray'), line(P_UN, 'Fungicide, mapped take-all areas'), line(HELD, 'Artavia 2 SC')] } });
+      v13ProtocolRows.mockReturnValue(new Map([[P_UN, { productId: P_UN, role: 'fungicide_spot', gates: {} }], [HELD, { productId: HELD, role: 'fungicide_spot', gates: { trigger: 'mapped_large_patch_with_velista' } }]]));
+      const ctx = await ctxFor(PROFILE(), null);
+      const july = await ctxFor(PROFILE(), null, { scheduled_date: '2026-07-06' });
+      v13ProtocolRows.mockReturnValue(new Map());
+      expect(ctx.plannedProducts).toMatchObject({ source: 'plan', items: [], addOns: [], monthProductIds: [P_GRAN, P_HERB] });
+      // The Group 11 hold is October to December, on a lawn with take-all mapped or unknown.
+      expect(july.plannedProducts.monthProductIds).toEqual([P_GRAN, P_HERB, HELD]);
+      expect((await ctxFor(PROFILE({ billingType: 'one_time', serviceKey: 'lawn_care_one_time' }), null)).plannedProducts).toEqual({ source: null, items: [], addOns: [] });
+    });
   });
 
   describe('Wrap-up', () => {
@@ -560,12 +575,30 @@ describe('buildLawnFastContext', () => {
       ]);
       beforeEach(() => v13ProtocolRows.mockReset().mockReturnValue(ROWS));
       const rateOf = (ctx, id) => ctx.plannedProducts.addOns.find((a) => a.productId === id);
+      const withMix = async (mix, applicationMethod) => {
+        process.env.GATE_LAWN_SPOT_RULES = 'true';
+        const plan = PLAN();
+        Object.assign(plan.completionDefaults.addOns[0], { mix, ...(applicationMethod ? { applicationMethod } : {}) });
+        buildPlanForService.mockResolvedValue(plan);
+        return rateOf(await read(), P_LEAD);
+      };
+
+      // Owner 2026-12-26: every spray reads per gallon, so a line the plan sized carries its water too.
+      test('a line the plan sized carries the water of its own tank, else the staged row\'s; a granule and a row with no water carry none', async () => {
+        expect(await withMix({ ratePer1000: 0.1, rateUnit: 'fl oz', carrierGallons: 12, treatedSqft: 4000 })).toMatchObject({ ratePer1000: 0.1, carrierGalPer1000: 3 });
+        expect(await withMix({ ratePer1000: 0.1, rateUnit: 'fl oz' })).toMatchObject({ ratePer1000: 0.1, carrierGalPer1000: 2 });
+        expect(await withMix({ ratePer1000: 3, rateUnit: 'lb', carrierGallons: 8, treatedSqft: 4000 }, 'granular_broadcast')).not.toHaveProperty('carrierGalPer1000');
+        ROWS.get(P_LEAD).carrierGalPer1000 = null;
+        try {
+          expect(await withMix({ ratePer1000: 0.1, rateUnit: 'fl oz' })).not.toHaveProperty('carrierGalPer1000');
+        } finally { ROWS.get(P_LEAD).carrierGalPer1000 = 2; }
+      });
 
       test('gate on: the row\'s rate and unit ride the add-on; a row with no rate or a concentration carries none', async () => {
         process.env.GATE_LAWN_SPOT_RULES = 'true';
         const ctx = await read();
         expect(rateOf(ctx, P_LEAD)).toMatchObject({ ratePer1000: 0.085, rateUnit: 'oz', carrierGalPer1000: 2 });
-        expect(rateOf(ctx, P_SURF)).toMatchObject({ ratePer1000: null, rateUnit: null, concentrationPct: 0.25, carrierGalPer1000: 2 });
+        expect(rateOf(ctx, P_SURF)).toMatchObject({ ratePer1000: null, rateUnit: null, concentrationPct: 0.25, carrierGalPer1000: 2, carrierAssumed: true });
         expect(rateOf(ctx, P_BLIND)).toMatchObject({ ratePer1000: null, rateUnit: null });
         expect(v13ProtocolRows).toHaveBeenCalledWith({ products: [] });
       });
@@ -605,37 +638,28 @@ describe('buildLawnFastContext', () => {
         expect(v13VisitLimits.mock.calls.every((call) => call.length === 5)).toBe(true);
       });
 
-      test('gate on, nothing capped: the closed list, the known areas, no closed place, and every place takes the lawn-wide mix', async () => {
+      test('gate on, nothing capped: no place to pick, the known areas, no limit words, and one lawn-wide mix', async () => {
         process.env.GATE_LAWN_TROUBLE_AREAS = 'true'; process.env.GATE_LAWN_TREATMENT_GUIDE = 'true';
         const ctx = await readWith();
         expect(ctx.troubleAreas).toEqual({
           v: 1,
-          places: [{ id: 'front', label: 'Front' }, { id: 'back', label: 'Back' }, { id: 'left_side', label: 'Left side' }, { id: 'right_side', label: 'Right side' }],
+          places: [],
           known: [{ id: KNOWN.id, place: 'back', placeLabel: 'Back', type: 'fungus', typeLabel: 'Fungus', lastTreatedOn: '2026-09-12' }],
           knownUnavailable: false,
-          blocked: {},
-          blockedTypes: {},
+          limitWarned: {},
         });
-        expect(Object.keys(ctx.plannedProducts.weedMix.byPlace)).toEqual(['front', 'back', 'left_side', 'right_side']);
-        expect(ctx.plannedProducts.weedMix.byPlace.front).toMatchObject({ mode: 'lead', productIds: [P_LEAD, P_SURF] });
-        // Nothing was capped lawn-wide, so no place was read again.
+        expect(ctx.plannedProducts.weedMix).toMatchObject({ mode: 'lead', productIds: [P_LEAD, P_SURF] });
+        expect(ctx.plannedProducts.weedMix).not.toHaveProperty('byPlace');
         expect(v13VisitLimits.mock.calls.every((call) => !call[5])).toBe(true);
       });
 
-      test('gate on, the lead capped at the front only: the front takes the replacement, the others the lead; the top level follows the first place that can take the lead', async () => {
+      test('gate on, the lead at its yearly limit: the whole lawn takes the replacement (stricter than one side at a time)', async () => {
         process.env.GATE_LAWN_TROUBLE_AREAS = 'true'; process.env.GATE_LAWN_TREATMENT_GUIDE = 'true';
         leadCappedAtFront();
         const mix = (await readWith()).plannedProducts.weedMix;
-        expect(mix.byPlace.front).toMatchObject({ mode: 'replacement', productIds: [P_BLIND] });
-        expect(mix.byPlace.back).toMatchObject({ mode: 'lead', productIds: [P_LEAD, P_SURF] });
-        expect(mix).toMatchObject({ mode: 'lead', productIds: [P_LEAD, P_SURF] });
-      });
-
-      test('gate on: the temperature is read once however many places are judged', async () => {
-        process.env.GATE_LAWN_TROUBLE_AREAS = 'true'; process.env.GATE_LAWN_TREATMENT_GUIDE = 'true';
-        leadCappedAtFront();
-        await readWith();
-        expect(getCurrent).toHaveBeenCalledTimes(1);
+        expect(mix).toMatchObject({ mode: 'replacement', productIds: [P_BLIND] });
+        expect(mix).not.toHaveProperty('byPlace');
+        expect(v13VisitLimits.mock.calls.every((call) => !call[5])).toBe(true);
       });
 
       test('the gate needs the spot rules and the v13 program: without either, nothing changes', async () => {
@@ -651,12 +675,11 @@ describe('buildLawnFastContext', () => {
         expect(ctx.readFailures).toContain('trouble_areas');
       });
 
-      test('a visit with no plan (one-time) still carries the places, with nothing closed', async () => {
+      test('a visit with no plan (one-time) still carries the known areas, with no limit words', async () => {
         process.env.GATE_LAWN_TROUBLE_AREAS = 'true'; process.env.GATE_LAWN_TREATMENT_GUIDE = 'true';
         resolveCompletionProfileForScheduledService.mockResolvedValue(PROFILE({ billingType: 'one_time', serviceKey: 'lawn_care_one_time' }));
         const ctx = await readWith();
-        expect(ctx.troubleAreas).toMatchObject({ v: 1, blocked: {} });
-        expect(ctx.troubleAreas.places).toHaveLength(4);
+        expect(ctx.troubleAreas).toMatchObject({ v: 1, places: [], limitWarned: {}, known: [{ id: KNOWN.id }] });
       });
     });
 
@@ -717,7 +740,7 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
   const P_ACE = uuid(44);
   const P_DISP = uuid(45);
   const P_ARENA = uuid(46);
-  const P_TALAK = uuid(47);
+  const P_TETRINO = uuid(47);
   const CONFIRMED = uuid(48);
   const GATES = ['GATE_LAWN_COMPLETION_DEFAULTS', 'GATE_LAWN_PROPERTY_HISTORY', 'GATE_LAWN_SPOT_RULES', 'GATE_LAWN_V13', 'GATE_LAWN_TREATMENT_GUIDE'];
   const row = (id, name, gates, extra = {}) => ({ product: { id, name }, applicationMethod: 'spot_treatment', mix: {}, gates, ...extra });
@@ -739,7 +762,7 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
     product_id: productId, product_name: name, gates: { trigger }, rate_per_1000: null, rate_unit: 'label_rate', sort_order: 4, month,
     catalog_id: productId, catalog_name: name, catalog_active: true,
   });
-  const STAGED = () => [staged(P_ARENA, 'Test Arena', 'chinch_20_to_25_per_sqft', 4), staged(P_TALAK, 'Test Talak', 'chinch_second_product_or_caterpillars', 7)];
+  const STAGED = () => [staged(P_ARENA, 'Test Arena', 'chinch_20_to_25_per_sqft', 4), staged(P_TETRINO, 'Test Tetrino', 'chinch_second_product', 7)];
   const assessmentRow = (extra = {}) => ({
     id: CONFIRMED, service_id: VISIT, customer_id: 'cust-1', confirmed_by_tech: true, weed_suppression: 100, composite_scores: { drought_stress: 'none' }, ...extra,
   });
@@ -821,7 +844,7 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
         }),
         note: null,
         // Both rungs are governed by the guide, offered or not.
-        rungIds: [P_ARENA, P_TALAK],
+        rungIds: [P_ARENA, P_TETRINO],
         blockedIds: [],
         unreadableIds: [],
         // No rung's own limit forbids it: the sheet's search lists both.
@@ -932,17 +955,17 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
       expect(v13GateNotes).toHaveBeenCalledWith({ trigger: 'chinch_20_to_25_per_sqft' }, { monthNumber: 7 });
     });
 
-    test('Arena at its yearly cap: the bifenthrin product, and the note says so', async () => {
+    test('Arena at its yearly cap: Tetrino, and the note says so', async () => {
       live();
       capsFor({ [P_ARENA]: YEARLY });
       const ctx = await context(tablesFor());
-      expect(ctx.plannedProducts.chinch).toMatchObject({ item: { productId: P_TALAK, name: 'Test Talak' }, note: 'Test yearly limit reached; Test is used in its place.' });
+      expect(ctx.plannedProducts.chinch).toMatchObject({ item: { productId: P_TETRINO, name: 'Test Tetrino' }, note: 'Test yearly limit reached; Test is used in its place.' });
     });
 
     test('both at their cap: a line and no product', async () => {
       live();
-      capsFor({ [P_ARENA]: YEARLY, [P_TALAK]: YEARLY });
-      expect((await context(tablesFor())).plannedProducts.chinch).toEqual({ item: null, note: 'The yearly limit is reached for the chinch bug products on this lawn.', rungIds: [P_ARENA, P_TALAK], blockedIds: [P_ARENA, P_TALAK], unreadableIds: [], limitedIds: [P_ARENA, P_TALAK], limitMessages: { [P_ARENA]: 'limit', [P_TALAK]: 'limit' } });
+      capsFor({ [P_ARENA]: YEARLY, [P_TETRINO]: YEARLY });
+      expect((await context(tablesFor())).plannedProducts.chinch).toEqual({ item: null, note: 'The yearly limit is reached for the chinch bug products on this lawn.', rungIds: [P_ARENA, P_TETRINO], blockedIds: [P_ARENA, P_TETRINO], unreadableIds: [], limitedIds: [P_ARENA, P_TETRINO], limitMessages: { [P_ARENA]: 'limit', [P_TETRINO]: 'limit' } });
     });
 
     test('a product the month\'s plan holds is the plan\'s own add-on', async () => {
@@ -995,7 +1018,7 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
       v13VisitLimits.mockRejectedValue(new Error('limits down'));
       const ctx = await context(tablesFor());
       expect(ctx.treatmentGuide).toBe(true);
-      expect(ctx.plannedProducts.chinch).toMatchObject({ item: null, rungIds: [P_ARENA, P_TALAK], unreadableIds: [P_ARENA, P_TALAK], blockedIds: [] });
+      expect(ctx.plannedProducts.chinch).toMatchObject({ item: null, rungIds: [P_ARENA, P_TETRINO], unreadableIds: [P_ARENA, P_TETRINO], blockedIds: [] });
     });
 
     test('a visit with no plan has no guide', async () => {
@@ -1054,7 +1077,7 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
       });
     });
 
-    describe('places (GATE_LAWN_TROUBLE_AREAS): a product is held back only when no place permits it', () => {
+    describe('GATE_LAWN_TROUBLE_AREAS: a yearly limit is read for the whole lawn, and warns', () => {
       // Capped lawn-wide and at the places named; open elsewhere.
       const cappedAt = (id, ...places) => v13VisitLimits.mockImplementation(async (_k, _s, items, _r, _t, options) => ({
         capped: new Map(items.filter((i) => i.product.id === id && (!options?.place || places.includes(options.place))).map((i) => [id, YEARLY])), warnings: [], blocks: [],
@@ -1071,58 +1094,17 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
         expect(result.cards.find((card) => card.kind === 'fungus')).toMatchObject({ productIds: [P_ART], note: 'limit You can still complete. The office gets an alert.' });
       });
 
-      test('gate off: the guide answer has no placeBlocked key', async () => {
-        live();
-        cappedAt(P_ART, 'front');
-        const answer = await guide(fungusTables());
-        expect(answer).not.toHaveProperty('placeBlocked');
-        expect(answer).not.toHaveProperty('placeBlockedTypes');
-      });
-
-      test('gate on: the answer carries the per-place blocks it just read, for every product it read, so the sheet can drop the opening map', async () => {
+      test('gate on: the same lawn-wide answer, with no per-place keys, and the weeds card takes one set', async () => {
         live();
         process.env.GATE_LAWN_TROUBLE_AREAS = 'true';
         cappedAt(P_ART, 'front');
-        const result = await guide(fungusTables());
-        expect(result.placeBlocked[P_ART]).toEqual({ front: 'limit' });
-        // The limit type rides with each closed place (the sheet drops a yearly-amount block when the row's dose changes, never a count).
-        expect(result.placeBlockedTypes).toEqual({ [P_ART]: { front: 'annual_max_apps' } });
-        // Products the read found open everywhere are empty entries, not absent: "no longer closed" is an answer.
-        expect(result.placeBlocked[P_ACE]).toEqual({});
-        expect(result.placeBlocked[P_DISP]).toEqual({});
-      });
-
-      test('gate on: capped at the front only, the fungus card is offered and the pick is not blocked', async () => {
-        live();
-        process.env.GATE_LAWN_TROUBLE_AREAS = 'true';
-        cappedAt(P_ART, 'front');
-        const result = await guide(fungusTables());
-        expect(result.blockedProductIds).not.toContain(P_ART);
-        expect(result.cards.find((card) => card.kind === 'fungus')).toMatchObject({ productIds: [P_ART] });
-      });
-
-      test('gate on: capped at every place, it is a warning: still offered, with the limit\'s words, not blocked', async () => {
-        live();
-        process.env.GATE_LAWN_TROUBLE_AREAS = 'true';
-        cappedAt(P_ART, 'front', 'back', 'left_side', 'right_side');
         const result = await guide(fungusTables());
         expect(result.blockedProductIds).not.toContain(P_ART);
         expect(result.limitWarned).toEqual({ [P_ART]: 'limit' });
         expect(result.cards.find((card) => card.kind === 'fungus')).toMatchObject({ productIds: [P_ART] });
-      });
-
-      test('gate on: the lead capped at the front only gives the weeds card a set per place (the front takes the replacement)', async () => {
-        live();
-        process.env.GATE_LAWN_TROUBLE_AREAS = 'true';
-        buildPlanForService.mockResolvedValue(plan([
-          ...addOns(), row(uuid(44), 'Test Blind Herbicide', { trigger: 'celsius_annual_cap_reached' }),
-        ]));
-        cappedAt(P_LEAD, 'front');
-        const result = await guideNaming(tablesFor({ lawn_assessments: assessmentRow() }));
-        const weeds = result.cards.find((card) => card.kind === 'weeds');
-        expect(weeds.byPlace.front.productIds).toEqual([uuid(44)]);
-        expect(weeds.byPlace.back.productIds).toEqual([P_LEAD, P_CERT]);
-        expect(weeds.productIds).toEqual([P_LEAD, P_CERT]);
+        expect(result).not.toHaveProperty('placeBlocked');
+        const weeds = (await guideNaming(tablesFor({ lawn_assessments: assessmentRow() }))).cards.find((card) => card.kind === 'weeds');
+        expect(weeds).not.toHaveProperty('byPlace');
       });
     });
 
@@ -1156,13 +1138,13 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
       const tables = tablesFor();
       expect((await guide(tables)).chinch).toMatchObject({ item: { productId: P_ARENA }, note: null });
       capsFor({ [P_ARENA]: YEARLY });
-      expect((await guide(tables)).chinch).toMatchObject({ item: { productId: P_TALAK }, note: expect.stringMatching(/yearly limit reached/) });
-      capsFor({ [P_ARENA]: YEARLY, [P_TALAK]: YEARLY });
+      expect((await guide(tables)).chinch).toMatchObject({ item: { productId: P_TETRINO }, note: expect.stringMatching(/yearly limit reached/) });
+      capsFor({ [P_ARENA]: YEARLY, [P_TETRINO]: YEARLY });
       const both = await guide(tables);
-      expect(both.chinch).toMatchObject({ item: null, note: 'The yearly limit is reached for the chinch bug products on this lawn.', rungIds: [P_ARENA, P_TALAK], blockedIds: [P_ARENA, P_TALAK] });
+      expect(both.chinch).toMatchObject({ item: null, note: 'The yearly limit is reached for the chinch bug products on this lawn.', rungIds: [P_ARENA, P_TETRINO], blockedIds: [P_ARENA, P_TETRINO] });
       // Both rungs are at a limit that was read: warnings, not blocks, and the search keeps them.
       expect(both.blockedProductIds).toEqual([]);
-      expect(both.limitWarned).toEqual({ [P_ARENA]: 'limit', [P_TALAK]: 'limit' });
+      expect(both.limitWarned).toEqual({ [P_ARENA]: 'limit', [P_TETRINO]: 'limit' });
       // A fresh limit read that fails offers nothing, never Arena.
       v13VisitLimits.mockRejectedValue(new Error('db down'));
       expect((await guide(tables)).chinch).toMatchObject({ item: null, note: expect.stringMatching(/could not be checked/) });
@@ -1217,13 +1199,13 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
       // The whole read fails: every pick, every rung and the weed group are unreadable; none is blocked.
       v13VisitLimits.mockRejectedValue(new Error('db down'));
       const failed = await guide(tables);
-      expect(failed.unreadableProductIds).toEqual(expect.arrayContaining([P_ART, P_ACE, P_DISP, P_ARENA, P_TALAK, P_LEAD, P_CERT]));
+      expect(failed.unreadableProductIds).toEqual(expect.arrayContaining([P_ART, P_ACE, P_DISP, P_ARENA, P_TETRINO, P_LEAD, P_CERT]));
       expect(failed.blockedProductIds).toEqual([]);
       // Nothing is offered for them: no card, and the weed and chinch lines carry the one wording.
       expect(failed.cards).toEqual([]);
       const note = 'The limits could not be checked. Use Search products for what you applied; the office will review it.';
       expect(failed.weedMix).toMatchObject({ mode: 'unavailable', note });
-      expect(failed.chinch).toMatchObject({ item: null, note, unreadableIds: [P_ARENA, P_TALAK], blockedIds: [] });
+      expect(failed.chinch).toMatchObject({ item: null, note, unreadableIds: [P_ARENA, P_TETRINO], blockedIds: [] });
       expect(failed.unreadableNote).toBe(note);
       // One product's own read fails (a block with no type): only it is unreadable.
       v13VisitLimits.mockImplementation(async (_k, _s, items) => ({
@@ -1235,15 +1217,15 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
       expect(one.cards.find((c) => c.kind === 'fungus')).toBeUndefined();
     });
 
-    test('per product: one chinch rung at a limit, the other unreadable (Arena is warned, never blocked; only Talak is released)', async () => {
+    test('per product: one chinch rung at a limit, the other unreadable (Arena is warned, never blocked; only Tetrino is released)', async () => {
       live();
-      capsFor({ [P_ARENA]: YEARLY, [P_TALAK]: [{ message: 'read failed' }] });
+      capsFor({ [P_ARENA]: YEARLY, [P_TETRINO]: [{ message: 'read failed' }] });
       const result = await guide(tablesFor());
-      expect(result.chinch).toMatchObject({ item: null, rungIds: [P_ARENA, P_TALAK], blockedIds: [P_ARENA], unreadableIds: [P_TALAK] });
+      expect(result.chinch).toMatchObject({ item: null, rungIds: [P_ARENA, P_TETRINO], blockedIds: [P_ARENA], unreadableIds: [P_TETRINO] });
       expect(result.blockedProductIds).not.toContain(P_ARENA);
       expect(result.limitWarned).toEqual({ [P_ARENA]: 'limit' });
-      expect(result.blockedProductIds).not.toContain(P_TALAK);
-      expect(result.unreadableProductIds).toContain(P_TALAK);
+      expect(result.blockedProductIds).not.toContain(P_TETRINO);
+      expect(result.unreadableProductIds).toContain(P_TETRINO);
       expect(result.unreadableProductIds).not.toContain(P_ARENA);
     });
 
@@ -1418,9 +1400,9 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
           capped: new Map(items.filter((i) => i.product.id === P_ART && (!options?.place || options.place === 'back')).map((i) => [P_ART, YEARLY])), warnings: [], blocks: [],
         }));
         const answer = await read([AREA]);
-        expect(answer.cards[0]).toMatchObject({ productIds: [P_ART], actionLabel: 'I checked. Add it', note: 'Take-all area on file: Back.', allowedPlaces: ['back'] });
-        // The limit at the back rides the per-place answer: the sheet shows it as the footer warning once the row is on the back.
-        expect(answer.placeBlocked[P_ART].back).toBeTruthy();
+        expect(answer.cards[0]).toMatchObject({ productIds: [P_ART], actionLabel: 'I checked. Add it', allowedPlaces: ['back'] });
+        expect(answer.cards[0].note).toMatch(/^Take-all area on file: Back\./);
+        expect(answer.limitWarned[P_ART]).toBeTruthy();
         // A second stored area at the front: both mapped places stay on the card.
         expect((await read([AREA, { ...AREA, id: uuid(71), place: 'front' }])).cards[0]).toMatchObject({ productIds: [P_ART], allowedPlaces: ['back', 'front'] });
       });
@@ -1430,46 +1412,6 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
         process.env.GATE_LAWN_TROUBLE_AREAS = 'true';
         takeAllMonth();
         expect((await read(new Error('synthetic read failure'))).cards[0]).toMatchObject({ productIds: [], actionLabel: null });
-      });
-    });
-
-    describe('products the sheet names (Search-added rows outside the month\'s recipe)', () => {
-      const P_SEARCHED = uuid(80);
-      afterEach(() => { delete process.env.GATE_LAWN_TROUBLE_AREAS; });
-
-      test('gate on: they are read per place and ride the answer in the context\'s shape; the guide\'s own reads stand', async () => {
-        live();
-        process.env.GATE_LAWN_TROUBLE_AREAS = 'true';
-        v13VisitLimits.mockImplementation(async (_k, _s, items, _r, _t, options) => ({
-          capped: new Map(items.filter((i) => i.product.id === P_SEARCHED && (!options?.place || options.place === 'front')).map((i) => [P_SEARCHED, YEARLY])), warnings: [], blocks: [],
-        }));
-        const tables = tablesFor({ products_catalog: [{ id: P_SEARCHED, name: 'Searched Product' }] });
-        const result = await buildLawnTreatmentGuide({ serviceId: VISIT, assessmentId: CONFIRMED, knex: fakeKnex(tables), productIds: [P_SEARCHED, 'not-a-uuid'] });
-        expect(result.placeBlocked[P_SEARCHED]).toEqual({ front: 'limit' });
-        expect(result.placeBlockedTypes[P_SEARCHED]).toEqual({ front: 'annual_max_apps' });
-        expect(result.placeBlocked[P_ART]).toEqual({});
-      });
-
-      test('gate off, or no ids named: the answer is as it was', async () => {
-        live();
-        const tables = tablesFor();
-        expect(await buildLawnTreatmentGuide({ serviceId: VISIT, assessmentId: CONFIRMED, knex: fakeKnex(tables), productIds: [P_SEARCHED] })).not.toHaveProperty('placeBlocked');
-        process.env.GATE_LAWN_TROUBLE_AREAS = 'true';
-        expect((await guide(tables)).placeBlocked).not.toHaveProperty(P_SEARCHED);
-      });
-
-      test('the context reads them too (a one-time visit with no plan has an empty seed)', async () => {
-        live();
-        process.env.GATE_LAWN_TROUBLE_AREAS = 'true';
-        resolveCompletionProfileForScheduledService.mockResolvedValue(PROFILE({ billingType: 'one_time', serviceKey: 'lawn_care_one_time' }));
-        v13VisitLimits.mockImplementation(async (_k, _s, items, _r, _t, options) => ({
-          capped: new Map(items.filter((i) => i.product.id === P_SEARCHED && (!options?.place || options.place === 'back')).map((i) => [P_SEARCHED, YEARLY])), warnings: [], blocks: [],
-        }));
-        const knex = fakeKnex({ ...tablesFor(), products_catalog: [{ id: P_SEARCHED, name: 'Searched Product' }] });
-        expect((await buildLawnFastContext(VISIT, { knex })).troubleAreas.blocked).toEqual({});
-        const named = await buildLawnFastContext(VISIT, { knex, productIds: [P_SEARCHED] });
-        expect(named.troubleAreas.blocked).toEqual({ [P_SEARCHED]: { back: 'limit' } });
-        expect(named.troubleAreas.blockedTypes).toEqual({ [P_SEARCHED]: { back: 'annual_max_apps' } });
       });
     });
 
@@ -1491,12 +1433,12 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
       expect(kinds(result)).toEqual(['fungus']);
     });
 
-    test('Arena at its cap hands the chinch card to the bifenthrin product; both capped: no chinch card', async () => {
+    test('Arena at its cap hands the chinch card to Tetrino; both capped: no chinch card', async () => {
       live();
       const tables = tablesFor({ lawn_assessment_runs: run({ insect_damage: { level: 'moderate' } }) });
       capsFor({ [P_ARENA]: YEARLY });
-      expect((await guide(tables)).cards.find((c) => c.kind === 'chinch')).toMatchObject({ productIds: [P_TALAK], note: expect.stringMatching(/yearly limit reached/) });
-      capsFor({ [P_ARENA]: YEARLY, [P_TALAK]: YEARLY });
+      expect((await guide(tables)).cards.find((c) => c.kind === 'chinch')).toMatchObject({ productIds: [P_TETRINO], note: expect.stringMatching(/yearly limit reached/) });
+      capsFor({ [P_ARENA]: YEARLY, [P_TETRINO]: YEARLY });
       expect(kinds(await guide(tables))).not.toContain('chinch');
     });
 
@@ -1553,7 +1495,7 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
       expect((await guide(tablesFor({ 'lawn_protocol_products as lpp': [] }))).chinch).toBeNull();
       await expect(guide(tablesFor({ 'lawn_protocol_products as lpp': new Error('rows down') }))).rejects.toThrow('rows down');
       v13VisitLimits.mockRejectedValue(new Error('limits down'));
-      expect((await guide(tablesFor())).chinch).toMatchObject({ item: null, rungIds: [P_ARENA, P_TALAK], unreadableIds: [P_ARENA, P_TALAK], blockedIds: [] });
+      expect((await guide(tablesFor())).chinch).toMatchObject({ item: null, rungIds: [P_ARENA, P_TETRINO], unreadableIds: [P_ARENA, P_TETRINO], blockedIds: [] });
     });
   });
 });
@@ -1919,17 +1861,18 @@ describe('preflightLawnFastCompletion', () => {
       expect(await run(CONFIRMED, { products: [spotRow()] })).toBeNull();
     });
 
-    test('a spot row with no place: 400 lawn_place_required, naming the product; a bad place: 400 lawn_place_invalid', async () => {
-      expect(await run(CONFIRMED, { products: [spotRow()] })).toMatchObject({ status: 400, payload: { code: 'lawn_place_required', error: 'Pick where on the lawn Test Weed Spray went.' } });
+    // Owner 2026-12-26: a spray names no side. A sheet from before that may still send one.
+    test('a spot row with no place passes; a bad place: 400 lawn_place_invalid', async () => {
+      expect(await run(CONFIRMED, { products: [spotRow()] })).toBeNull();
+      expect(await run(CONFIRMED, { products: [spotRow({ sprayedGallons: 7.7 })] })).toBeNull();
       expect(await run(CONFIRMED, { products: [spotRow({ areaPlace: 'roof' })] })).toMatchObject({ status: 400, payload: { code: 'lawn_place_invalid' } });
     });
 
-    test('areaPlaces (a list): every id must be on the list and at least one is required; an older client\'s single areaPlace still passes', async () => {
+    test('areaPlaces (a list): every id sent must be on the list; an older client\'s single areaPlace still passes', async () => {
       expect(await run(CONFIRMED, { products: [spotRow({ areaPlaces: ['front', 'back'] })] })).toBeNull();
       expect(await run(CONFIRMED, { products: [spotRow({ areaPlaces: ['front', 'front', 'left_side', 'right_side', 'back'] })] })).toBeNull();
       expect(await run(CONFIRMED, { products: [spotRow({ areaPlaces: ['front', 'roof'] })] })).toMatchObject({ status: 400, payload: { code: 'lawn_place_invalid' } });
-      expect(await run(CONFIRMED, { products: [spotRow({ areaPlaces: [] })] })).toMatchObject({ status: 400, payload: { code: 'lawn_place_required', error: 'Pick where on the lawn Test Weed Spray went.' } });
-      expect(await run(CONFIRMED, { products: [spotRow({ areaPlaces: [''] })] })).toMatchObject({ status: 400, payload: { code: 'lawn_place_required' } });
+      expect(await run(CONFIRMED, { products: [spotRow({ areaPlaces: [] })] })).toBeNull();
       expect(await run(CONFIRMED, { products: [spotRow({ areaPlace: 'back' })] })).toBeNull();
     });
 

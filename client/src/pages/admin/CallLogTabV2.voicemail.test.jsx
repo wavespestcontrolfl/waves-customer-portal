@@ -3,9 +3,12 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 import CallLogTabV2, { VOICEMAIL_POLL_MS } from "./CallLogTabV2";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+beforeEach(_resetAdminReadCacheForTests);
 
 const now = new Date().toISOString();
 const CALLS = [
@@ -220,22 +223,6 @@ describe("CallLogTabV2 voicemail view", () => {
     expect(filter("All")).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(filter("All"));
     expect(onView).toHaveBeenLastCalledWith("calls");
-  });
-
-  it("saves why a voicemail's routing was wrong", async () => {
-    const routed = { ...CALLS[0], routeDecision: { id: "rd1", revision: "7", finalAction: "ring" } };
-    const saved = [];
-    vi.stubGlobal("fetch", vi.fn(async (url, opts = {}) => {
-      if (String(url).includes("/route-feedback")) saved.push(JSON.parse(opts.body));
-      return ok(String(url).includes("/ai/admin/calls?") ? { calls: [routed] } : {});
-    }));
-    render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole("button", { name: "Nora Open" }));
-    fireEvent.click(screen.getByRole("button", { name: "Details" }));
-    fireEvent.click(screen.getByRole("button", { name: "Wrong" }));
-    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save feedback" }));
-    await waitFor(() => expect(saved).toHaveLength(1));
-    expect(saved[0]).toMatchObject({ verdict: "deny", note: "routing" });
   });
 
   it("follows along in a voicemail that is not among the latest calls", async () => {

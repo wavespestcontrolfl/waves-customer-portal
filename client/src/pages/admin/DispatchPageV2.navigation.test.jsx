@@ -149,7 +149,7 @@ it.each([
   fireEvent.click(screen.getByRole('button', {name:'Next', exact:true}));
   await screen.findByText('Grid date: '+nextDate);
   expect(screen.getByText(nextHeading)).toBeInTheDocument();
-  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule?date='+nextDate, { signal: expect.any(AbortSignal) });
+  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule?date='+nextDate, { dedup: true });
   fireEvent.click(screen.getByRole('button', {name:'Prev', exact:true}));
   await screen.findByText('Grid date: '+date);
   expect(screen.getByText(heading)).toBeInTheDocument();
@@ -163,7 +163,7 @@ it.each([
   fireEvent.click((await screen.findAllByRole('button', {name:mode, exact:true}))[0]);
   fireEvent.click(screen.getByRole('button', {name:'Next', exact:true}));
   (await screen.findAllByRole('button', {name:mode, exact:true}))[0];
-  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule?date='+nextDate, { signal: expect.any(AbortSignal) });
+  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule?date='+nextDate, { dedup: true });
 });
 
 it.each([
@@ -298,7 +298,7 @@ it('an admin still sees the revenue chip on the Schedule tab', async () => {
   vi.mocked(adminFetch).mockResolvedValue({ services: [{ id: 's1', status: 'confirmed', estimatedPrice: 1234, customerName: 'Pat Example', windowStart: '09:00', windowEnd: '10:00', scheduledDate: '2026-09-12' }], technicians: [], products: [], types: [] });
   const { container } = render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 /></MemoryRouter>);
   await screen.findByText(/services/);
-  expect(container.textContent).toMatch(/\$1,234\s*revenue/);
+  expect(container.textContent).toMatch(/\$1,234\.00\s*revenue/);
 });
 
 it.each(['Week', 'Month', 'List', '5-Day'])('a phone shows the day alone, and %s left open on a wide screen is still there on it', async (name) => {
@@ -440,7 +440,7 @@ it.each(['success', 'failure', 'new-failure'])('keeps the latest same-day outcom
       if (nextDayLoads === 1) return older.promise;
       if (outcome === 'new-failure') return Promise.reject(new Error('Latest error'));
     }
-    return Promise.resolve(schedulePayload('2026-10-01', 'Current schedule'));
+    return Promise.resolve(schedulePayload(url === '/admin/schedule?date=2026-09-30' ? '2026-09-30' : '2026-10-01', 'Current schedule'));
   });
   const setOpenCreateHandler = vi.fn();
   render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}>
@@ -520,7 +520,7 @@ it('shows a held visit above the stops and Book it opens the new-appointment mod
     return { services: [], technicians: [], products: [], types: [] };
   });
   render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 /></MemoryRouter>);
-  expect(await screen.findByRole('heading', { name: 'Unbooked' })).toBeInTheDocument();
+  expect(await screen.findByRole('region', { name: 'Needs someone' })).toBeInTheDocument();
   expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/held-visits?date=2026-10-14');
   // An off-hour slot is not prefilled: the form must make the person pick a time, and the agreed time rides in the notes.
   fireEvent.click(screen.getAllByRole('button', { name: 'Book' })[1]);
@@ -540,6 +540,31 @@ it('shows a held visit above the stops and Book it opens the new-appointment mod
   });
 });
 
+it('asks for the visits nobody has only on a phone and only for the office', async () => {
+  const asked = () => vi.mocked(adminFetch).mock.calls.some(([url]) => url === '/admin/schedule/unassigned');
+  const open = async (role, phone) => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role }));
+    vi.stubGlobal('matchMedia', (query) => ({ matches: phone && /max-width/.test(query), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+    vi.stubGlobal('innerWidth', phone ? 390 : 1440);
+    vi.mocked(adminFetch).mockClear();
+    vi.mocked(adminFetch).mockImplementation(async (url) => (url === '/admin/schedule/unassigned'
+      ? { visits: [{ id: 'visit-1', date: '2026-10-20', windowStart: '14:00', customerName: 'Vera Venice', service: 'Pest Control', city: null, technicians: [], suggestedId: null, longDriveMinutes: null }] }
+      : { services: [], technicians: [], products: [], types: [] }));
+    const view = render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 /></MemoryRouter>);
+    await act(async () => {});
+    return view;
+  };
+  try {
+    const office = await open('admin', true);
+    expect(await screen.findByText('Vera Venice')).toBeInTheDocument();
+    office.unmount();
+    (await open('technician', true)).unmount();
+    expect(asked()).toBe(false);
+    (await open('admin', false)).unmount();
+    expect(asked()).toBe(false);
+  } finally { vi.unstubAllGlobals(); }
+});
+
 it('reads the held visits again by itself when they got no answer', async () => {
   localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
   let signal = false;
@@ -551,10 +576,10 @@ it('reads the held visits again by itself when they got no answer', async () => 
   render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 /></MemoryRouter>);
   await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/held-visits?date=2026-10-14'));
   await act(async () => {});
-  expect(screen.queryByRole('heading', { name: 'Unbooked' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Needs someone' })).toBeNull();
   signal = true;
   act(() => { window.dispatchEvent(new Event('focus')); });
-  expect(await screen.findByRole('heading', { name: 'Unbooked' })).toBeInTheDocument();
+  expect(await screen.findByRole('region', { name: 'Needs someone' })).toBeInTheDocument();
 });
 
 it('only the newest Book it click opens the form when an earlier customer lookup is slow', async () => {
@@ -622,7 +647,7 @@ it('Dismiss on a held row tells the server and the row leaves the strip', async 
   render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-  await waitFor(() => expect(screen.queryByRole('heading', { name: 'Unbooked' })).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Needs someone' })).not.toBeInTheDocument());
   expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/held-visits/call-dismiss/dismiss', { method: 'POST' });
 });
 

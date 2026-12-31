@@ -29,6 +29,7 @@ jest.mock('../services/weather-forecast', () => ({
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 function parseDisposableConnection(connectionString) {
   const url = new URL(connectionString);
@@ -97,7 +98,7 @@ postgres('GET /api/admin/schedule/week week-wide batching (PostgreSQL)', () => {
       first_name: 'Week',
       last_name: `Test-${id.slice(0, 6)}`,
       email: `${id}@example.invalid`,
-      phone: `+1941555${String(Math.floor(1000 + Math.random() * 8999))}`,
+      phone: testPhone(),
       address_line1: '100 Week St',
       city: 'Sarasota',
       state: 'FL',
@@ -165,6 +166,7 @@ postgres('GET /api/admin/schedule/week week-wide batching (PostgreSQL)', () => {
     expect(day2.count).toBe(0);
     expect(day3.services).toHaveLength(1);
     expect(day3.services[0].checkoutInvoiceId).toBe(invHigh);
+    expect([day1.services[0].noCardOnFile, day3.services[0].noCardOnFile]).toEqual([false, true]); // prepaid, no card saved
     expect(day3.services[0].billingLane.openInvoiceCount).toBeGreaterThanOrEqual(1);
   }, 30000);
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { suggestedPost, suggestedTipId } from '../../lib/tech-tips';
+import { useDraftRestored } from '../../hooks/useSheetDraft';
 
 export function applyTipPickWithBlog(prev, id, { blogPosts, blogAvailable, pairedPostId }) {
   const isPairedCurrent = Boolean(pairedPostId && prev.blogPost?.id === pairedPostId);
@@ -60,7 +61,7 @@ function useRestoredUndoBlogPost({ blog, tips, form, restoredBlogIdRef, manualTo
 // The sheet opens with a tip picked for this service (owner 2026-12-24). Once: a tip the tech takes off stays off, and one
 // already there (picked, typed, or put back by Undo) is left alone.
 export function useSuggestedTip({ library, restored = false, setForm }) {
-  const settled = useRef(restored);
+  const settled = useRef(useDraftRestored() || restored);
   useEffect(() => {
     if (settled.current || !library) return;
     settled.current = true;
@@ -72,14 +73,16 @@ export function useSuggestedTip({ library, restored = false, setForm }) {
 export default function useTipBlogPairing({ service, form, tips, blog, setForm }) {
   useSuggestedTip({ library: tips, restored: Boolean(service?.restoredFromUndo), setForm });
   const [pairedPostId, setPairedPostId] = useState(null);
-  const restoredBlogIdRef = useRef(service?.restoredFromUndo?.blogPostId || null);
-  const manualTouchedRef = useRef(Boolean(service?.restoredFromUndo && !restoredBlogIdRef.current));
+  const draftRestored = useDraftRestored();
+  const restored = Boolean(service?.restoredFromUndo) || draftRestored;
+  const restoredBlogIdRef = useRef(service?.restoredFromUndo?.blogPostId || (draftRestored && form.blogPost?.id) || null);
+  const manualTouchedRef = useRef(restored && !restoredBlogIdRef.current);
   const blogPosts = tips?.blogPosts;
   useRestoredUndoBlogPost({ blog, tips, form, restoredBlogIdRef, manualTouchedRef, setForm, setPairedPostId });
   useEffect(() => {
     if (!blog.available || !form.tipId || form.blogPost || manualTouchedRef.current || restoredBlogIdRef.current) return;
-    // The tip the sheet starts with brings a post for the service when it has none of its own (owner 2026-12-24).
-    const linked = blogPosts?.[form.tipId] || (form.tipId === suggestedTipId(tips) ? suggestedPost(tips) : null);
+    // The tip the sheet starts with brings a post this customer has not had, its own first (owner 2026-12-24, 2026-12-29).
+    const linked = form.tipId === suggestedTipId(tips) ? suggestedPost(tips) : blogPosts?.[form.tipId];
     if (!linked) return;
     setForm((prev) => (prev.tipId === form.tipId && !prev.blogPost ? { ...prev, blogPost: linked } : prev));
     setPairedPostId(linked.id || linked.url || form.tipId);

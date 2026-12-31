@@ -6,6 +6,9 @@ import { useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import Panel from "./EmailTemplatesPanelV2";
 import { messagesHash, templateNavigation } from "./messageTemplateViews";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+afterEach(_resetAdminReadCacheForTests);
 
 // The page owns the view; this stands in for it.
 function EmailTemplatesPanelV2({ navigation, ...props }) {
@@ -71,6 +74,14 @@ it.each([
     oldText: "111",
     newText: "222",
   },
+  {
+    button: "Suppressions",
+    endpoint: "/suppressions?",
+    oldPayload: { suppressions: [{ id: "old-suppression", email: "older@example.invalid" }] },
+    newPayload: { suppressions: [{ id: "new-suppression", email: "newer@example.invalid" }] },
+    oldText: "older@example.invalid",
+    newText: "newer@example.invalid",
+  },
 ])("keeps the newer $button read when an older background response resolves last", async ({ button, endpoint, oldPayload, newPayload, oldText, newText }) => {
   let finishOlder;
   let reads = 0;
@@ -96,6 +107,41 @@ it.each([
   await act(async () => finishOlder({ ok: true, json: async () => oldPayload }));
   expect(screen.getByText(newText)).toBeInTheDocument();
   expect(screen.queryByText(oldText)).not.toBeInTheDocument();
+});
+
+it("offers Retry when suppressions fail to load, with no Refresh button", async () => {
+  let fail = true;
+  vi.stubGlobal("fetch", vi.fn(async (url) => {
+    if (!String(url).includes("/suppressions?")) return { ok: true, json: async () => ({ templates: [], groups: [] }) };
+    if (fail) return { ok: false, status: 503, json: async () => ({ error: "List offline" }) };
+    return { ok: true, json: async () => ({ suppressions: [{ id: "one", email: "one@example.invalid" }] }) };
+  }));
+  render(<EmailTemplatesPanelV2 />);
+  fireEvent.click(await screen.findByRole("button", { name: "Suppressions" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Suppressions load failed: List offline");
+  expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
+  fail = false;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("one@example.invalid")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("shows no numbers when deliverability fails to load, only the red line with Retry", async () => {
+  let fail = true;
+  vi.stubGlobal("fetch", vi.fn(async (url) => {
+    if (!String(url).includes("/deliverability")) return { ok: true, json: async () => ({ templates: [], groups: [] }) };
+    if (fail) return { ok: false, status: 503, json: async () => ({ error: "Deliverability offline" }) };
+    return { ok: true, json: async () => ({ health: { total_messages: 111 }, rates: { delivery_rate: 98.5 } }) };
+  }));
+  render(<EmailTemplatesPanelV2 />);
+  fireEvent.click(await screen.findByRole("button", { name: "Deliverability" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Deliverability offline");
+  for (const untrue of ["0", "0%", "Missing", "No sends in the last 30 days."]) expect(screen.queryAllByText(untrue)).toHaveLength(0);
+  fail = false;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("98.5%")).toBeInTheDocument();
+  expect(screen.getByText("111")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
 it("discards a stale template detail response when switching templates quickly", async () => {

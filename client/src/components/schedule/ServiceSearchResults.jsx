@@ -1,8 +1,4 @@
-import {
-  isTermiteInspectionSearch,
-  MEMBER_TERMITE_INSPECTION_HINT,
-  servicePickerSubtitle,
-} from '@service-search';
+import { servicePickerSubtitle } from '@service-search';
 
 const DEFAULT_FONT_STACK = "'Roboto', -apple-system, BlinkMacSystemFont, sans-serif";
 
@@ -13,30 +9,6 @@ export function ServicePickerSubtitle({ service, className, style }) {
     <span className={className} style={{ display: 'block', fontSize: 14, fontWeight: 400, lineHeight: 1.3, ...style }}>
       {subtitle}
     </span>
-  );
-}
-
-export function TermiteInspectionHint({ query, loading = false, error = null, className, style }) {
-  if (loading || error || !isTermiteInspectionSearch(query)) return null;
-  return (
-    <div
-      role="note"
-      data-testid="member-termite-inspection-hint"
-      className={className}
-      style={{
-        marginTop: 6,
-        padding: '8px 12px',
-        borderRadius: 14,
-        border: '1px solid var(--border-default, #d7e4ef)',
-        background: 'var(--surface-hover, #edf5fb)',
-        color: 'var(--text-secondary, #475569)',
-        fontSize: 14,
-        lineHeight: 1.4,
-        ...style,
-      }}
-    >
-      {MEMBER_TERMITE_INSPECTION_HINT}
-    </div>
   );
 }
 
@@ -64,7 +36,7 @@ export default function ServiceSearchResults({
 }) {
   const failed = !loading && !results;
   const rows = results || [];
-  const { border, card, bg, text, muted } = { ...DEFAULT_COLORS, ...colors };
+  const { border, card, text, muted } = { ...DEFAULT_COLORS, ...colors };
 
   return (
     <>
@@ -126,10 +98,9 @@ export default function ServiceSearchResults({
       </div>
       {rows.length > 4 && (
         <div style={{ marginTop: 6, fontSize: 14, color: muted }}>
-          {rows.length} matches — scroll list for more
+          {rows.length} matches. Scroll list for more
         </div>
       )}
-      <TermiteInspectionHint query={query} style={{ borderColor: border, background: bg, color: muted }} />
     </>
   );
 }

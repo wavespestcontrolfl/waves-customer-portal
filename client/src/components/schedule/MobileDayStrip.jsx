@@ -178,7 +178,7 @@ export default function MobileDayStrip({ date, onSelect, min, className = 'mb-4'
         ref={listRef}
         onScroll={handleScroll}
         onKeyDown={handleKeyDown}
-        className="relative flex gap-1.5 overflow-x-auto px-1 pt-0.5 pb-1.5 snap-x snap-proximity overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="u-edge-fade relative flex gap-1.5 overflow-x-auto px-1 pt-0.5 pb-1.5 snap-x snap-proximity overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         role="listbox"
         aria-label="Pick a day"
       >

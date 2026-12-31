@@ -77,7 +77,8 @@ textarea {
     min-height: max(44px, var(--ui-control-height, 44px)) !important;
     font-size: 16px !important;
   }
-  html.admin-app [role="dialog"] button {
+  /* Not a switch: it keeps its 28 x 16 shape and gets its 44px hit area from u-touch-hit (tokens.css). */
+  html.admin-app [role="dialog"] button:not(:where(.ui-switch, .field-switch)) {
     min-height: max(44px, var(--ui-control-height, 44px));
   }
 }
@@ -551,6 +552,20 @@ html.admin-app .admin-auth-page {
     z-index: 19;
     height: 24px;
     margin: -24px -28px 0;
+    background: var(--surface-page);
+  }
+}
+/* Phone: the Schedule day totals (.schedule-status-header) pin 16px under the
+   top bar, and the cards showed through that gap. Same band, MAIN_PADDING[1]. */
+@media (max-width: 767px) {
+  .admin-shell-v2 .admin-main:has(.schedule-status-header)::before {
+    content: "";
+    display: block;
+    position: sticky;
+    top: -16px;
+    z-index: 19;
+    height: 16px;
+    margin: -16px -16px 0;
     background: var(--surface-page);
   }
 }

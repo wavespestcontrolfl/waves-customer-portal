@@ -29,7 +29,7 @@ const aprilPolymerMigration = require('../models/migrations/20261022195000_lawn_
 const potassiumMigration = require('../models/migrations/20261029170000_lawn_v13_summer_potassium');
 
 const GRASSES = ['st_augustine', 'bermuda', 'zoysia', 'bahia'];
-// The v13 recipe has no bahia track (owner 2026-10-06); protocols.json (gate off) still does.
+// The v13 recipe files its one program under three keys and a bahia lawn reads the shared one; protocols.json (gate off) has all four.
 const V13_GRASSES = ['st_augustine', 'bermuda', 'zoysia'];
 const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTHS = Array.from({ length: 12 }, (_, i) => i + 1);
@@ -117,7 +117,7 @@ describe('gate and loader', () => {
   test('gate off: the protocol reader and the engine see no addOns anywhere', () => {
     withGate('true', () => {
       expect(JSON.stringify(protocolReader.getProtocol({ service_type: 'lawn', lawn_track: 'zoysia' }))).not.toContain('addOns');
-      for (const grass of V13_GRASSES) { // bahia has no v13 program at all
+      for (const grass of V13_GRASSES) {
         for (const month of [4, 6]) {
           const got = engine.selectProtocolVisit({ track_key: grass }, new Date(Date.UTC(2026, month - 1, 15, 16)));
           expect(got.visit).not.toHaveProperty('addOns');
@@ -190,48 +190,62 @@ describe('gate off is byte-identical for the readers', () => {
     });
   });
 
-  // Bahiagrass: Celsius and Blindside (the v13 weed spots) are not labeled for it, so v13 has no bahia
-  // track and a bahia lawn must never borrow another grass's program (owner 2026-10-06).
-  test('gate on: a bahia lawn has no v13 track and no fallback, however the grass is recorded', () => {
+  // One program for every lawn (owner 2026-12-30). Celsius and Blindside are warned about on the card, the mix sheet and the
+  // completion form (lawn-bahia-warnings.test.js).
+  test('gate on: a bahia lawn plans the one v13 program, however the grass is recorded', () => {
     const date = new Date(Date.UTC(2026, 1, 15, 16));
     expect(v13.bahia).toBeUndefined();
     withGate('true', () => {
-      for (const [profile, legacy] of [[{ grass_type: 'bahia' }, null], [{ track_key: 'bahia' }, null], [{ grass_type: 'bahia', track_key: 'bahia' }, null], [{ grass_type: 'mixed', track_key: 'bahia' }, null],
-        // Either field naming bahia ends the lookup, whichever other track the other field names.
+      for (const [profile, legacy] of [[{ grass_type: 'bahia' }, null], [{ track_key: 'bahia' }, null], [{ grass_type: 'bahia', track_key: 'bahia' }, null],
         [{ grass_type: 'bahia', track_key: 'st_augustine' }, null], [{ grass_type: 'st_augustine', track_key: 'bahia' }, null],
         [{ grass_type: 'bahia', track_key: 'zoysia' }, null], [{ grass_type: 'bermuda', track_key: 'bahia' }, null], [null, 'Argentine Bahia']]) {
         for (const requireKnownGrass of [false, true]) {
           const got = engine.selectProtocolVisit(profile, date, legacy, { requireKnownGrass });
-          expect({ profile, legacy, trackKey: got.trackKey, track: got.track, visit: got.visit, noProgram: got.v13NoProgram }).toEqual({ profile, legacy, trackKey: null, track: null, visit: null, noProgram: true });
+          // Another grass recorded beside a Bahia code keeps its own copy of the program.
+          const want = profile?.track_key === 'zoysia' ? 'zoysia' : profile?.grass_type === 'bermuda' ? 'bermuda' : 'st_augustine';
+          expect({ profile, legacy, trackKey: got.trackKey, visit: got.visit?.month }).toEqual({ profile, legacy, trackKey: want, visit: 'Feb' });
+          expect(got.track.name).toBe(v13[want].name);
+          expect('herbicideTurfHold' in got).toBe(false);
         }
       }
-      expect(protocolReader.getProtocol({ service_type: 'lawn', lawn_track: 'bahia' }).protocol).toBeUndefined();
+      expect(protocolReader.getProtocol({ service_type: 'lawn', lawn_track: 'bahia' })).toMatchObject(protocolReader.getProtocol({ service_type: 'lawn', lawn_track: 'st_augustine' }));
     });
   });
 
-  test('gate on: mixed and unknown lawns keep the any-grass fallback and carry no no-program flag', () => {
+  test('gate on: mixed and unknown lawns keep the any-grass fallback', () => {
     withGate('true', () => {
       for (const grass of ['mixed', 'unknown']) {
         const got = engine.selectProtocolVisit({ grass_type: grass }, new Date(Date.UTC(2026, 1, 15, 16)));
         expect(got.trackKey).toBe('st_augustine');
-        expect('v13NoProgram' in got).toBe(false);
       }
     });
   });
 
-  test('gate off: conflicting recorded fields resolve as before (the explicit track key wins), no flag', () => {
-    withGate(undefined, () => {
-      const got = engine.selectProtocolVisit({ grass_type: 'bahia', track_key: 'st_augustine' }, new Date(Date.UTC(2026, 1, 15, 16)));
-      expect(got.trackKey).toBe('st_augustine');
-      expect('v13NoProgram' in got).toBe(false);
+  test.each(['bahia', 'D'])('gate on: a mixed or unknown lawn with the old Bahia code %s keeps its weed killers on hold', (track_key) => {
+    withGate('true', () => {
+      for (const grass_type of ['mixed', 'unknown']) {
+        expect(engine.selectProtocolVisit({ grass_type, track_key }, new Date(Date.UTC(2026, 1, 15, 16)))).toMatchObject({ trackKey: 'st_augustine', herbicideTurfHold: true });
+      }
     });
   });
 
-  test('gate off: a bahia lawn keeps its old track and no flag appears on any result', () => {
+  test.each(['Bahia / Paspalum', 'mixed with Bahia patches'])('gate on: older text "%s" is a mixed lawn, so its weed killers wait', (text) => {
+    withGate('true', () => {
+      expect(engine.selectProtocolVisit(null, new Date(Date.UTC(2026, 1, 15, 16)), text)).toMatchObject({ trackKey: 'st_augustine', herbicideTurfHold: true });
+    });
+  });
+
+  test('gate off: conflicting recorded fields resolve as before (the explicit track key wins)', () => {
+    withGate(undefined, () => {
+      const got = engine.selectProtocolVisit({ grass_type: 'bahia', track_key: 'st_augustine' }, new Date(Date.UTC(2026, 1, 15, 16)));
+      expect(got.trackKey).toBe('st_augustine');
+    });
+  });
+
+  test('gate off: a bahia lawn keeps its old track', () => {
     withGate(undefined, () => {
       const got = engine.selectProtocolVisit({ grass_type: 'bahia' }, new Date(Date.UTC(2026, 1, 15, 16)));
       expect(got.trackKey).toBe('bahia');
-      expect('v13NoProgram' in got).toBe(false);
     });
   });
 });
@@ -431,7 +445,7 @@ describe('getActiveLawnProtocol', () => {
     const { knex, calls } = recordingKnex();
     await withGateAsync('true', () => getActiveLawnProtocol(knex, { grassTrack: 'bermuda', region: 'swfl', planning: true }));
     expect(calls).toEqual([
-      // The staged bahia rows are never served for planning (the v13 program has no bahia track).
+      // The staged bahia rows are never served for planning (a bahia lawn reads the shared track).
       ['table', 'lawn_protocols'], ['where', { status: 'staged', version: LAWN_V13_VERSION }], ['whereNot', 'grass_track', 'bahia'],
       ['orderBy', 'effective_from', 'desc'], ['orderBy', 'created_at', 'desc'],
       ['where', { grass_track: 'bermuda' }], ['where', { region: 'swfl' }],
@@ -462,8 +476,8 @@ describe('getActiveLawnProtocol', () => {
   const ACTIVE = { id: 'a1', protocol_key: 'k', version: '2026.06', status: 'active', grass_track: 'bermuda', region: 'swfl' };
   const STAGED = { id: 's1', protocol_key: 'k', version: LAWN_V13_VERSION, status: 'staged', grass_track: 'bermuda', region: 'swfl' };
 
-  // The v13 program has no bahia track: the staged bahia rows stay in the table for history but are
-  // never served for planning, whatever the caller filters on.
+  // The staged bahia rows stay in the table for history but are never served for planning, whatever the
+  // caller filters on: a bahia lawn reads the shared track.
   const STAGED_BAHIA = { id: 's2', protocol_key: 'swfl_bahia_10_10', version: LAWN_V13_VERSION, status: 'staged', grass_track: 'bahia', region: 'swfl' };
 
   test('gate on, planning caller: the staged bahia protocol is never served', async () => {
@@ -471,6 +485,8 @@ describe('getActiveLawnProtocol', () => {
     for (const filters of [{ grassTrack: 'bahia', region: 'swfl' }, { grassTrack: 'bahia', protocolKey: 'swfl_bahia_10_10' }, { protocolKey: 'swfl_bahia_10_10' }]) {
       expect(await withGateAsync('true', () => getActiveLawnProtocol(rows, { ...filters, planning: true }))).toBeNull();
     }
+    const shared = { ...STAGED_BAHIA, id: 's3', protocol_key: 'swfl_st_augustine_10_10', grass_track: 'st_augustine' };
+    expect((await withGateAsync('true', () => getActiveLawnProtocol(tableKnex([STAGED_BAHIA, shared]), { grassTrack: 'bahia', region: 'swfl', planning: true }))).id).toBe('s3');
     // With no track filter the bahia row is skipped, not returned ahead of the real tracks.
     expect((await withGateAsync('true', () => getActiveLawnProtocol(rows, { region: 'swfl', planning: true }))).grass_track).toBe('bermuda');
     // Gate off, and a historical reader, keep the old reads (bahia has its own active protocol then).
@@ -479,11 +495,12 @@ describe('getActiveLawnProtocol', () => {
     expect((await withGateAsync('true', () => getActiveLawnProtocol(tableKnex([active]), { grassTrack: 'bahia' }))).id).toBe('a2');
   });
 
-  test('a visit pinned to the staged bahia version plans from no protocol; a historical read still gets it', async () => {
+  test('a visit pinned to the staged bahia version plans from the shared program; a historical read still gets its pin', async () => {
     const { getProtocolWindowContext } = require('../services/lawn-protocol-operating-layer');
-    const knex = tableKnex([STAGED_BAHIA]);
+    const shared = { ...STAGED_BAHIA, id: 's3', protocol_key: 'swfl_st_augustine_10_10', grass_track: 'st_augustine' };
+    const knex = tableKnex([STAGED_BAHIA, shared]);
     const pinned = { protocolId: 's2', region: 'swfl' };
-    expect(await withGateAsync('true', () => getProtocolWindowContext(knex, { ...pinned, planning: true }))).toBeNull();
+    expect((await withGateAsync('true', () => getProtocolWindowContext(knex, { ...pinned, planning: true }))).protocol.id).toBe('s3');
     expect((await withGateAsync('true', () => getProtocolWindowContext(knex, pinned))).protocol.grass_track).toBe('bahia');
     expect((await withGateAsync(undefined, () => getProtocolWindowContext(knex, { ...pinned, planning: true }))).protocol.grass_track).toBe('bahia');
   });
@@ -502,6 +519,7 @@ describe('getActiveLawnProtocol', () => {
 
 // ── The completion prefill ───────────────────────────────────────────────────
 describe('completion defaults with the v13 protocol resolved', () => {
+  const julyPotassium = require('../models/migrations/20261230223000_lawn_v13_july_potassium');
   const WHOLE = {
     1: [migration.NAMES.NT],
     2: [migration.NAMES.F24],
@@ -509,7 +527,7 @@ describe('completion defaults with the v13 protocol resolved', () => {
     4: [migration.NAMES.F24],
     5: [F44_0_0],
     6: [migration.NAMES.NT],
-    7: [],
+    7: [julyPotassium.PRODUCT],
     8: [migration.NAMES.NT],
     9: [migration.NAMES.NT],
     10: [STONEWALL_18],
@@ -544,6 +562,7 @@ describe('completion defaults with the v13 protocol resolved', () => {
     }));
     const calFixes = [
       ...(windowKey === 'may_v13_tetrino_hose' ? [{ productId: idOf(F44_0_0), defaultInPlan: true, gates: { targetN: '1.0 lb N/1000' }, applicationMode: 'broadcast', ratePer1000: null, rateUnit: 'lb_n' }] : []),
+      ...(windowKey === julyPotassium.WINDOW_KEY ? [{ productId: idOf(julyPotassium.PRODUCT), defaultInPlan: true, gates: julyPotassium.ROW.gates, applicationMode: 'broadcast', ratePer1000: 1, rateUnit: 'lb' }] : []),
       ...(['nov_v13_spreader_feeding', 'dec_v13_spreader_feeding'].includes(windowKey) ? [{ productId: idOf(migration.NAMES.NT), defaultInPlan: true, gates: {}, applicationMode: 'broadcast', ratePer1000: 6, rateUnit: 'fl oz' }] : []),
     ];
     const products = [...staged, ...added, ...calFixes];
@@ -556,22 +575,14 @@ describe('completion defaults with the v13 protocol resolved', () => {
     };
   }
 
-  test.each(V13_GRASSES)('%s: each month prefills exactly the whole-lawn products (July none)', async (grass) => {
+  test.each(V13_GRASSES)('%s: each month prefills exactly the whole-lawn products', async (grass) => {
     await withGateAsync('true', async () => {
       for (const month of MONTHS) {
         const result = buildLawnCompletionDefaults(planFor(grass, month), { isLawn: true, propertyId: 'p', propertyMatchesProfile: true, history: { rows: [] } });
         expect({ month, names: result.items.map((i) => i.product.name).sort() }).toEqual({ month, names: [...WHOLE[month]].sort() });
         // Every spot product is still offered as an option, never prefilled.
-        if (month !== 7) expect(result.options.length).toBeGreaterThan(WHOLE[month].length - 1);
+        expect(result.options.length).toBeGreaterThan(WHOLE[month].length - 1);
       }
-    });
-  });
-
-  test('July carries no default and no "unregistered" explanation (the scout visit)', async () => {
-    await withGateAsync('true', async () => {
-      const result = buildLawnCompletionDefaults(planFor('bermuda', 7), { isLawn: true, propertyId: 'p', propertyMatchesProfile: true, history: { rows: [] } });
-      expect(result.items).toEqual([]);
-      expect(result.message).toBeNull();
     });
   });
 });
@@ -814,12 +825,12 @@ describe('the material-cost audit reads the gate-aware program', () => {
     const monthOf = (tier, m) => report.rows.find((r) => r.track === 'st_augustine' && r.tier === tier).visits.find((v) => v.month === m);
     const selected = (result) => result.items.filter((i) => i.selected && i.product).map((i) => i.product.name);
     expect(selected(monthOf('enhanced', 'Apr'))).toEqual([DIM]);
-    expect(monthOf('enhanced', 'Apr').items.find((i) => i.product?.name === DIM).mix.ratePer1000).toBeCloseTo(2.7778, 3);
+    expect(monthOf('enhanced', 'Apr').items.find((i) => i.product?.name === DIM).mix.ratePer1000).toBeCloseTo(4.0556, 2);
     expect(selected(monthOf('premium', 'Apr'))).toEqual([migration.NAMES.F24]);
     expect(selected(monthOf('standard', 'Apr'))).toEqual([migration.NAMES.F24]);
     expect(monthOf('premium', 'Apr').items.find((i) => i.product?.name === migration.NAMES.F24).mix).toMatchObject({ rateSource: 'target_n_analysis', targetNPer1000: 0.75 });
     expect(monthOf('premium', 'Apr').items.find((i) => i.product?.name === migration.NAMES.F24).mix.ratePer1000).toBeCloseTo(3.125, 3);
-    expect(monthOf('enhanced', 'Apr').items.find((i) => i.product?.name === DIM).mix.targetNPer1000).toBe(0.5);
+    expect(monthOf('enhanced', 'Apr').items.find((i) => i.product?.name === DIM).mix.targetNPer1000).toBe(0.73);
     expect(selected(monthOf('premium', 'May'))).toEqual([F44_0_0]);
     expect(monthOf('premium', 'May').items.find((i) => i.product?.name === F44_0_0).mix).toMatchObject({ rateSource: 'target_n_analysis', targetNPer1000: 1, materialCost: null });
     expect(monthOf('premium', 'May').items.find((i) => i.product?.name === F44_0_0).mix.ratePer1000).toBeCloseTo(2.2727, 3);
@@ -901,17 +912,17 @@ describe('lb_n nutrition rows derive from the visit target (v13)', () => {
     expect(result.amount).toBeCloseTo(lb, 3);
   });
 
-  test('May LESCO 44-0-0 polymer bag derives 2.2727 lb per 1,000 sq ft from the 1.0 lb N target; April 9x Dimension stays 2.78 lb from 0.5 lb N', () => {
+  test('May LESCO 44-0-0 polymer bag derives 2.2727 lb per 1,000 sq ft from the 1.0 lb N target; April 9x Dimension is 4.06 lb from 0.73 lb N where no row states 4.04', () => {
     const f44 = { id: 'f44', name: F44_0_0, analysis_n: 44, analysis_p: 0, analysis_k: 0, slow_release_n_pct: 100, default_rate_per_1000: 2.27, rate_unit: 'lb' };
     const row = { ratePer1000: null, rateUnit: 'lb_n' };
     const result = amountFor(f44, 5, row);
     expect(result).toMatchObject({ rateSource: 'target_n_analysis', rateUnit: 'lb', targetNPer1000: 1 });
     expect(result.amount).toBeCloseTo(2.2727, 3);
     expect(2.27 * 0.44).toBeCloseTo(1, 2);
-    // The 9x plan reads its April variant's own notes (0.5 lb N): Dimension 18-0-10 at 2.78 lb.
+    // The 9x plan reads its April variant's own notes (0.73 lb N).
     const nine = visitForCadence(visitFor(4), 9).visit;
     const dim = engine.calculateProductAmount({ product: dim18, lawnSqft: 1000, areaFactor: 1, ...engine.parseVisitNutrientTargets(nine.notes), ...engine.v13RateOptions(row) });
-    expect(dim.amount).toBeCloseTo(2.7778, 3);
+    expect(dim.amount).toBeCloseTo(4.0556, 2);
   });
 
   test('November and December state 0 lb N (Nutra-TECH 6 fl oz micronutrients, no winter nitrogen bag)', () => {
@@ -984,7 +995,7 @@ describe('Blindside in the recipe', () => {
   test('February is Celsius alone for weeds: no Certainty, no surfactant, no Blindside, and the line says so (then the Velista large patch spring pass)', () => {
     expect(lines(visitFor(2).secondary)).toEqual([
       'Celsius WG — light weed spots only during green-up, 0.085 oz per 1,000 sq ft, alone: no Certainty and no surfactant this month',
-      'Velista — mapped large patch, spring prevention pass at 2 gal per 1,000 sq ft, one pass in February on areas mapped for large patch this winter, only when the lawn\'s last large patch product was Artavia (never Velista twice in a row)',
+      'Velista — mapped large patch, 0.5 to 0.7 oz per 1,000 sq ft, spring prevention pass at 2 gal per 1,000 sq ft, one pass in February on areas mapped for large patch this winter, only when the lawn\'s last large patch product was Artavia (never Velista twice in a row)',
     ]);
     const [parsed] = engine.parseProtocolLines(lines(visitFor(2).secondary)[0], 'conditional', { exactName: true });
     expect(parsed).toMatchObject({ scope: 'SPOT_ALLOWANCE', conditional: true });
@@ -1018,14 +1029,14 @@ describe('chinch bug trigger wording (owner 2026-10-08: the edge of a damaged pa
   test('no chinch line in the recipe states a count per square foot; the staged trigger key keeps its name', () => {
     expect(JSON.stringify(v13)).not.toMatch(/20 to 25|20-25/);
     for (const grass of V13_GRASSES) {
-      expect(v13[grass].notes.join('\n')).toMatch(/Where chinch bugs are found at the edge of a damaged patch \(4 gal per 1,000 sq ft into the thatch\): Tetrino in May/);
+      expect(v13[grass].notes.join('\n')).toContain('Where chinch bugs are found at the edge of a damaged patch, in any month: Arena first, into the thatch in 4 gal per 1,000 sq ft. Tetrino is the backup, once the lawn has had its Arena for the year');
       expect(v13[grass].notes.join('\n')).not.toMatch(/float test/);
     }
     const chinch = ['Apr', 'May', 'Jun'].map((m) => lines(v13.st_augustine.visits.find((v) => v.month === m).secondary).find((l) => l.startsWith('Arena 50 WDG')));
     const tail = ', 6.2 g per 1,000 sq ft in 4 gal per 1,000 sq ft into the thatch, recheck at 5 and 12 days; one application per lawn per year (SiteOne: Arena S.E., Florida only)';
     expect(chinch).toEqual([
       `Arena 50 WDG — chinch bugs found at the edge of a damaged patch (count first)${tail}`,
-      `Arena 50 WDG — chinch bugs outside the sunny turf, found at the edge of a damaged patch (count first)${tail}`,
+      `Arena 50 WDG — chinch bugs found at the edge of a damaged patch (count first)${tail}`,
       `Arena 50 WDG — chinch bugs found at the edge of a damaged patch (count first)${tail}`,
     ]);
     expect(JSON.stringify(migration.PRODUCTS)).toContain('chinch_20_to_25_per_sqft');
@@ -1050,7 +1061,7 @@ describe('chinch count line and sugarcane mosaic virus line (owner 2026-10-22)',
     expect(chinch[0]).toContain('Arena: 6.2 g per 1,000 sq ft (up to 8.3 g for heavy bugs)');
     // The recheck sits on the Arena chinch lines the way the caterpillar line carries "recheck in 7 days".
     const arenaLines = v13[grass].visits.flatMap((visit) => lines(visit.secondary)).filter((l) => l.startsWith('Arena 50 WDG \u2014 chinch'));
-    expect(arenaLines).toHaveLength(3);
+    expect(arenaLines).toHaveLength(7);
     for (const line of arenaLines) expect(line).toContain('into the thatch, recheck at 5 and 12 days; one application per lawn per year');
     expect(notes.filter((n) => n === VIRUS)).toHaveLength(1);
     expect(notes.indexOf(VIRUS)).toBe(notes.indexOf(chinch[0]) + 1);
@@ -1092,11 +1103,11 @@ describe('nematode lab note (owner 2026-11-01, YouTube lawn-problems read, chang
 describe('Arena once a year at 6.2 g (owner 2026-12-26)', () => {
   test('every Arena line states 6.2 g and once a year, and so does the program note, with the yearly limit in grams', () => {
     const arena = Array.from(new Set([4, 5, 6].flatMap((m) => lines(visitFor(m).secondary).filter((l) => l.startsWith('Arena 50 WDG')))));
-    expect(arena).toHaveLength(2);
+    expect(arena).toHaveLength(1);
     for (const line of arena) expect(line).toContain('6.2 g per 1,000 sq ft in 4 gal per 1,000 sq ft into the thatch, recheck at 5 and 12 days; one application per lawn per year');
     for (const grass of V13_GRASSES) {
       const note = v13[grass].notes.find((n) => n.startsWith('Chinch bugs'));
-      expect(note).toContain('Tetrino in May, then Arena, then bifenthrin, then Dylox 6.2 G. Arena: 6.2 g per 1,000 sq ft (up to 8.3 g for heavy bugs), 1 application per lawn per year (app-enforced)');
+      expect(note).toContain('at least 4 weeks apart. Arena: 6.2 g per 1,000 sq ft (up to 8.3 g for heavy bugs), 1 application per lawn per year (app-enforced)');
       expect(note).toContain('yearly limit of 8.3 g per 1,000 sq ft (12.8 oz per acre)');
       expect(note).not.toContain('2(ee)');
       expect(note).not.toMatch(/never treat the same area twice/);

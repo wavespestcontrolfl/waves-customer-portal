@@ -225,7 +225,7 @@ function useSeriesPlan({ serviceId, newDate, isRecurring }) {
       const ack = parseSeriesAckError(err);
       if (ack?.code !== SERIES_ACK_REQUIRED) return false;
       series.replace(ack.preview);
-      setStaleAck(ack.message || 'The recurring plan changed — confirm again.');
+      setStaleAck(ack.message || 'The recurring plan changed. Confirm again.');
       return true;
     },
   };

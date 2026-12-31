@@ -1,6 +1,6 @@
 // Check out appointment — mobile-only, full-screen sheet opened from
-// MobileAppointmentDetailSheet's "Review & checkout" CTA. Square-style
-// layout per IMG_3729: Charge button up top, service line items below,
+// MobileAppointmentDetailSheet's "Review & checkout" CTA.
+// Layout: Charge button up top, service line items below,
 // Add Service / Add Item or Discount buttons at the bottom.
 //
 // "Charge" mints an invoice via POST /admin/schedule/:id/invoice and hands
@@ -25,6 +25,7 @@
 //   leak focus.
 
 import VisitSheet from './VisitSheet';
+import { TierMark } from '../admin/TierShield';
 import { Button, buttonStyles, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Textarea } from '../ui';
 import { createPortal } from 'react-dom';
 import { stackDiscounts, percentageDiscountDollars, stackGroupConflict } from '../../lib/discountStack';
@@ -46,12 +47,6 @@ import { etDateString } from '../../lib/timezone';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
-
-function tierLabel(t) {
-  if (!t) return '';
-  const s = String(t).toLowerCase();
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
 
 function formatTime(hhmm) {
   if (!hhmm || typeof hhmm !== 'string') return '';
@@ -217,10 +212,10 @@ function CheckoutFooterActions({
     return (
       <div className="mt-4 visit-sheet-muted" style={{ fontSize: 14 }}>
         {processingVisitInvoice
-          ? 'A payment for this invoice is already processing — do not collect again.'
+          ? 'A payment for this invoice is already processing. Do not collect again.'
           : attachedInvoiceRefusedForFeeAtCompletion
             ? <>This visit bills its application fee at completion, so Charge Now can’t collect{' '}
-              {invoicePreview.number ? `invoice ${invoicePreview.number}` : 'this invoice'} here — settle it from
+              {invoicePreview.number ? `invoice ${invoicePreview.number}` : 'this invoice'} here. Settle it from
               the Invoices page, or set a price on this visit first.</>
             : <>Charging collects this invoice as-is. To change the amounts, edit{' '}
               {invoicePreview.number ? `invoice ${invoicePreview.number}` : 'the invoice'} from
@@ -231,7 +226,7 @@ function CheckoutFooterActions({
   if (feeOnlyPerApplicationPreview) {
     return (
       <div className="mt-4 visit-sheet-muted" style={{ fontSize: 14 }}>
-        This visit bills its application fee at completion — add extras there, or set a price on this visit first.
+        This visit bills its application fee at completion. Add extras there, or set a price on this visit first.
       </div>
     );
   }
@@ -262,7 +257,7 @@ function useExtrasReason(isAdmin, extras) {
   const needed = !isAdmin && extras.length > 0;
   useEffect(() => { if (!needed) setText(''); }, [needed]);
   const field = needed ? (
-    <Field label="Reason" help="The office is told about each item or discount." className="mt-4">
+    <Field label="Reason" className="mt-4">
       <Textarea rows={2} maxLength={200} value={text} onChange={(e) => setText(e.target.value)} />
     </Field>
   ) : null;
@@ -723,7 +718,7 @@ export default function MobileCheckoutSheet({
   const duration = service.estimatedDuration ? `${service.estimatedDuration} mins` : '';
   const timeSubtitle = [startTime, duration].filter(Boolean).join(' · ');
   const billingSubtitle = tier
-    ? `WaveGuard ${tierLabel(tier)} | Monthly autopay`
+    ? <span className="flex items-center gap-2"><TierMark tier={tier} />Monthly autopay</span>
     : 'Single visit';
 
   const handleAddService = (svc, unitPrice) => {
@@ -863,8 +858,8 @@ export default function MobileCheckoutSheet({
       if (data.alreadyPaid) {
         setMintError(
           data.status === 'prepaid'
-            ? 'This visit is already covered by account credit — nothing to collect.'
-            : 'This visit is already paid — nothing to collect.',
+            ? 'This visit is already covered by account credit. Nothing to collect.'
+            : 'This visit is already paid. Nothing to collect.',
         );
         return;
       }
@@ -897,19 +892,19 @@ export default function MobileCheckoutSheet({
           {minting
             ? 'Opening payment…'
             : techNonTodayCheckoutBlocked
-              ? 'Today’s visits only — cannot charge'
+              ? 'Today’s visits only. Cannot charge'
               : processingVisitInvoice
-              ? 'Payment processing — nothing to collect'
+              ? 'Payment processing. Nothing to collect'
               : priceRefreshBlocksCharge
-                ? 'Price needs a refresh — reopen this visit'
+                ? 'Price needs a refresh. Reopen this visit'
                 : attachedInvoiceRefusedForFeeAtCompletion
-                ? 'Bills at completion — see the invoice or set a price'
+                ? 'Bills at completion. See the invoice or set a price'
                 : siblingNeedsReview
-                ? 'Needs review on Customer 360 — can’t charge here'
+                ? 'Needs review on Customer 360. Can’t charge here'
                 : siblingCollectible && nothingToCharge
-                ? 'Combined trip invoice due — collect there, not here'
+                ? 'Combined trip invoice due. Collect there, not here'
                 : nothingToCharge
-                ? 'No charge — complete from job'
+                ? 'No charge. Complete from job'
                 : discountGroupConflict
                   ? 'Resolve discount conflict to charge'
                   : stackingUnconfirmedBlocksCharge
@@ -926,7 +921,7 @@ export default function MobileCheckoutSheet({
                 unconfirmed probe, there is nothing to re-poll. The fix is
                 removing one of the two conflicting rows below. */}
             <span className="text-alert-fg" style={{ fontSize: 14 }}>
-              {discountGroupConflict.names[0]} and {discountGroupConflict.names[1]} can't both apply — remove one before charging.
+              {discountGroupConflict.names[0]} and {discountGroupConflict.names[1]} can't both apply. Remove one before charging.
             </span>
           </div>
         )}
@@ -940,7 +935,7 @@ export default function MobileCheckoutSheet({
                 design system's 14px readability floor — this is the ONLY
                 guidance the tech gets when the probe fails. */}
             <span className="text-alert-fg" style={{ fontSize: 14 }}>
-              Could not confirm how multiple discounts combine — retry before charging.
+              Could not confirm how multiple discounts combine. Retry before charging.
             </span>
             <button
               type="button"

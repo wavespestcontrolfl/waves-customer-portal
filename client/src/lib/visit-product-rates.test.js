@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import reference from '../../../server/config/tree-shrub-field-guide.json';
-import { visitProductRates, visitProtocolForAsk } from './visit-product-rates';
+import { stopProducts, visitProductRates, visitProtocolForAsk } from './visit-product-rates';
 
 const guideRows = (key, productId) => reference.products[key].mixRates.map((row) => ({ ...row, productId }));
 const procedure = { name: 'Tree & Shrub', fieldGuide: { products: reference.products,
@@ -10,14 +10,14 @@ const amounts = (id, extra) => visitProductRates({ procedure, addons: [] }, { id
 it('gives a granular product its short dose and a sprayed one an amount for each tank it may go in', () => {
   expect(amounts('p-snap')).toEqual([['2.3–4.6 lb / 1,000 sq ft']]);
   const [trees, shrubs] = amounts('p-dipel');
-  expect(trees.map((text) => text.replace(/^.* in /, 'in '))).toEqual(['in 1 gal', 'in 4 gal', 'in 110 gal']);
+  expect(trees.map((text) => text.replace(/^.* in /, 'in '))).toEqual(['in 1 gal', 'in 4 gal']);
   expect(shrubs).toEqual(['0.2 to 0.7 oz of product per 1,000 sq ft treated']);
 });
 
 it('gives only the picked tank, in the label spoons for a small sprayer', () => {
   const dipel = (gallons) => visitProductRates({ procedure, addons: [] }, { id: 'p-dipel' }, gallons)[0].amounts;
   expect(dipel(4)).toEqual(['4 – 8 tsp in 4 gal']);
-  expect(dipel(110)).toEqual(['8.8 oz – 17.6 oz in 110 gal']);
+  expect(dipel(1)).toEqual(['1 – 2 tsp in 1 gal']);
 });
 
 describe('one product at two strengths', () => {
@@ -80,4 +80,14 @@ describe("a short form with no number in it", () => {
     expect(visitProductRates(card("Dose by plant size", "0.1 to 0.2 fl oz per inch"), { id: "m1" })[0].amounts).toEqual(["0.1 to 0.2 fl oz per inch"]);
     expect(visitProductRates(card("2 oz / small shrub", "Small shrubs: 2 oz each."), { id: "m1" })[0].amounts).toEqual(["2 oz / small shrub"]);
   });
+});
+
+it("leaves the stations and cartridges of a bait station card off the stop's own products, and lists every other product", () => {
+  const products = ['Trelona ATBS Bait Station', 'Trelona Compressed Termite Bait Cartridges', 'Demand CS'].map((name) => ({ name }));
+  const bait = { baitStations: { station: products[0], cartridge: products[1] } };
+  const listed = (protocol) => stopProducts({ products, protocol }).map(({ name }) => name);
+  expect(listed({ procedure: bait, addons: [] })).toEqual(['Demand CS']);
+  expect(listed({ procedure: { name: 'Pest' }, addons: [{ procedure: bait }] })).toEqual(['Demand CS']);
+  expect(listed({ procedure: { name: 'Pest' }, addons: [{ procedure: null }] })).toEqual(products.map(({ name }) => name));
+  expect(stopProducts({})).toEqual([]);
 });

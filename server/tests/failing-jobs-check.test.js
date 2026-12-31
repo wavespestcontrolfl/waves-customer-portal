@@ -22,7 +22,8 @@ const sendgrid = require('../services/sendgrid-mail');
 const { getScheduledJobHealth } = require('../services/intelligence-bar/job-health-tools');
 const { deliverOpsDigest } = require('../services/ops-digest');
 const { retireIfClean } = require('../services/ops-digest-fall-off');
-const { DEAD_RUN_ERROR } = require('../utils/cron-lock');
+const db = require('../models/db');
+const { DEAD_RUN_ERROR, DEPLOY_INTERRUPTED_STATUS, settleDeadRunningJobs } = require('../utils/cron-lock');
 const { runFailingJobsCheck, OPS_KEY, RECENT_RUN_DAYS } = require('../services/failing-jobs-check');
 
 // Thu Nov 5, 11:31 PM ET (EST, UTC-5).
@@ -76,7 +77,7 @@ describe('runFailingJobsCheck', () => {
     expect(deliverOpsDigest).not.toHaveBeenCalled();
   });
 
-  test('jobs with >=2 consecutive failures or hung >=2h post one standing FIX row; 1-off failures and deploy_interrupted do not page', async () => {
+  test('jobs with >=2 consecutive failures or hung >=2h post one standing FIX row; 1-off failures and a 1-off deploy kill do not page', async () => {
     const readHealth = health(
       job('seo-sweep', 'stuck', '2026-11-06T01:00:00.000Z', '2026-11-05T01:05:00.000Z'),
       job('inbox-hygiene', 'failing', '2026-11-05T11:50:00.000Z', '2026-11-04T11:50:00.000Z', {
@@ -88,12 +89,12 @@ describe('runFailingJobsCheck', () => {
         last_error: 'transient network error',
       }),
       job('deploy-interrupted-job', 'interrupted', '2026-11-05T11:50:00.000Z', '2026-11-04T11:50:00.000Z', {
-        consecutive_failures: 0,
+        last_status: DEPLOY_INTERRUPTED_STATUS,
         last_error: DEAD_RUN_ERROR,
       }),
-      job('property-enrich-backfill', 'failing', '2026-11-05T08:55:00.000Z', '2026-11-03T08:55:00.000Z', {
-        consecutive_failures: 2,
-        last_error: DEAD_RUN_ERROR,
+      job('property-enrich-backfill', 'interrupted', '2026-11-05T08:55:00.000Z', '2026-11-03T08:55:00.000Z', {
+        last_status: DEPLOY_INTERRUPTED_STATUS,
+        last_error: `${DEAD_RUN_ERROR} [interrupts=2]`,
       }),
       job('review-sync', 'healthy', iso(NOW - HOUR), iso(NOW - HOUR)),
     );
@@ -134,9 +135,9 @@ describe('runFailingJobsCheck', () => {
   test('jobs that are off on purpose or recovered are not listed; a weekly repeated failure is', async () => {
     const readHealth = health(
       // Gate off after a deploy killed its last run, 6 weeks ago.
-      job('sms-sealed-eval-autorun', 'failing', '2026-09-24T09:10:00.000Z', '2026-09-23T09:10:00.000Z', {
-        consecutive_failures: 1,
-        last_error: DEAD_RUN_ERROR,
+      job('sms-sealed-eval-autorun', 'stale', '2026-09-24T09:10:00.000Z', '2026-09-23T09:10:00.000Z', {
+        last_status: DEPLOY_INTERRUPTED_STATUS,
+        last_error: `${DEAD_RUN_ERROR} [interrupts=3]`,
       }),
       // Gate off or code removed: no run for 11 days, last run fine.
       job('signup-runner', 'stale', '2026-10-25T07:30:00.000Z', '2026-10-25T07:31:00.000Z'),
@@ -161,6 +162,63 @@ describe('runFailingJobsCheck', () => {
       summary: '1 scheduled job has had no good run for 2 hours: the last run failed or has not ended.',
     });
     expect(digestArgs().text).not.toContain('deploy restart');
+  });
+
+  describe('jobs cut off by restarts, through the real settle and the real classifier', () => {
+    const { getScheduledJobHealth: realHealth } = jest.requireActual('../services/intelligence-bar/job-health-tools');
+    const START = NOW - 3 * HOUR;
+    let row;
+
+    // One in-memory job_health row behind the real writers and readers.
+    beforeEach(() => {
+      jest.useFakeTimers({ now: NOW, doNotFake: ['nextTick', 'setImmediate'] });
+      row = {
+        job_name: 'nightly-sweep', last_status: 'success', last_started_at: new Date(NOW - 2 * DAY),
+        last_success_at: new Date(NOW - 2 * DAY), last_error: null, consecutive_failures: 0,
+      };
+      db.raw = jest.fn(async () => ({ rows: [{ held: false }] }));
+      db.mockImplementation(() => ({
+        where: (w) => ({
+          select: async () => (row.last_status === w.last_status ? [{ ...row }] : []),
+          update: async (patch) => { Object.assign(row, patch); return 1; },
+        }),
+        orderBy: async () => [{ ...row }],
+      }));
+    });
+    afterEach(() => { jest.useRealTimers(); db.mockReset(); });
+
+    const restartMidRun = async (startedAt) => {
+      Object.assign(row, { last_status: 'running', last_started_at: new Date(startedAt) });
+      expect(await settleDeadRunningJobs()).toEqual(['nightly-sweep']);
+    };
+    const check = () => runFailingJobsCheck({ readHealth: () => realHealth({ isRegistered: () => true }), now });
+
+    test('one restart is never listed; a second in a row is, with the count', async () => {
+      await restartMidRun(NOW - DAY);
+      expect((await check()).failing).toEqual([]);
+
+      await restartMidRun(START);
+      expect((await check()).failing).toEqual(['nightly-sweep']);
+      expect(plain(digestArgs().text)).toContain('- nightly-sweep: a deploy restart killed the last run (2 in a row).');
+      expect(digestArgs().text).toContain('A run that a deploy restart killed did not finish its work.');
+    });
+
+    test('still listed when the classifier has moved from interrupted to stale; dropped once the run is too old', async () => {
+      await restartMidRun(NOW - 4 * DAY);
+      await restartMidRun(NOW - 3 * DAY);
+      expect((await realHealth({ isRegistered: () => true })).jobs[0].state).toBe('stale');
+      expect((await check()).failing).toEqual(['nightly-sweep']);
+
+      row.last_started_at = new Date(NOW - (RECENT_RUN_DAYS + 1) * DAY);
+      expect((await check()).failing).toEqual([]);
+    });
+
+    test('a good run between two restarts starts the count again', async () => {
+      await restartMidRun(NOW - DAY);
+      Object.assign(row, { last_status: 'success', last_success_at: new Date(NOW - 20 * HOUR), last_error: null });
+      await restartMidRun(START);
+      expect((await check()).failing).toEqual([]);
+    });
   });
 
   test('a job_health read that throws fails the run and never retires the row', async () => {

@@ -5,6 +5,7 @@ const db = require('../models/db');
 const VisitGroups = require('./visit-groups');
 const { resolveBillingLane } = require('./billing-lane');
 const { isInvoiceCollectibleStatus, invoiceAmountDue } = require('./invoice-helpers');
+const { ringPromoChargeBlocked } = require('./promo-charge-bell');
 
 function refuse(reason) {
   const error = new Error('The visit billing changed. Review the shared invoice before charging.');
@@ -219,6 +220,9 @@ async function collectAutopayForVisitCompletion(database, { visit, invoice, pack
     await require('./stripe').chargeInvoiceWithSavedCard(invoice.id, method.id, {
       requireAutopayForCustomerId: customer.id, requireVisitCompletionPacketId: packet.id,
       refuseWhenDunningStopped: true, deferReceiptDelivery: true,
+    }).catch(async (err) => {
+      await ringPromoChargeBlocked(err, invoice.id);
+      throw err;
     });
     return { charged: true, reason: null };
   }
@@ -393,7 +397,7 @@ function classifyVisitPaymentError(err) {
     return { outcome: 'retry', reason: 'payment_pending', billingHold: false };
   }
   if (err?.code === 'CARD_CHARGE_SKIPPED_AT_CLOSEOUT') {
-    if (err.skipReason === 'check' || err.skipReason === 'cash') {
+    if (require('./closeout-card-skip').PAID_AT_VISIT_REASONS.includes(err.skipReason)) {
       return { outcome: undefined, reason: 'office_required', billingHold: true };
     }
     return { outcome: undefined, reason: 'payment_needed', billingHold: false };

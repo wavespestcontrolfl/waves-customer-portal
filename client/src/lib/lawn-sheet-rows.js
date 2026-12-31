@@ -7,7 +7,7 @@ import { convertAmount, gallonsOf } from './lawn-weed-gallons';
 import { gallonsText } from './pest-tanks';
 
 const MIN_SQFT = 100;
-const MAX_SQFT = 500000;
+export const MAX_SQFT = 500000;
 
 const rounded = (amount, unit) => {
   const places = unit === 'fl_oz' || unit === 'gal' || unit === 'oz' ? 1000 : 100;
@@ -24,6 +24,12 @@ function typedLawnSqft(text) {
 export function lawnSizeWarnings(text, wholeLawn) {
   if (!text || typedLawnSqft(text)) return [];
   return [`Lawn size must be ${MIN_SQFT} to ${MAX_SQFT.toLocaleString('en-US')} sq ft. ${wholeLawn ? `${wholeLawn.toLocaleString('en-US')} sq ft is used.` : 'None is used.'}`];
+}
+
+/** The square feet typed for what one product went down on, or null. A weed patch can be small, so any size up to the largest lawn counts, and worked-out feet (`areaWorked`) past it too: they say it was too much. */
+export function treatedSqftOf(row) {
+  const sqft = Number(row?.treatedSqft);
+  return sqft > 0 && (row.areaWorked || sqft <= MAX_SQFT) ? sqft : null;
 }
 
 /** This visit's lawn size: the one typed, else the property's. */
@@ -49,9 +55,6 @@ export function inUsageUnit(row) {
   return { ...row, amountUnit: unit, totalAmount: hasAmount(row) ? rounded(row.totalAmount * each, unit) : row.totalAmount };
 }
 
-/** A product whose amount is worked out for it, by the plan or from the lawn's size. */
-export const isWorkedOut = (row) => Boolean(row.fromPlan || (row.derivedNote && !row.added));
-
 /** The rate an entered amount comes to over its area; null when either is missing. */
 export const rateWorkedOut = (row, area) => (hasAmount(row) && area ? { rate: Number(((row.totalAmount * 1000) / area).toFixed(3)), unit: `${row.amountUnit}/1000` } : null);
 
@@ -65,8 +68,42 @@ export function lawnRateText(row, rate) {
   return `${said} per ${/gal/i.test(per || '') ? 'gallon' : '1,000 sq ft'}`;
 }
 
+// As the server's own rule (spreader-settings.json rateTolerance): a dial number is only for the rate it was printed at.
+const DIAL_ROOM = 0.03 + 1e-9;
+
+/** "Dial 9½", the push spreader's number for the pounds this row puts down; '' with none on file for that rate. */
+export function dialText(row, rate) {
+  const [unit, per] = String(rate?.unit || '').split('/');
+  if (/gal/i.test(per || '')) return '';
+  const pounds = convertAmount(rate?.rate, unit.trim().toLowerCase().replace(/\s+/g, '_'), 'lb', row.dimension);
+  const near = (row.product?.dial_rates || []).find(({ lbPer1000 }) => Math.abs(lbPer1000 - pounds) / lbPer1000 <= DIAL_ROOM);
+  if (!near) return '';
+  return `Dial ${near.dial}${near.walkFt ? `, walk ${near.walkFt} ft apart` : ''}`;
+}
+
+/** More than any lawn takes: anything above is a typing slip. */
+export const MOST_LAWN_GALLONS = 1000;
+
+/**
+ * A whole-lawn spray by the gallon: `{ each, gallons }`, what goes in each gallon (in the row's unit) and the gallons its amount comes to,
+ * to the nearest quarter. Null for a granule, or with no water rate on file. `strength` is its rate per 1,000 sq ft.
+ */
+export function lawnTank(row, strength) {
+  const [unit, per] = String(strength?.unit || '').split('/');
+  const water = row.plannedCarrierGalPer1000;
+  if (!(water > 0) || !unit || unit === 'lb' || /gal/i.test(per || '')) return null;
+  const each = convertAmount(strength.rate / water, unit, row.amountUnit, row.dimension);
+  if (!(each > 0)) return null;
+  const worked = Number(row.totalAmount) / each;
+  const picked = gallonsOf(row, MOST_LAWN_GALLONS);
+  return { each, gallons: picked && Math.abs(picked - worked) < 0.01 * picked ? picked : Math.round(worked * 4) / 4 || null };
+}
+
 /** A line's right side: "17.9 lb", or "How much?". */
 export const lawnAmountText = (row) => (hasAmount(row) ? amountText(row.totalAmount, row.amountUnit) : 'How much?');
 
 /** The weed spots line's right side: "4 gal", or "How much?". */
 export const weedAmountText = (row) => (gallonsOf(row) ? gallonsText(gallonsOf(row)) : 'How much?');
+
+/** A spot spray's right side: "7¾ gal · 54.6 g", or "How much?". Grams to three figures; the record keeps the whole number. */
+export const spotAmountText = (row, gallons = gallonsOf(row)) => [gallons && gallonsText(gallons), (hasAmount(row) || !gallons) && lawnAmountText(row.amountUnit === 'g' && hasAmount(row) ? { ...row, totalAmount: Number(Number(row.totalAmount).toPrecision(3)) } : row)].filter(Boolean).join(' · ');

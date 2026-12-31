@@ -3,6 +3,7 @@ const { autoDispatchBoxPatch, releaseAskedTimePatch } = require('../services/aut
 const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
+const { PAYER_UNCONFIRMED_SQL } = require('../services/booking-payer');
 const { loadGpsOnSiteMinutes, resolveVisitTimeOnSite } = require('../services/visit-time-on-site');
 const { applyAssignable, assertAssignableTechnician, isAssignable, absentTechDays } = require('../services/technician-eligibility');
 const { lockCustomerComms } = require('../utils/customer-comms-lock');
@@ -13,6 +14,7 @@ const { billingTech, fenceTechRoute, techHandlesBilling, billingAccess, alertTec
 const { recordAuditEvent } = require('../services/audit-log');
 const logger = require('../services/logger');
 const { applyListSearch } = require('../services/list-search-sql');
+const { visitListRequest } = require('../services/visit-search');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 const areaAddOnRows = require('../services/area-addon-visit-rows');
 const mistingRefill = require('../services/misting-refill');
@@ -56,7 +58,6 @@ const planTakenHour = require('../services/scheduling/plan-taken-hour');
 const { invoiceAmountDue, isInvoiceCollectibleStatus } = require('../services/invoice-helpers');
 const { previewText } = require('../utils/visit-notes');
 const { compilePropertyAlerts } = require('../services/nextstop-alerts');
-const { loadPrefsForVisit } = require('../services/call-notes-by-house');
 const {
   serializeScheduleRowNotes,
   toScheduleRowNoteSpread,
@@ -66,6 +67,8 @@ const {
 } = require('../services/scheduling/schedule-notes-and-alerts');
 const {
   loadWalletMethodsForGap,
+  walletCanBeCharged,
+  cardMark,
   startDayViewBatches,
   resolveBatchStopAutopay,
   resolveBatchStopOpenInvoices,
@@ -155,7 +158,7 @@ const {
   formatETDay, formatETDate, formatETTime, dateOnlyString,
 } = require('../utils/datetime-et');
 const { calculateBoundedTrackingEta } = require('../services/customer-tracking-eta');
-const { customerOnAutopay, isBankMethodType, isExpiredCardMethod } = require('../services/autopay-eligibility');
+const { customerOnAutopay } = require('../services/autopay-eligibility');
 const { resolveBillingLane, duesCoverNewSeries, isMembershipDuesShapedVisit, membershipDuesCoverVisit, predictCompletionBilling, completionInvoiceAmount, hasAuthoritativeZeroPrice, attachedInvoiceAutoChargeLikely, unbilledCompletionGap, UNBILLED_MONEY_GAP_REASONS, siblingCoverageForSchedule, siblingInvoiceCoverageVerdict, isSiblingCoverageEligibleVisit, sameTripFirstApplicationBreakdown, collectionStateForCoveredInvoice } = require('../services/billing-lane');
 const { billByInvoiceDemotedPrediction } = require('../services/completion-charge-verdict');
 const { billByInvoiceProposalAwaitingWin } = require('../services/bill-by-invoice');
@@ -1854,20 +1857,18 @@ async function recordOfficeMoveIntent(conn, ids, body) {
 // the next 14 days) and the stored "customer asked for this time" choice (`customerAskedTime`), for the visit card and the
 // edit window, plus whether the customer's 24-hour reminder will go out (`reminder24hOn`, for the phone-script hint). ONE bulk read
 // per fact for the whole payload (time-promise.loadOfficeToldFields), never per row.
-// A technician's feed is the field view and gets neither. Never throws: a failed read leaves the payload as is.
+// A technician's feed is the field view and gets only `told`, and only with GATE_BOOKING_ROUTE_OFFERS on (a stop
+// may then start later than the hour its customer was told). Never throws: a failed read leaves the payload as is.
 async function attachOfficeToldFields(req, rows) {
   try {
-    if (isTechnicianRequest(req) || !Array.isArray(rows) || !rows.length) return;
+    if (!Array.isArray(rows) || !rows.length) return;
+    const technician = isTechnicianRequest(req);
+    if (technician && !require('../services/scheduling/booking-route-offers').bookingRouteOffersOn()) return;
     const fields = await require('../services/time-promise').loadOfficeToldFields(db, rows);
-    const saveGuardEnabled = require('../config/feature-gates').saveTimePromiseGuardLive?.() === true;
+    const guard = !technician && require('../config/feature-gates').saveTimePromiseGuardLive?.() === true ? { saveTimePromiseGuard: true } : {};
     for (const row of rows) {
-      const found = fields.get(row.id);
-      if (saveGuardEnabled) row.saveTimePromiseGuard = true;
-      if (!found) continue;
-      if (found.customerAskedTime !== undefined) row.customerAskedTime = found.customerAskedTime;
-      if (found.autoDispatchLocked !== undefined) row.autoDispatchLocked = found.autoDispatchLocked;
-      if (found.told) row.told = found.told;
-      if (found.reminder24hOn !== undefined) row.reminder24hOn = found.reminder24hOn;
+      const found = fields.get(row.id) || {};
+      Object.assign(row, guard, technician ? found.told && { told: found.told } : found);
     }
   } catch (err) {
     logger.warn(`[admin-schedule] told fields failed (${err.code || err.name || 'error'})`);
@@ -1886,14 +1887,21 @@ async function attachPrepaidYearEnds(rows) {
 async function attachLinkedJobs(rows) {
   try {
     const linked = await require('../services/linked-day-jobs').linkedVisitIds(db, rows.map((row) => dateOnlyString(row.scheduledDate)));
-    for (const row of rows) if (linked.has(String(row.id))) row.linkedJobs = true;
+    for (const row of rows) if (linked.has(String(row.id))) Object.assign(row, { linkedJobs: true, linkedVisit: linked.get(String(row.id)) });
   } catch (err) { logger.warn(`[admin-schedule] linked jobs read failed (${err.code || err.name || 'error'})`); }
+}
+
+// The display-only order of the day and week feeds. The links are read first: linked jobs at one home sit together.
+// `rawRows`: where the coordinates are, when the feed's own rows do not carry them.
+async function orderFeedStops(rows, lists, rawRows) {
+  await attachLinkedJobs(rows);
+  lists.forEach((services) => require('../services/schedule-tie-proximity').stampTieProximityDisplayOrder(services, rawRows));
+  for (const row of rows) delete row.linkedVisit; // only for the order: it can name another technician's job
 }
 
 async function attachScheduleFeedExtras(req, rows) {
   await attachOfficeToldFields(req, rows);
   await attachPrepaidYearEnds(rows);
-  await attachLinkedJobs(rows);
   await require('../services/onsite-contact').attachOnSiteContactsForRequest(db, rows, req);
 }
 
@@ -3432,11 +3440,15 @@ async function resolveLineDiscount(input, baseAmount, customer, serviceContext =
 // tiered/dues member does, not the flat nonmember price. The caller is
 // responsible for only ever setting this from evidence that already passed
 // the active-customer guard (activeCustomerHasLiveRecurringCoverage).
+// alreadyOnPlan: that same live-coverage evidence, for the minimum. A customer already on a plan pays at least $149, as on an
+// estimate (owner 2026-12-28 "Yes", one-time-minimum.js); one buying a first plan with this booking keeps $199.
 // Returns null when the caller's own catalog fallback should apply as-is.
-function mosquitoOneTimeDefaultPrice(customer, catalogBasePrice = null, { recurringOverride = false } = {}) {
-  const isRecurringCustomer = !!recurringOverride || hasMembership(customer || {});
+function mosquitoOneTimeDefaultPrice(customer, catalogBasePrice = null, { recurringOverride = false, alreadyOnPlan } = {}) {
+  const isMember = hasMembership(customer || {});
+  const isRecurringCustomer = !!recurringOverride || isMember;
+  const planCustomerMinimum = customer?.active !== false && (isMember || alreadyOnPlan === true);
   const lotSqFt = Number(customer?.lot_sqft);
-  if (Number.isFinite(lotSqFt) && lotSqFt > 0) {
+  if (lotSqFt > 0) {
     try {
       const { priceOneTimeMosquito } = require('../services/pricing-engine');
       // Gross lot only: the customer row has no footprint source —
@@ -3446,23 +3458,24 @@ function mosquitoOneTimeDefaultPrice(customer, catalogBasePrice = null, { recurr
       // therefore sit one step above the estimate path for the same
       // property; the estimate path stays the precise one and the operator
       // can always override the price.
-      const quote = priceOneTimeMosquito({ lotSqFt }, { isRecurringCustomer });
+      const quote = priceOneTimeMosquito({ lotSqFt }, { isRecurringCustomer, planCustomerMinimum });
       const price = Number(quote?.price);
-      if (Number.isFinite(price) && price > 0) return price;
+      if (price > 0) return price;
     } catch (e) {
       logger.warn(`[schedule] mosquito ladder default failed, using catalog price: ${e.message}`);
     }
   }
   const base = Number(catalogBasePrice);
-  if (!Number.isFinite(base) || base <= 0) return null;
+  if (!(base > 0)) return null;
   if (!isRecurringCustomer) return null;
   const { WAVEGUARD, ONE_TIME } = require('../services/pricing-engine/constants');
-  const rate = Number(WAVEGUARD?.recurringCustomerOneTimePerk) || 0;
+  const rate = Number(WAVEGUARD.recurringCustomerOneTimePerk);
   if (!(rate > 0)) return null;
   // The one-time minimum binds after the perk here too, as in the engine
-  // (owner 2026-10-25: a member's visit is $199, not $169), but never lifts a
+  // ($199, or $149 for a customer already on a plan), but never lifts a
   // member above the catalog price a non-member pays.
-  const floor = Math.max(0, Number(ONE_TIME?.mosquito?.floor) || 0);
+  const { oneTimeMinimum } = require('../services/pricing-engine/one-time-minimum');
+  const floor = oneTimeMinimum(Math.max(0, Number(ONE_TIME.mosquito.floor) || 0), planCustomerMinimum);
   return Math.min(base, Math.max(floor, Math.round(base * (1 - rate))));
 }
 
@@ -3519,7 +3532,9 @@ async function assertWdoTableHomeUnchanged(table, { customerId, propertyId = nul
 // booking price the same home the same way.
 async function blankLineServerPrice(service, context) {
   if (service?.service_key === 'mosquito_one_time') {
-    return mosquitoOneTimeDefaultPrice(context.customer, service.base_price, { recurringOverride: context.recurringMembershipBooking });
+    return mosquitoOneTimeDefaultPrice(context.customer, service.base_price, {
+      recurringOverride: context.recurringMembershipBooking, alreadyOnPlan: context.alreadyOnPlan,
+    });
   }
   if (!isWdoInspectionService(service) || !context.customer?.id) return null;
   if (context.wdoTable === undefined) {
@@ -3548,7 +3563,7 @@ router.get('/mosquito-onetime-quote', requireAdmin, async (req, res, next) => {
     }
     const customer = await db('customers')
       .where({ id: customerId })
-      .first('id', 'lot_sqft', 'waveguard_tier', 'monthly_rate');
+      .first('id', 'active', 'lot_sqft', 'waveguard_tier', 'monthly_rate');
     if (!customer) throw httpError(404, 'Customer not found');
     const catalogRow = await db('services')
       .where({ service_key: 'mosquito_one_time' })
@@ -3735,7 +3750,7 @@ function bookingCreatesWaveGuardCoverage({ isRecurring, isCallback, serviceType,
   return uniqueServiceFamilies(detectWaveGuardPlanKeys(row)).length > 0;
 }
 
-async function buildAppointmentPricing({ serviceRecord, serviceType, serviceId, estimatedPrice, primaryLinePrice, primaryLineDiscount, serviceAddons, discountId, discountType, discountAmount, customer, recurringMembershipBooking = false, refillContext = null, wdoTable, wdoExpectedPrice, conn = db }) {
+async function buildAppointmentPricing({ serviceRecord, serviceType, serviceId, estimatedPrice, primaryLinePrice, primaryLineDiscount, serviceAddons, discountId, discountType, discountAmount, customer, recurringMembershipBooking = false, alreadyOnPlan, refillContext = null, wdoTable, wdoExpectedPrice, conn = db }) {
   if (discountType && !discountId) {
     throw httpError(400, 'discountId is required for appointment-level discounts');
   }
@@ -3762,7 +3777,7 @@ async function buildAppointmentPricing({ serviceRecord, serviceType, serviceId, 
   // reads it again. A booking screen that showed a blank WDO line's price
   // passes it as `wdoExpectedPrice`: a different price, or no WDO line to
   // check it against, refuses (409) before any write (wdoPriceCheck).
-  const serverPricing = { customer, recurringMembershipBooking, refillContext, conn, wdoTable };
+  const serverPricing = { customer, recurringMembershipBooking, alreadyOnPlan, refillContext, conn, wdoTable };
   const wdoCheck = wdoPriceCheck(wdoExpectedPrice);
   // The main line at a base price: its line discount and its net.
   const priceMainLine = async (base) => {
@@ -6279,7 +6294,7 @@ async function loadAddonsByServiceId(serviceIds) {
     for (const row of rows) {
       const key = row.scheduled_service_id;
       if (!map.has(key)) map.set(key, []);
-      map.get(key).push(mapAddonRow(row));
+      map.get(key).push({ ...mapAddonRow(row), ...require('../services/nest-addon').closeoutNests(row, key) });
     }
     return map;
   } catch (e) {
@@ -6681,7 +6696,6 @@ async function enrichBillingLaneWithWalletGap({
   billingLane, svc, alerts, completionContext = null, checkoutInvoice = null, preloadedPaymentMethodsPromise,
 }) {
   const customerId = svc?.customer_id;
-  const achStatus = svc?.ach_status;
   // Auto Pay never collects a visit from a won Bill-by-invoice proposal
   // (owner 2026-10-30, bill-by-invoice.js): a promised charge reads as an
   // invoice on both feeds, before anything below reads the prediction.
@@ -6745,21 +6759,7 @@ async function enrichBillingLaneWithWalletGap({
   if (!needsWallet) return billingLane;
   let hasChargeableMethod = true;
   try {
-    const methods = await loadWalletMethodsForGap(db, customerId, preloadedPaymentMethodsPromise);
-    hasChargeableMethod = methods.some((m) => {
-      if (isBankMethodType(m.method_type)) {
-        if (achStatus && achStatus !== 'active') return false;
-        return !['pending_verification', 'verification_failed'].includes(m.ach_status);
-      }
-      // Legacy rows carry 2-digit years — normalize BEFORE the expiry check,
-      // as the default-swap route does, or a valid '12/32' card reads as
-      // year 32 and isExpiredCardMethod fails closed.
-      const rawYear = parseInt(m.exp_year, 10);
-      return !isExpiredCardMethod({
-        ...m,
-        exp_year: Number.isFinite(rawYear) && rawYear < 100 ? rawYear + 2000 : m.exp_year,
-      });
-    });
+    hasChargeableMethod = walletCanBeCharged(await loadWalletMethodsForGap(db, customerId, preloadedPaymentMethodsPromise), svc?.ach_status);
   } catch { hasChargeableMethod = true; }
   // Will an invoice actually EXIST? The prediction answers what the visit
   // would bill; only shouldAutoInvoiceCompletion answers whether anything
@@ -7214,6 +7214,15 @@ router.get('/held-visits', requireAdmin, async (req, res) => {
   }
 });
 
+// GET /api/admin/schedule/unassigned — every upcoming visit nobody has yet, who may take each and the suggested one
+// (owner 2026-12-26). `?today=true` is today's only, for the Board. Reads only; PUT /:id/assign gives it to someone.
+router.get('/unassigned', requireAdmin, async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    return res.json({ visits: await require('../services/unassigned-visits').listUnassignedVisits({ todayOnly: req.query.today === 'true' }) });
+  } catch (err) { return next(err); }
+});
+
 // POST /api/admin/schedule/held-visits/:callLogId/dismiss — Dismiss on a held row (owner
 // 2026-11-01): the office will not book it. The call stops showing on the strip and its open
 // booking-miss bells close as this person's Done. No visit, card or message changes.
@@ -7420,7 +7429,7 @@ router.get('/', async (req, res, next) => {
         'scheduled_services.*',
         'bill_to_payer.id as billed_to_payer_id',
         'bill_to_payer.display_name as billed_to_payer_name',
-        'bill_to_payer.company_name as billed_to_payer_company',
+        'bill_to_payer.company_name as billed_to_payer_company', db.raw(PAYER_UNCONFIRMED_SQL),
         'customers.first_name', 'customers.last_name', 'customers.phone as customer_phone',
         // Visit-specific stamped address (call bookings for a secondary/
         // rental property) wins over the customer's primary mirror — same
@@ -7604,23 +7613,16 @@ router.get('/', async (req, res, next) => {
     const techPrimaryAllowedIds = await loadTechPrimaryAccessIds(db, req, services, activeHomesByCustomer);
     const techRecheckCandidates = [];
     await require('../services/property-sizing-sync').attachPropertySizing(db, services);
-    const PropertyPrefsStore = require('../services/property-preferences-store');
     const dayNow = new Date();
     const {
       lastServicesBatchPromise, completedVisitsBatchPromise, checkoutInvoicesBatchPromise,
       prepaidAppliedBatchPromise, paymentMethodsBatchPromise, openInvoiceCandidatesPromise,
-      monthlyDuesBatchPromise,
-    } = startDayViewBatches(db, services, loadBatchCheckoutInvoices, { now: dayNow, dateStr: date });
+      monthlyDuesBatchPromise, dayPreferencesPromise,
+    } = startDayViewBatches(db, services, loadBatchCheckoutInvoices, { now: dayNow, dateStr: date, withCodeSources: isTechnicianRequest(req) });
 
     const enriched = await Promise.all(services.map(async (s) => {
-      let prefs = null;
-      let effectivePrefs = null;
-      if (s.property_id) {
-        effectivePrefs = await PropertyPrefsStore.readEffectivePreferences(db, s.customer_id, s.property_id);
-        prefs = await loadPrefsForVisit(db, effectivePrefs && !effectivePrefs.error ? effectivePrefs.prefs : null);
-      } else {
-        prefs = await loadPrefsForVisit(db, await db('property_preferences').where({ customer_id: s.customer_id }).first());
-      }
+      // A failed read fails the whole list on purpose: without the stored codes, the notes below could show them.
+      const { effective: effectivePrefs, prefs, codeSources } = (await dayPreferencesPromise).get(s.id);
       // Any-line latest keeps the "Last:" card + new-customer detection
       // semantics; the line-scoped record feeds the service dashboard so a
       // pest visit never shows the customer's lawn notes (multi-service
@@ -7673,8 +7675,7 @@ router.get('/', async (req, res, next) => {
       let knownCodes = null;
       if (isTechnicianRequest(req)) {
         const redactionSet = new Set(collectStoredAccessCodes(prefs, s));
-        const allCodeSources = await PropertyPrefsStore.readAllCustomerAccessCodeSources(db, s.customer_id);
-        for (const src of allCodeSources) {
+        for (const src of codeSources) {
           for (const code of collectStoredAccessCodes(src, null)) redactionSet.add(code);
         }
         knownCodes = [...redactionSet];
@@ -7881,9 +7882,9 @@ router.get('/', async (req, res, next) => {
         // mirrors the server's completion billing on this flag.
         followupIncluded: s.followup_included === true,
         billingLane,
-        payerId: s.payer_id || null,
-        poNumber: s.po_number || null,
-        selfPayOverride: s.self_pay_override === true,
+        payerId: s.payer_id || null, poNumber: s.po_number || null,
+        selfPayOverride: s.self_pay_override === true, payerUnconfirmed: s.payer_unconfirmed,
+        ...(await cardMark(db, s, paymentMethodsBatchPromise)),
         // Resolved ACTIVE Bill-To (or null = self-pay) — see the join above.
         billedToPayer: s.billed_to_payer_id
           ? {
@@ -8057,12 +8058,9 @@ router.get('/', async (req, res, next) => {
     // Schedule tie-proximity display order (owner ruling 2026-09-26): DISPLAY ONLY — attaches a `displayOrder` index to each of a
     // tech's stops so the mobile day list and the desktop day board's route-
     // order badge can break a window-start tie by drive-time proximity to
-    // the previous stop, instead of booking order. Nothing is written to the
-    // DB and no stop is physically reordered here — `enriched` (and every
-    // response field built from it) keeps its DB-query order; only the new
-    // `displayOrder` field is added, in place, on the SAME objects `enriched`
-    // holds.
-    Object.values(byTech).forEach((tech) => require('../services/schedule-tie-proximity').stampTieProximityDisplayOrder(tech.services));
+    // the previous stop, instead of booking order. Nothing is written to the DB: `enriched` (and every response field built
+    // from it) keeps its DB-query order; only `displayOrder` is added. Linked jobs are read first: they sit together.
+    await orderFeedStops(enriched, Object.values(byTech).map((tech) => tech.services));
 
     // Pre-fetch reminder/block/start-point inputs BEFORE the final auth recheck
     // (all awaits stay before applyTechScheduleFeedRecheck; drive legs and
@@ -8223,7 +8221,7 @@ router.get('/week', async (req, res, next) => {
         db.raw("to_char(scheduled_services.scheduled_date, 'YYYY-MM-DD') as scheduled_date_ymd"),
         'scheduled_services.visit_id', 'closeout_packet.id as closeout_packet_id', 'closeout_packet.status as closeout_packet_status',
         'closeout_visit.behavior_version as visit_behavior_version',
-        'bill_to_payer.id as billed_to_payer_id', 'bill_to_payer.display_name as billed_to_payer_name', 'bill_to_payer.company_name as billed_to_payer_company',
+        'bill_to_payer.id as billed_to_payer_id', 'bill_to_payer.display_name as billed_to_payer_name', 'bill_to_payer.company_name as billed_to_payer_company', db.raw(PAYER_UNCONFIRMED_SQL),
         'scheduled_services.service_id', 'scheduled_services.is_callback',
         'scheduled_services.service_type', 'scheduled_services.status',
         'scheduled_services.window_start', 'scheduled_services.window_end',
@@ -8527,9 +8525,9 @@ router.get('/week', async (req, res, next) => {
           createInvoiceOnComplete: !!s.create_invoice_on_complete,
           followupIncluded: s.followup_included === true,
           billingLane,
-        payerId: s.payer_id || null,
-        poNumber: s.po_number || null,
-        selfPayOverride: s.self_pay_override === true,
+        payerId: s.payer_id || null, poNumber: s.po_number || null,
+        selfPayOverride: s.self_pay_override === true, payerUnconfirmed: s.payer_unconfirmed,
+          ...(await cardMark(db, s, paymentMethodsLoaderForGap)),
           // Resolved ACTIVE Bill-To (or null = self-pay) — same shape as the
           // day payload so the sheets' payer guards work from either view.
           billedToPayer: s.billed_to_payer_id
@@ -8594,11 +8592,6 @@ router.get('/week', async (req, res, next) => {
         };
       }));
 
-      // Same display-only tie-proximity order as the day feed, per tech per
-      // day, so week mode and day mode agree. Coordinates come from the raw
-      // rows; only `displayOrder` is added to the payload.
-      require('../services/schedule-tie-proximity').stampTieProximityDisplayOrder(servicePayloads, services);
-
       days.push({
         date: dateStr,
         dayOfWeek,
@@ -8609,8 +8602,9 @@ router.get('/week', async (req, res, next) => {
       });
     }
 
-    // Attach the office-point rain chance to each day (number|null). The NWS
-    // outlook covers ~7 days; dates past its horizon simply stay null.
+    await orderFeedStops(days.flatMap((day) => day.services), days.map((day) => day.services), allServices);
+
+    // Attach the office-point rain chance to each day (number|null). The NWS outlook covers ~7 days; later dates stay null.
     try {
       const outlook = await rainOutlookPromise;
       for (const day of days) {
@@ -9487,9 +9481,9 @@ async function planCreateSeriesDates(conn, {
 // that line moves that visit up instead of booking. null = no fold (gate off, a recurring booking, not a re-service, not a
 // free one without add-on lines, no plan visit in range); otherwise services/reservice-fold.js moveFoldTarget's { moved, answer | warning }.
 async function officeReserviceFold({ req, customerId, serviceKey, isRecurring, isCallback, scheduledDate, windowStart, free,
-  customerAskedTime, bookingProperty, technicianId, notifyCustomer, customerRequest, notes, internalNotes, parsedOnSiteContact }) {
+  customerAskedTime, bookingProperty, technicianId, notifyCustomer, customerRequest, notes, internalNotes, parsedOnSiteContact, payerStamp }) {
   if (require('../config/feature-gates').reserviceFoldLive?.() !== true) return null;
-  if (parsedOnSiteContact?.action === 'set') return null;
+  if ([parsedOnSiteContact?.action === 'set', Object.keys(payerStamp).length].some(Boolean)) return null; // a moved plan visit keeps its own bill-to
   const fold = require('../services/reservice-fold');
   const lane = fold.foldLaneForServiceKey(serviceKey);
   if (isRecurring || !isCallback || !free || !lane || !customerId) return null;
@@ -9589,7 +9583,7 @@ async function scheduleCreateHandler(req, res, next) {
         { code: 'INVALID_APPOINTMENT_WINDOW' },
       );
     }
-    void windowStartRaw; void windowEndRaw;
+    void windowStartRaw; void windowEndRaw; const payerStamp = await require('../services/booking-payer').bookingPayerStamp(req.body);
     if (!customerId || !scheduledDate || !serviceType) return res.status(400).json({ error: 'customerId, scheduledDate, serviceType required' });
 
     // GitHub round 4 P0 (PR #4656): mirrors calculateUpdateFinancials
@@ -10097,12 +10091,12 @@ async function scheduleCreateHandler(req, res, next) {
     // dues coverage never applies (membershipDuesCoverVisit is payer-
     // guarded) — so stripping the price would underbill the payer's invoice
     // down to the monthly_rate fallback or nothing (Codex r8 P1). The
-    // booking-time signal is the customer's DEFAULT payer: per-job payers
-    // only attach post-booking via the payer PATCH, and an office attaching
-    // one to an already-stripped member row must (re)price the row there —
+    // booking-time signal is the payer chosen here, else the customer's
+    // default; an office attaching one later (the payer PATCH)
+    // to an already-stripped member row must (re)price the row there —
     // the schedule card's payer prediction surfaces the missing amount.
     const memberSeriesCovered = bookingBillingTermEffective !== 'prepay_annual'
-      && duesCoverNewSeries(customer) && !!isRecurring;
+      && duesCoverNewSeries({ ...customer, ...payerStamp }) && !!isRecurring;
     const createInvoiceStamp = memberSeriesCovered ? false : createInvoiceEffective;
     // A priced ADD-ON riding a covered member visit keeps a price stamp so
     // the one-per-series review alert fires and Charge Now surfaces the
@@ -10314,9 +10308,9 @@ async function scheduleCreateHandler(req, res, next) {
       // or found = undefined (the plan visit keeps its own).
       bookingProperty, technicianId: assignmentMode === 'unassigned' ? null : (resolvedTechId || undefined),
       notifyCustomer: sendConfirmationSms === undefined ? true : !!sendConfirmationSms,
-      customerRequest: officeCustomerRequest, notes: combinedNotes, internalNotes: internalNotes || null, parsedOnSiteContact,
+      customerRequest: officeCustomerRequest, notes: combinedNotes, internalNotes: internalNotes || null, parsedOnSiteContact, payerStamp,
     });
-    if (reserviceFold?.moved) return res.status(200).json(reserviceFold.answer);
+    if (reserviceFold?.moved) return res.status(200).json(require('../services/payer-visit-notice').movedVisitAnswer(req, reserviceFold.answer));
     if (reserviceFold?.warning) bookingWarnings.push(reserviceFold.warning);
 
     let finalPrice = pricing.finalPrice;
@@ -10765,7 +10759,7 @@ async function scheduleCreateHandler(req, res, next) {
       if (cols.primary_line_price && pricing.primaryBase != null) insertData.primary_line_price = pricing.primaryBase;
       if (cols.urgency) insertData.urgency = urgency || 'routine';
       if (cols.internal_notes && internalNotes) insertData.internal_notes = internalNotes;
-      stampCallLogSource(insertData, cols, req.sourceCallLogId);
+      stampCallLogSource(insertData, cols, req.sourceCallLogId); Object.assign(insertData, payerStamp);
       if (cols.is_callback) insertData.is_callback = resolvedIsCallback || false;
       Object.assign(insertData, askedTimeStamp(cols, customerAskedTime));
       if (officeCustomerRequest && cols.customer_request && cols.customer_request_source) {
@@ -10845,7 +10839,7 @@ async function scheduleCreateHandler(req, res, next) {
       });
       const adminCreateInsert = await completeScheduledServiceInsert(require('../services/same-day-fee').stampStaffSameDayFee(insertData, lockedLinkedEstimate, pricing), { trx, cols, source: { sourceAction: 'admin_manual' } });
       [svc] = await trx('scheduled_services').insert(adminCreateInsert).returning('*');
-      approvalRows.push(svc);
+      approvalRows.push(svc); await require('../services/payer-visit-notice').askForPayerNotice(trx, { req, visit: svc, warnings: bookingWarnings });
       if (separateProgram) {
         await trx('activity_log').insert({
           admin_user_id: req.technicianId || null,
@@ -10955,7 +10949,7 @@ async function scheduleCreateHandler(req, res, next) {
         // Carry callback status + suppression onto recurring children: if an
         // operator turns a re-service into a repeating cadence, every future
         // visit must stay free and report as a callback (not bill monthly dues).
-        if (cols.is_callback) childData.is_callback = resolvedIsCallback || false;
+        if (cols.is_callback) childData.is_callback = resolvedIsCallback || false; Object.assign(childData, payerStamp);
         // The office's "customer asked for this time" box marks the FIRST visit only (owner 2026-11-26: "if this is
         // clicked, it should only be for the first visit"): the later visits stay free for the night run.
         if (cols.estimated_price) {
@@ -11054,7 +11048,7 @@ async function scheduleCreateHandler(req, res, next) {
           // above for the full rationale; null off, or nothing to restack.
           const boosterRestack = restackLiveVisitFinancials(pricing, boosterAddonLines);
           // Boosters off a re-service line inherit the same callback suppression.
-          if (cols.is_callback) boosterData.is_callback = resolvedIsCallback || false;
+          if (cols.is_callback) boosterData.is_callback = resolvedIsCallback || false; Object.assign(boosterData, payerStamp);
           // The asked box marks the first visit only (owner 2026-11-26), never a booster.
           // Booster rows are is_recurring:false — completion treats them as
           // one-off visits that BILL their own price, never as dues-covered
@@ -11105,9 +11099,7 @@ async function scheduleCreateHandler(req, res, next) {
               excludeStatuses: ADMIN_OCCUPANCY_EXCLUDE_STATUSES,
               technicianId: boosterData.technician_id || null, // see the parent probe
             });
-            if (boosterClash.length) {
-              bookingWarnings.push(slotOverlapWarning(boosterDate));
-            }
+            if (boosterClash.length) bookingWarnings.push(slotOverlapWarning(boosterDate));
           }
           const [boosterRow] = await trx('scheduled_services').insert(boosterData).returning('*');
           approvalRows.push(boosterRow);
@@ -11118,6 +11110,7 @@ async function scheduleCreateHandler(req, res, next) {
           createdAppointments.push({ id: boosterRow.id, date: boosterDate, confirmation: false });
         }
       }
+      await require('../services/corrects-visit').linkIfReservice(trx, approvalRows);
 
       // Prepaid stamping records financial state, so it belongs in the same
       // transaction as the appointment series. If it fails, no appointment rows
@@ -11704,10 +11697,10 @@ async function scheduleCreateHandler(req, res, next) {
         // Fire the deferred confirmation SMS for any appointment that wants one
         // (the reminder rows were already inserted durably above). This is the
         // slow, Twilio-bound step: landline lookup + send.
-        await sendBookingConfirmations(require('../services/appointment-reminders'), db, createdAppointments, { ...req.body, customerId });
+        await sendBookingConfirmations(require('../services/appointment-reminders'), db, createdAppointments, { ...req.body, customerId }); await require('../services/payer-visit-notice').sendPayerVisitNotice(svc.id);
 
         // Office opted in to the secure-card / Auto Pay setup text (the
-        // "Text card-on-file link" checkbox, OFF by default). Parent visit
+        // "Text card link" checkbox, or the card ask locked on for a new customer). Parent visit
         // only — a recurring series must never fan the link out per
         // occurrence; every policy check (payer exemption, saved-card
         // auto-secure, one-text-ever claim, gate + template levers) lives
@@ -11892,10 +11885,9 @@ const APPROXIMATE_APPOINTMENT_LIMIT = 25;
 // GET /api/admin/schedule/list — paginated list view with filters
 router.get('/list', async (req, res, next) => {
   try {
-    const {
-      from, to, status, techId, serviceType, prepaid, search,
-      page: pageParam, limit: limitParam,
-    } = req.query;
+    const { techId, serviceType, prepaid, page: pageParam, limit: limitParam } = req.query;
+    const { from, to, status, search, order, answer } = visitListRequest({ typed: req.query.typed,
+      from: req.query.from, to: req.query.to, status: req.query.status, search: req.query.search });
     const page = Math.max(1, parseInt(pageParam) || 1);
     const limit = Math.min(100, Math.max(1, parseInt(limitParam) || 25));
     const offset = (page - 1) * limit;
@@ -12024,7 +12016,7 @@ router.get('/list', async (req, res, next) => {
         'technicians.name as tech_name'
       );
     const byDate = (qb) => qb
-      .orderBy('scheduled_services.scheduled_date')
+      .orderBy('scheduled_services.scheduled_date', order)
       .orderByRaw('COALESCE(scheduled_services.route_order, 999), scheduled_services.id'); // id: ties never move between pages
     const exactServices = await byDate(listColumns(q)).limit(limit).offset(offset);
 
@@ -12128,6 +12120,7 @@ router.get('/list', async (req, res, next) => {
     res.json({
       services: mapped,
       ...(customerSearchFuzzy && search ? { approximateCount: approximateServices.length } : {}),
+      ...answer,
       total,
       page,
       pageSize: limit,
@@ -15310,7 +15303,8 @@ function retiredGateInputsForVisitEdit({
 // it: booking its visits is honoring that sale, not making a new one. An
 // open (sent/viewed) quote vouches for nothing, except an office 4x shrub sale
 // (four_x, owner 2026-12-22): that program is sold today, and its visits use
-// the same quarterly catalog row.
+// the same quarterly catalog row. A German roach cleanout quote vouches at any
+// status: one made before 2026-12-27, or a restaurant's, is honored as sold.
 const VOUCHED_ESTIMATE_FAMILY_PREFIX = {
   tree_shrub: 'tree & shrub',
   lawn_care: 'lawn care',
@@ -15325,18 +15319,22 @@ function retiredSaleKeysVouchedByAcceptedEstimate(linkedEstimate) {
   // accepted legacy 12x Premium T&S quote vouches for nothing while accepted
   // retired T&S or 4x/6x Lawn quotes vouch only for their exact retired key.
   const { acceptanceServiceLists, recurringServiceKey, soldOfficeFourVisits } = require('./estimate-public');
-  const { retiredSaleServiceKeys, retiredSaleKeyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
+  const { REMOVED_SERVICES, retiredSaleServiceKeys, retiredSaleKeyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
   const activeRetired = retiredSaleServiceKeys();
   const vouched = new Set();
-  const rows = acceptanceServiceLists(data).recurringSvcList || [];
+  const { recurringSvcList: rows, oneTimeList } = acceptanceServiceLists(data);
+  if (require('../services/estimate-german-roach-replay').soldGermanCleanout(data)) vouched.add('german_roach');
+  // One-time work off the list since 2026-12-27: whoever was quoted it can still be booked for it.
+  oneTimeList.flatMap((row) => [row.catalogServiceKey, `area_addon_${row.addOnKey}`, row.service, retiredSaleKeyForLabel(row.name), { one_time_lawn: 'lawn_care_one_time' }[row.treatmentType || row.service]])
+    .filter((key) => REMOVED_SERVICES[key]).forEach((key) => vouched.add(key));
   for (const svc of linkedEstimate.status === 'accepted' ? rows : rows.filter((row) => recurringServiceKey(row) === 'tree_shrub' && soldOfficeFourVisits(data))) {
     const prefix = VOUCHED_ESTIMATE_FAMILY_PREFIX[recurringServiceKey(svc)];
     if (!prefix) continue;
-    for (const key of [svc?.service, svc?.serviceKey, svc?.service_key]) {
+    for (const key of [svc.service, svc.serviceKey, svc.service_key]) {
       if (activeRetired.has(key)) vouched.add(key);
     }
-    const visits = [svc?.visitsPerYear, svc?.visits_per_year, svc?.visits].map(Number).find((n) => Number.isFinite(n) && n > 0);
-    const text = [svc?.name, svc?.label, svc?.displayName, svc?.serviceType, svc?.frequency, svc?.tier, visits ? `${visits}x` : '']
+    const visits = [svc.visitsPerYear, svc.visits_per_year, svc.visits].map(Number).find((n) => Number.isFinite(n) && n > 0);
+    const text = [svc.name, svc.label, svc.displayName, svc.serviceType, svc.frequency, svc.tier, visits ? `${visits}x` : '']
       .filter((v) => typeof v === 'string' || typeof v === 'number').join(' ');
     const key = retiredSaleKeyForLabel(`${prefix} ${text}`);
     if (key) vouched.add(key);
@@ -15418,6 +15416,13 @@ router.put('/:id/price', async (req, res, next) => {
     const { status, json } = await require('../services/tech-price-changes').changeVisitPrice(req, updateVisitDetails);
     res.status(status).json(json);
   } catch (err) { next(err); }
+});
+// The mud dauber nests removed on this visit, set as the technician finishes (services/nest-addon.js).
+router.put('/:id/nests', async (req, res, next) => {
+  const nestAddon = require('../services/nest-addon');
+  try {
+    res.json({ nests: await nestAddon.setRemovedNests(req) });
+  } catch (err) { nestAddon.sendNestError(err, res, next); }
 });
 // "Nobody home" from the stop menu: rings the office and changes nothing on the visit (services/tech-no-show.js).
 router.post('/:id/no-show-report', async (req, res, next) => {
@@ -18896,9 +18901,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
           const date = dateOnly(row.scheduled_date);
           if (!lockedRecurrenceDates.has(date)
             || !arrivalRouteFenceKeys.has(`${row.technician_id || 'unassigned'}:${date}`)) {
-            throw Object.assign(httpError(409, 'Appointments changed routes while saving — reload and save again.'), {
-              code: 'VISIT_CHANGED_RETRY',
-            });
+            throw Object.assign(httpError(409, 'Appointments changed routes while saving — reload and save again.'), { code: 'VISIT_CHANGED_RETRY' });
           }
           const start = normalizeHHMM(row.window_start);
           if (!start) continue;
@@ -18930,6 +18933,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
         await require('../services/scheduling/arrival-route').placeMovedVisit(trx, { serviceId: req.params.id, staffSave: true, lateDays: true });
       }
       await require('../services/scheduling/same-hour-tie-order').reconcileSameHourTiesAfterStaffEdit(trx, { scheduleMoveForNotice, assignmentNeedsChange, routeNumberTyped, commsPeek });
+      await require('../services/corrects-visit').syncReserviceLinks(trx, [req.params.id, ...addressUpdatedIds], { wholePlan: true });
       onSiteContactChanged = (await require('../services/onsite-contact').saveOnSiteContactInTx(trx, { scheduledServiceId: req.params.id, parsed: parsedEditOnSiteContact, updatedBy: req.technicianId })).changed;
       // Every refusal in this handler has passed: only now do the Stripe cancels of the planned session
       // release run (they are external and cannot roll back with a rejected edit).
@@ -19472,6 +19476,8 @@ async function assertApprovedRepriceState(trx, id, approved) {
       statusCode: 409, isOperational: true, code: 'VISIT_CHANGED_RETRY', reason: 'REPRICE_APPROVAL_DRIFT',
     });
   }
+  // The caller's own check of what else its card showed (add-visit-service-tools.js), under the same locks. It throws to refuse.
+  if (approved.recheck) await approved.recheck(trx);
 }
 
 // POST /api/admin/schedule/:id/update-details/preview — structural round on
@@ -25174,6 +25180,12 @@ router.put('/:id/status', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// The day an optimize endpoint works on. A stop moved later after its customer was told still closes with its told window.
+async function optimizeDayStops({ select, ...options }) {
+  const stops = await dayStopsQuery(db, { ...options, select: ['scheduled_services.scheduled_date', ...select] });
+  return require('../services/scheduling/told-window').withToldRanges(db, stops);
+}
+
 /**
  * Today's decision, re-run at the CURRENT ET minute under the write locks.
  * A no-op for any other date (nothing about a future day goes stale as the
@@ -25266,7 +25278,7 @@ router.post('/optimize', requireAdmin, async (req, res, next) => {
     // Shared day-stops scaffold (services/scheduling/day-stops) — same rows as
     // the inline query it replaced: same status exclusions, same select list,
     // same stamped-address divergence guard on the coordinate fallback.
-    const services = await dayStopsQuery(db, {
+    const services = await optimizeDayStops({
       dateStr,
       technicianId: technicianId || null,
       excludeStatuses: ['cancelled', 'completed'],
@@ -25394,14 +25406,7 @@ router.post('/optimize', requireAdmin, async (req, res, next) => {
         }
       });
     }
-    // A manual reorder writes route_order directly, never through the
-    // batched dispatch/rebooker paths — without this the day's card stays
-    // stale after an operator fixes the route (codex #4295 r2 P2).
-    try {
-      await require('../services/scheduling/quality-after-change').refreshScheduleQualityAfterChange({ dates: [dateStr] });
-    } catch (e) {
-      logger.error(`[schedule/optimize] route quality refresh failed: ${e.message}`);
-    }
+    await require('../services/scheduling/after-optimize').afterOptimize({ date: dateStr, technicianId });
 
     // When every tech-day passed the guards unchanged, the response stays
     // byte-identical to before (Google's own reported numbers). Only when a
@@ -25481,7 +25486,7 @@ router.post('/optimize-route', requireAdmin, async (req, res, next) => {
     // Plus route-reorder.js's own window-guard select (window_start/end,
     // estimated_duration_minutes, route_order, created_at) — see /optimize
     // above for the motivating 2026-09-12/13/14 preview defect.
-    const services = await dayStopsQuery(db, {
+    const services = await optimizeDayStops({
       dateStr,
       technicianId,
       excludeStatuses: ['cancelled', 'completed'],
@@ -25596,12 +25601,7 @@ router.post('/optimize-route', requireAdmin, async (req, res, next) => {
         }
       });
     }
-    // Same after-commit refresh as /optimize above (codex #4295 r2 P2).
-    try {
-      await require('../services/scheduling/quality-after-change').refreshScheduleQualityAfterChange({ dates: [dateStr] });
-    } catch (e) {
-      logger.error(`[schedule/optimize-route] route quality refresh failed: ${e.message}`);
-    }
+    await require('../services/scheduling/after-optimize').afterOptimize({ date: dateStr, technicianId });
 
     // See /optimize above: an unrepaired order keeps Google's own reported
     // numbers byte-identical; a window-fit repair reports the SAME-MODEL
@@ -25790,6 +25790,7 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
           : facts;
         return { ...payload, facts: safeFacts };
       } catch (err) {
+        noteMiss();
         logger.warn(`[admin-schedule] visit-brief facts failed for ${svc.id}: ${err.message}`);
         return payload;
       }
@@ -25810,6 +25811,7 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
       try {
         awayWatch = await AwayWatch.awayWatchCardLines(db, svc.id);
       } catch (err) {
+        noteMiss();
         logger.warn(`[admin-schedule] visit-brief Away Watch lines failed for ${svc.id}: ${err.message}`);
       }
       return awayWatch ? { ...payload, awayWatch } : payload;
@@ -25819,6 +25821,7 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
     const withAccessFlags = async (payload) => {
       if (!require('../config/feature-gates').visitAccessCardsLive()) return payload;
       const accessFlags = await require('../services/visit-access-flags').accessFlagsFor(db, svc);
+      if (!accessFlags) noteMiss();
       return accessFlags && accessFlags.length ? { ...payload, accessFlags } : payload;
     };
     // GATE_TECH_VISIT_TEXTS: tells the Visit Brief to ask GET /:id/visit-texts. A flag only (no read), so gate off adds nothing.
@@ -25833,6 +25836,7 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
       try {
         out = await require('../services/home-note-photos').withPhotos(await require('../services/home-note').readHomeNote(svc));
       } catch (err) {
+        noteMiss();
         logger.warn(`[admin-schedule] visit-brief home note failed for ${svc.id}: ${err.message}`);
       }
       // No customer: no note and nothing more to check, the answer as before. Otherwise finalRecheck below runs, even with
@@ -25872,9 +25876,24 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
       }
       return next;
     };
+    // What this visit costs the customer (services/visit-price.js), for the Brief's Price section (?price=1). A failed read only
+    // omits the key. finalRecheck covers it: the visit may have gone to another technician meanwhile.
+    const priceAsked = req.query.price === '1';
+    const withPrice = async (payload) => {
+      if (!priceAsked) return payload;
+      const price = await require('../services/visit-price').visitPrice(svc).catch((err) => {
+        noteMiss();
+        logger.warn(`[admin-schedule] visit-brief price failed for ${svc.id}: ${err.message}`);
+      });
+      return price ? { ...payload, price } : payload;
+    };
+    // `incomplete`: a read above failed, so what it would have told is not on the answer and the Brief says so. Never on an answer
+    // withheld because the visit is another technician's now.
+    const { collectMisses, noteMiss, anyMissed } = require('../services/read-misses');
+    const saysMissing = (payload) => (anyMissed() ? { ...payload, incomplete: true } : payload);
     const finalRecheck = async (payload) => {
       const techHoldingCodes = isTechnicianRequest(req) && allowTechBriefAccessCodes;
-      if (!(techHoldingCodes || homeNoteLooked || PrevisitBrief.visitFactsGateEnabled() || require('../services/away-watch').awayWatchLive() || require('../config/feature-gates').visitAccessCardsLive())) return payload;
+      if (!(techHoldingCodes || priceAsked || homeNoteLooked || PrevisitBrief.visitFactsGateEnabled() || require('../services/away-watch').awayWatchLive() || require('../config/feature-gates').visitAccessCardsLive())) return payload;
       try {
         const recheckQ = db('scheduled_services')
           .where({ 'scheduled_services.id': svc.id, 'scheduled_services.customer_id': svc.customer_id })
@@ -25891,15 +25910,15 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
           : await recheckQ.first('scheduled_services.id');
         if (!stillOwned) return { brief: null };
         if (techHoldingCodes && !(await checkTechBriefCodeEligibility(stillOwned))) {
-          return stripCodesFromBriefPayload(payload);
+          return saysMissing(stripCodesFromBriefPayload(payload));
         }
-        return payload;
+        return saysMissing(payload);
       } catch (err) {
         logger.warn(`[admin-schedule] visit-brief final recheck failed for ${svc.id}: ${err.message}`);
-        return { brief: null };
+        return { brief: null, incomplete: true };
       }
     };
-    const answer = async (payload) => res.json(await finalRecheck(withVisitTexts(await withHomeNote(await withAwayWatch(await withAccessFlags(await withFacts(payload)))))));
+    const answer = async (payload) => res.json(await collectMisses(async () => finalRecheck(withVisitTexts(await withPrice(await withHomeNote(await withAwayWatch(await withAccessFlags(await withFacts(payload)))))))));
     if (!svc.pre_service_brief) return answer({ brief: null });
     // The kill switch outranks persisted state: with GATE_PREVISIT_BRIEF
     // off, generic visit briefs cached while the gate was on are WITHDRAWN
@@ -26054,6 +26073,18 @@ router.delete('/:id/home-note/photos/:photoId', require('../services/home-note')
 router.put('/:id/lawn-treatment', async (req, res, next) => {
   try {
     res.json(await require('../services/one-time-lawn-visit').saveLawnTreatment(req, req.params.id, req.body?.treatment));
+  } catch (err) {
+    if (err.status && err.code) return res.status(err.status).json({ error: err.message, code: err.code });
+    next(err);
+  }
+});
+
+// PUT /api/admin/schedule/:id/roach-kind   body { kind: 'german' | 'native' }
+// The roach picked on a cockroach visit's screen (services/roach-kind.js). A technician reaches only their own open visit. Changes
+// no price and sends nothing.
+router.put('/:id/roach-kind', async (req, res, next) => {
+  try {
+    res.json(await require('../services/roach-kind').saveRoachKind(req, req.params.id, req.body?.kind));
   } catch (err) {
     if (err.status && err.code) return res.status(err.status).json({ error: err.message, code: err.code });
     next(err);
@@ -26388,9 +26419,10 @@ router.get('/:id/estimate-source', async (req, res, next) => {
 
 // GET /api/admin/schedule/card-request-availability — are BOTH dark
 // levers of the secure-card lane on (env gate + active SMS template)?
-// The New Appointment modal hides its "Text card-on-file link" checkbox
+// The New Appointment modal hides its "Text card link" checkbox
 // on false (Codex #2921 P2: an offered option that silently no-ops while
-// the lane is dark reads as a sent link). No per-visit data — the
+// the lane is dark reads as a sent link). No per-visit data (customerId only
+// answers whether the card ask is locked for that customer) — the
 // router-level requireTechOrAdmin gate is sufficient.
 router.get('/card-request-availability', async (req, res, next) => {
   try {
@@ -26400,8 +26432,11 @@ router.get('/card-request-availability', async (req, res, next) => {
     // is present ONLY while that gate is on, so a dark gate answers the
     // exact body it always did. It follows the same lane readiness.
     const gates = require('../config/feature-gates');
-    const payload = { enabled };
+    const payload = { enabled, ...await require('../services/booking-payer').accountPayer(req) };
+    // New customer, no card on file: the window locks the ask on (owner 2026-12-29).
+    if (enabled && await require('../services/new-customer-card-ask').newCustomerCardAskRequired(req.query.customerId || null)) payload.cardRequired = true;
     if (gates.inPersonCardLive()) payload.inPerson = enabled;
+    if (gates.payerVisitNoticeLive()) payload.payerNotice = true; // the "Email and text payer" switch
     if (gates.onsiteContactAutoTextsLive()) payload.onsiteContactAutoTextsEnabled = true;
     // The bait station visits New Appointment books beside a pest visit, for one sheet to finish.
     const stations = [gates.finishPestAndTermiteLive() && 'termite', gates.finishPestAndBaitLive() && 'rodent'].filter(Boolean);
@@ -28237,6 +28272,9 @@ router.get('/:id/card-request', async (req, res, next) => {
           prepayInvoiceId: request.prepay_invoice_id || null,
         }
         : null,
+      // The card screen asks about the one link it shows.
+      ...(req.query.requestId
+        ? { saved: await require('../services/visit-card-link').cardLinkSaved(visit, req.query.requestId) } : {}),
     });
   } catch (err) { next(err); }
 });
@@ -28263,41 +28301,23 @@ router.post('/:id/card-request', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// POST /api/admin/schedule/:id/card-request/in-person — Book at the Table
-// (owner 2026-11-02, GATE_IN_PERSON_CARD): the customer is at the table and
-// saves the card on the owner's phone. Same funnel as the text route, with
-// inline delivery (no text, no one-text claim) and the first-time-customers-
-// only ask rule lifted for this trigger alone; every other card rule still
-// applies. Dark gate answers 404 {enabled:false} like the other dark routes.
-router.post('/:id/card-request/in-person', requireAdmin, async (req, res, next) => {
+// The card screen (owner 2026-12-29, GATE_IN_PERSON_CARD): the code staff show a customer so they save a card, after a
+// booking or from the red card on any visit. `link` answers the page behind the code, `text` texts it. The office, or a
+// technician on a visit of their own. Policy lives in services/visit-card-link.js. A dark gate answers 404
+// {enabled:false} like the other dark routes.
+const cardScreen = (act, name) => async (req, res, next) => {
   try {
     if (!require('../config/feature-gates').inPersonCardLive()) return res.status(404).json({ enabled: false });
-    const visit = await db('scheduled_services')
-      .where({ id: req.params.id })
-      .first('id');
+    const visit = await technicianOwnsScheduledService(req, req.params.id)
+      && await db('scheduled_services').where({ id: req.params.id }).first();
     if (!visit) return res.status(404).json({ error: 'Scheduled service not found' });
-    const { requestCardForAppointment } = require('../services/appointment-card-request');
-    const result = await requestCardForAppointment({
-      scheduledServiceId: visit.id,
-      trigger: 'admin',
-      delivery: 'inline',
-      inPerson: true,
-    });
-    const body = { requested: result.requested, action: result.action, reason: result.reason };
-    if (result.action === 'link_created' && result.secureUrl) {
-      // The customer is at the table: if the estimate staff just accepted still needs
-      // its acceptance terms, mark this visit's pending request so the secure page asks
-      // for them and the card save / prepay choice wait for them. A read error fails the
-      // call (the sheet offers Try again) rather than leave the gate off. A refused mark
-      // (the customer already saved a card or chose prepay on their own phone through an
-      // earlier link) hands out no page: the terms could not be held for it.
-      const mark = await require('../services/in-person-handoff').markTermsRequired(visit.id);
-      if (mark.refused) return res.json({ requested: false, action: 'skipped', reason: 'customer_already_chose' });
-      body.secureUrl = result.secureUrl;
-    }
-    res.json(body);
-  } catch (err) { next(err); }
-});
+    const result = await require('../services/visit-card-link')[act](visit, { technician: isTechnicianRequest(req) });
+    logger.info(`[schedule] card screen ${name} for ${visit.id}: ${result.action} (${String(result.reason || '').split(':')[0]})`);
+    return res.json(result);
+  } catch (err) { return next(err); }
+};
+router.post('/:id/card-request/in-person', cardScreen('cardLinkForVisit', 'code'));
+router.post('/:id/card-request/in-person/text', cardScreen('textCardLinkForVisit', 'text'));
 
 // POST /api/admin/schedule/:id/regenerate-brief
 // Routes by brief type: WDO visits replay the tagger hook (unchanged
@@ -30353,7 +30373,7 @@ router.get('/services-dropdown', async (req, res, next) => {
   try {
     let groups = [];
     try {
-      const services = await db('services').where({ is_active: true }).orderBy('sort_order');
+      const services = await db('services').where({ is_active: true }).orderBy(['category', 'name']);
       if (services.length > 0) {
         const byCategory = {};
         // NULL catalog prices must stay null — emitting 0 here reads as a
@@ -30397,10 +30417,8 @@ router.get('/services-dropdown', async (req, res, next) => {
           S('Mold Remediation Service'),
           S('Mosquito Control Service'),
           S('Mud Dauber Nest Removal Service'),
-          S('Tick Control Service'),
           S('Yellow Jacket Control Service'),
           S('Wasp Control Service'),
-          S('Wildlife Trapping Service', 60, 'wildlife_trapping'),
           // Recurring
           S('Semiannual Pest Control Service', 60, 'pest_general_semiannual'),
           S('Quarterly Pest Control Service', 60, 'pest_general_quarterly'),
@@ -30409,13 +30427,9 @@ router.get('/services-dropdown', async (req, res, next) => {
         ]},
         { category: 'rodent', items: [
           // One-Time
-          S('Rodent Control Service'),
           S('Rodent Trapping Service', 60, 'rodent_trapping'),
           S('Rodent Exclusion Service', 60, 'rodent_exclusion_only'), S('Dead Rodent Removal', 45, 'rodent_dead_animal_removal'), S('Dead Rodent Removal & Sanitation', 165, 'rodent_dead_animal_sanitation'),
-          S('Rodent Trapping & Exclusion Service', 60, 'rodent_trapping_exclusion'),
-          S('Rodent Trapping & Sanitation Service', 60, 'rodent_trapping_sanitation'),
-          S('Rodent Trapping, Exclusion & Sanitation Service', 60, 'rodent_trapping_exclusion_sanitation'),
-          S('Rodent Pest Control', 60, 'rodent_general_one_time'),
+          S('Rodent Inspection Service', 60, 'rodent_inspection'),
           // Recurring
           S('Rodent Bait Station Service', 60, 'rodent_bait_quarterly'),
         ]},
@@ -30424,17 +30438,14 @@ router.get('/services-dropdown', async (req, res, next) => {
           { name: 'Termite Bond (Billed Quarterly | 10-Year Term)', duration: 60, priceMin: 45, priceMax: 45, serviceKey: 'termite_bond_10yr', excludedFromPercentDiscount: true },
           { name: 'Termite Bond (Billed Quarterly | 5-Year Term)', duration: 60, priceMin: 54, priceMax: 54, serviceKey: 'termite_bond_5yr', excludedFromPercentDiscount: true },
           { name: 'Termite Bond (Billed Quarterly | 1-Year Term)', duration: 60, priceMin: 60, priceMax: 60, serviceKey: 'termite_bond_1yr', excludedFromPercentDiscount: true },
-          // Recurring - Monitoring
-          { name: 'Termite Monitoring Service', duration: 60, priceMin: 99, priceMax: 99, serviceKey: 'termite_monitoring', excludedFromPercentDiscount: false },
+          // Recurring - Active bait
           { name: 'Annual Termite Active Bait Station Service', duration: 60, priceMin: 199, priceMax: 199, serviceKey: 'termite_active_annual', excludedFromPercentDiscount: false },
           S('Quarterly Termite Active Bait Station Service', 60, 'termite_active_bait_quarterly'),
           S('Termite Installation Setup', 60, 'termite_installation_setup'),
           // One-Time
-          S('Termite Spot Treatment Service', 60, 'termite_spot_treatment'),
-          S('Termite Pretreatment Service', 60, 'termite_pretreatment'),
-          S('Termite Trenching Service', 60, 'termite_trenching'),
+          S('Termite Spot Treatment Service', 60, 'termite_spot_treatment'), S('Termite Trenching Service', 60, 'termite_trenching'),
           { name: 'Termite Bait Station Cartridge Replacement', duration: 60, priceMin: 20, priceMax: 20, serviceKey: 'termite_cartridge_replacement', excludedFromPercentDiscount: false },
-          S('Slab Pre-Treat Termite'),
+          S('Slab Pre-Treat Termite Service', 60, 'termite_slab_pretreat'),
         ]},
         { category: 'lawn_care', items: [
           S('Lawn Care Service'),
@@ -30587,6 +30598,63 @@ async function refreshRecurringPlanAlert(conn, alert, cols) {
   return { ...alert, remainingVisits, lastVisitDate, serviceType: template.service_type, pattern: template.recurring_pattern };
 }
 
+
+// Of these alerts, the ones refreshRecurringPlanAlert could still keep, in one read. It drops only what that check is
+// certain to drop (customer, plan decision, no finished visit, visits still ahead); the check decides on the rest.
+async function alertsWorthChecking(conn, alerts) {
+  const today = etDateString();
+  const plans = await conn('scheduled_services as p')
+    .join('customers as c', 'c.id', 'p.customer_id')
+    .joinRaw(`CROSS JOIN LATERAL (
+      SELECT count(*) FILTER (WHERE v.status = ANY(?) AND v.scheduled_date >= ?) AS upcoming,
+        max(v.scheduled_date) FILTER (WHERE v.status = ANY(?)) AS latest,
+        coalesce(bool_or(v.status = 'completed'), false) AS completed
+      FROM scheduled_services v WHERE (v.recurring_parent_id = p.id OR v.id = p.id) AND v.is_recurring) AS series`,
+    [UPCOMING_VISIT_STATUSES, today, UPCOMING_VISIT_STATUSES])
+    .joinRaw(`LEFT JOIN LATERAL (
+      SELECT a.resolved_action FROM recurring_plan_alerts a
+      WHERE a.recurring_parent_id = p.id AND a.customer_id = p.customer_id AND a.resolved_at IS NOT NULL
+      ORDER BY a.resolved_at DESC, a.id DESC LIMIT 1) AS decision ON true`)
+    .whereIn('p.id', [...new Set(alerts.map((alert) => alert.parentId).filter(Boolean))])
+    .where('p.is_recurring', true)
+    .modify((query) => whereAlertableCustomer(query, 'c.'))
+    .whereRaw("decision.resolved_action IS DISTINCT FROM 'cancel_series'")
+    .whereRaw("NOT (decision.resolved_action IS NOT DISTINCT FROM 'let_lapse' AND series.upcoming = 0)")
+    .select('p.id', 'p.customer_id', 'p.recurring_ongoing', 'series.*');
+  const planById = new Map(plans.map((plan) => [String(plan.id), plan]));
+  const soon = etDateString(addETDays(new Date(), 14));
+  return alerts.filter((alert) => {
+    const plan = planById.get(String(alert.parentId));
+    if (!plan || String(plan.customer_id) !== String(alert.customerId)) return false;
+    if (alert.alertType === 'plan_lapsed') return true;
+    const upcoming = Number(plan.upcoming);
+    return plan.completed && upcoming <= (plan.recurring_ongoing ? 0 : 1) && !(upcoming && dateOnly(plan.latest) > soon);
+  });
+}
+
+// The alerts that still apply, as they stand now: narrowed in one read, then checked a few at a time.
+async function currentRecurringAlerts(conn, alerts, knownCols) {
+  if (!alerts.length) return [];
+  const cols = knownCols || await conn('scheduled_services').columnInfo().catch(() => null);
+  if (!cols) {
+    logger.warn('[recurring-alerts] schema lookup failed; skipping recurring alerts');
+    return [];
+  }
+  const worthChecking = await alertsWorthChecking(conn, alerts).catch((e) => {
+    logger.warn(`[recurring-alerts] grouped check failed: ${e.message}`);
+    return alerts;
+  });
+  const current = [];
+  for (let offset = 0; offset < worthChecking.length; offset += 5) {
+    const batch = await Promise.all(worthChecking.slice(offset, offset + 5)
+      .map(alert => refreshRecurringPlanAlert(conn, alert, cols).catch(() => {
+        logger.warn(`[recurring-alerts] revalidation failed for alert ${alert.id}`);
+        return null;
+      })));
+    current.push(...batch.filter(Boolean));
+  }
+  return current;
+}
 
 // GET /api/admin/schedule/recurring-alerts — end-of-plan alerts + upcoming fixed plans ending soon
 router.get('/recurring-anomalies', requireAdmin, async (req, res, next) => {
@@ -30756,20 +30824,7 @@ router.get('/recurring-alerts', requireAdmin, async (req, res, next) => {
       }
     } catch (e) { logger.warn(`[recurring-alerts] derived scan failed: ${e.message}`); }
 
-    const currentAlerts = [];
-    const alertCols = alerts.length ? scheduledCols || await db('scheduled_services').columnInfo().catch(() => {
-      logger.warn('[recurring-alerts] schema lookup failed; skipping recurring alerts');
-      return null;
-    }) : {};
-    for (let offset = 0; alertCols && offset < alerts.length; offset += 5) {
-      const batch = await Promise.all(alerts.slice(offset, offset + 5)
-        .map(alert => refreshRecurringPlanAlert(db, alert, alertCols).catch(() => {
-          logger.warn(`[recurring-alerts] revalidation failed for alert ${alert.id}`);
-          return null;
-        })));
-      currentAlerts.push(...batch.filter(Boolean));
-    }
-
+    const currentAlerts = await currentRecurringAlerts(db, alerts, scheduledCols);
     res.json({ alerts: currentAlerts, total: currentAlerts.length });
   } catch (err) { next(err); }
 });
@@ -31615,6 +31670,32 @@ router.post('/blackout-dates', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// Fixes a closed day's date or reason in place.
+router.put('/blackout-dates/:id([0-9a-fA-F-]{36})', requireAdmin, async (req, res, next) => {
+  try {
+    const date = typeof req.body?.date === 'string' ? req.body.date.trim() : '';
+    const reason = (typeof req.body?.reason === 'string' && req.body.reason.trim().slice(0, 200)) || null;
+    if (!validDateOnly(date)) return res.status(400).json({ error: 'date must be a calendar date (YYYY-MM-DD)' });
+    const { lockClosureState } = require('../services/scheduling/blackout-dates');
+    // The same closure-state lock as a create and a delete.
+    const { before, row } = await db.transaction(async (trx) => {
+      await lockClosureState(trx, { exclusive: true });
+      const existing = await trx('schedule_blackout_dates').where({ id: req.params.id }).first('date');
+      if (!existing) return {};
+      const [saved] = await trx('schedule_blackout_dates').where({ id: req.params.id }).update({ date, reason }).returning(['id', 'reason']);
+      return { before: blackoutDateString(existing.date), row: saved };
+    });
+    if (!row) return res.status(404).json({ error: 'Not found' });
+    await auditScheduleSettings(req, 'scheduling.blackout_dates.update', 'schedule_blackout_date', row.id, { beforeDate: before, date, hasReason: Boolean(reason) });
+    flushEstimateSlotCaches();
+    if (before !== date) await refreshQualityForBlackoutChange([before, date]);
+    res.json({ success: true, blackout: { id: row.id, date, reason: row.reason || null } });
+  } catch (err) {
+    if (err.code === '23505') return res.status(409).json({ error: 'That day is already blocked.' });
+    next(err);
+  }
+});
+
 router.delete('/blackout-dates/:id', requireAdmin, async (req, res, next) => {
   try {
     // A malformed id is not found, like an unknown one: the uuid column
@@ -32028,10 +32109,10 @@ async function lockApprovedVisit(trx, id, approved) {
 }
 
 // The Intelligence Bar's mark_en_route: the Schedule page's own status handler, as registered above, for an office login.
-module.exports.markEnRouteFromBar = function markEnRouteFromBar({ visitId, actor, approved }) {
+module.exports.markEnRouteFromBar = function markEnRouteFromBar({ visitId, actor, approved, approvedSiblingIds }) {
   const { route } = router.stack.find((layer) => layer.route?.path === '/:id/status' && layer.route.methods.put);
   const req = { params: { id: visitId }, body: { status: 'en_route' }, techRole: 'admin', technicianId: actor,
-    ibApprovedVisit: approved, ibTrackerFence: { expectTechnicianId: approved.technician_id } };
+    ibApprovedVisit: approved, ibTrackerFence: { expectTechnicianId: approved.technician_id, onlySiblingIds: approvedSiblingIds } };
   return new Promise((resolve, reject) => {
     const res = {
       statusCode: 200,
@@ -32053,5 +32134,16 @@ module.exports.bookingCreatesWaveGuardCoverage = bookingCreatesWaveGuardCoverage
 // Same handler as PUT /:id/update-details — see updateVisitDetails above.
 module.exports.updateVisitDetails = updateVisitDetails;
 module.exports.assertApprovedRepriceState = assertApprovedRepriceState;
+module.exports.bookingLineIsServerPriced = bookingLineIsServerPriced;
+// The money that save would store for a body, without saving: the edit screen's own preview handler, as registered above.
+module.exports.previewVisitDetails = function previewVisitDetails({ id, body }) {
+  const { route } = router.stack.find((layer) => layer.route?.path === '/:id/update-details/preview' && layer.route.methods.post);
+  return new Promise((resolve, reject) => {
+    const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(json) { resolve({ status: this.statusCode, json }); return this; } };
+    // A refusal the screen shows (a 4xx) is an answer here; anything else is a failure.
+    const refused = (err) => (err?.statusCode < 500 ? resolve({ status: err.statusCode, json: { error: err.message, code: err.code } }) : reject(err));
+    primePercentDiscountExclusions().catch(() => {}).then(() => route.stack.at(-1).handle({ params: { id }, body, techRole: 'admin' }, res, refused)).catch(reject);
+  });
+};
 module.exports.lockStopIfPriceOrReprice = lockStopIfPriceOrReprice;
 module.exports.formatUnfinishedPriorVisitRow = formatUnfinishedPriorVisitRow;

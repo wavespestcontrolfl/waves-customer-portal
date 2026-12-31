@@ -16,7 +16,7 @@ const state = { rows: [], activity: [], failNextUpdate: false };
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/google-business', () => mockGbp);
-jest.mock('../services/social-content-studio', () => ({ publishWithReviewLivenessLock: (...a) => mockLock(...a) }));
+jest.mock('../services/review-publish-lock', () => ({ publishWithReviewLivenessLock: (...a) => mockLock(...a) }));
 const mockNotify = jest.fn(async () => ({}));
 jest.mock('../services/notification-service', () => ({ notifyAdmin: (...a) => mockNotify(...a), safeErrorSummary: (e) => (e && (e.code || e.name)) || 'error' }));
 const mockAccountFacts = jest.fn(async () => null);

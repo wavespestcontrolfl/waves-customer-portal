@@ -33,6 +33,7 @@ router.use(adminAuthenticate, requireTechOrAdmin);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ASSET_TAG_MAX = 50;
 const LOCATION_MAX = 100;
+const PLATE_MAX = 20;
 
 // undefined = the body did not carry the key (leave the column alone);
 // null or blank = clear it.
@@ -101,13 +102,14 @@ async function custodyFields(body, { selfId = null } = {}) {
   const checks = [
     ['asset_tag', optionalText(body.asset_tag, ASSET_TAG_MAX)],
     ['location', optionalText(body.location, LOCATION_MAX)],
+    ['license_plate', optionalText(body.license_plate, PLATE_MAX)],
     ['condition_rating', conditionValue(body.condition_rating)],
     ['current_miles', milesValue(body.current_miles)],
     ['kit_key', kitKeyValue(body.kit_key)],
     ['assigned_vehicle_id', await vehicleTarget(body, selfId)],
   ];
   for (const [key, result] of checks) {
-    if (result.error) return { error: key === 'asset_tag' || key === 'location' ? `${key} ${result.error}` : result.error };
+    if (result.error) return { error: ['asset_tag', 'location', 'license_plate'].includes(key) ? `${key} ${result.error}` : result.error };
     if (!result.skip) values[key] = result.value;
   }
   // Recategorizing a row as a vehicle drops any truck it rode on.
@@ -427,6 +429,19 @@ router.put('/equipment/:id', requireAdmin, async (req, res, next) => {
     res.json({ equipment: record });
   } catch (err) {
     if (isAssetTagConflict(err)) return res.status(409).json({ error: 'That asset tag is already on another item' });
+    next(err);
+  }
+});
+
+// DELETE /equipment/:id — an item added by mistake; one with saved records is refused (services/equipment-delete.js).
+router.delete('/equipment/:id([0-9a-fA-F-]{36})', requireAdmin, async (req, res, next) => {
+  try {
+    const refusal = await db.transaction((trx) => require('../services/equipment-delete').deleteEquipment(trx, { id: req.params.id, actorId: req.technicianId }));
+    if (refusal) return res.status(refusal.status).json({ error: refusal.error });
+    res.json({ deleted: true });
+  } catch (err) {
+    // A record table added later that blocks the delete itself.
+    if (err.code === '23503') return res.status(409).json({ error: 'Other saved records use this item, so it was not deleted.' });
     next(err);
   }
 });

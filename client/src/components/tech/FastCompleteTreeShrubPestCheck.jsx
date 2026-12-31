@@ -5,18 +5,19 @@
 // context carries `pestCheck` (gate on). Unanswered is allowed and never
 // blocks Complete. The one block: Yes with armored scale and no soft scale or
 // whitefly, while Merit is on the visit. Rules live in lib/tree-shrub-pest-check.js.
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { Button } from '../ui';
 import { Chip, ChoiceSection, toggleInSet } from './FastCompleteParts';
 import { INSECT_TYPES, LIFE_STAGES, evaluatePestCheck, pestCheckPayload } from '../../lib/tree-shrub-pest-check';
+import { useDraftState } from '../../hooks/useSheetDraft';
 
 // state: { enabled, found, types, evaluation, payload, setFound, toggleType }.
 // `types` is the lib's list of { key, label }; the server's list wins when it sends one.
 export function usePestCheck({ context, rows }) {
   const enabled = !!context && typeof context === 'object';
-  const [found, setFoundState] = useState(null);
-  const [picked, setPicked] = useState(() => new Set());
-  const [lifeStage, setLifeStage] = useState('');
+  const [found, setFoundState] = useDraftState('insectsFound', null);
+  const [picked, setPicked] = useDraftState('insects', () => new Set());
+  const [lifeStage, setLifeStage] = useDraftState('insectStage', '');
   const types = useMemo(() => {
     const sent = Array.isArray(context?.insectTypes) ? context.insectTypes : [];
     const known = new Map(INSECT_TYPES.map((type) => [type.key, type]));
@@ -66,7 +67,7 @@ export function PestCheckSection({ state, locked, onRemoveBlocked }) {
         <>
           <p className="tech-visit-muted tech-visit-status--warn" role="alert">{evaluation.blockMessage}</p>
           {evaluation.blockedRows.length > 0 && evaluation.blockedLabel && (
-            <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={() => onRemoveBlocked(evaluation.blockedRows)}>
+            <Button type="button" variant="primary" className="tech-visit-action tech-visit-primary tech-visit-wide" disabled={locked} onClick={() => onRemoveBlocked(evaluation.blockedRows)}>
               Remove {evaluation.blockedLabel} from this visit
             </Button>
           )}

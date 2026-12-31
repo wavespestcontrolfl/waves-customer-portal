@@ -14,7 +14,7 @@ describe('describeAutopaySetupLinkResult — delivery channels', () => {
   it('maps every email skip reason to an actionable line', () => {
     expect(describeAutopaySetupLinkResult({ action: 'skipped', reason: 'no_customer_email' })).toEqual({ tone: 'bad', text: 'No email address on file for this customer' });
     expect(describeAutopaySetupLinkResult({ action: 'skipped', reason: 'email_opted_out' }).tone).toBe('muted');
-    expect(describeAutopaySetupLinkResult({ action: 'skipped', reason: 'email_prefs_check_uncertain' })).toEqual({ tone: 'bad', text: expect.stringMatching(/try again/) });
+    expect(describeAutopaySetupLinkResult({ action: 'skipped', reason: 'email_prefs_check_uncertain' })).toEqual({ tone: 'bad', text: expect.stringMatching(/try again/i) });
     expect(describeAutopaySetupLinkResult({ action: 'skipped', reason: 'email_template_inactive' }).text).toMatch(/Auto Pay setup email is inactive/);
     expect(describeAutopaySetupLinkResult({ action: 'skipped', reason: 'send_outcome_uncertain' }).text).toMatch(/uncertain/);
   });
@@ -46,7 +46,7 @@ describe('closed visit — no send button, a line that says why', () => {
     // A link texted before the tech left is closed too: never "awaiting customer".
     expect(describeCardRequestState({ ...onSite, cardLinkSentAt: '2026-11-11T13:00:00Z' }))
       .toEqual(describeCardRequestState(onSite));
-    expect(describeCardRequestState({ ...live, cardLinkSentAt: '2026-11-11T13:00:00Z' }).text).toBe('Secure card link sent — awaiting customer');
+    expect(describeCardRequestState({ ...live, cardLinkSentAt: '2026-11-11T13:00:00Z' }).text).toBe('Secure card link sent, awaiting customer');
   });
 
   it('gives the closed line when a tap races the status change', () => {

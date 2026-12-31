@@ -25,7 +25,7 @@ const DAY = 24 * 60 * 60 * 1000;
 maybeDescribe('alert relevance re-arm (live Postgres)', () => {
   let db;
   let relevance;
-  const made = { notifications: [], sms_log: [], call_log: [], emails: [], scheduled_services: [], invoices: [], estimates: [], leads: [], customers: [] };
+  const made = { notifications: [], message_drafts: [], sms_log: [], call_log: [], emails: [], scheduled_services: [], invoices: [], estimates: [], leads: [], customers: [] };
 
   beforeAll(() => {
     db = require('../models/db');
@@ -33,7 +33,7 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
   });
   afterAll(async () => {
     if (made.notifications.length) await db('audit_log').where({ resource_type: 'notification' }).whereIn('resource_id', made.notifications).del();
-    for (const table of ['notifications', 'sms_log', 'call_log', 'emails', 'scheduled_services', 'invoices', 'leads', 'estimates', 'customers']) {
+    for (const table of ['notifications', 'message_drafts', 'sms_log', 'call_log', 'emails', 'scheduled_services', 'invoices', 'leads', 'estimates', 'customers']) {
       if (made[table].length) await db(table).whereIn('id', made[table]).del();
     }
     await db.destroy();
@@ -71,6 +71,43 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
     const token = (await db('notifications').where({ id: movedOn.id }).first(db.raw('done_at::text AS t'))).t;
     expect(await NotificationService.reopenAdminDone(movedOn.id, { expectedDoneAt: token })).toBe('not_reopenable');
     expect((await get(stillStale.id)).done_by).toBe(person);
+  });
+
+  test('a customer who left: bells about selling to them close; money, messages and bells from after they left stay; coming back puts them back', async () => {
+    const now = new Date();
+    const at = (hours) => new Date(now.getTime() - hours * 60 * 60 * 1000);
+    const customer = await insert('customers', { first_name: 'Leaver', phone: '+15555557010', pipeline_stage: 'churned', active: false, churned_at: etDateString(at(2)), pipeline_stage_changed_at: at(2) });
+    const lead = await insert('leads', { first_name: 'Leaver', phone: '+15555557010', status: 'new', customer_id: customer.id });
+    const leadBell = (created_at) => bell({ category: 'new_lead', link: `/admin/leads?lead=${lead.id}`, created_at, metadata: { triggerKey: 'new_lead', payload: { leadId: lead.id } } });
+    const quoteAsk = await bell({ category: 'alert', created_at: at(5), metadata: { dedupeKey: `portal-chat-escalation:${customer.id}`, topic: 'add_service', customerId: customer.id } });
+    const [before, after] = [await leadBell(at(5)), await leadBell(at(1))];
+    // A quote call's bell names only its call; two possible customers settle nothing.
+    const other = await insert('customers', { first_name: 'Stayer', phone: '+15555557011', pipeline_stage: 'active_customer' });
+    const quoteCall = async (sid, alsoLeadOf) => {
+      await insert('call_log', { direction: 'inbound', from_phone: '+15555557010', to_phone: '+15555550100', customer_id: customer.id, status: 'completed', twilio_call_sid: sid, created_at: at(6) });
+      if (alsoLeadOf) await insert('leads', { first_name: 'Fixture', phone: '+15555557011', status: 'new', customer_id: alsoLeadOf.id, twilio_call_sid: sid });
+      return bell({ category: 'lead', created_at: at(5), link: '/admin/leads', metadata: { callSid: sid, estimator_engine: true, quote_promised: true, lane: 'residential', promise: true } });
+    };
+    const owedQuote = await quoteCall(`CALEFT${Date.now()}a`);
+    const twoCustomers = await quoteCall(`CALEFT${Date.now()}b`, other);
+    const draft = await insert('message_drafts', { status: 'pending', intent: 'estimate_clarify', draft_response: 'Fixture', flags: JSON.stringify({ lead_id: lead.id }) });
+    const clarify = await bell({ category: 'lead', created_at: at(5), link: `/admin/leads?lead=${lead.id}`, metadata: { dedupeKey: `estimate-clarify:${draft.id}`, estimate_clarify: true, draftId: draft.id } });
+    const kept = [
+      twoCustomers, clarify,
+      await bell({ category: 'customer', created_at: at(5), metadata: { dedupeKey: `call-complaint:${customer.id}`, customerId: customer.id } }),
+      await bell({ category: 'billing', created_at: at(5), metadata: { dedupeKey: `invoice-overdue:${customer.id}`, customerId: customer.id } }),
+      await bell({ category: 'inbound_sms', created_at: at(5), metadata: { triggerKey: 'sms_reply', customerId: customer.id } }),
+      after,
+    ];
+    await relevance.runAdminAlertRelevanceSweep({ now });
+    expect(await get(before.id)).toMatchObject({ done_by: 'relevance', resolution: 'The customer left' });
+    expect(await get(quoteAsk.id)).toMatchObject({ resolution: 'The customer left' });
+    expect(await get(owedQuote.id)).toMatchObject({ resolution: 'The customer left' });
+    for (const row of kept) expect((await get(row.id)).done_at).toBeNull();
+
+    await db('customers').where({ id: customer.id }).update({ pipeline_stage: 'active_customer', active: true });
+    await relevance.runAdminAlertRelevanceSweep({ now: new Date() });
+    expect((await get(before.id)).done_at).toBeNull();
   });
 
   test('puts back what it retired in the window once the subject is relevant again (keeping a person\'s read); older retirements, and a person\'s own reopen, are final', async () => {
@@ -158,6 +195,22 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
     expect(retired.read_at).toBeInstanceOf(Date);
     expect(retired.done_at).toBeInstanceOf(Date);
     expect(retired.metadata.retired).toMatchObject({ by: 'alert-relevance', reason: 'A visit was booked' });
+  });
+
+  test('a "called back, we still owe" bell closes when En route is pressed after it that day, for that customer only (owner 2026-12-27)', async () => {
+    // Noon Eastern yesterday, so "the same day" never crosses midnight.
+    const bellAt = new Date(`${etDateString(new Date(Date.now() - DAY))}T17:00:00Z`);
+    const mins = (m) => new Date(bellAt.getTime() + m * 60 * 1000);
+    const cases = { after: [mins(5), 'relevance'], before: [mins(-5), null], nextDay: [mins(24 * 60), null] };
+    const rows = {};
+    for (const [i, [name, [enRouteAt]]] of Object.entries(cases).entries()) {
+      const phone = `+1555555710${i}`;
+      const customer = await insert('customers', { first_name: name, phone });
+      await insert('scheduled_services', { customer_id: customer.id, scheduled_date: etDateString(enRouteAt), service_type: 'General Pest Control', status: 'confirmed', created_at: mins(-DAY / 60000), en_route_at: enRouteAt });
+      rows[name] = await bell({ category: 'missed_call', created_at: bellAt, metadata: { triggerKey: 'promise_chaser', dedupeKey: `promise_chaser:${name}:0:x`, payload: { customerId: customer.id, phone } } });
+    }
+    await relevance.runAdminAlertRelevanceSweep({ now: new Date() });
+    for (const [name, [, doneBy]] of Object.entries(cases)) expect([name, (await get(rows[name].id)).done_by]).toEqual([name, doneBy]);
   });
 
   test('an add-a-service portal chat bell closes on a real handoff to its customer after the bell, never on sent_at alone, an earlier delivery or another customer\'s estimate (owner 2026-10-03)', async () => {
@@ -278,6 +331,61 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
     expect([closedByVisit.done_by, closedByVisit.resolution]).toEqual(['relevance', 'A visit was booked']);
   });
 
+  // Alert audit 2026-12-30: three kinds nothing ever closed.
+  test('closes a quote bell kept in the Activity list, the accept that asked for nothing, and a reschedule-page alert; each waits for its own proof', async () => {
+    const now = new Date();
+    const at = (hours) => new Date(now.getTime() - hours * 60 * 60 * 1000);
+    const tag = Math.random().toString(36).slice(2, 10);
+    const delivered = JSON.stringify({ deliveryState: { firstDeliveredAt: at(40).toISOString(), lastDeliveredAt: at(40).toISOString() } });
+    const day = etDateString(new Date(now.getTime() + 3 * DAY));
+    const sweep = async (...rows) => { await relevance.runAdminAlertRelevanceSweep({ now }); return Promise.all(rows.map(async (row) => (await get(row.id)).resolution)); };
+
+    const customer = await insert('customers', { first_name: 'Clearing', phone: '+15555557031' });
+    const callBell = async (sid, extra) => {
+      await insert('call_log', { direction: 'inbound', from_phone: customer.phone, to_phone: '+15555550100', customer_id: customer.id, status: 'completed', twilio_call_sid: sid, created_at: at(48) });
+      return bell({ category: 'lead', created_at: at(47), link: '/admin/leads', metadata: { callSid: sid, estimator_engine: true, quote_promised: true, feed: 'activity', ...extra } });
+    };
+    const quote = await callBell(`CACLR${tag}`, {});
+    // Another class in the Activity list is still left alone.
+    const otherActivity = await bell({ category: 'alert', created_at: at(47), metadata: { feed: 'activity', dedupeKey: `portal-chat-escalation:${customer.id}`, topic: 'add_service', customerId: customer.id } });
+    expect(await sweep(quote, otherActivity)).toEqual([null, null]);
+    await insert('estimates', { status: 'sent', customer_id: customer.id, sent_at: at(40), estimate_data: delivered });
+    expect(await sweep(quote, otherActivity)).toEqual(['Estimate was sent', null]);
+
+    const mover = await insert('customers', { first_name: 'Mover', phone: '+15555557032' });
+    const visit = (status) => insert('scheduled_services', { customer_id: mover.id, scheduled_date: day, service_type: 'Lawn Care', status, created_at: at(90) });
+    const pageBell = (kind, visitId) => bell({ category: 'ops_digest', created_at: at(20), metadata: { ownerAlert: kind, dedupeKey: `owner-alert:${kind}:${visitId}`, subject: { type: 'visit', id: visitId }, customerId: mover.id } });
+    const [cancelled, moved, waiting] = [await visit('confirmed'), await visit('confirmed'), await visit('confirmed')];
+    const skipped = await pageBell('reschedule-request', (await visit('skipped')).id);
+    const bells = [skipped, await pageBell('reschedule-request', cancelled.id), await pageBell('reschedule-left', moved.id), await pageBell('reschedule-request', waiting.id)];
+    const before = etDateString(new Date(now.getTime() + 2 * DAY));
+    const move = (id, initiated_by, original_date = before, notes = null) => db('reschedule_log').insert({ scheduled_service_id: id, customer_id: mover.id, original_date, new_date: day, initiated_by, notes, created_at: at(10) });
+    // The overnight planner's move answers nobody, and a new technician on the same slot is no move.
+    await move(waiting.id, 'auto_dispatch');
+    await move(waiting.id, 'admin', day);
+    // Nor is a rain-out's placeholder day while the customer picks one.
+    await move(waiting.id, 'admin', before, 'customer_pick');
+    try {
+      expect(await sweep(...bells)).toEqual([null, null, null, null]);
+      await db('scheduled_services').where({ id: cancelled.id }).update({ status: 'cancelled' });
+      await move(moved.id, 'sms_offer_ai');
+      expect(await sweep(...bells)).toEqual([null, 'Visit is cancelled', 'Visit was moved', null]);
+    } finally {
+      await db('reschedule_log').whereIn('scheduled_service_id', [cancelled.id, moved.id, waiting.id]).del();
+    }
+
+    const accepter = await insert('customers', { first_name: 'Accepter', phone: '+15555557033' });
+    const estimate = await insert('estimates', { status: 'accepted', customer_id: accepter.id, accepted_at: at(48), sent_at: at(60) });
+    const accepted = (created_at) => bell({ category: 'estimate', created_at, metadata: { triggerKey: 'estimate_accepted', doneWhen: 'already_done', estimateId: estimate.id, customerId: accepter.id } });
+    const [old, today] = [await accepted(at(47)), await accepted(at(12))];
+    expect(await sweep(old, today)).toEqual([null, null]);
+    await insert('scheduled_services', { customer_id: accepter.id, source_estimate_id: estimate.id, scheduled_date: day, service_type: 'General Pest Control', status: 'confirmed', created_at: at(46) });
+    expect(await sweep(old, today)).toEqual(['Nothing is left to schedule', null]);
+    // The customer leaving does not cut the day short: an overnight accept still gets its 8 AM banner.
+    await db('customers').where({ id: accepter.id }).update({ active: false, pipeline_stage: 'churned' });
+    expect(await sweep(today)).toEqual([null]);
+  });
+
   test('an estimator call bell with no call customer and no lead of its own follows the lead the call is stamped with (metadata lead_id or relay_lead_id) or that carries the call\'s sid; a deleted one leaves it open', async () => {
     const now = new Date();
     const hour = 60 * 60 * 1000;
@@ -367,6 +475,145 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       expect([closed.done_by, closed.resolution]).toEqual(['relevance', 'Answered by text']);
       expect(closed.read_at).toBeInstanceOf(Date);
       expect(closed.metadata.retired).toMatchObject({ by: 'alert-relevance', reason: 'Answered by text' });
+    });
+
+    test('a text whose every request has its own follow-up alert is closed; one with a second question stays', async () => {
+      const t0 = mins(new Date(), -180);
+      const asked = async (phone, { earlier = null, second = false, reply = null, before = 'Your visit is tomorrow, between 1:00 PM and 3:00 PM.', otherLine = null } = {}) => {
+        const customer = await customerWith(phone);
+        await staffText(customer, phone, mins(t0, -45), { message_body: before, message_type: 'appointment_reminder', metadata: null });
+        if (earlier) await insert('sms_log', { direction: 'inbound', from_phone: phone, to_phone: BIZ, customer_id: customer.id, message_body: earlier,
+          message_type: 'customer_reply', status: 'received', twilio_sid: sid('SMI'), created_at: mins(t0, -30) });
+        if (otherLine) await staffText(customer, phone, mins(t0, otherLine), { from_phone: '+15555559001', message_body: 'Your visit is tomorrow.' });
+        if (reply) await staffText(customer, phone, mins(t0, -20), { status: reply });
+        const { messageSid, row } = await text({ customer, phone, at: t0, body: 'Hey can we schedule the visit' });
+        const source = await db('sms_log').where({ twilio_sid: messageSid }).first('id');
+        const ask = async (key) => (await db('call_commitments').insert({ sms_log_id: source.id, commitment_key: `waves:${key}:test`, party: 'waves', kind: 'other', status: 'open',
+          description: key, due_at: mins(t0, 60), sms_context: JSON.stringify({ basis: 'request', customer_id: customer.id }) }).returning('id'))[0];
+        const first = await ask('schedule');
+        const bill = second && await ask('bill');
+        return { row, first, bill };
+      };
+      const followUp = (promise) => bell({ category: 'schedule', metadata: { triggerKey: 'sms_operational_followup', commitment_ids: [promise.id] } });
+      const plain = await asked('+15555558031', { earlier: 'Ok' });
+      const older = await asked('+15555558032', { earlier: 'Is my bill right?' });
+      const failed = await asked('+15555558034', { earlier: 'Is my bill right?', reply: 'undelivered' });
+      const answered = await asked('+15555558035', { earlier: 'Is my bill right?', reply: 'delivered' });
+      const timeYes = await asked('+15555558036', { earlier: 'Ok', before: 'Does Friday at 9 work?' });
+      const askedElsewhere = await asked('+15555558039', { earlier: 'Ok', before: 'Does Friday at 9 work?', otherLine: -35 });
+      const answeredElsewhere = await asked('+15555558040', { earlier: 'Is my bill right?', otherLine: -20 });
+      const two = await asked('+15555558033', { second: true });
+      const partly = await asked('+15555558037', { second: true });
+      const settled = await asked('+15555558038');
+      await db('call_commitments').whereIn('id', [partly.bill.id, settled.first.id]).update({ status: 'fulfilled' });
+      await sweep();
+      expect((await get(plain.row.id)).done_at).toBeNull(); // nothing has rung for the request yet
+      const [own] = [await followUp(plain.first), await followUp(older.first), await followUp(two.first), await followUp(failed.first), await followUp(answered.first), await followUp(timeYes.first), await followUp(partly.first), await followUp(askedElsewhere.first), await followUp(answeredElsewhere.first)];
+      await sweep();
+      expect(await get(plain.row.id)).toMatchObject({ done_by: 'relevance', resolution: 'Its follow-up has its own alert' });
+      expect((await get(own.id)).done_at).toBeNull();
+      expect((await get(older.row.id)).done_at).toBeNull();
+      expect((await get(two.row.id)).done_at).toBeNull();
+      expect((await get(partly.row.id)).resolution).toBe('Its follow-up has its own alert'); // the bill part is settled and off the list
+      expect((await get(settled.row.id)).resolution).not.toBe('Its follow-up has its own alert'); // no follow-up ever rang
+      expect((await get(failed.row.id)).done_at).toBeNull(); // our answer to the bill question never reached them
+      expect((await get(timeYes.row.id)).done_at).toBeNull(); // their yes to a time still wants booking
+      for (const { row } of [askedElsewhere, answeredElsewhere]) expect((await get(row.id)).done_at).toBeNull(); // our text went out on another line
+      expect((await get(answered.row.id)).done_at).not.toBeNull();
+      // A person puts one back: the follow-up that closed it does not close it again.
+      const { token } = await db('notifications').where({ id: answered.row.id }).first(db.raw('done_at::text as token'));
+      await require('../services/notification-service').reopenAdminDone(answered.row.id, { expectedDoneAt: token });
+      expect((await get(answered.row.id)).done_at).toBeNull();
+      await sweep();
+      expect((await get(answered.row.id)).done_at).toBeNull();
+      // Handled there: the text's alert does not come back.
+      await db('notifications').where({ id: own.id }).update({ done_at: new Date(), done_by: 'claude' });
+      await sweep();
+      expect((await get(plain.row.id)).done_at).not.toBeNull();
+    });
+
+    test('our text only promised to take them off the schedule: the alert stays until the calendar shows it (owner 2026-12-27)', async () => {
+      const t0 = mins(new Date(), -120);
+      const customer = await customerWith('+15555558002');
+      const { row } = await text({ customer, phone: customer.phone, at: t0, body: 'Please skip tomorrow.' });
+      const sent = await staffText(customer, customer.phone, mins(t0, 5), { message_body: "No problem, I'll pull you off the schedule for tomorrow.", operational_analysis: JSON.stringify({ version: 'test' }) });
+      const [promise] = await db('call_commitments').insert({ sms_log_id: sent.id, commitment_key: 'waves:other:test', party: 'waves', kind: 'other', status: 'open',
+        description: 'pull you off the schedule for tomorrow', due_at: mins(new Date(), 60),
+        sms_context: JSON.stringify({ basis: 'promise', customer_id: customer.id, calendar: { type: 'remove', day: '2026-12-28' } }) }).returning('id'); // goes with its text
+      await sweep();
+      expect((await get(row.id)).done_at).toBeNull();
+      await db('call_commitments').where({ id: promise.id }).update({ status: 'fulfilled' });
+      await sweep();
+      expect(await get(row.id)).toMatchObject({ done_by: 'relevance', resolution: 'Answered by text' });
+    });
+
+    test('their "See you then!" after our promise does not close the alert before the calendar shows it (owner 2026-12-27)', async () => {
+      const t0 = mins(new Date(), -60);
+      const customer = await customerWith('+15555558077');
+      const sent = await staffText(customer, customer.phone, t0, { message_body: "We'll be there at 9 a.m.", operational_analysis: JSON.stringify({ version: 'test' }) });
+      const [promise] = await db('call_commitments').insert({ sms_log_id: sent.id, commitment_key: 'waves:other:test', party: 'waves', kind: 'other', status: 'open',
+        description: 'be there at 9 a.m.', due_at: mins(t0, 120),
+        sms_context: JSON.stringify({ basis: 'promise', customer_id: customer.id, calendar: { type: 'visit', day: '2026-12-28' } }) }).returning('id');
+      const { row } = await text({ customer, phone: customer.phone, at: mins(t0, 5), body: "We'll see you then!" });
+      await sweep();
+      expect((await get(row.id)).done_at).toBeNull();
+      await db('call_commitments').where({ id: promise.id }).update({ status: 'fulfilled' });
+      await sweep();
+      expect(await get(row.id)).toMatchObject({ done_by: 'relevance' });
+    });
+
+    test('one alert per call: the next step closes once a lead alert for that call, or the same customer\'s next call, has one (owner 2026-12-27)', async () => {
+      const t0 = mins(new Date(), -120);
+      const customer = await customerWith('+15555558002');
+      const step = async (at) => {
+        const callSid = sid('CAN');
+        const call = await insert('call_log', { direction: 'inbound', from_phone: customer.phone, to_phone: BIZ, status: 'completed', twilio_call_sid: callSid, customer_id: customer.id, created_at: at });
+        return { call, row: await bell({ category: 'live_call_next_step', created_at: mins(at, 5), metadata: { dedupeKey: `live-call-next-step:${callSid}`, callSid, customerId: customer.id } }) };
+      };
+      const first = await step(t0);
+      const later = await step(mins(t0, 90));
+      await sweep();
+      expect([(await get(first.row.id)).done_at, (await get(later.row.id)).done_at]).toEqual([null, null]); // over an hour apart
+      const second = await step(mins(t0, 30));
+      await sweep();
+      expect(await get(first.row.id)).toMatchObject({ done_by: 'relevance', resolution: 'Covered by a newer alert for this customer' });
+      expect((await get(later.row.id)).done_at).toBeNull();
+      // Neither the activity log nor an FYI asks anybody for anything.
+      await bell({ category: 'lead', created_at: mins(t0, 98), metadata: { feed: 'activity', payload: { callLogId: later.call.id } } });
+      await bell({ category: 'new_lead', created_at: mins(t0, 99), metadata: { severity: 'fyi', payload: { callLogId: later.call.id } } });
+      await sweep();
+      expect((await get(later.row.id)).done_at).toBeNull();
+      await bell({ category: 'voicemail_callback', created_at: mins(t0, 100), metadata: { callLogId: later.call.id } });
+      await sweep();
+      expect((await get(later.row.id)).resolution).toBe('Covered by a newer alert for this customer');
+      expect(second.row.id).toBeTruthy();
+    });
+
+    test('a promised quote: an older link accepted since, or a resend held back, is not it; a real delivery is (owner 2026-12-27)', async () => {
+      const t0 = mins(new Date(), -120);
+      const customer = await customerWith('+15555558078');
+      const { row } = await text({ customer, phone: customer.phone, at: t0, body: 'Can you send me a lawn quote?' });
+      const sent = await staffText(customer, customer.phone, mins(t0, 5), { message_body: "I'll send that quote over.", operational_analysis: JSON.stringify({ version: 'test' }) });
+      await db('call_commitments').insert({ sms_log_id: sent.id, commitment_key: 'waves:send_estimate:test', party: 'waves', kind: 'send_estimate', status: 'open',
+        description: 'send the quote', sms_context: JSON.stringify({ basis: 'promise', customer_id: customer.id }) });
+      const stamp = (at) => JSON.stringify({ deliveryState: { firstDeliveredAt: mins(t0, -600).toISOString(), lastDeliveredAt: at.toISOString() } });
+      const quote = await insert('estimates', { status: 'accepted', customer_id: customer.id, sent_at: mins(t0, 20), accepted_at: mins(t0, 30), estimate_data: stamp(mins(t0, -600)) });
+      await sweep();
+      expect((await get(row.id)).done_at).toBeNull();
+      await db('estimates').where({ id: quote.id }).update({ estimate_data: stamp(mins(t0, 40)) });
+      await sweep();
+      expect(await get(row.id)).toMatchObject({ done_by: 'relevance' });
+    });
+
+    test('a live-call upset alert closes when the call ends (owner 2026-12-27)', async () => {
+      const callSid = sid('CAU');
+      const call = await insert('call_log', { direction: 'inbound', from_phone: '+15555558002', to_phone: BIZ, status: 'in-progress', twilio_call_sid: callSid });
+      const row = await bell({ category: 'live_call_upset', metadata: { dedupeKey: `live-call-upset:${callSid}` } });
+      await sweep();
+      expect((await get(row.id)).done_at).toBeNull();
+      await db('call_log').where({ id: call.id }).update({ status: 'completed' });
+      await sweep();
+      expect(await get(row.id)).toMatchObject({ done_by: 'relevance', resolution: 'The call ended' });
     });
 
     test('Undo on a text somebody answered: the same answer never closes it again, the next one does (owner 2026-12-24)', async () => {
@@ -567,7 +814,7 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
         source: 'collections_voice', twilio_call_sid: sid('CAO'), created_at: mins(t0, 22), duration_seconds: 120, metadata: JSON.stringify({ bridged_at: mins(t0, 22).toISOString() }) });
       // An automated text is not a person's.
       await staffText(cases.automated.customer, cases.automated.phone, mins(t0, 20), { message_type: 'missed_call_followup', metadata: JSON.stringify({}) });
-      // The promise chaser shares the category and is not this class's: untouched.
+      // A promise-chaser bell closes on the same contact, judged from the bell's own time (owner 2026-12-27).
       const chaser = await bell({ category: 'missed_call', created_at: mins(t0, 3), metadata: { triggerKey: 'promise_chaser', dedupeKey: 'promise_chaser:x:y', payload: { phone: cases.callBack.phone } } });
 
       await sweep();
@@ -580,7 +827,7 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       expect(await reason('unknown')).toEqual(['relevance', 'Answered by text']);
       expect(await reason('voicemail')).toEqual(['relevance', 'Answered by text']);
       for (const open of ['earlier', 'unspoken', 'automated']) expect(await reason(open)).toBeNull();
-      expect((await get(chaser.id)).done_at).toBeNull();
+      expect((await get(chaser.id)).resolution).toBe('A person called back');
     });
 
     // GATE_CALL_HOLD: the star-key hold sent the caller to voicemail (call-hold.js raiseVoicemailAlert). The held call was
@@ -980,11 +1227,21 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       await visitFor(await customerWith('+15555558190'), mins(vmAt, 30));
       const sharedPhone = await mk(null);
       await visitFor(await customerWith(sharedPhone.phone), mins(vmAt, 30));
-      const stays = [nextDay, beforeCall, cancelled, noShow, noVisit, overMidnight, other, sharedPhone];
+      // En route pressed after the voicemail closes it too; pressed before it, or on a visit then cancelled, does not (owner 2026-12-27).
+      const enRoute = async (at, status) => {
+        const made = await mk(null);
+        await visitFor(made.customer, null, status);
+        await db('scheduled_services').where({ customer_id: made.customer.id }).update({ en_route_at: at });
+        return made;
+      };
+      const onTheWay = await enRoute(mins(vmAt, 10), 'confirmed');
+      const alreadyOnTheWay = await enRoute(mins(vmAt, -10), 'confirmed');
+      const calledOff = await enRoute(mins(vmAt, 10), 'cancelled');
+      const stays = [alreadyOnTheWay, calledOff, nextDay, beforeCall, cancelled, noShow, noVisit, overMidnight, other, sharedPhone];
 
       // Closes the one, with the wording.
       await sweep();
-      expect(await get(sameDay.row.id)).toMatchObject({ done_by: 'relevance', resolution: WENT_AHEAD });
+      for (const c of [sameDay, onTheWay]) expect(await get(c.row.id)).toMatchObject({ done_by: 'relevance', resolution: WENT_AHEAD });
       for (const c of stays) expect((await get(c.row.id)).done_at).toBeNull();
       // The visit stops holding (it is cancelled): the re-arm pass puts the bell back, unread.
       await db('scheduled_services').where({ customer_id: sameDay.customer.id }).update({ status: 'cancelled' });

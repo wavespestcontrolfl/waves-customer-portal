@@ -30,7 +30,8 @@ const { getBlackoutDates } = require('./scheduling/blackout-dates');
 const { datesMoveSeries } = require('./lawn-rounds');
 const { DAY_OPEN, DAY_CLOSE } = require('./auto-dispatch/candidate-slots');
 const { loadTechStartPoints, homeFromMap } = require('./scheduling/tech-start-point');
-const { chainDriveMinutes } = require('./auto-dispatch/route-model');
+const { loadDayStopPoints, stopPoint } = require('./scheduling/day-stop-points');
+const { addedDriveAtStart } = require('./auto-dispatch/route-model');
 const { resolveDryHours } = require('./auto-dispatch/dry-time');
 const { shiftBlockMinutes } = require('./scheduling/window-rules');
 const mowingDays = require('./auto-dispatch/mowing-days');
@@ -39,7 +40,6 @@ const {
   applyAssignable, assertAssignableTechnician, isOffDay, loadTechShifts, absentTechDays, shiftBounds,
 } = require('./technician-eligibility');
 const { capabilitiesForServices, assertCapabilitiesActive } = require('./technician-capabilities');
-const { NOT_A_ROUTE_STOP_STATUSES } = require('./stops-ahead');
 const { loadActiveOutdoorHolds, saveOutdoorHold } = require('./scheduling/rain-outdoor-hold');
 const { techScopedConfirmActive } = require('./scheduling/occupancy');
 const { buildRescheduleLink } = require('./reschedule-link');
@@ -147,20 +147,6 @@ async function defaultLoadStopById(conn, serviceId) {
     .whereNull('c.deleted_at')
     .select(...STOP_SELECT_COLS)
     .first();
-}
-
-function stopPoint(row) {
-  const pairs = [
-    [row.lat, row.lng],
-    [row.property_latitude, row.property_longitude],
-    [row.customer_latitude, row.customer_longitude],
-  ];
-  for (const [la, ln] of pairs) {
-    const lat = Number(la);
-    const lng = Number(ln);
-    if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) return { lat, lng };
-  }
-  return null;
 }
 
 function memberEndMin(member, fallbackStartMin) {
@@ -289,12 +275,7 @@ function addedDriveMinutesForSlot(stop, techId, candDate, startMin, { occupancyC
       pushStop({ id: t.id, visitId: t.visitId || null, startMin: t.start, point: t.point });
     }
   }
-  dayStops.sort((a, b) => a.startMin - b.startMin);
-  const baseDrive = chainDriveMinutes(dayStops.map((s) => s.point), origin);
-  const withNew = [...dayStops, { id: stop.anchor.id, startMin, point: stop.point }]
-    .sort((a, b) => a.startMin - b.startMin);
-  const newDrive = chainDriveMinutes(withNew.map((s) => s.point), origin);
-  return Math.max(0, Math.round(newDrive - baseDrive));
+  return addedDriveAtStart(dayStops, { startMin, point: stop.point }, origin);
 }
 
 function groupedOriginBlockedOnDate(stop, tech, candDate, ctx) {
@@ -581,21 +562,6 @@ async function defaultLoadTechBlockedCategories(conn, technicianIds) {
   }
 }
 
-async function defaultLoadOccupancyCoords(conn, { dateFrom, dateTo }) {
-  const rows = await conn('scheduled_services as ss')
-    .leftJoin('customers as c', 'c.id', 'ss.customer_id').leftJoin('customer_properties as p', 'p.id', 'ss.property_id')
-    .whereBetween('ss.scheduled_date', [dateFrom, dateTo])
-    .where((q) => q.whereNull('ss.status').orWhereNotIn('ss.status', [...NOT_A_ROUTE_STOP_STATUSES, 'completed']))
-    .whereNotNull('ss.window_start')
-    .select('ss.id', 'ss.visit_id', 'ss.technician_id', 'ss.scheduled_date', 'ss.window_start', 'ss.lat', 'ss.lng',
-      'p.latitude as property_latitude', 'p.longitude as property_longitude', 'c.latitude as customer_latitude', 'c.longitude as customer_longitude');
-  return (rows || []).map((r) => ({
-    id: String(r.id), visitId: r.visit_id ? String(r.visit_id) : null,
-    technicianId: r.technician_id ? String(r.technician_id) : null,
-    date: dateOnlyString(r.scheduled_date) || '', startMin: hhmmToMin(r.window_start) ?? DAY_OPEN, point: stopPoint(r),
-  }));
-}
-
 async function resolveStopDryHours(stop, { addonsByServiceId, conn, resolveDryHoursFn }) {
   let maxHours = null;
   for (const m of stop.members) {
@@ -722,7 +688,7 @@ function resolvePreviewDeps(conn, deps) {
     loadAbsentTechDaysFn: deps.loadAbsentTechDays || absentTechDays,
     loadTechBlockedCategoriesFn: deps.loadTechBlockedCategories || defaultLoadTechBlockedCategories,
     loadMowingPrefsFn: deps.loadMowingPrefs || defaultLoadMowingPrefs,
-    loadOccupancyCoordsFn: deps.loadOccupancyCoords || defaultLoadOccupancyCoords,
+    loadOccupancyCoordsFn: deps.loadOccupancyCoords || loadDayStopPoints,
     loadTechStartPointsFn: deps.loadTechStartPoints || loadTechStartPoints,
     resolveDryHoursFn: deps.resolveDryHours || resolveDryHours, categoriesForServicesFn: deps.categoriesForServices || capabilitiesForServices,
   };
@@ -840,7 +806,10 @@ async function previewBatchRainOut({
   if (!resolvedBlock) return { ok: false, reason: 'bad_block' };
 
   const d = resolvePreviewDeps(conn, deps);
-  const loadedRows = await d.loadStopsFn(conn, date, technicianId);
+  // Held visits are off the route. Only the list skips them: the commit still loads one put on hold after the
+  // preview, so it is refused as on hold, not reported as already moved.
+  const { rowIsHeld } = require('./visit-hold');
+  const loadedRows = (await d.loadStopsFn(conn, date, technicianId)).filter((row) => !rowIsHeld(row));
   const expanded = await expandPreviewGroupMembers(loadedRows, { conn, loadGroupMembersFn: d.loadGroupMembersFn });
   const stops = groupPhysicalStops(expanded.rows);
   const { addonsByServiceId, addonsUnreadable } = await loadAddonsMapForStops(conn, stops, d.loadStopAddonsFn);

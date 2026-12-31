@@ -2,7 +2,7 @@
 // Technician visibility audit 2026-11-04 (C1, C27, A17): a technician's
 // Inventory tabs carry no prices, vendors, pricing flag or other customers'
 // names. The server strips the fields; the screen must also render cleanly
-// without them: no empty Best Price / Unit Cost / Vendor / Status columns, no
+// without them: no empty Price / Unit Cost / Vendor columns, no
 // priced / needs-price filters, and no "undefined" beside a visit date.
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -69,16 +69,16 @@ afterEach(() => {
 });
 
 describe('Inventory Products tab', () => {
-  it('shows a technician no Best Price, Unit Cost, Vendor or Status column and no priced filters', async () => {
+  it('shows a technician no Price, Unit Cost or Vendor column and no priced filters', async () => {
     mount('tab=products', 'technician');
     await screen.findByText('Synthetic stock product');
-    for (const heading of ['Best Price', 'Unit Cost', 'Vendor', 'Status']) {
+    for (const heading of ['Price', 'Unit Cost', 'Vendor']) {
       expect(screen.queryByRole('columnheader', { name: heading })).not.toBeInTheDocument();
     }
     expect(screen.queryByRole('button', { name: /^Filters/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Priced/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Needs Price/ })).not.toBeInTheDocument();
-    expect(screen.queryByText('Needs Price')).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Needs price$/i)).not.toBeInTheDocument();
     expect(screen.queryByText('Priced')).not.toBeInTheDocument();
     // The stock columns stay.
     expect(screen.getByRole('columnheader', { name: 'Stock' })).toBeInTheDocument();
@@ -89,7 +89,7 @@ describe('Inventory Products tab', () => {
     product = ADMIN_PRODUCT;
     mount('tab=products', 'admin');
     await screen.findByText('Synthetic stock product');
-    for (const heading of ['Best Price', 'Unit Cost', 'Vendor', 'Status']) {
+    for (const heading of ['Unit Cost', 'Vendor']) {
       expect(screen.getByRole('columnheader', { name: heading })).toBeInTheDocument();
     }
     expect(screen.queryByRole('button', { name: /^Filters/ })).not.toBeInTheDocument();

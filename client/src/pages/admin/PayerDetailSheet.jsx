@@ -18,7 +18,7 @@ import {
   Sheet,
   SheetHeader,
   SheetBody,
-  Button,
+  Button, CloseButton,
   Badge,
   Tabs,
   TabList,
@@ -33,6 +33,7 @@ import { adminFetch } from "../../lib/adminFetch";
 import { AGING_LABELS } from "../../lib/aging-buckets";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import ActionSlider from "../../components/admin/ActionSlider";
+import { requestReason } from "../../lib/requestReason";
 
 const money = (n) =>
   n == null ? "—" : `$${Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -97,7 +98,7 @@ const parseCurrencyInput = (value) => {
 
 async function parseJsonResponse(res, fallbackError) {
   const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(data?.error || fallbackError || `HTTP ${res.status}`);
+  if (!res.ok) throw new Error(requestReason(data?.error || fallbackError, res.status));
   return data;
 }
 
@@ -261,7 +262,7 @@ export default function PayerDetailSheet({ payer, onClose, onChanged }) {
               {payer.ap_email || "No AP email"} · {termLabel(payer.payment_terms)}
             </p>
           </div>
-          <Button variant="ghost" size="sm" disabled={pending} onClick={close} aria-label="Close">Close</Button>
+          <CloseButton disabled={pending} onClick={close} />
           {ar?.summary && !arLoading && !arError && (
             <div className="w-full sm:w-auto sm:text-right u-nums">
               <div className="text-ui-caption text-ink-secondary font-medium">Outstanding</div>

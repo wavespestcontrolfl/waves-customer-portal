@@ -82,6 +82,16 @@ function fakeDbh({ prefs = PREFS_ROW, records = RECORD_ROWS, products = PRODUCT_
 }
 
 describe('deterministicVisitFacts', () => {
+  test('a read that failed is counted, and a home with nothing on file is not', async () => {
+    const { collectMisses, anyMissed } = require('../services/read-misses');
+    const missed = (dbh, opts) => collectMisses(async () => { await deterministicVisitFacts(SVC, dbh, opts); return anyMissed(); });
+    expect(await missed(fakeDbh())).toBe(false);
+    expect(await missed(fakeDbh({ prefs: null, records: [] }))).toBe(false);
+    for (const table of ['property_preferences', 'service_records', 'service_products as sp']) expect([table, await missed(fakeDbh({ throws: { [table]: true } }))]).toEqual([table, true]);
+    mockCustomerAsked.mockRejectedValueOnce(new Error('db down'));
+    expect(await missed(fakeDbh(), { customerAsked: true })).toBe(true);
+  });
+
   test('full path: access codes + pets + last same-line visit with deduped products', async () => {
     const facts = await deterministicVisitFacts(SVC, fakeDbh());
     expect(facts.access.codes.neighborhoodGate).toBe('9911');

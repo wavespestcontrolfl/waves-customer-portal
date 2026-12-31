@@ -36,7 +36,7 @@ test('effective-date changes invalidate approval and ignore stale wording respon
   const { rerender } = render(<DocumentReader {...props(draft())} />);
   const approve = screen.getByLabelText('I reviewed the wording, authority, owner, citations and next-review date.');
   const issue = screen.getByRole('button', { name: 'Issue version 1' });
-  expect(screen.getByText('Draft — no issued hash')).toBeInTheDocument();
+  expect(screen.getByText('Draft, no issued hash')).toBeInTheDocument();
   await act(async () => previews[0].resolve({ rendered: wording('Reviewed wording'), preview_hash: 'first' }));
   fireEvent.click(approve);
   expect(issue).toBeEnabled();
@@ -155,7 +155,7 @@ test('draft PDF export uses the selected effective time and exact reviewed wordi
   render(<DocumentReader {...props(draft())} />);
   fireEvent.change(screen.getByLabelText('Effective date and time (Eastern)'), { target: { value: '2099-01-03T09:00' } });
   await screen.findByText('Future terms');
-  fireEvent.click(screen.getByRole('button', { name: 'PDF' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Download' }));
   await screen.findByRole('alert');
   const [path] = request.mock.calls.find(([path]) => path.includes('/pdf?'));
   const query = new URLSearchParams(path.split('?')[1]);
@@ -234,7 +234,7 @@ test('what is still to sign comes first and once, then each kind of document, an
   expect(screen.getAllByRole('heading').map(heading => heading.textContent)).toEqual(['To sign', 'Policies', 'Procedures', 'Forms']);
   // The handbook is above, so not here too. A technician sees no office notes, and nothing of the office's.
   expect(rowsIn('Policies')).toEqual(['Vehicle policy']);
-  expect(screen.queryByRole('button', { name: 'New' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'New document' })).not.toBeInTheDocument();
   expect(paths()).not.toContain('/onboarding/team');
 
   fireEvent.click(screen.getByRole('button', { name: 'Sign Employee handbook' }));
@@ -293,7 +293,7 @@ test('the office also sees drafts, overdue reviews and who has signed', async ()
 
 test('the office writes a document, and revises the latest version of one', async () => {
   openLibrary({ office: true });
-  fireEvent.click(await screen.findByRole('button', { name: 'New' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'New document' }));
   expect(screen.getByRole('heading', { name: 'New document' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Documents' }));
   fireEvent.click(await screen.findByRole('button', { name: /Vehicle policy/ }));

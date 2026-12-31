@@ -37,6 +37,7 @@ jest.mock('../services/notification-service', () => ({
   scopeAdminFeedToRole: (...args) => jest.requireActual('../services/notification-service').scopeAdminFeedToRole(...args),
 }));
 const { randomUUID, randomBytes } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { invoiceOverdueSql, invoiceDaysOverdue } = require('../services/collections/account-anchor');
 const router = require('../routes/admin-customers');
@@ -201,7 +202,7 @@ postgres('Customer 360 migrated PostgreSQL reads', () => {
   }, 30000);
 
   test('SMS sender claims converge across pooled connections and stale owners cannot mutate a replacement', async () => {
-    const phone = `+1202${randomBytes(4).readUInt32BE().toString().padStart(10, '0').slice(-7)}`;
+    const phone = testPhone();
     try {
       const contenders = await Promise.all([alertDelivery.claimUnknownSenderAlertWindow(phone), alertDelivery.claimUnknownSenderAlertWindow(phone)]);
       expect(contenders.filter(claim => claim.claimed)).toHaveLength(1);
@@ -216,7 +217,7 @@ postgres('Customer 360 migrated PostgreSQL reads', () => {
   }, 30000);
 
   test('committed SMS bell evidence repairs a missing receipt without replay after retarget/dismissal', async () => {
-    const phone = `+1202${randomBytes(4).readUInt32BE().toString().padStart(10, '0').slice(-7)}`;
+    const phone = testPhone();
     const conversationId = randomUUID(), messageId = randomUUID(), notificationId = randomUUID();
     const sid = `SM-synthetic-${messageId}`;
     const createdAt = new Date(Date.now() - 60000);
@@ -533,7 +534,7 @@ postgres('Customer 360 migrated PostgreSQL reads', () => {
 
   // Reuse one synthetic sender fixture across identity, scope and race cases.
   async function withSender({ promoted = false, crossNumber = false, bellAfterEntry = false } = {}, run) {
-    const phone = `+1941${randomBytes(4).readUInt32BE().toString().padStart(10, '0').slice(-7)}`;
+    const phone = testPhone();
     const conversationIds = [randomUUID(), randomUUID()];
     const messageIds = [randomUUID(), randomUUID()];
     const sids = messageIds.map(id => `SM-synthetic-${id}`);

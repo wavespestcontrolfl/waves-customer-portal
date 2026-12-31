@@ -66,13 +66,26 @@ function payerTextNumber(payer, customer) {
 
 const BLOCK = (code, reason, extra = {}) => ({ ok: false, code, reason, deliveryOutcome: 'not_sent', ...extra });
 
+// payer_visit_notice: the visit's own payer, by the rule the sender used to pick the number.
+async function checkVisitPayerRecipient(input, policy, dbh) {
+  if (policy?.requireVisitPayerPhoneMatch !== true) return { ok: true };
+  try {
+    return await require('../../payer-visit-notice').isNoticePhone(input, dbh)
+      ? { ok: true } : BLOCK('PAYER_RECIPIENT_MISMATCH', 'Recipient is not the AP phone of the payer this visit bills to');
+  } catch (err) {
+    if (dbh.isTransaction) throw err;
+    logger.warn(`[messaging:payer-recipient] visit payer lookup failed: ${err.message}`);
+    return BLOCK('PAYER_RECIPIENT_LOOKUP_FAILED', 'Could not re-read who pays for the visit', { retryable: true });
+  }
+}
+
 /**
  * @param {import('../policy').SendCustomerMessageInput} input
  * @param {Object} policy
  * @param {Object} [dbh] - the handoff's held transaction when run at the provider boundary
  */
 async function checkPayerRecipient(input, policy, dbh = db) {
-  if (!policy || policy.requirePayerPhoneMatch !== true) return { ok: true };
+  if (policy?.requirePayerPhoneMatch !== true) return checkVisitPayerRecipient(input, policy, dbh);
   const to = last10(input.to);
   if (!to) return BLOCK('PAYER_RECIPIENT_MISMATCH', 'Recipient is not a valid US phone number');
   let invoice;

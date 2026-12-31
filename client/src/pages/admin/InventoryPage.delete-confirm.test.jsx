@@ -50,6 +50,7 @@ function mount(tab) {
 }
 async function askToDeleteProduct() {
   mount('products');
+  fireEvent.click(await screen.findByRole('button', { name: 'Synthetic Herbicide' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
   return screen.getByRole('dialog', { name: 'Delete Synthetic Herbicide?' });
 }
@@ -68,6 +69,9 @@ describe('deleting a product', () => {
     const before = statReads();
     const confirm = within(dialog).getByRole('button', { name: 'Delete product' });
     fireEvent.click(confirm);
+    // A busy button keeps its name.
+    expect(confirm).toHaveAttribute('aria-busy', 'true');
+    expect(confirm).toHaveTextContent('Delete product');
     fireEvent.click(confirm);
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(sent('DELETE').map(([url]) => String(url))).toEqual([expect.stringMatching(/\/admin\/inventory\/p-1$/)]);
@@ -87,7 +91,7 @@ describe('deleting a product', () => {
     deleteReply = response({ error: 'relation "products_catalog" does not exist' }, 500);
     const dialog = await askToDeleteProduct();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete product' }));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('HTTP 500');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('The server had a problem. This may have gone through, so check first.');
     expect(dialog).not.toHaveTextContent('products_catalog');
   });
 });

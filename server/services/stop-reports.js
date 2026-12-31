@@ -3,9 +3,10 @@
 /**
  * One finished-visit text per stop (GATE_ONE_TEXT_PER_STOP, owner 2026-12-26).
  *
- * A stop often has two or more services, each its own visit. The first one finished sends its text; the ones finished
- * after it send none, and every report of the stop lists the others with a link to each. The visits stay separate:
- * each keeps its own completion, record, report, price and invoice.
+ * A stop often has two or more services, each its own visit. The first one finished sends its text (with
+ * GATE_HOLD_STOP_TEXT it waits until the last one is done, stop-text-hold.js); the ones finished after it send none,
+ * and every report of the stop lists the others with a link to each. The visits stay separate: each keeps its own
+ * completion, record, report, price and invoice.
  *
  * A stop is one customer, saved address, ET day and technician (sameTextDay). A visit that sent no text of its own
  * keeps `stopTextOnServiceRecordId` in its record's notes: the record whose text told the customer. Reports read that
@@ -34,18 +35,22 @@ const SHARED = [
   /^rodent_(bait(?!_setup)|monitoring$)/,
   /^(rodent_trap|trap_only_retainer)/,
   /^rodent_(sanitation|exclusion|wire_mesh|bird_box)/,
-  /^(bed_bug_treatment|bee_wasp_removal|flea_tick|tick_control|fire_ant|mud_dauber_removal)$/,
+  /^(bed_bug_treatment|bed_bug_heat_treatment|bee_wasp_removal|flea_tick|tick_control|fire_ant|mud_dauber_removal)$/,
 ];
 const sharesText = (visit) => visit?.is_callback !== true && SHARED.some((keys) => keys.test(visit?.service_key || ''));
 // 'deferred': the text waits for the morning on the scheduled rail, which then owns it.
 const TOLD = ['sent', 'deferred'];
 const LINK = 'stopTextOnServiceRecordId';
+// Its text is saved until the stop's last job is done (stop-text-hold.js): nobody was told yet.
+const WAITS = 'completionSmsWaitsForStop';
+const toldCustomer = (notes) => TOLD.includes(notes.completionSmsStatus) && notes[WAITS] !== true;
 
 const customerReport = (notes) => visitWasPerformed(notes.visitOutcome) && notes.reportHeld !== true
   && (notes.typedReportDelivery || 'auto_send') === 'auto_send';
 
 const visits = (conn) => conn('scheduled_services as ss').leftJoin('services as s', 's.id', 'ss.service_id')
-  .select('ss.id', 'ss.customer_id', 'ss.property_id', 'ss.technician_id', 'ss.status', 'ss.service_type', 'ss.is_callback', 's.service_key',
+  .select('ss.id', 'ss.customer_id', 'ss.property_id', 'ss.technician_id', 'ss.status', 'ss.service_type', 'ss.is_callback', 'ss.held_at', 's.service_key',
+    'ss.window_start', 'ss.customer_pick_by', 'ss.recurring_dispatch_due_date',
     conn.raw("to_char(ss.scheduled_date, 'YYYY-MM-DD') as day"));
 
 /** The other visits of this visit's stop that share its text, each with its customer report ({ id, token, notes }) or null. */
@@ -55,11 +60,12 @@ async function stopVisits(visitId, conn) {
   const rows = await visits(conn).where({ 'ss.customer_id': own.customer_id, 'ss.scheduled_date': own.day }).whereNot('ss.id', own.id)
     .orderBy(['ss.window_start', 'ss.id']);
   const others = rows.filter((row) => sharesText(row) && sameTextDay(own, row, { sameTechnician: true }));
-  const records = others.length ? await conn('service_records').whereIn('scheduled_service_id', others.map(({ id }) => id))
+  const records = others.length ? await conn('service_records').whereIn('scheduled_service_id', [own, ...others].map(({ id }) => id))
     .where({ status: 'completed', report_template_version: 'service_report_v1' }).whereNotNull('report_view_token')
     .orderBy('created_at').select('id', 'scheduled_service_id', 'report_view_token', 'structured_notes') : [];
   const byVisit = new Map(records.map((row) => [row.scheduled_service_id, { id: row.id, token: row.report_view_token, notes: parseJsonObject(row.structured_notes) }]));
-  return { own, others: others.map((row) => ({ ...row, report: byVisit.get(row.id) || null })) };
+  const withReport = (row) => ({ ...row, report: byVisit.get(row.id) || null });
+  return { own: withReport(own), others: others.map(withReport) };
 }
 
 /**
@@ -74,7 +80,7 @@ async function joinStop({ record, notes, payLinkOwed, alreadyTold }, conn) {
     const listable = await conn('service_records').where({ id: record.id, report_template_version: 'service_report_v1' }).whereNotNull('report_view_token').first('id');
     if (!listable) return alreadyTold;
     const { others } = await stopVisits(record.scheduled_service_id, conn);
-    const told = others.find(({ report }) => report && customerReport(report.notes) && TOLD.includes(report.notes.completionSmsStatus));
+    const told = others.find(({ report }) => report && customerReport(report.notes) && toldCustomer(report.notes));
     if (!told) return alreadyTold;
     // The stop's first text, also when this one was found through a later text of the same stop (a bill with its pay link).
     const patch = { [LINK]: told.report.notes[LINK] || told.report.id };
@@ -116,4 +122,4 @@ async function sameStopPayload(service, reportData, conn) {
   return sameStopServices.length ? { sameStopServices } : {};
 }
 
-module.exports = { SHARED, joinStop, otherServices, sameStopPayload, sharesText, stopVisits };
+module.exports = { LINK, SHARED, WAITS, customerReport, joinStop, otherServices, sameStopPayload, sharesText, stopVisits, toldCustomer };

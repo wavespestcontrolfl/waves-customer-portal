@@ -1,3 +1,4 @@
+import { requestReason } from './requestReason';
 // One reading of a Quick Move commit response, shared by every staff Quick Move
 // sheet (dispatch/Details RainOutSheet and the Tech Home sheet) so they agree on
 // what a result that needs attention is, and on what stays on screen for it.
@@ -23,11 +24,23 @@ const ROW_ISSUES = [
   (r) => rowWarnings(r).map(String),
 ];
 
+// The named stops among `rows`: "2 Example Way, Lawn Care; 5 Example Way, Pest Control". Empty when the sheet cannot name them.
+const namesOf = (rows, stopName) => rows.map((r) => stopName?.(r.id)).filter(Boolean).join('; ');
+const inBrackets = (names) => (names ? ` (${names})` : '');
+
+// The customers who were not texted: any of the route's, or the one customer all of these stops belong to.
+const notTextedWords = (untexted, { oneCustomer, stopName, someTexted }) => {
+  if (!oneCustomer) return ' Some customers were NOT texted (no phone or template disabled) — follow up manually.';
+  const names = someTexted && namesOf(untexted, stopName);
+  return ` The customer was NOT texted${names ? ` about ${names}` : ''} — follow up manually.`;
+};
+
 // `data`        the parsed POST rain-out response.
 // `notify`      whether the sheet asked the server to text customers.
 // `display`     the window label the sheet showed ("Today, 3:00 PM-4:00 PM").
-// `stopName`    optional (id) => customer name, to say WHICH stop needs follow-up.
-export function summarizeQuickMoveResult(data, { notify, display, stopName } = {}) {
+// `stopName`    optional (id) => the stop's name, to say WHICH stop needs follow-up.
+// `oneCustomer` every stop is the same customer's, however many texts went out.
+export function summarizeQuickMoveResult(data, { notify, display, stopName, oneCustomer } = {}) {
   const { failedCount = 0, movedCount = 0 } = data || {};
   const results = asArray(data?.results);
   // "customer texted" comes from what actually HAPPENED, not the request flag:
@@ -39,19 +52,24 @@ export function summarizeQuickMoveResult(data, { notify, display, stopName } = {
     ? data.overlapWarnings : results.flatMap(rowWarnings);
   const overlapCount = overlapWarnings.length;
   // First matching row wins.
+  const customers = oneCustomer ? 1 : movedCount;
   const notifyClause = !notify ? '' : [
-    [texted === movedCount, plural(movedCount, ', customer texted', ', customers texted')],
+    [texted === movedCount, plural(customers, ', customer texted', ', customers texted')],
     [texted === 0, ', customer NOT texted'],
     [true, `, ${texted}/${movedCount} texted`],
   ].find(([hit]) => hit)[1];
   const summary = `Moved ${movedCount} ${plural(movedCount, 'stop', 'stops')} to ${display}${notifyClause}`;
 
+  const plansStayed = asArray(data?.plansStayed).map((id) => ({ id }));
+
   // Attention clauses, in display order. The overlap clause carries the dated
   // warnings themselves (one per clashing occurrence — a series shift can report
   // several future dates), never a bare count.
   const clauses = [
-    [failedCount > 0, ` ${failedCount} ${plural(failedCount, 'stop', 'stops')} could not be moved — review dispatch.`],
-    [notTexted, ' Some customers were NOT texted (no phone or template disabled) — follow up manually.'],
+    [failedCount > 0, ` ${failedCount} ${plural(failedCount, 'stop', 'stops')} could not be moved${inBrackets(namesOf(results.filter((r) => !r.ok), stopName))} — review dispatch.`],
+    [notTexted, notTextedWords(results.filter((r) => r.ok && !r.smsSent), { oneCustomer, stopName, someTexted: texted > 0 })],
+    [plansStayed.length > 0, ` Later visits did NOT move${inBrackets(namesOf(plansStayed, stopName))} — review dispatch.`],
+    [data?.noteLeftOut, ' The text went out without your note. Call the customer about it.'],
     [overlapCount > 0, ` ${overlapWarnings.join(' ')} Check the route on ${plural(overlapCount, 'that day', 'those days')}.`],
   ].filter(([on]) => on);
   const needsAttention = clauses.length > 0;
@@ -128,7 +146,7 @@ export function readOptionsAnswer(res, data) {
     if (!data.customerPick?.available) throw new Error(data.error || 'HTTP 403');
     return { options: pickOnlyOptions(data), selectedKey: PICK_KEY };
   }
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) throw new Error(requestReason(data.error, res.status));
   const pickOn = !!data.customerPick?.available;
   // With the pick row on, the day rows are replaced by it.
   const first = data.sameDay?.[0] || (pickOn ? null : data.days?.[0]);

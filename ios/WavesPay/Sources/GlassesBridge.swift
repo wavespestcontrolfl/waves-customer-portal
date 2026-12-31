@@ -53,6 +53,14 @@ enum GlassesGuardrails {
     // A press this far from where the visit opened belongs to another property.
     static let activeStopRadiusMeters: Double = 500
 
+    // Waves says he is on site there. A fresh, good position far from that home says that he is not. No place known, or no
+    // such position: Waves is believed.
+    static func isFar(from visit: GlassesCommands.Here.Visit, spot: CLLocation?, now: Date = Date()) -> Bool {
+        guard let lat = visit.lat, let lng = visit.lng, let spot, now.timeIntervalSince(spot.timestamp) < 120,
+              spot.horizontalAccuracy >= 0, spot.horizontalAccuracy <= 100 else { return false }
+        return spot.distance(from: CLLocation(latitude: lat, longitude: lng)) > activeStopRadiusMeters
+    }
+
     // Keep the connected pair; else the first connected one; else the pair in use.
     static func preferredDevice(connected: [Bool], current: Int?) -> Int? {
         if let current, connected.indices.contains(current), connected[current] { return current }
@@ -388,11 +396,19 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private let clipWriterBox = ClipWriterBox()
     private let speechOptions: AVAudioSession.CategoryOptions = [.duckOthers, .interruptSpokenAudioAndMixWithOthers]
     private var lastLocation: CLLocation?
+    // Goes to the office with a spoken SOS and with nothing else. The server drops one that is too old or too rough.
+    var lastPlace: KeptCommand.Place? {
+        guard let spot = lastLocation, spot.horizontalAccuracy >= 0 else { return nil }
+        return .init(lat: spot.coordinate.latitude, lng: spot.coordinate.longitude, accuracy: spot.horizontalAccuracy, at: Int(spot.timestamp.timeIntervalSince1970 * 1000))
+    }
     private var parkedAnchor: CLLocation?
     // Where and when the active stop was opened.
     private var activeStopLocation: CLLocation?
     private var activeStopSetAt: Date?
     private var activeStopIsLast = false
+    // Waves said that this visit is over. It stays the active one, so that GPS runs on to the next home.
+    private var closedStopId: String?
+    private var openStopId: String? { activeStopId == closedStopId ? nil : activeStopId }
     // The staff page's photo window takes a press itself while it is on screen.
     var photoWindowOpen = false
     private var pressChain: Task<Void, Never>?
@@ -454,6 +470,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     func setActiveStop(id: String?, label: String?, staffId: String? = nil, customerId: String? = nil, isLastOfDay: Bool? = nil) {
         let clean = id?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if clean != activeStopId { activeStopLocation = nil }
+        closedStopId = nil
         activeStopId = clean.isEmpty ? nil : clean
         activeStopOwner = clean.isEmpty ? (nil, nil) : (staffId, customerId)
         activeStopLabel = clean.isEmpty ? nil : label?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -510,8 +527,27 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         takeStopPhoto()
     }
 
+    // With the page asleep, first which visit this is. The other way round a photo of the next home could be the last one's.
     private func takeStopPhoto() {
-        guard let stopId = activeStopId else {
+        guard commands.asksWhere else { return takeStopPhoto(at: openStopId) }
+        let gen = generation
+        Task { @MainActor [weak self] in
+            await self?.followVisit(gen)
+            if let self, gen == generation { takeStopPhoto(at: openStopId) }
+        }
+    }
+
+    // Takes over the visit that Waves says he is at. Far from that home, or with no visit on site, none is open. The visit
+    // the page opened itself keeps its own distance rule (checkStillAtStop).
+    private func followVisit(_ gen: Int) async {
+        guard let here = await commands.whereIsHe(activeStopId), gen == generation else { return }
+        if let id = here.visit?.id, id == activeStopId { return closedStopId = nil }
+        guard let visit = here.visit, !GlassesGuardrails.isFar(from: visit, spot: lastLocation) else { return closedStopId = activeStopId }
+        setActiveStop(id: visit.id, label: visit.customerName, staffId: visit.staffId, customerId: visit.customerId)
+    }
+
+    private func takeStopPhoto(at stopId: String?) {
+        guard let stopId else {
             return reportPress(stopId: nil, failure: "No visit is started. Start the visit, then press again.")
         }
         do { try checkStillAtStop(stopId) } catch {
@@ -615,13 +651,21 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         guard !isTakingNote, !isRecordingVoice, !isPreparingVoice, !isRecordingClip, commands.mayTalk else { return }
         commands.end()
         stopSpeaking()
-        let stopId = activeStopId, home = activeStopLabel, owner = activeStopOwner
-        let away = whyNoNote(stopId)
+        let visit = openVisit(), gen = generation
+        // Asked while he talks, so that "Go ahead" does not wait for it.
+        let asked: Task<Void, Never>? = commands.asksWhere ? Task { @MainActor [weak self] in _ = await self?.followVisit(gen) } : nil
         isTakingNote = true
         inPressOrder { bridge, gen in
-            await bridge.takeWords(stopId: stopId, home: home, owner: owner, away: away, gen: gen)
+            await bridge.takeWords(visit, asked: asked, gen: gen)
             bridge.isTakingNote = false
         }
+    }
+
+    private struct OpenVisit {
+        let id: String?, home: String?, owner: (staffId: String?, customerId: String?), away: String?
+    }
+    private func openVisit() -> OpenVisit {
+        OpenVisit(id: openStopId, home: activeStopLabel, owner: activeStopOwner, away: whyNoNote(openStopId))
     }
 
     private func whyNoNote(_ stopId: String?) -> String? {
@@ -630,16 +674,17 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         return nil
     }
 
-    private func takeWords(
-        stopId: String?, home: String?, owner: (staffId: String?, customerId: String?), away: String?, gen: Int
-    ) async {
+    private func takeWords(_ atHold: OpenVisit, asked: Task<Void, Never>?, gen: Int) async {
         let stillCounts: @MainActor () -> Bool = { [unowned self] in gen == generation && commands.mayTalk }
         guard stillCounts() else { return }
-        let away = away ?? whyNoNote(stopId) // a photo before it can take a while: the visit can be over by now
         switch await houseNotes.listen(say: { [unowned self] in await sayForNote($0, stillCounts) }, stillCounts: stillCounts) {
         case nil: return
         case .failure(let failure): sayFailure(HouseNotes.nothingRan(failure), title: "Waves did not hear you")
         case .success(let said):
+            await asked?.value
+            guard stillCounts() else { return }
+            let visit = asked == nil ? atHold : openVisit()
+            let away = visit.away ?? whyNoNote(visit.id) // a photo before it can take a while: the visit can be over by now
             // "Scratch that" and a misheard "No, the ..." belong to the note only while no command came in between: after a question
             // from Waves they can be the answer.
             let isNote = HouseNotes.isForTheOpenVisit(said) || (HouseNotes.throwsAway(said) && lastNote != nil)
@@ -647,11 +692,11 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             guard isNote else {
                 lastNote = nil
                 lastCommandAt = Date()
-                return commands.ask(said, visitId: away == nil ? stopId : nil)
+                return commands.ask(said, visitId: away == nil ? visit.id : nil)
             }
-            guard let stopId, away == nil else { return reportNote(stopId: stopId, failure: away) }
-            guard owner.staffId != nil else { return reportNote(stopId: stopId, failure: HouseNotes.Failure.notSignedIn.rawValue) }
-            await keepNote(said, stopId: stopId, home: home, owner: owner, stillCounts)
+            guard let stopId = visit.id, away == nil else { return reportNote(stopId: visit.id, failure: away) }
+            guard visit.owner.staffId != nil else { return reportNote(stopId: stopId, failure: HouseNotes.Failure.notSignedIn.rawValue) }
+            await keepNote(said, stopId: stopId, home: visit.home, owner: visit.owner, stillCounts)
         }
     }
 
@@ -668,7 +713,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     }
 
     private func checkStillAtStop(_ stopId: String) throws {
-        guard stopId == activeStopId else { throw NSError(domain: "WavesAdminGlasses", code: 31) }
+        guard stopId == openStopId else { throw NSError(domain: "WavesAdminGlasses", code: 31) }
         if let start = activeStopLocation, let now = lastLocation, now.distance(from: start) > GlassesGuardrails.activeStopRadiusMeters {
             throw NSError(domain: "WavesAdminGlasses", code: 32)
         }
@@ -685,8 +730,9 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             try checkStillAtStop(stopId)
             let jpg = try await capturePressPhoto { [weak self] in try self?.checkStillAtStop(stopId) }
             guard gen == generation else { return }
-            _ = try offlineQueue.enqueue(data: jpg, kind: "service_photo", contentType: "image/jpeg", stopId: stopId)
+            commands.photoSaved(try offlineQueue.enqueue(data: jpg, kind: "service_photo", contentType: "image/jpeg", stopId: stopId))
             notifyQueueChanged()
+            commands.sendPhotos()
             reportPress(stopId: stopId, failure: nil)
         } catch {
             guard gen == generation else { return }

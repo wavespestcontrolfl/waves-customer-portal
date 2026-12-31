@@ -17,6 +17,7 @@ jest.mock('../middleware/admin-auth', () => ({
 
 const crypto = require('crypto');
 const express = require('express');
+const { withoutIds } = require('./helpers/without-ids');
 const { technicianMayReach } = require('../middleware/technician-scope');
 
 const SKIP = !process.env.DATABASE_URL;
@@ -37,7 +38,7 @@ describeDb('asks for something not listed', () => {
     other: { id: crypto.randomUUID(), name: 'Lee Fixture', role: 'technician' },
     office: { id: crypto.randomUUID(), name: 'Office Fixture', role: 'admin' },
   };
-  const techIds = [staff.matt.id, staff.other.id];
+  const techIds = [staff.matt.id, staff.other.id, staff.office.id];
   let db;
   let server;
 
@@ -56,6 +57,7 @@ describeDb('asks for something not listed', () => {
     files.forEach((file) => form.append('photos', new Blob([file]), 'photo.png'));
     return call(who, 'POST', '/inventory/item-asks', form);
   };
+  const edit = (who, id, fields = {}) => call(who, 'PUT', `/inventory/item-asks/${id}`, { name: `Fixture wand ${tag}`, quantity: 2, ...fields });
   const list = async (who, status = 'active') => (await call(who, 'GET', `/inventory/restock-requests?status=${status}&includeUsual=1`)).body.itemAsks;
   const mine = async (who, id, status) => (await list(who, status)).find((row) => row.id === id);
   const answer = (who, id, action) => call(who, 'POST', `/inventory/item-asks/${id}/action`, { action });
@@ -64,8 +66,8 @@ describeDb('asks for something not listed', () => {
 
   beforeAll(async () => {
     db = require('../models/db');
-    for (const login of [staff.matt, staff.other]) {
-      const [row] = await db('technicians').insert({ id: login.id, name: login.name, role: 'technician', active: true }).returning('auth_token_version');
+    for (const login of Object.values(staff)) {
+      const [row] = await db('technicians').insert({ id: login.id, name: login.name, role: login.role, active: true }).returning('auth_token_version');
       login.auth_token_version = row.auth_token_version;
     }
     const app = express();
@@ -99,7 +101,7 @@ describeDb('asks for something not listed', () => {
     expect(rows).toHaveLength(1);
     expect(JSON.stringify(rows[0])).toContain('Sam asked for');
     expect(rows[0].link).toBe(`/admin/inventory?tab=restock&ask=${body.id}`);
-    expect(await mine('matt', body.id)).toEqual({
+    expect(await mine('matt', body.id)).toEqual({ picture: null,
       id: body.id, kind: 'equipment', name: `Fixture wand ${tag}`, quantity: 2, reason: 'Old one leaks', status: 'open',
       createdAt: expect.any(String), closedAt: null, photos: [{ url: expect.stringContaining('https://photos.test/') }],
     });
@@ -116,11 +118,64 @@ describeDb('asks for something not listed', () => {
     expect(seen).toMatchObject({ id, photos: [] });
   });
 
-  test("another technician's ask id is refused, and so is an office login", async () => {
+  test('the office keeps a price, a store and Deciding, and a technician is sent none of them', async () => {
+    const { body: { id } } = await ask('matt', { price: '9', storeUrl: 'https://store.test/x', deciding: 'true' });
+    expect(await mine('office', id)).toMatchObject({ priceCents: null, storeUrl: null, deciding: false }); // a technician cannot set them
+    const before = [await badge('matt'), await badge('office')];
+    expect((await edit('matt', id, { price: '9' })).status).toBe(403);
+    expect((await edit('office', id, { quantity: 3, price: '$1,347.36', storeUrl: 'https://store.test/x', deciding: true })).status).toBe(200);
+    expect(await mine('office', id)).toMatchObject({ quantity: 3, reason: 'Old one leaks', priceCents: 134736, storeUrl: 'https://store.test/x', deciding: true });
+    expect([await badge('matt'), await badge('office')]).toEqual([before[0], before[1] - 1]);
+    const seen = await call('matt', 'GET', '/inventory/restock-requests?status=all&includeUsual=1');
+    expect(seen.body.itemAsks.map((row) => row.id)).toContain(id);
+    expect(withoutIds(seen.body.itemAsks).replaceAll(tag, '')).not.toMatch(/price|store|deciding|1347/i);
+    const own = await ask('office', { price: '45.99', storeUrl: '', deciding: 'true' });
+    expect(await mine('office', own.body.id)).toMatchObject({ priceCents: 4599, storeUrl: null, deciding: true });
+  });
+
+  test('a line shows the stock picture for its name, or none', async () => {
+    const { body: { id } } = await ask('office', { name: 'Rain jacket' });
+    expect((await mine('office', id)).picture).toMatch(/^data:image\/webp;base64,.+#frogg-toggs-stormwatch-jacket$/);
+    const { body: { id: plain } } = await ask('office');
+    expect((await mine('office', plain)).picture).toBeNull();
+  });
+
+  test('moving a line changes nothing else, whatever another tab saved', async () => {
+    const { body: { id } } = await ask('office', { deciding: 'true' });
+    await edit('office', id, { quantity: 4, price: '347.36', storeUrl: 'https://store.test/x', reason: 'For the second truck', deciding: true });
+    expect((await call('office', 'PUT', `/inventory/item-asks/${id}`, { deciding: false })).status).toBe(200);
+    expect(await mine('office', id)).toMatchObject({ name: `Fixture wand ${tag}`, quantity: 4, reason: 'For the second truck', priceCents: 34736, storeUrl: 'https://store.test/x', deciding: false });
+  });
+
+  test.each([
+    ['a price that is not a number', { price: 'about 5' }], ['a price below zero', { price: '-1' }], ['a link that is not a web address', { storeUrl: 'javascript:alert(1)' }],
+    ['a link with no address', { storeUrl: 'the store' }], ['no name', { name: '' }], ['none', { quantity: 0 }],
+  ])('refuses an edit with %s', async (_label, fields) => {
+    const { body: { id } } = await ask('office');
+    expect((await edit('office', id, fields)).status).toBe(400);
+    expect(await mine('office', id)).toMatchObject({ quantity: 2, priceCents: null, storeUrl: null });
+  });
+
+  test('an answered line cannot be changed, and a bought tool can still be added', async () => {
+    const { body: { id } } = await ask('office');
+    expect((await answer('office', id, 'bought')).status).toBe(200);
+    expect((await edit('office', id)).status).toBe(409);
+    expect((await call('office', 'POST', '/equipment/equipment', { name: `Bought wand ${tag}`, category: 'tool', item_ask_id: id })).status).toBe(201);
+    expect(await mine('office', id, 'all')).toMatchObject({ status: 'bought', added: true });
+  });
+
+  test("another technician's ask id is refused", async () => {
     const clientId = crypto.randomUUID();
     await ask('matt', { clientId });
     expect((await ask('other', { clientId })).status).toBe(409);
-    expect((await ask('office')).status).toBe(403);
+  });
+
+  test('the office puts one on the list itself, and its own rings nobody', async () => {
+    const { status, body } = await ask('office');
+    expect(status).toBe(200);
+    expect(await bells(body.id)).toEqual([]);
+    expect(await mine('office', body.id)).toMatchObject({ kind: 'equipment', status: 'open', askedBy: 'Office Fixture' });
+    expect(await mine('matt', body.id)).toBeUndefined();
   });
 
   test.each([
@@ -144,7 +199,7 @@ describeDb('asks for something not listed', () => {
     expect(await mine('office', id)).toMatchObject({ onFile: { name, hidden: true } });
     const seen = await call('matt', 'GET', '/inventory/restock-requests?status=all&includeUsual=1');
     expect(JSON.stringify([created.body, seen.body])).not.toContain('Secret');
-    expect(JSON.stringify(seen.body.itemAsks)).not.toMatch(/onFile|hidden|added/);
+    expect(withoutIds(seen.body.itemAsks)).not.toMatch(/onFile|hidden|added/);
   });
 
   test('the first answer stands, closes the alert, and the asker sees it', async () => {

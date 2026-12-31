@@ -9,7 +9,6 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   ActionFeedback,
   Button,
-  Checkbox,
   Dialog,
   DialogHeader,
   DialogTitle,
@@ -17,7 +16,7 @@ import {
   DialogFooter,
   Field,
   Input,
-  Radio,
+  SwitchRow,
   Textarea,
   cn,
 } from "../ui";
@@ -102,7 +101,7 @@ export function FollowUpModalV2({ estimate, onClose, onSent }) {
       {" "}
       <DialogHeader className="[overflow-wrap:anywhere]">
         {" "}
-        <DialogTitle>Follow Up — {estimate.customerName}</DialogTitle>{" "}
+        <DialogTitle>Follow up: {estimate.customerName}</DialogTitle>{" "}
         <div className="text-ui-body text-ink-secondary mt-0.5">
           {estimate.address || "—"}
         </div>{" "}
@@ -189,7 +188,7 @@ export function DeclineModalV2({ estimate, onClose, onSaved, reasonOnly = false 
         <DialogTitle>{reasonOnly ? "Pick reason" : "Mark as lost"}</DialogTitle>{" "}
         <div className="text-ui-body text-ink-secondary mt-0.5">
           {estimate.customerName}
-          {estimate.address ? ` — ${estimate.address.split(",")[0]}` : ""}
+          {estimate.address ? `, ${estimate.address.split(",")[0]}` : ""}
         </div>{" "}
       </DialogHeader>{" "}
       <DialogBody>
@@ -202,24 +201,14 @@ export function DeclineModalV2({ estimate, onClose, onSaved, reasonOnly = false 
             const selected = reason === r.code;
             return (
               <React.Fragment key={r.code}>
-                <label
-                  className={cn(
-                    "flex min-h-11 items-center gap-2 px-3 py-2 rounded-sm cursor-pointer",
-                    "text-ui-body border-hairline transition-colors",
-                    selected
-                      ? "bg-[var(--waves-ice)] border-[var(--waves-ocean)] text-[var(--waves-navy)]"
-                      : "bg-white border-zinc-300 text-ink-secondary hover:bg-zinc-50",
-                  )}
-                >
-                  {" "}
-                  <Radio
-                    type="radio"
-                    name="declineReason"
-                    checked={selected}
-                    onChange={() => setReason(r.code)}
-                  />{" "}
-                  {r.label}
-                </label>
+                <div
+                    className={cn(
+                      "px-3 rounded-sm border-hairline transition-colors",
+                      selected ? "bg-[var(--waves-ice)] border-[var(--waves-ocean)]" : "bg-white border-zinc-300",
+                    )}
+                  >
+                    <SwitchRow label={r.label} checked={selected} onChange={(on) => setReason(on ? r.code : "")} />
+                  </div>
                 {selected && r.fields === "competitor" && (
                   <div className="grid grid-cols-2 gap-2 ml-6 mb-1">
                     <Input
@@ -294,7 +283,6 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
   const effectiveDays =
     days === "custom" ? Number.parseInt(customDays, 10) || 0 : days;
   const valid = effectiveDays >= 1 && effectiveDays <= 180;
-  const hasPhone = !!estimate.customerPhone;
 
   const handleExtend = async () => {
     if (inFlightRef.current || !valid) return;
@@ -309,7 +297,7 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
           body: JSON.stringify({ days: effectiveDays, silent }),
         },
       );
-      onExtended?.(result);
+      onExtended?.({ ...result, silent });
     } catch (err) {
       setActionError("Could not extend the estimate: " + err.message);
     } finally {
@@ -330,7 +318,7 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
         <DialogTitle>Extend estimate</DialogTitle>{" "}
         <div className="text-ui-body text-ink-secondary mt-0.5">
           {estimate.customerName}
-          {estimate.address ? ` — ${estimate.address.split(",")[0]}` : ""}
+          {estimate.address ? `, ${estimate.address.split(",")[0]}` : ""}
         </div>{" "}
         {estimate.expiresAt && (
           <div className="text-ui-body text-ink-tertiary mt-0.5">
@@ -394,22 +382,11 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
             </span>
           </div>
         )}{" "}
-        <label className="flex items-start gap-2 text-ui-body text-ink-secondary cursor-pointer">
-          {" "}
-          <Checkbox
+        <SwitchRow
+            label="Skip the text and email to the customer"
             checked={silent}
-            onChange={(ev) => setSilent(ev.target.checked)}
-            className="mt-1"
+            onChange={setSilent}
           />{" "}
-          <span>
-            Skip the customer SMS (just extend silently — Waves voice text is
-            sent by default
-            {hasPhone
-              ? ""
-              : "; no phone on file so this would be skipped anyway"}
-            ).
-          </span>{" "}
-        </label>{" "}
       </DialogBody>{" "}
       <EstimateActionFooter error={actionError} onClose={onClose} busy={sending}>
         <Button
@@ -419,9 +396,9 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
         >
           {sending
             ? "Extending…"
-            : silent || !hasPhone
+            : silent
               ? `Extend +${effectiveDays}d`
-              : `Extend +${effectiveDays}d & text`}
+              : `Extend +${effectiveDays}d & send`}
         </Button>
       </EstimateActionFooter>
     </Dialog>

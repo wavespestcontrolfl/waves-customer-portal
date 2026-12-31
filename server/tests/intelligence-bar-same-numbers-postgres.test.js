@@ -282,6 +282,8 @@ postgres('Waves AI answers against migrated PostgreSQL', () => {
       }]);
       expect(result).toMatchObject({ customers_won: 1, customers_won_by_source: [{ source: 'google_ads', customers: 1 }] });
       expect((await ask('revenue', 'get_ad_attribution', { period: '2003-01' })).all_ads).toMatchObject({ ad_spend: 0, roas: null, cost_per_paying_customer: null });
+      expect((await ask('revenue', 'get_ad_attribution', { period: '2003-Q1' })).all_ads).toMatchObject({ ad_spend: 50, paying_customers: 1 });
+      expect(await ask('revenue', 'get_ad_attribution', { period: 'the summer' })).toEqual({ error: expect.stringContaining('Unknown period "the summer"') });
     });
 
     test('top customers: a visit with no price sorts last and is unknown, and a priced one is averaged over priced visits', async () => {

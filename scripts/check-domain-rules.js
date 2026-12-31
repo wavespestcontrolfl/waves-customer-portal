@@ -126,8 +126,26 @@
  *      app. Use components/admin/AdminLink.jsx, or target="_blank" for a new
  *      tab. An address computed elsewhere (href={link}) is not seen.
  *
+ *  24. close-is-an-x — a button that shows the word Close, always or in one
+ *      state ({open ? 'Close' : 'Edit'}). Use CloseButton or DialogHeader
+ *      onClose (owner 2026-12-26). A word held in a variable is not seen.
+ *
+ *  25. doc-references — a current doc names a file, GATE_*, /api route or linked
+ *      doc that is not in the code (`scripts/doc-references.js`, shrink-only
+ *      baseline `scripts/doc-references-baseline.json`). Correct the doc in the
+ *      PR that removes the thing. Not run on Railway.
+ *
+ *  26. no-missing-export — a name taken from a relative `require` that the
+ *      module does not export (`scripts/lib/missing-export-guards.js`, shrink-only
+ *      baseline `server/tests/fixtures/missing-export-baseline.json`). A mock
+ *      that invents the name keeps the tests green (issue #12119).
+ *
+ *  27. staff-choices-are-switches — no checkbox or radio input, and no
+ *      role="checkbox", on a staff screen (owner 2026-12-30). Customer and
+ *      applicant pages are allowlisted. A type held in a variable is not seen.
+ *
  * Scope: runtime server/ + client/src (.js/.jsx/.ts/.tsx) for rules 1–4, 9–12,
- * 17–21, 23; server/tests/ and client/src/ `*.test.*` for rules 13–16.
+ * 17–21, 23, 24, 27; runtime server/ for rule 26; server/tests/ and client/src/ `*.test.*` for rules 13–16.
  *
  * Run: `node scripts/check-domain-rules.js` or `npm run check:domain-rules`.
  * Exit code 0 = clean, 1 = violations found.
@@ -181,6 +199,7 @@ const {
   reportPrelaunchFenceViolations,
   reportStalePrelaunchFenceBaseline,
 } = require('./lib/prelaunch-fences');
+const { reportMissingExports } = require('./lib/missing-export-guards');
 
 // =========================================================================
 // What to scan
@@ -469,6 +488,72 @@ function checkReloadingAdminLink(file, src, ast) {
   return hits;
 }
 
+const UNKNOWN_TEXT = ['\u2026']; // {name}: some text, but not known here
+// Hidden at every width: max-md:sr-only and md:not-sr-only still show the text on some screens.
+const isScreenReaderOnly = (node) => {
+  const classes = String(jsxAttribute(node.openingElement, 'className')?.value || '').split(/\s+/);
+  return classes.includes('sr-only') && !classes.some((name) => name.endsWith('not-sr-only'));
+};
+const joinedLabels = (children) => children.reduce(
+  (starts, child) => [...new Set(starts.flatMap((start) => shownLabels(child).map((end) => start + end)))],
+  [''],
+);
+
+// Every label a node can show, one for each state of {a ? 'x' : 'y'} and {a && 'x'}.
+// Two conditions in one label count as independent: write such a label as one string.
+const LABELS_BY_TYPE = {
+  JSXText: (node) => [node.value],
+  StringLiteral: (node) => [node.value],
+  NullLiteral: () => [''],
+  BooleanLiteral: () => [''],
+  JSXEmptyExpression: () => [''],
+  JSXElement: (node) => (isScreenReaderOnly(node) ? [''] : joinedLabels(node.children)),
+  JSXFragment: (node) => joinedLabels(node.children),
+  JSXExpressionContainer: (node) => shownLabels(node.expression),
+  ConditionalExpression: (node) => [...shownLabels(node.consequent), ...shownLabels(node.alternate)],
+  LogicalExpression: (node) => [...(node.operator === '&&' ? [''] : shownLabels(node.left).filter(Boolean)), ...shownLabels(node.right)],
+};
+
+function shownLabels(node) {
+  return LABELS_BY_TYPE[node.type]?.(node) || UNKNOWN_TEXT;
+}
+
+function checkCloseWord(file, src, ast) {
+  if (!ast) return [];
+  const lines = src.split('\n');
+  const hits = [];
+  walkAst(ast, (node) => {
+    if (node.type !== 'JSXElement' || !/button$/i.test(node.openingElement.name.name || '')) return;
+    if (!shownLabels(node).some((label) => label.trim() === 'Close')) return;
+    const { line } = node.loc.start;
+    hits.push({ line, excerpt: lineExcerpt(lines, line) });
+  });
+  return hits;
+}
+
+// The values a JSX attribute can take, as far as the page says: a plain string, or the strings of an expression.
+function jsxAttrStrings(attr) {
+  const strings = [];
+  if (attr.value) walkAst(attr.value, (node) => { if (typeof node.value === 'string') strings.push(node.value); });
+  return strings;
+}
+
+const BOX_KINDS = new Set(['checkbox', 'radio']);
+function checkStaffBoxes(file, src, ast) {
+  if (!ast) return [];
+  const lines = src.split('\n');
+  const hits = [];
+  walkAst(ast, (node) => {
+    if (node.type !== 'JSXOpeningElement') return;
+    const strings = (name) => node.attributes.filter((attr) => attr.name?.name === name).flatMap(jsxAttrStrings);
+    const box = (node.name.name === 'input' && strings('type').some((type) => BOX_KINDS.has(type))) || strings('role').includes('checkbox');
+    if (!box) return;
+    const { line } = node.loc.start;
+    hits.push({ line, excerpt: lineExcerpt(lines, line) });
+  });
+  return hits;
+}
+
 function isNodeCronSpec(spec) {
   return typeof spec === 'string' && (spec === 'node-cron' || spec.startsWith('node-cron/'));
 }
@@ -667,6 +752,32 @@ const RULES = [
     },
   },
   {
+    id: 'close-is-an-x',
+    scope: 'client',
+    message:
+      'What closes a pop-up or an open box is an X, never the word Close (owner 2026-12-26). Use CloseButton, or onClose on DialogHeader, from components/ui.',
+    allowlist: new Set(),
+    check(file, src, ast) {
+      return checkCloseWord(file, src, ast);
+    },
+  },
+  {
+    id: 'staff-choices-are-switches',
+    scope: 'client',
+    message:
+      'Staff screens have no checkboxes and no radio circles (owner 2026-12-30, rule 29). Use SwitchRow or Switch from components/ui, or FieldSwitch on a technician screen.',
+    // Customer and applicant pages keep theirs. The bell settings' radio is out of sight behind its Off, In app and Phone buttons.
+    allowlist: new Set([
+      ...['billing/AutopayCard', 'billing/SaveCardConsent', 'estimate/AddOnsBlock', 'estimate/HandoffTermsBox', 'estimate/InlineAutoPayCapture', 'portal/CancelFlow', 'portal/ContactAccessControls', 'admin/PushSettingsV2']
+        .map((name) => `client/src/components/${name}.jsx`),
+      ...['CareersInterviewPage', 'CareersOfferPage', 'ContractSignPage', 'EstimateViewPage', 'MovingPage', 'PortalPage'].map((name) => `client/src/pages/${name}.jsx`),
+      'client/src/dev-preview/tokens-preview-main.jsx',
+    ]),
+    check(file, src, ast) {
+      return checkStaffBoxes(file, src, ast);
+    },
+  },
+  {
     id: 'retired-company-name',
     message:
       'Retired company name in runtime code or prompt. Always use "Waves Pest Control" (or "Waves" in customer texts and portal Messages).',
@@ -704,6 +815,8 @@ function needsAstForFile(relPath, src) {
     return src.includes('datetime-et')
       || src.includes('server/utils')
       || (/<a\s/.test(src) && src.includes('/admin'))
+      || /['"](?:checkbox|radio)['"]/.test(src)
+      || /[>}'"]\s*Close\s*[<{'"]/.test(src)
       || (mayImportComponentsUi(relPath, src) && /\bD\b/.test(src))
       || RETIRED_COMPANY_NAME_RX.test(src);
   }
@@ -773,6 +886,13 @@ function checkMarkdownBudgets() {
       limit: 24 * 1024,
       reason: 'the file loads into every session',
       fix: 'Gate and env var documentation goes in docs/gates-and-env.md; procedures go in a skill.',
+    },
+    {
+      name: 'docs/whats-true-now.md',
+      rule: 'true-now-budget',
+      limit: 12 * 1024,
+      reason: 'every agent reads the page whole',
+      fix: 'Shorten or merge lines, or point to the current doc for that area.',
     },
   ];
   for (const b of budgets) {
@@ -868,6 +988,32 @@ function checkDeadBellCatalog(baseline) {
   }
 }
 
+// The scheduled doc jobs (docs/doc-upkeep.md) may correct facts, never a ruling
+// or code. Their branches carry this name; other branches change rulings on the
+// owner's word.
+function checkDocJobBranch(env = process.env) {
+  if (!/^docs\/upkeep-/.test(env.GITHUB_HEAD_REF || env.GITHUB_REF_NAME || '')) return 0;
+  if (!require('./doc-references').baseOnMain(ROOT)) {
+    console.warn('[doc-job] no main here to compare with; the CI gates job checks this branch.');
+    return 0;
+  }
+  const { notDocs, rulings } = require('./doc-audit').checkBranch(ROOT);
+  for (const entry of notDocs) console.error(`[doc-job] not a doc: ${entry}`);
+  for (const entry of rulings) console.error(`[doc-job] a passage that cites a ruling changed: ${entry}`);
+  return notDocs.length + rulings.length;
+}
+
+function checkDocReferences(onRailway) {
+  if (onRailway) return 0; // the build has no git checkout to list files from, and stale prose must not stop a deploy
+  const { own, onMain } = require('./doc-references').judgeMisses();
+  for (const entry of onMain) console.warn(`doc-references: on main already, or no main here to compare with; not blocking: ${entry}`);
+  if (!own.length) return 0;
+  console.error('Docs name something that is not in the code  [doc-references]');
+  for (const entry of own) console.error(`    ${entry}`);
+  console.error('    Correct the doc in this PR, or say there that it is retired. Never add to the baseline. A doc correction keeps the words and date of an owner ruling.\n');
+  return own.length;
+}
+
 function main() {
   const files = SCAN_DIRS.reduce((acc, d) => walk(d, acc), []).concat(
     SCAN_FILES.filter((f) => fs.existsSync(f)),
@@ -909,6 +1055,7 @@ function main() {
   violations += reportStalePaidSdkBaseline(paidSdkBaseline, paidSdkScanned);
   violations += reportStaleDirectVisitMoveBaseline(directMoveBaseline, directMoveScanned);
   violations += reportStalePrelaunchFenceBaseline(prelaunchBaseline, prelaunchScanned);
+  violations += reportMissingExports(files.filter((file) => rel(file).startsWith('server/')));
 
   // Rules 13–16 — test hygiene & anti-gaming guards (owner 2026-12-04).
   const testFiles = TEST_SCAN_DIRS.reduce((acc, d) => walkTests(d, acc), []);
@@ -936,6 +1083,8 @@ function main() {
   violations += checkDesignLogClosed(onRailway);
   violations += checkGateIndex(onRailway);
   violations += checkGateCatalogue(onRailway);
+  violations += checkDocReferences(onRailway);
+  violations += checkDocJobBranch();
 
   if (violations) {
     console.error(`check:domain-rules — ${violations} violation(s) in ${files.length} runtime + ${testFiles.length} test files.`);

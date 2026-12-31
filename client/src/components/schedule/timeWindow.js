@@ -16,6 +16,18 @@ function clock(mins) {
   };
 }
 
+/** "11:00", from "11:00:00". '' when it cannot be read. */
+export function startTime(start) {
+  const mins = parseHHMM(start);
+  return mins == null ? '' : clock(mins).time;
+}
+
+/** "12:05", from the minutes of a day, to the next 5 of an estimate. */
+export const roughTime = (mins) => clock(Math.ceil(mins / 5) * 5).time;
+
+/** "12:43", from the minutes of a day. */
+export const exactTime = (mins) => clock(mins).time;
+
 // The line under a stop's name in the schedule message sheet and the stop menu: "9:00–10:00 AM · 123 Palm Ave".
 export function stopSubtitle(svc) {
   const windowLabel = formatTimeWindow(svc.windowStart || svc.window_start, svc.windowEnd || svc.window_end);

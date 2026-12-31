@@ -151,7 +151,7 @@ describe("Unified Knowledge interactions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     // The question names the article, and the yellow button names the action.
     const deletion = await screen.findByRole("dialog", { name: "Confirmation" });
-    expect(within(deletion).getByText('Delete "Rodent exclusion protocol"?')).toBeInTheDocument();
+    expect(within(deletion).getByText('Delete "Rodent exclusion protocol"? This cannot be undone.')).toBeInTheDocument();
     fireEvent.click(within(deletion).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(adminFetch.mock.calls.some(([, options]) => options?.method === "DELETE")).toBe(false);
@@ -238,7 +238,7 @@ describe("Unified Knowledge interactions", () => {
     expect(options("Confidence").join(" ")).not.toMatch(/—/);
     // The stored keys are unchanged: only the words on screen are plain.
     fireEvent.change(screen.getByRole("combobox", { name: "Category" }), { target: { value: "pest-ecology" } });
-    fireEvent.click(screen.getByRole("checkbox", { name: /Visible to technicians/ }));
+    fireEvent.click(screen.getByRole("switch", { name: /Visible to technicians/ }));
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Ant trails" } });
 
     const footer = screen.getAllByRole("button").map((button) => button.textContent);

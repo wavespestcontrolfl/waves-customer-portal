@@ -85,6 +85,7 @@
  */
 
 const { etParts, etDateString } = require('../../utils/datetime-et');
+const { isBedBugServiceKey } = require('../../utils/bed-bug-heat-service');
 const { customerCopyViolations } = require('./technician-report-copy');
 const { detectServiceLine } = require('./service-line-configs');
 const { FACTS: REGISTER_FACTS } = require('../email-division/fact-register-data');
@@ -582,6 +583,7 @@ const TIPS = Object.freeze([
     id: 'lawn_sharp_blade', group: 'lawn', label: 'Sharpen the mower blade',
     keywords: ['mower', 'blade', 'mow', 'brown tips'], lines: ['lawn'], season: 'all',
     findings: ['scalping'],
+    blog: { path: '/lawn-care/note-for-your-mowing-crew/' },
     sources: [{ fact: 'fact-tip-lawn-sharp-blade', label: 'UF/IFAS', url: 'https://gardeningsolutions.ifas.ufl.edu/lawns/maintenance-and-care/best-care-practices/' }],
     copy: "A dull blade tears the grass instead of cutting it. UF/IFAS says the ragged cut gives the lawn a brownish cast and leaves it more open to pests and disease, so sharpen the blade monthly while the grass is growing.",
   },
@@ -595,6 +597,7 @@ const TIPS = Object.freeze([
     id: 'lawn_bag_clippings', group: 'lawn', label: 'Mow the sick spot last',
     keywords: ['clippings', 'bag', 'mulch', 'fungus', 'leaf spot', 'mower'], lines: ['lawn'], season: 'all',
     findings: ['gray_leaf_spot', 'large_patch'], months: [10],
+    blog: { path: '/lawn-care/note-for-your-mowing-crew/' },
     sources: [{ fact: 'fact-tip-lawn-bag-clippings', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/LH040' }],
     copy: "Mowing can carry leaf disease from sick grass to healthy grass. UF/IFAS says to mow a diseased area last and wash the mower off afterward to clear the infected clippings. If a crew mows for you, ask them to do the same.",
   },
@@ -665,6 +668,7 @@ const TIPS = Object.freeze([
     id: 'lawn_mow_one_third', group: 'lawn', label: 'Never take more than a third off',
     keywords: ['mow', 'mowing', 'height', 'third', 'scalp', 'scalping', 'tall'], lines: ['lawn'], season: 'all',
     findings: ['scalping'],
+    blog: { path: '/lawn-care/mowing-height-by-grass-type/' },
     sources: [{ fact: 'fact-tip-lawn-mow-one-third', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/LH028' }],
     sourcedCopy: "UF/IFAS's rule is to never take more than a third of the blade in one mow. If the lawn has gotten tall, raise the mower for the first cut and bring it back down over the next few mows. If a crew mows for you, pass this along.",
     copy: "Cutting more than a third of the blade in one mow shocks the grass and can leave a scalped, stressed lawn. If the lawn has gotten tall, raise the mower for the first cut and bring it back down over the next few mows. If a crew mows for you, pass this along.",
@@ -686,6 +690,7 @@ const TIPS = Object.freeze([
     id: 'lawn_deep_water', group: 'lawn', label: 'Water deeper, not more often',
     keywords: ['deep', 'shallow', 'roots', 'irrigation', 'sprinkler', 'timer', 'frequency'], lines: ['lawn'], season: 'all',
     findings: ['drought', 'take_all'],
+    blog: { path: '/lawn-care/overwatering-lawn-vs-underwatering/' },
     sources: [{ fact: 'fact-tip-lawn-deep-water', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/LH025' }],
     sourcedCopy: "Florida's sandy soil holds about an inch of water in its top foot, UF/IFAS says, so ½ to ¾ inch per watering soaks the root zone without running past it. Short, frequent runs keep the roots shallow.",
     copy: "Short, frequent runs keep the top of the soil wet and the roots shallow. Longer runs on fewer days, within your area's watering rules, send water deeper and give the roots a reason to follow it.",
@@ -881,9 +886,9 @@ const TIPS = Object.freeze([
 
   // ── German roaches (service tips, owner-approved 2026-10-02) ──────────────────────────────────────────────
   {
-    // German roach services only: cockroach_control and pest_initial_roach
-    // are priced on the native-roach scale, so German-roach advice is not
-    // theirs (Codex #5582).
+    // German roach services only. A Cockroach Treatment treats either roach:
+    // roach-kind.js roachTipKey asks for german_roach when it is German and
+    // cockroach_control (the native tips) when it is native.
     id: 'gr_bait_spots', group: 'roaches', label: "Clean around the bait spots",
     aftercare: true, keywords: ["bait", "gel", "cabinet", "wipe", "cleaner"], lines: ["pest"], season: 'all',
     services: ["german_roach", "german_roach_initial", "pest_initial_german_knockdown"],
@@ -1501,6 +1506,7 @@ const TIPS = Object.freeze([
     id: 'lawn_leave_clippings', group: 'lawn', label: 'Leave the clippings',
     keywords: ['clippings', 'mow', 'mower', 'thatch', 'mulching'], lines: ['lawn'], season: 'all',
     sourcedOnly: true,
+    blog: { path: '/lawn-care/mowing-height-by-grass-type/' },
     sources: [{ fact: 'fact-tip-lawn-leave-clippings', label: 'UF/IFAS', url: 'https://gardeningsolutions.ifas.ufl.edu/lawns/maintenance-and-care/mowing-your-florida-lawn/' }],
     copy: "Leave the clippings on the lawn. UF/IFAS says they break down quickly and add nutrients, and that research shows they don't cause thatch, whatever many people believe.",
   },
@@ -1610,6 +1616,7 @@ const TIPS = Object.freeze([
     findings: ['drought'],
     yard: { irrigation: 'system' },
     sourcedOnly: true,
+    blog: { path: '/lawn-care/overwatering-lawn-vs-underwatering/' },
     sources: [{ fact: 'fact-tip-lawn-water-signs', label: 'UF/IFAS', url: 'https://edis.ifas.ufl.edu/publication/LH025' }],
     copy: "How to tell the lawn is thirsty: blades folding in half lengthwise, a blue-gray tint, or footprints that stay visible. UF/IFAS says those are the signs it's time to water.",
   },
@@ -1959,7 +1966,7 @@ function tipsForVisit({ serviceLine, serviceKey = null, serviceKeys = [], date =
     .filter((group) => group.tips.length > 0);
   // Every service on the visit (the primary and its add-on lines) leads with
   // its own tips (Codex #5582).
-  const keys = new Set([serviceKey, ...serviceKeys].filter(Boolean));
+  const keys = new Set([serviceKey, ...serviceKeys].filter(Boolean).map((key) => (isBedBugServiceKey(key) ? 'bed_bug_treatment' : key)));
   const forService = keys.size ? TIPS_HERE.filter((tip) => tip.services?.some((key) => keys.has(key))).sort(bySeason) : [];
   const listed = new Set([...forService, ...groups.flatMap((group) => group.tips)]);
   // The picker shows what the completion will freeze (a sourced tip's

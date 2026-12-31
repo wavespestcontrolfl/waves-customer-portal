@@ -14,10 +14,10 @@ vi.mock('../../pages/admin/SchedulePage', () => ({
   completionReconcilePrompt: (error) => error.code === 'report_reconcile' ? 'Confirm recorded values' : null,
   completionReportRulesPrompt: (error) => error.code === 'report_rules_review' ? 'Send report as is' : null,
   completionPromiseMarksPrompt: (error) => error.code === 'promise_marks_changed' ? 'A promise you marked changed' : null,
-  CompletionPanel: ({ service, onPrepared }) => <button data-minutes={service.onSiteMinutes} onClick={() => onPrepared(service.id, {
+  CompletionPanel: ({ service, onPrepared, onClose }) => <><button onClick={onClose}>Close fixture form</button><button data-minutes={service.onSiteMinutes} onClick={() => onPrepared(service.id, {
     visitOutcome: service.fixtureOutcome || (service.id === 'one' ? 'completed' : 'incomplete'),
     completionPhotos: [{ data: 'data:image/jpeg;base64,c3ludGhldGlj', capturedAt: '2020-01-01T12:00:00Z' }],
-  }, { serviceId: service.id, notes: 'Saved fixture form' })}>Save fixture form</button>,
+  }, { serviceId: service.id, notes: 'Saved fixture form' })}>Save fixture form</button></>,
 }));
 
 const services = [
@@ -26,13 +26,15 @@ const services = [
 ];
 let packet;
 const scope = 'tech-a';
-const mount = () => render(<VisitCloseoutSheet visitId="visit" products={[]} onClose={vi.fn()} onSaved={vi.fn()} />);
+const closed = vi.fn();
+const mount = () => render(<VisitCloseoutSheet visitId="visit" products={[]} onClose={closed} onSaved={vi.fn()} />);
 beforeEach(() => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
   globalThis.indexedDB = new IDBFactory();
   localStorage.clear();
   localStorage.setItem('waves_admin_user', JSON.stringify({ id: scope, role: 'technician' }));
   packet = null;
+  closed.mockReset();
   adminFetch.mockReset().mockImplementation(async (path) => {
     if (path.startsWith('/admin/schedule?')) return { services };
     return { visitId: 'visit', serviceDate: '2020-01-01', members: services, packet };
@@ -40,14 +42,13 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
 
+const save = async () => fireEvent.click(await screen.findByRole('button', { name: 'Save fixture form' }));
+const list = async () => fireEvent.click(await screen.findByRole('button', { name: 'Close fixture form' }));
 async function prepareBoth() {
-  await screen.findAllByRole('button', { name: 'Open form' });
-  fireEvent.click(screen.getAllByRole('button', { name: 'Open form' })[0]);
-  fireEvent.click(screen.getByRole('button', { name: 'Save fixture form' }));
-  await screen.findByText('1 of 2 forms ready. Saved forms and photos stay on this device until the visit is recorded.');
-  fireEvent.click(screen.getByRole('button', { name: 'Open form' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Save fixture form' }));
-  await screen.findByText('2 of 2 forms ready. Saved forms and photos stay on this device until the visit is recorded.');
+  await save();
+  await waitFor(async () => expect((await getVisitCompletionDraft('visit', scope))?.forms?.one).toBeTruthy());
+  await save();
+  await screen.findByText('2 of 2 forms ready');
 }
 
 it('retained terminal members need no form and one live member can close the visit', async () => {
@@ -62,9 +63,8 @@ it('retained terminal members need no form and one live member can close the vis
     ] };
   });
   mount();
-  fireEvent.click(await screen.findByRole('button', { name: 'Open form' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Save fixture form' }));
-  await screen.findByText('1 of 1 forms ready. Saved forms and photos stay on this device until the visit is recorded.');
+  await save(); // the sheet opens on the one form still needed
+  await screen.findByText('1 of 1 forms ready');
   expect(screen.queryByText('Lawn Care')).not.toBeInTheDocument();
   expect(screen.queryByText('Mosquito')).not.toBeInTheDocument();
   expect(screen.queryByText('Irrigation')).not.toBeInTheDocument();
@@ -81,8 +81,10 @@ it('requires a form for a completed status when the server has no canonical reco
       members: services.map((service) => ({ ...service, status: service.id === 'one' ? 'completed' : 'on_site' })) };
   });
   mount();
-  expect(await screen.findAllByRole('button', { name: 'Open form' })).toHaveLength(2);
+  await list();
+  expect(screen.getAllByRole('button', { name: 'Open form' })).toHaveLength(2);
   expect(screen.getByRole('button', { name: 'Complete visit' })).toBeDisabled();
+  fireEvent.click(screen.getAllByRole('button', { name: 'Open form' })[0]);
   await prepareBoth();
   expect(screen.getByRole('button', { name: 'Complete visit' })).toBeEnabled();
 });
@@ -104,12 +106,14 @@ it('shows the canonical follow-up and customer-concern outcomes in the review ro
 
 it('requires every form and preserves the exact photo bodies and key across a reload', async () => {
   const view = mount();
-  expect(await screen.findByRole('button', { name: 'Complete visit' })).toBeDisabled();
+  await list();
+  expect(screen.getByRole('button', { name: 'Complete visit' })).toBeDisabled();
+  fireEvent.click(screen.getAllByRole('button', { name: 'Open form' })[0]);
   await prepareBoth();
   const saved = await getVisitCompletionDraft('visit', scope);
   view.unmount();
   mount();
-  expect(await screen.findByText('Incomplete — office follow-up')).toBeInTheDocument();
+  expect(await screen.findByText('Incomplete, office follow-up')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Complete visit' })).toBeEnabled();
   const original = adminFetch.getMockImplementation();
   adminFetch.mockImplementation(async (path, options) => options?.method === 'POST'
@@ -124,24 +128,24 @@ it('requires every form and preserves the exact photo bodies and key across a re
 
 it('does not restore another signed-in operator\'s prepared visit forms', async () => {
   const first = mount();
-  fireEvent.click((await screen.findAllByRole('button', { name: 'Open form' }))[0]);
-  fireEvent.click(screen.getByRole('button', { name: 'Save fixture form' }));
-  await screen.findByText('1 of 2 forms ready. Saved forms and photos stay on this device until the visit is recorded.');
+  await save();
+  await waitFor(async () => expect((await getVisitCompletionDraft('visit', scope))?.forms?.one).toBeTruthy());
   first.unmount();
 
   localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'tech-b', role: 'technician' }));
   mount();
-  await screen.findByText('0 of 2 forms ready. Saved forms and photos stay on this device until the visit is recorded.');
+  await list();
+  await screen.findByText('0 of 2 forms ready');
   expect(screen.getAllByRole('button', { name: 'Open form' })).toHaveLength(2);
   expect(await getVisitCompletionDraft('visit', scope)).not.toBeNull();
   expect(await getVisitCompletionDraft('visit', 'tech-b')).toBeNull();
 });
 
-async function answerResubmit(message, confirmed) {
+async function answerResubmit(message, confirmed, yes = 'Send as is') {
   await screen.findByText(message);
   expect(adminFetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
   const dialog = within(screen.getByRole('dialog', { name: 'Confirmation' }));
-  fireEvent.click(dialog.getByRole('button', { name: confirmed ? 'Resubmit' : 'Cancel' }));
+  fireEvent.click(dialog.getByRole('button', { name: confirmed ? yes : 'Go back' }));
 }
 
 it.each([true, false])('preserves member reconciliation confirmation (confirmed=%s)', async (confirmed) => {
@@ -160,7 +164,7 @@ it.each([true, false])('preserves member reconciliation confirmation (confirmed=
     return { packetId: 'packet', state: 'effects_pending' };
   });
   fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
-  await answerResubmit('Confirm recorded values', confirmed);
+  await answerResubmit('Confirm recorded values', confirmed, 'Complete anyway');
   if (confirmed) await screen.findByRole('button', { name: 'Resume closeout' });
   else await waitFor(() => expect(screen.getByRole('button', { name: 'Complete visit' })).toBeEnabled());
   const posts = adminFetch.mock.calls.filter(([, options]) => options?.method === 'POST');
@@ -193,7 +197,7 @@ it.each([true, false])('preserves the member edit heads-up confirmation (confirm
   expect(posts.every(([, options]) => options.headers['Idempotency-Key'] === saved.key)).toBe(true);
 });
 
-it('a member whose marked promise changed asks: OK sends it as is, Cancel opens its form again', async () => {
+it('a member whose marked promise changed asks: Send as is sends it, Go back opens its form again', async () => {
   for (const confirmed of [true, false]) {
     cleanup();
     globalThis.indexedDB = new IDBFactory();
@@ -222,7 +226,7 @@ it('a member whose marked promise changed asks: OK sends it as is, Cancel opens 
     } else {
       // That member's form is open to be marked again; the other stays prepared.
       await screen.findByText('A promise changed. Open that service again to mark it, then complete the visit.');
-      await screen.findByText('1 of 2 forms ready. Saved forms and photos stay on this device until the visit is recorded.');
+      await screen.findByText('1 of 2 forms ready');
       expect((await getVisitCompletionDraft('visit', scope)).forms.one.body).toBeNull();
     }
     const posts = adminFetch.mock.calls.filter(([, options]) => options?.method === 'POST');
@@ -285,14 +289,14 @@ it('refreshes authoritative services and filters prepared forms after membership
   await prepareBoth();
   fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Review the refreshed services'));
-  await screen.findByText('1 of 2 forms ready. Saved forms and photos stay on this device until the visit is recorded.');
+  await screen.findByText('1 of 2 forms ready');
   expect(screen.queryByText('Pest Control')).not.toBeInTheDocument();
   expect(screen.getByText('Mosquito Control')).toBeInTheDocument();
   expect((await getVisitCompletionDraft('visit', scope)).forms).toEqual({ two: expect.any(Object) });
 
   fireEvent.click(screen.getByRole('button', { name: 'Open form' }));
   fireEvent.click(screen.getByRole('button', { name: 'Save fixture form' }));
-  await screen.findByText('2 of 2 forms ready. Saved forms and photos stay on this device until the visit is recorded.');
+  await screen.findByText('2 of 2 forms ready');
   fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
   await screen.findByRole('button', { name: 'Resume closeout' });
   const posts = adminFetch.mock.calls.filter(([, options]) => options?.method === 'POST');
@@ -377,10 +381,24 @@ it('offers the server-authorized summary revoke action after completion', async 
 
 it('gives the minutes the closeout was opened with to that service only', async () => {
   render(<VisitCloseoutSheet visitId="visit" openedFrom={{ id: 'one', onSiteMinutes: '34' }} products={[]} onClose={vi.fn()} onSaved={vi.fn()} />);
-  await screen.findAllByRole('button', { name: 'Open form' });
-  fireEvent.click(screen.getAllByRole('button', { name: 'Open form' })[0]);
-  expect(screen.getByRole('button', { name: 'Save fixture form' })).toHaveAttribute('data-minutes', '34');
-  fireEvent.click(screen.getByRole('button', { name: 'Save fixture form' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Open form' }));
-  expect(screen.getByRole('button', { name: 'Save fixture form' })).not.toHaveAttribute('data-minutes');
+  expect(await screen.findByRole('button', { name: 'Save fixture form' })).toHaveAttribute('data-minutes', '34');
+  await save();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Save fixture form' })).not.toHaveAttribute('data-minutes'));
+});
+
+it.each([
+  ['a finished visit', { state: 'done' }, true],
+  ['a paid visit', { state: 'done', payment: { state: 'paid' } }, true],
+  ['a declined card', { state: 'done', payment: { state: 'payment_failed' } }, false],
+  ['an office review', { state: 'office_required' }, false],
+  ['a summary link the office can take back', { state: 'done', canRevokeSummary: true }, false],
+])('after the send, %s closes the sheet by itself or stays', async (_name, answer, closes) => {
+  mount();
+  await prepareBoth();
+  const original = adminFetch.getMockImplementation();
+  adminFetch.mockImplementation(async (path, options) => (options?.method === 'POST' ? { packetId: 'packet', ...answer } : original(path)));
+  fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Done' })).toBeEnabled());
+  if (closes) await waitFor(() => expect(closed).toHaveBeenCalledTimes(1));
+  else expect(closed).not.toHaveBeenCalled();
 });

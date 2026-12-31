@@ -6,11 +6,11 @@
  * keeps it in the Keychain of that iPhone.
  *
  * Its type is PASS_TYPE, never 'access', so every staff verifier refuses it with no change of its own, exactly as
- * mcp-admin-key.js explains: a new scope on an access token would still be a full staff sign-in. It opens two doors
+ * mcp-admin-key.js explains: a new scope on an access token would still be a full staff sign-in. It opens three doors
  * (routes/glasses-commands.js) and nothing else.
  *
  * Read again on every request: the row (one iPhone can be shut out alone), the sign-in it came from (sign-out ends it),
- * the account (active, the owner, no forced password change), the token version (a password change ends it) and the
+ * the account (active, the owner or a technician, no forced password change), its role, the token version (a password change ends it) and the
  * two-step proof of that sign-in. It lives PASS_DAYS and is renewed each time the page opens;
  * one that ended (a week without the page, a password change) works again only when he turns it on.
  */
@@ -18,7 +18,7 @@ const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const config = require('../config');
 const db = require('../models/db');
-const { mcpKeyEligible } = require('./mcp-admin-key');
+const { mcpKeyEligible, accountStands } = require('./mcp-admin-key');
 const { sessionMfaBlock } = require('./staff-mfa');
 const { isStaffSessionRevoked, isValidJti } = require('./staff-token-revocation');
 
@@ -26,11 +26,15 @@ const PASS_TYPE = 'glasses_pass';
 const PASS_DAYS = 7;
 const BAR_TOKEN_TTL = '5m';
 
+/** The owner's login, and since 2026-12-30 a technician's ("they should have access to the glasses"). It acts for that login
+ * and no more: a technician's words run in the technician's own bar. */
+const mayHold = (tech, tokenVersion) => (tech?.role === 'technician' ? accountStands(tech, tokenVersion) : mcpKeyEligible(tech, tokenVersion));
+
 // Only a sign-in with its own id: its sign-out is remembered for 30 days, longer than a pass lives.
 const sidOf = (staffToken) => (isValidJti(staffToken?.sid) ? staffToken.sid : null);
 
 function sign(row, tech, staffToken) {
-  return jwt.sign({ type: PASS_TYPE, passId: row.id, technicianId: tech.id, tokenVersion: Number(tech.auth_token_version), sid: row.session_sid,
+  return jwt.sign({ type: PASS_TYPE, passId: row.id, technicianId: tech.id, tokenVersion: Number(tech.auth_token_version), sid: row.session_sid, role: tech.role,
     ...(staffToken.mfa === true ? { mfa: true } : {}) }, config.jwt.secret, { algorithm: 'HS256', expiresIn: `${PASS_DAYS}d` });
 }
 
@@ -77,7 +81,9 @@ async function holderOf(token) {
     .whereNull('ended_at').where('expires_at', '>', db.fn.now()).update({ last_used_at: db.fn.now() }).returning('id');
   if (!pass) return null;
   const tech = await db('technicians').where({ id: decoded.technicianId }).first();
-  if (!mcpKeyEligible(tech, decoded.tokenVersion) || sessionMfaBlock(decoded, tech) || await isStaffSessionRevoked({ sid: decoded.sid })) return null;
+  // A pass made before 2026-12-30 names no role: it is the owner's. A role that changed ends it.
+  if (tech?.role !== (decoded.role || 'admin') || !mayHold(tech, decoded.tokenVersion)) return null;
+  if (sessionMfaBlock(decoded, tech) || await isStaffSessionRevoked({ sid: decoded.sid })) return null;
   return { tech, passId: decoded.passId, sid: decoded.sid, mfa: decoded.mfa === true };
 }
 
@@ -91,4 +97,4 @@ function barAuthorization({ tech, sid, mfa }) {
   return `Bearer ${token}`;
 }
 
-module.exports = { PASS_TYPE, PASS_DAYS, issue, end, list, holderOf, barAuthorization };
+module.exports = { PASS_TYPE, PASS_DAYS, issue, end, list, mayHold, holderOf, barAuthorization };

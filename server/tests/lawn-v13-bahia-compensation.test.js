@@ -1,7 +1,7 @@
 // GATE_LAWN_V13: when a resend of an already-issued Pest + Bahia estimate delivers on no channel, the
 // staff compensation restore (revertLeadServiceForSend -> applyServiceMixChange, actor 'staff') puts
 // the parked line back as the sold replay, never as an addition. The customer taking a staff-parked
-// offer is an addition and keeps the bahia review.
+// offer is an addition.
 // Read once at module load by the feature-gates table.
 process.env.GATE_ESTIMATE_SERVICE_ADD = 'true';
 jest.mock('../models/db', () => jest.fn());
@@ -61,14 +61,14 @@ test('the staff compensation restore replays the sold bahia line: nothing is add
   expect(depsOfLastRecompute()).toMatchObject({ replaySavedPricingKnobs: true, addedServiceKeys: [] });
 });
 
-test('the customer taking the staff-parked offer is an addition and keeps the review', async () => {
+test('the customer taking the staff-parked offer is an addition', async () => {
   await restore(parkedEstimate({ customer_id: 'cust-1' }), 'customer');
   expect(mockRecompute).toHaveBeenCalledTimes(1);
   expect(depsOfLastRecompute()).toMatchObject({ replaySavedPricingKnobs: true, addedServiceKeys: ['lawn_care'] });
 });
 
 // A customer taking a staff-parked offer joins the plan like an add: a line the engine could only
-// price as review-only (a bahia lawn under GATE_LAWN_V13) is refused, the dry run included, so no
+// price as review-only (an unmeasured lawn) is refused, the dry run included, so no
 // confirmable price is shown. The staff compensation restore is never refused for that reason.
 describe('review-only restore of a staff-parked line', () => {
   const recompute = (rawLine) => ({
@@ -80,10 +80,10 @@ describe('review-only restore of a staff-parked line', () => {
     serverTotals: { monthlyTotal: 126.75, annualTotal: 1521, onetimeTotal: 0 },
     rawEngineResult: { lineItems: [rawLine] },
   });
-  const REVIEW_ONLY = { service: 'lawn_care', requiresManualReview: true, requiresCustomQuote: true, manualReviewReasons: ['lawn_v13_bahia_no_program'] };
+  const REVIEW_ONLY = { service: 'lawn_care', requiresManualReview: true, requiresCustomQuote: true, manualReviewReasons: ['low_confidence_turf_requires_field_verification'] };
   const PRICED = { service: 'lawn_care', requiresManualReview: false };
 
-  test.each([['dry run', true], ['commit', false]])('the customer taking the parked bahia offer is refused (%s)', async (_name, dryRun) => {
+  test.each([['dry run', true], ['commit', false]])('the customer taking a review-only parked offer is refused (%s)', async (_name, dryRun) => {
     mockRecompute.mockResolvedValue(recompute(REVIEW_ONLY));
     const out = await applyServiceMixChange({
       estimate: parkedEstimate({ customer_id: 'cust-1' }),

@@ -90,7 +90,7 @@ describe('reopening an estimate saved before the lookup guards', () => {
 
   it('refuses a stored price the engine guessed at a 2,000 sq ft house', async () => {
     reopen({ svcPest: true, homeSqFt: '', lotSqFt: '9000', stories: '1' }, HOUSE, resultWith(pestLine({ footprintWasDefaulted: true })));
-    expect(await screen.findByText(/a guess at a 2,000 sq ft house — enter home sq ft\./)).toBeInTheDocument();
+    expect(await screen.findByText(/a guess at a 2,000 sq ft house\. Enter home sq ft\./)).toBeInTheDocument();
     expect(screen.getByLabelText('Lot Sq Ft')).toHaveValue(9000);
     expect(reviewAndSend()).toBeDisabled();
   });
@@ -98,7 +98,7 @@ describe('reopening an estimate saved before the lookup guards', () => {
   it('asks an association aggregate for stories, not home sq ft (codex r1 P2)', async () => {
     reopen({ svcPest: true, homeSqFt: '48000', lotSqFt: '90000', stories: '1' },
       { ...HOUSE, homeSqFt: 48000, footprintUnknown: true }, resultWith(pestLine({ footprintWasDefaulted: true })));
-    expect(await screen.findByText(/a guess at the home's footprint — enter the number of stories\./)).toBeInTheDocument();
+    expect(await screen.findByText(/a guess at the home's footprint\. Enter the number of stories\./)).toBeInTheDocument();
     expect(reviewAndSend()).toBeDisabled();
   });
 
@@ -288,5 +288,18 @@ describe('pre-slab large-slab advisory banner and warranty label in UI', () => {
     await waitFor(() => {
       expect(document.getElementById('estimate-preslabWarranty')?.textContent).toContain('Extended 5-yr (+$720)');
     });
+  });
+});
+
+// The hidden Perimeter LF (trenching) box: the server counts termite bait on a typed one, never on the lookup's own fill.
+describe('the perimeter a lookup filled in', () => {
+  it.each([['the lookup filled', true], ['staff typed', false]])('tells the server whether %s it', async (_name, auto) => {
+    reopen({ svcTermiteBait: true, termiteFootprintSqFt: '1677', trenchingPerimeterLF: '205', _trenchingPerimeterAuto: auto, homeSqFt: '1677', lotSqFt: '9000', stories: '1' }, HOUSE);
+    const footprint = await waitFor(() => { const box = document.getElementById('estimate-termiteFootprintSqFt'); expect(box).toHaveValue(1677); return box; });
+    fireEvent.change(footprint, { target: { value: '2600' } });
+    fireEvent.click(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ }));
+    await waitFor(() => expect(callsTo('/calculate-estimate')).toHaveLength(1));
+    expect(JSON.parse(callsTo('/calculate-estimate')[0][1].body).options)
+      .toMatchObject({ termiteFootprintSqFt: 2600, trenchingPerimeterLF: 205, trenchingPerimeterEstimated: auto });
   });
 });

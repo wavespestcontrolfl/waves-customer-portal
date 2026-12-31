@@ -26,6 +26,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { classifyServiceCategory } = require('./auto-dispatch/service-category');
 const { listCapabilities } = require('./technician-capabilities');
+const { skillNeeds } = require('./technician-skills');
 const { normalizeProspect } = require('./field-lead-gps');
 const { SQFT_SOURCES } = require('./estimator-engine/source-arbitration');
 const { roundMoney } = require('./billing-cadence');
@@ -44,7 +45,7 @@ const PEST_SERVICES = Object.freeze([
   ['OT_MOSQUITO', 'One-time mosquito treatment'],
   ['RODENT_BAIT', 'Rodent bait stations'],
   ['TERMITE_BAIT', 'Termite bait stations'],
-].map(([key, label]) => Object.freeze({ key, label, category: classifyServiceCategory(label) })));
+].map(([key, label]) => Object.freeze({ key, label, category: classifyServiceCategory(label), skill: skillNeeds({ serviceType: label })[0] })));
 
 // The measured facts a technician may correct, with sane bounds. Each one feeds the pest pricing:
 // homeSqFt and stories -> the pest footprint (pricing-engine/service-pricing.js resolvePestFootprint),
@@ -95,7 +96,7 @@ async function servicesFor(req) {
   if (req.techRole === 'admin') return PEST_SERVICES;
   const capabilities = await listCapabilities(db, req.technicianId);
   const qualified = new Set(capabilities.filter((c) => c.state === 'qualified').map((c) => c.service_category));
-  return PEST_SERVICES.filter((s) => qualified.has(s.category));
+  return PEST_SERVICES.filter((s) => qualified.has(s.skill));
 }
 
 async function setupFor(req) {

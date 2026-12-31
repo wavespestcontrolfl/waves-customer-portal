@@ -1,6 +1,6 @@
 import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FileText } from 'lucide-react';
+import { FileText, X } from 'lucide-react';
 import useModalFocus from '../../hooks/useModalFocus';
 import { lazyPanel } from '../LazyPanel';
 import { ActionFeedback, Button } from '../ui';
@@ -67,7 +67,7 @@ function PdfPreviewBody({ loading, error, data, onRetry }) {
     return (
       <div style={{ maxWidth: 460, margin: '24px auto', display: 'grid', gap: 12 }}>
         <ActionFeedback error>{error}</ActionFeedback>
-        <Button type="button" variant="secondary" onClick={onRetry}>Retry</Button>
+        <Button type="button" variant="primary" onClick={onRetry}>Retry</Button>
       </div>
     );
   }
@@ -110,7 +110,7 @@ function PdfPreviewModal({ previewRequest, onClose }) {
         });
         setState({ loading: false, error: '', data });
       } catch {
-        if (!cancelled) setState({ loading: false, error: 'Couldn’t load exact PDF preview — try again.', data: null });
+        if (!cancelled) setState({ loading: false, error: 'Couldn’t load exact PDF preview. Try again.', data: null });
       }
     })();
     return () => { cancelled = true; };
@@ -137,8 +137,8 @@ function PdfPreviewModal({ previewRequest, onClose }) {
         }}
       >
         <strong style={{ fontSize: 15 }}>Exact customer PDF preview</strong>
-        <Button aria-label="Close preview" type="button" variant="secondary" className="tech-visit-action" onClick={onClose}>
-          Close
+        <Button aria-label="Close preview" type="button" variant="ghost" className="tech-visit-action" onClick={onClose}>
+          <X size={20} aria-hidden />
         </Button>
       </div>
       <div style={{ flex: 1, overflowY: 'auto', padding: '16px 12px calc(32px + env(safe-area-inset-bottom, 0px))', background: '#e7e5e4' }}>
@@ -156,7 +156,7 @@ export default function InspectionPdfPreviewButton({ show = true, previewRequest
     <>
       <Button
         type="button"
-        variant="secondary"
+        variant="primary"
         className="tech-visit-action tech-visit-wide"
         style={{ marginBottom: 12 }}
         disabled={locked}

@@ -49,16 +49,21 @@
 .phone-stock-slide { display: flex; flex: 0 0 100%; align-items: center; gap: 10px; min-width: 0; font-size: 14px; scroll-snap-align: start; }
 .phone-stock-slide:not(:last-child) { flex-basis: min(100% - 60px, 420px); }
 .phone-stock-slide:last-child:not(:only-child) { flex-basis: min(100%, 420px); }
-/* Unbooked callers: the same slides, with every button of a caller in view under the facts. */
-.phone-callers { padding: 12px 14px; }
+/* Unbooked callers and unassigned visits: the same slides, kept low, with every button in view under the facts. */
+.phone-callers { padding: 4px 14px 10px; }
 .phone-callers > .phone-stock { margin: 0 -14px; padding: 0 14px; scroll-padding-inline: 14px; list-style: none; }
 .phone-stock-slide.phone-caller { flex-direction: column; align-items: stretch; gap: 0; line-height: 1.45; }
 .phone-callers .phone-caller:not(:last-child) { flex-basis: min(100% - 34px, 420px); }
-.phone-caller-name { display: flex; align-items: center; min-height: 44px; margin-block: -4px; overflow-wrap: anywhere; text-decoration: none; }
+.phone-caller-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.phone-caller-head > .ui-tag { flex: none; position: relative; top: 2px; }
+.phone-caller-when { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 12px; }
+.phone-caller-name { display: flex; align-items: center; min-width: 0; min-height: 44px; padding-block: 11px; margin-block: -4px -8px; overflow-wrap: anywhere; text-decoration: none; }
 .phone-caller-ask { display: flex; flex-direction: column; margin-top: 8px; }
-.phone-caller-actions { display: flex; gap: 6px; margin-top: auto; padding-top: 10px; }
+.phone-caller-actions { display: flex; gap: 6px; margin-top: auto; padding-top: 8px; }
 .phone-caller-actions > .ui-control { flex: 1 1 0; min-width: 0; min-height: 44px; justify-content: center; padding-inline: 6px; }
 .phone-caller-actions > .ui-control:last-child:nth-child(n + 3) { flex: none; }
+.phone-caller-techs { overflow-x: auto; scrollbar-width: none; }
+.phone-caller-techs > .ui-control, .phone-caller-techs > .ui-control:last-child:nth-child(n + 3) { flex: 1 0 72px; }
 @media (min-width: 768px) { .phone-callers > .phone-stock { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 20px 28px; } }
 /* Too narrow for a photo beside the slide: one product at a time, so its name keeps its room. */
 @media (max-width: 359px) { .phone-stock-slide:not(:last-child) { flex-basis: 100%; } }
@@ -181,10 +186,12 @@
   will-change: transform;
   animation: schedule-status-ticker-scroll var(--ticker-duration, 24s) linear infinite;
 }
-.schedule-status-ticker:hover .schedule-status-ticker__track,
+/* A tap leaves a phone's hover and focus on the ticker, so only a mouse or a keyboard may hold it there. */
+@media (hover: hover) {
+  .schedule-status-ticker:hover .schedule-status-ticker__track { animation-play-state: paused; }
+}
 .schedule-status-ticker:active .schedule-status-ticker__track,
-.schedule-status-ticker:focus .schedule-status-ticker__track,
-.schedule-status-ticker:focus-within .schedule-status-ticker__track,
+.schedule-status-ticker:focus-visible .schedule-status-ticker__track,
 .schedule-status-ticker[data-paused="true"] .schedule-status-ticker__track {
   animation-play-state: paused;
 }
@@ -255,13 +262,3 @@ html.admin-app[data-admin-theme="dark"] .schedule-status-item--caution .schedule
   .schedule-status-ticker__group { min-width: 0; padding-inline: 0; }
   .schedule-status-ticker__clone { display: none; }
 }
-.route-date-controls {
-  border: 1px solid var(--border-default);
-  background: var(--surface-primary); border-radius: 14px; margin-bottom: 12px;
-}
-button.route-calendar {
-  display: flex; align-items: center; gap: 10px; padding: 10px 14px; width: 100%; min-width: 0;
-  border: 0; background: transparent; cursor: pointer; min-height: 48px; color: var(--waves-ocean);
-  font-size: 15px; font-weight: 600; text-align: left;
-}
-.route-calendar span { flex: 1; min-width: 0; overflow-wrap: anywhere; }

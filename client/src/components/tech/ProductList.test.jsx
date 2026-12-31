@@ -3,7 +3,8 @@
 import React, { useState } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import ProductList, { useOpenProduct } from './ProductList';
+import LawnProductLine from './LawnProductLine';
+import ProductList, { ProductSlides, useOpenProduct } from './ProductList';
 import { dropProduct, isOnVisit, openLine } from './productLinesTestKit';
 
 afterEach(cleanup);
@@ -81,5 +82,65 @@ describe('ProductList', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Alpha SC/ }));
     openLine('Alpha SC');
     expect(screen.queryByText('exact amount')).toBeNull();
+  });
+});
+
+// The sheets whose lines stand open (pest, lawn, mosquito, termite, Bora-Care) slide on a phone (owner 2026-12-27).
+describe('ProductSlides', () => {
+  const FULL = { ...A, totalAmount: '4', amountUnit: 'fl_oz' };
+  const PLAN = { ...B, totalAmount: '2', amountUnit: 'fl_oz', plannedGallons: 2 };
+
+  function Slides({ start }) {
+    const [rows, setRows] = useState(start);
+    return (
+      <>
+        <button type="button" onClick={() => setRows((now) => [...now, NEW])}>Add one</button>
+        <ProductSlides rows={rows}>
+          {rows.map((row) => (
+            <LawnProductLine
+              key={row.productId} row={row} state={row.active ? 'on' : 'off'} detail="4 fl oz" notes={[`${row.productId} limit`]}
+              onTap={() => setRows((now) => now.map((r) => (r === row ? { ...r, active: !r.active } : r)))}
+            >
+              <span>{`${row.name} fields`}</span>
+            </LawnProductLine>
+          ))}
+        </ProductSlides>
+      </>
+    );
+  }
+  const card = (name) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
+  const phone = (width) => { window.innerWidth = width; };
+  afterEach(() => phone(1024));
+
+  test('on a phone a tap takes a card off and the next puts it back, with what each asks under its name', () => {
+    phone(390);
+    render(<Slides start={[FULL, PLAN]} />);
+    expect(screen.getAllByText(/fields$/)).toHaveLength(2);
+    expect(screen.getAllByText('Beta WG').map((el) => el.className)).toContain('tech-product-editor-label');
+    fireEvent.click(card('Beta WG'));
+    expect(isOnVisit('Beta WG')).toBe(false);
+    expect(screen.queryByText('Beta WG fields')).toBeNull();
+    fireEvent.click(card('Beta WG'));
+    expect(isOnVisit('Beta WG')).toBe(true);
+    expect(screen.getByText('Beta WG fields')).toBeTruthy();
+  });
+
+  test('on a phone a product just added comes into view, and a limit names its product', () => {
+    phone(390);
+    const seen = vi.fn();
+    HTMLElement.prototype.scrollIntoView = function scrolled() { seen(this.dataset.product); };
+    render(<Slides start={[FULL]} />);
+    expect(seen).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Add one' }));
+    expect(seen.mock.calls).toEqual([['n']]);
+    expect(screen.getByText('a limit', { exact: false }).textContent).toBe('Alpha SC: a limit');
+    delete HTMLElement.prototype.scrollIntoView;
+  });
+
+  test('on a computer every line stands open and a tap takes it off', () => {
+    render(<Slides start={[FULL, PLAN]} />);
+    expect(screen.getAllByText(/fields$/)).toHaveLength(2);
+    fireEvent.click(card('Alpha SC'));
+    expect(isOnVisit('Alpha SC')).toBe(false);
   });
 });

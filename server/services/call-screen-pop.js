@@ -23,17 +23,25 @@ const { etDateString, addETDays } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const { excludeHeld } = require('./visit-hold');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
-const { TERMINAL_CALL_STATUSES, callEndedAt } = require('../utils/call-timeline');
+const { TERMINAL_CALL_STATUSES, callStartedAt, callEndedAt } = require('../utils/call-timeline');
 const { QUARANTINE_WHERE_SQL } = require('./live-call-transcription');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { isCollectibleOwnInvoice, invoiceAmountDue } = require('./invoice-helpers');
 const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
+const { partnerLabel, partnerOnCall } = require('./call-referral-partner');
 const { listHomePeople } = require('./home-people');
 const { staleAiRowSql } = require('./call-commitments');
+const TWILIO_NUMBERS = require('../config/twilio-numbers');
+const { sourceEvidence } = require('./call-log-analytics');
 const { outboundIsAnswer, DRAFT_REPLY_TYPES, NON_ACTIONABLE_INBOUND_TYPES, inboundNeedsResponse } = require('./sms-response-policy');
 
 const ADMIN_ROOM = 'admins:only';
 const SCREEN_POP_EVENT = 'dispatch:call_screen_pop';
+// Its own event: a tab still on an older client opens a card for anything on SCREEN_POP_EVENT.
+const SCREEN_POP_END_EVENT = 'dispatch:call_screen_pop_ended';
+// A labeled wrong number or spam call: its card goes at once.
+const SCREEN_POP_CLEAR_EVENT = 'dispatch:call_screen_pop_cleared';
+const CLEARED_REASONS = Object.freeze(['spam', 'solicitor', 'wrong_number']);
 const ACTIVE_WINDOW_MS = 2 * 60 * 60 * 1000;
 const POST_HANGUP_GRACE_MS = 15 * 60 * 1000;
 const SLOT_LOOKAHEAD_DAYS = 14;
@@ -48,24 +56,35 @@ const phoneLast10 = (raw) => { const d = String(raw || '').replace(/\D/g, ''); r
 const safeRead = (label, fn, fallback) => Promise.resolve().then(fn).catch((err) => { logger.warn(`[call-screen-pop] ${label} unreadable: ${Object(err).code || Object(err).name || 'error'}`); return fallback; });
 const formatAddress = (row) => (row ? cleanText([row.address_line1 || row.address, row.address_line2, row.city, row.zip].map((s) => String(s || '').trim()).filter(Boolean).join(', '), 140) : null);
 
+// The calls a card may show. The /:callId read uses it too, so a card still open on a cleared call closes.
+const onScreenCalls = (conn) => whereNotSandboxCall(conn('call_log')).where({ direction: 'inbound' })
+  .whereRaw(`NOT ${QUARANTINE_WHERE_SQL}`)
+  .whereRaw(`COALESCE(invalid_reason, '') NOT IN (${CLEARED_REASONS.map(() => '?').join(', ')})`, [...CLEARED_REASONS]);
+
 function callStateOf(call, nowMs) {
   const meta = parseMeta(call.metadata);
   const status = String(call.status || '').toLowerCase();
-  if ((status && TERMINAL_SET.has(status)) || meta.ended_at) return 'ended';
+  if ((status && TERMINAL_SET.has(status)) || hangupAt(call)) return 'ended';
   if (meta.forward_acceptance?.accepted_at || meta.conference_path?.accepted_leg_sid || meta.live_transcription?.live_at || status === 'in-progress') return 'live';
   const createdMs = Date.parse(call.created_at || '');
   if (Number.isFinite(createdMs) && nowMs - createdMs > POST_HANGUP_GRACE_MS && status !== 'ringing') return 'ended';
   return 'ringing';
 }
 
+// Only the hang-up time /call-status stamped. A terminal status alone can be a missed dial whose caller is still
+// leaving a voicemail, and the card closes itself on this time.
+const hangupAt = (call) => { const meta = parseMeta(call.metadata); return meta.ended_at || meta.hangup_seen_at || null; };
+
 function isWithinScreenPopWindow(call, nowMs) {
   if (callStateOf(call, nowMs) !== 'ended') return true;
-  const endedAt = callEndedAt(call)?.getTime();
+  const endedAt = Date.parse(hangupAt(call) || '') || callEndedAt(call)?.getTime();
   return Number.isFinite(endedAt) && nowMs - endedAt <= POST_HANGUP_GRACE_MS;
 }
 
 async function resolveCallerIdentity(call, conn) {
   let customerId = call.customer_id || null;
+  const partner = customerId ? null : partnerLabel(await partnerOnCall(call, conn));
+  if (partner) return { caller_type: 'partner', partner: cleanText(partner, 80), customer: null, properties: [], lead: null };
   if (!customerId && call.from_phone) {
     const known = await safeRead('known_caller', () => findOnlyVoiceKnownCallerCustomer(conn, call.from_phone, ['id']), null);
     customerId = known?.id || null;
@@ -263,7 +282,7 @@ async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, 
       .join('call_log as cl', 'cc.call_log_id', 'cl.id')
       .where('cl.customer_id', customer.id)
       .where('cc.status', 'open')
-      .whereRaw(`NOT ${staleAiRowSql('cc')}`)
+      .whereRaw(`NOT ${staleAiRowSql('cc')} AND NOT ${require('./promise-visit-done').visitBookedSql('cc')}`)
       .orderByRaw('cc.due_at ASC NULLS LAST, cc.created_at DESC')
       .limit(3)
       .select('cc.id', 'cc.party', 'cc.kind', 'cc.description', 'cc.due_at', 'cc.created_at'), []),
@@ -364,6 +383,8 @@ function buildLeadPriorityData(lead) {
 }
 
 // The card's address is the picked home's: the people named under it live there.
+const callerNameOf = (id, callRow) => id.customer?.display_name || id.lead?.display_name || id.partner || callRow.from_phone || 'New Caller';
+
 function buildCallerSummary(identity, callRow, selectedProp) {
   const customer = identity.customer ? {
     id: identity.customer.id,
@@ -380,8 +401,7 @@ function buildCallerSummary(identity, callRow, selectedProp) {
     service_interest: identity.lead.service_interest || null,
     address: identity.lead.address,
   } : null;
-  const callerName = customer?.name || lead?.name || callRow.from_phone || 'New Caller';
-  return { customer, lead, callerName };
+  return { customer, lead, callerName: callerNameOf(identity, callRow) };
 }
 
 function buildNewCallerPriorityData() {
@@ -390,6 +410,22 @@ function buildNewCallerPriorityData() {
     open_questions: [{ kind: 'checklist', label: 'First call checklist', text: 'Ask for name, service address, pest or lawn issue, and preferred morning or afternoon window.' }],
     previous_context: { recent_calls: [], recent_texts: [], open_estimates: [], balance_due: null, last_visit: null, property_notes: [] },
   };
+}
+
+const SOURCE_NAMES = { google_business: 'Google Business', offline: 'Van' };
+
+// Where a new caller or open lead came from, by the Calls list's own rules. A shared line proves no source, so it
+// only says which line rang.
+function callerSource(callRow, identity) {
+  const line = identity.customer ? null : TWILIO_NUMBERS.findByNumber(callRow.to_phone);
+  if (!line) return null;
+  const { kind, label } = sourceEvidence(callRow);
+  if (kind === 'unknown') {
+    const office = Object.keys(TWILIO_NUMBERS.locations).find((id) => TWILIO_NUMBERS.locations[id].number === line.number);
+    return { kind, label: office ? `${office[0].toUpperCase()}${office.slice(1)} line` : line.label };
+  }
+  const town = line.area === 'General' ? null : line.area;
+  return { kind, label: [SOURCE_NAMES[kind] || label, town].filter(Boolean).join(', ') };
 }
 
 /** Build the full Priority 1 + Priority 2 screen-pop packet for one call_log row. */
@@ -414,11 +450,13 @@ async function buildScreenPopForCall(callRow, { propertyId = null, now = new Dat
   return {
     call_id: callRow.id,
     state: callStateOf(callRow, now.getTime()),
-    started_at: callRow.created_at || null,
+    started_at: callStartedAt(callRow),
+    ended_at: hangupAt(callRow),
     caller_phone: callRow.from_phone || null,
     office_line: cleanText(meta.location || meta.dialed_label, 60),
     caller_type: identity.caller_type,
     caller_name: callerName,
+    source: callerSource(callRow, identity),
     customer,
     lead,
     properties: identity.properties.map((p) => ({ id: p.id, label: cleanText(p.label, 40), address: formatAddress(p) })),
@@ -430,8 +468,9 @@ async function buildScreenPopForCall(callRow, { propertyId = null, now = new Dat
 function buildScreenPopEvent(callRow, id, stage) {
   return {
     call_id: callRow.id, stage, state: stage === 'answered' ? 'live' : 'ringing',
-    started_at: callRow.created_at || new Date().toISOString(), caller_phone: callRow.from_phone || null,
-    caller_type: id.caller_type, caller_name: id.customer?.display_name || id.lead?.display_name || callRow.from_phone || 'New Caller',
+    started_at: callStartedAt(callRow) || new Date(), ended_at: hangupAt(callRow), caller_phone: callRow.from_phone || null,
+    caller_type: id.caller_type, caller_name: callerNameOf(id, callRow),
+    source: callerSource(callRow, id),
     customer_id: id.customer?.id || null, lead_id: id.lead?.id || null, address: id.customer?.address || id.lead?.address || null,
   };
 }
@@ -439,8 +478,12 @@ function buildScreenPopEvent(callRow, id, stage) {
 function buildAdminPushPayload(callRow, id) {
   if (id.customer) return { title: `Incoming call: ${id.customer.display_name}`, body: `${id.customer.address || 'Active customer'}. Tap to see open visits and 5 slots.` };
   if (id.lead) return { title: `Incoming lead: ${id.lead.display_name}`, body: `${id.lead.service_interest || 'Open lead'}. Tap for context and open slots.` };
+  if (id.partner) return { title: `Incoming call: ${id.partner}`, body: 'Referral partner. Tap to see the call.' };
   return { title: `Answered call: ${callRow.from_phone || 'New caller'}`, body: 'New caller. Tap to enter address and see 5 best open slots.' };
 }
+
+// Shown while it rings; anyone else waits until staff pick up.
+const isKnownCaller = (id) => Boolean(id.customer || id.lead || id.partner);
 
 async function toActiveScreenPopItem(row, nowMs, db) {
   if (!isWithinScreenPopWindow(row, nowMs)) return null;
@@ -448,7 +491,7 @@ async function toActiveScreenPopItem(row, nowMs, db) {
   const state = callStateOf(row, nowMs);
   const meta = parseMeta(row.metadata);
   const staffAccepted = Boolean(meta.forward_acceptance?.accepted_at || meta.conference_path?.accepted_leg_sid || meta.live_transcription?.live_at);
-  if (!id.customer && !id.lead && !staffAccepted) return null;
+  if (!isKnownCaller(id) && !staffAccepted) return null;
   return { ...buildScreenPopEvent(row, id, state === 'live' ? 'answered' : 'ring'), state, office_line: cleanText(meta.location || meta.dialed_label, 60) };
 }
 
@@ -458,9 +501,9 @@ async function listActiveScreenPopCalls({ now = new Date(), db = defaultDb } = {
   const since = new Date(now.getTime() - ACTIVE_WINDOW_MS);
   const calls = [];
   for (let offset = 0; offset < 200 && calls.length < 3; offset += 25) {
-    const batch = await whereNotSandboxCall(db('call_log')).where({ direction: 'inbound' }).where('created_at', '>=', since)
-      .whereRaw(`NOT ${QUARANTINE_WHERE_SQL}`).orderBy('created_at', 'desc').limit(25).offset(offset)
-      .select('id', 'twilio_call_sid', 'customer_id', 'from_phone', 'to_phone', 'direction', 'status', 'duration_seconds', 'metadata', 'created_at');
+    const batch = await onScreenCalls(db).where('created_at', '>=', since)
+      .orderBy('created_at', 'desc').limit(25).offset(offset)
+      .select('id', 'twilio_call_sid', 'customer_id', 'from_phone', 'to_phone', 'direction', 'status', 'duration_seconds', 'metadata', 'created_at', 'google_ads_call_resource_name');
     for (const row of batch) {
       const item = await toActiveScreenPopItem(row, now.getTime(), db);
       if (item) calls.push(item);
@@ -471,6 +514,26 @@ async function listActiveScreenPopCalls({ now = new Date(), db = defaultDb } = {
   return { enabled: true, calls };
 }
 
+const loadNotifyCall = (callSid, db) => safeRead('notify_call', () => onScreenCalls(db)
+  .where({ twilio_call_sid: callSid })
+  .first('id', 'twilio_call_sid', 'customer_id', 'from_phone', 'to_phone', 'direction', 'status', 'metadata', 'created_at', 'updated_at'), null);
+
+/** Tell open cards the caller hung up. It names the call and nothing else, and never pushes. */
+async function notifyInboundCallEnded({ callSid, db = defaultDb, io = null } = {}) {
+  if (!callScreenPopLive() || !callSid) return { skipped: 'gate_off' };
+  const callRow = await loadNotifyCall(callSid, db);
+  if (!callRow) return { skipped: 'not_found' };
+  const socketIo = io || require('../sockets').getIo?.();
+  if (socketIo) socketIo.to(ADMIN_ROOM).emit(SCREEN_POP_END_EVENT, { call_id: callRow.id, ended_at: hangupAt(callRow) || new Date().toISOString() });
+  return { ok: true, emitted: Boolean(socketIo) };
+}
+
+/** Take a call off every screen once it is labeled spam or a wrong number. It never opens anything and never pushes. */
+async function clearLabeledCall({ callId, invalidReason, io = null }) {
+  if (!callScreenPopLive() || !CLEARED_REASONS.includes(invalidReason)) return;
+  await safeRead('clear_labeled', () => (io || require('../sockets').getIo?.())?.to(ADMIN_ROOM).emit(SCREEN_POP_CLEAR_EVENT, { call_id: callId }), null);
+}
+
 /**
  * Emit real-time admin-only Socket.IO event (`admins:only`) and admin-only
  * APNs push banner (Virginia + Adam; never Tech #2).
@@ -478,14 +541,11 @@ async function listActiveScreenPopCalls({ now = new Date(), db = defaultDb } = {
  */
 async function notifyInboundCallScreenPop({ callSid, stage = 'ring', db = defaultDb, io = null, push = null } = {}) {
   if (!callScreenPopLive() || !callSid) return { skipped: 'gate_off' };
-  const callRow = await safeRead('notify_call', () => whereNotSandboxCall(db('call_log'))
-    .where({ twilio_call_sid: callSid, direction: 'inbound' })
-    .whereRaw(`NOT ${QUARANTINE_WHERE_SQL}`)
-    .first('id', 'twilio_call_sid', 'customer_id', 'from_phone', 'to_phone', 'direction', 'status', 'metadata', 'created_at', 'updated_at'), null);
+  const callRow = await loadNotifyCall(callSid, db);
   if (!callRow) return { skipped: 'not_found' };
 
   const id = await resolveCallerIdentity(callRow, db);
-  const isKnown = Boolean(id.customer || id.lead);
+  const isKnown = isKnownCaller(id);
   const shouldSurface = isKnown || stage === 'answered';
   const socketIo = shouldSurface ? (io || require('../sockets').getIo?.()) : null;
   if (socketIo) socketIo.to(ADMIN_ROOM).emit(SCREEN_POP_EVENT, buildScreenPopEvent(callRow, id, stage));
@@ -508,8 +568,13 @@ async function notifyInboundCallScreenPop({ callSid, stage = 'ring', db = defaul
 module.exports = {
   ADMIN_ROOM,
   SCREEN_POP_EVENT,
+  SCREEN_POP_END_EVENT,
+  SCREEN_POP_CLEAR_EVENT,
+  onScreenCalls,
   buildScreenPopForCall,
   listActiveScreenPopCalls,
   notifyInboundCallScreenPop,
+  notifyInboundCallEnded,
+  clearLabeledCall,
   _test: { deriveUnansweredTexts, pickFiveBestSlots, callStateOf, phoneLast10 },
 };

@@ -168,6 +168,13 @@ function spokenCallerName(customer) {
   return name || null;
 }
 
+// A referral partner is nobody's customer, and is announced by his own name (services/call-referral-partner.js).
+async function ringingCallerName(customer, phone) {
+  if (customer) return spokenCallerName(customer);
+  const { partnerForPhone, partnerLabel } = require('../services/call-referral-partner');
+  return spokenCallerName({ first_name: partnerLabel(await partnerForPhone(phone, db)) });
+}
+
 // Spoken to the staff member AFTER they press 1 to accept — by which point a
 // human, never carrier voicemail, is on the line — so it is safe to read caller
 // identity here. Derived from the persisted call_log row (name stamped into
@@ -1523,7 +1530,7 @@ router.post('/voice', async (req, res) => {
         domain: numberConfig?.domain || null,
         // Read back after press-1 by connectingAnnouncement(). Stored server-side
         // so the caller's name never enters a callback URL (request-logger safe).
-        screen_caller_name: spokenCallerName(customer),
+        screen_caller_name: await ringingCallerName(customer, From),
         // Spam-signal ground truth (2026-07-09): the STIR/SHAKEN attestation
         // and the Marketplace AddOns verdicts arrive ONLY on this initial
         // webhook and were previously dropped on the floor. Captured so
@@ -4480,7 +4487,7 @@ router.post('/call-status', async (req, res) => {
           // first terminal callback (the existing key wins on a retry).
           // On terminal inbound status, also transition any still-'gated'
           // preconnect_screen to 'abandoned' (caller hung up mid-prompt).
-          ...callStatusMetadataPatch(trx, { existing, isOutbound, callStatus: CallStatus, callEndedAt }),
+          ...callStatusMetadataPatch(trx, { existing, isOutbound, callStatus: CallStatus, callEndedAt, timestamp: req.body.Timestamp }),
           updated_at: new Date(),
         });
         return;
@@ -4543,7 +4550,7 @@ router.post('/call-status', async (req, res) => {
           // call's START, not post-call (codex #4919 round-14 P1; read by
           // call-timeline.js createdAfterTheCall).
           inserted_on_status: CallStatus || null,
-          ...linkStamp,
+          ...linkStamp, ...hangupSeenStamp(req.body),
         }),
       });
 
@@ -4588,11 +4595,7 @@ router.post('/call-status', async (req, res) => {
       void conferencePath.closeForCallerEnd(CallSid)
         .catch((err) => logger.warn(`[conference] leg clean-up failed for ${maskSid(CallSid)} (${conferencePath.errorCode(err)})`));
     }
-    // C2-21: if transcription-stopped arrived before /call-status stamped terminal status/ended_at,
-    // retry the same idempotent early-summary claim (with its normal settling delay; claim requires stopped_at).
-    if (!isOutbound && TERMINAL_CALL_STATUSES.has(CallStatus) && require('../config/feature-gates').isEnabled('callEarlySummary')) {
-      require('../services/live-call-early-summary').afterCallStopped(CallSid);
-    }
+    afterCallerHangup(CallSid, CallStatus, isOutbound);
 
     const { LEAD_CALL_REPLY_RING_SOURCE, noteRingEnded } = require('../services/lead-call-reply-ring');
     const leadCallReplyRing = isOutbound && matchedSource === LEAD_CALL_REPLY_RING_SOURCE;
@@ -5160,23 +5163,27 @@ router.post('/conference-hold-facts', async (req, res) => {
   return sendTwiml(res, twiml);
 });
 
-function callStatusMetadataPatch(trx, { existing = null, isOutbound, callStatus, callEndedAt }) {
-  if (!TERMINAL_CALL_STATUSES.has(callStatus)) return {};
+// When an inbound call was over, for a row that gets no ended_at: Twilio's time if it sent one that is not in the
+// future, else now. Only the call card (services/call-screen-pop.js) reads this key; ended_at keeps its meaning.
+function hangupSeenStamp({ CallStatus, Timestamp }) {
+  if (!TERMINAL_CALL_STATUSES.has(CallStatus)) return {};
+  return { hangup_seen_at: new Date(Math.min(Date.parse(Timestamp) || Date.now(), Date.now())).toISOString() };
+}
+
+function callStatusMetadataPatch(trx, { existing = null, isOutbound, callStatus, callEndedAt, timestamp }) {
+  if (!TERMINAL_CALL_STATUSES.has(callStatus) || (isOutbound && !callEndedAt)) return {};
+  const baseExpr = `jsonb_build_object('${callEndedAt ? 'ended_at' : 'hangup_seen_at'}', ?::text) || COALESCE(metadata, '{}'::jsonb)`;
+  const at = [callEndedAt || hangupSeenStamp({ CallStatus: callStatus, Timestamp: timestamp }).hangup_seen_at];
   const abandonScreen = !isOutbound && parseJsonObject(existing?.metadata).preconnect_screen === 'gated';
   if (abandonScreen) {
-    const baseExpr = callEndedAt
-      ? "jsonb_build_object('ended_at', ?::text) || COALESCE(metadata, '{}'::jsonb)"
-      : "COALESCE(metadata, '{}'::jsonb)";
     return {
       metadata: trx.raw(
         `jsonb_set(${baseExpr}, '{preconnect_screen}', '"abandoned"'::jsonb, true)`,
-        callEndedAt ? [callEndedAt] : [],
+        at,
       ),
     };
   }
-  return callEndedAt
-    ? { metadata: trx.raw("jsonb_build_object('ended_at', ?::text) || COALESCE(metadata, '{}'::jsonb)", [callEndedAt]) }
-    : {};
+  return { metadata: trx.raw(baseExpr, at) };
 }
 
 function isSilentVoicemailRoute(blockResult, screenReentry, langReentry) {
@@ -5207,6 +5214,20 @@ function fireRingScreenPop(callSid, silentVoicemailRoute, screenDecision = null)
   void require('../services/call-screen-pop')
     .notifyInboundCallScreenPop({ callSid, stage: 'ring' })
     .catch((err) => logger.warn(`[call-screen-pop] ring notify skipped: ${err?.code || err?.name || 'error'}`));
+}
+
+// The caller's own call ended (never a staff leg), and /call-status has saved it.
+function afterCallerHangup(callSid, callStatus, isOutbound) {
+  if (isOutbound || !TERMINAL_CALL_STATUSES.has(callStatus)) return;
+  // C2-21: if transcription-stopped arrived before /call-status stamped terminal status/ended_at,
+  // retry the same idempotent early-summary claim (with its normal settling delay; claim requires stopped_at).
+  if (require('../config/feature-gates').isEnabled('callEarlySummary')) {
+    require('../services/live-call-early-summary').afterCallStopped(callSid);
+  }
+  // An open call card says "Call ended" and closes itself later.
+  void require('../services/call-screen-pop')
+    .notifyInboundCallEnded({ callSid })
+    .catch((err) => logger.warn(`[call-screen-pop] end notify skipped: ${err?.code || err?.name || 'error'}`));
 }
 
 // Skip replaying the FL §934.03 greeting clip when Voice+Key already spoke the
@@ -5351,6 +5372,7 @@ router._test = {
   metadataHasForwardAcceptance,
   parseAddOnsForAudit,
   spokenCallerName,
+  ringingCallerName,
   rememberForwardAccept,
   dialedSourceColumn,
   resolveCsrName,

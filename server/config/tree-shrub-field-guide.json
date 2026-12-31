@@ -21,7 +21,7 @@
       ],
       "limits": [
         "Does not control weeds already growing.",
-        "No annual bedding plants, unrooted cuttings, or groundcovers that are not established.",
+        "No annual bedding plants, or beds that will get them within a year. No unrooted cuttings, groundcovers that are not established, or new plants until the soil has settled.",
         "At 150 lb/acre or higher: wait at least 60 days between applications. Maximum 600 lb/acre in 12 months."
       ],
       "source": "Corteva · EPA 62719-175 · 04-02-24 · pp. 1–5",
@@ -189,6 +189,7 @@
       "limits": [
         "No application while bees forage or plants flower; wait until all petals have fallen.",
         "At least 7 days between treatments. Outdoor maximum: 32 fl oz/acre/year, accounting for other cyantraniliprole products.",
+        "No spreader-sticker with it.",
         "Keep people and pets out until sprays dry."
       ],
       "program": "Caterpillar jobs use Acelepryn Insecticide or DiPel, never Mainspring (owner 2026-10-09). The table retains the draft 4–8 fl oz/100 gal choice. Whether to use the full 2–8 range for whiteflies still needs your call.",
@@ -197,8 +198,7 @@
       "name": "Mainspring GNL",
       "equipment": [
         "bg",
-        "flowzone",
-        "rig"
+        "flowzone"
       ],
       "mix": [
         0.04,
@@ -216,8 +216,7 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "100-1543",
           "limit": "Label: 2 to 8 fl oz per 100 gal for pests other than aphids. No more than 32 fl oz per acre per year; 7 days between sprays."
@@ -249,8 +248,7 @@
       "generic": "Atticus Asenra SC",
       "equipment": [
         "bg",
-        "flowzone",
-        "rig"
+        "flowzone"
       ],
       "mix": [
         0.02,
@@ -269,8 +267,7 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "100-1489",
           "limit": "At 16 fl oz per 100 gal, at most 2.3 gal of mix per 1,000 sq ft (0.37 fl oz of product per 1,000 sq ft per spray)."
@@ -303,7 +300,7 @@
         "Does not provide rapid adult-insect control.",
         "Whiteflies: one application at 8 fl oz per 100 gal per calendar year, or 6 fl oz followed by 6 fl oz 21 to 28 days later. Yearly limit 0.176 lb of active ingredient per acre, all pyriproxyfen products together.",
         "Scale and mealybug: on hold. The label allows one application a year but prints two yearly limits (12 fl oz per acre; 0.176 lb active ingredient per acre = 26 fl oz per acre). Do not apply Distance for scale or mealybug until Valent confirms which applies.",
-        "Label advises against use on gardenia, schefflera, salvia, Boston fern, ghost plant, and coral bells. Test other plants first."
+        "The label reports injury on gardenia, schefflera, salvia, Boston fern, ghost plant, and coral bells: do not spray them. Test other plants first. Never on poinsettia once its bracts form."
       ],
       "source": "Valent · EPA 59639-96 · label accepted 11-08-23 · Table 1",
       "url": "https://www3.epa.gov/pesticides/chem_search/ppls/059639-00096-20231108.pdf",
@@ -311,8 +308,7 @@
       "generic": "Atticus Defiance 0.86 EC",
       "equipment": [
         "bg",
-        "flowzone",
-        "rig"
+        "flowzone"
       ],
       "summary": "Whitefly rate; scale on hold",
       "program": "Owner follow-up: ask Valent which yearly limit applies to the scale use.",
@@ -328,18 +324,17 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "59639-96",
-          "limit": "5 gal of mix per 1,000 sq ft (100 gal treats 20,000 sq ft). One spray at 8 fl oz per 100 gal a year, or 6 fl oz followed by 6 fl oz 21 to 28 days later. Scale and mealybug: on hold, call the office."
+          "limit": "5 gal of mix per 1,000 sq ft (100 gal treats 20,000 sq ft). One 4 gal fill covers 800 sq ft. One spray at 8 fl oz per 100 gal a year, or 6 fl oz followed by 6 fl oz 21 to 28 days later. Scale and mealybug: on hold, call the office."
         }
       ]
     },
     "tristar": {
       "kind": "Insects · foliar spray",
       "targetTitle": "Pest targets",
-      "targets": "Whiteflies, mealybugs, aphids, soft scales (Florida wax, cottony cushion). Live finds only, foliar only. Not for armored scale (euonymus, tea, false Florida red, oleander): oil on live crawlers or a label-supported Zylam drench (Distance scale use on hold).",
+      "targets": "Whiteflies, mealybugs, aphids, soft scales (Florida wax, cottony maple). Live finds only, foliar only. Not for armored scale (euonymus, tea, false Florida red, oleander): oil on live crawlers or a label-supported Zylam drench (Distance scale use on hold).",
       "apply": "Cover all plant surfaces evenly. The label sets spray volume by plant size. A surfactant may help on adult whiteflies; test a small area first. Allow 6 hours before overhead irrigation.",
       "rates": [
         [
@@ -385,8 +380,7 @@
       "name": "TriStar 8.5 SL",
       "equipment": [
         "bg",
-        "flowzone",
-        "rig"
+        "flowzone"
       ],
       "summary": "Choose target rate",
       "mixRates": [
@@ -399,8 +393,7 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "8033-106-1001",
           "limit": "At most 4 sprays a year, 7 days apart."
@@ -414,8 +407,7 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "8033-106-1001",
           "limit": "At most 4 sprays a year, 7 days apart."
@@ -430,8 +422,7 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "8033-106-1001",
           "limit": "At most 4 sprays a year, 7 days apart. At 16.5 fl oz per 100 gal, at most 3.5 gal of mix per 1,000 sq ft."
@@ -461,11 +452,9 @@
       "source": "BRANDT · EPA 48813-1 · 2011-02 · p. 6",
       "url": "https://brandt.co/media/3204/15034brn100_brandt_tritek-lbl_2011-02_25g_booklet.pdf",
       "name": "TriTek 1%",
-      "generic": "SuffOil-X",
       "equipment": [
         "bg",
-        "flowzone",
-        "rig"
+        "flowzone"
       ],
       "mix": [
         1.28,
@@ -475,7 +464,6 @@
       "mixRates": [
         {
           "product": "TriTek 1%",
-          "generic": "SuffOil-X",
           "where": "Ornamentals, shade trees and shrubs",
           "perGallon": {
             "amount": 1.28,
@@ -483,8 +471,7 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "48813-1",
           "limit": "Do not mix with NPK foliar fertilizer, sulfur, captan, carbaryl or dimethoate. Do not spray during drought."
@@ -504,16 +491,17 @@
       ],
       "limits": [
         "Not effective against broad, rust, or flat mites.",
-        "Maximum two applications per crop per year and 32 fl oz/acre/year.",
-        "Rotate after one application: at least two other products before Floramite again."
+        "Do not spray while bees are foraging the area.",
+        "Maximum two applications per crop per year and 32 fl oz/acre/year, Bifenamite and Floramite counted together.",
+        "Rotate after one application: at least two other products before Bifenamite or Floramite again."
       ],
       "source": "Manufacturer specimen label · use rates pp. 6–8",
       "url": "https://bynder.envu.com/m/146955d9ada95ff9/original/Digital_FMC_Floramite_label_NA_US_EN.pdf",
       "name": "Floramite SC",
+      "generic": "Bifenamite 2SC",
       "equipment": [
         "bg",
-        "flowzone",
-        "rig"
+        "flowzone"
       ],
       "mix": [
         0.04,
@@ -523,6 +511,7 @@
       "mixRates": [
         {
           "product": "Floramite SC",
+          "generic": "Bifenamite 2SC",
           "where": "Mites (low rate light or preventive, high rate heavy)",
           "perGallon": {
             "amount": 0.04,
@@ -531,8 +520,7 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "70506-537",
           "limit": "At most 2 sprays a year. At 8 fl oz per 100 gal, at most 4.5 gal of mix per 1,000 sq ft."
@@ -563,7 +551,7 @@
         ]
       ],
       "limits": [
-        "Maximum 1.6 pt/acre/year (about 0.59 fl oz per 1,000 sq ft across the whole property, counting lawn imidacloprid).",
+        "Maximum 1.6 pt/acre/year (about 0.59 fl oz per 1,000 sq ft of the area treated, counting lawn imidacloprid on that area).",
         "Calibrated bucket drench or FlowZone soil injector kit only — never apply DBH-dosed systemic insecticides from the 110-gal tank.",
         "Do not treat blooming plants or before petal fall (palms, bottlebrush), edible fruit trees, coconut palms, saturated soil, or any Tilia/linden/basswood species.",
         "Florida sandy-soil groundwater advisory: do not apply to saturated soil or ahead of heavy rain.",
@@ -583,7 +571,7 @@
           "dose": "0.1 to 0.2 fl oz per inch of trunk diameter, or per foot of shrub height (under 15 in DBH; armored scales and borers: 0.2 fl oz). Trees 15 in DBH or larger: 0.1 to 0.4 fl oz per inch DBH (0.3 to 0.4 fl oz for severe borers).",
           "note": "Calibrated bucket or FlowZone soil injector only (never 110-gal tank). Soil drench: at least 10 gal water per 1,000 sq ft around trunk base. Soil injection: at least 4 holes on a 2.5 ft grid/circle/basal pattern, low pressure; keep moist 7 to 10 days. Trees 15 inches across or more have separate borer directions on the label.",
           "epa": "432-1312",
-          "limit": "Max 1.6 pt/acre/year (about 0.59 fl oz per 1,000 sq ft property-wide, counting lawn imidacloprid). No blooming plants, edible fruit/coconut palms, or Tilia; FL sandy-soil groundwater advisory."
+          "limit": "Max 1.6 pt/acre/year (about 0.59 fl oz per 1,000 sq ft of the area treated, counting lawn imidacloprid on that area). No blooming plants, edible fruit/coconut palms, or Tilia; FL sandy-soil groundwater advisory."
         }
       ]
     },
@@ -610,11 +598,9 @@
       "source": "Quest Products · EPA 83416-1 · label accepted 10-25-24 · residential Ornamental Applications, pp. 63–64",
       "url": "https://www3.epa.gov/pesticides/chem_search/ppls/083416-00001-20241025.pdf",
       "name": "Reliant Systemic Fungicide",
-      "generic": "Verdesian Fungi-Phite",
       "equipment": [
         "bg",
-        "flowzone",
-        "rig"
+        "flowzone"
       ],
       "summary": "",
       "mix": [
@@ -624,7 +610,6 @@
       "mixRates": [
         {
           "product": "Reliant Systemic Fungicide",
-          "generic": "Verdesian Fungi-Phite",
           "where": "Foliar, root rot (Phytophthora, Pythium)",
           "perGallon": {
             "amount": 0.3333333333333333,
@@ -633,8 +618,7 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "83416-1",
           "limit": "2 to 4 tsp per gal. Repeat at 14 to 21 days as needed."
@@ -658,7 +642,7 @@
       ],
       "limits": [
         "Do not treat flowering, pollen-shedding, or nectar-producing parts if bees may forage during the next 3 hours.",
-        "Use the resistance-management directions for the treatment site.",
+        "At least 7 days between sprays, and no more than two Group 5 sprays in a row.",
         "Keep people and pets out until sprays dry."
       ],
       "program": "Replace the generic draft range with a target-specific recipe and a measurable batch size before implementation.",
@@ -667,8 +651,7 @@
       "name": "Conserve SC",
       "equipment": [
         "bg",
-        "flowzone",
-        "rig"
+        "flowzone"
       ],
       "summary": "Target-specific rate",
       "mixRates": [
@@ -681,8 +664,7 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "62719-291",
           "limit": "Other targets (thrips, leafminers, mites) use other label rows: check the label. Label maximum 0.2 fl oz per gal."
@@ -715,8 +697,7 @@
       "name": "DiPel PRO DF",
       "equipment": [
         "bg",
-        "flowzone",
-        "rig"
+        "flowzone"
       ],
       "summary": "Trees by tank · shrubs by area",
       "mixRates": [
@@ -734,8 +715,7 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "73049-39",
           "limit": "½ to 1 lb per 100 gal (weigh the oz)."
@@ -778,7 +758,7 @@
         "Rate a sago as a shrub by height. Never by trunk diameter: that is 3 to 5 times the dose.",
         "Single plants only. Never drench a hedge with Zylam.",
         "Calibrated bucket drench or FlowZone soil injector kit only — never apply DBH-dosed soil drenches from the 110-gal tank.",
-        "Do not apply to edible fruit trees or food-bearing/coconut palms.",
+        "Do not apply to edible fruit trees or food-bearing/coconut palms, or to any linden or basswood.",
         "Drench only on moist soil: not dry, saturated or frozen.",
         "Florida sandy-soil groundwater advisory: do not apply ahead of heavy rain.",
         "After a soil drench, do not follow with a foliar Zylam spray or another neonicotinoid (label resistance direction).",
@@ -791,7 +771,6 @@
       "equipment": [
         "bg",
         "flowzone",
-        "rig",
         "soil"
       ],
       "mix": [
@@ -811,11 +790,10 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "2217-937",
-          "limit": "No more than 78.9 fl oz per acre per year; at most 3 applications."
+          "limit": "5 gal of mix per 1,000 sq ft (100 gal treats 20,000 sq ft). One 4 gal fill covers 800 sq ft. No more than 78.9 fl oz per acre per year; at most 3 applications."
         },
         {
           "product": "Zylam Liquid",
@@ -831,6 +809,73 @@
           "note": "Calibrated bucket or FlowZone soil injector only (never 110-gal tank). Pull back mulch, pour on moist soil, keep moist 7 days.",
           "epa": "2217-937",
           "limit": "Max 78.9 fl oz/acre/year (about 1.81 fl oz/1,000 sq ft) and max 3 apps total across sprays and drenches. No edible fruit/palms or blooming plants."
+        }
+      ]
+    },
+    "safari": {
+      "kind": "Insects · soil drench",
+      "targetTitle": "Pest targets",
+      "targets": "Listed soft and armored scales, whiteflies, mealybugs and royal palm bug. The backup for Zylam: same active ingredient, same pests.",
+      "apply": "Dry granule: weigh it in grams. 1 level teaspoon of Safari is 2.4 g (Safari only, never another powder). Dose by plant height (shrubs/sagos) or trunk DBH (trees and palms), never by the tank amount. Pull back mulch, mix the dose in 1 to 4 pints of water per foot of height (or per inch of trunk DBH), and pour evenly around the base. Dry soil: water 1 to 3 days before, or within 3 days after. Use a calibrated bucket or FlowZone soil injector kit only — never the 110-gal tank.",
+      "rates": [
+        [
+          "3–6 g per ft of height",
+          "Soil drench, single shrubs and sagos (1¼ to 2½ level tsp per ft). Measure a sago from the soil to the frond tip."
+        ],
+        [
+          "3–12 g per inch DBH (trunks <24 in DBH)",
+          "Soil drench, ornamental trees and palms under 24 in trunk diameter at 4½ ft (1¼ to 5 level tsp per inch; multi-stem: sum all stems)."
+        ],
+        [
+          "6–12 g per inch DBH (trunks ≥24 in DBH)",
+          "Soil drench, ornamental trees and palms 24 in DBH or larger (2½ to 5 level tsp per inch; multi-stem: sum all stems)."
+        ],
+        [
+          "7–28 g per ft of hedge height, per 100 ft of hedge",
+          "Hedges: a 1 ft wide band over the base of the trunks, in enough water to wet the lower 12 in of trunk and the soil."
+        ]
+      ],
+      "limits": [
+        "Yearly limit: 2.7 lb per acre, which is 28.1 g per 1,000 sq ft of bed area, sprays and drenches together. Zylam uses up the same limit.",
+        "Check the bed area first: one 10 in palm at the lowest rate takes 30 g, more than 1,000 sq ft of beds allows in a year.",
+        "No application while bees forage or plants flower; wait until all petals have fallen.",
+        "Do not apply to fruit or nut trees that are bearing, to coconut or other palms grown for food, or to any linden or basswood.",
+        "Rate a sago as a shrub by height. Never by trunk diameter.",
+        "Not on saturated or frozen soil, and not ahead of heavy rain (groundwater advisory).",
+        "Wait at least 7 days before treating again, and do not treat back-to-back generations of the same pest with Group 4A (Safari, Zylam, Merit, TriStar).",
+        "Calibrated bucket drench or FlowZone soil injector kit only — never apply DBH-dosed soil drenches from the 110-gal tank."
+      ],
+      "source": "EPA 86203-11 (Safari 20 SG is 86203-11-59639) · 03-2025 · pp. 6, 19–21",
+      "url": "https://www3.epa.gov/pesticides/chem_search/ppls/086203-00011-20250305.pdf",
+      "name": "Safari 20 SG",
+      "equipment": [
+        "soil"
+      ],
+      "summary": "Dose by plant size",
+      "mixRates": [
+        {
+          "product": "Safari 20 SG",
+          "where": "Soil drench, shrubs and sagos",
+          "dose": "3 to 6 g per foot of height, or 1¼ to 2½ level tsp (a sago from the soil to the frond tip).",
+          "note": "Calibrated bucket or FlowZone soil injector only (never 110-gal tank). 1 to 4 pints of water per foot of height.",
+          "epa": "86203-11-59639",
+          "limit": "Max 28.1 g per 1,000 sq ft of bed area a year, shared with Zylam. No edible fruit or coconut palms, blooming plants or linden."
+        },
+        {
+          "product": "Safari 20 SG",
+          "where": "Soil drench, ornamental trees and palms (DBH)",
+          "dose": "Trunks under 24 in DBH: 3 to 12 g per inch DBH, or 1¼ to 5 level tsp. Trunks 24 in DBH or larger: 6 to 12 g per inch DBH, or 2½ to 5 level tsp (multi-stem: sum all stems).",
+          "note": "Calibrated bucket or FlowZone soil injector only (never 110-gal tank). 1 to 4 pints of water per inch of trunk.",
+          "epa": "86203-11-59639",
+          "limit": "Max 28.1 g per 1,000 sq ft of bed area a year, shared with Zylam. No edible fruit or coconut palms, blooming plants or linden."
+        },
+        {
+          "product": "Safari 20 SG",
+          "where": "Hedges",
+          "dose": "7 to 28 g per foot of hedge height, for each 100 ft of hedge.",
+          "note": "A 1 ft wide band over the base of the trunks. Calibrated bucket or FlowZone soil injector only (never 110-gal tank).",
+          "epa": "86203-11-59639",
+          "limit": "Max 28.1 g per 1,000 sq ft of bed area a year, shared with Zylam. No edible fruit or coconut palms, blooming plants or linden."
         }
       ]
     },
@@ -857,11 +902,9 @@
       "source": "BRANDT · EPA 48813-1 · 2011-02 · p. 6",
       "url": "https://brandt.co/media/3204/15034brn100_brandt_tritek-lbl_2011-02_25g_booklet.pdf",
       "name": "TriTek 1.5%",
-      "generic": "SuffOil-X",
       "equipment": [
         "bg",
-        "flowzone",
-        "rig"
+        "flowzone"
       ],
       "mix": [
         1.92,
@@ -871,7 +914,6 @@
       "mixRates": [
         {
           "product": "TriTek 1.5%",
-          "generic": "SuffOil-X",
           "where": "Ornamentals, shade trees and shrubs",
           "perGallon": {
             "amount": 1.92,
@@ -879,8 +921,7 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "48813-1",
           "limit": "Do not mix with NPK foliar fertilizer, sulfur, captan, carbaryl or dimethoate. Do not spray during drought."
@@ -1053,7 +1094,7 @@
     "hand": {
       "name": "LESCO handheld · 5 lb",
       "model": "1235445",
-      "detail": "Hand crank · 5 lb hopper · 1–5 dial never maps to 0–24 push dial; weigh dose for bed area and apply in two crossing passes"
+      "detail": "Hand crank · 5 lb hopper · 1–7 dial never maps to 0–24 push dial; weigh dose for bed area and apply in two crossing passes"
     },
     "push": {
       "name": "LESCO push · 50 lb",
@@ -1068,22 +1109,52 @@
     "flowzone": {
       "name": "FlowZone · 4 gal",
       "model": "Typhoon",
-      "detail": "4-gal backpack sprayer"
+      "detail": "4-gal backpack sprayer · use #2 or #3, never #1 (weed killer)"
     },
     "rig": {
-      "name": "Rig · 110 gal",
-      "detail": "110-gal spray rig"
+      "name": "Rig · 110 gal (not on shrubs)",
+      "detail": "Kept only so a screen left open from before still loads"
     },
     "soil": {
       "name": "FlowZone soil injector kit",
       "detail": "Attachment for the FlowZone 4-gal backpack · measure delivery in qt or gal"
     },
     "root_feeder": {
-      "name": "Green Garde root feeder",
+      "name": "Green Garde root feeder (separately quoted jobs only)",
       "model": "38919 + 4-hole tip 38901",
-      "detail": "Deep root probe on Tank #2 for nutrients and root biostimulants only (2–3 ft grid inside drip line, 4–8 in deep, low pressure). Never insecticide DBH dosing; never Sequestar iron in Tank #2."
+      "detail": "Needs Tank #2, so it is not a tool of Tree & Shrub plan visits. Deep root probe on Tank #2 for nutrients and root biostimulants only (2–3 ft grid inside drip line, 4–8 in deep, low pressure). Never insecticide DBH dosing; never Sequestar iron in Tank #2."
     }
   },
+  "visitTools": [
+    {
+      "tool": "LESCO 5 lb handheld spreader",
+      "use": "Weed barrier (Snapshot) and 13-0-13."
+    },
+    {
+      "tool": "1 lb scoop or scale",
+      "use": "Palm food: measure the amount for each palm, spread it by hand."
+    },
+    {
+      "tool": "FlowZone 4 gal, #2 or #3",
+      "use": "Leaf sprays on three or more plants, only the ones with the problem. Never #1, the weed killer backpack."
+    },
+    {
+      "tool": "B&G 1 gal",
+      "use": "Leaf sprays on one or two plants."
+    },
+    {
+      "tool": "FlowZone soil injector kit, or a bucket",
+      "use": "Merit, Zylam and Safari drench. Dose by trunk or height, never by the tank."
+    },
+    {
+      "tool": "A bucket of its own",
+      "use": "Sequestar iron. It stains."
+    },
+    {
+      "tool": "Pulmic 16.4 ft wand (optional)",
+      "use": "High leaves and palm crowns, if it is fitted to the FlowZone. Keep the FlowZone at 70 psi or less, never full pressure. Keep the pole well away from power lines: it contains carbon. Stand out of the drip and wear the eye protection on the label."
+    }
+  ],
   "palmChart": [
     {
       "width": 6,

@@ -53,6 +53,7 @@ jest.mock('../services/email-template-library', () => ({
 jest.mock('../services/review-request', () => ({ firstAskLockVisit: jest.fn(async () => null), reportTextAnchorForRecord: jest.fn(async () => null), reportTextAnchorForVisit: jest.fn(async () => null), enrollPostService: jest.fn(async () => ({ started: true })), completionReviewDelay: jest.fn(() => undefined) }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('crypto');
 
 // The literal line below is the marker the CI "DB-gated suites" step greps for to discover and run this file.
@@ -86,7 +87,7 @@ async function seed({ data = termiteData(), visit = {} } = {}) {
   const { etDateString } = require('../utils/datetime-et');
   const f = { customerId: randomUUID(), techId: randomUUID(), estimateId: randomUUID(), pmId: randomUUID(), rootId: randomUUID(), childId: randomUUID() };
   await mockPg('customers').insert({
-    id: f.customerId, first_name: 'Fixture', last_name: 'Termite', phone: `+1305555${Math.floor(Math.random() * 9000 + 1000)}`,
+    id: f.customerId, first_name: 'Fixture', last_name: 'Termite', phone: testPhone(),
     email: `${f.customerId}@example.invalid`, property_type: 'residential', billing_mode: 'per_application',
     autopay_enabled: true, active: true,
   });
@@ -141,7 +142,8 @@ async function cleanup(f) {
   await mockPg('customers').where({ id: f.customerId }).update({ autopay_payment_method_id: null }).catch(() => {});
   await drop('payment_methods', { id: f.pmId });
   await drop('technicians', { id: f.techId });
-  await drop('customers', { id: f.customerId });
+  // Not swallowed: a customer that cannot be deleted means a test left a visit or a quote in the shared database, where another suite counts it.
+  await mockPg('customers').where({ id: f.customerId }).del();
 }
 
 async function complete(f, serviceId, overrides = {}) {
@@ -364,6 +366,32 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
       expect((await officeAlerts(f)).map((a) => Number(a.payload.amount))).toEqual([SETUP]);
       expect((await visitRow(f.rootId)).pending_setup_fee).toBeNull();
     });
+  });
+
+  test('another job that day: the install keeps its own invoice, with the setup, until the setup is billed', async () => {
+    const f = await make();
+    process.env.GATE_LINKED_JOBS_ONE_INVOICE = 'true';
+    try {
+      f.rodentId = randomUUID();
+      const { etDateString } = require('../utils/datetime-et');
+      await mockPg('scheduled_services').insert({
+        id: f.rodentId, customer_id: f.customerId, technician_id: f.techId, service_type: 'Fixture Pest Control', status: 'confirmed',
+        scheduled_date: etDateString(), window_start: '10:00', window_end: '11:00', estimated_price: 100, estimated_duration_minutes: 60,
+      });
+      const { loadDays } = require('../services/linked-day-jobs');
+      const linkedToday = async () => [...(await loadDays(mockPg, [etDateString()], f.customerId))[0].linked].sort();
+      expect(await linkedToday()).toEqual([]);
+      await complete(f, f.rootId);
+      const [invoice] = await invoicesOf(f);
+      expect(Number(invoice.subtotal)).toBe(YEAR + SETUP);
+      expect(setupLines([invoice])).toHaveLength(1);
+      // Next year owes no setup, so that visit links with the day's other job as usual.
+      await mockPg('scheduled_services').where({ id: f.rootId }).update({ scheduled_date: etDateString(new Date(Date.now() - 365 * 86400000)) });
+      await mockPg('scheduled_services').where({ id: f.childId }).update({ status: 'confirmed', scheduled_date: etDateString() });
+      expect(await linkedToday()).toEqual([f.childId, f.rodentId].sort());
+    } finally {
+      delete process.env.GATE_LINKED_JOBS_ONE_INVOICE;
+    }
   });
 
   test('the bill keeps failing at closeout: the office gets the setup, nothing stays queued', async () => {
@@ -779,6 +807,7 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
       const { id: _id, ...root } = await visitRow(f.rootId);
       const [later] = await mockPg('scheduled_services').insert({ customer_id: root.customer_id, service_id: root.service_id, service_type: root.service_type,
         source_estimate_id: f.estimateId, scheduled_date: root.scheduled_date, status: 'pending', is_recurring: true, estimated_price: YEAR }).returning('*');
+      f.setupVisitId = later.id;
       expect(await setupOwedAtVisit(mockPg, later)).toBeNull();
     });
 

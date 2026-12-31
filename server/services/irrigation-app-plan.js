@@ -5,6 +5,7 @@ const { dateOnlyString } = require('../utils/date-only');
 const { findEligibleCustomers, replayWeekPlanForCustomer } = require('./irrigation-weekly-email');
 const { loadCurrentWeekPlan, planBindsToService, renderWeekPlanReport } = require('./irrigation-week-plan');
 const { storedRateTable } = require('./irrigation-rates');
+const { treatmentStillDue } = require('./irrigation-treatment-watering');
 
 const GUIDES = [
   { label: 'Find your sprinkler timer and its guide', url: 'https://www.wavespestcontrol.com/sprinkler-timers/' },
@@ -17,7 +18,7 @@ function appPlanEnabled() {
   return gateEnvValue('GATE_IRRIGATION_APP_PLAN') && gateEnvValue('GATE_IRRIGATION_WEEK_PLAN');
 }
 
-function appPlanPayload(snapshot, reportCopy, copy, inputs) {
+function appPlanPayload(snapshot, reportCopy, copy, inputs, now) {
   const unrestricted = snapshot.restriction?.unrestricted === true;
   return {
     weekEnding: dateOnlyString(snapshot.weekEnding),
@@ -34,7 +35,8 @@ function appPlanPayload(snapshot, reportCopy, copy, inputs) {
     // Email also carries setup/reconfirmation plans. A watering push needs
     // the customer's own usable portal numbers for this home.
     notificationEligible: ['portal', 'portal_derived'].includes(inputs.scheduleSource)
-      && inputs.scheduleUnconfirmed === false,
+      && inputs.scheduleUnconfirmed === false
+      && treatmentStillDue(snapshot.plan, now),
     title: reportCopy.title,
     notificationBody: reportCopy.detail,
     summary: copy.summary_line,
@@ -60,7 +62,7 @@ async function loadCustomerWateringPlan(customerId, { now = new Date(), customer
   const inputs = snapshot.decisionInputs;
   const reportCopy = renderWeekPlanReport(snapshot.plan, { runMinutes: inputs.runMinutes, restriction: snapshot.restriction, rateTable: storedRateTable(inputs) });
   if (!reportCopy) return null;
-  return appPlanPayload(snapshot, reportCopy, replay.payload, inputs);
+  return appPlanPayload(snapshot, reportCopy, replay.payload, inputs, now);
 }
 
 module.exports = { appPlanEnabled, loadCustomerWateringPlan };

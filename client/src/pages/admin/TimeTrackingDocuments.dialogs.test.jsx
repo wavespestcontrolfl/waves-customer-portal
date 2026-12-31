@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { EditDocumentDialog, UploadDocumentDialog } from './staff/DocumentForms';
 import { API_BASE, adminFetch } from './staff/staffShared';
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 
 vi.mock('./staff/staffShared', async (importOriginal) => ({ ...(await importOriginal()), adminFetch: vi.fn() }));
 
@@ -22,6 +23,7 @@ function renderUpload() {
 describe('Upload document dialog', () => {
   beforeEach(() => localStorage.setItem('waves_admin_token', 'synthetic-token'));
   afterEach(() => {
+  _resetAdminReadCacheForTests();
     cleanup();
     vi.unstubAllGlobals();
     localStorage.clear();
@@ -66,7 +68,7 @@ describe('Upload document dialog', () => {
     const props = renderUpload();
     fireEvent.change(screen.getByLabelText('File'), { target: { files: [pdf()] } });
     fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
-    await waitFor(() => expect(props.showToast).toHaveBeenCalledWith('Upload failed: HTTP 502'));
+    await waitFor(() => expect(props.showToast).toHaveBeenCalledWith('Upload failed: The server had a problem. This may have gone through, so check first.'));
   });
 });
 

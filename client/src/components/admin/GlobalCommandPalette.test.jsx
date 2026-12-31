@@ -73,25 +73,31 @@ it.each([false, true])('mobile History follows task availability when threads ar
   fireEvent.click(await screen.findByRole('button', { name: 'History', exact: true }));
   fireEvent.click(await screen.findByRole('button', { name: /Synthetic saved target/ }));
   expect(await screen.findByText('Saved mobile request')).toBeInTheDocument();
-  fireEvent.click(await screen.findByRole('button', { name: 'Continue request' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
   await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/tasks/saved-task/resume'))).toBe(true));
 });
 
 it.each([false, true])('retains a task receipt after confirmation when its status refresh fails (mobile=%s)', async mobile => {
   useIsMobile.mockReturnValue(mobile);
+  let down = true;
   fetchMock.mockImplementation(async url => {
     if (url.endsWith('/query')) return ok({ taskId: 'task-a', taskState: 'awaiting_approval', response: 'Prepared.',
       pendingActions: [{ id: 'action-a', tool: 'update_customer', summary: 'Save synthetic note', expiresInMs: 600000 }] });
     if (url.endsWith('/confirm-action')) return ok({ success: true, outcome: 'completed' });
+    if (url.includes('/tasks/task-a?') && !down) return ok({ taskId: 'task-a', taskState: 'ready_to_continue', response: 'Prepared.', canContinue: true, pendingActions: [], receipts: [] });
     if (url.includes('/tasks/task-a?')) return { ok: false, status: 503, json: async () => ({ error: 'Unavailable' }) };
     return ok({ actions: [], tasks: [], threads: [], thread: null });
   });
   await mount();
   submit('Update this customer');
   fireEvent.click(await screen.findByRole('button', { name: 'Confirm', exact: true }));
-  await screen.findByText('Status unavailable: Unavailable');
+  await screen.findByText('Couldn\'t check the latest status.');
   expect(screen.getByText('✓ Done', { exact: true })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Confirm', exact: true })).not.toBeInTheDocument();
+  down = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  expect(await screen.findByRole('button', { name: 'Continue' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull();
 });
 
 it('sends the viewed record and isolates a late A response after query-only navigation to B', async () => {
@@ -973,6 +979,23 @@ describe('answer choice buttons', () => {
     expect(buttons()).not.toBeInTheDocument();
   });
 
+  it('a task card shows only its question and buttons; the reply folds, and shows when a step failed', async () => {
+    const step = { tool: 'lookup', label: 'Look up customer', durationMs: 40 };
+    const answer = (status) => ok({ response: 'Prepared for you.', conversationHistory: [], taskId: 'task-a', taskState: 'awaiting_approval', pendingActions: [card], toolActivity: [{ ...step, status }] });
+    await mount();
+    submit('Save a note');
+    await waitFor(() => expect(queryResolvers).toHaveLength(1));
+    await act(async () => queryResolvers[0](answer('done')));
+    await screen.findByRole('button', { name: 'Confirm', exact: true });
+    expect(screen.queryByRole('button', { name: /Refresh/ })).toBeNull();
+    expect(screen.queryByText(/Review the proposed action|Look up customer/)).toBeNull();
+    expect(screen.getByText('Prepared for you.').closest('details').open).toBe(false);
+    submit('Save another note');
+    await waitFor(() => expect(queryResolvers).toHaveLength(2));
+    await act(async () => queryResolvers[1](answer('error')));
+    expect((await screen.findByText('Prepared for you.')).closest('details')).toBeNull();
+  });
+
   it('no buttons beside an open task card or its receipt (platform on)', async () => {
     await mount();
     submit('Set the price');
@@ -982,17 +1005,31 @@ describe('answer choice buttons', () => {
     expect(buttons()).not.toBeInTheDocument();
   });
 
+  it('an expired card whose status check fails says so once, with one Refresh', async () => {
+    fetchMock.mockImplementation(async url => {
+      if (url.endsWith('/query')) return ok({ taskId: 'task-a', taskState: 'awaiting_approval', response: 'Prepared.', pendingActions: [{ ...card, expiresInMs: 0 }] });
+      if (url.includes('/tasks/task-a?')) return { ok: false, status: 503, json: async () => ({ error: 'Unavailable' }) };
+      return ok({ actions: [], tasks: [], threads: [], thread: null });
+    });
+    await mount();
+    submit('Save a note');
+    await screen.findByText('This card expired.');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(await screen.findAllByText("Couldn't check the latest status.")).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Refresh' })).toHaveLength(1);
+  });
+
   it('a failed task refresh does not bring the buttons back under its error', async () => {
     fetchMock.mockImplementation(async url => {
-      if (url.endsWith('/query')) return question({ taskId: 'task-a', taskState: 'responded', pendingActions: [], receipts: [] });
+      if (url.endsWith('/query')) return question({ taskId: 'task-a', taskState: 'running', pendingActions: [], receipts: [] });
       if (url.includes('/tasks/task-a?')) return { ok: false, status: 503, json: async () => ({ error: 'Unavailable' }) };
       return ok({ actions: [], tasks: [], threads: [], thread: null });
     });
     await mount();
     submit('Set the price');
     await screen.findByRole('group', { name: 'Answer choices' });
-    fireEvent.click(screen.getByRole('button', { name: /Refresh status/ }));
-    await screen.findByText('Status unavailable: Unavailable');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await screen.findByText('Couldn\'t check the latest status.');
     expect(buttons()).not.toBeInTheDocument();
   });
 
@@ -1283,12 +1320,12 @@ describe('the server decides every rollover; the palette obeys', () => {
       expect(queryBodies()[1].thread_reopened).toBeUndefined();
     });
 
-    async function restoreIdleTask() {
+    async function restoreIdleTask(state = {}) {
       fetchMock.mockImplementation(async url => {
         if (url.endsWith('/query')) return reply({ threadId: TASK_THREAD, threadSeq: 6 });
         if (url.includes('/threads/latest')) return ok({ thread: null });
         if (url.endsWith('/resume')) return ok(taskBody(TASK_THREAD, { threadSeq: 4, response: 'Continued answer', canContinue: false }));
-        if (url.includes('/tasks/saved-task')) return ok(taskBody(TASK_THREAD, { canContinue: true }));
+        if (url.includes('/tasks/saved-task')) return ok(taskBody(TASK_THREAD, { canContinue: true, ...state }));
         if (url.includes('/tasks?')) return ok({ tasks: [{ id: 'saved-task', target: { target: { label: 'Synthetic saved target' } }, state: 'responded' }] });
         return ok({ actions: [], threads: [] });
       });
@@ -1302,7 +1339,7 @@ describe('the server decides every rollover; the palette obeys', () => {
 
     it('Continue is an exchange the server appended: it consumes the reopened flag, so the next ordinary question does not carry it', async () => {
       await restoreIdleTask();
-      fireEvent.click(await screen.findByRole('button', { name: 'Continue request' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
       await screen.findByText('Continued answer');
       submit('Synthetic ordinary question');
       await waitFor(() => expect(queryBodies()).toHaveLength(1));
@@ -1311,8 +1348,8 @@ describe('the server decides every rollover; the palette obeys', () => {
     });
 
     it('a status-only refresh (GET) does not advance the thread: the next question still carries the flag, once', async () => {
-      await restoreIdleTask();
-      fireEvent.click(await screen.findByRole('button', { name: /Refresh status/ }));
+      await restoreIdleTask({ taskState: 'running' });
+      fireEvent.click(await screen.findByRole('button', { name: 'Refresh' }));
       await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url.includes('/tasks/saved-task')).length).toBeGreaterThan(1));
       submit('Synthetic question after a refresh');
       await waitFor(() => expect(queryBodies()).toHaveLength(1));
@@ -1325,14 +1362,14 @@ describe('the server decides every rollover; the palette obeys', () => {
 
     it('refreshing the task already on screen does not make a normal thread "reopened"', async () => {
       fetchMock.mockImplementation(async url => {
-        if (url.endsWith('/query')) return reply({ taskId: 'saved-task', taskState: 'responded', threadId: TASK_THREAD, threadSeq: 2 });
+        if (url.endsWith('/query')) return reply({ taskId: 'saved-task', taskState: 'running', threadId: TASK_THREAD, threadSeq: 2 });
         if (url.includes('/threads/latest')) return ok({ thread: null });
         if (url.includes('/tasks/saved-task')) return ok(taskBody(TASK_THREAD, { conversationHistory: history('Synthetic first ask', 'Done.') }));
         return ok({ actions: [], tasks: [], threads: [] });
       });
       await mount();
       submit('Synthetic first ask');
-      fireEvent.click(await screen.findByRole('button', { name: /Refresh status/ }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Refresh' }));
       await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.includes('/tasks/saved-task'))).toBe(true));
       await screen.findByText('Saved answer');
       submit('Synthetic follow-up');
@@ -1495,7 +1532,7 @@ describe('IB UI audit 2026-10-29 fixes', () => {
     const waiting = { response: 'No final answer yet.', taskState: 'needs_information', receipts: [], pendingActions: [],
       candidates: [{ customer_id: 'customer-a', label: 'Avery Sample', address: '100 Example Lane' }] };
     fetchMock.mockImplementation(async url => {
-      if (url.endsWith('/query')) return ok({ ...waiting, taskId: 'task-own', conversationHistory: [{ role: 'user', content: 'Fixture first question' }] });
+      if (url.endsWith('/query')) return ok({ ...waiting, taskState: 'running', taskId: 'task-own', conversationHistory: [{ role: 'user', content: 'Fixture first question' }] });
       if (url.includes('/threads/latest')) return ok({ thread: null });
       if (url.includes('/threads?')) return ok({ threads: [] });
       if (url.includes('/tasks/')) return ok({ ...waiting, taskId: url.includes('/tasks/task-own') ? 'task-own' : 'task-saved' });
@@ -1504,7 +1541,7 @@ describe('IB UI audit 2026-10-29 fixes', () => {
     });
     await mountAs(STAFF_A);
     submit('Fixture first question');
-    fireEvent.click(await screen.findByRole('button', { name: 'Refresh status' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Refresh' }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.includes('/tasks/task-own'))).toBe(true));
     await screen.findByRole('button', { name: /Avery Sample/ });
     expect(screen.getByText('Fixture first question')).toBeInTheDocument();

@@ -22,24 +22,25 @@ payment path).
 ## Invariants (violating any of these is a P0)
 
 1. **One surcharge authority.** All card-surcharge math derives from
-   `computeChargeAmount` / `isCardMethodType` / `CARD_SURCHARGE_RATE` in
+   `computeChargeAmount` / `isCardMethodType` in
    `server/services/stripe-pricing.js` (pure, unit-tested, imported by
-   `stripe.js`). Never introduce local `* 1.0xx` math, never hardcode the
+   `stripe.js`; `CARD_SURCHARGE_RATE` is deprecated, kept for old callers).
+   To quote an invoice for a payment method, call
+   `StripeService.quoteInvoiceSurcharge`, which wraps it. Never introduce local `* 1.0xx` math, never hardcode the
    rate (it's configured via basis points and has changed before). Displayed
    amount, PaymentIntent amount, and the recorded `payments.card_surcharge`
    must all come from the same call.
-2. **Deposit surcharge follows the 2026-07-13 owner ruling** (which REVERSED
-   the 2026-06-12 blanket exemption — do not cite the old "permanently
-   exempt" rule; it's dead). Manual card entry on an estimate deposit DOES
-   surcharge — credit funding only, priced via `computeChargeAmount` through
-   the `/deposit-quote` → `/deposit-finalize` pair (see the AGENTS.md route
-   entry). Wallets pay FACE value through Express Checkout. The PI mints at
-   face value and the ledger credits FACE (`metadata.base_amount`); the fee
-   rides `estimate_deposits.card_surcharge`, never the deposit credit.
-   Commercial prepay keeps its separate exemption (owner ruling 2026-07-05,
-   expressly not reversed). Do not restore the retired
-   `estimate-deposit-intent-surcharge-exempt` test. Standing gate ruling
-   (owner 2026-07-23): `ESTIMATE_DEPOSIT_REQUIRED` stays OFF — Auto Pay
+2. **New estimate deposits are retired (owner ruling 2026-08-10).** Nothing asks
+   for or charges one, and the four public deposit routes only answer "no
+   deposit is required" (`server/routes/estimate-slots-public.js`). The rest of
+   this item and item 3 explain how OLD deposits were charged and credited:
+   use them for those records only.
+   An old deposit's credit is its FACE value (`metadata.base_amount`); any
+   card fee sits in `estimate_deposits.card_surcharge`, never in the credit.
+   The 2026-07-13 owner ruling REVERSED the 2026-06-12 "permanently exempt"
+   rule for deposit surcharges; do not cite the old one. Commercial prepay
+   keeps its separate exemption (owner ruling 2026-07-05). Standing gate
+   ruling (owner 2026-07-23): `ESTIMATE_DEPOSIT_REQUIRED` stays OFF — Auto Pay
    opt-in replaced required deposits; never re-propose flipping it.
 3. **Deposit ledger mechanics.** A paid deposit lands in `estimate_deposits`
    and is applied as a NEGATIVE `deposit_credit` line on the FIRST invoice;
@@ -150,9 +151,6 @@ payment path).
 
 ## Failure Modes
 - Ad-hoc surcharge math or a hardcoded rate (or a hardcoded display percent).
-- Deposit surcharge drift: surcharging wallet deposits, crediting the ledger
-  with anything but face value, or re-asserting the dead pre-07-13 blanket
-  exemption.
 - Claiming payment outcomes from code inspection alone.
 - Trusting client-submitted amounts.
 - Editing webhook ordering/idempotency without reading AGENTS.md first.

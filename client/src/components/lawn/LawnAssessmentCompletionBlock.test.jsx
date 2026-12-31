@@ -66,23 +66,44 @@ describe('LawnAssessmentCompletionBlock', () => {
     expect(screen.getByRole('button', { name: 'Confirm photos' }).className).toContain('bg-zinc-900');
   });
 
-  it('uses the 3 quick photo slots and 3-photo cap on both full and compact modes, with 0/3 vs 0 added', async () => {
+  it('takes the 48px field size on the lawn sheet and keeps the 44px size on the Schedule form', async () => {
+    mount({ compact: true });
+    await screen.findByTestId('lawn-shot-list');
+    expect(screen.getByLabelText('Lawn length in inches').className).toContain('ui-control-touch');
+    cleanup();
+    mount();
+    expect((await screen.findByRole('button', { name: 'Add turf photos' })).className).toContain('ui-control-comfortable');
+  });
+
+  it('uses the 3 quick photo slots and 3-photo cap on both full and compact modes, and only the full form has its own add and confirm buttons', async () => {
     mount();
     await screen.findByTestId('lawn-shot-list');
     expect(screen.getAllByRole('listitem').filter((li) => li.getAttribute('data-testid')?.startsWith('lawn-shot-'))).toHaveLength(3);
     expect(screen.getByText('0/3')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add turf photos' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Confirm photos' })).toBeTruthy();
     expect(screen.queryByTestId('lawn-shot-list-hint')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Analyze lawn' })).toBeNull();
     cleanup();
     mount({ compact: true });
     await screen.findByTestId('lawn-shot-list');
     expect(screen.getAllByRole('listitem').filter((li) => li.getAttribute('data-testid')?.startsWith('lawn-shot-'))).toHaveLength(3);
-    expect(screen.getByText('0 added')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Add turf photos' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Confirm photos' })).toBeNull();
     expect(screen.queryByTestId('lawn-shot-list-hint')).toBeNull();
     // The lawn length box shows in the compact mode too, once the host asks for it.
-    expect(screen.getByText('Lawn length')).toBeTruthy();
-    // On the lawn sheet it is a row at the end of the photo slot list.
-    expect(screen.getByTestId('lawn-shot-list').lastElementChild.getAttribute('data-testid')).toBe('lawn-length-row');
+    expect(screen.getByText('Lawn length (inches)')).toBeTruthy();
+    // On the lawn sheet it stands under the row of photo slots, always in sight.
+    expect(screen.getByTestId('lawn-shot-list').nextElementSibling.getAttribute('data-testid')).toBe('lawn-length-row');
+  });
+
+  it('lawn length keeps its one row on the sheet once the photos are confirmed', async () => {
+    const assessment = { id: 'la-1', confirmed_by_tech: true, turf_density: 80, weed_suppression: 80, color_health: 80 };
+    mount({ compact: true, request: vi.fn(async () => ({ shotListEnabled: true, assessment })) });
+    await screen.findByText('Photos confirmed');
+    expect(screen.getByTestId('lawn-length-row').textContent).toBe('Lawn length (inches)');
+    expect(screen.getAllByLabelText('Lawn length in inches')).toHaveLength(1);
+    expect(screen.queryByText('inches')).toBeNull();
   });
 
   const twoTurfFiles = () => [
@@ -115,6 +136,30 @@ describe('LawnAssessmentCompletionBlock', () => {
     const open = vi.spyOn(screen.getByLabelText('Add turf photos'), 'click');
     ref.current.openPhotoPicker();
     expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([[false, ['front']], [true, []]])('beside Video and Photos only a required photo is asked for (one-time lawn: %s)', async (photosOptional, asked) => {
+    mount({ compact: true, hasCapture: true, photosOptional });
+    await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
+    const shown = ['front', 'close_up', 'trouble'].filter((key) => screen.queryByTestId(`lawn-shot-${key}`));
+    expect(shown).toEqual(asked);
+  });
+
+  it('says a found picture was not taken when photos still being read fill the last places', async () => {
+    const pending = [];
+    class HeldFileReader { readAsDataURL() { pending.push(() => { this.result = 'data:image/jpeg;base64,cGhvdG8='; this.onload({ target: { result: this.result } }); }); } }
+    class FixtureImage { set src(_v) { this.width = 800; this.height = 600; this.onload(); } }
+    vi.stubGlobal('FileReader', HeldFileReader);
+    vi.stubGlobal('Image', FixtureImage);
+    const ref = React.createRef();
+    mount({ ref, compact: true });
+    await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
+    const found = (zone) => ref.current.takePhoto(zone, new File(['x'], `${zone}.jpg`, { type: 'image/jpeg' }));
+    let taken;
+    await act(async () => { taken = Promise.all(['front', 'close_up', 'problem_area', 'front'].map(found)); });
+    for (let i = 0; i < 8; i += 1) await act(async () => { pending.splice(0).forEach((land) => land()); });
+    expect((await taken).map(Boolean)).toEqual([true, true, true, false]);
+    vi.unstubAllGlobals();
   });
 
   it('a photo still being read from the untagged picker holds Confirm until every read lands', async () => {
@@ -251,19 +296,20 @@ describe('LawnAssessmentCompletionBlock', () => {
       return {};
     });
 
-    mount({ compact: true, request });
+    const ref = React.createRef();
+    mount({ ref, compact: true, request });
     await screen.findByText('Photos confirmed');
     fireEvent.click(screen.getByRole('button', { name: 'Retake' }));
     await screen.findByTestId('lawn-shot-list');
 
     fireEvent.change(screen.getByLabelText('Add turf photos'), { target: { files: twoTurfFiles() } });
     await screen.findByLabelText('Slot for photo 2');
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm photos' }));
+    act(() => ref.current.confirm());
 
     await waitFor(() => expect(releaseAssess).toBeTypeOf('function'));
-    expect(screen.getByRole('button', { name: 'Add turf photos' }).disabled).toBe(true);
-    expect(screen.getByRole('button', { name: 'Add photo for Front' }).disabled).toBe(true);
-    expect(screen.getAllByRole('button', { name: 'Remove assessment photo' })[0].disabled).toBe(true);
+    // A slot that holds its photo has no Add button; the photo itself cannot come off either.
+    expect(screen.queryByRole('button', { name: 'Add photo for Front' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Remove Front photo' }).disabled).toBe(true);
     expect(screen.getByLabelText('Slot for photo 1').disabled).toBe(true);
 
     await act(async () => { releaseAssess(); });
@@ -350,45 +396,47 @@ describe('LawnAssessmentCompletionBlock', () => {
     vi.unstubAllGlobals();
   });
 
-  it('renders inline spot-linking buttons inside the Problem spot slot when troubleAnchor has spots', async () => {
-    const setActiveId = vi.fn();
-    const request = vi.fn(async () => ({ shotListEnabled: true, assessment: null }));
-    mount({
-      compact: true,
-      request,
-      troubleAnchor: {
-        spots: [{ id: 'ta-1', place: 'front', placeLabel: 'Front', type: 'fungus', typeLabel: 'Fungus' }],
-        activeId: 'ta-1',
-        setActiveId,
-        zoomWarn: 'Step closer to the grass.',
-      },
-    });
-    const troubleSlot = await screen.findByTestId('lawn-shot-trouble');
-    expect(troubleSlot.textContent).toContain('Which spot is this photo of?');
-    expect(troubleSlot.textContent).toContain('Step closer to the grass.');
-    fireEvent.click(screen.getByRole('button', { name: 'New spot' }));
-    expect(setActiveId).toHaveBeenCalledWith(null);
-  });
-
-  it('preserves spot-anchor controls when shotList is disabled', async () => {
-    const setActiveId = vi.fn();
-    const request = vi.fn(async () => ({ shotListEnabled: false, assessment: null }));
-    mount({
-      compact: true,
-      request,
-      troubleAnchor: {
-        spots: [{ id: 'ta-1', place: 'front', placeLabel: 'Front', type: 'fungus', typeLabel: 'Fungus' }],
-        activeId: 'ta-1',
-        setActiveId,
-      },
-    });
+  // Which known area the problem photo shows (owner 2026-12-26): asked only once there is a photo; a tap on the side, then on the
+  // problem when that side has two.
+  it.each([true, false])('asks which side the problem photo shows once it is in, and the problem only where a side has two (shot list %s)', async (shotListEnabled) => {
+    vi.stubGlobal('FileReader', class { readAsDataURL() { this.result = 'data:image/jpeg;base64,cGhvdG8='; this.onload({ target: { result: this.result } }); } });
+    vi.stubGlobal('Image', class { set src(_v) { this.width = 800; this.height = 600; this.onload(); } });
+    const picked = [];
+    function Host() {
+      const [activeId, setActiveId] = React.useState(null);
+      const spots = [
+        { id: 'fw', place: 'front', placeLabel: 'Front', type: 'weeds', typeLabel: 'Weeds' },
+        { id: 'fc', place: 'front', placeLabel: 'Front', type: 'chinch', typeLabel: 'Chinch bugs' },
+        { id: 'lw', place: 'left_side', placeLabel: 'Left side', type: 'weeds', typeLabel: 'Weeds' },
+      ];
+      return <LawnAssessmentCompletionBlock compact service={{ id: 'svc-1', customerId: 'cust-1' }} request={request} troubleAnchor={{ spots, activeId, setActiveId: (id) => { picked.push(id); setActiveId(id); } }} />;
+    }
+    const request = vi.fn(async () => ({ shotListEnabled, assessment: null }));
+    render(<Host />);
+    await screen.findByTestId('lawn-shot-trouble');
+    await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
+    expect(screen.queryByRole('region', { name: 'Link problem photo to known spot' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add photo for Problem spot' }));
+    fireEvent.change(screen.getByLabelText('Add turf photos'), { target: { files: [new File(['x'], 'spot.jpg', { type: 'image/jpeg' })] } });
     const region = await screen.findByRole('region', { name: 'Link problem photo to known spot' });
-    expect(region.textContent).toContain('Which spot is this photo of?');
-    fireEvent.click(screen.getByRole('button', { name: 'New spot' }));
-    expect(setActiveId).toHaveBeenCalledWith(null);
+    const names = () => [...region.querySelectorAll('button')].map((b) => b.textContent);
+    const tap = (name) => fireEvent.click([...region.querySelectorAll('button')].find((b) => b.textContent === name));
+    expect(names()).toEqual(['Front', 'Left']);
+    tap('Left');
+    expect(picked.at(-1)).toBe('lw');
+    tap('Front');
+    expect(picked.at(-1)).toBeNull();
+    expect(names()).toEqual(['Front', 'Left', 'Weeds', 'Chinch bugs']);
+    tap('Chinch bugs');
+    expect(picked.at(-1)).toBe('fc');
+    // A second tap on the side takes the link off: a new spot.
+    tap('Front');
+    expect(picked.at(-1)).toBeNull();
+    expect(names()).toEqual(['Front', 'Left']);
+    vi.unstubAllGlobals();
   });
 
-  it('reuses a saved arrival pre-spray photo AI brief on closeout without re-calling /assess', async () => {
+  it('reuses the arrival photo check on closeout without re-calling /assess, and shows no AI brief', async () => {
     const request = vi.fn(async (path) => {
       if (path.endsWith('/confirm')) {
         return {
@@ -413,39 +461,15 @@ describe('LawnAssessmentCompletionBlock', () => {
         },
       };
     });
-    mount({ compact: true, request });
-    const recap = await screen.findByTestId('lawn-prespray-brief-recap');
-    expect(recap.textContent).toContain('Arrival photo AI brief');
-    expect(recap.textContent).toContain('gemini-4-neon');
-    expect(recap.textContent).toContain('Fungal activity (moderate)');
-    expect(recap.textContent).toContain('Check new leaf blades before mixing fungicide');
-    expect(document.body.innerHTML).not.toMatch(/green|emerald|#16A34A|#10B981/i);
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm photos' }));
+    const ref = React.createRef();
+    mount({ ref, compact: true, request });
+    await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
+    await act(async () => {});
+    expect(document.body.textContent).not.toMatch(/AI brief|gemini|Fungal activity|Pre-spray check|before mixing fungicide/);
+    act(() => ref.current.confirm());
     await screen.findByText('Photos confirmed');
     expect(request.mock.calls.some(([p]) => p.endsWith('/assess'))).toBe(false);
     expect(request.mock.calls.some(([p, o]) => p.endsWith('/confirm') && JSON.parse(o.body).assessmentId === 'la-pre-9')).toBe(true);
-  });
-
-  it('derives the closeout arrival recap from persisted visitAssessment when preSprayPhotoBrief is absent', async () => {
-    const request = vi.fn(async () => ({
-      shotListEnabled: true,
-      assessment: { id: 'la-va-9', confirmed_by_tech: false, score_scale: 2, turf_density: 80, weed_suppression: 76, color_health: 82, stress_damage: 74 },
-      visitAssessment: {
-        status: 'complete',
-        model: 'gemini-3.8-flash',
-        fallbackUsed: true,
-        observations: 'Blades show shredded whitish-tan tips.',
-        photoQuality: [{ photo: 1, quality: 'good', issue: '' }],
-        findings: [{ name: 'Dull mower blade fraying', confidence: 'moderate', confirmation_step: 'Verify mower blade edge with homeowner' }],
-        severities: { mechanical_damage: { level: 'moderate', evidence: 'Frayed whitish-tan leaf tips' } },
-      },
-    }));
-    mount({ compact: true, request });
-    const recap = await screen.findByTestId('lawn-prespray-brief-recap');
-    expect(recap.textContent).toContain('gemini-3.8-flash fallback');
-    expect(recap.textContent).toContain('Mower / mechanical stress (moderate)');
-    expect(recap.textContent).toContain('Verify mower blade edge with homeowner');
-    expect(document.body.innerHTML).not.toMatch(/green|emerald|#16A34A|#10B981/i);
   });
 });
 

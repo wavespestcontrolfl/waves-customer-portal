@@ -151,6 +151,13 @@ describe('SendGrid event webhook → rate review letter reconciliation', () => {
     expect(mockHandle).toHaveBeenCalledTimes(1);
   });
 
+  test('a spam report that could not be processed answers non-2xx, so SendGrid redelivers it', async () => {
+    mockState.failLookup = true;
+    try {
+      expect((await post([event({ event: 'spamreport', type: undefined, reason: undefined, sg_event_id: 'evt-spam' })])).status).toBe(500);
+    } finally { mockState.failLookup = false; }
+  });
+
   test('lock order: a rate review event takes customer-comms BEFORE the address key (the sender\'s order); another message takes no customer-comms lock', async () => {
     await post([event()]);
     const comms = mockState.raw.findIndex((k) => k === 'customer-comms:c1');

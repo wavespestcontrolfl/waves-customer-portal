@@ -1,40 +1,40 @@
 // admin-ui-standard: v1
-// Closeouts this phone saved but could not send, above the route, for whoever is signed in. One stays listed after its visit
-// leaves the day on screen; Open brings back the sheet it was made in, to send it again or drop it.
-import { useEffect, useState } from 'react';
+// Closeouts this phone saved but could not send, above a technician's route. One stays listed after its visit leaves the day on
+// screen; Open brings back the sheet it was made in, to send it again or drop it. The office has them on the Follow-ups tab
+// (`listed` off), whose Open comes here as ?savedCloseout=; the rows show here only when this phone could not read one, to tap again.
+import { useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { OpenRow, RowCard } from '../../components/protocols/SheetRows';
 import { ActionFeedback, Button, UiSurface } from '../../components/ui';
 import useSavedFastCompletions, { savedAtLabel } from '../../hooks/useSavedFastCompletions';
-import { adminFetch } from '../../utils/admin-fetch';
-
-// The customer and service of each saved visit that is not on the day on screen, by visit id. The phone's copy names neither.
-// A visit it cannot read (no signal, or no longer this technician's) stays out, and is asked for again when the day reloads.
-function useOffDayVisits(ids, services) {
-  const [visits, setVisits] = useState({});
-  const missing = ids.filter((id) => !visits[id] && !services.some((service) => String(service.id) === id)).join(',');
-  useEffect(() => {
-    if (!missing) return undefined;
-    let active = true;
-    adminFetch(`/admin/schedule/list?ids=${missing}&from=2000-01-01&status=all&limit=100`).then((data) => {
-      if (active) setVisits((known) => ({ ...known, ...Object.fromEntries((data?.services || []).map((visit) => [String(visit.id), visit])) }));
-    }).catch(() => { /* the row reads Closeout until a later read answers */ });
-    return () => { active = false; };
-  }, [missing, services]);
-  return visits;
-}
+import useSavedVisits from '../../hooks/useSavedVisits';
 
 const rowOf = (id, services, offDay) => services.find((service) => String(service.id) === id)
   || { id, customerName: offDay[id]?.customerName, serviceType: offDay[id]?.serviceType || 'Closeout', status: 'unknown', fastCompletionRecoveryOnly: true };
 
-export default function SavedCloseouts({ operatorId, services, sheetOpen, onOpen }) {
+// Opens the closeout a link names, once the day has loaded and the phone was read. One that is gone by then was sent or dropped.
+function useLinkedCloseout({ ready, attempts, open }) {
+  const [params, setParams] = useSearchParams();
+  const id = params.get('savedCloseout');
+  useEffect(() => {
+    if (!id || !ready) return;
+    const next = new URLSearchParams(params);
+    next.delete('savedCloseout');
+    setParams(next, { replace: true });
+    if (attempts.has(id)) void open(id);
+  }, [id, ready]);
+}
+
+export default function SavedCloseouts({ operatorId, services, sheetOpen, onOpen, listed = true, loading = false }) {
   const saved = useSavedFastCompletions({ operatorId, schedule: services, openSheets: [sheetOpen] });
-  const offDay = useOffDayVisits([...saved.attempts.keys()], services);
-  if (sheetOpen || !saved.attempts.size) return null;
+  const offDay = useSavedVisits([...saved.attempts.keys()], services);
   const open = async (service) => {
     saved.rescanIfUnread();
     const { kind } = await saved.resolveTap(service) || {};
     if (kind) onOpen(service, kind);
   };
+  useLinkedCloseout({ ready: !loading && !saved.checkPending, attempts: saved.attempts, open: (id) => open(rowOf(id, services, offDay)) });
+  if (sheetOpen || !saved.attempts.size || !(listed || saved.readNotice)) return null;
   return (
     <UiSurface density="comfortable" className="space-y-2 pb-3">
       <RowCard title="Closeouts not sent">

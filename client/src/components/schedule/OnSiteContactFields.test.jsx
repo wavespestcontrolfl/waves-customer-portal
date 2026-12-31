@@ -81,7 +81,7 @@ describe('OnSiteContactFields', () => {
     });
 
     rerender(<GateHarness enabled />);
-    const checkbox = screen.getByRole('checkbox');
+    const checkbox = screen.getByRole('switch');
     expect(checkbox).not.toBeChecked();
     fireEvent.click(checkbox);
     expect(checkbox).toBeChecked();
@@ -106,9 +106,9 @@ describe('OnSiteContactFields', () => {
       return <OnSiteContactFields value={val} onChange={setVal} savedContacts={saved} autoTextsEnabled idPrefix="switch-onsite" />;
     }
     render(<SavedSwitchHarness />);
-    expect(screen.getByRole('checkbox')).toBeChecked();
+    expect(screen.getByRole('switch')).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'Jamie Lee' }));
     expect(screen.getByLabelText('Phone')).toHaveValue('(941) 555-2211');
-    expect(screen.getByRole('checkbox')).not.toBeChecked();
+    expect(screen.getByRole('switch')).not.toBeChecked();
   });
 });

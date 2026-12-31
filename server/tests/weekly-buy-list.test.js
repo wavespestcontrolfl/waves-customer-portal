@@ -19,7 +19,7 @@ const taurusModule = require('../services/taurus-yearly-count');
 const {
   buildWeeklyBuyList, weekBounds, deriveDemand, planGroups, toPlanProduct, UNASSIGNED,
 } = require('../services/procurement/weekly-buy-list');
-const { resolveHouseMix } = require('../services/procurement/pest-house-mix');
+const { resolveHouseMix, PEST_HOUSE_MIX } = require('../services/procurement/pest-house-mix');
 
 const visit = (id, tech, type, date = '2026-12-07', extra = {}) => ({ id, technician_id: tech, service_type: type, scheduled_date: date, ...extra });
 const noMix = { matched: [], missing: [] };
@@ -213,6 +213,55 @@ describe('demand per technician', () => {
     const out = planGroups({ groups, products: new Map(), techs }); // the note rides the plan loop, whatever the catalog holds
     expect(out.get('a').notes.join(' ')).toMatch(/Taurus SC is left out of 1 visit: the home reached the label's yearly limit, or its count is unavailable/);
     expect(out.get('b').notes.join(' ')).toMatch(/left out of 1 visit/);
+  });
+
+  test('two trucks: a list that buys the spare pack does not also say there is nothing to buy', () => {
+    const truck = (technicianId, name, amount) => ({ technicianId, name, amount });
+    const trucks = new Map([['p1', { unnamed: 0, trucks: [truck('a', 'Alex', 90), truck('b', 'Blake', 10)] }]]);
+    const lists = (over) => planGroups({ groups: new Map([['a', group([['p1', demand(10)]])], ['b', group([['p1', demand(130)]])]]), products: new Map([['p1', plan({ onHand: 100, ...over })]]), techs, trucks });
+    expect(lists().get('a').covered).toHaveLength(1);
+    const spare = lists({ floorKey: PEST_HOUSE_MIX.find((entry) => entry.floor).key }).get('a');
+    expect(spare.items).toMatchObject([{ packs: 1 }]);
+    expect(spare.covered).toEqual([]);
+  });
+
+  test('two trucks: an order on its way is said on the list it covers, never on both', () => {
+    const trucks = new Map([['p1', { unnamed: 0, trucks: [{ technicianId: 'a', name: 'Alex', amount: 0 }, { technicianId: 'b', name: 'Blake', amount: 0 }] }]]);
+    const built = planGroups({ groups: new Map([['a', group([['p1', demand(50)]])], ['b', group([['p1', demand(50)]])]]), products: new Map([['p1', plan({ onHand: 0, onOrder: 50 })]]), techs, trucks });
+    const [covered, short] = [built.get('a'), built.get('b')].sort((x, y) => x.items.length - y.items.length);
+    expect(covered.covered).toMatchObject([{ needQty: 50, onHand: 0, onOrder: 50 }]);
+    expect(short.items).toMatchObject([{ needQty: 50, shortQty: 50, onOrder: 0 }]);
+  });
+
+  test('two trucks: what a truck below zero used is not offered as spare on the other', () => {
+    const trucks = new Map([['p1', { unnamed: 0, trucks: [{ technicianId: 'a', name: 'Alex', amount: 0, raw: -10 }, { technicianId: 'b', name: 'Blake', amount: 30, raw: 30 }] }]]);
+    const groups = new Map([['a', group([['p1', demand(50)]])], ['b', group([['p1', demand(10)]])]]);
+    const built = planGroups({ groups, products: new Map([['p1', plan({ onHand: 20 })]]), techs, trucks });
+    expect(built.get('a').items[0].move).toMatchObject({ from: 'Blake', spare: 10, quantity: 10 });
+    expect(built.get('b').covered).toHaveLength(1);
+    // A delivery no truck was named for is in the company's count, so it is not taken off twice: 32 is all there is.
+    trucks.get('p1').unnamed = 12;
+    const loose = planGroups({ groups: new Map([['', group([['p1', demand(32)]])]]), products: new Map([['p1', plan({ onHand: 32 })]]), techs, trucks });
+    expect(loose.get('').items).toEqual([]);
+  });
+
+  test('two trucks: the cart, short on two lists, says all there is and all that is needed', () => {
+    const { suggestedItems, noteOf } = require('../services/procurement/order-cart');
+    const trucks = new Map([['p1', { unnamed: 0, trucks: [{ technicianId: 'a', name: 'Alex', amount: 100 }, { technicianId: 'b', name: 'Blake', amount: 0 }] }]]);
+    const built = planGroups({ groups: new Map([['a', group([['p1', demand(100)]])], ['b', group([['p1', demand(20)]])], ['', group([['p1', demand(10)]])]]), products: new Map([['p1', plan({ onHand: 100 })]]), techs, trucks });
+    const [item, ...more] = suggestedItems([...built.values()]);
+    expect(more).toEqual([]);
+    expect(item.shortQty).toBe(30);
+    expect(noteOf(item)).toMatch(/^100 .* left, booked visits need 130 /);
+  });
+
+  test('two trucks: a move that would use up the spare pack is only until the order comes', () => {
+    const trucks = new Map([['p1', { unnamed: 0, trucks: [{ technicianId: 'a', name: 'Alex', amount: 130 }, { technicianId: 'b', name: 'Blake', amount: 18 }] }]]);
+    const move = (over) => planGroups({ groups: new Map([['b', group([['p1', demand(50)]])]]), products: new Map([['p1', plan({ onHand: 148, ...over })]]), techs, trucks }).get('b').items[0].move;
+    expect(move()).toEqual({ from: 'Alex', spare: 130, quantity: 32 });
+    const spare = { floorKey: PEST_HOUSE_MIX.find((entry) => entry.floor).key };
+    expect(move(spare)).toMatchObject({ untilOrder: true });
+    expect(move({ ...spare, pack: { pack: 78 } })).toMatchObject({ untilOrder: false });
   });
 
   test('a bare pest label that resolves to the one-time pest service gets the mix; one that resolves to nothing is unplanned', () => {
@@ -951,36 +1000,8 @@ describe('buildWeeklyBuyList read wiring', () => {
     });
   });
 
-  test('readRecentDealEmails passes the complete email row object to isDealEmail', async () => {
-    const { readRecentDealEmails } = require('../services/procurement/weekly-buy-list');
-    const digest = require('../services/procurement/siteone-deals-digest');
-    const row = {
-      id: 'em-1',
-      from_address: 'deals@siteone.com',
-      from_name: 'SiteOne',
-      subject: 'Fall Promo on Synthetic Liquid',
-      body_text: 'Save 15% through Dec 15, 2026',
-      authentication_results: 'mx.google.com; dkim=pass header.i=@siteone.com',
-      received_at: '2026-12-01T12:00:00Z',
-    };
-    const qSpy = jest.spyOn(digest, 'candidateEmailQuery').mockResolvedValueOnce([row]);
-    const dealSpy = jest.spyOn(digest, 'isDealEmail').mockReturnValueOnce(true);
-    const fakeKnex = { schema: { hasTable: async () => true } };
-
-    const out = await readRecentDealEmails(fakeKnex, ['Synthetic Liquid'], new Date('2026-12-07T12:00:00Z'));
-    expect(dealSpy).toHaveBeenCalledWith(row);
-    expect(out.get('Synthetic Liquid')).toEqual({
-      vendorName: 'SiteOne',
-      subject: 'Fall Promo on Synthetic Liquid',
-      endsAt: '2026-12-15',
-    });
-    qSpy.mockRestore();
-    dealSpy.mockRestore();
-  });
-
-  test('stored promo unit prices convert from unit_normalized to inventory unit, and deal email matching covers 7+ products', async () => {
-    const { findActiveDeal, readRecentDealEmails } = require('../services/procurement/weekly-buy-list');
-    const digest = require('../services/procurement/siteone-deals-digest');
+  test('stored promo unit prices convert from unit_normalized to inventory unit', () => {
+    const { findActiveDeal } = require('../services/procurement/weekly-buy-list');
     const lbPromo = {
       vendor_name: 'SiteOne', quantity: 'bulk tote', source_type: 'promo_flyer',
       landed_unit_price: 16, unit_normalized: 'lb', expires_at: '2026-12-15T23:59:59Z',
@@ -1008,63 +1029,66 @@ describe('buildWeeklyBuyList read wiring', () => {
       deliveredPerUnit: 0.9,
       unit: 'fl_oz',
     });
+  });
+});
 
-    const eightProducts = Array.from({ length: 8 }, (_, i) => `Product${i + 1}`);
-    const bigRow = {
-      id: 'em-8',
-      from_address: 'deals@siteone.com',
-      from_name: 'SiteOne',
-      subject: 'Big Fall Promo',
-      body_text: `${eightProducts.join(', ')} on sale through Dec 15, 2026`,
-      received_at: '2026-12-01T12:00:00Z',
+// Deal emails beside an item, through the real reader (siteone-deals-digest.js); only the database is a fake.
+describe('readRecentDealEmails', () => {
+  const { readRecentDealEmails } = require('../services/procurement/weekly-buy-list');
+  const now = new Date('2026-12-07T12:00:00Z');
+  const mail = (over = {}) => {
+    const from_address = over.from_address || 'deals@siteone.com';
+    const domain = from_address.split('@')[1];
+    return {
+      id: 'em-1', from_address, from_name: 'Sam Rep', subject: 'Fall Promo on Synthetic Liquid', body_text: 'Save 15% through Dec 15, 2026', body_html: null,
+      has_attachments: false, classification: null, label_ids: ['INBOX'], quarantined_at: null, received_at: new Date('2026-12-01T12:00:00Z'),
+      authentication_results: `mx.google.com; dkim=pass header.i=@${domain} header.s=s1 header.b=abc; spf=pass smtp.mailfrom=bounce@${domain}; dmarc=pass header.from=${domain}`,
+      ...over,
     };
-    const qSpy = jest.spyOn(digest, 'candidateEmailQuery').mockResolvedValueOnce([bigRow]);
-    const dealSpy = jest.spyOn(digest, 'isDealEmail').mockReturnValueOnce(true);
-    const out = await readRecentDealEmails({ schema: { hasTable: async () => true } }, eightProducts, new Date('2026-12-07T12:00:00Z'));
-    expect(out.size).toBe(8);
-    expect(out.has('Product8')).toBe(true);
-    qSpy.mockRestore();
-    dealSpy.mockRestore();
+  };
+  const store = (over = {}) => mail({ from_address: 'domyown@e.domyown.com', from_name: 'DoMyOwn', subject: 'Winter sale', body_text: '10% off Synthetic Liquid through Dec 20, 2026', ...over });
+  // Both email reads get every row; the reader keeps the senders each one may use.
+  const conn = (emails, catalog = []) => Object.assign((table) => {
+    const chain = { then: (ok, no) => Promise.resolve(table === 'emails' ? emails : catalog.map((name) => ({ name }))).then(ok, no) };
+    for (const m of ['select', 'where', 'whereNull', 'whereRaw', 'orderBy', 'limit']) chain[m] = () => chain;
+    return chain;
+  }, { raw: () => null });
+  const item = (name, stores = [], id = name) => ({ id, name, stores });
+  const read = (emails, items = [item('Synthetic Liquid')], catalog = []) => readRecentDealEmails(conn(emails, catalog), items, now);
+
+  test('a SiteOne promo and a store sale that name the item, with the end date', async () => {
+    expect((await read([mail()])).get('Synthetic Liquid')).toEqual({ vendorName: 'SiteOne', subject: 'Fall Promo on Synthetic Liquid', endsAt: '2026-12-15' });
+    expect((await read([store()])).get('Synthetic Liquid')).toEqual({ vendorName: 'DoMyOwn', subject: 'Winter sale', endsAt: '2026-12-20' });
   });
 
-  test('deal email expiry filter uses promotion end date rather than start date in a range', async () => {
-    const { readRecentDealEmails } = require('../services/procurement/weekly-buy-list');
-    const digest = require('../services/procurement/siteone-deals-digest');
-    const activeRange = {
-      id: 'em-range',
-      from_address: 'deals@siteone.com',
-      from_name: 'SiteOne',
-      subject: 'Synthetic Liquid sale',
-      body_text: 'Synthetic Liquid sale runs Nov 23 through Dec 15, 2026',
-      received_at: '2026-11-23T12:00:00Z',
-    };
-    const expiredRange = {
-      id: 'em-old',
-      from_address: 'deals@siteone.com',
-      from_name: 'SiteOne',
-      subject: 'Old Promo',
-      body_text: 'Synthetic Liquid sale ran Nov 20 through Nov 25, 2026',
-      received_at: '2026-11-20T12:00:00Z',
-    };
-    const qSpy = jest.spyOn(digest, 'candidateEmailQuery').mockResolvedValueOnce([expiredRange, activeRange]);
-    const dealSpy = jest.spyOn(digest, 'isDealEmail').mockReturnValue(true);
+  test("a store's offer on any order shows only for an item that store sells, after an email that names the item", async () => {
+    const order = store({ subject: 'Welcome', body_text: '$5 OFF your next purchase, code SAVE5', received_at: new Date('2026-12-06T12:00:00Z') });
+    const items = [item('Synthetic Liquid', ['SiteOne', 'DoMyOwn']), item('Synthetic Gel', ['DoMyOwn']), item('Synthetic Bait', ['SiteOne'])];
+    const out = await read([order, mail()], items);
+    expect([...out].map(([id, deal]) => [id, deal.vendorName])).toEqual([['Synthetic Liquid', 'SiteOne'], ['Synthetic Gel', 'DoMyOwn']]);
+    expect(JSON.stringify([...out])).not.toContain('SAVE5'); // an untested code is never on the line
+  });
 
-    const out = await readRecentDealEmails({ schema: { hasTable: async () => true } }, ['Synthetic Liquid'], new Date('2026-11-29T12:00:00Z'));
-    expect(out.get('Synthetic Liquid')).toMatchObject({ vendorName: 'SiteOne', endsAt: '2026-12-15' });
+  test('a sale on a product that only starts alike is not shown', async () => {
+    const catalog = ['Synthetic Storm 2G Granule', 'Synthetic Storm Flowable'];
+    const out = await read([store({ body_text: '10% off Synthetic Storm Flowable' })], [item(catalog[0]), item(catalog[1])], catalog);
+    expect([...out.keys()]).toEqual(['Synthetic Storm Flowable']);
+  });
 
-    const receivedAfterExpiry = {
-      id: 'em-past-explicit',
-      from_address: 'deals@siteone.com',
-      from_name: 'SiteOne',
-      subject: 'Late promo arrival',
-      body_text: 'Synthetic Liquid sale ends Nov 22, 2026',
-      received_at: '2026-11-23T12:00:00Z',
-    };
-    qSpy.mockResolvedValueOnce([receivedAfterExpiry]);
-    const pastOut = await readRecentDealEmails({ schema: { hasTable: async () => true } }, ['Synthetic Liquid'], new Date('2026-11-29T12:00:00Z'));
-    expect(pastOut.has('Synthetic Liquid')).toBe(false);
+  test('the end of a range decides, and a sale that ended is not shown', async () => {
+    const range = mail({ body_text: 'Synthetic Liquid sale runs Nov 23 through Dec 15, 2026', received_at: new Date('2026-11-23T12:00:00Z') });
+    expect((await read([range])).get('Synthetic Liquid').endsAt).toBe('2026-12-15');
+    expect((await read([mail({ body_text: 'Synthetic Liquid sale ran Nov 20 through Nov 25, 2026' })])).size).toBe(0);
+    expect((await read([store({ body_text: '10% off Synthetic Liquid, ends Dec 4, 2026' })])).size).toBe(0);
+  });
 
-    qSpy.mockRestore();
-    dealSpy.mockRestore();
+  test('one email covers more than six items', async () => {
+    const names = Array.from({ length: 8 }, (_, i) => `Product${i + 1}`);
+    expect((await read([mail({ body_text: `${names.join(', ')} on sale through Dec 15, 2026` })], names.map((name) => item(name)))).size).toBe(8);
+  });
+
+  test('no items, or a read that fails: no deals and no error', async () => {
+    expect((await read([mail()], [])).size).toBe(0);
+    expect((await readRecentDealEmails(() => { throw new Error('down'); }, [item('Synthetic Liquid')], now)).size).toBe(0);
   });
 });

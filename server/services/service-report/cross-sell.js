@@ -119,6 +119,11 @@ const PREFERRED_OPTION_IDS = {
   rodent_bait: 'rodent-bait',
 };
 
+// The families the My Plan list sells at more than one visit count, preferred
+// first: the customer picks one there (owner 2026-12-30). Every other offer
+// surface shows the preferred option alone.
+const PURCHASE_CHOICES = Object.freeze({ tree_shrub: ['tree-standard', 'tree-four'] });
+
 // Ownership vocabulary (waveguard-existing-services) spells the termite
 // family 'termite_bait'; the pricing-ai offer vocabulary spells it 'termite'.
 const OWNED_KEY_TO_OFFER_KEY = { termite_bait: 'termite' };
@@ -223,8 +228,10 @@ function qualifyingBaselineMismatch(evidencedOwnedKeys = [], modeledKeys = []) {
   };
 }
 
-function pickOption(options = [], targetKey) {
+function pickOption(options = [], targetKey, optionId) {
   if (!options.length) return null;
+  // A picked visit count is that option or nothing, never a stand-in.
+  if (PURCHASE_CHOICES[targetKey]?.includes(optionId)) return options.find((option) => option.id === optionId) || null;
   return options.find((option) => option.id === PREFERRED_OPTION_IDS[targetKey])
     || options.find((option) => option.serviceKey === targetKey)
     || options[0];
@@ -1247,7 +1254,7 @@ async function readShared(sharedContext, key, loader) {
   return value;
 }
 
-async function composePortalOffer(customerId, database, { propertyLookup = cacheOnlyPropertyLookup, targetKey: requestedTargetKey = null, throwOnError = false, sharedContext } = {}) {
+async function composePortalOffer(customerId, database, { propertyLookup = cacheOnlyPropertyLookup, targetKey: requestedTargetKey = null, optionId, throwOnError = false, sharedContext } = {}) {
   if (!customerId || !database) return null;
   if (requestedTargetKey && !OFFER_PROMPTS[requestedTargetKey]) return null;
 
@@ -1279,7 +1286,7 @@ async function composePortalOffer(customerId, database, { propertyLookup = cache
   }
 
   return composePricedOfferBasis({
-    ...pricing, targetKey, ownedKeys, evidencedOwnedKeys, customer, primaryStreet,
+    ...pricing, targetKey, ownedKeys, evidencedOwnedKeys, customer, primaryStreet, optionId,
   });
 }
 
@@ -1506,12 +1513,12 @@ async function resolvePortalOfferPricingResult({ database, customerId, customer,
 // shape both portal surfaces have always serialized (fingerprint hashes
 // these exact fields — do not reorder or rename them). No fail-closed exits
 // live here; every refusal already happened in stage 3a.
-function composePricedOfferBasis({ result, propertySeed, correctionsUnapplied, targetKey, ownedKeys, evidencedOwnedKeys, customer, primaryStreet }) {
+function composePricedOfferBasis({ result, propertySeed, correctionsUnapplied, targetKey, ownedKeys, evidencedOwnedKeys, customer, primaryStreet, optionId }) {
   const { incomplete: baselineIncomplete, unexpected: baselineUnexpected } = qualifyingBaselineMismatch(
     evidencedOwnedKeys, result.currentServiceKeys
   );
 
-  const option = result.ok ? pickOption(result.options, targetKey) : null;
+  const option = result.ok ? pickOption(result.options, targetKey, optionId) : null;
   const ambiguousTreeEvidence = targetKey === 'tree_shrub' && !!propertySeed?.zeroTreeCountAmbiguous;
   const seedRequiresVerification = !!propertySeed?.requiresFieldVerification;
   const priced = optionIsPriceable(option) && !baselineIncomplete && !baselineUnexpected
@@ -1614,6 +1621,8 @@ async function buildOfferForFamily(customerId, database, targetKey, { throwOnErr
 // buildPortalPurchaseBasis(customerId, database) → basis | null.
 // The one-tap purchase entry point: same offer machinery as buildPortalOffer
 // (shared composePortalOffer core — the suppression ladder can never fork),
+// opts.optionId prices one of the family's PURCHASE_CHOICES instead of the
+// preferred option; any other id is ignored, and init's drift check refuses it.
 // but only a PRICED offer is purchasable, and the caller additionally gets
 // the server-side pricing context. Fail closed by contract: any failure or
 // non-priced outcome returns null and the purchase route answers 409.
@@ -1735,6 +1744,7 @@ module.exports = {
   // The families a customer may choose to add: the My Plan "Add a service"
   // list walks it, and a one-tap purchase accepts no family outside it.
   PURCHASE_FAMILIES,
+  PURCHASE_CHOICES,
   // The cache-only lookup discipline both offer surfaces price under — the
   // one-tap purchase re-resolves the same property context through it (one
   // definition; a live lookup must never run inside a portal view).

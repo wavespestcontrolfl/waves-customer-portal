@@ -113,7 +113,7 @@ const STAFF_CONTACT = {
 // `spoken`: the caller names the calls' extractions hold ({ id, name_full,
 // organization_name }), or a function (to throw). `onNumber`: the customers
 // on a caller's number, for the promise-chaser name lookup.
-function mockDb({ activity = {}, call = null, standingRow = null, settled = [], lockedStamp = {}, hints = {}, spoken = [], onNumber = [] } = {}) {
+function mockDb({ activity = {}, call = null, standingRow = null, settled = [], lockedStamp = {}, hints = {}, spoken = [], onNumber = [], expired = [] } = {}) {
   log = [];
   const updates = [];
   db.raw = (sql) => sql;
@@ -129,7 +129,7 @@ function mockDb({ activity = {}, call = null, standingRow = null, settled = [], 
       return q;
     };
     for (const name of ['where', 'orWhere', 'orWhereRaw', 'whereRaw', 'whereNot', 'whereNull', 'whereNotNull', 'orWhereNotNull', 'whereIn',
-      'orWhereIn', 'whereNotExists', 'whereNotIn', 'forUpdate', 'orderBy', 'limit']) q[name] = chain(name);
+      'orWhereIn', 'orWhereNotIn', 'whereNotExists', 'whereNotIn', 'forUpdate', 'orderBy', 'limit']) q[name] = chain(name);
     q.modify = (fn) => { fn(q); return q; };
     q.first = async () => {
       if (table === 'call_commitments') {
@@ -140,6 +140,7 @@ function mockDb({ activity = {}, call = null, standingRow = null, settled = [], 
       return activity[table] ? { id: 'x' } : null;
     };
     q.select = async (...cols) => {
+      if (table === 'call_commitments' && entry.calls.some(([m, sql]) => m === 'whereRaw' && /aged_out/.test(sql))) return expired.map((id) => ({ id }));
       if (table === 'call_log' && cols.includes('duration_seconds')) return Array.isArray(call) ? call : (call ? [call] : []);
       if (table === 'call_log' && cols.some((c) => /AS name_full/.test(String(c)))) return typeof spoken === 'function' ? spoken() : spoken;
       if (table === 'customers' && cols.join() === 'first_name,last_name') return onNumber;
@@ -149,6 +150,8 @@ function mockDb({ activity = {}, call = null, standingRow = null, settled = [], 
         return ids.map((id) => ({ id, twilio_call_sid: `CA${id}`, created_at: et('14:00').toISOString(), customer_id: null,
           from_phone: '+19415550123', to_phone: '+19415550100', direction: 'inbound' }));
       }
+      // The read of calls IN a person answered: its bar is SQL, so a scenario names those calls outright (`talkedIn`).
+      if (table === 'call_log' && entry.calls.some(([m, sql]) => m === 'whereRaw' && /answered_by = 'human'/.test(sql))) return activity.talkedIn || [];
       if (['scheduled_services', 'call_log', 'sms_log'].includes(table)) {
         const on = typeof activity[table] === 'function' ? activity[table]() : activity[table];
         if (!on) return [];
@@ -500,9 +503,54 @@ test('an emptied list is retired and flagged, so a miss that returns later (e.g.
 // closed as "Every listed promise was followed up" while nobody had acted.
 const agedOff = (id) => row(id, { call_started_at: et('09:00', '2026-09-25').toISOString() });
 
-test('an emptied list whose promise aged off with no follow-up says it was not followed up', async () => {
+// Owner 2026-12-27: a missed callback stays until someone reaches the person.
+test('a listed callback past 24 hours with nobody reached stays listed: not closed, not rung again', async () => {
   const updates = mockDb({ standingRow: posted(['a']) });
   listOpenCommitments.mockResolvedValue([agedOff('a')]);
+  const result = await runFollowUpSlaWatcher({ now: NOW });
+  expect(result).toMatchObject({ missed: 1, alerted: 0 });
+  expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
+  expect(updates.filter(({ patch }) => patch.done_at || /"emptied":true/.test(String(patch.metadata)))).toEqual([]);
+});
+
+// Alert audit 2026-12-30: a caller promised a visit time dropped off the list after a day with nothing booked.
+test('a listed visit promise past 24 hours with nothing booked stays listed, without ringing; a booking takes it off', async () => {
+  const promise = { ...agedOff('a'), kind: 'schedule_visit' };
+  let updates = mockDb({ standingRow: posted(['a']) });
+  listOpenCommitments.mockResolvedValue([promise]);
+  expect(await runFollowUpSlaWatcher({ now: NOW })).toMatchObject({ missed: 1, alerted: 0 });
+  expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
+  expect(updates.filter(({ patch }) => patch.done_at)).toEqual([]);
+
+  updates = mockDb({ standingRow: posted(['a']), activity: { scheduled_services: true } });
+  expect(await runFollowUpSlaWatcher({ now: NOW })).toMatchObject({ missed: 0, alerted: 0 });
+  expect(updates[0].patch.resolution).toBe('Every listed promise was followed up');
+});
+
+test('a callback the 30-day age-out ended is never called followed up', async () => {
+  const updates = mockDb({ standingRow: posted(['a']), expired: ['a'] });
+  listOpenCommitments.mockResolvedValue([]);
+  await runFollowUpSlaWatcher({ now: NOW });
+  expect(updates[0].patch.resolution).toBe('1 expired after 30 days, never followed up');
+});
+
+test('a list closed because one caller was spam keeps the other callbacks past 24 hours', async () => {
+  const row = posted(['a']);
+  const metadata = { ...(typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata), emptied: true };
+  mockDb({ standingRow: { ...row, metadata, done_at: NOW, done_by: 'callback:spam' } });
+  listOpenCommitments.mockResolvedValue([agedOff('a')]);
+  expect(await runFollowUpSlaWatcher({ now: NOW })).toMatchObject({ missed: 1 });
+});
+
+test('a callback past 24 hours on a list a person marked done never comes back', async () => {
+  mockDb({ standingRow: { ...posted(['a']), done_at: NOW, done_by: 'claude' } });
+  listOpenCommitments.mockResolvedValue([agedOff('a')]);
+  expect(await runFollowUpSlaWatcher({ now: NOW })).toMatchObject({ missed: 0, alerted: 0 });
+});
+
+test('an emptied list whose quote promise aged off with no follow-up says it was not followed up', async () => {
+  const updates = mockDb({ standingRow: posted(['a']) });
+  listOpenCommitments.mockResolvedValue([{ ...agedOff('a'), kind: 'send_estimate' }]);
   await runFollowUpSlaWatcher({ now: NOW });
   expect(updates).toHaveLength(1);
   expect(updates[0].patch.resolution).toBe('1 not followed up; still open in Owed');
@@ -518,7 +566,7 @@ test('an emptied list whose open promise was followed up still closes as followe
 
 test('a failed emptied-list check leaves the list for the next tick and fails job health', async () => {
   const updates = mockDb({ standingRow: posted(['a']) });
-  listOpenCommitments.mockResolvedValue([agedOff('a')]);
+  listOpenCommitments.mockResolvedValue([{ ...agedOff('a'), kind: 'send_estimate' }]);
   stillOpenIds.mockImplementation(async (_conn, ids) => {
     if (ids.length) throw new Error('lookup down');
     return new Set();
@@ -659,7 +707,8 @@ test('only a booking someone made counts — generated series children (top-up, 
   mockDb({ activity: { scheduled_services: true } });
   listOpenCommitments.mockResolvedValue([row('a')]);
   await runFollowUpSlaWatcher({ now: NOW });
-  expect(argsOf('scheduled_services', 'whereNull')).toEqual([['recurring_parent_id'], ['parent_service_id']]);
+  // The last one is the visit-moved read (never a cancelled or no-show visit).
+  expect(argsOf('scheduled_services', 'whereNull')).toEqual([['recurring_parent_id'], ['parent_service_id'], ['status']]);
   // A booking later cancelled does not count either.
   expect(argsOf('scheduled_services', 'whereNotIn')).toEqual([['status', ['cancelled', 'canceled']]]);
 });
@@ -717,9 +766,9 @@ test('the re-check under the lock is batched — three queries however many prom
   mockDb();
   listOpenCommitments.mockResolvedValue(Array.from({ length: 12 }, (_, i) => row(`r${i}`)));
   await runFollowUpSlaWatcher({ now: NOW });
-  // Scan + re-check: two passes, each one query per evidence table.
+  // Scan + re-check: two passes, each one query per kind of evidence (visits: one booked, one that moved).
   expect(queriesOn('sms_log')).toHaveLength(2);
-  expect(queriesOn('scheduled_services')).toHaveLength(2);
+  expect(queriesOn('scheduled_services')).toHaveLength(4);
 });
 
 test('after a callback-card rollback a stored snooze postpones nothing', () => {
@@ -1124,6 +1173,16 @@ describe('an estimate sent to the customer keeps a quote promise; a callback onl
 });
 
 describe('followedUpIds evidence decisions, one per evidence kind', () => {
+  test('a call in that a person answered and talked on takes any promise made before it off the one-hour list', async () => {
+    const promises = ['callback', 'send_estimate', 'schedule_visit'].map((kind) => row(kind, { kind }));
+    const talk = (at) => promises.map((p) => ({ id: 'later', customer_id: p.customer_id, from_phone: '+19415550123', created_at: at }));
+    listOpenCommitments.mockResolvedValue(promises);
+    mockDb({ activity: { talkedIn: talk(et('14:30')) } });
+    expect((await runFollowUpSlaWatcher({ now: NOW })).missed).toBe(0);
+    mockDb({ activity: { talkedIn: talk(et('13:30')) } }); // before the promise
+    expect((await runFollowUpSlaWatcher({ now: NOW })).missed).toBe(3);
+  });
+
   test('scopePromise: a renewal after the call moves both evidence floors; before it, neither', () => {
     const r = row('a', { kind: 'schedule_visit', call_started_at: et('14:00').toISOString() });
     expect(scopePromise(r, null).since.toISOString()).toBe(et('14:00').toISOString());

@@ -3,7 +3,7 @@ import { WavesFace } from './WavesIcons';
 import useSearchHint from '../hooks/useSearchHint';
 
 // The search box for inline-styled screens, which cannot use the `SearchInput`
-// primitive: only the Waves face at rest, a gray "Search" once tapped, named by aria-label.
+// primitive: the Waves face and a gray "Search", named by aria-label.
 // A caller's own words ("Loading…") stay on screen.
 // Its right padding keeps typed text clear of the mic FocusedBoxMic draws inside the bar.
 // `icon={false}` drops the face for a state where the box is not a search.

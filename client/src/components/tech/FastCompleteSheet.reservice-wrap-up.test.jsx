@@ -110,10 +110,8 @@ describe('wrapUp key in the context', () => {
     const request = makeRequest();
     await openSheet(request);
     expect(await screen.findByRole('heading', { name: 'Wrap-up' })).toBeTruthy();
-    expect(screen.getByRole('checkbox', { name: 'Send review request' }).checked).toBe(true);
-    expect(screen.queryByRole('checkbox', { name: 'Send completion text' })).toBeNull();
-    // The fixed text carries no pay link: no row, even on a visit that invoices.
-    expect(screen.queryByRole('checkbox', { name: /Include payment link/ })).toBeNull();
+    expect(screen.getByRole('switch', { name: 'Send review request' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByRole('switch', { name: 'Send completion text' })).toBeNull();
     tapRequired();
     const body = await complete(request);
     expect(body).toMatchObject({ ...TODAY, requestReview: true, wrapUpReviewAsk: true });
@@ -131,7 +129,7 @@ describe('wrapUp key in the context', () => {
     const request = makeRequest({ nextVisit: { id: 'svc-2', date: '2026-11-05', serviceType: 'Pest Control' } });
     await openSheet(request);
     fireEvent.change(await screen.findByLabelText('Adjust time on site (minutes)'), { target: { value: '35' } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Decrease Exterior (dry-down) by 5 minutes' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Decrease Outside by 5 minutes' }));
     fireEvent.change(screen.getByLabelText('Review request timing'), { target: { value: 'tomorrow_8' } });
     tapRequired();
     const body = await complete(request);
@@ -144,7 +142,7 @@ describe('wrapUp key in the context', () => {
   test('review off posts requestReview false and no timing', async () => {
     const request = makeRequest();
     await openSheet(request);
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Send review request' }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'Send review request' }));
     tapRequired();
     const body = await complete(request);
     expect(body).toMatchObject(TODAY);
@@ -164,6 +162,30 @@ describe('wrapUp key in the context', () => {
   });
 });
 
+describe('the backdated closeout', () => {
+  const LATE = { ...SERVICE, routedScheduledDate: VISIT.scheduledDate };
+  const backdatedBox = () => screen.queryByRole('switch', { name: /^Backdated closeout/ });
+
+  test.each([[true], [false]])('fixed text on: %s. One box, and the body is the quiet one', async (recapEnabled) => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'op-1', role: 'admin' }));
+    const request = makeRequest();
+    await openSheet(request, { ...LATE, recapEnabled });
+    await waitFor(() => expect(backdatedBox()?.getAttribute('aria-checked')).toBe('true'));
+    expect(Boolean(wrapUpHeading())).toBe(recapEnabled);
+    tapRequired();
+    expect(await complete(request)).toMatchObject({ backfill: true, sendCompletionSms: false, requestReview: false });
+  });
+
+  test('a technician gets no box and no flag', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'op-2', role: 'technician' }));
+    const request = makeRequest();
+    await openSheet(request, { ...LATE, recapEnabled: false });
+    expect(backdatedBox()).toBeNull();
+    tapRequired();
+    expect(await complete(request)).not.toHaveProperty('backfill');
+  });
+});
+
 describe('while the review send time is being re-checked', () => {
   const previewReads = (request) => request.reads(/send-time-preview/).length;
 
@@ -180,7 +202,7 @@ describe('while the review send time is being re-checked', () => {
   test('the form, Complete, Close and Esc are inert, a second tap does nothing, and nothing is posted', async () => {
     const onClose = vi.fn();
     const request = await startHeldComplete({ onClose });
-    expect(screen.getByRole('checkbox', { name: 'Send review request' }).matches(':disabled')).toBe(true);
+    expect(screen.getByRole('switch', { name: 'Send review request' }).matches(':disabled')).toBe(true);
     expect(completeButton().disabled).toBe(true);
     const before = previewReads(request);
     fireEvent.click(completeButton());

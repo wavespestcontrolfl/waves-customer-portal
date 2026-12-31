@@ -9,6 +9,7 @@ vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" a
 
 import FastCompleteSheet from './FastCompleteSheet';
 import { keepVisitRates } from '../../lib/visit-rates';
+import { forgetProductPhotos } from '../../lib/productPhotos';
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -91,13 +92,13 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
     expect(amountBox('Tekko Pro IGR').value).toBe('');
 
     openLine('Suspend Polyzone');
-    const polyChip = screen.getByRole('button', { name: 'Use 2.2 fl oz · ~2 gal · 3,000 sq ft (Estimated)' });
+    const polyChip = screen.getByRole('button', { name: 'Use 2.2 fl oz · ~2 gal · 3,000 sq ft (estimate)' });
     fireEvent.click(polyChip);
     expect(amountBox('Suspend Polyzone').value).toBe('2.2');
     expect(unitBox('Suspend Polyzone').value).toBe('fl_oz');
 
     openLine('Tekko Pro IGR');
-    fireEvent.click(screen.getByRole('button', { name: 'Use 2 fl oz · ~2 gal · 3,000 sq ft (Estimated)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Use 2 fl oz · ~2 gal · 3,000 sq ft (estimate)' }));
     expect(amountBox('Tekko Pro IGR').value).toBe('2');
   });
 
@@ -138,10 +139,10 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
     expect(topInput.value).toBe('');
     fireEvent.click(screen.getByRole('button', { name: 'Use 10 lb · 2 lb/1k · 5,000 sq ft' }));
     expect(amountBox('Topchoice Granular Insecticide').value).toBe('10');
-    expect(unitBox('Topchoice Granular Insecticide').value).toBe('lb');
+    expect(within(screen.getByRole('group', { name: 'Topchoice Granular Insecticide' })).getByText('lb')).toBeTruthy();
   });
 
-  test('Bee/Wasp shows 1-tap protocol picker pills with blank seeded products', async () => {
+  test('Bee/Wasp lists the products on its card, off until they are tapped', async () => {
     const svc = {
       id: 'svc-bw', customerName: 'Pat Jones', serviceType: 'Bee / Wasp Nest Removal', serviceKey: 'bee_wasp_removal',
       reportFlow: true, laneFlow: true, laneKey: 'bee_wasp', typedFlow: false, status: 'confirmed',
@@ -156,7 +157,6 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
         source: 'none',
         products: [],
         pickerProducts: [
-          { id: 'delta', name: 'Delta Dust', completionApplicationMethod: 'spot_treatment' },
           { id: 'antapex', name: 'Atticus Antapex WSG', completionApplicationMethod: 'spot_treatment', cardStartRate: 30 },
         ],
       },
@@ -164,12 +164,9 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    const deltaPill = await screen.findByRole('button', { name: '+ Delta Dust' });
-    fireEvent.click(deltaPill);
-
-    const dialog = screen.getByRole('group', { name: 'Delta Dust' });
-    expect(within(dialog).getByLabelText('How much?').value).toBe('');
-    expect(within(dialog).getByRole('button', { name: 'Spot treatment' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(await screen.findByRole('button', { name: 'Atticus Antapex WSG — not used' }));
+    expect(screen.queryByRole('button', { name: 'Atticus Antapex WSG — not used' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^\+ Atticus/ })).toBeNull();
   });
 
   test('a spider re-service opens with nothing recorded, and a tapped product is recorded alone at the strength mixed', async () => {
@@ -198,6 +195,69 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
     expect(screen.getByRole('group', { name: 'Suspend Polyzone' }).textContent).toContain('1 gal · 1.5 fl oz');
     expect(screen.queryByRole('group', { name: 'LESCO Crosscheck Plus' })).toBeNull();
     expect(screen.getByRole('button', { name: '+ LESCO Crosscheck Plus' })).toBeTruthy();
+  });
+
+  test('a re-service\'s + buttons show each product\'s picture', async () => {
+    forgetProductPhotos();
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ photos: { cc: 'https://signed.example/cc' } }) })));
+    try {
+      const svc = { id: 'svc-pics', customerName: 'Pat Jones', serviceType: 'Pest Control Re-Service', serviceKey: 'pest_re_service', status: 'confirmed' };
+      const pick = { id: 'cc', name: 'LESCO Crosscheck Plus', cardStartRate: '', completionApplicationMethod: 'spot_treatment' };
+      const request = mockSheetRequest({
+        service: svc,
+        defaultProducts: { programKey: 'pest', matchedVisit: { visit: 8, reason: 'reservice_ants' }, source: 'none', products: [], cardRates: [pick], pickerProducts: [pick] },
+      });
+      render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
+      const button = await screen.findByRole('button', { name: '+ LESCO Crosscheck Plus' });
+      await waitFor(() => expect(button.querySelector('img')?.getAttribute('src')).toBe('https://signed.example/cc'));
+    } finally {
+      vi.unstubAllGlobals();
+      forgetProductPhotos();
+    }
+  });
+
+  test('on a phone a re-service\'s own product is the first card, once, and a tap brings its card strength', async () => {
+    const width = window.innerWidth;
+    window.innerWidth = 390;
+    try {
+      const svc = { id: 'svc-cards', customerName: 'Pat Jones', serviceType: 'Pest Control Re-Service', serviceKey: 'pest_re_service', status: 'confirmed' };
+      const pick = { id: 'cc', name: 'LESCO Crosscheck Plus', cardStartRate: 0.33, completionApplicationMethod: 'spot_treatment' };
+      const request = mockSheetRequest({
+        service: svc,
+        defaultProducts: { programKey: 'pest', matchedVisit: { visit: 8, reason: 'reservice_ants' }, source: 'none', products: [], cardRates: [pick], pickerProducts: [pick] },
+      });
+      render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
+      const card = await screen.findByRole('group', { name: 'LESCO Crosscheck Plus' });
+      expect(screen.queryByRole('button', { name: '+ LESCO Crosscheck Plus' })).toBeNull();
+      expect(document.querySelector('.tech-product-line')).toBe(card);
+      fireEvent.click(within(card).getByRole('button', { name: /not used/ }));
+      expect((await screen.findByRole('group', { name: 'LESCO Crosscheck Plus' })).textContent).toContain('0.33 fl oz per gallon');
+    } finally {
+      window.innerWidth = width;
+    }
+  });
+
+  test('a mound drench is never recorded at the mix for around the home: blank until the mix sheet says which mound', async () => {
+    const drench = { id: 'cc', name: 'LESCO Crosscheck Plus', cardStartRate: '', completionApplicationMethod: 'spot_treatment' };
+    const openAnts = async (id) => {
+      const svc = { id, customerName: 'Pat Jones', serviceType: 'Pest Control Re-Service', serviceKey: 'pest_re_service', status: 'confirmed' };
+      const request = mockSheetRequest({
+        service: svc,
+        defaultProducts: { programKey: 'pest', matchedVisit: { visit: 8, reason: 'reservice_ants' }, source: 'none', products: [], cardRates: [drench], pickerProducts: [drench] },
+      });
+      render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
+      fireEvent.click(await screen.findByRole('button', { name: '+ LESCO Crosscheck Plus' }));
+      return screen.getByRole('group', { name: 'LESCO Crosscheck Plus' });
+    };
+    const blank = await openAnts('svc-mound-1');
+    expect(within(blank).queryByText(/per gallon/)).toBeNull();
+    expect(within(blank).getByLabelText('How much?').value).toBe('');
+    cleanup();
+
+    keepVisitRates('svc-mound-2', { cc: { label: 'Over 12 in', amount: 0.5, unit: 'fl_oz', per: 'gallon' } }, true);
+    const big = await openAnts('svc-mound-2');
+    fireEvent.click(within(big).getByRole('button', { name: /^2( gal)?$/ }));
+    expect(screen.getByRole('group', { name: 'LESCO Crosscheck Plus' }).textContent).toContain('2 gal · 1 fl oz');
   });
 
   test('explicitly blank cardStartRate leaves seeded and picker tank rate blank instead of catalog band floor', async () => {

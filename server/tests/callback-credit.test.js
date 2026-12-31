@@ -20,7 +20,7 @@ describe('callbackCreditByTechnician', () => {
     const counts = await callbackCreditByTechnician(conn, { start: '2027-03-01', endDate: '2027-03-31' });
 
     expect([...counts]).toEqual([['hire', 1]]);
-    expect(conn.raw).toHaveBeenCalledWith(expect.any(String), [LOOKBACK_DAYS, '2027-03-01', '2027-03-31']);
+    expect(conn.raw).toHaveBeenCalledWith(expect.any(String), ['2027-03-01', '2027-03-31', '2027-03-01', LOOKBACK_DAYS, '2027-03-31', LOOKBACK_DAYS, '2027-03-01', '2027-03-31']);
   });
 
   test('the newest candidate in the SAME category wins: a lawn re-service skips a later pest visit', async () => {

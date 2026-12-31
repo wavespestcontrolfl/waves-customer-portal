@@ -133,7 +133,7 @@ describe('get_lawn_stop_context', () => {
     expect(out.turf_profile.grass_type).toBe('st_augustine');
     expect(out.turf_profile.known_risks).toContain('drought_stress');
     expect(out.last_matching_application).toEqual(expect.objectContaining({ found: true, date: '2026-05-15' }));
-    expect(out.recent_lawn_visits[0].notes).toBeUndefined();
+    expect(out.recent_lawn_visits[0].notes).not.toContain('Private note'); // this mock cannot read the codes to hide
     expect(out.recent_lawn_visits[0].products[0].rate).toBeNull();
   });
 

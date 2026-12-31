@@ -59,7 +59,7 @@ afterEach(() => {
 
 async function lookUpAndGenerate() {
   render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Pest Control', exact: true }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Pest Control', exact: true }));
   fireEvent.click(screen.getByRole('button', { name: 'Property Lookup', exact: true }));
   await screen.findByRole('region', { name: 'Property lookup results' });
   fireEvent.click(screen.getByRole('button', { name: 'Generate Estimate', exact: true }));

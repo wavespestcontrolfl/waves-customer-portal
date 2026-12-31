@@ -108,6 +108,25 @@ describe('tech rewards scores input checks', () => {
       t.uuid('service_id');
       t.text('service_type');
       t.timestamp('completed_at', { useTz: true });
+      t.text('status').defaultTo('completed');
+      t.boolean('is_callback').defaultTo(false);
+      t.uuid('property_id');
+      t.text('service_address_line1');
+      t.text('service_address_line2');
+      t.text('service_address_zip');
+      t.text('service_address_city');
+      t.uuid('corrects_visit_id');
+      t.text('corrects_visit_set_by');
+    });
+    await db.schema.withSchema(mockSchema).createTable('customer_properties', (t) => {
+      t.uuid('id').primary().defaultTo(db.raw('gen_random_uuid()'));
+      t.uuid('customer_id');
+      t.text('address_line1');
+      t.text('address_line2');
+      t.text('zip');
+      t.text('city');
+      t.boolean('is_primary');
+      t.boolean('active');
     });
     await db.schema.withSchema(mockSchema).createTable('customers', (t) => {
       t.uuid('id').primary();
@@ -285,31 +304,6 @@ describe('tech rewards scores input checks', () => {
   });
 
   describe('settings', () => {
-    test('a reader that holds the settings lock keeps a save waiting until its transaction ends; two readers do not wait for each other', async () => {
-      // two pay runs' transactions, each on its own connection, as readers of the settings
-      const reader = await db.transaction();
-      const second = await db.transaction();
-      try {
-        await scores.lockSettingsForRead(reader);
-        await scores.lockSettingsForRead(second); // not held up by the first reader
-        expect((await reader.raw('SELECT pg_backend_pid() AS pid')).rows[0].pid).not.toBe((await second.raw('SELECT pg_backend_pid() AS pid')).rows[0].pid);
-        const before = await scores.getSettings('2026-08-31', reader);
-        let saved = null;
-        const save = scores.saveSettings({ weights: WEIGHTS, cutLines: { top: 96, mid: 86, low: 76 }, effectiveFrom: '2026-01-01' }).then((row) => { saved = row; return row; });
-        await new Promise((resolve) => { setTimeout(resolve, 400); });
-        expect(saved).toBeNull(); // the save waits
-        await second.commit();
-        await new Promise((resolve) => { setTimeout(resolve, 200); });
-        expect(saved).toBeNull(); // one reader is still at work
-        expect(await scores.getSettings('2026-08-31', reader)).toEqual(before); // and still reads the settings it began with
-        await reader.commit();
-        expect(await save).toMatchObject({ cutLines: { top: 96, mid: 86, low: 76 } });
-        expect((await scores.getSettings('2026-08-31')).cutLines).toEqual({ top: 96, mid: 86, low: 76 });
-      } finally {
-        for (const open of [reader, second]) if (!open.isCompleted()) await open.rollback();
-      }
-    });
-
     test('no row at all falls back to the calculator defaults', async () => {
       const s = await scores.getSettings('2026-08-31');
       expect(s).toMatchObject({ version: 0, source: 'default', weights: calc.DEFAULT_WEIGHTS, cutLines: calc.DEFAULT_CUT_LINES });

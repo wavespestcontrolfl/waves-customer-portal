@@ -88,13 +88,13 @@ describe("service catalog", () => {
     renderPage();
     await row("Ant Trail");
     expect(sections()).toEqual([
-      ["Pest Control2", ["Ant TrailOne-Time, 30 min", "Roach CleanoutOne-Time, $99, 30 min"]],
-      ["Tree & Shrub1", ["Palm InjectionWaveGuardRecurring, Quarterly, 30 min"]],
-      ["Other1", ["Loose VisitOne-Time, 30 min"]],
-      ["Inactive1", ["Wasp VisitPest Control, One-Time, 30 min"]],
-      ["Archived1", ["Old PackageTermite, One-Time, 30 min"]],
+      ["Pest Control2", ["Ant Trail", "Roach Cleanout"]],
+      ["Tree & Shrub1", ["Palm Injection"]],
+      ["Other1", ["Loose Visit"]],
+      ["Inactive1", ["Wasp Visit"]],
+      ["Archived1", ["Old Package"]],
     ]);
-    expect(search()).not.toHaveAttribute("placeholder");
+    expect(search()).toHaveAttribute("placeholder", "Search");
     expect(screen.getByRole("button", { name: "Add Service" })).toBeEnabled();
   });
 
@@ -187,14 +187,15 @@ describe("service catalog", () => {
     renderPage("/admin/service-library?service=wasp");
     await waitFor(() => expect(nameBox()).toHaveValue("Wasp Visit"));
     const answer = holdWrite();
-    fireEvent.click(screen.getByRole("button", { name: "○ Inactive" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Service active" }));
 
     fireEvent.click(screen.getByRole("button", { name: "Discounts" }));
     expect(address()).toBe("?service=wasp");
     expect(screen.queryByText("Discounts screen")).not.toBeInTheDocument();
 
     await answer();
-    expect(await screen.findByRole("button", { name: "● Active" })).toBeEnabled();
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Service active" })).toBeChecked());
+    expect(screen.getByRole("switch", { name: "Service active" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Discounts" }));
     expect(screen.getByText("Discounts screen")).toBeInTheDocument();
   });
@@ -204,7 +205,7 @@ describe("service catalog", () => {
     render(<BrowserRouter><ServiceLibraryPage /></BrowserRouter>);
     fireEvent.click(await row("Wasp Visit"));
     const answer = holdWrite();
-    fireEvent.click(screen.getByRole("button", { name: "○ Inactive" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Service active" }));
 
     act(() => window.history.back());
     expect(await row("Wasp Visit")).toBeDisabled();
@@ -275,12 +276,12 @@ describe("service catalog", () => {
     expect(address()).toBe("?service=new");
     fireEvent.change(nameBox(), { target: { value: "Flea Visit" } });
     // The server sets a new service's closeout rules, so the new form has none to show.
-    expect(screen.queryByRole("checkbox", { name: "Customer notice" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Customer notice" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Create Service" }));
 
     await waitFor(() => expect(address()).toBe("?service=new-id"));
     expect(nameBox()).toHaveValue("Flea Visit");
-    expect(screen.getByRole("checkbox", { name: "Customer notice" })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Customer notice" })).toBeInTheDocument();
     expect(posts.map((post) => post.name)).toEqual(["Flea Visit"]);
     expect(posts[0]).toMatchObject({
       category: "pest_control",

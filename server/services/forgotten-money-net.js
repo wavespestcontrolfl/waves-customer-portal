@@ -31,6 +31,7 @@ const {
   officeClosedCall,
   LIVE_DECISION_SELECT,
 } = require('./call-booking-miss-watchdog');
+const { loadCustomerLeft } = require('./customer-stages');
 const { AGREED_ONE_TIME_JOB_ALERT_PREFIX } = require('./call-one-time-job');
 const { askedServiceLinesRequired, estimateServiceLines, linesOfServiceName, serviceLinesConflict } = require('./call-estimate-service-match');
 const { listOpenCommitments, pagerRows } = require('./call-commitments');
@@ -206,8 +207,9 @@ async function loadDroppedBookings(conn, callSince, now, limit, offset = 0) {
       'c.first_name', 'c.last_name', 'c.email', 'c.phone',
     );
 
+  await loadCustomerLeft(conn, scanned);
   const calls = scanned.filter((r) => {
-    if (r.held_visit_dismissed_at) return false;
+    if (r.held_visit_dismissed_at || r.customer_left_at) return false;
     const v2 = parseJson(r.ai_extraction_enriched) || {};
     const phone = String(r.direction || '').startsWith('outbound') ? r.to_phone : r.from_phone;
     return !isInternalTestContact({

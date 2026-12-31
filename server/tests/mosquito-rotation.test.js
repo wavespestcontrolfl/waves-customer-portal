@@ -1,6 +1,6 @@
 // Which spray a mosquito plan visit gets (owner 2026-12-25), from the products logged at the home.
 const PROTOCOLS = require('../config/protocols.json');
-const { CARD_KEYS, bookedCard, bookedCardKey, mosquitoMixFor, rotationNote, rotationStep } = require('../services/mosquito-rotation');
+const { CARD_KEYS, bookedCard, bookedCardKey, mosquitoMixFor, rotationNote, rotationStep, rotationVisit } = require('../services/mosquito-rotation');
 const { matchServiceProtocol, followupVisitMatch } = require('../services/protocol-matcher');
 
 const VISIT_DAY = '2027-03-31';
@@ -92,4 +92,15 @@ describe('the cards', () => {
     expect(card('mosquito_monthly').completionDefaultProducts).toEqual(['Suspend Polyzone', 'Tekko Pro IGR']);
     expect(card('mosquito_monthly', true).visit).toBe(4);
   });
+});
+
+test('only a plan visit can ask for the SOP of a rotation step, and each is the step its card key claims', () => {
+  const { mosquito } = require('../config/protocols.json');
+  const { matchServiceProtocol } = require('../services/protocol-matcher');
+  for (const serviceKey of Object.values(CARD_KEYS)) {
+    const { matchedVisit } = matchServiceProtocol({ mosquito }, 'Monthly Mosquito', { serviceKey });
+    expect(rotationVisit(mosquito, 'mosquito_monthly', String(matchedVisit.visit))).toBe(matchedVisit);
+    expect(rotationVisit(mosquito, 'mosquito_barrier', matchedVisit.visit)).toBeUndefined();
+  }
+  expect(rotationVisit(mosquito, 'mosquito_monthly', 5)).toBeUndefined();
 });

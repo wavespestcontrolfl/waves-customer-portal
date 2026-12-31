@@ -1,10 +1,14 @@
 // admin-ui-standard: v1
-import { useState, useEffect, useCallback, useId } from "react";
-import { Badge, Button, Card, CardTitle, UiSurface } from "../../../components/ui";
+import { useEffect, useId } from "react";
+import { Badge, Card, CardTitle, UiSurface } from "../../../components/ui";
+import KeptRows from "../../../components/admin/KeptRows";
 import ChartsTab from "../../../components/dashboard/ChartsTab";
 import SliderCard from "../../../components/dashboard/SliderCard";
+import useKeptRead from "../../../hooks/useKeptRead";
+import { HoldUntilFresh } from "../../../hooks/usePhoneListReturn";
+import { etDateString } from "../../../lib/timezone";
 import { staffSlides, weekHours } from "../staff-slides";
-import { StatList, adminFetch, effectivePayRate, fmt, fmtHrs, fmtPct, paidMinutesOf } from "./staffShared";
+import { ANY_WIDTH, LoadFailed, StatList, adminFetch, effectivePayRate, fmt, fmtHrs, fmtPct, paidMinutesOf } from "./staffShared";
 
 const num = (v) => parseFloat(v) || 0;
 const sumOf = (rows, pick) => rows.reduce((s, r) => s + pick(r), 0);
@@ -101,8 +105,7 @@ function WeekCard({ data, restricted }) {
 const ofTech = (rows, id) => rows.find((row) => row.technician_id === id);
 
 // One card a tech, then today and the week.
-function ThisWeek({ data, techs, restricted }) {
-  const nowMs = Date.now();
+function ThisWeek({ data, techs, restricted, nowMs }) {
   return (
     <>
       <div className="grid gap-4 sm:grid-cols-[repeat(auto-fill,minmax(280px,1fr))]">
@@ -118,36 +121,27 @@ function ThisWeek({ data, techs, restricted }) {
   );
 }
 
-export function DashboardTab({ showToast }) {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+// readAt: a last copy counts its open shifts to when it was read, not to now.
+const readDashboard = () => adminFetch("/admin/timetracking").then((data) => ({ ...data, readAt: Date.now() }));
 
-  const load = useCallback(async () => {
-    try {
-      setData(await adminFetch("/admin/timetracking"));
-    } catch {
-      showToast("Failed to load dashboard");
-    }
-    setLoading(false);
-  }, [showToast]);
+export function DashboardTab({ showToast }) {
+  const read = useKeptRead(`staff:dashboard:${etDateString()}`, readDashboard, ANY_WIDTH);
+  const { value: data, known, error, reread } = read;
 
   useEffect(() => {
-    load();
-    const iv = setInterval(load, 30000);
+    const iv = setInterval(reread, 30000);
     return () => clearInterval(iv);
-  }, [load]);
+  }, [reread]);
 
-  if (loading || !data) {
+  // With nothing on screen yet, the page itself says so.
+  useEffect(() => {
+    if (error && data) showToast("Failed to load dashboard");
+  }, [error, showToast]);
+
+  if (!data) {
     return (
       <UiSurface density="comfortable">
-        {loading ? (
-          <p role="status" className="m-0 text-ui-body text-ink-secondary">Loading…</p>
-        ) : (
-          <p role="alert" className="m-0 flex flex-wrap items-center gap-3 text-alert-fg">
-            Could not load the dashboard.
-            <Button variant="ghost" onClick={load}>Retry</Button>
-          </p>
-        )}
+        <KeptRows read={read} what="the dashboard" failed={(_why, retry) => <LoadFailed onRetry={retry}>Could not load the dashboard.</LoadFailed>} />
       </UiSurface>
     );
   }
@@ -161,11 +155,15 @@ export function DashboardTab({ showToast }) {
 
   return (
     <UiSurface density="comfortable" className="grid grid-cols-[minmax(0,1fr)] gap-4">
-      {liveTechs.length === 0 ? (
-        <Card className="p-8 text-center text-ui-body text-ink-secondary">No one has clocked in this week.</Card>
-      ) : (
-        <ThisWeek data={data} techs={liveTechs} restricted={restricted} />
-      )}
+      <HoldUntilFresh held={!known}>
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
+          {liveTechs.length === 0 ? (
+            <Card className="p-8 text-center text-ui-body text-ink-secondary">No one has clocked in this week.</Card>
+          ) : (
+            <ThisWeek data={data} techs={liveTechs} restricted={restricted} nowMs={known ? Date.now() : data.readAt} />
+          )}
+        </div>
+      </HoldUntilFresh>
       {!restricted && <ChartsTab path="/admin/timetracking/charts" usual="6m" slides={staffSlides} />}
     </UiSurface>
   );

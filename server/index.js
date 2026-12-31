@@ -137,6 +137,7 @@ const twilioWebhookRoutes = require('./routes/twilio-webhook');
 const reportsPublicRoutes = require('./routes/reports-public');
 const adminInventoryRoutes = require('./routes/admin-inventory');
 const adminPriceMatchRoutes = require('./routes/admin-price-match');
+const adminRebatesRoutes = require('./routes/admin-rebates');
 const adminWorkflowRoutes = require('./routes/admin-workflows');
 const adminAdsRoutes = require('./routes/admin-ads');
 const adminSeoRoutes = require('./routes/admin-seo-v2');
@@ -345,6 +346,11 @@ app.use('/api/public/form-steps', require('./routes/public-form-steps'));
 // (generic 404 before limiter/parser while off); ends in a terminal 404.
 app.use('/api/public/visit-check', require('./routes/public-visit-check'));
 
+// Amazon Business sends a filled cart back here, as a form post from amazon.com in the staff member's browser
+// (GATE_AMAZON_PUNCHOUT, dark) — routes/amazon-cart-return.js. Whole router above cors() (which would answer for the
+// foreign origin), the global limiter and the body parsers; it answers every request itself.
+app.use('/api/public/amazon-cart', require('./routes/amazon-cart-return'));
+
 // /book "Can't find a time?" preferred-time request (GATE_BOOK_PREFERRED_TIME,
 // dark). The guard (no-store/noindex/no-referrer headers + the generic
 // unknown-route 404 while the gate is off) is mounted ABOVE the global cors()
@@ -447,6 +453,7 @@ app.use(staffMaintenance);
 const {
   rateLimitKey,
   unauthenticatedAuthLimitKey,
+  isClaudeKeyRequest,
 } = require('./middleware/rate-limit-key');
 
 const limiter = rateLimit({
@@ -459,7 +466,9 @@ const limiter = rateLimit({
   // window must not turn email links into 429 JSON). The route enforces
   // its own soft ATTRIBUTION budget and always redirects.
   skip: (req) => process.env.NODE_ENV !== 'production'
-    || (req.method === 'GET' && String(req.originalUrl || '').startsWith('/api/public/newsletter/e/')),
+    || (req.method === 'GET' && String(req.originalUrl || '').startsWith('/api/public/newsletter/e/'))
+    // The owner's Claude key is unlimited (owner 2026-12-28).
+    || isClaudeKeyRequest(req),
 });
 // The disabled payer-statement-pay surface must ALWAYS look like Not Found —
 // even ahead of the global /api/ limiter — so an IP that already exhausted the
@@ -690,8 +699,7 @@ app.use(['/api/estimates', '/api/pay', '/api/public/secure-card', '/api/public/c
 app.use('/api/pay', require('./routes/pay-v2').darkRoutePreGuard);
 // The reschedule page's request box (GATE_RESCHEDULE_REQUEST_BOX): 404 while dark, ahead of the global limiter.
 app.use('/api/public/reschedule', require('./routes/reschedule-public').requestBoxPreGuard);
-// Dark Hermes worker lanes (GATE_HERMES_COMMITMENTS, GATE_HERMES_WATCHDOG): the lane's own 404 lands before the global limiter.
-app.use('/api/integrations/commitments-worker', require('./routes/integrations-commitments-worker').commitmentsDarkGuard);
+// Dark watchdog lane (GATE_HERMES_WATCHDOG): its own 404 lands before the global limiter.
 app.use('/api/integrations/watchdog-worker', require('./routes/integrations-watchdog-worker').watchdogGate);
 // Staff roof read (GATE_ROOF_ENTRY_READ): the router's own first middleware, answered here before the global limiter.
 app.use('/api/admin/roof-entry-read', require('./routes/admin-roof-entry-read').gateOn);
@@ -813,8 +821,8 @@ app.use('/api/social/series', ...require('./routes/social-series-ingest').ingest
 // body parsing, then parse with its own 256kb cap — same reason as staff
 // auth above; unauthenticated callers must not force big JSON parse work.
 app.use('/api/mcp', ...require('./routes/mcp').mcpPreParsers);
-// Owner MCP admin reads (routes/mcp-admin.js): gate + key check + per-login
-// rate limit BEFORE any body parsing, then a 64kb capped parse.
+// Owner MCP admin reads (routes/mcp-admin.js): gate + key check
+// BEFORE any body parsing, then a 64kb capped parse.
 app.use('/api/mcp-admin', ...require('./routes/mcp-admin').mcpAdminPreParsers);
 
 // Commands from the glasses: pass + limit for one pass BEFORE any body parsing, then a 16kb capped parse.
@@ -1135,6 +1143,7 @@ app.use('/api/reports', reportsPublicRoutes);
 app.use('/api/visit-summary', require('./routes/visit-summary-public'));
 app.use('/api/admin/inventory', adminInventoryRoutes);
 app.use('/api/admin/price-match', adminPriceMatchRoutes);
+app.use('/api/admin/rebates', adminRebatesRoutes);
 app.use('/api/admin/price-change', require('./routes/admin-price-change'));
 app.use('/api/admin/workflows', adminWorkflowRoutes);
 app.use('/api/admin/ads', adminAdsRoutes);
@@ -1166,6 +1175,7 @@ app.use('/api/admin/schedule/blocks', require('./routes/admin-schedule-blocks'))
 app.use('/api/admin/schedule/:visitId/visit-notes', require('./routes/admin-visit-notes'));
 app.use('/api/admin/schedule/:visitId/prepaid-year', require('./routes/admin-prepaid-year'));
 app.use('/api/admin/schedule/:visitId/same-day-jobs', require('./routes/admin-same-day-jobs'));
+app.use('/api/admin/schedule/:visitId/corrects-visit', require('./routes/admin-corrects-visit'));
 app.use('/api/admin/schedule', require('./routes/admin-schedule'));
 // Standalone technicians list — used by CreateAppointmentModal and other components.
 // Assignable rows only: the modal's picker feeds the save-time eligibility
@@ -1178,7 +1188,8 @@ app.get('/api/admin/technicians', require('./middleware/admin-auth').adminAuthen
       .orderBy('name');
     // A technician gets its own phone and coworkers' names only (owner
     // 2026-11-04, "Own number only"); an admin response is unchanged.
-    res.json({ technicians: require('./services/technician-picker-rows').technicianPickerRows(techs, req) });
+    const { technicianPickerRows, defaultPickerTechnicianId } = require('./services/technician-picker-rows');
+    res.json({ technicians: technicianPickerRows(techs, req), defaultTechnicianId: await defaultPickerTechnicianId(techs, req) });
   } catch (err) { next(err); }
 });
 app.use('/api/admin/data-hygiene', require('./routes/admin-data-hygiene'));
@@ -1190,6 +1201,7 @@ app.use('/api/admin/gbp', require('./routes/admin-gbp'));
 app.use('/api/admin/automations', require('./routes/admin-automations'));
 app.use('/api/admin/social-media', require('./routes/admin-social-media'));
 app.use('/api/admin/social-videos', require('./routes/admin-social-videos'));
+app.use('/api/admin/visit-captures', require('./routes/admin-visit-captures'));
 app.use('/api/admin/call-recordings', require('./routes/admin-call-recordings'));
 app.use('/api/admin/call-screen-pop', require('./routes/admin-call-screen-pop'));
 app.use('/api/admin/triage', require('./routes/admin-triage'));
@@ -1233,11 +1245,9 @@ app.use('/api/admin/equipment-systems', require('./routes/admin-equipment-system
 app.use('/api/admin/analytics', require('./routes/admin-analytics'));
 app.use('/api/admin/token-health', require('./routes/admin-token-health'));
 app.use('/api/admin/integrations', require('./routes/admin-integrations'));
-app.use('/api/integrations/backlink-worker', require('./routes/integrations-backlink-worker'));
-// External agent watchdog (Hermes, key hermes_watchdog) — PII-free health
+// Outside uptime check (the MacBook Air, key hermes_watchdog) — PII-free health
 // snapshot; dark behind GATE_HERMES_WATCHDOG.
 app.use('/api/integrations/watchdog-worker', require('./routes/integrations-watchdog-worker'));
-app.use('/api/integrations/commitments-worker', require('./routes/integrations-commitments-worker'));
 // MCP read-only knowledge tools — machine auth (MCP_SERVICE_TOKEN), gated.
 app.use('/api/mcp', require('./routes/mcp'));
 // Owner MCP admin reads — Intelligence Bar read tools under an mcp_read key, gated.
@@ -1246,14 +1256,14 @@ app.use('/api/mcp-admin', require('./routes/mcp-admin'));
 app.use('/api/glasses', require('./routes/glasses-commands'));
 // The signed-in page and the glasses pass of its iPhone, gated.
 app.use('/api/admin/glasses', require('./routes/admin-glasses'));
+// Settings > Access: the owner's Claude key and the areas it reaches.
+app.use('/api/admin/claude-access', require('./routes/admin-claude-access'));
 // External ops-cron findings → ops_digest bell rows — machine auth
 // (OPS_DIGEST_INGEST_TOKEN); 404 until the token is set.
 app.use('/api/ops/digest', require('./routes/ops-digest-ingest'));
 // Weekly series posts from the owner's other Mac → scheduled FB/IG/GBP rows —
 // machine auth (SOCIAL_SERIES_INGEST_TOKEN); 404 until the token is set.
 app.use('/api/social/series', require('./routes/social-series-ingest'));
-app.use('/api/integrations/vendor-login-worker', require('./routes/integrations-vendor-login-worker'));
-app.use('/api/integrations/vendor-price-worker', require('./routes/integrations-vendor-price-worker'));
 app.use('/api/admin/kb', require('./routes/admin-kb'));
 app.use('/api/admin/company-facts', require('./routes/admin-company-facts'));
 app.use('/api/admin/notifications', require('./routes/admin-notifications'));
@@ -1280,7 +1290,6 @@ app.use('/api/tech/truck-photo-check', require('./routes/tech-truck-photo-check'
 app.use('/api/admin/leads', require('./routes/admin-leads'));
 app.use('/api/admin/consultations', require('./routes/admin-consultations'));
 app.use('/api/admin/equipment-maintenance', require('./routes/admin-equipment-maintenance'));
-app.use('/api/admin/ical-history', require('./routes/admin-ical-history'));
 app.use('/api/admin/mileage', require('./routes/admin-mileage'));
 app.use('/api/admin/compliance-v2', require('./routes/admin-compliance-v2'));
 app.use('/api/admin/services', require('./routes/admin-services'));
@@ -1291,6 +1300,7 @@ app.use('/api/admin/sms-templates', require('./routes/admin-sms-templates'));
 app.use('/api/admin/email', require('./routes/admin-email'));
 // Bid Desk: staff-only list, detail and decisions for bid invites.
 app.use('/api/admin/bid-desk', require('./routes/admin-bid-desk'));
+app.use('/api/admin/bid-contracts', require('./routes/admin-bid-contracts'));
 // Bid kit (admin only).
 app.use('/api/admin/bid-kit', require('./routes/admin-bid-kit'));
 // Prospects: the Builders permit list (admin only, read only).
@@ -1314,7 +1324,6 @@ app.use('/api/tech/visit-review-code', require('./routes/tech-visit-review-code'
 app.use('/api/tech/walkup-link-text', require('./routes/tech-walkup-link-text'));
 app.use('/api/tech/lawn-diagnostic', require('./routes/tech-lawn-diagnostic'));
 app.use('/api/tech/pest-id', require('./routes/tech-pest-id'));
-app.use('/api/tech/social', require('./routes/tech-social'));
 app.use('/api/notification-prefs', require('./routes/notification-prefs'));
 app.use('/api/bouncie', require('./routes/bouncie-webhook'));
 app.use('/api/webhooks/bouncie', require('./routes/webhooks-bouncie'));
@@ -1327,6 +1336,7 @@ app.use('/api/tech/services', require('./routes/tech-track'));
 app.use('/api/tech/dictation', require('./routes/tech-dictation'));
 app.use('/api/tech/truck-check', require('./routes/tech-truck-check'));
 app.use('/api/tech/truck-day', require('./routes/tech-truck-day'));
+app.use('/api/tech/follow-ups', require('./routes/tech-follow-ups'));
 app.use('/api/tech/sos', require('./routes/tech-sos'));
 app.use('/api/tech/office-chat', require('./routes/tech-office-chat'));
 app.use('/api/tech/spot-mix', require('./routes/tech-spot-mix'));
@@ -1955,20 +1965,21 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
     // an already-staged closeout never strands. No-op when table is empty/absent.
     if (config.nodeEnv !== 'test') {
       let stagedSweepRunning = false;
-      setInterval(async () => {
+      // startWork: it can bill and text, so a deploy waits for it like a scheduled job.
+      setInterval(() => scheduledCron.startWork(async () => {
         if (stagedSweepRunning) return;
         stagedSweepRunning = true;
         try {
           await require('./services/staged-service-completion').sweepDueStagedCompletions();
-          // Then the linked jobs of a day whose last one just closed (GATE_LINKED_JOBS_ONE_INVOICE). It runs with the
-          // gate off too, so a held job never strands; no rows, no work.
-          await require('./services/linked-day-release').releaseDueGroups();
+          // Then the linked jobs and the finish texts whose last job just closed, with their gates off too: none strands.
+          // A failure of the first does not keep the texts back.
+          await require('./services/linked-day-release').releaseDueGroups().finally(() => require('./services/stop-text-hold').releaseDue());
         } catch (err) {
           logger.error(`[staged-complete] sweep failed: ${err.message}`);
         } finally {
           stagedSweepRunning = false;
         }
-      }, 5000).unref();
+      }), 5000).unref();
     }
 
     // Weekly: recompute all assessment analytics (product efficacy, protocol
@@ -2086,6 +2097,14 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
 // error), then close the HTTP listener so in-flight requests finish.
 function shutdown(signal) {
   logger.info(`[shutdown] ${signal} received, draining sockets + closing server`);
+  // Start no more scheduled jobs and let the running ones finish. 19s, then up
+  // to 5s for the DB pool, stays inside the 25s forced exit below. A job still
+  // running after that is cut as before, and its lock goes with its connection.
+  const jobsRunning = scheduledCron.stopScheduledWork();
+  const jobsFinished = scheduledCron.waitForScheduledWork(19000).then((left) => {
+    if (left) logger.warn(`[shutdown] ${left} of ${jobsRunning} scheduled job(s) still running, not waiting longer`);
+    else logger.info(`[shutdown] scheduled jobs finished (${jobsRunning} were running)`);
+  });
   // New website leads waiting on the Lead Response agent get their standard
   // reply now rather than never (the fallback lives only in this process).
   // Flushed at once, and again after in-flight requests drain (a lead
@@ -2116,6 +2135,7 @@ function shutdown(signal) {
       await leadFallbacksFlushed;
       await flushLeadFallbacks();
       await callPassesMarked;
+      await jobsFinished;
       try {
         const db = require('./models/db');
         await Promise.race([

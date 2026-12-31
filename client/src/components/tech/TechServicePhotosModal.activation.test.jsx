@@ -99,7 +99,7 @@ it('applies controller callbacks to the list, readiness, and success feedback', 
   expect(latestHookProps()).toMatchObject({ visitSnapshot: nextVisit, visitReadReady: true });
 
   act(() => latestHookProps().onUploaded({ photo: { id: 'photo-b', staged: true } }));
-  expect(screen.getByText(/Photo saved — it will attach/)).toBeInTheDocument();
+  expect(screen.getByText(/Photo saved. It will attach/)).toBeInTheDocument();
 });
 
 it('uses receipt-aware recovery notices and close protection', async () => {

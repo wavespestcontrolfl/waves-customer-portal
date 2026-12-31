@@ -1,262 +1,174 @@
 // admin-ui-standard: v1
 /**
- * <DispatchMap> — Board's map, which fills its parent. Google Maps via @react-google-maps/api
- * (pinned 2.20.8 in client/package.json — DON'T let the version float;
- * minor version bumps on map libs have a history of quietly breaking
- * marker rendering).
+ * <DispatchMap>: Board's map, which fills its parent. Google Maps via @react-google-maps/api (pinned 2.20.8 in client/package.json:
+ * DON'T let the version float; minor bumps of map libs have a history of quietly breaking marker rendering).
  *
- * Markers:
- *   - <Marker> per tech with valid lat/lng → Waves van pin colored by
- *     tech.id (deterministic hash → palette). Click → setSelectedTechId.
- *   - <Marker> per job with valid lat/lng → "job" pin colored by the
- *     assigned technician_id (matches the tech van color so unassigned
- *     jobs render in a neutral gray). Click → onSelectJob(job.id) opens
- *     the JobDrawer; drag onto a technician's roster row → reassign.
+ * It draws the routes it is given: each technician's photo where they are, a line through the stops they still have, and a dot per
+ * stop. A line follows the roads where they are known (`roads`), and is straight where they are not. A finished stop is a small
+ * check, a late one is red, one nobody has is gray. With every technician on the map only the next stop and late ones carry their
+ * words; with one, each stop does. The area of a storm warning (`storms`) has a red outline.
  *
- * Selected tech receives a thicker stroke + halo.
+ * Drag to reassign (a wide screen with everyone on it): on dragend the drop point is hit-tested against the rows with
+ * document.elementFromPoint, up to a [data-tech-card-id] ancestor, and drag.drop(jobId, techId) saves it. Elsewhere it does
+ * nothing. The dragged position is never kept, so the next render puts the dot back. Markers live outside React's tree, so
+ * @dnd-kit's sensors do not reach them.
  *
- * Drag-to-reassign:
- *   Job markers are draggable. On dragend we hit-test the drop point
- *   against the roster's rows via document.elementFromPoint, walk
- *   up to find a [data-tech-card-id] ancestor, and (if found) call
- *   onJobDropOnTech(jobId, techId). That handler in DispatchBoardPage
- *   PUTs /api/admin/dispatch/jobs/:id/assign — the existing assignment
- *   endpoint from PR #320. Drop outside any row is a no-op; React
- *   re-renders the marker at its original position because we never
- *   mutate job.lat/lng here.
- *
- *   Why not @dnd-kit: Google Maps markers render outside React's tree
- *   (they're WebGL/canvas managed by the Maps SDK), so @dnd-kit's
- *   sensors + collision detection don't apply. The native
- *   marker.draggable + DOM hit-test is the only path that bridges the
- *   two trees.
- *
- *   Snap-back: we never write the dragged coords anywhere; the marker
- *   visually moves during drag (Maps SDK behavior), then on the next
- *   React render it returns to job.lat/lng. The dispatch:job_update
- *   broadcast from a successful PUT will re-color the pin via the new
- *   technician_id without changing position.
- *
- * API key: pulled from VITE_GOOGLE_MAPS_API_KEY (server-controlled env,
- * already used by the customer tracker + AddressAutocomplete). The
- * key MUST be HTTP-referrer restricted to the Waves portal domains in
- * the Google Cloud Console — that's the security boundary, not the
- * absence of the key from the bundle.
- *
- * Tier 1 V2 styling for chrome (loading / error states).
+ * The API key is VITE_GOOGLE_MAPS_API_KEY and MUST be HTTP-referrer restricted in the Google Cloud Console.
  */
-import React, { useMemo, useCallback, useEffect, useRef, useState } from 'react';
-import { GoogleMap, useJsApiLoader, Marker } from '@react-google-maps/api';
+import { useEffect, useRef, useState } from 'react';
+import { GoogleMap, MarkerF, OverlayViewF, PolygonF, PolylineF, useJsApiLoader } from '@react-google-maps/api';
+import { arrivalWords, timeOf } from '../../pages/admin/board/routes';
+import { customerOf } from '../../pages/admin/board/whereabouts';
+import { cn } from '../ui';
+import { nameGoesOver } from './nameRoom';
+import RainRadar from './RainRadar';
+import TechPhoto from './TechPhoto';
 
 const MAPS_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
 
-// Manatee/Sarasota core. Maps centers here when no markers have valid
-// coords (first-load before any tech has pinged).
+// Manatee/Sarasota core, until there is something to show.
 const DEFAULT_CENTER = { lat: 27.4989, lng: -82.5748 };
+const FILLS = { width: '100%', height: '100%' };
+// About half a mile around each point, so one stop alone is not shown from its roof.
+const AROUND = 0.008;
+// Room for the words beside a dot at the edge, and at the top for the Rain button.
+const EDGES = { top: 72, right: 40, bottom: 44, left: 40 };
 
-// Deterministic per-tech color palette — uses Waves brand + zinc
-// accents so the map ties visually to the rest of V2 chrome. Stable
-// hash of tech.id so the same tech gets the same color across reloads.
-const PALETTE = [
-  '#0A7EC2', // waves-blue
-  '#065A8C', // waves-blue-dark
-  '#F0A500', // waves-gold
-  '#3F3F46', // zinc-700
-  '#71717A', // zinc-500
-  '#04395E', // waves-blue-deeper
-  '#52525B', // zinc-600
-  '#C0392B', // waves-red (reserve for high-attention; present here for diversity)
-];
-const NEUTRAL = '#A1A1AA'; // zinc-400 — unassigned jobs
+// One per technician, dark enough to read on Google's light map. None is red or gray: those mean late and nobody's.
+export const TECH_COLORS = ['#04395E', '#F0A500', '#0A7EC2', '#2E7D32', '#6D28D9', '#8A4B08'];
+// White does not read on the gold one.
+const NAME_INK = { '#F0A500': '#04395E' };
+const LATE = '#C8312F';
+const STORM = { strokeColor: LATE, strokeWeight: 3, fillColor: LATE, fillOpacity: 0.12, clickable: false, zIndex: 0 };
+const NOBODY = '#71717A';
+const DONE = '#64748B';
 
-function hashId(id) {
-  let h = 0;
-  for (let i = 0; i < (id || '').length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
-  return Math.abs(h);
-}
+const pinOf = ({ lat, lng }) => (lat == null || lng == null ? null : { lat, lng });
 
-function colorForTech(techId) {
-  if (!techId) return NEUTRAL;
-  return PALETTE[hashId(techId) % PALETTE.length];
-}
-
-function svgPin(color, isSelected = false) {
-  // Job circle pin (inline SVG). Tech markers use the Waves logo raster
-  // asset instead — see techIcon() below.
-  const stroke = isSelected ? '#18181B' : '#FFFFFF';
-  const strokeWidth = isSelected ? 3 : 1.5;
-  const size = isSelected ? 28 : 22;
-  const shape = `<circle cx="14" cy="14" r="9" fill="${color}" stroke="${stroke}" stroke-width="${strokeWidth}"/>`;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 28 28">${shape}</svg>`;
-  return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
-}
-
-function techInitials(name) {
-  const parts = String(name || '?').trim().split(/\s+/).filter(Boolean);
-  return (parts.slice(0, 2).map((p) => p.charAt(0).toUpperCase()).join('') || '?')
-    .replace(/[^A-Z0-9?]/g, '') || '?';
-}
-
-// Distinct colored truck badge per technician (matching job pin color) with
-// initials so multi-tech dispatch boards can tell trucks apart at a glance (P2).
-function techIcon(tech, isSelected) {
-  const size = isSelected ? 40 : 34;
-  const fill = colorForTech(tech?.id);
-  const stroke = isSelected ? '#18181B' : '#FFFFFF';
-  const strokeWidth = isSelected ? 3.5 : 2;
-  const label = techInitials(tech?.name);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 40 40">`
-    + `<circle cx="20" cy="20" r="16" fill="${fill}" stroke="${stroke}" stroke-width="${strokeWidth}"/>`
-    + `<text x="20" y="25" text-anchor="middle" font-family="system-ui,sans-serif" font-size="13" font-weight="600" fill="#FFFFFF">${label}</text>`
-    + `</svg>`;
+// Each one takes a finger-sized 44 px. `span` is how many units of the drawing, whose middle is 14, fill that.
+const TOUCH = 44;
+function iconOf(shape, span) {
+  const corner = 14 - span / 2;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${TOUCH}" height="${TOUCH}" viewBox="${corner} ${corner} ${span} ${span}">${shape}</svg>`;
   return {
     url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`,
-    scaledSize: new window.google.maps.Size(size, size),
-    anchor: new window.google.maps.Point(size / 2, size / 2),
+    scaledSize: new window.google.maps.Size(TOUCH, TOUCH),
+    anchor: new window.google.maps.Point(TOUCH / 2, TOUCH / 2),
   };
 }
+const dot = (color) => iconOf(`<circle cx="14" cy="14" r="8" fill="${color}" stroke="white" stroke-width="2.5"/>`, 36);
+const check = () => iconOf(`<circle cx="14" cy="14" r="9" fill="${DONE}" stroke="white" stroke-width="2"/><path d="M10 14.2l2.8 2.8 5.2-5.6" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`, 44);
 
-export default function DispatchMap({
-  techs, jobs, selectedTechId, onSelectTech, onSelectJob,
-  // Drag-to-reassign hooks (optional; if omitted, markers render
-  // non-draggable). DispatchBoardPage owns the drag state.
-  onJobDragStart,
-  onJobDragEnd,
-  onJobDropOnTech,
-}) {
-  const { isLoaded, loadError } = useJsApiLoader({
-    id: 'google-map-script',
-    googleMapsApiKey: MAPS_KEY,
-  });
+/** The words beside a stop. On the right half of the map they stand to its left, so they stay on it. */
+function StopLabel({ stop, left, onOpen }) {
+  const { job, late } = stop;
+  const offset = (width, height) => ({ x: left ? -width - 14 : 14, y: -height / 2 });
+  return (
+    <OverlayViewF position={pinOf(job)} mapPaneName="floatPane" zIndex={late ? 3 : 2} getPixelPositionOffset={offset}>
+      <button type="button" onClick={onOpen} aria-label={[customerOf(job), timeOf(job), arrivalWords(stop)].filter(Boolean).join(', ')}
+        className="flex h-11 items-center border-0 bg-transparent p-0 text-14 font-medium text-zinc-900 u-focus-ring">
+        <span className="flex h-8 items-center gap-1 whitespace-nowrap rounded-md bg-white px-2 shadow-md">
+          <span className={cn('font-semibold u-nums', late && 'text-alert-fg')}>{late ? 'Late' : timeOf(job)}</span>
+          <span className="max-w-[8rem] truncate">{customerOf(job)}</span>
+        </span>
+      </button>
+    </OverlayViewF>
+  );
+}
 
-  const [mapCenter, setMapCenter] = useState(DEFAULT_CENTER);
-  const centeredOnMarkersRef = useRef(false);
+function TechMarker({ route: { tech, name, color }, over, onOpen }) {
+  // The photo is 40 px high: its middle stands on where they are, and the name hangs under it, or stands over it.
+  return (
+    <OverlayViewF position={pinOf(tech)} mapPaneName="floatPane" zIndex={4} getPixelPositionOffset={(width, height) => ({ x: -width / 2, y: over ? 20 - height : -20 })}>
+      <button type="button" onClick={onOpen} aria-label={tech.name} className={cn('flex min-w-11 items-center gap-0.5 border-0 bg-transparent p-0 u-focus-ring', over ? 'flex-col-reverse' : 'flex-col')}>
+        <TechPhoto tech={tech} color={color} />
+        <span className="whitespace-nowrap rounded-md px-2 text-14 font-semibold" style={{ backgroundColor: color, color: NAME_INK[color] || 'white' }}>{name}</span>
+      </button>
+    </OverlayViewF>
+  );
+}
 
-  // Average available marker coords. We use this only for the first
-  // non-empty marker set so a late GPS ping centers the initial board,
-  // while later pings don't yank a dispatcher away from their pan/zoom.
-  const markerCenter = useMemo(() => {
-    const points = [];
-    for (const t of techs) if (t.lat != null && t.lng != null) points.push([t.lat, t.lng]);
-    for (const j of jobs) if (j.lat != null && j.lng != null) points.push([j.lat, j.lng]);
-    if (points.length === 0) return null;
-    const lat = points.reduce((s, p) => s + p[0], 0) / points.length;
-    const lng = points.reduce((s, p) => s + p[1], 0) / points.length;
-    return { lat, lng };
-  }, [techs, jobs]);
+function RouteLine({ route: { tech, color, stops }, road }) {
+  const path = road || [tech.out_today ? null : pinOf(tech), ...stops.filter(({ left }) => !left).map(({ job }) => pinOf(job))].filter(Boolean);
+  if (path.length < 2) return null;
+  return (
+    <>
+      <PolylineF path={path} options={{ strokeColor: 'white', strokeWeight: 7, clickable: false, zIndex: 1 }} />
+      <PolylineF path={path} options={{ strokeColor: color, strokeWeight: 4, clickable: false, zIndex: 2 }} />
+    </>
+  );
+}
 
+const rowUnder = ({ domEvent } = {}) => (
+  domEvent?.clientX == null ? null : document.elementFromPoint(domEvent.clientX, domEvent.clientY)?.closest('[data-tech-card-id]')?.dataset.techCardId || null
+);
+
+function JobMarker({ job, icon, zIndex, onOpen, drag }) {
+  const position = pinOf(job);
+  if (!position) return null;
+  const end = (event) => {
+    const techId = rowUnder(event);
+    if (techId) drag.drop(job.id, techId);
+    drag.end(job.id, techId);
+  };
+  // Said either way: a marker keeps the last answer it was given.
+  const moves = drag ? { draggable: true, onDragStart: () => drag.start(job.id), onDragEnd: end } : { draggable: false };
+  return <MarkerF position={position} icon={icon} title={customerOf(job)} zIndex={zIndex} onClick={onOpen} {...moves} />;
+}
+
+/** Shows everything once there is something to show, again when someone else is picked, and once more when their roads come, which may go around. A new position never moves the map from under a finger. */
+function useFit(map, points, shown, roads) {
+  const fitted = useRef({});
   useEffect(() => {
-    if (!markerCenter || centeredOnMarkersRef.current) return;
-    centeredOnMarkersRef.current = true;
-    setMapCenter(markerCenter);
-  }, [markerCenter]);
+    const had = fitted.current;
+    if (!map || !points.length || (had.map === map && had.shown === shown && (had.roads || !roads))) return;
+    fitted.current = { map, shown, roads };
+    const bounds = new window.google.maps.LatLngBounds();
+    for (const { lat, lng } of points) {
+      bounds.extend({ lat: lat - AROUND, lng: lng - AROUND });
+      bounds.extend({ lat: lat + AROUND, lng: lng + AROUND });
+    }
+    map.fitBounds(bounds, EDGES);
+  }, [map, points, shown, roads]);
+}
 
-  const handleJobClick = useCallback(
-    (jobId) => {
-      if (onSelectJob) onSelectJob(jobId);
-    },
-    [onSelectJob]
-  );
+const middleOf = (points) => {
+  const lngs = points.map(({ lng }) => lng);
+  return (Math.min(...lngs) + Math.max(...lngs)) / 2;
+};
 
-  // Hit-test the drop point against the roster's rows. Walks up
-  // from the topmost element under (clientX, clientY) looking for an
-  // ancestor with [data-tech-card-id]. Returns the tech id, or null
-  // if the drop landed outside any row.
-  //
-  // Uses native MouseEvent coords (e.domEvent.clientX/clientY) because
-  // Google Maps' internal MapMouseEvent wraps the native event but
-  // doesn't expose the .closest() helper we need on its own coords.
-  const handleJobDragEnd = useCallback(
-    (job, e) => {
-      try {
-        const x = e?.domEvent?.clientX;
-        const y = e?.domEvent?.clientY;
-        if (typeof x !== 'number' || typeof y !== 'number') {
-          if (onJobDragEnd) onJobDragEnd(job.id, null);
-          return;
-        }
-        const el = document.elementFromPoint(x, y);
-        const card = el?.closest('[data-tech-card-id]');
-        const techId = card?.getAttribute('data-tech-card-id') || null;
-        if (techId && onJobDropOnTech) {
-          onJobDropOnTech(job.id, techId);
-        }
-        if (onJobDragEnd) onJobDragEnd(job.id, techId);
-      } catch {
-        if (onJobDragEnd) onJobDragEnd(job.id, null);
-      }
-    },
-    [onJobDragEnd, onJobDropOnTech]
-  );
+/** `routes` are the ones to show, `shown` says whose they are ("all", or a technician), `loose` the visits nobody has. */
+export default function DispatchMap({ routes, roads = {}, storms = [], done, loose = [], shown, gestureHandling = 'auto', onOpenTech, onOpenJob, drag }) {
+  const { isLoaded, loadError } = useJsApiLoader({ id: 'google-map-script', googleMapsApiKey: MAPS_KEY });
+  const [map, setMap] = useState(null);
+  const [zoom, setZoom] = useState(11);
+  const stops = routes.flatMap((route) => route.stops.map((stop) => ({ ...stop, route })));
+  const people = routes.filter(({ tech }) => pinOf(tech));
+  const points = [...people.map(({ tech }) => tech), ...stops.map(({ job }) => job), ...loose].map(pinOf).filter(Boolean);
+  const driven = routes.flatMap((route) => roads[route.tech.id] || []);
+  useFit(map, [...points, ...driven], shown, driven.length > 0);
 
-  const handleJobDragStart = useCallback(
-    (job) => {
-      if (onJobDragStart) onJobDragStart(job.id);
-    },
-    [onJobDragStart]
-  );
+  if (loadError) return <div role="alert" className="absolute inset-0 flex items-center justify-center p-4 text-center text-14 text-alert-fg">The map did not load.</div>;
+  if (!isLoaded) return <div className="absolute inset-0 flex items-center justify-center text-14 text-ink-secondary">Loading</div>;
 
-  // Drag is offered only when DispatchBoardPage wires the callback.
-  // Lets us keep the read-only consumers of this component (if any
-  // ever appear) from getting accidentally draggable markers.
-  const dragEnabled = typeof onJobDropOnTech === 'function';
-
-  if (loadError) {
-    return (
-      <div role="alert" className="absolute inset-0 flex items-center justify-center p-4 text-center text-14 text-alert-fg">
-        The map did not load.
-      </div>
-    );
-  }
-  if (!isLoaded) {
-    return (
-      <div className="absolute inset-0 flex items-center justify-center text-14 text-ink-secondary">
-        Loading
-      </div>
-    );
-  }
-
+  const middle = middleOf(points);
+  const worded = stops.filter((stop) => pinOf(stop.job) && !stop.at && (shown !== 'all' || stop.late || stop.job === stop.route.next?.job));
+  const words = worded.map(({ job }) => ({ at: pinOf(job), text: `${timeOf(job)} ${customerOf(job)}`, left: job.lng > middle }));
   return (
     <div className="absolute inset-0" data-own-swipe>
-      <GoogleMap
-        mapContainerStyle={{ width: '100%', height: '100%' }}
-        center={mapCenter}
-        zoom={11}
-        options={{
-          disableDefaultUI: false,
-          streetViewControl: false,
-          mapTypeControl: false,
-          fullscreenControl: false,
-        }}
-      >
-        {techs.map((tech) =>
-          tech.lat != null && tech.lng != null ? (
-            <Marker
-              key={`tech-${tech.id}`}
-              position={{ lat: tech.lat, lng: tech.lng }}
-              icon={techIcon(tech, tech.id === selectedTechId)}
-              title={tech.name}
-              onClick={() => onSelectTech(tech.id)}
-            />
-          ) : null
-        )}
-        {jobs.map((job) =>
-          job.lat != null && job.lng != null ? (
-            <Marker
-              key={`job-${job.id}`}
-              position={{ lat: job.lat, lng: job.lng }}
-              icon={{
-                url: svgPin(colorForTech(job.technician_id), false),
-              }}
-              title={`${job.customer_name} — ${job.service_type || 'service'}`}
-              draggable={dragEnabled}
-              onClick={() => handleJobClick(job.id)}
-              onDragStart={dragEnabled ? () => handleJobDragStart(job) : undefined}
-              onDragEnd={dragEnabled ? (e) => handleJobDragEnd(job, e) : undefined}
-            />
-          ) : null
-        )}
+      <GoogleMap mapContainerStyle={FILLS} center={DEFAULT_CENTER} zoom={11} onLoad={setMap} onIdle={() => setZoom(map?.getZoom() ?? zoom)}
+        options={{ gestureHandling, streetViewControl: false, mapTypeControl: false, fullscreenControl: false, isFractionalZoomEnabled: true }}>
+        {storms.map((area, place) => <PolygonF key={place} path={area} options={STORM} />)}
+        {routes.map((route) => <RouteLine key={route.tech.id} route={route} road={roads[route.tech.id]} />)}
+        {done.map((job) => <JobMarker key={job.id} job={job} icon={check()} zIndex={1} onOpen={() => onOpenJob(job.id)} />)}
+        {loose.map((job) => <JobMarker key={job.id} job={job} icon={dot(NOBODY)} zIndex={2} onOpen={() => onOpenJob(job.id)} drag={drag} />)}
+        {stops.map(({ job, late, route }) => (
+          <JobMarker key={job.id} job={job} icon={dot(late ? LATE : route.color)} zIndex={3} onOpen={() => onOpenJob(job.id)} drag={drag} />
+        ))}
+        {worded.map((stop) => <StopLabel key={stop.job.id} stop={stop} left={stop.job.lng > middle} onOpen={() => onOpenJob(stop.job.id)} />)}
+        {people.map((route) => <TechMarker key={route.tech.id} route={route} over={nameGoesOver({ at: pinOf(route.tech), name: route.name }, words, zoom)} onOpen={() => onOpenTech(route.tech.id)} />)}
       </GoogleMap>
+      {map && <RainRadar map={map} />}
     </div>
   );
 }

@@ -16,12 +16,35 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC_ROOT = resolve(HERE, '..');
 
 const MIGRATED_ADMIN_FILES = [
+  'components/admin/KnowledgeGapPrompt.jsx',
+  'components/admin/PestProductionDiagnosticsPanel.jsx',
+  'components/admin/PriceMatchDraft.jsx',
+  'components/admin/PriceMatchHistory.jsx',
+  'components/admin/PriceMatchSearch.jsx',
+  'components/admin/PriceMatchWeek.jsx',
+  'components/schedule/ArrivalAlertHeader.jsx',
+  'components/schedule/AvailabilityStrip.jsx',
+  'components/schedule/BigJobDurationWarning.jsx',
+  'components/schedule/CallBookingConflictNotice.jsx',
+  'components/schedule/CancelCallNotice.jsx',
+  'components/schedule/InlineTechPicker.jsx',
+  'components/schedule/SeriesMoveNotice.jsx',
+  'components/schedule/SlotConflictNotice.jsx',
   'components/tech/TechEmergencySosDrawer.jsx',
   'components/tech/EmergencyContactsView.jsx',
   'components/tech/ClockLine.jsx',
   'components/tech/TechMyHoursCard.jsx',
   'components/tech/TimecardSignoffCard.jsx',
   'components/tech/PestPhotos.jsx',
+  'pages/admin/BidsPage.jsx',
+  'pages/admin/BidDeskPage.jsx',
+  'pages/admin/BidDetailParts.jsx',
+  'pages/admin/BidChecklistPanel.jsx',
+  'pages/admin/BidReadinessCard.jsx',
+  'pages/admin/BidWorkflowBanners.jsx',
+  'pages/admin/BidKitPage.jsx',
+  'pages/admin/BuilderProspectsPage.jsx',
+  'pages/admin/RestaurantProspectsPage.jsx',
   'pages/admin/EmailTemplateList.jsx',
   'pages/admin/EmailTemplateEditor.jsx',
   'pages/admin/SmsTemplateEditor.jsx',
@@ -73,6 +96,7 @@ const MIGRATED_ADMIN_FILES = [
   'components/protocols/PestPhotoForm.jsx',
   'components/protocols/PestPhotoLibrary.jsx',
   'components/protocols/PestPhotos.jsx',
+  'components/protocols/PhotoDiagnosis.jsx',
   'components/protocols/ProductSheet.jsx',
   'components/protocols/ServiceSopSheet.jsx',
   'components/protocols/SheetRows.jsx',
@@ -141,8 +165,20 @@ const MIGRATED_ADMIN_FILES = [
   'components/tech/DictationTalkBar.jsx',
   'components/tech/FastCompleteVoiceFill.jsx',
   'components/tech/NoteDictationAssist.jsx',
+  'components/payroll/PayrollForms.jsx',
+  'components/payroll/PayrollSettings.jsx',
+  'components/payroll/PayRuns.jsx',
+  'components/payroll/PayLinesPanel.jsx',
+  'components/payroll/TimeOffPanel.jsx',
+  'components/payroll/PrintSlotsPanel.jsx',
+  'components/payroll/ProductionSharePanel.jsx',
+  'components/payroll/RateSteps.jsx',
+  'components/payroll/SimpleIra.jsx',
+  'components/techRewards/LadderStart.jsx',
+  'components/techRewards/SalesCheck.jsx',
+  'components/techRewards/ScoreboardGame.jsx',
+  'components/techRewards/YearStatement.jsx',
   'components/techRewards/Scoreboard.jsx',
-  'components/techRewards/TechLeanScoreboardCards.jsx',
   'pages/admin/ScoreboardPage.jsx',
   'pages/admin/scoreboard/Earnings.jsx',
   'pages/admin/scoreboard/Overview.jsx',
@@ -170,9 +206,11 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/blog/PostPending.jsx',
   'pages/admin/blog/PostPublish.jsx',
   'pages/admin/blog/PostSuggestions.jsx',
-  'pages/admin/ContentCalendar.jsx',
-  'pages/admin/social/PostHistory.jsx',
+  'pages/admin/SocialMediaPage.jsx',
+  'pages/admin/social/PickSites.jsx',
+  'pages/admin/social/PostDialogs.jsx',
   'pages/admin/social/SocialAnalytics.jsx',
+  'pages/admin/social/SocialPosts.jsx',
   'pages/admin/social/SocialStatus.jsx',
   'pages/admin/AgentModelsTab.jsx',
   'pages/admin/AgentShadowDraftsPage.jsx',
@@ -212,6 +250,7 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/PPCDashboardPage.jsx',
   'pages/admin/PhotoAssessmentDetailSheet.jsx',
   'pages/admin/PhotoAssessmentsPage.jsx',
+  'pages/admin/PriceMatchPage.jsx',
   'pages/admin/tax/Form1099Tab.jsx',
   'pages/admin/tax/LedgerInboxTab.jsx',
   'pages/admin/tax/ReturnTab.jsx',
@@ -313,5 +352,22 @@ describe('Waves Admin V2 theme & dark-mode guard (2026-12-19)', () => {
     expect(WAVES_CSS).toContain('--waves-talk-bg');
     expect(WAVES_CSS).toContain('html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]');
     expect(WAVES_CSS).toContain('html.admin-app[data-admin-theme="dark"]:has(.admin-shell-v2) [data-focused-box-mic="true"]');
+  });
+});
+
+// Every admin card and control reads its corner from the two --corner-* values
+// (owner 2026-12-19: 14px cards). A customer page inside the admin app keeps its own.
+describe('admin corners', () => {
+  const css = readFileSync(resolve(SRC_ROOT, 'styles/admin-waves.css'), 'utf8');
+
+  it('rounds the shared Tailwind scale through the admin corner values', async () => {
+    const { default: config } = await import('../../tailwind.config.js');
+    const radius = config.theme.extend?.borderRadius || config.theme.borderRadius;
+    for (const step of ['DEFAULT', 'xs', 'sm']) expect(radius[step]).toMatch(/^var\(--corner-control, /);
+    for (const step of ['md', 'lg']) expect(radius[step]).toMatch(/^var\(--corner-panel, /);
+  });
+
+  it('sets the admin corners and leaves glass customer pages alone', () => {
+    expect(css).toMatch(/html\.admin-app:not\(\[data-glass-theme\]\), html:has\(\.admin-shell-v2\) \{\s*--corner-control: 10px;\s*--corner-panel: 14px;/);
   });
 });

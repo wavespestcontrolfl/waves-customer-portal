@@ -3,9 +3,12 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 import CallLogTabV2, { awaitingSummary, callSummaryFor, nextStepFor, SUMMARY_POLL_MS } from "./CallLogTabV2";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+beforeEach(_resetAdminReadCacheForTests);
 
 // GATE_CALL_EARLY_SUMMARY: a call row shows the summary Claude wrote from the live text the moment the call
 // ended, then the recording pipeline's own summary once it lands. A call with no live-text summary is unchanged.
@@ -98,7 +101,7 @@ describe("nextStepFor", () => {
   });
 });
 
-const openAll = () => screen.getAllByRole("button", { name: "(941) 555-0123" }).forEach((row) => fireEvent.click(row));
+const openAll = () => screen.getAllByRole("button", { name: /^\(941\) 555-0123/ }).forEach((row) => fireEvent.click(row));
 
 describe("CallLogTabV2 summary block", () => {
   afterEach(() => {
@@ -109,9 +112,7 @@ describe("CallLogTabV2 summary block", () => {
   function renderWithCalls(calls) {
     vi.stubGlobal("fetch", vi.fn(async (url) => ({
       ok: true,
-      json: async () => String(url).includes("route-calibration")
-        ? {}
-        : String(url).includes("/admin/call-recordings/stats")
+      json: async () => String(url).includes("/admin/call-recordings/stats")
         ? { processing: 0, stalledClaims: 0, failed: 0, retrying: 0, reviewOpen: 0, parkedRecordings: 0 }
         : { calls },
     })));
@@ -216,9 +217,7 @@ describe("CallLogTabV2 reload while a summary is being written", () => {
     const state = { calls: initial };
     const fetchMock = vi.fn(async (url) => ({
       ok: true,
-      json: async () => String(url).includes("route-calibration")
-        ? {}
-        : String(url).includes("/admin/call-recordings/stats")
+      json: async () => String(url).includes("/admin/call-recordings/stats")
         ? { processing: 0, stalledClaims: 0, failed: 0, retrying: 0, reviewOpen: 0, parkedRecordings: 0 }
         : { calls: state.calls },
     }));

@@ -625,7 +625,8 @@ async function gatherPropertySignals(context, { refreshLookup = false, persistLo
 // instead of adding a second one; when no bell exists (request-only calls,
 // or the generic path failed) it inserts fresh. Re-runs dedupe on the
 function buildNotifyActivityMeta(activityOnly) {
-  return activityOnly ? { feed: 'activity', quiet: true } : {};
+  // An upgrade that moves a bell to Activity takes its label off again.
+  return activityOnly ? { feed: 'activity', quiet: true, severity: null } : { area: 'Estimates', severity: 'needs-you', who: 'person' };
 }
 
 function notifyActorIds(context) {
@@ -3050,8 +3051,9 @@ async function runDraftPipeline({ context, origin, result, dryRun = false, refre
     result.unitBandPricing = unitBandPricing;
     // One place for the engine input of this draft: the pricing below and
     // the both-options trial read the same arguments.
+    const learnedRaises = await require('../learned-prices').approvedRaises();
     const engineInputArgs = () => ({
-      intent,
+      intent, learnedRaises,
       // A home pest program starts at quarterly visits on this draft
       // (owner 2026-11-17); classifyLane names the count that was discussed.
       quarterlyPestStart: true,
@@ -3210,9 +3212,8 @@ async function runDraftPipeline({ context, origin, result, dryRun = false, refre
     const baseClassification = (engineResult || !draftable)
       ? classifyLane({ intent, propertyFacts, engineResult, engineInput, totals, comps, calibration, context })
       : { lane: LANES.RED, reasons: ['pricing engine failed for the selected services'] };
-    const { lane, reasons, causes = [] } = applyVerbalPriceReviewNotice(baseClassification, context);
-    result.lane = lane;
-    result.reasons = reasons;
+    const { lane, reasons, causes = [] } = require('../learned-prices').holdForLearnedPrice(applyVerbalPriceReviewNotice(baseClassification, context), engineResult);
+    Object.assign(result, { lane, reasons });
 
     // Returning-customer setup fee rule (owner 2026-11-24 and 2026-11-25, GATE_RETURNING_SETUP_FEE_GAP). A lane
     // that drafts decides as a staff save does: on the plan the engine priced, from the visits of the customer

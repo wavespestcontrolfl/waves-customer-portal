@@ -1,26 +1,13 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { FieldSwitchRow } from './FieldSwitch';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 import useLockedConfirm from '../../hooks/useLockedConfirm';
+import { ActionFeedback, Button, Field, Select, Textarea } from '../ui';
+import { requestReason } from '../../lib/requestReason';
 
 const API = import.meta.env.VITE_API_URL || '';
-
-// Inside the field workspace (.tech-field, tech-field.css) these resolve to the
-// Waves Admin look; the fallbacks are the same light values, for a render
-// outside it.
-const DARK = {
-  bg: 'var(--tfx-bg, #fafaf9)',
-  card: 'var(--tfx-card, #ffffff)',
-  border: 'var(--tfx-border, #d6d3d1)',
-  teal: 'var(--tfx-accent, #1c1917)',
-  green: 'var(--tfx-ok, #1c1917)',
-  red: 'var(--tfx-red, #a32d2d)',
-  text: 'var(--tfx-text, #1c1917)',
-  muted: 'var(--tfx-muted, #57534e)',
-  onAccent: 'var(--tfx-on-accent, #ffffff)',
-  redTint: 'var(--tfx-red-tint, rgba(163, 45, 45, .1))',
-  greenTint: 'var(--tfx-ok-tint, rgba(28, 25, 23, .06))',
-};
 
 const QUICK_TAGS = [
   { tagCode: 'bugs_seen', label: 'Bugs Seen' },
@@ -112,50 +99,81 @@ function canRemoveMoment(moment) {
 function ClipWeekLine({ clipWeek }) {
   if (!clipWeek) return null;
   return (
-    <div style={{ fontSize: 12, color: DARK.muted, marginBottom: 8 }}>
+    <div className="mb-3 text-14 text-ink-secondary">
       Clips OK to post this week:{' '}
-      <span style={{ color: DARK.text, fontWeight: 500 }}>
-        {clipWeek.okClips} of {clipWeek.goalMin}-{clipWeek.goalMax}
-      </span>
+      <span className="font-medium text-ink-primary">{clipWeek.okClips} of {clipWeek.goalMin}-{clipWeek.goalMax}</span>
     </div>
   );
 }
 
-function YoutubeOkBox({ media, checked, disabled, onChange }) {
-  if (!isVideoFile(media)) return null;
+function TagGrid({ onPick }) {
   return (
-    <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginBottom: 10, cursor: 'pointer' }}>
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        disabled={disabled}
-        style={{ marginTop: 2 }}
-      />
-      <span>
-        <span style={{ display: 'block', fontSize: 12, color: DARK.text, fontWeight: 500 }}>
-          OK to post on the Waves YouTube channel
-        </span>
-        <span style={{ display: 'block', fontSize: 11, color: DARK.muted, marginTop: 2 }}>
-          Only if no faces, house numbers, car plates, gate codes or inside of the home show.
-        </span>
-      </span>
-    </label>
+    <div className="grid grid-cols-2 gap-2">
+      {QUICK_TAGS.map((tag) => (
+        <Button key={tag.tagCode} variant="row" className="!min-h-12" onClick={() => onPick(tag)}>{tag.label}</Button>
+      ))}
+    </div>
   );
 }
 
-function OkToPostChip({ moment }) {
-  if (!moment.youtubeOk) return null;
+// The condition under the switch is a privacy rule for a public post: it stays in full.
+function YoutubeOkBox({ media, checked, disabled, onChange }) {
+  if (!isVideoFile(media)) return null;
   return (
-    <span style={{
-      border: `1px solid ${DARK.green}`,
-      borderRadius: 4,
-      color: DARK.green,
-      padding: '1px 6px',
-      whiteSpace: 'nowrap',
-    }}>
-      OK to post
-    </span>
+    <FieldSwitchRow
+      label="OK to post on the Waves YouTube channel"
+      detail="Only if no faces, house numbers, car plates, gate codes or inside of the home show."
+      checked={checked}
+      disabled={disabled}
+      onChange={onChange}
+    />
+  );
+}
+
+function MediaPicker({ media, saving, onPick }) {
+  const photoInputRef = useRef(null);
+  const videoInputRef = useRef(null);
+  const pick = (e) => onPick(e.target.files?.[0]);
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="row" className="!min-h-12" aria-label="Add photo" disabled={saving} onClick={() => photoInputRef.current?.click()}>Photo</Button>
+        <Button variant="row" className="!min-h-12" aria-label="Add short clip" disabled={saving} onClick={() => videoInputRef.current?.click()}>Clip</Button>
+      </div>
+      <input ref={photoInputRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={pick} />
+      <input ref={videoInputRef} type="file" accept="video/*" capture="environment" className="hidden" onChange={pick} />
+      {media && <div className="truncate text-14 text-ink-secondary">{media.name}</div>}
+    </>
+  );
+}
+
+function momentDetails(moment) {
+  return [moment.locationArea, formatMomentTime(moment.capturedAt), mediaLabel(moment.mediaType), statusLabel(moment.visibilityStatus)].filter(Boolean).join(' · ');
+}
+
+function MomentRow({ moment, deleting, onDelete }) {
+  return (
+    <div className="flex items-center justify-between gap-3 border-0 border-t-hairline border-solid border-zinc-200 py-2">
+      <div className="min-w-0 text-14">
+        <div className="font-medium text-ink-primary [overflow-wrap:anywhere]">{moment.tagLabel || 'Visual note'}</div>
+        <div className="text-ink-secondary">{momentDetails(moment)}</div>
+        {moment.youtubeOk && <div className="text-ink-secondary">OK to post</div>}
+      </div>
+      {canRemoveMoment(moment) && (
+        <Button variant="ghost" className="!min-h-12 shrink-0" disabled={deleting} onClick={() => onDelete(moment)}>{deleting ? 'Removing' : 'Remove'}</Button>
+      )}
+    </div>
+  );
+}
+
+function SavedMoments({ moments, loading, error, deletingId, onDelete, onRetry }) {
+  if (error) return <ActionFeedback error onRetry={onRetry} className="mt-4">{error}</ActionFeedback>;
+  if (!moments.length) return loading ? <div role="status" className="mt-4 text-14 text-ink-secondary">Loading...</div> : null;
+  return (
+    <section aria-label="Saved" className="mt-5">
+      <h4 className="m-0 mb-2 text-16 font-semibold text-ink-primary">Saved</h4>
+      {moments.map((moment) => <MomentRow key={moment.id} moment={moment} deleting={deletingId === moment.id} onDelete={onDelete} />)}
+    </section>
   );
 }
 
@@ -165,7 +183,6 @@ export default function VisualNotesPanel({ service, onBusyChange }) {
   const [note, setNote] = useState('');
   const [media, setMedia] = useState(null);
   const [saving, setSaving] = useState(false);
-  const cursor = saving ? 'wait' : 'pointer';
   useEffect(() => { onBusyChange?.(saving); }, [saving, onBusyChange]);
   const [deletingId, setDeletingId] = useState(null);
   const [moments, setMoments] = useState([]);
@@ -175,8 +192,6 @@ export default function VisualNotesPanel({ service, onBusyChange }) {
   const [error, setError] = useState('');
   const [youtubeOk, setYoutubeOk] = useState(false);
   const [clipWeek, setClipWeek] = useState(null);
-  const photoInputRef = useRef(null);
-  const videoInputRef = useRef(null);
   const [confirmAndRun, confirmDialog] = useLockedConfirm();
 
   const loadMoments = useCallback(async () => {
@@ -191,7 +206,7 @@ export default function VisualNotesPanel({ service, onBusyChange }) {
         headers: { Authorization: `Bearer ${getAdminAuthToken()}` },
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(data.error, res.status));
       setMoments(Array.isArray(data.moments) ? data.moments : []);
     } catch (err) {
       setMomentsError(err.message || 'Could not load saved visual notes');
@@ -246,7 +261,7 @@ export default function VisualNotesPanel({ service, onBusyChange }) {
       setDeletingId(moment.id); setMessage(''); setError('');
       try {
         const res = await fetch(`${API}/api/visual-moments/${moment.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${getAdminAuthToken()}` } });
-        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+        if (!res.ok) throw new Error(requestReason((await res.json().catch(() => ({}))).error, res.status, 'DELETE'));
         setMoments((prev) => prev.filter((item) => item.id !== moment.id));
         setMessage('Visual note removed.'); loadClipWeek();
       } catch (err) { setError(err.message || 'Could not remove visual note'); } finally { setDeletingId(null); }
@@ -274,7 +289,7 @@ export default function VisualNotesPanel({ service, onBusyChange }) {
         body: fd,
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(data.error, res.status, 'POST'));
       setMessage(data.message || 'Visual note saved.');
       resetForm();
       // The weekly count refreshes on its own; a slow count never holds the save.
@@ -294,353 +309,34 @@ export default function VisualNotesPanel({ service, onBusyChange }) {
   const saveMoment = () => holdReloadWhileSending('visual-note', sendMoment);
 
   return (
-    <div style={{
-      marginTop: 14,
-      paddingTop: 14,
-      borderTop: `1px solid ${DARK.border}`,
-    }}>
-      <div style={{
-        display: 'flex',
-        alignItems: 'baseline',
-        justifyContent: 'space-between',
-        gap: 10,
-        marginBottom: 8,
-      }}>
-        <div>
-          <div style={{
-            fontSize: 13,
-            fontWeight: 500,
-            color: DARK.text,
-            fontFamily: "var(--tfx-font, 'Roboto', system-ui, sans-serif)",
-          }}>
-            Visual Notes
-          </div>
-        </div>
-        {moments.length > 0 && (
-          <div style={{
-            flex: '0 0 auto',
-            border: `1px solid ${DARK.border}`,
-            borderRadius: 4,
-            color: DARK.muted,
-            fontSize: 11,
-            fontWeight: 500,
-            padding: '4px 8px',
-          }}>
-            {moments.length} saved
-          </div>
-        )}
-      </div>
-
-      <ClipWeekLine clipWeek={clipWeek} />
-
+    <div>
+      <h3 className="m-0 mb-2 text-16 font-semibold text-ink-primary">{selectedTag ? selectedTag.label : 'Visual notes'}</h3>
       {!selectedTag ? (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
-          {QUICK_TAGS.map((tag) => (
-            <button
-              key={tag.tagCode}
-              type="button"
-              onClick={() => {
-                setSelectedTag(tag);
-                setMessage('');
-                setError('');
-              }}
-              style={{
-                minHeight: 38,
-                borderRadius: 4,
-                border: `1px solid ${DARK.border}`,
-                background: DARK.bg,
-                color: DARK.text,
-                fontSize: 12,
-                fontWeight: 500,
-                cursor: 'pointer',
-                padding: '8px 10px',
-              }}
-            >
-              {tag.label}
-            </button>
-          ))}
-        </div>
+        <>
+          <ClipWeekLine clipWeek={clipWeek} />
+          <TagGrid onPick={(tag) => { setSelectedTag(tag); setMessage(''); setError(''); }} />
+        </>
       ) : (
-        <div style={{
-          background: DARK.bg,
-          border: `1px solid ${DARK.border}`,
-          borderRadius: 6,
-          padding: 12,
-        }}>
-          <div style={{ fontSize: 12, color: DARK.muted, marginBottom: 8 }}>
-            Selected: <span style={{ color: DARK.text, fontWeight: 500 }}>{selectedTag.label}</span>
-          </div>
-          <label style={{ display: 'block', fontSize: 11, color: DARK.muted, marginBottom: 4, textTransform: 'uppercase', letterSpacing: 1 }}>
-            Location area
-          </label>
-          <select
-            value={locationArea}
-            onChange={(e) => setLocationArea(e.target.value)}
-            disabled={saving}
-            style={{
-              width: '100%',
-              boxSizing: 'border-box',
-              padding: '9px 10px',
-              borderRadius: 4,
-              border: `1px solid ${DARK.border}`,
-              background: DARK.card,
-              color: DARK.text,
-              fontSize: 13,
-              marginBottom: 10,
-            }}
-          >
-            <option value="">Select area...</option>
-            {LOCATION_AREAS.map((area) => <option key={area} value={area}>{area}</option>)}
-          </select>
-          <label style={{ display: 'block', fontSize: 11, color: DARK.muted, marginBottom: 4, textTransform: 'uppercase', letterSpacing: 1 }}>
-            Note
-          </label>
-          <textarea
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            disabled={saving}
-            rows={3}
-            placeholder="Optional note"
-            style={{
-              width: '100%',
-              boxSizing: 'border-box',
-              padding: '9px 10px',
-              borderRadius: 4,
-              border: `1px solid ${DARK.border}`,
-              background: DARK.card,
-              color: DARK.text,
-              fontSize: 13,
-              resize: 'vertical',
-              marginBottom: 10,
-            }}
-          />
-          <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
-            <button
-              type="button" aria-label="Add photo" disabled={saving}
-              onClick={() => photoInputRef.current?.click()}
-              style={{
-                flex: 1,
-                minHeight: 38,
-                borderRadius: 4,
-                border: `1px solid ${DARK.border}`,
-                background: DARK.card,
-                color: DARK.text,
-                fontSize: 12,
-                fontWeight: 500,
-                cursor,
-              }}
-            >
-              Photo
-            </button>
-            <button
-              type="button" aria-label="Add short clip" disabled={saving}
-              onClick={() => videoInputRef.current?.click()}
-              style={{
-                flex: 1,
-                minHeight: 38,
-                borderRadius: 4,
-                border: `1px solid ${DARK.border}`,
-                background: DARK.card,
-                color: DARK.text,
-                fontSize: 12,
-                fontWeight: 500,
-                cursor,
-              }}
-            >
-              Clip
-            </button>
-          </div>
-          <input
-            ref={photoInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            style={{ display: 'none' }}
-            onChange={(e) => pickMedia(e.target.files?.[0])}
-          />
-          <input
-            ref={videoInputRef}
-            type="file"
-            accept="video/*"
-            capture="environment"
-            style={{ display: 'none' }}
-            onChange={(e) => pickMedia(e.target.files?.[0])}
-          />
-          {media && (
-            <div style={{ fontSize: 11, color: DARK.muted, marginBottom: 10, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {media.name}
-            </div>
-          )}
+        <div className="grid gap-3">
+          <Field label="Location">
+            <Select value={locationArea} onChange={(e) => setLocationArea(e.target.value)} disabled={saving}>
+              <option value="">Select</option>
+              {LOCATION_AREAS.map((area) => <option key={area} value={area}>{area}</option>)}
+            </Select>
+          </Field>
+          <Field label="Note">
+            <Textarea value={note} onChange={(e) => setNote(e.target.value)} disabled={saving} rows={3} />
+          </Field>
+          <MediaPicker media={media} saving={saving} onPick={pickMedia} />
           <YoutubeOkBox media={media} checked={youtubeOk} disabled={saving} onChange={setYoutubeOk} />
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button
-              type="button"
-              onClick={saveMoment}
-              disabled={saving}
-              style={{
-                flex: 1,
-                minHeight: 40,
-                border: 'none',
-                borderRadius: 4,
-                background: saving ? DARK.muted : DARK.teal,
-                color: DARK.onAccent,
-                fontSize: 13,
-                fontWeight: 500,
-                cursor,
-              }}
-            >
-              {saving ? 'Saving...' : 'Save'}
-            </button>
-            <button
-              type="button"
-              onClick={resetForm}
-              disabled={saving}
-              style={{
-                minHeight: 40,
-                border: `1px solid ${DARK.border}`,
-                borderRadius: 4,
-                background: 'transparent',
-                color: DARK.muted,
-                fontSize: 13,
-                fontWeight: 500,
-                padding: '0 14px',
-                cursor,
-              }}
-            >
-              Cancel
-            </button>
+          <div className="grid gap-1">
+            <Button className="!min-h-12 w-full" onClick={saveMoment} disabled={saving}>{saving ? 'Saving...' : 'Save'}</Button>
+            <Button variant="ghost" className="!min-h-12 w-full" onClick={resetForm} disabled={saving}>Cancel</Button>
           </div>
         </div>
       )}
-
-      {(message || error) && (
-        <div style={{
-          marginTop: 10,
-          fontSize: 12,
-          padding: '7px 10px',
-          borderRadius: 4,
-          background: error ? DARK.redTint : DARK.greenTint,
-          border: `1px solid ${error ? DARK.red : DARK.green}`,
-          color: error ? DARK.red : DARK.green,
-        }}>
-          {error || message}
-        </div>
-      )}
-
-      {(loadingMoments || momentsError || moments.length > 0) && (
-        <div style={{
-          marginTop: 12,
-          border: `1px solid ${DARK.border}`,
-          borderRadius: 6,
-          overflow: 'hidden',
-          background: DARK.bg,
-        }}>
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8,
-            padding: '9px 10px',
-            borderBottom: `1px solid ${DARK.border}`,
-          }}>
-            <div style={{
-              color: DARK.text,
-              fontSize: 12,
-              fontWeight: 500,
-              fontFamily: "var(--tfx-font, 'Roboto', system-ui, sans-serif)",
-            }}>
-              Saved moments
-            </div>
-            {loadingMoments && (
-              <div style={{ color: DARK.muted, fontSize: 11 }}>Loading...</div>
-            )}
-          </div>
-          {momentsError ? (
-            <div style={{ padding: 10, color: DARK.red, fontSize: 12 }}>
-              {momentsError}
-            </div>
-          ) : (
-            <div style={{ display: 'grid' }}>
-              {moments.map((moment) => {
-                const details = [
-                  moment.locationArea,
-                  formatMomentTime(moment.capturedAt),
-                  mediaLabel(moment.mediaType),
-                ].filter(Boolean).join(' · ');
-                return (
-                  <div
-                    key={moment.id}
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: canRemoveMoment(moment) ? '1fr auto auto' : '1fr auto',
-                      alignItems: 'center',
-                      gap: 8,
-                      padding: '9px 10px',
-                      borderTop: `1px solid ${DARK.border}`,
-                    }}
-                  >
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{
-                        color: DARK.text,
-                        fontSize: 12,
-                        fontWeight: 500,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}>
-                        {moment.tagLabel || 'Visual note'}
-                      </div>
-                      {details && (
-                        <div style={{
-                          color: DARK.muted,
-                          fontSize: 11,
-                          marginTop: 2,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}>
-                          {details}
-                        </div>
-                      )}
-                    </div>
-                    <div style={{
-                      color: DARK.muted,
-                      fontSize: 11,
-                      fontWeight: 500,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                    }}>
-                      <OkToPostChip moment={moment} />
-                      {statusLabel(moment.visibilityStatus)}
-                    </div>
-                    {canRemoveMoment(moment) && (
-                      <button
-                        type="button"
-                        onClick={() => deleteMoment(moment)}
-                        disabled={deletingId === moment.id}
-                        style={{
-                          border: `1px solid ${DARK.border}`,
-                          borderRadius: 4,
-                          background: 'transparent',
-                          color: DARK.muted,
-                          fontSize: 11,
-                          fontWeight: 500,
-                          minHeight: 28,
-                          padding: '0 9px',
-                          cursor: deletingId === moment.id ? 'wait' : 'pointer',
-                        }}
-                      >
-                        {deletingId === moment.id ? 'Removing' : 'Remove'}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
+      {(message || error) && <ActionFeedback error={Boolean(error)} className="mt-3">{error || message}</ActionFeedback>}
+      <SavedMoments moments={moments} loading={loadingMoments} error={momentsError} deletingId={deletingId} onDelete={deleteMoment} onRetry={loadMoments} />
       {confirmDialog}
     </div>
   );

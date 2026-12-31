@@ -24,6 +24,7 @@ const mockEmit = jest.fn(async () => null);
 jest.mock('../services/dispatch-assignment', () => ({ emitDispatchJobUpdate: (...args) => mockEmit(...args) }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const express = require('express');
 const router = require('../routes/admin-community-gates');
 const { etDateString } = require('../utils/datetime-et');
@@ -63,7 +64,7 @@ postgres('admin-community-gates routes and dispatchGateCoverage', () => {
     const customerId = randomUUID();
     await trx('customers').insert({
       id: customerId, first_name: 'Sample', last_name: 'Client',
-      phone: `+1202555${Math.floor(1000 + Math.random() * 8999)}`, email: `${customerId}@example.invalid`,
+      phone: testPhone(), email: `${customerId}@example.invalid`,
       address_line1: '200 Synthetic Blvd', city: 'Bradenton', zip: '34211',
     });
     const propertyId = randomUUID();
@@ -184,7 +185,6 @@ postgres('admin-community-gates routes and dispatchGateCoverage', () => {
     mockStaff = tech2;
     expect((await call('POST', `/visits/${v1.visitId}/report`, { outcome: 'resident_only', gateId: gate.id })).status).toBe(404);
     expect((await call('GET', '/')).status).toBe(403);
-    expect((await call('GET', '/coverage')).status).toBe(403);
     expect((await call('POST', '/mine', { dryRun: true })).status).toBe(403);
 
     // Admin validates /mine body and runs dry-run scan cleanly

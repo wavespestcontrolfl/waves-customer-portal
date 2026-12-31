@@ -1,5 +1,5 @@
-import { Button, Field, Input, Select, Textarea, Card, UiSurface, ActionFeedback, Table, THead, TBody, TR, TH, TD } from "../../components/ui";
-import { useState, useEffect, useCallback, useRef } from "react";
+import { Button, Field, Input, Select, Textarea, Card, UiSurface, ActionFeedback, useConfirmDialog, Table, THead, TBody, TR, TH, TD } from "../../components/ui";
+import { Suspense, useState, useEffect, useRef } from "react";
 import useIsMobile from "../../hooks/useIsMobile";
 import { useOutletContext, useSearchParams, useNavigate } from "react-router-dom";
 import { Plus, Wrench } from "lucide-react";
@@ -9,10 +9,16 @@ import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import EquipmentMaintenancePage from "./EquipmentMaintenancePage";
 import EquipmentCalibrationPanel from "./EquipmentCalibrationPanel";
 import EquipmentList from "./EquipmentList";
+import { lazyPanel } from "../../components/LazyPanel";
+import { useIntelligenceBarActions } from "../../hooks/useIntelligenceBarPageData";
+import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
 import { vehicleLabel } from "./EquipmentListFilters";
 import { showForm } from "./inventoryCompactHelpers";
 import ItemFinds from "./InventoryItemFinds";
+import useKeptRead from "../../hooks/useKeptRead";
+import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import "./inventoryCompact.css";
+import { midSentence, requestReason } from "../../lib/requestReason";
 // admin-ui-standard: v1
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // V2 token pass: teal/purple fold to zinc-900. Semantic green/amber/red preserved.
@@ -28,7 +34,7 @@ function adminFetch(path, options = {}) {
     if (!r.ok) {
       // The server's refusal says what to do (resolve the alert, reload, move riders): show it.
       const body = await r.json().catch(() => ({}));
-      throw new Error(body?.error || `HTTP ${r.status}`);
+      throw Object.assign(new Error(requestReason(body?.error, r.status, options.method)), { status: r.status });
     }
     return r.json();
   });
@@ -83,6 +89,9 @@ const EQUIPMENT_SECTIONS = [{
   key: "assets",
   label: "Assets",
 }, {
+  key: "buy",
+  label: "Buy",
+}, {
   key: "maintenance",
   label: "Maintenance",
 }, {
@@ -94,8 +103,7 @@ const EQUIPMENT_SECTIONS = [{
   heading: "Tank Mixes",
 }, {
   key: "job-costs",
-  label: "Jobs",
-  heading: "Job Costs",
+  label: "Job Costs",
 }, {
   key: "calibrations",
   label: "Calibrations",
@@ -109,7 +117,19 @@ const EQUIPMENT_TAB_ALIASES = {
 };
 const EQUIPMENT_TAB_KEYS = new Set(EQUIPMENT_SECTIONS.map(s => s.key));
 const EQUIPMENT_LEAF_BY_KEY = Object.fromEntries(EQUIPMENT_SECTIONS.map(s => [s.key, s]));
-const VISIBLE_SECTIONS = ["assets", "maintenance", "calibrations", "analytics"].map(key => EQUIPMENT_LEAF_BY_KEY[key]);
+// The one Buy list, the same screen Inventory shows.
+const BuyTab = lazyPanel(() => import("./InventoryPage").then(page => ({ default: page.RestockRequestsTab })));
+function BuyPanel({ showToast, isAdminRole }) {
+  const { lastMutation } = useIntelligenceBarActions(); // Ask Waves changed the list: read it again
+  return <Suspense fallback={<p role="status" className="m-0">Loading…</p>}>
+      <div className="inv-compact ui-tags-plain">
+        <BuyTab showToast={showToast} canAuthor={isAdminRole} refreshId={lastMutation?.domain === "inventory" ? lastMutation.id : null} />
+      </div>
+    </Suspense>;
+}
+// What opened a form from the Buy list. Another section leaves it behind.
+const ASK_LINK = ["item_ask", "ask", "price", "from"];
+const VISIBLE_SECTIONS = ["assets", "buy", "maintenance", "calibrations", "analytics", "job-costs"].map(key => EQUIPMENT_LEAF_BY_KEY[key]);
 function normalizeEquipmentTab(value) {
   const key = EQUIPMENT_TAB_ALIASES[value] || value;
   return EQUIPMENT_TAB_KEYS.has(key) ? key : "assets";
@@ -118,7 +138,7 @@ function normalizeEquipmentTab(value) {
 // Job Costing + the Dashboard (?tab=analytics) carry financial data (labor
 // cost, margins): owner-only under the 2026-08-25 role lockdown. Techs keep
 // assets, maintenance, calibrations, and tank mixes. Direct ?tab= bookmarks
-// still open hidden Mixes and Jobs for authorized logins.
+// still open hidden Mixes for authorized logins.
 const OWNER_ONLY_EQUIPMENT_TABS = new Set(["job-costs", "analytics"]);
 export default function EquipmentPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -142,7 +162,9 @@ export default function EquipmentPage() {
   const hiddenHeading = EQUIPMENT_LEAF_BY_KEY[tab].heading;
   const selectLeaf = nextTab => {
     const normalized = normalizeForRole(nextTab);
+    if (normalized !== tab && !confirmLeaveIfGuarded()) return;
     const params = new URLSearchParams(searchParams);
+    ASK_LINK.forEach(key => params.delete(key));
     if (normalized === "assets") params.delete("tab");else params.set("tab", normalized);
     setTab(normalized);
     setSearchParams(params, {
@@ -159,10 +181,15 @@ export default function EquipmentPage() {
   // 'assets' and legacy links (?tab=fleet) normalize to 'maintenance' —
   // the raw ?tab= beacon can't see either (Codex #2961 r19).
   useRenderedTabBeacon("/admin/equipment", tab, [searchParams]);
+  const sharedPanels = {
+    buy: <BuyPanel showToast={showToast} isAdminRole={isAdminRole} />,
+    calibrations: <EquipmentCalibrationPanel readOnly={!isAdminRole} />
+  };
   return <UiSurface density="comfortable" className="ui-workspace text-ui-body text-zinc-900">
       {" "}
       <AdminCommandHeader swipe title="Equipment" icon={Wrench} sections={VISIBLE_SECTIONS.filter(({ key }) => normalizeForRole(key) === key)} activeKey={tab} onSectionChange={selectLeaf} ariaLabel="Equipment section" action={tab === "assets" && isAdminRole ? {
-      label: "Add",
+      label: "Equipment",
+      "aria-label": "Add equipment",
       icon: Plus,
       onClick: event => {
         event.currentTarget.focus({
@@ -179,11 +206,11 @@ export default function EquipmentPage() {
           recalculation are owner-only writes, and so are calibration entry
           and verification (owner 2026-10-03: not set up yet). */}
       {tab === "assets" && <EquipmentTab showToast={showToast} editing={editing} setEditing={setEditing} canEdit={isAdminRole} />}
+      {sharedPanels[tab]}
       {tab === "maintenance" && <EquipmentMaintenancePage key="maintenance" initialTab="fleet" readOnly={!isAdminRole} />}
       {tab === "analytics" && isAdminRole && <EquipmentMaintenancePage key="analytics" initialTab="analytics" />}
       {tab === "tank-mixes" && <TankMixTab showToast={showToast} canEdit={isAdminRole} />}
       {tab === "job-costs" && isAdminRole && <JobCostTab />}
-      {tab === "calibrations" && <EquipmentCalibrationPanel readOnly={!isAdminRole} />}
       {toast && <Card role="status" className="pointer-events-none fixed z-[300] right-4 bottom-[calc(80px+env(safe-area-inset-bottom))] sm:bottom-5 max-w-[calc(100vw-32px)] px-4 py-3">
           {toast}
         </Card>}
@@ -215,7 +242,6 @@ const EMPTY_EQUIP = {
   location: "van",
   assigned_vehicle_id: "",
   kit_key: "",
-  condition_rating: 8,
   purchase_date: "",
   purchase_price: "",
   current_hours: "",
@@ -229,7 +255,7 @@ const EMPTY_EQUIP = {
 };
 // The row as the edit form holds it (blanks for nulls, the loaded truck,
 // status and version for the stale-form checks).
-const BLANK_FOR_NULL = ["purchase_price", "current_hours", "current_miles", "next_service_hours", "book_value", "asset_tag", "location", "assigned_vehicle_id", "assigned_to", "kit_key", "condition_rating"];
+const BLANK_FOR_NULL = ["purchase_price", "current_hours", "current_miles", "next_service_hours", "book_value", "asset_tag", "license_plate", "location", "assigned_vehicle_id", "assigned_to", "kit_key"];
 const editableRow = e => ({
   ...e,
   ...Object.fromEntries(BLANK_FOR_NULL.map(key => [key, e[key] ?? ""])),
@@ -239,7 +265,41 @@ const editableRow = e => ({
   expected_updated_at: e.updated_at ?? null
 });
 // The save field and id of what this page was opened for: a receipt line, or a technician's ask. Neither: an empty id.
-const linkedField = (params) => (params.get("receipt_line") ? ["receipt_line_id", params.get("receipt_line")] : ["item_ask_id", params.get("item_ask") || ""]);
+// The truck check's Add opens the form with that truck picked (truck=<id>).
+const linkedField = (params) => {
+  const [param, field] = [["receipt_line", "receipt_line_id"], ["truck", "assigned_vehicle_id"]].find(([key]) => params.get(key)) || ["item_ask", "item_ask_id"];
+  // Equipment's own Buy tab (from=equipment) gets its reader back.
+  return [field, params.get(param) || "", params.get("from") === "equipment" ? "/admin/equipment?tab=buy" : LINK_BACK[field]];
+};
+// Where the form goes back to, saved or not, when something else opened it: an ask still has to be bought on the Buy list.
+const LINK_BACK = { item_ask_id: "/admin/inventory?tab=restock", assigned_vehicle_id: "/admin/dispatch?tab=truck&check=1" };
+
+// The rows of each tab stay while they are read again, and open on their last copy (contract rule 28).
+const ANY_WIDTH = { anyWidth: true };
+const NO_ROWS = [];
+const readEquipment = () => adminFetch("/admin/equipment/equipment").then(d => d.equipment || NO_ROWS);
+const readTankMixes = () => adminFetch("/admin/equipment/tank-mixes").then(d => d.tank_mixes || d.mixes || NO_ROWS);
+const readJobCostSummary = () => adminFetch("/admin/equipment/job-costs/summary").then(normalizeJobCostSummary);
+const readJobCosts = () => adminFetch("/admin/equipment/job-costs?limit=30").then(d => d.job_costs || d.costs || NO_ROWS);
+
+function useEquipmentRead(key, read) {
+  const kept = useKeptRead(key, read, ANY_WIDTH);
+  return { ...kept, rows: kept.value || NO_ROWS, loading: !kept.fresh && !kept.error, failed: kept.error?.message };
+}
+
+function equipmentPayload(editing, kitKeyKnown) {
+  const payload = { ...editing };
+  ["purchase_price", "current_hours", "current_miles", "next_service_hours", "book_value"].forEach(k => {
+    payload[k] = payload[k] === "" || payload[k] == null ? null : Number(payload[k]);
+  });
+  ["assigned_to", "assigned_vehicle_id", "asset_tag", "location", "kit_key", "purchase_date"].forEach(k => {
+    payload[k] = payload[k] || null;
+  });
+  // No Kit key field without the vocabulary read: never send the column back.
+  if (!kitKeyKnown) delete payload.kit_key;
+  if (!payload.receipt_line_id) delete payload.receipt_line_id;
+  return payload;
+}
 
 function EquipmentTab({
   showToast,
@@ -249,10 +309,9 @@ function EquipmentTab({
 }) {
   const actionRef = useRef(false);
   const [actionError, setActionError] = useState("");
-  const [items, setItems] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const { rows: items, loading, known, answered, failed: loadError, reread: reload } = useEquipmentRead("equipment:assets", readEquipment);
   const [saving, setSaving] = useState(false);
-  const [loadError, setLoadError] = useState("");
   // Holder picker options (admin only: the form is admin only). A failed
   // read leaves the picker with the current holder alone.
   const [technicians, setTechnicians] = useState([]);
@@ -261,27 +320,6 @@ function EquipmentTab({
   // The Kit key field shows once the vocabulary read answers; a failed read
   // leaves the field away (fail closed).
   const [kitKeys, setKitKeys] = useState({ enabled: false, keys: [] });
-  const loadSeq = useRef(0);
-  const reload = useCallback(async () => {
-    const seq = ++loadSeq.current;
-    setLoading(true);
-    setLoadError("");
-    try {
-      const d = await adminFetch("/admin/equipment/equipment");
-      if (seq !== loadSeq.current) return;
-      setItems(d.equipment || []);
-    } catch (error) {
-      if (seq === loadSeq.current) setLoadError(error.message);
-    } finally {
-      if (seq === loadSeq.current) setLoading(false);
-    }
-  }, []);
-  useEffect(() => {
-    reload();
-    return () => {
-      loadSeq.current += 1;
-    };
-  }, [reload]);
   useEffect(() => {
     if (!canEdit) return undefined;
     let cancelled = false;
@@ -305,8 +343,8 @@ function EquipmentTab({
   // with edit=<row id> opens that row; the save carries receipt_line_id so
   // the purchase is filed under the row. Opened once per link, admin only.
   const [searchParams, setSearchParams] = useSearchParams();
-  // An ask from the Order list ("Add to Equipment") opens the same new-row form with item_ask=<id>.
-  const [linkField, linkId] = linkedField(searchParams);
+  // An ask from the Buy list ("Add to Equipment") opens the same new-row form with item_ask=<id>.
+  const [linkField, linkId, linkBack] = linkedField(searchParams);
   const openedLink = useRef("");
   useEffect(() => {
     if (!canEdit || !linkId || loading || openedLink.current === linkId) return;
@@ -314,7 +352,7 @@ function EquipmentTab({
     const row = editId ? items.find(e => e.id === editId) : null;
     if (editId && !row) return;
     openedLink.current = linkId;
-    setEditing(row ? { ...editableRow(row), [linkField]: linkId } : { ...EMPTY_EQUIP, category: "tool", name: (searchParams.get("name") || "").slice(0, 200), [linkField]: linkId });
+    setEditing(row ? { ...editableRow(row), [linkField]: linkId } : { ...EMPTY_EQUIP, category: "tool", name: (searchParams.get("name") || "").slice(0, 200), purchase_price: searchParams.get("price") || "", [linkField]: linkId });
   }, [canEdit, linkField, linkId, loading, items, searchParams, setEditing]);
   const clearLink = () => {
     const params = new URLSearchParams(searchParams);
@@ -322,75 +360,65 @@ function EquipmentTab({
     setSearchParams(params, { replace: true });
   };
   const navigate = useNavigate();
-  // An ask goes back to the Order list either way: the item still has to be bought there.
   const closeEdit = (saved) => {
     setEditing(null);
-    if (editing.item_ask_id) navigate("/admin/inventory?tab=restock", { replace: true });
+    if (linkId && linkBack) navigate(linkBack, { replace: true });
     else if (saved && linkId) clearLink();
   };
   const vehicles = items.filter(isLiveTruck);
   const categories = [...new Set([...CATEGORIES, ...items.map(e => e.category).filter(Boolean)])];
-  const save = async () => {
+  // One write at a time; the form stays open with the reason when it fails.
+  const write = async (send, done, failed = "") => {
     if (actionRef.current) return;
     actionRef.current = true;
     setActionError("");
+    setSaving(true);
     try {
-      if (!editing.name?.trim()) return setActionError("Name is required");
-      setSaving(true);
-      try {
-        const payload = { ...editing };
-        ["purchase_price", "current_hours", "current_miles", "next_service_hours", "book_value", "condition_rating"].forEach(k => {
-          payload[k] = payload[k] === "" || payload[k] == null ? null : Number(payload[k]);
-        });
-        ["assigned_to", "assigned_vehicle_id", "asset_tag", "location", "kit_key"].forEach(k => {
-          if (payload[k] === "" || payload[k] == null) payload[k] = null;
-        });
-        if (!payload.purchase_date) payload.purchase_date = null;
-        // No Kit key field without the vocabulary read: never send the column back.
-        if (!kitKeys.enabled) delete payload.kit_key;
-        if (!payload.receipt_line_id) delete payload.receipt_line_id;
-        if (editing.id) {
-          await adminFetch(`/admin/equipment/equipment/${editing.id}`, { method: "PUT", body: JSON.stringify(payload) });
-          showToast("Equipment updated");
-        } else {
-          await adminFetch("/admin/equipment/equipment", { method: "POST", body: JSON.stringify(payload) });
-          showToast("Equipment added");
-        }
-        closeEdit(true);
-        await reload();
-      } catch (e) {
-        setActionError(`Failed: ${e.message}`);
-      } finally {
-        setSaving(false);
-      }
+      await send();
+      showToast(done);
+      closeEdit(true);
+      await reload();
+    } catch (e) {
+      setActionError(`${failed}${e.message}`);
     } finally {
+      setSaving(false);
       actionRef.current = false;
     }
   };
-  const form = editing && <EquipmentForm key={editing.id || "new"} equipment={editing} categories={categories} vehicles={vehicles} technicians={technicians} kitKeys={kitKeys} onChange={setEditing} onClose={() => closeEdit(false)} onSave={save} saving={saving} error={actionError} />;
-  if (loading && !items.length) return <div className="p-10 text-center text-ink-tertiary">Loading equipment...</div>;
+  const path = `/admin/equipment/equipment${editing?.id ? `/${editing.id}` : ""}`;
+  const save = () => {
+    if (!editing.name?.trim()) return setActionError("Name is required");
+    const body = JSON.stringify(equipmentPayload(editing, kitKeys.enabled));
+    return write(() => adminFetch(path, { method: editing.id ? "PUT" : "POST", body }), editing.id ? "Equipment updated" : "Equipment added", "Failed: ");
+  };
+  const remove = async () => {
+    if (await confirm(`Delete “${editing.name}”?`, { confirmLabel: "Delete" })) await write(() => adminFetch(path, { method: "DELETE" }), "Equipment deleted");
+  };
+  const form = editing && <EquipmentForm key={editing.id || "new"} equipment={editing} categories={categories} vehicles={vehicles} technicians={technicians} kitKeys={kitKeys} onChange={setEditing} onClose={() => closeEdit(false)} onSave={save} onDelete={remove} saving={saving} error={actionError} />;
   return <div className="inv-compact">
+      {confirmDialog}
       {loadError && <ActionFeedback error onRetry={reload} className="mb-4">
           Could not load equipment: {loadError}
           {items.length > 0 && " Showing previously loaded equipment."}
         </ActionFeedback>}
       {editing && !editing.id && <Card className="mb-3">{form}</Card>}
       {!loading && !loadError && items.length === 0 && <Card className="mb-3 p-6 text-zinc-500">
-          No equipment recorded.{canEdit && " Use Add to record one."}
+          No equipment recorded.
         </Card>}
-      <EquipmentList items={items} vehicles={vehicles} canEdit={canEdit} saving={saving} editingId={editing?.id} form={form} onEdit={e => setEditing(editableRow(e))} />
+      <EquipmentList items={items} waiting={!answered} held={!known} vehicles={vehicles} canEdit={canEdit} saving={saving} editingId={editing?.id} form={form} onEdit={e => setEditing(editableRow(e))} />
     </div>;
 }
 // Add and Edit, open in the list where Inventory opens its product form.
 function EquipmentForm({
   equipment: e,
-  categories = CATEGORIES,
-  vehicles = [],
-  technicians = [],
-  kitKeys = { enabled: false, keys: [] },
+  categories,
+  vehicles,
+  technicians,
+  kitKeys,
   onChange,
   onClose,
   onSave,
+  onDelete,
   saving,
   error
 }) {
@@ -424,9 +452,6 @@ function EquipmentForm({
   const [title] = useState(e.id ? e.name : "New equipment");
   return <div {...swipeHold(true)} ref={showForm} tabIndex={-1} role="group" aria-label={title} className="inv-product-form">
         <h2 className="inv-detail-title">{title}</h2>
-        {error && <ActionFeedback error className="mb-4">
-            {error}
-          </ActionFeedback>}
         {e.receipt_line_id && <p className="mb-3 text-sm text-zinc-600">This save files a purchase receipt line under the item.</p>}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {field("name", "Name *")}
@@ -442,9 +467,9 @@ function EquipmentForm({
               <Input list="equipment-kit-keys" {...input("kit_key")} />
             </Field>}
           {choice("location", "Kept", locationOptions)}
-          {field("condition_rating", "Condition (1 to 10)", "number")}
           {field("purchase_date", "Purchase Date", "date")}
           {field("purchase_price", "Purchase Price ($)", "number")}
+          {e.category === "vehicle" && field("license_plate", "Plate")}
           {e.category === "vehicle" && field("current_miles", "Miles", "number")}
           {field("current_hours", "Current Hours", "number")}
           {field("book_value", "Book Value ($)", "number")}
@@ -458,7 +483,9 @@ function EquipmentForm({
               {k.label}
             </option>)}
         </datalist>
-        <div className="mt-3 grid grid-cols-2 gap-2">
+        {error && <ActionFeedback error className="mt-3">{error}</ActionFeedback>}
+        <div className={`mt-3 grid gap-2 ${e.id ? "grid-cols-3" : "grid-cols-2"}`}>
+          {e.id && <Button variant="ghost" disabled={saving} onClick={onDelete}>Delete</Button>}
           <Button variant="ghost" disabled={saving} onClick={onClose}>Cancel</Button>
           <Button loading={saving} disabled={saving} onClick={onSave}>Save</Button>
         </div>
@@ -475,32 +502,12 @@ function TankMixTab({
   const [actionError, setActionError] = useState("");
   const [pendingAction, setPendingAction] = useState("");
   const isMobile = useIsMobile(640);
-  const [mixes, setMixes] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
-  const loadRequest = useRef(0);
+  const { rows: mixes, loading, known, answered, failed: loadError, reread: loadMixes } = useEquipmentRead("equipment:mixes", readTankMixes);
   const mounted = useRef(false);
-  const loadMixes = useCallback(async () => {
-    const request = ++loadRequest.current;
-    setLoading(true);
-    setLoadError(false);
-    try {
-      const d = await adminFetch("/admin/equipment/tank-mixes");
-      if (mounted.current && request === loadRequest.current) setMixes(d.tank_mixes || d.mixes || []);
-    } catch {
-      if (mounted.current && request === loadRequest.current) setLoadError(true);
-    } finally {
-      if (mounted.current && request === loadRequest.current) setLoading(false);
-    }
-  }, []);
   useEffect(() => {
     mounted.current = true;
-    void loadMixes();
-    return () => {
-      mounted.current = false;
-      loadRequest.current += 1;
-    };
-  }, [loadMixes]);
+    return () => { mounted.current = false; };
+  }, []);
   const recalculate = async id => {
     if (actionRef.current) return;
     actionRef.current = true;
@@ -522,13 +529,7 @@ function TankMixTab({
       setPendingAction("");
     }
   };
-  if (loading && mixes.length === 0) return <div style={{
-    color: EQ.muted,
-    padding: 40,
-    textAlign: "center"
-  }}>
-        Loading tank mixes...
-      </div>;
+  if (!answered) return <PhoneListLoading>Loading tank mixes…</PhoneListLoading>;
   return <div>
       {actionError && <ActionFeedback error className="mb-4">
           {actionError}
@@ -545,11 +546,7 @@ function TankMixTab({
             Retry
           </Button>
         </Card>}
-      {loading && <div role="status" style={{
-      color: EQ.muted
-    }}>
-          Refreshing tank mixes...
-        </div>}
+      <HoldUntilFresh held={!known || loading}>
       {mixes.length === 0 ? !loadError && <Card style={{
       textAlign: "center",
       padding: 40,
@@ -660,59 +657,14 @@ function TankMixTab({
                 </div>{" "}
               </Card>;
     })}
+      </HoldUntilFresh>
     </div>;
 }
 
 // ── Job Cost Tab ──
-// ── Job Cost Tab ──
-function JobCostTab() {
+function JobCostTotals({ summary }) {
   const isMobile = useIsMobile(640);
-  const [summary, setSummary] = useState(null);
-  const [costs, setCosts] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [readError, setReadError] = useState("");
-  const [listError, setListError] = useState("");
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setReadError("");
-    setListError("");
-    Promise.allSettled([adminFetch("/admin/equipment/job-costs/summary"), adminFetch("/admin/equipment/job-costs?limit=30")]).then(([s, c]) => {
-      if (!active) return;
-      if (s.status === "fulfilled") {
-        setSummary(normalizeJobCostSummary(s.value));
-      } else {
-        setReadError(s.reason?.message || "Request failed");
-      }
-      if (c.status === "fulfilled") {
-        setCosts(c.value.job_costs || c.value.costs || []);
-      } else {
-        setListError(c.reason?.message || "Request failed");
-      }
-    }).finally(() => {
-      if (active) setLoading(false);
-    });
-    return () => {
-      active = false;
-    };
-  }, [attempt]);
-  const retry = () => setAttempt(v => v + 1);
-  if (readError && !summary) return <ActionFeedback error onRetry={retry}>
-        Could not load job costs: {readError}
-      </ActionFeedback>;
-  if (loading) return <div style={{
-    color: EQ.muted,
-    padding: 40,
-    textAlign: "center"
-  }}>
-        Loading job costs...
-      </div>;
-  return <div>
-      {readError && <ActionFeedback error onRetry={retry} className="mb-3">
-          Could not refresh job cost summary: {readError}. Showing previously loaded figures.
-        </ActionFeedback>}
-      {summary && <div style={{
+  return <div style={{
       display: "flex",
       gap: 10,
       marginBottom: 20,
@@ -756,10 +708,11 @@ function JobCostTab() {
                 {s.label}
               </div>{" "}
             </Card>)}
-        </div>}
+        </div>;
+}
 
-      {/* By service type */}
-      {summary?.byServiceType && <Card className="p-4 mb-3">
+function ServiceMargins({ services }) {
+  return <Card className="p-4 mb-3">
           {" "}
           <div style={{
         fontSize: 16,
@@ -769,7 +722,7 @@ function JobCostTab() {
       }}>
             Margins by Service Type
           </div>
-          {Object.entries(summary.byServiceType).map(([svc, stats]) => <div key={svc} style={{
+          {Object.entries(services).map(([svc, stats]) => <div key={svc} style={{
         display: "flex",
         justifyContent: "space-between",
         padding: "8px 0",
@@ -811,12 +764,33 @@ function JobCostTab() {
                 </span>{" "}
               </div>{" "}
             </div>)}
-        </Card>}
+        </Card>;
+}
+
+function JobCostTab() {
+  const summaryRead = useEquipmentRead("equipment:job-costs", readJobCostSummary);
+  const listRead = useEquipmentRead("equipment:job-cost-rows", readJobCosts);
+  const summary = summaryRead.value;
+  const readError = summaryRead.failed;
+  const listError = listRead.failed;
+  const retry = () => { summaryRead.reread(); listRead.reread(); };
+  if (readError && !summary) return <ActionFeedback error onRetry={retry}>
+        Could not load job costs: {readError}
+      </ActionFeedback>;
+  if (!summaryRead.answered || !listRead.answered) return <PhoneListLoading>Loading job costs…</PhoneListLoading>;
+  return <div>
+      {readError && <ActionFeedback error onRetry={retry} className="mb-3">
+          Could not refresh job cost summary: {midSentence(readError)}. Showing previously loaded figures.
+        </ActionFeedback>}
+      <HoldUntilFresh held={summaryRead.loading}>
+      {summary && <JobCostTotals summary={summary} />}
+      {summary?.byServiceType && <ServiceMargins services={summary.byServiceType} />}
+      </HoldUntilFresh>
 
       {listError && <ActionFeedback error onRetry={retry} className="mb-3">
           Could not load recent job costs: {listError}
         </ActionFeedback>}
-      {!listError && costs.length === 0 && <Card style={{
+      {!listError && listRead.value?.length === 0 && <Card style={{
       textAlign: "center",
       padding: 40,
       color: EQ.muted

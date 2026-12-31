@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
+const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { techMoveRefusal } = require('../services/scheduling/tech-move-permission');
 const logger = require('../services/logger');
 const {
@@ -40,7 +41,13 @@ function forStaffRole(req, body) {
 }
 // The same for a list of promises. Someone who opens the calls reads their words here too; a promise that came by
 // email keeps its quote back, since company email stays with the office.
-async function promisesForLogin(req, body) {
+// Each promise row says whether THIS login is kept from clearing it (promise-owner-only.js).
+const clearable = (req, body) => (body.commitments
+  ? { ...body, commitments: body.commitments.map((c) => ({ ...c, owner_only: Boolean(c.owner_only) && !ibFullAccess(req) })) } : body);
+// The open list only: estimates belong to the office, so a technician login gets no quote (promise-quotes.js).
+const withQuotes = async (req, rows) => (req.techRole === 'admin' ? require('../services/promise-quotes').withPromiseQuotes(db, rows) : rows);
+async function promisesForLogin(req, asRead) {
+  const body = clearable(req, asRead);
   if (!readsAllMessages(req)) return forStaffRole(req, body);
   const row = (c) => (c?.email_id ? redactTechnicianCallWords(c) : c);
   if (body.commitment) return { ...body, commitment: row(body.commitment) };
@@ -384,7 +391,7 @@ router.get('/calls/:id/intelligence', officeMessagesAccess, async (req, res, nex
     // offering buttons that can only 409.
     // The panel renders the admin-only corrections (customer relink,
     // recording adoption) only for admins; staff see them read-only.
-    res.json({ intelligence: callDetailsForLogin(req, intelligence), features: { commitments: isEnabled('callCommitments'), admin: req.techRole === 'admin' } });
+    res.json({ intelligence: clearable(req, callDetailsForLogin(req, intelligence)), features: { commitments: isEnabled('callCommitments'), admin: req.techRole === 'admin' } });
   } catch (err) { next(err); }
 });
 
@@ -549,6 +556,24 @@ router.post('/proposals/:id/dismiss', async (req, res, next) => {
 });
 
 // Admin-only read-only weekly sales & compliance coaching digest (zero staff emails).
+// What the call move agent read, newest first: the two answers and the decision (call-move-agent.js). Read only.
+router.get('/move-reads', requireAdmin, async (req, res, next) => {
+  try {
+    const mode = ['shadow', 'live', 'replay'].includes(req.query.mode) ? req.query.mode : 'shadow';
+    const offset = Math.max(0, Number.parseInt(req.query.offset, 10) || 0);
+    const rows = await db('call_move_reads').where({ mode }).orderBy('created_at', 'desc').orderBy('id').offset(offset).limit(100);
+    res.json({ mode, offset, reads: rows });
+  } catch (err) { next(err); }
+});
+
+// What each call's address was heard as, beside what we had on file (call-address-reads.js). Read only.
+router.get('/address-reads', requireAdmin, async (req, res, next) => {
+  try {
+    const offset = Math.max(0, Number.parseInt(req.query.offset, 10) || 0);
+    res.json(await require('../services/call-address-reads').listCallAddressReads(db, { offset }));
+  } catch (err) { next(err); }
+});
+
 router.get('/coaching-digest', requireAdmin, async (req, res, next) => {
   try {
     const days = req.query.days !== undefined ? Number(req.query.days) : 7;
@@ -577,7 +602,7 @@ router.get('/commitments/open', readCommitmentSearch, async (req, res, next) => 
     // 200-row page passing as the whole worklist (Codex #3725 r17 P2).
     const pageLimit = Math.max(1, Math.min(200, Number(limit) || 100));
     const pageOffset = Number(offset) || 0;
-    const opts = { party: party || null, kind: kind || null, customerId: customerId || null, leadId: leadId || null, limit: pageLimit + 1, offset: pageOffset, includeHints: hints !== '0', prepare: true, customerScope: ownCustomerScope(req), search: req.commitmentSearch };
+    const opts = { party, kind, customerId, leadId, limit: pageLimit + 1, offset: pageOffset, includeHints: hints !== '0', withBooked: true, prepare: true, customerScope: ownCustomerScope(req), search: req.commitmentSearch };
     const { isEnabled } = require('../config/feature-gates');
     const enabled = isEnabled('callCommitments');
     let rows = await listOpenCommitments(db, opts);
@@ -619,7 +644,7 @@ router.get('/commitments/open', readCommitmentSearch, async (req, res, next) => 
     const hasMore = rows.length > pageLimit;
     const cards = require('../services/callback-cards');
     res.json(await promisesForLogin(req, {
-      commitments: await cards.decorateCallbackRows(db, hasMore ? rows.slice(0, pageLimit) : rows),
+      commitments: await withQuotes(req, await cards.decorateCallbackRows(db, rows.slice(0, pageLimit))),
       has_more: hasMore,
       next_offset: hasMore ? pageOffset + pageLimit : null,
       overdue_implicit_days: OVERDUE_IMPLICIT_DAYS,
@@ -680,7 +705,8 @@ router.post('/calls/:id/commitments', requireCommitmentsEnabled, async (req, res
   }
 });
 
-// PATCH /commitments/:id — confirm / dismiss / fulfill / reopen / edit. A
+// PATCH /commitments/:id — confirm / dismiss / fulfill / reopen / edit / move
+// (what each ending of a Waves promise needs: promise-endings.js). A
 // human verdict is recorded on the row and survives every reprocess.
 // Staff-wide: settling a promise is the office's daily work.
 router.patch('/commitments/:id', async (req, res, next) => {
@@ -704,33 +730,40 @@ router.patch('/commitments/:id', async (req, res, next) => {
       : await ownsCall(req, existing.call_log_id))) {
       return res.status(404).json({ error: 'Commitment not found' });
     }
+    const { readEnding, withMoveRecord } = require('../services/promise-endings');
+    const asked = readEnding(req.body, existing);
+    const { action, ending, due_at, due_type } = asked;
+    await require('../services/promise-owner-only').refuseUnlessOwner(db, req.params.id, { action, moved: asked.moved, owner: ibFullAccess(req) });
+    const save = (update) => withMoveRecord(db, asked, { id: req.params.id, actorId: req.technicianId || null }, update);
     if (existing.sms_log_id || existing.email_id) {
       if (!UUID_RE.test(String(req.body?.customer_id || ''))) return res.status(400).json({ error: 'customer_id must be a UUID' });
       const row = await applySmsCommitmentUpdate(db, req.params.id, {
-        customerId: req.body.customer_id, action: req.body.action, note: req.body.note, reviewedBy: req.technicianId || null,
+        customerId: req.body.customer_id, action, note: req.body.note, ending, reviewedBy: req.technicianId || null,
       });
       return res.json(await promisesForLogin(req, { commitment: row }));
     }
     if (!isEnabled('callCommitments')) return res.status(409).json({ error: 'Call commitments are disabled', code: 'COMMITMENTS_DISABLED' });
     const callbacks = require('../services/callback-cards');
     if (callbacks.enabled() && existing.kind === 'callback' && existing.party === 'waves') {
-      const commitment = await callbacks.actOnCallback(db, req.params.id, {
-        action: req.body?.action, actorId: req.technicianId, expectedAt: req.body?.expected_at,
-        description: req.body?.description, due_at: req.body?.due_at, note: req.body?.note, snooze: req.body?.snooze,
-      });
+      const commitment = await save((conn) => callbacks.actOnCallback(conn, req.params.id, {
+        action, ending, actorId: req.technicianId, expectedAt: req.body?.expected_at,
+        description: req.body?.description, due_at, note: req.body?.note, snooze: req.body?.snooze,
+      }));
       return res.json(await promisesForLogin(req, { commitment }));
     }
     const { applyHumanUpdate } = require('../services/call-commitments');
-    const row = await applyHumanUpdate(db, req.params.id, {
-      action: req.body?.action,
+    const row = await save((conn) => applyHumanUpdate(conn, req.params.id, {
+      action,
+      ending,
       description: req.body?.description,
-      due_at: req.body?.due_at,
+      due_at,
+      dueType: due_type,
       note: req.body?.note,
       reviewedBy: req.technicianId || null,
-      // A Reopen acts on the version the office was shown (the Owed tab's
-      // closed-automatically list): a newer verdict answers 409.
-      ...(req.body?.action === 'reopen' && req.body?.expected_at ? { expectedAt: req.body.expected_at } : {}),
-    });
+      // A Reopen or a move acts on the version the office was shown (the Owed
+      // tab): a newer verdict answers 409.
+      ...((action === 'reopen' || asked.moved) && req.body?.expected_at ? { expectedAt: req.body.expected_at } : {}),
+    }));
     res.json(await promisesForLogin(req, { commitment: row }));
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });

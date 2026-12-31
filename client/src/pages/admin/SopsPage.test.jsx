@@ -15,6 +15,7 @@ vi.mock("../../components/protocols/IdentifySheet", () => ({
   default: ({ line, canSaveExample, onClose }) => <div role="dialog">Identify for {line || "any"}, saves examples: {String(canSaveExample)}<button type="button" onClick={onClose}>Close</button></div>,
 }));
 vi.mock("../../components/protocols/DiagnoseSheet", () => ({ default: ({ onClose }) => <div role="dialog">Diagnose a lawn<button type="button" onClick={onClose}>Close</button></div> }));
+vi.mock("../../components/protocols/PhotoDiagnosis", () => ({ default: ({ line }) => <div role="dialog">New Diagnose for {line || "any"}</div> }));
 vi.mock("../../components/protocols/MixSheet", () => ({
   default: ({ lines, onClose }) => <div role="dialog">Mix for {lines?.join(", ") || "any"}<button type="button" onClick={onClose}>Close</button></div>,
 }));
@@ -110,4 +111,14 @@ it("opens nothing for a tool this view or this login does not have", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     cleanup();
   }
+});
+
+it("has one Diagnose on every view for a login that gets it, and a saved Identify link opens it", () => {
+  identify.answer = { enabled: true, diagnose: true };
+  show("tab=protocols&tool=Identify", false);
+  expect(screen.getAllByRole("button").slice(0, 3).map((button) => button.textContent)).toEqual(["Mix", "Diagnose", "All"]);
+  expect(screen.getByRole("dialog")).toHaveTextContent("New Diagnose for any");
+  fireEvent.click(screen.getByRole("button", { name: "Tree & Shrub" }));
+  fireEvent.click(screen.getByRole("button", { name: "Diagnose" }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("New Diagnose for tree_shrub");
 });

@@ -47,12 +47,13 @@ brand-new row and returns 409 once the placeholder owns the email, and
    questions; the licensee or certified operator signs only after 5 days of
    field training are done, because the signature certifies them. Online
    filing (aeslicensing.fdacs.gov) does not need the paper form.
-5. Team tab → **Capabilities**: a hire starts with all six dispatch
-   categories (general pest, mosquito, lawn/tree & shrub, rodent trapping and
+5. Staff → their row → **Skills**: a setting per job, in six tabs, with an "All" line
+   that sets the whole tab. A hire starts with every job of all six
+   (general pest, mosquito, lawn/tree & shrub, rodent trapping and
    bait, rodent exclusion, termite) at *Needs review*, except that a job
    title with "Pest" and no lawn or tree word starts lawn and exclusion at
    *Off*. At *Needs review* auto-dispatch may still place them there
-   but scores those stops lower. Mark a category *Qualified* once you have
+   but scores those stops lower. Mark a job *Qualified* once you have
    seen them do it; *Off* stops auto-dispatch from offering them that work
    (visits already assigned are listed for manual reassignment, never
    moved). The editor records who verified each category and when.
@@ -245,7 +246,7 @@ the schedule save, board drag and assign go through and show a warning line
 ("<Name> does not work on Fridays."). The open-visit nudge still reaches a
 tech who really holds a visit on an off day. Gate off: the setting is ignored.
 
-## Service lines (`GATE_SERVICE_LINE_MAP`, off until Jan 18)
+## Service lines (`GATE_SERVICE_LINE_MAP`, off until Feb 1)
 
 Removed from production on 2026-12-14. For Tech #2 the plan is Home = Tech #2 and Gap = Adam on every line (owner
 2026-12-22: he takes all visits, Adam takes the overflow); the steps are in `docs/tech2-jan1-switchboard.md`. Do not

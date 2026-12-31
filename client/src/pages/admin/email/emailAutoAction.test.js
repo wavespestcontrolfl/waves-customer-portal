@@ -17,24 +17,24 @@ describe("autoActionNote", () => {
   });
   it("says not logged for an invoice with no expense link, whatever its marker", () => {
     for (const a of [null, undefined, "operational_sender_skipped", "invoice_detected:not_paid", "invoice_detected:no_amount", "invoice_detected:12:expense_failed"]) {
-      expect(autoActionNote({ classification: "vendor_invoice", auto_action: a })).toEqual({ text: "Invoice — not logged", needsReview: false });
+      expect(autoActionNote({ classification: "vendor_invoice", auto_action: a })).toEqual({ text: "Invoice: not logged", needsReview: false });
     }
   });
   it("flags unauthenticated, amount-mismatch, possible-duplicate, and closed-period invoices for review", () => {
     expect(autoActionNote({ classification: "vendor_invoice", auto_action: "invoice_detected:unauthenticated" }))
-      .toEqual({ text: "Invoice — check sender, not logged", needsReview: true });
+      .toEqual({ text: "Invoice: check sender, not logged", needsReview: true });
     expect(autoActionNote({ classification: "vendor_invoice", auto_action: "invoice_detected:amount_mismatch" }))
-      .toEqual({ text: "Invoice — amount mismatch, not logged", needsReview: true });
+      .toEqual({ text: "Invoice: amount mismatch, not logged", needsReview: true });
     expect(autoActionNote({ classification: "vendor_invoice", auto_action: "invoice_detected:possible_duplicate" }))
-      .toEqual({ text: "Invoice — possible duplicate, not logged", needsReview: true });
+      .toEqual({ text: "Invoice: possible duplicate, not logged", needsReview: true });
     expect(autoActionNote({ classification: "vendor_invoice", auto_action: "invoice_detected:closed_period" }))
-      .toEqual({ text: "Invoice — closed period, not logged", needsReview: true });
+      .toEqual({ text: "Invoice: closed period, not logged", needsReview: true });
   });
   it("reflects real newsletter auto_action instead of always saying Unsubscribed", () => {
     expect(autoActionNote({ classification: "marketing_newsletter", auto_action: "newsletter_kept" }))
       .toEqual({ text: "Kept in inbox", needsReview: false });
     expect(autoActionNote({ classification: "marketing_newsletter", auto_action: "newsletter_skipped_known_vendor" }))
-      .toEqual({ text: "Known sender — kept", needsReview: false });
+      .toEqual({ text: "Known sender, kept", needsReview: false });
     expect(autoActionNote({ classification: "marketing_newsletter", auto_action: "newsletter_archived" }))
       .toEqual({ text: "Archived", needsReview: false });
     expect(autoActionNote({ classification: "marketing_newsletter", auto_action: "newsletter_unsubscribed:one_click" }))
@@ -42,15 +42,15 @@ describe("autoActionNote", () => {
   });
   it("reflects real spam auto_action and flags Spam Hold for review", () => {
     expect(autoActionNote({ classification: "spam", auto_action: "spam_quarantined" }))
-      .toEqual({ text: "Spam Hold — trashes 8 PM", needsReview: true });
+      .toEqual({ text: "Spam Hold: trashes 8 PM", needsReview: true });
     expect(autoActionNote({ classification: "spam", auto_action: "spam_quarantine_failed" }))
-      .toEqual({ text: "Spam Hold failed — check", needsReview: true });
+      .toEqual({ text: "Spam Hold failed: check", needsReview: true });
     expect(autoActionNote({ classification: "spam", auto_action: "spam_low_confidence_kept" }))
-      .toEqual({ text: "Low spam score — kept", needsReview: false });
+      .toEqual({ text: "Low spam score, kept", needsReview: false });
     expect(autoActionNote({ classification: "spam", auto_action: "spam_skipped_outbound_thread" }))
-      .toEqual({ text: "Active thread — kept", needsReview: false });
+      .toEqual({ text: "Active thread, kept", needsReview: false });
     expect(autoActionNote({ classification: "spam", auto_action: "spam_skipped_transactional" }))
-      .toEqual({ text: "Account/listing mail — kept", needsReview: false });
+      .toEqual({ text: "Account/listing mail, kept", needsReview: false });
     expect(autoActionNote({ classification: "spam", auto_action: "quarantine_restored" }))
       .toEqual({ text: "Restored to inbox", needsReview: false });
     expect(autoActionNote({ classification: "spam", auto_action: "spam_trashed_manual" }))
@@ -64,7 +64,7 @@ describe("autoActionNote", () => {
     expect(autoActionNote({ classification: "regulatory", auto_action: "regulatory_alert_pending" }))
       .toEqual({ text: "Alert retrying", needsReview: true });
     expect(autoActionNote({ classification: "regulatory", auto_action: "regulatory_alert_stale_skipped" }))
-      .toEqual({ text: "Older than 14d — no alert", needsReview: false });
+      .toEqual({ text: "Older than 14d, no alert", needsReview: false });
     expect(autoActionNote({ classification: "regulatory", auto_action: "regulatory_digest_only" }))
       .toEqual({ text: "Weekly gov summary", needsReview: false });
     expect(autoActionNote({ classification: "marketing_newsletter", auto_action: "owner_approved_unsub_confirmed_trashed" }))

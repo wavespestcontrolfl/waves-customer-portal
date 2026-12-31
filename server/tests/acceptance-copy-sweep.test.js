@@ -28,6 +28,8 @@ jest.mock('../services/email-template-library', () => ({
   loadTemplateByKey: jest.fn(async () => ({ activeVersion: { blocks: mockTemplate.carriesNote ? '[{"content":"{{acceptance_note}}"}]' : '[]', text_body: null } })),
   sendTemplate: jest.fn(),
   redactEmailAddresses: (s) => s,
+  providerRetryHoldErrorForExistingMessage: jest.requireActual('../services/email-template-library').providerRetryHoldErrorForExistingMessage,
+  queuedRowInFlight: jest.requireActual('../services/email-template-library').queuedRowInFlight,
 }));
 jest.mock('../services/estimate-converter', () => ({
   recurringServicesFromEstimateData: () => [{ name: 'Pest Control' }],
@@ -68,7 +70,7 @@ beforeEach(() => {
     if (table === 'estimates') return chainResolving([ESTIMATE]);
     if (table === 'customers') return chainResolving([customerRow]);
     if (table === 'email_messages') {
-      // First query = the sent-ish lookup (LIKE key%), second = the stable-key row.
+      // First query = the sent-ish lookup (LIKE key%), second = every attempt under the key.
       emailCall += 1;
       return chainResolving(emailCall % 2 === 1 ? emailRows.delivered : emailRows.wedged);
     }
@@ -90,6 +92,43 @@ test('wedged failed row under the stable key → resend under a day-scoped key',
   await runAcceptanceCopySweep();
   expect(sendEstimateAcceptedOnboarding).toHaveBeenCalledTimes(1);
   expect(sendEstimateAcceptedOnboarding.mock.calls[0][0].idempotencyKey).toMatch(/^estimate\.accepted_onboarding:est-1:acc:acc-1:\d{4}-\d{2}-\d{2}$/);
+});
+
+describe('an earlier attempt that may have reached the customer', () => {
+  const OLD = new Date(Date.now() - 24 * 3600000).toISOString();
+  const cutOff = { id: 'm1', status: 'queued', queued_at: OLD, send_attempt_token: 't1', provider_handoff_phase: 'started', provider_handoff_attempt_token: 't1' };
+
+  test('cut off after the provider handoff → never emailed again under a new key', async () => {
+    emailRows.wedged = [cutOff];
+    expect(await runAcceptanceCopySweep()).toEqual({ sent: 0, checked: 1, escalated: 0 });
+    expect(sendEstimateAcceptedOnboarding).not.toHaveBeenCalled();
+  });
+
+  test('yesterday\'s retry was the one cut off → still never emailed again', async () => {
+    emailRows.wedged = [{ id: 'm0', status: 'failed' }, cutOff];
+    await runAcceptanceCopySweep();
+    expect(sendEstimateAcceptedOnboarding).not.toHaveBeenCalled();
+  });
+
+  test('still unsettled after a week → still held; the office was told by its own bell, not again here', async () => {
+    emailRows.wedged = [cutOff];
+    acceptanceRows = [{ ...ACCEPTANCE, accepted_at: new Date(Date.now() - 8 * 86400000).toISOString() }];
+    expect(await runAcceptanceCopySweep()).toEqual({ sent: 0, checked: 1, escalated: 0 });
+    expect(notifyAdmin).not.toHaveBeenCalled();
+    expect(sendEstimateAcceptedOnboarding).not.toHaveBeenCalled();
+  });
+
+  test('cut off before the provider was reached → sent under a day-scoped key', async () => {
+    emailRows.wedged = [{ ...cutOff, provider_handoff_phase: 'pending' }];
+    expect(await runAcceptanceCopySweep()).toMatchObject({ sent: 1 });
+  });
+
+  test('the email retry worker still owns it → left to that worker, nobody told', async () => {
+    emailRows.wedged = [{ id: 'm1', status: 'failed', provider_retry_next_at: new Date().toISOString() }];
+    acceptanceRows = [{ ...ACCEPTANCE, accepted_at: new Date(Date.now() - 8 * 86400000).toISOString() }];
+    expect(await runAcceptanceCopySweep()).toEqual({ sent: 0, checked: 1, escalated: 0 });
+    expect(sendEstimateAcceptedOnboarding).not.toHaveBeenCalled();
+  });
 });
 
 test('a sent-ish row that carries the copy → fulfilment stamped, never emailed twice', async () => {

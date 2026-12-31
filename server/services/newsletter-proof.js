@@ -70,7 +70,6 @@ async function buildProofDiagnosticsHtml(send, lineupEvents, scheduledFor) {
     // The REAL eligible pool — same pipeline the autopilot plans from
     // (routine/repeated/featured-history/eligibility filters applied), so
     // the approver never sees an inflated count of usable alternatives.
-    // Lazy require: autopilot requires this module lazily, so no cycle.
     const { buildDigestPlan } = require('./newsletter-autopilot');
     const plan = await buildDigestPlan({ reference: scheduledFor || new Date() });
     const pool = plan.scored || [];
@@ -219,9 +218,9 @@ function syncedApprovalMailbox() {
 /**
  * Addresses whose "approved" reply is allowed to release the list send.
  * FAIL CLOSED: no default. The obvious default (contact@) is the shared
- * inbox non-owner staff work from, and approval is From-address-based —
- * so the operator must explicitly name the approver address(es) via
- * NEWSLETTER_PROOF_APPROVERS before any reply can release a broadcast.
+ * inbox non-owner staff work from, so the operator must explicitly name the
+ * approver address(es) via NEWSLETTER_PROOF_APPROVERS before any reply can
+ * release a broadcast. The reply must also pass isVerifiedSender.
  */
 function approvalSenders() {
   return String(process.env.NEWSLETTER_PROOF_APPROVERS || '')
@@ -269,6 +268,75 @@ function extractTopReplyText(bodyText) {
   return kept.join('\n').trim();
 }
 
+// The converter reads mail a stranger wrote, so each step below reads the text once: a plain regex
+// rescans to the end from every unclosed "<style", "<blockquote" or "<div" (80 KB took 7 seconds).
+
+// The first match at or after `from`. `from` may only grow, so no stretch is read twice.
+function forwardSearch(s, re) {
+  let at = -1;
+  return (from) => {
+    if (at < from) {
+      re.lastIndex = from;
+      at = re.exec(s)?.index ?? Infinity;
+    }
+    return at;
+  };
+}
+
+// Same result as s.replace(/<tag[^>]*>/g, ...): nothing after the last ">" can match.
+function replaceTags(s, re, to) {
+  const end = s.lastIndexOf('>') + 1;
+  return s.slice(0, end).replace(re, to) + s.slice(end);
+}
+
+function dropStyles(s) {
+  const closeAt = forwardSearch(s, /<\/style>/gi);
+  let kept = 0;
+  let out = '';
+  for (const { index } of s.matchAll(/<style/gi)) {
+    if (index < kept) continue;
+    const close = closeAt(index);
+    if (close === Infinity) break;
+    out += `${s.slice(kept, index)} `;
+    kept = close + '</style>'.length;
+  }
+  return out + s.slice(kept);
+}
+
+// One pass over the innermost quotes: an opening tag whose next quote tag is a closing one.
+function dropInnerBlockquotes(s) {
+  let open = null;
+  let kept = 0;
+  let out = '';
+  replaceTags(s, /<blockquote\b[^>]*>|<\/blockquote>/gi, (tag, index) => {
+    if (tag[1] !== '/') open = index;
+    else if (open !== null) {
+      out += `${s.slice(kept, open)}\n`;
+      kept = index + tag.length;
+      open = null;
+    }
+    return '';
+  });
+  return out + s.slice(kept);
+}
+
+// Where the first <div whose class names a Gmail or Yahoo quote starts, or -1.
+function quoteMarkerDiv(s) {
+  const marker = forwardSearch(s, /gmail_quote|yahoo_quoted/gi);
+  const ends = { '"': forwardSearch(s, /"/g), "'": forwardSearch(s, /'/g) };
+  const bareEnd = forwardSearch(s, /[\s>]/g);
+  for (const div of s.matchAll(/<div[^>]*/gi)) {
+    for (const cls of div[0].slice(4).matchAll(/class\s*=\s*/gi)) {
+      const value = div.index + 4 + cls.index + cls[0].length;
+      const at = marker(value);
+      if (at === Infinity) return -1;
+      const quoted = ends[s[value]]?.(value + 1) ?? Infinity;
+      if (at < bareEnd(value) || (quoted !== Infinity && at < quoted)) return div.index;
+    }
+  }
+  return -1;
+}
+
 /**
  * Convert an HTML-only reply into text WITHOUT destroying the quote
  * structure. A naive strip-tags pass flattens the quoted proof banner
@@ -279,19 +347,20 @@ function extractTopReplyText(bodyText) {
  * as the text-path defense.
  */
 function htmlReplyToText(html) {
-  let s = String(html || '').replace(/<style[\s\S]*?<\/style>/gi, ' ');
+  let s = dropStyles(String(html || ''));
   // innermost-first so nested quote blocks all disappear; bounded loop
   for (let i = 0; i < 10 && /<blockquote/i.test(s); i++) {
-    s = s.replace(/<blockquote\b[^>]*>(?:(?!<blockquote\b)[\s\S])*?<\/blockquote>/gi, '\n');
+    s = dropInnerBlockquotes(s);
   }
   // Gmail/Yahoo wrap the whole quoted thread in a marker div — drop from
   // the marker to the end (the typed reply always precedes it). Class
   // attributes may be double-quoted, single-quoted, or bare.
-  s = s.replace(/<div[^>]*class\s*=\s*(?:"[^"]*(?:gmail_quote|yahoo_quoted)[^"]*"|'[^']*(?:gmail_quote|yahoo_quoted)[^']*'|[^\s>]*(?:gmail_quote|yahoo_quoted)[^\s>]*)[\s\S]*$/i, '\n');
-  return s
+  const quoteAt = quoteMarkerDiv(s);
+  if (quoteAt >= 0) s = `${s.slice(0, quoteAt)}\n`;
+  s = s
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|tr|li|h[1-6]|blockquote)>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
+    .replace(/<\/(p|div|tr|li|h[1-6]|blockquote)>/gi, '\n');
+  return replaceTags(s, /<[^>]+>/g, ' ')
     // Decode entities BEFORE the approval matcher runs: "don&rsquo;t" /
     // "can&#8217;t" must become don't/can't or the negation guard never
     // sees them (numeric first, then named; &amp; strictly last).
@@ -386,15 +455,15 @@ function holdAddresses(fyiTos) {
 }
 
 /**
- * Whether a reply's sender may HOLD a planned issue, verified rather than read from the From line
- * a sender types: this mailbox's own account (Gmail's SENT label, which no outside sender can set),
- * on mail addressed to this mailbox (a reply to the FYI copy goes to its Reply-To, this mailbox; a
- * forward to someone else does not count; INBOX is not needed, since Send & Archive removes it), or
- * one of holdAddresses (an approver, or an address the issue's FYI copy went to) whose message
- * Gmail itself authenticated for its From domain (aligned DKIM or SPF pass in Google's own
- * Authentication-Results, read strictly: inbox-hygiene.hasAlignedAuth). A draft never counts.
+ * Whether a reply really came from its sender, verified rather than read from the From line a
+ * sender types: this mailbox's own account (Gmail's SENT label, which no outside sender can set),
+ * on mail addressed to this mailbox (a reply to a proof or FYI copy goes to its Reply-To, this
+ * mailbox; a forward to someone else does not count; INBOX is not needed, since Send & Archive
+ * removes it), or a message Gmail itself authenticated for its From domain (aligned DKIM or SPF
+ * pass in Google's own Authentication-Results, read strictly: inbox-hygiene.hasAlignedAuth).
+ * A draft never counts.
  */
-function verifiedHoldSender(email, fyiTos) {
+function isVerifiedSender(email) {
   const labels = labelList(email?.label_ids);
   if (labels.includes('DRAFT')) return false;
   if (labels.includes('SENT')) {
@@ -402,11 +471,19 @@ function verifiedHoldSender(email, fyiTos) {
     return extractEmailAddresses([email.to_address, email.cc_address, email.bcc_address].filter(Boolean).join(','))
       .includes(syncedApprovalMailbox());
   }
-  const from = normalizeEmail(email?.from_address);
-  if (!from || !holdAddresses(fyiTos).has(from)) return false;
   const { hasAlignedAuth } = require('./email/inbox-hygiene');
   const { domainFromAddress } = require('./email/spam-blocker');
-  return hasAlignedAuth(email.authentication_results, domainFromAddress(from), { strict: true });
+  return hasAlignedAuth(email?.authentication_results, domainFromAddress(normalizeEmail(email?.from_address)), { strict: true });
+}
+
+/**
+ * Whether a reply's sender may HOLD a planned issue: this mailbox's own account, or one of
+ * holdAddresses (an approver, or an address the issue's FYI copy went to), verified either way.
+ */
+function verifiedHoldSender(email, fyiTos) {
+  const mayHold = labelList(email?.label_ids).includes('SENT')
+    || holdAddresses(fyiTos).has(normalizeEmail(email?.from_address));
+  return mayHold && isVerifiedSender(email);
 }
 
 /**
@@ -791,7 +868,7 @@ async function queueAutoSendIssue(send, token, claimedAt, calendarContext, issue
  * Thursday catch-up jobs can call this safely every tick.
  *
  * @returns {{ sent?: boolean, skipped?: boolean, reason?: string, notified?: boolean }} — `notified`
- *   says whether the owner's blocked notice was actually delivered.
+ *   says whether the owner's blocked notice was actually delivered (only the removed Pest Insider planner read it).
  */
 async function sendNewsletterProof(sendId) {
   if (!isProofApprovalEnabled()) return { skipped: true, reason: 'gate_off' };
@@ -1013,6 +1090,21 @@ async function ignorePlannedHold(send, from, kind) {
 }
 
 /**
+ * An APPROVED reply whose sender Gmail could not verify (anyone can type an approver's address
+ * into a From line): nothing sends, the draft and its proof stay as they are, so a verified
+ * APPROVED reply still works, and the owner is told once.
+ */
+async function ignoreUnverifiedApproval(send, from) {
+  logger.warn(`[newsletter-proof] APPROVED for send ${send.id} from ${maskEmail(from)} failed sender verification — ignored`);
+  await notifyProof('newsletter_proof_blocked', { sendId: send.id,
+    subject: send.subject,
+    errors: [`An APPROVED reply from ${maskEmail(from)} was ignored: Gmail could not verify that this address sent it. Nothing was sent and the draft is unchanged. If you sent it, reply APPROVED again straight from that inbox`],
+    outcome: true,
+  }, { dedupeKey: `newsletter-unverified-approval:${send.id}` });
+  return true;
+}
+
+/**
  * HOLD reply on an auto-queued issue: back to draft and the week skipped, so
  * neither the catch-up nor the Wednesday autopilot proofs or queues it again
  * (sendNewsletterProof skips a skipped week). The proof token is cleared, so
@@ -1034,7 +1126,7 @@ async function holdAutoQueuedIssue(send, token, from) {
       .update({ status: 'draft', scheduled_for: null, proof_token: null, proof_approved_at: null, updated_at: new Date() });
     if (!reverted) return false;
     await trx('newsletter_calendar').where({ send_id: send.id }).update({ status: 'skipped', updated_at: new Date() });
-    // A held Waves Pest Insider issue stays held: the planner never proofs or queues it again.
+    // A held Waves Pest Insider issue stays held: nothing proofs or queues it again.
     if (send.newsletter_type === PEST_INSIDER_TYPE) {
       await moveIssueForSend(send.id, ['drafted', 'scheduled'], 'held', { reason: 'HOLD reply from the owner', database: trx });
     }
@@ -1190,12 +1282,13 @@ async function maybeHandleProofApproval(email) {
     return true;
   }
 
+  if (!isVerifiedSender(email)) return ignoreUnverifiedApproval(send, from);
+
   // Staleness gate: the proof stamps proof_sent_at === updated_at in one
   // write, so ANY later edit (composer PATCH bumps updated_at) means the
   // owner approved content that was never proofed. Refuse, invalidate the
   // stale proof, and immediately issue a fresh one for the edited draft.
-  if (send.proof_sent_at && send.updated_at
-      && new Date(send.updated_at).getTime() > new Date(send.proof_sent_at).getTime()) {
+  if (send.proof_sent_at && new Date(send.updated_at).getTime() > new Date(send.proof_sent_at).getTime()) {
     logger.info(`[newsletter-proof] send ${send.id} was edited after its proof — refusing stale approval, re-proofing`);
     await notifyProof('newsletter_proof_blocked', { sendId: send.id,
       subject: send.subject,

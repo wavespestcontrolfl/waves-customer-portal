@@ -3,6 +3,7 @@
  * said to be missing, and the read writes nothing. Nothing here sends. Synthetic names only.
  */
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.setTimeout(60000);
 
@@ -34,7 +35,7 @@ jest.setTimeout(60000);
 
   async function person(over = {}) {
     const id = randomUUID();
-    const customer = { id, first_name: 'Fixture', last_name: 'Trail', phone: `+1202555${String(Math.floor(1000 + Math.random() * 8999))}`, email: `${id}@example.invalid`, ...over };
+    const customer = { id, first_name: 'Fixture', last_name: 'Trail', phone: testPhone(), email: `${id}@example.invalid`, ...over };
     await db('customers').insert(customer);
     await db('notification_prefs').insert({ customer_id: id, sms_enabled: true }).onConflict('customer_id').merge();
     made.push(customer);

@@ -3,6 +3,9 @@
  * a status the model did not copy back as a violation, the final draft records the sentences it copied (the snapshot every
  * send seam rechecks), a draft that never converges is held, and gate-off is untouched.
  */
+// These run without a texts table: the hold for a person (sms-draft-guardrails.test.js covers it) is off here.
+process.env.AGENT_REVIEW_LLM_DRAFTS = 'false';
+
 const GATE = 'GATE_SMS_REAL_ANSWERS';
 const COPY = 'We received your $120.00 card payment on Sep 12, 2026.';
 const PARAPHRASE = 'Yes, we got your $120.00 payment from Sep 12 - thank you!';
@@ -198,6 +201,12 @@ describe('draftShadowReply persists the payment_status_snapshot where every send
     expect(JSON.stringify(out.insertedRows[0])).toContain('payment_status_snapshot');
     expect(out.maybeAutoSend).toHaveBeenCalledWith(expect.objectContaining({ paymentStatusSnapshot: SNAP }));
     expect(out.publishSuggestion).toHaveBeenCalledWith(expect.objectContaining({ paymentStatusSnapshot: SNAP }));
+  });
+
+  test('a reply the send held for a person does not come back as a suggestion card', async () => {
+    const out = await run({ deliveryMode: 'auto_send', autoSendResult: { sent: false, reason: 'held_for_person' } });
+    expect(out.maybeAutoSend).toHaveBeenCalled();
+    expect(out.publishSuggestion).not.toHaveBeenCalled();
   });
 
   test('the suggest lane carries it too', async () => {

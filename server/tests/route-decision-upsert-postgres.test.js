@@ -5,9 +5,12 @@
 // against PostgreSQL in a throwaway schema (minimal tables shaped like the real
 // migrations: 20260429000012 + 20260902000001).
 const SKIP = !process.env.DATABASE_URL;
+let mockDb;
+jest.mock('../models/db', () => Object.assign(jest.fn(), { transaction: (fn) => mockDb.transaction(fn) }));
+jest.mock('../middleware/admin-auth', () => ({ adminAuthenticate: jest.fn(), requireAdmin: jest.fn(), requireTechOrAdmin: jest.fn() }));
 const knex = require('knex');
 const { randomUUID } = require('crypto');
-const { buildRouteDecision, upsertRouteDecision, updateUnreviewedRouteDecisions, withLockedRouteDecisions, insertRouteDecisionLocked, resolveDisplayedRouteDecision, V2_DECISION_VERSION, routeDecisionFamilyVersions, leftJoinRouteFeedback, innerJoinRouteFeedback } = require('../services/call-routing-gates');
+const { buildRouteDecision, upsertRouteDecision, updateUnreviewedRouteDecisions, withLockedRouteDecisions, insertRouteDecisionLocked, V2_DECISION_VERSION, routeDecisionFamilyVersions } = require('../services/call-routing-gates');
 
 jest.setTimeout(30000);
 (SKIP ? describe.skip : describe)('upsertRouteDecision on PostgreSQL', () => {
@@ -24,6 +27,7 @@ jest.setTimeout(30000);
 
   beforeAll(async () => {
     db = knex({ client: 'pg', connection: process.env.DATABASE_URL, searchPath: [schema], pool: { min: 0, max: 3 } });
+    mockDb = db;
     await db.raw('CREATE SCHEMA ??', [schema]);
     await db.raw('CREATE TABLE call_log (id uuid PRIMARY KEY, processing_token text)');
     await db.raw(`CREATE TABLE route_decisions (
@@ -35,7 +39,7 @@ jest.setTimeout(30000);
       created_scheduled_service_id uuid, sms_enqueued boolean DEFAULT false,
       ai_validation_model varchar(50), ai_validation_prompt_version varchar(30), ai_validation_schema_version varchar(30),
       created_at timestamptz NOT NULL DEFAULT now())`);
-    await db.raw('CREATE TABLE route_feedback (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), call_log_id uuid NOT NULL UNIQUE, route_decision_id uuid, verdict varchar(10) NOT NULL)');
+    await db.raw('CREATE TABLE route_feedback (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), call_log_id uuid NOT NULL UNIQUE, route_decision_id uuid, triage_item_id uuid, decision_kind varchar(20), verdict varchar(10) NOT NULL, wrong_fields jsonb, note varchar(500), reviewed_by varchar(100), updated_at timestamptz)');
     await db.raw('CREATE UNIQUE INDEX route_decisions_call_version_mode_recording_uniq ON route_decisions (call_log_id, decision_version, mode, recording_sid)');
   });
   beforeEach(async () => {
@@ -191,35 +195,6 @@ jest.setTimeout(30000);
     expect(await rows()).toHaveLength(2);
   });
 
-  // codex #5446 r2 P1: the displayed-revision token is the row's xmin (as text): it
-  // changes on EVERY update of the row, with nobody bumping a column.
-  const revisionOf = async (id) => (await db('route_decisions').where({ id }).select(db.raw('route_decisions.xmin::text AS revision')).first()).revision;
-
-  test('the revision (xmin::text through knex) changes on the same-run OUTCOME update and on a refresh, but not on a plain row lock', async () => {
-    await upsertRouteDecision(db, decision(true, 'auto_route'), { callLogId: callId, processingToken: 'tok-new' });
-    const [row] = await rows();
-    const r0 = await revisionOf(row.id);
-    expect(r0).toMatch(/^\d+$/);
-    // a verdict-style FOR UPDATE does not write the tuple's xmin
-    await withLockedRouteDecisions(db, { callLogId: callId, mode: 'enforce' }, async (trx, locked) => { expect(locked[0].revision).toBe(r0); });
-    expect(await revisionOf(row.id)).toBe(r0);
-    // the outcome update: final_action_taken / created_scheduled_service_id, NO created_at bump
-    await db.transaction((trx) => updateUnreviewedRouteDecisions(trx,
-      { call_log_id: callId, decision_version: V2_DECISION_VERSION, mode: 'enforce', recording_sid: 'RE1' },
-      { final_action_taken: 'auto_route_skipped' }));
-    const r1 = await revisionOf(row.id);
-    expect(r1).not.toBe(r0);
-    // the displayed-decision check under the lock: the revision the reviewer saw (r0) is now stale
-    const newestOf = (list) => list[0];
-    const verdictCheck = (shown) => withLockedRouteDecisions(db, { callLogId: callId, mode: 'enforce' }, async (trx, locked) => resolveDisplayedRouteDecision(locked, row.id, newestOf, shown));
-    expect(await verdictCheck(r0)).toMatchObject({ stale: true });
-    expect(await verdictCheck(r1)).toMatchObject({ decision: { id: row.id } });
-    expect(new Date((await rows())[0].created_at).getTime()).toBe(new Date(row.created_at).getTime());
-    // a reprocess refresh moves it again
-    await upsertRouteDecision(db, decision(false, 'triage_review'), { callLogId: callId, processingToken: 'tok-new' });
-    expect(await revisionOf(row.id)).not.toBe(r1);
-  });
-
   test('a verdict holding the call lock BLOCKS a legacy shadow decision INSERT (insertRouteDecisionLocked) until it finishes', async () => {
     await upsertRouteDecision(db, decision(true, 'auto_route'), { callLogId: callId, processingToken: 'tok-new' });
     let release;
@@ -318,9 +293,9 @@ jest.setTimeout(30000);
     expect(r[1].final_action_taken).toBe('triage_review');
   });
 
-  // The inbox reader (/auto-routed) and the calls list: the NEWEST decision of the
-  // call, with the verdict the shared family-aware join attaches to it.
-  const newest = async () => leftJoinRouteFeedback(db('route_decisions').where('route_decisions.call_log_id', callId).where('route_decisions.mode', 'enforce'))
+  // The NEWEST decision of the call, with the verdict that points at it.
+  const newest = async () => db('route_decisions').where('route_decisions.call_log_id', callId).where('route_decisions.mode', 'enforce')
+    .leftJoin('route_feedback', 'route_feedback.route_decision_id', 'route_decisions.id')
     .select('route_decisions.id', 'route_decisions.decision_version', 'route_decisions.final_action_taken', 'route_feedback.verdict')
     .orderBy('route_decisions.created_at', 'desc').first();
   const write = async (d, token = 'tok-new') => {
@@ -397,25 +372,16 @@ jest.setTimeout(30000);
     expect((await newest()).verdict).toBeNull();
   });
 
-  test('the calls-list join (inner) attaches the verdict to the row it points at ONLY — never to a newer sibling, identical or not', async () => {
-    const r1 = await reviewedRevision();
-    await write(decision(true, 'auto_route')); // identical recommendation, new row
-    const chosen = (await rows())[0];
-    expect(chosen.id).not.toBe(r1.id);
-    const verdictFor = async (id) => innerJoinRouteFeedback(db('route_decisions').whereIn('route_decisions.id', [id])).select('route_feedback.verdict').first();
-    expect((await verdictFor(r1.id))?.verdict).toBe('accept'); // the judged row
-    expect(await verdictFor(chosen.id)).toBeUndefined(); // the new pass: unreviewed
-  });
-
-  test('a legacy verdict with no decision link still shows on the newest decision; a verdict on a different version does not', async () => {
-    await write(decision(true, 'auto_route'));
-    await db('route_feedback').insert({ call_log_id: callId, route_decision_id: null, verdict: 'deny' });
-    expect((await newest()).verdict).toBe('deny');
-    await db('route_feedback').del();
+  test('a review card\'s answer lands on the call\'s newest decision, and a second answer replaces it', async () => {
+    const { upsertFeedback } = require('../routes/admin-triage').__private;
     await db('route_decisions').insert({ ...decision(true, 'auto_route'), decision_version: 'v2-1.49.0', created_at: new Date('2026-01-01T00:00:00Z') });
-    const [old] = await db('route_decisions').where({ decision_version: 'v2-1.49.0' });
-    await db('route_feedback').insert({ call_log_id: callId, route_decision_id: old.id, verdict: 'deny' });
-    expect((await newest()).verdict).toBeNull(); // another base version is not this decision's family
+    await write(decision(false, 'triage_review'));
+    const card = { callLogId: callId, triageItemId: randomUUID(), wrongFields: ['address'], note: null, reviewedBy: 'tech-1' };
+    await upsertFeedback({ ...card, verdict: 'deny' });
+    const judged = { route_decision_id: (await rows())[0].id, triage_item_id: card.triageItemId, decision_kind: 'triaged' };
+    expect(await db('route_feedback')).toEqual([expect.objectContaining({ ...judged, verdict: 'deny', wrong_fields: ['address'] })]);
+    await upsertFeedback({ ...card, verdict: 'accept' });
+    expect(await db('route_feedback')).toEqual([expect.objectContaining({ ...judged, verdict: 'accept', wrong_fields: [] })]);
   });
 
   test('updateUnreviewedRouteDecisions updates nothing when the scope matches no row', async () => {

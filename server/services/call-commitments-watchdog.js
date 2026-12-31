@@ -4,8 +4,8 @@
  * The queue (Communications → Owed) is where the office works promises; this
  * is the pager for the ones that slipped. A Waves promise is overdue when
  * its stated due time has passed, or, for the kinds that imply a prompt
- * action, when its implicit deadline has (24 hours for an estimate, the end
- * of the call's ET day for a callback, OVERDUE_IMPLICIT_DAYS for the rest —
+ * action, when its implicit deadline has (24 hours for an estimate, a report or
+ * paperwork, the end of the call's ET day for a callback, OVERDUE_IMPLICIT_DAYS for the rest —
  * `implicitDueAt` in call-commitments). Customer promises never ring — the
  * office cannot act on the customer's side.
  *
@@ -45,7 +45,7 @@ const MAX_PAGES = 25;
 async function listAllOpenWaves(now) {
   const all = [];
   for (let page = 0; page < MAX_PAGES; page += 1) {
-    const rows = await commitments.listOpenCommitments(db, { party: 'waves', limit: SCAN_LIMIT, offset: page * SCAN_LIMIT, includeHints: true, prepare: true, now });
+    const rows = await commitments.listOpenCommitments(db, { party: 'waves', limit: SCAN_LIMIT, offset: page * SCAN_LIMIT, includeHints: true, withBooked: true, prepare: true, now });
     all.push(...commitments.pagerRows(rows));
     if (rows.length < SCAN_LIMIT) break;
   }
@@ -87,18 +87,8 @@ async function runCallCommitmentsWatchdog({ now = new Date() } = {}) {
   // commitments gate below.
   // Every tick, gate or no gate: with the gate off only the correction half
   // runs (a rollback must not strand what the feature closed).
-  const reconcile = await runExclusive('callback-verdict-reconcile', () => require('./call-recording-processor').reconcileCorrectedCallbackVerdicts())
-    .catch((err) => { logger.warn(`[call-commitments-watchdog] callback verdict reconcile failed: ${err.message}`); return null; });
-  // runExclusive resolves { skipped, reason } instead of throwing: a
-  // no_connection skip is a missed correction run and is recorded as a failed
-  // job (the scheduler's cards-off tick does the same); a held lease is
-  // another pod's run.
-  if (reconcile?.skipped === true && reconcile.reason !== 'lease_held') {
-    const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-    const t0 = Date.now();
-    await recordJobStart('callback-verdict-reconcile').catch(() => {});
-    await recordJobEnd('callback-verdict-reconcile', t0, new Error(`tick skipped: ${reconcile.reason || 'no_connection'}`)).catch(() => {});
-  }
+  await runExclusive('callback-verdict-reconcile', () => require('./call-recording-processor').reconcileCorrectedCallbackVerdicts())
+    .catch((err) => { logger.warn(`[call-commitments-watchdog] callback verdict reconcile failed: ${err.message}`); });
   if (!isEnabled('callCommitments')) return { skipped: true, reason: 'gated_off' };
   return runExclusive('call-commitments-watchdog', async () => {
     const result = await runInner({ now });

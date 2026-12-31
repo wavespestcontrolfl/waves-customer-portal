@@ -20,9 +20,11 @@ let withdrawDefaults;
 let catalog;
 let optionalOptions;
 let planWarnings;
+let visitGrass;
 let delayFlags;
 let flagResolvers;
 let reentryDefaultsFromEvidence;
+let reentryLabel;
 let completionActions;
 let actionsGate;
 let failActions;
@@ -30,6 +32,7 @@ let propertyAreas;
 beforeEach(async () => {
   propertyAreas = null;
   reentryDefaultsFromEvidence = false;
+  reentryLabel = {};
   delayFlags = false;
   flagResolvers = [];
   completionActions = { actions: [] };
@@ -43,6 +46,7 @@ beforeEach(async () => {
   catalog = products;
   optionalOptions = [];
   planWarnings = [];
+  visitGrass = null;
   localStorage.clear();
   localStorage.setItem('waves_admin_token', 'test-token');
   localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
@@ -61,6 +65,7 @@ beforeEach(async () => {
     if (url.includes('turf-profile')) data = { profile: { lawn_sqft: 5000 } };
     if (url.includes('lawn-assessment/service')) data = { assessment: { id: 'assessment-current', confirmed_by_tech: true, turf_density: 82, weed_suppression: 85, color_health: 85, stress_damage: 80 } };
     if (url.includes('lawn-assessment/history')) data = { history };
+    if (url.includes('/default-products')) data = { grassType: visitGrass };
     if (url.includes('treatment-plans')) {
       const body = options.body ? JSON.parse(options.body) : {};
       const sqft = Object.hasOwn(body, 'lawnSqft') ? body.lawnSqft : 5000;
@@ -90,7 +95,7 @@ beforeEach(async () => {
     }
     if (url.includes('property-map')) data = { available: false, stationsLoaded: true };
     if (reentryDefaultsFromEvidence && url.includes('reentry-defaults')) data = url.includes('applicationsRecorded=1')
-      ? { exteriorMinutes: 30, interiorMinutes: 120 } : { exteriorMinutes: 0, interiorMinutes: 0 };
+      ? { exteriorMinutes: 30, interiorMinutes: 120, ...reentryLabel } : { exteriorMinutes: 0, interiorMinutes: 0 };
     return { ok: true, json: async () => data };
   }));
   await refetchFlags();
@@ -244,6 +249,23 @@ it.each([
   expect(submit.mock.calls[0][1].protocolActionScopesCompleted).toContainEqual({
     label, scope: 'interior', treatmentApplied: true, ...dryingEvidence,
   });
+});
+
+it.each([[false], [true]])('no Re-entry box when the labels all say once dry, else the minutes post: set by hand=%s', async (setByHand) => {
+  reentryDefaultsFromEvidence = true;
+  if (!setByHand) reentryLabel = { labelTime: 'Once dry' };
+  completionActions = integrityActionList({ label: 'Sprayed the perimeter.', scope: 'exterior', treatmentApplied: true });
+  mountIntegrity();
+  await screen.findByRole('option', { name: 'Sprayed the perimeter.' });
+  fireEvent.change(screen.getByLabelText('Add protocol action'), { target: { value: 'integrity-action' } });
+  if (setByHand) {
+    fireEvent.click(await screen.findByRole('button', { name: 'Increase Outside by 5 minutes' }));
+  } else {
+    await waitFor(() => expect(screen.queryByText('Re-entry')).toBeNull());
+  }
+  fireEvent.click(screen.getByRole('button', { name: /complete & send recap/i }));
+  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  expect(submit.mock.calls[0][1].reentryExteriorMinutes).toBe(setByHand ? 35 : undefined);
 });
 
 it('withdraws spray evidence when a marker-backed application is no longer active', async () => {
@@ -496,28 +518,24 @@ it.each(['after generation', 'during generation', 'with a recorded measurement']
   }
   await waitFor(() => expect(screen.getByPlaceholderText('Linear ft').value).toBe(measured ? '100' : '240'));
   await waitFor(() => expect(notes.value).toBe(measured ? report : originalNotes));
-  if (!measured) expect(screen.getByText(/the draft\s+was cleared/)).toBeTruthy();
+  if (!measured) expect(screen.getByText(/The draft\s+was cleared/)).toBeTruthy();
 }, 15000);
 
-it('prefills the engine mix and submits findings and inspection actions once, with edited quantities', async () => {
+it('prefills the engine mix and submits inspection actions once, with no finding box, with edited quantities', async () => {
   mount();
   await waitFor(() => expect(screen.getByPlaceholderText('Total').value).toBe('15'));
   expect(screen.getByPlaceholderText('Sq ft').value).toBe('5000');
   expect(screen.queryByText('Add lawn length photo')).toBeNull();
   fireEvent.change(screen.getByPlaceholderText('Sq ft'), { target: { value: '4000' } });
   expect(screen.getByPlaceholderText('Total').value).toBe('12');
-  const statement = 'Leaf spotting consistent with gray leaf spot was observed.';
-  fireEvent.change(screen.getByLabelText('Finding', { exact: true }), { target: { value: statement } });
-  fireEvent.change(screen.getByLabelText('Location', { exact: true }), { target: { value: 'Back yard' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Add finding to report' }));
+  expect(screen.queryByText('Add an issue or improvement')).toBeNull();
   fireEvent.change(screen.getByText('Add protocol action...').parentElement, { target: { value: 'lawn-field-3' } });
   fireEvent.click(screen.getByRole('button', { name: /complete & send recap/i }));
   await waitFor(() => expect(submit).toHaveBeenCalledOnce());
   const body = submit.mock.calls[0][1];
   expect(body.products).toHaveLength(1);
   expect(body.products[0]).toMatchObject({ productId: 'test-k', rate: 3, totalAmount: 12, areaValue: '4000', applicationArea: 'Front yard, Back yard, Side yards' });
-  expect(body.observations).toEqual([`${statement} Location: Back yard.`]);
-  expect(body.structuredObservations).toEqual(body.observations);
+  expect(body.observations).toEqual([]);
   expect(body.protocolActionsCompleted).toEqual(['Tested irrigation coverage']);
   expect(body).not.toHaveProperty('gaugePhoto');
 });
@@ -529,7 +547,6 @@ it('keeps the existing defaults when the server flag is disabled, even with a qu
   mount();
   await screen.findByText('Photos confirmed');
   expect(screen.queryByPlaceholderText('Total')).toBeNull();
-  expect(screen.queryByRole('group', { name: 'Lawn findings' })).toBeNull();
 });
 
 it('preserves an intentionally empty product list restored before the plan arrives', async () => {
@@ -574,7 +591,7 @@ it('prunes an out-of-line tip restored after the current lawn library has loaded
     selectedTipIds: ['moisture_ac_drip', 'lawn_water_morning'], areasServiced: ['Front yard'],
   }));
   mount();
-  await waitFor(() => { const box = screen.getByLabelText('Search tips'); if (box.placeholder) throw new Error('tips still loading'); return box; });
+  await waitFor(() => { const box = screen.getByLabelText('Search tips'); if (/loading/i.test(box.placeholder)) throw new Error('tips still loading'); return box; });
   fireEvent.click(await screen.findByRole('button', { name: 'Restore', exact: true }));
   await screen.findByText('Photos confirmed');
   fireEvent.click(screen.getByRole('button', { name: /complete & send recap/i }));
@@ -632,7 +649,7 @@ it.each([
     selectedProtocolActionLabels: ['Earlier palm fertilizer'],
   });
   await restoreAndSubmit(visit, 'May palm fertilizer');
-  expect(screen.getByText(/the draft\s+was cleared/)).toBeTruthy();
+  expect(screen.getByText(/The draft\s+was cleared/)).toBeTruthy();
   expect(screen.queryByText(/Earlier palm fertilizer/)).toBeNull();
   const body = await submittedBody();
   expect(body.protocolActionsCompleted).toEqual([]);
@@ -673,7 +690,7 @@ it('a tree & shrub draft restored before its list arrives is reconciled once the
   render(<CompletionPanel service={visit} products={[]} onClose={() => {}} onSubmit={submit} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Restore', exact: true }));
   releaseList();
-  await screen.findByText(/the draft\s+was cleared/);
+  await screen.findByText(/The draft\s+was cleared/);
   const body = await submittedBody();
   expect(body.protocolActionsCompleted).toEqual([]);
   expect(body.technicianNotes).toBe('Checked the side-yard palms.');
@@ -690,7 +707,7 @@ it('a palm injection action its "Any" list doesn\'t offer is kept with its repor
   releaseList();
   await screen.findByRole('option', { name: /Injected palm trunk/ });
   const body = await submittedBody();
-  expect(screen.queryByText(/the draft\s+was cleared/)).toBeNull();
+  expect(screen.queryByText(/The draft\s+was cleared/)).toBeNull();
   expect(body.protocolActionsCompleted).toEqual(['Checked trunk ports']);
   expect(body.technicianNotes).toBe(report);
 });
@@ -814,22 +831,6 @@ it('clearing the visit area clears calculated quantities and never restores the 
   fireEvent.change(screen.getByLabelText('Area for this visit (sq ft)'), { target: { value: '' } });
   await waitFor(() => expect(totals().map(input => input.value)).toEqual(['', '']));
   expect(screen.getAllByPlaceholderText('Sq ft').map(input => input.value)).toEqual(['', '']);
-});
-
-it('a partial visit inherits the remaining zones and clears unmeasured whole-lawn area', async () => {
-  enableDefaults();
-  mount();
-  await waitFor(() => expect(totals()).toHaveLength(2));
-  const areas = document.getElementById('cp-areas-treated-desktop');
-  fireEvent.click(areas);
-  fireEvent.click(within(areas.parentElement).getByRole('button', { name: 'Back yard', exact: true }));
-  await waitFor(() => expect(totals().map(input => input.value)).toEqual(['', '']));
-  expect(screen.getByLabelText('Area for this visit (sq ft)').value).toBe('');
-  fireEvent.change(screen.getByLabelText('Area for this visit (sq ft)'), { target: { value: '2000' } });
-  await waitFor(() => expect(totals().map(input => input.value)).toEqual(['6', '4']));
-  fireEvent.click(screen.getByRole('button', { name: /complete & send recap/i }));
-  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
-  expect(submit.mock.calls[0][1].products.map(row => row.applicationArea)).toEqual(['Front yard, Side yards', 'Front yard, Side yards']);
 });
 
 it('changing visits drops the first visit’s manual quantities and removed defaults', async () => {
@@ -1575,6 +1576,16 @@ it('with the appointment plan in use, the plan\'s bermuda warnings show beside t
   expect(fetch.mock.calls.some(([url]) => /completion-actions/.test(url))).toBe(false);
 });
 
+// The visit's own lawn comes with its default products; never from the older text on the customer.
+it.each([['bahia', 'St. Augustine', 1], ['st_augustine', 'Bahia', 0]])('with the appointment plan in use, a lawn recorded as %s (customer text %s) says so beside Celsius: %s', async (grassType, lawnType, times) => {
+  enableDefaults();
+  catalog = [{ ...products[0], name: 'Celsius WG', category: 'herbicide' }, secondProduct];
+  visitGrass = grassType;
+  render(<CompletionPanel service={{ ...service, lawnType }} products={catalog} onClose={() => {}} onSubmit={submit} />);
+  await waitFor(() => expect(totals()).toHaveLength(2));
+  expect(screen.queryAllByText('Not on Bahia. Use Three-Way for broadleaf weeds, Certainty for sedge.')).toHaveLength(times);
+});
+
 it('no warnings, no warning lines beside the Additional work selector', async () => {
   completionActions = {
     programKey: 'lawn', visit: { visit: 6, month: 'Jun' },
@@ -2136,26 +2147,6 @@ it('changing visits after a governed draft was restored under a plan outage drop
   expect(fetch.mock.calls.filter(([url, options]) => url.includes('treatment-plans/second-visit') && options?.body)
     .map(([, options]) => JSON.parse(options.body).lawnSqft)).toEqual([]);
 });
-
-it('changing visits after a partial-zone edit gives the next visit its own full zones, saved area and defaults', async () => {
-  enableDefaults();
-  const view = mount();
-  await waitFor(() => expect(totals().map(input => input.value)).toEqual(['15', '10']));
-  const areas = document.getElementById('cp-areas-treated-desktop');
-  fireEvent.click(areas);
-  fireEvent.click(within(areas.parentElement).getByRole('button', { name: 'Back yard', exact: true }));
-  await waitFor(() => expect(totals().map(input => input.value)).toEqual(['', '']));
-  expect(screen.getByLabelText('Area for this visit (sq ft)').value).toBe('');
-  view.rerender(<CompletionPanel service={{ ...service, id: 'second-visit' }} products={catalog} onClose={() => {}} onSubmit={submit} />);
-  // The first visit's zone subset must not seed the second visit or clear its
-  // saved lawn area (Codex r10 P1).
-  await waitFor(() => expect(totals().map(input => input.value)).toEqual(['15', '10']));
-  expect(screen.getByLabelText('Area for this visit (sq ft)').value).toBe('5000');
-  fireEvent.click(screen.getByRole('button', { name: /complete & send recap/i }));
-  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
-  expect(submit.mock.calls[0][1].products.map(row => row.applicationArea)).toEqual(['Front yard, Back yard, Side yards', 'Front yard, Back yard, Side yards']);
-});
-
 
 it.each([
   ['reviewed', { sqft: 4200, source: 'field', reviewedAt: '2026-09-27' }],

@@ -291,26 +291,26 @@ describe('buildServiceCadenceCombos — full combination ladder', () => {
     expect(buildServiceCadenceCombos(pestOnly, {}, {})).toBeNull();
   });
 
-  test('returns null for a no-pest bundle (combos require a pest axis for billing cadence)', () => {
-    // Lawn + tree, no pest. Per-service combos must NOT be emitted — otherwise a
-    // placeholder pest cadence would mis-resolve billing to quarterly/per-app
-    // instead of the services' own monthly billing (Codex P1).
-    const lawnTree = {
+  // Owner 2026-12-30: "All the 9 and 12 should show". No combination names a pest cadence, so billing
+  // never inherits a placeholder one.
+  test('without pest, every service with more than one visit count varies', () => {
+    const lawnMosquito = {
       pestTiers: [],
       services: [
         { name: 'Lawn Care', service: 'lawn_care', mo: 66.75, visitsPerYear: 9 },
-        { name: 'Tree & Shrub', service: 'tree_shrub', mo: 40, visitsPerYear: 6 },
+        { name: 'Mosquito', service: 'mosquito', mo: 60, visitsPerYear: 12 },
       ],
       discount: 0.10,
     };
-    const rs = {
-      lawn: LAWN_RESULT_STATS.lawn,
-      ts: [
-        { name: 'Light', v: 4, mo: 30, ann: 360, pa: 90 },
-        { name: 'Standard', v: 6, mo: 40, ann: 480, pa: 80 },
-      ],
-    };
-    expect(buildServiceCadenceCombos(lawnTree, {}, rs)).toBeNull();
+    const mq = [{ tier: 'seasonal9', v: 9, mo: 50, ann: 600, pa: 66.67 }, { tier: 'monthly12', v: 12, mo: 60, ann: 720, pa: 60 }];
+    const selections = buildServiceCadenceCombos(lawnMosquito, {}, { ...LAWN_RESULT_STATS, mq }).map((combo) => combo.selection);
+    expect(selections).toEqual([
+      { lawn_care: 'enhanced', mosquito: 'seasonal9' }, { lawn_care: 'enhanced', mosquito: 'monthly12' },
+      { lawn_care: 'premium', mosquito: 'seasonal9' }, { lawn_care: 'premium', mosquito: 'monthly12' },
+    ]);
+    // One service, or nothing to choose: no combinations.
+    expect(buildServiceCadenceCombos({ ...lawnMosquito, services: [lawnMosquito.services[0]] }, {}, LAWN_RESULT_STATS)).toBeNull();
+    expect(buildServiceCadenceCombos(lawnMosquito, {}, { mq: [mq[1]] })).toBeNull();
   });
 });
 

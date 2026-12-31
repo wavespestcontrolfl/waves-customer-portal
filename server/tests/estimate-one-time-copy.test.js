@@ -105,6 +105,23 @@ describe('oneTimeCopyKeyFor', () => {
   });
 });
 
+describe('the one cockroach treatment (owner 2026-12-27)', () => {
+  const treatment = { service: 'pest_initial_roach', name: 'Cockroach Treatment Service', amount: 350, pricingModel: 'cockroach_flat', treatments: 2 };
+  test('describes two visits for either roach, and promises no gel bait or monitors, which are optional', () => {
+    const copy = resolveOneTimeServiceCopy(treatment);
+    expect(copy.key).toBe('cockroach_treatment');
+    expect(copy.outcome).toMatch(/Two targeted visits for German roaches and the larger native ones/);
+    expect(copy.includes.join(' ')).toMatch(/Visit 2 about 14 days later/);
+    expect(JSON.stringify([copy, oneTimeOnlyIntelligenceCopy([treatment])])).not.toMatch(/bait|monitor|\{visits\}/i);
+  });
+  test('makes no guarantee claim where the estimate allows none', () => {
+    expect(JSON.stringify(resolveOneTimeServiceCopy(treatment, { guaranteeScope: 'none' }))).not.toMatch(/guarantee/i);
+  });
+  test("a pest plan's first-visit fee and a quote sold by home size keep their own text", () => {
+    for (const row of [{ ...treatment, pricingModel: undefined }, { ...treatment, amount: 139, pricingModel: undefined, treatments: 1 }]) expect(oneTimeCopyKeyFor(row)).toBeNull();
+  });
+});
+
 describe('resolveOneTimeServiceCopy', () => {
   test('German roach copy adapts its outcome and follow-up bullet to the severity tier visit count', () => {
     const two = resolveOneTimeServiceCopy(roach2);
@@ -267,10 +284,14 @@ describe('resolveOneTimeServiceCopy', () => {
 
   test('exclusion: vent screening is promised only when priced (flag, or the legacy "+screening" detail via the normalizer)', () => {
     const screened = resolveOneTimeServiceCopy({ service: 'exclusion_v2', label: 'Full Rodent Exclusion', includesScreening: true });
-    expect(screened.includes).toContain('Vent screening on dryer, attic, gable, and soffit vents');
+    expect(screened.includes).toContain('Vent screening on attic, gable, and soffit vents');
     const bare = resolveOneTimeServiceCopy({ service: 'exclusion_v2', label: 'Full Rodent Exclusion', includesScreening: false });
-    expect(bare.includes).not.toContain('Vent screening on dryer, attic, gable, and soffit vents');
-    expect(resolveOneTimeServiceCopy({ service: 'rodent_exclusion', label: 'Rodent Exclusion' }).includes).not.toContain('Vent screening on dryer, attic, gable, and soffit vents');
+    expect(bare.includes).not.toContain('Vent screening on attic, gable, and soffit vents');
+    expect(resolveOneTimeServiceCopy({ service: 'rodent_exclusion', label: 'Rodent Exclusion' }).includes).not.toContain('Vent screening on attic, gable, and soffit vents');
+  });
+
+  test('no quote promises a screen on a dryer vent: mesh there catches lint (owner 2026-12-30)', () => {
+    expect(JSON.stringify(require('../services/estimate-one-time-copy.json'))).not.toMatch(/dryer/i);
   });
 
   test('sanitation never promises insulation replacement; termite bait spacing is system-neutral', () => {

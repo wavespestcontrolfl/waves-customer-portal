@@ -108,7 +108,8 @@ describe('CompletionPanel dialog shell', () => {
   it('moves the modal focus boundary to the completion result', async () => {
     const onClose = vi.fn();
     const onSubmit = vi.fn().mockResolvedValue({
-      completionAdvisories: ['Synthetic follow-up advisory'],
+      completionAdvisories: ['Synthetic product warning'],
+      followupSuggestion: { required: true },
     });
     await renderPanel({ onClose, onSubmit });
 
@@ -118,6 +119,7 @@ describe('CompletionPanel dialog shell', () => {
 
     const result = await screen.findByRole('dialog', { name: 'Completion result' });
     expect(document.activeElement).toBe(result);
+    expect(screen.queryByText('Synthetic product warning')).toBeNull();
     expect(onSubmit).toHaveBeenCalledTimes(1);
 
     notes().focus();
@@ -161,11 +163,11 @@ describe('CompletionPanel dialog shell', () => {
     launcher.focus();
     fireEvent.click(launcher);
 
-    const mapper = await screen.findByRole('dialog', { name: 'Treatment Zone' });
+    const mapper = await screen.findByRole('dialog', { name: 'Treatment zone' });
     expect(document.activeElement).toBe(mapper);
     fireEvent.keyDown(document, { key: 'Escape' });
 
-    expect(screen.queryByRole('dialog', { name: 'Treatment Zone' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Treatment zone' })).toBeNull();
     expect(screen.getByRole('dialog', { name: /Complete Service/i })).toBeTruthy();
     expect(notes().value).toBe('Draft survives the mapper');
     expect(document.activeElement).toBe(launcher);

@@ -11,7 +11,7 @@
 
 Waves has **one technician today: Adam (the owner)**. Adam covers every service line in every served ZIP.
 
-The second technician starts January 4, 2027, rides along with Adam for two weeks, and runs his own route from January 18. From then **he takes all visits, for every service, in every served ZIP, and Adam takes the overflow**. This replaces the November split by service line.
+The second technician starts January 18, 2027, rides along with Adam for two weeks, and runs his own route from February 1. From then **he takes all visits, for every service, in every served ZIP, and Adam takes the overflow**. This replaces the November split by service line.
 - **Overflow:** visits past the second tech's 12-stop day, and visits on his days off.
 - **License or training first:** WDO inspections need the license category, and Arborjet injection needs its training.
 - **Days:** the second tech works Mon–Thu. Adam's planned normal schedule is Wed–Sun, and he is available Mon–Sun for overfill (owner 2026-11-28).

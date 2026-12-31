@@ -54,25 +54,25 @@ it('ignores an obsolete failure after a newer search succeeds', async () => {
 it('disables bulk Apply when a refresh fails, then recovers on retry', async () => {
   const view = render(<ScheduleListView />);
   await screen.findByText('Synthetic Alpha');
-  fireEvent.click(screen.getAllByRole('checkbox')[1]);
+  fireEvent.click(screen.getAllByRole('switch')[1]);
   fireEvent.change(screen.getByDisplayValue('Choose action…'), { target: { value: 'cancel' } });
   load.mockResolvedValueOnce(failure);
   view.rerender(<ScheduleListView refreshKey={1} />);
   await screen.findByRole('alert');
-  expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Cancel visits' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await screen.findByText('Synthetic Alpha');
-  expect(screen.getByRole('button', { name: 'Apply' })).not.toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Cancel visits' })).not.toBeDisabled();
 });
 
 it('still drops a saved row whose selection metadata cannot be verified', async () => {
   const view = render(<ScheduleListView />);
   await screen.findByText('Synthetic Alpha');
-  fireEvent.click(screen.getAllByRole('checkbox')[1]);
+  fireEvent.click(screen.getAllByRole('switch')[1]);
   load.mockResolvedValueOnce(failure);
   view.rerender(<ScheduleListView refreshKey={1} lastSave={{ id: row.id }} />);
   await screen.findByRole('alert');
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await screen.findByText('Synthetic Alpha');
-  expect(screen.getAllByRole('checkbox')[1]).not.toBeChecked();
+  expect(screen.getAllByRole('switch')[1]).not.toBeChecked();
 });

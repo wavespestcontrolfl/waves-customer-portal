@@ -110,10 +110,15 @@ function refusedPlanFigures(p) {
   return bits.length ? ` (${bits.join(', ')})` : '';
 }
 
+const REFUSED_PLAN_WHAT = { packed: 'tighter schedule', same_home_joined: 'plan to put same-home visits back to back' };
+const refusedPlanWhat = (p) => REFUSED_PLAN_WHAT[p.reason] || 'shorter route';
+
 function buildRefusedPlanIssues(dayReplan, formatReason) {
   return (dayReplan?.refusedPlans || []).map((p) => ({
+    type: 'plan_not_saved',
+    date: fmtDate(p.service_date),
     severity: 'medium',
-    text: `${fmtShortDate(p.service_date)}: a ${p.reason === 'packed' ? 'tighter schedule' : 'shorter route'} was found but not saved${refusedPlanFigures(p)}. Reason: ${formatReason(p.apply_reason)}.`,
+    text: `${fmtShortDate(p.service_date)}: a ${refusedPlanWhat(p)} was found but not saved${refusedPlanFigures(p)}. Reason: ${formatReason(p.apply_reason)}.`,
   }));
 }
 
@@ -121,8 +126,11 @@ function buildRefusedPlanIssues(dayReplan, formatReason) {
 function formatRefusedPlanTag(dayReplan) {
   const refused = dayReplan?.refusedPlans || [];
   if (!refused.length) return '';
-  const what = refused.every((p) => p.reason === 'packed') ? 'tighter schedule' : 'shorter route';
-  return `, ${refused.length} ${what}${refused.length === 1 ? '' : 's'} not saved`;
+  const kinds = new Set(refused.map((p) => p.reason));
+  const plural = refused.length === 1 ? '' : 's';
+  if (kinds.size === 1 && kinds.has('same_home_joined')) return `, ${refused.length} same-home plan${plural} not saved`;
+  const what = kinds.size === 1 && kinds.has('packed') ? 'tighter schedule' : 'shorter route';
+  return `, ${refused.length} ${what}${plural} not saved`;
 }
 
 const timeMs = (val) => (val == null ? NaN : new Date(val).getTime());
@@ -190,7 +198,7 @@ function buildUnplannableDayIssues(dayReplan, todayEt) {
     const msg = p.reason === 'search_budget_exceeded'
       ? `Overnight route re-plan hit its search cap on ${fmtShortDate(dateStr)} (${stops} stops${driveTag}) — review route order.`
       : `Overnight route re-plan found no feasible order on ${fmtShortDate(dateStr)} (${stops} stops${driveTag}) — check fixed windows or day load.`;
-    return { severity, text: msg };
+    return { type: 'day_not_plannable', date: dateStr, severity, text: msg };
   });
 }
 
@@ -207,6 +215,8 @@ function buildDoubleMoveIssues(moves = [], dayReplan = null, customerLabelFn = n
     if (!id || seen.has(id) || !replanIds.has(id)) continue;
     seen.add(id);
     out.push({
+      type: 'double_move',
+      date: moveDateOf(m),
       severity: 'medium',
       text: `Same-night double-move: ${labelOf(m)} (${moveDateOf(m)}) was moved by both auto-dispatch and overnight route re-plan.`,
     });
@@ -257,9 +267,10 @@ function toUnsureEntry(row, saved, idx) {
   const why = pr.why || row.reason_description || 'record incomplete';
   const entryId = pr.entry_id || null;
   const question = pr.question ? String(pr.question).trim() : null;
+  const reason = String(pr.reason || '').trim().replace(/\.$/, '');
   const svcKey = strId(row.scheduled_service_id) || `idx:${idx}`;
   return {
-    row, why, rowWhy: why, evidence, fullEvidence, entryId, question,
+    row, why, rowWhy: why, evidence, fullEvidence, entryId, question, reason,
     causeKey: unsureCauseKey(why, fullEvidence, entryId),
     bestSave: saved,
     cust: strId(row.customer_id),
@@ -292,7 +303,7 @@ function mergeEntryInto(target, incoming) {
   const keepTargetCause = whyRank(target.why) > whyRank(incoming.why);
   const causeFields = {
     why: incoming.why, evidence: incoming.evidence, fullEvidence: incoming.fullEvidence,
-    entryId: incoming.entryId, question: incoming.question, causeKey: incoming.causeKey,
+    entryId: incoming.entryId, question: incoming.question, reason: incoming.reason, causeKey: incoming.causeKey,
   };
   if (incomingBeatsTarget(target, incoming)) {
     Object.assign(target, {
@@ -333,14 +344,16 @@ function findUniqueReciprocalPartner(entry, byDir, consumed) {
   return partner;
 }
 
-function formatUnsureGroupIssue({ row, why, evidence, entryId, bestSave, seenIds }, labelOf) {
+function formatUnsureGroupIssue({ row, why, evidence, entryId, reason, bestSave, seenIds }, labelOf) {
   const extraCount = Math.max(0, (seenIds?.size || 1) - 1);
   const saveTag = bestSave > 0 ? `, ~${Math.round(bestSave)} min` : '';
   const extraTag = extraCount > 0 ? ` (+${extraCount} paired ${extraCount === 1 ? 'visit' : 'visits'})` : '';
   const detail = evidence ? `${why} (${evidence})` : (entryId ? `${why} (entry ${entryId})` : why);
   return {
+    type: 'proofreader_unsure',
+    date: fmtDate(row.old_scheduled_date),
     severity: 'low',
-    text: `Proofreader held (unsure) ${labelOf(row)} (${fmtDate(row.old_scheduled_date)}${saveTag})${extraTag}: ${detail}.`,
+    text: `Proofreader held (unsure) ${labelOf(row)} (${fmtDate(row.old_scheduled_date)}${saveTag})${extraTag}: ${detail}${reason ? `. ${reason}` : ''}.`,
   };
 }
 
@@ -538,6 +551,8 @@ function splitUnnumberedLate(dayStops, late, projectLate) {
 
 function buildUnnumberedStopIssues(projectedLateDays = [], formatTime = String) {
   return (projectedLateDays || []).flatMap((d) => (d.unnumberedStops || []).map((s) => ({
+    type: 'stop_without_route_number',
+    date: fmtDate(d.date),
     severity: 'medium',
     text: `${fmtShortDate(d.date)} (${String(d.tech).split(' ')[0]}): the ${formatTime(s.windowStart)} stop for ${s.customer}${s.city ? ` (${s.city})` : ''} has no place in the route order, so some lists show it last.`,
   })));
@@ -593,9 +608,10 @@ function formatProjectedLateLine(projectedLateDays = []) {
 }
 
 module.exports = {
+  fmtDate,
   fmtShortDate, formatPackGainTag, extractUnplannablePlans, extractHighWasteDays,
   buildUnplannableDayIssues, buildDoubleMoveIssues, buildUnsureHoldIssues,
   summarizePhysicalGpsRows, loadYesterdayGpsSummary, formatGpsRealityLine, formatHighWasteLines,
   computeProjectedLateDays, formatProjectedLateLine, buildUnnumberedStopIssues,
-  extractRefusedPlans, buildRefusedPlanIssues, formatRefusedPlanTag, splitRepackMoves,
+  newestPlanByTechDate, extractRefusedPlans, buildRefusedPlanIssues, formatRefusedPlanTag, splitRepackMoves,
 };

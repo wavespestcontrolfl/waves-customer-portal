@@ -42,13 +42,9 @@ for new data**.
   has reached.
   The day holds while the backlog is under the run's `maxRows` guard (2000);
   a capped run logs a warning and the remainder waits for the next tick.
-  Rows the sweep creates carry `source = 'backfill'`, so with
-  `GATE_PROPERTY_ENRICH_BACKFILL` on they enter the nightly paid enrichment
-  candidate set (`fetchBackfillCandidates`, `call-property-lookup.js`) —
-  bounded by `PROPERTY_BACKFILL_BATCH` (default 20/night) and the 14-day
-  attempt cooldown, so it reorders that spend rather than adding to it; with
-  the gate off (call-recovery mode) candidates are fenced to call-pipeline
-  provenance and these rows are untouched.
+  Rows the sweep creates carry `source = 'backfill'`. No paid lookup runs for
+  them: the nightly property recovery (`fetchBackfillCandidates`,
+  `call-property-lookup.js`) takes call-created rows only.
 
 Service: `server/services/customer-properties.js` (pure helpers `normStreet` /
 `normalizeOccupancy` / `isNewAddress` are unit-tested in

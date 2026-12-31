@@ -49,7 +49,7 @@ async function openTermite() {
   localStorage.setItem("waves_admin_user", JSON.stringify({ role }));
   const { container } = render(<MemoryRouter><EstimateToolViewV2 initialAddress="123 Main St, Bradenton, FL 34211" /></MemoryRouter>);
   const box = await waitFor(() => {
-    const el = [...container.querySelectorAll('input[type="checkbox"]')].find((i) => /Termite Bait/i.test(i.closest("label")?.textContent || ""));
+    const el = [...container.querySelectorAll('[role="switch"]')].find((i) => /Termite Bait/i.test(i.closest("label")?.textContent || ""));
     if (!el) throw new Error("termite checkbox not rendered");
     return el;
   });
@@ -114,5 +114,18 @@ describe("Station setup on a yearly termite quote", () => {
     role = "technician";
     const container = await openTermite();
     expect(control(container, SETUP)).toBeNull();
+  });
+});
+
+describe("The length line under Perimeter LF Override", () => {
+  it("shows the estimated length and goes away once staff type one", async () => {
+    const container = await openTermite();
+    const override = control(container, "estimate-termitePerimeterLF");
+    fireEvent.change(control(container, "estimate-termiteFootprintSqFt"), { target: { value: "1677" } });
+    fireEvent.change(control(container, "estimate-termiteBaitComplexity"), { target: { value: "standard" } });
+    expect(screen.getByText("Using about 205 ft, estimated from footprint")).toBeInTheDocument();
+    expect(override).toHaveValue(null);
+    fireEvent.change(override, { target: { value: "220" } });
+    expect(screen.queryByText(/estimated from footprint/)).toBeNull();
   });
 });

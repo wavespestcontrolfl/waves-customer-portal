@@ -15,7 +15,113 @@
       "Bash(git show:*)",
       "Bash(git branch --show-current)",
       "Bash(git fetch origin)",
-      "Bash(git fetch origin main)"
+      "Bash(git fetch origin main)",
+      "Bash(npm run check:ib-coverage)",
+      "Bash(npm run check:technician-routes)",
+      "Bash(npm run check:changed-complexity)",
+      "Bash(npm run verify:affiliate-registry)",
+      "Bash(npm run gates:index)",
+      "Bash(npm run worktree:status)",
+      "Bash(node scripts/ask-first.js:*)",
+      "Bash(node scripts/live-check.js:*)",
+      "Bash(npx vitest run:*)",
+      "Bash(npx eslint:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git rev-parse:*)",
+      "Bash(git merge-base:*)",
+      "Bash(git ls-files:*)",
+      "Bash(git blame:*)",
+      "Bash(git worktree list)",
+      "WebSearch",
+      "mcp__claude-code-remote__get_environment",
+      "mcp__claude-code-remote__list_environments",
+      "mcp__claude-code-remote__get_session",
+      "mcp__claude-code-remote__list_sessions",
+      "mcp__claude-code-remote__list_repos",
+      "mcp__claude-code-remote__list_triggers",
+      "mcp__claude-code-remote__get_trigger",
+      "mcp__claude-code-remote__list_computer_folders",
+      "mcp__claude-code-remote__read_documentation"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-fresh-check.js\" start",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-fresh-check.js\" push",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*__create_session",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-brief-check.js\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*__(send_later|create_trigger)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-check-saved.js\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-fresh-check.js\" tick",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-finish-check.js\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-mistake-reminder.js\"",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

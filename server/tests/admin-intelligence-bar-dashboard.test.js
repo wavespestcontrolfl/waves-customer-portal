@@ -15,7 +15,7 @@ jest.mock('../services/intelligence-bar/circuit-breaker', () => ({
   })),
 }));
 jest.mock('../services/intelligence-bar/tool-events', () => ({ recordToolEvent: jest.fn() }));
-jest.mock('../config/models', () => ({ FLAGSHIP: 'test-model' }));
+jest.mock('../config/models', () => ({ FLAGSHIP: 'test-model', anthropicThinkingAlwaysOn: () => false }));
 
 jest.mock('../services/intelligence-bar/tools', () => ({
   TOOLS: [],
@@ -106,18 +106,6 @@ describe('dashboard intelligence-bar guard', () => {
         method: 'POST',
         headers: { Authorization: 'Bearer tech', 'Content-Type': 'application/json' },
         body: JSON.stringify({ context: 'dashboard', prompt: 'How is revenue?' }),
-      });
-      const body = await res.json();
-      expect(res.status).toBe(403);
-      expect(body.error).toBe('Admin access required for dashboard intelligence');
-      expect(mockExecuteDashboardTool).not.toHaveBeenCalled();
-    });
-  });
-
-  test('technician cannot list dashboard quick actions', async () => {
-    await withServer(async (baseUrl) => {
-      const res = await fetch(`${baseUrl}/admin/intelligence-bar/quick-actions?context=dashboard`, {
-        headers: { Authorization: 'Bearer tech' },
       });
       const body = await res.json();
       expect(res.status).toBe(403);

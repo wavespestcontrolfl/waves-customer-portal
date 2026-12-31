@@ -29,7 +29,7 @@ const {
   findScheduledOverlaps, verifyDbSharedOverlapCandidates,
   exceedsSharedDuration, toSharedOverlapStop, dedupeOverlaps,
 } = require('./nightly-audit-overlaps');
-const { dayReplanMode } = require('../../config/feature-gates');
+const { dayReplanMode, dayReplanJoinSameHomeLive } = require('../../config/feature-gates');
 const {
   formatPackGainTag,
   extractUnplannablePlans,
@@ -48,6 +48,13 @@ const {
   formatRefusedPlanTag,
   splitRepackMoves,
 } = require('./nightly-audit-phase1');
+const { summarizeJoins, formatJoinLine, splitJoinNote, buildJoinFailureIssues } = require('./same-home-audit');
+const { loadSharedHours, loadSplitDays, buildSharedHourIssues, pairsTextSection, pairsHtmlSection } = require('./schedule-pairs-audit');
+const { loadSkipReasons, formatSkipLine, logSkipReasons } = require('./skip-reasons-audit');
+const { loadStayReasons, formatStayLine, logStayReasons, runPlannerPreview, formatPlannerLine } = require('./stay-reasons-audit');
+const { loadMovePayoff, formatPayoffLine, logMovePayoff } = require('./move-payoff-audit');
+const { pickLines, picksTextSection, picksHtmlSection } = require('./planner-picks');
+const { runPickerCheck, formatPickerLines, logPickerCheck } = require('./picker-audit');
 const {
   detectProtectedMoves,
   buildProtectedMoveIssues,
@@ -239,7 +246,7 @@ async function stampSentToday(conn, nowDate) {
   }
 }
 
-const REPLAN_REASON_LABELS = { overlap_cleared: 'Fixed a double-booking', accepted: 'Shorter route', packed: 'Tighter schedule' };
+const REPLAN_REASON_LABELS = { overlap_cleared: 'Fixed a double-booking', accepted: 'Shorter route', packed: 'Tighter schedule', same_home_joined: 'Same-home visits put back to back' };
 const UNAPPLIED_REASON_LABELS = {
   changed_since_plan: 'schedule changed before save — not applied',
   slot_taken: 'target time was taken — not applied',
@@ -311,11 +318,12 @@ function tallyPlanImpact(s, plan, idx) {
     if (r < 0) { s.overlapCostDays += 1; s.overlapExtraMin += Math.abs(r); }
     else if (r > 0) { s.overlapSaveDays += 1; s.overlapSavedMin += r; }
     else { s.overlapZeroDays += 1; }
-  } else if (r > 0) { s.savedDates.add(dateKey); s.savedMin += r; }
+  } else if (plan.reason === 'same_home_joined' && r < 0) { s.joinCostDays += 1; s.joinExtraMin += Math.abs(r); }
+  else if (r > 0) { s.savedDates.add(dateKey); s.savedMin += r; }
   else if (r < 0) { s.routeExtraDates.add(dateKey); s.routeExtraMin += Math.abs(r); }
 }
 function summarizeDayReplanImpact(appliedPlans = []) {
-  const s = { savedDates: new Set(), savedMin: 0, routeExtraDates: new Set(), routeExtraMin: 0, overlapCostDays: 0, overlapExtraMin: 0, overlapZeroDays: 0, overlapSaveDays: 0, overlapSavedMin: 0 };
+  const s = { savedDates: new Set(), savedMin: 0, routeExtraDates: new Set(), routeExtraMin: 0, overlapCostDays: 0, overlapExtraMin: 0, overlapZeroDays: 0, overlapSaveDays: 0, overlapSavedMin: 0, joinCostDays: 0, joinExtraMin: 0 };
   appliedPlans.forEach((plan, idx) => tallyPlanImpact(s, plan, idx));
   const savedDays = s.savedDates.size;
   const routeExtraDays = s.routeExtraDates.size;
@@ -324,6 +332,7 @@ function summarizeDayReplanImpact(appliedPlans = []) {
   const lines = [];
   if (savedDays > 0) lines.push(`Saved ~$${$(s.savedMin)} (~${s.savedMin} min estimated) on ${savedDays} ${u(savedDays, 'day', 'days')}.`);
   if (routeExtraDays > 0) lines.push(`Added ~$${$(s.routeExtraMin)} (+${s.routeExtraMin} min estimated) on ${routeExtraDays} ${u(routeExtraDays, 'day', 'days')}.`);
+  if (s.joinCostDays > 0) lines.push(`Spent ~$${$(s.joinExtraMin)} (+${s.joinExtraMin} min estimated) putting same-home visits back to back on ${s.joinCostDays} ${u(s.joinCostDays, 'day', 'days')}.`);
   if (s.overlapCostDays > 0) lines.push(`Spent ~$${$(s.overlapExtraMin)} (+${s.overlapExtraMin} min estimated) fixing ${s.overlapCostDays} ${u(s.overlapCostDays, 'double-booking', 'double-bookings')}.`);
   if (s.overlapZeroDays > 0) lines.push(`Fixed ${s.overlapZeroDays} ${u(s.overlapZeroDays, 'double-booking', 'double-bookings')} with $0 extra drive (+0 min estimated).`);
   if (s.overlapSaveDays > 0) lines.push(`Saved ~$${$(s.overlapSavedMin)} (~${s.overlapSavedMin} min estimated) while fixing ${s.overlapSaveDays} ${u(s.overlapSaveDays, 'double-booking', 'double-bookings')}.`);
@@ -406,6 +415,7 @@ async function loadDayReplanAuditData(conn, dayStart, dayEnd, todayEt, modeOverr
     unappliedOverlapLines: unappliedOverlapPlans.map((p) => formatUnappliedOverlapLine(p, svcById)),
     unplannablePlans, highWasteDays, refusedPlans: extractRefusedPlans(allPlans),
     impact: summarizeDayReplanImpact(appliedPlans),
+    joins: summarizeJoins(allPlans, dayReplanJoinSameHomeLive()),
     protectedMoves,
   };
 }
@@ -505,7 +515,7 @@ async function queryScheduledOverlaps(conn, todayEt, horizonEnd) {
 
 function querySplitSameHouseVisits(conn, todayEt, horizonEnd) {
   return conn.raw(`
-    SELECT a.scheduled_date, t.name AS tech,
+    SELECT a.scheduled_date, a.technician_id, t.name AS tech,
            c.first_name || ' ' || c.last_name AS customer, c.city,
            a.window_start AS start_a, b.window_start AS start_b
     FROM scheduled_services a
@@ -604,6 +614,8 @@ async function loadNightAuditData(conn, nowDate) {
   const runStartById = new Map(runs.map((r) => [String(r.id), r.started_at]));
 
   const { moves, repackMoves, failures, proofreaderHolds, rainBlocks, unexpectedSms, protectedMoves } = await loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart, runStartById, dayEnd);
+  const skipReasons = await loadSkipReasons(conn, run);
+  const stayReasons = await loadStayReasons(conn, run);
   const overlapsRes = await queryScheduledOverlaps(conn, todayEt, horizonEnd);
   const splitVisitsRes = await querySplitSameHouseVisits(conn, todayEt, horizonEnd);
   const dayReplan = await loadDayReplanAuditData(conn, dayStart, dayEnd, todayEt);
@@ -612,6 +624,9 @@ async function loadNightAuditData(conn, nowDate) {
   const projectedLateDays = await computeProjectedLateDays(conn, overlapsRes.scheduledStops || [], todayEt);
   const morningOpsNote = await loadMorningOpsCrossCheck(conn, nowDate);
   const lightDayLines = await loadLightDayLines(conn, { scheduledStops: overlapsRes.scheduledStops || [], runIds, todayEt });
+
+  const sharedHours = await loadSharedHours(conn, overlapsRes.scheduledStops, todayEt);
+  const splitDays = await loadSplitDays(conn, nowDate);
 
   const rawOverlaps = overlapsRes.rows || [];
   const hourStopCounts = buildHourStopCounts(rawOverlaps);
@@ -622,6 +637,8 @@ async function loadNightAuditData(conn, nowDate) {
   return {
     todayEt,
     run,
+    skipReasons,
+    stayReasons,
     moves,
     repackMoves,
     failures,
@@ -637,6 +654,8 @@ async function loadNightAuditData(conn, nowDate) {
     yesterdayGps,
     morningOpsNote,
     lightDayLines,
+    sharedHours,
+    splitDays,
   };
 }
 
@@ -766,13 +785,13 @@ function rainIssueFor(row, kind, defectsByRun) {
     const dest = row.new_scheduled_date ? ` → ${fmtDate(row.new_scheduled_date)}` : '';
     const runDefects = Math.max(defectsByRun.get(rainRunKey(row)) || 0, Number(row._runDefectCount) || 0);
     const severity = (runDefects >= 2 || Number(rt.lead_days) === 3) ? 'high' : 'medium';
-    return { severity, text: `Rain move blocked for ${customerLabel(row)} (wet ${wetDate}${dest}): ${rainBlockReason(row)}.` };
+    return { type: 'rain_move_blocked', date: wetDate, severity, text: `Rain move blocked for ${customerLabel(row)} (wet ${wetDate}${dest}): ${rainBlockReason(row)}.` };
   }
   if (kind === 'last_night_no_dry') {
-    return { severity: 'medium', text: `Wet outdoor stop stayed on ${wetDate} (final automatic rain check) for ${customerLabel(row)}: no dry date inside flex window.` };
+    return { type: 'rain_no_dry_day', date: wetDate, severity: 'medium', text: `Wet outdoor stop stayed on ${wetDate} (final automatic rain check) for ${customerLabel(row)}: no dry date inside flex window.` };
   }
   if (kind === 'capacity') {
-    return { severity: 'medium', text: `Rain move held for ${customerLabel(row)} (wet ${wetDate}): ${rainBlockReason(row)}.` };
+    return { type: 'rain_move_held', date: wetDate, severity: 'medium', text: `Rain move held for ${customerLabel(row)} (wet ${wetDate}): ${rainBlockReason(row)}.` };
   }
   return null;
 }
@@ -812,20 +831,25 @@ function overlapLineText(o, tag = null) {
 }
 
 function runStatusIssues(data) {
-  if (!data.run) return [{ severity: 'high', text: `No auto-dispatch run recorded for ${data.todayEt}.` }];
+  if (!data.run) return [{ type: 'run_missing', date: data.todayEt, severity: 'high', text: `No auto-dispatch run recorded for ${data.todayEt}.` }];
   return data.run.status !== 'completed'
-    ? [{ severity: 'high', text: `Run finished with status "${data.run.status}" (${data.run.total_failed || 0} failed).` }]
+    ? [{ type: 'run_unhealthy', date: data.todayEt, severity: 'high', text: `Run finished with status "${data.run.status}" (${data.run.total_failed || 0} failed).` }]
     : [];
 }
 
 const buildFailureIssues = (failures = []) => failures.map((f) => ({
+  type: 'move_failed',
+  date: fmtDate(f.old_scheduled_date),
   severity: 'high',
   text: `Move failed for ${customerLabel(f)} (${fmtDate(f.old_scheduled_date)} → ${fmtDate(f.new_scheduled_date)}): ${f.error_message || f.reason_description || 'unknown error'}`,
 }));
 
-const buildSplitIssues = (splitVisits = []) => splitVisits.map((sp) => ({
+const buildSplitIssues = (splitVisits = [], joins = null) => splitVisits.map((sp) => ({ sp, join: splitJoinNote(joins, sp) })).map(({ sp, join }) => ({
+  type: 'split_same_home',
+  date: fmtDate(sp.scheduled_date),
   severity: 'medium',
-  text: `Split same-house visits on ${fmtDate(sp.scheduled_date)} (${sp.tech || 'Tech'}): ${sp.customer}${sp.city ? ` (${sp.city})` : ''} at ${fmtTime(sp.start_a)} and ${fmtTime(sp.start_b)} with another stop in between.`,
+  text: `Split same-house visits on ${fmtDate(sp.scheduled_date)} (${sp.tech || 'Tech'}): ${sp.customer}${sp.city ? ` (${sp.city})` : ''} at ${fmtTime(sp.start_a)} and ${fmtTime(sp.start_b)} with another stop in between.${join?.note || ''}`,
+  ...(join ? { why: join.why } : {}),
 }));
 
 const buildUnsureHoldIssues = (holds = []) => buildUnsureHoldIssuesHelper(holds, { customerLabel, driveSavedMinutes });
@@ -843,8 +867,8 @@ function formatDayReplanStatusLine(dayReplan) {
   if (!dayReplan) return null;
   if (dayReplan.status === 'ran') {
     return dayReplan.mode === 'shadow'
-      ? 'Overnight route re-plan: ran (shadow only — no visits moved).'
-      : `Overnight route re-plan: ran${formatRefusedPlanTag(dayReplan)}.`;
+      ? `Overnight route re-plan: ran (shadow only — no visits moved).${formatJoinLine(dayReplan.joins)}`
+      : `Overnight route re-plan: ran${formatRefusedPlanTag(dayReplan)}.${formatJoinLine(dayReplan.joins)}`;
   }
   if (dayReplan.status === 'plans_failed') {
     const n = Number(dayReplan.failedPlanCount || 0);
@@ -864,17 +888,19 @@ function buildDayReplanIssues(dayReplan, todayEt) {
     failed: `Overnight route re-plan failed on ${todayEt}${lockNote}.`,
     did_not_run: `Overnight route re-plan did not run on ${todayEt}.`,
   };
-  return [{ severity: 'high', text: textByStatus[dayReplan.status] || textByStatus.did_not_run }];
+  return [{ type: `replan_${dayReplan.status}`, date: todayEt, severity: 'high', text: textByStatus[dayReplan.status] || textByStatus.did_not_run }];
 }
 
 function buildIssuesList(data) {
   const smsIssues = (data.unexpectedSms || []).map((s) => ({
+    type: 'unexpected_sms',
+    date: data.todayEt,
     severity: 'high',
     text: `Unexpected customer SMS sent during auto-dispatch for ${customerLabel(s)}.`,
   }));
   const overlapIssues = dedupeOverlaps(data.overlaps || [])
     .filter((o) => !isTodayOrLockedOverlap(o, data.todayEt))
-    .map((o) => ({ severity: 'high', text: overlapLineText(o, 'unresolved — needs person') }));
+    .map((o) => ({ type: 'double_booking', date: fmtDate(o.scheduled_date), severity: 'high', text: overlapLineText(o, 'unresolved — needs person') }));
   return [
     ...runStatusIssues(data), ...buildDayReplanIssues(data.dayReplan, data.todayEt),
     ...buildUnplannableDayIssues(data.dayReplan, data.todayEt),
@@ -883,7 +909,7 @@ function buildIssuesList(data) {
     ...buildDoubleMoveIssues([...(data.moves || []), ...(data.repackMoves || [])], data.dayReplan),
     ...buildProtectedMoveIssues(data.protectedMoves),
     ...buildFailureIssues(data.failures), ...smsIssues,
-    ...overlapIssues, ...buildSplitIssues(data.splitVisits), ...buildRainIssues(data.rainBlocks),
+    ...overlapIssues, ...buildSharedHourIssues(data.sharedHours), ...buildSplitIssues(data.splitVisits, data.dayReplan?.joins), ...buildJoinFailureIssues(data.dayReplan?.joins), ...buildRainIssues(data.rainBlocks),
     ...buildUnsureHoldIssues(data.proofreaderHolds),
   ];
 }
@@ -958,16 +984,14 @@ const retimedHtmlSection = (lines) => (lines.length
   : []);
 
 function renderAuditText({
-  summaryLine, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
+  summaryLine, reasonLines, planLines, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
   unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines, retimedLines,
-  showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines, morningOpsNote, lightDayLines,
+  showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines, morningOpsNote, lightDayLines, sharedHours, splitDays, plannerPicks,
 }) {
   const custWord = dayReplanCustomerCount === 1 ? 'customer' : 'customers';
   return [
     summaryLine,
-    ...(dayReplanStatusLine ? [dayReplanStatusLine] : []),
-    ...(gpsRealityLine ? [gpsRealityLine] : []),
-    ...(projectedLateLine ? [projectedLateLine] : []),
+    ...[...reasonLines, dayReplanStatusLine, gpsRealityLine, projectedLateLine, ...planLines].filter(Boolean),
     '',
     `Bugs & Issues (${issueCount}):`,
     ...(issues.length ? issues.map((i) => `- [${i.severity.toUpperCase()}] ${i.text}`) : ['- None found.']),
@@ -984,7 +1008,9 @@ function renderAuditText({
       ...(dayReplanLines.length ? dayReplanLines.map((l) => `- ${l}`) : [`- ${dayReplanEmptyText(dayReplan, dayReplanStatusLine)}`]),
     ] : []),
     ...(highWasteLines.length ? ['', `High-Drive Upcoming Days (${highWasteLines.length}):`, ...highWasteLines.map((l) => `- ${l}`)] : []),
+    ...picksTextSection(plannerPicks),
     ...lightDaysTextSection(lightDayLines),
+    ...pairsTextSection({ sharedHours, splitDays }),
     ...(morningOpsNote ? ['', morningOpsNote] : []),
     '',
     `Dispatch board: ${adminPortalUrl()}/admin/dispatch`,
@@ -992,9 +1018,9 @@ function renderAuditText({
 }
 
 function renderAuditHtml({
-  summaryLine, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
+  summaryLine, reasonLines, planLines, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
   unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines, retimedLines,
-  showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines, morningOpsNote, lightDayLines,
+  showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines, morningOpsNote, lightDayLines, sharedHours, splitDays, plannerPicks,
 }) {
   const issueList = issues.length
     ? `<ul>${issues.map((i) => `<li style="${i.severity === 'high' ? 'color:#b91c1c;font-weight:600;' : ''}">[${esc(i.severity.toUpperCase())}] ${esc(i.text)}</li>`).join('')}</ul>`
@@ -1023,9 +1049,9 @@ function renderAuditHtml({
     : [];
   return [
     `<p><strong>${esc(summaryLine)}</strong></p>`,
+    ...reasonLines.map((line) => `<p>${esc(line)}</p>`),
     ...(dayReplanStatusLine ? [`<p><strong>${esc(dayReplanStatusLine)}</strong></p>`] : []),
-    ...(gpsRealityLine ? [`<p>${esc(gpsRealityLine)}</p>`] : []),
-    ...(projectedLateLine ? [`<p>${esc(projectedLateLine)}</p>`] : []),
+    ...[gpsRealityLine, projectedLateLine, ...planLines].filter(Boolean).map((line) => `<p>${esc(line)}</p>`),
     `<h3>Bugs &amp; Issues (${issueCount})</h3>`,
     issueList,
     ...overlapSection,
@@ -1037,7 +1063,9 @@ function renderAuditHtml({
     ...retimedHtmlSection(retimedLines),
     ...replanSection,
     ...highWasteSection,
+    ...picksHtmlSection(plannerPicks, esc),
     ...lightDaysHtmlSection(lightDayLines, esc),
+    ...pairsHtmlSection({ sharedHours, splitDays }, esc),
     ...(morningOpsNote ? [`<p style="font-size:13px;color:#475569;">${esc(morningOpsNote)}</p>`] : []),
     `<p><a href="${esc(adminPortalUrl())}/admin/dispatch">Open Dispatch Board</a></p>`,
   ].join('\n');
@@ -1071,10 +1099,11 @@ function composeNightlyAuditEmail(data) {
   const highWasteLines = formatHighWasteLines(dayReplan);
   const showDayReplanSection = Boolean(dayReplanLines.length > 0 || (dayReplan && dayReplan.status !== 'off'));
   const sections = {
-    summaryLine, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
+    summaryLine, reasonLines: [formatSkipLine(data), formatStayLine(data)].filter(Boolean), planLines: [...formatPickerLines(data.pickerCheck, { label: customerLabel, day: fmtShortDate, time: fmtTime }), formatPlannerLine(data.planner), formatPayoffLine(data.movePayoff, { label: customerLabel, day: fmtShortDate })], dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
     unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines, retimedLines,
     showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines,
     morningOpsNote: data.morningOpsNote, lightDayLines: data.lightDayLines,
+    sharedHours: data.sharedHours, splitDays: data.splitDays, plannerPicks: pickLines(data.planner, { label: customerLabel, day: fmtShortDate }),
   };
   return {
     subject, text: renderAuditText(sections), html: renderAuditHtml(sections),
@@ -1157,6 +1186,16 @@ async function supersedePriorAuditIssueBells(conn, todayEt, { keepToday = false 
   }
 }
 
+/**
+ * One log line with each issue's type, severity and date (and, for a split pair, why bunching left it), so an audit can be read from the logs. Never the issue's
+ * text: it names the customer.
+ */
+function logIssueTypes({ issues }, todayEt) {
+  if (!issues.length) return;
+  const items = issues.map((i) => ({ type: i.type || 'other', severity: i.severity, date: i.date || null, ...(i.why ? { why: i.why } : {}) }));
+  logger.info(`[auto-dispatch-audit] issues ${todayEt}: ${items.length} ${JSON.stringify(items)}`);
+}
+
 async function deliverAuditEmail({ composed, to, mailer }) {
   if (typeof mailer.isConfigured === 'function' && !mailer.isConfigured()) {
     logger.warn('[auto-dispatch-audit] mailer not configured — skipping email send');
@@ -1211,7 +1250,16 @@ async function runAutoDispatchAuditEmail(opts = {}) {
     return { skipped: 'waiting_for_catchup', todayEt };
   }
 
+  // The night's moves are saved by now, so the picker check and the planner look at the final schedule.
+  data.pickerCheck = await runPickerCheck(conn, nowDate, opts.pickerCheck);
+  data.planner = await runPlannerPreview(nowDate, { run: opts.runPlanner });
+  data.movePayoff = await loadMovePayoff(conn, nowDate, { savedMinutes: driveSavedMinutes });
   const composed = composeNightlyAuditEmail(data);
+  logIssueTypes(composed, todayEt);
+  logSkipReasons(data, todayEt);
+  logStayReasons(data, todayEt);
+  logPickerCheck(data.pickerCheck, todayEt);
+  logMovePayoff(data.movePayoff, todayEt);
 
   if (auditDisabled()) {
     logger.info(`[auto-dispatch-audit] disabled — would send "${composed.subject}"`);

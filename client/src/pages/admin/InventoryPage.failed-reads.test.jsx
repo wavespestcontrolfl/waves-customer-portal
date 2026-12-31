@@ -45,24 +45,24 @@ afterEach(() => {
 });
 
 it.each([
-  ['tab=vendors', '/inventory/vendors', 'vendors', 'Loading vendors...'],
-  ['tab=protocols', '/inventory/service-usage', 'product usage', 'Loading product usage...'],
+  ['tab=vendors', '/inventory/vendors', 'vendors', 'Loading vendors…'],
+  ['tab=protocols', '/inventory/service-usage', 'product usage', 'Loading product usage…'],
   // Same class, follow-up: these three showed a failed read as an empty list.
-  ['tab=registry', '/inventory?limit=500', 'the registry', 'Loading...'],
-  ['tab=approvals', '/inventory/approvals', 'approvals', 'Loading approvals...'],
+  ['tab=registry', '/inventory?limit=500', 'the registry', 'Loading the registry…'],
+  ['tab=approvals', '/inventory/approvals', 'approvals', 'Loading approvals…'],
   // Admin audit 12-19: the last six said "nothing here" after a failed read.
   ['tab=forecast', '/inventory/waveguard-forecast', 'the forecast', 'Building forecast...'],
   ['tab=unit-review', '/inventory/unit-review', 'the unit review', 'Loading unit review...'],
   ['tab=restock', '/inventory/restock-requests?', 'restock requests', 'Loading restock requests...'],
-  ['tab=lawnFacts', '/inventory/lawn-outline-facts', 'lawn product facts', 'Loading lawn product facts...'],
-  ['tab=lawnContent', '/service-outlines/content-modules', 'lawn content', 'Loading lawn content modules...'],
-  ['tab=vendors', '/price-sync/vendors', 'vendors', 'Loading vendors...'],
-  ['tab=mapping', '/price-sync/needs-mapping', 'products to map', 'Loading products to map...'],
-  ['tab=approvals', '/price-sync/review-queue', 'vendor price updates', 'Loading approvals...'],
+  ['tab=lawnFacts', '/inventory/lawn-outline-facts', 'lawn product facts', 'Loading lawn product facts…'],
+  ['tab=lawnContent', '/service-outlines/content-modules', 'lawn content', 'Loading lawn content…'],
+  ['tab=vendors', '/price-sync/vendors', 'vendors', 'Loading vendors…'],
+  ['tab=mapping', '/price-sync/needs-mapping', 'products to map', 'Loading products to map…'],
+  ['tab=approvals', '/price-sync/review-queue', 'vendor price updates', 'Loading approvals…'],
 ])('%s: a failed read shows the error and Retry, not an endless spinner', async (query, endpoint, what, spinner) => {
   failing = [endpoint];
   mount(query);
-  expect(await screen.findByRole('alert')).toHaveTextContent(`Failed to load ${what}: HTTP 503`);
+  expect(await screen.findByRole('alert')).toHaveTextContent(`Failed to load ${what}: The server had a problem. Try again.`);
   expect(screen.queryByText(spinner)).not.toBeInTheDocument();
 
   failing = [];
@@ -76,7 +76,7 @@ it.each([
 it('a failed protocols read does not open the deep-linked add form over an empty list', async () => {
   failing = ['/inventory/service-usage'];
   mount('tab=protocols&serviceLine=pest&add=1');
-  expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load product usage: HTTP 503');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load product usage: The server had a problem. Try again.');
   expect(screen.queryByText(/Add a COGS product/)).not.toBeInTheDocument();
 });
 
@@ -88,7 +88,7 @@ it('a forecast that fails for a new window does not keep the old window\'s count
   mount('tab=forecast');
   expect(await screen.findByText('Visits 41')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '30 days' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load the forecast: HTTP 503');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load the forecast: The server had a problem. Try again.');
   expect(screen.queryByText(/41/)).not.toBeInTheDocument();
 });
 

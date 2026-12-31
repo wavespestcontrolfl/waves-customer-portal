@@ -3,11 +3,13 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { adminFetch } from '../lib/adminFetch';
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const NEWEST = 'newest';
 const PAGE_LOADS_WITHIN_MS = 15 * 1000;
 
 /**
  * A tap on "Your answer is ready." opens ?spoken=<that command> (server glasses-commands.js, tellPhone):
  * show it in Ask Waves, with its card. `show(taskId)`, or `show(null, words)` when there is none to open.
+ * The iPhone's own notification (app 1.16, GlassesCommands.swift) knows no command: it opens ?ask=latest, the newest one.
  * The mark leaves the address first, because the box starts clean whenever the address changes.
  *
  * The box also starts clean when the page behind it has loaded and says what it shows. `epochRef` counts every clean
@@ -34,9 +36,11 @@ export default function useGlassesAnswer(sessionId, epochRef, pageResetsRef, sho
   useEffect(() => {
     const search = new URLSearchParams(location.search);
     const spoken = search.get('spoken');
-    if (UUID.test(spoken)) {
-      wanted.current = spoken;
+    const newest = search.get('ask') === 'latest';
+    if (UUID.test(spoken) || newest) {
+      wanted.current = UUID.test(spoken) ? spoken : NEWEST;
       search.delete('spoken');
+      if (newest) search.delete('ask');
       navigate({ pathname: location.pathname, search: search.toString(), hash: location.hash }, { replace: true });
       return;
     }
@@ -45,7 +49,7 @@ export default function useGlassesAnswer(sessionId, epochRef, pageResetsRef, sho
     wanted.current = null;
     const now = { path: location.pathname, until: Date.now() + PAGE_LOADS_WITHIN_MS, his: his() };
     tap.current = now;
-    adminFetch(`/admin/glasses/last?command=${command}`)
+    adminFetch(`/admin/glasses/last${command === NEWEST ? '' : `?command=${command}`}`)
       .then((response) => (response.ok ? response.json() : {}))
       .catch(() => ({}))
       .then(({ last, running }) => {

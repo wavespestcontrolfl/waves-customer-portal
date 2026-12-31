@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import React, { useEffect, useState } from "react";
 import { Button } from "../ui";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env?.VITE_API_URL || "/api";
 
@@ -10,7 +11,7 @@ async function adminRequest(path, options = {}) {
   if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data?.error || data?.message || `HTTP ${res.status}`);
+  if (!res.ok) throw new Error(requestReason(data?.error || data?.message, res.status, options.method));
   return data;
 }
 
@@ -85,7 +86,7 @@ function PraiseCardItem({ card, onDone }) {
   return (
     <div className="mb-3 rounded-sm border-hairline border-zinc-300 bg-white px-3 py-2.5" data-testid="review-praise-card">
       <div className="mb-1.5 flex items-center justify-between gap-2">
-        <span className="text-ui-caption font-medium uppercase tracking-label text-zinc-900">Happy reply · 1-tap review ask</span>
+        <span className="text-ui-caption font-medium text-zinc-900">Happy reply · 1-tap review ask</span>
         <span className="text-ui-caption text-ink-tertiary">{card.hasActiveCheckinSequence ? "Cancels scheduled ask on send" : "Expires in 48h"}</span>
       </div>
       {card.quote && <div className="mb-2 rounded-sm bg-zinc-50 px-2.5 py-1.5 text-ui-body text-zinc-800">{`"${card.quote}"`}</div>}

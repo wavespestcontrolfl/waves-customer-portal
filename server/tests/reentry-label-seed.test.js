@@ -1,7 +1,7 @@
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
-const { parseReentryProducts, reentryLabelSeed } = require('../services/reentry-label-seed');
+const { parseReentryProducts, reentryLabelSeed, withOnceDry } = require('../services/reentry-label-seed');
 
 const ID = (n) => `00000000-0000-4000-8000-00000000000${n}`;
 const approved = { approved_for_service_report: true, epa_reg_number: '432-1507', category: 'herbicide' };
@@ -12,6 +12,8 @@ const GRANULE = {
   post_application_watering: { mode: 'water_in', source: 'owner', water_in_inches: 0.25, water_in_by_hours: 24 },
 };
 const LONG = { id: ID(3), name: 'Fixture Long', ...approved, rei_hours: 12, reentry_text: null };
+const GEL = { id: ID(5), name: 'Fixture Gel', ...approved, category: 'bait', reentry_summary: 'No re-entry wait for living spaces; leave placements undisturbed.' };
+const TRAP = { id: ID(6), name: 'Fixture Glue Board', category: 'rodent_trap', approved_for_service_report: false };
 const SILENT = { id: ID(4), name: 'Fixture Silent', ...approved, rei_hours: null, reentry_text: null };
 
 // Both reads: the floor's (select) and the note's (orderBy).
@@ -53,5 +55,42 @@ describe('the re-entry time from the picked products', () => {
     expect(parseReentryProducts(`${ID(1)}:spot_treatment, ${ID(1)}:spot_treatment,x' OR 1=1,${ID(2)}`))
       .toEqual([{ productId: ID(1), applicationMethod: 'spot_treatment' }, { productId: ID(2) }]);
     expect(parseReentryProducts(undefined)).toEqual([]);
+  });
+});
+
+// Every service but lawn (owner 2026-12-30): the completion marks the advisory it saves.
+describe('a visit is "once dry" only when no product\'s label asks for more', () => {
+  const advisory = { exterior_reentry_min: 30, interior_reentry_min: 120 };
+  const mark = (rows, over = {}, serviceLine = 'pest', knex = knexWith(rows)) => withOnceDry(knex, {
+    advisory: { ...advisory, ...over }, serviceLine, products: rows.map((row) => ({ productId: row.id, applicationMethod: 'perimeter_spray' })),
+  });
+
+  // A gel, a station, a glue board: nothing dries, so none of them holds a visit back.
+  test.each([[[SPRAY, GEL]], [[SPRAY, TRAP]], [[GEL, TRAP]]])('products with no wait are passed over: %#', async (rows) => {
+    expect(await mark(rows)).toHaveProperty('reentry_until_dry', true);
+  });
+
+  test('marked, with both minutes left as they were', async () => {
+    expect(await mark([SPRAY])).toEqual({ ...advisory, reentry_until_dry: true });
+  });
+
+  test.each([
+    ['one product with no confirmed label', [SPRAY, SILENT]],
+    ['a label that states hours', [SPRAY, LONG]],
+    ['a label that says watered in and dry', [SPRAY, GRANULE]],
+    ['no products', []],
+    ['no wait on this service', [SPRAY], { exterior_reentry_min: 0, interior_reentry_min: 0 }],
+    ['a bait whose label is not confirmed', [SPRAY, { ...GEL, approved_for_service_report: false }]],
+    ['a lawn visit, which has its own rule', [SPRAY], {}, 'lawn'],
+    ['a product the catalog no longer holds', [SPRAY, LONG], {}, 'pest', knexWith([SPRAY])],
+  ])('not marked: %s', async (_name, ...visit) => {
+    expect(await mark(...visit)).not.toHaveProperty('reentry_until_dry');
+  });
+
+  test('not marked, and the completion goes on, when the label read fails or a product has no id', async () => {
+    const broken = knexWith([]);
+    broken.transaction = async () => { throw new Error('read failed'); };
+    expect(await mark([SPRAY], {}, 'pest', broken)).toEqual(advisory);
+    expect(await mark([SPRAY, { id: undefined }], {}, 'pest', knexWith([SPRAY]))).toEqual(advisory);
   });
 });

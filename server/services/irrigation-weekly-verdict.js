@@ -9,6 +9,8 @@
  * 3. Guards every "skip watering" verdict against recent water-in lawn visits
  *    (3-day window) and active new sod/plugs (45-day ET calendar window) by
  *    withholding persisted hold plans so reports and prior-week math never drift.
+ *    A visit whose steps are known lifts that guard and is counted instead
+ *    (GATE_LAWN_WATERING_IN_EMAILS, irrigation-treatment-watering.js).
  * 4. Produces a restriction-aware 1-line top verdict for unscheduled customers
  *    (wet-week skip + wilt escape hatch, or dry-week normal cycle without homework).
  */
@@ -18,6 +20,7 @@ const { currentRestrictionPolicy } = require('../config/irrigation-restrictions'
 const { wateringTimeLine } = require('./lawn-watering-time-line');
 const { etDateString } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
+const { applyTreatmentToPlanEmail, unscheduledTreatment } = require('./irrigation-treatment-watering');
 
 const NEW_SOD_WINDOW_DAYS = 45;
 const UNSCHEDULED_TEMPLATES = new Set([
@@ -115,7 +118,12 @@ function formatDryUnscheduledVerdict({ unrestricted, forecast, timeSuffix, grass
     : `This week: run one normal watering cycle on your allowed day.${timeSuffix} Rain fell short of your ${grass}'s ${fmtIn(target)}" need this week. Want exact minutes for your yard? Ask your Waves tech on your next visit.`;
 }
 
-function buildUnscheduledVerdict({ rainInches, forecastRainInches, targetInches, grassLabel, restriction, recentWaterInVisit, hasNewSod }) {
+function coveredBy(rain, credit) {
+  const fell = `Last week's rain (${fmtIn(rain)}")`;
+  return credit > 0 ? `${fell} and your treatment watering (${fmtIn(credit)}", if you did it)` : fell;
+}
+
+function buildUnscheduledVerdict({ rainInches, forecastRainInches, targetInches, grassLabel, restriction, recentWaterInVisit, hasNewSod, treatmentCreditInches = 0 }) {
   if (recentWaterInVisit) {
     return 'This week: follow the watering note from your recent Waves lawn visit first before skipping or changing your timer.';
   }
@@ -132,8 +140,8 @@ function buildUnscheduledVerdict({ rainInches, forecastRainInches, targetInches,
   if (!Number.isFinite(rain) || !Number.isFinite(target) || target <= 0) return '';
   const grass = grassLabel || 'lawn';
   const unrestricted = restriction.unrestricted === true;
-  if (isWetEnoughToSkip(rain, target, forecast)) {
-    return `This week: skip your turf watering. Last week's rain (${fmtIn(rain)}") already covered what your ${grass} needs this week (${fmtIn(target)}"). ${unrestricted ? WILT_ESCAPE_UNRESTRICTED : WILT_ESCAPE}`;
+  if (isWetEnoughToSkip(rain + treatmentCreditInches, target, forecast)) {
+    return `This week: skip your turf watering. ${coveredBy(rain, treatmentCreditInches)} already covered what your ${grass} needs this week (${fmtIn(target)}"). ${unrestricted ? WILT_ESCAPE_UNRESTRICTED : WILT_ESCAPE}`;
   }
   const timeNote = wateringTimeLine(restriction);
   const timeSuffix = timeNote ? ` ${timeNote}` : '';
@@ -166,11 +174,34 @@ function isActiveZeroDayBan(decision, restriction, now, county) {
   return Boolean(activePolicy) && Number(activePolicy.maxDaysPerWeek) === 0;
 }
 
+// The top line for a customer with no plan, with the visit's own steps (when known) in their own box above it.
+function applyUnscheduledVerdict(decision, args, restriction) {
+  const { payload } = decision;
+  const rain = Number(args.rainfallInches7d);
+  const target = Number(payload.target_inches);
+  const forecast = Number(args.forecastRainInches) || 0;
+  const hasNewSod = args.hasNewSod === true;
+  const treatment = unscheduledTreatment(args.treatmentWatering, {
+    rain, target, restriction, hasNewSod, wet: (water) => isWetEnoughToSkip(water, target, forecast),
+  });
+  payload.visit_watering = treatment.callout;
+  payload.verdict_callout = treatment.covered && !hasNewSod ? '' : buildUnscheduledVerdict({
+    rainInches: args.rainfallInches7d,
+    forecastRainInches: args.forecastRainInches,
+    targetInches: payload.target_inches,
+    grassLabel: payload.grass_label,
+    restriction,
+    recentWaterInVisit: args.recentWaterInVisit === true && !treatment.callout,
+    hasNewSod,
+    treatmentCreditInches: treatment.credit,
+  });
+}
+
 function applyWeeklyVerdictEnhancements(decision, args = {}) {
   if (!decision?.shouldSend || !decision.payload) return decision;
   if (decision.templateKey === 'irrigation.weekly_plan') {
     alignPlanSummaryTarget(decision);
-    return decision;
+    return applyTreatmentToPlanEmail(decision);
   }
   const now = args.now || new Date();
   const county = args.county || null;
@@ -179,17 +210,7 @@ function applyWeeklyVerdictEnhancements(decision, args = {}) {
   if (isActiveZeroDayBan(decision, restriction, now, county)) {
     return rerouteZeroDayFallback(decision);
   }
-  if (UNSCHEDULED_TEMPLATES.has(decision.templateKey)) {
-    decision.payload.verdict_callout = buildUnscheduledVerdict({
-      rainInches: args.rainfallInches7d,
-      forecastRainInches: args.forecastRainInches,
-      targetInches: decision.payload.target_inches,
-      grassLabel: decision.payload.grass_label,
-      restriction,
-      recentWaterInVisit: args.recentWaterInVisit === true,
-      hasNewSod: args.hasNewSod === true,
-    });
-  }
+  if (UNSCHEDULED_TEMPLATES.has(decision.templateKey)) applyUnscheduledVerdict(decision, args, restriction);
   return decision;
 }
 

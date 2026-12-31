@@ -1,5 +1,6 @@
 /** Synthetic fixtures on isolated PostgreSQL; no live providers. */
 const crypto = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { databaseUrl, propertyDbFixture } = require('./helpers/property-db');
 const suite = databaseUrl ? describe : describe.skip;
 suite('property UI and Intelligence Bar against isolated Postgres', () => {
@@ -81,7 +82,7 @@ suite('property UI and Intelligence Bar against isolated Postgres', () => {
       .toEqual({ relationship: null, occupancy_type: 'owner_occupied' });
     const blankCustomer = crypto.randomUUID();
     await db('customers').insert({ id: blankCustomer, first_name: 'Synthetic', last_name: 'Manager', contact_role: 'property_manager',
-      phone: `+15550${Math.floor(Math.random() * 1000000).toString().padStart(6, '0')}` });
+      phone: testPhone() });
     const service = require('../services/customer-properties');
     const firstInput = { ...address(670), relationship: null };
     const preview = await service.previewManualPropertyChange(blankCustomer, 'add', firstInput);
@@ -280,7 +281,7 @@ suite('property UI and Intelligence Bar against isolated Postgres', () => {
     const nameC = `Fixture Cedar${customerC.slice(0, 8)}`;
     // Legacy data: the account and its primary carry the street but no city or ZIP.
     await db('customers').insert({ id: customerC, first_name: 'Fixture', last_name: `Cedar${customerC.slice(0, 8)}`, address_line1: '700 Example Grove',
-      city: '', state: 'FL', zip: '', phone: `+15550${Math.floor(Math.random() * 1000000).toString().padStart(6, '0')}` });
+      city: '', state: 'FL', zip: '', phone: testPhone() });
     const properties = require('../services/customer-properties');
     await db('customer_properties').insert({ id: primaryC, customer_id: customerC, address_line1: '700 Example Grove', city: '', state: 'FL', zip: '',
       is_primary: true, active: true, occupancy_type: 'unknown', source: 'manual', address_key: properties.addressKey({ address_line1: '700 Example Grove' }) });

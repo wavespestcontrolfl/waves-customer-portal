@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { pickedFeetByStop, shownFeetByStop } from '../../lib/pest-tanks';
 import protocols from '../../../../server/config/protocols.json';
-import StopBriefSheet from '../../components/schedule/StopBrief';
 import { ProtocolPanel } from './SchedulePage';
 
 vi.mock('../../hooks/useFeatureFlag', () => ({ useFeatureFlagReady: () => ({ enabled: false, ready: true }) }));
@@ -25,11 +24,11 @@ const CARD = {
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); pickedFeetByStop.clear(); shownFeetByStop.clear(); });
 
-// The home note and the customer's facts are on the Brief (owner 2026-12-26); these run it with the app's own fetch.
+// The home note and the customer's facts are on the visit's one screen (owner 2026-12-27); these run it with the app's own fetch.
 const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const showBrief = () => {
   const visit = { id: 'svc-42', customerId: 'cust-42', propertyId: 'home-1', address: '1 Test Lane', customerName: 'Fixture account' };
-  render(<MemoryRouter><StopBriefSheet visit={visit} dayServices={[visit]} onOpenDetails={() => {}} onClose={() => {}} /></MemoryRouter>);
+  render(<MemoryRouter><ProtocolPanel service={visit} dayServices={[visit]} onOpenDetails={() => {}} onClose={() => {}} /></MemoryRouter>);
 };
 
 describe('About this home on the Brief', () => {
@@ -58,23 +57,39 @@ describe('About this home on the Brief', () => {
     showBrief();
     expect(await screen.findByText('Lift left side gate latch.')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(within(screen.getByTestId('home-note-section')).getByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('About this home'), { target: { value: 'Merged note' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(within(screen.getByTestId('home-note-section')).getByRole('button', { name: 'Save' }));
 
     // Proves the app's own adminFetch preserves err.body/err.details on 409 conflicts.
     expect(await screen.findByText('Someone else changed this note.')).toBeInTheDocument();
     expect(screen.getByText('Updated by office: call before entering.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(within(screen.getByTestId('home-note-section')).getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Saved.')).toBeInTheDocument();
     expect(screen.getByText('Merged note')).toBeInTheDocument();
   });
 });
 
+describe('Diagnose on the Brief', () => {
+  it('is one button, above what to know and the steps, and opens over the visit', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const path = new URL(String(url), 'http://localhost').pathname;
+      if (path.endsWith('/visit-brief')) return reply({ facts: {} });
+      if (path.endsWith('/admin/protocols/job-card/svc-42')) return reply({ ...CARD, serviceLine: 'pest', addons: [], planBlocks: [] });
+      return reply({ error: 'Not found' }, 404);
+    });
+    showBrief();
+    const diagnose = await screen.findByRole('button', { name: 'Diagnose' });
+    expect(diagnose.compareDocumentPosition(screen.getByTestId('stop-brief')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(diagnose);
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Diagnose' })).toBeInTheDocument());
+  });
+});
+
 describe('Customer info on the Brief', () => {
-  it('pets changed on the Brief are what Products says next', async () => {
+  it('pets changed on the one visit screen are saved there, and what the card says next', async () => {
     let plan = 'Dogs inside';
     const info = () => ({
       customerId: 'cust-42', editable: true, reason: null, secondHome: false,
@@ -91,7 +106,7 @@ describe('Customer info on the Brief', () => {
       return reply({ error: 'Not found' }, 404);
     });
     showBrief();
-    fireEvent.click(await screen.findByRole('button', { name: /^Sprinklers, pets/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Pets, second contact/ }));
     const card = within(await screen.findByTestId('customer-info-card'));
     fireEvent.click(await card.findByRole('button', { name: 'Edit pets' }));
     fireEvent.change(card.getByLabelText('Where are the pets on visit day?'), { target: { value: 'Dogs in the garage' } });
@@ -110,7 +125,7 @@ describe('Customer info on the Brief', () => {
       return reply({ error: 'Not found' }, 404);
     });
     showBrief();
-    fireEvent.click(await screen.findByRole('button', { name: /^Sprinklers, pets/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Pets, second contact/ }));
     const card = within(await screen.findByTestId('customer-info-card'));
     expect(await card.findByText(/now belongs to another customer/)).toBeInTheDocument();
     expect(card.queryByText('Other dogs inside')).toBeNull();
@@ -136,5 +151,22 @@ describe('Job tab feet around the home', () => {
     fireEvent.click(within(sizes).getByRole('button', { name: '300 ft' }));
     expect(await screen.findByText('Size saved for this home.')).toBeInTheDocument();
     expect(saved).toEqual([['dispatch/svc-42/home-feet', 'POST', { feet: 300 }]]);
+  });
+});
+
+describe('Products screen: who lets them in and the codes', () => {
+  it('shows the on-site contact and the gate code of the visit', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const path = new URL(String(url), 'http://localhost').pathname;
+      if (path.endsWith('/admin/protocols/job-card/svc-42')) return reply({ ...CARD, addons: [], planBlocks: [] });
+      if (path.endsWith('/visit-notes')) return reply({ lines: [], contact: null, offers: [] });
+      if (path.endsWith('/admin/access-codes/visits/svc-42')) return reply({ accessCodes: [] });
+      return reply({ error: 'Not found' }, 404);
+    });
+    render(<MemoryRouter><ProtocolPanel service={{ id: 'svc-42', customerId: 'cust-42', serviceType: 'Cockroach Treatment Service',
+      onSiteContact: { name: 'Fixture Tenant', role: 'tenant', roleLabel: 'Tenant' }, propertyAlerts: [{ type: 'gate', text: 'Gate: 1234' }] }} onClose={() => {}} /></MemoryRouter>);
+    expect(await screen.findByText('Fixture Tenant')).toBeInTheDocument();
+    expect(screen.getByText('Tenant')).toBeInTheDocument();
+    expect(screen.getByText('1234')).toBeInTheDocument();
   });
 });

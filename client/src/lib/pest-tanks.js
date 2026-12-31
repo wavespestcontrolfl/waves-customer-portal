@@ -75,7 +75,7 @@ export function pickerFeet(homeFeet) {
   return [homeFeet, ...others].sort((a, b) => a - b);
 }
 
-const FRACTIONS = { 0.25: '¼', 0.5: '½', 0.75: '¾' };
+const FRACTIONS = { 0.0625: '1/16', 0.125: '⅛', 0.25: '¼', 0.5: '½', 0.75: '¾' };
 export function gallonsText(gallons) {
   const whole = Math.floor(gallons);
   if (gallons !== whole && !FRACTIONS[gallons - whole]) return `${gallons} gal`;
@@ -86,8 +86,4 @@ export function gallonsText(gallons) {
 export const pickedFeetByStop = new Map();
 export const shownFeetByStop = new Map();
 export const isTested = (band) => band?.status === 'tested';
-/** The tanks the Job tab showed for this stop. Not opened: a typical home's at a tested sprayer's own mix, else null. */
-export function shownTanks(stopId, band = null) {
-  if (shownFeetByStop.has(stopId)) return pestTanks(shownFeetByStop.get(stopId), band);
-  return isTested(band) ? pestTanks(DEFAULT_HOME_FEET, band) : null;
-}
+

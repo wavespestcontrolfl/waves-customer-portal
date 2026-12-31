@@ -15,11 +15,17 @@ const router = express.Router();
 const db = require('../models/db');
 const { LIFETIME_REVENUE_SQL, lifetimeRevenueFor } = require('../services/customer-lifetime-revenue');
 const { technicianCurrentVisitFilter, technicianCustomerIdsSubquery, technicianServicesCustomer } = require('../services/technician-visit-scope');
+const { isTechnicianRequest, ownCustomerOnly } = require('../services/technician-visit-scope');
+const { lockOwnCustomer } = require('../services/technician-visit-scope');
+const {
+  TECH_360_STRIPPED_PREFERENCE_FIELDS, preferencesForTechnician, preferencesForCaller, codeHider, keepHiddenTexts,
+  technicianPreferenceInput, mayReadHome, lockOwnHome,
+} = require('../services/customers/tech-customer-preferences');
 const { readsAllMessages } = require('../services/tech-messages');
 const LeadScorer = require('../services/lead-scorer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { sendCharts } = require('../services/chart-window');
-const { billingAccess, billingTech, alertTechBilling, alertUnsettledTechRefund, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
+const { billingAccess, billingTech, alertTechBilling, alertUnsettledRefund, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
 const logger = require('../services/logger');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 const { stageLifecycleStamps } = require('../services/customer-stages');
@@ -167,7 +173,7 @@ const TECH_360_STRIPPED_KEYS = [
   'estimates',
 ];
 const TECH_360_STRIPPED_CUSTOMER_FIELDS = [
-  'payerId', 'billingLane', 'annualValue', 'lifetimeRevenue',
+  'payerId', 'annualValue', 'lifetimeRevenue',
   'pipelineStage', 'churnReasonCode', 'leadScore', 'leadSource', 'leadSourceDetail',
   'landingPageUrl', 'lastContactDate', 'nextFollowUp', 'followUpNotes',
   'crmNotes', 'referralCode', 'hasLeftGoogleReview', 'reviewMarkedAt',
@@ -176,16 +182,6 @@ const TECH_360_STRIPPED_CUSTOMER_FIELDS = [
   // (and the Resume control is admin-gated in the client anyway, so the
   // fields would only render an alert they cannot act on).
   'servicePausedAt', 'servicePausedOn', 'servicePauseReason',
-];
-
-// Access codes, free-text access notes, and absence/blackout dates. The visit
-// card (schedule feed) is the only place a technician sees them (owner
-// 2026-10-05, 2026-11-04); Customer 360 reaches any customer with a visit from
-// 7 days back to any future date, so it never carries them to a technician.
-const TECH_360_STRIPPED_PREFERENCE_FIELDS = [
-  'property_gate_code', 'neighborhood_gate_code', 'garage_code', 'lockbox_code',
-  'side_gate_access', 'parking_notes', 'access_notes', 'special_instructions',
-  'away_mode_until', 'blackout_start', 'blackout_end',
 ];
 
 // Technician Customer 360 is a field-context view, not a raw database-row
@@ -201,7 +197,7 @@ const TECH_360_SERVICE_FIELDS = [
   'customer_interaction_source', 'service_tier', 'service_tier_source',
   'visit_number', 'started_at', 'arrived_at', 'actual_start_time', 'check_in_time',
   'ended_at', 'completed_at', 'actual_end_time', 'check_out_time',
-  'created_at', 'updated_at',
+  'created_at', 'updated_at', 'diagnoses',
 ];
 
 // Customer 360 appointment consumers need identity, timing, assignment and
@@ -327,28 +323,26 @@ async function customerScheduledHistory(dbConn, customerId, { today = etDateStri
   return focus ? [...rows, focus] : rows;
 }
 
-function techSafe360Payload(payload, { technicianId = null } = {}) {
+// Every other address on the account is office only (GET /:id/properties), so a technician gets the main home's facts.
+function techSafeProperty(property) {
+  if (!property?.countyHomes) return {};
+  return { property: { ...property, countyHomes: property.countyHomes.filter((home) => home.isPrimary) } };
+}
+
+function techSafe360Payload(payload, { technicianId = null, hideCodes = null } = {}) {
   const { collectStoredAccessCodes, redactFreeTextAccessCodes } = require('../services/technician-visit-scope');
   const knownCodes = collectStoredAccessCodes(payload.preferences, payload.customer);
   const out = { ...payload };
   for (const key of TECH_360_STRIPPED_KEYS) delete out[key];
-  out.customer = { ...payload.customer };
+  out.customer = { ...payload.customer, ...techSafeProperty(payload.customer?.property) };
   for (const field of TECH_360_STRIPPED_CUSTOMER_FIELDS) delete out.customer[field];
   // Away Watch (GATE_AWAY_WATCH): the leave and back days say when a home stands empty. The assigned visit's job card
   // carries what the tech needs ("member away until ..."), so the 360 view never shows the window to a technician.
   delete out.awayWatchEnabled;
   if (payload.preferences) {
-    out.preferences = AwayWatch.stripAwayWatchDates(payload.preferences);
-    for (const field of TECH_360_STRIPPED_PREFERENCE_FIELDS) delete out.preferences[field];
-    if (typeof out.preferences.pets_secured_plan === 'string') {
-      out.preferences.pets_secured_plan = redactFreeTextAccessCodes(out.preferences.pets_secured_plan, knownCodes);
-    }
-    if (typeof out.preferences.pet_details === 'string') {
-      out.preferences.pet_details = redactFreeTextAccessCodes(out.preferences.pet_details, knownCodes);
-    }
-    if (typeof out.preferences.chemical_sensitivity_details === 'string') {
-      out.preferences.chemical_sensitivity_details = redactFreeTextAccessCodes(out.preferences.chemical_sensitivity_details, knownCodes);
-    }
+    // Access codes and notes, and absence dates: the visit card is the only place a technician sees them (owner 2026-10-05,
+    // 2026-11-04). Customer 360 reaches any customer with a visit from 7 days back to any future date.
+    out.preferences = preferencesForTechnician(payload.preferences, hideCodes || ((text) => redactFreeTextAccessCodes(text, knownCodes)));
   }
   out.services = (payload.services || []).map((r) => techSafeServiceRecord(r, knownCodes));
   const ownOnly = (rows) => (technicianId
@@ -420,14 +414,13 @@ const SERVICE_KEY_ALIASES = {
   mosquito: ['mosquito_monthly'],
   termite_bait: ['termite_bait'],
   termite_bait_installation: ['termite_bait'],
-  rodent_bait: ['rodent_bait_quarterly', 'rodent_monitoring'],
-  rodent_bait_station: ['rodent_bait_quarterly', 'rodent_monitoring'],
-  rodent_bait_stations: ['rodent_bait_quarterly', 'rodent_monitoring'],
-  rodent_monitoring: ['rodent_monitoring'],
-  rodent_trapping: ['rodent_exclusion'],
-  rodent_exclusion: ['rodent_exclusion'],
-  trenching: ['termite_liquid'],
-  termite_liquid: ['termite_liquid'],
+  rodent_bait: ['rodent_bait_quarterly'],
+  rodent_bait_station: ['rodent_bait_quarterly'],
+  rodent_bait_stations: ['rodent_bait_quarterly'],
+  rodent_sanitation: ['rodent_sanitation_standard'],
+  rodent_exclusion: ['rodent_exclusion_only'], // the key itself is the old two-in-one service, no longer sold
+  trenching: ['termite_trenching'],
+  termite_liquid: ['termite_trenching'], // the name it had on 2026-12-28 only
   wdo: ['wdo_inspection'],
   wdo_inspection: ['wdo_inspection'],
   flea: ['flea_tick'],
@@ -550,20 +543,29 @@ function indexServicesForSchedule(rows = []) {
 // one engine key serves six rows, and "Fire Ant Yard Treatment" reads as the
 // generic fire ant or lawn service to a name matcher. No row for the key
 // means unmatched, not a guess (the visit then carries no add-on identity
-// and the job card withholds its governed rate). Every other line goes to the
-// name and key matcher below.
+// and the job card withholds its governed rate). A beetle line is the same:
+// heat and furniture sent out share one engine key and one name. Every other
+// line goes to the name and key matcher below.
+const FROZEN_CATALOG_KEY_SERVICES = new Set(['area_addon', 'powderpost_beetle']);
 const {
   reconcileLawnMosquitoMatch,
   soldLawnTreatmentRow,
   fallbackCadenceFields: computeFallbackCadenceFields,
   resolveScheduleCatalogMatch: resolveCatalogMatchForSchedule,
 } = require('../services/estimate-lawn-mosquito-match');
+const { soldBedBugHeatKey } = require('../utils/bed-bug-heat-service');
+
+// Heat and hybrid bed bug work has its own row; a key staff picked on the line wins, and with no live heat row the matcher below decides.
+function soldBedBugHeatRow(line, serviceIndex) {
+  if (line?.serviceKey || line?.service_key) return null;
+  return serviceIndex.byKey.get(normalizeServiceKey(soldBedBugHeatKey(line))) || null;
+}
 
 function serviceCatalogMatch(line, serviceIndex, opts = {}) {
-  if (normalizeServiceKey(line?.service || '') === 'area_addon') {
+  if (FROZEN_CATALOG_KEY_SERVICES.has(normalizeServiceKey(line?.service || ''))) {
     return serviceIndex.byKey.get(normalizeServiceKey(line?.catalogServiceKey || '')) || null;
   }
-  return soldLawnTreatmentRow(line, serviceIndex) || reconcileLawnMosquitoMatch(line, lineServiceCatalogMatch(line, serviceIndex), serviceIndex, opts, {
+  return soldLawnTreatmentRow(line, serviceIndex) || soldBedBugHeatRow(line, serviceIndex) || reconcileLawnMosquitoMatch(line, lineServiceCatalogMatch(line, serviceIndex), serviceIndex, opts, {
     cadenceFromEstimateLine, orderedLawnKeysForLine,
   });
 }
@@ -614,7 +616,7 @@ function lineServiceCatalogMatch(line, serviceIndex) {
     ...aliasCandidatesForKey(explicitKey, line),
     ...aliasCandidatesForKey(rawKey, line),
     ...aliasCandidatesForKey(labelKey, line),
-  ].filter(Boolean);
+  ].filter((key) => key && key !== 'rodent_exclusion');
 
   // Recurring palm (owner ruling 2026-08-11, codex #3349 r3 P1): the
   // estimator's two-application palm line carries service 'palm_injection',
@@ -776,12 +778,11 @@ function lineServiceCatalogMatch(line, serviceIndex) {
 
   const text = `${rawKey} ${labelKey}`.replace(/_/g, ' ');
   const pick = (...keys) => keys.map((key) => serviceIndex.byKey.get(key)).find(Boolean);
-  if (/rodent|rat|mouse/.test(text) && /monitor|monthly/.test(text)) return pick('rodent_monitoring');
-  if (/rodent|rat|mouse/.test(text) && /bait|station/.test(text)) return pick('rodent_bait_quarterly') || pick('rodent_monitoring');
-  if (/rodent|rat|mouse|exclusion|trapping/.test(text)) return pick('rodent_exclusion');
+  if (/rodent|rat|mouse/.test(text) && /bait|station|monitor|monthly/.test(text)) return pick('rodent_bait_quarterly');
+  if (/trapping|exclusion/.test(text)) return pick(/trapping/.test(text) ? 'rodent_trapping' : 'rodent_exclusion_only');
   if (/termite|wdo|subterranean|sentricon/.test(text) && /install|station|bait/.test(text)) return pick('termite_bait');
   if (/termite|wdo/.test(text) && /inspect|letter/.test(text)) return pick('wdo_inspection');
-  if (/termite|trench|liquid/.test(text)) return pick('termite_liquid');
+  if (/trench|liquid/.test(text)) return pick('termite_trenching');
   if (/tree|shrub|ornamental/.test(text)) return pick('tree_shrub_program');
   if (/mosquito/.test(text)) return pick('mosquito_monthly');
   if (/lawn|turf|weed|fertil/.test(text)) return pick(...orderedLawnKeysForLine(line));
@@ -789,7 +790,7 @@ function lineServiceCatalogMatch(line, serviceIndex) {
   // tick-only lines go to the separate tick_control service. Flea is tested
   // first so a combined "flea and tick" line keeps resolving to flea_tick.
   if (/flea/.test(text)) return pick('flea_tick');
-  if (/tick/.test(text)) return pick('tick_control') || pick('flea_tick');
+  if (/tick/.test(text)) return pick('tick_control', 'flea_tick');
   if (/fire\s*ant/.test(text)) return pick('fire_ant');
   if (/bee|wasp|hornet|yellow/.test(text)) return pick('bee_wasp_removal');
   if (/pest|roach|ant|spider/.test(text)) {
@@ -2112,6 +2113,10 @@ function mapAnnualPrepayTerm(term) {
   };
 }
 
+// The Billing tab as a technician reads it, for the customer screen and the Intelligence Bar.
+const billingForTechnician = (req, customerId) => require('../services/customers/tech-customer-billing')
+  .techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateOnlyForApi });
+
 function adminNotificationPrefsDbUpdates(body = {}, existing = {}) {
   const dbUpdates = {};
 
@@ -3142,11 +3147,11 @@ router.get('/', async (req, res, next) => {
 // doesn't have to load the full customer profile (tags, interactions,
 // services, etc.) every time the tech opens the payment sheet.
 // People a caller named for the visit texts on this customer (owner 2026-11-24 PM, 2026-11-27 "yes"): staff see the
-// list and can stop or restart each one. Admin only (techs see no contact lists of this kind). A stop is a mark,
+// list and can stop or restart each one, a technician for a customer on their route (owner 2026-12-30). A stop is a mark,
 // never a delete (services/call-visit-recipient.js setReminderContactStopped).
 const REMINDER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-router.get('/:id/reminder-contacts', requireAdmin, async (req, res, next) => {
+router.get('/:id/reminder-contacts', ownCustomerOnly, async (req, res, next) => {
   try {
     if (!REMINDER_ID.test(String(req.params.id))) return res.status(400).json({ error: 'Invalid customer id' });
     const exists = await db('customers').where({ id: req.params.id }).whereNull('deleted_at').first('id');
@@ -3157,56 +3162,58 @@ router.get('/:id/reminder-contacts', requireAdmin, async (req, res, next) => {
   return undefined;
 });
 
-for (const [action, stopped] of [['stop', true], ['restart', false]]) {
-  router.post(`/:id/reminder-contacts/:reminderId/${action}`, requireAdmin, async (req, res, next) => {
-    try {
-      if (!REMINDER_ID.test(String(req.params.id)) || !REMINDER_ID.test(String(req.params.reminderId))) {
-        return res.status(400).json({ error: 'Invalid id' });
-      }
-      const VisitRecipient = require('../services/call-visit-recipient');
-      // The change and its audit row commit together (a restart clears stopped_by, so the audit row is the only record).
-      const entry = await db.transaction(async (trx) => {
-        // A profile a merge retired (a screen opened before the merge) is refused under its row lock, the lock a merge
-        // takes: clearing its stop would reach the account that took it over.
-        const profile = await trx('customers').where({ id: req.params.id }).forUpdate().first('id', 'deleted_at');
-        if (!profile) return null;
-        if (profile.deleted_at) return 'retired';
-        const changed = await VisitRecipient.setReminderContactStopped({ customerId: req.params.id, id: req.params.reminderId, stopped, by: 'staff', conn: trx });
-        if (!changed) return null;
-        // Audit only a real change: a stale screen's repeat Stop must not record that staff stopped someone the customer did.
-        if (!changed.changed) return changed;
-        await recordAuditEvent({
-          actor_type: 'technician',
-          actor_id: req.technicianId || null,
-          action: stopped ? 'customer.reminder_contact_stopped' : 'customer.reminder_contact_restarted',
-          resource_type: 'customer',
-          resource_id: req.params.id,
-          metadata: { reminder_contact_id: req.params.reminderId },
-          ip_address: req.ip,
-          user_agent: req.get('user-agent') || null,
-          critical: true,
-          trx,
-        });
-        return changed;
+const setReminderStopped = (stopped) => async (req, res, next) => {
+  try {
+    if (!REMINDER_ID.test(String(req.params.id)) || !REMINDER_ID.test(String(req.params.reminderId))) {
+      return res.status(400).json({ error: 'Invalid id' });
+    }
+    const VisitRecipient = require('../services/call-visit-recipient');
+    // The change and its audit row commit together (a restart clears stopped_by, so the audit row is the only record).
+    const entry = await db.transaction(async (trx) => {
+      // A profile a merge retired (a screen opened before the merge) is refused under its row lock, the lock a merge
+      // takes: clearing its stop would reach the account that took it over.
+      const profile = await trx('customers').where({ id: req.params.id }).forUpdate().first('id', 'deleted_at');
+      if (!profile) return null;
+      if (profile.deleted_at) return 'retired';
+      if (!await lockOwnCustomer(trx, req, req.params.id)) return null;
+      const changed = await VisitRecipient.setReminderContactStopped({ customerId: req.params.id, id: req.params.reminderId, stopped, by: 'staff', conn: trx });
+      if (!changed) return null;
+      // Audit only a real change: a stale screen's repeat Stop must not record that staff stopped someone the customer did.
+      if (!changed.changed) return changed;
+      await recordAuditEvent({
+        actor_type: 'technician',
+        actor_id: req.technicianId || null,
+        action: stopped ? 'customer.reminder_contact_stopped' : 'customer.reminder_contact_restarted',
+        resource_type: 'customer',
+        resource_id: req.params.id,
+        metadata: { reminder_contact_id: req.params.reminderId },
+        ip_address: req.ip,
+        user_agent: req.get('user-agent') || null,
+        critical: true,
+        trx,
       });
-      if (entry === 'retired') return res.status(409).json({ error: 'This customer record was merged into another one', code: 'CUSTOMER_RETIRED' });
-      if (!entry) return res.status(404).json({ error: 'Not found' });
-      res.json({ reminderContact: entry });
-    } catch (err) { next(err); }
-    return undefined;
-  });
-}
+      return changed;
+    });
+    if (entry === 'retired') return res.status(409).json({ error: 'This customer record was merged into another one', code: 'CUSTOMER_RETIRED' });
+    if (!entry) return res.status(404).json({ error: 'Not found' });
+    res.json({ reminderContact: entry });
+  } catch (err) { next(err); }
+  return undefined;
+};
+router.post('/:id/reminder-contacts/:reminderId/stop', ownCustomerOnly, setReminderStopped(true));
+router.post('/:id/reminder-contacts/:reminderId/restart', ownCustomerOnly, setReminderStopped(false));
 
 // =========================================================================
 // Contact full access (GATE_CONTACT_FULL_ACCESS, owner 2026-12-18):
-// Owner/admin-only Customer 360 read & update for added contacts' app access
-// (none | view_only | full_access). Technicians are NEVER admitted (requireAdmin).
+// Owner/admin-only Customer 360 update for added contacts' app access
+// (none | view_only | full_access). A technician reads it for a customer on
+// their route (owner 2026-12-30) and never changes it (owner 2026-12-18).
 // Grants require verified primary-holder confirmation (call_back or
 // primary_email_reply) + note, log to audit_log & activity_log with masked
 // identifiers, revoke refresh sessions on downgrade/revoke, and email the
 // primary holder when granting full access.
 // =========================================================================
-router.get('/:id/contact-access', requireAdmin, async (req, res, next) => {
+router.get('/:id/contact-access', ownCustomerOnly, async (req, res, next) => {
   try {
     if (!REMINDER_ID.test(String(req.params.id))) return res.status(400).json({ error: 'Invalid customer id' });
     const enabled = Boolean(require('../config/feature-gates').contactFullAccessLive?.());
@@ -3499,12 +3506,13 @@ router.delete('/:id/multi-home-family', requireAdmin, async (req, res, next) => 
   } catch (err) { next(err); }
 });
 
-router.get('/:id/properties', requireAdmin, async (req, res, next) => {
+router.get('/:id/properties', ownCustomerOnly, async (req, res, next) => {
   try {
     const customerProperties = require('../services/customer-properties');
     await customerProperties.ensurePrimaryProperty(req.params.id).catch(() => {});
     const properties = await customerProperties.listProperties(req.params.id);
-    res.json({
+    if (isTechnicianRequest(req)) return res.json({ properties: await require('../services/customers/tech-customer-home').homesForTechnician(req, req.params.id, properties) });
+    return res.json({
       // canChangeAppointmentAddress stays true for Schedule tabs opened before the gate came out (they hide the picker without it).
       properties, canChangeAppointmentAddress: true, canChangePrimary: require('../config/feature-gates').gateEnvValue('GATE_IB_PLATFORM'),
       // Read once here so the panel mounts per-row area editors only when on.
@@ -3563,13 +3571,14 @@ router.post('/:id/properties/:propertyId/primary', requireAdmin, async (req, res
 });
 
 // GET /api/admin/customers/:id/timeline — unified customer timeline
-router.get('/:id/timeline', requireAdmin, async (req, res, next) => {
+router.get('/:id/timeline', ownCustomerOnly, async (req, res, next) => {
   try {
     const customerId = req.params.id;
     const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
+    if (isTechnicianRequest(req)) return res.json(await require('../services/customers/tech-customer-history').techCustomerTimeline(req, customerId, req.query || {}));
     const history = require('../services/customer-history');
-    res.json(await history.listCustomerTimeline(db, customerId, req.query || {}));
+    return res.json(await history.listCustomerTimeline(db, customerId, req.query || {}));
   } catch (err) {
     if (err?.status === 400) return res.status(400).json({ error: err.message });
     next(err);
@@ -4041,10 +4050,14 @@ router.get('/:id', async (req, res, next) => {
       },
     });
     if (!isTechnician) return res.json(payload);
-    const techPayload = techSafe360Payload(payload, { technicianId: req.technicianId });
-    const billing = await require('../services/customers/tech-customer-billing').techCustomerBilling(req, c.id, { mapAnnualPrepayTerm, dateOnlyForApi });
+    const techPayload = techSafe360Payload(payload, { technicianId: req.technicianId, hideCodes: await codeHider(req, c.id) });
+    const [billing, { payerName, ...account }] = await Promise.all([
+      billingForTechnician(req, c.id),
+      require('../services/customers/tech-customer-billing')
+        .techCustomerAccount(req, c, { scheduleLinesFromEstimate: bookingLinesFromEstimate, indexServicesForSchedule }),
+    ]);
     const bookFor = await require('../services/tech-book-visit').newCustomerBooker(req, c.id);
-    res.json({ ...techPayload, ...billing, bookFor });
+    res.json({ ...techPayload, ...billing, ...account, customer: { ...techPayload.customer, payerName }, bookFor });
   } catch (err) { next(err); }
 });
 
@@ -4943,19 +4956,18 @@ const customerUpdateHandler = async (req, res, next) => {
         if (e && e.billingRefusal) return res.status(400).json({ error: e.billingRefusal });
         if (e && e.code === '23505') {
           return res.status(409).json({
-            error: 'address_matches_existing_property',
-            message: 'That address already exists as another property on this customer.',
+            error: 'address_matches_existing_property', message: 'That address already exists as another property on this customer.',
           });
         }
         return next(e);
       }
-      // Refresh the pre-lock audit diff from the authoritative locked
-      // transition. This retains the existing audit/lane behavior while
-      // preventing a stale editor from auditing or messaging a transition
+      // Refresh the pre-lock audit diff from the authoritative locked transition. This retains the existing
+      // audit/lane behavior while preventing a stale editor from auditing or messaging a transition
       // another request already committed.
       changed.splice(0, changed.length, ...Object.keys(updates).filter((field) => committedBefore[field] !== committedAfter[field]));
       // What this save itself changed, for services/tech-customer-contact.js.
       req.committedSave = { before: committedBefore, after: committedAfter };
+      void require('../services/ai-incidents/people-corrections').recordCustomerFix({ ...req.committedSave, by: req.technicianId });
       if (emailSync?.heldNewsletterResume) {
         // Deferred held-newsletter DOI (2026-07-30 lane) — execute now that
         // the edit committed. Fire-and-forget WITH an owner (Codex #3084
@@ -5169,15 +5181,17 @@ router.put('/:id/contact', (req, res, next) => {
 // tenant / AP-contact workflows.
 //
 // Creates the prefs row if it doesn't exist (defaults to all TRUE).
-router.put('/:id/notification-prefs', requireAdmin, async (req, res, next) => {
+router.put('/:id/notification-prefs', ownCustomerOnly, async (req, res, next) => {
   try {
     const existing = await db('notification_prefs')
       .where({ customer_id: req.params.id })
       .first();
-    const { dbUpdates, error } = adminNotificationPrefsDbUpdates(req.body, existing || {});
+    const { dbUpdates: asked, error } = adminNotificationPrefsDbUpdates(req.body, existing || {});
     if (error) {
       return res.status(400).json({ error });
     }
+    const { routingForTechnician, routingOnly } = require('../services/customers/tech-customer-billing');
+    const dbUpdates = isTechnicianRequest(req) ? routingOnly(asked) : asked;
     if (Object.keys(dbUpdates).length === 0) {
       return res.status(400).json({ error: 'No supported fields provided.' });
     }
@@ -5189,7 +5203,7 @@ router.put('/:id/notification-prefs', requireAdmin, async (req, res, next) => {
     const found = await db.transaction(async (trx) => {
       // A live customer only, its row held first so an archive cannot commit
       // in between; a missing or archived id seeds no rows (Customers audit C12).
-      const live = await trx('customers').where({ id: req.params.id }).whereNull('deleted_at').forUpdate().first('id');
+      const live = await lockOwnCustomer(trx, req, req.params.id);
       if (!live) return false;
       if (!existing) {
         // Create through the canonical helper (marketing flags NULL), then
@@ -5216,7 +5230,7 @@ router.put('/:id/notification-prefs', requireAdmin, async (req, res, next) => {
       .filter((field) => field !== 'updated_at')
       .sort();
     logger.info(`[customers] notification_prefs updated for ${req.params.id}: ${JSON.stringify({ fields: loggedFields })}`);
-    res.json({ success: true, notificationPrefs: prefs });
+    res.json({ success: true, notificationPrefs: isTechnicianRequest(req) ? routingForTechnician(prefs) : prefs });
   } catch (err) { next(err); }
 });
 
@@ -5242,7 +5256,7 @@ function contactEmailOnFile(slots, phoneKey) {
 
 async function contactNotificationChoices(customerId) {
   const ContactPrefs = require('../services/contact-notification-prefs');
-  const { getServiceContactSlots, withAccountPrimaryContact, slotWithheldFromReports, phoneKeyOf } = require('../services/customer-contact');
+  const { getServiceContactSlots, withAccountPrimaryContact, serviceReportWithheldFromSlot, slotPersonKey, phoneKeyOf } = require('../services/customer-contact');
   const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first();
   if (!customer) return null;
   const [accountRow, rows, optins] = await Promise.all([
@@ -5272,7 +5286,9 @@ async function contactNotificationChoices(customerId) {
         ...ContactPrefs.effectiveContactPreferences(accountRow, own, { emailAvailable }),
         hasOwnChoices: !!own,
         emailAvailable,
-        reportsWithheld: slotWithheldFromReports(forReports, slot),
+        reportsWithheld: serviceReportWithheldFromSlot(forReports, slot),
+        // A tenant's switch for the customer's yes: who it is about, null for anyone else.
+        tenantPerson: String(slot.contactRole).toLowerCase() === 'tenant' ? slotPersonKey(slot) : null,
         consentAttestedAt: own?.consent_attested_at || null,
         smsOptin: key ? optinByKey.get(key) || 'none' : 'none',
       };
@@ -5294,7 +5310,7 @@ router.get('/:id/contact-notification-prefs', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-router.put('/:id/contact-notification-prefs/:slot', requireAdmin, async (req, res, next) => {
+router.put('/:id/contact-notification-prefs/:slot', ownCustomerOnly, async (req, res, next) => {
   try {
     const ContactPrefs = require('../services/contact-notification-prefs');
     const { getServiceContactSlots, phoneKeyOf } = require('../services/customer-contact');
@@ -5321,7 +5337,7 @@ router.put('/:id/contact-notification-prefs/:slot', requireAdmin, async (req, re
     // email on file, the existing row and the account row the consent
     // decision reads.
     const outcome = await withCustomerCommsLock(db, req.params.id, async (trx) => {
-      const customer = await trx('customers').where({ id: req.params.id }).whereNull('deleted_at').forUpdate().first();
+      const customer = await lockOwnCustomer(trx, req, req.params.id);
       if (!customer) return { code: 'not_found' };
       const slots = getServiceContactSlots(customer);
       const slot = slots[slotNo - 1];
@@ -5359,7 +5375,34 @@ router.put('/:id/contact-notification-prefs/:slot', requireAdmin, async (req, re
   } catch (err) { next(err); }
 });
 
-// GET / PUT /api/admin/customers/:id/home-note   body { body, expectedUpdatedAt }   (admin only; a technician is 403)
+// PUT /api/admin/customers/:id/contacts/:slot/tenant-reports   body { ok, expectedPerson }   (a technician: a customer on their route)
+// Records that the customer said yes to this tenant getting the service reports, or takes it back
+// (customer-contact.js serviceReportWithheldFromSlot). Sends nothing: it applies from the next report on.
+router.put('/:id/contacts/:slot/tenant-reports', ownCustomerOnly, async (req, res, next) => {
+  try {
+    const { getServiceContactSlots, withTenantReportOk, slotPersonKey } = require('../services/customer-contact');
+    const { value, error } = Joi.object({ ok: Joi.boolean().strict().required(), expectedPerson: Joi.string().trim().max(320).required() }).validate(req.body || {});
+    if (error) return res.status(400).json({ error: error.message });
+    const refusal = await withCustomerCommsLock(db, req.params.id, async (trx) => {
+      const customer = await lockOwnCustomer(trx, req, req.params.id);
+      if (!customer) return { status: 404, error: 'Customer not found' };
+      const slot = getServiceContactSlots(customer)[Number(req.params.slot) - 1];
+      if (slot?.contactRole?.toLowerCase() !== 'tenant') return { status: 409, error: 'That contact is not listed as a tenant. Reload the customer and try again.' };
+      const person = slotPersonKey(slot);
+      if (person !== value.expectedPerson) {
+        return { status: 409, error: 'That contact changed while saving. Reload the customer and try again.' };
+      }
+      const prefs = withTenantReportOk(customer, slot, { ok: value.ok, by: req.technicianId });
+      await trx('customers').where({ id: customer.id }).update({ service_preferences: JSON.stringify(prefs), updated_at: db.fn.now() });
+      await auditCustomerMutation(req, 'customer.tenant_reports.update', customer.id, { slot: Number(req.params.slot), ok: value.ok }, true, trx);
+      return null;
+    });
+    if (refusal) return res.status(refusal.status).json({ error: refusal.error });
+    res.json({ success: true, ...(await contactNotificationChoices(req.params.id)) });
+  } catch (err) { next(err); }
+});
+
+// GET / PUT /api/admin/customers/:id/home-note   body { body, expectedUpdatedAt }   (a technician: a customer on their route)
 // The office's way to write "About this home" (services/home-note.js) with no visit open. The same one note per customer
 // the technician reads at the top of the Visit Brief. A stale save is 409 with the current note. Staff only: never in a customer or token payload.
 const homeNoteCustomer = async (req, res) => {
@@ -5372,34 +5415,33 @@ const homeNoteCustomer = async (req, res) => {
   if (!customer) res.status(404).json({ error: 'Customer not found' });
   return customer ? { customer_id: customer.id } : null;
 };
-router.get('/:id/home-note', requireAdmin, async (req, res, next) => {
-  try {
-    const HomeNote = require('../services/home-note');
-    const row = await homeNoteCustomer(req, res);
-    if (row) HomeNote.sendHomeNote(res, await require('../services/home-note-photos').withPhotos(await HomeNote.readHomeNote(row)));
-  } catch (err) { next(err); }
-});
-router.put('/:id/home-note', requireAdmin, require('../services/home-note').homeNoteLimiter, async (req, res, next) => {
+router.get('/:id/home-note', ownCustomerOnly, async (req, res, next) => {
   try {
     const HomeNote = require('../services/home-note');
     const row = await homeNoteCustomer(req, res);
     if (!row) return;
-    HomeNote.sendHomeNote(res, await HomeNote.saveHomeNote(row, { ...HomeNote.saveInput(req), actor: HomeNote.homeNoteActor(req) }));
+    const out = await require('../services/home-note-photos').withPhotos(await HomeNote.readHomeNote(row));
+    HomeNote.sendHomeNote(res, isTechnicianRequest(req) ? await require('../services/customers/tech-customer-home').homeNoteForTechnician(req, row.customer_id, out) : out);
   } catch (err) { next(err); }
 });
-
-// Photos beside the note (services/home-note-photos.js).   POST body { data (base64), expectedCustomerId }
-const homeNotePhotoRoute = (handle) => async (req, res, next) => {
+// `handle(req, actor, authorize)`: `authorize(work)` runs the write in the transaction that checked the caller.
+const homeNoteWriteRoute = (handle) => async (req, res, next) => {
   try {
     const HomeNote = require('../services/home-note');
     const row = await homeNoteCustomer(req, res);
-    if (row) HomeNote.sendHomeNote(res, await handle(req, HomeNote.homeNoteActor(req), (work) => db.transaction((trx) => work(trx, row))));
+    if (row) HomeNote.sendHomeNote(res, await handle(req, HomeNote.homeNoteActor(req), (work) => require('../services/customers/tech-customer-home').writeHomeNote(req, row, work)));
   } catch (err) { next(err); }
 };
-router.post('/:id/home-note/photos', requireAdmin, require('../services/home-note').homeNoteLimiter, homeNotePhotoRoute((req, actor, authorize) => (
+router.put('/:id/home-note', ownCustomerOnly, require('../services/home-note').homeNoteLimiter, homeNoteWriteRoute((req, actor, authorize) => authorize((trx, row) => {
+  const HomeNote = require('../services/home-note');
+  return HomeNote.saveHomeNote(row, { ...HomeNote.saveInput(req), actor }, { conn: trx });
+})));
+
+// Photos beside the note (services/home-note-photos.js).   POST body { data (base64), expectedCustomerId }
+router.post('/:id/home-note/photos', ownCustomerOnly, require('../services/home-note').homeNoteLimiter, homeNoteWriteRoute((req, actor, authorize) => (
   require('../services/home-note-photos').addPhoto({ ...req.body, actor }, authorize)
 )));
-router.delete('/:id/home-note/photos/:photoId', requireAdmin, require('../services/home-note').homeNoteLimiter, homeNotePhotoRoute((req, actor, authorize) => (
+router.delete('/:id/home-note/photos/:photoId', ownCustomerOnly, require('../services/home-note').homeNoteLimiter, homeNoteWriteRoute((req, actor, authorize) => (
   require('../services/home-note-photos').removePhoto({ photoId: req.params.photoId, actor }, authorize)
 )));
 
@@ -5490,7 +5532,7 @@ function settleMovedHomeAccessWrite(row, fresh) {
 }
 
 function recordsRejectedWithNothingSaved(outcome, rejected) {
-  const refused = [outcome.sodRejected, ...(outcome.timerRejected || []), ...(outcome.accessRejected || [])].filter(Boolean);
+  const refused = [outcome.sodRejected, ...(outcome.timerRejected || []), ...(outcome.accessRejected || []), ...(outcome.hiddenRejected || [])].filter(Boolean);
   rejected.push(...refused);
   if (!refused.length || outcome.written.length) return null;
   return [...new Set(refused.map((r) => r.message))].join('; ');
@@ -5506,7 +5548,9 @@ function savedPrefFieldNames(updates, outcome) {
     .sort();
 }
 
-function dropSodFieldsWhenOneIsRejected(updates, rejected) {
+// The sensitivity warning goes with its details the same way: never switched off by a save that kept them.
+function dropFieldsSavedTogether(updates, rejected) {
+  if (updates.chemical_sensitivities === false && rejected.some((r) => r.field === 'chemicalSensitivityDetails')) delete updates.chemical_sensitivities;
   if (!rejected.some((r) => SOD_PREFS_INPUT_CAMEL.includes(r.field))) return;
   SOD_PREFS_INPUT_FIELDS.forEach((f) => delete updates[f]);
 }
@@ -5545,7 +5589,7 @@ function blackoutPairError(updates) {
 // The sprinkler timer on file is settled here too (settleControllerTimer): it saves whole, only from a form rendered
 // against the current home, and only over the timer the form showed (`timerSeen`); its rejections come back in
 // `outcome.timerRejected`.
-async function writeAdminPreferences(customerId, updates, outcome = {}, { renderStamp = null, timerSeen = null, propertyId = null, adminUserId = null } = {}) {
+async function writeAdminPreferences(customerId, updates, outcome = {}, { renderStamp = null, timerSeen = null, propertyId = null, req }) {
   const PropertyPrefsStore = require('../services/property-preferences-store');
   return db.transaction(async (trx) => {
     // Same advisory-lock key/order the portal PUT and the customer-edit
@@ -5556,12 +5600,7 @@ async function writeAdminPreferences(customerId, updates, outcome = {}, { render
       'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))',
       ['property-preferences', String(customerId)],
     );
-    const liveCustomer = await trx('customers')
-      .where({ id: customerId })
-      .whereNull('deleted_at')
-      .forShare()
-      .first('id');
-    if (!liveCustomer) return false;
+    if (!await lockOwnHome(trx, req, customerId, propertyId)) return false;
 
     const target = await PropertyPrefsStore.resolveTargetProperty(trx, customerId, propertyId);
     if (target.error) {
@@ -5579,6 +5618,8 @@ async function writeAdminPreferences(customerId, updates, outcome = {}, { render
         target.propertyId,
         current || null,
       );
+      await keepHiddenTexts(trx, req, customerId, { stored: effectiveCurrent, updates, outcome });
+      dropFieldsSavedTogether(updates, outcome.hiddenRejected);
       const row = PREFS_IRRIGATION_INPUT_FIELDS.some((f) => f in updates)
         ? { ...updates, irrigation_system: true }
         : { ...updates };
@@ -5602,10 +5643,12 @@ async function writeAdminPreferences(customerId, updates, outcome = {}, { render
       if (!outcome.written.length) return true;
       await PropertyPrefsStore.writeSecondaryPreferences(trx, customerId, target.propertyId, row, {
         primaryRow: current || null,
-        adminUserId,
+        adminUserId: req.technicianId,
       });
       return true;
     }
+    const unlessHidden = await keepHiddenTexts(trx, req, customerId, { stored: current, updates, outcome });
+    dropFieldsSavedTogether(updates, outcome.hiddenRejected);
     // Irrigation is ON by default (owner ruling 2026-08-27: no toggle);
     // ANY genuine irrigation-field edit — including a staff correction —
     // is the row working a system that exists, mirroring the portal
@@ -5624,7 +5667,7 @@ async function writeAdminPreferences(customerId, updates, outcome = {}, { render
         if (f in updates) sodInput[f] = updates[f];
         delete row[f];
       }
-      const sod = sodWriteIsFresh(current, sodInput, renderStamp) ? resolveSodRecord(current, sodInput) : SOD_STALE_HOME;
+      const sod = unlessHidden(sodWriteIsFresh(current, sodInput, renderStamp) ? resolveSodRecord(current, sodInput) : SOD_STALE_HOME);
       if (sod.ok) Object.assign(row, sod.columns);
       else outcome.sodRejected = { field: sod.field, message: sod.message };
     }
@@ -5649,18 +5692,18 @@ async function writeAdminPreferences(customerId, updates, outcome = {}, { render
   });
 }
 
-router.get('/:id/property-preferences', requireAdmin, async (req, res, next) => {
+router.get('/:id/property-preferences', ownCustomerOnly, async (req, res, next) => {
   try {
     const customerId = req.params.id;
     const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('id', 'waveguard_tier', 'monthly_rate');
-    if (!customer) return res.status(404).json({ error: 'Customer not found' });
-    const PropertyPrefsStore = require('../services/property-preferences-store');
     const requestedPropertyId = req.query?.propertyId ? String(req.query.propertyId).trim() : null;
+    if (!customer || !await mayReadHome(req, customerId, requestedPropertyId)) return res.status(404).json({ error: 'Customer not found' });
+    const PropertyPrefsStore = require('../services/property-preferences-store');
     const effective = await PropertyPrefsStore.readEffectivePreferences(db, customerId, requestedPropertyId);
     if (effective?.error) return res.status(effective.status || 400).json({ error: effective.error });
     const awayWatchCustomer = AwayWatch.awayWatchLive() ? customer : null;
     return res.json({
-      preferences: effective.prefs ? AwayWatch.awayWatchFieldsFor(awayWatchCustomer, effective.prefs) : null,
+      preferences: effective.prefs ? await preferencesForCaller(req, customerId, AwayWatch.awayWatchFieldsFor(awayWatchCustomer, effective.prefs)) : null,
       propertyId: effective.propertyId,
       inherited: Boolean(effective.inherited),
       isSecondary: Boolean(effective.isSecondary),
@@ -5670,7 +5713,7 @@ router.get('/:id/property-preferences', requireAdmin, async (req, res, next) => 
   }
 });
 
-router.put('/:id/property-preferences', requireAdmin, async (req, res, next) => {
+router.put('/:id/property-preferences', ownCustomerOnly, technicianPreferenceInput, async (req, res, next) => {
   try {
     const customerId = req.params.id;
     // Away Watch is members-only (GATE_AWAY_WATCH): read the membership facts once while the gate is on, so a
@@ -5694,7 +5737,7 @@ router.put('/:id/property-preferences', requireAdmin, async (req, res, next) => 
       BLACKOUT_FIELDS.forEach((f) => delete updates[f]);
     }
 
-    dropSodFieldsWhenOneIsRejected(updates, rejected);
+    dropFieldsSavedTogether(updates, rejected);
 
     // Same Weekly-Inches eligibility gate as the portal write: never persist
     // a NEW irrigation_inches_per_week value for a customer who wouldn't
@@ -5749,7 +5792,7 @@ router.put('/:id/property-preferences', requireAdmin, async (req, res, next) => 
       renderStamp: prefsRenderStamp(req.body),
       timerSeen: controllerTimerSeen(req.body),
       propertyId: requestedPropertyId,
-      adminUserId: req.technicianId || null,
+      req,
     }))) {
       return res.status(404).json({ error: 'Customer not found' });
     }
@@ -5780,7 +5823,7 @@ router.put('/:id/property-preferences', requireAdmin, async (req, res, next) => 
     }).catch((err) => logger.warn(`[customers:${customerId}] property_preferences audit failed: ${err.message}`));
     logger.info(`[customers] property_preferences updated for ${customerId}: ${JSON.stringify({ fields: loggedFields })}`);
 
-    res.json({ success: true, preferences: AwayWatch.awayWatchFieldsFor(awayWatchCustomer, preferences), saved: true, ...(rejected.length ? { rejected } : {}) });
+    res.json({ success: true, preferences: await preferencesForCaller(req, customerId, AwayWatch.awayWatchFieldsFor(awayWatchCustomer, preferences)), saved: true, ...(rejected.length ? { rejected } : {}) });
   } catch (err) {
     if (err?.code === 'ACCESS_CODE_REJECTED') {
       const camelField = err.field ? err.field.replace(/_([a-z])/g, (_, l) => l.toUpperCase()) : 'accessCode';
@@ -5794,7 +5837,7 @@ router.put('/:id/property-preferences', requireAdmin, async (req, res, next) => 
 });
 
 // GET /api/admin/customers/:id/new-sod — the read-only hold lines beside the
-// new-sod fields in Customer 360 (office only; no write, no message to anyone):
+// new-sod fields in Customer 360 (the office, and a technician whose customer it is; no write, no message to anyone):
 //   holdLines  the plain hold lines for the saved sod record ([] when none)
 //   lastPreEmergent  [{ line, warning, note }] | null: one entry for each pre-emergent product Waves put on
 //              this home's lawn on the newest day it applied one. `warning` states that product's own label
@@ -5803,7 +5846,7 @@ router.put('/:id/property-preferences', requireAdmin, async (req, res, next) => 
 //              holds no wait for it. Both are null once the sod is confirmed rooted. null = none, or unproven
 // The form's render stamp for confirmedAsOf is the irrigation_home_changed_at
 // that GET /:id already returns on `preferences`.
-router.get('/:id/new-sod', requireAdmin, async (req, res, next) => {
+router.get('/:id/new-sod', ownCustomerOnly, async (req, res, next) => {
   try {
     const customerId = req.params.id;
     const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('id');
@@ -5811,7 +5854,8 @@ router.get('/:id/new-sod', requireAdmin, async (req, res, next) => {
     const prefsRow = await db('property_preferences').where({ customer_id: customerId }).first();
     const todayEt = etDateString();
     const lastPreEmergent = await lastPreEmergentBlock({ knex: db, customerId, sodLaidOn: prefsRow?.sod_laid_on ?? null, sodRootedOn: prefsRow?.sod_rooted_on ?? null, todayEt });
-    res.json({ newSod: { ...buildNewSodSummary({ prefsRow: prefsRow || null, todayEt }), lastPreEmergent } });
+    const hideCodes = await codeHider(req, customerId);
+    res.json({ newSod: { ...buildNewSodSummary({ prefsRow: hideCodes(prefsRow || null), todayEt }), lastPreEmergent } });
   } catch (err) { next(err); }
 });
 
@@ -6414,7 +6458,7 @@ router.post('/:id/annual-prepay-invoice', requireAdmin, async (req, res, next) =
     // tail would fall outside the term window and never be stamped prepaid.
     if (firstVisitDate) {
       const lastVisitDate = AnnualPrepayTimes._private.coverageScheduleDates(
-        firstVisitDate, visitCount, coverageCadence, null,
+        firstVisitDate, visitCount, coverageCadence, null, { coverageServiceType },
       ).slice(-1)[0];
       if (lastVisitDate && lastVisitDate > termEnd) {
         return res.status(400).json({
@@ -7280,10 +7324,10 @@ async function refundPaymentHandler(req, res, next) {
     }, true);
     const StripeService = require('../services/stripe');
     const result = await StripeService.refund(paymentId, { amount, reason, billingTech: billingTech(req) });
-    await alertTechBilling(req, { customerId: req.params.id, what: `${money(result.refund_issued_amount)} refund`, did: 'refunded a payment', paymentId: result.stripe_refund_id });
+    await alertTechBilling(req, { customerId: req.params.id, what: `${money(result.refund_issued_amount)} refund`, did: 'refunded a payment', paymentId: result.stripe_refund_id, office: true });
     res.json(refundForCaller(req, result));
   } catch (err) {
-    await alertUnsettledTechRefund(req, payment);
+    await alertUnsettledRefund(req, payment);
     next(err);
   }
 }
@@ -7360,7 +7404,7 @@ router.post('/:id/cancel-plan', requireAdmin, async (req, res, next) => {
 });
 
 // GET /:id/credits — account credit balance + ledger history for Customer 360.
-router.get('/:id/credits', requireAdmin, async (req, res, next) => {
+router.get('/:id/credits', ownCustomerOnly, async (req, res, next) => {
   try {
     const customer = await db('customers').where({ id: req.params.id }).first('id');
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
@@ -7368,7 +7412,8 @@ router.get('/:id/credits', requireAdmin, async (req, res, next) => {
       CustomerCredit.getBalance(req.params.id),
       CustomerCredit.getLedger(req.params.id, { limit: 100 }),
     ]);
-    res.json({ balance: balance || 0, ledger });
+    const credit = { balance: balance || 0, ledger };
+    res.json(isTechnicianRequest(req) ? require('../services/customers/tech-customer-billing').creditForTechnician(credit) : credit);
   } catch (err) { next(err); }
 });
 
@@ -7627,6 +7672,7 @@ function refundPaymentFromBar({ customerId, paymentId, amount, actor }) {
   });
 }
 module.exports.refundPaymentFromBar = refundPaymentFromBar;
+module.exports.billingForTechnician = billingForTechnician;
 module.exports.setCustomerBillToFromBar = setCustomerBillToFromBar;
 module.exports.setServiceContactsFromBar = setServiceContactsFromBar;
 module.exports.setCustomerAddressFromPick = setCustomerAddressFromPick;

@@ -74,7 +74,7 @@ it("lists each neighborhood with its homes in one card, and a row opens its pop-
   rawAdminFetch.mockImplementation((path) => withOne(path));
   renderPage();
   const row = await screen.findByRole("button", { name: /^Synthetic Oaks/ });
-  expect(rows("Neighborhoods")).toEqual(["Synthetic Oaks3 properties", "Sample Pines1 property"]);
+  expect(rows("Neighborhoods")).toEqual(["Synthetic Oaks3 homes", "Sample Pines1 home"]);
   expect(listReads().map(([path]) => path)).toEqual(["/admin/neighborhood-access?limit=200&offset=0"]);
   fireEvent.click(row);
   const popUp = await screen.findByRole("dialog", { name: "Synthetic Oaks" });
@@ -200,7 +200,7 @@ it("a view that is tapped goes into the address, and Neighborhoods takes it out"
   expect(screen.getByTestId("address").textContent).toBe("?tab=gate-codes");
 });
 
-it("under Entrances New picks the neighborhood, then asks for one on the map; Scan stands beside it only there", async () => {
+it("under Entrances the plus button picks the neighborhood, then asks for one on the map; Scan stands beside it only there", async () => {
   let scanned = false;
   rawAdminFetch.mockImplementation((path) => {
     if (path.endsWith("/mine")) { scanned = true; return response({ gatesInserted: 1, gatesUpdated: 0 }); }
@@ -210,8 +210,11 @@ it("under Entrances New picks the neighborhood, then asks for one on the map; Sc
   await screen.findByRole("region", { name: "Neighborhoods" });
   expect(screen.queryByRole("button", { name: "Scan" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Entrances" }));
-  expect(await screen.findByText("No entrances yet.")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "New" }));
+  // No entrance anywhere: once it has loaded the view says nothing. The button above is the way in.
+  await waitFor(() => expect(screen.queryByText("Loading")).toBeNull());
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.getByRole("button", { name: "New entrance" })).toHaveTextContent(/^Entrance$/);
+  fireEvent.click(screen.getByRole("button", { name: "New entrance" }));
   fireEvent.change(within(screen.getByRole("dialog", { name: "New entrance" })).getByRole("searchbox", { name: "Neighborhood" }), { target: { value: "oaks" } });
   fireEvent.click(await screen.findByRole("button", { name: /^Synthetic Oaks/ }));
   const popUp = within(await screen.findByRole("dialog", { name: "New entrance" }));
@@ -222,6 +225,16 @@ it("under Entrances New picks the neighborhood, then asks for one on the map; Sc
   fireEvent.click(screen.getByRole("button", { name: "Scan" }));
   expect(await screen.findByText("1 new entrance.")).toBeInTheDocument();
   expect(await screen.findByRole("button", { name: "Verify Found gate" })).toBeInTheDocument();
+});
+
+it("with no neighborhood on file the whole list says nothing about codes; Missing says that none lacks one", async () => {
+  rawAdminFetch.mockImplementation(() => response({ total: 0, neighborhoods: [], homes: [] }));
+  renderPage();
+  await waitFor(() => expect(listReads()).toHaveLength(1));
+  await waitFor(() => expect(screen.queryByText("Loading")).toBeNull());
+  expect(screen.queryByText("No neighborhood is missing a code.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Missing" }));
+  expect(await screen.findByText("No neighborhood is missing a code.")).toBeInTheDocument();
 });
 
 it("a bell's link on a page that is open reads its lists again, each time; opening a neighborhood does not", async () => {
@@ -267,7 +280,7 @@ it("uses a single clean search box with no placeholder or Shared access clutter"
   expect(screen.queryByText(/Shared access for each neighborhood/i)).toBeNull();
   expect(screen.queryByText("Search people, addresses or neighborhoods")).toBeNull();
   const box = screen.getByRole("searchbox", { name: "Search people, addresses or neighborhoods" });
-  expect(box).not.toHaveAttribute("placeholder");
+  expect(box).toHaveAttribute("placeholder", "Search");
   fireEvent.change(box, { target: { value: "4455 Example" } });
   await waitFor(() => expect(rawAdminFetch.mock.calls.some(([p]) => p.includes("q=4455+Example") || p.includes("q=4455%20Example"))).toBe(true));
   // The search finds a home that is in no neighborhood yet, also from here.
@@ -285,7 +298,7 @@ it("New asks for the neighborhood, then opens it on the boxes of a new entrance"
   renderPage();
   await screen.findByRole("button", { name: /^Synthetic Oaks/ });
   const before = listReads().length;
-  fireEvent.click(screen.getByRole("button", { name: "New" }));
+  fireEvent.click(screen.getByRole("button", { name: "New entrance" }));
   fireEvent.change(within(screen.getByRole("dialog", { name: "New entrance" })).getByRole("searchbox", { name: "Neighborhood" }), { target: { value: "palms" } });
   // One without homes says only its county.
   const found = await screen.findByRole("button", { name: /^Empty Palms/ });
@@ -326,7 +339,7 @@ it("Missing lists the ones without a code, keeps the search, and Add opens the b
   await screen.findByRole("region", { name: "Neighborhoods" });
   const askedLast = () => rawAdminFetch.mock.calls.map(([path]) => path).filter((path) => path.includes("filter=")).at(-1);
   fireEvent.click(screen.getByRole("button", { name: "Missing" }));
-  await waitFor(() => expect(rows("No code")).toEqual(["Missing Palms2 propertiesAdd"]));
+  await waitFor(() => expect(rows("No code")).toEqual(["Missing Palms2 homesAdd"]));
   expect(screen.getByRole("button", { name: "Missing" })).toHaveAttribute("aria-current", "page");
   expect(askedLast()).toBe("/admin/neighborhood-access?filter=missing_codes&limit=200&offset=0");
 
@@ -342,4 +355,30 @@ it("Missing lists the ones without a code, keeps the search, and Add opens the b
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   fireEvent.change(box, { target: { value: "none" } });
   expect(await screen.findByText("Nothing matches.")).toBeInTheDocument();
+});
+
+it("shows a technician only the neighborhoods on their route, with no office views or New", async () => {
+  rawAdminFetch.mockImplementation(() => response({ total: 1, neighborhoods: [{ id: ONE_ID, name: "Synthetic Oaks", county: "Manatee", mergedIn: [], entries: [entry()] }] }));
+  render(<MemoryRouter initialEntries={["/?view=review"]}><GateCodesTab isAdmin={false} renderHubHeader={(own) => <AdminCommandHeader title="Schedule" {...own} />} /></MemoryRouter>);
+  expect(await screen.findByRole("button", { name: /^Synthetic Oaks/ })).toBeInTheDocument();
+  expect(rows("Neighborhoods")).toEqual(["Synthetic OaksManatee County"]);
+  expect(screen.queryByRole("button", { name: /New|Review|Missing|Entrances/ })).toBeNull();
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search neighborhoods" }), { target: { value: "oaks" } });
+  await waitFor(() => expect(rawAdminFetch.mock.calls.at(-1)[0]).toBe("/admin/neighborhood-access/mine?q=oaks&limit=200&offset=0"));
+  expect(rawAdminFetch.mock.calls.every(([path]) => path.startsWith("/admin/neighborhood-access/mine?"))).toBe(true);
+});
+
+it("gives a technician the 48 px control size on the page and in the pop-up; the office keeps its own", async () => {
+  const size = (control) => control.closest("[data-ui-density]").dataset.uiDensity;
+  rawAdminFetch.mockImplementation(() => response({ total: 1, neighborhoods: [{ id: ONE_ID, name: "Synthetic Oaks", county: "Manatee", mergedIn: [], entries: [entry()] }] }));
+  const { unmount } = render(<MemoryRouter><GateCodesTab isAdmin={false} renderHubHeader={(own) => <AdminCommandHeader title="Schedule" {...own} />} /></MemoryRouter>);
+  expect(size(screen.getByRole("searchbox", { name: "Search neighborhoods" }))).toBe("touch");
+  fireEvent.click(await screen.findByRole("button", { name: /^Synthetic Oaks/ }));
+  expect(size(await screen.findByRole("button", { name: "Edit" }))).toBe("touch");
+  unmount();
+  rawAdminFetch.mockImplementation(withOne);
+  renderPage();
+  expect(size(screen.getByRole("searchbox", { name: "Search people, addresses or neighborhoods" }))).toBe("comfortable");
+  fireEvent.click(await screen.findByRole("button", { name: /^Synthetic Oaks/ }));
+  expect(size(await screen.findByRole("button", { name: "Edit" }))).toBe("comfortable");
 });

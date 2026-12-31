@@ -5,8 +5,11 @@ import {
   deleteAdminCacheEntry,
   getAdminReadCacheContext,
   readAdminCache,
+  readLastList,
+  startLastList,
   writeAdminCache,
 } from "../../../lib/adminReadCache";
+import { etDateString } from "../../../lib/timezone";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { isBuyerViewPayload } from "./buyer-view-shape";
 
@@ -33,7 +36,6 @@ const REQUESTS = [
   ["channelMix", "/admin/dashboard/channel-mix", "growth", true],
   ["callsThisMonth", "/admin/dashboard/calls-this-month", "growth"],
   ["callPipeline", "/admin/call-recordings/stats", "growth"],
-  ["routeCalibration", "/ai/admin/calls/route-calibration?days=30", "growth"],
   ["leadFunnel", "/admin/dashboard/lead-funnel", "growth", true],
   ["serviceLines", "/admin/dashboard/service-lines", "growth", true],
   ["ebitda", "/admin/dashboard/ebitda-bridge", "profit"],
@@ -45,6 +47,7 @@ const REQUESTS = [
   ["reportEngagement", "/admin/dashboard/report-engagement", "retention"],
   ["billing", "/admin/billing-health", "cash"],
   ["cashForecast", "/admin/dashboard/cash-runway", ["cash", "key"]],
+  ["chartHeadlines", "/admin/dashboard/chart-headlines", "key"],
 ];
 const OPERATIONAL_KEYS = new Set(["today"]);
 // A feed may only show data, and above all an empty backlog or a zero, after
@@ -59,7 +62,6 @@ const REQUIRED_SHAPE = {
   data: (value) => isRecord(value.kpis),
   callsThisMonth: (value) => Array.isArray(value.sources),
   callPipeline: (value) => value.processing != null,
-  routeCalibration: (value) => Array.isArray(value.byAction),
   opsMetrics: (value) => isRecord(value.errors),
   buyerView: isBuyerViewPayload,
   revenueByMonth: (value) => Array.isArray(value.months),
@@ -70,11 +72,24 @@ const REQUIRED_SHAPE = {
 };
 const DASHBOARD_REFRESH_MS = 60000;
 
+// The last answer of each feed, by path, for one login and one day. Past the minute above it still shows, as `old`, until
+// the server answers. In memory only.
+const ANY_WIDTH = { anyWidth: true };
+const LAST_ANSWER_MS = 60 * 60_000;
+const lastAnswersKey = () => `dashboard:${etDateString()}`;
+const lastAnswers = () => Object.fromEntries(Object.entries(readLastList(lastAnswersKey(), ANY_WIDTH) || {})
+  .filter(([, { at }]) => Date.now() - at < LAST_ANSWER_MS));
+
+function lastAnswerRecord(path) {
+  const last = lastAnswers()[path];
+  return last ? { path, value: last.value, pending: true, error: null, updatedAt: last.at, old: true } : null;
+}
+
 function readSeededDashboardRecord(key, path) {
   const cacheContext = getAdminReadCacheContext();
   const hit = readAdminCache(path, { maxAgeMs: DASHBOARD_REFRESH_MS });
   if (!hit || !hit.value || hit.value.error || (REQUIRED_SHAPE[key] && !REQUIRED_SHAPE[key](hit.value))) {
-    return null;
+    return lastAnswerRecord(path);
   }
   return { path, value: hit.value, pending: true, error: null, updatedAt: hit.cachedAt, cacheVersion: cacheContext.version };
 }
@@ -99,16 +114,27 @@ function seedPendingCycleRecords(previous, cycleRequests) {
   return next;
 }
 
+// A person the server refuses keeps no copy of what it refused.
 function clearCachedDashboardOnAuthError(key, path, error) {
+  const keep = startLastList(lastAnswersKey(), ANY_WIDTH);
   if (error?.status === 401 || (error?.status === 403 && key !== "cashForecast")) {
     clearAdminReadCache();
+    keep({});
   } else if (error?.status === 403) {
     deleteAdminCacheEntry(path);
+    const { [path]: refused, ...others } = lastAnswers();
+    keep(others);
   }
+}
+
+function failedRecord(record, error) {
+  const refused = error?.status === 401 || error?.status === 403;
+  return { ...record, ...(refused ? { value: null } : null), pending: false, error, old: false };
 }
 
 async function fetchValidatedDashboardFeed(key, path, signal, cache) {
   const cacheContext = getAdminReadCacheContext();
+  const keep = startLastList(lastAnswersKey(), ANY_WIDTH);
   const value = await fetchDashboard(path, signal, cache);
   // An error-shaped or malformed payload is unavailable (REQUIRED_SHAPE).
   if (!value || value.error || (REQUIRED_SHAPE[key] && !REQUIRED_SHAPE[key](value))) {
@@ -122,6 +148,7 @@ async function fetchValidatedDashboardFeed(key, path, signal, cache) {
       expectedScope: cacheContext.scope,
       now,
     });
+    keep({ ...lastAnswers(), [path]: { value, at: now } });
   }
   return { value, now, cacheVersion: cacheContext.version };
 }
@@ -202,7 +229,7 @@ export default function useDashboardData(section, periodQS) {
           if (signal.aborted) return;
           clearCachedDashboardOnAuthError(key, path, error);
           setRecords((previous) => ({ ...previous,
-            [key]: { ...previous[key], pending: false, error },
+            [key]: failedRecord(previous[key], error),
           }));
         }
       }
@@ -229,6 +256,7 @@ export default function useDashboardData(section, periodQS) {
   }
   return { values, errors, pending, refresh,
     refreshing: Object.values(pending).some(Boolean),
+    old: requests.some(([key, path]) => records[key]?.path === path && records[key].old),
     lastUpdated: updated.every((time) => time !== null) ? Math.min(...updated) : null,
   };
 }

@@ -42,12 +42,12 @@ export function Fig({ name, say, sub, bad = false, children }) {
   );
 }
 
-// How something went over days or hours. On calls, the red line is the calls that failed.
+// How something went over days or hours. The last one is still running. On calls, the red line is the calls that failed.
 export function Line({ points, unit, measure }) {
   const { short, format } = MEASURES[measure];
   const failed = (p) => (measure === "calls" ? p.errors : 0);
   return (
-    <SmoothLine points={points.map((p) => ({
+    <SmoothLine unfinished points={points.map((p) => ({
       key: p.t, value: p[measure], text: short(p[measure]), bad: failed(p), label: bucketLabel(p.t, unit, points.length <= 8), name: bucketLabel(p.t, unit),
       spoken: `${format(p[measure])}${failed(p) ? `, ${failed(p)} failed` : ""}`,
     }))} />
@@ -115,7 +115,7 @@ export function Swipe({ label, start = 0, onIndex, children }) {
     show(i);
   };
   return (
-    <div ref={ref} role="region" aria-label={label} tabIndex={0} onScroll={onScroll} className="waves-fig-swipe">
+    <div ref={ref} role="region" aria-label={label} tabIndex={0} onScroll={onScroll} className="waves-fig-swipe u-edge-fade">
       {slides.map((slide, i) => (
         <div key={slide.key ?? i} onClick={onIndex ? () => pick(i) : undefined}>{slide}</div>
       ))}

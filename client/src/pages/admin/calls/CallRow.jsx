@@ -10,13 +10,14 @@ import { etDateString, formatETDate, formatETTime } from "../../../lib/timezone"
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export function callTime(value, now = Date.now()) {
+// `day` false: the day is the title above the row, so only the time shows.
+export function callTime(value, { now = Date.now(), day: showDay = true } = {}) {
   if (!value) return "";
   const at = new Date(value);
   const time = formatETTime(at);
   const day = etDateString(at);
   if (day === etDateString(new Date(now))) return time;
-  if (day === etDateString(new Date(now - DAY_MS))) return `Yesterday, ${time}`;
+  if (day === etDateString(new Date(now - DAY_MS))) return showDay ? `Yesterday, ${time}` : time;
   const year = day.slice(0, 4) === etDateString(new Date(now)).slice(0, 4) ? {} : { year: "numeric" };
   return `${formatETDate(at, { month: "short", day: "numeric", ...year })}, ${time}`;
 }
@@ -54,19 +55,43 @@ function Preview({ name, text, short, strong }) {
   );
 }
 
-// `quiet` rows (Other calls, Done) are one line with no buttons until opened. `children` is the opened call.
-export default function CallRow({ id, name, status, at, preview, strong, quiet, open, onToggle, actions, note, children }) {
+function SideActions({ name, actions }) {
+  if (!actions.length) return null;
+  return (
+    <div role="group" aria-label={`Call or text ${name}`} className="flex shrink-0 gap-2 self-center pr-4">
+      {actions.map(({ key, label, ...button }) => <Button key={key} variant="row" {...button}>{label}</Button>)}
+    </div>
+  );
+}
+
+// When the call came. On the Calls list also what happened (`words`), its `tags`, and the `count` of the caller's calls that day.
+function CallMoment({ at, day, words, tags = [], count = 0 }) {
+  return (
+    <>
+      {at && <div className="text-ink-secondary"><time dateTime={at} className={cn("u-nums", count > 0 && "font-medium text-ink-primary")}>{callTime(at, { day })}</time>{words && ` · ${words}`}</div>}
+      {tags.length > 0 && <div className="flex flex-wrap gap-x-4">{tags.map((tag) => <Badge key={tag.label} tone={tag.tone} active={tag.active}>{tag.label}</Badge>)}</div>}
+      {count > 1 && <div className="text-ink-secondary">{count} calls</div>}
+    </>
+  );
+}
+
+// `quiet` rows are one line with no buttons under them until opened. `children` is the opened call. The
+// `side` buttons (Call and Text) stay beside the row.
+export default function CallRow({ id, name, status, at, words, tags = [], count, day, side = [], preview, strong, quiet, open, onToggle, actions, note, children }) {
   return (
     <div id={`call-row-${id}`} className="scroll-mt-4 border-0 border-t border-solid border-[var(--border-subtle)] first:border-t-0">
-      <div className="relative px-4 py-3 text-14 text-ink-primary hover:bg-[var(--surface-hover)]">
-        <button type="button" aria-expanded={open} aria-label={`${name}${status ? `, ${status.label}` : ""}`} onClick={onToggle}
-          className="absolute inset-0 cursor-pointer border-0 bg-transparent u-focus-ring" />
-        <div className="flex items-start justify-between gap-3">
-          <span className="min-w-0 text-16 font-medium [overflow-wrap:anywhere]">{name}</span>
-          {status && <Badge tone={status.tone || "neutral"} className="shrink-0">{status.label}</Badge>}
+      <div className="flex hover:bg-[var(--surface-hover)]">
+        <div className="relative min-w-0 flex-1 px-4 py-3 text-14 text-ink-primary">
+          <button type="button" aria-expanded={open} aria-label={[name, status?.label, ...tags.map((tag) => tag.label)].filter(Boolean).join(", ")} onClick={onToggle}
+            className="absolute inset-0 cursor-pointer border-0 bg-transparent u-focus-ring" />
+          <div className="flex items-start justify-between gap-3">
+            <span className="min-w-0 text-16 font-medium [overflow-wrap:anywhere]">{name}</span>
+            {status && <Badge tone={status.tone || "neutral"} className="shrink-0">{status.label}</Badge>}
+          </div>
+          <CallMoment at={at} day={day} words={words} tags={tags} count={count} />
+          {preview && !open && <Preview name={name} text={preview} short={quiet} strong={strong} />}
         </div>
-        {at && <time dateTime={at} className="block text-ink-secondary u-nums">{callTime(at)}</time>}
-        {preview && !open && <Preview name={name} text={preview} short={quiet} strong={strong} />}
+        <SideActions name={name} actions={side} />
       </div>
       {(open || !quiet) && <div className="px-4 pb-3 pt-1 empty:hidden"><ActionSlider label={`Actions for ${name}`} actions={actions} /></div>}
       {note && <div className="px-4 pb-3 empty:hidden">{note}</div>}
@@ -76,7 +101,8 @@ export default function CallRow({ id, name, status, at, preview, strong, quiet, 
 }
 
 // A titled list. `page` caps how many show until Load is pressed.
-export function CallSection({ title, aside, rows, renderRow, page = Infinity, children }) {
+// `footer` closes the same card.
+export function CallSection({ title, aside, rows, renderRow, page = Infinity, footer, children }) {
   const [limit, setLimit] = useState(page);
   return (
     <section>
@@ -87,7 +113,7 @@ export function CallSection({ title, aside, rows, renderRow, page = Infinity, ch
         </div>
       )}
       {children}
-      {rows.length > 0 && <Card className="min-w-0 overflow-hidden">{rows.slice(0, limit).map(renderRow)}</Card>}
+      {(rows.length > 0 || footer) && <Card className="min-w-0 overflow-hidden">{rows.slice(0, limit).map((row) => renderRow(row))}{footer}</Card>}
       {rows.length > limit && (
         <Button variant="primary" density="comfortable" className="mt-3 w-full" onClick={() => setLimit((n) => n + page)}>Load</Button>
       )}

@@ -312,7 +312,7 @@ describe('dashboard request recovery', () => {
 
     await act(async () => newCycle.resolve());
     await waitFor(() => expect(result.current.refreshing).toBe(false));
-    expect(adminFetch).toHaveBeenCalledTimes(32);
+    expect(adminFetch).toHaveBeenCalledTimes(31);
     expect(adminFetch.mock.calls.slice(4, 12).map(([path]) => path)).toEqual([
       '/admin/dashboard/today-completion',
       '/admin/dashboard/core-kpis?period=qtd',
@@ -443,7 +443,7 @@ describe('dashboard request recovery', () => {
     expect(second.result.current.values.today).toEqual({ total: 5, completed: 4 });
   });
 
-  it('does not hydrate cached feeds after expiry, write invalidation, logout, or non-cashForecast 403', async () => {
+  it('marks feeds from before a write or the last minute as old, and shows none after a logout or a refusal', async () => {
     let now = 4_000_000_000_000;
     vi.spyOn(Date, 'now').mockImplementation(() => now);
     localStorage.setItem('waves_admin_token', 'staff-jwt-1');
@@ -458,7 +458,8 @@ describe('dashboard request recovery', () => {
     const stalled = deferred();
     adminFetch.mockReturnValue(stalled.promise);
     const afterWrite = renderHook(() => useDashboardData('today', 'period=mtd'));
-    expect(afterWrite.result.current.values.today).toBeNull();
+    expect(afterWrite.result.current.values.today).toEqual({ total: 2, completed: 1 });
+    expect(afterWrite.result.current.old).toBe(true);
     afterWrite.unmount();
 
     // 2. Repopulate, then expire past 60s.
@@ -470,7 +471,8 @@ describe('dashboard request recovery', () => {
     now += 61_000;
     adminFetch.mockReturnValue(stalled.promise);
     const expired = renderHook(() => useDashboardData('today', 'period=mtd'));
-    expect(expired.result.current.values.today).toBeNull();
+    expect(expired.result.current.values.today).toEqual({ total: 2, completed: 1 });
+    expect(expired.result.current.old).toBe(true);
     expired.unmount();
 
     // 3. Repopulate, then a 403 on an admin feed clears the cache, while cashForecast 403 preserves sibling feeds.
@@ -524,5 +526,69 @@ describe('dashboard request recovery', () => {
     rerender({ tab: 'profit' });
     await waitFor(() => expect(result.current.refreshing).toBe(false));
     expect(result.current.values.kpis.version).toBe(2);
+  });
+
+  describe('the last numbers', () => {
+    const user = (id) => {
+      localStorage.setItem('waves_admin_token', `staff-jwt-${id}`);
+      localStorage.setItem('waves_admin_user', JSON.stringify({ id, role: 'admin' }));
+    };
+    const visit = async (section = 'key') => {
+      const view = renderHook(() => useDashboardData(section, ''));
+      await waitFor(() => expect(view.result.current.refreshing).toBe(false));
+      return view;
+    };
+    let now;
+    beforeEach(() => {
+      now = Date.parse('2026-12-29T17:00:00Z');
+      vi.spyOn(Date, 'now').mockImplementation(() => now);
+      user('one');
+    });
+    const refuse = (end) => adminFetch.mockImplementation((path) => (path.endsWith(end)
+      ? Promise.reject(Object.assign(new Error('Forbidden'), { status: 403 })) : Promise.resolve(response(path))));
+
+    it('stay, no longer old, once the server has answered or failed', async () => {
+      (await visit()).unmount();
+      now += 5 * 60_000;
+      const second = renderHook(() => useDashboardData('key', ''));
+      expect(second.result.current.old).toBe(true);
+      await waitFor(() => expect(second.result.current.refreshing).toBe(false));
+      expect(second.result.current.old).toBe(false);
+      second.unmount();
+      now += 5 * 60_000;
+      adminFetch.mockImplementation(() => Promise.reject(new Error('down')));
+      const { result } = await visit();
+      expect(result.current.old).toBe(false);
+      expect(result.current.values.today).toEqual({ total: 2, completed: 1 });
+      expect(result.current.errors.today).toBeInstanceOf(Error);
+    });
+
+    it('are gone after an hour, and for another login', async () => {
+      (await visit()).unmount();
+      const stalled = deferred();
+      adminFetch.mockReturnValue(stalled.promise);
+      now += 61 * 60_000;
+      const late = renderHook(() => useDashboardData('key', ''));
+      expect(late.result.current.values.today).toBeNull();
+      late.unmount();
+      now -= 59 * 60_000;
+      user('two');
+      expect(renderHook(() => useDashboardData('key', '')).result.current.values.today).toBeNull();
+    });
+
+    it('of a feed the server refuses leave the screen and the copy', async () => {
+      (await visit()).unmount();
+      now += 5 * 60_000;
+      refuse('/cash-runway');
+      const refused = await visit();
+      expect(refused.result.current.values.cashForecast).toBeNull();
+      expect(refused.result.current.values.today).toEqual({ total: 2, completed: 1 });
+      refused.unmount();
+      now += 5 * 60_000;
+      adminFetch.mockReturnValue(deferred().promise);
+      const next = renderHook(() => useDashboardData('key', ''));
+      expect(next.result.current.values.cashForecast).toBeNull();
+      expect(next.result.current.values.today).toEqual({ total: 2, completed: 1 });
+    });
   });
 });

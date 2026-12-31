@@ -32,6 +32,7 @@ jest.mock('@aws-sdk/s3-request-presigner', () => ({
 }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const express = require('express');
 const { randomUUID } = require('crypto');
 const migration = require('../models/migrations/20261024220000_consumer_notice_paper_records');
@@ -76,7 +77,7 @@ describeDb('FDACS-13692 consumer notices (PostgreSQL)', () => {
 
   // ---- fixtures ----
   const customer = async () => (await mockPg('customers').insert({
-    first_name: 'Pat', last_name: `Fixture${randomUUID().slice(0, 8)}`, phone: `+1555${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}`,
+    first_name: 'Pat', last_name: `Fixture${randomUUID().slice(0, 8)}`, phone: testPhone(),
   }).returning('id'))[0].id;
   const esign = async (customerId, signedAt, over = {}) => (await mockPg('customer_contracts').insert({
     customer_id: customerId, contract_type: 'document_template', document_template_key: KEY, title: 'Consumer Notice Form (FDACS-13692)', status: 'signed', signed_at: signedAt, ...over,

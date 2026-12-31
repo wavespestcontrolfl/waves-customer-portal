@@ -11,6 +11,7 @@ const {
   CLOSING_CONFIRMATION_ACCEPTANCE_RULE,
 } = require('./appointment-confirmed-rules');
 const { SPAM_RULES } = require('./spam-rules');
+const { QUOTE_PROMISED_RULE } = require('./quote-promised-rule');
 const modelOutputSchema = require('../../schemas/call-extraction.model-output.schema.json');
 
 // v7: ordinal street recovery changes routing outcomes even when extraction
@@ -224,7 +225,10 @@ const modelOutputSchema = require('../../schemas/call-extraction.model-output.sc
 // v39: VISIT NOTES wording for property.access_notes and pets_on_property.species_notes (owner
 // 2026-12-22: the next-visit card must read in two seconds). One "Label: short action" per fact,
 // " | " between facts; same facts, shorter words. New instructions: a new cohort.
-const PROMPT_VERSION = 'v39';
+// v40: customer_history.referral_source gets a schema description (who sent the caller, not who
+// they mentioned). A caller on the Google Ads line said they had asked a neighbor who treats
+// their own house, and the lead was credited to a referral. Schema text: a new cohort.
+const PROMPT_VERSION = 'v40';
 
 // How access_notes and species_notes are worded for the technician's next-visit card.
 const VISIT_NOTES_WORDING_RULE = `- VISIT NOTES wording (access_notes and pets_on_property.species_notes): the technician reads these on a phone at the door. Write each fact as "Label: what to do", with a label of 1 to 3 words and then about 8 words at most, starting with the action when the call gives one. Separate facts with " | ". No full sentences, no repeats, nothing that does not help the technician get in or work safely. Examples: species_notes "Dog: Ask tenant to kennel before treating"; access_notes "Unit B: In back, take left walkway | Access: Tenant John". Shorter words, same facts: keep every name, unit, side and safety detail, keep "may" or "not sure" when the caller was unsure, and never add a step nobody said (if no action was given, just state the fact: "Dog: Large, in back yard"). Write codes in full under these exact labels: "Gate code: 4545", "Community gate code: 1234", "Garage code: 8899", "Lockbox code: 6214".
@@ -487,7 +491,7 @@ SERVICE REQUEST:
 - If caller asks for soil poison, soil treatment, pre-slab/preconstruction termite work, or treatment before a concrete pour: use "termite" as primary_service_category.
 - ASSESSMENT vs FORMAL INSPECTION: a caller who SUSPECTS a pest problem or wants someone to come look, diagnose, or check ("I think I have termites", "something is eating my lawn", "can someone come take a look") maps to the "Waves Assessment" catalog service — NOT a formal inspection. "WDO Inspection Service" is ONLY for an explicitly requested wood-destroying-organism REPORT: real-estate sale/closing/refinance, lender or VA requirement, "termite letter"/"clearance letter", or the caller literally asking for a WDO inspection. The pre-slab/soil-treatment rule above still wins for pre-construction requests.
 - quote_requested: true when getting a QUOTE/estimate/pricing is a reason for the call — "can I get a quote", "what would it cost for...", "send me an estimate". A caller who only booked without asking for a quote: false.
-- quote_promised: true ONLY when the AGENT commits to send a quote/estimate AFTER the call ("we'll send you a quote this afternoon", "I'll email you an estimate", "we'll text you pricing"). A price merely spoken on the call is NOT a promised quote. The promise does not need the word "quote": staff who cannot give the price on the call and say that someone will text, call or email the caller back WITH it ("I don't know what he charges, I'll have him text you back on that") have promised a quote. This field means WORK IS STILL OWED to the caller after hangup — set it even when an appointment was also booked, and set the quote_promised triage flag with it.
+${QUOTE_PROMISED_RULE}
 - pests_observed_status: "observed" when caller mentions seeing specific pests, "not_observed_preventative" when they want prevention without active pests, "not_observed_inquiry" for quote/info calls, "not_discussed" for non-pest topics (billing, cancellation).
 - waveguard_tier_mentioned: Only set if the caller explicitly names a WaveGuard tier they saw on the site or an ad. Do NOT infer.
 

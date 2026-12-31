@@ -2,11 +2,11 @@
 // Voice fill on the report flow (GATE_FAST_COMPLETE_VOICE_FILL, delivered as the
 // `voiceFillEnabled` prop; owner 2026-10-03: recurring pest too). On any pest
 // visit the sheet opens in the report flow, the products the note names are read
-// when the report is written and land as rows the tech confirms:
+// when the report is written and land as rows:
 //  - the read rides beside the note's facts, before the report is written, and
 //    the report is written from the rows as the read leaves them;
-//  - every row the read set waits on a ✓, and every Check on a tap, before
-//    Send and finish;
+//  - nothing the read set waits on a tap (the tech is trusted, owner 2026-12-28);
+//    a Check for what it could not record does, before Send and finish;
 //  - a failed read fills nothing and holds nothing;
 //  - the note's mic hands its clip to the sheet (our transcriber), not the
 //    browser's speech recognition.
@@ -30,6 +30,9 @@ vi.mock('./DictationButton', () => ({
 import FastCompleteSheet from './FastCompleteSheet';
 import { NOTE_CLIP_ERROR, PRODUCT_READ_FAILED, useNoteClip } from './FastCompleteVoiceFill';
 
+const openCustomer = () => fireEvent.click(within(screen.getByRole('group', { name: 'Customer home?' })).getAllByRole('button')[0]);
+const pickCustomer = (name) => { openCustomer(); fireEvent.click(screen.getByRole('button', { name })); };
+
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); mic.props = null; });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -51,7 +54,7 @@ const read = (products, unclear = []) => ({ enabled: true, available: true, stat
 const TAURUS_SIX = { productId: 'taurus', amount: 6, unit: 'fl_oz', sameAsLast: false, method: 'spot_treatment', heard: 'Six ounces of Taurus' };
 const GEL_FIVE = { productId: 'gel', amount: 5, unit: 'g', sameAsLast: false, method: 'bait_placement', heard: 'five grams of the Advion gel' };
 
-function makeRequest({ fill = read([TAURUS_SIX]) } = {}) {
+function makeRequest({ fill = read([TAURUS_SIX]), facts = FACTS } = {}) {
   const calls = [];
   const request = vi.fn(async (path, options) => {
     calls.push({ path, options, body: typeof options?.body === 'string' ? JSON.parse(options.body) : null });
@@ -62,7 +65,7 @@ function makeRequest({ fill = read([TAURUS_SIX]) } = {}) {
     if (path.endsWith('/photos')) return { photos: [] };
     if (path.split('?')[0].endsWith('/treatment-zone')) return { enabled: true, treatmentZone: null };
     if (path === '/admin/schedule/generate-report') return { report: REPORT };
-    if (path.endsWith('/voice-facts')) return FACTS;
+    if (path.endsWith('/voice-facts')) return facts;
     if (path.endsWith('/voice-fill/products')) {
       const answer = typeof request.fill === 'function' ? request.fill() : request.fill;
       if (answer instanceof Error) throw answer;
@@ -101,7 +104,6 @@ async function generate(label = 'Generate AI report') {
   await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
 }
 const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
-const confirmList = () => screen.getByRole('region', { name: 'Confirm what I filled' });
 const sent = (request) => request.bodies('/complete')[0];
 
 describe('report flow, voice fill off', () => {
@@ -111,7 +113,6 @@ describe('report flow, voice fill off', () => {
     expect(mic.props.clipHandler).toBeUndefined();
     await generate();
     expect(request.bodies('/voice-fill/products')).toEqual([]);
-    expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
     expect(completeButton().disabled).toBe(false);
   });
 });
@@ -126,24 +127,37 @@ describe('report flow, voice fill on: products from the note', () => {
     expect(request.bodies('/voice-fill/products')).toEqual([{ note: NOTE }]);
   });
 
-  test('a spoken amount lands on the house-mix row, waits on ✓, then goes on the record', async () => {
+  test('a spoken amount lands on the house-mix row and goes on the record with nothing to confirm', async () => {
     const request = makeRequest();
     await openSheet(request);
     await generate();
-    const item = within(confirmList()).getByText(/Taurus SC — 6 fl oz/);
-    expect(item.textContent).toContain('Heard: “Six ounces of Taurus”');
-    expect(screen.getByText('Confirm the products I filled.')).toBeTruthy();
-    expect(completeButton().disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm Taurus SC — 6 fl oz' }));
-    expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
-    // confirming is not a change to what the report was written from
-    expect(screen.queryByText(/^You changed the visit after/)).toBeNull();
+    expect(screen.queryByText(/Heard/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Confirm/ })).toBeNull();
+    expect(completeButton().disabled).toBe(false);
     fireEvent.click(completeButton());
     await screen.findByTestId('fast-complete-sent');
     const taurus = sent(request).products.find((p) => p.productId === 'taurus');
     expect(taurus).toMatchObject({ totalAmount: 6, amountUnit: 'fl_oz', applicationMethod: 'spot_treatment' });
     // a product the note did not name keeps the amount it opened with
     expect(sent(request).products.find((p) => p.productId === 'talstar')).toMatchObject({ totalAmount: 1.25, amountUnit: 'fl_oz' });
+  });
+
+  test('a spoken amount keeps the strength its line shows; more Taurus than the house tank keeps none', async () => {
+    const spoken = async (amount, method = 'spot_treatment') => {
+      const request = makeRequest({ fill: read([{ ...TAURUS_SIX, amount, method }]), facts: method === 'perimeter_spray' ? { ...FACTS, areas: ['Outside'], spray: 'perimeter' } : FACTS });
+      await openSheet(request);
+      await generate();
+      fireEvent.click(completeButton());
+      await screen.findByTestId('fast-complete-sent');
+      const taurus = sent(request).products.find((p) => p.productId === 'taurus');
+      cleanup();
+      return taurus;
+    };
+    expect(await spoken(1)).toMatchObject({ totalAmount: 1, rate: 0.4, rateUnit: 'fl_oz/gal' });
+    expect(await spoken(6)).not.toHaveProperty('rate');
+    const around = await spoken(6, 'perimeter_spray');
+    expect(around.applicationMethod).toBe('perimeter_spray');
+    expect(around).not.toHaveProperty('rate');
   });
 
   test('a product the note names that is not on the sheet is added, and the report is written with it', async () => {
@@ -153,11 +167,8 @@ describe('report flow, voice fill on: products from the note', () => {
     const [payload] = request.bodies('/generate-report');
     expect(payload.products.map((p) => [p.name, p.applicationMethod])).toContainEqual(['Advion Ant Bait Gel', 'bait_placement']);
     expect(payload.productsApplied).toContain('Advion Ant Bait Gel');
-    expect(within(confirmList()).getByText(/Advion Ant Bait Gel — 5 g/)).toBeTruthy();
     // the report was written from these rows: nothing is stale
     expect(screen.queryByText(/^You changed the visit after/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm Taurus SC — 6 fl oz' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm Advion Ant Bait Gel — 5 g' }));
     fireEvent.click(completeButton());
     await screen.findByTestId('fast-complete-sent');
     expect(sent(request).products.find((p) => p.productId === 'gel')).toMatchObject({ totalAmount: 5, amountUnit: 'g', applicationMethod: 'bait_placement' });
@@ -189,7 +200,7 @@ describe('report flow, voice fill on: products from the note', () => {
     await generate();
     fireEvent.click(screen.getByRole('button', { name: '✓ Done' }));
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    pickCustomer('Not home — full access');
     await generate('Rewrite');
     await waitFor(() => expect(request.bodies('/voice-fill/products')).toHaveLength(2));
     expect(screen.queryByRole('region', { name: 'Check' })).toBeNull();
@@ -202,14 +213,24 @@ describe('report flow, voice fill on: products from the note', () => {
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     dropProduct('Advion Ant Bait Gel');
-    // removing the row answers its confirm
-    expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
     // the same note, read again: the reader may quote other words for it this time
     request.fill = read([{ ...GEL_FIVE, heard: 'grams of the Advion gel on the counter edge' }]);
     await generate('Rewrite');
     await waitFor(() => expect(request.bodies('/voice-fill/products')).toHaveLength(2));
     expect(request.bodies('/generate-report')[1].productsApplied).not.toContain('Advion');
-    expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
+  });
+
+  test('a product the note now says was not used leaves the report', async () => {
+    const request = makeRequest({ fill: read([GEL_FIVE]) });
+    await openSheet(request);
+    await generate();
+    expect(request.bodies('/generate-report')[0].productsApplied).toContain('Advion');
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Checked the kitchen. Did not use the Advion gel.' } });
+    request.fill = { ...read([]), notUsed: [GEL_FIVE.productId] };
+    await generate('Rewrite');
+    await waitFor(() => expect(request.bodies('/generate-report')).toHaveLength(2));
+    expect(request.bodies('/generate-report')[1].productsApplied).not.toContain('Advion');
   });
 
   test('saying it again another way (an edited note) brings a removed product back', async () => {
@@ -223,7 +244,9 @@ describe('report flow, voice fill on: products from the note', () => {
     await generate('Rewrite');
     await waitFor(() => expect(request.bodies('/voice-fill/products')).toHaveLength(2));
     expect(request.bodies('/generate-report')[1].productsApplied).toContain('Advion Ant Bait Gel');
-    expect(within(confirmList()).getByText(/Advion Ant Bait Gel — 2 g/)).toBeTruthy();
+    fireEvent.click(completeButton());
+    await screen.findByTestId('fast-complete-sent');
+    expect(sent(request).products.find((p) => p.productId === 'gel')).toMatchObject({ totalAmount: 2, amountUnit: 'g' });
   });
 
   test.each([
@@ -233,7 +256,6 @@ describe('report flow, voice fill on: products from the note', () => {
     const request = makeRequest({ fill });
     await openSheet(request);
     await generate();
-    expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
     // a product said aloud is not on the record: one Check says so and holds the send
     expect(within(screen.getByRole('region', { name: 'Check' })).getByText(PRODUCT_READ_FAILED)).toBeTruthy();
     expect(completeButton().disabled).toBe(true);
@@ -249,7 +271,7 @@ describe('report flow, voice fill on: products from the note', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    pickCustomer('Not home — full access');
     await generate('Rewrite');
     await waitFor(() => expect(request.bodies('/generate-report')).toHaveLength(2));
     expect(request.bodies('/voice-fill/products')).toHaveLength(1);
@@ -264,7 +286,7 @@ describe('report flow, voice fill on: products from the note', () => {
     expect(screen.getByText(PRODUCT_READ_FAILED)).toBeTruthy();
     request.fill = read([]);
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    pickCustomer('Not home — full access');
     await generate('Rewrite');
     await waitFor(() => expect(request.bodies('/voice-fill/products')).toHaveLength(2));
     expect(screen.queryByText(PRODUCT_READ_FAILED)).toBeNull();
@@ -283,7 +305,6 @@ describe('report flow, voice fill on: products from the note', () => {
     await generate('Rewrite');
     await waitFor(() => expect(request.bodies('/generate-report')).toHaveLength(2));
     expect(request.bodies('/voice-fill/products')).toHaveLength(2);
-    expect(within(confirmList()).getByText(/Advion Ant Bait Gel — 5 g/)).toBeTruthy();
     expect(screen.queryByText('Enter the amount for Advion Ant Bait Gel.')).toBeNull();
   });
 
@@ -292,7 +313,7 @@ describe('report flow, voice fill on: products from the note', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    pickCustomer('Not home — full access');
     expect(screen.getByText('Enter the amount for Advion Ant Bait Gel.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Rewrite' }).disabled).toBe(true);
   });
@@ -311,12 +332,11 @@ describe('report flow, voice fill on: a pest visit that opens with no product (a
   test('Generate reads the note for products first, then writes the report from them', async () => {
     const request = makeRequest();
     await openCleanout(request);
-    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
+    expect(document.querySelectorAll('.tech-product-line:not([aria-label="Customer home?"])')).toHaveLength(0);
     await generate();
     const order = request.calls.map((call) => call.path).filter((path) => /voice-facts|voice-fill|generate-report/.test(path)).map((path) => path.split('/').pop());
     expect(order).toEqual(['products', 'voice-facts', 'generate-report']);
     expect(request.bodies('/generate-report')[0].productsApplied).toBe('Taurus SC');
-    expect(within(confirmList()).getByText(/Taurus SC — 6 fl oz/)).toBeTruthy();
   });
 
   test('a note that names no product is held on the visit, and no report is written', async () => {

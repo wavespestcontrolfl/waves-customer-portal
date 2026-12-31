@@ -78,7 +78,9 @@ function useToDo(onToday) {
   const truck = useTruckKit().data;
   const toSign = week?.pending ? week : null;
   const truckDue = Boolean(truck?.truck && truck.due);
-  return { rows: { visits, documents, week: toSign, truckDue }, total: visits.length + documents.length + (toSign ? 1 : 0) + (truckDue ? 1 : 0), reloadWeek: load };
+  const photosDue = Boolean(truck?.truck && truck.photosDue);
+  const single = [toSign, truckDue, photosDue].filter(Boolean).length;
+  return { rows: { visits, documents, week: toSign, truckDue, photosDue }, total: visits.length + documents.length + single, reloadWeek: load };
 }
 
 // A technician's time clock and what waits for them, above their route (owner 2026-12-23). What needs them now, such as a customer's

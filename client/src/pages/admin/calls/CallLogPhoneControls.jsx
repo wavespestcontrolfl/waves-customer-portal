@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { X } from "lucide-react";
 import React, { useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../../../components/ui/Button";
@@ -9,12 +10,14 @@ export function defaultDesktopOpen() {
   return window.matchMedia("(min-width: 768px)").matches;
 }
 
-export function CallLogFilterBars({ view, onView }) {
-  const shown = view === "voicemail" ? "voicemail" : "calls";
+// `callBacks`: how many calls wait. The voicemail list does not read them, so it shows no count.
+export function CallLogFilterBars({ view, callBackOnly, onShow, callBacks }) {
+  const calls = callBackOnly ? "callback" : "calls";
+  const shown = view === "voicemail" ? view : calls;
   return (
     <div className="flex gap-2" role="group" aria-label="Filter calls">
-      {[["calls", "All"], ["voicemail", "Voicemail"]].map(([key, label]) => (
-        <Button key={key} aria-pressed={shown === key} onClick={() => onView?.(key)}>{label}</Button>
+      {[["calls", "All"], ["callback", callBacks && view !== "voicemail" ? `Call back (${callBacks})` : "Call back"], ["voicemail", "Voicemail"]].map(([key, label]) => (
+        <Button key={key} aria-pressed={shown === key} onClick={() => onShow(key)}>{label}</Button>
       ))}
     </div>
   );
@@ -45,7 +48,7 @@ export function PhoneSectionDisclosure({ title, meta, mobileActionTarget, childr
           aria-controls={panelId}
           onClick={() => setOpen((prev) => !prev)}
         >
-          {open ? "Close" : title}
+          {open ? <X size={20} role="img" aria-label="Close" /> : title}
         </Button>,
         mobileActionTarget,
       )}

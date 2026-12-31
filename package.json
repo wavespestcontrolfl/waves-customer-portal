@@ -21,6 +21,8 @@
     "gates:index": "node scripts/generate-gate-index.js",
     "check:ib-coverage": "node scripts/check-ib-coverage.js",
     "ib:read-catalog": "node scripts/build-ib-admin-read-catalog.js",
+    "claude:open-reads": "node scripts/build-claude-open-reads.js",
+    "claude:open-writes": "node scripts/build-claude-open-writes.js",
     "ib:write-catalog": "node scripts/build-ib-admin-write-catalog.js",
     "check:technician-routes": "node scripts/staff-route-census.js --check",
     "prestart": "npm run verify:blog-schema && npm run verify:affiliate-registry",
@@ -74,6 +76,7 @@
     "worktree:status": "node scripts/dev/worktree.js status",
     "worktree:stop": "node scripts/dev/worktree.js stop",
     "test:dev-workflow": "node --test scripts/dev/tests/*.test.js",
+    "qa:admin-shot": "node scripts/qa/admin-screenshot.cjs",
     "qa:previews": "node scripts/qa/previews.js",
     "qa:iphone-webkit": "node scripts/qa/iphone-webkit-smoke.js",
     "qa:glass": "node scripts/qa/glass-audit/run.cjs",
@@ -82,7 +85,10 @@
     "qa:e2e": "node scripts/qa/e2e.js",
     "qa:seed": "node scripts/qa/e2e.js --seed",
     "qa:cleanup": "node scripts/qa/e2e.js --cleanup",
-    "qa:database": "node scripts/qa/database.js"
+    "qa:database": "node scripts/qa/database.js",
+    "verify:setup": "node scripts/dev/local-database.js start",
+    "verify:app": "node scripts/qa/e2e.js --hold",
+    "verify:stop": "node scripts/dev/local-database.js stop"
   },
   "lint-staged": {
     "*.{js,jsx,cjs,mjs}": "eslint --fix --cache --cache-location node_modules/.cache/eslint --no-warn-ignored"
@@ -95,12 +101,12 @@
     "glob@^10.0.0": "^14.0.7",
     "glob@^13.0.0": "^14.0.7",
     "joi": "17.13.9",
-    "minimatch@^9.0.0": "^11.0.10",
-    "minimatch@^10.0.0": "^11.0.10",
+    "minimatch@^9.0.0": "^11.0.25",
+    "minimatch@^10.0.0": "^11.0.25",
     "parse5@^7.0.0": "^8.1.1",
     "plist@^3.0.0": "^5.0.1",
     "semver@7.5.3": "^7.8.6",
-    "tar": "^8.1.2",
+    "tar": "^8.2.3",
     "uuid": "^11.1.1",
     "ws": "^8.23.1"
   },
@@ -111,7 +117,7 @@
     "acorn-walk": "^8.3.5",
     "eslint": "^9.39.5",
     "eslint-plugin-react": "^7.37.5",
-    "globals": "^17.15.0",
+    "globals": "^17.15.1",
     "lint-staged": "^15.5.2",
     "pngjs": "^5.0.0",
     "postcss": "^8.5.35"
@@ -126,7 +132,7 @@
     "csv-parse": "^7.0.3",
     "fontkit": "^2.0.4",
     "google-ads-api": "^26.1.0",
-    "googleapis": "^171.4.0",
+    "googleapis": "^191.0.0",
     "imapflow": "^1.7.8",
     "js-yaml": "^4.1.1",
     "libheif-js": "1.23.7",

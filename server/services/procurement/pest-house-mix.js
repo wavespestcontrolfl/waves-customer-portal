@@ -37,7 +37,7 @@ const RECURRING_GENERAL_PEST_RE =
 // only on a visit with no key at all. Same expressions, same key set (protocol-matcher.js general pest rule), same precedence.
 const SEMIANNUAL_RE = /semi ?annual/;
 const KEYLESS_GENERAL_PEST_RE = /^(re service|reservice|callback|semi annual|semiannual|recurring)( service| visit)?$/;
-const NO_MIX_KEYS = new Set(['bed_bug_treatment', 'lawn_inspection']);
+const NO_MIX_KEYS = new Set(['bed_bug_treatment', 'bed_bug_heat_treatment', 'lawn_inspection']);
 const GENERAL_PEST_KEYS = new Set([
   'pest_general_quarterly', 'pest_general_monthly', 'pest_general_bimonthly', 'pest_general_semiannual',
   'one_time_pest_control', 'pest_re_service',

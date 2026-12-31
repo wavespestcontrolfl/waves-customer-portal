@@ -28,9 +28,24 @@ test('the section names what is off, counts what agrees, and a check that broke 
 test('one check that throws takes no other down', async () => {
   const seen = [];
   const runCheck = async (key, label, fn) => { seen.push(key); return fn().then((out) => ({ key, ok: true, ...out }), () => ({ key, ok: false, meta: {} })); };
-  const ran = await runNumberChecks({ raw: async () => { throw new Error('down'); } }, new Date(), runCheck);
-  expect(ran).toHaveLength(CHECKS.length);
+  const ran = await runNumberChecks({ raw: async () => { throw new Error('down'); } }, new Date('2026-12-29T10:30:00Z'), runCheck); // a Tuesday
+  expect(ran).toHaveLength(CHECKS.length + 2);
   expect(ran.filter((check) => !check.ok).length).toBeGreaterThan(5);
+});
+
+test('all four records are looked at on Mondays, yesterday\'s rates and sales tax on the other days', async () => {
+  const runCheck = async (key) => ({ key, ok: true, meta: { number: { off: false, line: 'Fine.' } } });
+  const weekly = ['number_free', 'number_rates', 'number_prepaid', 'number_tax'];
+  const lineOn = async (day) => {
+    const ran = await runNumberChecks({}, new Date(day), runCheck);
+    return [ran.filter(({ key }) => weekly.includes(key)).length, numberSection(ran)[0].lines[0]];
+  };
+  const both = CHECKS.length + weekly.length;
+  expect(await lineOn('2026-12-28T10:30:00Z')).toEqual([4, `${both} of ${both} numbers agree.`]);
+  expect(await lineOn('2026-12-29T03:30:00Z')).toEqual([4, `${both} of ${both} numbers agree.`]); // still Monday evening here
+  const daily = CHECKS.length + 2;
+  expect(await lineOn('2026-12-29T10:30:00Z')).toEqual([2, `${daily} of ${daily} numbers agree.`]);
+  expect(await lineOn('2027-01-03T10:30:00Z')).toEqual([2, `${daily} of ${daily} numbers agree.`]); // a Sunday
 });
 
 postgres('The numbers against migrated PostgreSQL', () => {
@@ -84,12 +99,33 @@ postgres('The numbers against migrated PostgreSQL', () => {
     await bank('2003-06-16', 55);
     await bank('2003-06-28', 1);
     expect(await check('number_money_in')).toMatchObject({ off: false, line: expect.stringContaining('$125') });
-    await pay(pat, '2003-06-19', 33);
-    await stripe('2003-06-20T15:00:00Z', 44);
-    await pay(pat, '2003-06-13', 66, { processor: null });
-    const { off, line } = await check('number_money_in');
+    const alone = await pay(pat, '2003-06-19', 33);
+    const listed = await stripe('2003-06-20T15:00:00Z', 44);
+    const typed = await pay(pat, '2003-06-13', 66, { processor: null });
+    const { off, line, rows } = await check('number_money_in');
     expect(off).toBe(true);
     expect(line).toMatch(/1 payment in the portal is not on Stripe's list; 1 Stripe payment is not in the portal; 1 check, Zelle or cash payment with no deposit of that amount \(Pat Fixture\)/);
+    expect(rows).toEqual([{ kind: 'not_at_stripe', table: 'payments', id: alone }, { kind: 'not_in_portal', table: 'stripe_payout_transactions', id: listed }, { kind: 'no_deposit', table: 'payments', id: typed }]);
+  });
+
+  test('money in: an estimate deposit with no payment row is named by its own record', async () => {
+    await ownFeed();
+    await bank('2003-06-28', 1);
+    const estimate_id = await add('estimates', { customer_id: await customer('Pat'), token: randomUUID() });
+    const id = await add('estimate_deposits', { estimate_id, amount: 41, status: 'received', received_at: '2003-06-19T15:00:00Z', stripe_payment_intent_id: `pi_${randomUUID()}` });
+    expect((await check('number_money_in')).rows).toEqual([{ kind: 'not_at_stripe', table: 'estimate_deposits', id }]);
+  });
+
+  test('money in: a Zelle typed in 12 days after it reached the bank has its deposit, one from the month before does not', async () => {
+    await ownFeed();
+    await bank('2003-06-28', 1);
+    const pat = await customer('Pat');
+    await bank('2003-06-06', 350);
+    await pay(pat, '2003-06-18', 350, { processor: null });
+    expect((await check('number_money_in')).off).toBe(false);
+    await bank('2003-05-28', 351);
+    await pay(pat, '2003-06-18', 351, { processor: null });
+    expect((await check('number_money_in')).line).toMatch(/1 check, Zelle or cash payment with no deposit/);
   });
 
   test('money in: a Stripe payout that never reached the bank is named, and an old bank feed breaks the check', async () => {
@@ -221,18 +257,20 @@ postgres('The numbers against migrated PostgreSQL', () => {
 
   test('done, not billed: repeats the Billing recovery list', async () => {
     expect(await check('number_done')).toMatchObject({ off: false });
-    mockLeaks.mockResolvedValueOnce({ leaks: [{ customer: 'Pat Fixture' }] });
-    expect(await check('number_done')).toEqual({ off: true, line: 'Done, not billed, 60 days: 1 visit (Pat Fixture).' });
+    mockLeaks.mockResolvedValueOnce({ leaks: [{ customer: 'Pat Fixture', scheduled_service_id: 7 }] });
+    expect(await check('number_done')).toEqual({ off: true, rows: [{ kind: 'no_bill', table: 'scheduled_services', id: '7' }], line: 'Done, not billed, 60 days: 1 visit (Pat Fixture).' });
   });
 
   test('plan customers billed: a void bill is no bill, and a free return visit asks for none', async () => {
     const [pat, sam, lee] = [await customer('Pat'), await customer('Sam'), await customer('Lee')];
     for (const id of [pat, sam]) await visit(id, '2003-06-01', 'completed');
     await visit(lee, '2003-06-01', 'completed', { is_callback: true });
+    await visit(await customer('Lou'), '2003-06-01', 'completed', { service_type: 'Waves Assessment' });
     await bill(pat, { status: 'void' });
     await bill(sam);
-    const { off, line } = await check('number_plans');
+    const { off, line, rows } = await check('number_plans');
     expect(off).toBe(true);
+    expect(rows).toEqual([{ kind: 'never_billed', table: 'customers', id: pat }]);
     expect(line).toMatch(/1 of the 2 we visited; not billed: 1 \(Pat Fixture\)/);
   });
 
@@ -268,10 +306,14 @@ postgres('The numbers against migrated PostgreSQL', () => {
     await call('+12025559001', { answered_by: 'voicemail' });
     await call('+12025559002', { source: 'voice_relay_sandbox' });
     await call('+12025559003', { duration_seconds: 20 });
+    for (const disposition of ['vendor_logged', 'spam_discarded', 'wrong_number_closed']) await call('+12025559006', { disposition });
     expect((await check('number_leads_in')).off).toBe(false);
-    await call('+12025559004');
+    await call('+12025559004', { disposition: 'callback_task_created' });
+    const last = await call('+12025559004', { created_at: '2003-06-29T15:00:00Z' });
     await add('leads', { first_name: 'Synthetic', phone: '+12025559004', status: 'new', deleted_at: '2003-06-29T15:00:00Z' });
-    expect((await check('number_leads_in')).line).toMatch(/1 caller talked a minute or more and is not on file \(\+12025559004\)/);
+    const found = await check('number_leads_in');
+    expect(found.rows).toEqual([{ kind: 'caller', table: 'call_log', id: last }]);
+    expect(found.line).toMatch(/1 caller talked a minute or more and is not on file \(\+12025559004\)/);
   });
 
   test('leads won and customers lost: a win with no visit, and a plan with nothing done or booked', async () => {
@@ -279,7 +321,6 @@ postgres('The numbers against migrated PostgreSQL', () => {
     for (const customer_id of [pat, sam]) await add('leads', { customer_id, first_name: 'Synthetic', status: 'won', first_contact_at: '2003-05-01T15:00:00Z', converted_at: '2003-05-02T15:00:00Z' });
     await visit(sam, '2003-05-10', 'completed');
     await pay(sam, '2003-05-11', 40);
-    await visit(pat, '2003-07-10', 'cancelled');
     expect((await check('number_won')).line).toBe('Leads won 1 to 3 months ago: 2. 1 had no visit since (Pat Fixture).');
     const lost = await check('number_lost');
     expect(lost.line).toMatch(/1 more on a plan had no visit in 4 months and none booked \(Pat Fixture\)/);
@@ -292,6 +333,26 @@ postgres('The numbers against migrated PostgreSQL', () => {
     for (const fields of [{ customer_id: pat }, { last_name: 'Nobody' }]) await add('leads', { first_name: 'Synthetic', status: 'won', first_contact_at: '2003-05-01T15:00:00Z', converted_at: '2003-05-02T15:00:00Z', ...fields });
     await add('leads', { first_name: 'Synthetic', status: 'won', first_contact_at: '2003-05-31T15:00:00Z', converted_at: '2003-05-31T06:00:00Z' }); // 2 AM: a day too young
     expect((await check('number_won')).line).toBe('Leads won 1 to 3 months ago: 2. 1 not tied to a customer (Synthetic Nobody); 1 had no visit since (Pat Fixture).');
+  });
+
+  test('leads won: one who cancelled before the first visit is counted, not called wrong; a sent bill waits in Money owed, a draft does not', async () => {
+    const won = async (name) => {
+      const customer_id = await customer(name);
+      const id = await add('leads', { customer_id, first_name: 'Synthetic', status: 'won', first_contact_at: '2003-05-01T15:00:00Z', converted_at: '2003-05-02T15:00:00Z' });
+      return { customer_id, id };
+    };
+    const [left, looked, owes] = [await won('Left'), await won('Looked'), await won('Owes')];
+    await visit(left.customer_id, '2003-05-10', 'cancelled');
+    await visit(looked.customer_id, '2003-05-03', 'completed', { service_type: 'Waves Assessment' });
+    await visit(looked.customer_id, '2003-05-10', 'cancelled');
+    await visit(owes.customer_id, '2003-05-10', 'completed');
+    const sent = await bill(owes.customer_id);
+    expect(await check('number_won')).toEqual({ off: false, rows: [], line: 'Leads won 1 to 3 months ago: 3, 2 cancelled before a first visit. The others had a visit and paid or were billed.' });
+    await trx('invoices').where({ id: sent }).update({ created_at: '2003-04-01T15:00:00Z' }); // a bill from before they asked is for other work
+    expect((await check('number_won')).rows).toEqual([{ kind: 'no_payment', table: 'leads', id: owes.id }]);
+    await trx('invoices').where({ id: sent }).update({ status: 'draft', created_at: '2003-05-11T15:00:00Z' });
+    await visit(left.customer_id, '2003-05-12', 'skipped');
+    expect((await check('number_won')).rows).toEqual(expect.arrayContaining([{ kind: 'no_visit', table: 'leads', id: left.id }, { kind: 'no_payment', table: 'leads', id: owes.id }]));
   });
 
   test('leads won: a deposit paid on the estimate is a payment', async () => {
@@ -318,6 +379,17 @@ postgres('The numbers against migrated PostgreSQL', () => {
     expect((await check('number_price')).line).toMatch(/1 of 3 bills differ/);
   });
 
+  test('price billed: one bill that names several visits is held against all of them', async () => {
+    const pat = await customer('Pat', { monthly_rate: 0 });
+    const visits = [];
+    for (const estimated_price of [108, 109.8, 100.8]) visits.push(await visit(pat, '2003-06-20', 'completed', { estimated_price }));
+    const lines = (ids) => JSON.stringify(ids.flatMap((id) => [{ client_id: `scheduled_${id}_primary`, amount: 1 }, { client_id: `discount_x_scheduled_${id}_primary`, amount: -1 }]));
+    const id = await bill(pat, { scheduled_service_id: visits[0], subtotal: 354, discount_amount: 35.4, line_items: lines(visits) });
+    expect((await check('number_price')).rows).toEqual([]);
+    await trx('invoices').where({ id }).update({ line_items: lines(visits.slice(0, 2)) });
+    expect((await check('number_price')).rows).toEqual([{ kind: 'other_price', table: 'invoices', id }]);
+  });
+
   test('stock: a hand change with no record is named, a changed unit is not compared, and it is never called proven', async () => {
     await trx('product_inventory_movements').del();
     const product = async (name, inventory_on_hand, unit) => {
@@ -326,7 +398,7 @@ postgres('The numbers against migrated PostgreSQL', () => {
     };
     await product('Agrees Fixture', 10, 'oz');
     await product('Unit Fixture', 280, 'lb');
-    expect(await check('number_stock')).toEqual({ off: false, line: 'Stock: 1 of 2 products equal purchases less logged use; 1 changed unit and cannot be compared. Not proven by a shelf count.' });
+    expect(await check('number_stock')).toEqual({ off: false, rows: [], line: 'Stock: 1 of 2 products equal purchases less logged use; 1 changed unit and cannot be compared. Not proven by a shelf count.' });
     await add('products_catalog', { name: 'Below Fixture', category: 'Fixture', inventory_on_hand: -2, inventory_unit: 'oz' });
     await product('Below Unit Fixture', -3, 'lb');
     expect((await check('number_stock')).line).toMatch(/of 4 products, 2 below zero \(Below (Unit )?Fixture, Below (Unit )?Fixture\); 1 changed unit/);

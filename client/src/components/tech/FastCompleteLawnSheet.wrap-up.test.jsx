@@ -7,6 +7,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import FastCompleteLawnSheet from './FastCompleteLawnSheet';
 import { keepExtrasOpen } from './openExtrasInTests';
+import { etDateString } from '../../lib/timezone';
+
+// The visit is today's: an earlier day offers an admin the backdated closeout (FastCompleteSheet.backdated.test.jsx).
+const TODAY = etDateString();
 
 keepExtrasOpen();
 
@@ -17,13 +21,13 @@ const P_TALAK = 'aaaaaaaa-0000-4000-8000-000000000001';
 const CATALOG = [{ id: P_TALAK, name: 'Talak 7.9%', category: 'insecticide', formulation: 'SC', service_lines: ['lawn', 'pest'] }];
 const VISIT = {
   id: 'svc-lawn', customerId: 'cust-1', customerName: 'Pat Jones', serviceType: 'Lawn Care', status: 'confirmed',
-  scheduledDate: '2026-10-04T13:00:00.000Z', propertyId: 'prop-1', catalogServiceId: null,
+  scheduledDate: TODAY, propertyId: 'prop-1', catalogServiceId: null,
   address: { line1: '123 Main St', line2: null, city: 'Bradenton', state: 'FL', zip: '34205' },
   hasPhone: true, category: 'lawn_care', serviceKey: 'lawn_care_recurring', isCallback: false, technicianId: null,
 };
 const SERVICE = {
   id: 'svc-lawn', customerId: 'cust-1', customerName: 'Pat Jones', serviceType: 'Lawn Care', address: '123 Main St', timeLabel: '2:00 PM',
-  findingsType: null, routedCustomerId: 'cust-1', routedScheduledDate: '2026-10-04', routedPropertyId: 'prop-1', routedAddress: '123 Main St',
+  findingsType: null, routedCustomerId: 'cust-1', routedScheduledDate: TODAY, routedPropertyId: 'prop-1', routedAddress: '123 Main St',
   estimatedPrice: 90, createInvoiceOnComplete: true,
 };
 const PLANNED = [{ productId: P_TALAK, name: 'Talak 7.9%', applicationMethod: 'spot_treatment', amount: 2, amountUnit: 'fl_oz', approvedForReport: true, wateringRule: null, wateringSummary: 'No rule', mowHoldDays: null }];
@@ -102,7 +106,7 @@ afterEach(() => {
 
 async function openSheet({ request = makeRequest(), props = {} } = {}) {
   render(<FastCompleteLawnSheet service={SERVICE} request={request} catalog={CATALOG} onClose={() => {}} onCompleted={() => {}} onFullForm={() => {}} {...props} />);
-  await screen.findByRole('heading', { name: 'Lawn assessment' });
+  await screen.findByRole('heading', { name: 'Lawn photos' });
   return request;
 }
 const completeButton = () => document.querySelector('.tech-visit-footer .tech-visit-complete');
@@ -154,12 +158,11 @@ describe('wrapUp key in the context', () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'op-1', role: 'admin' }));
     await openSheet({ request: makeRequest({ nextVisit: { id: 'svc-2', date: '2026-11-05', serviceType: 'Lawn Care' } }) });
     fireEvent.change(await screen.findByLabelText('Adjust time on site (minutes)'), { target: { value: '35' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Include payment link' }));
     fireEvent.change(screen.getByLabelText('Review request timing'), { target: { value: 'tomorrow_8' } });
     await confirmAssessment();
     const body = await complete();
     expect(body).toMatchObject({
-      sendCompletionSms: true, requestReview: true, includePayLink: false, reviewTiming: 'tomorrow_8', reviewDelayMinutes: 0,
+      sendCompletionSms: true, requestReview: true, includePayLink: true, reviewTiming: 'tomorrow_8', reviewDelayMinutes: 0,
       timeOnSite: 35,
     });
     expect(body.reviewScheduledFor).toMatch(/^\d{4}-\d{2}-\d{2}T08:00$/);
@@ -169,8 +172,7 @@ describe('wrapUp key in the context', () => {
   test('re-entry is one line from the labels, with nothing to set and nothing posted', async () => {
     await openSheet({ request: makeRequest({ seeds: { exteriorMinutes: 30, interiorMinutes: 120, labelTime: 'Once watered in and dry' } }) });
     expect(await screen.findByText('Once watered in and dry')).toBeTruthy();
-    expect(screen.queryByText('Re-entry countdown')).toBeNull();
-    expect(screen.queryByRole('button', { name: /re-entry|Exterior/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Outside|Inside/ })).toBeNull();
     await confirmAssessment();
     const body = await complete();
     expect(body).not.toHaveProperty('reentryExteriorMinutes');
@@ -257,20 +259,20 @@ describe('while the review send time is being re-checked', () => {
     await confirmAssessment();
     await waitFor(() => expect(previewReads()).toBeGreaterThan(0));
     fireEvent.click(completeButton());
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Back' }).disabled).toBe(true));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Close' }).disabled).toBe(true));
     return request;
   }
 
-  test('the form, Complete, Back and Details are inert, a second tap does nothing, and nothing is posted', async () => {
+  test('the form, Complete, Close and Details are inert, a second tap does nothing, and nothing is posted', async () => {
     const onClose = vi.fn();
     const onViewDetails = vi.fn();
     const request = await startHeldComplete({ onClose, onViewDetails });
-    expect(screen.getByRole('checkbox', { name: 'Send review request' }).matches(':disabled')).toBe(true);
+    expect(screen.getByRole('switch', { name: 'Send review request' }).matches(':disabled')).toBe(true);
     expect(screen.getByRole('button', { name: 'Details' }).disabled).toBe(true);
     expect(completeButton().disabled).toBe(true);
     const before = previewReads();
     fireEvent.click(completeButton());
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     fireEvent.click(screen.getByRole('button', { name: 'Details' }));
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(previewReads()).toBe(before);

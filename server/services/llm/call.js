@@ -33,6 +33,7 @@ const logger = require('../logger');
 const { PROVIDER, MODEL_CATALOG } = require('../../config/models');
 const { anthropicMaxTokens, anthropicEffortFor } = require('./anthropic-wire');
 const agentContext = require('../agent-control/context');
+const { trackBilledKey } = require('./billed-key');
 const { anthropicOnlyLane } = require('./max-plan-lanes');
 const { GEMINI_DECISIONS_API, geminiDecisionModel, runGeminiDecision } = require('./gemini-decision');
 const circuitBreaker = require('./circuit-breaker');
@@ -766,7 +767,7 @@ function anthropicRequest({ model, system, text, images, documents, tools, jsonM
   const outputConfig = {};
   if (jsonMode && jsonSchema) outputConfig.format = { type: 'json_schema', schema: anthropicSchema(jsonSchema) };
   // `effort` is a per-route request (models.js TEXT_POLICIES leg / ROUTES
-  // entry, e.g. newsletterWriter's primary: { ..., effort: 'max' }) —
+  // entry, e.g. smsVerifier's fallback: { ..., effort: 'medium' }) —
   // resolved the same way deep.js's per-call effort is: honored only when
   // the model actually SERVING the request accepts that exact level
   // (anthropicEffortFor falls back to the pinned MODEL_ANTHROPIC_EFFORT, or
@@ -820,6 +821,8 @@ function anthropicSchema(schema) {
 // an OpenAI `incomplete` status is (Codex r7 on #3846).
 function anthropicVerdict(resp, maxTokens) {
   if (resp.stop_reason === 'refusal') return 'anthropic_refusal';
+  // The answer broke the JSON schema it was held to (HTTP 200, Opus and Sonnet 5.6): never read what it did write.
+  if (resp.stop_reason === 'schema_enforcement_failed') return 'anthropic_schema';
   if (resp.stop_reason !== 'max_tokens') return null;
   logger.warn(`[llm] Anthropic response stopped at max_tokens (${maxTokens})`);
   return 'anthropic_incomplete';
@@ -905,7 +908,7 @@ async function callDeepAnthropic({ model, system, text, jsonMode = false, maxTok
     return { ok: false, reason };
   }
 }
-const dispatchAnthropicRoute = (route, args) => (route.deep ? callDeepAnthropic({ ...args, effort: route.effort }) : callAnthropic({ ...args, effort: route.effort }));
+const dispatchAnthropicRoute = (route, args) => (route.deep ? callDeepAnthropic({ ...args, effort: route.effort }) : trackBilledKey(() => callAnthropic({ ...args, effort: route.effort })));
 function notifyIncomplete(onIncomplete, result, route) {
   const partial = incompleteTextOf.get(result);
   if (partial && typeof onIncomplete === 'function') { try { onIncomplete(partial, route, result.reason); } catch { /* recovery hook */ } }
@@ -914,7 +917,7 @@ function notifyIncomplete(onIncomplete, result, route) {
 /**
  * Dispatch a models.ROUTES entry ({ provider, model, effort? }) to the
  * matching provider. `effort` is an Anthropic-only route field (e.g.
- * TEXT_POLICIES.newsletterWriter.primary: { ..., effort: 'max' }) forwarded
+ * TEXT_POLICIES.smsVerifier.fallback: { ..., effort: 'medium' }) forwarded
  * to callAnthropic → anthropicEffortFor, which honors it only when the model
  * actually serving the request accepts that exact level; ignored on
  * OpenAI/Gemini routes.
@@ -949,10 +952,10 @@ async function dispatch(route, payload = {}) {
   // answer from the prompt alone, as if it had heard the clip.
   if (args.audio && route.provider !== PROVIDER.GEMINI) return { ok: false, reason: 'unsupported_audio_provider' };
   switch (route.provider) {
-    case PROVIDER.OPENAI: return callOpenAI(args);
+    case PROVIDER.OPENAI: return trackBilledKey(() => callOpenAI(args));
     case PROVIDER.GEMINI: return dispatchGeminiRoute(route, args);
     // `route.effort` (a models.js TEXT_POLICIES leg / ROUTES entry field,
-    // e.g. newsletterWriter's primary) reaches ONLY the Anthropic leg —
+    // e.g. smsVerifier's fallback) reaches ONLY the Anthropic leg —
     // OpenAI/Gemini have no equivalent concept and callOpenAI/callGemini
     // simply ignore an unrecognized payload field, so this must not be
     // spread into `args` above (a route with no `effort` behaves exactly as
@@ -1312,10 +1315,10 @@ module.exports = {
   // dispatcher's REAL budget instead of mirroring the number (see
   // utils/claim-ceiling.js).
   DEFAULT_FALLBACK_BUDGET_MS,
-  callOpenAI,
+  callOpenAI: (args) => trackBilledKey(() => callOpenAI(args)),
   callGemini,
   geminiText,
-  callAnthropic,
+  callAnthropic: (args) => trackBilledKey(() => callAnthropic(args)),
   callTypeSafe,
   callWorkersAIDecision,
   callGeminiDecision,

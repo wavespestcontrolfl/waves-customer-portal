@@ -7,8 +7,9 @@ import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 //   - recurring plan actions only: a prepaid year, termite plan or bond that ends is asked about at the visit (owner 2026-12-24)
 // Visual changes: banner uses alert-bg/alert-fg (these ARE alerts requiring
 // action); warning emoji dropped; action buttons flatten to zinc+alert pattern.
-import { useState, useEffect, useCallback } from 'react';
-import useReadAgain from '../../hooks/useReadAgain';
+import { useState } from 'react';
+import useKeptRead from '../../hooks/useKeptRead';
+import { HoldUntilFresh } from '../../hooks/usePhoneListReturn';
 import { Button, cn, useConfirmDialog } from '../ui';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -31,25 +32,18 @@ function adminFetch(path, options = {}) {
   });
 }
 
-function useRecurringAlerts() {
-  const [alerts, setAlerts] = useState([]);
+export const readRecurringAlerts = async () => (await adminFetch('/admin/schedule/recurring-alerts')).alerts || [];
+
+// The Schedule page reads them beside the day, so the banner is there when the day is.
+export function useRecurringAlerts({ enabled = true } = {}) {
+  const { value: alerts = [], known, answered, change, reread } = useKeptRead('recurring-alerts', readRecurringAlerts, { enabled });
   const [confirm, confirmDialog] = useConfirmDialog();
   const [busyId, setBusyId] = useState(null);
-  const [round, failed] = useReadAgain();
-
-  const load = useCallback(async () => {
-    try {
-      const r = await adminFetch('/admin/schedule/recurring-alerts');
-      setAlerts(r.alerts || []);
-    } catch (err) { failed(err); }
-  }, [failed]);
-
-  useEffect(() => { load(); }, [load, round]);
 
   const act = async (row, action) => {
     if (action === 'let_lapse') {
       const subject = [row.customerName, row.serviceType].filter(Boolean).join(' · ') || 'this plan';
-      if (!(await confirm(`Let lapse for ${subject}?`, { confirmLabel: 'Let lapse' }))) return;
+      if (!(await confirm(`${subject}\n\nNo new visits will be added. Visits already booked stay.`, { title: 'Let this plan lapse?', confirmLabel: 'Let lapse' }))) return;
     }
     setBusyId(row.id);
     try {
@@ -57,22 +51,24 @@ function useRecurringAlerts() {
         method: 'POST',
         body: JSON.stringify({ action, count: 4 }),
       });
-      await load();
+      change((rows) => rows.filter((a) => a.id !== row.id));
+      reread();
     } catch (e) {
       showScheduleSaveNotice('Failed: ' + e.message);
     }
     setBusyId(null);
   };
 
-  return { alerts, act, busyId, confirmDialog };
+  return { alerts, act, busyId, confirmDialog, known, answered };
 }
 
-export default function RecurringAlertsBannerV2() {
+export default function RecurringAlertsBannerV2({ feed }) {
   const [expanded, setExpanded] = useState(false);
-  const { alerts, act, busyId, confirmDialog } = useRecurringAlerts();
+  const { alerts, act, busyId, confirmDialog, known } = feed;
   if (!alerts.length) return null;
 
   return (
+    <HoldUntilFresh held={!known} noted>
     <div className="bg-alert-bg border-hairline border-alert-fg/30 rounded-sm p-3 mb-3">
       {confirmDialog}
       <button
@@ -83,7 +79,7 @@ export default function RecurringAlertsBannerV2() {
         <span className="text-14 font-medium text-alert-fg">
           {alerts.length} recurring plan{alerts.length === 1 ? '' : 's'} {alerts.length === 1 ? 'needs' : 'need'} review
         </span>
-        <span className="u-label text-alert-fg">{expanded ? 'Hide' : 'Review'}</span>
+        <span className="text-14 font-medium text-alert-fg">{expanded ? 'Hide' : 'Review'}</span>
       </button>
       {expanded && (
         <div className="mt-3 flex flex-col gap-2">
@@ -129,5 +125,6 @@ export default function RecurringAlertsBannerV2() {
         </div>
       )}
     </div>
+    </HoldUntilFresh>
   );
 }

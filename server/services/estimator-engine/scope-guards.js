@@ -37,6 +37,7 @@ const { sameStreetAddress, STREET_TOKEN_ALIASES, canonicalizeRouteTokens } = req
 const DIRECTIONAL_TOKENS = new Set(['north', 'south', 'east', 'west', 'n', 's', 'e', 'w',
   'northeast', 'northwest', 'southeast', 'southwest', 'ne', 'nw', 'se', 'sw']);
 const { CUSTOMER_STAGES, whereLiveCustomer } = require('../customer-stages');
+const { REVIEW_CITY_TO_LOCATION } = require('../../config/locations');
 // Canonical "not live coverage" status set (also excludes completed,
 // no_show, skipped, and the phantom 'rescheduled' rows) — mirroring only
 // 'cancelled' here would count dead rows as active recurring coverage.
@@ -213,6 +214,81 @@ const ALL_STREET_SUFFIXES = new Set([
   ...Object.values(STREET_TOKEN_ALIASES),
 ]);
 
+// The shared suffix vocabulary MINUS pure directionals: a city that starts
+// with one ("North Port", "North Venice") would otherwise lose its first word
+// to the boundary.
+const CITY_BOUNDARY_SUFFIXES = new Set([...ALL_STREET_SUFFIXES].filter((t) => !DIRECTIONAL_TOKENS.has(t)));
+// Street words the candidate grammar captures at most; a city can straddle it.
+const MAX_STREET_WORDS = 7;
+
+function isKnownCity(words) {
+  const [first, ...rest] = words.map((w) => String(w).toLowerCase());
+  const spelledOut = Object.keys(STREET_TOKEN_ALIASES).find((k) => STREET_TOKEN_ALIASES[k] === first);
+  return [first, spelledOut].some((w) => [w, ...rest].join(' ') in REVIEW_CITY_TO_LOCATION);
+}
+
+// Where the city starts in comma-free words that run up to the FL marker
+// ("Palm Ave Venice"). The longest ending that is a city we serve wins: it
+// needs no suffix rule, so "Avenue of the Flowers Longboat Key" and "53rd Ave
+// E Bradenton" split right and "North Port" stays whole. Otherwise after the
+// last street SUFFIX; no suffix: the last word. words.length means no city.
+function cityStartIndex(words) {
+  const known = words.findIndex((_, i) => i > 0 && isKnownCity(words.slice(i)));
+  if (known > 0) return known;
+  const lower = words.map((w) => String(w).toLowerCase());
+  const boundaries = lower.map((_, i) => i).filter((i) => CITY_BOUNDARY_SUFFIXES.has(lower[i]));
+  // Walk back off boundaries that are really CITY PREFIXES — "St James City",
+  // "Lake Wales", "Key Largo" all start with a suffix-shaped token, and taking
+  // the LAST one as the boundary reconstructs "James City" and then rejects
+  // the stored row. Same protection (and same stop-at-first rule, so the
+  // street keeps at least its own suffix) as splitStreetAndCity in
+  // utils/address-normalizer.
+  let pos = boundaries.length - 1;
+  while (pos > 0 && CITY_PREFIX_TOKENS.has(lower[boundaries[pos]])) pos -= 1;
+  let start = boundaries.length ? boundaries[pos] + 1 : Math.max(1, words.length - 1);
+  // A NUMERIC token right after the suffix is the route number, part of the
+  // STREET ("123 State Road 64 Bradenton FL").
+  while (boundaries.length && /^\d+$/.test(lower[start] || '')) start += 1;
+  // A directional with nothing after it is the street's ("53rd Ave E FL").
+  return start === words.length - 1 && DIRECTIONAL_TOKENS.has(lower[start]) ? start + 1 : start;
+}
+
+// Locality with no comma after the street. In order: an FL marker the street
+// run swallowed ("100 Palm Ave Venice FL [34285]"); one in the tail, after a
+// comma ("100 Palm Ave Venice, FL"), a unit ("… Apt 6 Venice FL") or the
+// word cap; then a bare ZIP. cityStart is the city's index in `words`; 0 or -1
+// when the city is not in them.
+function trailingLocality(localitySrc, words, hasUnit) {
+  const zipNC = localitySrc.match(/^\s*(\d{5})\b/);
+  const bind = (parts, consumed, cityStart = -1) => ({
+    locality: `, ${parts.filter(Boolean).join(' ')}`, localityLen: consumed ? consumed[0].length : 0, cityStart,
+  });
+  const flIdx = words.findIndex((w) => /^(?:fl|florida)$/i.test(w));
+  if (flIdx > 0) {
+    const cityStart = cityStartIndex(words.slice(0, flIdx));
+    // The city is inside the match; only a trailing ZIP is consumed from the tail.
+    if (cityStart < flIdx) return bind([...words.slice(cityStart, flIdx), zipNC?.[1]], zipNC, cityStart);
+  }
+  // Anchored: optional city words, the FL marker, an optional ZIP; prose
+  // without an FL marker never matches.
+  const tail = localitySrc.match(/^\s*([A-Za-z][A-Za-z .'-]{1,28}?)?\s*,?\s*\b(?:fl|florida)\b\s*(\d{5})?\b/i);
+  if (tail) {
+    const tailCity = String(tail[1] || '').split(/\s+/).filter(Boolean);
+    const cityInWords = !hasUnit && (!tailCity.length || words.length === MAX_STREET_WORDS);
+    const run = cityInWords ? [...words, ...tailCity] : tailCity;
+    const cityStart = cityInWords ? cityStartIndex(run) : 0;
+    const parts = [...run.slice(cityStart), tail[2]].filter(Boolean);
+    if (parts.length) return bind(parts, tail, cityStart);
+  }
+  // ZIP-only fallback ("100 Palm Ave 34285"): bind it when the words carry an
+  // FL marker or end in a known suffix/directional — never after swallowed
+  // prose ("with a budget of 15000" stays unbound). Locality-by-ZIP is enough
+  // to reject a same-street row in another city.
+  const lastWord = String(words[words.length - 1] || '').toLowerCase();
+  if (zipNC && (flIdx >= 0 || ALL_STREET_SUFFIXES.has(lastWord))) return bind([zipNC[1]], zipNC);
+  return { locality: '', localityLen: 0, cityStart: -1 };
+}
+
 // Street-address candidates from free text: a street number followed by up
 // to four street-name words. The trailing words may overshoot into prose
 // ("… 100 Sample Loop before Saturday"), so `variants` lists every prefix
@@ -238,7 +314,10 @@ function extractAddressCandidates(text) {
   // separate MESSAGES with newlines, and a \s separator let a message-final
   // number and the NEXT message's first word fuse into a phantom candidate
   // ("… 34285\nconfirming …" → '34285 confirming').
-  const re = /\b(\d{1,6})[^\S\r\n]+([A-Za-z0-9][A-Za-z0-9'.-]*(?:[^\S\r\n]+(?:[A-Za-z][A-Za-z0-9'.-]*|(?<=\s(?:us|sr|cr|rte|rt|route|hwy|highway|road|rd)\s+)\d{1,4}\b)){0,6})/gi;
+  // A number that ends a compound one is not a house number: '123 1/2 Palm
+  // St' is not 2 Palm St and '12-14 Oak Rd' is not 14 Oak Rd. Either would
+  // ground on someone else's house, so the compound form binds nothing.
+  const re = /(?<!\d[/.\u2013-])\b(\d{1,6})[^\S\r\n]+([A-Za-z0-9][A-Za-z0-9'.-]*(?:[^\S\r\n]+(?:[A-Za-z][A-Za-z0-9'.-]*|(?<=\s(?:us|sr|cr|rte|rt|route|hwy|highway|road|rd)\s+)\d{1,4}\b)){0,6})/gi;
   let m;
   // Structural designators (lot/space/bldg/floor) come from the canonical
   // set in utils/address-normalizer.js. 'fl' is handled separately below —
@@ -389,11 +468,12 @@ function extractAddressCandidates(text) {
     const locCityState = localitySrc.match(/^\s*,\s*([A-Za-z][A-Za-z .'-]{1,28}?)\s*,?\s+(?:FL|Florida)\b\s*(\d{5})?\b/i);
     const locCityZip = locCityState
       ? null
-      : localitySrc.match(/^\s*,\s*([A-Za-z][A-Za-z .'-]{1,28}?)\s*,?\s+(\d{5})\b/);
+      : localitySrc.match(/^\s*,\s*(?!(?:FL|Florida)\s+\d)([A-Za-z][A-Za-z .'-]{1,28}?)\s*,?\s+(\d{5})\b/i);
     let locality = '';
     // How much of localitySrc the bound locality expression consumed —
     // feeds the scan-past advance below.
     let localityLen = 0;
+    let cityStart = -1;
     if (locCityState) {
       locality = `, ${locCityState[1].trim()}${locCityState[2] ? ` ${locCityState[2]}` : ''}`;
       localityLen = locCityState[0].length;
@@ -411,85 +491,7 @@ function extractAddressCandidates(text) {
         localityLen = zipDirect[0].length;
       }
     }
-    if (!locality) {
-      // No-comma forms: the street run swallows the city and FL marker
-      // ("100 Palm Ave Venice FL [34285]"). When an FL marker is present,
-      // rebuild the CITY from the words between the last street-SUFFIX
-      // token and the marker — pure directionals are NOT boundaries, or
-      // SWFL cities that start with one ("North Port", "North Venice")
-      // would lose their first word. Fallback when no suffix exists: the
-      // single word before FL. A trailing ZIP (never captured into the
-      // street run — the route-number grammar requires a designator) rides
-      // along when present.
-      const zipNC = localitySrc.match(/^\s*(\d{5})\b/);
-      const flIdx = words.findIndex((w) => /^(?:fl|florida)$/i.test(w));
-      if (flIdx > 0) {
-        // The shared suffix vocabulary MINUS pure directionals: a city that
-        // starts with one ("North Port", "North Venice") would otherwise
-        // lose its first word to the boundary.
-        const suffixBoundary = new Set([...ALL_STREET_SUFFIXES].filter((t) => !DIRECTIONAL_TOKENS.has(t)));
-        const boundaries = [];
-        for (let i = 0; i < flIdx; i += 1) {
-          if (suffixBoundary.has(String(words[i]).toLowerCase())) boundaries.push(i);
-        }
-        // Walk back off boundaries that are really CITY PREFIXES — "St
-        // James City", "Lake Wales", "Key Largo" all start with a
-        // suffix-shaped token, and taking the LAST one as the boundary
-        // reconstructs "James City" and then rejects the stored row. Same
-        // protection (and same stop-at-first rule, so the street keeps at
-        // least its own suffix) as splitStreetAndCity in
-        // utils/address-normalizer.
-        let pos = boundaries.length - 1;
-        while (pos > 0 && CITY_PREFIX_TOKENS.has(String(words[boundaries[pos]]).toLowerCase())) pos -= 1;
-        let boundary = boundaries.length ? boundaries[pos] : -1;
-        // A NUMERIC token right after the suffix is the route number, part
-        // of the STREET ("123 State Road 64 Bradenton FL") — advance the
-        // boundary past it or the city reconstructs as "64 Bradenton".
-        while (boundary >= 0 && boundary + 1 < flIdx && /^\d+$/.test(String(words[boundary + 1]))) {
-          boundary += 1;
-        }
-        const cityWords = boundary >= 0 ? words.slice(boundary + 1, flIdx) : words.slice(flIdx - 1, flIdx);
-        const city = cityWords.join(' ').trim();
-        if (city) {
-          locality = `, ${city}${zipNC ? ` ${zipNC[1]}` : ''}`;
-          // City came from WORDS (inside m[0]); only a trailing ZIP was
-          // consumed from the tail.
-          if (zipNC) localityLen = zipNC[0].length;
-        }
-      }
-      if (!locality) {
-        // The city+FL can also live in the TAIL when a unit expression
-        // ended the street run ("100 Palm Ave Apt 6 Venice FL 34285" /
-        // "#6 …"): after the unit strip, localitySrc begins directly with
-        // the city — no comma anchor, and the words-based branch above
-        // can't see it. Anchored: optional city words, then the FL marker,
-        // then an optional ZIP; prose without an FL marker never matches.
-        const ncM = localitySrc.match(/^\s*([A-Za-z][A-Za-z .'-]{1,28}?)?\s*\b(?:fl|florida)\b\s*(\d{5})?\b/i);
-        if (ncM && (ncM[1] || ncM[2])) {
-          const city = String(ncM[1] || '').trim();
-          const zip = ncM[2] || '';
-          locality = `, ${[city, zip].filter(Boolean).join(' ')}`;
-          localityLen = ncM[0].length;
-        }
-      }
-      if (!locality && zipNC) {
-        // ZIP-only fallback ("100 Palm Ave 34285", or FL forms where no
-        // city could be rebuilt): bind the ZIP when the words carry an FL
-        // marker or the last street word is a known suffix/directional —
-        // never after swallowed prose ("with a budget of 15000" stays
-        // unbound). Locality-by-ZIP is enough to reject a same-street row
-        // in another city.
-        const lastWord = String(words[words.length - 1] || '').toLowerCase();
-        const hasFl = flIdx >= 0;
-        // Same suffix vocabulary the city-boundary test uses — the
-        // alias table alone omits Loop/Way/Trail/Cove/…, which dropped
-        // the ZIP from "100 Sample Loop 34287".
-        if (hasFl || ALL_STREET_SUFFIXES.has(lastWord)) {
-          locality = `, ${zipNC[1]}`;
-          localityLen = zipNC[0].length;
-        }
-      }
-    }
+    if (!locality) ({ locality, localityLen, cityStart } = trailingLocality(localitySrc, words, !!unitValue));
     // Scan past everything this candidate consumed: the unit expression
     // plus the locality's TAIL portion. localitySrc is afterStreet minus
     // the unit (normal case) or remainder+afterStreet (rebuilt straddle
@@ -513,11 +515,12 @@ function extractAddressCandidates(text) {
       // for '100 53rd Ave E' the shorter '100 53rd Ave' would match the
       // UNRELATED non-directional street — the full compare correctly
       // treats the trailing E as significant, and the truncated variant
-      // bypasses exactly that check. Non-directional continuations keep
+      // bypasses exactly that check. One that opens the CITY ('100 Palm Ave
+      // North Port FL') truncates nothing. Non-directional continuations keep
       // every prefix (prose overshoot still needs them).
       variants: words
         .map((_, i) => i)
-        .filter((i) => i === words.length - 1 || !DIRECTIONAL_TOKENS.has(String(words[i + 1]).toLowerCase()))
+        .filter((i) => i === words.length - 1 || i + 1 === cityStart || !DIRECTIONAL_TOKENS.has(String(words[i + 1]).toLowerCase()))
         .map((i) => `${m[1]} ${words.slice(0, i + 1).join(' ')}${unitSuffix}`),
     };
     // Plausibility: a street token (suffix/directional/route designator),

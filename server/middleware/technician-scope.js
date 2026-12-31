@@ -45,6 +45,9 @@ const TECHNICIAN_ALLOW_LIST = [
   // routes under it carry their own requireAdmin.
   { bucket: 'session', methods: READ, pattern: /^\/api\/admin\/feature-flags$/ },
 
+  // Their own iPhone's glasses pass (owner 2026-12-30); the router reads and ends only the caller's own.
+  { bucket: 'session', methods: ANY, pattern: /^\/api\/admin\/glasses\/(pass|passes|passes\/[^/]+|last)$/ },
+
   // Own schedule and visits (the routers scope to the assigned technician).
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/admin\/schedule(\/.*)?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/admin\/dispatch(\/.*)?$/ },
@@ -56,6 +59,9 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/access-codes\/visits\/[^/]+$/ },
   // The clip a technician adds on Complete service, on their own visit (the router scopes it).
   { bucket: 'own-visits', methods: ['GET', 'HEAD', 'POST', 'DELETE'], pattern: /^\/api\/admin\/social-videos\/visits\/[^/]+\/clip(\/.*)?$/ },
+  // Video and Photos on Complete service (GATE_VISIT_CAPTURE, owner 2026-12-27), on their own visit (the router scopes it).
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/visit-captures\/visits\/[^/]+(\/captures\/[^/]+)?$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/visit-captures\/visits\/[^/]+\/(video|photos)$/ },
   // Schedule > Reports: past service reports of EVERY customer, read-only (owner 2026-12-20, "Yes, every
   // customer's report"). The route returns name, address, service and the report link: no price, no phone.
   { bucket: 'reports-read', methods: READ, pattern: /^\/api\/admin\/report-archive$/ },
@@ -66,12 +72,20 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-visits', methods: ['GET', 'HEAD', 'POST'], pattern: /^\/api\/admin\/visit-customer-info\/[^/]+\/contact(\/withdraw)?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/services(\/.*)?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/line(\/.*)?$/ },
+  // Follow-ups on Schedule (owner 2026-12-27): their own open, held and to-book visits, with no price or phone number.
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/follow-ups$/ },
   // Instant answers (next stop, access notes, last treatment): read-only, and the
   // service pins every answer to the caller's own visits (tech-answers.js).
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/answers(\/.*)?$/ },
   // Vision Snap-to-ID (GATE_TECH_SNAP_ID, dark by default; stateless photo ID + Waves protocol lookup).
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/snap-id$/ },
-  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/snap-id\/analyze$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/snap-id\/(analyze|read)$/ },
+  // What the person did with their own Diagnose read; the service pins it to the login that made it.
+  { bucket: 'own-visits', methods: ['PATCH'], pattern: /^\/api\/tech\/snap-id\/read\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i },
+  // A photo of a past visit's diagnosis; the route checks the login services that customer.
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/snap-id\/read\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/photo\/[^/]+$/i },
+  // What Use picked, checked again for one of their own stops when its finish screen opens.
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/snap-id\/visit\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/uses$/i },
   // Morning route mix plan, SDS directory, and pure mix/spreader/T&S calculators:
   // read-only / stateless, pinned to the caller's own visits (tech-mix-plan.js).
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/mix-plan(\/sds-index)?$/ },
@@ -102,13 +116,19 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/estimates\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i },
   // Walk-up Quote QR scoped full estimator (GATE_WALKUP_TECH_ESTIMATE + technicians.can_create_estimates;
   // every intake route pins customer/estimate/recipient strictly to the caller's own unexpired intake row).
-  { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/(setup|mine)$/ },
+  // discounts: the set discounts a technician may give, by name and amount; empty while GATE_TECH_ESTIMATE_DISCOUNTS is off.
+  { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/(setup|mine|discounts)$/ },
   { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/pricing-config\/[a-z0-9_]+$/ },
   { bucket: 'estimates', methods: ['POST'], pattern: /^\/api\/tech\/walkup-estimates\/intakes$/ },
-  { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/intakes\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i },
-  { bucket: 'estimates', methods: ['POST'], pattern: /^\/api\/tech\/walkup-estimates\/intakes\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(property-lookup|turf-preview|calculate-estimate|estimates|send)$/i },
-  { bucket: 'estimates', methods: ['PUT'], pattern: /^\/api\/tech\/walkup-estimates\/intakes\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/estimates\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i },
-  { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/intakes\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/estimates\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/edit-source$/i },
+  { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/intakes\/(?:estimate-|visit-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i },
+  { bucket: 'estimates', methods: ['POST'], pattern: /^\/api\/tech\/walkup-estimates\/intakes\/(?:estimate-|visit-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(property-lookup|turf-preview|calculate-estimate|estimates|send)$/i },
+  { bucket: 'estimates', methods: ['PUT'], pattern: /^\/api\/tech\/walkup-estimates\/intakes\/(?:estimate-|visit-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/estimates\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i },
+  { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/intakes\/(?:estimate-|visit-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/estimates\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/edit-source$/i },
+  // An estimate already out, for a customer on their route (services/tech-estimate-actions.js): the follow-up text and its
+  // draft, extend, mark won, a loss with its reason, and deleting a draft. The router keeps everything else for an admin.
+  { bucket: 'estimates', methods: READ, pattern: /^\/api\/admin\/estimates\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/follow-up-draft$/i },
+  { bucket: 'estimates', methods: ['POST'], pattern: /^\/api\/admin\/estimates\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(follow-up|extend|mark-accepted)$/i },
+  { bucket: 'estimates', methods: ['PATCH', 'DELETE'], pattern: /^\/api\/admin\/estimates\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i },
   // Review link by text (GATE_STAFF_REVIEW_TEXT): only a customer of his own visits in the last 60 days, by visit id.
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/review-text\/(setup|customers|prepare)$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/review-text\/(send|ai-options)$/ },
@@ -162,6 +182,12 @@ const TECHNICIAN_ALLOW_LIST = [
   // worked, or say one on file worked or is wrong. The router pins both to a visit on the
   // technician's own route; the directory itself stays admin-only.
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/neighborhood-access\/visits\/[^/]+\/entries(\/[^/]+\/(worked|wrong))?$/ },
+  // The neighborhood's name on the page of a customer on their route (owner 2026-12-30), never its codes.
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/neighborhood-access\/customers\/[^/]+\/properties$/ },
+  // Their Gates tab (owner 2026-12-27): the neighborhoods of their own stops from yesterday to tomorrow, and a code added or corrected there.
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/neighborhood-access\/mine$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/neighborhood-access\/mine\/[^/]+\/entries$/ },
+  { bucket: 'own-visits', methods: ['PATCH'], pattern: /^\/api\/admin\/neighborhood-access\/mine\/entries\/[^/]+$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/community-gates\/visits\/[^/]+\/(report|track)$/ },
   // Pay at the visit (owner: card on file, pay after the first visit).
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/invoices\/[^/]+$/ },
@@ -211,6 +237,7 @@ const TECHNICIAN_ALLOW_LIST = [
   // technician to customers they may text, to a send for their own route, and to these routes (services/tech-photo-assessments.js).
   { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/photo-assessments\/(lawn|pest|tree_shrub)$/ },
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/photo-assessments\/(lawn|pest|tree_shrub)\/[^/]+$/ },
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/photo-assessments\/visit\/[^/]+\/photos$/ },
   { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/photo-assessments\/(lawn|pest)\/[^/]+\/send-report$/ },
   // The line a text to this number leaves from (the composer's server-chosen
   // sender); it returns one of the business's own lines, never customer data.
@@ -274,16 +301,24 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/inventory\/restock-requests$/ },
   // Ask for something that is not listed (owner 2026-12-23). The router pins it to the signed-in technician; answering is the office's.
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/inventory\/item-asks$/ },
+  // Their own cart on Schedule (owner 2026-12-23): every route acts on the signed-in technician's lines only and sends no price
+  // (services/procurement/tech-cart.js). Approve and Decline (/decide) are the office's.
+  { bucket: 'own-cart', methods: READ, pattern: /^\/api\/admin\/inventory\/tech-cart$/ },
+  { bucket: 'own-cart', methods: ['POST'], pattern: /^\/api\/admin\/inventory\/tech-cart\/(lines|order|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\/count)$/i },
+  // Order on a product of the Complete service sheets (services/procurement/quick-order.js, owner 2026-12-28): the same cart, in two taps.
+  { bucket: 'own-cart', methods: ['GET', 'HEAD', 'POST'], pattern: /^\/api\/admin\/inventory\/quick-order$/ },
   // Truck check (docs/tool-inventory-tracker-scope.md): a
   // technician reads their own truck's kit and records a check of it. The
   // route resolves the truck from the login (the equipment row with category
   // vehicle assigned to req.technicianId), never from the body. Marking a tool
   // lost or retired stays an admin write on the alert.
   { bucket: 'own-truck', methods: ['GET', 'HEAD', 'POST'], pattern: /^\/api\/tech\/truck-check$/ },
-  // The Truck page: the route gives a technician only their own truck and visits.
-  { bucket: 'own-truck', methods: READ, pattern: /^\/api\/tech\/truck-day$/ },
-  // Its Find gas and Add stop: the route plans only the login's own day, whatever the request names (tech-truck-day.js).
-  { bucket: 'own-truck', methods: ['POST'], pattern: /^\/api\/tech\/truck-day\/(gas|stops)$/ },
+  { bucket: 'own-truck', methods: ['POST'], pattern: /^\/api\/tech\/truck-check\/photos$/ },
+  // The Truck page: the route gives a technician only their own truck and visits. /ready is how many SiteOne orders wait, a number.
+  { bucket: 'own-truck', methods: READ, pattern: /^\/api\/tech\/truck-day(\/ready)?$/ },
+  // Its Count, Find gas and Add stop: the route acts on the login's own truck and day, whatever the request names (tech-truck-day.js).
+  // Picked up says an order the page shows them was collected.
+  { bucket: 'own-truck', methods: ['POST'], pattern: /^\/api\/tech\/truck-day\/(count|gas|stops|picked-up)$/ },
   // Sprayer calibration stays admin-only for now (owner 2026-10-03: not set
   // up yet; revisit when it is).
 ];

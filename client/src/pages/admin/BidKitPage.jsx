@@ -1,16 +1,16 @@
 // admin-ui-standard: v1
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ClipboardCheck } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
 import {
   ActionFeedback, Badge, Button, Card, CardBody, Field, Input, Select, Textarea, UiSurface,
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { etDateString, formatETDate, formatETDateOnly, formatETTime } from "../../lib/timezone";
-import { STATUS_LABEL, SIGN_OFF_REFUSAL, LIMIT_DOLLAR_KEYS, WORKERS_COMP_VALUES, PUBLIC_OR_PRIVATE, REFERENCE_DETAIL_KEYS } from "@bid-kit-catalog";
+import { ITEM_BY_KEY, STATUS_LABEL, SIGN_OFF_REFUSAL, LIMIT_DOLLAR_KEYS, WORKERS_COMP_VALUES, PUBLIC_OR_PRIVATE, REFERENCE_DETAIL_KEYS } from "@bid-kit-catalog";
+import { requestReason } from "../../lib/requestReason";
 
 // Bid kit (admin only). The papers and facts every government bid asks for. Nothing here is public and
 // nothing is sent to anyone. A status comes from the server; a sign-off belongs to the version of the item you looked at,
@@ -36,7 +36,11 @@ const CONFLICT_MESSAGE = "Someone else changed this item. Here is the latest ver
 const UNCONFIRMED_MESSAGE = "Could not confirm the save. The list below shows what the server has now.";
 const NEW_REFERENCE = "new:add-reference"; // its own id: never the same as the empty reference row's
 const NEW_CUSTOM = "new:custom";
-const CUSTOM_ENTRY = { item: { key: "custom", kind: "document", label: "", expires: true, why: "" }, row: null, status: "missing" };
+// The two forms that add an item of their own, by the id they open under.
+const NEW_ENTRIES = {
+  [NEW_CUSTOM]: { item: { key: "custom", kind: "document", label: "", expires: true, why: "" }, row: null, status: "missing" },
+  [NEW_REFERENCE]: { item: { ...ITEM_BY_KEY.reference }, row: null, status: "missing" },
+};
 
 // explicit: the server refused and nothing was written: a 4xx with the server's own error sentence, or a 5xx whose body
 // says nothingSaved. Any other 5xx (the write may have committed before the failure) or a bare status from a proxy is not.
@@ -51,7 +55,7 @@ class ApiError extends Error {
 async function api(path, options = {}) {
   const res = await adminFetch(`/admin/bid-kit${path}`, options);
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(body.error || `HTTP ${res.status}`, res.status, Boolean(body.error) && (res.status < 500 || body.nothingSaved === true));
+  if (!res.ok) throw new ApiError(requestReason(body.error, res.status, options?.method), res.status, Boolean(body.error) && (res.status < 500 || body.nothingSaved === true));
   return body;
 }
 
@@ -128,11 +132,21 @@ export function StatusChip({ status }) {
 
 function CopyButton({ text, label }) {
   const [done, setDone] = useState(false);
+  // "Copied" clears itself after a moment. That timer stops with the button: one that fired after
+  // the page was gone set state on nothing, and in a test run it crashed the whole job.
+  const reset = useRef(null);
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => { gone.current = true; clearTimeout(reset.current); };
+  }, []);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
+      if (gone.current) return; // the button went away while the copy was on its way
       setDone(true);
-      setTimeout(() => setDone(false), 1500);
+      clearTimeout(reset.current);
+      reset.current = setTimeout(() => setDone(false), 1500);
     } catch {
       setDone(false);
     }
@@ -140,39 +154,42 @@ function CopyButton({ text, label }) {
   return <Button size="sm" onClick={copy} aria-label={`Copy ${label}`}>{done ? "Copied" : "Copy"}</Button>;
 }
 
-function FactLine({ fact }) {
+// One value to copy into an agency form: its name over the value on a phone, side by side on a desktop.
+function CopyRow({ label, value, copy = value, copyLabel = label, children }) {
   return (
-    <li className="flex flex-wrap items-center gap-2 text-ui-body">
-      <span className="w-56 shrink-0 text-ink-secondary">{fact.label}</span>
-      {fact.value ? (
-        <>
-          <span className="min-w-0 flex-1 break-words font-medium text-zinc-900">{fact.value}</span>
-          {!fact.signedOff && <Badge tone="warn">Not signed off</Badge>}
-          <CopyButton text={fact.value} label={fact.label} />
-        </>
-      ) : <span className="text-ink-secondary">Not filled in</span>}
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 text-ui-body">
+      <div className="min-w-0 md:grid md:grid-cols-[14rem_minmax(0,1fr)] md:gap-3">
+        <div className="text-ink-secondary">{label}</div>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2">
+          <span className="min-w-0 break-words font-medium text-zinc-900">{value}</span>
+          {children}
+        </div>
+      </div>
+      <CopyButton text={copy} label={copyLabel} />
     </li>
   );
 }
 
-function DocumentLine({ doc }) {
+function CopyCard({ title, tone = "text-zinc-900", children }) {
   return (
-    <li className="flex flex-wrap items-center gap-2 text-ui-body">
-      <span className="w-56 shrink-0 text-ink-secondary">{doc.label}</span>
-      {doc.number && (
-        <>
-          <span className="font-medium text-zinc-900">{doc.number}</span>
-          <CopyButton text={doc.number} label={`${doc.label} number`} />
-        </>
-      )}
-      {doc.expiresOn && (
-        <>
-          <span className="text-ink-secondary">Expires {dateText(doc.expiresOn)}</span>
-          <CopyButton text={doc.expiresOn} label={`${doc.label} expiry date`} />
-        </>
-      )}
-      <StatusChip status={doc.status} />
-    </li>
+    <Card>
+      <CardBody>
+        <h2 className={`mb-3 text-ui-body font-medium ${tone}`}>{title}</h2>
+        <ul className="m-0 grid list-none gap-3 p-0">{children}</ul>
+      </CardBody>
+    </Card>
+  );
+}
+
+const factRows = (facts) => facts.map((fact, index) => <CopyRow key={`${fact.key}-${index}`} label={fact.label} value={fact.value} />);
+
+function DocumentRows({ doc }) {
+  const status = doc.status !== "ready" && <StatusChip status={doc.status} />;
+  return (
+    <>
+      {doc.number && <CopyRow label={doc.label} value={doc.number} copyLabel={`${doc.label} number`}>{status}</CopyRow>}
+      {doc.expiresOn && <CopyRow label={`${doc.label}, expires`} value={dateText(doc.expiresOn)} copy={doc.expiresOn} copyLabel={`${doc.label} expiry date`}>{!doc.number && status}</CopyRow>}
+    </>
   );
 }
 
@@ -189,22 +206,19 @@ function FactsSheet() {
   }, [load]);
   useDayRollover(state.data && state.data.today, load);
   if (state.loading) return <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">Loading facts…</div>;
-  if (state.error) return <ActionFeedback error>{state.error}</ActionFeedback>;
-  const { facts, documents } = state.data;
+  if (state.error) return <ActionFeedback error onRetry={load}>{state.error}</ActionFeedback>;
+  // A fact with no value has nothing to copy: the checklist is where it reads Missing. The facts nobody signed off sit
+  // together under one heading instead of each saying so.
+  const facts = state.data.facts.filter((fact) => fact.value);
+  const signed = facts.filter((fact) => fact.signedOff);
+  const unsigned = facts.filter((fact) => !fact.signedOff);
   return (
     <div className="grid gap-4">
-      <Card>
-        <CardBody>
-          <h2 className="mb-2 text-ui-body font-medium text-zinc-900">Company facts</h2>
-          <ul className="m-0 grid list-none gap-2 p-0">{facts.map((fact, index) => <FactLine key={`${fact.key}-${index}`} fact={fact} />)}</ul>
-        </CardBody>
-      </Card>
-      {documents.length > 0 && <Card>
-        <CardBody>
-          <h2 className="mb-2 text-ui-body font-medium text-zinc-900">Document numbers and expiry dates</h2>
-          <ul className="m-0 grid list-none gap-2 p-0">{documents.map((doc, index) => <DocumentLine key={`${doc.key}-${index}`} doc={doc} />)}</ul>
-        </CardBody>
-      </Card>}
+      {signed.length > 0 && <CopyCard title="Company">{factRows(signed)}</CopyCard>}
+      {unsigned.length > 0 && <CopyCard title="Not signed off" tone="text-warn-fg">{factRows(unsigned)}</CopyCard>}
+      {state.data.documents.length > 0 && (
+        <CopyCard title="Papers">{state.data.documents.map((doc, index) => <DocumentRows key={`${doc.key}-${index}`} doc={doc} />)}</CopyCard>
+      )}
     </div>
   );
 }
@@ -289,7 +303,7 @@ function CustomFields({ form, set, canPickKind }) {
 function ValueField({ form, set }) {
   const isFact = form.kind === "fact";
   return (
-    <Field id="kit-value" label={isFact ? "Value" : "Number or note"} help={isFact ? undefined : "A policy or license number, if the paper has one. Never type a tax ID or Social Security number here."}>
+    <Field id="kit-value" label={isFact ? "Value" : "Number or note"} help={isFact ? undefined : "Never type a tax ID or Social Security number here."}>
       {isFact
         ? <Textarea rows={2} maxLength={2000} value={form.value} onChange={(event) => set("value", event.target.value)} />
         : <Input value={form.value} maxLength={2000} onChange={(event) => set("value", event.target.value)} />}
@@ -300,7 +314,7 @@ function ValueField({ form, set }) {
 function DateFields({ form, set, shown }) {
   return (
     <div className="grid gap-3 md:grid-cols-3">
-      <Field id="kit-source" label="Source document" help="Where this came from."><Input value={form.source} maxLength={500} onChange={(event) => set("source", event.target.value)} /></Field>
+      <Field id="kit-source" label="Source document"><Input value={form.source} maxLength={500} onChange={(event) => set("source", event.target.value)} /></Field>
       <Field id="kit-checked" label="Checked on"><Input type="date" max={todayET()} value={form.checkedOn} onChange={(event) => set("checkedOn", event.target.value)} /></Field>
       {shown.showExpiry && <Field id="kit-expires" label="Expires on"><Input type="date" value={form.expiresOn} onChange={(event) => set("expiresOn", event.target.value)} /></Field>}
       {shown.isReference && <Field id="kit-permission" label="Permission given on"><Input type="date" max={todayET()} value={form.permissionOn} onChange={(event) => set("permissionOn", event.target.value)} /></Field>}
@@ -310,7 +324,7 @@ function DateFields({ form, set, shown }) {
 
 function LimitsFields({ form, setNested }) {
   return (
-    <fieldset className="grid gap-3 md:grid-cols-3">
+    <fieldset className="m-0 grid min-w-0 border-0 p-0 gap-3 md:grid-cols-3">
       <legend className="mb-1 text-ui-body font-medium text-zinc-900">Limits (whole dollars)</legend>
       {LIMIT_DOLLAR_KEYS.map((key) => (
         <Field key={key} id={`kit-limit-${key}`} label={LIMIT_LABEL[key]}>
@@ -329,7 +343,7 @@ function LimitsFields({ form, setNested }) {
 
 function ReferenceFields({ form, setNested }) {
   return (
-    <fieldset className="grid gap-3 md:grid-cols-2">
+    <fieldset className="m-0 grid min-w-0 border-0 p-0 gap-3 md:grid-cols-2">
       <legend className="mb-1 text-ui-body font-medium text-zinc-900">Reference details</legend>
       {REFERENCE_DETAIL_KEYS.map((key) => (
         <Field key={key} id={`kit-detail-${key}`} label={DETAIL_LABEL[key]}>
@@ -370,14 +384,13 @@ function Editor({ entry, busy, onSave, onArchive, onCancel, onDirtyChange }) {
   };
 
   return (
-    <form className="mt-3 grid gap-3 rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3" onSubmit={submit} aria-label={`Edit ${item.label}`}>
+    <form className="mt-3 grid gap-3" onSubmit={submit} aria-label={`Edit ${item.label}`}>
       {isCustom && <CustomFields form={form} set={set} canPickKind={!row} />}
       {shown.showValue && <ValueField form={form} set={set} />}
       <DateFields form={form} set={set} shown={shown} />
       {shown.showLimits && <LimitsFields form={form} setNested={setNested} />}
       {shown.isReference && <ReferenceFields form={form} setNested={setNested} />}
-      {!row && form.kind === "document" && <p className="text-ui-caption text-ink-secondary">Save the details first, then use Upload on the item.</p>}
-      <p className="text-ui-caption text-ink-secondary">Saving a change to the value, dates, limits, details or source clears the sign-off.</p>
+      {row && row.attested_at && <p className="text-ui-body text-ink-secondary">Signed off {instantText(row.attested_at)}. Saving a change clears the sign-off.</p>}
       {problem && <ActionFeedback error>{problem}</ActionFeedback>}
       <div className="u-mobile-slider flex flex-wrap gap-2">
         <Button type="submit" disabled={busy || (isCustom && !form.label.trim())}>Save</Button>
@@ -425,73 +438,82 @@ function SourceLine({ row }) {
   );
 }
 
-function RowDetails({ row, item }) {
+// What a bid form asks for on a signed-off item; the rest is in Edit.
+function SignedLines({ row }) {
+  const contact = row.kind === "reference" && [row.details?.entity, row.details?.phone].filter(Boolean).join(" · ");
+  return contact ? <div>{contact}</div> : null;
+}
+
+// Everything else a sign-off covers, shown until the item is signed off, so nobody signs what they cannot see.
+function UnsignedLines({ row }) {
   return (
-    <div className="mt-1 grid gap-0.5 text-ui-body">
-      {row.value && <Line label={item.kind === "fact" ? "Value: " : "Number: "}>{row.value}</Line>}
+    <>
       {row.file && <Line label="File: ">{row.file.name}</Line>}
-      {row.expires_on && <Line label="Expires: ">{dateText(row.expires_on)}</Line>}
-      {item.expires && !row.expires_on && <div className="text-warn-fg">No expiry date saved. Add one so the kit can warn you.</div>}
       <SourceLine row={row} />
       {row.kind === "reference" && <ReferenceLines row={row} />}
       {row.limits && <Line label="Limits: ">{limitsText(row.limits)}</Line>}
-      {row.attested_at && <div className="text-ink-secondary">Signed off {instantText(row.attested_at)}</div>}
-    </div>
-  );
-}
-
-function RowTitle({ entry }) {
-  const { item, row, status } = entry;
-  return (
-    <div className="min-w-0">
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="break-words text-ui-body font-medium text-zinc-900">{(row && row.label) || item.label}</h3>
-        <StatusChip status={status} />
-        {item.perBid && <Badge>New one for each bid</Badge>}
-        {item.notarized && <Badge>Notarized</Badge>}
-      </div>
-      {!row && item.why && <div className="text-ui-caption text-ink-secondary">{item.why}</div>}
-      {item.renewalRule && <div className="text-ui-caption text-ink-secondary">{item.renewalRule}</div>}
-    </div>
-  );
-}
-
-function FileButtons({ entry, busy, onOpenFile, onUpload }) {
-  const { item, row } = entry;
-  const fileInput = useRef(null);
-  const name = (row && row.label) || item.label;
-  return (
-    <>
-      {row && row.file && <Button size="sm" disabled={busy} onClick={() => onOpenFile(row)}>Open file</Button>}
-      <Button size="sm" disabled={busy} onClick={() => fileInput.current && fileInput.current.click()}>{row && row.file ? "Replace file" : "Upload"}</Button>
-      <input
-        ref={fileInput} type="file" accept={ACCEPT} hidden aria-label={`File for ${name}`}
-        onChange={(event) => { const file = event.target.files && event.target.files[0]; event.target.value = ""; if (file) onUpload(entry, file); }}
-      />
     </>
   );
 }
 
-function SignOffButton({ entry, busy, onSignOff }) {
-  const { row, status } = entry;
-  const refused = SIGN_OFF_REFUSAL[status];
-  const reason = row.attested_at ? "Signed off" : refused || "";
-  return <Button size="sm" disabled={busy || Boolean(row.attested_at) || Boolean(refused)} title={reason} onClick={() => onSignOff(row)}>Sign off</Button>;
+function RowDetails({ row, item }) {
+  const rules = [item.notarized && "Notarized", item.perBid && "New for each bid"].filter(Boolean).join(" · ");
+  return (
+    <div className="mt-1 grid gap-0.5 text-ui-body">
+      {row?.value && <div>{row.value}</div>}
+      {row?.expires_on && <Line label="Expires: ">{dateText(row.expires_on)}</Line>}
+      {row && (row.attested_at ? <SignedLines row={row} /> : <UnsignedLines row={row} />)}
+      {rules && <div>{rules}</div>}
+    </div>
+  );
+}
+
+// The next step for each status, shown as the row's one yellow button. A paper needs its file; a fact or a reference is typed in.
+const NEXT_STEP = { missing: "file", expired: "file", expiring: "file", needs_expiry: "edit", needs_permission: "edit", unattested: "sign" };
+
+function RowActions({ entry, busy, handlers }) {
+  const { item, row, status } = entry;
+  const fileInput = useRef(null);
+  const name = (row && row.label) || item.label;
+  const next = NEXT_STEP[status] === "file" && item.kind !== "document" ? "edit" : NEXT_STEP[status];
+  const hasFile = Boolean(row && row.file);
+  const actions = [
+    row && !row.attested_at && !SIGN_OFF_REFUSAL[status] && { key: "sign", label: "Sign off", onClick: () => handlers.signOff(row) },
+    hasFile && { key: "open", label: "Open", onClick: () => handlers.openFile(row) },
+    item.kind !== "fact" && { key: "file", label: hasFile ? "Replace" : "Upload", onClick: () => fileInput.current && fileInput.current.click() },
+    { key: "edit", label: "Edit", onClick: () => handlers.edit(entry) },
+  ].filter(Boolean).sort((a, b) => Number(b.key === next) - Number(a.key === next));
+  return (
+    <>
+      <div className="u-mobile-slider u-action-row flex shrink-0 gap-2" role="group" aria-label={`${name} actions`}>
+        {actions.map(({ key, label, onClick }) => (
+          <Button key={key} variant={key === next ? "primary" : "row"} disabled={busy} onClick={onClick}>{label}</Button>
+        ))}
+      </div>
+      {item.kind !== "fact" && (
+        <input
+          ref={fileInput} type="file" accept={ACCEPT} hidden aria-label={`File for ${name}`}
+          onChange={(event) => { const file = event.target.files && event.target.files[0]; event.target.value = ""; if (file) handlers.upload(entry, file); }}
+        />
+      )}
+    </>
+  );
 }
 
 function Row({ entry, busy, editing, highlighted, handlers }) {
-  const { item, row } = entry;
+  const { item, row, status } = entry;
   return (
-    <li id={row ? `bid-kit-${row.id}` : undefined} className={`rounded-sm border-hairline px-3 py-3 ${highlighted ? "border-zinc-900 bg-zinc-50" : "border-zinc-200 bg-white"}`}>
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <RowTitle entry={entry} />
-        <div className="flex flex-wrap gap-2">
-          {item.kind !== "fact" && <FileButtons entry={entry} busy={busy} onOpenFile={handlers.openFile} onUpload={handlers.upload} />}
-          <Button size="sm" disabled={busy} onClick={() => handlers.edit(entry)}>{row ? "Edit" : "Details"}</Button>
-          {row && <SignOffButton entry={entry} busy={busy} onSignOff={handlers.signOff} />}
+    <li id={`bid-kit-${row ? row.id : item.key}`} className={`ui-card rounded-md border-hairline px-4 py-3 ${highlighted ? "border-zinc-900 bg-zinc-50" : "border-zinc-200 bg-white"}`}>
+      <div className="grid gap-3 md:flex md:items-start md:justify-between">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-x-2">
+            <h3 className="break-words text-ui-body font-medium text-zinc-900">{(row && row.label) || item.label}</h3>
+            {status !== "ready" && <StatusChip status={status} />}
+          </div>
+          <RowDetails row={row} item={item} />
         </div>
+        <RowActions entry={entry} busy={busy} handlers={handlers} />
       </div>
-      {row && <RowDetails row={row} item={item} />}
       {editing && (
         <Editor
           key={row ? row.updated_at : "new"} entry={entry} busy={busy} onDirtyChange={handlers.setEditorDirty}
@@ -512,20 +534,9 @@ function Section({ section, counts, editing, busy, focusId, handlers }) {
       <ul className="m-0 grid list-none gap-2 p-0">
         {section.entries.map((entry) => {
           const id = entry.row ? entry.row.id : `new:${entry.item.key}`;
-          return <Row key={id} entry={entry} busy={busy} editing={editing === id} highlighted={!!entry.row && entry.row.id === focusId} handlers={handlers} />;
+          return <Row key={id} entry={entry} busy={busy} editing={editing === id} highlighted={(entry.row ? entry.row.id : entry.item.key) === focusId} handlers={handlers} />;
         })}
       </ul>
-      {section.key === "references" && (
-        <>
-          <Button size="sm" className="mt-2" disabled={busy} onClick={() => handlers.setEditing(NEW_REFERENCE)}>Add a reference</Button>
-          {editing === NEW_REFERENCE && (
-            <Editor
-              entry={{ ...section.entries[0], row: null }} busy={busy} onDirtyChange={handlers.setEditorDirty}
-              onSave={(body, extra) => handlers.save({ item: section.entries[0].item, row: null }, body, extra)} onArchive={() => {}} onCancel={handlers.cancel}
-            />
-          )}
-        </>
-      )}
     </section>
   );
 }
@@ -537,7 +548,7 @@ function SummaryLine({ overall }) {
     overall.needs_expiry && `${overall.needs_expiry} need an expiry date`,
   ].filter(Boolean);
   return (
-    <span className="col-span-2 text-ui-body font-medium text-zinc-900" data-testid="bid-kit-summary">
+    <span className="text-ui-body font-medium text-zinc-900" data-testid="bid-kit-summary">
       {overall.ready} of {overall.total} ready{overall.expiring > 0 && ` · ${overall.expiring} expiring soon`}
       {open.length > 0 && <span className="font-normal text-ink-secondary"> · {open.join(", ")}</span>}
     </span>
@@ -579,7 +590,7 @@ function useDayRollover(today, reload) {
 // The page's writes. One mutation at a time (busy), a message that says what happened, and the list read again after it so
 // statuses and the summary always come from the server. A 409 closes every open editor: they hold fields from the old
 // version, and a later Save would send them with the new version token and overwrite the other change.
-function useKitActions(load, closeEditors) {
+function useKitActions(load, closeEditors, ask) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState({ text: "", error: false });
 
@@ -614,7 +625,10 @@ function useKitActions(load, closeEditors) {
     const ok = await run(() => (entry.row ? patchItem(entry.row, body) : createItem(entry.item, body, extra.kind)), "Saved. Check the item again and sign off.");
     if (ok) closeEditors();
   };
-  const archive = (row) => run(async () => { await archiveItem(row); closeEditors(); }, "Archived");
+  const archive = async (row) => {
+    if (!(await ask(`Archive ${row.label}?`, { confirmLabel: "Archive" }))) return;
+    await run(async () => { await archiveItem(row); closeEditors(); }, "Archived");
+  };
   const signOff = (row) => run(() => signOffItem(row), "Signed off");
   const upload = (entry, file) => run(() => uploadFor(entry, file), "File saved. Check it and sign off.");
 
@@ -637,26 +651,24 @@ function useKitActions(load, closeEditors) {
   return { busy, message, save, archive, signOff, upload, openFile };
 }
 
-export default function BidKitPage({ embedded = false }) {
+export default function BidKitPage({ view }) {
   const [params] = useSearchParams();
   const focusId = params.get("item") || "";
   const { data, loading, error, load } = useKit();
-  const [view, setView] = useState("checklist");
   const [editing, setEditing] = useState("");
   const { ask, dialog } = useAdminDialogs(editing);
   const [editorDirty, setEditorDirty] = useState(false);
   const closeEditors = useCallback(() => { setEditing(""); setEditorDirty(false); }, []);
-  const actions = useKitActions(load, closeEditors);
+  const actions = useKitActions(load, closeEditors, ask);
   useUnsavedLeaveGuard(editorDirty, "Leave Bid Kit with unsaved changes?");
+
+  // The other view has no editor: one left open must not come back with the checklist.
+  useEffect(() => { closeEditors(); }, [view, closeEditors]);
 
   const checklist = useMemo(() => (data ? buildEntries(data.catalog, data.items) : []), [data]);
   const scrolledFocusRef = useRef("");
   useEffect(() => {
-    if (!focusId) {
-      scrolledFocusRef.current = "";
-      return;
-    }
-    setView("checklist");
+    if (!focusId) scrolledFocusRef.current = "";
   }, [focusId]);
   useEffect(() => {
     if (!focusId || !data || view !== "checklist" || scrolledFocusRef.current === focusId) return;
@@ -668,33 +680,21 @@ export default function BidKitPage({ embedded = false }) {
   }, [focusId, data, view]);
 
   const discardEditor = () => ask("Discard unsaved Bid Kit changes?", { confirmLabel: "Discard changes" });
-  const switchView = async (nextView) => {
-    if (nextView === view || (editorDirty && !(await discardEditor()))) return;
-    closeEditors();
-    setView(nextView);
-  };
   const openEditor = async (nextId) => {
     if (nextId === editing || (editorDirty && !(await discardEditor()))) return;
     setEditorDirty(false);
     setEditing(nextId);
   };
   const handlers = {
-    ...actions, setEditing: openEditor, setEditorDirty, cancel: closeEditors,
+    ...actions, setEditorDirty, cancel: closeEditors,
     edit: (entry) => openEditor(entry.row ? entry.row.id : `new:${entry.item.key}`),
   };
+  const newEntry = NEW_ENTRIES[editing];
   const sectionCounts = (data && data.summary.sections) || {};
 
   return (
-    <UiSurface density="comfortable" className="ui-tags-plain mx-auto max-w-[1300px]">
+    <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
       {dialog}
-      {!embedded && <AdminCommandHeader variant="workspace" title="Bid kit" icon={ClipboardCheck} />}
-
-      <div className="mb-3 grid grid-cols-2 items-center gap-2 md:flex md:flex-wrap" role="group" aria-label="View">
-        <Button size="sm" aria-pressed={view === "checklist"} onClick={() => switchView("checklist")}>Checklist</Button>
-        <Button size="sm" aria-pressed={view === "facts"} onClick={() => switchView("facts")}>Facts sheet</Button>
-        {data && view === "checklist" && <SummaryLine overall={data.summary.overall} />}
-      </div>
-
       {error.text && <ActionFeedback error onRetry={load} className="mb-3">{error.text}</ActionFeedback>}
       {actions.message.text && <ActionFeedback error={actions.message.error} className="mb-3">{actions.message.text}</ActionFeedback>}
       {loading && !data && <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">Loading the kit…</div>}
@@ -703,18 +703,24 @@ export default function BidKitPage({ embedded = false }) {
 
       {view === "checklist" && data && (
         <div className="grid gap-5">
+          <div className="flex flex-wrap items-center gap-2 empty:hidden">
+            <MobileCreateAction disabled={actions.busy} onClick={() => openEditor(NEW_CUSTOM)}>+ Item</MobileCreateAction>
+            <MobileCreateAction disabled={actions.busy} onClick={() => openEditor(NEW_REFERENCE)}>+ Reference</MobileCreateAction>
+          </div>
+          {newEntry && (
+            <MobileInlineFormReveal key={editing}>
+              <Card><CardBody>
+                <Editor
+                  entry={newEntry} busy={actions.busy} onDirtyChange={setEditorDirty} onArchive={() => {}} onCancel={closeEditors}
+                  onSave={(body, extra) => actions.save({ item: { ...newEntry.item, kind: extra.kind }, row: null }, body, extra)}
+                />
+              </CardBody></Card>
+            </MobileInlineFormReveal>
+          )}
+          <SummaryLine overall={data.summary.overall} />
           {checklist.map((section) => (
             <Section key={section.key} section={section} counts={sectionCounts[section.key]} editing={editing} busy={actions.busy} focusId={focusId} handlers={handlers} />
           ))}
-          <div>
-            <Button size="sm" disabled={actions.busy} onClick={() => openEditor(editing === NEW_CUSTOM ? "" : NEW_CUSTOM)}>Add another item</Button>
-            {editing === NEW_CUSTOM && (
-              <Editor
-                entry={CUSTOM_ENTRY} busy={actions.busy} onDirtyChange={setEditorDirty} onArchive={() => {}} onCancel={closeEditors}
-                onSave={(body, extra) => actions.save({ item: { key: "custom", kind: extra.kind, label: "" }, row: null }, body, extra)}
-              />
-            )}
-          </div>
         </div>
       )}
     </UiSurface>

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
 import ReferralsPageV2 from "./ReferralsPageV2";
@@ -28,6 +29,7 @@ const response = (body, status = 200) => ({ ok: status < 400, status, json: asyn
 let inboundBody;
 let confirmResponse;
 beforeEach(() => {
+  _resetAdminReadCacheForTests();
   inboundBody = { items: [item] };
   confirmResponse = () => response({ success: true, converted: true, creditsNow: true, credited: { referrerDollars: 25, refereeDollars: 25 }, error: null });
   localStorage.setItem("waves_admin_token", "fixture-token");
@@ -55,6 +57,7 @@ const renderPage = (entry = "/admin/referrals") =>
 async function openQueue(label) {
   renderPage();
   fireEvent.click(await screen.findByRole("button", { name: label }));
+  await waitFor(() => expect(screen.queryByText("Loading referrals…")).toBeNull());
 }
 
 describe("Referrals queue: inbound referrals", () => {
@@ -117,7 +120,9 @@ describe("Referrals queue: inbound referrals", () => {
     });
     const box = screen.getByRole("searchbox", { name: "Search referrers" });
     fireEvent.change(box, { target: { value: "smi" } });
+    await waitFor(() => expect(answers.smi).toBeTruthy());
     fireEvent.change(box, { target: { value: "smith" } });
+    await waitFor(() => expect(answers.smith).toBeTruthy());
     answers.smith("Newest");
     expect(await screen.findByText("Newest Neighbor")).toBeInTheDocument();
     answers.smi("Older");

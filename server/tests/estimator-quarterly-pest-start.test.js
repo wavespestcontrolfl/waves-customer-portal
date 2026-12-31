@@ -266,4 +266,19 @@ describe('the call-agent pipeline opts in', () => {
     expect(mockGenerateEstimate.mock.calls[0][0].services.pest.frequency).toBe('quarterly');
     expect(result.reasons.some((r) => VISIT_REASON.test(r))).toBe(false);
   });
+
+  test('a price the owner approved from his edits reaches the engine, and the draft waits for a person', async () => {
+    const approved = jest.spyOn(require('../services/learned-prices'), 'approvedRaises').mockResolvedValue({ pest_control: 6 });
+    mockGenerateEstimate.mockImplementation((input) => priceForReal(input));
+    mockComposeIntent.mockResolvedValue({ intent: intentFor({ frequency: 'quarterly' }), model: 'test-composer' });
+    const note = 'pest starts $6 higher per visit, learned from your edits';
+    const raised = await run();
+    approved.mockResolvedValue({});
+    const plain = await run();
+    approved.mockRestore();
+    expect(raised.totals.annual - plain.totals.annual).toBeCloseTo(24);
+    expect(raised.lane).toBe(LANES.YELLOW);
+    expect(raised.reasons).toContain(note);
+    expect(plain.reasons).not.toContain(note);
+  });
 });

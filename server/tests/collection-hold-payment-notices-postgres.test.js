@@ -34,6 +34,7 @@ jest.mock('../services/sendgrid-mail', () => ({
 }));
 
 const fs = require('fs');
+const { testPhone } = require('./helpers/test-phone');
 const path = require('path');
 const { randomUUID } = require('crypto');
 
@@ -49,7 +50,7 @@ run('live payment-failure notices under a dispute hold (postgres)', () => {
 
   async function newCustomer() {
     const [row] = await db('customers').insert({
-      first_name: 'Synthetic', last_name: 'Noticetest', phone: `+1555${Math.floor(1000000 + Math.random() * 8999999)}`,
+      first_name: 'Synthetic', last_name: 'Noticetest', phone: testPhone(),
       email: `${randomUUID()}@example.invalid`,
     }).returning('id');
     customers.push(row.id);
@@ -358,6 +359,37 @@ run('live payment-failure notices under a dispute hold (postgres)', () => {
       await release(holdId);
       await Runner.processDueSteps();
       expect((await stepSends(heldEnrollment.id)).length).toBeGreaterThan(0);
+    });
+
+    test('50 older enrollments whose step throws give up their places, so the next tick sends the one behind them (#7765 B10)', async () => {
+      const key = `broken-${randomUUID()}`;
+      const feedGates = ['GATE_OPS_DIGESTS_IN_APP', 'GATE_AGENT_ACTIVITY'];
+      const before = feedGates.map((name) => process.env[name]);
+      feedGates.forEach((name) => { process.env[name] = 'true'; });
+      await db('automation_templates').insert({ key, name: 'Broken', enabled: true });
+      try {
+        // A from address outside the allowlist throws before anything is sent.
+        await db('automation_steps').insert({ template_key: key, step_order: 0, subject: 's', html_body: '<p>b</p>', from_email: 'not-allowed@example.invalid' });
+        const older = new Date(Date.now() - 60 * 60 * 1000);
+        await db('automation_enrollments').insert(Array.from({ length: 50 }, () => ({
+          template_key: key, email: `${randomUUID()}@example.invalid`, status: 'active', current_step: 0, next_send_at: older,
+        })));
+        const behind = await enroll(await newCustomer());
+
+        await Runner.processDueSteps();
+        expect(await stepSends(behind.id)).toHaveLength(0);
+        const waiting = await db('automation_enrollments').where({ template_key: key, status: 'active' }).where('next_send_at', '>', new Date());
+        expect(waiting).toHaveLength(50);
+
+        await Runner.processDueSteps();
+        expect((await stepSends(behind.id)).length).toBeGreaterThan(0);
+        // One row for engineering, not 50.
+        expect(await db('notifications').whereRaw("metadata->>'dedupeKey' LIKE ?", [`automation-step-failing:${key}:%`])).toHaveLength(1);
+      } finally {
+        feedGates.forEach((name, i) => { if (before[i] === undefined) delete process.env[name]; else process.env[name] = before[i]; });
+        await db('notifications').whereRaw("metadata->>'dedupeKey' LIKE ?", [`automation-step-failing:${key}:%`]).del();
+        await db('automation_templates').where({ key }).del();
+      }
     });
   });
 

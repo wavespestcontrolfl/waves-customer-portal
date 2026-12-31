@@ -3,6 +3,9 @@ import { swipeHold } from "../../components/admin/PageSwipe";
 import AdminLink from "../../components/admin/AdminLink";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
+import useKeptRead from "../../hooks/useKeptRead";
+import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
+import { readLastList, startLastList } from "../../lib/adminReadCache";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActionFeedback,
@@ -20,10 +23,12 @@ import {
 } from "../../components/ui";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { EmailTemplateTabs, EmailWritePane, RenderedEmail, SampleDataCard, asArray } from "./EmailTemplateEditor";
-import { EmailTemplateList, EmailTemplatePanes, showEmailTemplateRow } from "./EmailTemplateList";
+import { EmailTemplateList, EmailTemplatePanes, ViewRows, showEmailTemplateRow } from "./EmailTemplateList";
+import { Plus } from "lucide-react";
 import ActionSlider from "../../components/admin/ActionSlider";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { isEmailView } from "./messageTemplateViews";
+import { requestReason } from "../../lib/requestReason";
 
 // Templates whose preview reports first-visit audience eligibility for an appointment.
 const AUDIENCE_PREVIEW_TEMPLATE_KEYS = ["app_intro"];
@@ -40,7 +45,7 @@ function adminFetch(path, options = {}) {
   }).then(async (r) => {
     const data = await r.json().catch(() => ({}));
     if (!r.ok) {
-      const err = new Error(data?.error || `HTTP ${r.status}`);
+      const err = new Error(requestReason(data?.error, r.status, options.method));
       err.status = r.status;
       err.body = data;
       throw err;
@@ -52,6 +57,8 @@ function adminFetch(path, options = {}) {
 // The template the address links to, or null.
 // Every failure note says "failed", except a delete blocked by automations and a preview missing data.
 const TOAST_ERROR = /failed|^In use by|^Missing data/i;
+
+const lastDetailKey = (key) => `email-templates:detail:${key}`;
 
 function linkedTemplateKey() {
   const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
@@ -211,7 +218,51 @@ function defaultNewTemplate() {
   };
 }
 
-function SendHistoryPanel({ messages, loading }) {
+// Each view reads when it is opened, and again every minute while it is on screen.
+function useEmailViews(activeView, suppressionFilter) {
+  const params = new URLSearchParams({ limit: "150" });
+  for (const [name, value] of Object.entries(suppressionFilter)) if (value) params.set(name, value);
+  const query = params.toString();
+  const on = (view) => ({ enabled: activeView === view, anyWidth: true });
+  const history = useKeptRead("email-templates:history", () => adminFetch("/admin/email-templates/send-history?limit=100"), on("history"));
+  const issues = useKeptRead("email-templates:issues", () => adminFetch("/admin/email-templates/issues?limit=100"), on("issues"));
+  // Another filter leaves the rows in place, locked, until its own are in.
+  const suppressions = useKeptRead("email-templates:suppressions", () => adminFetch(`/admin/email-templates/suppressions?${query}`), { ...on("suppressions"), again: query });
+  const deliverability = useKeptRead("email-templates:deliverability", () => adminFetch("/admin/email-templates/deliverability"), on("deliverability"));
+  const views = { history, issues, suppressions, deliverability };
+  return { ...views, open: views[activeView] };
+}
+
+function useTemplateRows() {
+  const templatesRead = useKeptRead("email-templates:list", () => adminFetch("/admin/email-templates"), { anyWidth: true });
+  const templates = useMemo(() => asArray(templatesRead.value?.templates), [templatesRead.value]);
+  const changeTemplates = (next) => templatesRead.change((now) => ({ ...now, templates: next(asArray(now.templates)) }));
+  return { templatesRead, templates, changeTemplates };
+}
+
+function ReadFailed({ read, what, busy }) {
+  if (!read?.error) return null;
+  return <ActionFeedback error onRetry={busy ? undefined : read.reread}>{what}{read.error.message}</ActionFeedback>;
+}
+
+// The list knows the name before the email itself is in.
+function EmailTemplateHeading({ detail, listed, version }) {
+  const template = detail?.template || listed;
+  return (
+    <div>
+      <div className="flex items-center gap-2 flex-wrap">
+        <CardTitle>{template?.name || "Email template"}</CardTitle>
+        <TemplateStatusBadge status={template?.status} />
+        <ModeBadge mode={template?.mode} />
+        <VersionBadge version={version} />
+      </div>
+      <div className="text-14 text-ink-tertiary mt-1">{template?.template_key}</div>
+    </div>
+  );
+}
+
+function SendHistoryPanel({ read }) {
+  const messages = asArray(read.value?.messages);
   return (
     <Card>
       <CardHeader className="flex items-center justify-between gap-3 flex-wrap">
@@ -220,9 +271,7 @@ function SendHistoryPanel({ messages, loading }) {
         </div>
       </CardHeader>
       <CardBody>
-        {loading ? (
-          <div className="py-10 text-center text-14 text-ink-secondary">Loading send history...</div>
-        ) : messages.length ? (
+        <ViewRows read={read} what="send history">{messages.length ? (
           <Table aria-label="Email send history" className="min-w-[900px] text-left">
               <thead>
                 <tr className="border-b border-zinc-200 text-ui-label text-ink-tertiary">
@@ -259,14 +308,15 @@ function SendHistoryPanel({ messages, loading }) {
                 ))}
               </tbody>
             </Table>
-        ) : null}
+        ) : null}</ViewRows>
       </CardBody>
     </Card>
   );
 }
 
 // The five views: the second row of the Messages header, plain words with the picked one underlined.
-function TemplateIssuesPanel({ issues, loading, onOpenTemplate }) {
+function TemplateIssuesPanel({ read, onOpenTemplate }) {
+  const issues = asArray(read.value?.issues);
   return (
     <Card>
       <CardHeader className="flex items-center justify-between gap-3 flex-wrap">
@@ -275,9 +325,7 @@ function TemplateIssuesPanel({ issues, loading, onOpenTemplate }) {
         </div>
       </CardHeader>
       <CardBody>
-        {loading ? (
-          <div className="py-10 text-center text-14 text-ink-secondary">Loading template issues...</div>
-        ) : issues.length ? (
+        <ViewRows read={read} what="template issues">{issues.length ? (
           <Table aria-label="Email issues" className="min-w-[900px] text-left">
               <thead>
                 <tr className="border-b border-zinc-200 text-ui-label text-ink-tertiary">
@@ -328,7 +376,7 @@ function TemplateIssuesPanel({ issues, loading, onOpenTemplate }) {
             </Table>
         ) : (
           <div className="py-10 text-center text-14 text-ink-secondary">No recent template issues.</div>
-        )}
+        )}</ViewRows>
       </CardBody>
     </Card>
   );
@@ -336,18 +384,16 @@ function TemplateIssuesPanel({ issues, loading, onOpenTemplate }) {
 
 function SuppressionsPanel({
   groups,
-  suppressions,
-  stats,
-  loading,
+  read,
   filter,
   form,
   busy,
   onFilter,
   onForm,
-  onRefresh,
   onCreate,
   onRelease,
 }) {
+  const { suppressions = [], stats = [] } = read.value || {};
   return (
     <div {...swipeHold(form.email || form.reason)} className="space-y-4">
       <Card>
@@ -355,9 +401,6 @@ function SuppressionsPanel({
           <div className="flex items-center gap-2">
             <CardTitle>Preferences & suppressions</CardTitle>
           </div>
-          <Button variant="primary" size="sm" onClick={onRefresh} disabled={loading}>
-            Refresh
-          </Button>
         </CardHeader>
         <CardBody className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-[1fr_208px_180px_auto] gap-2">
@@ -435,9 +478,7 @@ function SuppressionsPanel({
 
       <Card>
         <CardBody>
-          {loading ? (
-            <div className="py-10 text-center text-14 text-ink-secondary">Loading suppressions...</div>
-          ) : suppressions.length ? (
+          <ViewRows read={read} what="suppressions" held={!read.fresh}>{suppressions.length ? (
             <Table aria-label="Email suppressions" className="min-w-[1100px] text-left">
                 <thead>
                   <tr className="border-b border-zinc-200 text-ui-label text-ink-tertiary">
@@ -509,21 +550,20 @@ function SuppressionsPanel({
               </Table>
           ) : (
             <div className="py-10 text-center text-14 text-ink-secondary">No suppressions match the current filters.</div>
-          )}
+          )}</ViewRows>
         </CardBody>
       </Card>
     </div>
   );
 }
 
-function DeliverabilityPanel({ data, loading }) {
-  const provider = data?.provider || {};
-  const rates = data?.rates || {};
-  const health = data?.health || {};
-  const counts = data?.status_counts || {};
+function DeliverabilityPanel({ data, read }) {
+  // Nothing read means nothing to show: the red line above says it once, and no zero or "Missing" stands in for it.
+  if (!data && read.error) return null;
+  const { provider = {}, rates = {}, health = {}, status_counts: counts = {} } = data || {};
   const configItems = [
-    ["Service ASM", provider.service_asm_group_id || "Not set", !!provider.service_asm_group_id],
-    ["Newsletter ASM", provider.newsletter_asm_group_id || "Not set", !!provider.newsletter_asm_group_id],
+    ["Service unsubscribe group", provider.service_asm_group_id || "Missing", !!provider.service_asm_group_id],
+    ["Newsletter unsubscribe group", provider.newsletter_asm_group_id || "Missing", !!provider.newsletter_asm_group_id],
   ];
 
   return (
@@ -535,9 +575,7 @@ function DeliverabilityPanel({ data, loading }) {
           </div>
         </CardHeader>
         <CardBody>
-          {loading ? (
-            <div className="py-10 text-center text-14 text-ink-secondary">Loading deliverability...</div>
-          ) : (
+          <ViewRows read={read} what="deliverability">
             <div className="space-y-5">
               <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
                 {[
@@ -606,10 +644,27 @@ function DeliverabilityPanel({ data, loading }) {
                 </div>
               </div>
             </div>
-          )}
+          </ViewRows>
         </CardBody>
       </Card>
     </div>
+  );
+}
+
+// The view the address names: one of the four read-only lists, or the templates themselves.
+function EmailView({ active, views, groups, busy, onOpenTemplate, suppressions, children }) {
+  if (!views.open) return children;
+  const read = views.open;
+  return (
+    <>
+      <ReadFailed read={read} what={active === "suppressions" ? "Suppressions load failed: " : ""} busy={busy} />
+      {{
+        history: () => <SendHistoryPanel read={read} />,
+        issues: () => <TemplateIssuesPanel read={read} onOpenTemplate={onOpenTemplate} />,
+        suppressions: () => <SuppressionsPanel groups={groups} read={read} busy={busy} {...suppressions} />,
+        deliverability: () => <DeliverabilityPanel data={read.value} read={read} />,
+      }[active]()}
+    </>
   );
 }
 
@@ -1123,7 +1178,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
   // The page owns the view: it is in the address, and Text and Automations sit in the same row.
   const activeView = navigation.secondaryActiveKey;
   const showTemplates = () => navigation.onSecondaryChange("email_templates");
-  const [templates, setTemplates] = useState([]);
+  const { templatesRead, templates, changeTemplates } = useTemplateRows();
   const { ask, dialog } = useAdminDialogs(templates);
   const [groups, setGroups] = useState([]);
   const [selectedKey, setSelectedKey] = useState(null);
@@ -1134,14 +1189,9 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
   const [newTemplateOpen, setNewTemplateOpen] = useState(false);
   const [newTemplate, setNewTemplate] = useState(defaultNewTemplate());
   const [detail, setDetail] = useState(null);
+  // Which template the server has answered for. Until then the last copy shows, locked.
+  const [detailRead, setDetailRead] = useState(null);
   const [templateSettings, setTemplateSettings] = useState(null);
-  const [history, setHistory] = useState([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [templateIssues, setTemplateIssues] = useState([]);
-  const [templateIssuesLoading, setTemplateIssuesLoading] = useState(false);
-  const [suppressions, setSuppressions] = useState([]);
-  const [suppressionStats, setSuppressionStats] = useState([]);
-  const [suppressionLoading, setSuppressionLoading] = useState(false);
   const [suppressionFilter, setSuppressionFilter] = useState({ email: "", groupKey: "", status: "active" });
   const [suppressionForm, setSuppressionForm] = useState({
     email: "",
@@ -1149,8 +1199,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
     suppressionType: "manual",
     reason: "",
   });
-  const [deliverability, setDeliverability] = useState(null);
-  const [deliverabilityLoading, setDeliverabilityLoading] = useState(false);
+  const views = useEmailViews(activeView, suppressionFilter);
   const [selectedVersionId, setSelectedVersionId] = useState(null);
   const [draft, setDraft] = useState(null);
   const [selectedFixtureId, setSelectedFixtureId] = useState(null);
@@ -1160,26 +1209,14 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
   const [audienceAppointmentId, setAudienceAppointmentId] = useState("");
   const [testEmail, setTestEmail] = useState("contact@wavespestcontrol.com");
   const [toast, setToast] = useState("");
-  const [readErrors, setReadErrors] = useState({});
   const selectedKeyRef = useRef(selectedKey);
   selectedKeyRef.current = selectedKey;
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const detailSequence = useRef(0);
-  const suppressionsSequence = useRef(0);
-  const historySequence = useRef(0);
-  const templateIssuesSequence = useRef(0);
-  const deliverabilitySequence = useRef(0);
-  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
-  const loadTemplates = useCallback(() => {
-    setLoading(true);
-    return adminFetch("/admin/email-templates")
-      .then((d) => setTemplates(d.templates || []))
-      .catch((e) => setToast(`Load failed: ${e.message}`))
-      .finally(() => setLoading(false));
-  }, []);
+  const loadTemplates = templatesRead.reread;
 
   const loadGroups = useCallback(() => {
     return adminFetch("/admin/email-templates/preference-groups")
@@ -1194,121 +1231,46 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
   }, []);
 
   // `keep` names what staff may have typed since: a reload of the open template leaves it.
+  const showDetail = useCallback((d, keep = {}) => {
+    setDetail(d);
+    if (!keep.settings) setTemplateSettings(settingsFromTemplate(d.template));
+    const version = latestDraft(d.versions) || activeVersion(d.versions, d.template);
+    // `savedDraft` is the text a save sent: what staff typed since then stays.
+    if (!keep.draft && !(keep.savedDraft && draftRef.current !== keep.savedDraft)) {
+      setSelectedVersionId(version?.id || null);
+      setDraft(draftFromVersion(version));
+    }
+    if (!keep.previewData) applyFixture((d.fixtures || []).find((f) => f.is_default) || d.fixtures?.[0]);
+    setPreview(null);
+  }, [applyFixture]);
+
   const loadDetail = useCallback((key, keep = {}) => {
     if (!key || key !== selectedKeyRef.current) return Promise.resolve(null);
     const seq = ++detailSequence.current;
+    const keepDetail = startLastList(lastDetailKey(key), { anyWidth: true });
     return adminFetch(`/admin/email-templates/${encodeURIComponent(key)}`)
       .then((d) => {
         if (seq !== detailSequence.current || key !== selectedKeyRef.current) return;
-        setDetail(d);
-        if (!keep.settings) setTemplateSettings(settingsFromTemplate(d.template));
-        const version = latestDraft(d.versions) || activeVersion(d.versions, d.template);
-        // `savedDraft` is the text a save sent: what staff typed since then stays.
-        if (!keep.draft && !(keep.savedDraft && draftRef.current !== keep.savedDraft)) {
-          setSelectedVersionId(version?.id || null);
-          setDraft(draftFromVersion(version));
-        }
-        if (!keep.previewData) applyFixture((d.fixtures || []).find((f) => f.is_default) || d.fixtures?.[0]);
-        setPreview(null);
+        keepDetail(d);
+        showDetail(d, keep);
+        setDetailRead(key);
       })
       .catch((e) => {
         if (seq === detailSequence.current && key === selectedKeyRef.current) {
           setToast(`Template load failed: ${e.message}`);
         }
       });
-  }, [applyFixture]);
+  }, [showDetail]);
 
-  const loadHistory = useCallback(({ background = false } = {}) => {
-    const seq = ++historySequence.current;
-    if (!background) setHistoryLoading(true);
-    return adminFetch("/admin/email-templates/send-history?limit=100")
-      .then((d) => {
-        if (seq !== historySequence.current) return;
-        setHistory(d.messages || []);
-        setReadErrors((prev) => ({ ...prev, history: null }));
-      })
-      .catch((e) => {
-        if (seq === historySequence.current) setReadErrors((prev) => ({ ...prev, history: e.message }));
-      })
-      .finally(() => {
-        if (seq === historySequence.current) setHistoryLoading(false);
-      });
-  }, []);
-
-  const loadTemplateIssues = useCallback(({ background = false } = {}) => {
-    const seq = ++templateIssuesSequence.current;
-    if (!background) setTemplateIssuesLoading(true);
-    return adminFetch("/admin/email-templates/issues?limit=100")
-      .then((d) => {
-        if (seq !== templateIssuesSequence.current) return;
-        setTemplateIssues(d.issues || []);
-        setReadErrors((prev) => ({ ...prev, issues: null }));
-      })
-      .catch((e) => {
-        if (seq === templateIssuesSequence.current) setReadErrors((prev) => ({ ...prev, issues: e.message }));
-      })
-      .finally(() => {
-        if (seq === templateIssuesSequence.current) setTemplateIssuesLoading(false);
-      });
-  }, []);
-
-  const loadSuppressions = useCallback(() => {
-    const seq = ++suppressionsSequence.current;
-    setSuppressionLoading(true);
-    const params = new URLSearchParams();
-    params.set("limit", "150");
-    if (suppressionFilter.email) params.set("email", suppressionFilter.email);
-    if (suppressionFilter.groupKey) params.set("groupKey", suppressionFilter.groupKey);
-    if (suppressionFilter.status) params.set("status", suppressionFilter.status);
-    return adminFetch(`/admin/email-templates/suppressions?${params.toString()}`)
-      .then((d) => {
-        if (seq !== suppressionsSequence.current) return;
-        setSuppressions(d.suppressions || []);
-        setSuppressionStats(d.stats || []);
-      })
-      .catch((e) => {
-        if (seq === suppressionsSequence.current) setToast(`Suppressions load failed: ${e.message}`);
-      })
-      .finally(() => {
-        if (seq === suppressionsSequence.current) setSuppressionLoading(false);
-      });
-  }, [suppressionFilter]);
-
-  const loadDeliverability = useCallback(({ background = false } = {}) => {
-    const seq = ++deliverabilitySequence.current;
-    if (!background) setDeliverabilityLoading(true);
-    return adminFetch("/admin/email-templates/deliverability")
-      .then((d) => {
-        if (seq !== deliverabilitySequence.current) return;
-        setDeliverability(d);
-        setReadErrors((prev) => ({ ...prev, deliverability: null }));
-      })
-      .catch((e) => {
-        if (seq === deliverabilitySequence.current) setReadErrors((prev) => ({ ...prev, deliverability: e.message }));
-      })
-      .finally(() => {
-        if (seq === deliverabilitySequence.current) setDeliverabilityLoading(false);
-      });
-  }, []);
-
-  const refreshReadView = () => {
-    if (activeView === "history" && !historyLoading) return loadHistory({ background: true });
-    if (activeView === "issues" && !templateIssuesLoading) return loadTemplateIssues({ background: true });
-    if (activeView === "deliverability" && !deliverabilityLoading) return loadDeliverability({ background: true });
-  };
-  useVisiblePageRefresh(refreshReadView, { intervalMs: 60000, enabled: !loading && !busy });
+  const refreshReadView = () => views.open?.reread();
+  useVisiblePageRefresh(refreshReadView, { intervalMs: 60000, enabled: templatesRead.answered && !busy });
 
   useEffect(() => {
-    loadTemplates();
     loadGroups();
-  }, [loadTemplates, loadGroups]);
+  }, [loadGroups]);
 
   useEffect(() => () => {
     detailSequence.current += 1;
-    suppressionsSequence.current += 1;
-    historySequence.current += 1;
-    templateIssuesSequence.current += 1;
-    deliverabilitySequence.current += 1;
   }, []);
 
   useEffect(() => {
@@ -1321,24 +1283,11 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
     setPayload("{}");
     setPreview(null);
     setEditorTab("write");
+    setDetailRead(null);
+    const last = selectedKey && readLastList(lastDetailKey(selectedKey), { anyWidth: true });
+    if (last) showDetail(last);
     loadDetail(selectedKey);
-  }, [selectedKey, loadDetail]);
-
-  useEffect(() => {
-    if (activeView === "history") loadHistory();
-  }, [activeView, loadHistory]);
-
-  useEffect(() => {
-    if (activeView === "issues") loadTemplateIssues();
-  }, [activeView, loadTemplateIssues]);
-
-  useEffect(() => {
-    if (activeView === "suppressions") loadSuppressions();
-  }, [activeView, loadSuppressions]);
-
-  useEffect(() => {
-    if (activeView === "deliverability") loadDeliverability();
-  }, [activeView, loadDeliverability]);
+  }, [selectedKey, loadDetail, showDetail]);
 
   const selectedVersion = useMemo(
     () => detail?.versions?.find((v) => v.id === selectedVersionId) || null,
@@ -1353,9 +1302,10 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
     () => fixtures.find((f) => f.id === selectedFixtureId) || null,
     [fixtures, selectedFixtureId],
   );
-  const detailMatchesSelected = Boolean(selectedKey && detail?.template?.template_key === selectedKey);
+  const detailMatchesSelected = Boolean(selectedKey) && detailRead === selectedKey;
+  const listed = templates.find((t) => t.template_key === selectedKey);
   const detailWriteDisabled = busy || !detailMatchesSelected;
-  const canEdit = Boolean(detailMatchesSelected && draft && selectedVersion?.status === "draft");
+  const canEdit = Boolean(draft && selectedVersion?.status === "draft");
   const { leaveEdits, unsaved } = useUnsavedEmailEdits({ detail, versionId: selectedVersionId, draft, settings: templateSettings, ask });
   const openTemplate = (key, opened) => {
     const open = () => {
@@ -1578,8 +1528,8 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
         body: JSON.stringify({ status: nextStatus }),
       });
       const updated = d.template || { ...template, status: nextStatus };
-      setTemplates((prev) =>
-        prev.map((row) =>
+      changeTemplates((rows) =>
+        rows.map((row) =>
           row.template_key === key
             ? { ...row, status: updated.status || nextStatus }
             : row,
@@ -1605,7 +1555,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
     setToast("");
     try {
       await adminFetch(`/admin/email-templates/${template.template_key}`, { method: "DELETE" });
-      setTemplates((prev) => prev.filter((row) => row.template_key !== key));
+      changeTemplates((rows) => rows.filter((row) => row.template_key !== key));
       if (selectedKeyRef.current === key) {
         setSelectedKey(null);
         setPaneOpen(false);
@@ -1636,7 +1586,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
         }),
       });
       setSuppressionForm({ email: "", groupKey: "", suppressionType: "manual", reason: "" });
-      await loadSuppressions();
+      await views.suppressions.reread();
       setToast("Suppression added");
     } catch (e) {
       setToast(`Suppression failed: ${e.message}`);
@@ -1653,7 +1603,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
         method: "POST",
         body: JSON.stringify({ reason: "Released from admin communications panel" }),
       });
-      await loadSuppressions();
+      await views.suppressions.reread();
       setToast("Suppression released");
     } catch (e) {
       setToast(`Release failed: ${e.message}`);
@@ -1753,12 +1703,8 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
     <AdminCommandHeader swipe {...navigation}
       onSectionChange={(key) => leaveEdits(() => navigation.onSectionChange(key))}
       onSecondaryChange={(key) => (isEmailView(key) ? navigation.onSecondaryChange(key) : leaveEdits(() => navigation.onSecondaryChange(key)))}
-      action={{ key: "new-template", label: "New Template", onClick: () => { showTemplates(); setNewTemplateOpen(true); } }} />
+      action={{ key: "new-template", label: "Template", "aria-label": "New Template", icon: Plus, onClick: () => { showTemplates(); setNewTemplateOpen(true); } }} />
   );
-
-  if (loading) {
-    return <>{header}<div className="p-8 text-center text-14 text-ink-secondary">Loading email templates…</div></>;
-  }
 
   return (
     <>
@@ -1767,38 +1713,23 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
       {dialog}
 
       {toast && <ActionFeedback error={TOAST_ERROR.test(toast)}>{toast}</ActionFeedback>}
-      {readErrors[activeView] && <ActionFeedback error onRetry={busy ? undefined : refreshReadView}>{readErrors[activeView]}</ActionFeedback>}
+      <ReadFailed read={templatesRead} what="Load failed: " busy={busy} />
 
-      {activeView === "history" ? (
-        <SendHistoryPanel messages={history} loading={historyLoading} />
-      ) : activeView === "issues" ? (
-        <TemplateIssuesPanel
-          issues={templateIssues}
-          loading={templateIssuesLoading}
-          onOpenTemplate={(key) => key && openTemplate(key, showTemplates)}
-        />
-      ) : activeView === "suppressions" ? (
-        <SuppressionsPanel
-          groups={groups}
-          suppressions={suppressions}
-          stats={suppressionStats}
-          loading={suppressionLoading}
-          filter={suppressionFilter}
-          form={suppressionForm}
-          busy={busy}
-          onFilter={setSuppressionFilter}
-          onForm={setSuppressionForm}
-          onRefresh={loadSuppressions}
-          onCreate={createSuppression}
-          onRelease={releaseSuppression}
-        />
-      ) : activeView === "deliverability" ? (
-        <DeliverabilityPanel
-          data={deliverability}
-          loading={deliverabilityLoading}
-        />
-      ) : (
-        <>
+      <EmailView
+        active={activeView}
+        views={views}
+        groups={groups}
+        busy={busy}
+        onOpenTemplate={(key) => key && openTemplate(key, showTemplates)}
+        suppressions={{
+          filter: suppressionFilter,
+          form: suppressionForm,
+          onFilter: setSuppressionFilter,
+          onForm: setSuppressionForm,
+          onCreate: createSuppression,
+          onRelease: releaseSuppression,
+        }}
+      >
           {newTemplateOpen && (
             <CreateTemplateCard
               value={newTemplate}
@@ -1817,6 +1748,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
             onBack={() => setPaneOpen(false)}
             list={(
               <EmailTemplateList
+                read={templatesRead}
                 templates={templates}
                 search={search}
                 onSearch={setSearch}
@@ -1827,23 +1759,13 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
               />
             )}
           >
-        <Card>
+        {!selectedKey && !templatesRead.answered ? <PhoneListLoading>Loading email…</PhoneListLoading> : <Card>
           <CardHeader className="flex items-center justify-between gap-3 flex-wrap">
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <CardTitle>{detail?.template?.name || "Email template"}</CardTitle>
-                <TemplateStatusBadge status={detail?.template?.status} />
-                <ModeBadge mode={detail?.template?.mode} />
-                <VersionBadge version={selectedVersion} />
-              </div>
-              <div className="text-14 text-ink-tertiary mt-1">
-                {detail?.template?.template_key}
-              </div>
-            </div>
+            <EmailTemplateHeading detail={detail} listed={listed} version={selectedVersion} />
             <EmailTemplateActions
-              template={templates.find((t) => t.template_key === selectedKey)}
+              template={listed}
               canEdit={canEdit}
-              busy={busy}
+              busy={busy || !templatesRead.known}
               disabled={detailWriteDisabled}
               onReload={() => leaveEdits(() => loadDetail(selectedKey))}
               onNewDraft={createDraft}
@@ -1854,13 +1776,13 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
             />
           </CardHeader>
           <CardBody>
-            <EmailTemplateTabs
+            <HoldUntilFresh held={Boolean(detail) && !detailMatchesSelected}><EmailTemplateTabs
               tab={editorTab}
               onTab={setEditorTab}
               unsaved={unsaved}
               write={(
                 <EmailWritePane
-                  versions={detail?.versions || []}
+                  versions={asArray(detail?.versions)}
                   versionId={selectedVersionId}
                   onVersion={(id) => leaveEdits(() => {
                     setSelectedVersionId(id);
@@ -1872,7 +1794,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
                   canEdit={canEdit}
                   onDraft={setDraft}
                 >
-                  <BlockEditor blocks={draft?.blocks || []} variables={variables} onChange={(blocks) => setDraft({ ...draft, blocks })} />
+                  <BlockEditor blocks={asArray(draft?.blocks)} variables={variables} onChange={(blocks) => setDraft({ ...draft, blocks })} />
                 </EmailWritePane>
               )}
               preview={(
@@ -1906,12 +1828,11 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
                   onSave={saveTemplateSettings}
                 />
               )}
-            />
+            /></HoldUntilFresh>
           </CardBody>
-        </Card>
+        </Card>}
           </EmailTemplatePanes>
-        </>
-      )}
+      </EmailView>
     </div>
     </>
   );

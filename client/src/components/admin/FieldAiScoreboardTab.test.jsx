@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
 import FieldAiScoreboardTab from './FieldAiScoreboardTab';
+
+beforeEach(_resetAdminReadCacheForTests);
 
 describe('FieldAiScoreboardTab', () => {
   beforeEach(() => {
@@ -69,6 +72,35 @@ describe('FieldAiScoreboardTab', () => {
     }));
   });
 
+  it('reads again on return to the page, and an older read never brings back a confirmed lawn', async () => {
+    const lawn = { customerId: 'cust-1', customerName: 'Alex Sample', address: '100 Example Ln', currentGrass: null, latestPhotoUrl: null };
+    const other = { ...lawn, customerId: 'cust-2', customerName: 'Blake Sample' };
+    const lists = { totalActiveLawns: 2, unconfirmedCount: 2, lawns: [lawn, other] };
+    let hold = null;
+    let reads = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (url.endsWith('/unconfirmed-grass-lawns')) {
+        reads += 1;
+        if (reads === 2) await new Promise((resolve) => { hold = resolve; });
+        // The read under way when the lawn was confirmed still lists it; a newer one does not.
+        const answer = reads > 2 ? { ...lists, unconfirmedCount: 1, lawns: [other] } : lists;
+        return { ok: true, json: async () => answer };
+      }
+      if (url.endsWith('/scoreboard')) return { ok: true, json: async () => ({ asOfDate: '2027-01-15', closeUp: {} }) };
+      return { ok: true, json: async () => ({ ok: true }) };
+    });
+    render(<FieldAiScoreboardTab token="tok-admin" />);
+    await screen.findByText('Alex Sample');
+    expect(screen.queryByRole('button', { name: 'Refresh' })).not.toBeInTheDocument();
+    fireEvent.focus(window);
+    await waitFor(() => expect(reads).toBe(2));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Zoysia' })[0]);
+    await waitFor(() => expect(screen.queryByText('Alex Sample')).not.toBeInTheDocument());
+    await act(async () => hold());
+    expect(screen.queryByText('Alex Sample')).not.toBeInTheDocument();
+    expect(screen.getByText('Blake Sample')).toBeInTheDocument();
+  });
+
   it('loads signed flag photo card when flagPhoto query param is present', async () => {
     const flagId = '66666666-6666-4666-8666-666666666666';
     window.history.replaceState({}, '', `/admin/compliance?tab=field-ai&flagPhoto=${flagId}`);
@@ -99,7 +131,7 @@ describe('FieldAiScoreboardTab', () => {
       return { ok: true, json: async () => ({ totalActiveLawns: 0, unconfirmedCount: 0, lawns: [] }) };
     });
     render(<FieldAiScoreboardTab token="tok-admin" />);
-    expect(await screen.findByText("Couldn't load Field AI: HTTP 503")).toBeInTheDocument();
+    expect(await screen.findByText("Couldn't load Field AI: The server had a problem. Try again.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Free lawn callbacks (90 days)')).toBeInTheDocument();
     expect(screen.queryByText(/Couldn't load Field AI/)).not.toBeInTheDocument();

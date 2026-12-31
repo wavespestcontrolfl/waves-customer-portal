@@ -31,18 +31,15 @@ function VisitPhotos({ serviceId, entries }) {
 }
 
 // Services booked as one visit all answer with the same photos: each set shows once.
-export default function StopBriefPhotos({ memberBits }) {
+export function customerPhotoSets(memberBits) {
   const shown = new Set();
-  const sets = memberBits.map(({ service, facts }) => {
+  return memberBits.map(({ service, facts }) => {
     const entries = (facts?.customerFlagged || []).filter((entry) => !shown.has(entry.id));
     entries.forEach((entry) => shown.add(entry.id));
     return { id: service.id, entries };
   }).filter((set) => set.entries.length);
-  if (!sets.length) return null;
-  return (
-    <div>
-      <div className="stop-brief-photos-title">Customer photos</div>
-      {sets.map((set) => <VisitPhotos key={set.id} serviceId={set.id} entries={set.entries} />)}
-    </div>
-  );
+}
+
+export default function StopBriefPhotos({ sets }) {
+  return sets.map((set) => <VisitPhotos key={set.id} serviceId={set.id} entries={set.entries} />);
 }

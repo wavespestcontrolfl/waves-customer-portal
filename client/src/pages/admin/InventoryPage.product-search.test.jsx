@@ -51,7 +51,7 @@ describe('Products search', () => {
   it('is one blank box, with no category dropdown beside it', async () => {
     await mount();
     const box = screen.getByRole('searchbox', { name: 'Search' });
-    expect(box).not.toHaveAttribute('placeholder');
+    expect(box).toHaveAttribute('placeholder', 'Search');
     expect(screen.queryByLabelText('Product category')).not.toBeInTheDocument();
   });
 

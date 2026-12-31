@@ -4,7 +4,7 @@
 // needs them. `renderBox(field, props)` draws one box the way the WDO form draws its own.
 import React, { useState } from 'react';
 import { Button } from '../ui';
-import { Checkbox } from '../ui/Checkbox';
+import { FieldSwitchRow } from './FieldSwitch';
 import { ReportBox, TwoAnswers } from './ReportBox';
 import StickerButton from './StickerButton';
 import { certificateBoxes, gallonsLine, has, slabFeet } from '../../lib/certificateAnswers';
@@ -63,7 +63,7 @@ function Attestation({ field, value, onChange }) {
   return (
     <div className={FULL}>
       <ReportBox id="certificate-attestation">
-        <Checkbox id="certificate-attestation" label={statement} checked={value === statement} onChange={(event) => onChange(event.target.checked ? statement : '')} />
+        <FieldSwitchRow label={statement} checked={value === statement} onChange={(on) => onChange(on ? statement : '')} />
       </ReportBox>
     </div>
   );

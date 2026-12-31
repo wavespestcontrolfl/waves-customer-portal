@@ -1,7 +1,8 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useState } from 'react';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
-import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '../ui/Dialog';
+import { Dialog, DialogBody, DialogHeader, DialogTitle } from '../ui/Dialog';
 import { Field } from '../ui/Field';
 import { Input } from '../ui/Input';
 import { Textarea } from '../ui/Textarea';
@@ -74,7 +75,7 @@ function StepForm({ form, setForm, helper, busy, onSubmit }) {
     <Field label="New hourly rate ($)" required>
       <Input inputMode="decimal" autoComplete="off" placeholder="25.00" value={form.hourlyRate} onChange={set('hourlyRate')} />
     </Field>
-    <Field label="First pay week" required help={helper || 'Must be a Monday after today.'}>
+    <Field label="First pay week (a Monday after today)" required help={helper || undefined}>
       <Input type="date" min={etDateString(new Date())} value={form.effectiveOn} onChange={set('effectiveOn')} />
     </Field>
     <Field label="Note" className="sm:col-span-2">
@@ -128,10 +129,10 @@ export function RateStepsDialog({ call, technician, onClose, onChange, onSaved }
   const { data, form, setForm, busy, error, add, cancel } = useRateSteps({ call, technician, onChange, onSaved });
   const steps = data ? data.steps : [];
   const helper = day90Offer(data) && form.effectiveOn === day90Offer(data)
-    ? 'The first full pay week after day 90. Must be a Monday after today.' : '';
+    ? 'The first full pay week after day 90.' : '';
 
   return <Dialog open onClose={onClose} size="lg">
-    <DialogHeader>
+    <DialogHeader onClose={onClose}>
       <DialogTitle>Pay rate changes for {technician.name}</DialogTitle>
       <p className="mt-1 text-ui-caption text-ink-secondary">
         Pay rate now: {technician.payRate != null ? `${dollars(technician.payRate)}/hr` : 'Not set'}
@@ -143,7 +144,6 @@ export function RateStepsDialog({ call, technician, onClose, onChange, onSaved }
       {data && <StepList steps={steps} busy={busy} onCancel={cancel} />}
       {data && <StepForm form={form} setForm={setForm} helper={helper} busy={busy} onSubmit={add} />}
     </DialogBody>
-    <DialogFooter><Button type="button" variant="ghost" onClick={onClose}>Close</Button></DialogFooter>
   </Dialog>;
 }
 

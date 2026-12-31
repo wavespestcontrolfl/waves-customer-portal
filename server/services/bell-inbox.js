@@ -112,7 +112,7 @@ function contactSinceReopen(contact, meta) {
   const keptAt = new Date(meta?.keptOpenAt || NaN);
   if (!contact || !(keptAt > contact.anchor)) return contact;
   return {
-    ...contact, anchor: keptAt, shared: contact.shared === null ? null : true,
+    ...contact, anchor: keptAt, shared: contact.shared === null ? null : true, ownAlert: false,
     voicemailDoneAt: contact.voicemailDoneAt > keptAt ? contact.voicemailDoneAt : null,
   };
 }

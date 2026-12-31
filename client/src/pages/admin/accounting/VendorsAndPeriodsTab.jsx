@@ -6,7 +6,6 @@ import {
   Button,
   Card,
   CardBody,
-  Checkbox,
   Dialog,
   DialogHeader,
   DialogTitle,
@@ -14,6 +13,7 @@ import {
   DialogFooter,
   Input,
   Select,
+  SwitchRow,
   useConfirmDialog,
 } from "../../../components/ui";
 import { etDateString, formatETDateOnly } from "../../../lib/timezone";
@@ -115,7 +115,7 @@ function SyncResults({ result }) {
         </div>
       ) : null}
       {unmatched.length ? (
-        <div className="mt-2 rounded-[10px] border border-warn-fg/25 bg-warn-bg px-3 py-2 text-14 text-warn-fg">
+        <div className="mt-2 text-14 text-alert-fg">
           Contractors with no vendor record ({unmatched.length}): {unmatched.map((u) => `${u.vendor_name} (${formatCents(u.total_cents)})`).join(", ")}. Add them under Vendors so 1099-NEC totals are complete.
         </div>
       ) : null}
@@ -188,10 +188,7 @@ function VendorFields({ form, tinOnFile, set }) {
           <Input id="v-email" type="email" value={form.email} onChange={(e) => set("email", e.target.value)} />
         </div>
       </div>
-      <div className="flex items-center gap-2 pt-1">
-        <Checkbox id="v-1099" checked={form.is1099Eligible} onChange={(e) => set("is1099Eligible", e.target.checked)} />
-        <label htmlFor="v-1099" className="text-14 text-[var(--text-primary)]">Track for Form 1099-NEC reporting</label>
-      </div>
+      <SwitchRow label="Track for Form 1099-NEC reporting" checked={form.is1099Eligible} onChange={(on) => set("is1099Eligible", on)} />
     </>
   );
 }
@@ -532,7 +529,7 @@ export default function VendorsAndPeriodsTab({ onChanged, linkedMonth = null }) 
               {[0, 1, 2].map((back) => <option key={back}>{Number(currentYear) - back}</option>)}
             </Select>
             <Button className="shrink-0 whitespace-nowrap" loading={exporting} onClick={handleExport1099}>Export</Button>
-            <MobileCreateAction onClick={() => setVendorOpen({})}>Add vendor</MobileCreateAction>
+            <MobileCreateAction aria-label="Add vendor" onClick={() => setVendorOpen({})}>+ Vendor</MobileCreateAction>
           </div>
         </div>
         <Summary1099 summary={summary1099} />

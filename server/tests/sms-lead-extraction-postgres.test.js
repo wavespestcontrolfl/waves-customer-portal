@@ -14,6 +14,7 @@ jest.mock('../services/llm/call', () => ({ dispatchWithFallback: jest.fn() }));
 jest.mock('../services/notification-service', () => ({ notifyAdmin: jest.fn(async () => ({ id: 'n1' })) }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { dispatchWithFallback } = require('../services/llm/call');
 const NotificationService = require('../services/notification-service');
 const numbers = require('../config/twilio-numbers');
@@ -69,6 +70,7 @@ postgres('text-thread lead reader', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     dispatchWithFallback.mockReset();
+    NotificationService.notifyAdmin.mockReset().mockImplementation(async () => ({ id: 'n1' }));
     trx = await database.transaction();
     mockConnection = trx;
     await migration.up(trx);
@@ -308,6 +310,25 @@ postgres('text-thread lead reader', () => {
     expect(lead.heard_about).toBe('');
   });
 
+  test('a text to the Google Ads number is an ad lead, counted once; a text to an office line is not', async () => {
+    const adRows = async () => trx('ad_service_attribution').whereIn('lead_id', (await leads()).map((l) => l.id));
+    await text('Hi, I need a rodent inspection.', { to: numbers.paidTracking.googleAdsPest.number });
+    modelSays(answer());
+    expect((await sweep()).counts).toEqual({ lead_created: 1 });
+    const [lead] = await leads();
+    expect(await adRows()).toMatchObject([{ lead_id: lead.id, customer_id: null, lead_source: 'google_ads', is_paid: true, funnel_stage: 'lead' }]);
+
+    await text('My name is Sam Example.', { minutesAgo: -10, to: numbers.paidTracking.googleAdsPest.number });
+    modelSays(answer({ first_name: 'Sam', last_name: 'Example' }));
+    expect((await sweep(20)).counts).toEqual({ lead_updated: 1 });
+    expect(await adRows()).toHaveLength(1);
+
+    await trx('ad_service_attribution').where({ lead_id: lead.id }).del();
+    await trx('leads').where({ id: lead.id }).update({ lead_source_id: (await trx('lead_sources').where({ source_type: 'main_site' }).first()).id });
+    expect(await require('../services/lead-funnel-bridge').stampTextedAdLead(trx, lead.id)).toBeNull();
+    expect(await adRows()).toHaveLength(0);
+  });
+
   test('nothing said about how they found us stays empty', async () => {
     await text('Need a quote for ants', { minutesAgo: 10 });
     modelSays(answer({ referral_source: null }));
@@ -346,7 +367,7 @@ postgres('text-thread lead reader', () => {
     const customer = async (extra = {}) => {
       const id = randomUUID();
       await trx('customers').insert({
-        id, first_name: 'Robin', last_name: 'Sampleton', phone: `+1239555${String(Math.floor(Math.random() * 9000) + 1000)}`,
+        id, first_name: 'Robin', last_name: 'Sampleton', phone: testPhone(),
         email: `${id}@example.invalid`, address_line1: '7100 Placeholder Loop', city: 'Example City', zip: '34000',
         active: true, pipeline_stage: 'active_customer', ...extra,
       });

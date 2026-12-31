@@ -124,7 +124,12 @@ function renderWdoSheet(overrides = {}) {
 
 const field = (key) => document.querySelector(`#create-project-wdo_inspection-${key}`);
 const dateInput = () => document.querySelector('input[type="date"]');
-const reportNoSigns = () => answer('wdo_finding', 'None visible');
+// Every box the send would ask about is filled in, so nothing stands between the tap and the save.
+const reportNoSigns = () => {
+  answer('wdo_finding', 'None visible');
+  fireEvent.change(field('structures_inspected'), { target: { value: 'Main home' } });
+  fireEvent.change(field('inaccessible_areas'), { target: { value: 'None' } });
+};
 const signatures = () => fetch.mock.calls.filter(([url, opts]) => String(url).endsWith('/wdo-signature') && opts?.method === 'POST');
 // The office says No to the first question, so the signed report waits under the form with its ways to send.
 async function stopBeforeSending(button) {
@@ -1358,7 +1363,7 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
       expect(input(key)).toBeNull();
     }
     // The applicator's own statement is never ticked for them.
-    expect(screen.getByRole('checkbox').checked).toBe(false);
+    expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('false');
   });
 
   it('leaves the time blank for another day, and the renewal date for a builder’s lot', async () => {
@@ -1391,7 +1396,7 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
     fireEvent.click(screen.getByRole('button', { name: 'No' }));
     await waitFor(() => expect(input('gallons_applied').value).toBe('240'));
     expect(input('linear_feet')).toBeNull();
-    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('switch'));
     fireEvent.click(screen.getByRole('button', { name: 'Save and send certificate' }));
     await waitFor(() => expect(saved.length).toBe(1));
     expect(saved[0]).toMatchObject({ linear_feet: '', trench_depth_ft: '', gallons_applied: '240', applicator_attestation: expect.stringContaining('I am the licensed Florida applicator') });
@@ -1615,7 +1620,7 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
 
   it.each([
     ['an active dispute hold', () => jsonResponse({ holds: [{ id: 'hold-1', stops_charges: true, reason: 'dispute: synthetic' }] }), /BILLING HOLD: this customer disputed a bill/],
-    ['a failed hold lookup', () => Promise.reject(new TypeError('network down')), /Couldn't check for a billing hold — reload before charging/],
+    ['a failed hold lookup', () => Promise.reject(new TypeError('network down')), /Couldn't check for a billing hold. Reload before charging/],
   ])('the saved-card confirm names the billing hold (%s) before charging', async (_label, holdsReply, expected) => {
     const confirmSpy = vi.fn(() => false);
     vi.stubGlobal('confirm', confirmSpy);

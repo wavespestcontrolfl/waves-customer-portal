@@ -378,7 +378,7 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
       // mapping below reads the visit id from whichever one the row has.
       .where((qb) => qb.whereIn('a.appointment_id', visitIds)
         .orWhereRaw("a.appointment_id IS NULL AND a.metadata->>'scheduled_service_id' = ANY(?::text[])", [visitIds])
-        .orWhereRaw("a.purpose IN ('appointment_reminder_72h', 'appointment_reminder_24h') AND jsonb_exists_any(a.metadata->'digest_service_ids', ?::text[])", [visitIds]))
+        .orWhereRaw("a.purpose IN ('appointment_reminder_72h', 'appointment_reminder_24h', 'appointment') AND jsonb_exists_any(a.metadata->'digest_service_ids', ?::text[])", [visitIds]))
       // Generic appointment texts also include links and preparation tips;
       // only a scheduling notice can replace the customer's promised window.
       // Legacy move notices without a saved time still count as unknown.
@@ -1407,7 +1407,7 @@ async function promisedVisitIds(conn, { now }) {
       .select(conn.raw("split_part(idempotency_key, ':', 2) as meta_visit_id")),
     conn('messaging_audit_log')
       .where('created_at', '>=', new Date(windowFrom - 5 * 86400000))
-      .whereIn('purpose', ['appointment_reminder_72h', 'appointment_reminder_24h'])
+      .whereIn('purpose', ['appointment_reminder_72h', 'appointment_reminder_24h', 'appointment'])
       .whereRaw("jsonb_exists(metadata, 'digest_members')")
       .select(conn.raw("metadata->'digest_members' as digest_members")),
   ]);
@@ -1819,6 +1819,7 @@ async function cleanupAfterDisable(conn) {
   for (const alert of open) await dispatch.resolveAlert({ id: alert.id, auto: true });
   await reconcileStretchBells(conn, { allowReopen: false });
   const dismissedAt = new Date();
+  await require('./tech-alerts').closeOfficeLateStop(conn, '', dismissedAt);
   const dismissed = await conn('tech_notifications').where({ type: 'follow_through_tracking' })
     .whereNull('dismissed_at')
     .update({ dismissed_at: dismissedAt, read: true, updated_at: dismissedAt,
@@ -2050,9 +2051,9 @@ async function sweep(conn, { now = new Date() } = {}) {
       // for a later cycle under the same dedupe_key (a GLOBAL unique index,
       // unlike dispatch_alerts' partial one) instead of staying silenced
       // forever — same A -> B -> A reassignment case the dispatch_alerts
-      // supersession stamp above handles (codex P1, pre-push audit on
-      // f32a48e35).
+      // supersession stamp above handles (codex P1).
       const dismissedAt = new Date();
+      await require('./tech-alerts').closeOfficeLateStop(trx, notice.id, dismissedAt);
       await trx('tech_notifications').where({ id: notice.id }).whereNull('dismissed_at')
         .update({ dismissed_at: dismissedAt, read: true, updated_at: dismissedAt,
           payload: trx.raw("COALESCE(payload, '{}'::jsonb) || jsonb_build_object('superseded_at', ?::text)", [dismissedAt.toISOString()]) });

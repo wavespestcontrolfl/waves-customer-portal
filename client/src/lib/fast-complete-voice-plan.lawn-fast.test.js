@@ -17,7 +17,7 @@ describe('planLawnVoiceFill for Regular Lawn Fast Complete rows', () => {
     fromPlan: false,
   });
 
-  test('updates an untouched planned row (fromPlan: true, no active flag) with confirm', () => {
+  test('updates an untouched planned row (fromPlan: true, no active flag)', () => {
     const rows = [
       { productId: 'p-fert', name: '24-0-11 Fertilizer', dimension: 'weight', units: ['lb', 'oz'], totalAmount: '15', amountUnit: 'lb', method: 'granular_broadcast', fromPlan: true },
     ];
@@ -31,12 +31,11 @@ describe('planLawnVoiceFill for Regular Lawn Fast Complete rows', () => {
       methods: ['granular_broadcast', 'spot_treatment'],
       makeRow,
     });
-    expect(plan.patches['p-fert']).toEqual({ totalAmount: '20', amountUnit: 'lb', fromLast: false });
-    expect(plan.confirms).toHaveLength(1);
+    expect(plan.patches['p-fert']).toMatchObject({ totalAmount: '20', amountUnit: 'lb', fromLast: false });
     expect(plan.checks).toEqual([]);
   });
 
-  test('raises a Check instead of overwriting a tech-edited Regular Lawn row (fromPlan: false)', () => {
+  test('keeps a tech-edited Regular Lawn row (fromPlan: false) and asks nothing', () => {
     const rows = [
       { productId: 'p-fert', name: '24-0-11 Fertilizer', dimension: 'weight', units: ['lb', 'oz'], totalAmount: '18', amountUnit: 'lb', method: 'granular_broadcast', fromPlan: false },
     ];
@@ -51,8 +50,16 @@ describe('planLawnVoiceFill for Regular Lawn Fast Complete rows', () => {
       makeRow,
     });
     expect(plan.patches).toEqual({});
-    expect(plan.checks).toHaveLength(1);
-    expect(plan.checks[0].text).toContain('You entered');
+    expect(plan.checks).toEqual([]);
+  });
+
+  test('newer words correct what an earlier read set; a way the tech picked stays', () => {
+    const read = (row, product) => planLawnVoiceFill({ fill: { products: [{ productId: 'p-fert', heard: '', ...product }], unclear: [] }, rows: [row], catalog, methods: ['granular_broadcast', 'spot_treatment'], makeRow }).patches['p-fert'];
+    const row = { productId: 'p-fert', name: '24-0-11 Fertilizer', dimension: 'weight', totalAmount: '15', amountUnit: 'lb', method: 'granular_broadcast', fromPlan: true };
+    const filled = { ...row, fromPlan: false, ...read(row, { amount: 20, unit: 'lb', method: 'spot_treatment' }) };
+    expect(filled).toMatchObject({ totalAmount: '20', method: 'spot_treatment' });
+    expect(read(filled, { amount: 22, unit: 'lb', method: 'granular_broadcast' })).toMatchObject({ totalAmount: '22', method: 'granular_broadcast' });
+    expect(read({ ...filled, methodPicked: true }, { amount: 20, unit: 'lb', method: 'granular_broadcast' })).toBeUndefined();
   });
 
   test('adds a newly dictated catalog product onto Regular Lawn without setting active:false', () => {

@@ -204,6 +204,11 @@ describe("EstimateLine send and booking-link actions", () => {
     expect(on.review).toHaveBeenCalledWith(estimate);
   });
 
+  it("asks for no AI draft check once the estimate is out", () => {
+    renderRow({ estimate: { ...ESTIMATE, status: "sent", estimatorEngine: { lane: "yellow" } } });
+    expect(screen.queryByRole("button", { name: "Check AI draft" })).toBeNull();
+  });
+
   it("says nothing about an estimate with nothing wrong", () => {
     renderRow();
     for (const name of ["Missing cost", "Low margin", "Check price", "Check AI draft"]) expect(screen.queryByRole("button", { name })).toBeNull();

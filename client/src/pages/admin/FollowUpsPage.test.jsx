@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The Follow-ups view of Schedule: every list open, one card each (owner 2026-12-24).
+// The Follow-ups tab of Schedule: every list open, one card each, and how many there are (owner 2026-12-26).
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -7,6 +7,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { adminFetch } from '../../utils/admin-fetch';
 import FollowUpsPage from './FollowUpsPage';
+import useFollowUps from './followUps/useFollowUps';
 
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn() }));
 // The visit's own fields, read before the move opens.
@@ -21,10 +22,15 @@ vi.mock('./SchedulePage', () => ({
   ),
 }));
 
+// The closeouts this phone holds.
+const phone = vi.hoisted(() => ({ attempts: new Map(), checkPending: false }));
+vi.mock('../../hooks/useSavedFastCompletions', async (original) => ({ ...(await original()), default: () => phone }));
+
 const VISITS = '/admin/command-center/stale-visits';
 const MONEY = '/admin/schedule/forgotten-money';
 const HELD = '/admin/schedule/on-hold';
 const ALERTS = '/admin/dispatch/alerts';
+const OWN = '/tech/follow-ups';
 
 const late = (id, name, day, over = {}) => ({
   id: `${id}_stale_visit`, sourceRecordId: id, href: `/admin/dispatch?tab=schedule&date=${day}&appointment=${id}`,
@@ -68,7 +74,12 @@ function Where() {
   return <output data-testid="where">{pathname + search + hash}</output>;
 }
 
-const open = () => render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&view=follow-ups']}><FollowUpsPage /><Where /></MemoryRouter>);
+function Tab({ own = false }) {
+  const followUps = useFollowUps({ enabled: !own, own, operatorId: 't1', open: true });
+  return <><output data-testid="count">{followUps.settled ? followUps.count : 'reading'}</output><FollowUpsPage followUps={followUps} /></>;
+}
+const open = (own) => render(<MemoryRouter initialEntries={['/admin/dispatch?tab=follow-ups']}><Tab own={own} /><Where /></MemoryRouter>);
+const unsent = (...rows) => { phone.attempts = new Map(rows.map(([serviceId, storedAt]) => [serviceId, { serviceId, storedAt: Date.parse(storedAt) }])); };
 const section = (name) => screen.getByRole('region', { name });
 const rowsOf = (name) => within(section(name)).getAllByRole('listitem').map((row) => row.textContent);
 const buttonsIn = (name) => within(section(name)).queryAllByRole('button').map((button) => button.getAttribute('aria-label'));
@@ -81,6 +92,7 @@ const asked = (path) => adminFetch.mock.calls.filter(([url]) => url.split('?')[0
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-25T15:00:00Z'), toFake: ['Date'] });
   answers = nothing();
+  phone.attempts = new Map();
   write = vi.fn(async () => ({ success: true }));
   adminFetch.mockReset().mockImplementation(async (url, options) => {
     if (options?.method) return write(`${options.method} ${url}`, JSON.parse(options.body || '{}'));
@@ -93,6 +105,54 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe('Follow-ups', () => {
+  it('gives a technician their own visits in one read, to close or to book as offered, and nothing of the office', async () => {
+    const visit = (id, name, day, arrived) => ({ sourceRecordId: id, href: `/admin/dispatch?tab=schedule&date=${day}&appointment=${id}`, customer: { id: `c-${id}`, name }, metadata: { serviceType: 'Rodent Trapping', scheduledDate: day, status: arrived ? 'on_site' : 'confirmed', arrived } });
+    const offer = { source: 'typed_completion', followupPolicy: 'required', suggestedFollowupDate: '2026-12-30' };
+    const mine = (row) => ({ ...row, tech_name: undefined, tech_id: undefined });
+    answers[OWN] = {
+      reviewWindowDays: 7, visits: [visit('v1', 'Sam Sample', '2026-12-22', true), visit('v2', 'Pat Sample', '2026-12-23', false)],
+      held: [{ id: 'h1', customerName: 'Held Sample', serviceType: 'Monthly Lawn Care', scheduledDate: '2026-12-26', holdNote: 'Back in January', daysOnHold: 2 }],
+      alerts: [
+        mine(followUp('f1', 'Book Sample', '2026-12-20', '2026-12-30', {}, offer)),
+        mine(followUp('f2', 'Late Sample', '2026-12-01', '2026-12-15', { closed_to_tech: true }, offer)),
+      ],
+    };
+    write.mockResolvedValue({ appointment: { id: 'new-1', scheduledDate: '2026-12-30' } });
+    phone.attempts = new Map();
+    open(true);
+    await screen.findByText('Sam Sample');
+    expect(screen.getAllByRole('region').map((part) => part.getAttribute('aria-label'))).toEqual(['Not closed out', 'No arrival on record', 'Follow-ups to book', 'On hold']);
+    expect(screen.getByTestId('count')).toHaveTextContent('5');
+    expect([VISITS, MONEY, HELD, ALERTS].map(asked)).toEqual([0, 0, 0, 0]);
+    expect(screen.queryByRole('button', { name: /^(Move|Release|Done|Missed)/ })).toBeNull();
+    expect(linkTo('Close Pat Sample')[1]).toEqual({ tab: 'schedule', completeService: 'v2', date: '2026-12-23', completeSheet: '1' });
+    expect(rowsOf('On hold')[0]).toContain('Back in January');
+    // A visit past the days a technician can open it only says it is due; the office books it.
+    expect(screen.queryByRole('link', { name: /Late Sample/ })).toBeNull();
+    expect(buttonsIn('Follow-ups to book')).toEqual(['Book Book Sample']);
+    fireEvent.click(screen.getByRole('button', { name: 'Book Book Sample' }));
+    await waitFor(() => expect(write).toHaveBeenCalledWith('POST /admin/dispatch/v-f1/schedule-followup', { date: '2026-12-30' }));
+  });
+
+  it('opens a technician\'s unsent closeout as they saved it, also for a visit no list knows', async () => {
+    answers[OWN] = { visits: [{ sourceRecordId: 'v1', customer: { id: 'c1', name: 'Sam Sample' }, metadata: { serviceType: 'Rodent Trapping', scheduledDate: '2026-12-22', status: 'on_site', arrived: true } }], held: [], alerts: [] };
+    unsent(['v1', '2026-12-22T18:00:00Z'], ['v9', '2026-12-25T14:00:00Z']);
+    open(true);
+    await screen.findByText('Sam Sample');
+    expect(linkTo('Open Sam Sample')[1]).toEqual({ tab: 'schedule', date: '2026-12-25', savedCloseout: 'v1' });
+    expect(screen.getAllByRole('link', { name: /^Open / })).toHaveLength(2);
+    expect(screen.queryByRole('link', { name: /^Close / })).toBeNull();
+  });
+
+  it('says when a technician\'s list did not load, and asks again', async () => {
+    answers[OWN] = new Error('down');
+    open(true);
+    expect(await screen.findByText('Follow-ups did not load.')).toBeVisible();
+    answers[OWN] = { visits: [], held: [], alerts: [] };
+    fireEvent.click(screen.getByRole('button', { name: /again|retry/i }));
+    expect(await screen.findByText('Nothing to follow up.')).toBeVisible();
+  });
+
   it('lists a visit with no arrival on its own, to move or close, whatever its age', async () => {
     const visit = (id, name, day, status, arrived) => late(id, name, day, { metadata: { serviceType: 'Rodent Trapping', status, scheduledDate: day, invoiceStatus: 'none', arrived, windowStart: '09:00:00', windowEnd: '10:30:00', estimatedDuration: 90 } });
     answers[VISITS].visits = [
@@ -143,6 +203,8 @@ describe('Follow-ups', () => {
     expect(rowsOf('To bill')).toEqual(['Bill SampleCockroach TreatmentDec 16$149.00', 'Billing recovery']);
     expect(rowsOf('Stuck charges')).toEqual(['Check Stripe before charging again. Nothing is retried on its own.', 'Card SampleWPC-900$129.00']);
     expect(rowsOf('Older, not closed out')).toEqual(['Old SampleQuarterly Pest ControlNov 2, Tech OneClose']);
+    // One for every visit, booking, quote and charge on the page.
+    expect(screen.getByTestId('count')).toHaveTextContent(/^9$/);
     // Nothing on the page waits behind a button.
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Move', 'Release']);
   });
@@ -153,7 +215,34 @@ describe('Follow-ups', () => {
     fireEvent.click(await screen.findByRole('link', { name: /^Sam Sample/ }));
     expect(screen.getByTestId('where').textContent).toBe('/admin/dispatch?tab=schedule&date=2026-12-22&appointment=v1');
     fireEvent.click(screen.getByRole('link', { name: 'Close Sam Sample' }));
-    expect(screen.getByTestId('where').textContent).toBe('/admin/dispatch?tab=schedule&date=2026-12-22&completeService=v1');
+    expect(screen.getByTestId('where').textContent).toBe('/admin/dispatch?tab=schedule&date=2026-12-22&completeService=v1&completeSheet=1');
+  });
+
+  it('puts a closeout this phone could not send first, once, with Open and no Missed', async () => {
+    answers[VISITS].visits = [late('v1', 'Sam Sample', '2026-12-24'), late('v2', 'Old Sample', '2026-11-02')];
+    answers[ALERTS].alerts = [flagged('a1', 'Sam Sample', '2026-12-24', { job_id: 'v1' }), flagged('a2', 'Pat Sample', '2026-12-24', { job_id: 'v3' })];
+    answers['/admin/schedule/list'] = { services: [{ id: 'v4', customerName: 'Lee Sample', serviceType: 'Lawn Care', scheduledDate: '2026-12-25', technicianName: 'Tech One', status: 'on_site' }] };
+    unsent(['v2', '2026-12-23T15:00:00Z'], ['v1', '2026-12-24T15:00:00Z'], ['v4', '2026-12-25T14:00:00Z']);
+    open();
+    await screen.findByText('Lee Sample');
+    await waitFor(() => expect(rowsOf('Not closed out')).toEqual([
+      'Lee SampleLawn CareToday, Tech One, arrivedNot sentOpen',
+      'Sam SampleQuarterly Pest ControlYesterday, Tech OneNot sentOpen',
+      'Old SampleQuarterly Pest ControlNov 2, Tech OneNot sentOpen',
+      'Pat SampleQuarterly Pest ControlYesterday, Tech OneCloseMissed',
+    ]));
+    expect(screen.queryByRole('region', { name: 'Older, not closed out' })).toBeNull();
+    expect(screen.getByTestId('count')).toHaveTextContent(/^4$/);
+    expect(linkTo('Open Sam Sample')).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-25', savedCloseout: 'v1' }]);
+  });
+
+  it('still lists and opens an unsent closeout with no signal', async () => {
+    for (const path of [VISITS, MONEY, HELD, ALERTS, '/admin/schedule/list']) answers[path] = new TypeError('Failed to fetch');
+    unsent(['v1', '2026-12-24T15:00:00Z']);
+    open();
+    await screen.findByText('Closeout');
+    expect(rowsOf('Not closed out')).toEqual(['CloseoutDec 24, 10:00 AMNot sentOpen']);
+    expect(linkTo('Open Closeout')).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-25', savedCloseout: 'v1' }]);
   });
 
   it('keeps a started visit that only the money list knows', async () => {
@@ -271,7 +360,9 @@ describe('Follow-ups', () => {
         'Sam SampleQuarterly Pest ControlDec 22, Tech OneCloseMissed',
         'No FlagQuarterly Pest ControlDec 21, Tech OneClose',
       ]);
-      expect(linkTo('Close Kim Sample')).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-25', completeService: 'v-b' }]);
+      expect(linkTo('Close Kim Sample')).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-25', completeService: 'v-b', completeSheet: '1' }]);
+      // A day that is over opens the same sheet, which has the backdated closeout.
+      expect(linkTo('Close Sam Sample')).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-22', completeService: 'v-a', completeSheet: '1' }]);
       expect(linkTo(/^Kim Sample/)).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-25', appointment: 'v-b' }]);
     });
 

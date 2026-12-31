@@ -1,4 +1,5 @@
 const protocols = require('../config/protocols.json');
+const { expectCpuUnder } = require('./helpers/cpu-cost');
 const { matchServiceProtocol, followupVisitMatch } = require('../services/protocol-matcher');
 
 function match(serviceType) {
@@ -136,7 +137,7 @@ describe('protocol matcher specialty routing', () => {
       visit: 2,
       reason: 'bed_bug_treatment',
     });
-    // Waves does not sell heat: a heat or hybrid name gets the inspection / scope card (no spray prefill).
+    // No heat card yet: a heat or hybrid name gets the inspection / scope card (no spray prefill).
     expect(match('Bed Bug Heat Treatment')).toEqual({
       programKey: 'bed_bug',
       visit: 1,
@@ -498,6 +499,7 @@ describe('a later stage named anywhere in a flea, cockroach or bed bug name', ()
     ['Bed Bug Treatment 3 Bedrooms', ['bed_bug', 2, 'bed_bug_treatment']],
     // The live catalog name of the vehicle job: its own first card (the vehicle card), not the follow-up.
     ['Vehicle German Roach Treatment (2 Visits)', ['cockroach', 4, 'vehicle_roach']],
+    ['Cockroach Treatment Service (Vehicle)', ['cockroach', 4, 'vehicle_roach']],
     ['German Roach Initial Service (3-Visit)', ['cockroach', 1, 'german_roach_cleanout']],
     ['Bed Bug Treatment Service', ['bed_bug', 2, 'bed_bug_treatment']],
     ['Cockroach Treatment Service', ['cockroach', 1, 'cockroach_control']],
@@ -506,9 +508,7 @@ describe('a later stage named anywhere in a flea, cockroach or bed bug name', ()
   });
 
   test('a long free-text name is read in bounded time', () => {
-    const started = Date.now();
-    expect(stage(`Flea Control Service with ${'a'.repeat(5000)} ${'b '.repeat(3000)}`)).toEqual(['flea', 1, 'flea_service']);
-    expect(Date.now() - started).toBeLessThan(500);
+    expectCpuUnder(500, () => { expect(stage(`Flea Control Service with ${'a'.repeat(5000)} ${'b '.repeat(3000)}`)).toEqual(['flea', 1, 'flea_service']); });
   });
 
   test('a heat name keeps its scope review, and other programs are not read for stage words', () => {
@@ -516,3 +516,10 @@ describe('a later stage named anywhere in a flea, cockroach or bed bug name', ()
     expect(stage('Quarterly Pest Control Recheck')).toEqual(['pest', 1, 'general_pest']);
   });
 });
+
+test.each(['Smoky Brown Cockroach Treatment', 'Smokybrown Cockroach Treatment', 'American Cockroach Treatment', 'Native Cockroach Treatment', 'Oriental Cockroach Treatment', 'Australian Roach Treatment'])(
+  '%s opens the native roach card, not the German cleanout', (name) => {
+    const protocols = require('../config/protocols.json');
+    expect(require('../services/protocol-matcher').matchServiceProtocol(protocols, name, {}).matchedVisit.visit).toBe(2);
+  },
+);

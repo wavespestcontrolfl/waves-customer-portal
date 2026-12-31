@@ -52,17 +52,24 @@ describe('Complete Service Waves Admin V2 scoping and guardrails', () => {
     expect(standaloneSurface.classList.contains('admin-shell-v2')).toBe(false);
   });
 
-  test('Discard & close uses danger styling and never primary gold CTA styling', () => {
+  test('the sheets show titles and buttons in sentence case', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/styles/tech-workflow.css'), 'utf8');
+    // The one exception capitalizes the first letter of a value, not the whole of it.
+    const capitals = css.split('\n').filter((line) => /uppercase/.test(line) && !line.includes('::first-letter'));
+    expect(capitals).toEqual([]);
+  });
+
+  test('the confirm step names the action in yellow, and Keep editing is plain (rule 2)', () => {
     renderFrame(
       { confirmingDiscard: true, onKeepEditing: () => {}, onDiscardAndClose: () => {} },
       { adminShell: 'admin-shell-v2' },
     );
     const discardBtn = screen.getByRole('button', { name: 'Discard & close' });
-    expect(discardBtn.className).toContain('tech-visit-danger');
-    expect(discardBtn.className).not.toContain('ui-btn-primary');
+    expect(discardBtn.className).toContain('ui-btn-primary');
+    expect(screen.getByRole('button', { name: 'Keep editing' }).className).toContain('ui-btn-ghost');
   });
 
-  test('TechPhotoMarksModal inherits admin-shell-v2 and Rodent inspection darkSurface mode', () => {
+  test('TechPhotoMarksModal inherits admin-shell-v2 and has no look of its own', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue({
       ok: true,
       json: async () => ({ supported: false, kinds: [], marks: [] }),
@@ -72,15 +79,13 @@ describe('Complete Service Waves Admin V2 scoping and guardrails', () => {
         <TechPhotoMarksModal
           serviceId="svc-1"
           photo={{ s3_key: 'k1', url: 'https://example.com/a.jpg' }}
-          darkSurface
           onClose={() => {}}
         />
       </AdminPortalShellContext.Provider>,
     );
     const surface = document.querySelector('.tech-visit-overlay--stacked');
     expect(surface.classList.contains('admin-shell-v2')).toBe(true);
-    expect(surface.classList.contains('tech-visit-surface--dark')).toBe(true);
-    expect(surface.getAttribute('data-inspection-mode')).toBe('true');
+    expect(surface.className).not.toMatch(/dark/);
   });
 
   test('TechTreatmentZoneModal modal root adds admin-shell-v2 in Admin Portal and omits it on /admin/today', () => {
@@ -126,8 +131,9 @@ describe('Complete Service Waves Admin V2 scoping and guardrails', () => {
     expect(techCss).toMatch(/\.tech-wrapup\s*\{[\s\S]*--tech-selected-fg:/);
 
     const wavesCss = readFileSync(resolve(process.cwd(), 'src/styles/admin-waves.css'), 'utf8');
-    expect(wavesCss).toContain('.admin-shell-v2.tech-visit-surface:not(.tech-visit-surface--dark)');
-    expect(wavesCss).toContain('.admin-shell-v2.tech-visit-surface.tech-visit-surface--dark');
+    expect(wavesCss).toContain('.admin-shell-v2.tech-visit-surface');
+    // Dark comes from the admin theme only, never from the kind of visit (owner 2026-12-28).
+    expect(techCss + wavesCss).not.toContain('tech-visit-surface--dark');
     expect(wavesCss).toContain('--tech-cta-disabled-bg:');
     expect(wavesCss).not.toMatch(/!important/);
 

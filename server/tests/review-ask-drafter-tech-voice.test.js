@@ -196,7 +196,7 @@ describe('draftTechVoice', () => {
 
     mockDispatch.mockResolvedValueOnce({ ok: false, failures: [] });
     expect(await Drafter.draftTechVoice({ ...INPUT, sequenceStep: 1 })).toBeNull();
-    expect(mockRecordDraft.mock.calls[2][1]).toEqual({ outcome: 'fallback', reason: 'provider_unavailable' });
+    expect(mockRecordDraft.mock.calls[2][1]).toEqual({ outcome: 'fallback', reason: 'provider_unavailable', rejected: [] });
   });
 
   test('the first touch has nothing to repeat: no repeat check is asked', async () => {
@@ -341,6 +341,30 @@ describe('fact check — every sentence backed by the record (owner ruling 2026-
     // Nothing Waves texted either: an earlier review ask in sms_log cannot back a claim.
     expect(record).not.toContain('Thanks again for having me out');
     expect(sentences).toHaveLength(3);
+  });
+
+  test("a customer who shares the technician's first name gets the draft", async () => {
+    const body = "Hi Adam, it's Adam from Waves. I flagged moisture under the kitchen sink for your property group. Mind dropping a quick review? {review_url}";
+    mockDispatch.mockResolvedValue(reply({ body, details: GOOD.details.slice(1) }));
+    judge([{ greeting_only: true }, { supported: true, quotes: ['Moisture under the kitchen sink', 'raising it with the property group'] }, { ask_only: true }]);
+    const input = { ...INPUT, customer: { ...INPUT.customer, first_name: 'Adam' }, recipientFirstName: 'Adam' };
+    expect(await Drafter.draftTechVoice(input)).toBe(body);
+    // Only the customer's own name: another customer is never greeted by it.
+    expect(await Drafter.draftTechVoice(INPUT)).toBeNull();
+    // Talking about the technician by name is still refused.
+    mockDispatch.mockResolvedValue(reply({ body: body.replace('I flagged', 'Adam flagged'), details: GOOD.details.slice(1) }));
+    expect(await Drafter.draftTechVoice(input)).toBeNull();
+    expect(mockRecordDraft.mock.calls.at(-1)[1].reason).toBe('not_tech_voice');
+  });
+
+  test('every refused draft is kept with its reason and what the fact check said', async () => {
+    const emoji = { ...GOOD, body: `${GOOD.body} \u{1F600}` };
+    mockDispatch.mockResolvedValueOnce(reply(emoji)).mockResolvedValueOnce(reply(GOOD));
+    judge([{ supported: false, quotes: [] }, { supported: true, quotes: ['Moisture under the kitchen sink'] }, { ask_only: true }]);
+    expect(await Drafter.draftTechVoice(INPUT)).toBeNull();
+    const { rejected } = mockRecordDraft.mock.calls[0][1];
+    expect(rejected.map((d) => d.reason)).toEqual(['emoji', 'unsupported_sentence']);
+    expect(rejected[1]).toMatchObject({ body: GOOD.body, factCheck: [{ supported: false }, { supported: true }, { ask_only: true }] });
   });
 
   test('an invented personal detail is refused: redraft once, then the template', async () => {

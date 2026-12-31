@@ -5,7 +5,8 @@
  * customer back, send a quote, come back with a time) is due within ONE
  * HOUR, counted only between 8:00 AM and 8:00 PM ET — a 7:30 PM promise is
  * due 8:30 AM the next day. The missed list is a rolling 24 hours,
- * regardless of how many items it holds.
+ * regardless of how many items it holds. A callback already listed stays past
+ * the 24 hours until someone reaches the person (owner 2026-12-27).
  *
  * Why a separate pager: the daily watchers (call-commitments-watchdog,
  * promised-estimate-watcher, unworked-comms-watcher) all fired on the
@@ -20,7 +21,8 @@
  * proof closes it (estimate sent, a returned call that reached the customer,
  * handoff, staff marked done), when staff dismissed or snoozed it, or when
  * the customer shows later activity the proof does not model: a visit
- * booked, a connected call about a quote or scheduling promise, an estimate
+ * booked, a connected call about a quote or scheduling promise (ours to them,
+ * or theirs that a person here answered and talked on), an estimate
  * sent to the customer (a quote promise; a callback only by its own call's
  * quote), or a text a staff
  * member sent by hand.
@@ -46,6 +48,8 @@ const { raiseAdminAlert, composeAdminAlert, breaksAlertRules, cutAtWord, MAX_WHY
 const { fitAction, tidyName, shortDateET, redactedWords, listWords, nameOnFileForPhone } = require('./admin-alert-names');
 const { stripEmoji } = require('../utils/strip-emoji');
 const { agreedTimes } = require('./schedule-visit-proof');
+const { answeredTalkSql, numberIsOnePerson } = require('./callback-contact-proof');
+const { callStartedAtSql } = require('./sms-pending-conversations');
 const { withoutOwnAlerts } = require('./promise-own-alert');
 const {
   STAFF_APPROVED_SMS_TYPES, STAFF_CALL_SOURCES, operatorReply, personCallBack, smsDelivered,
@@ -187,9 +191,9 @@ function contactPhone(row) {
 // a text sent mid-call is not a follow-up. Pager rows are untouched, so no
 // staff renewal can move this boundary.
 // Which of these promises show follow-up the proof does not close on its
-// own, in five queries however many rows (the check also runs under the publishing
-// lock): a booking someone made, a call that reached the customer, or a text
-// a staff member typed. Evidence counts only after the promise's call ENDED
+// own, in a few queries however many rows (the check also runs under the publishing
+// lock): a booking someone made, a call that reached the customer, a call in a
+// person answered, or a text a staff member typed. Evidence counts only after the promise's call ENDED
 // (promisedAt) and is matched by customer — or, for a caller with no
 // customer record yet, by the number the promise was made on.
 // Evidence for a promise counts from when it became actionable: the call's
@@ -344,6 +348,31 @@ async function staffCalls(conn, contact, floor) {
       });
     })
     .select('id', 'customer_id', 'to_phone', 'created_at', ...callContactSelects(conn))).filter(personCallBack);
+}
+
+// A call IN on which a person here talked with the caller, by the same bar as a returned callback's
+// (callback-contact-proof.js answeredTalkSql: a minute of recorded talk; never a voicemail, a missed call or one
+// the AI answered). It counts for every SLA kind, as our own call out does (Dec 27: a caller waiting on a tenant
+// rang back, talked to us for eight minutes, and the bell still said we owed a time to come out). What is still
+// owed after that talk is a promise of THAT call. Dated by when the call started. A caller with no customer record
+// is matched by number only when the number is one person's.
+async function answeredTalks(conn, { customerIds, phones }, floor) {
+  const started = callStartedAtSql();
+  const talks = await conn('call_log')
+    .modify((b) => require('./voice-agent/relay-protocol').whereNotSandboxCall(b))
+    .where(function caller() {
+      if (customerIds.length) this.whereIn('customer_id', customerIds);
+      if (phones.length) commitments.phoneWhereAny(this, 'from_phone', phones, { or: true });
+    })
+    .whereRaw(answeredTalkSql()).where('created_at', '>', floor)
+    .select('id', 'customer_id', 'from_phone', conn.raw(`${started} as created_at`));
+  const onePerson = new Set();
+  for (const phone of new Set(talks.map((t) => phoneKey(t.from_phone)))) {
+    if (phones.includes(phone) && await numberIsOnePerson(conn, phone)) onePerson.add(phone);
+  }
+  return (x) => talks.some((t) => t.id !== x.r.call_log_id && createdAfter(t, x.since)
+    && (x.r.customer_id ? String(t.customer_id) === String(x.r.customer_id)
+      : phoneKey(t.from_phone) === x.phone && onePerson.has(x.phone)));
 }
 
 // The delivered texts that can keep a promise, in one read: a text a person
@@ -508,6 +537,15 @@ async function callbackOwnQuoteIds(conn, scoped) {
   return new Set(probes.length ? (await commitments.directEstimatesSentAfter(conn, probes)).keys() : []);
 }
 
+// The linked customers a person emailed after the promise, or whose visit moved (En route pressed, arrived, done) later
+// that same day (owner 2026-12-27: any form of communication counts, "en route needs to count").
+async function emailedOrVisited(conn, scoped) {
+  const { personEmailsAfter, visitsMovedAfter } = require('./admin-alert-contact-witnesses');
+  const items = scoped.filter((x) => x.r.customer_id).map((x) => ({ id: x.r.id, customerId: String(x.r.customer_id), anchor: x.since }));
+  if (!items.length) return new Set();
+  return new Set([...(await personEmailsAfter(conn, items)).keys(), ...(await visitsMovedAfter(conn, items)).keys()]);
+}
+
 // `renewed`: a caller that already loaded every row's renewal time (a
 // Map of id -> Date, promise-chaser-bell) passes it to skip a second
 // serial lookup per row.
@@ -530,7 +568,9 @@ async function followedUpIds(conn, rows, { renewed: preloaded } = {}) {
   };
   const visitBooked = await bookedVisits(conn, scoped, contact, bookedFloor);
   const calls = await staffCalls(conn, contact, floor);
+  const talkedIn = await answeredTalks(conn, contact, floor);
   const { personTexts, estimateTexts } = await deliveredTexts(conn, scoped, contact, floor);
+  const reached = await emailedOrVisited(conn, scoped);
   const asks = await quoteAsks(conn, scoped);
   const hinted = await quoteHintIds(conn, scoped);
   const quoteKept = new Set([...hinted, ...await reviewedQuoteIds(conn, scoped, hinted),
@@ -541,7 +581,7 @@ async function followedUpIds(conn, rows, { renewed: preloaded } = {}) {
   const quoteTextKept = (x) => x.r.kind === 'send_estimate' && !(asks.get(String(x.r.id)) || []).length && estimateTexts.some((t) => (belongsTo(t, x)
     || (!t.customer_id && !!x.callerPhone && phoneKey(t.to_phone) === x.callerPhone)) && createdAfter(t, x.since));
   for (const x of scoped) {
-    if (visitBooked(x)
+    if (visitBooked(x) || talkedIn(x) || reached.has(x.r.id)
       || calls.some((c) => c.id !== x.r.call_log_id && belongsTo(c, x) && createdAfter(c, x.since))
       || personTexts.some((t) => belongsTo(t, x) && createdAfter(t, x.since))
       || quoteKept.has(x.r.id) || quoteTextKept(x)) done.add(x.r.id);
@@ -598,9 +638,13 @@ async function spokenNames(callIds) {
     db.raw("ai_extraction_enriched #>> '{caller,last_name}' AS last_name"),
     db.raw("ai_extraction_enriched #>> '{caller,organization_name}' AS organization_name"),
     db.raw("metadata #>> '{ai_caller_relay,detected}' AS ai_relay_detected"),
-    db.raw("metadata #>> '{ai_caller_relay,homeowner_name}' AS ai_relay_homeowner_name"));
+    db.raw("metadata #>> '{ai_caller_relay,homeowner_name}' AS ai_relay_homeowner_name"),
+    db.raw("metadata #>> '{ai_caller_relay,partner_name}' AS partner_name"));
   const names = new Map();
   for (const c of calls) {
+    // A promise to a referral partner is owed to him: he is the one to call back.
+    const partner = showableName(c.partner_name);
+    if (partner) { names.set(String(c.id), { name: partner, org: null }); continue; }
     if (c.ai_relay_detected === 'true') {
       const relayed = showableName(c.ai_relay_homeowner_name);
       names.set(String(c.id), relayed ? { name: relayed, org: null } : { name: null, org: null, suppressPhoneFallback: true });
@@ -765,12 +809,29 @@ function listAlert(onList, names, link, now) {
 // pager is live AND healthy (pagerHealthy), the daily overdue watchdog
 // leaves exactly these alone and takes a promise over once it ages off the
 // rolling list — one alert family per promise, no overdue bell before the
-// SLA deadline. The takeover covers what the watchdog pages at all: an
-// undated scheduling promise (schedule_visit, no due_at) has no overdue
-// deadline there, so after 24 hours it returns to exactly what it had
-// before this pager — the Owed queue, no bell. During a pager outage the watchdog covers them instead; a
+// SLA deadline. An undated scheduling promise (schedule_visit, no due_at)
+// falls due there OVERDUE_IMPLICIT_DAYS after the call. During a pager outage the watchdog covers them instead; a
 // promise it paged then may also appear on the list once the pager
 // recovers — a repeat, never a silence.
+const latestList = (conn) => conn('notifications').where({ recipient_type: 'admin' })
+  .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${ROLLING_KEY}:%`])
+  .orderBy('created_at', 'desc').first('id', 'metadata', 'read_at', 'done_at', 'done_by', 'title', 'body', 'detail', 'link');
+
+// What the latest list shows, and whether it is still open.
+function standingOf(latest) {
+  const meta = (latest && (typeof latest.metadata === 'string' ? JSON.parse(latest.metadata) : latest.metadata)) || {};
+  const ids = (meta.missed_commitment_ids || []).map(String);
+  // A spam verdict on one callback closes the list for the rest to be posted again (call-commitments.js): they stay too.
+  const reposting = latest?.done_by === 'callback:spam';
+  return { meta, shown: latest && !meta.emptied ? ids : [], stays: latest && (!latest.done_at || reposting) ? ids : [] };
+}
+
+// A callback already on the open list stays on it past the rolling 24 hours, until someone reaches the person (owner
+// 2026-12-27), and so does a visit we promised to schedule, until it is booked or someone follows up (owner 2026-12-30).
+// It rings no more for that: staying listed is not a fresh miss. A list a person marked done keeps nothing.
+const STAYING_KINDS = ['callback', 'schedule_visit'];
+const staysUntilReached = (r, stays) => STAYING_KINDS.includes(r.kind) && isPagerScope(r) && r.status === 'open' && stays.includes(String(r.id));
+
 async function slaOwnedIds(conn, rows, now = new Date()) {
   const eligible = (rows || []).filter(isPagerScope);
   if (!eligible.length) return new Set();
@@ -784,7 +845,9 @@ async function slaOwnedIds(conn, rows, now = new Date()) {
   const endedById = new Map(calls.map((c) => [c.id, commitments.callEndedAt(c)]));
   const floor = now.getTime() - WINDOW_MS;
   const calendar = await loadSlaCalendar(conn, new Date(now.getTime() - LOOKBACK_MS), now);
+  const { stays } = standingOf(await latestList(conn));
   return new Set(nonV2Callbacks.filter((r) => {
+    if (staysUntilReached(r, stays)) return true;
     const due = slaDueAt({ ...r, call_ended_at: endedById.get(r.call_log_id) || null }, calendar);
     return due && due.getTime() > floor;
   }).map((r) => r.id));
@@ -828,14 +891,18 @@ async function pagerHealthy(conn, now = new Date()) {
 // still owed (open, still the pager's, not snoozed or superseded) with no
 // follow-up on record left the list unkept, usually by aging past the
 // rolling 24 hours, so the close never calls it followed up (call audit
-// 2026-10-29: two unkept lists had closed as "followed up").
+// 2026-10-29: two unkept lists had closed as "followed up"). Neither does it for one the nightly age-out expired
+// (promise-age-out.js, 30 days, owner 2026-11-16): that ends a callback nobody returned.
 async function emptiedResolution(conn, rows, shown, now) {
   const left = (rows || []).filter((r) => shown.includes(String(r.id)) && isPagerScope(r) && r.status === 'open');
   const owed = left.length ? await commitments.stillOpenIds(conn, left.map((r) => r.id), { now }) : new Set();
   const stillOwed = left.filter((r) => owed.has(r.id));
   const kept = stillOwed.length ? await settledIds(conn, stillOwed) : new Set();
   const unkept = stillOwed.filter((r) => !kept.has(r.id)).length;
-  return unkept ? `${unkept} not followed up; still open in Owed` : 'Every listed promise was followed up';
+  if (unkept) return `${unkept} not followed up; still open in Owed`;
+  const expired = await conn('call_commitments').whereIn('id', shown).where({ status: 'dismissed' })
+    .whereRaw("fulfillment->>'kind' = 'aged_out'").select('id');
+  return expired.length ? `${expired.length} expired after 30 days, never followed up` : 'Every listed promise was followed up';
 }
 
 async function runFollowUpSlaWatcher({ now = new Date() } = {}) {
@@ -951,7 +1018,13 @@ async function runInner({ now = new Date() } = {}) {
   const rows = await withAgreedTimes(db, listed.filter((r) => !(r.kind === 'callback' && v2Ids.has(r.call_log_id)))
     .map((r) => ({ ...r, call_ended_at: endedById.get(r.call_log_id) || null })));
   const calendar = await loadSlaCalendar(db, new Date(now.getTime() - LOOKBACK_MS), now);
+  const latest = await latestList(db);
+  const { meta, shown, stays } = standingOf(latest);
   let candidates = selectMissed(rows, { now, calendar });
+  const inWindow = new Set(candidates.map((r) => r.id));
+  const lingering = rows.filter((r) => !inWindow.has(r.id) && staysUntilReached(r, stays) && !isInternalTestCustomerId(r.customer_id));
+  // One whose time was moved ahead (a snooze, an edit) is not missed again yet.
+  candidates = [...candidates, ...lingering.map((r) => ({ ...r, sla_due_at: slaDueAt(r, calendar) })).filter((r) => r.sla_due_at && r.sla_due_at <= now)];
   // Refresh the proof for the candidate calls first — nothing stamps
   // fulfillment until someone opens the queue — and never page on a call
   // whose proof could not be checked.
@@ -989,11 +1062,6 @@ async function runInner({ now = new Date() } = {}) {
   // fails job health).
   let alerted = 0;
   let changed = 0;
-  const latest = await db('notifications').where({ recipient_type: 'admin' })
-    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${ROLLING_KEY}:%`])
-    .orderBy('created_at', 'desc').first('id', 'metadata', 'read_at', 'done_at', 'done_by', 'title', 'body', 'detail', 'link');
-  const meta = (latest && (typeof latest.metadata === 'string' ? JSON.parse(latest.metadata) : latest.metadata)) || {};
-  const shown = latest && !meta.emptied ? (meta.missed_commitment_ids || []).map(String) : [];
   // A promise held over this way still drops off when later activity
   // (booking, connected call, staff text) independently proves follow-up.
   const heldOver = liveCandidates.filter((r) => unverified.has(r.call_log_id) && shown.includes(String(r.id)));

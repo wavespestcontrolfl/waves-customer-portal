@@ -8,6 +8,13 @@
      If a step was skipped or impossible (e.g. no dev DATABASE_URL in the
      sandbox), say so explicitly — never imply it happened. -->
 
+## Design choices
+
+<!-- Screen changes only, "n/a" otherwise. At most five numbered choices nobody
+     asked for, most likely to change first, each with the other options:
+     "1. Rain starts off. Or: starts on; remembers last."
+     Customer pages wait for Adam's answer before merging (waves-design). -->
+
 ## Live records hit
 
 <!-- If this PR refuses, hides or narrows something a customer can do (sign,

@@ -12,15 +12,18 @@ import {
   Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, SearchInput, Select, TablePagination, Textarea, useConfirmDialog,
   Table, TBody, TD, TH, THead, TR, UiSurface,
 } from "../../components/ui";
+import KeptRoom from "../../components/KeptRoom";
+import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { getAdminAuthToken, getAdminUser } from "../../lib/adminAuth";
 import { etDateString } from "../../lib/timezone";
 import CredentialsPage from "./CredentialsPage";
 import FieldAiScoreboardTab from "../../components/admin/FieldAiScoreboardTab";
 import ActionSlider from "../../components/admin/ActionSlider";
-import { API, ErrorState, StatusBadge, downloadFile, fmtDay, headers, plainWords, useFetch, useRecordSender } from "./compliance/complianceShared";
+import { API, ErrorState, StatusBadge, downloadFile, fmtDay, headers, plainWords, useFetch, useKeptFetch, useRecordSender } from "./compliance/complianceShared";
 import SoloClearanceTab from "./compliance/SoloClearanceTab";
 import { CertificateList, CertificatesDialog, CourseHoursDialog } from "./compliance/CertificateRecords";
+import { requestReason } from "../../lib/requestReason";
 
 const APPLICATION_PAGE_SIZE = 25;
 const titleCaseCounty = (value) => String(value || "").split("_").filter(Boolean)
@@ -33,16 +36,16 @@ function licenseState({ licensedTechs, expiringLicenses }) {
 }
 
 function DashboardTab({ token }) {
-  const { data, loading, error, reload } = useFetch(`${API}/dashboard`, token);
-  const { data: nitrogenData, loading: nitrogenLoading, error: nitrogenError, reload: reloadNitrogen } = useFetch(`${API}/nitrogen-status`, token);
+  const { data, known, error, reload } = useKeptFetch(`${API}/dashboard`, token);
+  const { data: nitrogenData, known: nitrogenKnown, error: nitrogenError, reload: reloadNitrogen } = useKeptFetch(`${API}/nitrogen-status`, token);
   if (error) return <ErrorState onRetry={reload} className="min-h-20">Couldn't load totals and warnings: {error}</ErrorState>;
-  if (loading || !data) return <ActionFeedback className="min-h-20">Loading totals and warnings…</ActionFeedback>;
-  const blackoutActive = nitrogenData?.activeBlackoutCount > 0;
-  // A failed or pending read is unknown, never "no blackout".
+  if (!data) return <KeptRoom id="compliance|totals" waiting><ActionFeedback className="min-h-20">Loading totals and warnings…</ActionFeedback></KeptRoom>;
+  const blackoutActive = nitrogenKnown && nitrogenData?.activeBlackoutCount > 0;
+  // A failed or pending read is unknown, and so is a last copy: never "no blackout".
   const nitrogenTitle = nitrogenError ? "Nitrogen blackout status unknown"
-    : nitrogenLoading || !nitrogenData ? "Checking nitrogen blackout…"
+    : !nitrogenKnown ? "Checking nitrogen blackout…"
       : blackoutActive ? "Nitrogen blackout active" : "No active nitrogen blackout";
-  return <div className="space-y-5">
+  return <KeptRoom id="compliance|totals" waiting={false}><HoldUntilFresh held={!known}><div className="space-y-5">
     <div>
       <CompactStatSummary columns={2} items={[
         { label: "Warnings", value: data.warningCount, tone: data.warningCount > 0 ? "warn" : "neutral" },
@@ -66,7 +69,31 @@ function DashboardTab({ token }) {
         </div>)}
       </CardBody>
     </Card>
-  </div>;
+  </div></HoldUntilFresh></KeptRoom>;
+}
+
+function ApplicationRows({ token, qs, page, onPage }) {
+  const { data, known, error, reload } = useKeptFetch(`${API}/applications?${qs}`, token);
+  return <KeptRoom id="compliance|applications" waiting={!data}>{error ? <ErrorState onRetry={reload}>Couldn't load applications: {error}</ErrorState> : !data ? <PhoneListLoading>Loading applications…</PhoneListLoading> : <HoldUntilFresh noted held={!known}><div className="space-y-4">
+    <Card><CardBody className="p-0"><Table layout="records">
+      <THead><TR>{["Date", "Product", "Active ingredient", "EPA Reg #", "Rate", "Customer", "Tech", "Method"].map((heading) => <TH key={heading} scope="col">{heading}</TH>)}</TR></THead>
+      <TBody>
+        {data?.applications?.map((application) => <TR key={application.id}>
+          <TD data-label="Date" className="whitespace-nowrap u-nums">{fmtDay(application.applicationDate)}</TD>
+          <TD data-label="Product" className="font-medium text-zinc-900">{application.productName}</TD>
+          <TD data-label="Active ingredient" className="text-ink-secondary">{application.activeIngredient || "—"}</TD>
+          <TD data-label="EPA Reg #" className="text-ink-secondary u-nums">{application.epaRegNumber || "—"}</TD>
+          <TD data-label="Rate" className="u-nums">{application.applicationRate ? plainAmount(application.applicationRate, application.rateUnit) : "—"}</TD>
+          <TD data-label="Customer">{application.customerName || "—"}</TD><TD data-label="Tech">{application.techName || "—"}</TD>
+          <TD data-label="Method" className="text-ink-secondary">{plainWords(application.applicationMethod) || "—"}</TD>
+        </TR>)}
+        {!data?.applications?.length && <TR><TD colSpan={8} className="py-8 text-center text-ink-secondary">No applications found</TD></TR>}
+      </TBody>
+    </Table></CardBody></Card>
+    <TablePagination label="Applications" itemLabel="applications" page={page + 1} pageSize={APPLICATION_PAGE_SIZE}
+      total={data?.total || 0} totalPages={Math.ceil((data?.total || 0) / APPLICATION_PAGE_SIZE)}
+      onPageChange={(next) => onPage(next - 1)} />
+  </div></HoldUntilFresh>}</KeptRoom>;
 }
 
 function ApplicationLogTab({ token }) {
@@ -83,7 +110,6 @@ function ApplicationLogTab({ token }) {
     ...(productName && { productName }),
     limit: String(APPLICATION_PAGE_SIZE), offset: String(filters.page * APPLICATION_PAGE_SIZE),
   }).toString();
-  const { data, loading, error, reload } = useFetch(`${API}/applications?${qs}`, token, [qs]);
   const exportCSV = async () => {
     if (exportInFlight.current) return;
     exportInFlight.current = true;
@@ -108,27 +134,14 @@ function ApplicationLogTab({ token }) {
       <Button onClick={exportCSV} loading={exporting} className="w-full md:w-auto">Export for DACS</Button>
     </CardBody></Card>
     {exportError && <ActionFeedback error>{exportError}</ActionFeedback>}
-    {error ? <ErrorState onRetry={reload}>Couldn't load applications: {error}</ErrorState> : loading ? <ActionFeedback className="min-h-16">Loading…</ActionFeedback> : <>
-      <Card><CardBody className="p-0"><Table layout="records">
-        <THead><TR>{["Date", "Product", "Active ingredient", "EPA Reg #", "Rate", "Customer", "Tech", "Method"].map((heading) => <TH key={heading} scope="col">{heading}</TH>)}</TR></THead>
-        <TBody>
-          {data?.applications?.map((application) => <TR key={application.id}>
-            <TD data-label="Date" className="whitespace-nowrap u-nums">{fmtDay(application.applicationDate)}</TD>
-            <TD data-label="Product" className="font-medium text-zinc-900">{application.productName}</TD>
-            <TD data-label="Active ingredient" className="text-ink-secondary">{application.activeIngredient || "—"}</TD>
-            <TD data-label="EPA Reg #" className="text-ink-secondary u-nums">{application.epaRegNumber || "—"}</TD>
-            <TD data-label="Rate" className="u-nums">{application.applicationRate ? plainAmount(application.applicationRate, application.rateUnit) : "—"}</TD>
-            <TD data-label="Customer">{application.customerName || "—"}</TD><TD data-label="Tech">{application.techName || "—"}</TD>
-            <TD data-label="Method" className="text-ink-secondary">{plainWords(application.applicationMethod) || "—"}</TD>
-          </TR>)}
-          {!data?.applications?.length && <TR><TD colSpan={8} className="py-8 text-center text-ink-secondary">No applications found</TD></TR>}
-        </TBody>
-      </Table></CardBody></Card>
-      <TablePagination label="Applications" itemLabel="applications" page={filters.page + 1} pageSize={APPLICATION_PAGE_SIZE}
-        total={data?.total || 0} totalPages={Math.ceil((data?.total || 0) / APPLICATION_PAGE_SIZE)}
-        onPageChange={(page) => setFilters((current) => ({ ...current, page: page - 1 }))} />
-    </>}
+    <ApplicationRows token={token} qs={qs} page={filters.page} onPage={(page) => setFilters((current) => ({ ...current, page }))} />
   </div>;
+}
+
+// A last copy says nothing about today's blackout.
+function BlackoutBadge({ known, active }) {
+  if (!known) return <Badge>Checking</Badge>;
+  return <Badge tone={active ? "alert" : "neutral"}>{active ? "Active" : "Clear"}</Badge>;
 }
 
 function ProductLimitsTab({ token }) {
@@ -140,7 +153,7 @@ function ProductLimitsTab({ token }) {
   // Only the latest check may land: an older, slower lookup must not
   // show another customer's limits as current.
   const lookupSeq = useRef(0);
-  const { data: nitrogenData, loading: nitrogenLoading, error: nitrogenError, reload: reloadNitrogen } = useFetch(`${API}/nitrogen-status`, token);
+  const { data: nitrogenData, known: nitrogenKnown, error: nitrogenError, reload: reloadNitrogen } = useKeptFetch(`${API}/nitrogen-status`, token);
   // label: how a failure names the customer.
   const lookup = async (id, label) => {
     const seq = ++lookupSeq.current;
@@ -153,7 +166,7 @@ function ProductLimitsTab({ token }) {
         headers: headers(token),
       });
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+      if (!response.ok) throw new Error(requestReason(body.error, response.status));
       if (seq === lookupSeq.current) setResult(body);
     } catch (requestError) {
       console.error(requestError);
@@ -172,20 +185,20 @@ function ProductLimitsTab({ token }) {
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   const allLawn = nitrogenData?.customers || [];
   const lawnCustomers = allLawn.filter((customer) => words.every((word) => `${customer.customerName} ${customer.city}`.toLowerCase().includes(word)));
-  const { results, failed } = useCustomerSuggestions(search);
+  const { results, failed, paging } = useCustomerSuggestions(search);
   const others = results.filter((customer) => !allLawn.some((listed) => String(listed.customerId) === String(customer.id)));
   return <div className="space-y-6 md:scroll-mt-36" ref={topRef}>
     <SearchInput aria-label="Search customers" value={search} onChange={(event) => setSearch(event.target.value)} />
     {loading && <ActionFeedback>Checking…</ActionFeedback>}
     {lookupError && <ErrorState onRetry={lookupError.retry}>{lookupError.text}</ErrorState>}
     {result?.limits && <LimitsResult result={result} />}
-    <OtherCustomers customers={others} failed={failed} onPick={check} />
+    <OtherCustomers customers={others} failed={failed} paging={paging} onPick={check} />
     <Card>
       <CardHeader><CardTitle>Lawn customers</CardTitle></CardHeader>
       <CardBody className={lawnCustomers.length ? "p-0" : undefined}>
         {nitrogenError ? <ErrorState onRetry={reloadNitrogen}>Couldn't load nitrogen status: {nitrogenError}</ErrorState>
-          : nitrogenLoading && !nitrogenData ? <ActionFeedback>Loading lawn customers…</ActionFeedback>
-            : lawnCustomers.length ? <Table layout="records">
+          : !nitrogenData ? <ActionFeedback>Loading lawn customers…</ActionFeedback>
+            : lawnCustomers.length ? <HoldUntilFresh held={!nitrogenKnown}><Table layout="records">
           <THead><TR>{["Customer", "City", "Rules", "Lawn type", "N apps YTD", "Blackout"].map((heading) => <TH key={heading} scope="col">{heading}</TH>)}</TR></THead>
           <TBody>{lawnCustomers.map((customer) => <TR key={customer.customerId}>
             <TD><button type="button" onClick={() => check(customer.customerId, customer.customerName)} aria-label={`Check limits for ${customer.customerName}`}
@@ -195,9 +208,9 @@ function ProductLimitsTab({ token }) {
             <TD data-label="Rules" className="text-ink-secondary">{(customer.jurisdictions || []).map(titleCaseCounty).join(", ") || "—"}</TD>
             <TD data-label="Lawn type" className="text-ink-secondary">{customer.lawnType}</TD>
             <TD data-label="N apps YTD" nums>{customer.nitrogenAppsYTD}</TD>
-            <TD data-label="Blackout"><Badge tone={customer.blackoutActive ? "alert" : "neutral"}>{customer.blackoutActive ? "Active" : "Clear"}</Badge></TD>
+            <TD data-label="Blackout"><BlackoutBadge known={nitrogenKnown} active={customer.blackoutActive} /></TD>
           </TR>)}</TBody>
-        </Table> : <p className="text-ui-body text-ink-secondary">{allLawn.length ? "No lawn customers match the search" : "No lawn customers found"}</p>}
+        </Table></HoldUntilFresh> : <p className="text-ui-body text-ink-secondary">{allLawn.length ? "No lawn customers match the search" : "No lawn customers found"}</p>}
       </CardBody>
     </Card>
   </div>;
@@ -232,17 +245,30 @@ function TrainingLogDialog({ token, technician, onClose }) {
   const url = `${API}/licenses/${technician.id}/training-days`;
   const { data, loading, error, reload } = useFetch(url, token);
   const [form, setForm] = useState(emptyTrainingDay);
+  const [editing, setEditing] = useState(null);
+  const dateRef = useRef(null);
   const { send, saving, saveError, close } = useRecordSender(token, reload, onClose);
   const set = (field) => (event) => setForm((current) => ({ ...current, [field]: event.target.value }));
-  const addDay = async (event) => {
+  const startEdit = (day) => {
+    setEditing(day.id);
+    setForm({ training_date: day.trainingDate, hours: String(day.hours), category: day.category, topics: day.topics, trainer_name: day.trainerName, materials: day.materials || "" });
+    // The form sits under the list, so a long list would leave it off the screen.
+    dateRef.current?.focus();
+    dateRef.current?.form?.scrollIntoView?.({ block: "start" });
+  };
+  const stopEdit = () => { setEditing(null); setForm(emptyTrainingDay()); };
+  const saveDay = async (event) => {
     event.preventDefault();
-    const added = await send(url, { method: "POST", body: JSON.stringify({ ...form, hours: Number(form.hours), materials: form.materials || null }) }, "Couldn't add the day");
-    if (added) setForm((current) => ({ ...emptyTrainingDay(), category: current.category, trainer_name: current.trainer_name }));
+    const body = JSON.stringify({ ...form, hours: Number(form.hours), materials: form.materials || null });
+    const saved = await (editing ? send(`${url}/${editing}`, { method: "PUT", body }, "Couldn't save the day") : send(url, { method: "POST", body }, "Couldn't add the day"));
+    if (!saved) return;
+    setEditing(null);
+    setForm((current) => ({ ...emptyTrainingDay(), category: current.category, trainer_name: current.trainer_name }));
   };
   const removeDay = (day) => send(`${url}/${day.id}`, { method: "DELETE" }, "Couldn't remove the day");
   const summary = data?.summary;
   return <Dialog open onClose={close} size="lg">
-    <DialogHeader><DialogTitle>Training log</DialogTitle></DialogHeader>
+    <DialogHeader onClose={close} closeDisabled={saving}><DialogTitle>Training log</DialogTitle></DialogHeader>
     <DialogBody className="space-y-4">
       <p className="text-ui-body font-medium text-zinc-900">{technician.name}</p>
       {error ? <ErrorState onRetry={reload}>Couldn't load the training log: {error}</ErrorState>
@@ -257,13 +283,13 @@ function TrainingLogDialog({ token, technician, onClose }) {
                 <TD data-label="Category">{day.category}</TD>
                 <TD data-label="Topics" className="text-ink-secondary">{day.topics}{day.materials ? ` (materials: ${day.materials})` : ""}</TD>
                 <TD data-label="Trainer" className="text-ink-secondary">{day.trainerName}</TD>
-                <TD className="text-right"><RemoveDayButton day={day} disabled={saving} onRemove={removeDay} /></TD>
+                <TD className="whitespace-nowrap text-right"><Button variant="ghost" disabled={saving} onClick={() => startEdit(day)}>Edit</Button><RemoveDayButton day={day} disabled={saving || Boolean(editing)} onRemove={removeDay} /></TD>
               </TR>)}</TBody>
             </Table>}
           </>}
-      <form onSubmit={addDay} className="space-y-3">
+      <form onSubmit={saveDay} className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Date" required><Input type="date" value={form.training_date} onChange={set("training_date")} required /></Field>
+          <Field label="Date" required><Input ref={dateRef} type="date" value={form.training_date} onChange={set("training_date")} required /></Field>
           <Field label="Hours" required><Input type="number" step="0.25" min="0.25" max="16" value={form.hours} onChange={set("hours")} required /></Field>
           <Field label="Category" required><Select value={form.category} onChange={set("category")}>{TRAINING_CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}</Select></Field>
         </div>
@@ -273,10 +299,12 @@ function TrainingLogDialog({ token, technician, onClose }) {
           <Field label="Materials used"><Input value={form.materials} onChange={set("materials")} /></Field>
         </div>
         {saveError && <ActionFeedback error>{saveError}</ActionFeedback>}
-        <Button type="submit" loading={saving}>Add day</Button>
+        <div className="flex gap-2">
+          <Button type="submit" loading={saving}>{editing ? "Save" : "Add day"}</Button>
+          {editing && <Button variant="ghost" disabled={saving} onClick={stopEdit}>Cancel</Button>}
+        </div>
       </form>
     </DialogBody>
-    <DialogFooter><Button variant="ghost" onClick={close} disabled={saving}>Close</Button></DialogFooter>
   </Dialog>;
 }
 
@@ -320,7 +348,7 @@ function TrainingRecordDialog({ token, technician, onClose }) {
     win.print();
   };
   return <Dialog open onClose={onClose} size="lg">
-    <DialogHeader><DialogTitle>Print record</DialogTitle></DialogHeader>
+    <DialogHeader onClose={onClose}><DialogTitle>Print record</DialogTitle></DialogHeader>
     <DialogBody className="space-y-4">
       {error ? <ErrorState onRetry={reload}>Couldn't load the record: {error}</ErrorState>
         : loading || !data ? <ActionFeedback>Loading…</ActionFeedback>
@@ -334,7 +362,7 @@ function TrainingRecordDialog({ token, technician, onClose }) {
             {printError && <ActionFeedback error>{printError}</ActionFeedback>}
           </>}
     </DialogBody>
-    <DialogFooter><Button variant="ghost" onClick={onClose}>Close</Button><Button onClick={print} disabled={!data}>Print</Button></DialogFooter>
+    <DialogFooter><Button onClick={print} disabled={!data}>Print</Button></DialogFooter>
   </Dialog>;
 }
 
@@ -369,18 +397,18 @@ function PersonCard({ token, technician, onEdit, onOpen }) {
     </div>
     <ActionSlider label={`Actions for ${technician.name}`} actions={[
       { key: "edit", label: "Edit license", onClick: (event) => onEdit(event, technician) },
-      { key: "application", label: "ID application", loading: applying, onClick: downloadApplication },
-      { key: "certificates", label: "Certificates", onClick: (event) => onOpen(event, { Dialog: CertificatesDialog, technician }) },
-      { key: "courses", label: "Course hours", onClick: (event) => onOpen(event, { Dialog: CourseHoursDialog, technician }) },
-      technician.idCard && { key: "log", label: "Training log", onClick: (event) => onOpen(event, { Dialog: TrainingLogDialog, technician }) },
-      technician.idCard && { key: "record", label: "Print record", onClick: (event) => onOpen(event, { Dialog: TrainingRecordDialog, technician }) },
+      { key: "application", label: "ID application", variant: "row", loading: applying, onClick: downloadApplication },
+      { key: "certificates", label: "Certificates", variant: "row", onClick: (event) => onOpen(event, { Dialog: CertificatesDialog, technician }) },
+      { key: "courses", label: "Course hours", variant: "row", onClick: (event) => onOpen(event, { Dialog: CourseHoursDialog, technician }) },
+      technician.idCard && { key: "log", label: "Training log", variant: "row", onClick: (event) => onOpen(event, { Dialog: TrainingLogDialog, technician }) },
+      technician.idCard && { key: "record", label: "Print record", variant: "row", onClick: (event) => onOpen(event, { Dialog: TrainingRecordDialog, technician }) },
     ]} />
     {applyError && <ActionFeedback error>{applyError}</ActionFeedback>}
   </CardBody></Card>;
 }
 
 function LicensesTab({ token }) {
-  const { data, loading, error, reload } = useFetch(`${API}/licenses`, token);
+  const { data, fresh, error, reload } = useKeptFetch(`${API}/licenses`, token);
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({});
   const [saving, setSaving] = useState(false);
@@ -420,7 +448,7 @@ function LicensesTab({ token }) {
       body: JSON.stringify(form),
     });
       // A refusal carries the server's reason (a date it cannot read, a license number too long): show it, not only the status number.
-      if (!response.ok) throw new Error((await response.json().catch(() => ({})))?.error || `HTTP ${response.status}`);
+      if (!response.ok) throw new Error(requestReason((await response.json().catch(() => ({})))?.error, response.status, "PUT"));
       setEditing(null);
       reload();
     } catch (requestError) {
@@ -433,11 +461,11 @@ function LicensesTab({ token }) {
   const openRecord = (event, next) => { event.currentTarget.focus({ preventScroll: true }); setRecord(next); };
   const closeRecord = (changed) => { setRecord(null); if (changed === true) reload(); };
   if (error) return <ErrorState onRetry={reload} className="min-h-20">Couldn't load licenses: {error}</ErrorState>;
-  if (loading) return <ActionFeedback className="min-h-20">Loading…</ActionFeedback>;
+  if (!data) return <PhoneListLoading>Loading licenses…</PhoneListLoading>;
   const editingTechnician = data?.technicians?.find((technician) => technician.id === editing);
   const dateField = (label, field) => <Field label={label}><Input type="date" value={form[field] || ""} onChange={(event) => setForm((current) => ({ ...current, [field]: event.target.value }))} /></Field>;
   return <>
-    <div className="space-y-4">{data?.technicians?.map((technician) => <PersonCard key={technician.id} token={token} technician={technician} onEdit={startEdit} onOpen={openRecord} />)}</div>
+    <HoldUntilFresh held={!fresh}><div className="space-y-4">{data?.technicians?.map((technician) => <PersonCard key={technician.id} token={token} technician={technician} onEdit={startEdit} onOpen={openRecord} />)}</div></HoldUntilFresh>
     <Dialog open={editing !== null} onClose={closeEditor}>
       <DialogHeader><DialogTitle>Edit license</DialogTitle></DialogHeader>
       <form onSubmit={save} className="flex min-h-0 flex-col">

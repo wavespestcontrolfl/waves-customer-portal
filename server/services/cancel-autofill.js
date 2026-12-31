@@ -59,7 +59,7 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const errorCode = (err) => String(err?.code || err?.name || 'error').slice(0, 40);
 const dayDiff = (fromDay, toDay) => Math.round((Date.parse(`${toDay}T12:00:00Z`) - Date.parse(`${fromDay}T12:00:00Z`)) / 86400000);
-const yieldToLoop = () => new Promise((resolve) => { setImmediate(resolve); });
+const { yieldToLoop } = require('../utils/yield-to-loop');
 const minsToHHMM = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 const campaignExpiresAt = (slotDate, slotStart) => new Date(parseETDateTime(`${slotDate}T${slotStart}`).getTime() - LEAD_TIME_BEFORE_LOCK_HOURS * 3600000);
 function hhmm(value) {

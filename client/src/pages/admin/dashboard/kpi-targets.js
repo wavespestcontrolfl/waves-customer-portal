@@ -25,9 +25,9 @@ export const KPI_METRIC_LABELS = {
   lead_conversion: "Lead conversion (%)",
   response_speed_min: "Response speed (min)",
   csat_avg: "CSAT (0-10)",
-  retention_pct: "Retention (%)",
+  retention_pct: "Plan customers kept (%)",
   collection_rate: "Collection rate (%)",
-  recurring_autopay_pct: "Autopay coverage — recurring plans (%)",
+  recurring_autopay_pct: "Autopay coverage of recurring plans (%)",
   net_customers: "Net customers (month)",
   net_mrr: "Net plan revenue (month, $)",
 };

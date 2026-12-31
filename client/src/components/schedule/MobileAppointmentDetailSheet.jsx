@@ -21,6 +21,7 @@
 //                      pre-filled (defaultCustomer prop).
 // Note save          → PATCH /admin/dispatch/:id/note (new endpoint).
 
+import { X } from 'lucide-react';
 import { useAdminDialogs } from '../../hooks/useAdminDialogs';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -31,21 +32,20 @@ import { TIMEZONE, etDateString } from '../../lib/timezone';
 import CancelVisitDialog from './CancelVisitDialog';
 import NoTreatmentOption from './NoTreatmentOption';
 import VisitHoldControls, { OnHoldChip } from './VisitHoldControls';
-import ArrivalAlertHeader, { CustomerCallAction } from './ArrivalAlertHeader';
+import ArrivalAlertHeader from './ArrivalAlertHeader';
 import { ScheduleAppointmentNoteField, useSyncedAppointmentNote } from './ScheduleAppointmentNoteField';
 import { OnSiteContactSection } from './OnSiteContactRow';
 import MobileCustomerDetailSheet from './MobileCustomerDetailSheet';
 import RainOutSheet from './RainOutSheet';
 import { formatTimeWindow } from './timeWindow';
-import { Badge, buttonStyles, SearchInput } from '../ui';
+import { Badge, buttonStyles, SearchInput, SwitchRow } from '../ui';
 import { toldBadgeText } from './dayOnlyPromise';
 import EstimateProvenanceCard from './EstimateProvenanceCard';
 import BillingLaneCard from './BillingLaneCard';
 import PrepaidYearBox from './PrepaidYearBox';
 import SameDayJobs from './SameDayJobs';
+import ReserviceFor from './ReserviceFor';
 import VisitAgreementBanner from './VisitAgreementBanner';
-import ConsultationOutcomeSheet from '../ConsultationOutcomeSheet';
-import { canRecordConsultationOutcome } from '../../lib/consultationVisit';
 import { cancelPermissionsFor } from './visitActions';
 import PrepaySwitchSheet from './PrepaySwitchSheet';
 import { useCanHandleBilling } from '../../hooks/useStaffRole';
@@ -59,8 +59,14 @@ import { customerMessageHref } from './customerMessageHref';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { ScheduleAccessSection } from './ScheduleAccess';
 import EmailBouncedNote from './EmailBouncedNote';
+import NoCardMark from '../admin/NoCardMark';
+import { renderWithDidYouMean } from '../admin/DidYouMean';
+import MoreMatches from '../admin/MoreMatches';
+import useCustomerSuggestions from '../../hooks/useCustomerSuggestions';
 import { VisitAddressAsk } from './AddressAskBox';
 import { useUiDensity } from '../ui';
+import { requestReason } from '../../lib/requestReason';
+import LateProducts from './LateProducts';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -77,7 +83,7 @@ function adminFetch(path, options = {}) {
       // Keep the server's message: the cancel refusals (prepaid series,
       // terminal state) carry the operator's only recovery path.
       const json = await r.json().catch(() => ({}));
-      const err = new Error(json?.error || `HTTP ${r.status}`);
+      const err = new Error(requestReason(json?.error, r.status, options.method));
       // The consultation sheet reads a 404 as "nothing recorded yet".
       err.status = r.status;
       throw err;
@@ -141,7 +147,7 @@ function PrepaidNote({ seriesCtx, service, amount }) {
       <div className="mt-3 rounded-sm border border-hairline border-zinc-200 bg-zinc-50" style={{ padding: '10px 14px' }}>
         <div className="flex items-center justify-between gap-3">
           <div className="text-zinc-900 font-bold" style={{ fontSize: 14 }}>
-            Paid in full — visit {seriesCtx.visitNumber || '?'} of {seriesCtx.totalVisitsInSeries}
+            Paid in full, visit {seriesCtx.visitNumber || '?'} of {seriesCtx.totalVisitsInSeries}
           </div>
           <span
             className="inline-flex items-center rounded-xs font-bold"
@@ -163,7 +169,7 @@ function PrepaidNote({ seriesCtx, service, amount }) {
   return (
     <div className="text-ink-secondary text-center mt-2" style={{ fontSize: 14 }}>
       Prepaid ${amount.toFixed(2)}
-      {service.prepaidMethod ? ` via ${service.prepaidMethod.replace(/_/g, ' ')}` : ''} — no charge needed
+      {service.prepaidMethod ? ` via ${service.prepaidMethod.replace(/_/g, ' ')}` : ''}. No charge needed
     </div>
   );
 }
@@ -236,9 +242,9 @@ function VisitSheetHeader({ canEdit, onEdit, onClose, savingNote, openAfterSave 
         disabled={savingNote}
         aria-label="Close"
         className={buttonStyles({ density: 'comfortable', variant: 'ghost' })}
-        style={{ height: 44, padding: '0 18px', fontSize: 14 }}
+        style={{ height: 44, width: 44, padding: 0 }}
       >
-        Close
+        <X size={20} aria-hidden />
       </button>
       {canEdit && (
         <button
@@ -323,7 +329,7 @@ function DetailRainOutOverlay({ show, service, arrivalAlert, adminActions, commi
       }}
       onDone={(result) => {
         if (result?.movedCount > 0) committedRef.current = true;
-        const keepOpen = Boolean(result?.failedCount || result?.notTexted || result?.overlapCount);
+        const keepOpen = Boolean(result?.needsAttention);
         onRescheduled?.(service, { keepOpen });
         if (!keepOpen) {
           onDismissRainOut();
@@ -367,16 +373,15 @@ export default function MobileAppointmentDetailSheet({
   onHoldChanged,
   // The phone stop menu's Cancel row (owner 2026-12-03): open on this visit's cancel panel; a person still confirms.
   openCancelPanel,
-  // Actionable arrival-alert header + Waves press-1 call bridge + stored-group hold guard (owner 2026-12-19).
+  // Actionable arrival-alert header + stored-group hold guard (owner 2026-12-19).
   arrivalAlert = null,
-  callAction = null,
+  beforeLeaving, // "Leave now" and not en route: finishing the visit waits
   isStoredVisitGroup = false,
   notesEditable = true,
   onActiveFlowChange = null,
 }) {
   const { note, setNote, noteSavedAt, setNoteSavedAt, noteDirty: syncedNoteDirty } = useSyncedAppointmentNote(service);
   const navigate = useOptionalNavigate();
-  const [showOutcome, setShowOutcome] = useState(false);
   const [linkedJobs, setLinkedJobs] = useState(0);
   const [savingNote, setSavingNote] = useState(false);
   const [actionBusy, setActionBusy] = useState('');
@@ -413,7 +418,7 @@ export default function MobileAppointmentDetailSheet({
   // reaches the same save-aware close path as both visible close controls.
   const serviceId = service?.id;
   const { ask, dialog, inform } = useAdminDialogs(serviceId);
-  const nestedOverlayOpen = [dialog, showCustomer, showRainOut, showOutcome, showPrepaySwitch].some(Boolean);
+  const nestedOverlayOpen = [dialog, showCustomer, showRainOut, showPrepaySwitch].some(Boolean);
   const dialogRef = useModalFocus(true, nestedOverlayOpen ? null : () => { void saveAndClose(); }, !nestedOverlayOpen);
   const density = useUiDensity();
   useLockBodyScroll(true);
@@ -464,7 +469,6 @@ export default function MobileAppointmentDetailSheet({
     setConfirmingCancel(false);
     setShowCustomer(false);
     setShowRainOut(false);
-    setShowOutcome(false);
     setActionBusy('');
     rainOutCommitted.current = false;
   }, [serviceId]);
@@ -788,7 +792,7 @@ export default function MobileAppointmentDetailSheet({
 
       <div className="px-4 pt-4 mx-auto max-w-[560px] pb-[calc(140px+env(safe-area-inset-bottom,0px))]">
         <ArrivalAlertHeader arrivalAlert={arrivalAlert} wrapAction={withSavedNote} savingNote={savingNote} canMoveHere={canRainOut} onMoveHere={() => setShowRainOut(true)} />
-        <div className={canCompleteService ? 'grid grid-cols-2 gap-2' : ''}>
+        {!beforeLeaving && <div className="grid grid-flow-col auto-cols-fr gap-2">
         {canCompleteService && (
           <button
             type="button"
@@ -811,16 +815,16 @@ export default function MobileAppointmentDetailSheet({
         >
           {hasCheckoutAmount ? 'Review & checkout' : canCompleteService ? (projectBackedCompletion ? (linkedProject?.id ? 'Open project details' : 'Review project details') : 'Review visit details') : 'Visit complete'}
         </button>
-        </div>
+        </div>}
         {coveredByMembership && !isPrepaid && (
           <div className="text-ink-secondary text-center mt-2" style={{ fontSize: 14 }}>
-            Covered by WaveGuard {tierLabel(tier)} — no charge needed
+            Covered by WaveGuard {tierLabel(tier)}. No charge needed
           </div>
         )}
         {!coveredByMembership && !isPrepaid && siblingCoverage && !siblingCoverage.collectible && (
           <div className="text-ink-secondary text-center mt-2" style={{ fontSize: 14 }}>
             Covered by invoice {siblingCoveredInvoice.invoiceNumber || 'on file'}
-            {siblingCoveredInvoice.siblingServiceType ? ` on the ${siblingCoveredInvoice.siblingServiceType} visit` : ''} — no charge needed
+            {siblingCoveredInvoice.siblingServiceType ? ` on the ${siblingCoveredInvoice.siblingServiceType} visit` : ''}. No charge needed
           </div>
         )}
         {/* codex round-7 P1: a covered_sibling_invoice prediction whose
@@ -845,20 +849,10 @@ export default function MobileAppointmentDetailSheet({
         )}
         {!coveredByMembership && !isPrepaid && siblingNeedsReview && (
           <div className="text-center mt-2" style={{ fontSize: 14, color: 'var(--waves-tint-warn-ink, var(--tech-warn-text, #92400e))' }}>
-            Combined-trip invoice needs review — resolve on Customer 360 before charging
+            Combined-trip invoice needs review. Resolve on Customer 360 before charging
           </div>
         )}
         {isPrepaid && <PrepaidNote seriesCtx={seriesCtx} service={service} amount={prepaidAmt} />}
-        {canRecordConsultationOutcome(service) && (
-          <button
-            type="button"
-            onClick={() => setShowOutcome(true)}
-            className={buttonStyles({ density: 'comfortable', className: 'w-full mt-3' })}
-            style={{ padding: '14px 12px', fontSize: 15 }}
-          >
-            Consultation outcome
-          </button>
-        )}
         {isLawn && (
           <button
             type="button"
@@ -891,8 +885,8 @@ export default function MobileAppointmentDetailSheet({
               className="w-full flex items-start justify-between gap-3 py-3 border-b border-hairline border-solid border-zinc-200 text-left bg-transparent hover:bg-zinc-50 -mx-1 px-1 rounded-sm disabled:opacity-50"
             >
               <div className="flex-1 min-w-0">
-                <div className="text-zinc-900 font-bold truncate" style={{ fontSize: 16 }}>
-                  {service.customerName || 'Unknown'}
+                <div className="flex items-center gap-2 text-zinc-900 font-bold" style={{ fontSize: 16 }}>
+                  <span className="truncate">{service.customerName || 'Unknown'}</span> <NoCardMark service={service} />
                 </div>
                 <div className="text-ink-secondary truncate" style={{ fontSize: 14, marginTop: 2 }}>
                   {service.customerPhone || ''}
@@ -911,7 +905,6 @@ export default function MobileAppointmentDetailSheet({
                 onMessage?.(serviceWithNote());
               })}
             />
-            <CustomerCallAction callAction={callAction} hidden={Boolean(arrivalAlert)} />
             {(() => {
               const state = cardLinkNotice || describeCardRequestState(cardRequestInfo);
               const showSend = adminActions && !cardLinkNotice && canSendCardRequest(cardRequestInfo);
@@ -1010,14 +1003,13 @@ export default function MobileAppointmentDetailSheet({
                   <span className="u-nums text-ink-secondary" style={{ fontSize: 14 }}>−${visitInvoice.creditApplied.toFixed(2)}</span>
                 </div>
               )}
-              <div className="text-ink-secondary" style={{ fontSize: 14, marginTop: 6 }}>
-                {visitInvoiceStatusNote(visitInvoice)}
-              </div>
+              <div className="text-ink-secondary" style={{ fontSize: 14, marginTop: 6 }}>{visitInvoiceStatusNote(visitInvoice)}</div>
             </div>
           )}
-        </section>
+        </section><LateProducts service={service} />
 
         <SameDayJobs visitId={service.id} onChanged={() => onAccessChanged?.()} onLinkedJobs={setLinkedJobs} />
+        <ReserviceFor visit={service} office={adminActions} />
 
         {/* Estimate provenance — quoted vs current, plus the exact payment
             posture (annual prepay / setup fee / deposit) from the estimate.
@@ -1232,17 +1224,6 @@ export default function MobileAppointmentDetailSheet({
           onClose={() => setShowCustomer(false)} />
       )}
 
-      {showOutcome && service.id && (
-        <ConsultationOutcomeSheet
-          serviceId={service.id}
-          customerName={service.customerName}
-          request={adminFetch}
-          theme="light"
-          onClose={() => setShowOutcome(false)}
-          onSaved={() => setShowOutcome(false)}
-        />
-      )}
-
       <DetailRainOutOverlay
         show={showRainOut}
         service={service}
@@ -1265,34 +1246,11 @@ export default function MobileAppointmentDetailSheet({
 function NewCallerLinkPanel({ serviceId, onLinked }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState(null);
-  const [searchFailed, setSearchFailed] = useState(false);
+  const search = useCustomerSuggestions(query, open);
   const [picked, setPicked] = useState(null);
   const [sendConfirmation, setSendConfirmation] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-
-  useEffect(() => {
-    const term = query.trim();
-    setResults(null);
-    setSearchFailed(false);
-    if (!open || term.length < 2) return undefined;
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      adminFetch(`/admin/customers?search=${encodeURIComponent(term)}&limit=10`)
-        .then((data) => {
-          if (cancelled) return;
-          setResults(Array.isArray(data?.customers) ? data.customers : []);
-          setSearchFailed(false);
-        })
-        .catch(() => {
-          if (cancelled) return;
-          setResults(null);
-          setSearchFailed(true);
-        });
-    }, 300);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [open, query]);
 
   const nameOf = (customer) => [customer.firstName, customer.lastName].filter(Boolean).join(' ') || 'This customer';
   const link = async () => {
@@ -1336,35 +1294,32 @@ function NewCallerLinkPanel({ serviceId, onLinked }) {
             value={query}
             onChange={(e) => { setQuery(e.target.value); setPicked(null); }}
           />
-          {searchFailed && (
+          {search.failed && (
             <div className="text-alert-fg" style={{ fontSize: 14 }}>The search did not load. Type again to retry.</div>
           )}
-          {Array.isArray(results) && results.length === 0 && (
+          {search.status === 'done' && search.results.length === 0 && (
             <div className="text-ink-secondary" style={{ fontSize: 14 }}>No customer matches.</div>
           )}
-          {Array.isArray(results) && results.length > 0 && (
-            <ul className="flex flex-col" style={{ gap: 4, listStyle: 'none', margin: 0, padding: 0 }}>
-              {results.map((customer) => (
-                <li key={customer.id}>
-                  <button
-                    type="button"
-                    aria-pressed={picked?.id === customer.id}
-                    onClick={() => setPicked(customer)}
-                    className={`w-full text-left border border-hairline border-solid rounded-sm px-3 ${picked?.id === customer.id ? 'border-[var(--waves-ocean)] bg-[var(--waves-ice)]' : 'border-[var(--border-default)] bg-[var(--surface-primary)]'}`}
-                    style={{ fontSize: 14, minHeight: 44 }}
-                  >
-                    {nameOf(customer)}{customer.phone ? ` · ${customer.phone}` : ''}{customer.address ? ` · ${customer.address}` : ''}
-                  </button>
-                </li>
+          {search.results.length > 0 && (
+            <div className="flex max-h-60 flex-col overflow-y-auto" style={{ gap: 4 }}>
+              {renderWithDidYouMean(search.results, (customer) => (
+                <button
+                  key={customer.id}
+                  type="button"
+                  aria-pressed={picked?.id === customer.id}
+                  onClick={() => setPicked(customer)}
+                  className={`w-full shrink-0 text-left border border-hairline border-solid rounded-sm px-3 ${picked?.id === customer.id ? 'border-[var(--waves-ocean)] bg-[var(--waves-ice)]' : 'border-[var(--border-default)] bg-[var(--surface-primary)]'}`}
+                  style={{ fontSize: 14, minHeight: 44 }}
+                >
+                  {nameOf(customer)}{customer.phone ? ` · ${customer.phone}` : ''}{customer.address ? ` · ${customer.address}` : ''}
+                </button>
               ))}
-            </ul>
+              <MoreMatches {...search.paging} />
+            </div>
           )}
           {picked && (
             <>
-              <label className="flex items-center text-zinc-900" style={{ fontSize: 14, gap: 8, minHeight: 44 }}>
-                <input type="checkbox" checked={sendConfirmation} onChange={(e) => setSendConfirmation(e.target.checked)} style={{ width: 18, height: 18 }} />
-                Send the confirmation text
-              </label>
+              <SwitchRow label="Send the confirmation text" checked={sendConfirmation} onChange={setSendConfirmation} />
               <button
                 type="button"
                 disabled={busy}

@@ -50,6 +50,7 @@ jest.mock('../services/email-template-library', () => ({
 jest.mock('../services/review-request', () => ({ firstAskLockVisit: jest.fn(async () => null), reportTextAnchorForRecord: jest.fn(async () => null), reportTextAnchorForVisit: jest.fn(async () => null), enrollPostService: jest.fn(async () => ({ started: true })), completionReviewDelay: jest.fn(() => undefined) }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('crypto');
 
 // Private clone only: this worktree's own waves_qa_implausible_20261031 or CI's isolated waves_test.
@@ -74,7 +75,7 @@ async function seedPestVisit({ addOnKey = null, productName = null, category = '
   const { etDateString } = require('../utils/datetime-et');
   const f = { customerId: randomUUID(), techId: randomUUID(), catalogId: randomUUID(), serviceId: randomUUID(), productId: randomUUID(),
     serviceKey: `fixture_pest_${randomUUID().slice(0, 8)}` };
-  await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Implausible', phone: `+1305555${Math.floor(Math.random() * 9000 + 1000)}`,
+  await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Implausible', phone: testPhone(),
     email: `${f.customerId}@example.invalid`, property_type: 'residential', autopay_enabled: false });
   await mockPg('technicians').insert({ id: f.techId, name: 'Fixture Technician', role: 'technician', active: true });
   await mockPg('services').insert({ id: f.catalogId, name: `Fixture General Pest Control ${f.serviceKey}`, service_key: f.serviceKey, is_active: true });
@@ -212,7 +213,9 @@ postgres('technician implausible product amount', () => {
       const ledger = await mockPg('property_application_history').where({ service_record_id: record.id }).first('quantity_applied');
       expect(Number(ledger.quantity_applied)).toBe(406.001);
       const { calcProductsCost } = require('../services/job-costing');
-      expect((await calcProductsCost(mockPg, record.id, record.structured_notes)).productsCost).toBe(0);
+      // The visit's yard-sign kit is the only cost (owner 2026-12-29: it comes off every visit).
+      const kit = await mockPg('product_inventory_movements').where({ service_record_id: record.id }).whereNot({ product_id: f.productId }).sum('cost_used as cost').first();
+      expect((await calcProductsCost(mockPg, record.id, record.structured_notes)).productsCost).toBeCloseTo(Number(kit.cost), 2);
     } finally { await cleanup(f); }
   });
 

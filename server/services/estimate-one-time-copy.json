@@ -34,6 +34,66 @@
       "sub": "{Visits} targeted visits at one price — approve online and pick your first day. Licensed & insured, 100% guaranteed."
     }
   },
+  "cockroach_treatment": {
+    "outcome": "Your home back, every room and not just the kitchen. {Visits} targeted visits for German roaches and the larger native ones, 100% guaranteed.",
+    "outcomeNoGuarantee": "Your home back, every room and not just the kitchen. {Visits} targeted visits for German roaches and the larger native ones.",
+    "includes": [
+      "We find where the roaches live and match the treatment to the kind you have: German roaches in kitchens and baths, or larger native roaches coming in from outside",
+      "Crack-and-crevice treatment where roaches hide, such as cabinets, appliances and plumbing gaps",
+      "A prep email before your first visit: what to clear and how to get the most out of the treatment"
+    ],
+    "includesByVisits": {
+      "2": [
+        "Visit 2 about 14 days later: we check the activity and treat what is left"
+      ],
+      "default": []
+    },
+    "assurance": "If they come back, so do we — 100% guaranteed with the Waves Guarantee",
+    "terms": "Pay on service day. No recurring schedule, no contract.",
+    "aiTitle": "Waves AI built this treatment for cockroaches",
+    "aiBody": "Roach eggs can keep hatching after the first treatment, so one price covers both visits.",
+    "askChips": [
+      "How do you get rid of cockroaches?",
+      "How long until the roaches are gone?",
+      "What precautions should I follow for pets and children?",
+      "What should I do before the first visit?",
+      "When am I charged?"
+    ],
+    "hero": {
+      "eyebrow": "Your cockroach treatment",
+      "h1": "Hello {first}, your cockroach treatment quote is ready!",
+      "sub": "{Visits} targeted visits at one price. Approve online and pick your first day. Licensed & insured, 100% guaranteed."
+    }
+  },
+  "vehicle_cockroach_treatment": {
+    "outcome": "{Visits} visits that treat the inside of your car, truck or van for cockroaches.",
+    "includes": [
+      "We vacuum the seats, seat tracks, console, door pockets and trunk before we treat",
+      "Treatment goes into the cracks and seams where roaches hide, such as seat tracks and trunk seams",
+      "Take out food, trash, child seats, pet items and floor mats before we start",
+      "The doors stay open until the treatment dries. Please keep everyone out until then"
+    ],
+    "includesByVisits": {
+      "2": [
+        "Visit 2 about 14 days later: we check the activity and treat what is left"
+      ],
+      "default": []
+    },
+    "terms": "Pay on service day. No recurring schedule, no contract.",
+    "aiTitle": "Waves AI built this treatment for your vehicle",
+    "aiBody": "Roach eggs can keep hatching after the first treatment, so one price covers both visits.",
+    "askChips": [
+      "How do you treat a vehicle for cockroaches?",
+      "What should I do before the first visit?",
+      "What precautions should I follow for pets and children?",
+      "When am I charged?"
+    ],
+    "hero": {
+      "eyebrow": "Your vehicle cockroach treatment",
+      "h1": "Hello {first}, your vehicle cockroach treatment quote is ready!",
+      "sub": "{Visits} visits at one price. Approve online and pick your first day. Licensed & insured."
+    }
+  },
   "one_time_pest": {
     "outcome": "One thorough visit that knocks the current problem down — no plan, no commitment.",
     "includes": [
@@ -166,7 +226,7 @@
     "includes": [
       "Full home inspection — roofline, soffits, vents, utility chases, garage",
       "Sealing with materials matched to the entry point: steel mesh, mortar, sheet metal — not one-size-fits-all foam",
-      "Vent screening on dryer, attic, gable, and soffit vents",
+      "Vent screening on attic, gable, and soffit vents",
       "Photo documentation of every closure in your service report"
     ],
     "assurance": null,
@@ -184,7 +244,7 @@
       "h1": "Hello {first}, your rodent exclusion quote is ready!",
       "sub": "Every entry point sealed with the right material, priced from your home’s roofline and access points — approve online and pick a day. Licensed & insured."
     },
-    "screeningBullet": "Vent screening on dryer, attic, gable, and soffit vents",
+    "screeningBullet": "Vent screening on attic, gable, and soffit vents",
     "reentryBullet": "Includes a 1-year re-entry guarantee: if a rodent gets back in through the work we sealed, Waves reseals and traps at no extra charge.",
     "termsReentry": "Pay on service day. Renew the guarantee yearly for ${renewal}."
   },

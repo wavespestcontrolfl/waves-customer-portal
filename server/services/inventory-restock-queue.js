@@ -73,6 +73,15 @@ async function officeOrderLinks(rows) {
   });
 }
 
+// What a request says of the stock: the company's, or a technician's own truck's once there are two.
+async function requestStock(rows, { officeDetail, createdBy }) {
+  const number = (n) => (n != null ? Number(n) : null);
+  const products = rows.map((row) => ({ id: row.product_id, name: row.product_name, inventory_unit: row.inventory_unit, inventory_on_hand: row.inventory_on_hand }));
+  const own = officeDetail ? null : await require('./truck-limits').ownTruck(createdBy, products);
+  if (own) return (row) => ({ currentStock: null, liveStock: own.get(row.product_id).amount, targetStock: null });
+  return (row) => ({ currentStock: number(row.current_stock), liveStock: number(row.inventory_on_hand), targetStock: number(row.target_stock) });
+}
+
 async function listRestockRequests({ status = 'active', limit = 100, showSpend = false, officeDetail = true, requestId, productId, createdBy } = {}) {
     if (requestId && require('joi').string().guid().validate(requestId).error) throw Object.assign(new Error('Invalid restock request id'), { statusCode: 400, isOperational: true });
     if (productId && require('joi').string().guid().validate(productId).error) throw Object.assign(new Error('Invalid product id'), { statusCode: 400, isOperational: true });
@@ -112,6 +121,7 @@ async function listRestockRequests({ status = 'active', limit = 100, showSpend =
       .limit(Math.max(1, Math.min(200, Number(limit) || 100)));
     query = applyRestockQueueFilters(query, { status, hasOrders, requestId, productId, createdBy });
     const rows = await query;
+    const stockFor = await requestStock(rows, { officeDetail, createdBy });
     const linksFor = officeDetail ? await officeOrderLinks(rows) : () => NO_ORDER_LINKS;
     // Technicians see the order outcome (placed / needs review), never the
     // spend: a single-product order total IS the unit cost — owner-only,
@@ -131,10 +141,8 @@ async function listRestockRequests({ status = 'active', limit = 100, showSpend =
         boughtAt: boughtAt(row),
         closedAt: row.closed_at,
         cameIn: cameIn(row),
-        currentStock: row.current_stock != null ? Number(row.current_stock) : null,
-        liveStock: row.inventory_on_hand != null ? Number(row.inventory_on_hand) : null,
+        ...stockFor(row),
         inventoryUnit: row.inventory_unit,
-        targetStock: row.target_stock != null ? Number(row.target_stock) : null,
         vendor: officeDetail ? shownVendor(row) : null,
         // vendorSku, vendorProductUrl, and vendorSearchUrl when no product page is saved (vendor-order-links.js).
         ...linksFor(row),
@@ -213,7 +221,7 @@ function orderProducts(isAdmin) {
 function onListLabel(requests, { isAdmin, actorId }) {
   const request = requests.find((row) => row.created_by === actorId) || requests[0];
   if (!request) return null;
-  if (request.source === 'cart_order') return request.status === 'ordered' ? 'Ordered' : 'Ordering';
+  if (request.source === 'cart_order' || request.quick) return request.status === 'ordered' ? 'Ordered' : 'Ordering';
   if (request.status === 'ordered') return 'Bought';
   if (!isAdmin) return request.created_by === actorId ? 'Asked' : 'On the list';
   if (request.source !== 'tech_order_ask') return 'On the list';
@@ -227,7 +235,7 @@ function changeableRequest(requests, orderSize, { isAdmin, actorId }) {
   const { DISPATCHABLE_SOURCES } = require('./procurement/order-dispatch');
   // A technician changes only a line still in their own cart (tech-cart.js).
   const mayChange = isAdmin ? request?.source !== 'tech_cart' : request?.source === 'tech_cart' && request.created_by === actorId && !request.cart_state;
-  if (!mayChange || requests.length !== 1 || request.status !== 'open' || DISPATCHABLE_SOURCES.includes(request.source) || request.unit !== orderSize?.unit) return null;
+  if (!mayChange || requests.length !== 1 || request.status !== 'open' || request.quick || DISPATCHABLE_SOURCES.includes(request.source) || request.unit !== orderSize?.unit) return null;
   const quantity = Number(request.requested_quantity);
   const count = quantity / orderSize.amountPerUnit;
   return count >= 1 && Math.abs(count - Math.round(count)) < 0.001 ? { id: request.id, quantity, count: Math.round(count) } : null;
@@ -252,7 +260,7 @@ async function withRequests(products, viewer) {
   const [packSizes, live] = await Promise.all([
     loadVerifiedPackSizes(db, ids),
     db('product_restock_requests').whereIn('product_id', ids).whereIn('status', LIVE_RESTOCK_STATUSES).orderBy('created_at', 'asc')
-      .select('product_id', 'status', 'source', 'created_by', 'created_by_name', 'id', 'requested_quantity', 'unit', db.raw("metadata->'cart'->>'state' as cart_state")),
+      .select('product_id', 'status', 'source', 'created_by', 'created_by_name', 'id', 'requested_quantity', 'unit', db.raw("metadata->'cart'->>'state' as cart_state"), db.raw("metadata->'quick' IS NOT NULL as quick")),
   ]);
   return products.map((product) => ({
     product,
@@ -262,9 +270,16 @@ async function withRequests(products, viewer) {
   }));
 }
 
+function companyStock(product) {
+  const onHand = product.inventory_on_hand != null ? Number(product.inventory_on_hand) : null;
+  return { onHand, low: onHand != null && product.low_stock_threshold != null && onHand <= Number(product.low_stock_threshold) };
+}
+
 async function decorateOrderProducts(products, viewer) {
+  // With two trucks a technician sees their own, never the company's count or the other truck's.
+  const own = viewer.isAdmin ? null : await require('./truck-limits').ownTruck(viewer.actorId, products);
   return (await withRequests(products, viewer)).map(({ product, orderSize, requests }) => {
-    const onHand = product.inventory_on_hand != null ? Number(product.inventory_on_hand) : null;
+    const { onHand, low } = own ? { onHand: own.get(product.id).amount, low: own.get(product.id).low } : companyStock(product);
     return {
       id: product.id,
       name: product.display_name || product.name,
@@ -272,7 +287,7 @@ async function decorateOrderProducts(products, viewer) {
       inventoryUnit: product.inventory_unit || null,
       unitWeightOz: product.unit_weight_oz != null ? Number(product.unit_weight_oz) : null,
       rateUnit: productRateUnit(product),
-      low: onHand != null && product.low_stock_threshold != null && onHand <= Number(product.low_stock_threshold),
+      low,
       orderSize,
       onList: onListLabel(requests, viewer),
     };
@@ -282,12 +297,14 @@ async function decorateOrderProducts(products, viewer) {
 // The products people usually need, most bought first: bought at least twice in 120 days, or low and used on a visit
 // in the last 60. Buying history leads because the stock count can be wrong; a low product nobody uses stays out.
 async function listUsualForOrder({ isAdmin = false, actorId = null } = {}) {
-  const recent = db('product_inventory_movements').whereRaw("created_at > now() - interval '120 days'").groupBy('product_id')
+  const recent = db('product_inventory_movements as m').whereRaw("created_at > now() - interval '120 days'").groupBy('product_id')
     .select('product_id', db.raw("count(*) filter (where movement_type = 'restock') as buys"),
-      db.raw("count(*) filter (where movement_type = 'usage' and created_at > now() - interval '60 days') as uses"))
+      db.raw(`count(*) filter (where movement_type = 'usage' and created_at > now() - interval '60 days' and ${require('./inventory-operations').notUndoneSql('m')}) as uses`))
     .as('recent');
+  const own = isAdmin ? null : await require('./truck-limits').ownTruckIds(actorId);
+  const isLow = own ? 'pc.id = any(?::uuid[])' : 'pc.inventory_on_hand <= pc.low_stock_threshold';
   const products = await orderProducts(isAdmin).join(recent, 'recent.product_id', 'pc.id')
-    .whereRaw('(recent.buys >= 2 or (recent.uses > 0 and pc.inventory_on_hand <= pc.low_stock_threshold))')
+    .whereRaw(`(recent.buys >= 2 or (recent.uses > 0 and ${isLow}))`, own ? [own.low] : [])
     .orderBy('recent.buys', 'desc').orderBy('recent.uses', 'desc').orderBy('pc.name').limit(12);
   const usual = await decorateOrderProducts(products, { isAdmin, actorId });
   // The office has the list itself right above; a technician must also see that someone else already asked.
@@ -309,6 +326,7 @@ async function searchProductsForOrder({ search = '', isAdmin = false, actorId = 
 }
 
 module.exports = {
+  whereActiveRestock,
   countActiveRestockRequests,
   listRestockRequests,
   listUsualForOrder,

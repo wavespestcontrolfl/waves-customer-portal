@@ -6,6 +6,7 @@ const express = require('express');
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ error: jest.fn(), warn: jest.fn(), info: jest.fn() }));
 jest.mock('../services/notification-service', () => ({
+  safeErrorSummary: () => 'error',
   getAdminNotifications: jest.fn(async () => []),
   getAdminDoneNotifications: jest.fn(async () => []),
   isAdminOwnerOnly: jest.fn(async () => false),
@@ -40,6 +41,9 @@ jest.mock('../middleware/admin-auth', () => ({
   },
   requireAdmin: (req, res, next) => (req.techRole === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' })),
 }));
+
+const mockDecisionLines = jest.fn(async () => new Map());
+jest.mock('../services/customer-decisions', () => ({ decisionLines: (...args) => mockDecisionLines(...args) }));
 
 const NotificationService = require('../services/notification-service');
 const { runAlertButton } = require('../services/admin-alert-buttons');
@@ -153,4 +157,16 @@ describe('owner-only rows', () => {
     });
     expect(NotificationService.getAdminNotifications.mock.calls.map(([, , o]) => o.fullAccess)).toEqual([false, true]);
   });
+});
+
+test('the bell list shows an admin what the owner already decided about the customer, and still answers when that read fails', async () => {
+  const { customersForAlerts } = require('../services/admin-alert-customer');
+  const said = ['Dec 24, owner said about invoice A-1: "hold" (do not charge)'];
+  const list = () => withServer(async (base) => (await (await fetch(`${base}/admin/notifications`, { headers: { Authorization: 'Bearer office' } })).json()).notifications);
+  NotificationService.getAdminNotifications.mockResolvedValue([{ id: ID, title: 'Bill overdue', metadata: {}, created_at: '2026-12-26T12:00:00Z' }]);
+  customersForAlerts.mockResolvedValue(new Map([[ID, { id: 'c-1', name: 'Jane Doe' }]]));
+  mockDecisionLines.mockResolvedValueOnce(new Map([['c-1', said]]));
+  expect((await list())[0]).toMatchObject({ customer: { id: 'c-1' }, ownerSaid: said });
+  mockDecisionLines.mockRejectedValueOnce(new Error('down'));
+  expect((await list())[0]).not.toHaveProperty('ownerSaid');
 });

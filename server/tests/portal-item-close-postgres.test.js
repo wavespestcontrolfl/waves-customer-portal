@@ -271,160 +271,20 @@ maybeDescribe('portal item close and late re-ring (live Postgres)', () => {
     }, 60000);
   });
 
-  describe('late re-ring', () => {
-    // A weekday-independent ask at 15:00 UTC yesterday: 10:00 or 11:00 ET, so due one hour later at 16:00 UTC.
-    const base = new Date();
-    const ASK = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate() - 1, 15, 0, 0));
-    const BEFORE_DUE = mins(ASK, 50);
-    const AFTER_DUE = mins(ASK, 70);
-
-    test('the due time is one business hour on the follow-up clock', () => {
-      const { dueAtFor } = require('../services/portal-late-rering');
-      expect(dueAtFor(ASK).getTime()).toBe(mins(ASK, 60).getTime());
-    });
-
-    test('an open item rings once more after its hour with no contact: same row, unread, on top, "Still waiting", stamped; never before the hour, never twice', async () => {
+  describe('no portal item rings again after an hour: it is chased like a text (owner 2026-12-28)', () => {
+    test('a day without an answer leaves every bell as it was: open, read, in its place', async () => {
+      const asked = mins(new Date(), -26 * 60);
       const customer = await customerWith();
-      const other = await customerWith();
-      const chat = await chatBell(customer, ASK, { topic: 'complaint' });
-      const asked = await requestBell(other, await requestRow(other), ASK);
-      const addRequest = await requestRow(customer, { category: 'add_service', requested_service: 'mosquito', source: 'portal_home' });
-      const bundle = await bundleBell(customer, addRequest, ASK);
-      await db('notifications').whereIn('id', [chat.id, asked.id, bundle.id]).update({ read_at: mins(ASK, 5) });
-      await automatedText(customer, mins(ASK, 10)); // an automated text is no reply
-
-      // Never before the hour.
-      expect((await sweep(BEFORE_DUE)).lateReRung).toBeUndefined();
-      for (const b of [chat, asked, bundle]) expect((await get(b.id)).metadata.lateReRungAt).toBeUndefined();
-
-      const result = await sweep(AFTER_DUE);
-      expect(result.lateReRung).toBe(3);
-      for (const b of [chat, asked, bundle]) {
+      const bells = [await chatBell(customer, asked, { topic: 'complaint' }), await requestBell(customer, await requestRow(customer), asked),
+        await bundleBell(customer, await requestRow(customer, { category: 'add_service', requested_service: 'mosquito', source: 'portal_home' }), asked)];
+      await db('notifications').whereIn('id', bells.map((b) => b.id)).update({ read_at: mins(asked, 5) });
+      for (const minutes of [70, 12 * 60, 25 * 60]) await sweep(mins(asked, minutes));
+      for (const b of bells) {
         const row = await get(b.id);
-        expect(row.body.startsWith('Still waiting: no reply after 1 business hour')).toBe(true);
-        expect(row.body).toContain('Pat asked about adding a service');
-        expect(row.read_at).toBeNull();
-        expect(row.done_at).toBeNull();
-        expect(row.created_at.getTime()).toBeGreaterThan(AFTER_DUE.getTime());
-        expect(row.metadata).toMatchObject({ contact: true, lateReRungAt: AFTER_DUE.toISOString(), askedAt: ASK.toISOString() });
-        // The bell is the same row: its identity metadata is intact.
-        expect(row.metadata.customerId).toBe(b === asked ? other.id : customer.id);
+        expect([row.body, row.done_at, row.created_at.getTime()]).toEqual([b.body, null, b.created_at.getTime()]);
+        expect(row.read_at).toBeInstanceOf(Date);
       }
-
-      // Never a second re-ring, even much later and after someone read it.
-      const once = await get(chat.id);
-      await db('notifications').where({ id: chat.id }).update({ read_at: new Date() });
-      expect((await sweep(mins(AFTER_DUE, 120))).lateReRung).toBeUndefined();
-      const again = await get(chat.id);
-      expect([again.body, again.created_at.getTime(), JSON.stringify(again.metadata)]).toEqual([once.body, once.created_at.getTime(), JSON.stringify(once.metadata)]);
-      expect(again.read_at).toBeInstanceOf(Date);
     }, 60000);
-
-    test('a person\'s text or call after the ask stops it (even with every close gate off); a text from before the ask, a done bell, a stamped bell, an old ask and a cancellation bell are not rung', async () => {
-      const replied = await customerWith();
-      const called = await customerWith();
-      const before = await customerWith();
-      const closed = await customerWith();
-      const stamped = await customerWith();
-      const old = await customerWith();
-      const estimateSent = await customerWith();
-      const cancelled = await customerWith();
-      const rows = {};
-      for (const [key, customer] of Object.entries({ replied, called, before, closed, stamped, old, estimateSent })) {
-        rows[key] = await chatBell(customer, key === 'old' ? mins(AFTER_DUE, -30 * 60) : ASK, key === 'estimateSent' ? { topic: 'add_service' } : {});
-      }
-      const cancelRequest = await requestRow(cancelled, { category: 'cancellation' });
-      rows.cancelled = await requestBell(cancelled, cancelRequest, ASK, { doneWhen: 'cancellation_reviewed' });
-      await staffText(replied, mins(ASK, 20));
-      await insert('call_log', { direction: 'outbound', from_phone: BIZ, to_phone: called.phone, customer_id: called.id, status: 'completed', source: 'admin-click', duration_seconds: 180,
-        v2_extraction_status: 'valid', ai_extraction_enriched: JSON.stringify({ meta: { is_voicemail: 'false' } }), twilio_call_sid: sid('CAO'), created_at: mins(ASK, 20) });
-      await staffText(before, mins(ASK, -20));
-      await insert('estimates', { status: 'accepted', customer_id: estimateSent.id, estimate_data: delivered(mins(ASK, 30)) });
-      await db('notifications').where({ id: rows.closed.id }).update({ done_at: mins(ASK, 30), done_by: '1' });
-      await db('notifications').where({ id: rows.stamped.id }).update({ metadata: JSON.stringify({ ...rows.stamped.metadata, lateReRungAt: mins(ASK, 61).toISOString() }) });
-
-      await sweep(AFTER_DUE);
-      for (const key of ['replied', 'called', 'closed', 'old', 'estimateSent', 'cancelled']) expect((await get(rows[key].id)).body).not.toContain('Still waiting');
-      expect((await get(rows.before.id)).body).toContain('Still waiting');
-      expect((await get(rows.stamped.id)).body).not.toContain('Still waiting');
-    }, 60000);
-
-    test('an estimate for another service does not count as the answer to an add-service request: the late re-ring still rings; one for the asked service stops it', async () => {
-      const wrong = await customerWith();
-      const right = await customerWith();
-      const wrongRequest = await requestRow(wrong, { category: 'add_service', requested_service: 'mosquito', source: 'portal_home' });
-      const rightRequest = await requestRow(right, { category: 'add_service', requested_service: 'mosquito', source: 'portal_home' });
-      const wrongBell = await bundleBell(wrong, wrongRequest, ASK);
-      const rightBell = await bundleBell(right, rightRequest, ASK);
-      await insert('estimates', { status: 'accepted', customer_id: wrong.id, estimate_data: deliveredFor(mins(ASK, 30), 'svcPest') });
-      await insert('estimates', { status: 'accepted', customer_id: right.id, estimate_data: deliveredFor(mins(ASK, 30)) });
-      await sweep(AFTER_DUE);
-      expect((await get(wrongBell.id)).body).toContain('Still waiting');
-      expect((await get(rightBell.id)).body).not.toContain('Still waiting');
-    }, 60000);
-
-    test('the ask stays the boundary after the re-ring: a reply dated between the ask and the re-ring (it landed while the re-ring was being written) still closes the bell, and the re-ring happens once', async () => {
-      const customer = await customerWith();
-      const other = await customerWith();
-      const request = await requestRow(customer);
-      const asked = await requestBell(customer, request, ASK);
-      const chat = await chatBell(other, ASK, { topic: 'add_service' });
-      const addCustomer = await customerWith();
-      const addRequest = await requestRow(addCustomer, { category: 'add_service', requested_service: 'mosquito', source: 'portal_home' });
-      const bundle = await bundleBell(addCustomer, addRequest, ASK);
-      expect((await sweep(AFTER_DUE)).lateReRung).toBe(3);
-      const bumped = await get(asked.id);
-      expect(bumped.created_at.getTime()).toBeGreaterThan(AFTER_DUE.getTime());
-      // The replies are dated inside the window the re-ring's own check read as empty.
-      await staffText(customer, mins(ASK, 20));
-      await staffText(other, mins(ASK, 25));
-      await insert('estimates', { status: 'accepted', customer_id: addCustomer.id, estimate_data: deliveredFor(mins(ASK, 30)) });
-      const result = await sweep(mins(AFTER_DUE, 30));
-      expect(result.lateReRung).toBeUndefined();
-      expect(await state(asked)).toEqual(['relevance', 'Answered by text']);
-      expect(await state(chat)).toEqual(['relevance', 'Answered by text']);
-      expect(await state(bundle)).toEqual(['relevance', 'Estimate was sent']);
-      expect((await getRequest(request.id)).status).toBe('resolved');
-      expect((await getRequest(addRequest.id)).status).toBe('resolved');
-    }, 60000);
-
-    test('a reply AFTER the ask but before the re-ring does not block closing later; one before the ask never does (chat bell, re-ring first)', async () => {
-      const customer = await customerWith();
-      const early = await customerWith();
-      const replied = await chatBell(customer, ASK);
-      const before = await chatBell(early, ASK);
-      await sweep(AFTER_DUE);
-      await staffText(customer, mins(ASK, 40));
-      await staffText(early, mins(ASK, -40));
-      await sweep(mins(AFTER_DUE, 30));
-      expect(await state(replied)).toEqual(['relevance', 'Answered by text']);
-      expect(await state(before)).toBeNull();
-    }, 60000);
-
-    test('every overdue bell is considered even when they outnumber a page: pages keyed on created_at and id, and a bell that is not due does not hide the ones after it', async () => {
-      const { runPortalLateRering } = require('../services/portal-late-rering');
-      const rows = [];
-      // Six overdue bells with the SAME created_at (the keyset must tie-break on id) and, among them later,
-      // one fresh bell that is not due yet.
-      for (let i = 0; i < 6; i += 1) rows.push(await chatBell(await customerWith(), ASK));
-      const fresh = await chatBell(await customerWith(), mins(AFTER_DUE, -5));
-      const result = await runPortalLateRering({ now: AFTER_DUE, pageSize: 2 });
-      expect(result.rung).toBe(6);
-      for (const b of rows) expect((await get(b.id)).metadata.lateReRungAt).toBe(AFTER_DUE.toISOString());
-      expect((await get(fresh.id)).metadata.lateReRungAt).toBeUndefined();
-      // Run again: nothing is rung twice.
-      expect((await runPortalLateRering({ now: mins(AFTER_DUE, 5), pageSize: 2 })).rung).toBe(0);
-    }, 60000);
-
-    test('the sweep closes a replied item first, so a bell the close gates closed is never rung "still waiting"', async () => {
-      const customer = await customerWith();
-      const request = await requestRow(customer);
-      const b = await requestBell(customer, request, ASK);
-      await staffText(customer, mins(ASK, 20));
-      await sweep(AFTER_DUE);
-      expect(await state(b)).toEqual(['relevance', 'Answered by text']);
-      expect((await get(b.id)).body).not.toContain('Still waiting');
-    }, 30000);
   });
 
   describe('estimate re-ring', () => {
@@ -464,7 +324,6 @@ maybeDescribe('portal item close and late re-ring (live Postgres)', () => {
       expect(row.done_at).toBeNull();
       expect(row.created_at.getTime()).toBeGreaterThan(DUE.getTime());
       expect(row.metadata).toMatchObject({ contact: true, estimateReRungAt: DUE.toISOString(), askedAt: ASK.toISOString(), requestId: expect.any(String), customerId: customer.id });
-      expect(row.metadata.lateReRungAt).toBeUndefined();
       for (const other of [chat, requested]) expect((await get(other.id)).metadata.estimateReRungAt).toBeUndefined();
 
       // Never a second estimate re-ring.
@@ -508,35 +367,14 @@ maybeDescribe('portal item close and late re-ring (live Postgres)', () => {
       expect((await get(closedBell.id)).body).not.toContain(rungText);
     }, 60000);
 
-    test('a bell the first-reply pass already rang still gets the estimate re-ring once, replacing the "Still waiting" line; the first-reply pass never rings it again', async () => {
-      const { runPortalLateRering } = require('../services/portal-late-rering');
-      const customer = await customerWith();
-      const never = await customerWith();
-      const rungBell = await bundleFor(customer);
-      const neverFirstRung = await bundleFor(never);
-      expect((await runPortalLateRering({ now: mins(ASK, 70) })).rung).toBe(2);
-      // The second bell is put back as one the first-reply pass never rang (a bell the first-reply pass skipped).
-      await db('notifications').where({ id: neverFirstRung.id }).update({
-        metadata: db.raw("metadata - 'lateReRungAt' - 'askedAt'"), body: 'Pat asked about adding a service', created_at: ASK });
-      expect((await get(rungBell.id)).body.startsWith('Still waiting:')).toBe(true);
-
-      expect((await sweep(DUE)).estimateReRung).toBe(2);
-      const row = await get(rungBell.id);
-      expect(row.body.startsWith(rungText)).toBe(true);
-      expect(row.body).not.toContain('Still waiting');
+    test('a bell the retired one-hour ring led with "Still waiting" gets the estimate re-ring, replacing that line', async () => {
+      const b = await bundleFor(await customerWith());
+      await db('notifications').where({ id: b.id }).update({ body: `Still waiting: no reply after 1 business hour. ${b.body}`, created_at: mins(ASK, 70),
+        metadata: JSON.stringify({ ...b.metadata, askedAt: ASK.toISOString(), lateReRungAt: mins(ASK, 70).toISOString() }) });
+      expect((await sweep(DUE)).estimateReRung).toBe(1);
+      const row = await get(b.id);
       expect(row.body).toBe(`${rungText} Pat asked about adding a service`);
-      expect(row.metadata).toMatchObject({ lateReRungAt: mins(ASK, 70).toISOString(), estimateReRungAt: DUE.toISOString(), askedAt: ASK.toISOString() });
-
-      // Past both rings: the first-reply pass reads the bumped created_at and the stamped ask, and rings neither row.
-      const bumped = await get(neverFirstRung.id);
-      expect(bumped.created_at.getTime()).toBeGreaterThan(DUE.getTime());
-      for (const at of [DUE, mins(DUE, 60), new Date()]) {
-        expect((await runPortalLateRering({ now: at })).rung).toBe(0);
-        expect((await sweep(at)).lateReRung).toBeUndefined();
-      }
-      const final = await get(neverFirstRung.id);
-      expect(final.metadata.lateReRungAt).toBeUndefined();
-      expect(final.body.startsWith(rungText)).toBe(true);
+      expect(row.metadata).toMatchObject({ estimateReRungAt: DUE.toISOString(), askedAt: ASK.toISOString() });
     }, 60000);
 
     test('the close rules still read askedAt after the bump: an estimate dated between the ask and the re-ring closes the bell', async () => {

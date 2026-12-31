@@ -13,6 +13,7 @@ import { MemoryRouter } from "react-router-dom";
 import { ApprovalsTab } from "./staff/ApprovalsTab";
 import { DashboardTab } from "./staff/DashboardTab";
 import { TimesheetTab } from "./staff/TimesheetTab";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 
 // Wednesday 2026-10-28, 11:00 ET: this week starts Monday 2026-10-26.
 const NOW = new Date("2026-10-28T15:00:00Z");
@@ -47,6 +48,7 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
 });
 afterEach(() => {
+  _resetAdminReadCacheForTests();
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -157,6 +159,13 @@ describe("timesheet tab", () => {
     fireEvent.click(button);
     expect(screen.queryByText("Entries for Mon, Oct 26")).not.toBeInTheDocument();
     expect(button).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("says No time, not Pending, for someone with no day that week", async () => {
+    stubTimesheet({ rows: [] });
+    await mount();
+    expect(screen.getByText("No time")).toBeInTheDocument();
+    expect(screen.queryByText("Pending")).not.toBeInTheDocument();
   });
 
   it("opens a day with a stored lunch and shows its entries, with no way to set No lunch", async () => {

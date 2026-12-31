@@ -123,6 +123,7 @@ maybeDescribe('AI close of open call promises (live Postgres)', () => {
     made.visitIds.push(r.id);
     return r.id;
   };
+  const finishVisit = (id) => db('scheduled_services').where({ id }).update({ status: 'completed', completed_at: new Date(Date.now() - 60000), updated_at: new Date() });
   const addInvoice = async (w, extra = {}) => {
     const [r] = await db('invoices').insert({ customer_id: w.customerId, token: randomUUID(), invoice_number: `WPC-AI-${w.n}`,
       title: 'Annual Prepay Plan', total: 595, subtotal: 595, line_items: '[]', status: 'sent', sent_at: later(20), ...extra }).returning('id');
@@ -152,23 +153,27 @@ maybeDescribe('AI close of open call promises (live Postgres)', () => {
       expect(listed.commitments.find((c) => c.id === w.commitment.id)?.fulfillment).toMatchObject({ kind: 'ai_check', record_id: text });
     });
 
-    test('a visit booked after the call keeps a scheduling promise', async () => {
+    test('a visit booked after the call keeps a scheduling promise once it is done, and costs no model call before', async () => {
       const w = await world({ kind: 'schedule_visit', description: 'Book the follow-up visit' });
       w.commitment.description = `Book the follow-up visit ${w.n}`;
       await db('call_commitments').where({ id: w.commitment.id }).update({ description: w.commitment.description });
       const visit = await addVisit(w);
-      say(w, fulfilledBy(`visit:${visit}`, 'status confirmed'));
+      say(w, fulfilledBy(`visit:${visit}`, 'status completed'));
+      expect(await run(w)).toMatchObject({ model_calls: 0, closed: 0 });
+      await finishVisit(visit);
       expect(await run(w)).toMatchObject({ model_calls: 1, closed: 1 });
       expect((await row(w.commitment.id)).fulfillment).toMatchObject({ kind: 'ai_check', record_type: 'scheduled_service', record_id: visit });
     });
 
-    test('a visit already on the books keeps it once a person moves it after the call, never when it is only confirmed', async () => {
+    test('a visit already on the books keeps it once a person moves it after the call and it is done, never when it is only confirmed', async () => {
       const w = await world({ kind: 'schedule_visit' });
       const visit = await addVisit(w, { scheduled_date: '2026-12-01', status: 'confirmed', created_at: new Date(Date.now() - 30 * DAY), updated_at: later(20) });
       await db('job_status_history').insert({ job_id: visit, from_status: 'pending', to_status: 'confirmed', transitioned_at: later(20) });
-      say(w, fulfilledBy(`visit:${visit}`, 'status confirmed'));
+      say(w, fulfilledBy(`visit:${visit}`, 'moved after the request'));
       expect(await run(w)).toMatchObject({ model_calls: 0, closed: 0 });
       await db('reschedule_log').insert({ scheduled_service_id: visit, customer_id: w.customerId, original_date: '2026-11-20', new_date: '2026-12-01', initiated_by: 'admin', created_at: later(20) });
+      expect(await run(w)).toMatchObject({ model_calls: 0, closed: 0 });
+      await finishVisit(visit);
       expect(await run(w)).toMatchObject({ closed: 1 });
       expect((await row(w.commitment.id)).status).toBe('fulfilled');
     });
@@ -739,7 +744,7 @@ maybeDescribe('AI close of open call promises (live Postgres)', () => {
       const w = await world({ kind: 'schedule_visit' });
       const visit = await addVisit(w, { scheduled_date: '2099-01-22', created_at: new Date(Date.now() - 30 * DAY) });
       await db('reschedule_log').insert({ scheduled_service_id: visit, customer_id: w.customerId, original_date: '2099-01-15', new_date: '2099-01-22', initiated_by: 'admin', created_at: later(20) });
-      await db('scheduled_services').where({ id: visit }).update({ updated_at: later(21) });
+      await db('scheduled_services').where({ id: visit }).update({ status: 'completed', updated_at: later(21) });
       say(w, fulfilledBy(`visit:${visit}`, 'moved after the request'));
       expect(await run(w)).toMatchObject({ closed: 1 });
       await cc.refreshFulfillment(db, w.call.id);
@@ -1132,7 +1137,8 @@ maybeDescribe('AI close of open call promises (live Postgres)', () => {
       // A visit that kept a scheduling promise and was then cancelled no longer keeps it.
       const booked = await world({ kind: 'schedule_visit' });
       const visit = await addVisit(booked);
-      say(booked, fulfilledBy(`visit:${visit}`, 'status confirmed'));
+      await finishVisit(visit);
+      say(booked, fulfilledBy(`visit:${visit}`, 'status completed'));
       expect(await run(booked)).toMatchObject({ closed: 1 });
       await cc.refreshFulfillment(db, booked.call.id);
       expect((await row(booked.commitment.id)).status).toBe('fulfilled');

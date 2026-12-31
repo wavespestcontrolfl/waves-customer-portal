@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { largePalmHelpText, treeShrubFactsText, treeShrubPalmAddText } from "./treeShrubResult";
+import { largePalmHelpText, sentWithOneShrubProgram, shownTreeShrubRows, offersBothShrubPrograms, treeShrubFactsText, treeShrubPalmAddText } from "./treeShrubResult";
 
 describe("tree & shrub result facts", () => {
   const facts = (...args) => treeShrubFactsText(...args).replaceAll("\u00a0", " ");
@@ -49,5 +49,29 @@ describe("large palm help", () => {
     // Both palm rates at zero: a large palm prices like any other.
     expect(largePalmHelpText({ palm_large_factor: 2.5, palm_per_palm_annual: 0, palm_minutes_per_visit: 0 })).toBe("Canopy wider than about 15 ft.");
     expect(largePalmHelpText(null)).toBe("Canopy wider than about 15 ft.");
+  });
+});
+
+describe("offering both programs, 4 and 6 visits", () => {
+  const quote = { form: { svcTs: true }, commercial: false, editMode: null };
+
+  it("is for every new home quote, not commercial jobs", () => {
+    expect(offersBothShrubPrograms(quote)).toBe(true);
+    expect(offersBothShrubPrograms({ ...quote, form: {} })).toBe(undefined);
+    expect(offersBothShrubPrograms({ ...quote, commercial: true })).toBe(undefined);
+  });
+
+  it("leaves a quote that already went out with one program at one", () => {
+    const sent = { status: "sent", inputs: { svcTs: true }, engineRequest: { options: {} } };
+    expect(sentWithOneShrubProgram(sent)).toBe(true);
+    expect(offersBothShrubPrograms({ ...quote, editMode: { oneShrubProgram: true } })).toBe(undefined);
+    expect(sentWithOneShrubProgram({ ...sent, status: "draft" })).toBe(false);
+    expect(sentWithOneShrubProgram({ ...sent, inputs: { svcTs: false } })).toBe(false);
+    expect(sentWithOneShrubProgram({ ...sent, engineRequest: { options: { treeShrubOfferFourAndSix: true } } })).toBe(false);
+  });
+
+  it("lists 4 before 6 and marks the program staff picked", () => {
+    const rows = [{ tier: "standard", v: 6 }, { tier: "four_x", v: 4 }];
+    expect(shownTreeShrubRows(rows, "standard").map((row) => [row.v, row.chosen])).toEqual([[4, false], [6, true]]);
   });
 });

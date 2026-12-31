@@ -443,30 +443,6 @@ const routeDecisionRevisionVersions = (baseVersion) => Array.from(
 const routeDecisionFamilyVersions = (baseVersion) => [baseVersion, ...routeDecisionRevisionVersions(baseVersion)];
 const V2_DECISION_VERSIONS_WITH_REVISIONS = V2_DECISION_VERSIONS.flatMap(routeDecisionFamilyVersions);
 
-// THE join every reader uses to attach a route_feedback verdict to a
-// route_decisions row (codex #5377 r8 + r9 P1). A verdict attaches ONLY to the
-// row it points at (or, for a legacy verdict, when it carries no decision link).
-// There is deliberately NO sibling inheritance: a later pass writes the family's
-// other row (see upsertRouteDecision), and that row is a new decision nobody has
-// judged — even when its recommendation and reasons repeat the judged one, the
-// extraction behind it (name, service, address, slot, model, prompt, schema) can
-// differ, and a verdict on the old row must not vouch for it. So the inbox shows
-// it unreviewed, which is correct. One shared helper so every reader stays in
-// lockstep. Pure SQL text (no bindings) over the aliases given, so it drops into
-// a knex joinRaw. Nothing here writes: reviewed rows are never mutated.
-function routeFeedbackJoinCondition(decisionAlias = 'route_decisions', feedbackAlias = 'route_feedback') {
-  const d = decisionAlias;
-  const f = feedbackAlias;
-  return `${f}.call_log_id = ${d}.call_log_id AND (${f}.route_decision_id IS NULL OR ${f}.route_decision_id = ${d}.id)`;
-}
-// `query` already selects FROM route_decisions (alias `decisionAlias`).
-function leftJoinRouteFeedback(query, decisionAlias = 'route_decisions') {
-  return query.joinRaw(`LEFT JOIN route_feedback ON ${routeFeedbackJoinCondition(decisionAlias, 'route_feedback')}`);
-}
-function innerJoinRouteFeedback(query, decisionAlias = 'route_decisions') {
-  return query.joinRaw(`JOIN route_feedback ON ${routeFeedbackJoinCondition(decisionAlias, 'route_feedback')}`);
-}
-
 // EVERY writer of route_decisions takes the CALL row lock first, then the decision
 // rows (codex #5446 r1 + r2 P1): FOR UPDATE on the decision rows that exist now
 // cannot stop another writer INSERTING a new decision row, so the verdict writers
@@ -488,26 +464,6 @@ async function insertRouteDecisionLocked(conn, payload, { returning = null } = {
     const q = trx('route_decisions').insert(payload).onConflict().ignore();
     return returning ? q.returning(returning) : q;
   });
-}
-
-// The revision of a decision row as the database sees it: Postgres's `xmin`
-// system column (the id of the transaction that last wrote the row). It changes on
-// EVERY update of the row — a reprocess refresh, the same-run outcome update, any
-// later writer — without anyone remembering to bump a column, and needs no
-// migration. Cast to text so it survives the driver (xid is not a JS number).
-// Equality only; a frozen tuple reads as 2, which only ever errs toward a 409.
-const ROUTE_DECISION_XMIN_TEXT = 'route_decisions.xmin::text';
-const ROUTE_DECISION_REVISION_SQL = `${ROUTE_DECISION_XMIN_TEXT} AS revision`;
-
-// The decisions the auto-routed review LISTS and judges: one definition for the
-// list query (routeDecisionsListedScope, SQL) and the verdict writer's pick of the
-// current decision (isListedRouteDecision, JS), so they cannot disagree (codex
-// #5446 r2 P2).
-const LISTED_ROUTE_DECISION_MODE = 'enforce';
-const isListedRouteDecision = (row) => !!row && row.mode === LISTED_ROUTE_DECISION_MODE
-  && V2_DECISION_VERSIONS_WITH_REVISIONS.includes(row.decision_version);
-function routeDecisionsListedScope(query) {
-  return query.whereIn('decision_version', V2_DECISION_VERSIONS_WITH_REVISIONS).where('mode', LISTED_ROUTE_DECISION_MODE);
 }
 
 // Every write to an existing route_decisions row (the refresh above and the
@@ -563,47 +519,18 @@ async function withLockedRouteDecisions(conn, { callLogId, decisionId = null, mo
   return conn.transaction(async (trx) => {
     // Lock the CALL row first (codex #5446 r1 P1): FOR UPDATE on the decision rows
     // that exist now cannot stop a reprocess from INSERTING a new decision row (a
-    // new version or recording key) after this snapshot, and a displayed-decision
-    // check against a stale snapshot would pass. The fenced upsertRouteDecision
+    // new version or recording key) after this snapshot, and the
+    // verdict would attach to one that is no longer the newest. The fenced upsertRouteDecision
     // takes call_log FOR UPDATE before it touches route_decisions, so every writer
     // serializes on the call, in the same order: call_log -> route_decisions.
     await lockCallRow(trx, callLogId);
     const q = trx('route_decisions').where({ call_log_id: callLogId }).forUpdate();
     if (decisionId) q.where({ id: decisionId });
     if (mode) q.where({ mode });
-    // + the revision (xmin), read under the lock, for the displayed-revision check
-    const rows = await q.select('*', trx.raw(ROUTE_DECISION_REVISION_SQL));
+    const rows = await q.select('*');
     return fn(trx, rows);
   });
 }
-
-// Which decision does a verdict attach to? The reviewer judged a DISPLAYED
-// decision; a reprocess since the page loaded may have written a newer one, and a
-// verdict silently landing on it would judge a decision nobody looked at. Called
-// with the call's decision rows AFTER the row lock (withLockedRouteDecisions) and
-// `newestOf(rows)` (each reader's own "the current decision" pick):
-//   - no displayed id (an older client): today's behavior, the newest row;
-//   - the displayed row is not among the locked rows: { missing: true };
-//   - the displayed row is no longer the newest (or is a different decision than
-//     the one the pick names): { stale: true } — the caller answers 409 and the
-//     client reloads;
-//   - the displayed row's REVISION moved: a decision row is updated IN PLACE after
-//     it is displayed — a reprocess refresh (same id; action, reasons replaced) or
-//     the same-run outcome update (booked / skipped) — so the id alone cannot tell
-//     the reviewer's evidence from a changed one. The client sends the `revision`
-//     (xmin) it displayed and a different one under the lock is { stale: true }
-//     too. Absent (an older client): the id check alone;
-//   - otherwise the displayed row.
-function resolveDisplayedRouteDecision(rows, displayedId, newestOf, displayedRevision = null) {
-  const newest = newestOf(rows) || null;
-  if (!displayedId) return { decision: newest };
-  const shown = rows.find((r) => r.id === displayedId);
-  if (!shown) return { missing: true };
-  if (!newest || newest.id !== shown.id) return { stale: true, decision: newest };
-  if (displayedRevision && String(shown.revision) !== String(displayedRevision)) return { stale: true, decision: newest };
-  return { decision: shown };
-}
-const STALE_ROUTE_DECISION = 'STALE_ROUTE_DECISION';
 
 // Insert-or-refresh, so the INSERT stays TARGETLESS (ON CONFLICT DO NOTHING
 // names no constraint: tolerant of BOTH the legacy three-column constraint and
@@ -617,7 +544,7 @@ const STALE_ROUTE_DECISION = 'STALE_ROUTE_DECISION';
 // the revision, insert-or-refresh, WHATEVER the pass's verdict. A reviewed row
 // is never touched. So every pass has exactly one writable row that records its
 // decision and, later, its outcome; that row is a new, unreviewed decision (a
-// verdict attaches only to the row it points at: routeFeedbackJoinCondition).
+// verdict attaches only to the row it points at).
 // `fence` ({ callLogId, processingToken }) makes ALL of it conditional on this
 // pass still owning the call's processing_token: the ownership row is locked FOR
 // UPDATE and re-read in the same transaction as the writes (the processor's own
@@ -1078,8 +1005,9 @@ function buildTriageItem({
     // collects the first name; never holds the booking.
     missing_first_name: 'name_review',
     // The caller spelled their own name and the spelling differs from the name saved for
-    // them (contact-dictation names section) — advisory, card-only, never an auto-write.
-    name_spelling_differs: 'name_review',
+    // them (contact-dictation names section), or a repeat call was heard with another surname
+    // than its lead has (repeatCallLeadId) — advisory, card-only, never an auto-write.
+    name_spelling_differs: 'name_review', last_name_heard_differently: 'name_review',
     rental_or_tenant_occupied: 'customer_field_conflict',
     second_service_address: 'address_review',
     // Call-classified property roles (occupancy contradiction / primary-
@@ -1109,7 +1037,7 @@ function buildTriageItem({
     // surfaces a cross-customer time overlap, or a transcript-parsed time
     // outside 8a–5p / on a weekend, for the office to re-slot.
     booking_time_conflict: 'time_ambiguous',
-    booking_out_of_hours: 'time_ambiguous',
+    booking_out_of_hours: 'time_ambiguous', booking_long_drive: 'time_ambiguous',
     // AI extraction retry budget exhausted (call-recording-processor) — the
     // call has NO extraction, so nothing downstream (lead/customer/route
     // decision) exists; this card is the only surface it gets.
@@ -1205,12 +1133,6 @@ module.exports = {
   withLockedRouteDecisions,
   lockCallRow,
   insertRouteDecisionLocked,
-  ROUTE_DECISION_XMIN_TEXT,
-  ROUTE_DECISION_REVISION_SQL,
-  isListedRouteDecision,
-  routeDecisionsListedScope,
-  resolveDisplayedRouteDecision,
-  STALE_ROUTE_DECISION,
   SUPERSEDE_KEPT_REASON_CODES,
   onFileAddressSnapshot,
   computeAppointmentIdempotencyKey,
@@ -1220,13 +1142,11 @@ module.exports = {
   upsertRouteDecision,
   ROUTE_DECISION_REFRESH_COLUMNS,
   buildTriageItem,
+  unitAskBuilding,
   V2_DECISION_VERSION,
   V2_DECISION_VERSIONS,
   V2_DECISION_VERSIONS_WITH_REVISIONS,
   ROUTE_DECISION_MAX_REVISIONS,
   routeDecisionRevisionVersion,
   routeDecisionFamilyVersions,
-  routeFeedbackJoinCondition,
-  leftJoinRouteFeedback,
-  innerJoinRouteFeedback,
 };

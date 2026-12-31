@@ -12,7 +12,7 @@ const MODELS = require('../config/models');
 const { TYPESAFE_SYSTEMONE_API, TYPESAFE_PINNED_MODEL_RE, WORKERS_AI_ACCOUNTS_API, workersAiDecisionModel } = require('./llm/call');
 
 const { etDateString } = require('../utils/datetime-et');
-const { OPS_PLATFORMS, checkOpsPlatform, checkAllOps } = require('./token-health-ops');
+const { OPS_PLATFORMS, checkOpsPlatform, checkAllOps, workingUntil } = require('./token-health-ops');
 
 const GBP_LOCATION_KEYS = ['LWR', 'PARRISH', 'SARASOTA', 'VENICE'];
 
@@ -25,7 +25,9 @@ const RECHECK_DELAY_MS = 60 * 1000;
 // The owner's alert row for the 7 AM check (owner-alerts.js kind 'credential-check'): its ops digest key.
 const OWNER_ALERT_KEY = 'owner-alert:credential-check';
 
-const isFailure = (r) => r.status === 'expired' || r.status === 'error';
+const EXPIRING = 'expiring-soon';
+// What the owner hears about: a key that stopped working, and one about to.
+const isFailure = (r) => ['expired', 'error', EXPIRING].includes(r.status);
 const tokenAlertKey = (platform) => `token_alert:${platform}`;
 
 // Every platform checkAll() maintains. Rows outside this set are deprecated
@@ -347,9 +349,9 @@ async function checkLinkedIn() {
       return result;
     }
 
-    // Access token still valid by stored expiry → healthy. (We refresh-validate
-    // only on expiry to avoid a network call on every healthy check.)
-    const result = { platform, status: 'healthy', lastError: null, expiresAt };
+    // Access token still valid by stored expiry. (We refresh-validate only on expiry to avoid a network call on every
+    // healthy check.) With a refresh token it renews itself; without one, someone signs in again before that day.
+    const result = { platform, ...(status.hasRefreshToken ? { status: 'healthy', lastError: null, expiresAt } : workingUntil(expiresAt)) };
     await upsertResult({ ...result, tokenType: 'oauth', envVarName });
     return result;
   } catch (err) {
@@ -482,20 +484,20 @@ async function checkMetaAdToken(platform, envVarName, probe, version) {
   }
   try {
     const { res, data } = await fetchGraph(`/debug_token?input_token=${encodeURIComponent(token)}`, token, version);
-    const info = data?.data;
-    if (res.ok && info && info.is_valid) {
+    const info = data?.data || {};
+    if (res.ok && info.is_valid) {
       // expires_at is unix seconds; 0 = never (system-user tokens).
       const expiresAt = info.expires_at ? new Date(info.expires_at * 1000) : null;
       const laneErr = probe ? await probe(token) : null;
       const result = laneErr
         ? { platform, status: laneErr.status, lastError: laneErr.message, expiresAt }
-        : { platform, status: 'healthy', lastError: null, expiresAt };
+        : { platform, ...workingUntil(expiresAt) };
       await upsertResult({ ...result, tokenType: 'oauth', envVarName });
       return result;
     }
-    const errCode = data?.error?.code ?? info?.error?.code;
-    const status = (errCode === 190 || errCode === 463 || info?.is_valid === false) ? 'expired' : 'error';
-    const lastError = data?.error?.message || info?.error?.message || 'Token reported not valid';
+    const error = data?.error || info.error || {};
+    const status = ([190, 463].includes(error.code) || info.is_valid === false) ? 'expired' : 'error';
+    const lastError = error.message || 'Token reported not valid';
     const result = { platform, status, lastError, expiresAt: null };
     await upsertResult({ ...result, tokenType: 'oauth', envVarName });
     return result;
@@ -990,7 +992,7 @@ async function checkGitHub() {
     const expiresAt = expiresHeader ? new Date(expiresHeader) : null;
 
     if (res.ok) {
-      const result = { platform, status: 'healthy', lastError: null, expiresAt };
+      const result = { platform, ...workingUntil(expiresAt) };
       await upsertResult({ ...result, tokenType: 'pat', envVarName });
       return result;
     }
@@ -1032,7 +1034,7 @@ async function settleTokenAlerts(results) {
   try {
     const NotificationService = require('./notification-service');
     const episodes = require('./admin-alert-episodes');
-    const title = (f) => `${f.platform} credential ${f.status}`;
+    const title = (f) => `${f.platform} credential ${f.status.replace('-', ' ')}`;
     const body = (f) => f.lastError || 'Check token health dashboard';
     const opts = { icon: '\u{1F511}', link: '/admin/social-media' };
     if (!live) {
@@ -1170,11 +1172,17 @@ const TokenHealthService = {
       await require('./ops-digest-fall-off').retireIfClean(OWNER_ALERT_KEY);
       return { failures: 0, total: results.length };
     }
+    const soon = failures.filter((r) => r.status === EXPIRING).length;
+    const failed = failures.length - soon;
+    const why = [
+      failed && `${failed} credential${failed === 1 ? '' : 's'} failed the 7 AM check.`,
+      soon && `${soon} credential${soon === 1 ? ' expires' : 's expire'} soon.`,
+    ].filter(Boolean).join(' ');
     const msg = `Token Alert: ${failures.length} credential(s) need attention:\n` +
       failures.map(f => `- ${f.platform}: ${f.status} — ${f.lastError || 'check dashboard'}`).join('\n');
     await require('./owner-alerts').recordOwnerAlert('credential-check', {
-      action: 'renew an expired credential',
-      why: `${failures.length} credential${failures.length === 1 ? '' : 's'} failed the 7 AM check.`,
+      action: failed ? 'renew an expired credential' : 'renew a credential that expires soon',
+      why,
       subject: { type: 'check', id: 'credential-check' },
       text: msg,
       link: '/admin/settings?tab=integrations',

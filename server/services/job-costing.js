@@ -66,7 +66,7 @@ const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cos
 const { hasAuthoritativeZeroPrice } = require('./billing-lane');
 const { baseQuantityUnit, convertInventoryQuantity } = require('./inventory-units');
 const { calculateInventoryCost } = require('./inventory-cost');
-const { storedThousandths } = require('./flagged-product-lines');
+const { flaggedDeductionsOf, storedThousandths } = require('./flagged-product-lines');
 const { DEFAULT_LABOR_RATE, resolveConfiguredLaborRate } = require('./labor-rate');
 const { SERVICE_TIME_STANDARDS, isSecondStopFollowUp, sizedServiceMinutes, rodentBaitMinutes } = require('./scheduling/service-time-standards');
 const { lawnVisitMethod } = require('./scheduling/lawn-visit-method');
@@ -465,6 +465,18 @@ async function chargedMinuteColumns(db) {
   }
 }
 
+// What one matched GPS leg charges its visit. The Margins screen (real-margins.js) reads many visits at once through it.
+function driveOfLeg(leg) {
+  const minutes = leg.drive_minutes == null ? NaN : Number(leg.drive_minutes);
+  const miles = leg.drive_miles == null ? NaN : Number(leg.drive_miles);
+  const sharedBy = Math.max(1, Math.floor(Number(leg.shared_stop_count)) || 1);
+  return {
+    minutes: (Number.isFinite(minutes) && minutes >= 0 ? minutes : DEFAULT_DRIVE_MINUTES_PER_STOP) / sharedBy,
+    miles: (Number.isFinite(miles) && miles >= 0 ? miles : DEFAULT_DRIVE_MILES_PER_STOP) / sharedBy,
+    source: 'gps_leg',
+  };
+}
+
 // The drive one visit is charged (GATE_TECH_COST_RATES). None for a visit
 // that is not completed (it has driven nowhere) or that does not own the
 // stop's drive (`ownsDriveCost`, the combined-closeout owner rule the
@@ -492,14 +504,7 @@ async function loadDriveLeg(db, svc, { ownsDriveCost, marked }) {
         .first('scheduled_service_id');
       if (String(first.scheduled_service_id) !== String(svc.id)) return { ...none, source: 'group_member' };
     }
-    const minutes = leg.drive_minutes == null ? NaN : Number(leg.drive_minutes);
-    const miles = leg.drive_miles == null ? NaN : Number(leg.drive_miles);
-    const sharedBy = Math.max(1, Math.floor(Number(leg.shared_stop_count)) || 1);
-    return {
-      minutes: (Number.isFinite(minutes) && minutes >= 0 ? minutes : DEFAULT_DRIVE_MINUTES_PER_STOP) / sharedBy,
-      miles: (Number.isFinite(miles) && miles >= 0 ? miles : DEFAULT_DRIVE_MILES_PER_STOP) / sharedBy,
-      source: 'gps_leg',
-    };
+    return driveOfLeg(leg);
   } catch {
     return fallback;
   }
@@ -523,6 +528,7 @@ function isStampedZeroVisit(svc) {
 // follow-up, a consultation or a callback never takes a share. An add-on invoice on a covered visit is not
 // added: invoice.js voids a covered visit's invoice that carries extras today (invoiceHasNonBaseCharges).
 function prepaidVisitRevenue(svc, rec, serviceType, ownRevenue) {
+  if (ownRevenue.exact != null) return ownRevenue.exact;
   if (svc.followup_included === true || isAlwaysFreeServiceType(serviceType)) return null;
   if (isConsultationServiceType(serviceType) || isCallbackVisit(svc, rec)) return null;
   return positiveMoney(ownRevenue.prepayShare);
@@ -1039,6 +1045,10 @@ async function loadLinkedInvoiceTotal(db, svc, record) {
   }
 }
 
+// 'exact': only a cost changed (a product corrected after the visit), so a written revenue stands as it is, $0 included.
+const revenueSources = (db, svc, record, opts) => (opts.keepRecordedRevenue === 'exact' && record?.revenue != null
+  ? { exact: Number(record.revenue) } : loadOwnRevenueSources(db, svc, record, opts));
+
 // The visit's own revenue sources. The prepay share is always read: it wins
 // over a recorded amount, and a visit with no term returns at once. The invoice is read only when no share, no
 // recorded revenue that wins (kept, or not recomputed) and no visit price comes first.
@@ -1342,6 +1352,8 @@ async function calcMovementProductsCost(db, serviceRecordId) {
     const movementRows = await db('product_inventory_movements as pim')
       .leftJoin('products_catalog as pc', 'pim.product_id', 'pc.id')
       .where({ service_record_id: serviceRecordId, movement_type: 'usage' })
+      // A corrected product line's first movement was undone: only its replacement is a cost.
+      .whereRaw(require('./inventory-operations').notUndoneSql('pim'))
       .select(
         'pim.product_id',
         'pim.service_product_id',
@@ -1473,6 +1485,19 @@ function unmatchedLedgerRows(rows, flagged, costedMovements) {
   return candidates.filter((_, idx) => !matched[idx]);
 }
 
+/** The applications of one record that its stored `products_used` does not cost, matched one to one as the costing
+ * matches them (real-margins.js). An amount corrected after it was costed is still costed: only applications beyond a product's costed lines count. */
+function uncostedApplications(rows, structuredNotes, productsUsed) {
+  const costed = productsUsed.map((used) => ({ productId: used.product_id, serviceProductId: null, qty: Number(used.qty), baseUnit: baseQuantityUnit(used.unit) || '' }));
+  const flagged = flaggedDeductionsOf(structuredNotes);
+  const spare = (id) => rows.filter((row) => row.product_id === id && !isFlaggedLedgerRow(flagged, row)).length - costed.filter((used) => used.productId === id).length;
+  const taken = {};
+  return unmatchedLedgerRows(rows, flagged, costed).filter(({ product_id: id }) => {
+    taken[id] = (taken[id] || 0) + 1;
+    return taken[id] <= spare(id);
+  });
+}
+
 async function calcLedgerFallbackCost(db, serviceRecordId, structuredNotes, costedMovements) {
   let total = 0;
   const breakdown = [];
@@ -1480,7 +1505,7 @@ async function calcLedgerFallbackCost(db, serviceRecordId, structuredNotes, cost
     // A line the completion flagged as an implausible amount wrote no movement and no cost, so the ledger fallback skips
     // that line too, by the service product it was recorded on (owner 2026-11-26). A correction that changes the amount is
     // a new service product and is costed.
-    const flagged = (parseJsonObject(structuredNotes).inventoryDeductions || []).filter((d) => d?.status === 'not_deducted_implausible');
+    const flagged = flaggedDeductionsOf(structuredNotes);
     const rows = await db('property_application_history')
       .where({ service_record_id: serviceRecordId })
       // Retracted applications (recap corrections) carry no material cost.
@@ -1617,13 +1642,15 @@ async function resolveServiceRecord(db, svc, srCols) {
 // key order when historic structured_notes arrive as serialized text.
 function serviceRecordDriveAllocationStamp({ record, ambiguous }) {
   const canonicalRecord = ambiguous ? null : record;
-  const allocation = parseJsonObject(canonicalRecord?.structured_notes).visitDriveCostAllocation;
+  const { visitDriveCostAllocation: allocation, lateProductsSaveKeys } = parseJsonObject(canonicalRecord?.structured_notes);
   return JSON.stringify([
     ambiguous,
     canonicalRecord?.id ?? null,
     allocation?.version ?? null,
     allocation?.packetId ?? null,
     allocation?.ownerServiceId ?? null,
+    // A product corrected after the visit (visit-late-products.js): a costing that began before it read the old products.
+    lateProductsSaveKeys?.length ? lateProductsSaveKeys.at(-1) : null,
   ]);
 }
 
@@ -1760,7 +1787,7 @@ async function calculateJobCost(scheduledServiceId, db, {
   // The visit's own revenue sources (owner ruling 2026-10-31); an intentionally-free visit books $0 and reads none.
   const ownRevenue = intentionallyFree
     ? null
-    : await loadOwnRevenueSources(db, svc, record, { keepRecordedRevenue, recomputeRevenue, customer });
+    : await revenueSources(db, svc, record, { keepRecordedRevenue, recomputeRevenue, customer });
   const revenue = intentionallyFree ? 0 : deriveRevenueFromOwnSources({
     serviceRecord: record, scheduledService: svc, customer, ignoreExistingRevenue: recomputeRevenue, keepRecordedRevenue, ownRevenue,
   });
@@ -2070,6 +2097,7 @@ module.exports = {
   parseJsonObject,
   backfillServiceRecordFinancials,
   deriveRevenueFromOwnSources,
+  loadOwnRevenueSources,
   computeServiceRecordFinancials,
   JOB_COST_STANDARD,
   standardLaborMinutesFor,
@@ -2081,6 +2109,8 @@ module.exports = {
   resolveReportingDriveMinutes,
   DEFAULT_DRIVE_MINUTES_PER_STOP,
   DEFAULT_DRIVE_MILES_PER_STOP,
+  driveOfLeg,
+  uncostedApplications,
   _resetVisitGpsLegsCache: () => { visitGpsLegsTableKnown = false; visitGpsLegsMissingAt = 0; },
   _internals: {
     loadLinkedInvoiceTotal,

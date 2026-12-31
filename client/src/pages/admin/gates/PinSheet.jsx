@@ -1,9 +1,10 @@
 // admin-ui-standard: v1
 // One entrance on the map: where it is, how it opens, and whether routes may use it (owner 2026-12-19).
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { InfoSheet } from '../../../components/protocols/SheetRows';
-import { ActionFeedback, Button, Checkbox, Field, Input, Select } from '../../../components/ui';
+import { ActionFeedback, Button, Field, Input, Select, SwitchRow } from '../../../components/ui';
 import { useAdminDialogs } from '../../../hooks/useAdminDialogs';
+import useOneAtATime from '../../../hooks/useOneAtATime';
 import { adminFetch } from '../../../utils/admin-fetch';
 import PinMap from './PinMap';
 import { mapHref, reason } from './gateWords';
@@ -16,8 +17,9 @@ const deletePin = (id) => adminFetch(`/admin/community-gates/gates/${id}`, { met
 const Options = ({ of }) => Object.entries(of).map(([key, it]) => <option key={key} value={key}>{it.label || it}</option>);
 
 function PinFields({ form, onChange, badPoint }) {
-  const typed = (key) => ({ value: form[key], onChange: (event) => onChange({ [key]: event.target.value }) });
-  const ticked = (key) => ({ checked: form[key], onChange: (event) => onChange({ [key]: event.target.checked }) });
+  // A leading space never gets in, so a box of spaces is an empty one and the browser asks for it.
+  const typed = (key) => ({ value: form[key], onChange: (event) => onChange({ [key]: event.target.value.trimStart() }) });
+  const turned = (key) => ({ checked: form[key], onChange: (on) => onChange({ [key]: on }) });
   const hours = form.hours === 'other' ? { ...HOURS, other: 'Other hours' } : HOURS;
   return (
     <>
@@ -27,9 +29,9 @@ function PinFields({ form, onChange, badPoint }) {
       </Field>
       {form.accessKind !== 'resident_only' && <>
         <Field label="Status"><Select {...typed('status')}><Options of={PIN_STATES} /></Select></Field>
-        <div className="flex gap-6">
-          <Checkbox id="pin-entry" label="Entry" {...ticked('entryOk')} />
-          <Checkbox id="pin-exit" label="Exit" {...ticked('exitOk')} />
+        <div className="grid grid-cols-2 gap-6">
+          <div><SwitchRow label="Entry" {...turned('entryOk')} /></div>
+          <div><SwitchRow label="Exit" {...turned('exitOk')} /></div>
         </div>
       </>}
       <Field label="Hours"><Select {...typed('hours')}><Options of={hours} /></Select></Field>
@@ -45,9 +47,12 @@ export default function PinSheet({ hood, pin, onChanged, onDone, onClose }) {
   const [form, setForm] = useState(start);
   const [state, setState] = useState({}); // { busy, failed, badPoint }: the button that was tapped, or why it did not work
   const { ask, dialog } = useAdminDialogs();
+  const once = useOneAtATime();
+  const boxes = useRef(null);
   const point = pointOf(form.point);
   const changed = Object.keys(form).some((key) => form[key] !== start[key]);
-  const change = (some) => { setState({}); setForm((had) => ({ ...had, ...some })); };
+  // The boxes are held while a change is on its way, and so is a point picked on the map then.
+  const change = (some) => { if (state.busy) return; setState({}); setForm((had) => ({ ...had, ...some })); };
 
   const send = async (button, refused, act) => {
     setState({ busy: button });
@@ -59,24 +64,26 @@ export default function PinSheet({ hood, pin, onChanged, onDone, onClose }) {
       setState({ failed: `${refused} ${reason(error)}` });
     }
   };
-  // An answer goes alone, or with what else was changed here.
-  const save = (button, answer) => {
+  // An answer goes alone, or with what else was changed here: then the boxes are checked as Save checks them.
+  const save = (button, answer) => once(async () => {
+    if (answer && changed && !boxes.current.reportValidity()) return;
     if (changed && !point) { setState({ badPoint: true }); return; }
     const body = { ...(changed && pinBody(form)), ...answer };
-    void send(button, 'Not saved.', () => (pin ? changePin(pin.id, body) : addPin(hood.id, body)));
-  };
-  const remove = async () => {
+    await send(button, 'Not saved.', () => (pin ? changePin(pin.id, body) : addPin(hood.id, body)));
+  });
+  const remove = () => once(async () => {
     if (await ask(`Delete ${pin.label}?`, { confirmLabel: 'Delete' })) await send('Delete', 'Not deleted.', () => deletePin(pin.id));
-  };
+  });
   const leave = async () => { if (!changed || await ask('Leave without saving?', { confirmLabel: 'Leave' })) onClose(); };
 
   return (
     <InfoSheet title={pin ? pin.label : 'New entrance'} note={hood.name} swipeToClose={false} onClose={leave}>
       {dialog}
-      <form onSubmit={(event) => { event.preventDefault(); save('Save'); }}>
+      <form ref={boxes} onSubmit={(event) => { event.preventDefault(); save('Save'); }}>
         <fieldset disabled={Boolean(state.busy)} className="m-0 min-w-0 space-y-5 border-0 p-0">
           <PinMap point={point} onPick={(picked) => change({ point: pointText(picked) })} />
-          {pin && waitsForOffice(pin) && (
+          {/* The answers of an entrance that waits, until the boxes say it does not: Resident only cannot be verified. */}
+          {pin && waitsForOffice(pin) && waitsForOffice(form) && (
             <div className="grid grid-cols-3 gap-2">
               {Object.entries(ANSWERS).map(([name, answer]) => <Button key={name} className="px-2" loading={state.busy === name} onClick={() => save(name, answer)}>{name}</Button>)}
             </div>

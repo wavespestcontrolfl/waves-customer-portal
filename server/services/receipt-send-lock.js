@@ -123,4 +123,10 @@ async function withReceiptSendLock(invoiceId, run, { leaseMs = LEASE_MS } = {}) 
   }
 }
 
-module.exports = { withReceiptSendLock, _slots: slots };
+// Undo's side of the lock: true while a send holds it. Otherwise `trx` holds it to its end, so a send that starts meanwhile answers busy.
+async function receiptSendInProgress(trx, invoiceId) {
+  const { rows } = await trx.raw('SELECT pg_try_advisory_xact_lock(hashtext(?), hashtext(?)) AS free', [NAMESPACE, String(invoiceId)]);
+  return !rows[0].free;
+}
+
+module.exports = { withReceiptSendLock, receiptSendInProgress, _slots: slots };

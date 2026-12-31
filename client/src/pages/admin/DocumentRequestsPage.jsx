@@ -37,6 +37,7 @@ import {
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch as rawAdminFetch } from "../../lib/adminFetch";
 import { thirdPartyRoleLabel } from "./contractSendFields";
+import { requestReason } from "../../lib/requestReason";
 
 const STATUS_TABS = [
   { key: "open", label: "Open" },
@@ -52,7 +53,7 @@ const PAGE_SIZE = 100;
 function api(path, options = {}) {
   return rawAdminFetch(path, options).then(async (res) => {
     const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.error || body.reason || `HTTP ${res.status}`);
+    if (!res.ok) throw new Error(requestReason(body.error || body.reason, res.status, options?.method));
     return body;
   });
 }
@@ -108,7 +109,7 @@ function recipientSubtitle(request, isThirdParty, isLegacyUnverified) {
   }
   if (isLegacyUnverified) {
     const sentTo = request.recipientEmail ? ` (${request.recipientEmail})` : "";
-    return `Quarantined alternate email${sentTo} — cancel and resend`;
+    return `Quarantined alternate email${sentTo}. Cancel and resend`;
   }
   return [request.customer?.phone, request.customer?.email].filter(Boolean).join(" · ");
 }
@@ -241,28 +242,56 @@ function CountersignButton({ request, disabled, onClick }) {
   );
 }
 
+// Stays open, with the typed name, until the countersignature is recorded: a refusal shows here.
 function CountersignDialog({ request, onClose, onConfirm }) {
   const [name, setName] = useState("");
-  useEffect(() => { setName(""); }, [request]);
+  const [refusal, setRefusal] = useState("");
+  const [pending, setPending] = useState(false);
+  useEffect(() => { setName(""); setRefusal(""); }, [request]);
   const ready = name.trim().length >= 2;
+  const sign = async () => {
+    setPending(true);
+    setRefusal(await onConfirm(request, name));
+    setPending(false);
+  };
+  const close = () => { if (!pending) onClose(); };
   return (
-    <Dialog open={Boolean(request)} onClose={onClose} size="sm">
+    <Dialog open={Boolean(request)} onClose={close} size="sm">
       <DialogHeader><DialogTitle>Countersign agreement</DialogTitle></DialogHeader>
       <DialogBody>
         <p>
           Countersign {request?.title || "this agreement"} for {customerName(request)} as the certified operator on
-          record? This records your countersignature only — it does not change billing, scheduling, or activation.
+          record? This records your countersignature only. It does not change billing, scheduling, or activation.
         </p>
         <Field label="Type your full name" className="mt-3">
           <Input value={name} maxLength={180} autoComplete="name" onChange={(event) => setName(event.target.value)} />
         </Field>
+        {refusal && <ActionFeedback error className="mt-3">{refusal}</ActionFeedback>}
       </DialogBody>
       <DialogFooter>
-        <Button variant="ghost" onClick={onClose}>Not yet</Button>
-        <Button variant="primary" disabled={!ready} onClick={() => onConfirm(request, name)}>Countersign</Button>
+        <Button variant="ghost" disabled={pending} onClick={close}>Cancel</Button>
+        <Button variant="primary" loading={pending} disabled={!ready} onClick={sign}>Countersign</Button>
       </DialogFooter>
     </Dialog>
   );
+}
+
+// One action at a time on this page. The buttons go grey a render after a press, so the lock
+// itself is a ref: a second press, on this row or another, does nothing until the first is back.
+function useOneAction() {
+  const [key, setKey] = useState("");
+  const running = useRef(false);
+  const begin = (next) => {
+    if (running.current) return false;
+    running.current = true;
+    setKey(next);
+    return true;
+  };
+  const end = () => {
+    running.current = false;
+    setKey("");
+  };
+  return [key, begin, end];
 }
 
 export default function DocumentRequestsPage() {
@@ -299,7 +328,7 @@ export default function DocumentRequestsPage() {
   const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
-  const [actionKey, setActionKey] = useState("");
+  const [actionKey, beginAction, endAction] = useOneAction();
   const [latestLink, setLatestLink] = useState("");
   const listRequestRef = useRef(0);
   const listPendingRef = useRef(null);
@@ -352,9 +381,7 @@ export default function DocumentRequestsPage() {
   loadRequestsRef.current = loadRequests;
 
   const runDeliveryAction = async (request, channel, action = "send") => {
-    if (!request?.id) return;
-    const key = `${request.id}:${channel}:${action}`;
-    setActionKey(key);
+    if (!request?.id || !beginAction(`${request.id}:${channel}:${action}`)) return;
     setError("");
     setToast("");
     setLatestLink("");
@@ -372,13 +399,12 @@ export default function DocumentRequestsPage() {
     } catch (err) {
       setError(err.message || "Document delivery failed");
     } finally {
-      setActionKey("");
+      endAction();
     }
   };
 
   const reissueLink = async (request) => {
-    if (!request?.id) return;
-    setActionKey(`${request.id}:link`);
+    if (!request?.id || !beginAction(`${request.id}:link`)) return;
     setError("");
     setToast("");
     setLatestLink("");
@@ -390,14 +416,13 @@ export default function DocumentRequestsPage() {
     } catch (err) {
       setError(err.message || "Could not create signing link");
     } finally {
-      setActionKey("");
+      endAction();
     }
   };
 
   const cancelRequest = async (request) => {
-    if (!request?.id) return;
+    if (!request?.id || !beginAction(`${request.id}:cancel`)) return;
     setCancelTarget(null);
-    setActionKey(`${request.id}:cancel`);
     setError("");
     setToast("");
     try {
@@ -410,24 +435,25 @@ export default function DocumentRequestsPage() {
     } catch (err) {
       setError(err.message || "Could not cancel document request");
     } finally {
-      setActionKey("");
+      endAction();
     }
   };
 
+  // Answers why it was refused, or "" once it is recorded and the pop-up may go.
   const countersignRequest = async (request, name) => {
-    if (!request?.id || name.trim().length < 2) return;
-    setCountersignTarget(null);
-    setActionKey(`${request.id}:countersign`);
+    if (!request?.id || name.trim().length < 2 || !beginAction(`${request.id}:countersign`)) return "";
     setError("");
     setToast("");
     try {
       await api(`/admin/contracts/${request.id}/countersign`, { method: "POST", body: { name: name.trim() } });
+      setCountersignTarget(null);
       setToast("Countersigned");
       await loadRequestsRef.current();
+      return "";
     } catch (err) {
-      setError(err.message || "Could not countersign this agreement");
+      return err.message || "Could not countersign this agreement";
     } finally {
-      setActionKey("");
+      endAction();
     }
   };
 
@@ -531,7 +557,7 @@ export default function DocumentRequestsPage() {
               <TBody>
                 {requests.map((request) => {
                   const delivery = request.deliverySummary || {};
-                  const acting = actionKey.startsWith(`${request.id}:`);
+                  const acting = Boolean(actionKey);
                   return (
                     <TR key={request.id}>
                       <TD data-label="Status">

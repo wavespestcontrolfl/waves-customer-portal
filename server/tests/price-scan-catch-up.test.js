@@ -1,10 +1,11 @@
-// Catch-up decision for the weekly price scan: pure, driven by the job_health row.
+// Catch-up decision for the daily price scan: pure, driven by the job_health row.
 const {
   decidePriceScanCatchUp,
   CATCH_UP_WINDOW_MS,
   STALLED_RUNNING_MS,
   MIN_GAP_AFTER_FINISH_MS,
   MAX_CONSECUTIVE_FAILURES,
+  MAX_CUT_SHORT, MAX_KILLED,
 } = require('../services/price-scan/catch-up');
 
 const NOW = Date.parse('2026-10-26T14:20:00Z');
@@ -83,5 +84,25 @@ describe('decidePriceScanCatchUp', () => {
     const base = { last_status: 'running', last_started_at: ago(STALLED_RUNNING_MS + HOUR), consecutive_failures: 0 };
     expect(decidePriceScanCatchUp({ ...base, last_started_at: ago(CATCH_UP_WINDOW_MS + MIN) }, NOW).run).toBe(false);
     expect(decidePriceScanCatchUp({ ...base, consecutive_failures: 4 }, NOW).run).toBe(false);
+  });
+});
+
+describe('a run a release cut short', () => {
+  const cutShort = (count, over = {}) => failedRow({ consecutive_failures: count, last_error: 'price scan interrupted: 25 products evaluated, got SIGTERM', ...over });
+  test('carries on many times, but not for ever', () => {
+    expect(decidePriceScanCatchUp(cutShort(MAX_CUT_SHORT), NOW).run).toBe(true);
+    expect(decidePriceScanCatchUp(cutShort(MAX_CUT_SHORT + 1), NOW)).toEqual({ run: false, reason: 'attempts_exhausted' });
+  });
+  const killed = (times, over = {}) => failedRow({ last_status: 'deploy_interrupted', last_error: `process exited mid-run (advisory lock not held at boot) [interrupts=${times}]`, ...over });
+  test('one the server stop killed outright carries on too, up to its own limit', () => {
+    expect(decidePriceScanCatchUp(killed(4), NOW)).toEqual({ run: true, reason: 'deploy_interrupted' });
+    expect(decidePriceScanCatchUp(killed(MAX_KILLED), NOW).run).toBe(true);
+    expect(decidePriceScanCatchUp(killed(MAX_KILLED + 1), NOW)).toEqual({ run: false, reason: 'attempts_exhausted' });
+  });
+  test('several clean cut-offs and then a hard one do not end the reruns', () => {
+    expect(decidePriceScanCatchUp(killed(2, { consecutive_failures: 6 }), NOW).run).toBe(true);
+  });
+  test('any other failure still stops after three', () => {
+    expect(decidePriceScanCatchUp(cutShort(4, { last_error: 'price scan degraded: 25 products evaluated' }), NOW).run).toBe(false);
   });
 });

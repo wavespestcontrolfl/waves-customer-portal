@@ -74,7 +74,7 @@ it('shows the DR-15 lines with their values, the due date, the Late badge and th
   expect(screen.getByText('Late')).toBeInTheDocument();
   expect(screen.queryByText('In progress')).toBeNull();
   expect(screen.getByText('Two invoices have no tax rate.')).toBeInTheDocument();
-  expect(screen.getByText(/File on the Florida Department of Revenue site and copy these numbers across\./)).toBeInTheDocument();
+  expect(screen.getByText(/On the Florida site, enter the "less" lines as positive amounts\./)).toBeInTheDocument();
 });
 
 it('shows refunded tax on line 6 as a positive amount', async () => {
@@ -152,13 +152,13 @@ it('a skipped row hides Mark filed and filing instructions', async () => {
   render(<SalesTaxTab />);
   await screen.findByTestId('filing-skipped');
   expect(screen.queryByRole('button', { name: 'Mark filed' })).toBeNull();
-  expect(screen.queryByText(/File on the Florida Department of Revenue site/)).toBeNull();
+  expect(screen.queryByText(/On the Florida site/)).toBeNull();
 });
 
 it('a period with no filing row says it cannot be marked filed', async () => {
   sheet = { ...sheet, filing: null };
   render(<SalesTaxTab />);
-  await screen.findByText('No filing calendar row for this period, so it cannot be marked filed here.');
+  await screen.findByText('This period is not in Filings, so it cannot be marked filed here.');
   expect(screen.queryByRole('button', { name: 'Mark filed' })).toBeNull();
 });
 

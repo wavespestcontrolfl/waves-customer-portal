@@ -1,0 +1,408 @@
+/**
+ * What every service really makes, from its costed visits (Pricing > Margins). Read-only.
+ *
+ * Every visit is in job_costs. What it billed, its products and its other costs are read as job-costing.js stored them.
+ * Its time is priced again here, because the ledger holds two bases: before the first technician cost card a visit was
+ * costed at the loaded labor rate, since then at the card. Both columns start from the same minutes:
+ *   on the job   charged_on_job_minutes, else the stored labor cost over the loaded rate it was costed at
+ *   drive        the visit's matched GPS leg, else the per-stop defaults (job-costing driveOfLeg); none when the visit was
+ *                charged no drive, because another visit at that stop carried it
+ *   Yours        today's technician and vehicle cost cards (tech-cost-rates.js)
+ *   Buyer        what a hired technician costs: the all-in pricing rate (global_labor_rate), van included
+ *
+ * `measuredPct` is the share of a column's cost with a record behind it: a drive on GPS, a product logged, a bill, a job timed by the clock.
+ * The rest is an estimate: the owner's standard minutes or the booked length, a drive with no GPS, a default bait amount.
+ *
+ * Money is in whole cents per visit, so every service adds up to the ledger. `reconciled` says that it does.
+ * The plan beside it is planned-costs.js. Office bills are a line of their own (monthly-financial-snapshot.js), never inside a service.
+ */
+const { createHash } = require('node:crypto');
+const { addETDays, etMonthStart, etDateString } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
+const { currentServiceName, legacyCatalogName } = require('../config/service-name-aliases');
+const { whereNotInternalTestCustomer } = require('./internal-test-customers');
+const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
+const { NON_PERFORMED_VISIT_OUTCOMES } = require('./visit-outcomes');
+const { resolveConfiguredLaborRate } = require('./labor-rate');
+const { eligibleVendorPricing } = require('./vendor-pricing-eligibility');
+const { loadVisitRates } = require('./tech-cost-rates');
+const { monthWindow, officeLedgerCost } = require('./monthly-financial-snapshot');
+const jobCosting = require('./job-costing');
+const { LISTED_SERVICES, PLANNED_DRIVE_MINUTES, lawnPlans, listedPlans, productsBesidePlan } = require('./planned-costs');
+const featureGates = require('../config/feature-gates');
+
+const PERIODS = [3, 12]; // months, the running one included
+// First match wins, so a specialty is found before the plain word it contains.
+const SERVICES = [
+  ['cockroach', 'Cockroach', /roach/i],
+  ['mosquito', 'Mosquito', /mosquito/i],
+  ['termite', 'Termite and WDO', /termit|termidor|bora[- ]?care|\bwdo\b|pre[- ]?slab/i],
+  ['rodent', 'Rodent', /^(?!pest (?:&|and) ).*(?:rodent|exclusion)/i],
+  ['stinging', 'Bee and wasp', /\b(?:bee|wasp|hornet|stinging)\b/i],
+  ['flea', 'Flea and tick', /\b(?:flea|tick)\b/i],
+  ['bed_bug', 'Bed bug', /bed ?bug/i],
+  ['tree_shrub', 'Tree and shrub', /shrub|\bpalm\b/i],
+  ['lawn', 'Lawn', /lawn|turf/i],
+  ['pest', 'Pest', /pest/i],
+  ['other', 'Other', /./],
+];
+const FREE = ['returns', 'assessments'];
+const serviceName = (key) => SERVICES.find(([own]) => own === key)?.[1] || (key === 'returns' ? 'Free return visits' : 'Free assessments');
+const NO_PRODUCTS_EXPECTED = /inspection|assessment|appointment|estimate|trap.*(check|follow[- ]?up)|additional.*trap/i;
+// In SQL: a visit closed as no treatment, or as done without a product. Its products are $0 because nothing was applied.
+const UNTREATED = `(COALESCE(sr.structured_notes->>'noPesticideApplied', '') = 'true' OR COALESCE(sr.structured_notes->>'visitOutcome', '') IN (${NON_PERFORMED_VISIT_OUTCOMES.map((outcome) => `'${outcome}'`).join(', ')}))`;
+
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const NO_DRIVE = { minutes: 0, miles: 0 };
+
+const num = (value) => Number(value) || 0;
+const toCents = (dollars) => Math.round(num(dollars) * 100);
+const sum = (list, valueOf) => list.reduce((total, item) => total + valueOf(item), 0);
+
+/** The row a visit belongs to. A free return and a free look are numbers of their own; a follow-up or a trap check sold with a job stays with it. */
+function serviceKeyOf(visit) {
+  const type = String(visit.service_type || '');
+  if (toCents(visit.revenue) === 0 && !visit.followup_included && !/\btrap/i.test(type)) {
+    if (isConsultationServiceType(type) || /appointment|estimate/i.test(type)) return 'assessments';
+    if (visit.is_callback || isAlwaysFreeServiceType(type)) return 'returns';
+  }
+  // A name that says nothing ("Trap-Only Retainer") is placed by the catalog service it was booked as.
+  const booked = `${visit.service_key_snapshot || ''} ${visit.service_category_snapshot || ''}`.replace(/_/g, ' ');
+  return [type, booked].map((text) => SERVICES.find(([, , pattern]) => pattern.test(text))?.[0]).find((key) => key && key !== 'other') || 'other';
+}
+
+// A visit or a record known not to be finished is out, as on the dashboard. A visit with no record of its own stays in.
+const finished = (db) => db('job_costs as jc')
+  .leftJoin('scheduled_services as ss', 'ss.id', 'jc.scheduled_service_id')
+  .leftJoin('service_records as sr', 'sr.id', 'jc.service_record_id')
+  .whereRaw("COALESCE(ss.status, 'completed') = 'completed' AND COALESCE(sr.status, 'completed') = 'completed'")
+  .modify(whereNotInternalTestCustomer, 'jc.customer_id');
+
+const ledger = (db, from, to) => finished(db).whereBetween('jc.service_date', [from, to]);
+
+const visitRows = (db, from, to) => ledger(db, from, to)
+  .select('jc.id', 'jc.customer_id', 'jc.scheduled_service_id', 'jc.technician_id', 'jc.service_date', 'jc.service_type', 'jc.revenue', 'jc.labor_cost', 'jc.drive_cost',
+    'jc.products_cost', 'jc.total_cost', 'jc.products_used', 'jc.charged_on_job_minutes', 'jc.charged_drive_minutes', 'ss.followup_included', 'ss.estimated_duration_minutes', 'ss.time_on_site_adjusted_minutes', 'ss.service_time_minutes', 'ss.service_key_snapshot', 'ss.service_category_snapshot', 'ss.recurring_pattern', 'jc.service_record_id', 'sr.structured_notes',
+    db.raw('(COALESCE(ss.is_callback, false) OR COALESCE(sr.is_callback, false)) AS is_callback'), db.raw(`${UNTREATED} AS untreated`));
+
+/** Finished visits that are on no service here: no cost row, or one this screen cannot count. A visit closed by hand skips the step that writes it. */
+function visitsLeftOut(db, from, to) {
+  const visitOf = 'COALESCE(jc.scheduled_service_id, sr.scheduled_service_id)';
+  // Costs dated up to the day after count: today's, on a morning run.
+  const costed = ledger(db, from, etDateString(addETDays(new Date(`${to}T17:00:00Z`), 1))).whereRaw(`${visitOf} IS NOT NULL`).select(db.raw(visitOf));
+  return db('scheduled_services as ss').where('ss.status', 'completed').whereBetween('ss.scheduled_date', [from, to])
+    .whereNotIn('ss.id', costed).modify(whereNotInternalTestCustomer, 'ss.customer_id');
+}
+
+/** The loaded labor rate a visit of a given day was costed at, read once per rate change. */
+async function loadedRates(db) {
+  const days = (await db('company_financials').distinct('effective_date').orderBy('effective_date')).map((row) => dateOnlyString(row.effective_date));
+  const rates = await Promise.all((days.length ? days : [null]).map(async (day) => ({ day, rate: (await jobCosting.getFinancials(db, day)).laborRate })));
+  return (day) => (rates.filter((step) => step.day && step.day <= day).at(-1) || rates[0]).rate;
+}
+
+const droveTo = (visit) => num(visit.charged_drive_minutes ?? visit.drive_cost) > 0;
+
+/** The matched GPS leg of each visit that was charged a drive. Charged visits that share one leg have it on the first of them. */
+async function drivesByVisit(db, rows) {
+  const ids = rows.filter((row) => row.scheduled_service_id && droveTo(row)).map((row) => row.scheduled_service_id);
+  const legs = await db('visit_gps_legs').where({ status: 'matched' }).whereIn('scheduled_service_id', ids).orderBy('scheduled_service_id')
+    .select('scheduled_service_id', 'leg_group_key', 'technician_id', 'service_date', 'drive_minutes', 'drive_miles', 'shared_stop_count');
+  const taken = new Set();
+  return new Map(legs.map((leg) => {
+    const trip = [leg.leg_group_key, leg.technician_id, dateOnlyString(leg.service_date)].join();
+    const first = !taken.has(trip);
+    taken.add(trip);
+    // What the leg does not hold, driveOfLeg fills with a default.
+    return [leg.scheduled_service_id, first ? { ...jobCosting.driveOfLeg(leg), timed: leg.drive_minutes != null, metered: leg.drive_miles != null } : NO_DRIVE];
+  }));
+}
+
+/** Products applied on a visit that its costing could not price, by service record. They cost $0 in the ledger and are not in its list. */
+async function uncostedByRecord(db, rows) {
+  const records = rows.filter((row) => row.service_record_id);
+  const applied = await db('property_application_history').whereIn('service_record_id', records.map((row) => row.service_record_id)).whereNull('retracted_at')
+    .select('service_record_id', 'product_id', 'service_product_id', 'quantity_applied', 'quantity_unit');
+  const byRecord = new Map(records.map((row) => [row.service_record_id, []]));
+  for (const use of applied) byRecord.get(use.service_record_id).push(use);
+  return new Map(records.map((row) => [row.service_record_id, jobCosting.uncostedApplications(byRecord.get(row.service_record_id), row.structured_notes, row.products_used)
+    .map((use) => ({ product_id: use.product_id, qty: use.quantity_applied, unit: use.quantity_unit, line: 0 }))]));
+}
+
+/** Today's cost card of every technician in the visits, or the owner's card for one who has none. No cards, so no Yours column, while job costing has them switched off. */
+async function cardsByTechnician(db, technicianIds, today) {
+  if (!featureGates.techCostRatesLive()) return new Map();
+  const { resolveOwnerTechnician } = require('./ops-buyer-metrics');
+  const owner = await resolveOwnerTechnician(db);
+  const fallback = owner.id ? await loadVisitRates(db, owner.id, today) : null;
+  const cards = new Map();
+  for (const id of technicianIds) cards.set(id, (id && await loadVisitRates(db, id, today)) || fallback);
+  return cards;
+}
+
+const DEFAULT_DRIVE = { minutes: jobCosting.DEFAULT_DRIVE_MINUTES_PER_STOP, miles: jobCosting.DEFAULT_DRIVE_MILES_PER_STOP };
+
+/** A visit's time at a cost card. Pay and the vehicle are each rounded once, as job costing rounds them, then shared out. `timed`: the job was, by the clock. */
+function cardCents(card, onJob, drive, timed) {
+  const hours = (onJob + drive.minutes) / 60;
+  const labor = Math.round((onJob / 60) * card.laborPerWorkedHourCents);
+  const van = Math.round(hours * card.vehicle.fixedPerWorkedHourCents);
+  const pay = Math.round(hours * card.laborPerWorkedHourCents);
+  const vehicle = Math.round((drive.miles * card.vehicle.perMileTenThousandths) / 100 + hours * card.vehicle.fixedPerWorkedHourCents);
+  const vanOnJob = hours > 0 ? Math.round((van * onJob) / 60 / hours) : 0;
+  const measured = (timed ? labor + vanOnJob : 0) + (drive.timed ? pay - labor + van - vanOnJob : 0) + (drive.metered ? vehicle - van : 0);
+  return { labor, drive: pay - labor + vehicle - van, van, measured };
+}
+
+/** Whether a visit's minutes on the job were recorded: corrected by the office, which outranks every standard, or timed by the clock. */
+function hasRecordedTime(visit, onJob) {
+  if (num(visit.time_on_site_adjusted_minutes) > 0 || (visit.structured_notes?.timeOnSiteAdjusted === true && num(visit.service_time_minutes) > 0)) return true;
+  // Minutes equal to the booked length are the booked length: job costing falls back to it when nothing timed the job.
+  return jobCosting.standardLaborMinutesFor(visit) == null && Math.round(onJob) !== num(visit.estimated_duration_minutes);
+}
+
+/** One visit's minutes, and its time in cents on both bases. */
+function timeOf(visit, { rateOn, drives, cards, buyerRate }) {
+  // A cost row typed in by hand has no visit and no minutes to price again, so both columns keep the costs typed.
+  if (!visit.scheduled_service_id) {
+    const [labor, drive] = [toCents(visit.labor_cost), toCents(visit.drive_cost)];
+    const typed = { labor, drive, van: 0, measured: labor + drive };
+    return { onJob: 0, drive: 0, drove: false, tracked: false, yours: typed, buyer: typed };
+  }
+  const onJob = visit.charged_on_job_minutes != null ? num(visit.charged_on_job_minutes) : (num(visit.labor_cost) / rateOn(dateOnlyString(visit.service_date))) * 60;
+  const leg = drives.get(visit.scheduled_service_id);
+  const drove = droveTo(visit) && leg !== NO_DRIVE; // a trip shared with another visit is that visit's
+  const drive = drove ? leg || DEFAULT_DRIVE : NO_DRIVE;
+  const card = cards.get(visit.technician_id);
+  const timed = hasRecordedTime(visit, onJob);
+  const [labor, driving] = [onJob, drive.minutes].map((minutes) => Math.round((minutes / 60) * buyerRate * 100));
+  return {
+    onJob,
+    drive: drive.minutes,
+    drove,
+    tracked: drove && Boolean(leg),
+    yours: card && cardCents(card, onJob, drive, timed),
+    buyer: { labor, drive: driving, van: 0, measured: (timed ? labor : 0) + (drive.timed ? driving : 0) },
+  };
+}
+
+/** A visit's product lines in whole cents that add up to its products cost, which was rounded once for the whole visit. */
+function inCents(lines) {
+  let run = 0;
+  return lines.map((used) => {
+    const before = toCents(run);
+    run += num(used.line);
+    return { ...used, cents: toCents(run) - before };
+  });
+}
+
+/** The catalog's name today for what a visit was booked as: the list was renamed during 2026, and older visits keep the old name. */
+function serviceToday({ service_type, recurring_pattern }) {
+  const short = String(currentServiceName(service_type)).replace(/ Service$/, '');
+  return legacyCatalogName(short, recurring_pattern) || `${short} Service`;
+}
+
+function priceVisit(visit, context) {
+  const time = timeOf(visit, context);
+  const products = toCents(visit.products_cost);
+  return {
+    ...time,
+    id: visit.id,
+    customerId: visit.customer_id,
+    visitId: visit.scheduled_service_id,
+    day: dateOnlyString(visit.service_date),
+    month: dateOnlyString(visit.service_date).slice(0, 7),
+    key: serviceKeyOf(visit),
+    serviceType: serviceToday(visit),
+    billed: toCents(visit.revenue),
+    products,
+    other: toCents(visit.total_cost) - toCents(visit.labor_cost) - toCents(visit.drive_cost) - products,
+    listed: inCents([...visit.products_used, ...(context.uncosted.get(visit.service_record_id) || [])]),
+    guessedProducts: sum(visit.products_used.filter((used) => used.source === 'service_product_usage_default'), (used) => toCents(used.line)),
+    noProducts: products === 0 && !visit.untreated && !NO_PRODUCTS_EXPECTED.test(visit.service_type),
+    noTime: time.onJob === 0,
+    plan: context.plans.get(visit.service_record_id),
+  };
+}
+
+/** One basis over some visits, in dollars. Null when a visit has no card to price it with, never half a figure. */
+function basisOf(visits, basis) {
+  if (!visits.length || visits.some((visit) => !visit[basis])) return null;
+  const [labor, drive, van] = ['labor', 'drive', 'van'].map((part) => sum(visits, (visit) => visit[basis][part]));
+  const billed = sum(visits, (visit) => visit.billed);
+  const cost = labor + drive + van + sum(visits, (visit) => visit.products + visit.other);
+  const measured = sum(visits, (visit) => visit[basis].measured + visit.products - visit.guessedProducts + visit.other);
+  // An hour's profit comes only from visits whose time is known: the others would add money and no hours.
+  const timed = visits.filter((visit) => !visit.noTime);
+  const hours = sum(timed, (visit) => visit.onJob + visit.drive) / 60;
+  const timedKept = sum(timed, (visit) => visit.billed - visit.products - visit.other - visit[basis].labor - visit[basis].drive - visit[basis].van);
+  return {
+    labor: labor / 100,
+    drive: drive / 100,
+    van: van / 100,
+    cost: cost / 100,
+    measuredPct: cost > 0 ? Math.round((measured / cost) * 100) : null,
+    kept: (billed - cost) / 100,
+    marginPct: billed > 0 ? Math.round(((billed - cost) / billed) * 1000) / 10 : null,
+    keptPerHour: hours > 0 ? Math.round(timedKept / hours) / 100 : null,
+  };
+}
+
+const figures = (visits, buyerRate) => ({
+  visits: visits.length,
+  billed: sum(visits, (visit) => visit.billed) / 100,
+  products: sum(visits, (visit) => visit.products) / 100,
+  other: sum(visits, (visit) => visit.other) / 100,
+  onJobMinutes: Math.round(sum(visits, (visit) => visit.onJob)),
+  driveMinutes: Math.round(sum(visits, (visit) => visit.drive)),
+  trips: visits.filter((visit) => visit.drove).length,
+  trackedTrips: visits.filter((visit) => visit.tracked).length,
+  noProducts: visits.filter((visit) => visit.noProducts).length,
+  noTime: visits.filter((visit) => visit.noTime).length,
+  yours: basisOf(visits, 'yours'),
+  buyer: basisOf(visits, 'buyer'),
+  plan: {
+    drive: Math.round(visits.filter((visit) => visit.drove).length * (PLANNED_DRIVE_MINUTES / 60) * buyerRate * 100) / 100,
+    products: productsBesidePlan(visits),
+  },
+});
+
+/** The products some visits used, most money first, with today's catalog price and the one before it. */
+function productLines(visits, catalog) {
+  const lines = new Map();
+  for (const used of visits.flatMap((visit) => visit.listed)) {
+    const line = lines.get(used.product_id) || { id: used.product_id, cost: 0, amounts: {}, uses: 0, unpriced: 0 };
+    line.uses += 1;
+    if (!num(used.line) && !num(used.unit_cost)) line.unpriced += 1;
+    line.cost += used.cents;
+    if (used.unit) line.amounts[used.unit] = (line.amounts[used.unit] || 0) + num(used.qty);
+    lines.set(used.product_id, line);
+  }
+  return [...lines.values()].sort((a, b) => b.cost - a.cost).map(({ id, cost, amounts, uses, unpriced }) => {
+    const now = catalog.get(id) || {};
+    // The vendor row's old price is shown while its price is the one the catalog uses, and was for the same pack.
+    const stale = now.best_price != null && !(now.best_price_status === 'current' && now.quote_stands);
+    const before = !stale && now.previous_same_pack && toCents(now.vendor_price) === toCents(now.best_price) && toCents(now.previous_price) !== toCents(now.best_price);
+    return {
+      id,
+      name: now.name || 'Product no longer in the catalog',
+      cost: cost / 100,
+      amounts: Object.entries(amounts).map(([unit, amount]) => ({ unit, amount: Math.round(amount * 100) / 100 })),
+      uses,
+      unpriced,
+      price: now.best_price == null ? null : num(now.best_price),
+      stale,
+      pack: now.container_size || null,
+      vendor: now.best_vendor || null,
+      previousPrice: before ? num(now.previous_price) : null,
+      priceDate: now.price_day || null,
+    };
+  });
+}
+
+async function catalogOf(db, visits, now) {
+  const ids = [...new Set(visits.flatMap((visit) => visit.listed.map((used) => used.product_id)).filter(Boolean))];
+  const rows = await db('products_catalog as pc').leftJoin('vendor_pricing as vp', 'vp.id', 'pc.best_vendor_pricing_id').whereIn('pc.id', ids)
+    .select('pc.id', 'pc.name', 'pc.best_price', 'pc.best_price_status', 'pc.best_vendor', 'pc.container_size', 'vp.price as vendor_price', 'vp.previous_price',
+      eligibleVendorPricing(db('vendor_pricing').whereRaw('vendor_pricing.id = pc.best_vendor_pricing_id'), now).select(db.raw('true')).as('quote_stands'),
+      db.raw(`(SELECT ph.quantity FROM price_history ph WHERE ph.product_id = vp.product_id AND ph.vendor_id = vp.vendor_id
+        AND ph.price = vp.previous_price ORDER BY ph.recorded_at DESC LIMIT 1) = vp.quantity AS previous_same_pack`),
+      db.raw("to_char(COALESCE(vp.last_checked_at, pc.best_price_updated_at) AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') as price_day"));
+  return new Map(rows.map((row) => [row.id, row]));
+}
+
+/** The newest closed month with stored financials: its booked office bills, without one a visit already carries, and what its visits kept. */
+async function officeLine(db, visits, from, buyerRate) {
+  const stored = await db('monthly_financial_snapshots').where('month', '>=', from).orderBy('month', 'desc').first('month');
+  if (!stored) return null;
+  const month = dateOnlyString(stored.month).slice(0, 7);
+  const own = visits.filter((visit) => visit.month === month);
+  const { startDate, endDate } = monthWindow(month);
+  const booked = await officeLedgerCost(db, startDate, endDate);
+  // Whatever month its visit was in: a finished visit's costs hold it, once they are as large as the bills tied to it.
+  const holders = finished(db).select('jc.scheduled_service_id').whereRaw(`jc.total_cost - jc.labor_cost - jc.drive_cost - jc.products_cost
+    >= (SELECT SUM(e.amount) FROM expenses e WHERE e.scheduled_service_id = jc.scheduled_service_id)`);
+  const carried = await officeLedgerCost(db, startDate, endDate, { visitIds: holders });
+  const bills = (toCents(booked) - toCents(carried)) / 100;
+  const { yours, buyer } = figures(own, buyerRate);
+  const after = (basis) => basis && { kept: basis.kept, after: Math.round((basis.kept - bills) * 100) / 100 };
+  return { month, bills, onVisits: carried, yours: after(yours), buyer: after(buyer) };
+}
+
+/** The same mark means the very same visits, so a figure that moved was changed after the fact (margin-days.js). */
+const markOf = (visits) => createHash('sha256').update(visits.map((visit) => visit.id).sort().join()).digest('hex').slice(0, 16);
+
+const monthsBetween = (now, count) => Array.from({ length: count }, (_, i) => etMonthStart(now, i - count + 1).slice(0, 7));
+
+/** Whether the rows shown add up to what PostgreSQL sums from the ledger, part by part, and to the whole on both bases. */
+async function addsUp(db, { from, to, total, shown }) {
+  const booked = await ledger(db, from, to).first(db.raw(`COUNT(*) AS visits, SUM(jc.revenue) AS billed, SUM(jc.products_cost) AS products,
+    SUM(jc.total_cost - jc.labor_cost - jc.drive_cost - jc.products_cost) AS other`));
+  const parts = ['visits', 'billed', 'products', 'other'];
+  return parts.every((part) => sum(shown, (row) => toCents(row[part])) === toCents(booked[part]))
+    && ['yours', 'buyer'].every((basis) => !total[basis] || sum(shown, (row) => toCents(row[basis]?.cost)) === toCents(total[basis].cost));
+}
+
+/** What each visit should have used. A listed service always uses something, so a visit with nothing logged is left out, not read as a saving. */
+async function plansOf(db, rows) {
+  const recordsOf = (keep) => rows.filter((row) => row.service_record_id && keep(row, serviceKeyOf(row))).map((row) => row.service_record_id);
+  return new Map([
+    ...await lawnPlans(db, recordsOf((row, key) => key === 'lawn')),
+    ...await listedPlans(db, recordsOf((row, key) => LISTED_SERVICES.includes(key) && !row.untreated && row.products_used.length > 0)),
+  ]);
+}
+
+/** Every finished visit between two days, priced on both bases. */
+async function pricedVisits(db, from, to) {
+  // A row typed in by hand can hold anything in its product list.
+  const rows = (await visitRows(db, from, to)).map((row) => ({ ...row, products_used: Array.isArray(row.products_used) ? row.products_used.filter((used) => UUID.test(used?.product_id)) : [] }));
+  const buyerRate = await resolveConfiguredLaborRate(db, { preferPricingConfig: true });
+  const context = {
+    buyerRate,
+    rateOn: await loadedRates(db),
+    drives: await drivesByVisit(db, rows),
+    uncosted: await uncostedByRecord(db, rows),
+    cards: await cardsByTechnician(db, new Set(rows.map((row) => row.technician_id)), to),
+    plans: await plansOf(db, rows),
+  };
+  return { buyerRate, visits: rows.map((row) => priceVisit(row, context)) };
+}
+
+async function readMargins(db, months, now) {
+  const list = monthsBetween(now, months);
+  const [from, to] = [`${list[0]}-01`, etDateString(now)];
+  const { buyerRate, visits } = await pricedVisits(db, from, to);
+  const catalog = await catalogOf(db, visits, now);
+  const rowOf = (key, name) => {
+    const own = visits.filter((visit) => visit.key === key);
+    const byMonth = list.map((month) => [month, own.filter((visit) => visit.month === month)]).filter(([, its]) => its.length)
+      .map(([month, its]) => ({ month, mark: markOf(its), ...figures(its, buyerRate), productLines: productLines(its, catalog) }));
+    return { key, name, ...figures(own, buyerRate), months: byMonth, productLines: productLines(own, catalog) };
+  };
+  const services = SERVICES.map(([key, name]) => rowOf(key, name)).filter((row) => row.visits || row.key !== 'other');
+  const free = FREE.map((key) => rowOf(key, serviceName(key)));
+  const total = figures(visits, buyerRate);
+  const named = new Map();
+  for (const visit of visits.filter(({ key }) => !FREE.includes(key))) named.set(visit.serviceType, [...(named.get(visit.serviceType) || []), visit]);
+  return {
+    from,
+    to,
+    buyerRate,
+    plannedDriveMinutes: PLANNED_DRIVE_MINUTES,
+    services,
+    free,
+    // The visits of each service by its name today: one row of planned-margins.js. Free returns and looks have rows of their own.
+    byName: Object.fromEntries([...named].map(([name, own]) => [name, { ...figures(own, buyerRate), unbilled: own.filter((visit) => !(visit.billed > 0)).length }])),
+    total,
+    office: await officeLine(db, visits, from, buyerRate),
+    leftOut: Number((await visitsLeftOut(db, from, etDateString(addETDays(now, -1))).count('* as n').first()).n), // today's costs can still come
+    reconciled: await addsUp(db, { from, to, total, shown: [...services, ...free] }),
+  };
+}
+
+/** The Margins screen. One database state for every read, so a visit finished meanwhile cannot make the totals disagree. */
+function getRealMargins(db, { months = PERIODS[0], now = new Date() } = {}) {
+  return db.transaction((trx) => readMargins(trx, months, now), { isolationLevel: 'repeatable read', readOnly: true });
+}
+
+module.exports = { basisOf, PERIODS, NO_PRODUCTS_EXPECTED, UNTREATED, finished, getRealMargins, pricedVisits, serviceKeyOf, serviceName, visitsLeftOut };

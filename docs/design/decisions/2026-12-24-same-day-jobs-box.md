@@ -6,4 +6,6 @@
 
 **Reasoning:** Back-to-back jobs link by themselves, so most days need no tap. The button already says whether a job is linked, so the box carries no "Linked" label and no sentence under its title (owner 2026-12-24). A job that bills on its own shows why ("Annual prepay", "Invoiced") where its price would be. Linking changes billing and messages only, never a time or the route.
 
+**Replaced in part (2026-12-30):** linked jobs are now one visit, and prepaid jobs link too: [the new decision](2026-12-30-linked-jobs-are-one-visit.md).
+
 **Revisit if:** the office often unlinks jobs that linked by themselves, or often links jobs more than an hour apart.

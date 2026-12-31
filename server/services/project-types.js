@@ -380,13 +380,13 @@ const PROJECT_TYPES = {
         'Door sweep gap', 'Weep hole / open masonry gap', 'Foundation gap', 'Other',
       ] },
       { key: 'exclusion_work_completed', label: 'Work completed', type: 'chips', section: 'Work completed', options: [
-        'Sealed entry point', 'Installed hardware cloth / mesh', 'Installed sealant / foam / backer',
+        'Sealed entry point', 'Installed hardware cloth / mesh', 'Installed sealant',
         'Repaired screen / vent', 'Installed door sweep / seal', 'Reinforced opening',
         'Temporary seal', 'Permanent exclusion repair', 'All traps removed (final check)', 'Inspection only',
       ] },
       { key: 'traps_removed', detail: true, label: 'Traps removed (final check)', type: 'count', section: 'Trap count-out' },
       { key: 'exclusion_materials', label: 'Materials used', type: 'chips', section: 'Work completed', requiredUnless: { field: 'exclusion_work_completed', values: ['Inspection only', 'All traps removed (final check)'] }, options: [
-        'Hardware cloth', 'Rodent-resistant mesh', 'Sealant', 'Foam + mesh backing',
+        'Steel wool', 'Copper mesh', 'Hardware cloth', 'Rodent-resistant mesh', 'Sealant',
         'Sheet metal', 'Door sweep / weatherstrip', 'Vent cover', 'Concrete / mortar patch', 'Other',
       ] },
       { key: 'remaining_concerns', label: 'Remaining concerns', type: 'chips', section: 'Remaining concerns', options: [
@@ -550,7 +550,7 @@ const PROJECT_TYPES = {
         'Door sweep gap', 'Weep hole / open masonry gap', 'Foundation gap', 'Other',
       ] },
       { key: 'exclusion_materials', detail: true, label: 'Materials used (combo)', type: 'chips', section: 'Exclusion module', options: [
-        'Hardware cloth', 'Rodent-resistant mesh', 'Sealant', 'Foam + mesh backing',
+        'Steel wool', 'Copper mesh', 'Hardware cloth', 'Rodent-resistant mesh', 'Sealant',
         'Sheet metal', 'Door sweep / weatherstrip', 'Vent cover', 'Concrete / mortar patch', 'Other',
       ] },
       { key: 'remaining_concerns', detail: true, label: 'Remaining access concerns (combo)', type: 'chips', section: 'Exclusion module', options: [

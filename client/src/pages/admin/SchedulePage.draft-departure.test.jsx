@@ -79,7 +79,7 @@ describe('completion draft departure', () => {
     await mount();
     fireEvent.click(screen.getByRole('button', { name: 'Restore', exact: true }));
     expect(notes().value).toBe('Latest unsaved note');
-    expect(screen.getByLabelText('Send completion SMS to customer').checked).toBe(false);
+    expect(screen.getByLabelText('Send completion SMS to customer').getAttribute('aria-checked')).toBe('false');
   });
 
   it('restores edits newer than the prepared form and retains its photos', async () => {
@@ -166,7 +166,7 @@ describe('completion review timing across midnight', () => {
   it.each([
     { cadence: true, window: true, expected: /about Thu,? 8:14 AM/ },
     { cadence: false, window: true, expected: /about Thu,? 8:00 AM/ },
-    { cadence: true, window: false, expected: /about Thu,? 12:14 AM/ },
+    { cadence: true, window: false, expected: null }, // it goes as asked, so nothing is said
   ])('uses the delivery tick date for cadence=$cadence, window=$window', async ({ cadence, window, expected }) => {
     vi.setSystemTime(new Date('2030-01-01T16:00:00Z'));
     vi.stubGlobal('fetch', vi.fn(async (url) => ({
@@ -183,7 +183,8 @@ describe('completion review timing across midnight', () => {
     fireEvent.change(document.querySelector('input[type="datetime-local"]'), {
       target: { value: '2030-01-02T23:50' },
     });
-    expect(screen.getByText(expected)).toBeTruthy();
+    if (expected) expect(screen.getByText(expected)).toBeTruthy();
+    else expect(screen.queryByText(/12:14 AM/)).toBeNull();
     expect(screen.queryByText(/about Wed,? 8:/)).toBeNull();
     if (cadence && window) {
       expect(screen.getByText(/email instead.*about Thu,? 12:14 AM.*without waiting for the SMS window/)).toBeTruthy();
@@ -216,7 +217,7 @@ describe('completion review preview availability', () => {
     expect(screen.getByText(/An existing cadence keeps its schedule/)).toBeTruthy();
   });
 
-  it.each(['auto', 'tomorrow_8', 'custom'])('qualifies %s timing for new enrollment and preserves existing cadence expectations', async timing => {
+  it.each(['auto', 'tomorrow_8', 'custom'])('says nothing about enrollment for %s timing', async timing => {
     vi.stubGlobal('fetch', vi.fn(async (url) => ({
       ok: true,
       json: async () => String(url).includes('/send-time-preview')
@@ -225,7 +226,7 @@ describe('completion review preview availability', () => {
     })));
     await mount();
     fireEvent.change(document.querySelector('option[value="custom"]').parentElement, { target: { value: timing } });
-    expect(screen.getByText(/For a new eligible enrollment:.*An existing cadence keeps its schedule/)).toBeTruthy();
+    expect(screen.queryByText(/eligible enrollment|existing cadence/)).toBeNull();
   });
 
   it.each([false, true])('records requested links without promising to move an existing cadence (unpaid invoice: %s)', async (unpaid) => {

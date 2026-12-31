@@ -6,7 +6,10 @@
  * other order (order-dispatch.js):
  *   - all lines are claimed in one transaction or none is; a line taken off or changed since the tap stops the order;
  *   - each line keeps its own ledger row, with its share of the store's total; the rows share `orderId` and one PO number;
- *   - the caps are checked once, on the whole total, and it may not be more than the lines were approved for;
+ *   - the limits, for one order and for the week, are checked once, on the whole total, and it may not be more than the lines
+ *     were approved for. The month limit is for automatic orders only;
+ *   - approved by a technician's own setting (tech-auto-buy.js), it is bought only while that setting is on, asked again
+ *     right before the click;
  *   - the check right before the click stamps `armedAt` on every row. A row with that stamp is given back only when the
  *     adapter says it did not click. Anything else is an order the store may have: every line says check with the store,
  *     and nothing is ever tried again;
@@ -19,8 +22,10 @@ const logger = require('../logger');
 const { gateEnvValue } = require('../../config/feature-gates');
 const { restockMeta } = require('../inventory-restock-queue');
 const { isOtherBranch } = require('./siteone-branches');
+const { savedCard } = require('./siteone-saved-card');
 const { tellStopped } = require('./cart-stop');
 const { askedQuote } = require('./cart-quote');
+const { aloneStop, cameInStop } = require('./tech-auto-buy');
 const dispatch = require('./order-dispatch');
 
 const { SOURCE_CART_ORDER, CART_APPROVAL_MS } = dispatch;
@@ -40,6 +45,24 @@ function shareOut(total, weights) {
 // Fail closed, like the adapters: only an exact 'false' buys. Kept on every approval, because one given for a test never buys.
 const isTestRun = (env) => env.SITEONE_BOT_DRY_RUN !== 'false';
 const cartOf = (request) => restockMeta(request.metadata).cart || {};
+// One tap is one technician's, so the first line speaks for all.
+async function settingStop(conn, requests) {
+  const { bySetting, quick } = cartOf(requests[0]);
+  if (bySetting) return aloneStop(conn, requests, bySetting.since);
+  return quick ? cameInStop(conn, requests.map((request) => request.id)) : null; // the office's quick order (quick-order.js)
+}
+// Approvals say `test`. The ones from before the weekly limit said `testRun`, which is all a Mac still on that code looks for:
+// it hands a new approval back and never buys without asking about the week and the setting.
+const approvedAsTest = (cart) => cart.test ?? cart.testRun;
+
+/** The limits every cart order keeps, on its whole total: one order's and the week's. Null, or a refusal. To spend, call it under the caps lock. */
+async function limitRefusal(conn, { cents, now, excludeId = null, env = process.env }) {
+  const { perOrder } = dispatch.caps(env);
+  if (perOrder == null) return { ok: false, reason: 'caps_unconfigured', message: 'AUTO_ORDER_MAX_PER_ORDER_CENTS must be set' };
+  if (!(cents > 0)) return { ok: false, reason: 'no_binding_total', message: 'No total to approve' };
+  if (cents > perOrder) return { ok: false, reason: 'over_per_order_cap', message: 'The total is over the limit for one order' };
+  return dispatch.weeklyCapRefusal(conn, { cents, now, excludeId, env });
+}
 const orderRows = (conn, orderId) => conn('product_restock_requests').where({ status: 'open', source: SOURCE_CART_ORDER })
   .whereRaw("metadata->'cart'->'order'->>'id' = ?", [orderId]);
 
@@ -112,6 +135,15 @@ async function returnDeadOrders({ conn = db, staleBefore }) {
 
 const stopped = (why, extra = {}) => Object.assign(new Error(why), { stop: { why, ...extra } });
 
+// Why what was approved no longer stands, or null.
+async function approvalStop(trx, requests, env) {
+  const carts = requests.map(cartOf);
+  if (carts.length !== carts[0].order.count) return 'cart_changed';
+  // Approved for a test or for real, and for one way to pay: never bought as another. An approval that names no card was shown Pay at Branch.
+  if (carts.some((cart) => approvedAsTest(cart) !== isTestRun(env) || (cart.payCard || null) !== savedCard(env))) return 'switch_changed';
+  return settingStop(trx, requests);
+}
+
 /** Every line of the order claimed, or none: throws `stop` (why) or `leave` for the caller, and the transaction rolls back. */
 async function claimOrder(trx, orderId, { registry, env, now, onlyAdapters }) {
   const ids = (await orderRows(trx, orderId).select('id', 'product_id'));
@@ -119,8 +151,8 @@ async function claimOrder(trx, orderId, { registry, env, now, onlyAdapters }) {
   for (const productId of [...new Set(ids.map((row) => row.product_id))].sort()) await require('./auto-reorder').lockProductPricing(trx, productId);
   const requests = await orderRows(trx, orderId).orderBy('id').forUpdate();
   if (!requests.length) throw Object.assign(new Error('nothing to order'), { leave: true });
-  if (requests.length !== cartOf(requests[0]).order.count) throw stopped('cart_changed');
-  if (cartOf(requests[0]).testRun !== isTestRun(env)) throw stopped('switch_changed');
+  const off = await approvalStop(trx, requests, env);
+  if (off) throw stopped(off);
   const lines = [];
   for (const request of requests) {
     const claim = await dispatch.claimRequest(trx, { requestId: request.id, registry, now, onlyAdapters, env, cartOrder: true });
@@ -143,28 +175,34 @@ const tooOld = (at, now) => now.getTime() - new Date(at).getTime() > CART_APPROV
 const lockCaps = (trx) => trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [dispatch.CAPS_LOCK_KEY]);
 const sharesOf = ({ lines }, cents) => shareOut(cents, lines.map(({ request }) => cartOf(request).cents));
 
-/** The whole total against the approval and the caps, and each line's share written on its row, in one transaction. */
-async function reserveOrder(conn, order, cents, { env, arm, clock }) {
-  const { lines } = order;
-  const limits = dispatch.caps(env);
-  const approved = lines.reduce((sum, { request }) => sum + (Number(cartOf(request).maxCents) || 0), 0);
-  // `approved` is the store's own total, read minutes before and tapped by the office as "Buy for $X": a price on file that is
-  // out of date (siteone-cdp.js checkPriceJump) must not stop what a person approved to the cent.
-  const refused = dispatch.capInputError({ ...limits, cents })
-    || (cents > limits.perOrder && { ok: false, reason: 'over_per_order_cap', message: 'The total is over the limit for one order' })
-    || (cents > approved && { ok: false, reason: 'over_approved', message: 'The total is more than was approved' });
-  if (refused) return refused;
+/** Why this total cannot be spent now, or null. Under the caps lock, with the order's rows held. */
+async function reserveRefusal(trx, { lines }, cents, { env, now }) {
+  const requests = lines.map(({ request }) => request);
   const ids = lines.map(({ ledger }) => ledger.id);
+  const over = await limitRefusal(trx, { cents, now, excludeId: ids, env });
+  if (over) return over;
+  // `approved` is the store's own total, read minutes before and approved to the cent: a price on file that is out of date
+  // (siteone-cdp.js checkPriceJump) must not stop it.
+  const approved = requests.reduce((sum, request) => sum + (Number(cartOf(request).maxCents) || 0), 0);
+  if (cents > approved) return { ok: false, reason: 'over_approved', message: 'The total is more than was approved' };
+  if (requests.some((request) => tooOld(cartOf(request).at, now))) return { ok: false, reason: 'approval_expired', message: 'The approval is more than two hours old' };
+  const held = await trx('vendor_orders').whereIn('id', ids).where({ status: 'placing' }).orderBy('id').forUpdate().select('id');
+  if (held.length !== ids.length) return { ok: false, reason: 'claim_lost', message: 'Another run settled this order' };
+  // Last, after every wait for a lock. Turned off later than this check, the click that follows it still goes out, as it does
+  // for the gates and the limits.
+  const off = await settingStop(trx, requests);
+  return off && { ok: false, reason: off, message: 'This may not be bought with nobody looking' };
+}
+
+/** The whole total checked, and each line's share written on its row, in one transaction. */
+async function reserveOrder(conn, order, cents, { env, arm, clock }) {
   return conn.transaction(async (trx) => {
     await lockCaps(trx);
     const now = clock(); // after the wait for the lock
-    if (lines.some(({ request }) => tooOld(cartOf(request).at, now))) return { ok: false, reason: 'approval_expired', message: 'The approval is more than two hours old' };
-    const held = await trx('vendor_orders').whereIn('id', ids).where({ status: 'placing' }).orderBy('id').forUpdate().select('id');
-    if (held.length !== ids.length) return { ok: false, reason: 'claim_lost', message: 'Another run settled this order' };
-    const spent = await dispatch.monthlySpentCents(trx, { now, excludeId: ids });
-    if (spent + cents > limits.monthly) return { ok: false, reason: 'over_monthly_cap', message: 'The total is over the limit for this month' };
+    const refused = await reserveRefusal(trx, order, cents, { env, now });
+    if (refused) return refused;
     const shares = sharesOf(order, cents);
-    for (const [i, id] of ids.entries()) {
+    for (const [i, { ledger: { id } }] of order.lines.entries()) {
       await trx('vendor_orders').where({ id }).update({
         amount_cents: shares[i], created_at: now, updated_at: now,
         ...(arm ? { evidence: trx.raw("COALESCE(evidence, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ armedAt: now.toISOString() })]) } : {}),
@@ -173,6 +211,9 @@ async function reserveOrder(conn, order, cents, { env, arm, clock }) {
     return { ok: true };
   });
 }
+
+// After the click the money is written down whatever the month limit says, or when there is none: it is not a cart order's.
+const settleCaps = (env) => ({ ...dispatch.caps(env), monthly: Infinity });
 
 // Every line keeps its own alert: each one is received or canceled on its own, and settling one must not hide the others.
 const contexts = ({ lines }, { notify }) => lines.map(({ ledger, request, product, vendor, adapterKey }) => ({ ledger, request, product, vendor, adapterKey, notify }));
@@ -193,7 +234,7 @@ async function settleUnknown(conn, order, err, { notify, env, cents }) {
   const results = [];
   for (const [i, ctx] of contexts(order, { notify }).entries()) {
     const own = Object.assign(new Error(err.message), { ...err, cents: shares[i] });
-    const args = { ctx, vendor: ctx.vendor, quoteCents: shares[i], historyCents: null, orderCaps: null, env };
+    const args = { ctx, vendor: ctx.vendor, quoteCents: shares[i], orderCaps: settleCaps(env), env };
     results.push(await dispatch.parkAmbiguousSubmit(conn, own, args).catch((parkErr) => dispatch.settleAfterError(conn, parkErr, { ...args, submitted: true, placed: null })));
   }
   return outcomeOf(order, results);
@@ -210,7 +251,7 @@ async function recordOrder(conn, order, placed, { notify, env, cents }) {
     await conn.transaction(async (trx) => { for (const i of all.keys()) results.push(await dispatch.recordPlaced(trx, line(i))); });
   } catch (err) {
     results = [];
-    for (const i of all.keys()) results.push(await dispatch.settleAfterError(conn, err, { ...line(i), vendor: all[i].vendor, submitted: true, env }));
+    for (const i of all.keys()) results.push(await dispatch.settleAfterError(conn, err, { ...line(i), vendor: all[i].vendor, submitted: true, orderCaps: settleCaps(env), env }));
   }
   return outcomeOf(order, results, { externalOrderNumber: placed.externalOrderNumber || null, amountCents: finalCents });
 }
@@ -275,4 +316,4 @@ async function dispatchCartOrders({ conn = db, registry, notify = null, env = pr
   return results;
 }
 
-module.exports = { newOrder, isTestRun, shareOut, waitingOrders, dispatchCartOrders, returnDeadOrders };
+module.exports = { newOrder, isTestRun, limitRefusal, shareOut, waitingOrders, dispatchCartOrders, returnDeadOrders };

@@ -435,6 +435,43 @@ describe("Links outreach board", () => {
     expect(screen.queryByText(/Approvals unavailable/)).not.toBeInTheDocument();
   });
 
+  // A dropped connection gives no answer at all: fetch rejects. The card and the pop-up have to say so and let go.
+  const dropped = () => Promise.reject(new TypeError("Failed to fetch"));
+  const NO_ANSWER = "No answer from the server. Check your connection, then try again.";
+  const waitingDraft = {
+    id: 5, target_domain: "publisher.example", link_type: "editorial", outreach_to_email: "editor@publisher.example",
+    outreach_subject: "Synthetic subject", outreach_body: "Synthetic body",
+  };
+  const approvals = (press) => {
+    route([
+      board(() => respond({ items: [] })),
+      [posts(`/admin/backlink-agent/prospects/5/outreach/${press}`), dropped],
+      ["/admin/backlink-agent/prospects/outreach/pending", () => respond({ gateOn: true, items: [waitingDraft] })],
+    ]);
+    renderPage("?view=backlinks&linksTab=prospects");
+  };
+
+  it("says so and frees the card when the connection drops on a send", async () => {
+    approvals("send");
+    fireEvent.click(await screen.findByRole("button", { name: "Approval" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Approve & send" }));
+    expect(await screen.findByText(NO_ANSWER)).toBeInTheDocument();
+    expect(screen.getByText(NO_ANSWER).getAttribute("style")).toContain("--waves-ring-alert");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Approve & send" })).toBeEnabled());
+  });
+
+  it("keeps the draft pop-up open with its words when the connection drops on Save", async () => {
+    approvals("draft");
+    fireEvent.click(await screen.findByRole("button", { name: "Approval" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByDisplayValue("Synthetic subject"), { target: { value: "A new subject" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByText(NO_ANSWER)).toBeInTheDocument();
+    expect(within(dialog).getByDisplayValue("A new subject")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
   it("shows a failed approvals read as unavailable, never as the lane being off", async () => {
     route([
       board(() => respond({ items: [] })),

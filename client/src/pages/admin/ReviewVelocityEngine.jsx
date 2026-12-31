@@ -1,18 +1,20 @@
 // admin-ui-standard: v1
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { Phone, MessageSquare, X } from "lucide-react";
+import { Phone, MessageSquare } from "lucide-react";
 import {
   ActionFeedback,
   Badge,
   Button,
-  Checkbox,
+  Switch,
   Card,
+  CloseButton,
   Dialog,
   DialogBody,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  Field,
   SearchInput,
   Select,
   Sheet,
@@ -34,6 +36,7 @@ import useOutreachPipeline from "./useOutreachPipeline";
 import { reviewSlides } from "./review-slides";
 import { formatETDateOnly } from "../../lib/timezone";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
+import { midSentence, requestReason } from "../../lib/requestReason";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -52,11 +55,11 @@ function adminFetch(path, options = {}) {
         throw new Error(
           r.ok
             ? "Unexpected non-JSON response from server"
-            : `HTTP ${r.status}`,
+            : requestReason("", r.status, options.method),
         );
       }
     }
-    if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+    if (!r.ok) throw new Error(requestReason(data.error, r.status, options.method));
     return data;
   });
 }
@@ -327,20 +330,20 @@ const DECISION_LABELS = {
   immediate: "First touch sending now",
   opener_in_flight: "Series final parked until the opener's send settles",
   follow_up_scheduled: "Follow-up scheduled",
-  // The runner's 3-day-rule hold and its fail-closed re-check (owner ruling
-  // 2026-09-07); a private check-in that kept its day never carries these.
-  spacing: "Held for the 3-day rule: next ask at last ask + 72 h",
-  spacing_lookup_unavailable: "Re-checking the last ask (3-day rule)",
+  spacing: "Held: asks in one series go at least 3 days apart",
+  ask_unresolved: "Waiting to confirm an earlier review text",
+  ask_lookup_unavailable: "Re-checking earlier review texts",
   send_window: "Held for the 8 AM–8 PM send window",
   provider_retry: "Provider retry",
   customer_lock_held: "Waiting for another review send to finish",
   send_error_retry: "Send error: retrying",
   plan_reresolution_unavailable: "Re-checking the visit's cadence plan",
-  cap_stats_unavailable: "Re-checking the ask cap",
   // Review-ask holds (GATE_REVIEW_ASK_TECH_VOICE, owner rulings 2026-10-01).
   payment_hold: "Held: the customer has an overdue bill or a recent payment reminder",
   ask_dropped_payment_hold: "Ask dropped: payment hold outlasted its 3-day window",
   ask_held_repeat: "Ask held: the drafted text repeated an earlier one",
+  ask_held_friction: "Ask skipped: a recent complaint, bill dispute or cancellation",
+  complaint_open: "Held: waiting for the customer's complaint to be resolved",
 };
 // What a review-ask hold saw (decision.detail), in plain words.
 const HOLD_KIND_TEXT = {
@@ -570,8 +573,6 @@ const ELIGIBILITY_LABELS = {
   email_review_requests_disabled: "Email review requests are turned off",
   opted_out: "Opted out of review texts",
   suppressed: "On the do-not-contact list",
-  at_cap: "Already asked 3 times in the last 6 months",
-  cooldown: "Asked within the last 30 days",
   in_sequence: "Already in an active cadence",
   already_active: "Already in an active cadence",
   already_reviewed: "Already left a review",
@@ -609,12 +610,7 @@ const SENTIMENT_TAGS = {
   neutral: "org",
 };
 
-function buildSentCustomerPatch(customer, opts = {}) {
-  const isNoLinkCheckIn =
-    Boolean(opts.templateId) &&
-    TEMPLATES.some(
-      (t) => t.id === opts.templateId && !t.body.includes("{review_url}"),
-    );
+function buildSentCustomerPatch(customer) {
   const newAsk = (customer.askCount || 0) + 1;
   const newStage = newAsk >= 2 ? "reminded" : "sms_sent";
   return {
@@ -622,14 +618,6 @@ function buildSentCustomerPatch(customer, opts = {}) {
     lastAsked: fmtDate(new Date()),
     stage: newStage,
     seqStep: Math.min((customer.seqStep || 0) + 1, 3),
-    ...(isNoLinkCheckIn
-      ? {}
-      : {
-          sendable: false,
-          eligibilityReasons: Array.from(
-            new Set([...(customer.eligibilityReasons || []), "cooldown"]),
-          ),
-        }),
   };
 }
 
@@ -838,7 +826,7 @@ export default function ReviewVelocityEngine({ view: page = "dashboard", onOpenP
         // deliver a new ask, so don't optimistically inflate askCount/stage —
         // the row reflects reality on the next candidate reload.
         if (res?.success) {
-          updateCustomer(customer.id, buildSentCustomerPatch(customer, opts));
+          updateCustomer(customer.id, buildSentCustomerPatch(customer));
         }
         // Re-pull the authoritative funnel + feed (suppressed inside batch loops
         // so N sends reload once at the end instead of N×2 requests).
@@ -1141,7 +1129,7 @@ function Dashboard({
           className="flex flex-wrap items-center justify-between gap-[8px] p-[12px] text-ui-body text-alert-fg"
         >
           <span>
-            Scans could not be loaded: {analyticsError}.
+            Scans could not be loaded: {midSentence(analyticsError)}.
             {analytics ? " Showing the last numbers loaded." : ""}
           </span>
           <Button onClick={onRetryAnalytics}>Retry</Button>
@@ -1179,8 +1167,8 @@ function ConfirmSendSmsDialog({ customer, busy, onCancel, onConfirm }) {
         <Button variant="ghost" onClick={onCancel} disabled={busy}>
           Cancel
         </Button>
-        <Button variant="primary" onClick={onConfirm} disabled={busy}>
-          {busy ? "Sending…" : "Send Text"}
+        <Button variant="primary" onClick={onConfirm} loading={busy}>
+          Send text
         </Button>
       </DialogFooter>
     </Dialog>
@@ -1320,12 +1308,11 @@ function Pipeline({
           <THead>
             <TR>
               <TH>
-                <Checkbox
+                <Switch
                   checked={allVisibleSelected}
                   disabled={customers.length === 0}
                   aria-label="Select all customers"
-                  onChange={(e) => toggleAll(e.target.checked)}
-                  className="cursor-pointer"
+                  onChange={toggleAll}
                 />
               </TH>
               <TH>Customer</TH>
@@ -1349,9 +1336,9 @@ function Pipeline({
                     onClick={(e) => e.stopPropagation()}
                     onDoubleClick={(e) => e.stopPropagation()}
                   >
-                    <Checkbox
+                    <Switch
+                      aria-label={`Select ${c.name}`}
                       checked={isSelected}
-                      onClick={(e) => e.stopPropagation()}
                       onChange={() => toggleSel(c.id)}
                     />
                   </TD>
@@ -1418,7 +1405,7 @@ function Pipeline({
                           }}
                           aria-label="Call via Waves"
                           title="Call via Waves"
-                          variant="primary"
+                          variant="row"
                           className="h-11 w-11 px-0 sm:h-9 sm:w-9"
                         >
                           <Phone size={12} strokeWidth={1.75} />
@@ -1434,7 +1421,7 @@ function Pipeline({
                               { layout: "sheet" },
                             );
                           }}
-                          aria-label="SMS"
+                          variant="row" aria-label="SMS"
                           title={`SMS ${c.phoneF || c.phone}`}
                           className="h-11 w-11 px-0 sm:h-9 sm:w-9"
                         >
@@ -1442,8 +1429,7 @@ function Pipeline({
                         </Button>
                       )}
                       {/* Send review now — disabled with the reason when the
-                          customer isn't eligible (opted out, at cap, cooldown,
-                          suppressed, already in a cadence). */}
+                          customer isn't eligible (opted out, suppressed, already in a cadence). */}
                       <Button
                         type="button"
                         disabled={!c.sendable || isSending}
@@ -1464,7 +1450,7 @@ function Pipeline({
                       {sequencesEnabled && c.cadenceable && !c.sequence && (
                         <Button
                           type="button"
-                          disabled={isStartingCadence}
+                          variant="row" disabled={isStartingCadence}
                           title="Start a review cadence"
                           onClick={(e) => {
                             e.stopPropagation();
@@ -1476,7 +1462,7 @@ function Pipeline({
                         </Button>
                       )}
                       <Button
-                        type="button"
+                        type="button" variant="row"
                         onClick={(e) => {
                           e.stopPropagation();
                           setDrawerCust(c);
@@ -1569,7 +1555,7 @@ function CustomerDrawer({
   };
 
   // A no-link private check-in (resolution_check / satisfaction_confirm) bypasses
-  // the review ask cap/cooldown on the server, so the client must allow it even
+  // the review ask checks on the server, so the client must allow it even
   // when c.sendable is false (those are review-ask-only blockers) — it just needs
   // an SMS-reachable phone.
   const selectedTplObj = TEMPLATES.find((t) => t.id === selectedTpl);
@@ -1660,14 +1646,7 @@ function CustomerDrawer({
             {c.phoneF || "No phone"} · {c.gbpName} office
           </div>{" "}
         </div>{" "}
-        <Button
-          onClick={onClose}
-          disabled={sending || seqStarting}
-          variant="ghost"
-          aria-label="Close outreach details"
-        >
-          <X size={18} />
-        </Button>{" "}
+        <CloseButton label="Close outreach details" onClick={onClose} disabled={sending || seqStarting} />{" "}
       </SheetHeader>{" "}
       <SheetBody>
         {/* What to know before asking: the last rating and the asks so far. */}
@@ -1694,26 +1673,27 @@ function CustomerDrawer({
           {" "}
           <Card className="p-[12px]">
             {" "}
-            <Select
-              aria-label="Template"
-              value={selectedTpl}
-              onChange={(e) => applyTpl(e.target.value)}
-              className="w-full mb-[8px]"
-            >
-              {" "}
-              <option value="">Select a template...</option>
-              {filteredTpls.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </Select>{" "}
-            <Textarea
-              value={msg}
-              onChange={(e) => setMsg(e.target.value)}
-              placeholder="Compose review request..."
-              className="w-full resize-none min-h-[80px] box-border"
-            />{" "}
+            <Field label="Template" className="mb-[8px]">
+              <Select
+                value={selectedTpl}
+                onChange={(e) => applyTpl(e.target.value)}
+                className="w-full"
+              >
+                <option value="">None</option>
+                {filteredTpls.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Message">
+              <Textarea
+                value={msg}
+                onChange={(e) => setMsg(e.target.value)}
+                className="w-full resize-none min-h-[80px] box-border"
+              />
+            </Field>
             {c.sentiment === "issue" && c.sendable && !selectedIsNoLink && (
               <div className="text-ui-body text-alert-fg mt-[6px]">Their last rating was low.</div>
             )}
@@ -1727,9 +1707,10 @@ function CustomerDrawer({
               <Button
                 variant="primary"
                 onClick={sendSms}
-                disabled={sending || !canSendSelected}
+                loading={sending}
+                disabled={!canSendSelected}
               >
-                {sending ? "Sending…" : "Send"}
+                Send
               </Button>{" "}
               <Button
                 variant="primary"
@@ -1768,9 +1749,10 @@ function CustomerDrawer({
               ) : sequencesEnabled ? (
                 <Button
                   onClick={startSequence}
-                  disabled={seqStarting || !c.cadenceable}
+                  loading={seqStarting}
+                  disabled={!c.cadenceable}
                 >
-                  {seqStarting ? "Starting…" : "Cadence"}
+                  Cadence
                 </Button>
               ) : null}{" "}
             </div>{" "}
@@ -1800,6 +1782,15 @@ function DrawerSection({ title, children }) {
 // ══════════════════════════════════════════════════════════════
 // BATCH MODAL
 // ══════════════════════════════════════════════════════════════
+// What a batch did, in words. Only a text that went out is sent: one held for the morning
+// or for a retry is queued, and a refused one failed.
+export function batchSaid(results) {
+  const failed = results.filter((r) => !r.ok).length;
+  const queued = results.filter((r) => r.ok && (r.deferred || r.queued)).length;
+  const sent = results.length - failed - queued;
+  if (failed + queued === 0) return `${sent} review requests sent`;
+  return `Review requests: ${[`${sent} sent`, queued && `${queued} queued`, failed && `${failed} failed`].filter(Boolean).join(" · ")}`;
+}
 function BatchModal({
   selectedIds,
   customers,
@@ -1834,13 +1825,10 @@ function BatchModal({
       total: targets.length,
     });
     onBatchStart?.();
-    let ok = 0,
-      fail = 0;
+    const results = [];
     try {
       for (let i = 0; i < targets.length; i++) {
-        const result = await sendReviewRequest(targets[i]);
-        if (result.ok) ok++;
-        else fail++;
+        results.push(await sendReviewRequest(targets[i]));
         setProgress({
           done: i + 1,
           total: targets.length,
@@ -1850,11 +1838,11 @@ function BatchModal({
       onBatchEnd?.();
       setSending(false);
     }
-    addLog("batch", `Batch review request: ${ok} sent, ${fail} failed`);
-    showToast(
-      fail === 0 ? `${ok} review requests sent` : `${ok} sent · ${fail} failed`,
-    );
-    setSelectedIds(new Set());
+    const said = batchSaid(results);
+    addLog("batch", said);
+    showToast(said);
+    // The customers it could not text stay picked.
+    setSelectedIds(new Set(targets.filter((_, i) => !results[i].ok).map((c) => c.id)));
     onClose();
   };
   return (
@@ -1883,20 +1871,19 @@ function BatchModal({
             Sending… {progress.done}/{progress.total}
           </div>
         )}
-        <DialogFooter>
-          {" "}
-          <Button variant="ghost" onClick={onClose} disabled={sending}>
-            Cancel
-          </Button>{" "}
-          <Button
-            variant="primary"
-            onClick={confirm}
-            disabled={sending || eligibleTargets.length === 0}
-          >
-            {sending ? "Sending…" : `Send to ${eligibleTargets.length}`}
-          </Button>{" "}
-        </DialogFooter>
       </DialogBody>
+      <DialogFooter>
+        <Button variant="ghost" onClick={onClose} disabled={sending}>
+          Cancel
+        </Button>
+        <Button
+          variant="primary"
+          onClick={confirm}
+          disabled={sending || eligibleTargets.length === 0}
+        >
+          {sending ? "Sending…" : `Send to ${eligibleTargets.length}`}
+        </Button>
+      </DialogFooter>
     </Dialog>
   );
 }

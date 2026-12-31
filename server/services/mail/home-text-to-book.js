@@ -41,7 +41,7 @@ const { findOnlyKnownCallerCustomer, KNOWN_CALLER_PHONE_COLS } = require('../../
 const { phoneIdentityKey } = require('../../utils/phone');
 const { publicPortalUrl } = require('../../utils/portal-url');
 
-const LIST_KEY = 'new_home'; // services/mail/new-home-list.js LIST_KEY
+const LIST_KEY = 'new_home'; // mail_prospects.list_key of the new-home list
 const LIVE_STATUSES = ['eligible', 'held_back'];
 const ENTRY_POINT = 'mail_home_text_to_book';
 const CLAIM_TABLE = 'mail_home_text_replies';

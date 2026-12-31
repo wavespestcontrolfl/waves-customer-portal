@@ -171,6 +171,16 @@ function familyConvert(amount, unit, capUnit) {
   return rateInUnit(amount, unit, capUnit) || 0;
 }
 
+// Labels that count every product with the same active ("one application of any hexythiazox product a year"): Hexygon IQ and Hexamite.
+const COUNTED_TOGETHER = [['10163-365', '89442-59']];
+/** The customer's applications a count or interval limit of this product reads: its own, and those its label counts with it. */
+function countedApplications(database, customerId, product) {
+  const epas = COUNTED_TOGETHER.find((group) => group.includes(product.epa_reg_number));
+  const query = database('property_application_history');
+  if (!epas) return query.where({ customer_id: customerId, product_id: product.id });
+  return query.where({ customer_id: customerId }).whereIn('product_id', database('products_catalog').whereIn('epa_reg_number', epas).select('id'));
+}
+
 // The history rows a v13 yearly amount cap counts: the product's own, or, when the cap says the label's maximum is shared
 // across EPA registration number(s) (Advion 100-1483; liquid azoxystrobin+propiconazole Headway 100-1216 / Strobe Pro SC
 // 53883-418 / AzProp Select 89442-41), every catalog row in that EPA set plus the product itself.
@@ -202,6 +212,9 @@ function plannedRate(limit, ctx) {
   return counts ? rateInUnit(ctx.proposed.ratePer1000, ctx.proposed.unit, capUnitOf(limit.limit_unit)) || 0 : 0;
 }
 
+// A strength in the tank ("g/gal") says nothing of the amount on 1,000 sq ft, so it adds nothing to a yearly rate.
+const isPerGallon = (unit) => /\/\s*(100\s*)?gal/i.test(String(unit || ''));
+
 // The year's total against an annual_max_rate row, and the note its message carries.
 // An ordinary row judges recorded history only, each row's rate as recorded. The bermuda removal
 // row counts each row in the cap's own unit (bermudaRowRate) and warns on the PROJECTED year, as
@@ -210,7 +223,7 @@ function plannedRate(limit, ctx) {
 function yearRateTotal(limit, history, ctx) {
   const max = Number(limit.limit_value);
   if (!isBermudaProgramRow(limit)) {
-    const totalApplied = history.reduce((sum, h) => sum + (parseFloat(h.application_rate) || 0), 0);
+    const totalApplied = history.reduce((sum, h) => sum + (isPerGallon(h.rate_unit) ? 0 : parseFloat(h.application_rate) || 0), 0);
     const adds = plannedRate(limit, ctx);
     return { totalApplied, note: adds ? ` plus ${adds.toFixed(3)} for this application` : '', reached: totalApplied >= max * 0.95 || totalApplied + adds > max * (1 + 1e-9) };
   }
@@ -712,8 +725,7 @@ class ApplicationLimitChecker {
     // completion is not held against an application that had not happened yet. The treated
     // property and the visit being planned scope this history exactly as they scope the shared
     // cap below; a caller that passes neither reads the customer's whole history.
-    const priorApplications = () => scopeHistoryToTreatment(database('property_application_history')
-      .where({ customer_id: customerId, product_id: productId })
+    const priorApplications = () => scopeHistoryToTreatment(countedApplications(database, customerId, product)
       .where('application_date', '<=', etCalendarDayOf(proposedDate))
       .whereNull('retracted_at'), database, opts, 'property_application_history')
       .orderBy('application_date', 'desc');
@@ -1254,16 +1266,16 @@ class ApplicationLimitChecker {
       .filter((limit) => limit.severity === 'hard_block' && !isBermudaProgramRow(limit));
     if (!limits.length) return [];
     const day = etCalendarDayOf(serviceDate);
-    const others = () => scopeHistoryToTreatment(database('property_application_history')
-      .where({ customer_id: customerId, product_id: productId }).whereNull('retracted_at'), database, opts, 'property_application_history');
+    const others = () => scopeHistoryToTreatment(countedApplications(database, customerId, product)
+      .whereNull('retracted_at'), database, opts, 'property_application_history');
     const window = await this.countWindow(database, product, day);
     const violations = [];
     for (const limit of limits) {
       const max = Number(limit.limit_value);
       let violation;
-      if (limit.limit_type === 'annual_max_apps') violation = await this.auditAnnualCount(others, product, day, max, window, await this.ownApplicationsBeyondFirst(database, customerId, productId, opts));
+      if (limit.limit_type === 'annual_max_apps') violation = await this.auditAnnualCount(others, product, day, max, window, await this.ownApplicationsBeyondFirst(database, customerId, product, opts));
       else if (limit.match_type === V13_AMOUNT) violation = await this.auditAmount(database, customerId, product, day, limit, opts);
-      else violation = await this.auditInterval(others, product, day, max, await this.ownApplicationsBeyondFirst(database, customerId, productId, opts));
+      else violation = await this.auditInterval(others, product, day, max, await this.ownApplicationsBeyondFirst(database, customerId, product, opts));
       if (violation) violations.push({ ...violation, limitId: limit.id, description: limit.description });
     }
     return violations;
@@ -1275,10 +1287,9 @@ class ApplicationLimitChecker {
   // Keyed on the DATA, never on the area add-on sale gate: a visit booked while the gate was on is completed and audited
   // after it is turned off, and its second application must still count. A caller that already knows the visit has no add-on
   // row says so (`addOnRows: false`) and the audit reads nothing extra.
-  async ownApplicationsBeyondFirst(database, customerId, productId, opts = {}) {
+  async ownApplicationsBeyondFirst(database, customerId, product, opts = {}) {
     if (!opts.excludeScheduledServiceId || opts.addOnRows === false) return 0;
-    const row = await database('property_application_history')
-      .where({ customer_id: customerId, product_id: productId }).whereNull('retracted_at')
+    const row = await countedApplications(database, customerId, product).whereNull('retracted_at')
       .whereIn('service_record_id', database('service_records').where({ scheduled_service_id: opts.excludeScheduledServiceId }).select('id'))
       .count('* as n').first();
     return Math.max(0, Number(row && row.n) - 1) || 0;

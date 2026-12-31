@@ -36,6 +36,7 @@ const daysAgo = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000);
       t.text('draft_gmail_id'); t.timestamp('draft_claimed_at', { useTz: true }); t.timestamp('received_at', { useTz: true }); t.timestamp('updated_at', { useTz: true });
     });
     await require('../models/migrations/20261223150000_emails_draft_message_id').up(mockConn);
+    await require('../models/migrations/20261229010000_emails_draft_office_note').up(mockConn);
     await mockConn.schema.createTable('scheduled_emails', (t) => { t.increments('id'); t.uuid('reply_email_id'); t.string('status'); });
   });
   beforeEach(() => { process.env.GATE_EMAIL_DRAFT_CLEANUP = 'true'; });
@@ -110,14 +111,14 @@ const daysAgo = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000);
     const email = await drafted({ draft_gmail_id: 'r-down', draft_claimed_at: daysAgo(31) });
     await expect(sweepAgentDrafts()).rejects.toThrow('1 draft(s) not checked');
     expect(await stateOf(email)).toBe('r-down');
-    expect(await readyDraft(email.id)).toEqual({ text: '', files: [] });
+    expect(await readyDraft(email.id)).toEqual({ text: '', files: [], note: '' });
   });
 
   test('the reply box gets the words, with a Gmail edit and the names of files added there, and not the signature', async () => {
     const signature = '<div><br></div><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><b>Waves Pest Control</b></div>';
-    const email = await drafted({}, { gmail_id: 'changed-by-a-person', body_html: `<p>Hi Pat,</p><p>We&#39;ll call you.<br/>Thanks</p>${signature}`, attachments: [{ filename: 'Quote.pdf' }] });
-    expect(await readyDraft(email.id)).toEqual({ text: "Hi Pat,\n\nWe'll call you.\nThanks", files: ['Quote.pdf'] });
+    const email = await drafted({ draft_office_note: 'contract length' }, { gmail_id: 'changed-by-a-person', body_html: `<p>Hi Pat,</p><p>We&#39;ll call you.<br/>Thanks</p>${signature}`, attachments: [{ filename: 'Quote.pdf' }] });
+    expect(await readyDraft(email.id)).toEqual({ text: "Hi Pat,\n\nWe'll call you.\nThanks", files: ['Quote.pdf'], note: 'contract length' });
     await wrote(email, 'pat@sender.example');
-    expect(await readyDraft(email.id)).toEqual({ text: '', files: [] });
+    expect(await readyDraft(email.id)).toEqual({ text: '', files: [], note: '' });
   });
 });

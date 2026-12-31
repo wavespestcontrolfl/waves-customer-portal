@@ -400,7 +400,7 @@ const SCOPE_SNAPSHOT = {
     // Operator free text passed through verbatim (a name or address can be
     // typed into any of these): technician notes and call snippets, restock
     // reasons, the pricing changelog, estimate service_interest, lost reasons.
-    'get_estimate_funnel', 'get_lost_analysis', 'get_restock_queue', 'recent_pricing_changes', 'search_field_intelligence', 'search_knowledge_base',
+    'get_estimate_funnel', 'get_lost_analysis', 'get_restock_queue', 'recent_pricing_changes', 'search_field_intelligence', 'search_knowledge_base', 'search_staff_documents',
     // customers.lead_source is operator free text ("Referral — <name>"); commit
     // messages and PR titles are developer free text where customer details
     // have appeared (AGENTS.md).
@@ -424,6 +424,10 @@ const SCOPE_SNAPSHOT = {
     'read_admin_data',
     // list_field_dev_notes returns free-form owner notes and context IDs across customers.
     'list_field_dev_notes',
+    // read_staff_document returns the stored wording of any staff document.
+    'read_staff_document',
+    // Bank lines and memos can name a customer; video titles and page addresses are typed text.
+    'get_bank_accounts', 'get_mercury_account', 'get_youtube_stats', 'get_indexnow_status',
   ],
   scoped: ['draft_email_reply', 'get_email_thread', 'get_schedule_view', 'get_stale_leads', 'match_existing_customer', 'query_customers', 'query_leads', 'search_emails'],
   actor_wide: ['search_ib_history'],
@@ -441,7 +445,7 @@ const SCOPE_SNAPSHOT = {
     'get_customer_invoices', 'get_invoice_detail',
     // one customer's messages, by customer selector
     'trace_message',
-    'get_stop_details', 'get_mix_sheet', 'get_lawn_stop_context', 'query_revenue', 'search_messages', 'list_queued_messages',
+    'get_stop_details', 'get_mix_sheet', 'get_visit_prices', 'get_customer_billing', 'get_customer_texts', 'get_lawn_stop_context', 'query_revenue', 'search_messages', 'list_queued_messages',
     // writes: specific customer records proven by validateRecordTarget
     // block_sender carries no record id; validateSenderBlock binds it to the task customer's own address.
     // merge_customers' winner/loser ids are mapped to the customer collection by validateRecordTarget
@@ -506,10 +510,24 @@ const SCOPE_SNAPSHOT = {
     'mark_en_route',
     // split_visit carries appointment_id: the visit is that customer's own.
     'split_visit',
+    // add_visit_service carries appointment_id: the visit is that customer's own.
+    'add_visit_service',
+    // label_visit_photo carries appointment_id: the photo is on that customer's own visit.
+    'label_visit_photo',
     // complete_visit carries appointment_id: the visit is that customer's own.
     'complete_visit',
     // add_house_note carries customer_id: the note is that customer's own.
     'add_house_note',
+    // message_office carries an optional service_id: one of the technician's own visits.
+    'message_office',
+    // add_customer references no record: it makes one.
+    'add_customer',
+    // book_visit carries service_id or customer_id: the app books it only for that customer.
+    'book_visit',
+    // A technician's own visit: each carries service_id (the payment also invoice_id), bound to its customer (APPOINTMENT_SELECTORS).
+    'cancel_my_visit', 'change_visit_price', 'take_visit_payment',
+    // remember_customer_decision carries customer_id, and its targets must be that customer's own (planDecision).
+    'remember_customer_decision',
     // The Agent Review draft cards carry decision_id: a decision_id is a task record (validateRecordTarget binds the decision's customer to the task customer).
     'approve_agent_review_draft', 'revise_agent_review_draft', 'ignore_agent_review_draft',
     // resolve_dispatch_alert carries alert_id or job_id: inside a customer-specific task validateRecordTarget binds it to the alert's own visit (alertVisitBinding), so only that customer's alert passes.

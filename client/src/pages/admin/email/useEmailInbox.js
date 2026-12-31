@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { downloadPdfBlob as downloadBlob } from "../../../components/staffDocuments/common";
+import { savePdfBlob as downloadBlob } from "../../../lib/savePdfBlob";
+import { readLastList, startLastList } from "../../../lib/adminReadCache";
 import { adminFetch } from "./emailApi";
 import useEmailResource from "./useEmailResource";
+import { formatSendAt } from "./scheduleSend";
 
 const EMPTY_INBOX = { emails: [], total: 0 };
 const EMPTY_BLOCKED = { blocked: [] };
+const KEEP = { keep: true }; // the last answer shows when Email opens again
+const lastThreadKey = (email) => `email:thread:${email.gmail_thread_id}`;
 const SEARCH_DEBOUNCE_MS = 300;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DOMAIN_RE = /^(?!-)(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}$/i;
@@ -46,8 +50,8 @@ function saveInTurn(blob, filename) {
   return saved;
 }
 
-export default function useEmailInbox(active, clearDraftResult) {
-  const [filter, setFilter] = useState("all");
+// Which rows the list asks for: Inbox or Spam Hold, the typed search and the page.
+function useListQuery() {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   // The inbox request follows the search box after a pause, the way the
@@ -63,8 +67,101 @@ export default function useEmailInbox(active, clearDraftResult) {
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [search, searchQuery]);
-  const [showArchived, setShowArchived] = useState(false);
   const [tab, setTab] = useState("inbox");
+  // Inbox and Spam Hold are one list view: this is the one it holds, also while another tab shows.
+  const [list, setList] = useState("inbox");
+  const showList = (next) => {
+    if (next !== list) { setList(next); setPage(1); }
+    setTab(next);
+  };
+  const params = new URLSearchParams({
+    page,
+    limit: 50,
+  });
+  if (list === "spam") params.set("category", "quarantine");
+  if (searchQuery) params.set("search", searchQuery);
+  return { search, setSearch, searchQuery, page, setPage, tab, setTab, list, showList, inboxPath: `/api/admin/email/inbox?${params}` };
+}
+
+// What takes an email off the list, and what staff read then.
+const REMOVED = {
+  archive: { done: "Email archived.", failed: "Could not archive the email. Try again." },
+  trash: { done: "Email removed from the portal inbox.", failed: "Could not move the email to trash. Try again." },
+  "no-reply-done": { done: "Reminder dismissed.", failed: "Could not dismiss the reminder. Try again." },
+};
+
+// The marks on an email: our star, Gmail's Important, and our snooze.
+function emailMarks({ beginAction, finishAction, setActionFeedback, patchEmail, isSelected, closeEmail, loadEmails, loadStats }) {
+  const handleStar = async (event, email) => {
+    event.stopPropagation();
+    if (!beginAction(`star:${email.id}`)) return;
+    try {
+      const response = await adminFetch(
+        `/api/admin/email/message/${email.id}/star`,
+        { method: "POST" },
+      );
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      patchEmail(email.id, { is_starred: data.is_starred });
+      setActionFeedback({ message: data.is_starred ? "Email starred." : "Star removed." });
+    } catch {
+      setActionFeedback({ error: true, message: "Could not update the star. Try again." });
+    } finally { finishAction(); }
+  };
+
+  const handleImportant = async (email, important) => {
+    if (!beginAction(`important:${email.id}`)) return;
+    try {
+      const response = await adminFetch(`/api/admin/email/message/${email.id}/important`, { method: "POST", body: JSON.stringify({ important }) });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      patchEmail(email.id, { label_ids: (await response.json()).label_ids });
+      setActionFeedback({ message: important ? "Marked important." : "No longer important." });
+    } catch {
+      setActionFeedback({ error: true, message: "Could not change Important. Try again." });
+    } finally { finishAction(); }
+  };
+  // `until` is Eastern wall clock; null takes the snooze back.
+  const handleSnooze = async (email, until) => {
+    if (!beginAction(`snooze:${email.id}`)) return;
+    try {
+      const response = await adminFetch(`/api/admin/email/message/${email.id}/snooze`, { method: "POST", body: JSON.stringify({ until }) });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      patchEmail(email.id, await response.json());
+      if (until && isSelected(email.id)) closeEmail(email.id);
+      loadEmails();
+      loadStats();
+      setActionFeedback({ message: until ? `Snoozed until ${formatSendAt(until)}.` : "Back in the inbox." });
+    } catch {
+      setActionFeedback({ error: true, message: "Could not snooze the email. Try again." });
+    } finally { finishAction(); }
+  };
+  return { handleStar, handleImportant, handleSnooze };
+}
+
+// An inbox left open gets a snoozed email back at its time. The new counts name the next one.
+const LONGEST_TIMER_MS = 2 ** 31 - 1;
+function useSnoozeReturn(active, stats, loadEmails, loadStats) {
+  // Set once per answer: a new search changes loadEmails, and must not start the wait again.
+  const due = useMemo(() => (typeof stats?.snooze_back_in_ms === "number" ? Date.now() + stats.snooze_back_in_ms : null), [stats]);
+  const reload = useRef(null);
+  reload.current = () => { loadEmails(); loadStats(); };
+  useEffect(() => {
+    if (!active || due === null) return undefined;
+    const timer = setTimeout(() => reload.current(), Math.min(Math.max(due - Date.now(), 0) + 1000, LONGEST_TIMER_MS));
+    return () => clearTimeout(timer);
+  }, [active, due]);
+}
+
+// The last email of the last page can leave it: then the list goes back to the last page that has any.
+function useFilledPage(inbox, held, page, setPage) {
+  const emptied = !held && page > 1 && inbox.total > 0 && inbox.emails?.length === 0;
+  useEffect(() => {
+    if (emptied) setPage(Math.ceil(inbox.total / 50));
+  }, [emptied, inbox.total, setPage]);
+}
+
+export default function useEmailInbox(active, clearDraftResult) {
+  const { search, setSearch, searchQuery, page, setPage, tab, setTab, list, showList, inboxPath } = useListQuery();
   const [blockInput, setBlockInput] = useState("");
   const [connecting, setConnecting] = useState(false);
   const [selectedEmail, setSelectedEmail] = useState(null);
@@ -77,6 +174,7 @@ export default function useEmailInbox(active, clearDraftResult) {
   const selectedIdRef = useRef(null);
   const messageSequenceRef = useRef(0);
   const threadSequenceRef = useRef(0);
+  // `held`: the messages are a last copy, and the server has not answered for this conversation yet.
   const [threadState, setThreadState] = useState({ loading: false, error: false });
   const [messageState, setMessageState] = useState({ loading: false, error: false });
   const [selectionRetry, setSelectionRetry] = useState(0);
@@ -128,29 +226,13 @@ export default function useEmailInbox(active, clearDraftResult) {
     );
   };
 
-  const params = new URLSearchParams({
-    page,
-    limit: 50,
-    is_archived: showArchived,
-  });
-  if (filter !== "all") params.set("category", filter);
-  if (searchQuery) params.set("search", searchQuery);
-  const [status, loadStatus, setStatus, statusState] = useEmailResource(
-    "/api/admin/email/oauth/status",
-    null,
-  );
-  const [stats, loadStats, , statsState] = useEmailResource("/api/admin/email/stats");
-  const [digest, loadDigest, , digestState] = useEmailResource(
-    "/api/admin/email/daily-digest",
-  );
-  const [inbox, loadEmails, setInbox, inboxState] = useEmailResource(
-    `/api/admin/email/inbox?${params}`,
-    EMPTY_INBOX,
-  );
-  const [blockedData, loadBlocked, setBlockedData, blockedState] = useEmailResource(
-    "/api/admin/email/blocked",
-    EMPTY_BLOCKED,
-  );
+  const [status, loadStatus, setStatus, statusState] = useEmailResource("/api/admin/email/oauth/status", null, KEEP);
+  const [stats, loadStats, , statsState] = useEmailResource("/api/admin/email/stats", null, KEEP);
+  const [digest, loadDigest, , digestState] = useEmailResource("/api/admin/email/daily-digest", null, KEEP);
+  const [inbox, loadEmails, setInbox, inboxState] = useEmailResource(inboxPath, EMPTY_INBOX, KEEP);
+  useSnoozeReturn(active, stats, loadEmails, loadStats);
+  useFilledPage(inbox, inboxState.held, page, setPage);
+  const [blockedData, loadBlocked, setBlockedData, blockedState] = useEmailResource("/api/admin/email/blocked", EMPTY_BLOCKED, KEEP);
   const emails = inbox.emails || [];
   const total = inbox.total || 0;
   const blocked = blockedData.blocked || [];
@@ -158,11 +240,6 @@ export default function useEmailInbox(active, clearDraftResult) {
     setInbox((current) => ({
       ...current,
       emails: update(current.emails || []),
-    }));
-  const setBlocked = (update) =>
-    setBlockedData((current) => ({
-      ...current,
-      blocked: update(current.blocked || []),
     }));
   const patchEmail = (id, patch) => {
     setEmails((current) =>
@@ -220,7 +297,7 @@ export default function useEmailInbox(active, clearDraftResult) {
     const id = searchParams.get("id");
     if (id && id === selectedIdRef.current && !activated && !retrying) return;
     if (id !== selectedIdRef.current) {
-      if (id) setTab("inbox");
+      if (id) showList("inbox");
       selectedIdRef.current = null;
       setSelectedEmail(null);
       setThread([]);
@@ -264,20 +341,22 @@ export default function useEmailInbox(active, clearDraftResult) {
     // current conversation's request or leave its loading state unresolved.
     if (!isSelected(email.id)) return;
     const request = ++threadSequenceRef.current;
-    setThreadState({ loading: true, error: false });
+    setThreadState(({ held }) => ({ loading: true, error: false, held }));
+    const keepThread = startLastList(lastThreadKey(email), { anyWidth: true });
     try {
       const response = await adminFetch(
         `/api/admin/email/thread/${email.gmail_thread_id}`,
       );
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
+      keepThread(data.thread || []);
       if (isSelected(email.id) && request === threadSequenceRef.current) {
         setThread(data.thread || []);
         setThreadState({ loading: false, error: false });
       }
     } catch {
       if (isSelected(email.id) && request === threadSequenceRef.current)
-        setThreadState({ loading: false, error: true });
+        setThreadState(({ held }) => ({ loading: false, error: true, held }));
     }
   };
 
@@ -287,8 +366,9 @@ export default function useEmailInbox(active, clearDraftResult) {
     clearFeedback("read");
     selectedIdRef.current = email.id;
     setSelectedEmail(email);
-    setThread([]);
-    setThreadState({ loading: true, error: false });
+    const last = readLastList(lastThreadKey(email), { anyWidth: true });
+    setThread(last || []);
+    setThreadState({ loading: true, error: false, held: Boolean(last) });
     clearDraftResult();
     if (searchParams.get("id") !== email.id) selectMessageId(email.id);
     if (!email.is_read) {
@@ -322,23 +402,15 @@ export default function useEmailInbox(active, clearDraftResult) {
     if (selectedInUrl) selectMessageId(null, true);
   };
 
-  const handleStar = async (event, email) => {
-    event.stopPropagation();
-    if (!beginAction(`star:${email.id}`)) return;
-    try {
-      const response = await adminFetch(
-        `/api/admin/email/message/${email.id}/star`,
-        { method: "POST" },
-      );
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.json();
-      patchEmail(email.id, { is_starred: data.is_starred });
-      loadStats();
-      setActionFeedback({ message: data.is_starred ? "Email starred." : "Star removed." });
-    } catch {
-      setActionFeedback({ error: true, message: "Could not update the star. Try again." });
-    } finally { finishAction(); }
+  // An open email belongs to the list it was opened from, so the other list opens on its rows.
+  const changeTab = (next) => {
+    if (next !== "inbox" && next !== "spam") { setTab(next); return; }
+    const openId = selectedEmail?.id || searchParams.get("id");
+    if (next !== list && openId) closeEmail(openId);
+    showList(next);
   };
+
+  const marks = emailMarks({ beginAction, finishAction, setActionFeedback, patchEmail, isSelected, closeEmail, loadEmails, loadStats });
 
   const removeEmail = async (emailId, action) => {
     if (!beginAction(`${action}:${emailId}`)) return;
@@ -350,9 +422,9 @@ export default function useEmailInbox(active, clearDraftResult) {
       setEmails((current) => current.filter((email) => email.id !== emailId));
       if (isSelected(emailId)) closeEmail(emailId);
       loadStats();
-      setActionFeedback({ message: action === "archive" ? "Email archived." : "Email removed from the portal inbox." });
+      setActionFeedback({ message: REMOVED[action].done });
     } catch {
-      setActionFeedback({ error: true, message: action === "archive" ? "Could not archive the email. Try again." : "Could not move the email to trash. Try again." });
+      setActionFeedback({ error: true, message: REMOVED[action].failed });
     } finally { finishAction(); }
   };
 
@@ -418,7 +490,7 @@ export default function useEmailInbox(active, clearDraftResult) {
       }
       loadStats();
       loadDigest();
-      if (filter === "quarantine") loadEmails();
+      if (list === "spam") loadEmails();
       setActionFeedback({ message: "Email reclassified." });
     } catch {
       setActionFeedback({ error: true, message: "Could not reclassify the email. Try again." });
@@ -482,7 +554,7 @@ export default function useEmailInbox(active, clearDraftResult) {
     try {
       const response = await adminFetch(`/api/admin/email/blocked/${id}`, { method: "DELETE" });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      setBlocked((current) => current.filter((entry) => entry.id !== id));
+      setBlockedData((current) => ({ ...current, blocked: (current.blocked || []).filter((entry) => entry.id !== id) }));
       setActionFeedback({ message: "Sender unblocked." });
     } catch {
       setActionFeedback({ error: true, message: "Could not unblock the sender. Try again." });
@@ -530,16 +602,14 @@ export default function useEmailInbox(active, clearDraftResult) {
     digest,
     total,
     visibleEmails,
-    filter,
-    setFilter,
+    list,
     search,
     setSearch,
+    searching: Boolean(searchQuery.trim()),
     page,
     setPage,
-    showArchived,
-    setShowArchived,
     tab,
-    setTab,
+    setTab: changeTab,
     blocked,
     blockInput,
     setBlockInput,
@@ -551,9 +621,9 @@ export default function useEmailInbox(active, clearDraftResult) {
     // Opens a message by id through the URL, the way a linked email opens.
     // Inbox is set explicitly: the id may already be selected, and then the
     // selection effect returns before it would switch the tab.
-    showEmailById: (id) => { setTab("inbox"); selectMessageId(id); },
+    showEmailById: (id) => { showList("inbox"); selectMessageId(id); },
     closeEmail,
-    handleStar,
+    ...marks,
     removeEmail,
     handleReclassify,
     reclassifyLabels,

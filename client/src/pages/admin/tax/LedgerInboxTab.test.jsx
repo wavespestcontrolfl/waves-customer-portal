@@ -58,7 +58,7 @@ it('renders a row with its suggestion chip and signed amount', async () => {
   expect(screen.getByText('Business · Tools')).toBeInTheDocument();
   expect(screen.getByText('Hardware store')).toBeInTheDocument();
   expect(screen.getByText('-$42.50')).toBeInTheDocument();
-  expect(screen.getByText('1 rows to review · 3 rules')).toBeInTheDocument();
+  expect(screen.getByText('1 to review')).toBeInTheDocument();
 });
 
 it('posts a personal decision and removes the row', async () => {
@@ -134,7 +134,7 @@ it('a refused decide leaves the row in place with the server reason', async () =
 it('the Income view loads view=income and explains that nothing counts it as revenue', async () => {
   status = { rules: 3, inbox: 1, income: 2 };
   render(<LedgerInboxTab />);
-  expect(await screen.findByText('1 rows to review · 3 rules · 2 income')).toBeInTheDocument();
+  expect(await screen.findByText('1 to review · 2 income')).toBeInTheDocument();
   // the view switch and the row's decision button both read "Income"; the view carries its own name
   fireEvent.click(screen.getByRole('button', { name: 'Income view' }));
   await waitFor(() => expect(calls.some((c) => c.url.includes('/ledger/inbox') && c.url.includes('view=income'))).toBe(true));
@@ -365,10 +365,9 @@ it('an older status answer never lands after a newer one when two row actions ov
   await waitFor(() => expect(pendingStatus).toHaveLength(2));
   // the newer refresh (after row-2) answers first with the true count; the older one (after row-1) answers later and must be ignored
   await act(async () => { pendingStatus[1]({ rules: 3, inbox: 0 }); });
-  await screen.findByText(/0 rows to review/);
+  await waitFor(() => expect(screen.queryByText('1 to review')).not.toBeInTheDocument());
   await act(async () => { pendingStatus[0]({ rules: 3, inbox: 1 }); });
-  expect(screen.getByText(/0 rows to review/)).toBeInTheDocument();
-  expect(screen.queryByText(/1 rows to review/)).not.toBeInTheDocument();
+  expect(screen.queryByText('1 to review')).not.toBeInTheDocument();
 });
 
 it('a rule saved with priority 0 keeps 0 (lower runs first); a blank priority is the default 10', async () => {
@@ -442,7 +441,7 @@ it('a row the bank corrected after it was decided shows the notice and holds eve
   const buttons = within(card).getAllByRole('button');
   expect(buttons.map((b) => b.textContent)).toEqual(expect.arrayContaining(['Business', 'Personal', 'Transfer', 'Later']));
   for (const b of buttons) expect(b).toBeDisabled();
-  expect(within(card).getByRole('checkbox', { name: /Always treat this payee/ })).toBeDisabled();
+  expect(within(card).getByRole('switch', { name: /Always treat this payee/ })).toBeDisabled();
 });
 
 it('a money-in row offers no Business button', async () => {
@@ -563,7 +562,7 @@ it('an action that finishes after a view switch does not write the old view into
   resolveDecide();
   await waitFor(() => expect(calls.filter((c) => c.url.includes('/ledger/status')).length).toBeGreaterThanOrEqual(2));
   expect(screen.getByTestId('ledger-row-row-L')).toBeInTheDocument();
-  expect(screen.getByText('1 rows to review · 3 rules')).toBeInTheDocument();
+  expect(screen.getByText('1 to review')).toBeInTheDocument();
 });
 
 it('the Rules button sits above the rows, the rules open right under it, and each rule shows its saved note', async () => {

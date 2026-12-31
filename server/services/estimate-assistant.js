@@ -187,7 +187,7 @@ function termiteBondPurchasedTerms(row = {}, selectedTerms = []) {
     normalized.mo, normalized.annual, normalized.amount, normalized.price,
   ]
     .some((value) => Number.isFinite(Number(value)) && Number(value) > 0);
-  return paid ? [`Purchased termite bond: ${years}-year term with re-treatment coverage.`] : [];
+  return paid ? [`Purchased termite bond: ${years}-year term covering re-treatment and repair of new subterranean termite damage, up to $1,000,000 in total.`] : [];
 }
 
 function withTermiteBondPurchasedTerms(row, proofRow = row, selectedTerms = []) {
@@ -1192,6 +1192,32 @@ function activeIngredientsFromSupport(context = {}, question = '') {
 // people/pets — that's re-entry wording.
 const FORCE_FALLBACK_QUESTION_PATTERN = /\b(safe|pets?|dogs?|cats?|kids?|child|children|precautions?|chemical|product|products|spray|label|applied|application|lawn|turf|weed|fungus|fertil|pest|roach(?:es)?|cockroach(?:es)?|ants?|spider|inside|interior|outside|exterior|irrigat\w*|sprinkl\w*|rain[-\s]?fast|rain[-\s]?proof|re-?ent(?:er|ry|ering)\w*|dry|dries|dried|drying)\b|\bkeep\s+(?:people|pets?|kids?|children|dogs?|cats?|everyone|family)\s+off\b|\bkeep\s+off\b|\b(?<!standing\s)(?<!breeding\s)water(?:ing|ed|s)?\b(?!\s+bugs?\b)(?=[^.?!]{0,40}\b(?:after|before|until|lawn|turf|grass|yard|plants?|treat\w*|appl\w*|spray\w*|dry|dries|dried)\b)|\b(?:after|before|until|once|when|how\s+soon|how\s+long)\b[^.?!]{0,40}\b(?<!standing\s)(?<!breeding\s)water(?:ing|ed|s)?\b(?!\s+bugs?\b)|\brains?\s+(?:right\s+)?after\s+(?:(?:the|my|a|an|our|your|you|we)\s+)?(?:(?:lawn|turf|grass|yard|pest|bug|mosquito|termite|rodent|flea|tick|tree|shrub|weed|fungus|perimeter|barrier|care|control|quarterly|monthly|first|next|initial)\s+){0,3}(?:treat\w*|appl\w*|spray\w*|services?|visits?)\b|\bafter\s+(?:(?:the|my|a|an|our|your|you|we)\s+)?(?:(?:lawn|turf|grass|yard|pest|bug|mosquito|termite|rodent|flea|tick|tree|shrub|weed|fungus|perimeter|barrier|care|control|quarterly|monthly|first|next|initial)\s+){0,3}(?:treat\w*|appl\w*|spray\w*|services?|visits?)\b[^.?!]{0,40}\brains?\b|\b(?:treat|appl|spray)\w*\b[^.?!]{0,40}\bafter\s+(?:it\s+|the\s+)?rains?\b|\brain\s+wash\w*\b/i;
 
+// Product and safety wording the list above misses ("What pesticides do you
+// use?", "Is it toxic?"). These get the reviewed label answer, never a model.
+const PRODUCT_SAFETY_QUESTION = /\b(safe|safely|safety|pesticides?|insecticides?|herbicides?|fungicides?|termiticides?|rodenticides?|chemicals?|products?|ingredients?|glyphosate|organic|(?:non-?)?toxic\w*|poison(?:s|ed|ing|ous)?(?!\s+ivy)|harm|harmful|hazard\w*|hurt|sick|allerg\w*|asthma|pregnan\w*|baby|babies|infants?|toddlers?|fish)\b|\b(?:what|which)\s+sprays?\b|\bwhat\s+(?:do|does|will|would)\s+(?:you|they|the\s+tech\w*)\s+(?:use|put|apply|spray)\b/i;
+const MONEY_QUESTION = /\b(prices?|costs?|bill(?:s|ed|ing)?|pay(?:s|ing|ments?)?|paid|charg\w*|fees?|discounts?)\b/i;
+// "Is it safe to enter my card here?" asks about paying or this page. Every word
+// must be in this list: one unknown word (a product, a pet, a room) makes it a
+// label question, so no product or safety question gets the payment answer.
+const SAFE_OR_SECURE = /\b(safe|safely|secure|securely|security|encrypted)\b/i;
+const PAYING_OR_THIS_PAGE = /\b(cards?|bank|pay|paying|payments?|password|accept|accepting|sign|signing|online|website|site|page|link)\b/i;
+const PAYMENT_SAFETY_WORDS = new Set((
+  'is are it this that the a my your our i we you me how do does can will to for of on with and or be '
+  + 'safe safely secure securely security encrypted enter entering re-enter reenter give giving put type typing use using '
+  + 'save saved store stored share send submit kept keep credit debit card cards number info information personal details data '
+  + 'bank account pay paying payment payments password accept accepting sign signing estimate quote '
+  + 'online here web website site page link'
+).split(' '));
+
+function asksIfPayingIsSafe(question) {
+  if (!SAFE_OR_SECURE.test(question) || !PAYING_OR_THIS_PAGE.test(question)) return false;
+  return question.toLowerCase().split(/[^\p{L}\p{N}-]+/u).filter(Boolean).every((word) => PAYMENT_SAFETY_WORDS.has(word));
+}
+
+function needsFixedAnswer(question) {
+  return FORCE_FALLBACK_QUESTION_PATTERN.test(question) || PRODUCT_SAFETY_QUESTION.test(question) || asksIfPayingIsSafe(question);
+}
+
 // Generic treatment vocabulary says nothing about WHICH product a question
 // targets, so it never counts as naming one.
 // Broad product-category nouns ("the herbicide") — weaker targeting than a
@@ -1600,14 +1626,20 @@ function estimateMentionsGermanRoach(context = {}) {
   return rows.some(isGermanRoachCleanoutContextRow);
 }
 
+function roachApproach(context) {
+  if (estimateMentionsGermanRoach(context)) {
+    return 'For German roaches, the cleanout runs as a multi-visit program — each visit targets the live population and the next generation to break the breeding cycle, with prep guidance so the treatment holds. The number of visits is shown on this estimate.';
+  }
+  const oneTimeRows = context.oneTime?.items || [];
+  if (oneTimeRows.some((row) => row?.service === 'pest_initial_roach' && /2 treatment visits/.test(row.detail || ''))) {
+    return 'For cockroaches, one price covers two visits about 14 days apart. We match the treatment to the kind of roach we find and treat where they live, and the second visit treats what is left. A prep email comes before the first visit.';
+  }
+  return 'For cockroaches, treatment targets harborage areas, entry points, and food and moisture sources, with follow-up based on the activity found at your property.';
+}
+
 function treatmentApproachForQuestion(question = '', context = {}) {
   const q = cleanText(question).toLowerCase();
-  if (/\b(roach|roaches|cockroach|cockroaches)\b/.test(q)) {
-    if (estimateMentionsGermanRoach(context)) {
-      return 'For German roaches, the cleanout runs as a multi-visit program — each visit targets the live population and the next generation to break the breeding cycle, with prep guidance so the treatment holds. The number of visits is shown on this estimate.';
-    }
-    return 'For cockroaches, treatment targets harborage areas, entry points, and food and moisture sources, with follow-up based on the activity found at your property.';
-  }
+  if (/\b(roach|roaches|cockroach|cockroaches)\b/.test(q)) return roachApproach(context);
   // Whole-word only: `ants\b` alone would match the suffix of "plants", and
   // watering questions ("can I water my plants after treatment?") route
   // through here via the safety branch.
@@ -1882,10 +1914,26 @@ const PRICE_QUESTION_PATTERN = new RegExp([
 // Scheduling wording is a scheduling question: "How often do you retreat the
 // lawn?", "When will you treat the yard again?".
 const SCHEDULING_QUESTION_PATTERN = /\bhow often\b|\bwhat (?:day|time)\b|\bschedul\w*|\bappointment\b|\bnext (?:visit|treatment|service|application)\b|\bwhen (?:will|do|can|should|is|are) (?:you|the tech|your tech|someone|a tech)\b/i;
+// On an estimate with termite work, repair is a term too: only a purchased bond has it. Whatever the wording, a question about damage
+// or repair gets the per-service answer, and no model's own words on either are served.
+const TERMITE_REPAIR_PATTERN = /\bdamage|\brepair|\bdeductib|\breplac\w*\b[^.!?]*\b(?:wood|structur|beams?|studs?|floors?|walls?|trim)|\b(?:wood|structur)[^.!?]*\breplac|\bfix(?:es|ing)?\b[^.!?]*\b(?:wood|structur|house|home|beams?|studs?|floors?|walls?|trim)|\b(?:wood|structur|house|home)[^.!?]*\bfix(?:es|ing)?\b/i;
+function speaksOfTermiteRepair(text, context) {
+  if (!TERMITE_REPAIR_PATTERN.test(text)) return false;
+  const rows = [context.services, context.recurringServices, context.oneTime?.items].flat().filter(Boolean);
+  return rows.some((row) => rowGuaranteeLanes(row).some((lane) => TERMITE_LANES.has(lane)))
+    || /termit|bora[- ]?care/i.test(JSON.stringify([rows, context.guarantees?.serviceTerms])); // a row the display merge left out
+}
+// The one price question about repair: what the bond itself costs. Any other amount ("How much of the repair cost is covered?") is a term.
+const BOND_PRICE_PATTERN = /^(?!.*\b(?:cover|damage|pay|limit|deductib|max|up to|replac))(?=.*\b(?:cost|price|charge|fee|how much is\b)).*\b(?:bond|warranty|agreement|plan)\b/i;
+// "Can a damaged station hurt my dog?" is a safety question, answered from the label facts.
+const HARM_PATTERN = /\bsafe(?:ly|ty)?\b|\bprecaution|\bexpos(?:e|ed|ure)\b|\btoxic|\bpoison|\bharm|\bhurt|\bdangerous|\b(?:pets?|dogs?|cats?|kids?|child(?:ren)?|bab(?:y|ies))\b/i;
 function answersWithServiceTerms(question, context = {}) {
   const q = cleanText(question);
-  if (!withoutEstimateWideTerms(context) || PRICE_QUESTION_PATTERN.test(q)) return false;
-  return EXPLICIT_GUARANTEE_PATTERN.test(q)
+  if (!withoutEstimateWideTerms(context)) return false;
+  const repair = !HARM_PATTERN.test(q) && !PRODUCT_SAFETY_QUESTION.test(q) && speaksOfTermiteRepair(q, context);
+  if (repair && !BOND_PRICE_PATTERN.test(q)) return true;
+  if (PRICE_QUESTION_PATTERN.test(q)) return false;
+  return EXPLICIT_GUARANTEE_PATTERN.test(q) || repair
     || (RECURRENCE_QUESTION_PATTERN.test(q) && !SCHEDULING_QUESTION_PATTERN.test(q));
 }
 
@@ -1894,7 +1942,9 @@ function answersWithServiceTerms(question, context = {}) {
 // re-service) is never served: the deterministic answer for the same question
 // is. Setup and prepay refund wording is not a plan-terms claim.
 function servedModelAnswer(answer, source, question, context) {
-  if (withoutEstimateWideTerms(context) && PLAN_TERMS_COPY.test(answer)) {
+  // Asked what the bond costs, an answer may call the bond by its name; it still may not say what is repaired.
+  const claims = BOND_PRICE_PATTERN.test(question) ? answer.replace(/\brepair(?: and retreatment)? (?=(?:bond|warranty|agreement|plan)\b)/gi, '') : answer;
+  if (withoutEstimateWideTerms(context) && (PLAN_TERMS_COPY.test(answer) || speaksOfTermiteRepair(claims, context))) {
     return { answer: answerEstimateQuestionFallback(question, context), source: 'fallback' };
   }
   return { answer, source };
@@ -1910,6 +1960,36 @@ function serviceTermsAnswer(context = {}, phone, noGuaranteeAnswer) {
   if (!entries.length) return noGuaranteeAnswer;
   const lines = entries.map((entry) => `${entry.service}: ${entry.terms.join(' ').replace(/([^.!?”])$/, '$1.')}`);
   return `This estimate’s written service scope and terms are what apply. ${lines.join(' ')} Each of those terms applies to that service only. I do not see an estimate-wide callback or money-back guarantee listed; call or text Waves at ${phone} if you want the team to confirm coverage for a specific service.`;
+}
+
+function labelSafetyAnswer(question, context, phone) {
+  const activeIngredients = activeIngredientsFromSupport(context, question);
+  const labelSafetyFacts = labelSafetyFactsFromSupport(context, question);
+  const labelCopy = 'Your technician will follow the product label directions for every application.';
+  if (activeIngredients.length) {
+    return [
+      `${treatmentApproachForQuestion(question, context)} Active ingredients/classes in the admin catalog for this service type include ${activeIngredients.join(', ')}.`,
+      labelSafetyFacts,
+      `${labelCopy} If you have pets, kids, sensitivities, or want the exact product for your home that day, call or text Waves at ${phone}.`,
+    ].filter(Boolean).join(' ');
+  }
+  return [
+    `${treatmentApproachForQuestion(question, context)}`,
+    labelSafetyFacts,
+    `${labelCopy} If you have pets, kids, sensitivities, or a specific product question, call or text Waves at ${phone} so the team can give instructions for your home.`,
+  ].filter(Boolean).join(' ');
+}
+
+// Safety wording comes before the "what is included" and price answers, which
+// match on words like "plan" and "pay". A product question that names a price
+// still gets the price answer.
+function safetyIntentAnswer(question, context, phone) {
+  if (asksIfPayingIsSafe(question)) {
+    return `Card payments are encrypted and processed by Stripe. If you have a question before you pay or accept, call or text Waves at ${phone}.`;
+  }
+  const asksSafety = /\bsafe(?:ly|ty)?\b/i.test(question);
+  const asksProduct = PRODUCT_SAFETY_QUESTION.test(question) && !MONEY_QUESTION.test(question);
+  return asksSafety || asksProduct ? labelSafetyAnswer(question, context, phone) : '';
 }
 
 function answerEstimateQuestionFallback(question, context = {}) {
@@ -1957,6 +2037,9 @@ function answerEstimateQuestionFallback(question, context = {}) {
     && (estimateContextIsMistingOnly(context) || isMistingSystemQuestion(q))) {
     return mistingSystemFallbackAnswer(question, phone);
   }
+
+  const safetyAnswer = safetyIntentAnswer(question, context, phone);
+  if (safetyAnswer) return safetyAnswer;
 
   if (/\b(include|included|cover|coverage|what.*get|plan)\b/.test(q)) {
     return [
@@ -2009,21 +2092,7 @@ function answerEstimateQuestionFallback(question, context = {}) {
   // re-entry/dry wording. "water bugs"/"standing water"/"keep mosquitoes
   // off" are service questions and belong to the branches below.
   if (/\b(safe|pets?|dogs?|cats?|kids?|child|children|precautions?|chemical|product|products|spray|label|applied|application|irrigat\w*|sprinkl\w*|rain[-\s]?fast|rain[-\s]?proof|re-?ent(?:er|ry|ering)\w*|dry|dries|dried|drying)\b|\bkeep\s+(?:people|pets?|kids?|children|dogs?|cats?|everyone|family)\s+off\b|\bkeep\s+off\b|\b(?<!standing\s)(?<!breeding\s)water(?:ing|ed|s)?\b(?!\s+bugs?\b)(?=[^.?!]{0,40}\b(?:after|before|until|lawn|turf|grass|yard|plants?|treat\w*|appl\w*|spray\w*|dry|dries|dried)\b)|\b(?:after|before|until|once|when|how\s+soon|how\s+long)\b[^.?!]{0,40}\b(?<!standing\s)(?<!breeding\s)water(?:ing|ed|s)?\b(?!\s+bugs?\b)|\brains?\s+(?:right\s+)?after\s+(?:(?:the|my|a|an|our|your|you|we)\s+)?(?:(?:lawn|turf|grass|yard|pest|bug|mosquito|termite|rodent|flea|tick|tree|shrub|weed|fungus|perimeter|barrier|care|control|quarterly|monthly|first|next|initial)\s+){0,3}(?:treat\w*|appl\w*|spray\w*|services?|visits?)\b|\bafter\s+(?:(?:the|my|a|an|our|your|you|we)\s+)?(?:(?:lawn|turf|grass|yard|pest|bug|mosquito|termite|rodent|flea|tick|tree|shrub|weed|fungus|perimeter|barrier|care|control|quarterly|monthly|first|next|initial)\s+){0,3}(?:treat\w*|appl\w*|spray\w*|services?|visits?)\b[^.?!]{0,40}\brains?\b|\b(?:treat|appl|spray)\w*\b[^.?!]{0,40}\bafter\s+(?:it\s+|the\s+)?rains?\b|\brain\s+wash\w*\b/.test(q)) {
-    const activeIngredients = activeIngredientsFromSupport(context, question);
-    const labelSafetyFacts = labelSafetyFactsFromSupport(context, question);
-    const labelCopy = 'Your technician will follow the product label directions for every application.';
-    if (activeIngredients.length) {
-      return [
-        `${treatmentApproachForQuestion(question, context)} Active ingredients/classes in the admin catalog for this service type include ${activeIngredients.join(', ')}.`,
-        labelSafetyFacts,
-        `${labelCopy} If you have pets, kids, sensitivities, or want the exact product for your home that day, call or text Waves at ${phone}.`,
-      ].filter(Boolean).join(' ');
-    }
-    return [
-      `${treatmentApproachForQuestion(question, context)}`,
-      labelSafetyFacts,
-      `${labelCopy} If you have pets, kids, sensitivities, or a specific product question, call or text Waves at ${phone} so the team can give instructions for your home.`,
-    ].filter(Boolean).join(' ');
+    return labelSafetyAnswer(question, context, phone);
   }
 
   if (/\b(lawn|turf|weed|fungus|grass|fertil)\b/.test(q)) {
@@ -2197,7 +2266,7 @@ async function answerEstimateQuestion({
   // must not move pesticide/product/safety questions onto the live model when
   // the remaining support lookups return nothing (e.g. a DB outage), so the
   // route stays unconditional — the same behavior as before, stated directly.
-  if (FORCE_FALLBACK_QUESTION_PATTERN.test(cleanQuestion)) {
+  if (needsFixedAnswer(cleanQuestion)) {
     return {
       answer: answerEstimateQuestionFallback(cleanQuestion, context),
       source: 'fallback',
@@ -2244,4 +2313,5 @@ module.exports = {
   cleanAssistantAnswer,
   selectPricingFrequency,
   FORCE_FALLBACK_QUESTION_PATTERN,
+  needsFixedAnswer,
 };

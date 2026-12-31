@@ -5,6 +5,7 @@ import { webcrypto } from "node:crypto";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { _resetAdminReadCacheForTests } from "../../../../lib/adminReadCache";
 import { UiSurface } from "../../../../components/ui";
 import { adminFetch } from "../../../../utils/admin-fetch";
 import CompanyFactsTab from "./CompanyFactsTab";
@@ -104,6 +105,7 @@ function mount(showFeedback = vi.fn()) {
 
 describe("Company facts tab", () => {
   beforeEach(() => {
+    _resetAdminReadCacheForTests();
     adminFetch.mockReset();
     if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", webcrypto);
   });
@@ -297,7 +299,7 @@ describe("Company facts tab", () => {
     expect(await screen.findByText(/1 approved fact is not in this list/)).toBeInTheDocument();
   });
 
-  it("gives each draft's I checked this tick its own id, so one card's label never ticks another's", async () => {
+  it("turns I checked this on one draft without touching another", async () => {
     const warning = { blocks: [], warnings: [{ code: "price_words", words: ["free"] }] };
     serve({ owner: true, pages: { draft: { first: { facts: [
       fact({ id: "d1", topic: "One", check_result: warning }),
@@ -306,7 +308,7 @@ describe("Company facts tab", () => {
     mount();
     await screen.findByText("One");
     const boxes = screen.getAllByLabelText("I checked this");
-    expect(new Set(boxes.map((box) => box.id)).size).toBe(2);
+    expect(boxes).toHaveLength(2);
     fireEvent.click(boxes[1]);
     const [first, second] = screen.getAllByRole("button", { name: "Approve" });
     expect(first).toBeDisabled();

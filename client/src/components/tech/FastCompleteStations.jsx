@@ -23,7 +23,7 @@
 // needs the Full form only when the sheet can't load what it needs.
 // Scope: termite_bait_station and rodent_bait_station only; a rodent trapping visit
 // has its own form and trap map (FastCompleteTrapMap.jsx).
-import React, { useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { ActionFeedback, Button } from '../ui';
 import { Chip } from './FastCompleteParts';
 import useStationRegistry, { registryHold } from '../../hooks/useStationRegistry';
@@ -33,10 +33,11 @@ import useStationMapEdits, { planEntries } from '../../hooks/useStationMapEdits'
 import StationMapEditor from './FastCompleteStationMap';
 import { InspectedStations, inspectionSummary, VisitOutcomeChoice } from './FastCompleteStationInspection';
 import { reviewFieldsFor } from '../../lib/visit-outcome-choice';
-import { READ_FAILED_MESSAGES, READ_VIEW, stationSummary } from '../../lib/station-read-state';
+import { INITIAL_READ_STATE, READ_FAILED_MESSAGES, READ_VIEW, stationSummary } from '../../lib/station-read-state';
 import {
   checkedStatuses, rodentConsumptionHold, stationCheckEntry, stationSheetProgram, stationStatusLabel,
 } from '../../lib/station-checks';
+import { useDraftPart, useDraftSaved, useDraftState } from '../../hooks/useSheetDraft';
 
 // How a report write reads the stations when it is not to (a visit with no
 // stations, or the stations checked by hand): nothing to ask, nothing to settle.
@@ -50,11 +51,13 @@ export const NO_STATION_GATE = Object.freeze({ generate: '', complete: '' });
 
 // The map on the visit step of a visit with no stations: none, and nothing to say
 // about how the visit ended.
-export const NO_STATION_MAP = Object.freeze({ stationMapOpen: false, inspectionOnly: false, visitOutcome: 'completed', textFields: {}, planCard: () => null, mapCard: () => null });
+export const NO_STATION_MAP = Object.freeze({ stationMapOpen: false, capture: null, inspectionOnly: false, visitOutcome: 'completed', textFields: {}, planCard: () => null, mapCard: () => null });
 // The map as the sheet uses it: whether it is open with edits to save (the sheet
 // waits, as for the tracer), and its card on the visit step under how the visit ended.
 export const stationMapOf = (checks, service) => ({
   stationMapOpen: checks.active && checks.map.open,
+  // A first visit's stations can be filmed onto the map (VisitCapture): once some are on record or planned, only what changed is worth a photo.
+  capture: checks.active && checks.state === 'ready' && !checks.planned && !checks.pinned.length ? { work: `${checks.program}_stations`, onPlaces: checks.map.addFound } : null,
   inspectionOnly: checks.inspectionOnly,
   visitOutcome: checks.outcome.id,
   textFields: checks.outcome.textFields,
@@ -97,6 +100,28 @@ const plannedView = ({ registry, outcomeId, program, active }) => (active && reg
   entries: planEntries(registry.stations, registry.image).map((entry) => ({ ...entry, status: 'ok' })),
 } : null);
 
+// The note's read, kept with the sheet's draft for the stations it was read against. Stations added or taken off since the draft
+// was kept drop it, as a change under an open sheet does (`dropped` marks it for the report).
+function useKeptStationRead({ note, program, registry }) {
+  const name = program && `stationRead:${program}`;
+  const kept = useDraftSaved(name);
+  const read = useStationReadState(note, kept?.state);
+  const [dropped, setDropped] = useState(0);
+  const settled = useRef(!kept);
+  const ready = registry.state === 'ready';
+  const roster = ready ? registry.stations.map((station) => station.id).join() : kept?.roster;
+  const { send } = read;
+  useEffect(() => {
+    if (settled.current || !ready) return;
+    settled.current = true;
+    if (roster === kept.roster) return;
+    send({ type: 'rosterChanged' });
+    setDropped(1);
+  }, [ready, roster, kept, send]);
+  useDraftPart(name, read.state === INITIAL_READ_STATE ? undefined : { state: read.state, roster });
+  return { read, dropped };
+}
+
 // The station state for one visit, composed from the registry (the property's
 // stations), the note's read (a state machine) and the tech's marks. `enabled` is
 // the schedule's routing (service.stationsFlow); off, every part answers as absent.
@@ -105,10 +130,10 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
   const program = enabled ? stationSheetProgram(service?.typedType) : null;
   const active = enabled && program != null;
   const { registry, registryRef, reload } = useStationRegistry({ serviceId, request, program, active });
-  const read = useStationReadState(note);
+  const { read, dropped } = useKeptStationRead({ note, program, registry });
   // How the visit ended: completed (every station checked) unless the tech says it was
   // an inspection only, which is not billed and claims only the stations tapped.
-  const [outcomeId, setOutcomeId] = useState('completed');
+  const [outcomeId, setOutcomeId] = useDraftState(`stationOutcome:${program}`, 'completed');
   const outcome = OUTCOMES[outcomeId];
   const { inspectionOnly, declined } = outcome;
   const marks = useStationMarks({ program, registry, registryRef, visitOutcome: outcomeId });
@@ -204,7 +229,7 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
     readFromNote: () => read.send({ type: 'handCleared' }),
     reloadRegistry: reload,
     rosterChanged,
-    rosterEpoch,
+    rosterEpoch: rosterEpoch + dropped,
   };
 }
 
@@ -224,9 +249,6 @@ function FlaggedStations({ checks, flagged, locked }) {
           />
         ))}
       </div>
-      {flagged.filter((station) => marks.quotes[station.id]).map((station) => (
-        <p key={station.id} className="tech-visit-muted">{`Station ${station.number}: “${marks.quotes[station.id]}”`}</p>
-      ))}
       <p className="tech-visit-muted">
         {`Tap a chip to change it: ${stationStatusLabel('activity', program)}, Serviced, No access, then back to OK.`}
       </p>
@@ -240,7 +262,7 @@ function FlagPicker({ checks, unflagged, locked }) {
   if (!unflagged.length) return null;
   return (
     <>
-      <Button aria-label="Flag a station" type="button" variant="ghost" className="tech-visit-action mr-2" aria-expanded={picking} disabled={locked} onClick={() => setPicking(!picking)}>
+      <Button aria-label="Flag a station" type="button" variant="primary" className="tech-visit-action mr-2" aria-expanded={picking} disabled={locked} onClick={() => setPicking(!picking)}>
         Flag
       </Button>
       {picking && (
@@ -268,12 +290,12 @@ function ReadActions({ checks, view, locked }) {
         <p className="tech-visit-muted">Tap Try again below to read your note again. Or mark each station that needs it, then confirm.</p>
       )}
       {view.handButton && (
-        <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={checks.confirmByHand}>
+        <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={checks.confirmByHand}>
           Stations checked by hand
         </Button>
       )}
       {view.undoButton && (
-        <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={checks.readFromNote}>Read the stations from my note instead</Button>
+        <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} onClick={checks.readFromNote}>Read the stations from my note instead</Button>
       )}
     </>
   );
@@ -287,7 +309,7 @@ export function StationMapPart({ checks, locked }) {
   return (
     <>
       {map.error && <ActionFeedback error className="tech-visit-feedback">{map.error}</ActionFeedback>}
-      <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={map.start}>
+      <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} onClick={map.start}>
         Map
       </Button>
     </>
@@ -298,7 +320,7 @@ export function StationMapPart({ checks, locked }) {
 const titleOf = ({ service }) => service.stationsTitle || 'Bait stations';
 
 export const LoadAgain = ({ checks, locked }) => (checks.state === 'failed'
-  ? <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={checks.reloadRegistry}>Retry</Button>
+  ? <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} onClick={checks.reloadRegistry}>Retry</Button>
   : null);
 
 // The stations before the report: how many are on the map, what stops the sheet, and

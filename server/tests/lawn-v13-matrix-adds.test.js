@@ -54,10 +54,10 @@ describe('the three tracks carry the same adds', () => {
 // The recipe names the house bifenthrin LESCO Crosscheck Plus since owner ruling 2026-11-18; the staged Talak rows (N.TAL) are relinked by migration 20261119010000.
 const HOUSE_BIFENTHRIN = 'LESCO Crosscheck Plus';
 
-describe('1. mole crickets: Advion Insect Granule bait on nymph spots in June and the July scout visit (owner 2026-10-23; Talak is no longer the nymph product)', () => {
-  test.each([6, 7])('month %i names the Advion bait, the 3 lb rate, the hand shaker and the 3-day no-irrigation rule', (month) => {
+describe('1. mole crickets: Advion Insect Granule bait on nymph spots in June and July (owner 2026-10-23; Talak is no longer the nymph product)', () => {
+  test.each([6, 7])('month %i names the Advion bait, the 3 lb rate, the hand spreader and the 3-day no-irrigation rule', (month) => {
     const [line] = lineFor(month, 'Advion Insect Granule');
-    expect(line).toMatch(/mole cricket nymph spots on the tunnel areas, 3 lb per 1,000 sq ft of treated area by hand shaker/);
+    expect(line).toMatch(/mole cricket nymph spots on the tunnel areas, 3 lb per 1,000 sq ft of treated area by hand spreader/);
     expect(line).toMatch(/then no irrigation or rain-dependent watering for 3 days/);
   });
   test('July keeps the 24-hour customer hold on the Talak line and no month has a mole cricket Talak line; Dylox stays the fall adult product', () => {
@@ -68,14 +68,14 @@ describe('1. mole crickets: Advion Insect Granule bait on nymph spots in June an
   test('the notes and the safety rule keep "delay watering 24 hours" for every bifenthrin use and no longer send nymphs to Talak', () => {
     const track = v13.st_augustine;
     expect(track.notes.join(' ')).toContain('Bifenthrin: delay watering 24 hours on every use. Grubs and mole crickets');
-    expect(track.notes.join(' ')).toMatch(/Mole cricket nymphs, June and the July scout visit/);
+    expect(track.notes.join(' ')).toMatch(/Mole cricket nymphs, the June and July visits/);
     expect(track.notes.join(' ')).not.toMatch(/Mole cricket nymphs, July and August/);
     expect(track.safety_rules).toContain('Bifenthrin (LESCO Crosscheck Plus): delay watering 24 hours; at least 25 ft from water.');
     expect(JSON.stringify(v13)).not.toMatch(/except mole cricket|water in at once/);
   });
-  test('June is a hose visit and July the scout visit with backpack spots: the bait is a hand-shaker spot tool, never a second whole-lawn tool', () => {
+  test('June is a hose visit and July a spreader visit: the bait is a hand-spreader spot tool, never a second whole-lawn tool', () => {
     expect(visitFor(6).notes).toMatch(/Hose visit/);
-    expect(visitFor(7).notes).toMatch(/No whole-lawn tool this month/);
+    expect(visitFor(7).notes).toMatch(/Spreader visit/);
     for (const month of [6, 7]) expect(lineFor(month, 'Advion Insect Granule')[0]).toMatch(/\(bait, not a whole-lawn tool\)/);
   });
 });
@@ -190,54 +190,18 @@ describe('4. Arena keeps its name; SiteOne\'s Arena S.E. (Florida only) is the s
   });
 });
 
-describe('6. July is the scout visit again: no 0-0-50 potash step (owner: December only)', () => {
-  const wholeLawn = (visit) => lines(visit.primary).filter((l) => l.includes(' \u2014 ')).map(nameOf);
-  const MAIN_JULY = {
-    primary: 'Scout visit: inspect the whole lawn and treat spots only, no whole-lawn tool',
-    notes: 'N rate: 0 lb N. No whole-lawn tool this month. No N or P from June 1 through September 30.',
-  };
-
-  test('July is main\'s scout visit on every track: no whole-lawn tool, no K rate, not a spreader visit, no cadence variant', () => {
-    for (const track of TRACKS) {
-      const july = v13[track].visits.find((v) => v.month === 'Jul');
-      expect({ primary: july.primary, notes: july.notes }).toEqual(MAIN_JULY);
-      expect(july.cadenceVariants).toBeUndefined();
-      expect(wholeLawn(july)).toEqual([]);
-      const targets = engine.parseVisitNutrientTargets(july.notes);
-      expect([targets.targetNPer1000, targets.targetKPer1000]).toEqual([0, null]);
-    }
-    // Nothing in the recipe, top-level notes or safety rules mentions the potash.
-    expect(JSON.stringify(v13)).not.toMatch(/0-0-50|potash/i);
-    for (const track of TRACKS) expect(JSON.stringify(v13[track].visits.find((v) => v.month === 'Jul'))).not.toMatch(/K rate|K2O|[Ss]preader/);
-  });
-
-  test('the July inspection classifies as an inspection, and July keeps its spot lines (Advion mole crickets, Pythium, fairy ring)', () => {
-    const [first] = engine.parseProtocolLines(visitFor(7).primary, 'base');
-    expect(first.scope).toBe('INSPECTION_ONLY');
+describe('6. July (the 12-visit potassium step is in lawn-v13-july-potassium.test.js)', () => {
+  test('July keeps its spot lines (Advion mole crickets, Pythium, fairy ring)', () => {
     expect(lineFor(7, 'Advion Insect Granule').join(' ')).toMatch(/mole cricket nymph spots/);
     expect(lineFor(7, N.ART).join(' ')).toMatch(/Pythium root rot/);
     expect(lineFor(7, N.VEL).join(' ')).toMatch(/fairy ring/);
   });
 
-  test('the 12-visit and the 9-visit plan step are the same scout visit (visitForCadence and visitForPlan)', async () => {
-    const { visitForCadence } = require('../services/lawn-program');
-    const july = visitFor(7);
-    for (const perYear of [12, 9, 6, null]) {
-      const found = visitForCadence(july, perYear);
-      expect(found.visit).toBe(july);
-      expect(found.branch).toBeNull();
-      expect(found.unknownCadence).toBeNull();
-      expect(wholeLawn(found.visit)).toEqual([]);
-    }
-    for (const perYear of [12, 9]) expect(wholeLawn((await engine.visitForPlan(null, july, { id: 's', customer_id: 'c' }, perYear)).visit)).toEqual([]);
-  });
-
-  test('one tool per visit: spreader visits carry granulars, hose visits carry liquids, July none', () => {
-    const SPREADER_PRODUCTS = new Set([N.F24, octoberStonewall.NEW_NAME, require('../models/migrations/20261022195000_lawn_v13_april_polymer_n_v3').NEW_NAME]);
+  test('one tool per visit: spreader visits carry granulars, hose visits carry liquids', () => {
+    const SPREADER_PRODUCTS = new Set([N.F24, matrix.SOP, octoberStonewall.NEW_NAME, require('../models/migrations/20261022195000_lawn_v13_april_polymer_n_v3').NEW_NAME]);
     const HOSE_PRODUCTS = new Set([N.NT, N.DIM]);
-    for (const [month, mode] of [[1, 'hose'], [2, 'spreader'], [3, 'hose'], [4, 'spreader'], [5, 'spreader'], [6, 'hose'], [7, 'none'], [8, 'hose'], [9, 'hose'], [10, 'spreader'], [11, 'hose'], [12, 'hose']]) {
+    for (const [month, mode] of [[1, 'hose'], [2, 'spreader'], [3, 'hose'], [4, 'spreader'], [5, 'spreader'], [6, 'hose'], [7, 'spreader'], [8, 'hose'], [9, 'hose'], [10, 'spreader'], [11, 'hose'], [12, 'hose']]) {
       const tools = lines(visitFor(month).primary).filter((l) => l.includes(' \u2014 ')).map(nameOf);
-      if (mode === 'none') { expect(tools).toEqual([]); continue; }
       for (const tool of tools) expect({ month, tool, ok: (mode === 'spreader' ? SPREADER_PRODUCTS : HOSE_PRODUCTS).has(tool) }).toEqual({ month, tool, ok: true });
     }
     // The 9x April bag stays a spreader product too.
@@ -297,6 +261,13 @@ describe('5. Ronstar (oxadiazon) is blocked on lawns', () => {
   test('the closeout check skips a commercial property without reading the catalog', async () => {
     const database = () => { throw new Error('no database read expected'); };
     expect(await prohibited.lawnProhibitedProductBlocks(database, [{ productName: 'Ronstar G' }], { propertyType: 'commercial' })).toEqual([]);
+  });
+
+  test.each(['LESCO Manicure 6FL Contact Fungicide', 'Quali-Pro Chlorothalonil 720 SFT'])('%s is flagged on a home lawn and allowed on commercial turf (owner 2026-12-30: "No home lawns")', (name) => {
+    const block = prohibited.lawnProhibitedProductBlock({ name }, { propertyType: 'single_family' });
+    expect(block.message).toBe(`${name} contains chlorothalonil. The label says it is not for use on home lawns. Do not use it on a lawn visit.`);
+    expect(prohibited.lawnProhibitedProductFinding(block).message).toContain('chlorothalonil is not for use on home lawns');
+    expect(prohibited.lawnProhibitedProductBlock({ name }, { propertyType: 'commercial' })).toBeNull();
   });
 
   test('the closeout check reads the catalog rows of the submitted ids and any free-text name', async () => {
@@ -500,7 +471,7 @@ describe('8. Season 2027 note & pre-emergent/nitrogen budget (owner 2026-12-07 f
   });
 
   test('annual nitrogen stays at 2.98 lb N per 1,000 sq ft (well under 4 lb cap) with 0.0 lb N in Nov/Dec', () => {
-    // Feb 0.50 + Apr 0.75 + May 1.00 + Oct 0.73 = 2.98 lb N/1k/yr (9x: R2 0.50 + R3 0.75 + R4 1.00 + R8 0.73 = 2.98)
+    // Feb 0.50 + Apr 0.75 + May 1.00 + Oct 0.73 = 2.98 lb N/1k/yr (9x: R2 0.73 + R3 0.75 + R4 1.00 + R8 0.73 = 3.21)
     const annual = 0.5 + 0.75 + 1.0 + 0.73;
     expect(annual).toBeCloseTo(2.98, 2);
     expect(annual).toBeLessThan(4);

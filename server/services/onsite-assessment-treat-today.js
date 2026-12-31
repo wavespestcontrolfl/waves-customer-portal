@@ -791,7 +791,14 @@ async function notifyAssignedTechVisit1({ techId, shortName, freshVisit1, assess
       assessmentClosed: !closeoutReason,
     },
   });
-  if (written) {
+  if (written && !require('./tech-alerts').techAlertsOn()) {
+    // The free visit that stayed open already rang the office.
+    if (!closeoutReason) await require('./tech-alerts').tellOffice({
+      technicianId: techId, customer: shortName, customerId, key: `treat-today:${freshVisit1.id}`, subject: { type: 'visit', id: String(freshVisit1.id) }, banner: false,
+      say: (who) => `${who} approved Treat today`, why: (tech) => `${svcName} is on ${tech}'s route now, while the truck is there`,
+      link: `/admin/dispatch?tab=schedule&date=${schedDate}&appointment=${freshVisit1.id}`,
+    });
+  } else if (written) {
     await pushFieldTechnician(techId, { title: `${shortName} approved Treat today`, body: svcName, techAlert: 'tech_treat_today', tag: `treat-today-${freshVisit1.id}` });
   }
 }

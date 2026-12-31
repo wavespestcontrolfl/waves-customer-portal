@@ -3,6 +3,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
 
 // The real component needs Google Places; this stub lets a test "pick" a suggestion.
 vi.mock('../../components/AddressAutocomplete', () => ({
@@ -43,6 +44,7 @@ function setup(tech) {
 
 describe('TeamTab start point', () => {
   beforeEach(() => {
+    _resetAdminReadCacheForTests();
     localStorage.clear();
     localStorage.setItem('waves_admin_token', 'admin-token');
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
@@ -151,7 +153,7 @@ describe('TeamTab Can move visits', () => {
   it('shows the saved switch and sends the change on Save', async () => {
     const puts = setup({ ...BASE_TECH, can_move_visits: false });
     fireEvent.click(await personButton('Edit'));
-    const box = screen.getByRole('checkbox', { name: /Can move visits/ });
+    const box = screen.getByRole('switch', { name: /Can move visits/ });
     expect(box).not.toBeChecked();
     fireEvent.click(box);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -162,7 +164,7 @@ describe('TeamTab Can move visits', () => {
   it('a technician who can move visits loads ticked and saves unchanged', async () => {
     const puts = setup({ ...BASE_TECH, can_move_visits: true });
     fireEvent.click(await personButton('Edit'));
-    expect(screen.getByRole('checkbox', { name: /Can move visits/ })).toBeChecked();
+    expect(screen.getByRole('switch', { name: /Can move visits/ })).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].canMoveVisits).toBe(true);

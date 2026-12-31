@@ -20,7 +20,7 @@ const { buildOrderCart } = require('../services/procurement/order-cart');
 const { dispatchCartOrders } = require('../services/procurement/cart-order-dispatch');
 const { priceAndBuy } = require('./helpers/cart-two-taps');
 
-const LIMITS = { GATE_TECH_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', AUTO_ORDER_MAX_PER_ORDER_CENTS: '70000', AUTO_ORDER_MAX_MONTHLY_CENTS: '200000' };
+const LIMITS = { GATE_TECH_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', AUTO_ORDER_MAX_PER_ORDER_CENTS: '70000', AUTO_ORDER_MAX_WEEKLY_CENTS: '50000' };
 
 jest.setTimeout(60000);
 const SKIP = !process.env.DATABASE_URL;
@@ -69,12 +69,32 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await spentBy(tech)).toBe(21400);
   });
 
-  test('what was bought this week counts toward $500, at the store total; one more dollar says over the limit', async () => {
-    await bought(await put(300), 30000);
+  test('what the company bought this week counts toward the one limit, whoever it was for; one more dollar says over the limit', async () => {
+    await mockTrx('vendor_orders').insert({ restock_request_id: await put(300, { by: other }), vendor_id: auto, adapter: 'siteone', status: 'placed', amount_cents: 30000, placed_at: new Date() });
     expect((await order(await put(200))).why).toBeNull();
     const over = await put(201);
     expect((await techCart.readTechCart({ techId: tech })).lines.find((l) => l.requestId === over).why).toBe('over_limit');
     expect(await order(over)).toEqual({ state: 'asked', why: 'over_limit' });
+  });
+
+  test('what SiteOne said is ready says so in the technician\'s own cart, and to the ask box', async () => {
+    const [ready, coming] = [await put(100), await put(100)];
+    for (const id of [ready, coming]) await bought(id, 10700);
+    await mockTrx('product_restock_requests').whereIn('id', [ready, coming]).update({ status: 'ordered' });
+    const placed = (id, poNumber) => mockTrx('vendor_orders').insert({ restock_request_id: id, vendor_id: auto, adapter: 'siteone', status: 'placed', placed_at: new Date(Date.now() - 3600000), request_payload: JSON.stringify({ poNumber }) });
+    await placed(ready, 'WAVES-1A2B3C4D');
+    await placed(coming, 'WAVES-5E6F7A8B');
+    await mockTrx('emails').insert({
+      gmail_id: randomUUID(), gmail_thread_id: randomUUID(), from_address: 'customersupport@ec.siteone.com', subject: 'Your SiteOne order #M900000001 is ready to go.', received_at: new Date(),
+      authentication_results: 'mx.google.com; dkim=pass header.i=@ec.siteone.com', body_html: '<p>PO Number: WAVES-1A2B3C4D</p>',
+    });
+    const states = async () => Object.fromEntries((await techCart.readTechCart({ techId: tech })).lines.map((line) => [line.requestId, line.state]));
+    const said = async () => (await require('../services/intelligence-bar/tech-cart-action').readMyCart(tech)).products.map(({ status }) => status).sort();
+    expect(await states()).toEqual({ [ready]: 'ready', [coming]: 'ordered' });
+    expect(await said()).toEqual(['ordered', 'ready to pick up']);
+    await require('../services/procurement/siteone-ready').pickUp({ number: 'M900000001', now: new Date(Date.now() + 60000), conn: mockTrx });
+    expect(await states()).toEqual({ [ready]: 'picked_up', [coming]: 'ordered' });
+    expect(await said()).toEqual(['ordered', 'picked up']);
   });
 
   test('fertilizer a technician orders in July keeps its price and goes through', async () => {
@@ -90,7 +110,7 @@ const SKIP = !process.env.DATABASE_URL;
     expect((await order(await put(20, { store: byHand }))).why).toBe('store_by_hand');
   });
 
-  test('last week, a declined line and another technician do not use up the limit; a placed order counts what it cost', async () => {
+  test('spent this week leaves out last week and another technician, and counts a placed order at what it cost', async () => {
     const lastWeek = await put(400);
     await bought(lastWeek, 40000);
     await mockTrx.raw("update product_restock_requests set metadata = jsonb_set(metadata, '{cart,at}', to_jsonb((now() - interval '8 days')::text)) where id = ?", [lastWeek]);
@@ -230,7 +250,7 @@ const SKIP = !process.env.DATABASE_URL;
         if (!verdict.ok) throw Object.assign(new Error(verdict.message), { refuse: verdict.reason, clicked: false });
         return { externalOrderNumber: 'TEST-1', amountCents: totalCents, evidence: {} };
       });
-      const adapters = { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, packagedQuantity: true, preSubmitTotal: 'vendor', place } };
+      const adapters = { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, place } };
       const [result] = await dispatchCartOrders({ conn: mockTrx, registry: adapters, env: using, notify, onlyAdapters: ['siteone'], ...(now ? { clock: () => now } : {}) });
       return { id, place, notify, result, ledger: await mockTrx('vendor_orders').where({ restock_request_id: id }).first() };
     };
@@ -245,17 +265,16 @@ const SKIP = !process.env.DATABASE_URL;
       expect(await spentBy(tech)).toBe(21400);
     });
 
-    test('a store whose total only comes from a past order never gets a cart line', async () => {
+    test('a store that does not check its own total at checkout never gets a cart line', async () => {
       const { _internals: { adapterKeyFor } } = require('../services/procurement/order-dispatch');
       const siteOne = (await mockTrx('vendors').select('id', 'name', 'code')).find((vendor) => adapterKeyFor(vendor) === 'siteone');
       mockStores.add(siteOne.id);
       const id = await put(100, { store: siteOne.id });
       await bought(id, 10700);
       const place = jest.fn();
-      const adapters = { siteone: { key: 'siteone', configured: () => true, bindingQuote: jest.fn(), place } };
+      const adapters = { siteone: { key: 'siteone', configured: () => true, place } };
       expect(await dispatchCartOrders({ conn: mockTrx, registry: adapters, env, onlyAdapters: ['siteone'] })).toMatchObject([{ status: 'returned', reason: 'vendor_gated' }]);
       expect(place).not.toHaveBeenCalled();
-      expect(adapters.siteone.bindingQuote).not.toHaveBeenCalled();
       expect(await mockTrx('vendor_orders').where({ restock_request_id: id })).toEqual([]);
     });
 

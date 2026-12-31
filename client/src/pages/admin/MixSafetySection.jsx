@@ -12,11 +12,11 @@ import {
   CardBody,
   CardHeader,
   CardTitle,
-  Checkbox,
   Field,
   Input,
   SearchInput,
   Select,
+  SwitchRow,
   Tab,
   TabList,
   TabPanel,
@@ -179,12 +179,7 @@ function RuleForm({ form, setForm, products, groups, children }) {
         <Field label="Source (label section, card rule, or owner)">
           <Input value={form.source} onChange={(event) => set({ source: event.target.value })} />
         </Field>
-        <Checkbox
-          id="mix-rule-jar-test"
-          label="Jar test first"
-          checked={form.jarTestRequired}
-          onChange={(event) => set({ jarTestRequired: event.target.checked })}
-        />
+        <SwitchRow label="Jar test first" checked={form.jarTestRequired} onChange={(on) => set({ jarTestRequired: on })} />
         {children}
       </CardBody>
     </>

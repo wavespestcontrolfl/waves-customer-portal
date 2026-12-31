@@ -23,8 +23,8 @@ const {
 } = require('../../scripts/run-related-tests');
 
 describe('run-related-tests', () => {
-  test('GitHub runs three workers with the long timeout; a local run stays in one process', () => {
-    expect(jestRunArgs(['a.test.js'], true)).toEqual(['--ci', '--maxWorkers=3', '--testTimeout=15000', 'a.test.js']);
+  test('GitHub runs three workers; a local run stays in one process', () => {
+    expect(jestRunArgs(['a.test.js'], true)).toEqual(['--ci', '--maxWorkers=3', 'a.test.js']);
     expect(jestRunArgs(['a.test.js'], false)).toEqual(['--runInBand', 'a.test.js']);
   });
 

@@ -1,5 +1,5 @@
 jest.mock('../models/db', () => jest.fn());
-jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/seo/dataforseo', () => ({ configured: false, request: jest.fn() }));
 jest.mock('../config/feature-gates', () => ({ isEnabled: () => true }));
 jest.mock('@anthropic-ai/sdk', () => jest.fn());

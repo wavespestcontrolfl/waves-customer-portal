@@ -75,7 +75,7 @@ alert is about a visit or an invoice, the link opens that visit or invoice, not 
   in one query per table for the page. An estimate or lead with no customer keeps its own name. The bell shows
   "Customer: Name" under the title unless the title already carries the whole name. For an admin login the bell
   list always gets this line (owner 2026-11-05): the name read (a database read, no AI call) adds `customer`
-  to each row, and the row keeps "Show full text". Only the bell list gets names; the done list does not.
+  to each row, and the card shows the whole text. Only the bell list gets names; the done list does not.
 
 ### A ninth part: Buttons (optional; owner 2026-10-29)
 
@@ -129,6 +129,11 @@ Kinds today:
   the tap sends nothing and moves no money: the $25 credits and the referrer's 9:00 AM email follow
   the first plan visit. The confirm step itself (`deferredOnly`) checks each of these again under its
   locks and saves nothing when one fails. Any other case is answered in the Queue.
+- `referral_joined` (`server/services/referral-joined-bell.js`, always on; owner 2026-12-28): the row for a friend
+  a member gave us ahead of time (an open referral) who is now on a plan, matched by phone, with **Confirm <referrer>**:
+  the Queue's own Convert with `deferredOnly`. Offered only for one open referral, only while rewards wait for a plan
+  visit, and not when it earns the referrer a milestone. The tap sends nothing and moves no money: the credits follow
+  the next completed plan visit. The row closes when the referral is answered anywhere (the 15-minute sweep).
 - `close_note` (`server/services/admin-alert-buttons.js`): close-only
   buttons. **Handled** on a customer's texts (the `sms_reply` thread row), **Called back** on a
   text call-back follow-up (an `sms_operational_followup` row for a call-back promise; other
@@ -141,7 +146,7 @@ Kinds today:
 - `bid_decision` (`server/services/bid-desk/alert-buttons.js`, always on;
   owner 2026-10-29): **No bid** and **Bid** on a new bid invite's row (`bid-desk:new:<bid>`). Both
   are stored at raise; `visibleItems` serves No bid while the bid is still new, and Bid only once
-  its due date is confirmed on the Bid desk (its reminders run on no other date). A tap is the Bid
+  its due date is confirmed on the Bid desk (a bid still new is reminded on no other date). A tap is the Bid
   desk's own save step (`saveBidUpdate` in `server/routes/admin-bid-desk.js`, behind the page's Save
   decision) with the same checks again under its row lock: still new, and a confirmed date for Bid.
   It sends nothing to a buyer or customer and moves no money.
@@ -218,6 +223,17 @@ Kinds today:
   (Eastern); the rest wait on the Ads page and ring on later days, oldest first, and a backlog is never a bell row.
   The owner's own word list sends no bell. It sends nothing to a customer and moves no money; it changes where the ad
   can show, and **Undo** is on the Ads page.
+- `setup_fee_bill` (`server/services/setup-fee-bill-button.js`, `GATE_SETUP_FEE_BILL_BUTTON`, #8474): **Bill and send** on the
+  "Completed first visit needs manual billing" row. It makes the invoice and texts it to the customer. The row stays open for the
+  invoice check to close.
+- `visit_hold_suggestion` (`server/services/visit-hold-suggestions.js`, `GATE_VISIT_HOLD`, #8975): **Put on hold** and **Not now**
+  when a customer said on a call or by text that they will get back to us.
+- `integrity_tier_badge` (`server/services/account-integrity-tier-button.js`, `GATE_INTEGRITY_PROPOSAL_BUTTONS`, #9102): corrects a
+  customer's plan tier label. It changes no price or invoice and sends nothing.
+- `estimate_draft_send` (`server/services/estimate-draft-send-button.js`, #9411): **Approve & send** on an estimate draft with nothing
+  left to check. It sends the estimate to the customer. The row stays open when one of two sends did not confirm.
+- A `call_back` row about a call can also carry **Save phone** (adds the caller's number to the customer as a contact with no
+  permission to text) or **Junk** (that number goes to voicemail without ringing for 90 days) (#9367).
 
 **Listen on a voicemail** (owner 2026-11-04: "for voicemails, can we have a button where we can click on the
 voicemail and listen to it within the admin section"). A voicemail row (`customer_voicemail_callback`; not the AI-call
@@ -304,10 +320,37 @@ customer's message by this rule.
    "Customers — Jane D.'s phone can't get texts" (`dedupeKey` `dead-number:<customerId>:<last10>`, open-only,
    done-when `phone_replaced`). It closes at the customer's next delivered text when that text went to the dead
    number and was sent after its last failure, or the number is no longer their phone or secondary phone.
+   A vehicle's check engine light is one subject per episode (owner 2026-12-26, `server/services/check-engine-alert.js`):
+   the first verified Bouncie `mil` ON event after an OFF raises ONE row, "Inventory — check engine light is on in <vehicle>"
+   (`dedupeKey` `check-engine:<tracker>:<lowest log id of the episode's ON events>`, done-when `check_engine_light_off`). A repeat is
+   silent, a new trouble code rings the same row again, and a verified OFF closes it.
+   A technician's truck has three (owner 2026-12-27, `server/services/truck-watch.js`, raised through `tellOffice`, so they follow
+   the "Route and clock changes" setting; the owner's own truck is never judged): `truck-not-started:<technician>:<day>`, once a day
+   when it is time to leave for the first stop and the truck has made no trip (closes itself when the truck moves, a stop starts or no
+   stop is left); `truck-off-hours:<technician>:<first trip of the outing>`, a finished drive on a day off or outside work hours; and
+   `truck-extra-stop:<technician>:<trip that ended there>`, a stop of 15 minutes or more in the work day that was not home, a customer,
+   a supplier or one of our places, told when the truck drives off again.
+   Bids with no decision are one row (`server/services/bid-desk/undecided-alert.js`, `dedupeKey` `bid-desk:undecided`, done-when
+   `bid_decided`): from a day after a bid is filed (at once when it is due within 2 days) it names every bid still new, rings with one phone banner (`bids_undecided`) once a
+   day, Monday to Saturday, 8 AM to 6 PM Eastern, and closes by itself when none waits. Done hides it until the next day's ring. A new bid due within 2 days that arrives after the
+   day's ring rings it again.
+   A contract another company holds rings 3 months before it ends (`server/services/bid-desk/contracts.js`, `dedupeKey` `bid-desk:contract:<contract>:<end date>`, done-when
+   `contract_asked`; owner 2026-12-30): once per end date, bell only, Monday to Saturday, 8 AM to 6 PM Eastern. It opens the contract and closes when its email goes out or the end date changes.
+   Quoted SiteOne prices that are not held are one row (`server/services/price-scan/quote-alert.js`, `dedupeKey`
+   `siteone-quotes-not-honored`, done-when `quotes_honored`; owner 2026-12-30): checked daily with the 5:45 AM price scan, it names every
+   item SiteOne's newest invoice or newer signed-in price puts above the rep's quote, also after the quote ended. It rings when an item
+   joins or its price moves, and closes by itself when none is left.
+   Saved prices that look wrong are one row (`server/services/price-scan/saved-prices.js`, `dedupeKey` `saved-prices-to-check`,
+   done-when `saved_prices_agree`; owner 2026-12-30): each day the price check compares every saved price with its store, and names the ones it
+   may not correct by itself: a change over 25%, a product that sets customer quotes, sold out, or not surely the same thing. It rings when an
+   item joins or its price moves, keeps an item that could not be read that day, and closes by itself when none is left.
    A standing backlog (overdue promises past five) is a count on its page, never a bell:
    its aggregate row is Activity-only (`metadata.feed = 'activity'`). Engineering work a
    Claude window picks up by itself (an Intelligence Bar gap) goes to the Activity feed
    as an `ops_digest` row, not the bell.
+   Equipment service that newly came due is one row per nightly check (owner 2026-12-26, `server/services/service-due-bell.js`,
+   `dedupeKey` `service-due:<first maintenance alert>`, done-when `service_alerts_resolved`): it names every item, an alert already
+   open rings nothing, and a later check closes the row once every service it names is done.
    A lead is one subject (owner 2026-12-24, `server/services/lead-one-alert.js`): after each relevance sweep's closes,
    the lead's newest alert stays and its older "reach this lead" alerts (`new_lead`, and the keys in `REACH_KEYS`) are
    done as "Replaced by a newer alert about this lead" (`metadata.foldedInto`). Never folded: a call-back at a set time, a
@@ -370,6 +413,9 @@ customer's message by this rule.
    Same-day jobs box has Send. Both close once every finished job of the group has gone out. `linked-jobs-unsent:<invoice id>`
    (`doneWhen: 'invoice_sent'`) rings when a waiting job went out but no text carried its invoice, still a draft. It opens the
    invoice and closes within the hour once that is sent, paid or voided.
+   A waiting finish text bell (`doneWhen: 'finish_text_sent'`, area Comms, `stop-text-hold.js`, `GATE_HOLD_STOP_TEXT`) rings once per
+   customer and day, `stop-text-waiting:<customer id>:<day>`: at 7 AM when a job at the stop was left open, so the text about the
+   finished ones is still waiting, or after three failed tries. It opens the visit, where the Same-day jobs box has Send, and closes once the text is out.
    A staff action also answers a text: a visit a person booked in the admin, or a payment a person recorded,
    for the text's customer (by customer id) within 24 hours after the text. The Messages
    reader counts the text as answered too, so the Unanswered filter and the evening digest agree.
@@ -421,11 +467,11 @@ customer's message by this rule.
    sweep raises again with no new event, and skips an overdue-promise row while its promise is open.
    `server/scripts/undo-admin-alert-retention.js` reopens one run.
    Promise age-out (owner 2026-11-16, "an age-out rule. A promise from September still reads open";
-   `server/services/promise-age-out.js`, nightly 1:44 AM ET): an open promise that no person has touched
+   `server/services/promise-age-out.js`, nightly 1:44 AM ET): an open promise the customer made that no person has touched
    (`human_state` NULL) and whose last date is more than 30 days old is dismissed, never deleted. Last date is the
    latest of when the promise was recorded, its stated due time, a callback deadline and a snooze. Call, text and
-   email promises, Waves' and the customer's; a promised reschedule link (`send_reschedule_link`) and a row a later
-   pass of its call no longer detected are left. The promise gets status `dismissed` and a `fulfillment` of kind
+   email promises. A promise Waves made never expires (owner 2026-12-30): it stays open and late until it is done, not
+   needed or moved. A row a later pass of its call no longer detected is left. The promise gets status `dismissed` and a `fulfillment` of kind
    `aged_out` with its own `closed_by` (`promise_age_out`), so the evidence re-judge never reopens it. A text
    promise's alert closes through the text lane's closer and an email promise's by its key (`done_by`
    `promise-age-out`, resolution "The promise expired: no action in 30 days"); the watchdog retires a call promise's
@@ -452,8 +498,8 @@ customer's message by this rule.
    A person marks them done; a dispute alert stays until then, which covers "until the dispute closes". Unanswered
    customer texts and emails (`KEEP_OPEN_CONTACT_CATEGORIES`: `inbound_sms`, `inbound_email`, `new_lead`; owner ruling
    2026-12-04 `"fast path"`; `voicemail_callback`, owner 2026-12-24) are also excluded from `quiet-72h` so they stay open until answered, closed by a
-   person, or hit the 30-day `age30` safety ceiling; any left unanswered >72 hours also appear in the Monday review
-   bell (`monday-review-fell-off.js` `loadStaleOpenContacts`, linking to `/admin/communications?needsResponse=true`). A customer's call
+   person, or hit the 30-day `age30` safety ceiling; nothing rings them a second time: the Monday review
+   bell that listed those unanswered >72 hours was turned off 2026-12-23 (#10815). A customer's call
    request on an estimate (category `estimate_change_request` with a `call_back` button; owner 2026-12-22) stays the
    same way: it closes when a person calls, texts or emails the customer, on Done, or at 30 days. Done or an answer
    also closes its request row (`portal-inbox.js` `closeCallRequestsOfDoneAlerts`). Also kept:
@@ -508,21 +554,29 @@ customer's message by this rule.
 | `needs-estimate:` | a caller waits 2 days with no estimate or visit | an estimate goes out, a visit is booked, the lead closes |
 | `invoice-overdue:` | more than 30 days past due, billed to the customer | paid, voided, written off or archived |
 | `invoice-unsent:` | a scheduled invoice failed five times, or its send stopped partway and nobody knows if it arrived | sent, scheduled again, voided or archived |
-| `visit-overdue:` | the visit's day passed and it is still open | completed, cancelled or moved |
-| `stock-low:` | at its low mark, or short for the booked visits | restocked |
+| `promo-charge-blocked:` | a saved card was not charged by a grouped-visit closeout, the balance sweep or the failed-card retry, because the bill's promo code could not be applied (at once; `promo-charge-bell.js`) | the code is applied or cancelled, or the bill is paid or closed |
+| `visit-overdue:` | the visit's day passed and it is still open; one per stop (customer, day, address), however many services | completed, cancelled or moved |
+| `stock-low:` | at its low mark, or short for the booked visits; with two trucks in use, also each truck that is low | restocked |
+| `truck-restock:` | with two trucks in use, stock came in that names no technician | a truck is picked under Movement History, or the restock is undone |
+| `truck-count:` | with two trucks in use, a product's trucks do not add up to the company total, or one used more than it held | a truck is counted |
 | `stock-unit:` | the unit needs review | the unit is set |
 | `may-cancel:` | the latest health score is at risk | the score recovers |
 | `card-expiring:` | an Auto Pay card expires within 7 days | the card is updated or no longer charged |
+| `bank-approval-ended:` | a customer's bank approval was withdrawn or rejected and that turned Auto Pay off; always by name (owner 2026-12-29) | Auto Pay is switched on again, or off by a person, or the customer is no longer active |
 | `customer-duplicate:` | two customers look like one person (the Duplicates page's own lists) | they are merged, or marked as not a duplicate |
 | `neighborhood-duplicate:` | two neighborhoods look like one place | they are merged, or marked as different places |
+| `payer-unconfirmed:` | an upcoming visit bills to a payer with no invoice email; one per payer | the email is added, or no booked visit bills to them |
+| `payer-not-told:` | the office left "Email and text payer" on while booking, and neither the email nor the text is known to have gone out | the visit is over or canceled, or a person marks it done |
 | `visit-billed-twice:` | one visit has two live bills | one bill is left |
 | `visit-booked-twice:` | one service is booked twice in one day, more than 7 days out (the 5:30 AM email has the nearer ones) | one visit is left, or the day enters the email's 7 days |
 | `home-saved-twice:` | one customer has the same address on two properties | one property is left |
 | `gate-code-failing:` | a neighborhood gate code was reported wrong on two visits since it was last confirmed; the alert never shows the code | it works again, or the office confirms, changes or retires it |
+| `siteone-ready:` | SiteOne emailed that an order is ready to pick up (`procurement/siteone-ready.js`); one per order number, never past the last day SiteOne keeps it | Picked up is tapped on the Truck tab, its stop there is done, or SiteOne sends the invoice |
 | `code-saved-twice:` | the same access code is on a customer twice; two different codes never ring | one code is left |
 | `visit-alert:` | a customer's concern, a product over its limit, a visit status that did not save, or a dispatch alert of a kind added later | the alert is resolved: Done here or in Follow-ups, or by itself |
 | `visit-check:` (list, never rings) | visit photos to check, or a product to rotate next time | the same |
 | `billing-alert:` | a setup fee to bill, a held invoice that will not send, or a closeout to check | the same |
+| `stuck-…:` eleven kinds (`stuck-message-bell-kinds.js`): a bill, balance, review or document reminder, a card request, a moving text, a follow-up email to an estimate or a lead, the emailed copy of accepted terms, a renewal card text, a late payment call | the message was marked as taken more than 30 minutes ago (and within 7 days) and never finished: a restart cut it off, so the customer may or may not have it. Nothing sends it again | it turns out sent, is sent again, or is no longer needed (paid, cancelled, signed, declined) |
 | `closeout-gap` (counted only) | a visit completed today is not closed out | it is closed out, or the day ends |
 | `plan-at-risk` (counted only) | a recurring account's next bill cannot be counted on | none are left |
 | `builder-warranty` (counted only) | a lead's builder warranty is ending | the window passes or the lead closes |
@@ -541,8 +595,8 @@ customer's message by this rule.
   (`attention_contacted`, `admin-alert-relevance.js`).
 - Done by hand stays done while the same work stands. Work that was settled and comes back rings again.
 - Work already waiting on the first run, or more than five new records of a kind at once, does not ring by name: one bell
-  counts it (`attention-group:<kind>`), changes its number without ringing and clears at zero. Overdue visits and unsent
-  estimates have no such bell; the nightly visit sweep and the morning drafts digest already count them.
+  counts it (`attention-group:<kind>`), changes its number without ringing and clears at zero. Unsent estimates have
+  no such bell.
 - An unsent estimate or a waiting caller stays quiet while another open alert names the same record.
 - A read that fails raises nothing and closes nothing for its kind. The 3-day fall-off still applies, except to the billing
   bells, which stay until settled. Kill switch: `ATTENTION_BELLS=off`.
@@ -582,7 +636,8 @@ and the Mac dispatcher work them:
   (`sms-draft-canary:`), a Mac reminder job that failed (`ops-reminder-broken:`), a Google
   review sync that is degraded or cannot store rows (`metadata.reason` `gbp_sync_degraded`), and
   the review sync health escalation marker (`metadata.opsKey` `gbp-sync-health`). These are
-  `broken`. Add a class there when a new engineering fault would otherwise ring the owner.
+  `broken`. The table also names the monthly SiteOne programs check, an outside job that stopped reporting
+  (`external-heartbeat:`) and voice dictation that keeps failing (`dictation-health:`). Add a class there when a new engineering fault would otherwise ring the owner.
 - a list Claude works through by itself, a class in the same table that names its own severity:
   the 8:05 AM list of AI-test cases with no grade yet (`typed-decisions-review:`,
   `server/services/typed-decisions/daily-review-item.js`), an `fyi` the Claude labeler grades
@@ -664,13 +719,13 @@ customers, at most 3 notes about the house, and an earlier report still open. `s
 | Done state: a done row is hidden from the bell list, its unread count and mark-all-read (the Activity feed keeps it, marked Done). Every id-addressed done write is `NotificationService.markAdminDone`; emitters that close inside their own fenced update spread `doneColumns` into it. Auto-done sources: the quiet fall-off (`quiet-72h`, a row with no activity for 72 hours; the only system close that Recently done offers Reopen for, with a close by a person's contact: section 4, The bell as an inbox), episode closes (`closeAdminAlertKeys`, `done_by` `episodes`), the relevance sweep (`relevance`; also the customer-contact bells once a person answered: a text-note bell once a person answered the customer and a visit of theirs was completed after it, a text no longer needing a reply, a voicemail callback request after a person called back or texted or a visit or quote followed, a complaint-call bell after a person called back, answered their call, texted or emailed that customer, and, closed by `missed-call-bell.js` instead (`done_by` `supersede`), a missed call after a person texted the caller or a visit or quote followed, an email a person replied to, a lead a person contacted), an ops-digest fall-off resolve, a newer digest of the same check (`supersedePrior` on `deliverOpsDigest`, used by the parked-run digest and others: each send closes the older open copy with `resolution` "Replaced by a newer digest from the same check" and `done_by` the sender's key, so one stays open; the SMS draft canary closes its old keyless FAILING rows the same way), a superseded missed-call bell (a voicemail on the same call, or the caller got through on a later call within 7 days: `retireCalledBackMissedCalls`, 2-minute call-alert cron), the plan price bell of a series whose top-up refused a cancelled first visit's price (`done_by` `series-price-guard`, once the top-up adds the same refused date at a price a paid visit backs), a retired missing-deduction bell, a superseded promise-chaser bell, a resolved no-show dispatch tracking bell, a booking-miss bell once its visit is booked, done on another day, or 14 days after its agreed day (`call-booking-miss-watchdog.js`; a visit booked on another day turns the bell into a date check), a logged-delivery bell once no live restock request may cover it (`purchase-receipts/sweep.js`; a delivery with no such request writes none), and every other system retire (a newer bell replaced it, a batch absorbed it, the work was done: the call-commitments watchdog, the follow-up pager, procurement, collections cards, the setup-fee and first-application alerts, the cancellation review bell). A system writer never retires an alert with `read_at` alone; `server/tests/notification-system-retire-closes-done-contract.test.js` fails any non-null `read_at` write that does not also close done, unless it is a named person's read or another table. Not done: any mark-read by a person (a thread open, mark-all-read, a dashboard dismiss). | `PUT /api/admin/notifications/:id/done` (admin only) and `/:id/reopen` (admin only; body `{ doneAt }` is the `done_at_token` the Recently-done list served, a row done again since answers 409 `changed`, and only a row a person closed (`done_by` a technician id or `claude`), the quiet fall-off closed, or a person's contact closed can be reopened, a system close answers 409 `not_reopenable`; a text follow-up alert that an older build keyed on its promise or its text takes the customer's key as it reopens, on this path and on the age-out, retention and quiet fall-off undos: `adoptOlderKeyAlerts`, `sms-operational-actions.js`); the bell's Done control | enforced |
 | Claude's queue routing: non-FYI Mac job asks (`metadata.opsJob`, `opsWho !== 'person'`, `opsKind !== 'fyi'`, no explicit `feed = 'activity'`) stay visible in the main bell while stamped `who = claude`, `severity = needs-you`, `claudeQueue = ops-job` (owner 2026-12-04 "main bell"); Mac `fyi` / explicit `feed = 'activity'` job rows, engineering faults, and automated-list classes stay Activity-only (`feed = activity`); customer-contact categories, registry events, customer-tied rows and `ops_digest` rows are never routed | `server/services/admin-alert-routing.js`, applied in `NotificationService.create` and `notifyAdmin`; `server/scripts/reroute-claude-queue-rows.js` stamps rows already open | enforced |
 | A fault the code marks "Claude fixes this" that the bell policy would drop is written to Claude's queue instead (Activity-only, `who = claude`, `broken`, no push): the registry alerts in `CLAUDE_FAULT_TRIGGERS` and `token_alert` rows; customer-tied alerts and the `CLAUDE_FAULT_TRIGGERS_LEFT_OUT` triggers stay dropped | `rescueClaudeFault` in `server/services/admin-alert-routing.js`, called at the drop in `NotificationService.create` and `triggerNotification` | enforced |
-| Retention: a bell row idle 30 days, and an `fyi` row idle 7 days, is marked done (never deleted, read state kept). The Monday summary of what sits is the Monday review bell (`server/services/monday-review-bell.js`, Mondays 9:20 AM ET; its first list names the customer alerts that fell off the bell after 3 quiet days with no reply) | `runAdminAlertRetention` in `server/services/admin-alert-retention.js`, nightly 1:32 AM ET (one audit_log summary row per run); undo with `server/scripts/undo-admin-alert-retention.js` | enforced |
+| Retention: a bell row idle 30 days, and an `fyi` row idle 7 days, is marked done (never deleted, read state kept). Rows keyed `unpriced-series:`, `visit-hold-day14:` or `approvals:` are left alone. The Monday review bell (`server/services/monday-review-bell.js`) was turned off 2026-12-23 (#10815, `OFF_KEYS` in `admin-alert-levels.js`): its job still runs and no row is written | `runAdminAlertRetention` in `server/services/admin-alert-retention.js`, nightly 1:32 AM ET (one audit_log summary row per run); undo with `server/scripts/undo-admin-alert-retention.js` | enforced |
 | Stale-rule check (owner request 2026-11-24, no gate): a hold bell is one that says the system held or skipped an action for a person; staff that keep closing the same one by hand mean its rule may be out of date (the 08-24 first-visit setup-fee hold rang 5 times in 60 days after the 09-30 ruling said to bill it). Tuesdays 9:40 AM ET, `server/services/stale-rule-check.js` reads the last 60 days of admin bells (read only), keeps those whose title, body or detail matches `HOLD_MATCHERS` (the one list to extend; not ops_digest or system rows, payment-failed or job-failure titles, or its own `rule-check:` bells), groups them by a normalized title (text after a colon, digits, money and names removed) and flags a group of 3 or more with at least half handled (done and `done_by` not one of `NON_RESOLUTION_CLOSERS`: quiet-72h, retention, episodes, supersede, promise-age-out; so a person, `claude`, `relevance` (subject moved on) or a subject closer such as `setup-fee-alert` counts; an open row, a NULL closer or a bare read does not). It rings ONE System bell a week (dedupeKey `rule-check:<ISO week>`, detail lists each group with counts and dates) and nothing when no group is flagged. | `runStaleRuleCheck` in `server/services/stale-rule-check.js`; `runExclusive('stale-rule-check')` in `server/services/scheduler.js` | enforced |
 | Catalog (owner 2026-10-29, step D1): every `TRIGGER_REGISTRY` type declares a `rule`: area, severity, who, and either `doneWhen` + `closedBy` (the module that marks its rows done) or `expiryDays` (30 for needs-you and broken, 7 for fyi; only the retention sweep closes it). Severity `fyi` replaces the old `informational` flag. In watch mode a muted alert is countable: when the bell policy silences an admin row, one `audit_log` row per Eastern day per distinct alert records its category, trigger key and digit-free title stem, and for a composer alert its declared area, severity and who, with its kind (the dedupe key's class prefix). Nothing is refused | `server/tests/admin-alert-catalog-contract.test.js` fails a type with no valid rule; `auditBellPolicyMuted` in `server/services/audit-log.js`, called at both silence points (`NotificationService.create`, and `triggerNotification`, which checks the policy itself and returns before create), action `notification.bell_policy.muted` | contract enforced; watch mode behind `GATE_ALERT_CATALOG=watch` (dark by default) |
 | Customer declaration (owner 2026-10-29, "small" E1): a registry `rule` or a composed spec may declare `contact: true` (a customer reached us) or `promise: true` (a follow-up we owe a customer): only `true`, never both, and only on a `needs-you` type for a person. A declared alert rings whatever the bell policy's later steps say (a site's explicit `bell: false` still wins), and a customer's failed invoice payment (`bill_payment_error`) rings beside `payment_failed` | `bellAllowed` in `server/services/notification-bell-policy.js` (step 1b), fed by `triggerNotification` (the type's rule; its bell write then carries `bell: true`) and `NotificationService.create` (the row's metadata); the shape is checked by `server/tests/admin-alert-catalog-contract.test.js` and `composeAdminAlert` | enforced (requires `GATE_ADMIN_BELL_POLICY`, the policy it changes) |
-| Body over 110 chars moves to `detail`, read from the bell's "Show full text" | `notification-service.js`, kill switch `ADMIN_BODY_GUARD_ALL` | enforced, all categories |
+| Body over 110 chars moves to `detail`, which the bell card shows whole in place of the cut body | `notification-service.js`, kill switch `ADMIN_BODY_GUARD_ALL` | enforced, all categories |
 | The bell names the customer a row is about (section 2) | `server/services/admin-alert-customer.js`, admin role only | enforced: the customer line always |
-| Buttons (section 2, part 9): only a button the row carries runs; its handler reads the record again; a tap is admin only, claims the row against the version the bell served (one tap at a time), is recorded on the row, and closes it | `server/services/admin-alert-buttons.js` (`withAlertButtons`, `runAlertButton`) behind `POST /api/admin/notifications/:id/actions/:actionId`; the shape is checked by `composeAdminAlert` | enforced (`referral_inbound` and `call_back` always; `call_back` is the one kind that leaves its row open) |
+| Buttons (section 2, part 9): only a button the row carries runs; its handler reads the record again; a tap is admin only, claims the row against the version the bell served (one tap at a time), is recorded on the row, and closes it | `server/services/admin-alert-buttons.js` (`withAlertButtons`, `runAlertButton`) behind `POST /api/admin/notifications/:id/actions/:actionId`; the shape is checked by `composeAdminAlert` | enforced (`referral_inbound` and `call_back` always; `call_back`, and a `setup_fee_bill` or `estimate_draft_send` tap that needs a follow-up, leave the row open) |
 
 Alert sounds (owner 2026-11-03): a Waves Admin iPhone push plays a sound per alert type. The map from
 trigger key to sound file lives in `server/services/alert-sounds.js`; `triggerNotification` and the
@@ -709,8 +764,8 @@ plus the office alerts a technician can receive.
 Bell-only kinds that also push (owner 2026-11-03, "ok add", choices A and B): three
 kinds of alert reached only the portal bell and then also sent a phone banner when a write rings. A: `sms_operational_followup`
 (a text follow-up due) and `call_commitment_overdue` (a promise to a caller overdue) push only from 7:00 AM up to 9:00 PM
-Eastern, judged when the banner is sent; outside those hours the bell row stays and no banner goes (the 8 AM summary banner
-covers them). B, the Facebook message bell, was removed with the Messenger inbox on 2026-12-22. `NotificationService.notifyAdmin` calls `bannerAfterWrite` in `server/services/bell-banners.js` once per write; a banner
+Eastern, judged when the banner is sent; outside those hours the bell row stays and no banner goes (each gets its own
+banner at 8 AM). B, the Facebook message bell, was removed with the Messenger inbox on 2026-12-22. `NotificationService.notifyAdmin` calls `bannerAfterWrite` in `server/services/bell-banners.js` once per write; a banner
 goes only for a fresh unread row or a refresh that rang again, never for a repeat, a withheld bell, an Activity-only row (the
 call-commitment backlog summary) or a row routed to Claude's queue, and only after the row commits (a rollback sends
 nothing; a write inside a nested transaction waits for the outermost commit). It goes out through `triggerNotification` with
@@ -730,6 +785,10 @@ one-tap purchase (`one_tap_purchase_completed`).
 One alert instead of several (owner 2026-12-24):
 - **Ad spend:** `ads-spend:<month>` holds every spend problem (the monthly cap, a campaign over its cost limit, a campaign with
   no wins). It rings again only for a problem, or a pause outcome, it did not show yet (`metadata.itemKeys`).
+- **Ad spend sync:** `ads-portfolio:spend-sync-stale:<day>`. Today's alert replaces the days before it, and it closes by itself once
+  the sync has run again.
+- **A text and its follow-up:** once everything a customer's text asked for has its own follow-up alert (`sms_operational_followup`),
+  the text's alert closes ("Its follow-up has its own alert"), unless they sent another text we have not answered.
 - **Texts or calls not sending:** the third number that fails within an hour opens one alert (`twilio-outage:<channel>:<time>`)
   that counts the rest without ringing, until it is marked done or 6 hours pass. A dead number, a landline, an opt-out or a
   call nobody picked up is not an outage and stays its own alert.
@@ -751,6 +810,9 @@ opens also sends one phone banner (kind `dispute_opened`, the payment sound, non
 dispute ended, with nothing left to do, goes to the Feed without ringing; a won dispute that needs reconciling rings.
 Also ringing since then: a phone booking that overlaps the schedule, an appointment notice that reached nobody, a paid deposit
 not credited, and a customer who opts out of, or asks for a call back from, a billing call.
+Every opened dispute raises one alert, "Billing — Answer a $X payment dispute" (`raiseDisputeOpenedAlert` in
+`server/routes/stripe-webhook.js`, key `dispute-opened:<dispute id>`). If it cannot be saved, the Stripe event fails, so
+Stripe sends it again until the alert is there. A person answers the dispute in Stripe, then marks the alert done.
 
 New-lead email banner (owner 2026-11-04, "ring new"): a lead created from an email, and a follow-up email that completed a quote request, put ONE phone
 banner on the owner's phone at any hour (kind `new_lead_email`, the New lead sound). The writer (`email-actions.js`) keys the
@@ -852,22 +914,18 @@ reminder above (`server/services/lead-reminder-sweep.js`). A sweep reads at most
 cap remembers where (a module variable, as the relevance sweep's own cursor) and the next sweep resumes after it, so old
 reached bells cannot hide a due one. A restart starts again from the oldest bell.
 
+The relevance sweep both reminders above run in has gone every 2 minutes, not every 10, since 2026-12-23 (#10779).
+
 Existing raw `notifyAdmin` call sites keep working. They are converted by Area in later
 changes, and the ratchet's numbers only fall.
 
-The 8 AM banner (owner 2026-11-03, "ok add", choice C): once a day at 8:00 AM
-ET, `server/services/morning-banner.js` sends ONE phone banner, "N items wait for you" ("1 item waits for you"),
-where N counts the waiting items nobody has read yet (owner 2026-11-04, "fix count"), with the three busiest areas of
-those in the text and the whole open count after them when some were already read ("Comms 6 · Schedule 3 · Billing 2 ·
-334 open in all"). A tap opens the dashboard with the
-alert list open (`/admin/dashboard?bell=open`, read by `NotificationBell`). It counts the open bell alerts that need
-a person: an alert row not done, severity `needs-you` or `broken`, `who` = person, judged by `needs-me.js`
-`mapAlertRow`. It leaves out Activity-only rows, rows sent to Claude, unsorted rows and the dashboard's standing
-counts (an alert row already echoes most of them). With nothing unread it sends nothing. It is the `waiting_summary`
-trigger, sent `pushOnly`: no bell row, admin-role phones only, and one banner per ET day (the send first takes a
-`sms_send_claims` row `morning_banner:<ET date>`, so a deploy overlap or a restart cannot send a second one; a
-day missed while the server was down is not made up). The owner turns it off in Alert settings (Alerts group,
-"Morning summary: items waiting for you"). It sends nothing to a customer.
+The 8 AM banners (owner 2026-12-28; before that, one banner said "N items wait for you" and named none of them): at 8:00
+AM ET `sendOvernightBanners` (`server/services/bell-banners.js`) sends each alert the night held back its own banner, in
+the alert's own words, and a tap opens its record. The kinds are the ones marked `nextMorning` in `BELL_BANNER_KINDS`: a
+text that still needs action, an overdue promise, a customer stuck booking, a phone-yes card, a chargeback and an accepted
+estimate. Only a row that last rang between 9:00 PM and 7:00 AM and is still unread and open goes out, once (an
+`sms_send_claims` row per ring, so one that rings again on a later night goes out again). None waiting sends nothing. Each kind keeps its own Ring, List or Off switch. It sends
+nothing to a customer.
 
 The 9 AM "Call today" banner (owner 2026-11-19, plan page "Lead to Customer Plan", phase 1; no gate, an internal admin
 push): one banner a day to the admin phones says "Call today: N estimates" ("1 estimate" when one), body "Follow up on
@@ -947,12 +1005,43 @@ declined or archived. Each date search, hold start and hold end is an `audit_log
 
 `server/services/live-call-early-summary.js` raises one bell row per call an office person (not the owner) answered, after it saves the call's early summary (category `live_call_next_step`, dedupeKey `live-call-next-step:<callSid>`, area Comms, who person; needs-you when the call left a next step, else an FYI row, written with `fyiRow`). Fixed words only, never call text (a spoken gate code, card or address has too many shapes to screen for a lock screen): headline "Comms — next step on Virginia's call" (or "read Virginia's call summary" when no next step), why "Open the call to see the next step and what was promised." Skipped when every admin turned its Bell switch off (bellWanted), and an internal test customer's call rings nobody (customerId in the metadata). The link opens the call in Communications. Phone banner (`bell-banners.js` kind `live_call_next_step`, 7:00 AM to 9:00 PM Eastern); no gate of its own (it rides `GATE_CALL_EARLY_SUMMARY`). Nobody is raised when the owner answered, the answerer's number is unknown, or the call has no `forward_acceptance`.
 
+Alerts that wait for proof (owner 2026-12-27). A text of ours that only PROMISES something does not finish an alert:
+- A staff text promising a visit, a move or a cancellation is stamped at intake with what the calendar must show
+  (`sms_context.calendar`, `server/services/text-promise-calendar.js`). Only `scheduled_services` keeps it: no later text, no
+  thumbs-up, no model. A move to a named day counts only on that day, and a visit that ran anyway is not a cancellation. The office hears two hours after the text, or at once when that would be in the quiet hours. A text naming
+  two days, or a visit with no day or time, is left to the ordinary rules.
+- While such a promise, or a promise of a quote not sent, is open, the relevance sweep closes no alert of that customer on contact
+  alone (`server/services/admin-alert-open-promises.js`), unless the promise already has its own open alert. A staff text the reader
+  has not read yet holds it for at most 20 minutes. A call-back ask is not held: any contact clears it (owner 2026-12-26).
+- A callback on the open follow-up list (`followup-sla-watcher.js`) stays listed past its 24 hours until someone reaches the
+  person, without ringing again, and the 72-hour quiet close leaves that list alone. The nightly age-out no longer ends it
+  (owner 2026-12-30); a callback it expired before then still reads as expired on its list. A list a person marked done keeps nothing.
+  A visit we promised to schedule stays listed the same way until it is booked or someone follows up.
+- An accepted estimate that left nothing to do still rings, then closes a day later once nothing is left to schedule. The reschedule page's
+  alerts (`reschedule-request`, `reschedule-left`) close when the visit is cancelled, run or moved by a person, the customer leaves, or a
+  person contacts them. "Quote promised on call, estimate already open" closes from the Activity list when the quote goes out.
+- `live_call_upset` closes when the call ends. `live_call_next_step` also closes once every promise of the call is kept.
+- "See you then", a thank-you with a name in it, and "I was able to ... DONE!" need no reply.
+- A promised follow-up visit is kept once the technician arrived on the promised day, even for a visit made before the call.
+
+One alert per customer problem, and quiet nights (owner 2026-12-27, "fix alerts" points 3 and 4):
+
+- Schedule banners (`tech_alert_office`, `tech-alerts.js`) rest from 9 PM to 7 AM; the row waits in the alert list, and no banner
+  follows in the morning. The one exception
+  is "leave now" (`bannerAnyHour`): the stop is due within minutes.
+- A stop with several services is one "leave now". Stops at different addresses, or of different customers, stay separate.
+- `live_call_next_step` closes once another alert covers the call: the lead, missed-call or voicemail alert raised after it, the next
+  step of the same customer's next call within the hour, or the open follow-up list naming a promise of the call.
+- "Follow up on viewed quote" takes over from "viewed their estimate", and another look rings nothing while it is open. "Send termite draft"
+  is not raised while "estimate was not sent" is open for the same estimate.
+
 Held technician estimate (owner 2026-11-09, technician estimate tool step 2b; under `GATE_TECH_ESTIMATES`, no gate of its own):
 `server/services/tech-estimate-office-bell.js` raises one bell when a technician saves a NEW estimate that the office must check
 first (`tech_estimates.office_first_reasons` is not empty), after the save commits. Category `estimate` with `bell: true`, headline
 "Estimates — check <technician first name>'s estimate for <who>", link `/admin/estimates?estimateId=<id>`, done-when
 `estimate_sent_or_closed`, dedupeKey `tech-estimate-office-first:<estimate id>` without `dedupeOpenOnly` (a closed row still holds the
-key, so the estimate never rings twice and no `RERING` entry is owed). The why names the first reason in a fixed order (a changed
+key, so an estimate that never went out rings once and no `RERING` entry is owed). When a technician taps Send on one the customer
+already has and the office must send it, the key adds `:<sent time>`: one bell per send, closed by the next send after the bell. The why names the first reason in a fixed order (a changed
 fact, a one-time job over the limit, an engine line to review, a possible current customer); the full list is in `detail`. The
 relevance sweep (class `tech_estimate_office_first`) closes the row once the estimate is sent, accepted, declined, expired, archived
 or gone. A send that is only queued, in flight or failed keeps the row open, because the close is final. A failure to raise is
@@ -999,7 +1088,7 @@ whose numbers decide which unlinked calls are theirs, their estimates, their cal
 the booking call and the call the yes came from (the check reads both by id, also when a resend moved the window past them), the
 service catalog with the tap's own SHARE lock taken before the visits, the call's visits); a row changing right now skips the card this run
 (NOWAIT). A call or a visit inserted meanwhile has no row to hold; the next run reads it. Each ring sends a phone banner with the New lead sound
-(`bell-banners.js` kind `call_phone_yes`, 7:00 AM to 9:00 PM Eastern; the 8 AM banner counts a ring at night). The same pass closes
+(`bell-banners.js` kind `call_phone_yes`, 7:00 AM to 9:00 PM Eastern; a ring at night gets its own banner at 8 AM). The same pass closes
 the rows of every card that is no longer open, listed again after the rings: accepted by the tap, resolved or dismissed by a
 person, or closed as moot. With the
 gate off the sweep does not run, so open rows stay as they are until it runs again. A failed ring is logged with ids only and is
@@ -1083,6 +1172,13 @@ changed the phone on the record.", `detail` the old and the new value, link and 
 `bell: true`, area Customers, headline "Customers — check <name>, a new customer", why "<Tech> added this customer.", `detail` the phone and
 address, link and subject the customer, done-when `admin_reviewed`, who `person`, dedupeKey `tech-add-customer:<customer id>`.
 
+**A technician changed the price of an estimate** (owner 2026-12-30; `server/services/tech-price-terms.js`, `GATE_TECH_PRICE_CHANGES` for a raise,
+`GATE_TECH_ESTIMATE_DISCOUNTS` for a discount, a setup-fee waiver or first-visit money off). One row per save that changes one of them, written with the
+save, so neither is kept without the other: category `estimate` with `bell: true`, area Estimates, headline
+"Estimates — check <Tech>'s price change for <name>", why "<Tech> changed the price: no discount to 10% off, “<reason>”." (the reason is left out when it does not
+fit; `detail` always has every change, its reason, and the totals before and after), link and subject the estimate, done-when `admin_reviewed`, who
+`person`, dedupeKey `tech-price-change:<estimate id>:<its version>`. A preview, or a save that changes none of them, rings nothing.
+
 **A technician changed a visit's price** (owner 2026-12-23; `server/services/tech-price-changes.js`, `GATE_TECH_PRICE_CHANGES`). One row per
 change, never folded into an earlier one: category `billing` with `bell: true`, area Billing, headline "Billing — check <name>'s new visit
 price", why "<Tech> changed the Dec 23 visit from $135.00 to $110.00: <reason>" (the reason is left out of the why when it does not fit or
@@ -1090,6 +1186,18 @@ breaks a copy rule; `detail` always has it), link the customer's record, subject
 dedupeKey `tech-price:<visit id>:<row version before the change>`. An item or discount a technician adds at checkout rings the same way when
 it lands on a new invoice: headline "Billing — check <name>'s checkout", why "<Tech> added $45.00 to and took $20.00 off the Dec 23 visit:
 <reason>", every line in `detail`, dedupeKey `tech-extras:<invoice id>`.
+
+Since 2026-12-24 (#10858) both are on the quiet list (`LIST_KEYS` in `admin-alert-levels.js`): the row is written already read and does not ring.
+
+**Broken jobs and look-ups** (owner 2026-12-30, "yes, build the alerts that way"). Each night after the failing-jobs check,
+`server/services/broken-lookups-check.js` runs every free look-up of Ask Waves that needs no details, and runs a failure again a minute later. What
+failed twice is one engineering `broken` row for Claude (`ops-digest`, key `broken-lookups-check`, retired on a clean night) and one line in the
+5:30 AM Morning Ops email until it is fixed. A new look-up goes on one of that file's lists; its test fails otherwise. The phone rings only when
+what broke touches customers, money or the schedule: `server/services/broken-work-alert.js`, hourly from 7:05 AM to 10:05 PM ET on the external
+heartbeat cron, reads failing jobs (two failures in a row, or a run that never ended) against its `RING_JOBS` and last night's look-ups against
+`RINGS`. One standing row: category `system` with `bell: true`, banner kind `broken_work` (no banner from 9 PM to 7 AM, then one at 8 AM), dedupeKey
+`broken-work`, who `either`, done-when `count_zero`, link `/admin/agents`. It rings when something new breaks and closes itself. Names
+only, never error text.
 
 **Stripe webhook health** (owner 2026-11-26, "shouldn't these all be admin notifications now"; `server/services/stripe-webhook-health.js`,
 daily 7:04 AM ET, kill `STRIPE_WEBHOOK_HEALTH_DISABLED`). It replaced the daily FIX email to contact@. The check finds Stripe events the app
@@ -1119,6 +1227,8 @@ week's end>`, so the catch-up dedupes onto the week's row. A week with no inboun
 (stamped by `server/services/call-invalid-reason.js`), `call_log.source` (the dialed number's lead source, filled when the inbound row is created) and
 `call_log.answer_seconds` (stamped when a person presses 1); a row older than those columns is judged at read time from the same number registry and the
 row's own signals.
+
+Turned off 2026-12-23 (#10815, `OFF_KEYS` in `admin-alert-levels.js`): the count still runs and is logged, and no row is written.
 
 **Receipt lines that failed** (owner 2026-11-27, "build fixes", auto-buy audit 9a; `server/services/purchase-receipts/failed-lines-alert.js`, called at the end of the purchase-receipt restock sweep). A line that throws rolls back whole and leaves no `purchase_receipt_lines` row; the sweep retries it only while its email is inside the 7-day lookback, and `job_health` records the run as a success. A SiteOne invoice email whose read throws before any line is attempted is the same kind of silent loss. ONE standing row: category `inventory` with `bell: true`, headline "Inventory — check 3 failed receipt items", why "Their stock was not added; log it by hand if it is stock.", link `/admin/inventory?tab=products`, done-when `count_zero`, who `person`. `detail` lists up to 5 entries ("Vendor, date: product - masked reason", or "invoice email could not be read: Vendor date") and "and N more"; every open key stays in `metadata.failedLines` (about 250 bytes each, no cap). dedupeKey `purchase-receipt-failed-lines`, raised through `raiseAdminAlertWithReopen` with `refreshOnDedupe`: it rings when it first appears and again only when a NEW entry joins the set; the same set refreshes quietly. An entry stays counted past the lookback and drops only on positive evidence: a `purchase_receipt_lines` row exists for it under the same vendor and shipment key (the invoice number) from ANY email, by line number, or, one-to-one, by product text from ANOTHER email's row when that text is on exactly one recorded row and one failed entry of the invoice (a recorded sibling line with the same text never clears a failed one), so the other copy of an invoice counts (an email: only a row whose source email is that email), checked after both vendors ran, or this run recorded an outcome for that exact key (an email: read without throwing). Not attempting an entry is not evidence. Nothing left closes the row (`closeAdminAlertKeys`, `count_zero`); a person's Done stays done until a new entry fails, and a PERSON's Done (not the 72-hour quiet fall-off) marks every entry the row held as handled (`metadata.handledKeys`): a reopened row lists and counts only the new entries, and resolves when only handled ones remain. An entry whose email came before `PURCHASE_RECEIPT_SINCE` is retired (the physical count includes it). A line number from another copy clears an entry only with the same product text. If the alert cannot be saved the sweep throws after every line was processed, so `job_health` records a failed run and the next tick rewrites it. No `RERING` entry is owed (no `dedupeOpenOnly`).
 
@@ -1166,6 +1276,8 @@ It is written in a savepoint of the request's own transaction, so a failed bell 
 works the line (Bought, Receive, Close already counted, Cancel) and when SiteOne invoices cover the amount asked for
 (`server/services/purchase-receipts/order-list-close.js`). No text, no email, no phone banner.
 
+Since 2026-12-23 (#10815) this row is on the quiet list too: written already read, with no ring.
+
 ## 7. How to raise one
 
 `composeAdminAlert(spec)` is pure. It validates the eight parts and returns
@@ -1195,8 +1307,7 @@ Then, by severity:
   `{ id: null, suppressed: true, reason: 'fyi' }`. An FYI fact belongs on its page.
   The one exception is an emitter the owner has ruled should leave a row: it passes
   `fyiRow: true` in `opts` and the FYI is written like a `needs-you` row, with
-  `metadata.severity` still `fyi` (today only the `/book` preferred-time request that
-  closes itself when the customer books, under category `lead`).
+  `metadata.severity` still `fyi` (search `fyiRow: true` for the emitters that do).
 
 A rule violation never costs an alert. Outside tests, a `needs-you` spec that breaks the
 rule still rings, with its headline cut to 60, the structured fields that are valid
@@ -1245,9 +1356,24 @@ versus note. It is listed with `unsorted: true` and `severity: null`, after all 
 is left out of `total` and `counts`; `unsortedTotal` counts it. The bar tool returns these in
 `unsorted`, the CLI under its own heading. A source leaves the pile by raising through
 `raiseAdminAlert` (or the trigger registry).
+An older raw call may stamp `area`, `severity` and `who` in its metadata instead, with its title unchanged, because closers match
+on titles and keys (owner 2026-12-28: the quote bells, new leads by email or calculator, accepted-plan schedule reviews, first
+visits to bill by hand, stale visits, edited reviews). It stamps no `doneWhen` unless a rule really closes it.
 
 An item with `derived: true` comes from an older raw `notifyAdmin` call that never stamped
 the eight parts (a dashboard standing condition is not one of these: it is `derived: false`).
+**Claude needs the owner** (owner 2026-12-28 and 2026-12-30; `server/services/intelligence-bar/approvals-bell.js`). It rings for a change Claude asked for and
+for a check a chat answered with something he must do (`server/services/agent-checks.js`). A repeating job neither Claude account started, or that did not finish in its hours, is answered by the portal and rings the same way (`server/services/claude-jobs.js`). Category `system`, owner login only
+(`ownerOnly`), headline "System — see what Claude needs from you", why "It asked for a change, or a check found something for you.", link `/admin/agents?tab=needs-you`,
+done-when `requests_decided`, who `person`, dedupeKey `approvals:<login id>`. One row for the page, not one per request: each new request rings
+on the same row. It closes when the last request is confirmed or dropped and no check waits on him, and neither the 3-day nor the 30-day rule closes it. The words name no
+request, so nothing on it goes out of date.
+
+**A technician added or changed a gate code** (owner 2026-12-27; `ringGateChange` in `server/services/technician-gates.js`, raised by the `/mine` writes of
+`server/routes/admin-neighborhood-access.js`). Category `access_codes`, headline "Schedule — check the gate code at Alder Run", why "<technician> changed a gate
+code.", link the neighborhood on Gates, done-when `code_checked`, who `person`, dedupeKey `gate-code-by-tech:<entry id>`. Each change rings, on the same row for the
+same entrance. The office confirming, changing or retiring that entrance closes it. The code is live either way, and the bell never carries it.
+
 **A gate code saved at a home with no neighborhood** (owner 2026-12-20, "save the code to the home, but also let admin know that you
 need to add the neighborhood"; `server/services/visit-home-gate-code.js`, raised by `POST /admin/neighborhood-access/visits/:visitId/entries`
 when the stop is in no active neighborhood). The code is saved as that home's own standing gate code and is live at once on that

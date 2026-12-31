@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amountText, buildTruckRows } from './truckDay';
+import { amountText, buildTruckRows, tankAmount } from './truckDay';
 
 const visit = (id, over = {}) => ({ id, technicianId: 't1', technicianName: 'Sam', status: 'confirmed', serviceType: 'Lawn', windowStart: '08:00:00', customerId: `c-${id}`, ...over });
 const check = (over = {}) => ({ checkedAt: 'now', issues: [], stock: [], products: [{ productId: 'p1', name: 'Product A', need: 0.6, unit: 'oz' }], ordersReadAt: 'read', ...over });
@@ -18,13 +18,34 @@ describe('truck day', () => {
   });
 
   it('names each tool to bring once, and leaves one the truck is known to lack under Missing', () => {
-    const sprayer = { key: 'bg_sprayer', name: 'B&G sprayer', checklist: 'B&G 1 gal sprayer' };
+    const sprayer = { key: 'bg_sprayer', name: 'B&G sprayer', checklist: 'B&G 1 gal sprayer', flow: '8.9 oz/min' };
     const light = { key: 'flashlight', name: 'Flashlight', checklist: 'Flashlight' };
     const sam = row([visit('a'), visit('b')], { a: check({ gear: [sprayer, light] }), b: check({ gear: [sprayer] }) },
       { trucks: [truck({ missingTools: [{ serviceId: 'a', tools: ['Flashlight'] }] })], gearPhotos: { bg_sprayer: 'photo' } });
-    expect(sam.bring).toEqual([{ key: 'bg_sprayer', name: 'B&G sprayer', photo: 'photo' }]);
+    expect(sam.bring).toEqual([{ key: 'bg_sprayer', name: 'B&G sprayer', flow: '8.9 oz/min', photo: 'photo' }]);
     expect(sam.tools).toEqual(['Flashlight']);
+    // What it is for stays only when every stop that brings it says the same.
+    const gloves = (note) => check({ gear: [{ key: 'nitrile_gloves_14', name: '14 mil nitrile gloves', checklist: null, note }] });
+    const noteOf = (...notes) => row(notes.map((_, i) => visit(`v${i}`)), Object.fromEntries(notes.map((note, i) => [`v${i}`, gloves(note)]))).bring[0].note;
+    expect(noteOf('For Taurus SC', 'For Taurus SC')).toBe('For Taurus SC');
+    expect(noteOf('For Taurus SC', 'For Certainty', 'For Certainty')).toBeUndefined();
     expect(row([visit('a')], { a: check({ gear: null }) }).bring).toEqual([]);
+  });
+
+  it('lawns with the same mix share one tank, another strength is its own, and the tip no longer says the water', () => {
+    const mix = (gallons, perGallon = 3) => check({ tanks: [{ gallons, products: [{ productId: 'n', name: 'Micros', perGallon, unit: 'fl oz' }] }], gear: [{ key: 'lawn_gun_tip', name: 'Tip', checklist: null }] });
+    const truckDay = { trucks: [truck()], water: { t1: { gallons: { lawn_gun_tip: 40 }, lawnsNotMeasured: 1 } } };
+    const sam = row([visit('a'), visit('b'), visit('c'), visit('d', { status: 'completed' })], { a: mix(15), b: mix(10), c: mix(8, 1), d: mix(99) }, truckDay);
+    expect(sam.tanks.map(({ gallons, products }) => [gallons, products[0].perGallon])).toEqual([[25, 3], [8, 1]]);
+    expect(sam.bring[0]).toMatchObject({ gallons: undefined, lawnsNotMeasured: undefined });
+    expect(sam.lawnsNotMeasured).toBe(1);
+    expect(row([visit('a')], { a: check({ gear: [{ key: 'lawn_gun_tip', name: 'Tip', checklist: null }] }) }, truckDay).bring[0]).toMatchObject({ gallons: 40, lawnsNotMeasured: 1 });
+  });
+
+  it('a tank amount follows the water, and a gallon or more is said both ways', () => {
+    const micros = { perGallon: 3, unit: 'fl oz' };
+    expect([110, 40, 0, NaN].map((water) => tankAmount(micros, water))).toEqual(['2.58 gal (330 fl oz)', '120 fl oz', '', '']);
+    expect(tankAmount({ perGallon: 0.25, unit: 'fl oz' }, 110)).toBe('27.5 fl oz');
   });
 
   it('stops on the way for low gas and for a store with an order waiting, not for what is only short', () => {
@@ -49,6 +70,17 @@ describe('truck day', () => {
     expect(row([visit('a', { status: 'completed' })], {}, { trucks: [truck()], pickups: [store], addedStops: [mine] }).errands).toMatchObject([{ key: 'siteone:9', added: { id: 'r1' } }]);
     // Added on a later day, where nothing else says to stop.
     expect(errands([{ ...mine, stopKey: 'gas', title: 'Get gas' }], { pickups: [] })).toMatchObject([{ key: 'gas', title: 'Get gas', added: { id: 'r1' } }]);
+  });
+
+  it('an order that is ready is a card of its own until it is picked up: two at one branch, no visits left, a stop done before it was ready', () => {
+    const ready = (number) => ({ name: 'SiteOne', website: null, stopKey: 'siteone:9', branch: 'Sarasota', ready: { number, by: '2099-01-09', products: [] } });
+    const day = { trucks: [truck()], gas: { t1: { percent: 5 } }, pickups: [ready('M900000001'), ready('M900000002')] };
+    const cards = (visits, more) => row(visits, {}, { ...day, ...more }).errands;
+    expect(cards([visit('a')]).map(({ key }) => key)).toEqual(['gas', 'M900000001', 'M900000002']);
+    expect(cards([visit('a', { status: 'completed' })]).map(({ key }) => key)).toEqual(['M900000001', 'M900000002']);
+    const stop = { stopKey: 'siteone:9', technicianId: 't1', status: 'completed', id: 'r1' };
+    expect(cards([visit('a')], { gas: {}, addedStops: [stop] })).toMatchObject([{ key: 'M900000001', added: null }, { key: 'M900000002', added: null }]);
+    expect(cards([visit('a')], { gas: {}, addedStops: [{ ...stop, status: 'active' }] })).toMatchObject([{ added: { id: 'r1' } }, { added: { id: 'r1' } }]);
   });
 
   it('low stock is not short', () => {

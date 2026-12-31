@@ -62,7 +62,7 @@ maybeDescribe('promise age-out (live Postgres)', () => {
   }
   const promise = async (source, over) => {
     const [made1] = await db('call_commitments').insert({
-      commitment_key: `waves:other:${token()}`, party: 'waves', kind: 'other', description: 'Send the details over', source: 'ai',
+      commitment_key: `customer:other:${token()}`, party: 'customer', kind: 'other', description: 'Send the details over', source: 'ai',
       evidence: JSON.stringify([{ quote: 'I will send the details over today' }]), status: 'open', ...source, ...over,
     }).returning('*');
     made.promises.push(made1.id);
@@ -119,17 +119,18 @@ maybeDescribe('promise age-out (live Postgres)', () => {
     throw new Error(`no statement over ${table} ever waited on a lock`);
   }
 
-  test('a run dismisses an untouched promise past 30 days on each channel and for each party, with its own marker', async () => {
-    const ours = await callPromise();
-    const theirs = await callPromise({ party: 'customer', kind: 'call_back', commitment_key: 'customer:call_back' });
+  test('a run dismisses an untouched promise past 30 days that a customer made, on each channel, with its own marker, and leaves what Waves promised open', async () => {
+    const ours = await callPromise({ party: 'waves', commitment_key: 'waves:other' });
+    const theirs = await callPromise({ kind: 'call_back', commitment_key: 'customer:call_back' });
     const byText = await textPromise({ text: await staffText() });
     const byEmail = await emailPromise();
 
     const summary = await run();
 
-    expect(summary.expired).toEqual({ total: 4, byChannel: { call: 2, text: 1, email: 1 }, byParty: { waves: 3, customer: 1 }, byKind: { other: 3, call_back: 1 } });
+    expect(summary.expired).toEqual({ total: 3, byChannel: { call: 1, text: 1, email: 1 }, byParty: { waves: 0, customer: 3 }, byKind: { other: 2, call_back: 1 } });
     expect([summary.failed, summary.complete, summary.dryRun]).toEqual([0, true, false]);
-    for (const made1 of [ours, theirs, byText, byEmail]) {
+    expect((await row(ours.id)).status).toBe('open');
+    for (const made1 of [theirs, byText, byEmail]) {
       const after = await row(made1.id);
       expect([after.status, after.human_state, after.fulfilled_at]).toEqual(['dismissed', null, null]);
       expect(after.fulfillment).toEqual({ kind: 'aged_out', basis: 'no_action_in_30_days', closed_by: 'promise_age_out', closed_at: summary.runId, run: summary.runId, days: 30 });
@@ -137,7 +138,8 @@ maybeDescribe('promise age-out (live Postgres)', () => {
     }
     const audit = await db('audit_log').where({ action: 'promise_age_out.expire' }).whereRaw("metadata->>'runId' = ?", [summary.runId]).first('metadata', 'actor_type');
     expect(audit.actor_type).toBe('system');
-    expect(audit.metadata.expired.total).toBe(4);
+    expect(audit.metadata.expired.total).toBe(3);
+    await db('call_commitments').where({ id: ours.id }).update({ status: 'fulfilled' });
   });
 
   test('a run leaves a promise that is inside 30 days, has a later date, belongs to a person or to the link worker, is not live work, or is closed', async () => {
@@ -176,11 +178,11 @@ maybeDescribe('promise age-out (live Postgres)', () => {
 
   test("a text promise leaves the customer's alert; the alert stays for a promise still inside 30 days, then closes with it", async () => {
     const text = await staffText();
-    const aged = await textPromise({ text });
-    const stillDue = await textPromise({ text, description: 'Call you tomorrow', due_at: ago(10) });
+    const aged = await textPromise({ party: 'waves', text });
+    const stillDue = await textPromise({ party: 'waves', text, description: 'Call you tomorrow', due_at: ago(10) });
     const shared = await customerAlert(text.customerId, [aged, stillDue], [text]);
 
-    const first = await run();
+    const first = await run({ party: 'waves' });
 
     expect(first.expired.total).toBe(1);
     expect([(await row(aged.id)).status, (await row(stillDue.id)).status]).toEqual(['dismissed', 'open']);
@@ -189,7 +191,7 @@ maybeDescribe('promise age-out (live Postgres)', () => {
     expect(meta(sharedAfter).commitment_ids).toEqual([stillDue.id]);
 
     await db('call_commitments').where({ id: stillDue.id }).update({ due_at: ago(31) });
-    const second = await run();
+    const second = await run({ party: 'waves' });
 
     expect(second.expired.total).toBe(1);
     expect((await row(stillDue.id)).status).toBe('dismissed');
@@ -253,10 +255,12 @@ maybeDescribe('promise age-out (live Postgres)', () => {
     expect([after.done_by, after.done_at === null]).toEqual(['promise-age-out', false]);
   });
 
-  test("the closed-automatically list shows an expired Waves call promise; its Reopen makes it the office's, and it does not expire again", async () => {
-    const ours = await callPromise();
-    const theirs = await callPromise({ party: 'customer', kind: 'call_back', commitment_key: 'customer:call_back' });
+  test("the closed-automatically list shows a Waves call promise an earlier run expired; its Reopen makes it the office's", async () => {
+    const ours = await callPromise({ party: 'waves', commitment_key: 'waves:other' });
+    const theirs = await callPromise({ kind: 'call_back', commitment_key: 'customer:call_back' });
     await run();
+    // Runs before 2026-12-30 expired what Waves promised too.
+    await db('call_commitments').where({ id: ours.id }).update({ status: 'dismissed', fulfillment: (await row(theirs.id)).fulfillment });
 
     const listed = [];
     for (let before = null, page = 0; page < 1000; page += 1) {
@@ -328,11 +332,11 @@ maybeDescribe('promise age-out (live Postgres)', () => {
   test("reopenPromiseAgeOut puts a text promise back on the customer's alert that stayed open: no ring, and the alert stays read", async () => {
     const first = await staffText();
     const second = await staffText({ who: first.owner });
-    const aged = await textPromise({ text: first });
-    const stillDue = await textPromise({ text: second, description: 'Call you tomorrow', due_at: ago(10) });
+    const aged = await textPromise({ party: 'waves', text: first });
+    const stillDue = await textPromise({ party: 'waves', text: second, description: 'Call you tomorrow', due_at: ago(10) });
     const shared = await customerAlert(first.customerId, [stillDue, aged], [first, second]);
     await db('notifications').where({ id: shared.id }).update({ read_at: ago(2) });
-    const { runId } = await run({ scope: (q) => q.where('cc.id', aged.id) });
+    const { runId } = await run({ party: 'waves', scope: (q) => q.where('cc.id', aged.id) });
     // The run took the expired promise off the alert and closed no row.
     const kept = await alertRow(shared.id);
     expect([kept.done_at, meta(kept).commitment_ids]).toEqual([null, [stillDue.id]]);
@@ -348,10 +352,10 @@ maybeDescribe('promise age-out (live Postgres)', () => {
   test("reopenPromiseAgeOut reopens a customer's alert the run closed and lists every promise the run took off it", async () => {
     const first = await staffText();
     const second = await staffText({ who: first.owner });
-    const one = await textPromise({ text: first });
-    const two = await textPromise({ text: second });
+    const one = await textPromise({ party: 'waves', text: first });
+    const two = await textPromise({ party: 'waves', text: second });
     const shared = await customerAlert(first.customerId, [one, two], [first, second]);
-    const { runId } = await run({ scope: (q) => q.whereIn('cc.id', [one.id, two.id]) });
+    const { runId } = await run({ party: 'waves', scope: (q) => q.whereIn('cc.id', [one.id, two.id]) });
     // The first dismissal rewrote the alert to the other promise; the second closed it.
     const closed = await alertRow(shared.id);
     expect([closed.done_by, meta(closed).commitment_ids.length]).toEqual(['promise-age-out', 1]);
@@ -402,8 +406,8 @@ maybeDescribe('promise age-out (live Postgres)', () => {
       from_address: 'office@example.invalid', label_ids: JSON.stringify(['SENT']), received_at: ago(10),
     }).returning('id');
     made.emails.push(e1.id, e2.id);
-    const aged = await promise({ email_id: e1.id, email_customer_id: who.id }, { created_at: ago(40), updated_at: ago(40) });
-    const stillDue = await promise({ email_id: e2.id, email_customer_id: who.id }, { description: 'Follow up on quote', due_at: ago(10), created_at: ago(10), updated_at: ago(10) });
+    const aged = await promise({ email_id: e1.id, email_customer_id: who.id }, { party: 'waves', created_at: ago(40), updated_at: ago(40) });
+    const stillDue = await promise({ email_id: e2.id, email_customer_id: who.id }, { party: 'waves', description: 'Follow up on quote', due_at: ago(10), created_at: ago(10), updated_at: ago(10) });
     const dedupeKey = `email-commitment-thread:${who.id}:${threadId}`;
     const shared = await alert({
       dedupeKey, customerId: who.id, email_id: e2.id,
@@ -413,7 +417,7 @@ maybeDescribe('promise age-out (live Postgres)', () => {
     await db('notifications').where({ id: shared.id }).update({ read_at: ago(2) });
 
     // Partial age-out removes only the aged promise and leaves the thread alert open.
-    const { runId } = await run({ scope: (q) => q.whereIn('cc.id', [aged.id, stillDue.id]) });
+    const { runId } = await run({ party: 'waves', scope: (q) => q.whereIn('cc.id', [aged.id, stillDue.id]) });
     const kept = await alertRow(shared.id);
     expect([kept.done_at, meta(kept).commitment_ids]).toEqual([null, [stillDue.id]]);
 
@@ -426,7 +430,7 @@ maybeDescribe('promise age-out (live Postgres)', () => {
 
     // Once both promises are past 30 days, aging out both closes the thread alert.
     await db('call_commitments').where({ id: stillDue.id }).update({ created_at: ago(31), due_at: ago(31) });
-    const second = await run({ scope: (q) => q.whereIn('cc.id', [aged.id, stillDue.id]) });
+    const second = await run({ party: 'waves', scope: (q) => q.whereIn('cc.id', [aged.id, stillDue.id]) });
     expect(second.expired.total).toBe(2);
     expect((await alertRow(shared.id)).done_by).toBe('promise-age-out');
   });
@@ -443,17 +447,17 @@ maybeDescribe('promise age-out (live Postgres)', () => {
       from_address: 'office@example.invalid', label_ids: JSON.stringify(['SENT']), received_at: ago(5),
     }).returning('id');
     made.emails.push(e1.id, e2.id);
-    const oldP = await promise({ email_id: e1.id, email_customer_id: who.id }, { created_at: ago(40), updated_at: ago(40) });
+    const oldP = await promise({ email_id: e1.id, email_customer_id: who.id }, { party: 'waves', created_at: ago(40), updated_at: ago(40) });
     const dedupeKey = `email-commitment-thread:${who.id}:${threadId}`;
     const oldBell = await alert({
       dedupeKey, customerId: who.id, email_id: e1.id,
       commitment_id: oldP.id, commitment_ids: [oldP.id], itemKeys: [oldP.id], spoke_for: [e1.id],
     });
-    const { runId } = await run({ scope: (q) => q.where('cc.id', oldP.id) });
+    const { runId } = await run({ party: 'waves', scope: (q) => q.where('cc.id', oldP.id) });
     expect((await alertRow(oldBell.id)).done_by).toBe('promise-age-out');
 
     // Before undo, a newer promise in the same thread raises a fresh open thread bell.
-    const newP = await promise({ email_id: e2.id, email_customer_id: who.id }, { description: 'New follow-up', due_at: ago(4), created_at: ago(5), updated_at: ago(5) });
+    const newP = await promise({ email_id: e2.id, email_customer_id: who.id }, { party: 'waves', description: 'New follow-up', due_at: ago(4), created_at: ago(5), updated_at: ago(5) });
     const newerBell = await alert({
       dedupeKey, customerId: who.id, email_id: e2.id,
       commitment_id: newP.id, commitment_ids: [newP.id], itemKeys: [newP.id], spoke_for: [e2.id],

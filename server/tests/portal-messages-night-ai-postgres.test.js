@@ -13,6 +13,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'portal-messages-night-ai-pos
 process.env.ANTHROPIC_API_KEY = 'test-key';
 
 const { randomUUID, randomBytes } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;
@@ -58,7 +59,7 @@ maybeDescribe('portal messages: after-hours Waves AI (live Postgres)', () => {
   let PushService;
 
   const actor = { technicianId: null, role: 'admin' };
-  const phone = () => `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}`;
+  const phone = testPhone;
   const answer = (words) => ({ content: [{ type: 'text', text: words }], usage: {} });
   const toolUse = (name, input) => ({ content: [{ type: 'tool_use', id: `t-${randomUUID().slice(0, 6)}`, name, input }], usage: {} });
   const toolUses = (calls) => ({ content: calls.map(([name, input]) => ({ type: 'tool_use', id: `t-${randomUUID().slice(0, 6)}`, name, input })), usage: {} });
@@ -237,22 +238,14 @@ maybeDescribe('portal messages: after-hours Waves AI (live Postgres)', () => {
     }
   }, 60000);
 
-  test('the late "still waiting" ring still fires after the AI answered, and a staff answer closes the item and its bell', async () => {
-    const { runPortalLateRering, dueAtFor, STILL_WAITING } = require('../services/portal-late-rering');
-    const { bellEventAt } = require('../services/admin-alert-relevance');
+  test('the item and its bell stay open after the AI answered, and a staff answer closes both', async () => {
     const pat = await customer('Late');
     await visit(pat.id);
     groundedTurn('Your next visit is in ten days.');
     const sent = await post(pat, 'Can you come Friday?');
     expect(await settled(sent.id)).toBe('answered');
     const row = await thread(pat.id);
-    const [bell] = await openAdminBells('portalConversationId', row.id);
-    const afterDue = new Date(dueAtFor(bellEventAt(bell)).getTime() + 60 * 1000);
-
-    await runPortalLateRering({ now: afterDue });
-    const rung = await db('notifications').where({ id: bell.id }).first();
-    expect(rung.metadata.lateReRungAt).toBe(afterDue.toISOString());
-    expect(rung.body).toBe(`${STILL_WAITING}. They wrote in the portal: “Can you come Friday?”`);
+    expect(await openAdminBells('portalConversationId', row.id)).toHaveLength(1);
 
     await PortalMessages.staffReply({ kind: 'message', id: row.id, body: 'Friday at 9.', actor });
     expect(await openAdminBells('portalConversationId', row.id)).toHaveLength(0);
@@ -613,12 +606,12 @@ maybeDescribe('portal messages: after-hours Waves AI (live Postgres)', () => {
     const sent = await post(pat, 'When is my next visit?', { clientRequestId: randomUUID() });
     const message = await db('messages').where({ id: sent.id }).first();
     const row = await thread(pat.id);
+    for (let i = 0; i < 100 && !release; i += 1) await pause(50);
     mockHour = NIGHT;
     // A second start for the same saved message does nothing, while the first is still waiting on the model.
     const again = await NightAi.answerAfterHours({ customer: pat, threadId: row.id, message });
     mockHour = null;
     expect(again).toBeNull();
-    for (let i = 0; i < 100 && !release; i += 1) await pause(50);
     release();
     expect(await settled(sent.id)).toBe('answered');
 

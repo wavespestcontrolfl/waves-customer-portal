@@ -3,10 +3,12 @@
  *
  * GET    /                          — neighborhoods with their gate entries
  *                                     (?q= search, ?filter=needs_confirm|missing_codes,
- *                                     ?include_retired=1, ?limit, ?offset); ?neighborhood=<id>
+ *                                     ?county= that county's only, ?include_retired=1, ?limit,
+ *                                     ?offset); ?neighborhood=<id>
  *                                     answers that one, an empty one too, with its homes
  * GET    /customers/:customerId/properties — the customer's active properties, each
  *                                     with its neighborhood and that neighborhood's live entries
+ *                                     (a technician: their own customer's homes, names only)
  * PUT    /properties/:propertyId/neighborhood — the office links a property to a
  *                                     neighborhood ({ neighborhoodId }), creates one
  *                                     ({ create: { name, county } }) or clears it
@@ -19,7 +21,9 @@
  * GET    /unplaced                  — homes the directory cannot place (owner ruling
  *                                     2026-10-26)
  * PATCH  /entries/:id               — edit an entry (a new value counts as confirmed),
- *                                     or { action: 'confirm' | 'retire' }
+ *                                     or { action: 'confirm' | 'retire' }; a confirm that
+ *                                     sends `shown`, the code the office saw, is a 409 when
+ *                                     another code is on file by then
  *                                     Both take gate_location (a Google Maps link or
  *                                     "lat, lng"; null clears): where the gate is, so
  *                                     a visit's Directions link routes through it
@@ -37,6 +41,9 @@
  * POST   /visits/:visitId/entries/:entryId/worked — the same, for a code that opened
  *                                     the gate (owner 2026-12-24): confirms that code and
  *                                     shows it first; the others keep their standing
+ * GET    /mine, POST /mine/:neighborhoodId/entries, PATCH /mine/entries/:id — a technician's
+ *                                     Gates tab (owner 2026-12-27): the neighborhoods of their
+ *                                     stops now, a keypad code added or corrected there
  * POST   /:neighborhoodId/merge     — merge this neighborhood into another of the
  *                                     same county ({ into, dryRun? }); dryRun answers
  *                                     the same counts and writes nothing
@@ -47,7 +54,7 @@
  *                                     (merge: owner ruling 2026-10-25)
  *
  * A neighborhood's gate code is shared by every stop in it and is staff-only:
- * every route but the two /visits ones requires full admin, and every
+ * every route but the /visits, /mine and customer-homes ones requires full admin, and every
  * response is no-store. The /visits routes (owner ruling 2026-10-03) also admit a technician, only
  * through a visit assigned to them: an added code is live at once, a code
  * marked wrong drops to needs_confirm and the office decides. Two bells only: a code saved to an unplaced home, and a code that failed on two visits (services/gate-code-results.js). QR / app passes are stored as instructions only,
@@ -65,6 +72,9 @@ const {
   isKeypadCode, lockCommunity, matchKey, visitHomes, parseGateLocation,
 } = require('../services/neighborhood-access');
 const { isTechnicianRequest, lockOwnedLiveVisit } = require('../services/technician-visit-scope');
+const { ownCustomerOnly } = require('../services/technician-visit-scope');
+const { homesOnRoute } = require('../services/customers/tech-customer-home');
+const { customerCodeRedactor } = require('../services/customer-code-redactor');
 const { emitDispatchJobUpdate } = require('../services/dispatch-assignment');
 const {
   mergeNeighborhood, undoMerge, mergesInto, suggestMerges, dismissSuggestion,
@@ -72,6 +82,7 @@ const {
 const { unplacedHomes } = require('../services/neighborhood-naming');
 const { cleanSearchInput } = require('../../shared/search-query.cjs');
 const { saveHomeGateCode, ringUnplacedHome, closeUnplacedHomeBell } = require('../services/visit-home-gate-code');
+const { openNeighborhoods, ringGateChange, closeGateChangeBell } = require('../services/technician-gates');
 
 const router = express.Router();
 router.use(adminAuthenticate);
@@ -282,6 +293,8 @@ function validateEntry(body, current) {
 
 // The office (or a fresh on-site code) answering a "this code is wrong" report.
 const WRONG_REPORT_CLEARED = { flagged_wrong_at: null, flagged_wrong_by: null };
+// Somebody else changed the code since this person read it: they see the new one before they answer for it.
+const CODE_CHANGED = { status: 409, body: { error: 'That code was changed. Check the new one.', code: 'entry_changed' } };
 // The time now, not when the transaction began: a confirmation that waited behind a wrong report is later than it.
 const clockNow = (trx) => trx.raw('clock_timestamp()');
 
@@ -324,19 +337,31 @@ async function liveCodeTaken(trx, neighborhoodId, code, exceptId) {
   return !!(await q.first('id'));
 }
 
+// A confirmed new code is the one that counts: any other live code there now needs
+// confirming (the day feed flags it "confirm on site"). An unconfirmed one demotes nothing.
+async function insertEntry(trx, neighborhoodId, entry, unconfirmed) {
+  const status = unconfirmed ? 'needs_confirm' : 'active';
+  const [ins] = await trx('neighborhood_access').insert({
+    neighborhood_id: neighborhoodId, ...entry, status, last_confirmed_at: unconfirmed ? null : clockNow(trx),
+  }).returning('id');
+  const id = ins.id ?? ins;
+  if (entry.code && !unconfirmed) await demoteOtherActiveCodes(trx, neighborhoodId, id);
+  return { status: 201, body: { id, status } };
+}
+
 // ---- from a visit (technician or admin) --------------------------------------
 
-// Declared BEFORE the router's requireAdmin below: these two are the only
-// routes a technician reaches here.
+// Declared BEFORE the router's requireAdmin below: these and /mine are the
+// only routes a technician reaches here.
 
 // Every open route screen refetches on dispatch:job_update: a shared code
 // changed for every stop in the neighborhood, not only on the phone that
 // sent it. Best effort, after the commit; the date set skips the
 // route-quality refresh (no visit moved).
-async function announceGateChange(req, result) {
+async function announceGateChange(req, result, visitId = req.params.visitId) {
   if (result.status >= 300) return;
   try {
-    await emitDispatchJobUpdate({ jobId: req.params.visitId, actorId: req.technicianId, qualityDates: new Set() });
+    await emitDispatchJobUpdate({ jobId: visitId, actorId: req.technicianId, qualityDates: new Set() });
   } catch { /* the write stands; other screens catch up on their next load */ }
 }
 
@@ -536,10 +561,107 @@ router.post(['/visits/:visitId/entries/:entryId/worked', '/visits/:visitId/entri
   }
 });
 
+// ---- a technician's Gates tab ---------------------------------------------------
+const NOT_YOURS = { status: 404, body: { error: 'That neighborhood is not on your route now' } };
+const TAKEN = { status: 409, body: { error: CODE_TAKEN_ERROR } };
+
+router.get('/mine', requireTechOrAdmin, async (req, res) => {
+  try {
+    const ids = [...(await openNeighborhoods(db, req)).keys()].filter((id) => !req.query.neighborhood || id === req.query.neighborhood);
+    const hoods = await db('neighborhoods').whereIn('id', ids).where({ active: true }).orderByRaw('lower(name), id').select('id', 'name', 'county');
+    const rows = await db('neighborhood_access').whereIn('neighborhood_id', ids).whereNot('status', 'retired').orderBy(['gate_label', 'created_at', 'id']);
+    const staffNames = new Map((await db('technicians').whereIn('id', rows.map((r) => r.flagged_wrong_by).filter(Boolean)).select('id', 'name')).map((t) => [t.id, t.name]));
+    const neighborhoods = hoods.filter((hood) => hood.name.toLowerCase().includes(directoryQuery(req.query.q).toLowerCase())).map((hood) => {
+      const own = rows.filter((r) => r.neighborhood_id === hood.id);
+      const conflicted = hasCodeConflict(own);
+      // An instruction nobody confirmed may be meant for one house: the schedule hides it too.
+      const entries = own.filter((r) => r.code || r.status === 'active').map((r) => serializeEntry(r, { cutoff: staleCutoff(), conflicted, staffNames }));
+      return { id: hood.id, name: hood.name, county: hood.county || null, mergedIn: [], entries };
+    });
+    res.json({ neighborhoods, total: neighborhoods.length });
+  } catch (err) {
+    logFailure('own list', err);
+    res.status(500).json({ error: 'Could not load gate codes' });
+  }
+});
+
+// One write to a neighborhood of theirs, under the locks a write from the visit takes.
+async function writeOwn(req, res, added, findNeighborhood, work) {
+  const checked = validateVisitCode(req.body);
+  if (checked.error) return res.status(400).json({ error: checked.error });
+  try {
+    let neighborhoodId, visitId;
+    const result = await gateWrite(async (trx) => {
+      neighborhoodId = await findNeighborhood(trx);
+      visitId = (await openNeighborhoods(trx, req)).get(neighborhoodId);
+      const where = await lockVisitNeighborhood(trx, req, visitId);
+      // Asked again under the visit's lock: it may have been moved, finished or put on hold meanwhile.
+      if (where.neighborhoodId !== neighborhoodId || !(await openNeighborhoods(trx, req, visitId)).has(neighborhoodId)) return NOT_YOURS;
+      return work(trx, neighborhoodId, checked.value);
+    });
+    if (result.status < 300) await ringGateChange(db, { neighborhoodId, entryId: result.body.id, staffId: req.technicianId, added });
+    await announceGateChange(req, result, visitId);
+    return res.status(result.status).json(result.body);
+  } catch (err) {
+    if (err?.code === '23505') return res.status(409).json({ error: CODE_TAKEN_ERROR });
+    logFailure('own write', err);
+    return res.status(500).json({ error: 'Could not save the gate code' });
+  }
+}
+
+router.post('/mine/:neighborhoodId/entries', requireTechOrAdmin, (req, res) => writeOwn(req, res, true, () => req.params.neighborhoodId, async (trx, neighborhoodId, value) => (
+  await liveCodeTaken(trx, neighborhoodId, value.code) ? TAKEN
+    : insertEntry(trx, neighborhoodId, { ...value, access_type: 'keypad', source: 'tech', source_technician_id: req.technicianId }, req.body.unconfirmed === true)
+)));
+
+router.patch('/mine/entries/:id', requireTechOrAdmin, (req, res) => {
+  const { id } = req.params;
+  if (!UUID_RE.test(id)) return res.status(404).json({ error: 'Gate code not found' });
+  const hoodOf = async (trx) => (await trx('neighborhood_access').where({ id }).first('neighborhood_id'))?.neighborhood_id;
+  return writeOwn(req, res, false, hoodOf, async (trx, neighborhoodId, value) => {
+    const row = await trx('neighborhood_access').where({ id, neighborhood_id: neighborhoodId, access_type: 'keypad' }).whereNot('status', 'retired').forUpdate().first('code');
+    if (!row) return { status: 404, body: { error: 'Gate code not found' } };
+    if (row.code !== req.body.shown) return CODE_CHANGED;
+    if (await liveCodeTaken(trx, neighborhoodId, value.code, id)) return TAKEN;
+    const corrected = value.code === row.code ? {} : {
+      status: 'active', last_confirmed_at: clockNow(trx), source: 'tech', source_customer_id: null, source_technician_id: req.technicianId, ...WRONG_REPORT_CLEARED,
+    };
+    // No name sent: the entrance keeps its own. "Main gate" is for a new one.
+    const named = typeof req.body.gateLabel === 'string' && req.body.gateLabel.trim();
+    await trx('neighborhood_access').where({ id }).update({ code: value.code, ...(named && { gate_label: value.gate_label }), ...corrected, updated_at: trx.fn.now() });
+    return { status: 200, body: { id } };
+  });
+});
+
+const PROPERTY_COLUMNS = ['id', 'label', 'is_primary', 'address_line1', 'address_line2', 'city', 'zip', 'neighborhood_id', 'neighborhood_source'];
+
+// The office, or a technician whose customer it is (owner 2026-12-30): the homes on their route with the neighborhood's name.
+// Its codes stay with the visit and the Gates tab.
+router.get('/customers/:customerId/properties', requireTechOrAdmin, ownCustomerOnly, async (req, res) => {
+  const { customerId } = req.params;
+  if (!UUID_RE.test(customerId)) return res.status(404).json({ error: 'Customer not found' });
+  try {
+    const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('id');
+    if (!customer) return res.status(404).json({ error: 'Customer not found' });
+    const props = await db('customer_properties').where({ customer_id: customerId, active: true })
+      .orderBy([{ column: 'is_primary', order: 'desc' }, { column: 'created_at' }, { column: 'id' }])
+      .select(PROPERTY_COLUMNS);
+    if (!isTechnicianRequest(req)) return res.json({ properties: await propertyViews(db, props) });
+    const homes = await propertyViews(db, await homesOnRoute(req, customerId, props));
+    const hide = await customerCodeRedactor(db, customerId);
+    return res.json({ properties: homes.map(({ entries: _withTheVisit, neighborhood, ...home }) => ({
+      ...home, label: hide(home.label), neighborhood: neighborhood && { ...neighborhood, name: hide(neighborhood.name) },
+    })) });
+  } catch (err) {
+    logFailure('customer properties', err);
+    return res.status(500).json({ error: 'Could not load the neighborhood' });
+  }
+});
+
 // ---- the directory (admin only) -----------------------------------------------
 router.use(requireAdmin);
 
-function buildDirectoryWhere({ q, filter, picker, onlyId, cutoff }) {
+function buildDirectoryWhere({ q, filter, picker, onlyId, cutoff, county }) {
   const bindings = [cutoff];
   // The picker, search, Missing codes and one asked for by id include active neighborhoods
   // even with zero homes and zero entries, so an empty one can be found, opened or reused.
@@ -555,6 +677,11 @@ function buildDirectoryWhere({ q, filter, picker, onlyId, cutoff }) {
     const search = directorySearchClause(likePattern(q), picker);
     where += search.sql;
     bindings.push(...search.bindings);
+  }
+  // A merge stays inside one county, so its search asks for that county's only.
+  if (COUNTIES.includes(county)) {
+    where += ' AND n.county = ?';
+    bindings.push(county);
   }
   return { where, bindings };
 }
@@ -576,7 +703,7 @@ router.get('/', async (req, res) => {
     const cutoff = staleCutoff();
     const picker = req.query.picker === '1';
     const { where, bindings } = buildDirectoryWhere({
-      q, filter: req.query.filter, picker, onlyId, cutoff,
+      q, filter: req.query.filter, picker, onlyId, cutoff, county: req.query.county,
     });
     const matched = `WITH matched AS (
       SELECT n.id, n.name, n.county, COALESCE(p.cnt, 0)::int AS property_count
@@ -675,24 +802,6 @@ async function propertyViews(conn, props) {
     };
   });
 }
-
-const PROPERTY_COLUMNS = ['id', 'label', 'address_line1', 'address_line2', 'city', 'zip', 'neighborhood_id', 'neighborhood_source'];
-
-router.get('/customers/:customerId/properties', async (req, res) => {
-  const { customerId } = req.params;
-  if (!UUID_RE.test(customerId)) return res.status(404).json({ error: 'Customer not found' });
-  try {
-    const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('id');
-    if (!customer) return res.status(404).json({ error: 'Customer not found' });
-    const props = await db('customer_properties').where({ customer_id: customerId, active: true })
-      .orderBy([{ column: 'is_primary', order: 'desc' }, { column: 'created_at' }, { column: 'id' }])
-      .select(PROPERTY_COLUMNS);
-    return res.json({ properties: await propertyViews(db, props) });
-  } catch (err) {
-    logFailure('customer properties', err);
-    return res.status(500).json({ error: 'Could not load the neighborhood' });
-  }
-});
 
 // Returns { error } or { value: { neighborhoodId } | { create: { name, county } } }.
 function validateLink(body) {
@@ -799,19 +908,7 @@ router.post('/:neighborhoodId/entries', async (req, res) => {
       if (entry.gate_lat != null && await pinTakenElsewhere(trx, neighborhoodId)) {
         return { status: 409, body: { error: PIN_TAKEN_ERROR } };
       }
-      const [ins] = await trx('neighborhood_access').insert({
-        neighborhood_id: neighborhoodId,
-        ...entry,
-        status: unconfirmed ? 'needs_confirm' : 'active',
-        source: 'office',
-        last_confirmed_at: unconfirmed ? null : clockNow(trx),
-      }).returning('id');
-      const newId = ins.id ?? ins;
-      // The office's new code is the confirmed one: any other live code in
-      // the neighborhood now needs confirming, as when the filer sees a new
-      // code (the day feed then flags it "confirm on site").
-      if (entry.code && !unconfirmed) await demoteOtherActiveCodes(trx, neighborhoodId, newId);
-      return { status: 201, body: { id: newId, status: unconfirmed ? 'needs_confirm' : 'active' } };
+      return insertEntry(trx, neighborhoodId, { ...entry, source: 'office' }, unconfirmed);
     });
     return res.status(result.status).json(result.body);
   } catch (err) {
@@ -821,6 +918,16 @@ router.post('/:neighborhoodId/entries', async (req, res) => {
     return res.status(500).json({ error: 'Could not save the entry' });
   }
 });
+
+// Confirm answers for the code the office saw (`shown`). A technician's correction is live at once, so the code
+// on file may be another one by now: that one is shown first.
+async function confirmEntry(trx, row, shown) {
+  if (shown !== undefined && (row.code || null) !== (shown || null)) return CODE_CHANGED;
+  await trx('neighborhood_access').where({ id: row.id }).update({
+    status: 'active', last_confirmed_at: clockNow(trx), updated_at: trx.fn.now(), ...WRONG_REPORT_CLEARED,
+  });
+  return { status: 200, body: { id: row.id, status: 'active' } };
+}
 
 router.patch('/entries/:id', async (req, res) => {
   const { id } = req.params;
@@ -847,12 +954,7 @@ router.patch('/entries/:id', async (req, res) => {
         return { status: 200, body: { id, status: 'retired' } };
       }
       if (row.status === 'retired') return { status: 409, body: { error: 'This entry is retired; add a new one instead' } };
-      if (action === 'confirm') {
-        await trx('neighborhood_access').where({ id }).update({
-          status: 'active', last_confirmed_at: clockNow(trx), updated_at: trx.fn.now(), ...WRONG_REPORT_CLEARED,
-        });
-        return { status: 200, body: { id, status: 'active' } };
-      }
+      if (action === 'confirm') return confirmEntry(trx, row, body.shown);
 
       const checked = validateEntry(body, {
         gate_label: row.gate_label, access_type: row.access_type, code: row.code, instructions: row.instructions,
@@ -883,6 +985,7 @@ router.patch('/entries/:id', async (req, res) => {
       await trx('neighborhood_access').where({ id }).update({ ...next, ...confirmation, updated_at: trx.fn.now() });
       return { status: 200, body: { id, status: valueChanged ? 'active' : row.status } };
     });
+    if (result.status < 300) await closeGateChangeBell(db, id);
     return res.status(result.status).json(result.body);
   } catch (err) {
     if (err && err.code === '23505') return res.status(409).json({ error: uniqueViolationMessage(err) });

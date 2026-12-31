@@ -18,6 +18,7 @@
  */
 
 const db = require('../../models/db');
+const { matchingTotals, pageOf } = require('./matching-totals');
 const logger = require('../logger');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
 const { extractDomain, NETWORK_DOMAINS, HUB_DOMAINS } = require('../../utils/normalize-url');
@@ -483,7 +484,7 @@ async function queryTopQueries(input) {
       intent: r.intent_type,
     })),
     period: { from: since, to: until, days: period_days },
-    total: rows.length,
+    ...await matchingTotals(query, { returned: rows.length, limit }),
   };
 }
 
@@ -513,7 +514,7 @@ async function queryTopPages(input) {
       ...gscNumbers(r),
     })),
     period: { from: since, to: until, days: period_days },
-    total: rows.length,
+    ...await matchingTotals(query, { returned: rows.length, limit }),
   };
 }
 
@@ -527,10 +528,10 @@ async function querySeoRankings(input) {
   const limit = Math.min(rawLimit || 30, 100);
   const holds = (value, part) => !part || String(value || '').toLowerCase().includes(String(part).toLowerCase());
   const { rankings } = await require('../seo/rank-tracker').getDashboard(days_back);
-  const rows = rankings
+  const matching = rankings
     .filter(r => holds(r.keyword, keyword) && holds(r.primary_city, city) && (!service_category || r.service_category === service_category))
-    .filter(r => (!only_drops || RANK_DROPS.has(r.movement)) && (!only_gains || RANK_GAINS.has(r.movement)))
-    .slice(0, limit);
+    .filter(r => (!only_drops || RANK_DROPS.has(r.movement)) && (!only_gains || RANK_GAINS.has(r.movement)));
+  const rows = matching.slice(0, limit);
 
   return {
     keywords: rows.map(r => ({
@@ -548,9 +549,9 @@ async function querySeoRankings(input) {
       target_url: r.target_url,
     })),
     compare_days: days_back,
-    total: rows.length,
-    drops: rows.filter(r => RANK_DROPS.has(r.movement)).length,
-    gains: rows.filter(r => RANK_GAINS.has(r.movement)).length,
+    ...pageOf(matching.length, rows.length),
+    drops: matching.filter(r => RANK_DROPS.has(r.movement)).length,
+    gains: matching.filter(r => RANK_GAINS.has(r.movement)).length,
   };
 }
 
@@ -659,7 +660,7 @@ async function queryBlogPerformance(input) {
       has_content: !!p.content,
     })),
     status_counts: counts,
-    total: posts.length,
+    ...await matchingTotals(query, { returned: posts.length, limit }),
     published_by_domain: domainCounts.map(d => ({ domain: d.target_domain, count: parseInt(d.count) })),
   };
 }
@@ -905,7 +906,7 @@ const CONCEPT_CLUSTERS = {
       'Sod webworm and mole cricket pressure cycles',
     ],
     product_entities: ['Celsius WG', 'Tribute Total', 'Pillar G', 'Quali-Pro', 'LESCO', 'FMC', 'Snapshot pre-emergent'],
-    institutional_entities: ['FAWN weather stations (311 Myakka River, 260 Arcadia)', 'UF/IFAS Extension', 'USDA Zone 9b–10a'],
+    institutional_entities: ['FAWN weather stations (480 North Port, 490 Arcadia)', 'UF/IFAS Extension', 'USDA Zone 9b–10a'],
     species_entities: ['St. Augustine (Floratam, CitraBlue, Palmetto, Sapphire)', 'Bermuda', 'Zoysia', 'Bahia', 'Chinch bugs', 'Sod webworms', 'Mole crickets'],
     disease_entities: ['Large patch (Rhizoctonia)', 'Take-all root rot', 'Gray leaf spot', 'Brown patch', 'Dollar spot'],
     geographic_signals: ['Alkaline sandy soils', 'High water table', 'Subtropical humidity', 'Rainy season June–October'],
@@ -1392,7 +1393,7 @@ async function detectDuplicatesReport(input) {
 async function intentRoutingReport(input) {
   const routes = await UrlIntelligence.getIntentRoutes(input.domain, {
     severity: input.severity,
-    limit: 15,
+    limit: 5000, // counted below; only 15 are shown
   });
   const misroutes = routes.filter((r) => r.misroute_type !== 'aligned');
   return {
@@ -1620,7 +1621,7 @@ async function seoExperimentResults(input) {
   if (input.status) query = query.where('status', input.status);
   const experiments = await query;
   return {
-    total: experiments.length,
+    ...await matchingTotals(query, { returned: experiments.length, limit: input.limit || 10 }),
     experiments: experiments.map((e) => ({
       url: e.url,
       action: e.action_type,

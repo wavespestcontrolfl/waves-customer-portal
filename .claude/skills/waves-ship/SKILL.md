@@ -33,6 +33,28 @@ all final-HEAD CI and Codex requirements.
 
 ## Procedure
 
+### 0. Which tools this session has
+`codex-status`, `gh-write`, `ci-run`, `ci-triage`, `jest-slot`, `pr-lane`,
+`gate-lifecycle` and `memory/…` live on Adam's Mac (`~/.claude`). A cloud
+session has none of them, and GitHub refuses it `gh pr`, `gh run` and GraphQL,
+so `scripts/verify-pr-checks.sh`, `scripts/merge-ready` and
+`ops/agents/skill-doctor.js` fail there too. In the cloud do the same step
+with REST (`R=repos/wavespestcontrolfl/waves-customer-portal`):
+
+| Step | Cloud command |
+| --- | --- |
+| Open the PR | `gh api $R/pulls -f title=… -f head=<branch> -f base=main -F body=@<file> -F draft=true` |
+| Head SHA, conflicts | `gh api $R/pulls/<n> --jq '{sha:.head.sha, mergeable, mergeable_state}'` (`dirty` = conflicting) |
+| Ask for Codex, or `/ready` | `gh api $R/issues/<n>/comments -f body='@codex review'` |
+| Codex verdict | the three reads in `REFERENCE.md`, with `per_page=100&page=N` |
+| Open threads | `gh api $R/pulls/<n>/ccr/review_threads` |
+| Start the full `tests` | add the `run-ci` label: `gh api $R/issues/<n>/labels -f 'labels[]=run-ci'` (already there: remove it with `-X DELETE $R/issues/<n>/labels/run-ci`) |
+| Tests and `ready to merge` | `gh api $R/commits/<sha>/check-runs` and `gh api $R/commits/<sha>/status` |
+
+`ready to merge` on the final commit is the answer to "is the gate met", from
+any machine. Without `codex-status`, read `CLEAN` / `TAIL_OK` below as that
+status being green.
+
 ### 1. Start clean
 - Record the repository/worktree path, branch, HEAD, and existing changes.
   Verify checkout state; do not assume a named path is bare, stale, or idle.
@@ -72,6 +94,7 @@ all final-HEAD CI and Codex requirements.
 
 ### 3. Before every push
 - If the diff touches `client/`: `npm run check:portal-brand` — one violation kills EVERY Railway build for everyone.
+- If the diff changes what the server does (a route, service, job, text, charge or gate): run the `verify` skill and put what it showed in the PR body.
 - If the diff changes a public API contract (`server/routes/*` request shape, a newly required field, an endpoint rename): sweep EXTERNAL consumers before shipping — the astro repo (`wavespestcontrol-astro`) posts to these routes from BookingForm/QuoteForm/ChatWidget/EstimateForm and more. `grep -rn "<route path>" ../wavespestcontrol-astro/src/` for every touched route; a consumer that doesn't send the new required field must be updated in the SAME change window. (July 2026: #2572 made /booking/confirm require slot_sig, the astro form was missed, and online booking silently 409'd for 8 days.)
 - If the diff changes what a public or token-served route RETURNS or GATES — even when the edit lands in a service or serializer rather than `server/routes/*` — update that route's entry in `docs/public-route-contracts.md` in the same PR (AGENTS.md's bar — a follow-up commit on the PR is fine; never rewrite history just to co-locate it). The trigger follows the payload, not the file you touched: `report-data.js` feeds `/api/reports/:token/data`, and an undocumented gate or payload key there is a P0 (a `lawnNewSod` key #6248, a stage-1 rollback #6263, `GATE_SMS_SHARED_PHONE_LINK` on the Twilio webhook #6268 — each shipped with no contract entry).
 - Run `npx eslint <changed files>` before pushing. `QUALITY_WARN` in `eslint.config.js` warns on `complexity` > 15, `max-depth` > 3, and `max-lines-per-function` > 80 (never add `--max-warnings` to lint-staged; it would block commits on pre-existing code, #3787). Local pre-push runs `scripts/check-changed-complexity.js --block` (blocks new/rewritten/worsened functions over 15 / 3 / 80 lines and partial legacy edits over 20 / 4, including anonymous callbacks and `useEffect` bodies), while CI runs `--strict` (blocks new/worsened violations over 15 / 3 / 80). Remove decisions rather than moving them into a one-use helper; override only with `COMPLEXITY_ACCEPTED=<file:fn>` named in the PR body.
@@ -85,8 +108,7 @@ all final-HEAD CI and Codex requirements.
   - *Moving or renaming an export* (8 findings: #8456, #8401, #8012, #8383, #8116, #8069, #8040): migrate every internal importer in the same PR and delete the old export. Never leave a wrapper or an `export { x } from` behind. This covers internal-only exports: an export with outside consumers (a public package entry point, the retained V1 named exports, the apps, the astro repo) stays until those callers move (CLAUDE.md rule 18). Before writing a date, phone or evidence helper, grep for the existing one (`server/utils/datetime-et.js` and its neighbours) and use it.
   - *New guard test for money, billing, or SMS/customer comms (owner 2026-12-02)*: locally introduce a targeted one-line break in the guarded production rule, run the new test to confirm it fails for the intended reason (not a setup/syntax error), revert the production edit cleanly, rerun the test green, and note the probe in the PR review map.
 - If the diff touches blog schema: `npm run verify:blog-schema` (both run in Railway `prebuild`; catching it locally is the only pre-deploy chance).
-- **Pre-push hook (Round 0):** runs a local Codex audit (~30–60s) and blocks on P0 for the first 3 audited pushes of a branch by default (`CODEX_REVIEW_BLOCK_ROUNDS=3`; always blocks on `main`). A 4th+ branch push can therefore succeed with unresolved P0s — always inspect the printed verdict even when `git push` exits 0. If local Codex is unavailable or rate-limited, the push passes through `UN-AUDITED` and must say so in the PR body (GitHub `@codex review` remains required). Only bypass (`SKIP_CODEX_REVIEW=1 git push --no-verify --no-thin`) when the external branch-hijack strikes — see REFERENCE.md. If you modify `scripts/hooks/pre-push`, run `bash scripts/test-pre-push-scope.sh` plus `~/.claude/bin/jest-slot --runInBand server/tests/pre-push-round-log.test.js server/tests/pre-push-applied-migration-guard.test.js`.
-- **Split cap (owner 2026-12-02):** `scripts/hooks/pre-push` warns over 400 non-test changed code lines (`SPLIT_WARN_LINES=400`, or >25 files / >120 KB) and **blocks** branch pushes over 600 non-test changed code lines (`SPLIT_BLOCK_LINES=600`; never blocks `main`). Split large work into independent `<=400`-line sibling PRs off `main` BEFORE pushing; only override genuinely indivisible changes with `SPLIT_ACCEPTED="<reason>" git push` named in the PR body.
+- **Pre-push hook (Round 0):** runs a local Codex audit (~30–60s; by default only when the diff touches high-risk paths, `CODEX_REVIEW_SCOPE`) and blocks on P0 for the first 3 audited pushes of a branch by default (`CODEX_REVIEW_BLOCK_ROUNDS=3`; always blocks on `main`). A 4th+ branch push can therefore succeed with unresolved P0s — always inspect the printed verdict even when `git push` exits 0. If local Codex is unavailable or rate-limited, the push passes through `UN-AUDITED` and must say so in the PR body (GitHub `@codex review` remains required). Only bypass (`SKIP_CODEX_REVIEW=1 git push --no-verify --no-thin`) when the external branch-hijack strikes — see REFERENCE.md. If you modify `scripts/hooks/pre-push`, run `bash scripts/test-pre-push-scope.sh` plus `~/.claude/bin/jest-slot --runInBand server/tests/pre-push-round-log.test.js server/tests/pre-push-applied-migration-guard.test.js`.
 - After EVERY push: `git ls-remote origin <branch>` and confirm the remote tip is your SHA. Re-check ~2 minutes later — an external Codex process has reset branches to `refs/codex/curated-sync` mid-push.
 - Never pipe a push through `| tail` — it swallows the hook's verdict.
 - If the pre-push hook blocked or produced no output: the findings JSON + codex logs survive at `$(git rev-parse --absolute-git-dir)/codex-review-last/` — read them there instead of re-rolling the audit (its counts are nondeterministic run-to-run).
@@ -98,7 +120,6 @@ all final-HEAD CI and Codex requirements.
 - **PORTAL ONLY — after every push once the PR exists, RUN `scripts/verify-pr-checks.sh`** — verifies remote tip == SHA, PR head matches, and PR is not `CONFLICTING` (a `CONFLICTING` PR silently never gets a `tests` run). On failure, merge `origin/main`, push, and re-tag `@codex review`.
 - **PORTAL ONLY — `tests` runs on request (`codex-status --watch` triggers `ci-run` once Codex passes).** The merge gate requires `tests` green on the FINAL head. The `ready to merge` status on the PR carries the answer (`docs/merge-lock.md`).
 - **Review tier — name it in the PR body.** Full is default; Light only when every touched file qualifies (docs, tests, `ops/` scripts, `.claude/` instructions, or dark-gated code with no schema change). Full covers CLAUDE.md rule-18 contracts, AGENTS.md P0 domains, or PRs over the size rule.
-- **Size rule:** target `<= 400` non-test code lines (`pre-push` warns at 400, blocks branch pushes at 600 unless `SPLIT_ACCEPTED="<why>"`). Split before opening instead of hitting round 5+.
 - **Review map in the PR body** (every Full PR; one line per requirement for Light): `requirement → files carrying it → invariant that could break → exact command that proves it`.
 - **Tag only a settled head:** pre-push hook clean, `scripts/verify-pr-checks.sh` passed, and no known fixes left unpushed. Always post **`@codex review`** explicitly (never bare `@codex`, which spawns a cloud task, and never a quote-reply `> @codex`), then immediately start a bare background `~/.claude/bin/codex-status --watch <PR>`.
 - **Siblings off `main` beat a stack.** Default to independent sibling PRs off `main`; stack only when a child cannot compile without its parent (max 2 deep, open child as DRAFT and retarget to `main` BEFORE parent squash-merges).
@@ -109,7 +130,7 @@ all final-HEAD CI and Codex requirements.
   - **Own review follow-through:** keep watching CI and paginated reviews/comments until merge-ready or blocked; never hand pending review/CI back to Adam to relay.
 
 ### 5. Merge and verify
-- **Merge when clean is the standing default for authorized shipping tasks.** The session that owns a self-authored PR merges it once the full CHECKLIST.md gate passes on its final HEAD; no separate merge prompt is needed. Honor an explicit local-only, proposal-only, PR-only, or do-not-merge scope. This default does not authorize shipping unrelated work.
+- **Merge when clean is the standing default for authorized shipping tasks.** The session that owns a self-authored PR merges it once the full CHECKLIST.md gate passes on its final HEAD; no separate merge prompt is needed. Honor an explicit local-only, proposal-only, PR-only, or do-not-merge scope. A customer page change with a **Design choices** list waits for Adam's answer first (`waves-design`, owner 2026-12-27). This default does not authorize shipping unrelated work.
 - Clean = the §4 gate on the final HEAD plus successful final-HEAD CI: `codex-status` `CLEAN`, `CLEAN_EQUIV`, or `TAIL_OK` (unless `TAIL_RULE=off`, or a per-PR owner stopping rule / in-session owner acceptance recorded in the PR body relaxes it). A round-cap stop (new P0/P1 at round 5+) does NOT — that PR goes back to Adam with a split proposal.
 - Blast-radius diffs (an AGENTS.md P0 domain or ANY CLAUDE.md rule-18 contract — read rule 18; its list is the whole list) are covered too, on judgment, after the clean gate above (owner ruling 2026-10-01). Ask: if this merges and nobody flips anything, does it charge, refund or message customers right away, or run a migration that can't be undone? Ships dark behind a gate, or reverts with no lasting effect → merge. Otherwise stop at MERGE-READY with the severity summary and ask Adam. For money diffs, also check rows written before the change and cron/job ordering. Sending customer comms and flipping high-risk gates (comms, price, charge/invoice/refund, data delete, or spend) stay Adam's; see `gate-lifecycle` skill for self-flipping your own safe PR gate after deploy.
 - After merge: confirm your final commit actually landed — "PR merged" doesn't prove it. Squash merges rewrite SHAs, so ancestry checks fail even on success: check `gh pr view <n> --json state,headRefOid,mergeCommit` and confirm `headRefOid` equals your final push SHA. Only for true merge commits does `git merge-base --is-ancestor <final-sha> <merge-sha>` apply. If your last push isn't in the merged head, recover via cherry-pick.
@@ -149,7 +170,9 @@ A quiet worktree or old memory note alone does not establish ownership.
 
 ### Astro-repo differences
 - Every push fans out builds across the whole Cloudflare Pages fleet (1 concurrent build account-wide; hub lags 30–45 min) — batch changes, pace commits.
-- On any content edit bump `updated:` on `schemaVersion: 2` blog posts and `modified:` on other content; a post carrying both keeps them in sync (drives sitemap lastmod — astro `CLAUDE.md` § SEO / deploy).
+- Bump `updated:` (`schemaVersion: 2` blog posts) or `modified:` (other
+  content) only when facts or substantive copy change; a post carrying both
+  keeps them in sync (astro `CLAUDE.md`, "SEO & Deploy").
 - Brand-isolation CI fails the PR on hardcoded "Waves Pest Control"/hub URLs in spoke-shared content — use `{{brandName}}`-style tokens.
 
 ## Verification

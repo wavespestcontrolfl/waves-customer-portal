@@ -26,6 +26,7 @@ import {
   draftQuoteLinkFor, fullTextFor, linkFor, parsedMetadata, replyLinkFor, staffRoleFromToken,
   voicemailRecordingFor,
 } from '../lib/adminAlertRow';
+import { requestReason } from '../lib/requestReason';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const PUSH_RECEIVED_MESSAGE = 'waves:push-received';
@@ -137,7 +138,7 @@ function takeAlertCall() {
   return match ? { id: match[1], version: match[2] } : null;
 }
 
-// The 8 AM banner (server morning-banner.js) opens /admin/dashboard?bell=open: the alert list shows.
+// A link to /admin/dashboard?bell=open (the morning check email, the old alerts page) shows the alert list.
 // Cold start: the page loads with ?bell=open, and the first bell on the page takes it out of the address before anything
 // runs, so a reload or Back never opens it again. Warm: the Waves Admin app sends the tap as a cancelable
 // 'wavesadmin:openlink' event (detail = { url }), which the layout answers with its own router navigation, so the bell
@@ -240,7 +241,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     return fetch(`${API_BASE}${path}`, { ...options, headers: getHeaders() })
       .then(async (r) => {
         if (!r.ok) {
-          const err = new Error(`Request failed (${r.status})`);
+          const err = new Error(requestReason("", r.status, options.method));
           err.status = r.status;
           // The error body carries the server's reason (e.g. a row button's 409 code).
           try {

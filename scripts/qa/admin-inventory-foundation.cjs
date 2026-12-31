@@ -143,24 +143,6 @@ function responseFor(url) {
     return { requests: [], usual: [] };
   if (pathname === "/api/admin/inventory/order-catalog")
     return { products: [] };
-  if (pathname === "/api/admin/inventory/auto-order-policy")
-    return {
-      policy: {
-        enabled: false,
-        approvedItems: [],
-        maxPerOrderCents: null,
-        maxMonthlyCents: null,
-        revision: 0,
-        updatedAt: null,
-        updatedBy: null,
-        invalid: false,
-      },
-      items: [],
-      inFlightOrders: [],
-      outstandingOrders: [],
-      canEdit: true,
-      soleBuyerRule: "Robot is sole buyer while enabled.",
-    };
   if (pathname === "/api/admin/inventory/approvals")
     return {
       approvals: [
@@ -242,12 +224,12 @@ async function metricsFor(page, surface) {
         (admin ? admin.scrollWidth > admin.clientWidth : false)
       );
     })(),
-    // Checkbox/radio inputs render a native 16-20px box on purpose (u-nums
+    // Switches and checkbox/radio inputs render a 16-20px control on purpose (u-nums
     // aside, tokens.css u-touch-hit gives them a 44px hit target via a
     // ::before pseudo-element on coarse pointers only) — asserting their own
     // bounding box is >=44px is the wrong check on every pointer type, so
     // they're excluded from the control-size assertion entirely.
-    controls: [...node.querySelectorAll("button,input:not([type=checkbox]):not([type=radio]),select,textarea")]
+    controls: [...node.querySelectorAll("button:not([role=switch]),input:not([type=checkbox]):not([type=radio]),select,textarea")]
       .filter((element) => element.getClientRects().length)
       .map((element) => ({
         name: element.getAttribute("aria-label") || element.textContent.trim() || element.tagName,
@@ -475,13 +457,13 @@ async function main() {
       assert.ok((await labelReview.boundingBox()).width <= (hasTouch ? 390 : 1440) - 64 + 1, "Label review remains within its viewport cap inside the expanded table row");
       await page.screenshot({ path: path.join(output, `${name}-label-review.png`), fullPage: true });
       assert.equal(await labelReview.getByRole("button", { name: "Approve weather facts" }).isDisabled(), true);
-      await labelReview.getByRole("checkbox").check();
+      await labelReview.getByRole("switch").check();
       await labelReview.getByRole("button", { name: "Approve weather facts" }).click();
       await labelReview.getByText("Review saved. Reopen the Job Card to use the current evidence.", { exact: true }).waitFor();
-      assert.equal(await labelReview.getByRole("checkbox").isChecked(), false);
+      assert.equal(await labelReview.getByRole("switch").isChecked(), false);
 
       if (!hasTouch) {
-        await page.getByRole("button", { name: "Add Product" }).click();
+        await page.getByRole("button", { name: "Product", exact: true }).click();
         await page.getByLabel("Product name").fill("Synthetic new product");
         await page
           .getByLabel("Category", { exact: true })
@@ -523,7 +505,7 @@ async function main() {
           await Promise.all([page.waitForResponse(response => response.url().includes(fixPath)), page.getByRole("button", { name: "Save unit", exact: true }).click()]);
           assert.deepEqual(report.requests.filter(request => request.path === fixPath).at(-1).body, { inventoryUnit: "fl_oz", convertExistingStock: true });
           await unit.selectOption("gal");
-          await page.getByRole("checkbox", { name: "Convert existing stock and low-stock threshold" }).uncheck();
+          await page.getByRole("switch", { name: "Convert existing stock and low-stock threshold" }).uncheck();
           await Promise.all([page.waitForResponse(response => response.url().includes(fixPath)), page.getByRole("button", { name: "Save unit", exact: true }).click()]);
           assert.deepEqual(report.requests.filter(request => request.path === fixPath).at(-1).body, { inventoryUnit: "gal", convertExistingStock: false });
         }

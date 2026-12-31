@@ -14,7 +14,7 @@ const ALLOWED_IMAGE_TYPES = {
 
 const ALLOWED_DOC_CATEGORIES = new Set([
   'general', 'sop', 'onboarding', 'offer_letter', 'policy', 'training', 'safety',
-  'hr', 'license', 'certification', 'tax', 'w4', 'i9', 'vehicle', 'other',
+  'hr', 'license', 'insurance', 'certification', 'tax', 'w4', 'i9', 'vehicle', 'other',
 ]);
 
 const FORBIDDEN_DOC_EXTENSIONS = new Set([

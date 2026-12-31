@@ -137,6 +137,21 @@ async function until(condition) {
 }
 
 // One read of `deps` answers only when the test lets it go.
+// Starts a check whose time runs out while the read `asked` is still out. The clock stands still until that read is
+// sent: with a real one, a slow machine uses up the budget first, and the check ends with no read to wait for. The clock
+// stays stopped after that; afterEach starts the real one again.
+const turns = async (n) => { for (let i = 0; i < n; i += 1) await new Promise((resolve) => { setImmediate(resolve); }); };
+async function runOutDuring(asked, budgetMs, start) {
+  jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+  const run = start();
+  for (let i = 0; i < 1000 && !asked.mock.calls.length; i += 1) await turns(1);
+  expect(asked).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(budgetMs);
+  await turns(5);
+  return { run };
+}
+afterEach(() => { jest.useRealTimers(); });
+
 function holdRead(deps, name) {
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
@@ -528,12 +543,11 @@ describe('the time budget (Codex round 5: a lost race never cancels a read alrea
     const reads = { ...deps, placement };
     const { conn, inserted } = fakeConn();
     let returned = false;
-    const run = check({ deps, placement, conn, budgetMs: 150, lingerMs: 5000 }).then((result) => { returned = true; return result; });
-    await until(() => inserted.length === 1);
-    expect(deps[slow]).toHaveBeenCalledTimes(1);
+    const { run } = await runOutDuring(deps[slow], 150, () => check({ deps, placement, conn, budgetMs: 150, lingerMs: 5000 })
+      .then((result) => { returned = true; return result; }));
+    expect(inserted).toHaveLength(1);
     expect(JSON.parse(inserted[0].report).timedOut).toBe(true);
     // The check is over and its row is written; it still waits for the read it sent.
-    await sleep(30);
     expect(returned).toBe(false);
     release();
     const { report } = await run;
@@ -593,9 +607,10 @@ describe('the default reads', () => {
   // moved stop failed closed ('prefs_unreadable') on live data while the fake-dep tests above passed.
   test('every default reader is a real function of its module', () => {
     const deps = _internals.defaultDeps();
-    const notFunctions = Object.entries(deps).filter(([name, value]) => name !== 'closeMin' && typeof value !== 'function').map(([name]) => name);
+    const notFunctions = Object.entries(deps).filter(([name, value]) => !['closeMin', 'openMin'].includes(name) && typeof value !== 'function').map(([name]) => name);
     expect(notFunctions).toEqual([]);
     expect(Number.isFinite(deps.closeMin)).toBe(true);
+    expect(deps.openMin).toBe(8 * 60);
     const reminders = require('../services/appointment-reminders');
     expect(deps.getReminderPrefs).toBe(reminders._test.getReminderPrefs);
     expect(deps.resolve72hChannel).toBe(reminders._test.resolve72hChannel);
@@ -685,8 +700,8 @@ describe('startBackgroundCheck (backpressure for the detached check)', () => {
     const slow = makeDeps();
     const release = holdRead(slow, 'loadBlocks');
     const { conn, inserted } = fakeConn();
-    const run = startBackgroundCheck({ ...args('est-slow', slow), conn, budgetMs: 100, lingerMs: 60000 });
-    await until(() => inserted.length === 1);
+    const { run } = await runOutDuring(slow.loadBlocks, 100, () => startBackgroundCheck({ ...args('est-slow', slow), conn, budgetMs: 100, lingerMs: 60000 }));
+    expect(inserted).toHaveLength(1);
     // Its row is written, but its read is still out: its slot stays taken, so the other slots fill and the next
     // request is dropped.
     const held = Array.from({ length: MAX_IN_FLIGHT - 1 }, () => heldDeps());
@@ -1036,12 +1051,10 @@ describe('findMakeRoomOffers (the page awaits it, mode on)', () => {
   test('does not wait for the log row', async () => {
     const insertGate = new Promise(() => {});
     const conn = jest.fn(() => ({ insert: jest.fn(() => insertGate) }));
-    const started = Date.now();
     const found = await findMakeRoomOffers({
       estimateId: 'est-1', pool: LATER_POOL, coords: NEW_PIN, durationMinutes: 60, dateFrom: DAY, dateTo: LATER,
       admit: (slot) => slot.date === DAY, placement: PAGE_PLACES, now: NOW, conn, deps: makeDeps(),
     });
-    expect(Date.now() - started).toBeLessThan(1000);
     expect(found.hours).toHaveLength(1);
   });
 

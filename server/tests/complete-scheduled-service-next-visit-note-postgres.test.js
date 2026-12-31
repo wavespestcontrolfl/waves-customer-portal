@@ -54,6 +54,7 @@ jest.mock('../services/review-request', () => ({ firstAskLockVisit: jest.fn(asyn
 
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { randomUUID } = require('crypto');
 
@@ -81,7 +82,7 @@ const inDays = (n) => etDateString(addETDays(new Date(), n));
 // A free pest re-service (the pest_re_service catalog row) for a customer with a phone.
 async function seedVisit() {
   const f = { customerId: randomUUID(), techId: randomUUID(), serviceId: randomUUID(), extraCustomerIds: [] };
-  await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'NextNote', phone: `+1305555${Math.floor(Math.random() * 9000 + 1000)}`,
+  await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'NextNote', phone: testPhone(),
     email: `${f.customerId}@example.invalid`, property_type: 'residential', autopay_enabled: false });
   const [property] = await mockPg('customer_properties').insert({ customer_id: f.customerId, address_line1: '100 Fixture Street', city: 'Fixture City', zip: '34201', is_primary: true }).returning('*');
   await mockPg('technicians').insert({ id: f.techId, name: 'Fixture Technician', role: 'technician', active: true });
@@ -102,7 +103,7 @@ async function addVisit(f, { date, status = 'confirmed', notes = null, otherCust
   if (otherCustomer) {
     customerId = randomUUID();
     f.extraCustomerIds.push(customerId);
-    await mockPg('customers').insert({ id: customerId, first_name: 'Fixture', last_name: 'OtherNote', phone: `+1305556${Math.floor(Math.random() * 9000 + 1000)}`,
+    await mockPg('customers').insert({ id: customerId, first_name: 'Fixture', last_name: 'OtherNote', phone: testPhone(),
       email: `${customerId}@example.invalid`, property_type: 'residential', autopay_enabled: false });
     propertyId = (await mockPg('customer_properties').insert({ customer_id: customerId, address_line1: '200 Fixture Street', city: 'Fixture City', zip: '34201', is_primary: true }).returning('id'))[0].id;
   }

@@ -16,6 +16,7 @@ const {
   isServiceRecordArtifactSuppressed,
 } = require('../services/portal-service-history');
 const { etDateString } = require('../utils/datetime-et');
+const { withoutEstimatedAreas } = require('../services/lawn-weed-mix');
 
 // service_products columns the customer service-detail route returns (the table's columns before 20261009110000 added treated_place and 20261030120000 treated_places).
 const CUSTOMER_PRODUCT_COLUMNS = [
@@ -151,7 +152,8 @@ router.get('/:id', async (req, res, next) => {
         .where({ service_record_id: service.id })
         // The customer-safe product fields, listed so a column added to the table later (the place a spot treatment went) never
         // reaches the customer by default. Exactly the columns the table had before treated_place.
-        .select(CUSTOMER_PRODUCT_COLUMNS);
+        .select(CUSTOMER_PRODUCT_COLUMNS)
+        .then((rows) => withoutEstimatedAreas(rows, structuredNotes));
 
     const photos = suppressCustomerArtifacts
       ? []

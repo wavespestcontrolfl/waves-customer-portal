@@ -43,6 +43,7 @@ const PACKAGE_KEY_PROGRAMS = Object.freeze({
   german_roach_initial: 'cockroach',
   flea_tick: 'flea',
   bed_bug_treatment: 'bed_bug',
+  bed_bug_heat_treatment: 'bed_bug',
 });
 const PACKAGE_SERVICE_KEYS = new Set(Object.keys(PACKAGE_KEY_PROGRAMS));
 // A row booked before the catalog link has no key: its name decides, and the exterior knockdown card is still not a package.
@@ -69,7 +70,7 @@ function packageStageOf(row, protocols) {
   if (key) {
     const program = PACKAGE_KEY_PROGRAMS[String(key)];
     if (!program) return null;
-    return { program, treatment: card.programKey === program ? isTreatmentCard(program, card.reason) : true };
+    return { program, treatment: card.programKey === program && !card.soldHeat ? isTreatmentCard(program, card.reason) : true };
   }
   if (!PACKAGE_PROGRAMS.has(card.programKey) || NO_FOLLOWUP_CARDS.has(card.reason)) return null;
   return { program: card.programKey, treatment: isTreatmentCard(card.programKey, card.reason) };

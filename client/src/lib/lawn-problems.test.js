@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { byProblem, forFindings, preventionsIn } from "./lawn-problems";
+import { byProblem, preventionsIn } from "./lawn-problems";
 
 const product = (name, reason) => [{ name, lawnDose: { reason, conditions: [], notes: [] } }];
 
@@ -8,7 +8,6 @@ it("lists a product under every pest its line names", () => {
   expect(groups.map(({ problem, mixes }) => [problem, mixes.map(([lead]) => lead.name)])).toEqual([
     ["Weed spots", ["Celsius"]], ["Mole crickets", ["Dylox 6.2 G", "Advion"]], ["Grubs", ["Dylox 6.2 G"]],
   ]);
-  expect(forFindings(groups, ["White grub damage"]).map(({ problem }) => problem)).toEqual(["Grubs"]);
 });
 
 it("keeps a prevention pass apart from the problems a technician sees", () => {

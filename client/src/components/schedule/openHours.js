@@ -106,15 +106,15 @@ export function openHoursForTech(
   return openHoursForDay(dateStr, services, { now, bookingHours, reminders: techReminders, scheduleBlocks: techBlocks });
 }
 
-// "Now", refreshed at each hour boundary so a list left open past 10:00
-// stops offering the 10 AM hour.
-export function useHourClock() {
+// "Now", refreshed at each hour (or `stepMs`) boundary so a list left open
+// past 10:00 stops offering the 10 AM hour.
+export function useHourClock(stepMs = 3600000) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    const msToHour = 3600000 - (now.getTime() % 3600000) + 1000;
-    const t = setTimeout(() => setNow(new Date()), msToHour);
+    const msToNext = stepMs - (now.getTime() % stepMs) + 1000;
+    const t = setTimeout(() => setNow(new Date()), msToNext);
     return () => clearTimeout(t);
-  }, [now]);
+  }, [now, stepMs]);
   return now;
 }
 

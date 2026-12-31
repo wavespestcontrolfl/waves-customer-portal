@@ -2,13 +2,15 @@
 import React, { useState } from "react";
 import { X } from "lucide-react";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { adminFetch } from "../../utils/admin-fetch";
 import { Card, CardHeader, CardTitle, CardBody } from "../ui/Card";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Field } from "../ui/Field";
 import { Badge } from "../ui/Badge";
-import { Checkbox } from "../ui/Checkbox";
+import { SwitchRow } from "../ui/FormParts";
+import { Switch } from "../ui/Switch";
 import { ActionFeedback } from "../ui/ActionFeedback";
 
 const SUGGESTED_TRADES = [
@@ -22,7 +24,8 @@ const EMPTY_FORM = {
 const displayHost = (url) => String(url || "").replace(/^https?:\/\//, "");
 
 function PartnerRow({ row, busyId, onToggleActive, onToggleNotify, onRemove }) {
-  const busy = busyId === row.id;
+  // One change at a time: every row waits while one is being saved, so no tap is dropped unseen.
+  const busy = busyId != null;
   const links = [
     row.googleProfileUrl ? `Google: ${displayHost(row.googleProfileUrl)}` : null,
     row.websiteUrl ? `Web: ${displayHost(row.websiteUrl)}` : null,
@@ -36,7 +39,6 @@ function PartnerRow({ row, busyId, onToggleActive, onToggleNotify, onRemove }) {
           </span>
           <Badge tone="neutral">{row.trade}</Badge>
           {!row.active && <Badge tone="neutral">Paused</Badge>}
-          {row.notifySmsEnabled && <Badge tone="strong">Heads-up SMS OK</Badge>}
         </div>
         <div className="text-ui-caption text-ink-secondary truncate">
           {[row.phone, row.serviceArea].filter(Boolean).join(" · ")}
@@ -46,13 +48,14 @@ function PartnerRow({ row, busyId, onToggleActive, onToggleNotify, onRemove }) {
         )}
       </div>
       <div className="u-mobile-slider flex flex-wrap items-center gap-1.5 shrink-0">
-        <Button aria-pressed={row.notifySmsEnabled} disabled={busy} onClick={() => onToggleNotify(row)}>
-          {row.notifySmsEnabled ? "Heads-up: On" : "Heads-up: Off"}
-        </Button>
+        <label className="mr-auto flex min-h-11 shrink-0 cursor-pointer items-center gap-2 pr-2 sm:mr-0 text-ui-body text-zinc-900">
+          <span>Heads-up</span>
+          <Switch aria-label={`Heads-up for ${row.businessName}`} checked={Boolean(row.notifySmsEnabled)} disabled={busy} onChange={() => onToggleNotify(row)} />
+        </label>
         <Button disabled={busy} onClick={() => onToggleActive(row)}>
           {row.active ? "Pause" : "Resume"}
         </Button>
-        <Button variant="ghost" disabled={busy} onClick={() => onRemove(row)} aria-label={`Remove ${row.businessName}`} className="px-3">
+        <Button variant="ghost" disabled={busy} onClick={() => onRemove(row)} aria-label={`Remove ${row.businessName}`} className="min-w-11 shrink-0 px-3">
           <X size={16} aria-hidden />
         </Button>
       </div>
@@ -62,43 +65,34 @@ function PartnerRow({ row, busyId, onToggleActive, onToggleNotify, onRemove }) {
 
 function PartnerAddForm({ form, setField, onToggleNotify, saving, onSubmit }) {
   return (
-    <form onSubmit={onSubmit} className="grid gap-3 pt-3 border-t border-hairline border-zinc-200">
+    <form onSubmit={onSubmit} className="grid gap-3">
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Business name" required><Input value={form.businessName} onChange={setField("businessName")} placeholder="e.g. Suncoast Mowing LLC" /></Field>
-        <Field label="Contact name"><Input value={form.contactName} onChange={setField("contactName")} placeholder="e.g. Alex" /></Field>
+        <Field label="Business name" required><Input value={form.businessName} onChange={setField("businessName")} /></Field>
+        <Field label="Contact name"><Input value={form.contactName} onChange={setField("contactName")} /></Field>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Trade / service" required><Input list="referral-partner-trades" value={form.trade} onChange={setField("trade")} placeholder="e.g. Lawn Mowing, Irrigation, Wildlife Removal" /></Field>
-        <Field label="Phone" required><Input type="tel" value={form.phone} onChange={setField("phone")} placeholder="(941) 555-0100" /></Field>
+        <Field label="Trade / service" required><Input list="referral-partner-trades" value={form.trade} onChange={setField("trade")} /></Field>
+        <Field label="Phone" required><Input type="tel" value={form.phone} onChange={setField("phone")} /></Field>
       </div>
       <datalist id="referral-partner-trades">{SUGGESTED_TRADES.map((t) => <option key={t} value={t} />)}</datalist>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Google Business Profile URL (optional)"><Input type="url" value={form.googleProfileUrl} onChange={setField("googleProfileUrl")} placeholder="https://maps.google.com/…" /></Field>
-        <Field label="Website URL (optional)"><Input type="url" value={form.websiteUrl} onChange={setField("websiteUrl")} placeholder="https://…" /></Field>
+        <Field label="Google Business Profile URL (optional)"><Input type="url" value={form.googleProfileUrl} onChange={setField("googleProfileUrl")} /></Field>
+        <Field label="Website URL (optional)"><Input type="url" value={form.websiteUrl} onChange={setField("websiteUrl")} /></Field>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Service area (optional)"><Input value={form.serviceArea} onChange={setField("serviceArea")} placeholder="e.g. Lakewood Ranch, Bradenton" /></Field>
-        <Field label="Internal notes (optional)"><Input value={form.notes} onChange={setField("notes")} placeholder="e.g. Mowing only, no chem overlap" /></Field>
+        <Field label="Service area (optional)"><Input value={form.serviceArea} onChange={setField("serviceArea")} /></Field>
+        <Field label="Internal notes (optional)"><Input value={form.notes} onChange={setField("notes")} /></Field>
       </div>
-      <label className="flex min-h-11 cursor-pointer items-center gap-3 text-ui-body text-ink-primary">
-        <Checkbox checked={form.notifySmsEnabled} onChange={onToggleNotify} />
-        <span>Partner agreed to receive referral heads-up texts (zero customer details)</span>
-      </label>
-      <Button type="submit" loading={saving} className="sm:justify-self-start">{saving ? "Adding…" : "Add referral partner"}</Button>
+      <SwitchRow label="Partner agreed to receive referral heads-up texts (zero customer details)" checked={form.notifySmsEnabled} onChange={onToggleNotify} />
+      <Button type="submit" loading={saving} className="sm:justify-self-start">Add referral partner</Button>
     </form>
   );
 }
 
 function PartnerList({ partners, busyId, onPatch, onRemove }) {
-  if (partners.length === 0) {
-    return (
-      <div className="py-4 text-ui-body text-ink-secondary">
-        No partners yet
-      </div>
-    );
-  }
+  if (partners.length === 0) return null;
   return (
-    <div className="divide-y divide-zinc-200">
+    <div className="divide-y divide-zinc-200 border-b border-hairline border-zinc-200">
       {partners.map((row) => (
         <PartnerRow
           key={row.id}
@@ -124,6 +118,8 @@ export default function ReferralPartnersCard({ partners = [], partnerNotifySmsEn
   const [busyId, setBusyId] = useState(null);
   const [notice, setNotice] = useState(null);
   const { ask, dialog } = useAdminDialogs();
+  // A partner typed and not yet added: leaving the tab asks first.
+  useUnsavedLeaveGuard(JSON.stringify(form) !== JSON.stringify(EMPTY_FORM));
   const setField = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
   const handleAdd = async (e) => {
@@ -132,7 +128,7 @@ export default function ReferralPartnersCard({ partners = [], partnerNotifySmsEn
     setSaving(true); setNotice(null);
     try {
       await adminFetch("/admin/communications/referral-partners", { method: "POST", body: JSON.stringify(form) });
-      setNotice({ ok: true, text: `${form.businessName.trim()} added — now searchable under Quick Links ▸ Referral partners.` });
+      setNotice({ ok: true, text: `${form.businessName.trim()} added.` });
       setForm(EMPTY_FORM); onChanged?.();
     } catch (err) { setNotice({ ok: false, text: err.message }); } finally { setSaving(false); }
   };
@@ -160,7 +156,7 @@ export default function ReferralPartnersCard({ partners = [], partnerNotifySmsEn
     <Card>
       {dialog}
       <CardHeader className="flex flex-wrap items-center justify-between gap-2">
-        <CardTitle>Referral partners (Quick Links)</CardTitle>
+        <CardTitle>Referral partners</CardTitle>
         <Badge tone={partnerNotifySmsEnabled ? "strong" : "neutral"}>
           {partnerNotifySmsEnabled ? "Heads-up texting: On" : "Heads-up texting: Copy only"}
         </Badge>
@@ -170,7 +166,7 @@ export default function ReferralPartnersCard({ partners = [], partnerNotifySmsEn
         <PartnerList partners={partners} busyId={busyId} onPatch={handlePatch} onRemove={handleRemove} />
         <PartnerAddForm
           form={form} setField={setField} saving={saving} onSubmit={handleAdd}
-          onToggleNotify={(e) => setForm((f) => ({ ...f, notifySmsEnabled: e.target.checked }))}
+          onToggleNotify={(notifySmsEnabled) => setForm((f) => ({ ...f, notifySmsEnabled }))}
         />
       </CardBody>
     </Card>

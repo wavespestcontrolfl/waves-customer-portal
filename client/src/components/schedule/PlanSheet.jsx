@@ -66,6 +66,7 @@ function PlanForm({ path, plan, busy, setBusy, onSaved }) {
           </Select>
         </Field>
       )}
+      {/* admin-ui-keep: money (which visits get the new price) */}
       <Field label="Price per visit ($)" help={moves ? undefined : `From the ${day(plan.from)} visit on.`} error={text.trim() && !valid ? 'Type a price, like 120 or 120.50.' : ''}>
         <Input autoComplete="off" inputMode="decimal" value={text} disabled={busy} onChange={change(setText)} />
       </Field>

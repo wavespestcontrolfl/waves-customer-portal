@@ -238,8 +238,26 @@ describe('Pipeline queue navigation', () => {
     fireEvent.click(submit);
     await waitFor(() => expect(calls.some(({ path, options }) => path.endsWith('/lead-qa/lost') && options?.method === 'POST')).toBe(true));
     const request = calls.find(({ path, options }) => path.endsWith('/lead-qa/lost') && options?.method === 'POST');
-    expect(JSON.parse(request.options.body)).toMatchObject({ leadId: 'lead-qa', reason: 'no_response' });
+    expect(JSON.parse(request.options.body)).toMatchObject({ seen_status: 'estimate_viewed', reason: 'no_response' });
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  });
+  it('keeps both requests of one person in one row, and gives a stage to both', async () => {
+    const base = fetch.getMockImplementation();
+    const second = { ...lead, id: 'lead-two', status: 'contacted', service_interest: 'Lawn Care', first_contact_at: '2026-12-01T15:00:00Z' };
+    fetch.mockImplementation(async (url, opts) => {
+      const answer = await base(url, opts);
+      if (String(url).includes('/admin/leads?')) return { ok: true, json: async () => ({ leads: [lead, second], total: 2 }) };
+      if (/\/lead-(qa|two)$/.test(url) && !opts?.method) return { ok: true, json: async () => ({ activities: [{ id: url, activity_type: 'note', description: `Asked in ${url.split('/').pop()}`, created_at: second.first_contact_at }] }) };
+      return answer;
+    });
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
+    expect(screen.getAllByRole('combobox', { name: 'Stage for QA Prospect' })).toHaveLength(1);
+    expect(await screen.findByText('Asked in lead-qa')).toBeVisible();
+    expect(await screen.findByText('Asked in lead-two')).toBeVisible();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Stage for QA Prospect' }), { target: { value: 'contacted' } });
+    await waitFor(() => expect(calls.filter(({ options }) => options?.method === 'PUT').map(({ path, options }) => [path.split('/').pop(), JSON.parse(options.body).seen_status]))
+      .toEqual([['lead-qa', 'estimate_viewed'], ['lead-two', 'contacted']]));
   });
   it('refreshes activity after messaging without collapsing the active lead', async () => {
     mount();
@@ -304,6 +322,22 @@ describe('Pipeline queue navigation', () => {
       expect.anything(),
     );
     expect(calls.some(({ options }) => options?.method && options.method !== 'GET')).toBe(false);
+  });
+  it('says once that the status review failed, and Retry reads it again', async () => {
+    const base = fetch.getMockImplementation();
+    let status = 'unavailable';
+    fetch.mockImplementation(async (url, opts) => String(url).endsWith('/admin/leads/lead-qa?leadReview=1')
+      ? { ok: true, json: async () => ({ activities: [], calls: [], reconciliation: { mode: 'read_only', status, summary: 'Synthetic summary', findings: [] } }) }
+      : base(url, opts));
+    mount('/admin/pipeline?leadReview=1');
+    fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
+    const failure = (await screen.findByText('The status review could not be loaded.')).closest('[role="alert"]');
+    expect(screen.queryByText('Unavailable')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Status review')).not.toBeInTheDocument();
+    status = 'clear';
+    fireEvent.click(within(failure).getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByLabelText('Status review')).toHaveTextContent('No conflict');
+    expect(screen.queryByText('The status review could not be loaded.')).not.toBeInTheDocument();
   });
   it('shows the effective callback deadline on the lead', async () => {
     const base = fetch.getMockImplementation();

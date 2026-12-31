@@ -44,10 +44,9 @@ import {
   SheetHeader,
   SheetBody,
   SheetFooter,
-  Button,
+  Button, CloseButton,
   Badge,
   Select,
-  cn,
 } from '../ui';
 import { useFeatureFlag } from '../../hooks/useFeatureFlag';
 import { TECH_ABSENCE_EVENT } from '../../hooks/useDispatchBoard';
@@ -59,6 +58,9 @@ import { VisitAddressAsk } from '../schedule/AddressAskBox';
 // facts in V2 zinc.
 import { fmtMoney, quotedLineLabel, quotedTermsLabel } from '../../pages/tech/visitBrief';
 import { formatTimeWindow } from '../schedule/timeWindow';
+import { toldEarlierText } from '../schedule/dayOnlyPromise';
+import useSavedVisits from '../../hooks/useSavedVisits';
+import { requestReason } from '../../lib/requestReason';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -142,7 +144,7 @@ function VisitExtras({ extras }) {
             return (
               <div key={i}>
                 {line.estimateLabel || line.name || 'Service'}
-                {priceLabel ? <span className="text-ink-secondary"> — {priceLabel}</span> : null}
+                {priceLabel ? <span className="text-ink-secondary">: {priceLabel}</span> : null}
               </div>
             );
           })}
@@ -153,7 +155,7 @@ function VisitExtras({ extras }) {
             <div className="font-medium">{quotedTermsLabel(estimate)}</div>
           )}
           {deposit?.payerBilled && (
-            <div className="text-ink-secondary">Bills to payer — do not collect from the homeowner</div>
+            <div className="text-ink-secondary">Bills to payer. Do not collect from the homeowner</div>
           )}
           {Number(deposit?.paid) > 0 && (
             <div className="text-ink-secondary">
@@ -200,8 +202,13 @@ function VisitExtras({ extras }) {
   );
 }
 
-function formatWindow(start, end) {
-  return formatTimeWindow(start, end) || null;
+const NO_ROWS = [];
+
+// The visit's own hour, then the window its customer was told when that is another one.
+function VisitWindow({ job }) {
+  const { told } = useSavedVisits([job.id], NO_ROWS)[job.id] || {};
+  const toldText = toldEarlierText({ told, windowStart: job.window_start, scheduledDate: job.scheduled_date });
+  return [formatTimeWindow(job.window_start, job.window_end) || 'Anytime', toldText].filter(Boolean).join(' · ');
 }
 
 export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
@@ -260,7 +267,7 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
       const res = await fetch(`${API_BASE}/admin/dispatch/jobs/${id}`, {
         headers: adminAuthHeaders(),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason("", res.status));
       const data = await res.json();
       // Newer fetch already in flight (or completed) — drop this one.
       if (fetchSeqRef.current !== seq) return;
@@ -425,7 +432,7 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
       );
       if (!res.ok) {
         const body = await res.json().catch(() => null);
-        throw new Error(body?.error || `HTTP ${res.status}`);
+        throw new Error(requestReason(body?.error, res.status, 'PUT'));
       }
       // The save went through; the body may carry warnings to show.
       const saved = await res.json().catch(() => null);
@@ -467,7 +474,7 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
             body: JSON.stringify({ status: nextStatus }),
           }
         );
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) throw new Error(requestReason("", res.status, 'PUT'));
         // Only refetch into the drawer if the user is still on the
         // same job. Otherwise the dispatch:job_update broadcast will
         // refresh the relevant pin/card without our help.
@@ -507,9 +514,7 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
             </Badge>
           )}
         </div>
-        <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">
-          Close
-        </Button>
+        <CloseButton onClick={onClose} />
       </SheetHeader>
 
       <SheetBody>
@@ -539,7 +544,7 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
               </a><VisitAddressAsk visitId={job.id} customerId={job.customer_id} status={job.status} onChanged={() => fetchJob(job.id)} />
             </Field>
             <Field label="Window">
-              {formatWindow(job.window_start, job.window_end) || 'Anytime'}
+              <VisitWindow key={job.id} job={job} />
             </Field>
             <div className="mb-3">
               <div className="text-14 font-medium text-ink-tertiary mb-1">

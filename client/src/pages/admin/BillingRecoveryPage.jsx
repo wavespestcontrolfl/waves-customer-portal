@@ -28,9 +28,8 @@ import React, { useCallback, useRef, useState } from "react";
 import { Banknote, ChevronRight } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { MoneyHeader, MoneySectionCard, MoneySectionNav } from "../../components/admin/MoneyLayout";
-import { etDateString } from "../../lib/timezone";
 import {
-  ActionFeedback, Badge, Button, SearchInput, UiSurface, buttonStyles, cn, useConfirmDialog,
+  ActionFeedback, Badge, Button, CloseButton, SearchInput, UiSurface, buttonStyles, cn, useConfirmDialog,
 } from "../../components/ui";
 import { adminFetch } from "../../utils/admin-fetch";
 import { draftQuestion, reviewTags } from "./billing-recovery/reviewReasons";
@@ -49,16 +48,6 @@ export const AT_RISK_CAUSE_LABELS = {
   overdue: "Overdue invoice",
   prepay_payment_pending: "Prepay invoice unpaid",
 };
-
-// Calendar days in Eastern Time, like the server's days late: a visit from
-// yesterday afternoon reads "1d ago" all of today.
-export function daysSince(dateStr) {
-  if (!dateStr) return null;
-  const then = new Date(dateStr);
-  if (Number.isNaN(then.getTime())) return null;
-  const days = (Date.parse(etDateString()) - Date.parse(etDateString(then))) / 86400000;
-  return Math.max(0, Math.round(days));
-}
 
 // Date-only billing fields (e.g. invoice due_date 'YYYY-MM-DD') must NOT go
 // through new Date(), which parses as midnight UTC and renders the prior day
@@ -124,15 +113,15 @@ const canBillOrFree = (visit) => nextStep(visit) === "draft" && !visit.prepay_in
 // What staff must know before they act. A note gives an instruction only when the row
 // offers that step.
 const visitNotes = (visit) => [
-  isStatusOnly(visit) && { text: "Completed by status only — no service record yet", alert: true },
-  visit.voided_invoice_number && { text: `Invoice ${visit.voided_invoice_number} was voided — check for a replacement invoice before billing` },
+  isStatusOnly(visit) && { text: "Marked done, no service record yet", alert: true },
+  visit.voided_invoice_number && { text: `Invoice ${visit.voided_invoice_number} was voided. Check for a replacement before billing.` },
   visit.billed_elsewhere_invoice_number && {
-    text: `Marked as billed on ${visit.billed_elsewhere_invoice_number}, which is now ${visit.billed_elsewhere_invoice_status || "no longer live"}${canBillOrFree(visit) ? " — bill this visit or mark it free" : ""}`,
+    text: `Billed on ${visit.billed_elsewhere_invoice_number}, which is now ${visit.billed_elsewhere_invoice_status || "no longer live"}.${canBillOrFree(visit) ? " Bill this visit or mark it free." : ""}`,
     alert: true,
   },
-  visit.prepay_invoice_number && { text: `Prepay bill ${visit.prepay_invoice_number} covers this visit — ${isStatusOnly(visit) ? "" : "mark it billed elsewhere on that bill, "}do not bill it again` },
+  visit.prepay_invoice_number && { text: `Prepay bill ${visit.prepay_invoice_number} covers this visit. ${isStatusOnly(visit) ? "Do" : "Mark it billed elsewhere, do"} not bill it again.` },
   // Neither a hand-made invoice nor a backdated closeout takes the payment off by itself.
-  isPartPaid(visit) && { text: `${formatMoney(visit.prepaid)} of this visit is already paid — check that its invoice takes it off`, alert: true },
+  isPartPaid(visit) && { text: `${formatMoney(visit.prepaid)} is already paid. Check that the invoice takes it off.`, alert: true },
 ].filter(Boolean);
 
 function ReviewTags({ visit }) {
@@ -142,38 +131,35 @@ function ReviewTags({ visit }) {
   );
 }
 
-// The right next step comes first. The other choices stay in view beside it, never
-// in a slider: a choice staff cannot see here ends as a wrong bill.
+// The right next step comes first and is the yellow one. The other choices stay in view
+// beside it, never in a slider: a choice staff cannot see here ends as a wrong bill.
 function VisitActions({ visit, busy, billing, onBill, onCheckAgain, onFree, onElsewhere }) {
   const button = (label, open, props) => (
-    <Button variant="primary" disabled={busy} onClick={(event) => openVisitDialog(event, open, visit)} {...props}>{label}</Button>
+    <Button variant="row" disabled={busy} onClick={(event) => openVisitDialog(event, open, visit)} {...props}>{label}</Button>
   );
+  const main = { variant: "primary" };
   const customer = encodeURIComponent(visit.customer_id);
   const draft = (props) => button("Create draft", onBill, { loading: billing, disabled: busy || !visit.billable, ...props });
   // A status-only visit finishes its closeout first: the server refuses a covering invoice on it.
-  const elsewhere = !isStatusOnly(visit) && button("Billed elsewhere", onElsewhere);
-  const free = !isPartPaid(visit) && button("Mark free", onFree, { variant: "ghost" });
+  const elsewhere = (props) => !isStatusOnly(visit) && button("Billed elsewhere", onElsewhere, props);
+  const free = !isPartPaid(visit) && button("Mark free", onFree);
   const step = nextStep(visit);
-  if (step === "check") return <>{button("Check again", onCheckAgain)}{elsewhere}{free}</>;
+  if (step === "check") return <>{button("Check again", onCheckAgain, main)}{elsewhere()}{free}</>;
   if (step === "complete") return <><ActionLink busy={busy} to={completionDeepLink(visit)}>Open completion</ActionLink>{free}</>;
-  if (step === "customer") return <><ActionLink busy={busy} to={`/admin/customers?customerId=${customer}`}>Open customer</ActionLink>{elsewhere}{free}</>;
-  if (step === "by-hand") return <><ActionLink busy={busy} to={`/admin/invoices?customerId=${customer}`}>Open invoices</ActionLink>{elsewhere}</>;
-  if (step === "elsewhere") return elsewhere;
-  if (visit.prepay_invoice_number) return <>{elsewhere}{draft({ variant: "ghost" })}{free}</>;
-  return <>{draft()}{elsewhere}{free}</>;
+  if (step === "customer") return <><ActionLink busy={busy} to={`/admin/customers?customerId=${customer}`}>Open customer</ActionLink>{elsewhere()}{free}</>;
+  if (step === "by-hand") return <><ActionLink busy={busy} to={`/admin/invoices?customerId=${customer}`}>Open invoices</ActionLink>{elsewhere()}</>;
+  if (step === "elsewhere") return elsewhere(main);
+  if (visit.prepay_invoice_number) return <>{elsewhere(main)}{draft()}{free}</>;
+  return <>{draft(main)}{elsewhere()}{free}</>;
 }
 
 function VisitRow({ visit, busy, billing, onBill, onCheckAgain, onFree, onElsewhere }) {
-  const ago = daysSince(visit.completed_at);
   return (
     <tr className="money-visit-row">
       <td className="money-visit-identity">
         <div className="money-visit-customer">{visit.customer || "—"}</div>
         <div className="money-subline u-nums">
-          {formatETDate(visit.completed_at)}
-          {ago != null && <> · {ago}d ago</>}
-          {" · "}
-          {visit.service_type || "—"}
+          {formatETDate(visit.completed_at)} · {visit.service_type || "—"}
         </div>
         {visitNotes(visit).map((note) => (
           <div key={note.text} className={cn("text-ui-caption mt-1", note.alert ? "text-alert-fg" : "text-ink-secondary")}>{note.text}</div>
@@ -219,14 +205,14 @@ const visitText = (visit) => [
   visit.customer, visit.service_type, formatETDate(visit.completed_at), formatMoney(visit.price),
   ...reviewTags(visit), ...visitNotes(visit).map((note) => note.text),
 ];
-const MARKED_FREE_NOTE = "Visit marked free — resolve the conflict before sending";
+const MARKED_FREE_NOTE = "Visit marked free. Resolve the conflict before sending";
 const draftText = (draft) => [
   personName(draft.first_name, draft.last_name), draft.service_type, draft.invoice_number, draftDay(draft), formatMoney(draft.total),
   draft.visit_marked_free && MARKED_FREE_NOTE,
 ];
 // A late bill also answers to "overdue": its tag says how many days instead.
 const balanceText = (balance) => [
-  balance.customer, balance.invoice_number, ...balanceTags(balance), balance.days_past_due > 0 && "overdue", formatDateOnly(balance.due_date), formatMoney(balance.amount),
+  balance.payer, balance.customer, balance.invoice_number, ...balanceTags(balance), balance.days_past_due > 0 && "overdue", formatDateOnly(balance.due_date), formatMoney(balance.amount),
 ];
 const accountText = (account) => [
   personName(account.firstName, account.lastName), formatMoney(account.monthlyRate), ...account.causes.map((cause) => AT_RISK_CAUSE_LABELS[cause] || cause),
@@ -263,15 +249,14 @@ const OLDER_DAYS = 365;
 function WindowButton({ what, days, onDays }) {
   const recent = days === RECENT_DAYS;
   return (
-    <Button variant="ghost" className="w-full md:w-auto" onClick={() => onDays(recent ? OLDER_DAYS : RECENT_DAYS)}>
-      {recent ? `Show older ${what}` : `Show the last ${RECENT_DAYS} days only`}
+    <Button variant="ghost" className="w-full md:w-auto" aria-label={recent ? `Load older ${what}` : `Recent ${what} only`} onClick={() => onDays(recent ? OLDER_DAYS : RECENT_DAYS)}>
+      {recent ? "Load" : "Recent"}
     </Button>
   );
 }
 
 const visitsMeta = (visits) => visits.length > 0 && [
   countLabel(visits.length, "visit"),
-  countLabel(new Set(visits.map((visit) => visit.customer_id)).size, "customer"),
   formatMoney(sumOf(visits, "price")),
 ].join(" · ");
 
@@ -368,8 +353,13 @@ function UnpaidTab({ read, balances, query }) {
           <RowLink
             key={balance.invoice_id}
             to={`/admin/invoices?invoice=${encodeURIComponent(balance.invoice_id)}`}
-            title={balance.customer}
-            lines={<div className="money-subline u-nums">{balance.invoice_number} · Due {formatDateOnly(balance.due_date)}</div>}
+            title={balance.payer || balance.customer || "—"}
+            lines={(
+              <>
+                {balance.payer && <div className="money-subline">{balance.customer}</div>}
+                <div className="money-subline u-nums">{balance.invoice_number} · Due {formatDateOnly(balance.due_date)}</div>
+              </>
+            )}
             tags={balanceTags(balance).map((tag) => <Badge key={tag} tone={/late$|^Overdue$/.test(tag) ? "alert" : "neutral"}>{tag}</Badge>)}
             amount={balance.amount == null ? "—" : formatMoney(balance.amount)}
           />
@@ -404,18 +394,13 @@ function AtRiskTab({ read, accounts, query }) {
 function ActionNotice({ notice, onClose }) {
   return (
     <div className="money-notice">
-      <ActionFeedback error={notice.error}>{notice.text}</ActionFeedback>
-      <div className={cn("mt-2", notice.invoiceId && "grid grid-cols-2 gap-2")}>
-        <Button variant="ghost" className="w-full" onClick={onClose}>Close</Button>
-        {notice.invoiceId && (
-          <Link
-            to={`/admin/invoices?invoice=${encodeURIComponent(notice.invoiceId)}`}
-            className={cn(buttonStyles({ variant: "primary", density: "comfortable" }), "w-full")}
-          >
-            Open draft
-          </Link>
-        )}
-      </div>
+      <ActionFeedback error={notice.error} className="flex-1 min-w-0">{notice.text}</ActionFeedback>
+      {notice.invoiceId && (
+        <Link to={`/admin/invoices?invoice=${encodeURIComponent(notice.invoiceId)}`} className={buttonStyles({ variant: "primary", density: "comfortable" })}>
+          Open draft
+        </Link>
+      )}
+      <CloseButton onClick={onClose} />
     </div>
   );
 }
@@ -431,7 +416,7 @@ const searchLists = (query, { leaks, drafts, aging, atRisk }) => ({
   accounts: found(query, atRisk.data?.accounts, accountText),
 });
 
-// A tab has no count until its read has finished well.
+// A tab has no count until its read has finished well, and none when nothing is there (no row of zeros).
 function tabSections({ leaks, drafts, aging, atRisk }, lists) {
   const counts = {
     visits: leaks.current && lists.visits.length + lists.review.length,
@@ -439,7 +424,7 @@ function tabSections({ leaks, drafts, aging, atRisk }, lists) {
     unpaid: aging.current && lists.balances.length,
     "at-risk": atRisk.current && lists.accounts.length,
   };
-  return Object.entries(TABS).map(([key, label]) => ({ key, label: counts[key] === false ? label : `${label} ${counts[key]}` }));
+  return Object.entries(TABS).map(([key, label]) => ({ key, label: counts[key] ? `${label} ${counts[key]}` : label }));
 }
 
 export default function BillingRecoveryPage() {
@@ -473,11 +458,12 @@ export default function BillingRecoveryPage() {
     setActionNotice(null);
     try {
       const result = await adminFetch(`/admin/billing-recovery/${visit.scheduled_service_id}/bill`, { method: "POST", body: "{}" });
-      setActionNotice({ text: "Draft invoice created. Review and send it from Invoices.", invoiceId: result?.invoice?.id });
-      await refreshAll();
+      setActionNotice({ text: `Draft made for ${visit.customer}, not sent yet.`, invoiceId: result?.invoice?.id });
     } catch (e) {
       setActionNotice({ text: `${visit.customer}: ${e.message || "Could not create invoice"}`, error: true });
     } finally {
+      // After a refusal too: it often means someone else just handled the visit, so its row must not stay.
+      await refreshAll();
       busyRef.current = false;
       setBusyId(null);
     }
@@ -489,7 +475,7 @@ export default function BillingRecoveryPage() {
       method: "POST", body: JSON.stringify({ reason }),
     });
     setFreeFor(null);
-    setActionNotice({ text: "Visit marked intentionally free. No invoice was created." });
+    setActionNotice({ text: `${freeFor.customer} marked free.` });
     await refreshAll();
   }, [freeFor, refreshAll]);
 
@@ -498,7 +484,7 @@ export default function BillingRecoveryPage() {
       method: "POST", body: JSON.stringify({ invoiceNumber, note: elsewhereNote.trim() || null }),
     });
     setElsewhereFor(null);
-    setActionNotice({ text: "Covering invoice recorded. The visit was removed from recovery." });
+    setActionNotice({ text: `${elsewhereFor.customer} marked billed elsewhere.` });
     await refreshAll();
   }, [elsewhereFor, refreshAll]);
 

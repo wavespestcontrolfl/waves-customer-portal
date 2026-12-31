@@ -4,8 +4,10 @@ import { tabTimingSummary } from "../../hooks/useMobileTabTiming";
  * PortalUsageTab — Settings → Advanced → Portal Usage.
  * Reads the first-party page-view log written by AdminLayoutV2.
  */
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
+import useKeptRead from "../../hooks/useKeptRead";
+import KeptRows from "./KeptRows";
 import { ADMIN_NAV_ITEMS } from "../../config/adminNavigation";
 import { BarRows, Exhibit } from "../dashboard/exhibits";
 import { usageHeadline } from "../../lib/teamHeadlines";
@@ -21,6 +23,7 @@ import {
   THead,
   TR,
   UiSurface,
+  cn,
 } from "../ui";
 
 const WINDOWS = [
@@ -65,10 +68,18 @@ function prettifySlug(slug) {
     .join(" ");
 }
 
+// A tab is logged by its address key ("ppc-dashboard"). The table shows it in words ("PPC dashboard").
+const TAB_UPPER = { sms: "SMS", ppc: "PPC", seo: "SEO", ai: "AI", kpi: "KPI", ar: "AR", coa: "COA", pnl: "P&L" };
+
+function tabWords(key) {
+  const text = String(key || "").split(/[-_]/).filter(Boolean).map((word) => TAB_UPPER[word] || word).join(" ");
+  return text && text[0].toUpperCase() + text.slice(1);
+}
+
 function relativeTime(iso) {
-  if (!iso) return "—";
+  if (!iso) return "";
   const ms = Date.now() - new Date(iso).getTime();
-  if (!Number.isFinite(ms) || ms < 0) return "—";
+  if (!Number.isFinite(ms) || ms < 0) return "";
   const min = Math.floor(ms / 60000);
   if (min < 1) return "just now";
   if (min < 60) return `${min}m ago`;
@@ -90,15 +101,11 @@ function PhoneTabTimings() {
   return (
     <Card><CardBody>
       <h3 className="text-14 font-medium text-ink-primary">Phone tab speed</h3>
-      <p className="mt-1 text-14 text-ink-secondary">
-        Median time from tap to loaded list. Only the last 50 successful opens per screen in this tab count.
-        Reloading clears these times.
-      </p>
       <dl className="mt-3 divide-y divide-zinc-200 text-14 text-ink-primary">
         {rows.map(({ name, count, median, p95 }) => (
           <div key={name} className="flex flex-wrap justify-between gap-2 py-2">
-            <dt>{name} <span className="text-ink-secondary">({count})</span></dt>
-            <dd className="font-medium tabular-nums">{median} ms{p95 != null && ` · p95 ${p95} ms`}</dd>
+            <dt>{name} <span className="text-ink-secondary">{count} {count === 1 ? "open" : "opens"}</span></dt>
+            <dd className="font-medium tabular-nums">{median} ms{p95 != null && ` · 95% within ${p95} ms`}</dd>
           </div>
         ))}
       </dl>
@@ -109,32 +116,11 @@ function PhoneTabTimings() {
 export default function PortalUsageTab({ canAdmin }) {
   const [days, setDays] = useState(30);
   const [scope, setScope] = useState("me");
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const read = useKeptRead(`usage:${days}:${scope}`, () => adminFetch(`/admin/usage/summary?days=${days}&scope=${scope}`), { anyWidth: true });
+  const data = read.value;
 
   const labelMap = useMemo(buildLabelMap, []);
   const labelFor = (pageKey) => labelMap[pageKey] || prettifySlug(pageKey);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    adminFetch(`/admin/usage/summary?days=${days}&scope=${scope}`)
-      .then((next) => {
-        if (cancelled) return;
-        setData(next);
-        setLoading(false);
-      })
-      .catch((nextError) => {
-        if (cancelled) return;
-        setError(nextError);
-        setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [days, scope]);
 
   const pages = data?.pages || [];
   const insights = useMemo(() => {
@@ -187,26 +173,21 @@ export default function PortalUsageTab({ canAdmin }) {
         )}
       </div>
 
-      {loading && <ActionFeedback className="min-h-20">Loading usage…</ActionFeedback>}
-      {!loading && error && (
-        <ActionFeedback error>
-          {isRateLimitError(error)
-            ? "Too many requests — wait a few seconds and switch the window again."
-            : "Couldn't load usage data. Try again in a moment."}
-        </ActionFeedback>
-      )}
-      {!loading && !error && !pages.length && (
-        <Card>
-          <CardBody className="py-8 text-center text-ink-secondary">
-            Nothing recorded in this window yet. Tracking starts the moment this
-            feature is live — browse the portal normally for a week or two, then
-            come back to see real patterns.
-          </CardBody>
-        </Card>
+      <KeptRows
+        read={read}
+        what="usage"
+        failed={(_, retry) => (
+          <ActionFeedback error onRetry={retry}>
+            {isRateLimitError(read.error) ? "Too many requests. Wait a few seconds, then retry." : "Could not load usage data."}
+          </ActionFeedback>
+        )}
+      >
+      {data && !pages.length && (
+        <p className="text-ui-body text-ink-secondary">No page views in the last {days} days.</p>
       )}
 
-      {!loading && !error && pages.length > 0 && (
-        <>
+      {pages.length > 0 && (
+        <div className="space-y-5">
           <p className="text-ui-body text-ink-secondary u-nums">
             {data.totals.views} page views across {data.totals.activeDays} active{" "}
             {data.totals.activeDays === 1 ? "day" : "days"} in the last {data.windowDays} days
@@ -245,13 +226,14 @@ export default function PortalUsageTab({ canAdmin }) {
                 <TBody>
                   {pages.map((page) => {
                     const top = topSource(page.sources);
+                    const topTab = tabWords(page.tabs?.[0]?.tab);
                     return (
                       <TR key={page.pageKey}>
-                        <TD data-label="Page" className="font-medium whitespace-nowrap">{labelFor(page.pageKey)}</TD>
+                        <TD className="font-medium whitespace-nowrap">{labelFor(page.pageKey)}</TD>
                         <TD data-label="Views" align="right" nums>{page.views}</TD>
                         <TD data-label="Days used" align="right" nums className="whitespace-nowrap">{page.activeDays} of {data.windowDays}</TD>
-                        <TD data-label="Top tab" className="whitespace-nowrap text-ink-secondary">{page.tabs?.length ? page.tabs[0].tab : "—"}</TD>
-                        <TD data-label="Reached via" className="whitespace-nowrap text-ink-secondary">{top ? SOURCE_LABELS[top] || top : "—"}</TD>
+                        <TD data-label={topTab ? "Top tab" : undefined} className={cn("whitespace-nowrap text-ink-secondary", !topTab && "max-[1100px]:!hidden")}>{topTab}</TD>
+                        <TD data-label={top ? "Reached via" : undefined} className={cn("whitespace-nowrap text-ink-secondary", !top && "max-[1100px]:!hidden")}>{top && (SOURCE_LABELS[top] || top)}</TD>
                         <TD data-label="Last used" className="whitespace-nowrap text-ink-secondary">{relativeTime(page.lastUsed)}</TD>
                       </TR>
                     );
@@ -260,8 +242,9 @@ export default function PortalUsageTab({ canAdmin }) {
               </Table>
             </CardBody>
           </Card>
-        </>
+        </div>
       )}
+      </KeptRows>
     </UiSurface>
   );
 }

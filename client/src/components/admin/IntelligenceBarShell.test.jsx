@@ -4,7 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MemoryRouter, Outlet, Route, Routes, useLocation } from 'react-router-dom';
-import IntelligenceBarShell, { QuickChip } from './IntelligenceBarShell';
+import IntelligenceBarShell from './IntelligenceBarShell';
 
 const ok = body => ({ ok: true, json: async () => body });
 const target = { customer_id: 'customer-a', label: 'Synthetic Selected', address: '100 Test Street', href: '/admin/customers?customerId=customer-a' };
@@ -29,12 +29,12 @@ it('resolves one task through selection, confirmation, receipt, continuation and
   const view = render(<IntelligenceBarShell context="dispatch" onAfterSubmit={after} responseSlot={data => data?.marker && <span>{data.marker}</span>} />);
   fireEvent.change(screen.getByPlaceholderText(/Questions/), { target: { value: 'Update this customer' } });
   fireEvent.keyDown(screen.getByPlaceholderText(/Questions/), { key: 'Enter' });
-  fireEvent.click(await screen.findByRole('button', { name: /Synthetic Selected — 100 Test Street/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /Synthetic Selected, 100 Test Street/ }));
   expect(await screen.findByText('preserved-slot')).toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: 'Confirm', exact: true })).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: 'Confirm', exact: true }));
   expect(await screen.findByText('✓ Done')).toBeInTheDocument();
-  fireEvent.click(await screen.findByRole('button', { name: 'Continue request' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
   expect(await screen.findByText('Request finished.')).toBeInTheDocument();
   expect(after).toHaveBeenCalledWith(expect.objectContaining({ confirmedAction: true, toolCalls: [{ name: 'update_customer' }] }));
   const query = fetch.mock.calls.find(([url]) => url.endsWith('/query'));
@@ -60,7 +60,7 @@ it('resolves one task through selection, confirmation, receipt, continuation and
 it('keeps the known task when status retrieval fails and ignores a response after unmount', async () => {
   let settle;
   const fetch = vi.fn(async url => {
-    if (url.endsWith('/query')) return ok({ taskId: 'task-a', taskTarget: target, response: 'Known task', pendingActions: [action] });
+    if (url.endsWith('/query')) return ok({ taskId: 'task-a', taskState: 'running', taskTarget: target, response: 'Known task', pendingActions: [action] });
     if (url.includes('/tasks/task-a?')) return new Promise(resolve => { settle = resolve; });
     return ok({ actions: [], tasks: [] });
   });
@@ -68,12 +68,12 @@ it('keeps the known task when status retrieval fails and ignores a response afte
   const view = render(<IntelligenceBarShell context="dispatch" />);
   fireEvent.change(screen.getByPlaceholderText(/Questions/), { target: { value: 'Update this customer' } });
   fireEvent.keyDown(screen.getByPlaceholderText(/Questions/), { key: 'Enter' });
-  fireEvent.click(await screen.findByRole('button', { name: 'Refresh status' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Refresh' }));
   await act(async () => settle({ ok: false, status: 503, json: async () => ({ error: 'Unavailable' }) }));
-  expect(await screen.findByText('Status unavailable: Unavailable')).toBeInTheDocument();
+  expect(await screen.findByText('Couldn\'t check the latest status.')).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Synthetic Selected' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Confirm', exact: true })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh status' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   view.unmount();
   render(<IntelligenceBarShell context="dispatch" />);
   await act(async () => settle(ok({ taskId: 'task-a', response: 'Late unmounted task' })));
@@ -92,8 +92,9 @@ it.each([['Confirm', '✓ Done'], ['Cancel', 'Cancelled']])('retains %s after th
   fireEvent.change(screen.getByPlaceholderText(/Questions/), { target: { value: 'Update this customer' } });
   fireEvent.keyDown(screen.getByPlaceholderText(/Questions/), { key: 'Enter' });
   fireEvent.click(await screen.findByRole('button', { name: decision, exact: true }));
-  await screen.findByText('Status unavailable: Unavailable');
+  await screen.findByText('Couldn\'t check the latest status.');
   expect(screen.getByText(label, { exact: true })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Confirm', exact: true })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Cancel', exact: true })).not.toBeInTheDocument();
 });
@@ -146,42 +147,31 @@ it('answer links open records in the app and https pages in a new tab; other tar
   expect(screen.getByTestId('where')).toHaveTextContent('/admin/customers');
 });
 
-it('keeps pinned prompts per staff login and never shows the older list shared by every login', async () => {
+it('opens to the box and Saved requests only: no suggested, pinned or recent prompts, and saves none', async () => {
   localStorage.clear();
-  localStorage.setItem('ib.favorites.dispatch', JSON.stringify(['Older shared pin']));
   localStorage.setItem('ib.recents.dispatch', JSON.stringify(['Fixture recent question']));
-  vi.stubGlobal('fetch', vi.fn(async () => ok({ actions: [], tasks: [] })));
-  const open = user => {
-    const view = renderAs(user);
-    fireEvent.focus(screen.getByPlaceholderText(/Questions/));
-    return view;
-  };
-  let view = open({ id: 'staff-a' });
-  fireEvent.click(screen.getByRole('button', { name: 'Pin Fixture recent question' }));
-  expect(screen.getByText('Pinned')).toBeInTheDocument();
-  expect(JSON.parse(localStorage.getItem('ib.pinned.staff-a.dispatch'))).toEqual(['Fixture recent question']);
-  expect(screen.queryByText('Older shared pin')).not.toBeInTheDocument();
-  view.unmount();
-  view = open({ id: 'staff-b' });
-  expect(screen.queryByText('Pinned')).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Pin Fixture recent question' })).toBeInTheDocument();
-  view.unmount();
-  open({ id: 'staff-a' });
-  expect(screen.getByText('Pinned')).toBeInTheDocument();
-  // The Pinned chip's Unpin and the Recent row's toggle.
-  expect(screen.getAllByRole('button', { name: 'Unpin Fixture recent question' })).toHaveLength(2);
+  localStorage.setItem('ib.pinned.staff-a.dispatch', JSON.stringify(['Fixture pinned question']));
+  // An older server still answers with prompts.
+  const fetch = vi.fn(async () => ok({ actions: [{ id: 'qa', group: 'Plan', label: 'Fixture quick action', prompt: 'Fixture quick prompt' }], tasks: [] }));
+  vi.stubGlobal('fetch', fetch);
+  renderAs({ id: 'staff-a' });
+  fireEvent.focus(screen.getByPlaceholderText(/Questions/));
+  await screen.findByText('Saved requests');
+  for (const name of ['Fixture quick action', 'Fixture pinned question', 'Pinned', 'Plan', 'Fixture recent question', 'Recent']) expect(screen.queryByText(name)).not.toBeInTheDocument();
+  expect(fetch.mock.calls.some(([url]) => url.includes('/quick-actions'))).toBe(false);
+  ask('Fixture new question');
+  await waitFor(() => expect(fetch.mock.calls.filter(([url]) => url.endsWith('/query'))).toHaveLength(1));
+  expect(localStorage.getItem('ib.recents.dispatch')).not.toContain('Fixture new question');
 });
 
 it('answer text and controls are at least 14px', async () => {
   localStorage.clear();
-  localStorage.setItem('ib.recents.dispatch', JSON.stringify(['Fixture recent question']));
-  localStorage.setItem('ib.pinned.staff-a.dispatch', JSON.stringify(['Fixture pinned question']));
   vi.stubGlobal('fetch', vi.fn(async url => (url.endsWith('/query')
     ? ok({ response: '## Fixture heading\n1. **Bold** step with `CODE-1`\n- A bullet' })
-    : ok({ actions: [{ id: 'qa', group: 'Today', label: 'Fixture quick action', prompt: 'Fixture quick prompt' }], tasks: [] }))));
+    : ok({ tasks: [] }))));
   renderAs({ id: 'staff-a' });
   fireEvent.focus(screen.getByPlaceholderText(/Questions/));
-  await screen.findByText('Fixture quick action');
+  await screen.findByText('Saved requests');
   // tokens.css .u-label is 11px; the type scale classes under 14 are text-11/12/13.
   const small = () => [...document.querySelectorAll('[class]')]
     .filter(el => /(^|\s)(text-1[0-3]|sm:text-1[0-3]|u-label)(\s|$)/.test(el.getAttribute('class')));
@@ -192,13 +182,4 @@ it('answer text and controls are at least 14px', async () => {
   expect(screen.getAllByRole('textbox')).toHaveLength(1);
   expect(screen.getByPlaceholderText('Follow up…')).toBeInTheDocument();
   expect(small()).toEqual([]);
-});
-
-it('keeps the promoted prompt name and invokes its action once', () => {
-  const run = vi.fn();
-  render(<QuickChip label="Open tasks" title="Suggested" promoted onClick={run} />);
-  const prompt = screen.getByRole('button', { name: 'Open tasks — Suggested' });
-  expect(prompt).toHaveClass('ui-btn-primary', 'ui-control-comfortable');
-  fireEvent.click(prompt);
-  expect(run).toHaveBeenCalledTimes(1);
 });

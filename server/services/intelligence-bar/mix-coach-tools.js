@@ -19,12 +19,12 @@ function checkRigSafety(input) {
   const rigText = String(input.rig_id || input.rig || '').trim();
   const cap = Number(input.tank_capacity_gal);
   if (cap === 65 || FRESH_WATER_65_RE.test(rigText)) {
-    const msg = 'STOP: the 65-gallon tank is fresh water only for eye flush and rinse — NEVER put chemical mix in it. Use 110-gal Tank #1 (lawn), 110-gal Tank #2 (tree & shrub), 4-gal FlowZone, or 1-gal B&G.';
+    const msg = 'STOP: the 65-gallon tank is fresh water only for eye flush and rinse — NEVER put chemical mix in it. Use 110-gal Tank #1 (lawn), 4-gal FlowZone #2 or #3 (tree & shrub), or 1-gal B&G.';
     return {
       blocked: true,
       code: 'fresh_water_tank_only',
       error: msg,
-      speak: 'Stop. The 65-gallon tank is fresh water only for eye flush and rinse. Never put chemical mix in it. Use 110-gallon Tank 1 for lawn, Tank 2 for tree and shrub, the 4-gallon FlowZone, or the 1-gallon B and G.',
+      speak: 'Stop. The 65-gallon tank is fresh water only for eye flush and rinse. Never put chemical mix in it. Use 110-gallon Tank 1 for lawn, the 4-gallon FlowZone 2 or 3 for tree and shrub, or the 1-gallon B and G.',
       active_rigs: mixPlan.ACTIVE_CHEMICAL_RIGS,
     };
   }
@@ -88,7 +88,7 @@ function summarizeRouteMixSpeak(plan, safetyLines) {
     parts.push(`${plan.missingLawnSqftStops} lawn stop(s) have no lawn size on file and are excluded from Tank 1.`);
   }
   if (plan.counts.tree_shrub > 0) {
-    parts.push(`Tank 2 has ${plan.counts.tree_shrub} tree and shrub stop(s); size from property bed and canopy notes.`);
+    parts.push(`${plan.counts.tree_shrub} tree and shrub stop(s): bring FlowZone 2 or 3, never 1, and no 110-gallon tank unless it is a separately quoted tree job.`);
   }
   if (plan.counts.pest > 0) {
     parts.push(`Pest rigs: ${fz.gallons} gallons in the 4-gallon FlowZone and ${bg.gallons} gallons in the 1-gallon B and G.`);
@@ -159,10 +159,13 @@ function runTopOff(input) {
   };
   const out = mixPlan.calculatePartialTopOff(params);
   if (out.error) return { calc: 'top_off', error: out.error, speak: out.error };
+  // A small sprayer's own figure is the pest one; a shrub mix worked out at it would be four times too strong. Said before the amount.
+  const pestOnly = /^pest_/.test(rig?.role) && input.carrier_gal_per_1000 == null
+    ? 'Pest mix only, 1 gallon per 1,000 sq ft. For tree and shrub, ask again at 4 gallons per 1,000 sq ft. ' : '';
   const warnText = out.warnings.length ? ` Warning: ${out.warnings.join(' ')}` : '';
   const speak = out.targetUnreachable
     ? `Stop. Target dilution is unreachable at ${out.targetGal} gallons because the existing mix is hotter than target.${warnText}`
-    : `Top off from ${out.currentGal} to ${out.targetGal} gallons: add ${out.waterToAddGal} gallons of clean water and ${out.productToAdd} ${out.rateUnit} of product. Covers ${out.coverageSqft} sq ft.${warnText}`;
+    : `${pestOnly}Top off from ${out.currentGal} to ${out.targetGal} gallons: add ${out.waterToAddGal} gallons of clean water and ${out.productToAdd} ${out.rateUnit} of product. Covers ${out.coverageSqft} sq ft.${warnText}`;
   return { calc: 'top_off', inputs: { rig_id: rig ? rig.id : null, ...params }, speak, result: out };
 }
 
@@ -209,14 +212,15 @@ function runSoilDrench(input) {
   if (out.error) return { calc: 'soil_drench', error: out.error, speak: out.error };
   const range = out.amount === out.amountMax ? `${out.amount} ${out.unit}` : `${out.amount} to ${out.amountMax} ${out.unit}`;
   const warnText = out.warnings.length ? ` Warning: ${out.warnings.join(' ')}` : '';
-  const speak = `${out.product} soil drench: ${range}.${warnText}`;
+  const spoons = out.teaspoons ? `, or ${out.teaspoons[0]} to ${out.teaspoons[1]} level teaspoons` : '';
+  const speak = `${out.product} soil drench: ${range}${spoons}.${warnText}`;
   return { calc: 'soil_drench', inputs: params, speak, result: out };
 }
 
 function runRigsAndOrder(input) {
   const safety = checkRigSafety(input);
   if (safety) return safety;
-  const speak = 'Active chemical rigs: 110-gallon Tank 1 for lawn at 2 gallons per 1,000, 110-gallon Tank 2 for tree and shrub at 4 gallons per 1,000, 4-gallon FlowZone backpack, and 1-gallon B and G. The 65-gallon tank is fresh water only. Follow WALES mix order: pre-fill water, conditioner, dry powders, flowables, solutions, emulsifiable concentrates, then surfactants last.';
+  const speak = 'Active chemical rigs: 110-gallon Tank 1 for lawn at 2 gallons per 1,000, 110-gallon Tank 2 for termite pre-treats at the label volume and for separately quoted tree jobs at 4 gallons per 1,000, 4-gallon FlowZone backpack, and 1-gallon B and G. Tree and shrub visits use FlowZone 2 or 3, never a 110-gallon tank. The 65-gallon tank is fresh water only. Follow WALES mix order: pre-fill water, conditioner, dry powders, flowables, solutions, emulsifiable concentrates, then surfactants last.';
   return {
     calc: 'rigs_and_order',
     inputs: {},

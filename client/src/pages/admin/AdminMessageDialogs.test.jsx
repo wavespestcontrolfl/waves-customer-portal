@@ -8,11 +8,14 @@ import CallLogTabV2, { SUMMARY_POLL_MS } from "./CallLogTabV2";
 import { SmsTemplatesTabV2 } from "./CommunicationsTabsV2";
 import HouseholdLinkStrip from "../../components/admin/HouseholdLinkStrip";
 import CallRoutingSettingsV2 from "../../components/admin/CallRoutingSettingsV2";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+beforeEach(_resetAdminReadCacheForTests);
 
 vi.mock("../../components/admin/StaffCallRingCard", () => ({ default: () => null }));
 const reply = (value) => ({ ok: true, json: async () => value });
 const writes = () => fetch.mock.calls.filter(([, init]) => ["DELETE", "PUT", "POST"].includes(init?.method));
-const question = () => within(screen.getByRole("dialog", { name: "Confirmation" }));
+const question = (name = "Confirmation") => within(screen.getByRole("dialog", { name }));
 async function cancel() {
   await act(async () => { fireEvent.click(question().getByRole("button", { name: "Cancel" })); });
   expect(writes()).toHaveLength(0);
@@ -25,7 +28,11 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 // The dial form has a Call of its own; these are the ones on a row.
 const onRow = (buttons) => buttons.filter((button) => button.closest("[role=group]"));
-const rowCalls = async () => onRow(await screen.findAllByRole("button", { name: "Call" }));
+const rowCalls = () => waitFor(() => {
+  const rows = onRow(screen.getAllByRole("button", { name: "Call" }));
+  expect(rows).not.toHaveLength(0);
+  return rows;
+});
 it("keeps a template until deletion is explicitly approved", async () => {
   fetch.mockResolvedValue(reply({ issues: [], variants: [], templates: [
     { id: "fixture", template_key: "fixture", category: "custom", body: "Sample", name: "Fixture", can_delete: true, is_active: true },
@@ -41,27 +48,16 @@ it("keeps a template until deletion is explicitly approved", async () => {
   expect(writes()[0][0]).toMatch(/sms-templates\/fixture$/);
 });
 
-it("cancels a callback and distinguishes canceled routing feedback from an empty note", async () => {
+it("asks before a callback, and Cancel calls nobody", async () => {
   const call = {
     id: "fixture", direction: "inbound", from_phone: "+15555550101", answered_by: "human",
-    created_at: new Date().toISOString(), routeDecision: { finalAction: "ring" },
+    created_at: new Date().toISOString(),
   };
   fetch.mockImplementation(async (url) => reply(String(url).includes("/ai/admin/calls") ? { calls: [call] } : {}));
   render(<MemoryRouter><CallLogTabV2 active /></MemoryRouter>);
   fireEvent.click((await rowCalls())[0]);
   await cancel();
-  fireEvent.click(screen.getByRole("button", { name: "(555) 555-0101" }));
-  fireEvent.click(screen.getByRole("button", { name: "Details" }));
-  const wrong = screen.getByRole("button", { name: "Wrong" });
-  fireEvent.click(wrong);
-  expect(question().getByRole("textbox")).toHaveValue("routing");
-  await cancel();
-  fireEvent.click(wrong);
-  fireEvent.change(question().getByRole("textbox"), { target: { value: "" } });
-  fireEvent.click(question().getByRole("button", { name: "Save feedback" }));
-  await waitFor(() => expect(writes()).toHaveLength(1));
-  expect(writes()[0][0]).toMatch(/fixture\/route-feedback$/);
-  expect(JSON.parse(writes()[0][1].body)).toMatchObject({ verdict: "deny", wrongFields: ["routing"] });
+  expect(writes()).toHaveLength(0);
 });
 
 // Voicemail and Calls are two views of one mounted call log: a history sort chosen on Calls stays when the
@@ -147,10 +143,13 @@ it("leaves routing unchanged on cancel and reports a failed reset", async () => 
   render(<CallRoutingSettingsV2 />);
   const reset = await screen.findByRole("button", { name: "Reset" });
   fireEvent.click(reset);
-  await cancel();
+  expect(question("Reset call routing?").getByText(/AI phone number is cleared/)).toBeVisible();
+  fireEvent.click(question("Reset call routing?").getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(fetch.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
   fetch.mockRejectedValueOnce(new Error("Unavailable"));
   fireEvent.click(reset);
-  fireEvent.click(question().getByRole("button", { name: "Reset routing" }));
+  fireEvent.click(question("Reset call routing?").getByRole("button", { name: "Reset routing" }));
   expect(await screen.findByText("Reset failed: Unavailable")).toBeVisible();
 });
 

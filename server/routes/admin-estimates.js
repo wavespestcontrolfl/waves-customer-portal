@@ -2,7 +2,7 @@ const { stripSmsUrlScheme } = require('../services/messaging/sms-link-policy');
 const express = require('express');
 const crypto = require('crypto');
 const { estimateOfferVersion, annualPlanOfferFingerprint } = require('../services/estimate-offer-version');
-const { estimateNeverIssued, estimateHasBahiaLawn } = require('../services/estimate-bahia-review');
+const { estimateNeverIssued } = require('../services/estimate-bahia-review');
 const { legacyAutofillPriceReasons, rowHeldForLegacyAutofillPrice } = require('../services/estimate-legacy-autofill-hold');
 const { satellitePalmCountToConfirm } = require('../services/estimator-engine/lookup-palm-review');
 const router = express.Router();
@@ -133,12 +133,7 @@ function estimateMatchesSentOnlyScope(estimate = {}) {
   return status === 'declined' && hasDeclinedDeliveryEvidence(estimate);
 }
 
-function isExtendEligibleRow(estimate = {}) {
-  return !estimate.archived_at
-    && !hasFixedBidValidity(estimate)
-    && ['sent', 'viewed', 'expired'].includes(estimate.status)
-    && (estimate.status !== 'expired' || Boolean(estimate.sent_at || estimate.viewed_at));
-}
+const { isExtendEligibleRow } = require('../services/estimate-extension');
 
 async function renderTemplate(templateKey, vars, context = {}) {
   try {
@@ -561,14 +556,15 @@ async function reconcilePublishedGroupSiblings(estimate, ordinaryGroupExpiry) {
 
 // What delivery's assertEstimateSendable refuses on a never-issued sibling, so the schedule hears it now (pre-push P1):
 // a barrel tile roof with no eave footage, or a termite station count nobody checked.
-function unreadySiblingCode(sibling) {
+function unreadySiblingCode(sibling, homesReviewed) {
   const data = parseEstimateData(sibling.estimate_data);
   if (data?.proposal?.enabled !== true && estimateNeverIssued(sibling)
     && require('../services/estimate-roof-style-replay').estimateHasUnmeasuredBarrelExclusion(data)) return 'BARREL_EAVE_FOOTAGE_REQUIRED';
-  return require('../services/termite-bait-length-source').siblingBaitUnchecked(sibling, data) ? 'BAIT_COUNT_UNCHECKED' : null;
+  // `homesReviewed`: a technician's check named every home, at the versions the group lock compared.
+  return homesReviewed !== true && require('../services/termite-bait-length-source').siblingBaitUnchecked(sibling, data) ? 'BAIT_COUNT_UNCHECKED' : null;
 }
 
-async function findGroupSiblingBlockingSend(estimate, { database = db, autoSend = false, forUpdate = false, sendAt = null } = {}) {
+async function findGroupSiblingBlockingSend(estimate, { database = db, autoSend = false, forUpdate = false, sendAt = null, homesReviewed } = {}) {
   if (!estimate?.estimate_group_id) return null;
   // Two sets are judged (never re-claimed): the PUBLISHABLE siblings this
   // send would publish (draft / scheduled / send_failed, unlocked) and every
@@ -613,7 +609,7 @@ async function findGroupSiblingBlockingSend(estimate, { database = db, autoSend 
     // group claim would refuse it at delivery, so a schedule hears it now.
     if (['draft', 'scheduled', 'send_failed'].includes(sibling.status)) {
       try { assertSatellitePalmCountTyped(sibling, palmCountGateFor(sibling)); } catch (err) { return { sibling, statusCode: 409, code: err.code }; }
-      const code = unreadySiblingCode(sibling);
+      const code = unreadySiblingCode(sibling, homesReviewed);
       if (code) return { sibling, statusCode: 409, code };
     }
     // A sibling under a clarify re-price hold blocks the group at REQUEST
@@ -957,9 +953,8 @@ function assertNoReviewPending(data) {
     const reasons = (data.estimatorEngine.laneReasons || []).join('; ');
     messages.push(`This AI draft is flagged for review${reasons ? ` (${reasons})` : ''}. Open AI Draft Review on the estimate, then confirm the send.`);
   }
-  if (require('../services/termite-bait-length-source').uncheckedBaitLength(data)) {
-    messages.push('The county walls and the roof photo do not settle the termite station count. Check it on the photo, then confirm the send. To change it, type the length in the termite bait "Perimeter LF Override" box and save.');
-  }
+  const { uncheckedBaitLength, BAIT_CHECK } = require('../services/termite-bait-length-source');
+  if (uncheckedBaitLength(data)) messages.push(BAIT_CHECK);
   if (messages.length) throw Object.assign(new Error(messages.join(' ')), { statusCode: 409, code: 'ENGINE_REVIEW_REQUIRED' });
 }
 
@@ -1062,17 +1057,6 @@ function assertEstimateSendable(estimate, { engineReviewAcknowledged = false, re
   if (!isAuthoredProposal && estimateDataHasQuoteRequirement(estimate.estimate_data || estimate.estimateData)) {
     const err = new Error('Quote-required estimates need manual review before they can be sent to the customer.');
     err.statusCode = 400;
-    throw err;
-  }
-  // GATE_LAWN_V13 has no bahia program. A recurring bahia lawn plan that was never issued is
-  // reviewed before it goes out, even when the draft was saved before the gate went live (its
-  // stored flags are absent); an estimate already sent is honored. Staff clear it through the
-  // authored-proposal path like any other review flag.
-  if (!isAuthoredProposal && require('../config/feature-gates').lawnV13Live?.() === true && estimateNeverIssued(estimate)
-    && estimateHasBahiaLawn(parseEstimateData(estimate.estimate_data || estimate.estimateData))) {
-    const err = new Error('Bahia lawn plans need manual review before they can be sent to the customer (the lawn program has no bahia track).');
-    err.statusCode = 400;
-    err.code = 'LAWN_V13_BAHIA_REVIEW_REQUIRED';
     throw err;
   }
   // A barrel tile roof with no eave footage has no closure price yet. The engine stamps the quote-required flags on a
@@ -1196,7 +1180,7 @@ function mergeSnapshotBooleanStamp(target, key, value) {
   target.sendSnapshot = { ...(target.sendSnapshot || {}), [key]: value };
 }
 
-// The mosquito and sealing price lists a saved quote was priced under: stamped on the copy its bundle is rebuilt from, and returned for the sent snapshot.
+// The mosquito, sealing, bed bug, bahia lawn and one-time price lists a saved quote was priced under: stamped on the copy its bundle is rebuilt from, and returned for the sent snapshot.
 function carryPriceListRules(estimateData, target) {
   const replay = require('../services/estimate-floor-signal-replay');
   const water = replay.savedLegacyMosquitoWaterFlatSignal(estimateData).legacyMosquitoWaterFlat;
@@ -1205,7 +1189,13 @@ function carryPriceListRules(estimateData, target) {
   mergeSnapshotBooleanStamp(target, 'legacyMosquitoPlanPrices', plan.legacyMosquitoPlanPrices);
   const sealing = replay.pickBooleanRuleStamps(replay.savedLegacySealSpotPriceSignal(estimateData), ['legacySealSpotPrice']);
   mergeSnapshotBooleanStamp(target, 'legacySealSpotPrice', sealing.legacySealSpotPrice);
-  return { legacyMosquitoWaterFlat: water === true, ...plan, ...sealing };
+  const minimums = replay.pickBooleanRuleStamps(replay.savedOneTimeMinimumSignals(estimateData), require('../services/pricing-engine/one-time-minimum').STAMPS);
+  for (const [key, value] of Object.entries(minimums)) mergeSnapshotBooleanStamp(target, key, value);
+  const bedBug = replay.pickBooleanRuleStamps(replay.savedLegacyBedBugPricesSignal(estimateData), ['legacyBedBugPrices1228']);
+  mergeSnapshotBooleanStamp(target, 'legacyBedBugPrices1228', bedBug.legacyBedBugPrices1228);
+  const bahia = replay.pickBooleanRuleStamps(replay.savedLegacyBahiaLawnPriceSignal(estimateData), ['legacyBahiaLawnPrice']);
+  mergeSnapshotBooleanStamp(target, 'legacyBahiaLawnPrice', bahia.legacyBahiaLawnPrice);
+  return { legacyMosquitoWaterFlat: water === true, ...plan, ...sealing, ...minimums, ...bedBug, ...bahia };
 }
 
 function preservePestGateSnapshotStamps(estimateData, estimateDataForBundle, finalSendSnapshot = null) {
@@ -1579,6 +1569,11 @@ async function reviewedEmailContentStale(reviewedMessages, estimateRow, { sendMe
   return typeof email.text === 'string' && /\$/.test(email.text);
 }
 
+// Saved in last_send_error when a scheduled send fails, so the next review knows to go without the PDF.
+const ESTIMATE_PDF_FAILED_MESSAGE = 'Could not make the estimate PDF. Nothing was sent.';
+const lastPdfWarning = (estimate) => (estimate.status === 'send_failed' && estimate.last_send_error === ESTIMATE_PDF_FAILED_MESSAGE
+  ? 'The estimate PDF could not be made last time. The email goes without it.' : null);
+
 const previewYardFindingFlag = (flag) => (flag ? { yardFinding: true } : {});
 async function buildEstimateSendPreview(estimate, { attachPdf = false } = {}) {
   const firstName = await estimateGreetingFirstName(db, estimate);
@@ -1596,12 +1591,14 @@ async function buildEstimateSendPreview(estimate, { attachPdf = false } = {}) {
   let email = null;
   const delivery = await deliveryEmailLibrary(proposalMode, updated, yardFindingWant);
   const library = delivery.library;
-  // Standard first-send delivery defaults to link-only (attachPdf = false) so
-  // customers click through to see pricing. Operators can opt in via attachPdf.
-  const canAttachPdf = !proposalMode
+  // The Review and send window asks for the PDF on every email (owner 2026-12-30);
+  // a caller that does not ask gets the link only.
+  // A proposal carries its own PDF; canAttachDeliveryPdf answers false for one.
+  const pdfWarning = lastPdfWarning(estimate);
+  const canAttachPdf = !pdfWarning
     && !!String(estimate.customer_email || '').trim()
     && await emailPdfCopy().canAttachDeliveryPdf(estimate);
-  const pdfCopy = !proposalMode && await emailPdfCopy().deliveryPdfCopyDecision(estimate, db, { attachPdf: attachPdf === true });
+  const pdfCopy = canAttachPdf && await emailPdfCopy().deliveryPdfCopyDecision(estimate, db, { attachPdf: attachPdf === true });
   if (library?.activeVersion) {
     // The reviewer sees the PDF line the customer gets when the copy is attached.
     const pdfNote = pdfCopy ? require('../services/pdf/estimate-doc-pdf').ESTIMATE_EMAIL_PDF_NOTES.delivery : '';
@@ -1630,6 +1627,7 @@ async function buildEstimateSendPreview(estimate, { attachPdf = false } = {}) {
     uncertainAttempt: uncertain,
     proposalMode: !!proposalMode,
     canAttachPdf: !!canAttachPdf,
+    pdfWarning,
     attachPdf: !!(attachPdf && pdfCopy),
     availableServiceGuides,
     groupVersions: estimate.estimate_group_id ? Object.fromEntries((await db('estimates')
@@ -1834,7 +1832,10 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey,
 // The former GET /:id/schedule-source staff carve-out had no UI caller outside
 // the admin-only Pipeline page and returned unscoped customer PII, pricing, and
 // the live estimate token.
-router.use(adminAuthenticate, requireAdmin);
+// A technician reaches six routes here, for an estimate of a customer on their route (owner 2026-12-30): the follow-up text and
+// its draft, extend, mark won, a loss with its reason, and deleting a draft (services/tech-estimate-actions.js).
+const techActions = require('../services/tech-estimate-actions');
+router.use(adminAuthenticate, techActions.estimateAccess);
 
 // Post-commit bell for a save whose engine recompute FAILED (validation audit
 // SEC-002; pre-push codex P1): the resolver fails open and reports the
@@ -2120,7 +2121,7 @@ router.get('/:id/edit-source', async (req, res, next) => {
   try {
     const estimate = await db('estimates').where({ id: req.params.id }).first();
     if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
-    const estData = parseEstimateData(estimate.estimate_data) || {};
+    const estData = require('../services/property-lookup/county-photo-lawn').estimateDataForReopen(parseEstimateData(estimate.estimate_data) || {});
     const block = estimateReviseBlock(estimate, estData);
     const inputs = estData.inputs && typeof estData.inputs === 'object' && !Array.isArray(estData.inputs)
       ? estData.inputs
@@ -2197,7 +2198,8 @@ router.get('/:id/edit-source', async (req, res, next) => {
       satelliteUrl: estimate.satellite_url,
       propertyId: estimate.property_id || null,
       estimateGroupId: estimate.estimate_group_id || null,
-      inputs,
+      // draftPriceRaises: a price the draft itself raised (learned-prices.js). A draft with no inputs starts the builder from it, or the first save would drop it.
+      inputs, draftPriceRaises: require('../services/pricing-engine/line-price-raises').storedLinePriceOverridesOf(estData),
       draftRequestedServices: require('../services/estimate-draft-requested-services').draftRequestedServicesFromEstimate(estimate, estData, inputs),
       result: inputs ? estData.result || null : null,
       engineRequest: inputs ? estData.engineRequest || null : null, exclusionStudio: await require('../services/exclusion-studio-snapshot').exclusionStudioForEditSource(estData, estimate.id), fieldFinding: await require('../services/field-finding-photo').fieldFindingForEditSource(estData),
@@ -2296,6 +2298,7 @@ async function sendPreviewHandler(req, res, next) {
     const onsiteOffer = await require('../services/onsite-assessment-treat-today').buildSendPreviewOffer(db, estimate);
     if (onsiteOffer) preview.onsiteAssessmentOffer = onsiteOffer;
     Object.assign(preview, await photoAssessmentPreviewOffer(estimate));
+    preview.needsPhotos = await require('../services/estimate-walkthrough-photos').rodentQuoteNeedsPhotos(estimate);
     const yardFinding = await fieldFindingPub.buildYardFindingSendPreview(db, estimate);
     if (yardFinding) {
       preview.fieldFinding = yardFinding;
@@ -2468,7 +2471,7 @@ async function sendEstimateHandler(req, res, next) {
     }
     if (attachPdf && !String(estimate.customer_email || '').trim()) {
       return res.status(400).json({
-        error: 'Estimate PDF copy requires a customer email address. Add an email or uncheck "Attach estimate PDF copy".',
+        error: 'Estimate PDF copy requires a customer email address. Add an email, or send by text only.',
         code: 'PDF_REQUIRES_EMAIL',
       });
     }
@@ -2609,7 +2612,7 @@ async function sendEstimateHandler(req, res, next) {
       if (scheduleOutcome.pdfUnavailable) {
         return res.status(422).json({
           code: 'ESTIMATE_PDF_FAILED',
-          error: 'Could not attach the estimate PDF copy (this estimate may be in a multi-property group or PDF generation is disabled). Uncheck "Attach estimate PDF copy".',
+          error: 'Could not attach the estimate PDF. Nothing was sent.',
         });
       }
       if (scheduleOutcome.productDocsRequiresEmail) {
@@ -3177,7 +3180,7 @@ async function assertReviewedEstimateGroup(database, estimate, expectedVersions)
   }
 }
 
-async function claimGroupSiblingsForPublish(estimate, { callerPreClaimed = false, autoSend = false, reviewedEditVersion = null, reviewedGroupVersions = null } = {}) {
+async function claimGroupSiblingsForPublish(estimate, { callerPreClaimed = false, autoSend = false, reviewedEditVersion = null, reviewedGroupVersions = null, homesReviewed, serverPricesOnly } = {}) {
   // Mid-send check, sibling enumeration, and the claims run in ONE
   // transaction under a group-scoped advisory xact lock (codex #3244 r8):
   // without it, two overlapping immediate sends of different members could
@@ -3219,7 +3222,7 @@ async function claimGroupSiblingsForPublish(estimate, { callerPreClaimed = false
     // gate before this send hands the customer the group link. Same verdict
     // the schedule route applied at request time; here it runs under the
     // group lock on the rows the claims below will actually publish beside.
-    const blockingSibling = await findGroupSiblingBlockingSend(estimate, { database: trx, autoSend, sendAt: new Date() });
+    const blockingSibling = await findGroupSiblingBlockingSend(estimate, { database: trx, autoSend, sendAt: new Date(), homesReviewed });
     if (blockingSibling) {
       const err = new Error(blockingSiblingMessage(blockingSibling, 'sending this group (the group link shows every property together)'));
       err.statusCode = blockingSibling.statusCode;
@@ -3284,7 +3287,8 @@ async function claimGroupSiblingsForPublish(estimate, { callerPreClaimed = false
       // says nothing about a sibling's palms, and a scheduled sibling is held
       // to the count its own schedule recorded.
       assertEstimateSendable(sibling, {
-        engineReviewAcknowledged: ['scheduled', 'sending'].includes(String(sibling.status || '')),
+        // A technician's send names every home in one check, at the versions this lock just compared.
+        engineReviewAcknowledged: [homesReviewed, ['scheduled', 'sending'].includes(String(sibling.status || ''))].includes(true),
         ...palmCountGateFor(sibling),
       });
       // A sibling under a clarify re-price hold is not publishable either
@@ -3322,7 +3326,7 @@ async function claimGroupSiblingsForPublish(estimate, { callerPreClaimed = false
         // between loses the race here.
         .modify((q) => {
           if (autoSend) q.whereRaw(SERVER_PRICING_AUTHORITY_SQL);
-          else if (gatedSendAuthorityPredicateApplies()) q.whereRaw(GATED_SEND_AUTHORITY_SQL);
+          else if ([serverPricesOnly, gatedSendAuthorityPredicateApplies()].includes(true)) q.whereRaw(GATED_SEND_AUTHORITY_SQL);
         })
         .update({ status: 'sending', updated_at: trx.fn.now() });
       if (won) claimed.push(sibling);
@@ -3809,7 +3813,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
       callerPreClaimed: options.callerPreClaimed === true,
       autoSend: options.autoSend === true,
       reviewedEditVersion: options.reviewedEditVersion,
-      reviewedGroupVersions: options.reviewedGroupVersions,
+      reviewedGroupVersions: options.reviewedGroupVersions, homesReviewed: options.homesReviewed, serverPricesOnly: options.serverPricesOnly,
     });
     claimedGroupSiblings = groupClaim.claimed;
     estimate = groupClaim.anchor;
@@ -3863,7 +3867,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
     if (!outboundEmail || !freshEmail) {
       await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
       throw Object.assign(
-        new Error('Estimate PDF copy requires a customer email address. Add an email or uncheck "Attach estimate PDF copy".'),
+        new Error('Estimate PDF copy requires a customer email address. Add an email, or send by text only.'),
         { statusCode: 400, code: 'PDF_REQUIRES_EMAIL' },
       );
     }
@@ -3879,7 +3883,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
     if (preBuiltDeliveryPdf.requiredFailed) {
       await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
       throw Object.assign(
-        new Error('Could not generate the estimate PDF copy. Uncheck "Attach estimate PDF copy" or try again.'),
+        new Error(ESTIMATE_PDF_FAILED_MESSAGE),
         { statusCode: 422, code: 'ESTIMATE_PDF_FAILED' },
       );
     }
@@ -4186,8 +4190,8 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
             // is automation, not an office click: its entry point keeps the text
             // inside 8 AM to 8 PM ET (validators/send-window.js).
             ...(options.movingAutoSend === true ? { entryPoint: 'moving_auto_send' } : {}),
-            // A technician's send from the phone (services/tech-estimate-send.js): its own entry point, fenced to
-            // 8 AM to 8 PM ET like the one above. A new person's consent is the technician's on-site confirmation.
+            // A technician's send from the phone (services/tech-estimate-send.js): its own entry point, at any
+            // hour (owner 2026-12-26). A new person's consent is the technician's on-site confirmation.
             ...(options.techEstimateSend ? {
               entryPoint: 'tech_estimate_send',
               ...(estimate.customer_id ? {} : { consentBasis: { status: 'transactional_allowed', source: 'tech_estimate_on_site_request', capturedAt: options.techEstimateSend.consentCapturedAt } }),
@@ -6809,7 +6813,7 @@ router.post('/:id/follow-up', async (req, res, next) => {
       });
     if (!msg) return res.status(422).json({ error: 'SMS template estimate_followup_unviewed is missing or inactive' });
 
-    const smsResult = await sendCustomerMessage({
+    const smsResult = await techActions.sendInTurn(req, estimate, (checks) => sendCustomerMessage({
       to: estimate.customer_phone,
       body: msg,
       channel: 'sms',
@@ -6825,7 +6829,8 @@ router.post('/:id/follow-up', async (req, res, next) => {
       },
       entryPoint: 'admin_estimate_follow_up',
       metadata: { original_message_type: 'estimate_followup_manual' },
-    });
+      ...checks,
+    }));
     if (!smsResult.sent) {
       return res.status(422).json({ error: smsResult.reason || smsResult.code || 'SMS send blocked/failed' });
     }
@@ -7068,8 +7073,8 @@ router.post('/:id/send-booking-link', async (req, res, next) => {
 // Send SMS by default; pass { silent: true } to skip the customer text.
 // Core (expiry anchoring, status revival, nudge re-arm, estimate_extended
 // SMS) lives in services/estimate-extension.js, shared with the public
-// expired-screen auto-grant — behavior here is 1:1 with the pre-extraction
-// inline version, including the 422-after-write template quirk.
+// expired-screen auto-grant. The extension stands whatever became of the text
+// and email: `sms` and `email` say what went out.
 router.post('/:id/extend', async (req, res, next) => {
   try {
     const estimate = await db('estimates').where({ id: req.params.id }).first();
@@ -7084,11 +7089,9 @@ router.post('/:id/extend', async (req, res, next) => {
       entryPoint: 'admin_estimate_extend',
       workflow: 'admin_estimate_extend',
       smsMetadata: { original_message_type: 'estimate_extended_manual' },
+      beforeWrite: (trx, at) => techActions.fenceExtension(trx, req, estimate, at),
     });
-    if (smsResult.reason === 'template_missing') {
-      return res.status(422).json({ error: 'SMS template estimate_extended is missing or inactive' });
-    }
-
+    await techActions.settleExtension(req, estimate, { smsResult, emailResult });
     res.json({
       success: true,
       expires_at: newExpiry.toISOString(),
@@ -7098,7 +7101,7 @@ router.post('/:id/extend', async (req, res, next) => {
       email: { sent: !!emailResult?.sent, reason: emailResult?.reason || null },
     });
   } catch (err) {
-    if (err.statusCode === 400 || err.statusCode === 409) {
+    if ([400, 404, 409].includes(err.statusCode)) {
       return res.status(err.statusCode).json({ error: err.message });
     }
     next(err);
@@ -7152,10 +7155,12 @@ async function markAcceptedHandler(req, res, next) {
       // switch the accept into a dry run.
       ...(req.acceptExpected && typeof req.acceptExpected === 'object' ? { expected: req.acceptExpected } : {}),
       ...(req.acceptDryRun === true ? { dryRun: true } : {}),
+      ...techActions.winOnRoute(req),
     });
     if (result.dryRun) return res.json({ success: true, ...result });
     clearRouteCacheForRequest(req, ['/admin/dashboard']);
-    res.json({ success: true, ...result });
+    await techActions.bellForWin(req, result);
+    res.json(techActions.winForCaller(req, result));
   } catch (err) {
     // err.code rides along (same shape as POST /:id/send): the converter's
     // fail-closed pricing refusals (PER_APPLICATION_ADD_ON_UNPRICED,
@@ -7393,21 +7398,20 @@ router.patch('/:id', async (req, res, next) => {
       );
     }
     const updatedCount = changesDeliveryOptions ? await db.transaction(async (trx) => {
-      // Published siblings stay sent/viewed during a group handoff. Use the
-      // same group-then-row lock and in-flight guard as a full revision.
+      // Published siblings stay sent/viewed during a group handoff: a full revision's group-then-row lock and in-flight guard.
       await lockScheduledGroupGuardGroups(trx, estimate);
       const locked = await trx('estimates').where({ id: estimate.id }).forUpdate().first();
       if (!locked || estimateEditVersion(locked) !== estimateEditVersion(estimate)) return 0;
       await assertNoRevisionDuringGroupSend(trx, locked);
       return updateQuery.transacting(trx).update(updates);
-    }) : await updateQuery.update(updates);
+    }) : await techActions.saveEdit(req, estimate, (trx) => (trx ? updateQuery.transacting(trx) : updateQuery).update(updates));
     if (!updatedCount) {
       return res.status(409).json({ error: 'Estimate changed while you were editing. Refresh and retry.' });
     }
     logger.info(`[estimates] Updated estimate ${req.params.id}: ${JSON.stringify(Object.keys(updates))}`);
     res.json({ success: true });
   } catch (err) {
-    if (err.statusCode === 409) return res.status(409).json({ error: err.message });
+    if ([404, 409].includes(err.statusCode)) return res.status(err.statusCode).json({ error: err.message });
     next(err);
   }
 });
@@ -7418,7 +7422,7 @@ function draftDeleteError(statusCode, message) {
   return err;
 }
 
-async function deleteDraftEstimateInTransaction(trx, estimateId) {
+async function deleteDraftEstimateInTransaction(trx, estimateId, mayDelete) {
   // Lock one_tap_purchases BEFORE estimates — matching server/services/one-tap-purchase.js
   // confirmation lock order so concurrent delete vs confirm cannot deadlock.
   const lockedOneTapRows = await trx('one_tap_purchases')
@@ -7428,6 +7432,7 @@ async function deleteDraftEstimateInTransaction(trx, estimateId) {
     .select('id', 'status');
   const locked = await trx('estimates').where({ id: estimateId }).forUpdate().first();
   if (!locked) throw draftDeleteError(404, 'Estimate not found');
+  await mayDelete(locked);
   if (
     locked.status !== 'draft'
     || !estimateNeverIssued(locked)
@@ -7492,7 +7497,7 @@ router.delete('/:id', async (req, res, next) => {
     if (oneTapRows.some((r) => r.status === 'completed')) {
       return res.status(400).json({ error: 'This estimate carries a completed one-tap purchase and cannot be deleted.' });
     }
-    await db.transaction((trx) => deleteDraftEstimateInTransaction(trx, req.params.id));
+    await db.transaction((trx) => deleteDraftEstimateInTransaction(trx, req.params.id, (locked) => techActions.fenceOwnEstimate(trx, req, locked)));
     logger.info(`[estimates] Deleted estimate ${req.params.id}`);
     res.json({ success: true });
   } catch (err) {

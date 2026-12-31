@@ -19,7 +19,7 @@
 //   - Records seller_name and fulfillment_type so downstream shipping + Mark drafts
 //     distinguish Walmart.com from third-party marketplace sellers.
 
-const { extractSizeToken, mapAvailability } = require('../extract');
+const { packToken, basisOf, mapAvailability } = require('../extract');
 const logger = require('../../logger');
 
 const WALMART_BASE_URL = 'https://business.walmart.com';
@@ -38,7 +38,7 @@ const BLOCKED_BODY_RE = /robot or human|perimeterx|px-captcha|verify you are hum
 const BLOCKED_STATUSES = new Set([403, 412, 429, 503]);
 
 // Per-process throttle + 1-strike circuit breaker (resets automatically after cooldown
-// between weekly runs; resetState() exported for unit tests).
+// between daily runs; resetState() exported for unit tests).
 let nextAllowedAt = 0;
 let blockedUntil = 0;
 function resetState() {
@@ -215,11 +215,11 @@ function canonicalProofUrl(product, usItemId) {
 }
 
 const SPEC_SIZE_NAME_RE = /^(?:size|net\s+content|volume|container\s+size|product\s+size|package\s+size|weight|net\s+weight)$/i;
-function extractSizeFromSpecs(idml) {
+function extractSizeFromSpecs(idml, per) {
   const specs = idml && Array.isArray(idml.specifications) ? idml.specifications : [];
   for (const spec of specs) {
     if (!spec || !SPEC_SIZE_NAME_RE.test(String(spec.name || '').trim())) continue;
-    const tok = extractSizeToken(spec.value);
+    const tok = packToken(spec.value, per);
     if (tok) return tok;
   }
   return null;
@@ -276,7 +276,7 @@ function validateProductIdentityAndCondition(product, requestedItemId) {
 
 // Parse one __NEXT_DATA__ payload into a scanner candidate, null (legitimate drop),
 // or throw VENDOR_BLOCKED / SHAPE_CHANGED when the response indicates blocking or drift.
-function parseProductPayload(nextData, requestedItemId, vendor) {
+function parseProductPayload(nextData, requestedItemId, vendor, per) {
   const unwrapped = unwrapProductNode(nextData);
   if (unwrapped.missing) return null;
 
@@ -296,7 +296,7 @@ function parseProductPayload(nextData, requestedItemId, vendor) {
     // Read pack size ONLY from title or structured size specs — never free-form
     // description text (where dilution instructions like "mix with 1 gal water"
     // would fabricate the wrong container size).
-    quantity: extractSizeToken(validated.name) || extractSizeFromSpecs(idml),
+    quantity: packToken(validated.name, per) || extractSizeFromSpecs(idml, per),
     text,
     source_url: canonicalProofUrl(product, validated.returnedId),
     vendor_sku: validated.returnedId,
@@ -360,7 +360,7 @@ async function fetchCandidate(page, vendor, product, opts = {}) {
   if (!nextData) return null;
 
   try {
-    return parseProductPayload(nextData, itemId, vendor);
+    return parseProductPayload(nextData, itemId, vendor, basisOf(product));
   } catch (err) {
     if (err && err.code === 'VENDOR_BLOCKED') {
       const now = deps.now || Date.now;

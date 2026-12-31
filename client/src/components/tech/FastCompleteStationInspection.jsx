@@ -43,7 +43,6 @@ export function InspectedStations({ checks, locked }) {
   const { program, marks, pinned } = checks;
   if (!checks.inspectionOnly || checks.map.open) return null;
   const statuses = checkedStatuses(marks, true);
-  const quoted = pinned.filter((station) => marks.quotes[station.id]);
   return (
     <>
       <p className="tech-visit-muted">
@@ -60,10 +59,9 @@ export function InspectedStations({ checks, locked }) {
           />
         ))}
       </div>
-      {quoted.map(({ id, number }) => <p key={id} className="tech-visit-muted">{`Station ${number}: “${marks.quotes[id]}”`}</p>)}
       {checks.checkedCount < pinned.length && (
         <div className="tech-station-actions">
-          <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={checks.checkAll}>{`All ${pinNoun(program)}s checked`}</Button>
+          <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} onClick={checks.checkAll}>{`All ${pinNoun(program)}s checked`}</Button>
         </div>
       )}
     </>

@@ -478,7 +478,7 @@ function reserviceCandidateOutranks(candidate, existing) {
 }
 
 // Service-line map LIVE (GATE_SERVICE_LINE_MAP=live): the offer ranking for
-// `serviceLines` (capability categories), or null (today's offers). A plain
+// `serviceLines` (jobs or capability categories), or null (today's offers). A plain
 // function so the gate/empty/failure branches stay out of buildBookingAvailability.
 // Fail-open: an unreadable map is logged and offers what today's code offers.
 // `strict` (a caller that counts openings, availabilityForPin `verifiedOnly`) throws
@@ -1809,7 +1809,9 @@ function travelGapMirrorVerdict({ graceBuild, slot, slotGrace, candidateEntity, 
 // keeps every removal. `verifiedOnly` (the hourly route check's asks, which
 // count openings and run in the background) waits up to
 // VERIFIED_CHECK_BUDGET_MS, and takes no list the check kept unchecked
-// (applyRouteCheck throws).
+// (applyRouteCheck throws). The hourly route check counts the days after today
+// (its 'route_check' label), so a route that cannot be scored today, a stop
+// being under way, does not cost it those days.
 const VERIFIED_CHECK_BUDGET_MS = 15000;
 function routeCheckTargetSpec({ lat, lng, duration, excludeServiceIds, serviceIdentity, serviceLabels, serviceKey, surface, routeCheckServiceId = null }) {
   if (routeCheckServiceId) return { serviceId: routeCheckServiceId, excludeServiceIds };
@@ -1833,6 +1835,7 @@ function routeCheckPlan({
       durationMinutes: duration,
       target: routeCheckTargetSpec({ lat, lng, duration, excludeServiceIds, serviceIdentity, serviceLabels, serviceKey, surface, routeCheckServiceId }),
       floor, verifiedOnly,
+      verifiedFrom: surface === 'route_check' ? etDateString(addETDays(today, 1)) : null,
       ...(verifiedOnly ? { budgetMs: VERIFIED_CHECK_BUDGET_MS } : {}),
     };
   } catch (err) {
@@ -1906,7 +1909,7 @@ async function applyRouteCheck(plan, candidates, { stripUncertified = false, con
     return fallbackRouteCandidates(candidates, stripUncertified);
   }
   // A caller that counts openings takes no list the check kept unchecked (customer-route-check.js uncheckedReason).
-  const unchecked = plan.verifiedOnly && plan.routeCheck.uncheckedReason(report);
+  const unchecked = plan.verifiedOnly && plan.routeCheck.uncheckedReason(report, { from: plan.verifiedFrom });
   if (unchecked) throw new Error(`route check: ${unchecked}`);
   return slots || fallbackRouteCandidates(candidates, stripUncertified);
 }
@@ -2268,6 +2271,32 @@ function canRunMakeRoomSlot(opts) {
   return bookingMakeRoomMode() === 'on' && !capacityEnabled();
 }
 
+// The page's own rules for an hour its free list lacks, for the booking move and for the driven route's hours.
+function addedHourRules(opts, outdoorHolds) {
+  const { duration, serviceKey, serviceIdentity, serviceLabels, lineRanking, technicianId, excludeServiceIds = [] } = opts;
+  return {
+    admit: bookingMakeRoomAdmit({
+      today: opts.today, duration, config: opts.config, shiftOf: opts.shiftOf,
+      selfServeNotice: opts.selfServeNotice, timeOfDay: opts.timeOfDay, technicianId,
+      offerFunnel: opts.offerFunnel, funnelSeedDate: opts.funnelSeedDate || null, outdoorHolds, serviceKey, serviceLabels,
+    }),
+    placementWith: (ids) => bookingMakeRoomPlacement({
+      lat: opts.lat, lng: opts.lng, duration, candidateExpectedMinutes: opts.candidateExpectedMinutes, excludeServiceIds: [...excludeServiceIds, ...ids], lineRanking,
+    }),
+    capabilityRows: bookingCapabilityRows({ serviceIdentity, serviceLabels }),
+  };
+}
+
+// GATE_PICKER_ROUTE_OFFERS (scheduling/picker-route-offers.js): only a page that passes `routeOffers`.
+function withDrivenHours(listed, routeOffers, opts) {
+  return require('../services/scheduling/picker-route-offers').withPickerRouteOffers(listed, routeOffers, async () => ({
+    ...addedHourRules(opts, await loadOutdoorHoldsForBookingMakeRoom(opts)),
+    conn: db, coords: { lat: opts.lat, lng: opts.lng }, durationMinutes: opts.duration, dateFrom: opts.rangeFrom, dateTo: opts.rangeTo,
+    excludeServiceIds: opts.excludeServiceIds, technicianId: opts.technicianId,
+    toCandidate: (hour) => omitInternalSlotKeys(buildMakeRoomCandidate({ hour, duration: opts.duration, serviceKey: opts.serviceKey, offerLocationKey: opts.offerLocationKey })),
+  }));
+}
+
 async function maybeAddBookingMakeRoomSlot(opts) {
   if (!canRunMakeRoomSlot(opts)) return;
   const targetStart = opts.makeRoomTargetStart && opts.rangeFrom === opts.rangeTo
@@ -2282,6 +2311,7 @@ async function maybeAddBookingMakeRoomSlot(opts) {
       serviceIdentity: opts.serviceIdentity,
       serviceLabels: opts.serviceLabels,
     });
+    const { admit, placementWith, capabilityRows } = addedHourRules(opts, outdoorHolds);
     const result = await Promise.race([
       runBookingMakeRoomSearch({
         targetStart,
@@ -2293,20 +2323,12 @@ async function maybeAddBookingMakeRoomSlot(opts) {
         duration: opts.duration,
         candidateExpectedMinutes: opts.candidateExpectedMinutes,
         prospectiveService: bookingProspectiveService({ serviceKey: opts.serviceKey, serviceIdentity: opts.serviceIdentity, serviceLabels: opts.serviceLabels }),
-        capabilityRows: bookingCapabilityRows({ serviceIdentity: opts.serviceIdentity, serviceLabels: opts.serviceLabels }),
+        capabilityRows,
         zoneSlug: opts.zoneSlug,
         rangeFrom: opts.rangeFrom,
         rangeTo: opts.rangeTo,
-        admit: bookingMakeRoomAdmit({
-          today: opts.today, duration: opts.duration, config: opts.config, shiftOf: opts.shiftOf,
-          selfServeNotice: opts.selfServeNotice, timeOfDay: opts.timeOfDay, technicianId: opts.technicianId,
-          offerFunnel: opts.offerFunnel, funnelSeedDate: opts.funnelSeedDate || null, outdoorHolds,
-          serviceKey: opts.serviceKey, serviceLabels: opts.serviceLabels,
-        }),
-        placement: bookingMakeRoomPlacement({
-          lat: opts.lat, lng: opts.lng, duration: opts.duration,
-          candidateExpectedMinutes: opts.candidateExpectedMinutes, excludeServiceIds, lineRanking: opts.lineRanking,
-        }),
+        admit,
+        placement: placementWith([]),
         technicianId: opts.technicianId,
         lineRanking: opts.lineRanking,
       }),
@@ -2447,7 +2469,7 @@ function routeCheckSurfaceFor(surface, noCustomerReads) {
   return noCustomerReads ? null : surface;
 }
 
-async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo, config, today, timeOfDay = 'any', expandOpenDays = false, excludeServiceIds = [], routeCheckServiceId, serviceKey = '', serviceIdentity = null, preferServiceIdentity, selfServeNotice = false, rankProfile, capacityPlacement, bookArrivalGrace, surface, allowMakeRoom, makeRoomTargetStart, serviceLines, bestSlotCount, technicianId, zoneFunnelAddress, zoneFunnelCity = null, zoneFunnelCustomerCity, paidLookups, noCustomerReads = false, crew, verifiedOnly, mintSignedOffers, includeVoiceAreaCue }) {
+async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo, config, today, timeOfDay = 'any', expandOpenDays = false, excludeServiceIds = [], routeCheckServiceId, serviceKey = '', serviceIdentity = null, preferServiceIdentity, selfServeNotice = false, rankProfile, capacityPlacement, bookArrivalGrace, surface, allowMakeRoom, makeRoomTargetStart, serviceLines, bestSlotCount, technicianId, zoneFunnelAddress, zoneFunnelCity = null, zoneFunnelCustomerCity, paidLookups, noCustomerReads = false, crew, verifiedOnly, mintSignedOffers, includeVoiceAreaCue, routeOffers }) {
   config = applySchedulingPolicy(config);
   // Service-line map LIVE (GATE_SERVICE_LINE_MAP=live): null (no query) unless the
   // caller names `serviceLines`, the gate is live and a line has a technician set.
@@ -2888,13 +2910,13 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   const funneledCandidates = await funnelOfferPool(stampedCandidates, offerFunnel, { routeDaySlug: zoneSlug, conn: db });
   // Practice line (noCustomerReads=true) must never read customers via route check: drop uncertified graced slots.
   const { routeCandidates, effectiveFunneled } = await applyRouteCheckWithFunnelFallback({ routeCheck, offerFunnel, zoneSlug, stampedCandidates, funneledCandidates, surface, noCustomerReads, confirmArgs: { lat, lng, duration, excludeServiceIds, today, serviceIdentity, serviceLabels, serviceKey, surface, routeCheckServiceId } });
-  const mrMap = dedupeBestByStart(routeCandidates);
   const funnelSeedDate = resolveMakeRoomFunnelSeedDate(offerFunnel, effectiveFunneled);
-  await maybeAddBookingMakeRoomSlot({
-    allowMakeRoom, makeRoomTargetStart, surface, noCustomerReads, verifiedOnly, lat, lng, duration, rangeFrom, rangeTo, excludeServiceIds,
-    candidateMap: mrMap, offerFunnel, funnelSeedDate, zoneSlug, serviceKey, serviceIdentity, serviceLabels, candidateExpectedMinutes,
-    config, today, shiftOf, selfServeNotice, timeOfDay, technicianId, offerLocationKey, lineRanking,
-  });
+  const addedHours = {
+    allowMakeRoom, makeRoomTargetStart, surface, noCustomerReads, verifiedOnly, lat, lng, duration, rangeFrom, rangeTo, excludeServiceIds, offerFunnel, funnelSeedDate,
+    zoneSlug, serviceKey, serviceIdentity, serviceLabels, candidateExpectedMinutes, config, today, shiftOf, selfServeNotice, timeOfDay, technicianId, offerLocationKey, lineRanking,
+  };
+  const mrMap = await withDrivenHours(dedupeBestByStart(routeCandidates), routeOffers, addedHours);
+  await maybeAddBookingMakeRoomSlot({ ...addedHours, candidateMap: mrMap });
   const candidates = await rainRank.applyMakeRoom([...mrMap.values()]);
   const totalFeasible = result.total_feasible || 0;
   const { slots: curatedSlots, bestFitByDate, rankProfileFields } = applyReserviceProfile({
@@ -2977,18 +2999,21 @@ function bookingOfferWindow(config, today) {
   };
 }
 
-// The capability categories ('general', 'lawn', ...) a /book funnel serviceKey
-// ('pest_control', 'pest_control+lawn_care') covers, unique; null unless the line
-// map is LIVE and the key names a line.
+// The jobs ('general.general_pest', 'lawn.lawn_care', ...; technician-skills.js) a /book
+// funnel serviceKey ('pest_control', 'pest_control+lawn_care') covers, unique, or the line
+// itself for a service that fits no job; null unless the line map is LIVE and the key names a line.
 function funnelServiceLines(serviceKey) {
   const { lineMapLive } = require('../services/scheduling/line-technician');
   if (!lineMapLive()) return null;
   const { categoryForCatalogCategory } = require('../services/auto-dispatch/service-category');
+  const { skillNeeds } = require('../services/technician-skills');
+  const lineOf = (key) => (Object.prototype.hasOwnProperty.call(BOOKING_FUNNEL_SERVICE_LINES, key)
+    ? BOOKING_FUNNEL_SERVICE_LINES[key]
+    : categoryForCatalogCategory(BOOKING_FUNNEL_SERVICE_CATEGORIES[key]));
   const lines = normalizeBookingServiceKeys(serviceKey)
-    .map((key) => (Object.prototype.hasOwnProperty.call(BOOKING_FUNNEL_SERVICE_LINES, key)
-      ? BOOKING_FUNNEL_SERVICE_LINES[key]
-      : categoryForCatalogCategory(BOOKING_FUNNEL_SERVICE_CATEGORIES[key])))
-    .filter(Boolean);
+    .map((key) => ({ line: lineOf(key), serviceKey: BOOKING_FUNNEL_SERVICE_CATALOG_KEYS[key], serviceType: BOOKING_FUNNEL_SERVICE_LABELS[key] }))
+    .filter(({ line }) => line)
+    .map((service) => skillNeeds(service)[0]);
   return lines.length ? [...new Set(lines)].sort() : null;
 }
 
@@ -3007,7 +3032,7 @@ async function buildFunnelAvailability(args) {
   // capture-intent revalidation and both pin readers offer (and re-check) one technician set.
   // Gate off or shadow: nothing named, no query.
   const catalogOk = await SERVICE_BOOKING_POLICY.isSelfBookingCatalogBookable(db, { serviceKey: args.serviceKey, catalogKeys: BOOKING_FUNNEL_SERVICE_CATALOG_KEYS });
-  if (!catalogOk) return { slots: [], days: [], nearby: false, total_feasible: 0 };
+  if (!catalogOk || !(await SERVICE_BOOKING_POLICY.removedServicesAreQuoted(db, args))) return { slots: [], days: [], nearby: false, total_feasible: 0 };
   const serviceLines = funnelServiceLines(args.serviceKey);
   const allowMakeRoom = !args.verifiedOnly && !args.noCustomerReads ? true : null;
   return buildBookingAvailability({ ...args, selfServeNotice: true, allowMakeRoom, capacityPlacement: bookInsertionOffersLive(), ...(serviceLines ? { serviceLines } : {}) });
@@ -3075,7 +3100,8 @@ async function availabilityForExistingCustomer({ customerId, serviceKey }) {
 //     the notice window): the run's own; unset = the wall clock;
 //   `surface` labels the ask for the customer route check (default 'book'):
 //     the route check's asks log as 'route_check', apart from customer
-//     searches, under the same rules;
+//     searches, under the same rules (`verifiedOnly` then judges the days
+//     after today only);
 //   `verifiedOnly` takes no fallback list: an unreadable closed-day list
 //     (blackout dates, weekly days off, holidays), service-line map or
 //     territory, a failed occupancy read, or a customer route check that
@@ -3211,7 +3237,7 @@ router.get('/availability', requireSelfBookingEnabled, availabilityLimiter, vali
       // "expand=open" widens otherwise-empty days into full hourly windows — used
       // when the customer browses a specific date / "Find more dates".
       expandOpenDays: req.query.expand === 'open',
-      serviceKey,
+      serviceKey, estimateId: estimate_id,
       // Online-booking arrival grace (GATE_BOOK_ARRIVAL_GRACE; a no-op while
       // the gate is off): this offer's own commit is createSelfBooking, which
       // applies the matching waiver + grace bound.
@@ -3321,7 +3347,7 @@ router.post('/find-slots', findSlotsLimiter, findSlotsHourlyLimiter, async (req,
       rangeFrom: when.dateFrom, rangeTo: when.dateTo, config, today,
       timeOfDay: when.timeOfDay,
       expandOpenDays: true,
-      serviceKey,
+      serviceKey, estimateId: estimate_id,
       // Same online-booking arrival grace as /availability (see there).
       bookArrivalGrace: true,
     });
@@ -3412,6 +3438,10 @@ function bookingPlacementSource(callbackVisit) {
   if (callbackVisit.isCallback !== false) return 'reservice';
   return callbackVisit.estimateGuard ? 'commercial_first_visit' : 'inspection';
 }
+
+const slotJustTaken = () => Object.assign(new Error('That time slot was just taken. Please pick another.'), {
+  statusCode: 409, isOperational: true, code: 'SLOT_TAKEN',
+});
 
 // createSelfBooking — the booking-commit operation behind POST /api/booking/confirm,
 // extracted so non-HTTP callers (e.g. the voice agent's confirm_booking tool) run the
@@ -5256,6 +5286,14 @@ async function createSelfBooking(payload = {}) {
         expectedMinutes: expectedCommitMinutes,
       });
 
+      // GATE_PICKER_ROUTE_OFFERS (the re-service page): this technician's own booked stops the clock-only probes below
+      // leave out, because the whole route was just driven with the new visit in it, under the same locks.
+      const pickerRoute = require('../services/scheduling/picker-route-offers');
+      const routeProof = await pickerRoute.provePickerHour(trx, {
+        asked: callbackVisit?.routeOffers, visit: { service_type: resolvedServiceType, is_callback: true },
+        date: slotDateStr, windowStart: slot_start, windowEnd: endTime, techId: technician_id, pin: () => ({ lat: bookingLat, lng: bookingLng }),
+      });
+
       // Re-verify the slot is still available (race condition guard).
       // Tech bookings conflict against the tech's route; no-tech bookings
       // conflict against other unassigned jobs in the same zone (the
@@ -5266,6 +5304,7 @@ async function createSelfBooking(payload = {}) {
       const conflictQuery = require('../services/visit-hold').excludeHeld(trx('scheduled_services')
         .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
         .where('scheduled_services.scheduled_date', slotDateStr)
+        .whereNotIn('scheduled_services.id', routeProof.ids)
         .whereNotIn('scheduled_services.status', NOT_A_ROUTE_STOP_STATUSES), 'scheduled_services')
         .where(bookedVisitOrLiveHold)
         // COALESCE the nullable window_end (admin edits can leave a start
@@ -5315,11 +5354,7 @@ async function createSelfBooking(payload = {}) {
       }
       const conflict = await conflictQuery.first('scheduled_services.id');
       if (conflict) {
-        throw Object.assign(new Error('That time slot was just taken. Please pick another.'), {
-          statusCode: 409,
-          isOperational: true,
-          code: 'SLOT_TAKEN',
-        });
+        throw slotJustTaken();
       }
 
       // commitGuard (internal caller only: services/mail/home-book.js, the new-home postcard page): the caller's own
@@ -5343,11 +5378,7 @@ async function createSelfBooking(payload = {}) {
       // stamps on its visit (`zone`, from callbackVisit.zoneAddress). Two commits that rebuilt the same new far-south
       // day before either inserted would otherwise send a second truck south (zone-day-funnel.js truckMayTakeDate).
       if (typeof callbackVisit?.slotGuard === 'function' && !(await callbackVisit.slotGuard(trx, { zone }))) {
-        throw Object.assign(new Error('That time slot was just taken. Please pick another.'), {
-          statusCode: 409,
-          isOperational: true,
-          code: 'SLOT_TAKEN',
-        });
+        throw slotJustTaken();
       }
 
       // Tech-blind occupancy backstop (ORDERING CONTRACT: every rung-1
@@ -5378,6 +5409,7 @@ async function createSelfBooking(payload = {}) {
         windowStart: slot_start,
         windowEnd: endTime,
         technicianId: technician_id || null, // tech-aware scope, gate-dark (occupancy.js header)
+        excludeServiceIds: routeProof.ids,
         // Travel gap (GATE_SLOT_TRAVEL_GAP): the booking's own pin, resolved
         // for the offer location key above; NaN → null → buffer-only.
         travel: {
@@ -5397,11 +5429,7 @@ async function createSelfBooking(payload = {}) {
         && bookClashesWaivable(globalClash, {
           technicianId: technician_id, grace: offerGrace, candidateStartMin: timeToMin(slot_start),
         }))) {
-        throw Object.assign(new Error('That time slot was just taken. Please pick another.'), {
-          statusCode: 409,
-          isOperational: true,
-          code: 'SLOT_TAKEN',
-        });
+        throw slotJustTaken();
       }
 
       // Verify the traffic-aware prepared proof under the existing tech-day
@@ -5493,7 +5521,7 @@ async function createSelfBooking(payload = {}) {
       const selfBookingPropertyAnchor = await selfBookingPropertyId(trx, {
         customerId: custId, sourceEstimateId, stamp: bookingLocationStamp,
       });
-      const selfBookingCatalogLink = await SERVICE_BOOKING_POLICY.resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, catalogKeys: BOOKING_FUNNEL_SERVICE_CATALOG_KEYS, customerId: custId, propertyId: selfBookingPropertyAnchor, sourceEstimateId, address: bookingLocationStamp?.service_address_line1 || new_customer?.address_line1 || '', addressStamp: bookingLocationStamp, phone: new_customer?.phone || '', date: slotDateStr });
+      const selfBookingCatalogLink = await SERVICE_BOOKING_POLICY.resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, catalogKeys: BOOKING_FUNNEL_SERVICE_CATALOG_KEYS, customerId: custId, propertyId: selfBookingPropertyAnchor, sourceEstimateId, quoteId: sourceEstimateId || estimate?.id, address: bookingLocationStamp?.service_address_line1 || new_customer?.address_line1 || '', addressStamp: bookingLocationStamp, phone: new_customer?.phone || '', date: slotDateStr });
       const [scheduledRow] = await trx('scheduled_services').insert({
         ...selfBookingCatalogLink,
         // A geocoded fallback has no customer pin to inherit. Persist the
@@ -5590,13 +5618,14 @@ async function createSelfBooking(payload = {}) {
         await require('../services/scheduling/staff-save-route-check').placeBookingSavedVisit(trx, {
           serviceId: scheduledRow.id, source: bookingPlacementSource(callbackVisit),
         });
+        await pickerRoute.keepProvenOrder(trx, routeProof, scheduledRow.id);
       }
       // Two-treatment package (cockroach / flea / bed bug): visit 2 books with
       // visit 1 when the row carries the catalog identity (internal callers'
       // service_id; a label-only self-book names no catalog service and is
       // left alone) — gate-dark, savepoint-isolated
       // (package-followup-booking.js).
-      await require('../services/package-followup-booking').ensurePackageFollowUpVisit({ trx, primary: scheduledRow });
+      await require('../services/package-followup-booking').ensurePackageFollowUpVisit({ trx, primary: await require('../services/corrects-visit').linkIfReservice(trx, scheduledRow) });
 
       // Mark abandoned-booking recovery intents converted ATOMICALLY with the
       // booking (same transaction), so converted_at is visible the instant the
@@ -8294,7 +8323,7 @@ router.post('/capture-intent', captureIntentLimiter, captureIntentHourlyLimiter,
         duration: cfg.slot_duration_minutes || 60,
         rangeFrom: row.slot_date, rangeTo: row.slot_date,
         config: cfg, today: new Date(), expandOpenDays: true,
-        serviceKey,
+        serviceKey, estimateId: handoffId,
         // Same online-booking arrival grace as /availability + /find-slots —
         // or a genuinely still-offered graced slot would revalidate as gone.
         bookArrivalGrace: true,

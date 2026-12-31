@@ -16,6 +16,7 @@ const {
   alertBlockedDocumentEmail,
   suppressionReason,
 } = require('./document-email-suppression');
+const { recordDocumentEmail } = require('./document-email-ledger');
 const {
   BUSINESS_PHONE,
   documentContractExpiresAt,
@@ -692,6 +693,7 @@ async function sendEmailDelivery({ contract, customer, recipient, signingUrl, ac
         asmGroupId: sendgrid.serviceGroupId(),
         suppressErrorLog: true,
       });
+      await recordDocumentEmail({ template: DOCUMENT_REQUEST_EMAIL, contract, to: recipient, subject: payload.subject, messageId: result.messageId });
       return { ok: true, provider: 'sendgrid', providerMessageId: result.messageId || null };
     } catch (err) {
       throw deliveryError(`Email delivery failed (status ${err.status || 'unknown'}).`, 422, 'EMAIL_DELIVERY_FAILED');
@@ -1173,6 +1175,17 @@ async function hasRecentCloseoutReminder(trx, contractId, now) {
   return !!row;
 }
 
+// The link is made in the last database write before the email or text is handed off (activatePreparedDelivery). A
+// reminder link made after the claim means the customer may already have that reminder, so the claim is never retaken.
+async function reminderMayHaveGoneOut(contractId, claimedAt, conn) {
+  const row = await conn('customer_contract_events')
+    .where({ contract_id: contractId, event_type: 'share_link_created' })
+    .where('created_at', '>=', claimedAt)
+    .whereRaw("metadata->>'action' = 'reminder'")
+    .first('id');
+  return !!row;
+}
+
 async function claimReminderOffset(contract, offsetDays, req, now) {
   return db.transaction(async (trx) => {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['closeout_agreement_send', String(contract.id)]);
@@ -1183,6 +1196,7 @@ async function claimReminderOffset(contract, offsetDays, req, now) {
       const createdAt = existing.created_at ? new Date(existing.created_at) : null;
       const stale = createdAt && !Number.isNaN(createdAt.getTime()) && now.getTime() - createdAt.getTime() > REMINDER_CLAIM_STALE_MS;
       if (!stale || await reminderEventExists(contract.id, offsetDays, trx)) return false;
+      if (await reminderMayHaveGoneOut(contract.id, createdAt, trx)) return false;
       await trx('customer_contract_events').where({ id: existing.id }).del();
     } else if (await reminderEventExists(contract.id, offsetDays, trx)) return false;
     await insertContractEvent(trx, contract, REMINDER_CLAIM_EVENT, req, { reminderOffsetDays: offsetDays, claimedAt: now.toISOString() });

@@ -64,7 +64,7 @@ export function useHeldLines({ onError }) {
       .then((d) => { setLines(Array.isArray(d?.lines) ? d.lines : []); setLoading(false); })
       .catch((err) => {
         setLoading(false);
-        onError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Failed to load held lines.");
+        onError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Failed to load held lines.");
       });
   }, [onError]);
 
@@ -114,9 +114,9 @@ function HeldLineRow({ group, actioning, onRelease }) {
   );
 }
 
-// Shows only for an admin, only while open, and only in the page's triage mode (the auto-routed mode has no holds to show).
-export default function HeldLinesPanel({ held, isAdmin, triageMode, actioning, onRelease }) {
-  if (!isAdmin || !held.open || !triageMode) return null;
+// Shows only for an admin and only while open.
+export default function HeldLinesPanel({ held, isAdmin, actioning, onRelease }) {
+  if (!isAdmin || !held.open) return null;
   const groups = groupHeldLines(held.lines);
   let body;
   if (held.loading && held.lines === null) body = <div className="p-6 text-center text-ink-tertiary text-14">Loading…</div>;

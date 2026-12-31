@@ -13,6 +13,8 @@ import {
   DialogTitle,
   DialogBody,
   DialogFooter,
+  Input,
+  SwitchRow,
   Textarea,
   cn,
   useConfirmDialog,
@@ -23,6 +25,7 @@ import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
 import HeldLinesPanel, { HeldLinesChip, useHeldLines } from "./HeldLinesPanel";
 import { fmtMoney } from "../../lib/money";
 import { formatPhone } from "../../lib/formatPhone";
+import { etDatetimeLocalToISO, formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 
 const STATUS_TABS = [
   { key: "open", label: "Open" },
@@ -30,6 +33,8 @@ const STATUS_TABS = [
   { key: "resolved", label: "Resolved" },
   { key: "dismissed", label: "Dismissed" },
 ];
+
+const NO_CALLS = { open: "No calls awaiting review.", in_progress: "No active calls.", resolved: "No resolved calls.", dismissed: "No dismissed calls." };
 
 // What the reviewer can mark wrong on a Deny. Kept in sync with the server
 // whitelist in routes/admin-triage.js (WRONG_FIELDS).
@@ -45,7 +50,7 @@ const WRONG_FIELD_OPTIONS = [
 
 // Human-readable labels for the deterministic + model triage reasons.
 const REASON_LABELS = {
-  additional_recording: "Second recording arrived — listen and adopt",
+  additional_recording: "Second recording arrived: listen and adopt",
   customer_creation_failed: "Customer record failed to save",
   lead_creation_failed: "Lead failed to save",
   out_of_service_area: "Out of service area",
@@ -64,29 +69,32 @@ const REASON_LABELS = {
   low_extraction_confidence: "Low extraction confidence",
   spam_or_wrong_number: "Spam / wrong number",
   caller_phone_missing: "Caller phone missing",
-  callback_number_needed: "Caller ID isn't theirs — need a callback number",
-  text_number_differs: "Caller's line can't get texts — fix the phones",
+  callback_number_needed: "Caller ID isn't theirs, need a callback number",
+  text_number_differs: "Caller's line can't get texts: fix the phones",
   do_not_contact_requested: "Do not contact",
   after_hours_emergency: "After-hours emergency",
   name_email_mismatch: "Name / email mismatch",
   not_confirmed: "Time not confirmed",
+  booking_long_drive: "Long drive",
+  outbound_booking_review: "Booking not confirmed",
   confirmed_without_start_time: "Confirmed, no start time",
   low_confidence: "Low confidence",
-  address_recovered: "Address recovered — read back",
-  on_file_house_number_conflict: "House number differs from record — confirm",
-  email_unverified: "Email spelled — read back",
+  address_recovered: "Address recovered: read back",
+  on_file_house_number_conflict: "House number differs from record: confirm",
+  email_unverified: "Email spelled: read back",
   email_invalid: "Email couldn't be captured",
-  secondary_contact_captured: "Second contact named — confirm",
-  missing_first_name: "First name missing — get it",
-  family_account_candidates: "Caller may match an account — confirm, then link",
-  name_spelling_differs: "Caller spelled their name — check it",
-  new_number_booking: "Booked from a new number — confirm it",
-  call_prepay_choice: "Caller chose annual prepay — accept the estimate",
+  secondary_contact_captured: "Second contact named: confirm",
+  missing_first_name: "First name missing: get it",
+  family_account_candidates: "Caller may match an account: confirm, then link",
+  name_spelling_differs: "Caller spelled their name: check it",
+  last_name_heard_differently: "Last name heard two ways: confirm it",
+  new_number_booking: "Booked from a new number: confirm it",
+  call_prepay_choice: "Caller chose annual prepay: accept the estimate",
   call_phone_yes: "Call booked a visit on an open estimate",
   property_role_confirm: "Property roles",
   unresolved_billing_party: "Third-party payer not linked",
   reschedule_link_promise: "Promised reschedule link",
-  attached_booking_followup_unbooked: "Follow-up visit not booked — book by hand",
+  attached_booking_followup_unbooked: "Follow-up visit not booked: book by hand",
 };
 
 // Human-readable occupancy names for property-role proposal rows.
@@ -106,7 +114,7 @@ const occupancyLabel = (v) => OCCUPANCY_LABELS[v] || v || "unknown";
 const RENTER_CARD_START = "The renter agreed this time with staff";
 function cardSynopsis({ summary, lead_synopsis: lead, call_summary: call }) {
   if (summary?.startsWith(RENTER_CARD_START)) return summary;
-  return lead || call || summary || "No summary available.";
+  return lead || call || summary || "";
 }
 
 // Correction evidence the call processor attaches to address/email review
@@ -128,6 +136,7 @@ const isOpenState = (s) => s === "open" || s === "in_progress";
 const RESOLVE_ONLY_LABELS = {
   attached_booking_followup_unbooked: "Follow-up booked",
   text_number_differs: "Phones are updated",
+  last_name_heard_differently: "Last name is confirmed",
 };
 
 // text_number_differs (no-text line): the calling line, the number the caller gave (nothing is sent
@@ -139,10 +148,19 @@ function textNumberRows(p, livePhone) {
   return [
     { label: "What the caller said", value: p.note },
     { label: "Called from (calls)", value: p.ani_phone || "unknown" },
-    { label: "Texts go to", value: p.text_phone || "no number given — ask for one" },
+    { label: "Texts go to", value: p.text_phone || "no number given, ask for one" },
     { label: "Account phone now", value: livePhone || "no primary phone" },
     atCall && { label: "Account phone at the call", value: atCall },
   ];
+}
+
+// The server sends a visit's slot as "2027-01-13 13:00" (Eastern), or the day alone when it has no time.
+const VISIT_DAY = { weekday: "short", month: "short", day: "numeric" };
+export function visitWhenText(when) {
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(when)) {
+    return formatETDateTime(etDatetimeLocalToISO(when.replace(" ", "T")), { ...VISIT_DAY, hour: "numeric", minute: "2-digit" });
+  }
+  return formatETDateOnly(when, VISIT_DAY) || when || "";
 }
 
 export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = null, livePhone }) {
@@ -171,7 +189,7 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
       c.phone || c.phone_e164 || null,
       c.email || null,
     ].filter(Boolean).join(" · ")
-      + (c.wants_notifications === true ? " — caller asked they get notifications" : "");
+      + (c.wants_notifications === true ? ", caller asked they get notifications" : "");
   const scValue = sc ? fmtContact(sc) : "";
   // 1.4.0 multi-party calls: every ADDITIONAL named party after the first —
   // without these rows the office could only see them in raw JSON.
@@ -187,7 +205,7 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
     ...extraContacts.map((c, i) => ({ label: i === 0 ? "Also named" : `Also named (${i + 2})`, value: fmtContact(c) })),
     // 1.4.0 contract: this flag means a 4th+ party exists BEYOND the captured
     // three — without a row the card looks complete and nobody re-listens.
-    p.other_parties_mentioned === true && { label: "More parties", value: "Caller named more people than captured — re-listen to the call" },
+    p.other_parties_mentioned === true && { label: "More parties", value: "Caller named more people than captured. Re-listen to the call" },
     // shared_phone_ambiguous: the office adjudicates WHICH customer this call
     // belongs to — without the candidate names they'd have to search the
     // number by hand (the payload already carries them).
@@ -216,7 +234,7 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
       value: (() => {
         const outcome = String(p.address_request_sms);
         const code = p.address_request_sms_code ? String(p.address_request_sms_code) : "";
-        if (outcome === "sent") return "sent — watch for their reply";
+        if (outcome === "sent") return "sent, watch for their reply";
         // Every recipient-terminal verdict the service can emit: STOP-list
         // suppressions, per-purpose/SMS opt-outs, explicit no-consent, DNC,
         // wrong number, provider opt-out (21610). Checked BEFORE the
@@ -226,11 +244,11 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
         // catch SUPPRESSED_NON_MOBILE (landline), which means "SMS can't
         // reach them, CALL them", the opposite instruction.
         const DNC_RE = /SUPPRESSED_MANUAL|SUPPRESSED_OPT_OUT|SUPPRESSED_PROVIDER|SUPPRESSED_WRONG|SUPPRESSED_OTHER|OPTED_OUT|OPT_OUT|NO_CONSENT|NO_MARKETING|DNC|WRONG_NUMBER/i;
-        if (outcome === "undelivered" && !DNC_RE.test(code)) return "text never arrived — call them back";
+        if (outcome === "undelivered" && !DNC_RE.test(code)) return "text never arrived, call them back";
         if (DNC_RE.test(code) || DNC_RE.test(outcome)) {
-          return `blocked (${(code || outcome).replace(/_/g, " ").toLowerCase()}) — do NOT contact; check the record first`;
+          return `blocked (${(code || outcome).replace(/_/g, " ").toLowerCase()}). Do NOT contact; check the record first`;
         }
-        return `not sent (${outcome.replace(/_/g, " ")}${code ? `: ${code}` : ""}) — call them back`;
+        return `not sent (${outcome.replace(/_/g, " ")}${code ? `: ${code}` : ""}). Call them back`;
       })(),
     },
     // The unit ask is meaningless without the building it is about — a
@@ -249,7 +267,7 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
     // to give the card its human verdict.
     p.customer_reply_unit && {
       label: "Customer replied",
-      value: `${p.customer_reply_unit} (by text${p.customer_reply_at ? ` ${new Date(p.customer_reply_at).toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ET` : ""}) — confirm and enter it on the record`,
+      value: `${p.customer_reply_unit} (by text${p.customer_reply_at ? ` ${new Date(p.customer_reply_at).toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ET` : ""}). Confirm and enter it on the record`,
     },
     // House-number disagreement: the validated call address beside the
     // record's street so the reviewer picks a number, not just "confirm".
@@ -258,7 +276,7 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
     p.stated_street && {
       label: p.spoken_street ? "Caller said" : "Caller stated",
       value: p.spoken_street
-        ? `${p.spoken_street} — validated as ${p.stated_unit ? `${p.stated_street}, ${p.stated_unit}` : p.stated_street}`
+        ? `${p.spoken_street}, validated as ${p.stated_unit ? `${p.stated_street}, ${p.stated_unit}` : p.stated_street}`
         : (p.stated_unit ? `${p.stated_street}, ${p.stated_unit}` : p.stated_street),
     },
     // …and the whole on-file door too: Accept means the entire saved
@@ -279,20 +297,19 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
     // Accept here means "the address on file is right" — adopting the
     // caller's number is a record edit, after which the card closes itself.
     p.stated_street && { label: "To resolve", value: (p.scheduling_window?.status === "confirmed" || p.scheduling_status === "confirmed")
-      ? "Accept = the address on file is correct (a booking task is then filed for the confirmed appointment). Accept judges the WHOLE call — every other open card on it resolves too, so review those first. If the caller's number is right, edit the customer's address to it and book the appointment; the card closes once both are done."
-      : "Accept = the address on file is correct. Accept judges the WHOLE call — every other open card on it resolves too, so review those first. If the caller's number is right, edit the customer's address to it; the card closes once the record matches." },
+      ? "Accept = the address on file is correct (a booking task is then filed for the confirmed appointment). Accept judges the WHOLE call. Every other open card on it resolves too, so review those first. If the caller's number is right, edit the customer's address to it and book the appointment; the card closes once both are done."
+      : "Accept = the address on file is correct. Accept judges the WHOLE call. Every other open card on it resolves too, so review those first. If the caller's number is right, edit the customer's address to it; the card closes once the record matches." },
     // A promised follow-up (visit 2) the dispute hold kept from being
     // booked with the primary — book both, not just the recovered primary.
     p.follow_up_plan && (p.follow_up_plan.scheduled_date || p.follow_up_plan.window_start) && {
       label: "Promised follow-up",
-      value: `Visit 2 was promised${p.follow_up_plan.scheduled_date ? ` for ${String(p.follow_up_plan.scheduled_date).slice(0, 10)}` : ""}${p.follow_up_plan.window_start ? ` at ${String(p.follow_up_plan.window_start).slice(0, 5)}` : ""} — book it with the primary appointment.`,
+      value: `Visit 2 was promised for ${visitWhenText([p.follow_up_plan.scheduled_date?.slice(0, 10), p.follow_up_plan.window_start?.slice(0, 5)].filter(Boolean).join(" "))}. Book it with the primary appointment.`,
     },
     // Street-level address hold: the visit is booked pending on the address the
     // lead typed into their web form (Google matched only the street). It is
     // settled by the visit itself, so the card shows what to confirm and where.
-    p.street_level_address && p.address_on_file && { label: "Form address", value: `${p.address_on_file} — Google matched the street only` },
-    p.street_level_address && p.visit_when && { label: "Visit", value: p.visit_when },
-    p.street_level_address && { label: "To resolve", value: "Confirm, correct, or cancel the visit to close this." },
+    p.street_level_address && p.address_on_file && { label: "Form address", value: `${p.address_on_file}. Google matched the street only` },
+    p.street_level_address && p.visit_when && { label: "Visit", value: visitWhenText(p.visit_when) },
     // A same-call visit the dispute retained on the caller's number: the
     // work is to correct THAT appointment's address, not to book another.
     // …after a DENIED call the visit is to be cancelled or reviewed, never
@@ -300,8 +317,8 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
     p.retained_service_id && {
       label: "Retained visit",
       value: p.skipped_reason === "retained_visit_review_after_denial"
-        ? `Visit ${p.retained_service_id}${p.retained_scheduled_date ? ` on ${String(p.retained_scheduled_date).slice(0, 10)}` : ""} is still scheduled on the caller-stated number after the call was denied — cancel it or review it; do not correct its address.`
-        : `Visit ${p.retained_service_id}${p.retained_scheduled_date ? ` on ${String(p.retained_scheduled_date).slice(0, 10)}` : ""} was kept on the caller-stated number — correct its address; do not book a second appointment.`,
+        ? `Visit ${p.retained_service_id}${p.retained_scheduled_date ? ` on ${String(p.retained_scheduled_date).slice(0, 10)}` : ""} is still scheduled on the caller-stated number after the call was denied. Cancel it or review it; do not correct its address.`
+        : `Visit ${p.retained_service_id}${p.retained_scheduled_date ? ` on ${String(p.retained_scheduled_date).slice(0, 10)}` : ""} was kept on the caller-stated number. Correct its address; do not book a second appointment.`,
     },
     p.address_as_heard && { label: "Heard", value: p.address_as_heard },
     p.address_recovered && { label: "Matched to", value: p.address_recovered },
@@ -330,7 +347,7 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
       value: `${String(p.arbiter.verdict).replace(/_/g, " ")}`
         + (typeof p.arbiter.confidence === "number" ? ` (${Math.round(p.arbiter.confidence * 100)}%)` : "")
         + (p.arbiter.chosen_value ? ` → ${p.arbiter.chosen_value}` : "")
-        + (p.arbiter.reasoning ? ` — ${p.arbiter.reasoning}` : ""),
+        + (p.arbiter.reasoning ? `: ${p.arbiter.reasoning}` : ""),
     },
     Array.isArray(p.arbiter?.eliminated) && p.arbiter.eliminated.length > 0 && {
       label: "Ruled out",
@@ -388,7 +405,7 @@ export function FamilyEvidence({ payload, openCustomerIds = null, canAttach = fa
     ["Caller", p.caller_name && [p.caller_name, p.caller_phone && `calling from ${p.caller_phone}`, p.caller_callback_phone && `callback ${p.caller_callback_phone}`]],
     ["Named", [p.account_holder_name]],
     ...candidates.map((c, i) => [i ? `Account (${i + 1})` : "Account", [c.name, c.city, c.matched_phone && `has the number ${c.matched_phone}`, c.address_matches === true && "address matches"]]),
-    ["More", [p.more_accounts === true && "more accounts share this name — search by name"]],
+    ["More", [p.more_accounts === true && "more accounts share this name, search by name"]],
     ["Next", [p.reason]],
   ].map(([label, parts]) => [label, [].concat(parts || []).filter(Boolean).join(" · ")]).filter(([, value]) => value);
   return (
@@ -593,7 +610,7 @@ export function NameSpellingEvidence({ payload, openCustomerIds = null }) {
         <div key={`${d.field}-${d.spelled_value}`} className="text-14 text-ink-secondary">
           <span className="text-ink-tertiary">{String(d.field || "name").replace(/_/g, " ")}:</span>{" "}
           caller spelled {d.spelled_value}; record says {d.saved_value}
-          {d.quote ? ` — “${d.quote}”` : ""}
+          {d.quote ? `: “${d.quote}”` : ""}
         </div>
       ))}
       {ids.map((id, i) => (
@@ -601,6 +618,18 @@ export function NameSpellingEvidence({ payload, openCustomerIds = null }) {
           {ids.length > 1 ? `Open customer ${i + 1}` : "Open customer"}
         </AdminLink>
       ))}
+    </div>
+  );
+}
+
+// last_name_heard_differently: a repeat call joined its open lead, but gave another last name.
+export function HeardLastNameEvidence({ payload }) {
+  const p = parsePayload(payload);
+  if (!p?.heard_last_name) return null;
+  return (
+    <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2 text-14 text-ink-secondary">
+      <div><span className="text-ink-tertiary">Heard on this call:</span> {p.heard_last_name}</div>
+      <div><span className="text-ink-tertiary">On the lead:</span> {p.lead_last_name}</div>
     </div>
   );
 }
@@ -662,14 +691,26 @@ function SecondContactEvidence({ payload, reasonCode, isOpenView, isAdmin, canSa
 }
 
 // Reason -> evidence component for the cards that do not use the shared ConfirmEvidence panel.
-const EVIDENCE_BY_REASON = { family_account_candidates: FamilyEvidence, name_spelling_differs: NameSpellingEvidence, secondary_contact_captured: SecondContactEvidence, call_prepay_choice: CallPrepayEvidence, call_phone_yes: PhoneYesEvidence, new_number_booking: NewNumberEvidence };
+// A call-booked visit that adds a long drive: the time the customer agreed to is kept, so the card names who drives and closer times.
+export function LongDriveEvidence({ payload }) {
+  const p = parsePayload(payload);
+  if (!p?.drive_warning) return null;
+  return (
+    <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2 text-14 text-ink-secondary">
+      <div className="text-zinc-900">{p.drive_warning}</div>
+      {(p.closer_times || []).map((time) => <div key={time}><span className="text-ink-tertiary">Closer:</span> {time}</div>)}
+    </div>
+  );
+}
+
+const EVIDENCE_BY_REASON = { family_account_candidates: FamilyEvidence, name_spelling_differs: NameSpellingEvidence, last_name_heard_differently: HeardLastNameEvidence, secondary_contact_captured: SecondContactEvidence, call_prepay_choice: CallPrepayEvidence, call_phone_yes: PhoneYesEvidence, new_number_booking: NewNumberEvidence, booking_long_drive: LongDriveEvidence };
 
 // Cards settled by their own Resolve / Dismiss, never by an Accept / Deny call verdict (the server 400s
 // /verdict on each). The verdict badge is not shown on them.
 const NO_VERDICT_REASONS = new Set([
   "property_role_confirm", "reschedule_link_promise", "attached_booking_followup_unbooked",
   "missing_first_name", "family_account_candidates", "on_file_house_number_conflict",
-  "auto_booking_skipped_after_approval", "text_number_differs", "name_spelling_differs", "call_prepay_choice", "call_phone_yes",
+  "auto_booking_skipped_after_approval", "text_number_differs", "name_spelling_differs", "last_name_heard_differently", "call_prepay_choice", "call_phone_yes",
   "unresolved_billing_party", "new_number_booking",
 ]);
 // …of which these are an owed capture on the customer record or the office's link: Resolve is admin-only.
@@ -678,10 +719,12 @@ const ADMIN_RESOLVE_REASONS = new Set(["missing_first_name", "family_account_can
 // A Resolve the server refused with an instruction (the first name is still missing, the visit is still held)
 // says what to do. Only a moved version means the card changed.
 const conflictText = (err) => (err.code && err.code !== "STALE_CARD_VERSION"
-  ? err.message : "This card changed since it loaded — review the refreshed card before marking it handled.");
+  ? err.message : "This card changed since it loaded. Review the refreshed card before marking it handled.");
 
-function reasonLabel(code) {
+function reasonLabel(code, payload) {
   if (!code) return "Needs review";
+  // A street-level address hold shares its code with every other booking the AI phone took.
+  if (code === "outbound_booking_review" && parsePayload(payload)?.street_level_address) return "Address not confirmed";
   return REASON_LABELS[code] || code.replace(/_/g, " ");
 }
 
@@ -762,7 +805,7 @@ export function PropertyRoleEvidence({ item, payload, draft, isOpenView, isAdmin
               {occupancyLabel(pr.current_occupancy)} → {occupancyLabel(pr.proposed_occupancy)}
             </>
           )}
-          {pr.evidence && <span className="text-ink-tertiary italic"> — "{pr.evidence}"</span>}
+          {pr.evidence && <span className="text-ink-tertiary italic">: "{pr.evidence}"</span>}
         </div>
       ))}
     </div>
@@ -892,16 +935,12 @@ export function SmsAdditionalPropertiesForm({ itemId, payload, draft, isOpenView
       ))}
       {isOpenView && isAdmin && (
         <>
-          <label className="flex items-start gap-2 text-14 text-ink-secondary cursor-pointer">
-            <input
-              type="checkbox"
-              aria-label={`Confirm common responsibility for ${itemId}`}
-              checked={!!current.same_responsibility}
-              onChange={(e) => onChange({ ...current, same_responsibility: e.target.checked })}
-              className="mt-0.5"
-            />
-            <span>I confirm these properties share common service and billing responsibility on this customer’s account.</span>
-          </label>
+          <SwitchRow
+            label="I confirm these properties share common service and billing responsibility on this customer’s account."
+            name={`Confirm common responsibility for ${itemId}`}
+            checked={current.same_responsibility}
+            onChange={(on) => onChange({ ...current, same_responsibility: on })}
+          />
           <div>
             <Button
               size="sm"
@@ -947,35 +986,24 @@ export function EmailConfirmForm({ itemId, payload, draft, onChange, onConfirm, 
   return (
     <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2 flex flex-col gap-2">
       <div className="text-14 text-ink-tertiary font-medium">Confirm the correct spelling</div>
-      <div className="flex flex-col gap-1.5">
-        {candidates.map((c, i) => (
-          <label key={i} className="flex min-h-11 items-center gap-2 text-14 text-ink-secondary cursor-pointer">
-            <input
-              type="radio"
-              name={`email-confirm-${itemId}`}
-              checked={selected === c.value}
-              onChange={() => onChange({ selected: c.value })}
-            />
-            {c.value}
-          </label>
+      <div>
+        {[...candidates.map((c) => c.value), "other"].map((value, i) => (
+          <SwitchRow
+            key={i}
+            label={value === "other" ? "Other" : value}
+            checked={selected === value}
+            onChange={(on) => onChange({ selected: on ? value : null, typed })}
+          >
+            {value === "other" && selected === "other" && (
+              <Input
+                aria-label="Correct email"
+                value={typed}
+                onChange={(e) => onChange({ selected: "other", typed: e.target.value })}
+                placeholder="type the correct address"
+              />
+            )}
+          </SwitchRow>
         ))}
-        <label className="flex min-h-11 items-center gap-2 text-14 text-ink-secondary cursor-pointer">
-          <input
-            type="radio"
-            name={`email-confirm-${itemId}`}
-            checked={selected === "other"}
-            onChange={() => onChange({ selected: "other" })}
-          />
-          Other:
-          <input
-            type="text"
-            value={typed}
-            onFocus={() => onChange({ selected: "other" })}
-            onChange={(e) => onChange({ selected: "other", typed: e.target.value })}
-            placeholder="type the correct address"
-            className="h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900 flex-1 min-w-0"
-          />
-        </label>
       </div>
       <Button
         size="sm"
@@ -1017,7 +1045,7 @@ export function holdReadBackView(item) {
     // Always show the LIVE address when there is one (it is what the confirm submits), labelled when
     // it differs from the one captured at booking.
     showCurrentLabel: !!live && normAddressLine(live) !== normAddressLine(captured),
-    visitWhen: payload.visit_when || "",
+    visitWhen: visitWhenText(payload.visit_when),
     addressLoaded: !!live,
   };
 }
@@ -1098,15 +1126,7 @@ function HoldConfirmDialog({ item, readBack, onReadBackChange, actioning, onClos
             {!view.addressLoaded && (
               <div className="text-14 text-alert-fg mb-2">The visit's current address did not load. Reload the inbox before confirming.</div>
             )}
-            <label className="flex items-start gap-2 text-14 text-zinc-900">
-              <input
-                type="checkbox"
-                className="mt-0.5"
-                checked={readBack}
-                onChange={(e) => onReadBackChange(e.target.checked)}
-              />
-              <span>I read this address back to the customer.</span>
-            </label>
+            <SwitchRow label="I read this address back to the customer." checked={readBack} onChange={onReadBackChange} />
           </DialogBody>
           <DialogFooter>
             <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
@@ -1130,7 +1150,6 @@ function HoldConfirmDialog({ item, readBack, onReadBackChange, actioning, onClos
 // (confirm-email 403s non-admin staff) hide for everyone else — hidden when
 // absent/falsy so a caller that forgets it fails closed.
 export default function TriageInboxTabV2({ isAdmin }) {
-  const [mode, setMode] = useState("triage"); // 'triage' | 'auto_routed'
   const [status, setStatus] = useState("open");
   // Terminal tabs only: show just the cards the nightly sweep closed.
   const [autoOnly, setAutoOnly] = useState(false);
@@ -1144,7 +1163,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
   const [lineCanTextFor, setLineCanTextFor] = useState(null); // no-text line card whose "Line can get texts" confirm is open
   const [confirmHoldFor, setConfirmHoldFor] = useState(null); // street-level address hold being confirmed (read-back dialog)
   const [holdReadBack, setHoldReadBack] = useState(false); // "I read this address back to the customer"
-  const [denyFor, setDenyFor] = useState(null); // { item, kind } — field-picker dialog
+  const [denyFor, setDenyFor] = useState(null); // item — field-picker dialog
   const [denyFields, setDenyFields] = useState([]);
   // Email-disagreement confirm form draft, keyed by item id — which
   // candidate (or "other") is selected, and the typed value for "other".
@@ -1153,20 +1172,17 @@ export default function TriageInboxTabV2({ isAdmin }) {
   // so a refreshed card discards prior edits and confirmation state.
   const [smsPropertyDrafts, setSmsPropertyDrafts] = useState({});
   const loadSeqRef = useRef(0);
-  const viewRef = useRef({ mode, status, autoOnly });
-  viewRef.current = { mode, status, autoOnly };
+  const viewRef = useRef({ status, autoOnly });
+  viewRef.current = { status, autoOnly };
   const held = useHeldLines({ onError: setError }); // "Held lines" panel (no-text lines still blocked for texts)
 
-  const load = useCallback((nextMode, nextStatus, nextAutoOnly = false) => {
+  const load = useCallback((nextStatus, nextAutoOnly = false) => {
     const seq = ++loadSeqRef.current;
     setLoading(true);
     setError("");
     setLoadError("");
     const terminal = nextStatus === "resolved" || nextStatus === "dismissed";
-    const url = nextMode === "auto_routed"
-      ? `/admin/triage/auto-routed`
-      : `/admin/triage?status=${nextStatus}${terminal && nextAutoOnly ? "&source=auto" : ""}`;
-    adminFetch(url)
+    adminFetch(`/admin/triage?status=${nextStatus}${terminal && nextAutoOnly ? "&source=auto" : ""}`)
       .then((d) => {
         if (seq !== loadSeqRef.current) return;
         setItems(d.items || []);
@@ -1175,53 +1191,35 @@ export default function TriageInboxTabV2({ isAdmin }) {
       })
       .catch((err) => {
         if (seq !== loadSeqRef.current) return;
-        setLoadError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Failed to load.");
+        setLoadError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Failed to load.");
         setLoading(false);
       });
   }, []);
 
   useEffect(() => {
-    load(mode, status, autoOnly);
+    load(status, autoOnly);
     return () => { loadSeqRef.current += 1; };
-  }, [mode, status, autoOnly, load]);
+  }, [status, autoOnly, load]);
 
-  // Record a verdict (accept, or deny with fields). kind = 'triage' | 'auto_routed'.
-  const recordVerdict = (item, kind, verdict, wrongFields, note) => {
-    const busyKey = kind === "triage" ? item.id : item.call_log_id;
-    setActioning(busyKey);
-    const url = kind === "triage"
-      ? `/admin/triage/${item.id}/verdict`
-      : `/admin/triage/auto-routed/${item.call_log_id}/verdict`;
-    adminFetch(url, {
+  // Record a verdict (accept, or deny with fields).
+  const recordVerdict = (item, verdict, wrongFields, note) => {
+    setActioning(item.id);
+    adminFetch(`/admin/triage/${item.id}/verdict`, {
       method: "POST",
       // expected_updated_at: version binding (enforced server-side for
       // house-number conflict cards) — a card refreshed since it was
       // rendered answers 409 instead of settling unseen evidence.
       body: JSON.stringify({
         verdict, wrong_fields: wrongFields || [], note: note || null, expected_updated_at: item.updated_at || null,
-        // Auto-routed review: the decision this row DISPLAYS. The server checks it
-        // is still the call's newest decision and answers 409 otherwise, so a
-        // verdict never lands on a decision the reviewer did not see.
-        ...(kind === "auto_routed" && item.route_decision_id
-          ? { route_decision_id: item.route_decision_id, route_decision_revision: item.route_decision_revision || null }
-          : {}),
       }),
     })
       .then(() => {
         setActioning(null);
         setDenyFor(null);
         setDenyFields([]);
-        if (kind === "triage") {
-          // The server decides which call siblings a verdict resolves. Reload
-          // so proposals attached after this render remain visible too.
-          load(mode, status);
-        } else {
-          // Auto-routed list keeps the row; just stamp the verdict locally.
-          setItems((prev) => prev.map((i) =>
-            i.call_log_id === item.call_log_id
-              ? { ...i, feedback_verdict: verdict, feedback_wrong_fields: wrongFields || [] }
-              : i));
-        }
+        // The server decides which call siblings a verdict resolves. Reload
+        // so proposals attached after this render remain visible too.
+        load(status);
       })
       .catch((err) => {
         setActioning(null);
@@ -1232,17 +1230,8 @@ export default function TriageInboxTabV2({ isAdmin }) {
         if (err?.status === 409 && err?.code === 'STALE_CARD_VERSION') {
           setDenyFor(null);
           setDenyFields([]);
-          load(mode, status, autoOnly);
-          setError("This card's evidence changed since it loaded — review the refreshed card before answering.");
-          return;
-        }
-        // The decision under this auto-routed row was refreshed since it loaded
-        // (a reprocess): reload so the reviewer answers the CURRENT decision.
-        if (err?.status === 409 && err?.code === 'STALE_ROUTE_DECISION') {
-          setDenyFor(null);
-          setDenyFields([]);
-          load(mode, status, autoOnly);
-          setError("This call was reprocessed since it loaded — review the refreshed decision before answering.");
+          load(status, autoOnly);
+          setError("This card's evidence changed since it loaded. Review the refreshed card before answering.");
           return;
         }
         // Any other 409 (a relinked call, a reschedule proposal on the
@@ -1254,7 +1243,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
           setError(err.message);
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Action failed — try again.");
+        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Action failed. Try again.");
       });
   };
 
@@ -1266,8 +1255,8 @@ export default function TriageInboxTabV2({ isAdmin }) {
   // resolution of this very card). Admin-only on the server too (technician tokens are refused).
   const confirmHold = (item) => {
     const visitId = parsePayload(item.payload)?.scheduled_service_id;
-    if (!visitId) { setError("This hold has no linked visit — open the schedule instead."); return; }
-    if (!item.visit_address) { setError("The visit's current address did not load — reload the inbox before confirming."); return; }
+    if (!visitId) { setError("This hold has no linked visit. Open the schedule instead."); return; }
+    if (!item.visit_address) { setError("The visit's current address did not load. Reload the inbox before confirming."); return; }
     setActioning(item.id);
     adminFetch(`/admin/dispatch/${visitId}/status`, {
       method: "PUT",
@@ -1279,13 +1268,13 @@ export default function TriageInboxTabV2({ isAdmin }) {
         setActioning(null);
         setConfirmHoldFor(null);
         setHoldReadBack(false);
-        load(mode, status, autoOnly);
+        load(status, autoOnly);
       })
       .catch((err) => {
         setActioning(null);
         setConfirmHoldFor(null);
         setHoldReadBack(false);
-        setError(err?.status === 409 && err?.message ? err.message : isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Could not confirm the visit — try again.");
+        setError(err?.status === 409 && err?.message ? err.message : isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Could not confirm the visit. Try again.");
       });
   };
 
@@ -1319,11 +1308,11 @@ export default function TriageInboxTabV2({ isAdmin }) {
           return;
         }
         if (err?.status === 409) {
-          load(mode, status);
-          setError("This card changed since it loaded — review the refreshed proposals before dismissing.");
+          load(status);
+          setError("This card changed since it loaded. Review the refreshed proposals before dismissing.");
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Action failed — try again.");
+        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Action failed. Try again.");
       });
   };
 
@@ -1345,11 +1334,11 @@ export default function TriageInboxTabV2({ isAdmin }) {
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409) {
-          load(mode, status);
-          setError("This card changed since it loaded — review the refreshed proposals before dismissing.");
+          load(status);
+          setError("This card changed since it loaded. Review the refreshed proposals before dismissing.");
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Action failed — try again.");
+        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Action failed. Try again.");
       });
   };
 
@@ -1378,11 +1367,11 @@ export default function TriageInboxTabV2({ isAdmin }) {
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409) {
-          load(mode, status, autoOnly);
+          load(status, autoOnly);
           setError(conflictText(err));
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Action failed — try again.");
+        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Action failed. Try again.");
       });
   };
 
@@ -1407,20 +1396,20 @@ export default function TriageInboxTabV2({ isAdmin }) {
       .then((res) => {
         setActioning(null);
         // Reload first: load() clears the error banner, so the deferred message must be set after it.
-        load(mode, status, autoOnly);
+        load(status, autoOnly);
         held.refresh();
         reportDeferred(res);
       })
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409) {
-          load(mode, status, autoOnly);
+          load(status, autoOnly);
           held.refresh();
           // NO_TEXT_LINE_NOT_HELD: someone released that line first; the server's own sentence says so.
-          setError(err.code === "NO_TEXT_LINE_NOT_HELD" && err.message ? err.message : "This card changed since it loaded — review the refreshed card first.");
+          setError(err.code === "NO_TEXT_LINE_NOT_HELD" && err.message ? err.message : "This card changed since it loaded. Review the refreshed card first.");
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Action failed — try again.");
+        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Action failed. Try again.");
       });
   };
 
@@ -1452,21 +1441,21 @@ export default function TriageInboxTabV2({ isAdmin }) {
         // Apply was clicked) so switching tabs while Apply is pending never
         // overwrites the new tab with cards from the old one.
         const v = viewRef.current;
-        load(v.mode, v.status, v.autoOnly);
+        load(v.status, v.autoOnly);
       })
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409) {
           const v = viewRef.current;
-          load(v.mode, v.status, v.autoOnly);
-          setError(err?.message || "This card changed since it loaded — review the refreshed proposals before applying.");
+          load(v.status, v.autoOnly);
+          setError(err?.message || "This card changed since it loaded. Review the refreshed proposals before applying.");
           return;
         }
         if ((err?.status === 400 || err?.status === 403) && err?.message) {
           setError(err.message);
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Apply failed — try again.");
+        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Apply failed. Try again.");
       });
   };
 
@@ -1479,15 +1468,15 @@ export default function TriageInboxTabV2({ isAdmin }) {
       method: "POST",
       body: JSON.stringify({ expected_updated_at: item.updated_at }),
     })
-      .then(() => { setActioning(null); load(mode, status); })
+      .then(() => { setActioning(null); load(status); })
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409) {
-          load(mode, status);
-          setError(err.message || "This card changed since it loaded — review it and try again.");
+          load(status);
+          setError(err.message || "This card changed since it loaded. Review it and try again.");
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : err?.status === 400 ? err.message : "Save failed — try again.");
+        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : err?.status === 400 ? err.message : "Save failed. Try again.");
       });
   };
 
@@ -1502,7 +1491,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
     })
       .then((res) => {
         setActioning(null);
-        load(mode, status);
+        load(status);
         // New customer closes the card first, then reprocesses the call: say so when the reprocess did not run, or
         // nobody knows the customer was not created.
         if (res?.reprocess && !res.reprocess.customer_created) {
@@ -1512,11 +1501,11 @@ export default function TriageInboxTabV2({ isAdmin }) {
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409 || err?.status === 400) {
-          load(mode, status);
-          setError(err.message || "This card changed since it loaded — review it and try again.");
+          load(status);
+          setError(err.message || "This card changed since it loaded. Review it and try again.");
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : failText);
+        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : failText);
       });
   };
   // GATE_CALL_PREPAY_CHOICE: Accept as annual prepay. Version-bound like the other card actions; the server refuses with a plain
@@ -1530,17 +1519,17 @@ export default function TriageInboxTabV2({ isAdmin }) {
     })
       .then((res) => {
         setActioning(null);
-        load(mode, status);
+        load(status);
         if (Array.isArray(res?.warnings) && res.warnings.length) setError(res.warnings.join(" "));
       })
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409 || err?.status === 400) {
-          load(mode, status);
-          setError(err.message || "This card changed since it loaded — review it and try again.");
+          load(status);
+          setError(err.message || "This card changed since it loaded. Review it and try again.");
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Accept failed — try again.");
+        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Accept failed. Try again.");
       });
   };
   // GATE_CALL_PHONE_YES_ACCEPT: Accept as pay per application. Version-bound like the other card actions; the server refuses
@@ -1554,23 +1543,23 @@ export default function TriageInboxTabV2({ isAdmin }) {
     })
       .then((res) => {
         setActioning(null);
-        load(mode, status);
+        load(status);
         if (Array.isArray(res?.warnings) && res.warnings.length) setError(res.warnings.join(" "));
       })
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409 || err?.status === 400) {
-          load(mode, status);
-          setError(err.message || "This card changed since it loaded — review it and try again.");
+          load(status);
+          setError(err.message || "This card changed since it loaded. Review it and try again.");
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Accept failed — try again.");
+        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Accept failed. Try again.");
       });
   };
-  const attachContact = (item, customerId, role) => familyCardAction(item, "attach-contact", { customer_id: customerId, role }, "Attach failed — try again.");
-  const newCustomerFromCard = (item) => familyCardAction(item, "new-customer", {}, "New customer failed — try again.");
+  const attachContact = (item, customerId, role) => familyCardAction(item, "attach-contact", { customer_id: customerId, role }, "Attach failed. Try again.");
+  const newCustomerFromCard = (item) => familyCardAction(item, "new-customer", {}, "New customer failed. Try again.");
 
-  const openDeny = (item, kind) => { setDenyFields([]); setDenyFor({ item, kind }); };
+  const openDeny = (item) => { setDenyFields([]); setDenyFor(item); };
   const toggleDenyField = (key) =>
     setDenyFields((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
 
@@ -1597,7 +1586,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
           delete next[item.id];
           return next;
         });
-        load(mode, status, autoOnly);
+        load(status, autoOnly);
       })
       .catch((err) => {
         setActioning(null);
@@ -1605,8 +1594,8 @@ export default function TriageInboxTabV2({ isAdmin }) {
         // every other 409 (LEAD_NOT_RESOLVED, EMAIL_IN_USE, CALL_RELINKED…)
         // carries the server's own instruction, which a reload would bury.
         if (err?.status === 409 && err?.code === "STALE_CARD_VERSION") {
-          load(mode, status, autoOnly);
-          setError("This card changed since it loaded — review the refreshed evidence before confirming.");
+          load(status, autoOnly);
+          setError("This card changed since it loaded. Review the refreshed evidence before confirming.");
           return;
         }
         if (err?.status === 409 && err?.message) {
@@ -1617,38 +1606,30 @@ export default function TriageInboxTabV2({ isAdmin }) {
           setError(err.message);
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Confirm failed — try again.");
+        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Confirm failed. Try again.");
       });
   };
 
-  const isTriage = mode === "triage";
-  const isOpenView = isTriage && (status === "open" || status === "in_progress");
+  const isOpenView = status === "open" || status === "in_progress";
 
   return (
     <div className="flex flex-col gap-4 px-3 md:px-0 pb-10">
-      <div className="u-scroll-strip -m-1 flex gap-2 p-1 pt-4 [&>*]:shrink-0 [&>*]:whitespace-nowrap" role="group" aria-label="Triage views">
-        <Button density="comfortable" aria-pressed={isTriage} onClick={() => setMode("triage")}>Needs review</Button>
-        <Button density="comfortable" aria-pressed={!isTriage} onClick={() => setMode("auto_routed")}>Auto-routed</Button>
+      <div className="u-scroll-strip -m-1 flex gap-2 p-1 pt-4 [&>*]:shrink-0 [&>*]:whitespace-nowrap" role="group" aria-label="Triage status">
+        {STATUS_TABS.map((t) => (
+          <Button key={t.key} density="comfortable" aria-pressed={status === t.key} onClick={() => setStatus(t.key)}>
+            {t.label}<span className="font-mono u-nums">{counts[t.key] ?? 0}</span>
+          </Button>
+        ))}
+        <HeldLinesChip held={held} isAdmin={isAdmin} />
+        {(status === "resolved" || status === "dismissed") && (
+          <Button density="comfortable" aria-pressed={autoOnly} onClick={() => setAutoOnly((v) => !v)}>Auto-closed only</Button>
+        )}
       </div>
 
-      {isTriage && (
-        <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap" role="group" aria-label="Triage status">
-          {STATUS_TABS.map((t) => (
-            <Button key={t.key} density="comfortable" aria-pressed={status === t.key} onClick={() => setStatus(t.key)}>
-              {t.label}<span className="font-mono u-nums">{counts[t.key] ?? 0}</span>
-            </Button>
-          ))}
-          <HeldLinesChip held={held} isAdmin={isAdmin} />
-          {(status === "resolved" || status === "dismissed") && (
-            <Button density="comfortable" aria-pressed={autoOnly} onClick={() => setAutoOnly((v) => !v)}>Auto-closed only</Button>
-          )}
-        </div>
-      )}
-
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      {loadError && <ActionFeedback error onRetry={() => load(mode, status, autoOnly)}>{loadError}</ActionFeedback>}
+      {loadError && <ActionFeedback error onRetry={() => load(status, autoOnly)}>{loadError}</ActionFeedback>}
 
-      <HeldLinesPanel held={held} isAdmin={isAdmin} triageMode={isTriage} actioning={actioning} onRelease={setLineCanTextFor} />
+      <HeldLinesPanel held={held} isAdmin={isAdmin} actioning={actioning} onRelease={setLineCanTextFor} />
 
       <Card>
         <CardBody>
@@ -1661,7 +1642,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
           ) : items.length === 0 ? (
             <div className="p-10 text-center">
               <div className="text-14 text-ink-secondary">
-                {isTriage ? (status === "open" ? "No calls awaiting review." : "Nothing here.") : "No auto-routed calls yet."}
+                {NO_CALLS[status]}
               </div>
             </div>
           ) : (
@@ -1669,46 +1650,46 @@ export default function TriageInboxTabV2({ isAdmin }) {
               {items.map((item) => {
                 const synopsis = cardSynopsis(item);
                 const recId = item.recording_sid || item.call_log_id;
-                const busyKey = isTriage ? item.id : item.call_log_id;
+                const busyKey = item.id;
                 // Bounce follow-up cards aren't call verdicts — the server
                 // rejects accept/deny on them; they resolve individually.
-                const isBounceCard = isTriage && item.reason_code === "email_bounce_reverify";
+                const isBounceCard = item.reason_code === "email_bounce_reverify";
                 // Property-role cards apply their parked proposals with one
                 // click instead of an accept/deny verdict (the server rejects
                 // verdicts on them, same as bounce cards).
-                const isPropertyRoleCard = isTriage && item.reason_code === "property_role_confirm";
+                const isPropertyRoleCard = item.reason_code === "property_role_confirm";
                 const isCallPropertyRoleCard = isPropertyRoleCard && !isSmsPropertyRoleItem(item);
                 // Parked reschedule-link promises aren't call verdicts either —
                 // the server 400s /verdict on them (settling the underlying
                 // commitment needs the single-card Resolve/Dismiss transition,
                 // same as bounce and property-role cards above).
-                const isPromiseCard = isTriage && item.reason_code === "reschedule_link_promise";
+                const isPromiseCard = item.reason_code === "reschedule_link_promise";
                 // An owed follow-up visit (the primary booked; visit 2 is
                 // booked by hand) — settled by its own Resolve once booked,
                 // never by a call verdict (the server 400s /verdict on it).
                 // Both are settled by their own Resolve (never a call verdict; the server 400s /verdict).
                 // A no-text line's Resolve keeps the calling line blocked for texts; Dismiss releases it.
-                const isFollowUpCard = isTriage && Object.hasOwn(RESOLVE_ONLY_LABELS, item.reason_code);
+                const isFollowUpCard = Object.hasOwn(RESOLVE_ONLY_LABELS, item.reason_code);
                 // Accepting a house-number conflict stores a calibration
                 // `deny · address` on route_feedback; neither the settled
                 // conflict nor the recovery task it files is judged by it.
                 // A missing first name is an owed capture, not a call verdict (the server
                 // 400s /verdict on it): enter the name on the customer record, then Resolve
                 // (or Dismiss). The sweep also closes it once the record carries a name.
-                const isAdminResolveCard = isTriage && ADMIN_RESOLVE_REASONS.has(item.reason_code);
+                const isAdminResolveCard = ADMIN_RESOLVE_REASONS.has(item.reason_code);
                 // The cards above (and the conflict / recovery tasks) are not call verdicts: no verdict badge.
-                const isNoVerdictCard = isTriage && NO_VERDICT_REASONS.has(item.reason_code);
-                const isVisitProposal = isTriage && ["reschedule_proposal", "cancel_proposal"].some((kind) => parsePayload(item.payload)?.[kind]);
+                const isNoVerdictCard = NO_VERDICT_REASONS.has(item.reason_code);
+                const isVisitProposal = ["reschedule_proposal", "cancel_proposal"].some((kind) => parsePayload(item.payload)?.[kind]);
                 // A street-level address hold settles with its visit (confirm,
                 // correct or cancel it) — the server 409s Accept / Deny / Dismiss
                 // on it while the visit is unconfirmed, so no verdict buttons. Dismiss
                 // stays: it is refused with the instruction while the visit is
                 // unconfirmed and closes the card once the visit was cancelled.
-                const isStreetLevelHoldCard = isTriage && item.reason_code === "outbound_booking_review" && !!parsePayload(item.payload)?.street_level_address;
+                const isStreetLevelHoldCard = item.reason_code === "outbound_booking_review" && !!parsePayload(item.payload)?.street_level_address;
                 // V1/V2 email disagreement — Accept/Deny 400/409 on this
                 // card until the confirm-email form below satisfies it.
-                const isEmailDisagreementCard = isTriage && !!parsePayload(item.payload)?.email_disagreement;
-                const isEmailTypedConfirmCard = isTriage && item.email_typed_confirm === true;
+                const isEmailDisagreementCard = !!parsePayload(item.payload)?.email_disagreement;
+                const isEmailTypedConfirmCard = item.email_typed_confirm === true;
                 // While the re-transcription is still running the card is a
                 // placeholder — resolving it would bury the candidates the
                 // worker is about to write (the worker reopens a card closed
@@ -1716,11 +1697,11 @@ export default function TriageInboxTabV2({ isAdmin }) {
                 const isAnalyzing = isBounceCard && !!parsePayload(item.payload)?.analyzing;
                 return (
                   <div
-                    key={isTriage ? item.id : item.route_decision_id}
+                    key={item.id}
                     className={cn(
                       "py-4 first:pt-0 last:pb-0 pl-3 border-l-[3px]",
                       isOpenView && item.severity === "blocking"
-                        ? "border-l-alert-fg bg-alert-bg/30"
+                        ? "border-l-alert-fg"
                         : "border-l-transparent"
                     )}
                   >
@@ -1728,14 +1709,10 @@ export default function TriageInboxTabV2({ isAdmin }) {
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-14 font-medium text-zinc-900 truncate">{callerName(item)}</span>
-                          {isTriage ? (
-                            <Badge tone={item.severity === "blocking" ? "alert" : "neutral"}>
-                              {reasonLabel(item.reason_code)}
-                            </Badge>
-                          ) : (
-                            <Badge tone="neutral">Auto-routed{item.sms_enqueued ? " · SMS sent" : ""}</Badge>
-                          )}
-                          {isTriage && item.resolution_source === "auto" && (
+                          <Badge tone={item.severity === "blocking" ? "alert" : "neutral"}>
+                            {reasonLabel(item.reason_code, item.payload)}
+                          </Badge>
+                          {item.resolution_source === "auto" && (
                             <Badge tone="neutral">Auto-closed</Badge>
                           )}
                           {/* route_feedback joins by call_log_id, so a verdict
@@ -1752,22 +1729,16 @@ export default function TriageInboxTabV2({ isAdmin }) {
                         </div>
                       </div>
 
-                      {/* Actions: open triage items, or ANY auto-routed call.
-                          Auto-routed rows keep both buttons even after a verdict
-                          so an accidental deny (or a changed mind) can be flipped
-                          back to accept — the verdict badge shows current state. */}
-                      {(isOpenView || !isTriage) && (
+                      {isOpenView && (
                         <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap sm:shrink-0">
-                          {isOpenView && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={actioning === busyKey}
-                              onClick={() => isVisitProposal ? dismissRescheduleProposal(item) : setDismissFor(item)}
-                            >
-                              Dismiss
-                            </Button>
-                          )}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={actioning === busyKey}
+                            onClick={() => isVisitProposal ? dismissRescheduleProposal(item) : setDismissFor(item)}
+                          >
+                            Dismiss
+                          </Button>
                           {isVisitProposal ? <Link to="/admin/communications#tab=owed" className={buttonStyles({ density: "comfortable", className: "no-underline" })}>Review in Promises</Link> : isStreetLevelHoldCard ? (
                             isAdmin ? (
                               <Button
@@ -1841,7 +1812,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
                                 size="sm"
                                 variant="primary"
                                 disabled={actioning === busyKey}
-                                onClick={() => openDeny(item, isTriage ? "triage" : "auto_routed")}
+                                onClick={() => openDeny(item)}
                               >
                                 Deny
                               </Button>
@@ -1849,7 +1820,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
                                 size="sm"
                                 variant="primary"
                                 disabled={actioning === busyKey}
-                                onClick={() => recordVerdict(item, isTriage ? "triage" : "auto_routed", "accept")}
+                                onClick={() => recordVerdict(item, "accept")}
                               >
                                 Accept
                               </Button>
@@ -1859,10 +1830,10 @@ export default function TriageInboxTabV2({ isAdmin }) {
                       )}
                     </div>
 
-                    <p className="text-14 text-ink-secondary mt-2 whitespace-pre-wrap line-clamp-6">{synopsis}</p>
+                    <p className="text-14 text-ink-secondary mt-2 whitespace-pre-wrap line-clamp-6 empty:hidden">{synopsis}</p>
 
-                    {isTriage && React.createElement(EVIDENCE_BY_REASON[item.reason_code] || ConfirmEvidence, { payload: item.payload, reasonCode: item.reason_code, openCustomerIds: item.owed_customer_open_ids, livePhone: item.customer_phone, isOpenView, isAdmin, canSave: item.can_save_contact_note === true, canAttach: item.can_attach_contact === true, canNewCustomer: item.can_new_customer === true, busy: actioning === busyKey, onSave: () => saveContactNote(item), onAttach: (customerId, role) => attachContact(item, customerId, role), onNewCustomer: () => newCustomerFromCard(item), onChanged: () => load(mode, status), callPrepay: item.call_prepay || null, onAcceptPrepay: () => acceptCallPrepay(item), tapFor: item, onAcceptPhoneYes: (token) => acceptCallPhoneYes(item, token) })}
-                    {isTriage && <ClosedNoTextAction item={item} onLineCanText={() => setLineCanTextFor(item)} />}
+                    {React.createElement(EVIDENCE_BY_REASON[item.reason_code] || ConfirmEvidence, { payload: item.payload, reasonCode: item.reason_code, openCustomerIds: item.owed_customer_open_ids, livePhone: item.customer_phone, isOpenView, isAdmin, canSave: item.can_save_contact_note === true, canAttach: item.can_attach_contact === true, canNewCustomer: item.can_new_customer === true, busy: actioning === busyKey, onSave: () => saveContactNote(item), onAttach: (customerId, role) => attachContact(item, customerId, role), onNewCustomer: () => newCustomerFromCard(item), onChanged: () => load(status), callPrepay: item.call_prepay || null, onAcceptPrepay: () => acceptCallPrepay(item), tapFor: item, onAcceptPhoneYes: (token) => acceptCallPhoneYes(item, token) })}
+                    {<ClosedNoTextAction item={item} onLineCanText={() => setLineCanTextFor(item)} />}
                     {isPropertyRoleCard && (
                       <PropertyRoleEvidence
                         item={item}
@@ -1930,7 +1901,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
               <DialogTitle>What was wrong?</DialogTitle>
             </DialogHeader>
             <DialogBody>
-              <p className="mb-3 text-14 font-medium text-zinc-900">{callerName(denyFor.item)}</p>
+              <p className="mb-3 text-14 font-medium text-zinc-900">{callerName(denyFor)}</p>
               <div className="mb-3 grid grid-cols-2 gap-2" role="group" aria-label="Wrong parts">
                 {WRONG_FIELD_OPTIONS.map((o) => (
                   <Button key={o.key} className="last:odd:col-span-2" aria-pressed={denyFields.includes(o.key)} onClick={() => toggleDenyField(o.key)}>
@@ -1945,10 +1916,10 @@ export default function TriageInboxTabV2({ isAdmin }) {
               <Button
                 variant="primary"
                 size="sm"
-                disabled={actioning === (denyFor.kind === "triage" ? denyFor.item.id : denyFor.item.call_log_id)}
+                disabled={actioning === denyFor.id}
                 onClick={() => {
                   const note = document.getElementById("deny-note")?.value?.trim() || null;
-                  recordVerdict(denyFor.item, denyFor.kind, "deny", denyFields, note);
+                  recordVerdict(denyFor, "deny", denyFields, note);
                 }}
               >
                 Submit deny

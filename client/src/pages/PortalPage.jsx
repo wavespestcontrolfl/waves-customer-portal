@@ -11,11 +11,13 @@ import { resolveApiAssetUrl } from '../utils/apiAssetUrl';
 import usePortalRead, { PortalReadProvider, READ_TIMEOUT_MS, usePortalRefresh } from '../hooks/usePortalRead';
 import { homeIdentityKey, readHomeReads } from '../lib/homeSnapshot';
 import ProgressSliderCard from '../components/lawn/ProgressSliderCard';
+import { GoldSwitch } from '../components/portal/GoldSwitch';
 import PropertySelectionRevalidator from '../components/portal/PropertySelectionRevalidator';
 import { OfflineCard, PortalRefreshArea, SavedPortalRead } from '../components/portal/PortalRefresh';
 import { formatAddress } from '../utils/format-address';
 import { propertyRelationshipChip } from '../lib/contact-roles';
 import { fmtMoney } from '../lib/money';
+import { noClearAnswer } from '../lib/noClearAnswer';
 import { COLORS as B, TIER, FONTS, BUTTON_BASE } from '../theme-brand';
 import { CUSTOMER_SURFACE, NOTES_BOX_HEIGHT } from '../theme-customer';
 import NotificationBell from '../components/NotificationBell';
@@ -79,6 +81,7 @@ import AppAlertsInvite from '../components/portal/AppAlertsInvite';
 import { VISIT_APP_CHANNEL_KEYS } from '../native/appAlerts';
 import { useGlassSurface } from '../glass/glass-engine';
 import VisitPrepPhotoSheet from '../components/visit-prep/VisitPrepPhotoSheet';
+import NestAddon from '../components/nest-addon/NestAddon';
 import VisitPrepGuidance from '../components/portal/VisitPrepGuidance';
 import AppliedProductsCard from '../components/portal/AppliedProductsCard';
 import ProgramGuideAction from '../components/portal/ProgramGuideAction';
@@ -1372,7 +1375,7 @@ function RecommendationsCard({ data, heading = 'You could add', surface = 'home'
             tierLine={card.kind === 'offer' ? tierLineFor(card) : null}
             oneTap={!!data?.oneTap}
             onRequest={() => handleRequest(card)}
-            onBuy={() => setPurchaseCard(card)}
+            onBuy={setPurchaseCard}
           />
         ))}
       </div>
@@ -2467,7 +2470,7 @@ function WavesLogoTile({ compact }) {
       background: B.wavesBlue, border: '1px solid rgba(4,57,94,0.22)', overflow: 'hidden',
       display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
     }}>
-      <img src="/waves-logo.png" alt="" style={{ width: '84%', height: '84%', objectFit: 'contain', display: 'block' }} />
+      <img src="/waves-logo-small.png" alt="" style={{ width: '84%', height: '84%', objectFit: 'contain', display: 'block' }} />
     </span>
   );
 }
@@ -2595,7 +2598,7 @@ function SavedHomeView({ customer, entry, identity, property }) {
           padding: '12px 16px', paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))',
           display: 'flex', alignItems: 'center', gap: 10,
         }}>
-          <img src="/waves-logo.png" alt="" style={{ height: 34, width: 'auto', display: 'block', flexShrink: 0 }} />
+          <img src="/waves-logo-small.png" alt="" style={{ height: 34, width: 'auto', display: 'block', flexShrink: 0 }} />
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 16, fontWeight: 700, color: PORTAL_SHELL.text, lineHeight: 1.2 }}>Waves</div>
             <div role="status" data-testid="portal-updating" style={{ fontSize: 14, color: PORTAL_SHELL.muted, lineHeight: 1.3 }}>Updating…</div>
@@ -2775,6 +2778,16 @@ function renderDashboardPickBar(nextService, customer, primaryStyle, secondarySt
 }
 
 const nextVisitHeading = (dateLabel, nextService) => (nextService && !nextService.customerPickBy ? `Next visit: ${dateLabel}` : dateLabel);
+
+function NextVisitNests({ visit, onChanged }) {
+  if (!visit?.nests) return null;
+  return (
+    <div style={{ padding: '0 20px 12px', marginTop: -16 }}>
+      <NestAddon key={visit.id} nests={visit.nests} date={visit.date} isRecurring={visit.isRecurring}
+        onSave={(count, was) => api.setVisitNests(visit.id, count, was)} onChanged={onChanged} />
+    </div>
+  );
+}
 
 function DashboardTab({ customer, refreshCustomer, onSwitchTab, onOpenPlanService, onOpenPets, onOpenAccess, onRescheduleRequest, properties = [], activePropertyId, selectedProperty = null, onSavedScopeUnavailable, focusRequestId }) {
   // Saved-property scope: the entry this tab shows, for the scope-echo check.
@@ -3132,9 +3145,7 @@ function DashboardTab({ customer, refreshCustomer, onSwitchTab, onOpenPlanServic
                   position: 'relative',
                 }}>Add to calendar</button>
               )}
-              {/* GATE_VISIT_PREP_PHOTOS (dark): shown only when the server's
-                  own eligibility says this visit currently takes photos —
-                  the same rule the appointment page's own block uses. */}
+              {/* GATE_VISIT_PREP_PHOTOS (dark): shown only when the server says this visit takes photos. */}
               {nextService.prepPhotos?.eligible && (
                 <button type="button" onClick={() => setVisitPrepSheetFor(nextService.id)} style={{
                   ...dashboardSecondaryButton,
@@ -3158,6 +3169,7 @@ function DashboardTab({ customer, refreshCustomer, onSwitchTab, onOpenPlanServic
               </div>
             </div>
           )}
+          <NextVisitNests visit={nextService} onChanged={nextRead.refresh} />
         </section>}
 
         {/* GATE_VISIT_PREP_PHOTOS (dark): fixed-position overlay, so its
@@ -4043,44 +4055,6 @@ const CHANNEL_OPTIONS = [
 const PROPERTY_OWNED_PREF_KEYS = ['appointmentConfirmation', 'serviceReminder72h', 'serviceReminder24h', 'techEnRoute', 'techArrived'];
 const APP_CHANNEL_KEYS = ['appointmentConfirmationChannel', 'serviceReminder72hChannel', 'serviceReminder24hChannel', 'enRouteChannel', 'techArrivedChannel', 'serviceCompleteChannel', 'paymentConfirmationChannel', 'invoiceChannel', 'paymentIssueChannel', 'requestChannel'];
 const APP_OPTION = { value: 'push', label: 'App' };
-
-// Gold on/off switch — the ONE toggle idiom for customer notification rows
-// (owner 2026-08-28: keep the gold on/off look; 2026-09-06: switches, never
-// pill buttons). 44x44 hit target around the 44x24 track. `locked` renders
-// the always-on state without a handler.
-function GoldSwitch({ on, onChange, label, disabled = false, locked = false }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      disabled={disabled || locked}
-      onClick={locked ? undefined : onChange}
-      style={{
-        width: 44, height: 44, border: 'none', padding: 0,
-        background: 'transparent',
-        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-        cursor: locked ? 'default' : disabled ? 'wait' : 'pointer',
-        opacity: locked ? 0.85 : disabled ? 0.6 : 1,
-        flexShrink: 0,
-      }}
-    >
-      <span aria-hidden="true" style={{
-        width: 44, height: 24, borderRadius: 12, flexShrink: 0,
-        // Gold = on, pale gold = off (owner 2026-08-28)
-        background: on ? B.yellow : `${B.yellow}55`,
-        position: 'relative', display: 'inline-block', transition: 'background 0.3s',
-      }}>
-        <span style={{
-          position: 'absolute', top: 2, width: 20, height: 20,
-          borderRadius: '50%', background: '#fff', boxShadow: '0 1px 4px rgba(0,0,0,0.2)',
-          left: on ? 22 : 2, transition: 'left 0.3s',
-        }} />
-      </span>
-    </button>
-  );
-}
 
 function NotificationLabelDisclosure({ label, description }) {
   const [open, setOpen] = useState(false);
@@ -4999,11 +4973,11 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
   // What an on-location contact is told they get. The report text follows the
   // account holder's own visit-complete text, so the wording carries that condition.
   const CONTACT_TEXTS_COPY = 'appointment texts and, when your own visit-complete texts are on, a text with the service report link after each visit';
-  // The report text never goes to a contact our records mark as a tenant, or
-  // to any contact on a property manager's account
-  // (customer-contact.js slotWithheldFromReports). A contact added here has
+  // The report text goes to a contact our records mark as a tenant only once
+  // the customer says yes, and to no occupant on a property manager's account
+  // (customer-contact.js serviceReportWithheldFromSlot). A contact added here has
   // no recorded role, so the copy promises only what the records decide.
-  const CONTACT_REPORT_EXCEPTION_COPY = ' Contacts our records list as tenants, and contacts on a property manager\'s account other than a manager or landlord, get appointment texts only.';
+  const CONTACT_REPORT_EXCEPTION_COPY = ' Contacts our records list as tenants get appointment texts only, unless you tell us they may have the reports. So do contacts on a property manager\'s account other than a manager or landlord.';
   // The entries the contact card renders (one house, or the profile list).
   const contactCardEntries = perPropertyTexts
     ? propertyPrefs.filter((p) => p.id === activePropertyId)
@@ -7076,7 +7050,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
         : annualPrepayBilling
           ? 'Auto Pay is on — plan prepaid'
           : perVisitBilling
-            ? 'Auto Pay is on — invoiced per visit'
+            ? 'Auto Pay is on — invoiced per application'
             : autopayMonthlyUnpriced
             ? 'Auto Pay is on — rate being finalized'
             : daysUntilDue === 0
@@ -7707,8 +7681,8 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
                     : 'Off. Your credit stays on your account until you turn this on.'}
                 </div>
               </div>
-              <ToggleSwitch
-                checked={autoApplyCredit}
+              <GoldSwitch
+                on={autoApplyCredit}
                 disabled={autoApplyCreditBusy}
                 onChange={handleAutoApplyCreditToggle}
                 label="Apply my account credit to invoices automatically"
@@ -8219,47 +8193,6 @@ function NumberStepper({ value, onChange, min = 0, max = 99, label = 'Value' }) 
   );
 }
 
-function ToggleSwitch({ checked, onChange, disabled, label }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={!!checked}
-      aria-label={label}
-      data-glass-pill=""
-      onClick={onChange}
-      disabled={disabled}
-      style={{
-        width: 50,
-        height: 44,
-        borderRadius: 999,
-        border: 'none',
-        cursor: disabled ? 'wait' : 'pointer',
-        background: 'transparent',
-        position: 'relative',
-        flexShrink: 0,
-        opacity: disabled ? 0.7 : 1,
-      }}
-    >
-      {/* Preserve the 30px gold track inside a full-height touch target. */}
-      <span aria-hidden="true" style={{ position: 'absolute', inset: '7px 0', borderRadius: 999,
-        background: checked ? B.yellow : `${B.yellow}55`, transition: 'background 0.18s ease' }}>
-      <span style={{
-        position: 'absolute',
-        top: 4,
-        left: checked ? 24 : 4,
-        width: 22,
-        height: 22,
-        borderRadius: 999,
-        background: '#fff',
-        boxShadow: '0 1px 3px rgba(15,23,42,0.22)',
-        transition: 'left 0.18s ease',
-      }} />
-      </span>
-    </button>
-  );
-}
-
 // Service preferences — customer can opt out of interior spraying or
 // exterior eave sweep for their pest control visits. Reads/writes
 // /api/service-preferences; the PUT pings the admin notification bus
@@ -8373,8 +8306,8 @@ function ServicePrefsSection() {
                 <div style={{ fontSize: 14, color: '#475569', marginTop: 2, lineHeight: 1.45 }}>{desc}</div>
               </div>
             </div>
-            <ToggleSwitch
-              checked={on}
+            <GoldSwitch
+              on={on}
               onChange={() => { if (!locked) toggle(r.key); }}
               disabled={busy === r.key || locked}
               label={`${r.title} ${on ? 'enabled' : 'disabled'}${locked ? ' (set by your plan)' : ''}`}
@@ -9460,7 +9393,7 @@ function PropertyTab({
           </div>
           <IfAnswered value={loadedPrefs.rainSensor}><div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '10px 12px', border: '1px solid #E7E2D7', borderRadius: 8, background: subtle }}>
             <div style={{ fontSize: 14, fontWeight: 700, color: B.glassNavy }}>Rain sensor</div>
-            <ToggleSwitch checked={!!prefs.rainSensor} onChange={() => updateField('rainSensor', !prefs.rainSensor)} label="Rain sensor installed" />
+            <GoldSwitch on={!!prefs.rainSensor} onChange={() => updateField('rainSensor', !prefs.rainSensor)} label="Rain sensor installed" />
           </div></IfAnswered>
         </div>
         <div style={{ marginTop: 16 }}>
@@ -10966,7 +10899,7 @@ function WavesAiPricingPanel({ compact, card, primaryButton, secondaryButton, on
                     </div>
                     <div style={{ textAlign: compact ? 'left' : 'right' }}>
                       <div style={{ fontSize: 24, color: B.glassNavy, fontWeight: 700, lineHeight: 1 }}>
-                        {selected.perVisit ? `${money(selected.perVisit)}/application` : selected.serviceKey === 'waveguard_tier' ? 'Member per-visit pricing' : selected.monthly ? 'Priced per application' : money(selected.oneTime || selected.dueAtStart)}
+                        {selected.perVisit ? `${money(selected.perVisit)}/application` : selected.serviceKey === 'waveguard_tier' ? 'Member per-application pricing' : selected.monthly ? 'Priced per application' : money(selected.oneTime || selected.dueAtStart)}
                       </div>
                       <div style={{ marginTop: 4, color: '#475569', fontSize: 14 }}>
                         {selected.confidence ? `${selected.confidence} confidence` : 'pricing estimate'}
@@ -11349,7 +11282,7 @@ function WaveGuardTierExplorerModal({ currentTierName, compact, primaryButton, s
                         </div>
                         <div style={{ textAlign: compact ? 'left' : 'right' }}>
                           <div style={{ fontSize: 24, color: B.glassNavy, fontWeight: 700, lineHeight: 1 }}>
-                            {selected.perVisit ? `${money(selected.perVisit)}/application` : selected.serviceKey === 'waveguard_tier' ? 'Member per-visit pricing' : selected.monthly ? 'Priced per application' : money(selected.oneTime || selected.dueAtStart)}
+                            {selected.perVisit ? `${money(selected.perVisit)}/application` : selected.serviceKey === 'waveguard_tier' ? 'Member per-application pricing' : selected.monthly ? 'Priced per application' : money(selected.oneTime || selected.dueAtStart)}
                           </div>
                           <div style={{ marginTop: 4, color: PORTAL_SHELL.muted, fontSize: 14 }}>
                             {selected.confidence ? `${selected.confidence} confidence` : 'pricing estimate'}
@@ -12479,7 +12412,7 @@ function TermiteAnnualRenewalCard({
         onDeclined({ declined: true, canDecline: false, covered: false });
         setConfirming(false);
       } else {
-        setError(err?.message || 'Something went wrong. Please try again.');
+        setError(noClearAnswer(err) ? "We couldn't confirm that. Check your plan before you try again." : err.message);
       }
     } finally {
       setSubmitting(false);
@@ -15432,7 +15365,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
               </div>
               <div style={{ fontSize: 22, fontWeight: 700, color: B.glassNavy, marginTop: 16 }}>Request sent</div>
               <div style={{ fontSize: 15, color: B.textBody, marginTop: 8, lineHeight: 1.55 }}>
-                Waves will review this and follow up, usually within one business hour between 8 AM and 8 PM.
+                Waves will review this, and we&rsquo;ll reply as soon as we can.
                 {urgency === 'urgent' && isProblemCategory ? ' Urgent requests are prioritized for the next available response.' : ''}
               </div>
               {submittedNote && (
@@ -16699,7 +16632,7 @@ function ChatWidget({ customer, onClose, initialQuestion, onNavigate }) {
           background: 'rgba(255,255,255,0.96)',
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <img src="/waves-logo.png" alt="Waves" style={{ height: 40, width: 'auto', display: 'block', flexShrink: 0 }} />
+            <img src="/waves-logo-small.png" alt="Waves" style={{ height: 40, width: 'auto', display: 'block', flexShrink: 0 }} />
             <div>
               <div style={{ fontSize: 15, fontWeight: 700, color: PORTAL_SHELL.text }}>Waves Assistant</div>
               <div style={{ fontSize: 14, color: PORTAL_SHELL.muted, marginTop: 2 }}>Usually replies instantly</div>
@@ -17356,7 +17289,7 @@ export default function PortalPage() {
         position: 'sticky', top: 0, zIndex: 100,
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 auto', minWidth: 0 }}>
-          <img src="/waves-logo.png" alt="" style={{ height: 34, width: 'auto', display: 'block', flexShrink: 0 }} />
+          <img src="/waves-logo-small.png" alt="" style={{ height: 34, width: 'auto', display: 'block', flexShrink: 0 }} />
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 16, fontWeight: 700, color: PORTAL_SHELL.text, lineHeight: 1.2, overflowWrap: 'anywhere' }}>Waves</div>
           </div>

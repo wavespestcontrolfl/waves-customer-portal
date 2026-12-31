@@ -463,6 +463,7 @@ async function handoffContextField(knex, contextOrService, explicitServiceLine =
 }
 
 const { isNonTreatmentOneTimeAddonKey } = require('./recurring-template-overrides');
+const { closeoutNests, offTheBill } = require('./nest-addon');
 const NON_TREATMENT_ADDON_RE = /(termite_bond|\bbond\b|waveguard_membership|waveguard_initial_setup|waveguard\s+(?:membership|initial\s+setup|plan|tier|enrollment|fee)|membership|setup_fee|setup fee|enrollment|onboarding|annual_prepay|^area_addon_|wdo_inspection|assessment|consultation)/i;
 
 function isTreatmentAddon(row) {
@@ -478,10 +479,11 @@ async function treatmentAddonsContextField(knex, serviceId) {
   if (!knex || !serviceId) return {};
   try {
     const rows = await knex('scheduled_service_addons').where({ scheduled_service_id: serviceId }).orderBy('id', 'asc')
-      .select('id', 'service_id', 'service_name', 'service_key_snapshot');
+      .select('id', 'service_id', 'service_name', 'service_key_snapshot', 'estimated_price');
     const treatmentAddons = (Array.isArray(rows) ? rows : []).filter(isTreatmentAddon).map((r) => ({
       id: r.id, serviceId: r.service_id || null, serviceKey: r.service_key_snapshot || null,
       serviceName: String(r.service_name || '').trim() || 'Additional treatment',
+      ...closeoutNests(r, serviceId),
     }));
     return treatmentAddons.length > 0 ? { treatmentAddons } : {};
   } catch (err) {
@@ -558,7 +560,7 @@ function partitionTreatmentAddonOutcomes(treatmentRows, body) {
     if (!match || match.status === 'conflict' || (match.status === 'done' && !match.note)) {
       missingRows.push({ id: rowId, serviceName: row.service_name, label: formatVerifiedAddonLabel(row) });
     } else if (match.status === 'not_done') {
-      skippedRows.push({ id: rowId, serviceName: row.service_name, reason: match.reason, label: formatVerifiedAddonLabel(row, match.reason) });
+      skippedRows.push({ id: rowId, serviceName: row.service_name, reason: match.reason, label: formatVerifiedAddonLabel(row, match.reason), ...offTheBill(row) });
     }
   }
   return { skippedRows, missingRows };
@@ -582,7 +584,7 @@ async function evaluateAddOnBillingReview({
   if (!serviceId || skipTreatmentCheck || !hasTreatmentAddonCheckSignal(outcomeBody)) return empty;
   let rows;
   try {
-    rows = await knex('scheduled_service_addons').where({ scheduled_service_id: serviceId }).select('id', 'service_name', 'service_key_snapshot');
+    rows = await knex('scheduled_service_addons').where({ scheduled_service_id: serviceId }).select('id', 'service_name', 'service_key_snapshot', 'estimated_price');
   } catch (err) {
     logger.warn(`[closeout-handoff] treatment add-on billing-hold check failed for ${serviceId} (failing closed): ${err?.message || err}`);
     return { ...empty, hold: true, treatmentAddonHold: true, lookupFailed: true };
@@ -590,7 +592,8 @@ async function evaluateAddOnBillingReview({
   const treatmentRows = (Array.isArray(rows) ? rows : []).filter(isTreatmentAddon);
   if (!treatmentRows.length) return empty;
   const { skippedRows, missingRows } = partitionTreatmentAddonOutcomes(treatmentRows, outcomeBody);
-  const treatmentAddonHold = skippedRows.length > 0 || missingRows.length > 0;
+  // Nests the technician set to 0 are already off the price: the office is told, and the rest of the visit still bills.
+  const treatmentAddonHold = skippedRows.some((row) => !row.offTheBill) || missingRows.length > 0;
   return { ...empty, hold: chemicalHold || treatmentAddonHold, treatmentAddonHold, skippedRows, missingRows };
 }
 

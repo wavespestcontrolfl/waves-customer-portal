@@ -1,15 +1,17 @@
+// admin-ui-standard: v1
 // Full-screen mobile-first Exclusion Studio modal: $0 aerial + non-billable starter wall outline,
 // tap-2-endpoints work runs & numbered pins with S3 photos, offline autosave, and Apply diff preview.
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAdminPortalShellClass } from '../../tech/fieldPortal';
-import { cn } from '../../ui/cn';
+import SlideRow from '../../tech/SlideRow';
+import { Button, CloseButton, UiSurface, cn } from '../../ui';
 import useExclusionStudioState from './useExclusionStudioState';
 import StudioCanvas from './StudioCanvas';
 import StudioInspectorBar from './StudioInspectorBar';
 
 const TOOLS = [{ key: 'pan', label: 'Pan / Zoom' }, { key: 'barrel_eave', label: 'Barrel Eave' }, { key: 'mesh_soft', label: 'Soft Mesh' }, { key: 'mesh_hard', label: 'Hard Mesh' }, { key: 'pin', label: 'Entry Pin' }];
-const SYNC_LABELS = { saved_on_device: 'Saved on this iPhone', syncing: 'Syncing...', synced: 'Synced' };
+const SYNC_LABELS = { saved_on_device: 'Saved on this device', syncing: 'Syncing...', synced: 'Synced' };
 const DIFF_FIELDS = [
   { key: 'barrelEaveFt', label: 'Barrel Eave (ft)' }, { key: 'meshSoftLF', label: 'Soft Mesh (LF)', ceil: true },
   { key: 'meshConcreteLF', label: 'Hard Mesh (LF)', ceil: true }, { key: 'standardWireMeshPoints', label: 'Standard Entry Points' },
@@ -25,15 +27,14 @@ function ApplyDiffPreview({ nextInputs, currentInputs, onConfirm, onCancel }) {
   }).filter(([, prev, next]) => prev !== next || next > 0);
   return (
     <div data-testid="studio-apply-preview" className="fixed inset-0 z-[140] flex items-center justify-center bg-black/50 p-4">
-      <div className="w-full max-w-md rounded-sm bg-white border-hairline border-zinc-200 p-4 space-y-3 shadow-lg">
-        <h3 className="text-16 font-semibold text-zinc-900">Apply Confirmed Studio Work to Quote</h3>
-        <p className="text-14 text-zinc-600">Only confirmed work runs and entry pins update your quote. Unconfirmed starter outlines never price.</p>
+      <div className="w-full max-w-md space-y-4 rounded-[14px] border-hairline border-zinc-200 bg-white p-4 shadow-lg">
+        <h3 className="m-0 text-18 font-semibold text-ink-primary">Apply to quote</h3>
         <div className="divide-y divide-zinc-100 border-y border-zinc-200">
           {rows.length ? rows.map(([label, prev, next]) => (
             <div key={label} className="flex items-center justify-between py-1.5 text-14"><span className="text-zinc-700">{label}</span><span className="font-medium text-zinc-900">{prev} &rarr; {next}</span></div>
-          )) : <p className="py-2 text-14 text-zinc-500">No billable work items yet (advisory pins/notes only).</p>}
+          )) : <p className="py-2 text-14 text-zinc-500">No billable work items yet</p>}
         </div>
-        <div className="flex justify-end gap-2"><button type="button" onClick={onCancel} className="px-3 py-1.5 text-14 rounded-xs border-hairline border-zinc-300 text-zinc-700">Back</button><button type="button" onClick={onConfirm} className="px-3.5 py-1.5 text-14 font-semibold rounded-xs bg-zinc-900 text-white">Apply to Quote</button></div>
+        <div className="flex justify-end gap-2"><Button variant="ghost" onClick={onCancel}>Back</Button><Button onClick={onConfirm}>Apply to Quote</Button></div>
       </div>
     </div>
   );
@@ -41,15 +42,13 @@ function ApplyDiffPreview({ nextInputs, currentInputs, onConfirm, onCancel }) {
 
 function StudioHeader({ address, imageryLabel, syncState, showDiff, uploading, onOpenDiff, onClose }) {
   return (
-    <header className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-white px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
+    <header className="flex items-center justify-between gap-2 border-b border-zinc-200 bg-white px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
       <div className="min-w-0">
-        <div className="flex items-center gap-2">
-          <h2 className="text-16 font-semibold text-zinc-900 truncate">Exclusion Studio</h2>
-          <span data-testid="studio-sync-status" className="px-2 py-0.5 text-14 rounded-xs bg-zinc-100 text-zinc-700">{SYNC_LABELS[syncState] || SYNC_LABELS.saved_on_device}</span>
-        </div>
-        <p className="text-14 text-zinc-600 truncate">{address || 'Current property'}{imageryLabel ? ` · ${imageryLabel}` : ''}</p>
+        <h2 className="m-0 truncate text-18 font-semibold text-ink-primary">Exclusion Studio</h2>
+        <div className="truncate text-14 text-ink-secondary">{address || 'Current property'}</div>
+        <div className="flex flex-wrap gap-x-3 text-14 text-ink-secondary">{imageryLabel ? <span>{imageryLabel}</span> : null}<span data-testid="studio-sync-status">{SYNC_LABELS[syncState] || SYNC_LABELS.saved_on_device}</span></div>
       </div>
-      <div className="flex items-center gap-2"><button type="button" onClick={onClose} className="px-3 py-1.5 text-14 rounded-xs border-hairline border-zinc-300 text-zinc-700">Close</button><button type="button" disabled={showDiff || uploading} onClick={onOpenDiff} className="px-3.5 py-1.5 text-14 font-semibold rounded-xs bg-zinc-900 text-white disabled:opacity-50">{uploading ? 'Uploading photo...' : 'Apply to Quote'}</button></div>
+      <div className="flex shrink-0 items-center gap-1"><Button disabled={showDiff || uploading} onClick={onOpenDiff}>{uploading ? 'Uploading photo...' : 'Apply to Quote'}</Button><CloseButton onClick={onClose} /></div>
     </header>
   );
 }
@@ -64,27 +63,27 @@ export default function ExclusionStudioModal(props) {
   if (!open) return null;
   // On body: iOS paints a fixed overlay inside the page's scroll area under the phone's top and tab bars.
   return createPortal(
-    <div data-testid="exclusion-studio-modal" role="dialog" aria-modal="true" aria-label="Exclusion Studio" className={cn(shellClass, 'fixed inset-0 z-[120] flex flex-col bg-zinc-50')}>
+    <UiSurface density="comfortable" data-testid="exclusion-studio-modal" role="dialog" aria-modal="true" aria-label="Exclusion Studio" className={cn(shellClass, 'fixed inset-0 z-[120] flex flex-col bg-zinc-50')}>
       <StudioHeader address={address} imageryLabel={st.imagery.meta?.label} syncState={st.syncState} showDiff={showDiff} uploading={st.uploading} onOpenDiff={() => setShowDiff(true)} onClose={onClose} />
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-white px-3 py-1.5">
-        <div className="flex flex-wrap items-center gap-1.5">
+        <SlideRow role="group" aria-label="Drawing tools" className="!m-0 flex min-w-0 max-w-full gap-2">
           {TOOLS.map((t) => (
-            <button key={t.key} type="button" onClick={() => { st.setActiveTool(t.key); st.setPendingStart(null); }} className={`px-2.5 py-1 text-14 rounded-xs font-medium ${st.activeTool === t.key ? 'bg-zinc-900 text-white' : 'border-hairline border-zinc-300 text-zinc-700 hover:bg-zinc-100'}`}>{t.label}</button>
+            <button key={t.key} type="button" aria-pressed={st.activeTool === t.key} onClick={() => { st.setActiveTool(t.key); st.setPendingStart(null); }} className={cn('min-h-11 shrink-0 whitespace-nowrap rounded-sm px-3 text-14 font-medium u-focus-ring', st.activeTool === t.key ? 'waves-pill-selected' : 'waves-seg-btn')}>{t.label}</button>
           ))}
-        </div>
-        {onOptionalRoofRead ? <button type="button" onClick={() => setRoofReadOpen((v) => !v)} className="px-2.5 py-1 text-14 rounded-xs border-hairline border-zinc-300 text-zinc-700 hover:bg-zinc-100">{roofReadOpen ? 'Hide AI helper' : 'Optional RoofRead AI (~2¢)'}</button> : null}
+        </SlideRow>
+        {onOptionalRoofRead ? <Button variant="row" onClick={() => setRoofReadOpen((v) => !v)}>{roofReadOpen ? 'Hide AI helper' : 'Optional RoofRead AI (~2¢)'}</Button> : null}
       </div>
       {roofReadOpen && onOptionalRoofRead ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-50 border-b border-amber-200 px-3 py-1.5 text-14 text-zinc-800">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-white px-3 py-1.5 text-14">
           <span>Optional AI helper scans roof returns (~2¢ API call). Suggestions never bill until you confirm each pin.</span>
-          <button type="button" onClick={onOptionalRoofRead} className="px-2.5 py-1 rounded-xs bg-zinc-900 text-white font-medium">Run RoofRead Helper</button>
+          <Button onClick={onOptionalRoofRead}>Run RoofRead Helper</Button>
         </div>
       ) : null}
-      {st.imagery.error || st.uploadError ? <div className="bg-amber-50 border-b border-amber-200 px-3 py-1.5 text-14 text-amber-900">{st.uploadError || st.imagery.error}</div> : null}
+      {st.imagery.error || st.uploadError ? <div role="alert" className="border-b border-zinc-200 bg-white px-3 py-2 text-14 text-alert-fg">{st.uploadError || st.imagery.error}</div> : null}
       <StudioCanvas imageUrl={st.studioPayload.imageUrl} frame={st.frame} runs={st.runs} pins={st.pins} starterPoints={st.starterPoints} activeTool={st.activeTool} pendingStart={st.pendingStart} selectedId={st.selectedId} onPlacePoint={st.placePoint} onSelectRun={st.setSelectedId} onSelectPin={st.setSelectedId} onMoveStarterCorner={st.moveStarterCorner} />
       <StudioInspectorBar spotPrice={spotPrice} selectedRun={st.selectedRun} selectedPin={st.selectedPin} frame={st.frame} uploading={st.uploading} referenceLinks={st.imagery.links} quoteEstimate={quoteEstimate} starterOutline={st.starterPoints.length >= 3 ? st.imagery.starter : null} onUpdateRun={st.updateRun} onDeleteRun={st.deleteRun} onUpdatePin={st.updatePin} onDeletePin={st.deletePin} onUploadPhoto={st.uploadPhoto} onConfirmStarterAsRun={st.confirmStarter} />
       {showDiff ? <ApplyDiffPreview nextInputs={st.nextPricingInputs} currentInputs={currentPricingInputs} onConfirm={async () => { await st.confirmApply(); setShowDiff(false); }} onCancel={() => setShowDiff(false)} /> : null}
-    </div>,
+    </UiSurface>,
     document.body,
   );
 }

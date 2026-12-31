@@ -11,7 +11,8 @@
  *   - Completed scheduled_service AND completed service_record (reading
  *     service_records.structured_notes; never inspection_only /
  *     customer_declined / oneTimeRecapOnly / backfill / unrecorded chemical
- *     add-on / chemical_addon_review hold).
+ *     add-on / chemical_addon_review hold / a treatment add-on not done or
+ *     not confirmed).
  *   - Standalone residential self-pay invoice only: positive residential
  *     property_type classification (RESIDENTIAL_PROPERTY_TYPES via
  *     normalizePropertyType), live payer.resolveForInvoice({ throwOnError: true })
@@ -38,7 +39,7 @@ const logger = require('./logger');
 const { parseCreatedAfter } = require('./lead-estimate-auto-send');
 const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { resolveBillingLane } = require('./billing-lane');
-const { memberHasUnrecordedChemicalAddOn } = require('./visit-completion-invoice');
+const { memberHasUnrecordedChemicalAddOn, memberHasTreatmentAddOnBillingHold } = require('./visit-completion-invoice');
 const {
   normalizePropertyType,
   RESIDENTIAL_PROPERTY_TYPES,
@@ -146,8 +147,9 @@ function checkVisitAndRecordEligibility(row) {
   if (!row.service_record_id || row.record_status !== 'completed') return 'service_record_not_completed';
   if (row.prepaid_method || Number(row.prepaid_amount || 0) > 0) return 'prepaid_visit';
   const notes = parseJsonObject(row.record_notes);
-  const cardSkip = require('./closeout-card-skip').readCardChargeSkippedAtCloseout(notes);
-  const skipBlocksAutoSend = cardSkip.skipped && ['check', 'cash', 'invoice_already_sent'].includes(cardSkip.reason);
+  const { readCardChargeSkippedAtCloseout, PAID_AT_VISIT_REASONS } = require('./closeout-card-skip');
+  const cardSkip = readCardChargeSkippedAtCloseout(notes);
+  const skipBlocksAutoSend = cardSkip.skipped && [...PAID_AT_VISIT_REASONS, 'invoice_already_sent'].includes(cardSkip.reason);
   if ([notes.backfill, notes.invoiceAlreadySent, notes.oneTimeRecapOnly, notes.payLinkOmitted, skipBlocksAutoSend].some(Boolean)) {
     return 'special_completion_billing';
   }
@@ -207,6 +209,7 @@ function draftInvoiceAutoSendEligibility(row = {}, options = {}) {
   const now = options.now instanceof Date ? options.now : new Date();
   const reason = checkInvoiceRowBasics(row, config, now, { allowSendingStatus: Boolean(options.allowSendingStatus) })
     || checkVisitAndRecordEligibility(row)
+    || (row.treatment_addon_hold ? 'treatment_addon_billing_review' : null)
     || checkCustomerAndPriceMatch(row, { requireEmail: options.requireEmail !== false });
   return reason ? { eligible: false, reason } : { eligible: true, reason: null, invoiceCents: toCents(row.total) };
 }
@@ -348,6 +351,12 @@ function mergeLiveClaimFields(claimedInvoice, visit, record, customer, visitProp
   return merged;
 }
 
+// The hold closeout puts on automatic invoicing: an extra treatment on the visit
+// that was not done, or not confirmed. A failed read holds.
+function heldForTreatmentAddOn(row, database) {
+  return memberHasTreatmentAddOnBillingHold({ id: row.scheduled_service_id, record_notes: row.record_notes }, database);
+}
+
 async function loadLiveRowForClaim(claimedInvoice, trx, preClaimUpdatedAt = null) {
   const [visit, record, latestRecord, customer, prepayTerm, visitDisposition, resolvedBillingEmail] = await Promise.all([
     claimedInvoice.scheduled_service_id && claimedInvoice.customer_id
@@ -396,6 +405,7 @@ async function loadLiveRowForClaim(claimedInvoice, trx, preClaimUpdatedAt = null
     : claimedInvoice;
   const liveRow = mergeLiveClaimFields(invoiceForCheck, visit, record, customer, visitProperty);
   liveRow.resolved_billing_email = resolvedBillingEmail || null;
+  liveRow.treatment_addon_hold = await heldForTreatmentAddOn(liveRow, trx);
   const supersededByNewerCloseout = Boolean(
     latestRecord && claimedInvoice.service_record_id
     && String(latestRecord.id) !== String(claimedInvoice.service_record_id),
@@ -455,7 +465,7 @@ function buildClaimOwnerVerifier({ config, now, preClaimUpdatedAt, onCapExceeded
 
 async function preflightPayerHoldsAndEmail(row, database) {
   try {
-    const [msgHold, prepayTerm, visitDisposition, latestRecord, resolvedPayer, pinnedEmail] = await Promise.all([
+    const [msgHold, prepayTerm, visitDisposition, latestRecord, resolvedPayer, pinnedEmail, addOnHold] = await Promise.all([
       messagingHeldByCollectionHold(row.customer_id, database),
       database('annual_prepay_terms').where({ prepay_invoice_id: row.id }).first('id'),
       row.scheduled_service_id
@@ -477,10 +487,12 @@ async function preflightPayerHoldsAndEmail(row, database) {
         throwOnError: true,
       }),
       freshInvoiceEmailAddress(database, row.customer_id),
+      heldForTreatmentAddOn(row, database),
     ]);
     const superseded = Boolean(latestRecord && row.service_record_id && String(latestRecord.id) !== String(row.service_record_id));
     const blocked = Boolean(
       msgHold?.held
+      || addOnHold
       || prepayTerm
       || superseded
       || isBlockingVisitDisposition(visitDisposition, row.id)

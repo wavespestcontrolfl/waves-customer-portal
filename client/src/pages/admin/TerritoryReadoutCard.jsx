@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
-import { useEffect, useState } from "react";
-import { Card, CardHeader, CardTitle, Table, TBody, TD, TH, THead, TR, UiSurface } from "../../components/ui";
+import { useCallback, useEffect, useState } from "react";
+import { ActionFeedback, Card, CardHeader, CardTitle, Table, TBody, TD, TH, THead, TR, UiSurface } from "../../components/ui";
+import { requestReason } from "../../lib/requestReason";
 
 // Territories read-out (owner 2026-10-30, Waves Territory Map build 3): stops a week per
 // technician and area, booked over the next 4 weeks and done over the last 4, so the re-cut
@@ -9,7 +10,7 @@ const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
 const perWeek = (count, weeks) => (weeks > 0 ? (count / weeks).toFixed(1) : "0.0");
 
-// One block per technician (unassigned last), its areas in the server's order, then a total.
+// One block per technician (unassigned last), its areas in the server's order, then a total when it has more than one.
 function groupByTechnician(rows) {
   const groups = new Map();
   for (const row of rows) {
@@ -24,19 +25,21 @@ export default function TerritoryReadoutCard() {
   const [data, setData] = useState(null);
   const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
+  const load = useCallback(() => {
     let live = true;
+    setFailed(false);
     fetch(`${API_BASE}/admin/timetracking/territory-readout`, {
       headers: { Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}` },
     })
       .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        if (!r.ok) throw new Error(requestReason("", r.status));
         return r.json();
       })
       .then((body) => { if (live) setData(body); })
       .catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
   }, []);
+  useEffect(() => load(), [load]);
 
   const weeks = data?.weeks || 4;
   const rows = Array.isArray(data?.rows) ? data.rows : null;
@@ -44,11 +47,10 @@ export default function TerritoryReadoutCard() {
   return (
     <UiSurface density="comfortable">
       <Card role="region" aria-label="Territories" className="min-w-0 overflow-hidden">
-        <CardHeader className="grid gap-1">
-          <CardTitle className="m-0">Territories</CardTitle>
-          <p className="m-0 text-ui-caption text-ink-secondary">Stops a week: booked over the next {weeks} weeks, done over the last {weeks}.</p>
+        <CardHeader>
+          <CardTitle className="m-0">Territories, stops a week</CardTitle>
         </CardHeader>
-        {failed && <p role="alert" className="m-0 px-4 py-3 text-ui-body text-alert-fg">The territory read-out could not be loaded.</p>}
+        {failed && <div className="px-4 py-3"><ActionFeedback error onRetry={load}>Could not load territories.</ActionFeedback></div>}
         {!failed && !rows && <p role="status" className="m-0 px-4 py-3 text-ui-body text-ink-secondary">Loading…</p>}
         {rows && rows.length === 0 && <p className="m-0 px-4 py-3 text-ui-body text-ink-secondary">No stops in these weeks.</p>}
         {rows && rows.length > 0 && (
@@ -56,8 +58,8 @@ export default function TerritoryReadoutCard() {
             <THead>
               <TR>
                 <TH>Area</TH>
-                <TH align="right">Booked</TH>
-                <TH align="right">Done</TH>
+                <TH align="right">Next {weeks} weeks</TH>
+                <TH align="right">Last {weeks} weeks</TH>
               </TR>
             </THead>
             {groupByTechnician(rows).map((group) => {
@@ -75,11 +77,11 @@ export default function TerritoryReadoutCard() {
                       <TD nums align="right">{perWeek(row.done, weeks)}</TD>
                     </TR>
                   ))}
-                  <TR className="font-semibold">
+                  {group.rows.length > 1 && <TR className="font-semibold">
                     <TD>Total</TD>
                     <TD nums align="right">{perWeek(booked, weeks)}</TD>
                     <TD nums align="right">{perWeek(done, weeks)}</TD>
-                  </TR>
+                  </TR>}
                 </TBody>
               );
             })}

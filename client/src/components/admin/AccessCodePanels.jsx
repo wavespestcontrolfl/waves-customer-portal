@@ -1,21 +1,25 @@
+// admin-ui-standard: v1
 /**
  * Access codes section: the pieces Customer 360 and the Gates page share.
  *
  * Presentational only. The two callers own the fetches (so each fetch site is
  * visible to the intelligence-bar coverage check) and hand these components
- * callbacks that return a promise. A callback that rejects shows the error's
- * message under the form; the server's messages for visit_required,
- * invalid_visit, expired and duplicate_active are already plain sentences.
+ * callbacks that return a promise. A callback that rejects shows the server's
+ * message under the form (its messages for visit_required, invalid_visit,
+ * expired and duplicate_active are already plain sentences), or says to check
+ * the connection when no answer came.
  *
  * Staff-only. Codes are shown to the office as typed; nothing here logs or
  * stores one.
  */
 import { useState } from "react";
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import useOneAtATime from "../../hooks/useOneAtATime";
 import { addETDays, etDateString, formatETDateOnly } from "../../lib/timezone";
-import { ActionFeedback, Badge, Button, Input, Select, Textarea, cn } from "../ui";
+import { ActionFeedback, Badge, Button, Field, Input, Select, Textarea, cn } from "../ui";
 import { swipeHold } from "./PageSwipe";
 
-export const ACCESS_KINDS = [
+const ACCESS_KINDS = [
   { value: "neighborhood_gate", label: "Neighborhood gate" },
   { value: "property_gate", label: "Property gate" },
   { value: "door", label: "Door or lock" },
@@ -47,7 +51,7 @@ const shiftDay = (key, days) => etDateString(addETDays(new Date(`${key}T12:00:00
 
 const fmtDay = (key, opts = { month: "short", day: "numeric" }) => (key ? formatETDateOnly(key, opts) : "");
 
-export function lifeLabel(row) {
+function lifeLabel(row) {
   if (row.life !== "visit") return "Always";
   const day = fmtDay(dayKey(row.scheduledDate));
   return day ? `This visit: ${day}` : "One visit only";
@@ -89,21 +93,18 @@ export function visitChoices(visits, fromAt = null, today = dayKey(new Date()), 
     }));
 }
 
-const errorText = (err, fallback) => err?.body?.error || err?.message || fallback;
+// The server's own sentence. With no answer at all the browser's words say nothing to the office.
+const errorText = (err, fallback) => (err?.status ? err.message || fallback : "Check your connection and try again.");
 
-function Label({ children }) {
-  return <span className="ui-label text-ink-secondary mb-1 block">{children}</span>;
-}
-
-function LifeToggle({ value, onChange, disabled }) {
+// Two choices, not one box, so it is a group named by its own label and not a Field.
+function LifeToggle({ id, value, onChange, disabled }) {
   return (
-    <div className="flex items-center gap-2" role="group" aria-label="How long the code works">
-      <Button size="sm" type="button" aria-pressed={value === "standing"} disabled={disabled} onClick={() => onChange("standing")}>
-        Always
-      </Button>
-      <Button size="sm" type="button" aria-pressed={value === "visit"} disabled={disabled} onClick={() => onChange("visit")}>
-        This visit only
-      </Button>
+    <div className="ui-field" role="group" aria-labelledby={id}>
+      <span id={id} className="ui-label">Works for</span>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" aria-pressed={value === "standing"} disabled={disabled} onClick={() => onChange("standing")}>Always</Button>
+        <Button type="button" aria-pressed={value === "visit"} disabled={disabled} onClick={() => onChange("visit")}>This visit only</Button>
+      </div>
     </div>
   );
 }
@@ -113,54 +114,38 @@ function LifeToggle({ value, onChange, disabled }) {
 export function CodeFields({ idPrefix, draft, setDraft, choices, busy, homes = [], needHome = false }) {
   const set = (key) => (event) => setDraft((d) => ({ ...d, [key]: event.target.value }));
   return (
-    <div className="grid gap-2">
-      <div className="grid gap-2 md:grid-cols-2">
-        <label className="block">
-          <Label>Kind</Label>
+    <div className="grid gap-4">
+      <div className="grid gap-4 md:grid-cols-2">
+        <Field label="Kind">
           <Select id={`${idPrefix}-kind`} value={draft.kind} onChange={set("kind")} disabled={busy}>
             {ACCESS_KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
           </Select>
-        </label>
-        <label className="block">
-          <Label>Code</Label>
-          <Input
-            id={`${idPrefix}-code`}
-            className="font-mono"
-            value={draft.code}
-            onChange={set("code")}
-            maxLength={40}
-            autoComplete="off"
-            disabled={busy}
-          />
-        </label>
+        </Field>
+        <Field label="Code">
+          <Input id={`${idPrefix}-code`} value={draft.code} onChange={set("code")} maxLength={40} autoComplete="off" disabled={busy} />
+        </Field>
       </div>
-      <label className="block">
-        <Label>Directions</Label>
+      <Field label="Directions">
         <Textarea id={`${idPrefix}-instructions`} rows={2} value={draft.instructions} onChange={set("instructions")} maxLength={600} disabled={busy} />
-      </label>
-      <div className="grid gap-2 md:grid-cols-2">
-        <div>
-          <Label>Works for</Label>
-          <LifeToggle value={draft.life} disabled={busy} onChange={(life) => setDraft((d) => ({ ...d, life }))} />
-        </div>
+      </Field>
+      <div className="grid gap-4 md:grid-cols-2">
+        <LifeToggle id={`${idPrefix}-life`} value={draft.life} disabled={busy} onChange={(life) => setDraft((d) => ({ ...d, life }))} />
         {draft.life === "visit" && (
-          <label className="block">
-            <Label>Visit</Label>
+          <Field label="Visit">
             <Select id={`${idPrefix}-visit`} value={draft.scheduledServiceId} onChange={set("scheduledServiceId")} disabled={busy}>
               <option value="">{choices.length ? "Choose a visit" : "No visit in the next 14 days"}</option>
               {choices.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
             </Select>
-          </label>
+          </Field>
         )}
       </div>
       {draft.life === "standing" && (homes.length > 1 || (needHome && homes.length > 0)) && (
-        <label className="block">
-          <Label>Home</Label>
+        <Field label="Home">
           <Select id={`${idPrefix}-home`} value={draft.propertyId} onChange={set("propertyId")} disabled={busy}>
             <option value="">Choose which home</option>
             {homes.map((h) => <option key={h.id} value={h.id}>{h.label}</option>)}
           </Select>
-        </label>
+        </Field>
       )}
       {draft.life === "visit" && choices.length === 0 && (
         <div className="text-ui-label text-ink-secondary">
@@ -205,10 +190,14 @@ export function draftFromRow(row, choices) {
 
 const BLANK_DRAFT = { kind: "door", life: "standing", code: "", instructions: "", scheduledServiceId: "", propertyId: "" };
 
+// One thing at a time: a second tap while the first is on its way answers false. `sure` can still stop it: a question,
+// asked under the same hold, so that the second tap does not ask it again.
 function useGuarded() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const run = async (fn, fallback) => {
+  const once = useOneAtATime();
+  const run = (fn, fallback, sure = () => true) => once(async () => {
+    if (!(await sure())) return false;
     setBusy(true);
     setError("");
     try {
@@ -220,73 +209,69 @@ function useGuarded() {
     } finally {
       setBusy(false);
     }
-  };
+  });
   return { busy, error, run, setError };
 }
 
-// One active code. Retire asks inline (no browser dialog).
+// A line between two codes of one list, not a box around each: the list already sits in its page's card.
+const ROW = "border-t border-hairline border-zinc-200 pt-2 first:border-t-0 first:pt-0";
+// Two buttons share a phone's width; on a wide screen each is as wide as its word.
+const PAIR = "grid grid-cols-2 gap-2 md:flex";
+
+// One active code. Retire asks first.
 export function ActiveCodeRow({ row, homes = [], onRetire }) {
   // On a multi-home account each code says which home it opens.
   const home = homes.length > 1 ? homes.find((h) => h.id === row.propertyId)?.label || "No home set" : null;
-  const [confirming, setConfirming] = useState(false);
   const { busy, error, run } = useGuarded();
+  const { ask, dialog } = useAdminDialogs();
+  const retire = () => run(() => onRetire(row), "Could not retire the code", () => ask("Retire this code? It stops showing on visits.", { confirmLabel: "Retire" }));
   return (
-    <div className="flex flex-wrap items-start justify-between gap-2 rounded-sm border-hairline border-zinc-200 px-3 py-2">
-      <div className="min-w-0 basis-full flex-1 md:basis-auto">
+    <div className={cn(ROW, "flex items-center justify-between gap-2")}>
+      <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-ui-label font-medium text-zinc-900">{kindLabel(row.kind)}</span>
           <Badge tone={row.life === "visit" ? "neutral" : "strong"}>{lifeLabel(row)}</Badge>
         </div>
-        {row.code && <div className="mt-1 font-mono u-nums break-all text-ui-body font-medium text-zinc-900">{row.code}</div>}
+        {row.code && <div className="mt-1 u-nums break-all text-ui-body font-medium text-zinc-900">{row.code}</div>}
         {row.instructions && <div className="mt-1 break-words whitespace-pre-line text-ui-label text-zinc-900">{row.instructions}</div>}
         {home && <div className="mt-1 text-ui-label text-zinc-900">{home}</div>}
         <div className="mt-1 text-ui-label text-ink-secondary">{sourceLabel(row)}</div>
         {error && <ActionFeedback error className="mt-1">{error}</ActionFeedback>}
       </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-2">
-        {confirming ? (
-          <>
-            <span className="text-ui-label text-ink-secondary">Retire this code?</span>
-            <Button size="sm" disabled={busy} onClick={async () => { if (await run(() => onRetire(row), "Could not retire the code")) setConfirming(false); }}>
-              Yes, retire
-            </Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>Keep</Button>
-          </>
-        ) : (
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirming(true)}>Retire</Button>
-        )}
-      </div>
+      <Button variant="ghost" className="shrink-0" disabled={busy} onClick={retire}>Retire</Button>
+      {dialog}
     </div>
   );
 }
 
 // A code found in a text, waiting for the office. `visits` is the customer's
-// upcoming visits.
+// upcoming visits. Dismiss asks first: a dismissed code does not come back.
 export function FoundCodeCard({ row, visits, homes, onSave, onDismiss }) {
   const choices = visitChoices(visits, row.sourceAt, undefined, homes);
   const [draft, setDraft] = useState(() => draftFromRow(row, choices));
   const [touched, setTouched] = useState(false);
   const edit = (change) => { setTouched(true); setDraft(change); };
   const { busy, error, run } = useGuarded();
+  const { ask, dialog } = useAdminDialogs();
+  const dismiss = () => run(() => onDismiss(row), "Could not dismiss the code", () => ask("Dismiss this code? It won't be saved.", { confirmLabel: "Dismiss" }));
   const typed = draft.code.trim() || draft.instructions.trim();
   return (
-    <div {...swipeHold(touched)} className="grid gap-2 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-3">
-      {row.sourceQuote && (
-        <blockquote className="border-l-2 border-zinc-300 pl-2 text-ui-label text-zinc-900 break-words whitespace-pre-line">
-          {row.sourceQuote}
-        </blockquote>
-      )}
-      <div className="text-ui-label text-ink-secondary">{sourceLabel(row)}</div>
+    <div {...swipeHold(touched)} className={cn(ROW, "grid gap-4")}>
+      <div className="grid gap-1">
+        {row.sourceQuote && (
+          <blockquote className="border-l-2 border-zinc-300 pl-2 text-ui-label text-zinc-900 break-words whitespace-pre-line">
+            {row.sourceQuote}
+          </blockquote>
+        )}
+        <div className="text-ui-label text-ink-secondary">{sourceLabel(row)}</div>
+      </div>
       <CodeFields idPrefix={`found-${row.id}`} draft={draft} setDraft={edit} choices={choices} busy={busy} homes={homes} needHome={!homes.some((h) => h.id === row.propertyId)} />
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" disabled={busy || !typed} onClick={() => run(() => onSave(row, bodyFromDraft(draft, row)), "Could not save the code")}>
-          Save
-        </Button>
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => run(() => onDismiss(row), "Could not dismiss the code")}>
-          Dismiss
-        </Button>
+      <div className={PAIR}>
+        <Button disabled={busy || !typed} onClick={() => run(() => onSave(row, bodyFromDraft(draft, row)), "Could not save the code")}>Save</Button>
+        <Button variant="ghost" disabled={busy} onClick={dismiss}>Dismiss</Button>
       </div>
+      {dialog}
     </div>
   );
 }
@@ -300,7 +285,7 @@ export function AddCodeForm({ visits, homes = [], onSubmit, onCancel }) {
   return (
     <form
       {...swipeHold(true)}
-      className={cn("grid gap-2 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-3")}
+      className="grid gap-4"
       onSubmit={async (event) => {
         event.preventDefault();
         if (await run(() => onSubmit(bodyFromDraft(draft)), "Could not add the code")) onCancel();
@@ -308,9 +293,9 @@ export function AddCodeForm({ visits, homes = [], onSubmit, onCancel }) {
     >
       <CodeFields idPrefix="add-access-code" draft={draft} setDraft={setDraft} choices={choices} busy={busy} homes={homes} />
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" size="sm" disabled={busy || !typed}>Add code</Button>
-        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
+      <div className={PAIR}>
+        <Button type="submit" disabled={busy || !typed}>Add</Button>
+        <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
       </div>
     </form>
   );

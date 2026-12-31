@@ -216,6 +216,11 @@ describe('buildReportAskFacts', () => {
     expect(facts.reentry).toEqual([{ area: 'outside', status: 'dry time has passed' }]);
   });
 
+  test('an outside area marked until dry has no time in the facts', () => {
+    const data = { serviceLine: 'pest', applications: [], dynamicContext: { reentry: { targets: [{ key: 'exterior', label: 'Exterior', untilDry: true }] } } };
+    expect(buildReportAskFacts({ data }).reentry).toEqual([{ area: 'outside', status: 'ready once dry' }]);
+  });
+
   test('never carries amounts, rates, EPA numbers, per-product targets or contact details', () => {
     expect(sheet).not.toMatch(/2\.75|31\.5|oz\/gal|99999|EPA|epa_reg/i);
     expect(sheet).not.toMatch(/ghost|big_headed|big headed|crazy|german_roaches|termites/i);
@@ -519,7 +524,7 @@ describe('answerReportQuestionWithAI', () => {
     expect(await answerReportQuestionWithAI(base, { callModel: make() })).toBeNull();
   });
 
-  test('the default call goes through TEXT_POLICIES.reportAsk on the Sonnet 5.5 entry', async () => {
+  test('the default call goes through TEXT_POLICIES.reportAsk on the Sonnet 5.6 entry', async () => {
     dispatchWithFallback.mockResolvedValueOnce(ok('We treated the kitchen cracks for the cockroach.'));
     const out = await answerReportQuestionWithAI(base);
     expect(out.answer).toMatch(/cockroach/);
@@ -527,7 +532,7 @@ describe('answerReportQuestionWithAI', () => {
     expect(dispatchWithFallback.mock.calls[0][0]).toBe(MODELS.TEXT_POLICIES.reportAsk);
     expect(MODELS.TEXT_POLICIES.reportAsk.primary).toMatchObject({ provider: 'anthropic', model: MODELS.REPORT_ASK });
     expect(MODELS.TEXT_POLICIES.reportAsk.fallback.provider).toBe('openai');
-    expect(MODELS.REPORT_ASK).toBe('claude-sonnet-5-5');
+    expect(MODELS.REPORT_ASK).toBe('claude-sonnet-5-6');
   });
 
   test('the question text is never logged', async () => {

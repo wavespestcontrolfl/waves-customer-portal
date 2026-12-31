@@ -1,0 +1,122 @@
+[
+  {
+    "id": "6f6b6c4ebdbc6e2343147d05",
+    "module": "AccessCard.jsx",
+    "ui": {
+      "file": "client/src/components/admin/AccessCard.jsx",
+      "line": 178,
+      "handler": "AccessCard"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/claude-access",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "dTlUmGbEGYwVRjKifjSTDT8gTMsae4qDXzY8u0eOd_I",
+    "evidence": [
+      "client/src/components/admin/AccessCard.test.jsx",
+      "server/tests/claude-access-postgres.test.js"
+    ],
+    "exception": {
+      "review": "Settings > Account > Access, the owner's login only: source review plus AccessCard.test.jsx; the routes in claude-access-postgres.test.js and glasses-pass-db.test.js.",
+      "reason": "Reads who and what has access. The owner's own sign-ins, not business data."
+    }
+  },
+  {
+    "id": "7b590074107e2a899239b204",
+    "module": "AccessCard.jsx",
+    "ui": {
+      "file": "client/src/components/admin/AccessCard.jsx",
+      "line": 96,
+      "handler": "save"
+    },
+    "operation": {
+      "method": "PUT",
+      "endpoint": "/admin/claude-access",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "2gb9ZFDprMPXULVHU9il86Y4ujMpKfuSBFoieQ0RYmY",
+    "evidence": [
+      "client/src/components/admin/AccessCard.test.jsx",
+      "server/tests/claude-access-postgres.test.js"
+    ],
+    "exception": {
+      "review": "Settings > Account > Access, the owner's login only: source review plus AccessCard.test.jsx; the routes in claude-access-postgres.test.js and glasses-pass-db.test.js.",
+      "reason": "Turns Claude's own access, or one area of it, on or off. An AI helper must never change what an AI helper may reach."
+    }
+  },
+  {
+    "id": "c38e0d6b195e98ff43dabb0e",
+    "module": "AccessCard.jsx",
+    "ui": {
+      "file": "client/src/components/admin/AccessCard.jsx",
+      "line": 153,
+      "handler": "turnOff"
+    },
+    "operation": {
+      "method": "DELETE",
+      "endpoint": "/admin/glasses/passes/:param",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "ofTTINBP3DtPDfivO4uuwMXKfG0l7GM4ws0cQDkxQ58",
+    "evidence": [
+      "client/src/components/admin/AccessCard.test.jsx",
+      "server/tests/claude-access-postgres.test.js"
+    ],
+    "exception": {
+      "review": "Settings > Account > Access, the owner's login only: source review plus AccessCard.test.jsx; the routes in claude-access-postgres.test.js and glasses-pass-db.test.js.",
+      "reason": "Ends a sign-in: the key Claude uses, or the pass of one iPhone. A login's own access is not an Intelligence Bar action."
+    }
+  },
+  {
+    "id": "cfaabbd96b2ec1d0ff160864",
+    "module": "AccessCard.jsx",
+    "ui": {
+      "file": "client/src/components/admin/AccessCard.jsx",
+      "line": 180,
+      "handler": "AccessCard"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/glasses/passes",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "YNMM02SqWQEnLb0iPR2nnk83ZRhgB6CTbRUpev5t5GE",
+    "evidence": [
+      "client/src/components/admin/AccessCard.test.jsx",
+      "server/tests/claude-access-postgres.test.js"
+    ],
+    "exception": {
+      "review": "Settings > Account > Access, the owner's login only: source review plus AccessCard.test.jsx; the routes in claude-access-postgres.test.js and glasses-pass-db.test.js.",
+      "reason": "Reads who and what has access. The owner's own sign-ins, not business data."
+    }
+  },
+  {
+    "id": "ea3dbe2b93700d86ef73c891",
+    "module": "AccessCard.jsx",
+    "ui": {
+      "file": "client/src/components/admin/AccessCard.jsx",
+      "line": 18,
+      "handler": "call"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": null,
+      "resolution": "unresolved"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "_e2jEX1-60NKE1i-ty1UVlDL9EzG11f4XJTRtgv6_DA",
+    "evidence": [
+      "client/src/components/admin/AccessCard.test.jsx",
+      "server/tests/claude-access-postgres.test.js"
+    ],
+    "exception": {
+      "review": "Settings > Account > Access, the owner's login only: source review plus AccessCard.test.jsx; the routes in claude-access-postgres.test.js and glasses-pass-db.test.js.",
+      "reason": "Reads who and what has access. The owner's own sign-ins, not business data."
+    }
+  }
+]

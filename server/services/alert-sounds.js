@@ -42,9 +42,10 @@ const ALERT_SOUNDS = Object.freeze({
   job_applicant_reply: 'waves-email.caf',
   sms_operational_followup: 'waves-reminder.caf',
   call_commitment_overdue: 'waves-reminder.caf',
-  waiting_summary: 'waves-reminder.caf',
   estimate_call_today: 'waves-reminder.caf',
   open_visits_nudge: 'waves-reminder.caf',
+  bids_undecided: 'waves-reminder.caf',
+  broken_work: 'waves-reminder.caf',
   review_praise_card: 'waves-reminder.caf',
   lead_callback_reminder: 'waves-reminder.caf',
   payment_failed: 'waves-payment-problem.caf',
@@ -52,6 +53,7 @@ const ALERT_SOUNDS = Object.freeze({
   bill_payment_error: 'waves-payment-problem.caf',
   estimate_deposit_reconcile_needed: 'waves-payment-problem.caf',
   regulatory_email_alert: 'waves-reminder.caf',
+  tech_alert_office: 'waves-route.caf',
 });
 
 // A field technician's own alerts (owner 2026-12-24). They are not registry triggers: each sender names its kind as the

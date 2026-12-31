@@ -8,7 +8,8 @@ import {
   Field,
   Input,
   Select,
-  Checkbox,
+  Switch,
+  SwitchRow,
   Badge,
   Card,
   UiSurface,
@@ -22,7 +23,6 @@ import {
 } from "../../components/ui";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
-import useIsMobile from "../../hooks/useIsMobile";
 import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
 import {
   ChevronRight,
@@ -36,15 +36,28 @@ import {
   MoneySectionNav,
   MoneySummaryGrid,
 } from "../../components/admin/MoneyLayout";
+import { swipeHold } from "../../components/admin/PageSwipe";
 import LedgerInboxTab from "./tax/LedgerInboxTab";
 import TaxIncome from "./tax/TaxIncome";
 import SharedBillsPanel from "./tax/SharedBillsPanel";
+import { BarRows, Exhibit } from "../../components/dashboard/exhibits";
+import { bankCoverageHeadline } from "../../lib/moneyHeadlines";
 import ChartsTab from "../../components/dashboard/ChartsTab";
 import { taxSlides } from "./tax-slides";
 import ReturnTab from "./tax/ReturnTab";
 import SalesTaxTab from "./tax/SalesTaxTab";
 import Form1099Tab from "./tax/Form1099Tab";
+import { EditEquipment, EditExpense, EditTrip } from "./tax/TaxRecordDialogs";
+import AssetForm from "./tax/AssetForm";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
+import KeptRows from "../../components/admin/KeptRows";
+import KeptRoom from "../../components/KeptRoom";
+import useKeptRead from "../../hooks/useKeptRead";
+import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
+import { midSentence, requestReason } from "../../lib/requestReason";
+
+const ANY_WIDTH = { anyWidth: true };
+
 function useTaxRead(path, setData, field) {
   const [attempt, setAttempt] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -74,6 +87,15 @@ function useTaxRead(path, setData, field) {
     retry,
   };
 }
+// A tab's rows, kept for the next time it opens (contract rule 28). `field` names the list in the answer.
+const NO_ROWS = [];
+function useTaxRows(path, field) {
+  const read = useKeptRead(`tax:${path}`, () => adminFetch(path).then((data) => data[field] || NO_ROWS), ANY_WIDTH);
+  return { ...read, rows: read.value || NO_ROWS };
+}
+const TaxRows = (props) => (
+  <KeptRows {...props} failed={(error, retry) => <TaxReadFeedback read={{ error, retry }} label={props.what} />} />
+);
 function TaxReadFeedback({ read, label }) {
   return (
     <div className="min-h-60 py-6">
@@ -108,65 +130,10 @@ function adminFetch(path, options = {}) {
       } catch {
         /* non-JSON error body */
       }
-      throw new Error(detail || `HTTP ${r.status}`);
+      throw Object.assign(new Error(requestReason(detail, r.status, options.method)), { status: r.status });
     }
     return r.json();
   });
-}
-function StatCard({ label, value, color, sub, onClick, pressed }) {
-  const isMobile = useIsMobile(640);
-  const Control = onClick ? Button : Card;
-  return (
-    <Control
-      aria-pressed={onClick ? !!pressed : undefined}
-      className="!block !h-auto text-left whitespace-normal"
-      onClick={onClick}
-      style={{
-        padding: isMobile ? "12px 10px" : "16px 20px",
-        flex: isMobile ? "1 1 calc(50% - 6px)" : "1 1 0",
-        minWidth: isMobile ? 0 : 140,
-        cursor: onClick ? "pointer" : "default",
-        transition: "border-color 0.15s",
-      }}
-      onMouseEnter={(e) => {
-        if (onClick) e.currentTarget.style.borderColor = color || "var(--text-primary)";
-      }}
-      onMouseLeave={(e) => {
-        e.currentTarget.style.borderColor = "var(--border-default)";
-      }}
-    >
-      {" "}
-      <div
-        style={{
-          color: "var(--text-secondary)",
-          fontSize: 14,
-          marginBottom: 6,
-        }}
-      >
-        {label}
-      </div>{" "}
-      <div className="u-nums"
-        style={{
-          fontSize: 22,
-          fontWeight: 500,
-          color: color || "var(--text-primary)",
-        }}
-      >
-        {value}
-      </div>
-      {sub && (
-        <div
-          style={{
-            fontSize: 14,
-            color: "var(--text-secondary)",
-            marginTop: 4,
-          }}
-        >
-          {sub}
-        </div>
-      )}
-    </Control>
-  );
 }
 // Date-only values (filing due dates, expense/purchase dates) arrive as
 // UTC-midnight strings — bare toLocaleDateString rendered them one day early
@@ -192,23 +159,32 @@ const daysUntil = (due) => {
       86400000,
   );
 };
+// One list row: a name with its plain facts under it, and one figure or control in the same place on every row.
+function ListRow({ label, facts = [], right, children }) {
+  const shown = facts.filter(Boolean);
+  return (
+    <div className="money-row">
+      <div className="money-row-main">
+        <div className="money-row-label">{label}</div>
+        {shown.length > 0 && (
+          <div className="money-subline u-nums flex flex-wrap gap-x-3">
+            {shown.map((fact, i) => <span key={i}>{fact}</span>)}
+          </div>
+        )}
+        {children}
+      </div>
+      {right}
+    </div>
+  );
+}
+const RowValue = ({ children }) => <strong className="money-row-value u-nums">{children}</strong>;
+// A total worth a place at the top: a real zero is left out, a missing number (null) still shows as a dash.
+const worthShowing = (n) => n == null || Number(n) !== 0;
 const dayCount = (n) => `${n} day${n === 1 ? "" : "s"}`;
 const PRIORITY_COLORS = {
   high: "var(--waves-ring-alert)",
   medium: "var(--text-secondary)",
   low: "var(--text-primary)",
-};
-const STATUS_COLORS = {
-  upcoming: "var(--text-primary)",
-  prepared: "var(--text-secondary)",
-  filed: "var(--text-primary)",
-  paid: "var(--text-primary)",
-  late: "var(--waves-ring-alert)",
-  skipped: "var(--text-secondary)",
-  new: "var(--text-primary)",
-  reviewed: "var(--text-secondary)",
-  acted_on: "var(--text-primary)",
-  dismissed: "var(--text-secondary)",
 };
 const FILING_STATUS_OPTIONS = ["upcoming", "prepared", "filed", "paid", "late", "skipped"];
 // The words of the Add equipment form's Method picker, for the badge on each row.
@@ -350,190 +326,29 @@ function tabFromAddress() {
 // TAX RATES TAB
 // ═══════════════════════════════════════════════════════════════
 export function TaxRatesTab() {
-  const isMobile = useIsMobile(640);
-  const [rates, setRates] = useState([]);
-  const read = useTaxRead("/admin/tax/rates", setRates, "rates");
-  if (read.loading || read.error)
-    return <TaxReadFeedback read={read} label="tax rates" />;
+  const read = useTaxRows("/admin/tax/rates", "rates");
+  const rates = read.rows;
+  const list = (status, title, row) => {
+    const shown = rates.filter((r) => r.status === status);
+    return shown.length > 0 && (
+      <MoneySectionCard title={title}>
+        {shown.map((r) => <ListRow key={r.id} {...row(r)} right={<RowValue>{fmtPct(r.combinedRate)}</RowValue>} />)}
+      </MoneySectionCard>
+    );
+  };
   return (
-    <div>
-      {rates.length === 0 && (
-        <Card className="p-6 text-zinc-500">No tax rates are available.</Card>
-      )}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: isMobile
-            ? "1fr"
-            : "repeat(auto-fill, minmax(260px, 1fr))",
-          gap: 10,
-        }}
-      >
-        {rates
-          .filter((r) => r.status === "current")
-          .map((r) => (
-            <Card
-              key={r.id}
-              style={{
-                padding: "14px 16px",
-              }}
-            >
-              {" "}
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  marginBottom: 8,
-                }}
-              >
-                {" "}
-                <span
-                  style={{
-                    fontSize: 15,
-                    fontWeight: 500,
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  {r.county} County
-                </span>{" "}
-                <span className="u-nums"
-                  style={{
-                    fontSize: 18,
-                    fontWeight: 500,
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  {fmtPct(r.combinedRate)}
-                </span>{" "}
-              </div>{" "}
-              <div
-                style={{
-                  fontSize: 14,
-                  color: "var(--text-secondary)",
-                  marginBottom: 4,
-                }}
-              >
-                State {fmtPct(r.stateRate)}, county {fmtPct(r.countySurtax)}
-              </div>{" "}
-              <div
-                style={{
-                  fontSize: 14,
-                  color: "var(--text-secondary)",
-                }}
-              >
-                {r.serviceZone}
-              </div>{" "}
-              <div
-                style={{
-                  fontSize: 14,
-                  color: "var(--text-secondary)",
-                  marginTop: 4,
-                }}
-              >
-                Since {fmtD(r.effectiveDate)}
-              </div>
-              {r.notes && !/^FL state/.test(r.notes) && (
-                <div
-                  style={{
-                    fontSize: 14,
-                    color: "var(--text-secondary)",
-                    marginTop: 4,
-                  }}
-                >
-                  {r.notes}
-                </div>
-              )}
-            </Card>
-          ))}
-      </div>
-      {rates.filter((r) => r.status === "staged").length > 0 && (
-        <div
-          style={{
-            marginTop: 20,
-          }}
-        >
-          {" "}
-          <div
-            style={{
-              fontSize: 14,
-              color: "var(--text-secondary)",
-              marginBottom: 8,
-            }}
-          >
-            Staged rates (not yet in effect)
-          </div>
-          {rates
-            .filter((r) => r.status === "staged")
-            .map((r) => (
-              <Card
-                key={r.id}
-                style={{
-                  display: "flex",
-                  gap: 12,
-                  padding: "6px 12px",
-                  fontSize: 14,
-                  color: "var(--text-secondary)",
-                  marginBottom: 3,
-                }}
-              >
-                {" "}
-                <span>{r.county}</span>
-                <span className="u-nums" style={{}}>
-                  {fmtPct(r.combinedRate)}
-                </span>{" "}
-                <span>Effective {fmtD(r.effectiveDate)}</span>{" "}
-              </Card>
-            ))}
-        </div>
-      )}
-      {rates.filter((r) => r.status === "superseded").length > 0 && (
-        <div
-          style={{
-            marginTop: 20,
-          }}
-        >
-          {" "}
-          <div
-            style={{
-              fontSize: 14,
-              color: "var(--text-secondary)",
-              marginBottom: 8,
-            }}
-          >
-            Historical rates
-          </div>
-          {rates
-            .filter((r) => r.status === "superseded")
-            .map((r) => (
-              <Card
-                key={r.id}
-                style={{
-                  display: "flex",
-                  gap: 12,
-                  padding: "6px 12px",
-                  fontSize: 14,
-                  color: "var(--text-secondary)",
-                  marginBottom: 3,
-                  opacity: 0.6,
-                }}
-              >
-                {" "}
-                <span>{r.county}</span>
-                <span className="u-nums"
-                  style={{
-                  }}
-                >
-                  {fmtPct(r.combinedRate)}
-                </span>{" "}
-                <span>
-                  {fmtD(r.effectiveDate)} to {fmtD(r.expiryDate)}
-                </span>{" "}
-              </Card>
-            ))}
-        </div>
-      )}
-    </div>
+    <TaxRows read={read} what="tax rates">
+      {list("current", "Sales tax rates", (r) => ({
+        label: `${r.county} County`,
+        facts: [
+          `State ${fmtPct(r.stateRate)}, county ${fmtPct(r.countySurtax)}`,
+          `Since ${fmtD(r.effectiveDate)}`,
+          r.notes && !/^FL state/.test(r.notes) && r.notes,
+        ],
+      }))}
+      {list("staged", "Coming rates", (r) => ({ label: r.county, facts: [`From ${fmtD(r.effectiveDate)}`] }))}
+      {list("superseded", "Past rates", (r) => ({ label: r.county, facts: [`${fmtD(r.effectiveDate)} to ${fmtD(r.expiryDate)}`] }))}
+    </TaxRows>
   );
 }
 
@@ -545,12 +360,8 @@ function ServiceTaxabilityTab() {
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
-  const [services, setServices] = useState([]);
-  const read = useTaxRead(
-    "/admin/tax/service-taxability",
-    setServices,
-    "services",
-  );
+  const read = useTaxRows("/admin/tax/service-taxability", "services");
+  const services = read.rows;
   const [toggling, setToggling] = useState(null);
   const toggleTaxable = async (s) => {
     if (actionRef.current) return;
@@ -572,7 +383,7 @@ function ServiceTaxabilityTab() {
             isTaxable: !s.isTaxable,
           }),
         });
-        setServices((prev) =>
+        read.change((prev) =>
           prev.map((svc) =>
             svc.id === s.id
               ? {
@@ -591,8 +402,6 @@ function ServiceTaxabilityTab() {
       setPendingAction("");
     }
   };
-  if (read.loading || read.error)
-    return <TaxReadFeedback read={read} label="service taxability" />;
   return (
     <div>
       {dialog}
@@ -601,54 +410,31 @@ function ServiceTaxabilityTab() {
           {actionError}
         </ActionFeedback>
       )}{" "}
-      {services.length === 0 && (
-        <Card className="p-6 text-zinc-500">
-          No service taxability records are available.
-        </Card>
-      )}
-      {services.map((s) => (
-        <Button
-          key={s.id}
-          onClick={() => toggleTaxable(s)}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "4px 12px",
-            padding: "10px 14px",
-            marginBottom: 4,
-            cursor: "pointer",
-            opacity: toggling === s.id ? 0.5 : 1,
-          }}
-          aria-pressed={!!s.isTaxable}
-          className="ui-tags-plain !bg-[var(--surface-primary)] !flex flex-wrap !h-auto w-full !justify-start text-left whitespace-normal"
-          type="button"
-          disabled={!!pendingAction}
-        >
-          <div className="flex-1 max-sm:basis-full">
-            <span
-              style={{
-                fontSize: 14,
-                fontWeight: 500,
-                color: "var(--text-primary)",
-              }}
-            >
-              {s.serviceLabel}
-            </span>{" "}
-          </div>{" "}
-          <Badge tone="neutral">{s.isTaxable ? "Taxable" : "Exempt"}</Badge>
-          {s.taxCategory && <Badge tone="neutral">{humanize(s.taxCategory)}</Badge>}
-          {s.flStatuteRef && (
-            <span
-              style={{
-                fontSize: 14,
-                color: "var(--text-secondary)",
-              }}
-            >
-              {s.flStatuteRef}
-            </span>
-          )}
-        </Button>
-      ))}
+      <TaxRows read={read} what="service taxability">
+      {[["Taxable", true], ["Exempt", false]].map(([title, taxable]) => {
+        const group = services.filter((s) => !!s.isTaxable === taxable);
+        if (!group.length) return null;
+        // The group's usual statute is said once, beside its title; a row names only a different one.
+        const uses = (ref) => group.filter((s) => (s.flStatuteRef || "") === ref).length;
+        const usual = group.map((s) => s.flStatuteRef || "").reduce((best, ref) => (uses(ref) > uses(best) ? ref : best));
+        return (
+          <MoneySectionCard key={title} title={title} right={usual || undefined}>
+            {group.map((s) => (
+              <ListRow
+                key={s.id}
+                label={s.serviceLabel}
+                facts={[(s.flStatuteRef || "") !== usual && (s.flStatuteRef || "No statute")]}
+                right={(
+                  <Button type="button" variant="row" aria-label={`Change ${s.serviceLabel}`} onClick={() => toggleTaxable(s)} disabled={!!pendingAction} loading={toggling === s.id}>
+                    Change
+                  </Button>
+                )}
+              />
+            ))}
+          </MoneySectionCard>
+        );
+      })}
+      </TaxRows>
     </div>
   );
 }
@@ -711,9 +497,8 @@ export function EquipmentTab() {
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
-  const [equipment, setEquipment] = useState([]);
-  const read = useTaxRead("/admin/tax/equipment", setEquipment, "equipment");
-  const reload = read.retry;
+  const read = useTaxRows("/admin/tax/equipment", "equipment");
+  const { rows: equipment, reread: reload } = read;
   const [showAdd, setShowAdd] = useState(false);
   const [draft, setForm] = useState(blankEquipment);
   const form = startsToday(draft, "purchaseDate");
@@ -774,8 +559,7 @@ export function EquipmentTab() {
         });
         setShowAdd(false);
         setForm(blankEquipment());
-        const d = await adminFetch("/admin/tax/equipment");
-        setEquipment(d.equipment || []);
+        await reload();
       } catch (e) {
         setActionError("Failed: " + e.message);
       }
@@ -793,8 +577,6 @@ export function EquipmentTab() {
   const totalDepr = equipment
     .filter((e) => e.active)
     .reduce((s, e) => s + e.accumulatedDepreciation, 0);
-  if (read.loading || read.error)
-    return <TaxReadFeedback read={read} label="equipment" />;
   return (
     <div>
       {vehicle && (
@@ -807,376 +589,62 @@ export function EquipmentTab() {
           type="button"
           variant="primary"
           className="min-w-11"
-          disabled={!!pendingAction}
+          aria-label="Add equipment" disabled={!!pendingAction}
         >
-          + Add equipment
+          + Equipment
         </MobileCreateAction>
       </div>
-      {/* Summary */}
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: 10,
-          marginBottom: 14,
-        }}
-      >
-        {" "}
-        <StatCard label="Total cost" value={fmtM(totalCost)} />{" "}
-        <StatCard
-          label="Book value"
-          value={fmtM(totalBookVal)}
-          color={"var(--text-primary)"}
-        />{" "}
-        <StatCard
-          label="Depreciated"
-          value={fmtM(totalDepr)}
-          color={"var(--text-secondary)"}
-        />{" "}
-      </div>
       {showAdd && (
-        <MobileInlineFormReveal><div
-          style={{
-            background: "var(--surface-hover)",
-            border: "1px solid var(--border-strong)",
-            borderRadius: 10,
-            padding: 14,
-            marginBottom: 12,
-            display: "flex",
-            gap: 8,
-            flexWrap: "wrap",
-            alignItems: "end",
-          }}
-        >
-          {" "}
-          <div>
-            <Field label="Name *" className="min-w-0">
-              <Input
-                value={form.name}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    name: e.target.value,
-                  }))
-                }
-                style={{
-                  width: 180,
-                }}
-                disabled={!!pendingAction}
-              />
-            </Field>
-          </div>{" "}
-          <div>
-            <Field label="Make and model" className="min-w-0">
-              <Input
-                value={form.makeModel}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    makeModel: e.target.value,
-                  }))
-                }
-                style={{
-                  width: 150,
-                }}
-                disabled={!!pendingAction}
-              />
-            </Field>
-          </div>{" "}
-          <div>
-            {" "}
-            <Field label="Category" className="min-w-0">
-              <Select
-                value={form.assetCategory}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    assetCategory: e.target.value,
-                    // Vehicles are 5-year MACRS property — default the life so a
-                    // vehicle isn't silently created on the 7-year table.
-                    usefulLifeYears:
-                      e.target.value === "vehicle" ? "5" : f.usefulLifeYears,
-                  }))
-                }
-                style={{
-                  minWidth: 100,
-                }}
-                disabled={!!pendingAction}
-              >
-                {" "}
-                <option value="vehicle">Vehicle</option>
-                <option value="equipment">Equipment</option>
-                <option value="tool">Tool</option>
-                <option value="technology">Technology</option>{" "}
-              </Select>
-            </Field>
-          </div>{" "}
-          <div>
-            <Field label="Purchase date *" className="min-w-0">
-              <Input
-                type="date"
-                value={form.purchaseDate}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    purchaseDate: e.target.value,
-                  }))
-                }
-                style={{
-                  width: 150,
-                }}
-                disabled={!!pendingAction}
-              />
-            </Field>
-          </div>{" "}
-          <div>
-            <Field label="Cost *" className="min-w-0">
-              <Input
-                type="number"
-                step="0.01"
-                value={form.purchaseCost}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    purchaseCost: e.target.value,
-                  }))
-                }
-                style={{
-                  width: 90,
-                }}
-                disabled={!!pendingAction}
-              />
-            </Field>
-          </div>{" "}
-          <div>
-            {" "}
-            <Field label="Method" className="min-w-0">
-              <Select
-                value={form.depreciationMethod}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    depreciationMethod: e.target.value,
-                  }))
-                }
-                style={{
-                  minWidth: 110,
-                }}
-                disabled={!!pendingAction}
-              >
-                {" "}
-                <option value="section_179">Section 179</option>
-                <option value="MACRS">MACRS</option>
-                <option value="SL">Straight line</option>
-                <option value="bonus_100">100% bonus</option>{" "}
-              </Select>
-            </Field>
-          </div>{" "}
-          {(form.depreciationMethod === "MACRS" ||
-            form.assetCategory === "vehicle") && (
-            <div>
-              {" "}
-              <Field label="Recovery life" className="min-w-0">
-                <Select
-                  value={form.usefulLifeYears}
-                  onChange={(e) =>
-                    setForm((f) => ({
-                      ...f,
-                      usefulLifeYears: e.target.value,
-                    }))
-                  }
-                  style={{
-                    minWidth: 90,
-                  }}
+        <MobileInlineFormReveal>
+          <AssetForm form={form} set={(patch) => setForm((f) => ({ ...f, ...patch }))} busy={!!pendingAction}>
+            {/* beside Save: the top of the tab is off the phone screen from here */}
+            {actionError && <ActionFeedback error className="whitespace-pre-wrap">{actionError}</ActionFeedback>}
+            <div className="flex gap-2">
+              <Button onClick={handleAdd} type="button" variant="primary" className="min-w-11" disabled={!!pendingAction} loading={pendingAction === "handleAdd"}>Save</Button>
+              <Button onClick={() => setShowAdd(false)} type="button" variant="ghost" className="min-w-11" disabled={!!pendingAction}>Cancel</Button>
+            </div>
+          </AssetForm>
+        </MobileInlineFormReveal>
+      )}
+      <TaxRows read={read} what="equipment">
+      {equipment.some((e) => e.active) && (
+        <MoneySummaryGrid items={[
+          { label: "Paid", value: fmtM(totalCost) },
+          { label: "Written off", value: fmtM(totalDepr) },
+          { label: "Not written off", value: fmtM(totalBookVal) },
+        ]} />
+      )}
+      {equipment.some((e) => e.active) && (
+        <MoneySectionCard title="Not written off">
+          {equipment.filter((e) => e.active).map((e) => (
+            <ListRow
+              key={e.id}
+              label={e.name}
+              facts={[
+                e.makeModel && !String(e.name).includes(e.makeModel) && e.makeModel,
+                `${fmtM(e.purchaseCost)} on ${fmtD(e.purchaseDate)}`,
+                DEPRECIATION_METHOD_LABELS[e.depreciationMethod] || e.depreciationMethod,
+                e.assetCategory === "vehicle" && e.businessUseConfirmed && e.luxuryAutoExempt
+                  && `${e.businessUsePct}% business · §280F-exempt`,
+              ]}
+              right={<div className="text-right"><RowValue>{fmtM(e.currentBookValue)}</RowValue><div><EditEquipment item={e} disabled={!!pendingAction} onSaved={reload} /></div></div>}
+            >
+              {e.assetCategory === "vehicle" && !(e.businessUseConfirmed && e.luxuryAutoExempt) && (
+                <Button
+                  onClick={() => setVehicle(e)}
+                  title="Depreciation won't compute until business use and §280F exemption are confirmed"
+                  type="button"
+                  className="mt-2 min-w-11"
                   disabled={!!pendingAction}
                 >
-                  {" "}
-                  <option value="3">3-year</option>
-                  <option value="5">5-year</option>
-                  <option value="7">7-year</option>{" "}
-                </Select>
-              </Field>
-            </div>
-          )}{" "}
-          {form.assetCategory === "vehicle" && (
-            <div>
-              {" "}
-              <Field label="Business use %" className="min-w-0">
-                <Input
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={form.businessUsePct}
-                  onChange={(e) =>
-                    setForm((f) => ({
-                      ...f,
-                      businessUsePct: e.target.value,
-                    }))
-                  }
-                  style={{
-                    width: 90,
-                  }}
-                  disabled={!!pendingAction}
-                />
-              </Field>
-            </div>
-          )}{" "}
-          {form.assetCategory === "vehicle" && (
-            <label
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
-                fontSize: 14,
-                color: "var(--text-secondary)",
-              }}
-              className="ui-choice-label"
-            >
-              <Checkbox
-                type="checkbox"
-                checked={form.luxuryAutoExempt}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    luxuryAutoExempt: e.target.checked,
-                  }))
-                }
-                disabled={!!pendingAction}
-              />
-              §280F-exempt (heavy, &gt;6,000 lb)
-            </label>
-          )}{" "}
-          {/* beside Save: the top of the tab is off the phone screen from here */}
-          {actionError && <ActionFeedback error className="w-full whitespace-pre-wrap">{actionError}</ActionFeedback>}
-          <Button
-            onClick={handleAdd}
-            type="button"
-            variant="primary"
-            className="min-w-11"
-            disabled={!!pendingAction}
-            loading={pendingAction === "handleAdd"}
-          >
-            Save
-          </Button>{" "}
-          <Button
-            onClick={() => setShowAdd(false)}
-            type="button"
-            variant="ghost"
-            className="min-w-11"
-            disabled={!!pendingAction}
-          >
-            Cancel
-          </Button>{" "}
-        </div></MobileInlineFormReveal>
+                  Confirm for depreciation
+                </Button>
+              )}
+            </ListRow>
+          ))}
+        </MoneySectionCard>
       )}
-      {!equipment.some((e) => e.active) && (
-        <Card className="p-6 text-zinc-500">
-          No equipment recorded. Use Add equipment to record an asset.
-        </Card>
-      )}
-      {equipment
-        .filter((e) => e.active)
-        .map((e) => (
-          <Card
-            key={e.id}
-            style={{
-              padding: "12px 14px",
-              marginBottom: 4,
-            }}
-          >
-            {" "}
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                alignItems: "center",
-                gap: 10,
-                marginBottom: 6,
-              }}
-            >
-              {" "}
-              <span
-                style={{
-                  fontSize: 14,
-                  fontWeight: 500,
-                  color: "var(--text-primary)",
-                  flex: 1,
-                }}
-              >
-                {e.name}
-              </span>{" "}
-              <Badge tone="neutral">{humanize(e.assetCategory)}</Badge>{" "}
-              <Badge tone="neutral">{DEPRECIATION_METHOD_LABELS[e.depreciationMethod] || e.depreciationMethod}</Badge>{" "}
-              {e.assetCategory === "vehicle" &&
-                !(e.businessUseConfirmed && e.luxuryAutoExempt) && (
-                  <Button
-                    onClick={() => setVehicle(e)}
-                    title="Depreciation won't compute until business use and §280F exemption are confirmed"
-                    type="button"
-                    className="min-w-11"
-                    disabled={!!pendingAction}
-                  >
-                    Confirm for depreciation
-                  </Button>
-                )}{" "}
-              {e.assetCategory === "vehicle" &&
-                e.businessUseConfirmed &&
-                e.luxuryAutoExempt && (
-                  <span
-                    style={{
-                      fontSize: 14,
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    {e.businessUsePct}% business · §280F-exempt
-                  </span>
-                )}{" "}
-            </div>{" "}
-            <div
-              style={{
-                display: "flex",
-                gap: 16,
-                fontSize: 14,
-                color: "var(--text-secondary)",
-                flexWrap: "wrap",
-              }}
-            >
-              {e.makeModel && !String(e.name).includes(e.makeModel) && <span>{e.makeModel}</span>}
-              <span>
-                Cost:{" "}
-                <span className="u-nums"
-                  style={{
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  {fmtM(e.purchaseCost)}
-                </span>
-              </span>{" "}
-              <span>
-                Book:{" "}
-                <span className="u-nums"
-                  style={{
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  {fmtM(e.currentBookValue)}
-                </span>
-              </span>{" "}
-              <span>
-                Depr:{" "}
-                <span className="u-nums"
-                  style={{
-                    color: "var(--text-secondary)",
-                  }}
-                >
-                  {fmtM(e.accumulatedDepreciation)}
-                </span>
-              </span>
-              {e.irsClass && <span>IRS: {e.irsClass}</span>}
-              <span>Purchased: {fmtD(e.purchaseDate)}</span>{" "}
-            </div>{" "}
-          </Card>
-        ))}
+      </TaxRows>
     </div>
   );
 }
@@ -1203,65 +671,54 @@ function ExpenseListFooter({ shown, total, loading, error, onMore }) {
 }
 
 // The Expenses tab's reads: the year's first page with its summary, then more pages of the same year.
+const NO_EXPENSES = { expenses: [], expenseTotal: 0, categories: [], summary: [] };
+async function readExpenses(year) {
+  const [exp, cats] = await Promise.all([
+    adminFetch(`/admin/tax/expenses?year=${year}`),
+    adminFetch("/admin/tax/expense-categories"),
+  ]);
+  const expenses = exp.expenses || [];
+  return { expenses, expenseTotal: exp.total ?? expenses.length, categories: cats.categories || [], summary: exp.summary || [] };
+}
 function useExpenseReads(yearFilter) {
+  const read = useKeptRead(`tax:expenses:${yearFilter}`, () => readExpenses(yearFilter), ANY_WIDTH);
+  const { change, reread } = read;
+  const { expenses, expenseTotal, categories, summary } = read.value || NO_EXPENSES;
   const readSeq = useRef(0);
-  const pageRef = useRef(1);
-  const [readLoading, setReadLoading] = useState(true);
-  const [readError, setReadError] = useState("");
-  const [expenses, setExpenses] = useState([]);
-  const [expenseTotal, setExpenseTotal] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState("");
-  const [categories, setCategories] = useState([]);
-  const [summary, setSummary] = useState([]);
-  const load = useCallback(async () => {
-    const seq = ++readSeq.current;
-    setReadLoading(true);
-    setReadError("");
-    setMoreError("");
+  // A year change or a reload starts over at the first page, so a late page never lands on it.
+  const startOver = useCallback(() => {
+    readSeq.current += 1;
     setLoadingMore(false);
-    try {
-      const [exp, cats] = await Promise.all([
-        adminFetch(`/admin/tax/expenses?year=${yearFilter}`),
-        adminFetch("/admin/tax/expense-categories"),
-      ]);
-      if (seq !== readSeq.current) return;
-      setExpenses(exp.expenses || []);
-      setExpenseTotal(exp.total ?? (exp.expenses || []).length);
-      pageRef.current = 1;
-      setSummary(exp.summary || []);
-      setCategories(cats.categories || []);
-    } catch (error) {
-      if (seq === readSeq.current) setReadError(error.message);
-    } finally {
-      if (seq === readSeq.current) setReadLoading(false);
-    }
-  }, [yearFilter]);
-  // The next page of the same year. A year change or a reload bumps readSeq, so a late page never lands on it.
+    setMoreError("");
+  }, []);
+  useEffect(() => startOver, [yearFilter, startOver]);
+  const load = useCallback(() => { startOver(); return reread(); }, [startOver, reread]);
+  // The next page of the same year.
   const loadMore = async () => {
     const seq = readSeq.current;
     setLoadingMore(true);
     setMoreError("");
     try {
-      const page = pageRef.current + 1;
+      const page = Math.ceil(expenses.length / EXPENSE_PAGE) + 1;
       const next = await adminFetch(`/admin/tax/expenses?year=${yearFilter}&page=${page}&limit=${EXPENSE_PAGE}`);
       if (seq !== readSeq.current) return;
-      pageRef.current = page;
-      setExpenses((shown) => {
-        const seen = new Set(shown.map((e) => e.id));
-        return [...shown, ...(next.expenses || []).filter((e) => !seen.has(e.id))];
+      change((now) => {
+        const seen = new Set(now.expenses.map((e) => e.id));
+        return {
+          ...now,
+          expenses: [...now.expenses, ...(next.expenses || []).filter((e) => !seen.has(e.id))],
+          expenseTotal: next.total ?? now.expenseTotal,
+        };
       });
-      setExpenseTotal(next.total ?? expenseTotal);
     } catch (error) {
       if (seq === readSeq.current) setMoreError(`Could not load more expenses: ${error.message}`);
     } finally {
       if (seq === readSeq.current) setLoadingMore(false);
     }
   };
-  useEffect(() => {
-    load();
-  }, [load]);
-  return { readLoading, readError, expenses, expenseTotal, categories, summary, load, loadMore, loadingMore, moreError };
+  return { read, expenses, expenseTotal, categories, summary, load, loadMore, loadingMore, moreError };
 }
 
 const blankExpense = () => ({
@@ -1285,7 +742,7 @@ export function ExpensesTab() {
     String(new Date().getFullYear()),
   );
   const {
-    readLoading, readError, expenses, expenseTotal, categories, summary, load, loadMore, loadingMore, moreError,
+    read, expenses, expenseTotal, categories, summary, load, loadMore, loadingMore, moreError,
   } = useExpenseReads(yearFilter);
   const [categorizing, setCategorizing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -1304,7 +761,7 @@ export function ExpensesTab() {
     try {
       if (
         !(await ask(
-          `AI-categorize up to 20 of the ${uncategorizedCount} uncategorized ${yearFilter} expenses into Schedule C categories? Each pick is recorded and reviewable — run again to continue through the backlog.`,
+          `AI-categorize up to 20 of the ${uncategorizedCount} uncategorized ${yearFilter} expenses into Schedule C categories? Each pick is recorded and reviewable. Run again to continue through the backlog.`,
           { confirmLabel: "Categorize" },
         ))
       ) {
@@ -1320,7 +777,7 @@ export function ExpensesTab() {
           }),
         });
         await inform(
-          `Categorized ${r.applied} of ${r.processed} — ${r.remaining} uncategorized remaining${r.remaining > 0 ? " (run again to continue)" : ""}`,
+          `Categorized ${r.applied} of ${r.processed}, ${r.remaining} uncategorized remaining${r.remaining > 0 ? " (run again to continue)" : ""}`,
         );
         load();
       } catch (e) {
@@ -1365,10 +822,6 @@ export function ExpensesTab() {
   };
   const totalExpenses = summary.reduce((s, c) => s + c.total, 0);
   const totalDeductible = summary.reduce((s, c) => s + c.deductible, 0);
-  if (readLoading || readError)
-    return (
-      <TaxReadFeedback read={{ loading: readLoading, error: readError, retry: load }} label="expenses" />
-    );
   return (
     <div>
       {dialog}
@@ -1418,7 +871,7 @@ export function ExpensesTab() {
         {uncategorizedCount > 0 && (
           <Button
             onClick={runAutoCategorize}
-            disabled={!!pendingAction || categorizing}
+            disabled={!!pendingAction || categorizing || !read.fresh}
             type="button"
             loading={categorizing}
             className="min-w-11"
@@ -1426,37 +879,16 @@ export function ExpensesTab() {
             {`AI-categorize (${uncategorizedCount} uncategorized)`}
           </Button>
         )}{" "}
-        <MobileCreateAction
+        <MobileCreateAction aria-label="Add expense"
           onClick={() => setShowAdd(!showAdd)}
           type="button"
           variant="primary"
           className="min-w-11"
           disabled={!!pendingAction}
         >
-          + Add expense
+          + Expense
         </MobileCreateAction>{" "}
       </div>{" "}
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: 10,
-          marginBottom: 14,
-        }}
-      >
-        {" "}
-        <StatCard label="Total expenses" value={fmtM(totalExpenses)} />{" "}
-        <StatCard
-          label="Tax deductible"
-          value={fmtM(totalDeductible)}
-          color={"var(--text-primary)"}
-        />{" "}
-        <StatCard
-          label="Records"
-          value={expenseTotal.toLocaleString()}
-          color={"var(--text-primary)"}
-        />{" "}
-      </div>
       {showAdd && (
         <MobileInlineFormReveal><div
           style={{
@@ -1592,131 +1024,39 @@ export function ExpensesTab() {
           </Button>{" "}
         </div></MobileInlineFormReveal>
       )}
-      {/* Category summary */}
-      {summary.length > 0 && (
-        <div
-          style={{
-            marginBottom: 16,
-          }}
-        >
-          {" "}
-          <div
-            style={{
-              fontSize: 14,
-              color: "var(--text-secondary)",
-              marginBottom: 8,
-            }}
-          >
-            By Schedule C category
-          </div>
+      <TaxRows read={read} what="expenses">
+      {expenseTotal > 0 && (
+        <MoneySummaryGrid items={[
+          { label: "Expenses", value: fmtM(totalExpenses) },
+          { label: "Deductible", value: fmtM(totalDeductible) },
+        ]} />
+      )}
+      {expenses.length > 0 && (
+        <>
+        <MoneySectionCard title="Schedule C categories">
           {summary.map((c, i) => (
-            <Card
+            <ListRow
               key={i}
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                alignItems: "center",
-                gap: "2px 10px",
-                padding: "6px 12px",
-                marginBottom: 3,
-              }}
-            >
-              {" "}
-              <span
-                style={{
-                  fontSize: 14,
-                  color: "var(--text-primary)",
-                  fontWeight: 500,
-                  flex: "1 1 160px",
-                }}
-              >
-                {c.category || "Uncategorized"}
-              </span>{" "}
-              <span className="u-nums"
-                style={{
-                  fontSize: 14,
-                  color: "var(--text-primary)",
-                }}
-              >
-                {fmtM(c.total)}
-              </span>{" "}
-              <span className="u-nums"
-                style={{
-                  fontSize: 14,
-                  color: "var(--text-primary)",
-                }}
-              >
-                {fmtM(c.deductible)} deductible
-              </span>{" "}
-              <span
-                style={{
-                  fontSize: 14,
-                  color: "var(--text-secondary)",
-                }}
-              >
-                {c.count === 1 ? "1 item" : `${c.count} items`}
-              </span>{" "}
-            </Card>
+              label={c.category || "Uncategorized"}
+              facts={[Number(c.deductible) !== Number(c.total) && `${fmtM(c.deductible)} deductible`]}
+              right={<RowValue>{fmtM(c.total)}</RowValue>}
+            />
           ))}
-        </div>
+        </MoneySectionCard>
+        <MoneySectionCard title={yearFilter}>
+          {expenses.map((e) => (
+            <ListRow
+              key={e.id}
+              label={<PayeeName of={e.vendorName || e.description}>{e.description}</PayeeName>}
+              facts={[...new Set([fmtD(e.expenseDate), e.vendorName, e.categoryName])].filter((fact) => fact !== e.description)}
+              right={<div className="text-right"><RowValue>{fmtM(e.amount)}</RowValue><div><EditExpense expense={e} categories={categories} disabled={!!pendingAction || !read.fresh} onSaved={load} /></div></div>}
+            />
+          ))}
+        </MoneySectionCard>
+        </>
       )}
-      {/* Expense list */}
-      {expenses.map((e) => (
-        <Card
-          key={e.id}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 10,
-            padding: "8px 12px",
-            marginBottom: 3,
-          }}
-        >
-          {" "}
-          <span
-            style={{
-              fontSize: 14,
-              color: "var(--text-secondary)",
-              minWidth: 70,
-            }}
-          >
-            {fmtD(e.expenseDate)}
-          </span>{" "}
-          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "2px 10px", flex: 1, minWidth: 0 }}>
-            <span style={{ fontSize: 14, color: "var(--text-primary)", flex: "1 1 160px", minWidth: 0, overflowWrap: "anywhere" }}>
-              <PayeeName of={e.vendorName || e.description}>{e.description}</PayeeName>
-            </span>
-            {e.categoryName && <Badge tone="neutral">{e.categoryName}</Badge>}
-            {e.vendorName && e.vendorName !== e.description && (
-              <span style={{ fontSize: 14, color: "var(--text-secondary)", minWidth: 0, overflowWrap: "anywhere" }}>
-                {e.vendorName}
-              </span>
-            )}
-          </div>
-          <span className="u-nums"
-            style={{
-              fontSize: 14,
-              fontWeight: 500,
-              color: "var(--text-primary)",
-            }}
-          >
-            {fmtM(e.amount)}
-          </span>{" "}
-        </Card>
-      ))}
       <ExpenseListFooter shown={expenses.length} total={expenseTotal} loading={loadingMore} error={moreError} onMore={loadMore} />
-      {expenses.length === 0 && (
-        <div
-          style={{
-            padding: 30,
-            textAlign: "center",
-            color: "var(--text-secondary)",
-            fontSize: 14,
-          }}
-        >
-          No expenses recorded for {yearFilter}.
-        </div>
-      )}
+      </TaxRows>
     </div>
   );
 }
@@ -1728,14 +1068,46 @@ function isPayrollFiling(row) {
   return String(row?.sourceKey || "").startsWith("payroll:");
 }
 
+// How far off a due date is: red words once it has passed.
+function DueIn({ date }) {
+  const days = daysUntil(date);
+  if (days < 0) return <span className="text-alert-fg">{dayCount(-days)} overdue</span>;
+  return days === 0 ? "Due today" : `In ${dayCount(days)}`;
+}
+
+// "upcoming" is the stored word for any filing nobody has worked on yet, past its due date included.
+const filingStatusLabel = (status) => (status === "upcoming" ? "Open" : humanize(status));
+
+function OpenFilingRow({ filing: f, disabled, onStatus }) {
+  const statuses = isPayrollFiling(f) ? PAYROLL_FILING_STATUS_OPTIONS : FILING_STATUS_OPTIONS;
+  return (
+    <ListRow
+      label={f.title}
+      facts={[
+        `Due ${fmtD(f.dueDate)}`,
+        f.extendedDueDate && `Extended to ${fmtD(f.extendedDueDate)}`,
+        <DueIn date={f.dueDate} />,
+        f.bankSeenOn && `Seen in the bank on ${fmtD(f.bankSeenOn)}`,
+        f.amountDue && fmtM(f.amountDue),
+        f.notes,
+      ]}
+      right={(
+        <Select data-swipe-free aria-label="Filing status" className="!w-32 flex-none" value={f.status} onChange={(e) => onStatus(e.target.value)} disabled={disabled}>
+          {statuses.map((s) => <option key={s} value={s}>{filingStatusLabel(s)}</option>)}
+        </Select>
+      )}
+    />
+  );
+}
+
 export function FilingCalendarTab({ onSaved }) {
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
-  const [filings, setFilings] = useState([]);
+  const read = useTaxRows("/admin/tax/filings", "filings");
+  const filings = read.rows;
   const { ask, dialog, inform } = useAdminDialogs(filings);
-  const read = useTaxRead("/admin/tax/filings", setFilings, "filings");
-  const load = () => { read.retry(); onSaved?.(); };
+  const load = () => { read.reread(); onSaved?.(); };
   const handleStatusChange = async (id, status) => {
     if (actionRef.current) return;
     actionRef.current = true;
@@ -1763,7 +1135,7 @@ export function FilingCalendarTab({ onSaved }) {
           const amt = Number(entered);
           if (entered.trim() === "" || !Number.isFinite(amt) || amt < 0) {
             return inform(
-              "Enter a valid non-negative amount — a filing cannot be marked paid without one.",
+              "Enter a valid non-negative amount. A filing cannot be marked paid without one.",
             );
           }
           update.amountPaid = amt;
@@ -1780,7 +1152,7 @@ export function FilingCalendarTab({ onSaved }) {
           if (conf === null) return;
           if (payrollRow && conf.trim() === "") {
             return inform(
-              "Enter the confirmation number — a payroll filing cannot be marked done without one.",
+              "Enter the confirmation number. A payroll filing cannot be marked done without one.",
             );
           }
           if (conf.trim() !== "") update.confirmationNumber = conf.trim();
@@ -1799,13 +1171,10 @@ export function FilingCalendarTab({ onSaved }) {
     }
   };
   // Every filing that is not filed, paid, or skipped is still open, Late included (the
-  // server's dashboard and advisor read it the same way). "All caught up!"
-  // means no open filing at all.
+  // server's dashboard and advisor read it the same way).
   const isDone = (f) => f.status === "filed" || f.status === "paid" || f.status === "skipped";
   const upcoming = filings.filter((f) => !isDone(f));
   const completed = filings.filter(isDone);
-  if (read.loading || read.error)
-    return <TaxReadFeedback read={read} label="filings" />;
   return (
     <div>
       {dialog}
@@ -1814,241 +1183,34 @@ export function FilingCalendarTab({ onSaved }) {
           {actionError}
         </ActionFeedback>
       )}{" "}
-      {/* Upcoming */}
-      <div
-        style={{
-          fontSize: 14,
-          color: "var(--text-secondary)",
-          marginBottom: 8,
-        }}
-      >
-        Upcoming deadlines
-      </div>
-      {upcoming.length === 0 && (
-        <div
-          style={{
-            padding: 20,
-            textAlign: "center",
-            color: "var(--text-secondary)",
-            fontSize: 14,
-            marginBottom: 16,
-          }}
-        >
-          All caught up!
-        </div>
-      )}
-      {upcoming.map((f) => {
-        const du = daysUntil(f.dueDate);
-        const urgentColor =
-          du <= 7 ? "var(--waves-ring-alert)" : du <= 30 ? "var(--text-secondary)" : "var(--text-secondary)";
-        return (
-          <Card
-            key={f.id}
-            style={{
-              padding: "12px 14px",
-              marginBottom: 6,
-            }}
-          >
-            {" "}
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                alignItems: "center",
-                gap: 10,
-                marginBottom: 6,
-              }}
-            >
-              {" "}
-              <span
-                style={{
-                  fontSize: 14,
-                  fontWeight: 500,
-                  color: "var(--text-primary)",
-                  flex: "1 1 200px",
-                }}
-              >
-                {f.title}
-              </span>{" "}
-              {f.status === "late" && <Badge tone="alert">Late</Badge>}
-              <span className="u-nums"
-                style={{
-                  fontSize: 14,
-                  fontWeight: 500,
-                  color: urgentColor,
-                }}
-              >
-                {du > 0
-                  ? `In ${dayCount(du)}`
-                  : du === 0
-                    ? "Today"
-                    : `${dayCount(-du)} overdue`}
-              </span>{" "}
-            </div>{" "}
-            <div
-              style={{
-                display: "flex", flexWrap: "wrap",
-                alignItems: "center",
-                gap: 12,
-                fontSize: 14,
-                color: "var(--text-secondary)",
-              }}
-            >
-              {" "}
-              <span>Due: {fmtD(f.dueDate)}</span>
-              {f.extendedDueDate && (
-                <span>Extended: {fmtD(f.extendedDueDate)}</span>
-              )}
-              {f.bankSeenOn && <span>Seen in the bank on {fmtD(f.bankSeenOn)}</span>}
-              {f.amountDue && (
-                <span>
-                  Amount:{" "}
-                  <span className="u-nums"
-                    style={{
-                      color: "var(--text-primary)",
-                    }}
-                  >
-                    {fmtM(f.amountDue)}
-                  </span>
-                </span>
-              )}{" "}
-              <Field label="Filing status" className="min-w-0">
-                <Select data-swipe-free
-                  value={f.status}
-                  onChange={(e) => handleStatusChange(f.id, e.target.value)}
-                  style={{
-                    minWidth: 100,
-                  }}
-                  disabled={!!pendingAction}
-                >
-                  {(String(f.sourceKey || "").startsWith("payroll:") ? PAYROLL_FILING_STATUS_OPTIONS : FILING_STATUS_OPTIONS).map((s) => (
-                    <option key={s} value={s}>
-                      {s.charAt(0).toUpperCase() + s.slice(1)}
-                    </option>
-                  ))}
-                </Select>
-              </Field>{" "}
-            </div>{" "}
-            {f.notes && (
-              <div
-                style={{
-                  fontSize: 14,
-                  color: "var(--text-secondary)",
-                  marginTop: 6,
-                  overflowWrap: "anywhere",
-                }}
-              >
-                {f.notes}
-              </div>
-            )}
-          </Card>
-        );
-      })}
-      {/* Completed */}
-      {completed.length > 0 && (
-        <div
-          style={{
-            marginTop: 20,
-          }}
-        >
-          {" "}
-          <div
-            style={{
-              fontSize: 14,
-              color: "var(--text-secondary)",
-              marginBottom: 8,
-            }}
-          >
-            Completed ({completed.length})
-          </div>
-          {completed.map((f) => (
-            <Card
-              key={f.id}
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                alignItems: "center",
-                gap: 10,
-                padding: "8px 12px",
-                marginBottom: 3,
-                opacity: 0.7,
-              }}
-            >
-              {" "}
-              <Badge tone="neutral">{humanize(f.status)}</Badge>{" "}
-              <span
-                style={{
-                  fontSize: 14,
-                  color: "var(--text-primary)",
-                  flex: "1 1 200px",
-                }}
-              >
-                {f.title}
-              </span>{" "}
-              <span
-                style={{
-                  fontSize: 14,
-                  color: "var(--text-secondary)",
-                }}
-              >
-                Due: {fmtD(f.dueDate)}
-              </span>
-              {f.filedDate && (
-                <span
-                  style={{
-                    fontSize: 14,
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  Filed: {fmtD(f.filedDate)}
-                </span>
-              )}
-              {f.bankSeenOn && (
-                <span
-                  style={{
-                    fontSize: 14,
-                    color: "var(--text-secondary)",
-                  }}
-                >
-                  Seen in the bank on {fmtD(f.bankSeenOn)}
-                </span>
-              )}
-              {f.amountPaid && (
-                <span className="u-nums"
-                  style={{
-                    fontSize: 14,
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  {fmtM(f.amountPaid)}
-                </span>
-              )}
-              {f.confirmationNumber && (
-                <span
-                  style={{
-                    fontSize: 14,
-                    color: "var(--text-secondary)",
-                  }}
-                >
-                  Conf. {f.confirmationNumber}
-                </span>
-              )}
-              {f.notes && (
-                <div
-                  style={{
-                    fontSize: 14,
-                    color: "var(--text-secondary)",
-                    flexBasis: "100%",
-                    overflowWrap: "anywhere",
-                  }}
-                >
-                  {f.notes}
-                </div>
-              )}
-            </Card>
+      <TaxRows read={read} what="filings">
+      {upcoming.length > 0 && (
+        <MoneySectionCard title="Deadlines">
+          {upcoming.map((f) => (
+            <OpenFilingRow key={f.id} filing={f} disabled={!!pendingAction} onStatus={(status) => handleStatusChange(f.id, status)} />
           ))}
-        </div>
+        </MoneySectionCard>
       )}
+      {completed.length > 0 && (
+        <MoneySectionCard title={`Completed (${completed.length})`}>
+          {completed.map((f) => (
+            <ListRow
+              key={f.id}
+              label={f.title}
+              facts={[
+                `Due ${fmtD(f.dueDate)}`,
+                f.filedDate && `Filed ${fmtD(f.filedDate)}`,
+                f.bankSeenOn && `Seen in the bank on ${fmtD(f.bankSeenOn)}`,
+                f.amountPaid && fmtM(f.amountPaid),
+                f.confirmationNumber && `Conf. ${f.confirmationNumber}`,
+                f.notes,
+              ]}
+              right={<span className="money-subline">{humanize(f.status)}</span>}
+            />
+          ))}
+        </MoneySectionCard>
+      )}
+      </TaxRows>
     </div>
   );
 }
@@ -2188,12 +1350,6 @@ export function AdvisorTab() {
   const r = selectedReport;
   return (
     <div>
-      {(reportsRead.loading || reportsRead.error) && (
-        <TaxReadFeedback read={reportsRead} label="advisor reports" />
-      )}
-      {(alertsRead.loading || alertsRead.error) && (
-        <TaxReadFeedback read={alertsRead} label="advisor alerts" />
-      )}
       {actionError && (
         <ActionFeedback error className="mb-4 whitespace-pre-wrap">
           {actionError}
@@ -2210,6 +1366,12 @@ export function AdvisorTab() {
           {"Run AI review"}
         </Button>{" "}
       </div>
+      {(reportsRead.loading || reportsRead.error) && (
+        <TaxReadFeedback read={reportsRead} label="advisor reports" />
+      )}
+      {(alertsRead.loading || alertsRead.error) && (
+        <TaxReadFeedback read={alertsRead} label="advisor alerts" />
+      )}
       {r && <AdvisorReportHeader report={r} />}
       <AdvisorSnapshotCard report={r} />
       {/* Alerts */}
@@ -2663,16 +1825,7 @@ export function AdvisorTab() {
           )}
         </div>
       ) : (
-        <div
-          style={{
-            padding: 40,
-            textAlign: "center",
-            fontSize: 14,
-            color: "var(--text-secondary)",
-          }}
-        >
-          No advisor reports yet. The next Sunday report will appear here.
-        </div>
+        <h2 className="money-card-title">Advisor reports</h2>
       )}
     </div>
   );
@@ -2682,73 +1835,19 @@ export function AdvisorTab() {
 // EXEMPTIONS TAB
 // ═══════════════════════════════════════════════════════════════
 function ExemptionsTab() {
-  const [exemptions, setExemptions] = useState([]);
-  const read = useTaxRead("/admin/tax/exemptions", setExemptions, "exemptions");
-  if (read.loading || read.error)
-    return <TaxReadFeedback read={read} label="exemptions" />;
+  const read = useTaxRows("/admin/tax/exemptions", "exemptions");
+  const exemptions = read.rows;
   return (
-    <div>
-      {exemptions.length === 0 ? (
-        <div
-          style={{
-            padding: 30,
-            textAlign: "center",
-            color: "var(--text-secondary)",
-            fontSize: 14,
-          }}
-        >
-          No DR-14 exemption certificates on file.
-        </div>
-      ) : (
-        exemptions.map((e) => (
-          <Card
-            key={e.id}
-            style={{
-              padding: "10px 14px",
-              marginBottom: 4,
-            }}
-          >
-            {" "}
-            <div
-              style={{
-                display: "flex", flexWrap: "wrap",
-                alignItems: "center",
-                gap: 8,
-              }}
-            >
-              {" "}
-              <span
-                style={{
-                  fontSize: 14,
-                  fontWeight: 500,
-                  color: "var(--text-primary)",
-                  flex: "1 1 200px",
-                }}
-              >
-                {e.customerName}
-              </span>{" "}
-              <Badge tone="neutral">
-                {e.verified ? "Verified" : "Unverified"}
-              </Badge>{" "}
-              <Badge tone="neutral">{humanize(e.exemptionType)}</Badge>{" "}
-            </div>{" "}
-            <div
-              style={{
-                display: "flex",
-                gap: 12,
-                fontSize: 14,
-                color: "var(--text-secondary)",
-                marginTop: 4,
-              }}
-            >
-              {" "}
-              <span>Cert: {e.certificateNumber || "—"}</span>{" "}
-              <span>Expires: {fmtD(e.expiryDate)}</span>{" "}
-            </div>{" "}
-          </Card>
-        ))
-      )}
-    </div>
+    <MoneySectionCard title="DR-14 certificates"><TaxRows read={read} what="exemptions">
+      {exemptions.map((e) => (
+        <ListRow
+          key={e.id}
+          label={e.customerName}
+          facts={[humanize(e.exemptionType), `Certificate ${e.certificateNumber || "—"}`, `Expires ${fmtD(e.expiryDate)}`]}
+          right={!e.verified && <span className="money-subline">Unverified</span>}
+        />
+      ))}
+    </TaxRows></MoneySectionCard>
   );
 }
 
@@ -2758,20 +1857,53 @@ function ExemptionsTab() {
 // ═══════════════════════════════════════════════════════════════
 // MILEAGE TAB
 // ═══════════════════════════════════════════════════════════════
+const readTrips = (purpose) => adminFetch(purpose === "all" ? "/admin/tax/mileage?limit=200" : `/admin/tax/mileage?limit=200&purpose=${purpose}`)
+  .then((data) => data.entries || data || NO_ROWS);
+const readMileageStats = () => adminFetch("/admin/tax/mileage/stats");
+function MileageTotals({ read }) {
+  const stats = read.value;
+  return (
+    <>
+      {read.error && (
+        <div
+          style={{
+            background: "var(--waves-tint-alert-bg)",
+            border: "1px solid var(--waves-ring-alert)",
+            borderRadius: 8,
+            padding: "12px 16px",
+            marginBottom: 16,
+            color: "var(--waves-ring-alert)",
+            fontSize: 14,
+          }}
+        >
+          Couldn't load mileage totals ({midSentence(read.error.message)}). YTD figures are unknown,
+          not zero.
+        </div>
+      )}
+      <KeptRoom id="tax|mileage" waiting={!stats && !read.error}>
+      {!read.error && stats?.totalTrips > 0 && (
+        <HoldUntilFresh noted held={!read.fresh}>
+        <MoneySummaryGrid items={[
+          { label: "Miles this year", value: (stats.totalMiles || 0).toLocaleString() },
+          { label: "Deduction", value: fmtM(stats.totalDeduction), sub: stats.irsRate != null ? `$${stats.irsRate} a mile` : undefined },
+        ]} />
+        </HoldUntilFresh>
+      )}
+      </KeptRoom>
+    </>
+  );
+}
 export function MileageTab() {
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
-  const readSeq = useRef(0);
-  const [listError, setListError] = useState("");
-  const [entries, setEntries] = useState([]);
-  const [stats, setStats] = useState(null);
-  const [statsError, setStatsError] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   // Classification review: the geofence classifier is retired, so synced
   // trips sit 'unclassified' at $0 deduction until reviewed here.
   const [purposeFilter, setPurposeFilter] = useState("all");
+  const list = useKeptRead(`tax:mileage:${purposeFilter}`, () => readTrips(purposeFilter), ANY_WIDTH);
+  const entries = list.value || NO_ROWS;
+  const totals = useKeptRead("tax:mileage-stats", readMileageStats, ANY_WIDTH);
   const [selected, setSelected] = useState(() => new Set());
   const { ask, dialog, inform } = useAdminDialogs(selected);
   const [classifying, setClassifying] = useState(false);
@@ -2784,41 +1916,7 @@ export function MileageTab() {
     purpose: "business",
     notes: "",
   });
-  const load = (filter = purposeFilter) => {
-    const seq = ++readSeq.current;
-    setLoading(true);
-    setListError("");
-    const listUrl =
-      filter === "all"
-        ? "/admin/tax/mileage?limit=200"
-        : `/admin/tax/mileage?limit=200&purpose=${filter}`;
-    Promise.all([
-      adminFetch(listUrl).catch((err) => {
-        return { entries: [], error: err.message };
-      }),
-      adminFetch("/admin/tax/mileage/stats").catch((err) => {
-        return {
-          error: err?.message || "Failed to load",
-        };
-      }),
-    ]).then(([m, s]) => {
-      if (seq !== readSeq.current) return;
-      setListError(m?.error || "");
-      setEntries((m && (m.entries || m)) || []);
-      // A stats failure renders as unknown, never as a confident $0 YTD
-      // deduction at a made-up rate.
-      if (s && s.error) {
-        setStats(null);
-        setStatsError(s.error);
-      } else {
-        setStats(s);
-        setStatsError(null);
-      }
-      setSelected(new Set());
-      setLoading(false);
-    });
-  };
-  useEffect(() => load(purposeFilter), [purposeFilter]);
+  const load = () => { setSelected(new Set()); list.reread(); totals.reread(); };
   const bulkClassify = async (purpose) => {
     if (actionRef.current) return;
     actionRef.current = true;
@@ -2844,13 +1942,13 @@ export function MileageTab() {
             purpose,
           }),
         });
-        let msg = `${r.updated} trip${r.updated === 1 ? "" : "s"} marked ${purpose}${purpose === "business" ? ` — ${fmtM(r.deductionTotal)} in deductions` : ""}`;
+        let msg = `${r.updated} trip${r.updated === 1 ? "" : "s"} marked ${purpose}${purpose === "business" ? `, ${fmtM(r.deductionTotal)} in deductions` : ""}`;
         // Surface the honest edges the server reports, rather than a bare success.
         if (r.skippedNoRate) {
-          msg += `\n\n⚠ ${r.skippedNoRate} trip${r.skippedNoRate === 1 ? "" : "s"} left UNCLASSIFIED — no verified IRS rate for their date yet. Add the published rate, then reclassify.`;
+          msg += `\n\n${r.skippedNoRate} trip${r.skippedNoRate === 1 ? "" : "s"} left UNCLASSIFIED: no verified IRS rate for their date yet. Add the published rate, then reclassify.`;
         }
         if (r.summaryRecomputeFailures) {
-          msg += `\n\n⚠ Mileage summaries for ${r.summaryRecomputeFailures} day/month bucket${r.summaryRecomputeFailures === 1 ? "" : "s"} could not be recomputed — dashboards may be briefly stale (the classification itself is saved). Re-run Sync to repair.`;
+          msg += `\n\nMileage summaries for ${r.summaryRecomputeFailures} day/month bucket${r.summaryRecomputeFailures === 1 ? "" : "s"} could not be recomputed. Dashboards may be briefly stale (the classification itself is saved). Re-run Sync to repair.`;
         }
         await inform(msg);
         load();
@@ -2917,76 +2015,10 @@ export function MileageTab() {
       setPendingAction("");
     }
   };
-  if (loading)
-    return (
-      <div
-        style={{
-          color: "var(--text-secondary)",
-          padding: 40,
-          textAlign: "center",
-        }}
-      >
-        Loading mileage...
-      </div>
-    );
   return (
     <div>
       {dialog}
-      {listError && (
-        <ActionFeedback error onRetry={() => load()}>
-          Could not load mileage entries: {listError}
-        </ActionFeedback>
-      )}
-      {/* Stats */}
-      {statsError && (
-        <div
-          style={{
-            background: "var(--waves-tint-alert-bg)",
-            border: "1px solid var(--waves-ring-alert)",
-            borderRadius: 8,
-            padding: "12px 16px",
-            marginBottom: 16,
-            color: "var(--waves-ring-alert)",
-            fontSize: 14,
-          }}
-        >
-          Couldn't load mileage totals ({statsError}). YTD figures are unknown,
-          not zero.
-        </div>
-      )}
-      {stats && (
-        <div
-          style={{
-            display: "flex",
-            gap: 10,
-            marginBottom: 16,
-            flexWrap: "wrap",
-          }}
-        >
-          {" "}
-          <StatCard
-            label="YTD miles logged"
-            value={`${(stats.totalMiles || 0).toLocaleString()} mi`}
-            color={"var(--text-primary)"}
-          />{" "}
-          <StatCard
-            label="YTD deduction"
-            value={fmtM(stats.totalDeduction)}
-            color={"var(--text-primary)"}
-            sub={stats.irsRate != null ? `@ $${stats.irsRate}/mile` : undefined}
-          />{" "}
-          <StatCard
-            label="Total trips"
-            value={stats.totalTrips || 0}
-            color={"var(--text-primary)"}
-          />{" "}
-          <StatCard
-            label="Average trip"
-            value={`${(stats.avgDistance || 0).toFixed(1)} mi`}
-            color={"var(--text-secondary)"}
-          />{" "}
-        </div>
-      )}
+      <MileageTotals read={totals} />
       {/* Classification review bar */}
       <div
         style={{
@@ -3000,7 +2032,7 @@ export function MileageTab() {
         <Field label="Show" className="min-w-0">
           <Select data-swipe-free
             value={purposeFilter}
-            onChange={(e) => setPurposeFilter(e.target.value)}
+            onChange={(e) => { setSelected(new Set()); setPurposeFilter(e.target.value); }}
             disabled={!!pendingAction}
           >
             <option value="all">All trips</option>
@@ -3010,12 +2042,12 @@ export function MileageTab() {
           </Select>
         </Field>
         {/* out of the table header: the header row is hidden on a phone */}
-        {entries.length > 0 && (
-          <Checkbox
+        {entries.length > 0 && !list.error && (
+          <SwitchRow
             label="Select all"
             checked={selected.size === entries.length}
-            onChange={(ev) => setSelected(ev.target.checked ? new Set(entries.map((e) => e.id)) : new Set())}
-            disabled={!!pendingAction}
+            onChange={(on) => setSelected(on ? new Set(entries.map((e) => e.id)) : new Set())}
+            disabled={!!pendingAction || !list.fresh}
           />
         )}
         {selected.size > 0 && (
@@ -3170,16 +2202,9 @@ export function MileageTab() {
         </div>{" "}
       </div>
       {/* Entries */}
+      <TaxRows read={list} what="mileage entries">
       {entries.length === 0 ? (
-        <Card
-          style={{
-            padding: 40,
-            textAlign: "center",
-            color: "var(--text-secondary)",
-          }}
-        >
-          No mileage entries yet. Sync from Bouncie or add manually.
-        </Card>
+        purposeFilter !== "all" && <p className="m-0 text-ink-secondary">No trips match.</p>
       ) : (
         <Card
           style={{
@@ -3226,22 +2251,19 @@ export function MileageTab() {
                   }}
                 >
                   <TD className="max-[1100px]:col-start-2 max-[1100px]:row-start-1">
-                    <label className="ui-choice-label flex items-center">
-                      <Checkbox
-                        type="checkbox"
-                        checked={selected.has(e.id)}
-                        onChange={(ev) =>
-                          setSelected((prev) => {
-                            const next = new Set(prev);
-                            if (ev.target.checked) next.add(e.id);
-                            else next.delete(e.id);
-                            return next;
-                          })
-                        }
-                        aria-label="Select trip"
-                        disabled={!!pendingAction}
-                      />
-                    </label>
+                    <Switch
+                      checked={selected.has(e.id)}
+                      onChange={(on) =>
+                        setSelected((prev) => {
+                          const next = new Set(prev);
+                          if (on) next.add(e.id);
+                          else next.delete(e.id);
+                          return next;
+                        })
+                      }
+                      aria-label="Select trip"
+                      disabled={!!pendingAction}
+                    />
                   </TD>
                   <TD data-label="Date" className="max-[1100px]:col-start-1 max-[1100px]:row-start-1 max-[1100px]:self-center">{fmtD(e.tripDate || e.trip_date)}</TD>
                   <TD data-label="From" className="break-words max-[1100px]:col-span-2 min-[1101px]:max-w-[150px]" style={{ color: "var(--text-secondary)" }}>
@@ -3270,7 +2292,7 @@ export function MileageTab() {
                     {fmtM(e.deductionAmount ?? e.deduction_amount)}
                   </TD>
                   <TD data-label="Source" className="max-[1100px]:col-span-2">
-                    <Badge tone="neutral">{humanize(e.source || "manual")}</Badge>
+                    <Badge tone="neutral">{humanize(e.source || "manual")}</Badge> <EditTrip trip={e} disabled={!!pendingAction} onSaved={load} />
                   </TD>
                 </TR>
               ))}
@@ -3278,6 +2300,7 @@ export function MileageTab() {
           </Table>{" "}
         </Card>
       )}
+      </TaxRows>
     </div>
   );
 }
@@ -3293,41 +2316,46 @@ export function estimateQuarter(today) {
   if (day <= 15 && month === 4) return { quarter: 1, year };
   return { quarter: Math.ceil(month / 3), year };
 }
-function QuarterlyEstimateCard() {
-  const [quarterly, setQuarterly] = useState(null);
+// Above the filings: it keeps its place while it is read, so the filing under a finger does not move.
+function QuarterlyEstimate() {
   const { quarter, year } = estimateQuarter(etDateString());
-  const read = useTaxRead(`/admin/tax/revenue/quarterly-estimate?quarter=Q${quarter}&year=${year}`, setQuarterly);
+  const path = `/admin/tax/revenue/quarterly-estimate?quarter=Q${quarter}&year=${year}`;
+  const read = useKeptRead(`tax:${path}`, () => adminFetch(path), ANY_WIDTH);
   if (read.error)
     return (
-      <ActionFeedback error onRetry={read.retry}>
+      <ActionFeedback error onRetry={read.reread}>
         Could not load the quarterly estimate.
       </ActionFeedback>
     );
-  if (!quarterly) return null;
+  return (
+    <KeptRoom id="tax|quarter" waiting={!read.value}>
+      {read.value && <HoldUntilFresh noted held={!read.fresh}><QuarterlyEstimateCard quarterly={read.value} /></HoldUntilFresh>}
+    </KeptRoom>
+  );
+}
+function QuarterlyEstimateCard({ quarterly }) {
   return (
     <Card className="mb-4 p-5 text-14 text-[var(--text-secondary)]">
       <div className="mb-3 font-medium text-[var(--text-primary)]">
-        Quarterly estimated tax payment: {quarterly.quarter}
+        {quarterly.quarter} estimated tax: {fmtM(quarterly.quarterlyPayment)}{quarterly.dueDate && `, due ${fmtD(quarterly.dueDate)}`}
       </div>
       <div className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
         {[
-          ["YTD revenue (excl. sales tax)", quarterly.ytdRevenue],
-          ["YTD deductible expenses", quarterly.ytdExpenses],
-          ["YTD net income", quarterly.estimatedNetIncome],
-          ["Annualized net income", quarterly.annualizedNet],
+          ["Revenue this year, without sales tax", quarterly.ytdRevenue],
+          ["Deductible expenses this year", quarterly.ytdExpenses],
+          ["Net income this year", quarterly.estimatedNetIncome],
+          ["Net income for a full year", quarterly.annualizedNet],
           ["Self-employment tax (15.3%, annual)", quarterly.seTax],
           ["Estimated income tax (22%, annual)", quarterly.incomeTax],
-          ["Required cumulative through quarter", quarterly.requiredCumulative],
-          ["Prior 1040-ES payments credited", quarterly.priorPaymentsCredited],
-          ["Total quarterly payment", quarterly.quarterlyPayment],
-        ].map(([label, amount]) => (
+          ["Owed through this quarter", quarterly.requiredCumulative],
+          ["1040-ES payments made", quarterly.priorPaymentsCredited],
+        ].filter(([, amount]) => worthShowing(amount)).map(([label, amount]) => (
           <div key={label} className="flex justify-between gap-3 border-b border-[var(--border-subtle)] py-1">
             <span>{label}</span>
             <span className="u-nums text-[var(--text-primary)]">{fmtM(amount)}</span>
           </div>
         ))}
       </div>
-      {quarterly.dueDate && <div className="mt-3">Due: {fmtD(quarterly.dueDate)}</div>}
       <div className="mt-2">Rough estimate. Check it with your CPA before you pay.</div>
     </Card>
   );
@@ -3341,7 +2369,6 @@ function ExportsTab() {
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
-  const isMobile = useIsMobile(640);
   const [year, setYear] = useState(String(new Date().getFullYear()));
   const [startDate, setStartDate] = useState(
     `${new Date().getFullYear()}-01-01`,
@@ -3367,7 +2394,7 @@ function ExportsTab() {
             Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
           },
         });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        if (!resp.ok) throw new Error(requestReason("", resp.status));
         const blob = await resp.blob();
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
@@ -3387,27 +2414,22 @@ function ExportsTab() {
     {
       type: "transactions",
       label: "Transactions",
-      desc: "All payment transactions",
     },
     {
       type: "expenses",
       label: "Expenses",
-      desc: "Schedule C categories",
     },
     {
       type: "mileage",
       label: "Mileage",
-      desc: "IRS mileage log",
     },
     {
       type: "depreciation",
       label: "Depreciation",
-      desc: "Equipment schedule",
     },
     {
       type: "labor",
       label: "Labor",
-      desc: "Hours by technician",
     },
   ];
   return (
@@ -3445,7 +2467,7 @@ function ExportsTab() {
                 marginBottom: 4,
               }}
             >
-              Download complete tax package
+              Tax package
             </div>{" "}
           </div>{" "}
           <div
@@ -3488,7 +2510,7 @@ function ExportsTab() {
               loading={downloading === "tax-package"}
               className="min-w-11"
             >
-              {"Download ZIP"}
+              Download
             </Button>{" "}
           </div>{" "}
         </div>{" "}
@@ -3513,14 +2535,6 @@ function ExportsTab() {
             disabled={!!pendingAction}
           />
         </Field>{" "}
-        <span
-          style={{
-            color: "var(--text-secondary)",
-            fontSize: 14,
-          }}
-        >
-          to
-        </span>{" "}
         <Field label="End date" className="min-w-0">
           <Input data-swipe-free
             type="date"
@@ -3533,66 +2547,26 @@ function ExportsTab() {
           />
         </Field>{" "}
       </div>
-      {/* Export cards grid */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: isMobile ? "1fr" : "repeat(3, 1fr)",
-          gap: 10,
-        }}
-      >
+      <MoneySectionCard title="Files">
         {exports.map((exp) => (
-          <Card
+          <ListRow
             key={exp.type}
-            style={{
-              padding: "16px 18px",
-              display: "flex",
-              flexDirection: isMobile ? "row" : "column",
-              alignItems: isMobile ? "center" : "stretch",
-              gap: isMobile ? 12 : 8,
-            }}
-          >
-            {" "}
-            <div style={{ flex: "1 1 0", minWidth: 0 }}>
-              <div
-                style={{
-                  fontSize: 14,
-                  fontWeight: 500,
-                  color: "var(--text-primary)",
-                }}
+            label={exp.label}
+            right={(
+              <Button
+                onClick={() => download(exp.type, `waves-${exp.type}-${startDate}-to-${endDate}.csv`)}
+                disabled={!!pendingAction || downloading === exp.type}
+                type="button"
+                variant="row"
+                loading={downloading === exp.type}
+                aria-label={`Export ${exp.label}`}
               >
-                {exp.label}
-              </div>{" "}
-              <div
-                style={{
-                  fontSize: 14,
-                  color: "var(--text-secondary)",
-                }}
-              >
-                {exp.desc}
-              </div>{" "}
-            </div>{" "}
-            <Button
-              onClick={() =>
-                download(
-                  exp.type,
-                  `waves-${exp.type}-${startDate}-to-${endDate}.csv`,
-                )
-              }
-              disabled={!!pendingAction || downloading === exp.type}
-              style={{
-                marginTop: isMobile ? 0 : "auto",
-                flexShrink: 0,
-              }}
-              type="button"
-              loading={downloading === exp.type}
-              className="min-w-11"
-            >
-              {"Export"}
-            </Button>{" "}
-          </Card>
+                Export
+              </Button>
+            )}
+          />
         ))}
-      </div>{" "}
+      </MoneySectionCard>
     </div>
   );
 }
@@ -3716,8 +2690,8 @@ function syncSummary(sync) {
   if (sync.flagged) parts.push(`${sync.flagged} reviewed rows flagged`);
   let text = `Synced: ${parts.join(", ")}`;
   if (sync.matching)
-    text += ` — ${sync.matching.payoutsLinked} payouts + ${sync.matching.expensesLinked} expenses matched`;
-  if (sync.matchingError) text += ` — ${sync.matchingError}`;
+    text += `, ${sync.matching.payoutsLinked} payouts + ${sync.matching.expensesLinked} expenses matched`;
+  if (sync.matchingError) text += `. ${sync.matchingError}`;
   return text;
 }
 
@@ -3729,10 +2703,10 @@ function accountsChangedNotice(r) {
   const them = lost.length === 1 ? "it" : "them";
   const text = [
     r?.setup
-      ? "Confirm the accounts below: tick Import for each account to sync, check its start date, then click Save and sync."
+      ? "Confirm the accounts below: turn on Import for each account to sync, check its start date, then click Save and sync."
       : `No new account was shared.${r?.sync ? ` ${syncSummary(r.sync)}.` : ""}`,
     lost.length
-      ? `The bank no longer shares ${lost.join(", ")}, so no new transactions arrive for ${them} — click Add accounts again and tick ${them}.`
+      ? `The bank no longer shares ${lost.join(", ")}, so no new transactions arrive for ${them}. Click Add accounts again and tick ${them}.`
       : "",
   ]
     .filter(Boolean)
@@ -3741,9 +2715,7 @@ function accountsChangedNotice(r) {
 }
 
 function PlaidAccountsForm({ item, existingLabels, busy, onSave, onCancel }) {
-  const [draft, setDraft] = useState(() =>
-    item.accounts.map((a) => ({ ...a })),
-  );
+  const [draft, setDraft] = useState(() => item.accounts.map((a) => ({ ...a })));
   const listId = `plaid-labels-${item.id}`;
   const tomorrow = nextDay(etDateString(new Date()));
   const a0SyncFrom = (id) => draft.find((r) => r.id === id)?.syncFrom;
@@ -3767,8 +2739,10 @@ function PlaidAccountsForm({ item, existingLabels, busy, onSave, onCancel }) {
         : { accountLabel: value },
     );
   };
+  // The other boxes hold the page themselves; a switch in a list does not.
+  const turned = draft.some((r) => r.enabled !== item.accounts.find((a) => a.id === r.id)?.enabled);
   return (
-    <div className="mt-3">
+    <div className="mt-3" {...swipeHold(turned)}>
       <datalist id={listId}>
         {existingLabels.map((l) => (
           <option key={l.label} value={l.label} />
@@ -3794,9 +2768,9 @@ function PlaidAccountsForm({ item, existingLabels, busy, onSave, onCancel }) {
             return (
               <TR key={a.id}>
                 <TD>
-                  <Checkbox
+                  <Switch
                     checked={a.enabled}
-                    onChange={(e) => patch(a.id, { enabled: e.target.checked })}
+                    onChange={(enabled) => patch(a.id, { enabled })}
                     disabled={busy}
                     aria-label={`Import ${a.name}`}
                   />
@@ -3987,7 +2961,7 @@ export function PlaidFeedsPanel({ feedOn, onSynced }) {
     else
       setNotice({
         error: true,
-        text: "The bank sent you back, but this browser no longer has the connection in progress — connect again.",
+        text: "The bank sent you back, but this browser no longer has the connection in progress. Connect again.",
       });
     // once, on the redirect landing (the query is stripped on that run)
   }, [feedOn]);
@@ -4167,7 +3141,7 @@ export function PlaidFeedsPanel({ feedOn, onSynced }) {
               {item.accounts.map((a) => (
                 <li key={a.id}>
                   {a.name}
-                  {a.mask ? ` ••${a.mask}` : ""} —{" "}
+                  {a.mask ? ` ••${a.mask}` : ""}:{" "}
                   {a.enabled
                     ? `${a.accountLabel} (${a.accountType === "card" ? "card" : "bank"}) from ${a.syncFrom}`
                     : "not imported"}
@@ -4479,13 +3453,13 @@ export function BankImportTab() {
           text:
             `Imported ${r.imported} of ${r.parsed} rows (${r.duplicates} already imported, ${r.skippedTotal ?? r.skipped.length} skipped)` +
             (r.feedCovered
-              ? ` — ${r.feedCovered} row${r.feedCovered === 1 ? "" : "s"} not imported: a bank feed already covers ${r.feedCovered === 1 ? "that day" : "those days"}${r.feedLiveFrom ? ` (live from ${r.feedLiveFrom})` : ""}`
+              ? `. ${r.feedCovered} row${r.feedCovered === 1 ? "" : "s"} not imported: a bank feed already covers ${r.feedCovered === 1 ? "that day" : "those days"}${r.feedLiveFrom ? ` (live from ${r.feedLiveFrom})` : ""}`
               : "") +
             // skipped rows never reach staging or coverage — name each line
             // and reason so the operator can fix the statement and re-import
             // (the server returns a bounded sample plus the honest total)
             (r.skipped.length
-              ? ` — skipped: ${r.skipped
+              ? `. Skipped: ${r.skipped
                   .slice(0, 5)
                   .map((s) => `line ${s.line} (${s.reason})`)
                   .join(
@@ -4493,10 +3467,10 @@ export function BankImportTab() {
                   )}${(r.skippedTotal ?? r.skipped.length) > 5 ? ` and ${(r.skippedTotal ?? r.skipped.length) - 5} more` : ""}`
               : "") +
             (r.matching
-              ? ` · matching linked ${r.matching.payoutsLinked} payouts + ${r.matching.expensesLinked} expenses${r.matching.moreRemaining ? " (more rows pending — click Run matching)" : ""}`
+              ? ` · matching linked ${r.matching.payoutsLinked} payouts + ${r.matching.expensesLinked} expenses${r.matching.moreRemaining ? " (more rows pending, click Run matching)" : ""}`
               : ` · ${r.matchingError || "matching not run"}`) +
             (r.duplicates > 0 && r.duplicateSamples?.length
-              ? ` — skipped as re-uploads: ${r.duplicateSamples
+              ? `. Skipped as re-uploads: ${r.duplicateSamples
                   .slice(0, 3)
                   .map(
                     (d) =>
@@ -4540,14 +3514,21 @@ export function BankImportTab() {
         text:
           `Force-imported ${r.forced} duplicate row${r.forced === 1 ? "" : "s"}` +
           (r.forceAlreadyPresent
-            ? ` (${r.forceAlreadyPresent} already force-imported earlier — nothing re-added)`
+            ? ` (${r.forceAlreadyPresent} already force-imported earlier, nothing re-added)`
             : "") +
           (r.forceFailed
-            ? ` · ${r.forceFailed} could NOT be imported (ordinal space exhausted) — add manually via the Expenses tab`
+            ? ` · ${r.forceFailed} could NOT be imported (ordinal space exhausted). Add manually via the Expenses tab`
             : ""),
       });
     });
   };
+  const importCounts = [
+    ["Needs review", counts.unmatched],
+    ["Matched", (counts.matched_expense || 0) + (counts.matched_payout || 0)],
+    ["Created", counts.created_expense],
+    ["Refunds", counts.refund_applied],
+    ["Ignored", counts.ignored],
+  ].filter(([, count]) => count > 0).map(([label, count]) => ({ label, value: String(count) }));
   return (
     <div>
       {dialog}
@@ -4570,53 +3551,12 @@ export function BankImportTab() {
       {rowsLoading && (
         <ActionFeedback>Loading bank transactions…</ActionFeedback>
       )}
-      <div
-        style={{
-          display: "flex",
-          gap: 12,
-          flexWrap: "wrap",
-          marginBottom: 16,
-        }}
-      >
-        <StatCard
-          label="Needs review"
-          value={countsReady ? counts.unmatched || 0 : "\u2014"}
-          color={"var(--text-secondary)"}
-        />
-        <StatCard
-          label="Matched"
-          value={
-            countsReady
-              ? (counts.matched_expense || 0) + (counts.matched_payout || 0)
-              : "\u2014"
-          }
-          color={"var(--text-primary)"}
-        />
-        <StatCard
-          label="Created"
-          value={countsReady ? counts.created_expense || 0 : "\u2014"}
-          color={"var(--text-primary)"}
-        />
-        {/* applied refunds are completed review work too — without this
-            card each refund made the totals stop reconciling with the
-            number of imported rows */}
-        <StatCard
-          label="Refunds"
-          value={countsReady ? counts.refund_applied || 0 : "\u2014"}
-          color={"var(--text-primary)"}
-        />
-        <StatCard
-          label="Ignored"
-          value={countsReady ? counts.ignored || 0 : "\u2014"}
-        />
-        {bankChanges > 0 && (
-          <StatCard
-            label="Changed by bank"
-            value={bankChanges}
-            onClick={() => setFilter("bank_change")} pressed={filter === "bank_change"}
-          />
-        )}
-      </div>
+      {countsReady && importCounts.length > 0 && <MoneySummaryGrid items={importCounts} />}
+      {bankChanges > 0 && (
+        <Button className="mb-4" aria-pressed={filter === "bank_change"} onClick={() => setFilter("bank_change")}>
+          Changed by bank ({bankChanges})
+        </Button>
+      )}
 
       {importEnabled && (
         <PlaidFeedsPanel feedOn={plaidEnabled} onSynced={load} />
@@ -4679,7 +3619,7 @@ export function BankImportTab() {
             act("match", "/admin/tax/bank-import/match").then((r) => {
               if (r)
                 setNotice({
-                  text: `Matching pass: ${r.matching.payoutsLinked} payouts + ${r.matching.expensesLinked} expenses linked, ${r.matching.ambiguous} ambiguous${r.matching.moreRemaining ? " — more rows pending, run again" : ""}`,
+                  text: `Matching pass: ${r.matching.payoutsLinked} payouts + ${r.matching.expensesLinked} expenses linked, ${r.matching.ambiguous} ambiguous${r.matching.moreRemaining ? ". More rows pending, run again" : ""}`,
                 });
             })
           }
@@ -4705,7 +3645,7 @@ export function BankImportTab() {
               .slice(0, 50);
             if (!visibleIds.length) {
               setNotice({
-                text: "No uncategorized unmatched debits on screen — load or filter to the rows you want suggestions for",
+                text: "No uncategorized unmatched debits on screen. Load or filter to the rows you want suggestions for",
               });
               return;
             }
@@ -4790,36 +3730,17 @@ export function BankImportTab() {
                   marginBottom: 4,
                 }}
               >
-                Skipped as re-uploads. Check ONLY the rows that were genuinely
+                Skipped as re-uploads. Turn on ONLY the rows that were genuinely
                 separate purchases, then import:
               </div>
               {(dupUpload.duplicateRows || []).map((d) => (
-                <label
+                <SwitchRow
                   key={d.row_hash}
-                  style={{
-                    display: "block",
-                    cursor: "pointer",
-                    padding: "1px 0",
-                  }}
-                  className="ui-choice-label"
-                >
-                  <Checkbox
-                    type="checkbox"
-                    checked={!!dupPicks[d.row_hash]}
-                    onChange={(e) =>
-                      setDupPicks((p) => ({
-                        ...p,
-                        [d.row_hash]: e.target.checked,
-                      }))
-                    }
-                    style={{
-                      marginRight: 6,
-                    }}
-                    disabled={!!busy}
-                  />
-                  {d.txn_date} · {String(d.description).slice(0, 40)} · $
-                  {d.amount} ({d.direction})
-                </label>
+                  label={`${d.txn_date} · ${String(d.description).slice(0, 40)} · $${d.amount} (${d.direction})`}
+                  checked={dupPicks[d.row_hash]}
+                  onChange={(on) => setDupPicks((p) => ({ ...p, [d.row_hash]: on }))}
+                  disabled={!!busy}
+                />
               ))}
               {(dupUpload.duplicatesTotal || 0) >
                 (dupUpload.duplicateRows || []).length && (
@@ -4862,50 +3783,12 @@ export function BankImportTab() {
             marginBottom: 16,
           }}
         >
-          {coverage.map((m, i) => (
-            <div
-              key={m.month}
-              style={{
-                marginBottom: i < coverage.length - 1 ? 10 : 0,
-              }}
-            >
-              <div
-                style={{
-                  fontSize: 14,
-                  color: "var(--text-secondary)",
-                  marginBottom: 6,
-                }}
-              >
-                {m.month} ledger coverage:{" "}
-                <span
-                  style={{
-                    color: "var(--text-primary)",
-                    fontWeight: 500,
-                  }}
-                >
-                  {m.pct == null ? "—" : `${m.pct}%`}
-                </span>{" "}
-                of bank outflow is in the expenses ledger ·{" "}
-                {fmtM(m.unexplained)} unexplained
-              </div>
-              <div
-                style={{
-                  height: 6,
-                  background: "var(--border-default)",
-                  borderRadius: 3,
-                  overflow: "hidden",
-                }}
-              >
-                <div
-                  style={{
-                    height: "100%",
-                    width: `${m.pct || 0}%`,
-                    background: (m.pct || 0) >= 90 ? "var(--text-primary)" : "var(--text-secondary)",
-                  }}
-                />
-              </div>
-            </div>
-          ))}
+          <Exhibit card={false} headline={bankCoverageHeadline(coverage)}>
+            <BarRows max={100} rows={coverage.map((m) => ({
+              key: m.month, label: formatETDateOnly(`${m.month}-01`, { month: "long" }), amount: m.pct || 0,
+              value: m.pct == null ? "—" : `${m.pct}% · ${fmtM(m.unexplained)} not in the books`,
+            }))} />
+          </Exhibit>
         </Card>
       )}
 
@@ -4936,20 +3819,6 @@ export function BankImportTab() {
             </TR>
           </THead>
           <TBody>
-            {!rowsLoading && !readErrors.rows && rows.length === 0 && (
-              <TR>
-                <TD
-                  colSpan={7}
-                  style={{
-                    color: "var(--text-secondary)",
-                    textAlign: "center",
-                  }}
-                >
-                  No imported transactions yet. Upload a Capital One CSV export
-                  to start.
-                </TD>
-              </TR>
-            )}
             {rows.map((r) => (
               <TR key={r.id} style={{ borderBottom: "1px solid var(--border-default)" }}>
                 <TD data-label="Date"
@@ -5017,7 +3886,7 @@ export function BankImportTab() {
                     >
                       {r.suggestion.plaidRemoved
                         ? "The bank withdrew this transaction."
-                        : `The bank changed this to $${Number(r.suggestion.plaidModified.amount).toFixed(2)} ${r.suggestion.plaidModified.direction} on ${r.suggestion.plaidModified.txn_date}${r.status === "unmatched" ? "." : r.status === "created_expense" ? " — edit the expense created from this row to match, then dismiss." : " — unlink to apply it."}`}
+                        : `The bank changed this to $${Number(r.suggestion.plaidModified.amount).toFixed(2)} ${r.suggestion.plaidModified.direction} on ${r.suggestion.plaidModified.txn_date}${r.status === "unmatched" ? "." : r.status === "created_expense" ? ". Edit the expense created from this row to match, then dismiss." : ". Unlink to apply it."}`}
                       {/* resolvable with the feed switched off too — the row
                           stays blocked from every claim until then */}
                       <span className="ml-2 inline-flex gap-2">
@@ -5104,7 +3973,7 @@ export function BankImportTab() {
                               .catch((error) =>
                                 setNotice({
                                   error: true,
-                                  text: `Could not load matching candidates: ${error.message}. Choose the load-more option to retry.`,
+                                  text: `Could not load matching candidates: ${midSentence(error.message)}. Choose the load-more option to retry.`,
                                 }),
                               );
                             return;
@@ -5201,7 +4070,7 @@ export function BankImportTab() {
                               .catch((error) =>
                                 setNotice({
                                   error: true,
-                                  text: `Could not load matching candidates: ${error.message}. Choose the load-more option to retry.`,
+                                  text: `Could not load matching candidates: ${midSentence(error.message)}. Choose the load-more option to retry.`,
                                 }),
                               );
                             return;
@@ -5219,7 +4088,7 @@ export function BankImportTab() {
                               .catch((error) =>
                                 setNotice({
                                   error: true,
-                                  text: `Could not load matching candidates: ${error.message}. Choose the load-more option to retry.`,
+                                  text: `Could not load matching candidates: ${midSentence(error.message)}. Choose the load-more option to retry.`,
                                 }),
                               );
                             return;
@@ -5512,7 +4381,7 @@ export function BankImportTab() {
                       style={{}}
                       title={
                         r.status === "refund_applied"
-                          ? "Undo this refund — restores the adjusted expense and returns the credit to review"
+                          ? "Undo this refund: restores the adjusted expense and returns the credit to review"
                           : "Wrong match? Returns the row to Needs Review; the linked expense/payout itself is untouched"
                       }
                       onClick={async () => {
@@ -5542,7 +4411,7 @@ export function BankImportTab() {
                       style={{
                         marginLeft: 6,
                       }}
-                      title="Already fixed the expense by hand on the Expenses tab? Clears this refund association WITHOUT touching the expense — the escape hatch when Undo refuses because the expense changed"
+                      title="Already fixed the expense by hand on the Expenses tab? Clears this refund association WITHOUT touching the expense. Use it when Undo refuses because the expense changed"
                       onClick={async () => {
                         if (
                           await ask(
@@ -5618,7 +4487,7 @@ function FilingsTab() {
   const [saves, setSaves] = useState(0);
   return (
     <>
-      <QuarterlyEstimateCard key={saves} />
+      <QuarterlyEstimate key={saves} />
       <FilingCalendarTab onSaved={() => setSaves((count) => count + 1)} />
     </>
   );
@@ -5741,7 +4610,7 @@ export default function TaxPage() {
       {d && activeTab === "overview" && (
         <div className="money-tax-overview">
           <MoneySectionCard
-            title="Upcoming deadlines"
+            title="Deadlines"
             className="money-tax-deadlines"
             right={
               <button type="button" className="money-link-btn u-focus-ring" onClick={() => setActiveTab("filings")}>
@@ -5750,65 +4619,18 @@ export default function TaxPage() {
               </button>
             }
           >
-            {d.nextDeadlines?.length > 0 ? (
-              d.nextDeadlines.map((dl) => {
-                const days = daysUntil(dl.dueDate);
-                return (
-                  <div key={dl.id} className="money-row">
-                    <div className="money-row-main">
-                      <div className="money-payer-head">
-                        <span className="money-row-label">{dl.title}</span>
-                        {dl.status && dl.status !== "upcoming" && (
-                          <Badge tone={STATUS_COLORS[dl.status] === "var(--waves-ring-alert)" ? "alert" : "neutral"}>
-                            {dl.status}
-                          </Badge>
-                        )}
-                      </div>
-                      <div className="money-subline u-nums">{fmtD(dl.dueDate)}</div>
-                    </div>
-                    {days < 0 ? (
-                      <span className="money-pill-overdue text-alert-fg u-nums">
-                        {dayCount(-days)} overdue
-                      </span>
-                    ) : days === 0 ? (
-                      <span className="money-pill-soon u-nums">Due today</span>
-                    ) : days <= 14 ? (
-                      <span className="money-pill-soon u-nums">
-                        In {dayCount(days)}
-                      </span>
-                    ) : (
-                      <strong className="money-row-value">In {days} days</strong>
-                    )}
-                  </div>
-                );
-              })
-            ) : (
-              <div className="money-row">
-                <span className="money-subline">No upcoming deadlines</span>
-              </div>
-            )}
+            {(d.nextDeadlines || []).map((dl) => (
+              <ListRow
+                key={dl.id}
+                label={dl.title}
+                facts={[`Due ${fmtD(dl.dueDate)}`, dl.status && dl.status !== "upcoming" && humanize(dl.status)]}
+                right={<RowValue><DueIn date={dl.dueDate} /></RowValue>}
+              />
+            ))}
           </MoneySectionCard>
 
           <MoneySummaryGrid
             items={[
-              {
-                key: "tax",
-                label: "Tax collected",
-                value: fmtM(d.ytdTaxCollected),
-                sub: d.ytdTaxCollected == null ? "Not recorded" : "Year to date",
-              },
-              {
-                key: "expenses",
-                label: "Expenses",
-                value: fmtM(d.expenses?.total),
-                sub: `${d.expenses?.count || 0} this year`,
-              },
-              {
-                key: "equipment",
-                label: "Equipment",
-                value: fmtM(d.equipment?.bookValue),
-                sub: `${d.equipment?.count || 0} asset${(d.equipment?.count || 0) === 1 ? "" : "s"} · book value`,
-              },
               {
                 key: "ar",
                 label: "Customer invoices",
@@ -5816,9 +4638,7 @@ export default function TaxPage() {
                 alert: Boolean(unpaid && unpaid.total_outstanding > 500),
                 sub: unpaid
                   ? `${unpaid.invoice_count} unpaid ›`
-                  : unpaidRead.error
-                    ? "Unavailable"
-                    : "Loading…",
+                  : !unpaidRead.error && "Loading…",
                 accentSub: Boolean(unpaid),
                 extra:
                   unpaid?.aging?.over_90 > 0 ? (
@@ -5828,7 +4648,25 @@ export default function TaxPage() {
                   ) : null,
                 onClick: () => navigate(UNPAID_INVOICES),
               },
-            ]}
+              worthShowing(d.ytdTaxCollected) && {
+                key: "tax",
+                label: "Tax collected",
+                value: fmtM(d.ytdTaxCollected),
+                sub: d.ytdTaxCollected == null ? "Not recorded" : "This year",
+              },
+              d.expenses?.count > 0 && {
+                key: "expenses",
+                label: "Expenses",
+                value: fmtM(d.expenses?.total),
+                sub: "This year",
+              },
+              d.equipment?.count > 0 && {
+                key: "equipment",
+                label: "Equipment",
+                value: fmtM(d.equipment?.bookValue),
+                sub: "Not written off",
+              },
+            ].filter(Boolean)}
           />
 
           <div className="mb-[var(--money-gap)]">

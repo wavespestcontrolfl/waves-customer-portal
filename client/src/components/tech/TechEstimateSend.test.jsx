@@ -118,11 +118,11 @@ describe('the confirm step', () => {
     expect(screen.getByRole('button', { name: 'Send to customer' })).toBeInTheDocument();
   });
 
-  it('for a customer the body is exactly {} and there is no checkbox', async () => {
+  it('for a customer the body is exactly {} and there is no switch', async () => {
     reply('POST /est-1/send', 200, { id: 'est-1', status: 'sent', sentAt: '2026-11-09T15:00:00Z' });
     await openDetail();
     tapSend();
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
     confirmSend();
     await screen.findByText('Sent to Sample Customer.');
     expect(sendCalls()).toEqual([{ method: 'POST', path: '/est-1/send', body: {} }]);
@@ -159,7 +159,7 @@ describe('the confirm step', () => {
     await screen.findByText('Sent to Sample Customer.');
   });
 
-  it('shows the checkbox when the server asks for the text request anyway', async () => {
+  it('shows the switch when the server asks for the text request anyway', async () => {
     reply('POST /est-1/send', 400, { error: 'Confirm that the person asked for the estimate by text.', code: 'needs_text_request' });
     await openDetail();
     tapSend();
@@ -190,14 +190,6 @@ describe('what each answer shows', () => {
     await screen.findByText(/100 Sample St · Sent/);
     expect(screen.queryByRole('button', { name: 'Send to customer' })).not.toBeInTheDocument();
     expect(calls.filter((c) => c.path === '/est-1' && c.method === 'GET')).toHaveLength(2);
-  });
-
-  it('outside hours: the server message, and it stays his to send later', async () => {
-    const message = 'Texts go out between 8 AM and 8 PM. Send it then, or ask the office.';
-    await fail(409, { error: message, code: 'outside_hours' });
-    expect(await screen.findByText(message)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Send to customer' })).toBeInTheDocument();
-    expect(sendCalls()).toHaveLength(1);
   });
 
   it('office_sends: the server message, then no Send button after the re-read', async () => {
@@ -383,12 +375,12 @@ describe('what each answer shows', () => {
       expect(sendCalls()).toHaveLength(1);
     });
 
-    it('an answer that leaves it his to send keeps the button (outside the text hours)', async () => {
+    it('an answer that leaves it his to send keeps the button', async () => {
       await openDetail();
-      reply('POST /est-1/send', 409, { error: 'Texts go out between 8 AM and 8 PM. Send it then, or ask the office.', code: 'outside_hours' });
+      reply('POST /est-1/send', 409, { error: 'Too many sends. Try again in a minute.' });
       tapSend();
       confirmSend();
-      await screen.findByText('Texts go out between 8 AM and 8 PM. Send it then, or ask the office.');
+      await screen.findByText('Too many sends. Try again in a minute.');
       expect(screen.getByRole('button', { name: 'Send to customer' })).toBeInTheDocument();
     });
 
@@ -411,7 +403,7 @@ describe('what each answer shows', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('Saved. Send it now, or later from My estimates.');
     tapSend();
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
     confirmSend();
     await screen.findByText('Sent to Sample Customer.');
     expect(screen.queryByRole('button', { name: 'Send to customer' })).not.toBeInTheDocument();

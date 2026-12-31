@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { previewServer, launchBrowser, waitForFonts, evidence } = require('./browser');
+const { PHONE_TAB_PRELOADS, previewServer, launchBrowser, waitForFonts, evidence } = require('./browser');
 
 const root = path.resolve(__dirname, '../..');
 const output = path.join(root, '.tmp/admin-settings-foundation');
@@ -36,6 +36,23 @@ const integrationCatalog = { integrations: [{
   gates: [{ key: 'syntheticGate', label: 'Synthetic gate', enabled: true }],
   env: [{ key: 'SYNTHETIC_TOKEN', present: true, required: true }],
 }] };
+// Cost cards and open time are on in production, so the Costs leaf is checked with them showing.
+const costCards = { enabled: true, today: '2026-12-28',
+  technicians: [{ id: 'tech-1', name: 'Sample Tech', payRate: 21, employmentType: 'w2', employmentStatus: 'active',
+    cards: [{ id: 'card-1', technicianId: 'tech-1', effectiveDate: '2026-01-01', kind: 'w2', hourlyWage: 21, imputedHourlyRate: null,
+      paidHoursPerWeek: 40, paidHoursPerDay: 10, healthMoneyMonthly: 200, retirementPct: 2, workersCompPct: 4, paidDaysOffPerYear: 15,
+      vehicleEquipmentId: 'veh-1', note: null }] }],
+  vehicles: [{ id: 'veh-1', name: 'Sample Truck', status: 'active',
+    cards: [{ id: 'vcard-1', equipmentId: 'veh-1', effectiveDate: '2026-01-01', lossOfValuePerYear: 6000, insurancePerYear: 2400,
+      loanInterestPerYear: 1200, otherFixedPerYear: 600, fuelPerMile: 0.15, upkeepPerMile: 0.08, note: null }] }] };
+const costRates = { date: '2026-12-28',
+  technicians: [{ technicianId: 'tech-1', name: 'Sample Tech', ok: true, kind: 'w2', totalPerYearCents: 5260092,
+    laborPerPaidHourCents: 2529, laborPerWorkedHourCents: 2725,
+    lines: [{ key: 'wages', label: 'Wages', perYearCents: 4368000, perPaidHourCents: 2100, perWorkedHourCents: 2263 }] }],
+  vehicles: [{ equipmentId: 'veh-1', name: 'Sample Truck', ok: true, fixedPerYearCents: 1020000, fixedPerWorkedHourCents: 528,
+    perMile: 0.23, spreadOverHoursPerYear: 1930 }] };
+const openTime = { enabled: true, leftOut: { byReason: {} }, technicians: [{ technicianId: 'tech-1', name: 'Sample Tech', days: 3,
+  paidMinutes: 1800, bookedMinutes: 900, openMinutes: 900, openCostCents: 40875, bookedShare: 0.5 }] };
 
 async function main() {
   fs.mkdirSync(output, { recursive: true });
@@ -55,7 +72,10 @@ async function main() {
     if (api === '/admin/settings/service-coverage/reset') return { config: serviceCoverage };
     if (api === '/admin/revenue/settings') return { settings: { ovh_office_payroll: '1200', ovh_rent: '900', overhead_entered_at: '2026-09-01T15:00:00.000Z' } };
     if (api === '/admin/kpi-targets') return { targets: [] };
-    if (api === '/admin/cost-cards') return { enabled: false };
+    if (api === '/admin/cost-cards') return costCards;
+    if (api === '/admin/cost-cards/rates') return costRates;
+    if (api === '/admin/cost-cards/open-time') return openTime;
+    if (api.startsWith('/admin/cost-cards/vehicles/')) return { ok: true };
     if (api === '/admin/settings/gates') return { gates: [
       { name: 'GATE_CRON_JOBS', set: true, value: 'true', readByCode: true, description: 'Synthetic scheduled-jobs gate.' },
       { name: 'GATE_SEO_INTELLIGENCE', set: false, value: null, readByCode: true, description: 'Synthetic SEO gate.' },
@@ -82,7 +102,15 @@ async function main() {
     if (api === '/admin/notifications/unread-count') return { count: 0 };
     if (api === '/admin/communications/unread-count') return { conversations: 0, messages: 0 };
     if (api === '/admin/usage/track') return { ok: true };
-    return null;
+    if (api === '/tech/dictation/availability') return { available: false };
+    if (api === '/admin/claude-access') return { on: true, changes: true, asksFirst: true, keys: [], areas: [] };
+    if (api === '/admin/glasses/passes') return { phones: [] };
+    if (api === '/admin/communications/referral-partners') return { partners: [] };
+    if (api === '/admin/schedule/departure-time') return { departureTime: '08:00', inUse: true };
+    if (api === '/admin/revenue/costs') return { month: '2026-12', running: true, months: ['2026-11', '2026-12'], revenue: 500, ebitda: 200,
+      lines: [{ key: 'supplies', label: 'Job supplies', amount: 200, charges: [], jobs: [] }], leftOut: [],
+      software: [{ month: '2026-11', amount: 100 }, { month: '2026-12', amount: 50 }] };
+    return PHONE_TAB_PRELOADS[api] || null;
   }
 
   async function openPage(width) {
@@ -121,9 +149,13 @@ async function main() {
   }
 
   async function assertFoundation(page) {
-    const surface = page.locator('[data-ui-density="comfortable"]');
+    const surface = page.locator('[data-ui-density="comfortable"]').first(); // the page; cards inside it can carry the mark too
     await surface.waitFor();
-    assert.equal(await surface.locator('[style]:not(.ui-select)').count(), 0, 'page-local inline styles must be absent');
+    // Not page styling: an icon drawn with a mask, and a shared chart card (a surface inside the page) placing its marks by data.
+    const inlineStyles = await surface.locator('[style]:not(.ui-select):not(span[style*="mask"])')
+      .evaluateAll((elements) => elements.filter((element) => !element.closest('[data-ui-density] [data-ui-density]'))
+        .map((element) => element.outerHTML.slice(0, 160)));
+    assert.deepEqual(inlineStyles, [], `page-local inline styles must be absent: ${JSON.stringify(inlineStyles)}`);
     const undersizedText = await surface.evaluate((rootElement) => Array.from(rootElement.querySelectorAll('*'))
       .filter((element) => element.children.length === 0 && element.textContent.trim() && getComputedStyle(element).display !== 'none')
       .map((element) => ({ text: element.textContent.trim().slice(0, 80), size: parseFloat(getComputedStyle(element).fontSize) }))
@@ -155,7 +187,8 @@ async function main() {
   const leaves = [
     ['general', 'Signed in as'], ['integrations', 'Synthetic provider'], ['gates', 'Switches'],
     ['link-library', 'Link library'], ['service-reports', 'Service coverage'], ['blackout-days', 'Blackout days'],
-    ['kpi-targets', 'Targets'], ['operating-costs', 'Operating costs'], ['system', 'System info'], ['usage', 'Portal usage'],
+    ['day-start', 'Day start'], ['kpi-targets', 'Targets'], ['operating-costs', 'Your own office time'],
+    ['system', 'System info'], ['usage', 'Portal usage'],
   ];
   // Portal Usage renders a companion-owned descendant (PortalUsageTab).
   const companionOwned = new Set(['usage']);
@@ -164,7 +197,7 @@ async function main() {
     server = await previewServer(root);
     browser = await launchBrowser();
     const desktop = await openPage(1440);
-    await scenario('all ten deep-linked Settings leaves render, eight on the new foundation', async () => {
+    await scenario('every deep-linked Settings leaf renders on the shared foundation', async () => {
       for (const [tab, expected] of leaves) {
         await desktop.goto(`${server.baseUrl}/admin/settings?tab=${tab}`);
         await desktop.getByText(expected, { exact: true }).first().waitFor();
@@ -194,9 +227,13 @@ async function main() {
 
     await scenario('settings mutations retain endpoint methods and payloads', async () => {
       await desktop.goto(`${server.baseUrl}/admin/settings?tab=operating-costs`);
-      await desktop.getByLabel('Office payroll').fill('1750.5');
+      await desktop.getByLabel('Your office hours (per month)').fill('12.5');
       await desktop.getByRole('button', { name: 'Save', exact: true }).click();
-      await desktop.getByText(/Saved\. The dashboard's EBITDA bridge/).waitFor();
+      await desktop.getByText('Saved.', { exact: true }).waitFor();
+      await desktop.getByRole('button', { name: 'Add card for Sample Truck' }).click();
+      await desktop.getByLabel('Loss of value per year ($)').fill('6500');
+      await desktop.getByRole('button', { name: 'Add card', exact: true }).click();
+      await desktop.getByText('Card added.', { exact: true }).waitFor();
 
       await desktop.goto(`${server.baseUrl}/admin/settings?tab=blackout-days`);
       await desktop.getByText('Holiday', { exact: true }).waitFor();
@@ -220,7 +257,9 @@ async function main() {
 
       const writes = report.requests.filter((request) => request.method !== 'GET');
       assert.ok(writes.some((request) => request.path === '/admin/revenue/settings' && request.method === 'PUT'
-        && request.body.ovhOfficePayroll === 1750.5));
+        && request.body.ownerOfficeHoursPerMonth === 12.5));
+      assert.ok(writes.some((request) => request.path === '/admin/cost-cards/vehicles/veh-1' && request.method === 'POST'
+        && request.body.lossOfValuePerYear === 6500));
       assert.ok(writes.some((request) => request.path === '/admin/schedule/blackout-dates/weekly' && request.method === 'PUT'));
       assert.ok(writes.some((request) => request.path === '/admin/schedule/blackout-dates' && request.method === 'POST'
         && request.body.date === '2026-12-31'));
@@ -235,10 +274,10 @@ async function main() {
       await desktop.getByText('Service coverage', { exact: true }).waitFor();
       await desktop.getByRole('switch', { name: 'Show map' }).click();
       await desktop.getByRole('button', { name: 'Save', exact: true }).nth(1).click();
-      await desktop.getByText('Service Coverage settings saved.', { exact: true }).waitFor();
-      await desktop.getByRole('switch', { name: 'Show duration when reliable' }).click();
+      await desktop.getByText('Service coverage settings saved.', { exact: true }).waitFor();
+      await desktop.getByRole('switch', { name: 'Duration when reliable' }).click();
       await desktop.getByRole('button', { name: 'Save', exact: true }).nth(0).click();
-      await desktop.getByText('Visit Timeline settings saved.', { exact: true }).waitFor();
+      await desktop.getByText('Visit timeline settings saved.', { exact: true }).waitFor();
       assert.ok(report.requests.some((request) => request.path === '/admin/settings/service-coverage' && request.method === 'PUT'
         && request.body.config.showMap === false));
       assert.ok(report.requests.some((request) => request.path === '/admin/settings/visit-timeline' && request.method === 'PUT'
@@ -269,6 +308,7 @@ async function main() {
     fs.writeFileSync(path.join(output, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
     console.log(`Evidence: ${path.relative(root, path.join(output, 'report.json'))}`);
   } finally {
+    if (report.unmatched.length) console.error(`Reads with no stand-in answer: ${JSON.stringify(report.unmatched)}`);
     if (browser) await browser.close();
     if (server) await server.close();
   }

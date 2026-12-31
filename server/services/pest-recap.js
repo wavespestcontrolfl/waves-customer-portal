@@ -338,6 +338,8 @@ function loadRecapCatalogProducts(knex = db, { extraColumns = [] } = {}) {
       // and the formulation that names a gel bait its name doesn't (Vendetta Plus),
       // so it is weighed in grams.
       'display_name', 'inventory_unit', 'inventory_on_hand', 'formulation', 'epa_reg_number',
+      // The product cards: their low-stock words, and the lines a product is applied on.
+      'low_stock_threshold', 'service_lines',
       // What one bait block weighs: the sheet counts Tomcat and Contrac in blocks.
       'unit_weight_oz',
       ...extraColumns,
@@ -555,10 +557,13 @@ async function buildRecapContext(serviceId, knex = db, { includeCommonProducts =
   const dosageHints = includeCommonProducts
     ? await require('./closeout-dosage-hints').loadCloseoutDosageHints(knex, svc, { profile, catalog: products })
     : null;
+  // The supplies the visit can count; they are optional, so a failed read leaves them out.
+  const materials = await require('./visit-stock-usage').sheetMaterials(knex, profile).catch(() => []);
 
   return {
     ok: true,
     eligible,
+    materials,
     ...(typedType ? { typedType } : {}),
     ...boraCareField,
     // Whether a saved trace would show on a lane or typed visit's report,
@@ -1203,9 +1208,9 @@ async function submitRecap({
     const completionSmsSendingFresh = existingNotes.completionSmsStatus === 'sending'
       && completionSmsAttemptedAtMs
       && Date.now() - completionSmsAttemptedAtMs < 10 * 60 * 1000;
-    completionSmsAlreadySent = existingNotes.completionSmsStatus === 'sent'
-      || !!existingNotes.sentSmsBody
-      || completionSmsSendingFresh;
+    // 'deferred' waits on the text rail or for the stop's last job; the skipped one is told by another job's text (stop-text-hold.js).
+    completionSmsAlreadySent = [['sent', 'deferred', 'skipped_recap_sms_already_sent'].includes(existingNotes.completionSmsStatus),
+      existingNotes.sentSmsBody, completionSmsSendingFresh].some(Boolean);
     // Fast Complete's fixed re-service text is frozen onto the record at
     // insert (completionSmsRecapMode), before /complete writes 'sending':
     // that record's one completion text belongs to /complete, so a recap
@@ -1422,11 +1427,8 @@ async function submitRecap({
 
     // Attach photos captured before closeout while the visit lock is still
     // held, so durable uploads cannot remain indefinitely in staging.
-    await promoteStagedServicePhotos({
-      scheduledServiceId: serviceId,
-      serviceRecordId: recordId,
-      knex: trx,
-    });
+    await promoteStagedServicePhotos({ scheduledServiceId: serviceId, serviceRecordId: recordId, knex: trx });
+    await require('./corrects-visit').linkIfReservice(trx, svc);
 
     // 3. service_products for the chemicals the tech selected. The rate is
     // TECHNICIAN-CONFIRMED: the recap modal collects it in an editable field

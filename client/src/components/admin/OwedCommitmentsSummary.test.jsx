@@ -76,11 +76,11 @@ describe("SMS follow-up controls", () => {
   beforeEach(() => localStorage.setItem("waves_admin_token", "t"));
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-  it.each([["Done", "fulfill"], ["Dismiss", "dismiss"]])("%s persists the selected action and reloads the profile", async (label, action) => {
+  it.each([["Done", "fulfill", "Text", "text"], ["Dismiss", "dismiss", "Settled", "settled"]])("%s persists the selected action and reloads the profile", async (label, action, answer, ending) => {
     let rows = [report];
     const fetcher = vi.fn(async (url, options) => {
       if (options?.method === "PATCH") {
-        expect(JSON.parse(options.body)).toEqual({ action, customer_id: "customer-1" });
+        expect(JSON.parse(options.body)).toEqual({ action, ending, customer_id: "customer-1" });
         rows = [];
         return response({ commitment: { ...report, status: action === "fulfill" ? "fulfilled" : "dismissed" } });
       }
@@ -90,6 +90,7 @@ describe("SMS follow-up controls", () => {
     vi.stubGlobal("fetch", fetcher);
     render(<OwedCommitmentsSummary customerId="customer-1" source="sms" />);
     fireEvent.click(await screen.findByRole("button", { name: label }));
+    fireEvent.click(await screen.findByRole("button", { name: answer }));
     await waitFor(() => expect(screen.queryByTestId("sms-followup-summary")).toBeNull());
     expect(fetcher).toHaveBeenCalledTimes(3);
   });
@@ -114,6 +115,7 @@ describe("SMS follow-up controls", () => {
       : response({ commitments: [report], enabled: true })));
     render(<OwedCommitmentsSummary customerId="customer-1" source="sms" />);
     fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Text" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("SMS follow-up moved");
     expect(screen.getByText("Send the inspection report")).toBeInTheDocument();
   });

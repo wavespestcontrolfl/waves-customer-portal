@@ -4,7 +4,7 @@ const describeDb = SKIP ? describe.skip : describe;
 
 const { randomUUID } = require('crypto');
 const knexFactory = require('knex');
-const { createDraft, sendDraft } = require('../services/price-scan/price-match-draft');
+const { createDraft, sendDraft, listDrafts, getDraft } = require('../services/price-scan/price-match-draft');
 const { loadPastAsks, planAsks, withYearlySaving } = require('../services/price-scan/asks');
 
 const match = (product, price, spend = 1000) => withYearlySaving({
@@ -57,6 +57,14 @@ describeDb('price-match drafts through PostgreSQL', () => {
     expect((await loadPastAsks(knex)).settled).toEqual([]);
   });
 
+  test('the list read names real columns and leaves the email out; one draft read alone has it', async () => {
+    const made = await createDraft(knex, [match('Listed Item', 80)]);
+    const line = (await listDrafts(knex, { status: null })).find((draft) => draft.id === made.id);
+    expect(Object.keys(line).sort()).toEqual(['created_at', 'dismissed_at', 'id', 'included_count', 'sent_at', 'status', 'subject']);
+    expect(line).toMatchObject({ status: 'pending', included_count: 1, sent_at: null, dismissed_at: null });
+    expect((await getDraft(knex, made.id)).html).toContain('Listed Item');
+  });
+
   test('two drafts sent at the same moment: Mark gets one email', async () => {
     await knex('price_match_drafts').del();
     const sendgrid = { isConfigured: () => true, sendOne: jest.fn(async () => ({ messageId: 'm' })) };
@@ -64,5 +72,22 @@ describeDb('price-match drafts through PostgreSQL', () => {
     const results = await Promise.all([a, b].map((d) => sendDraft(knex, d.id, {}, { sendgrid })));
     expect(results.map((r) => r.reason || 'sent').sort()).toEqual(['sent', 'too_soon']);
     expect(sendgrid.sendOne).toHaveBeenCalledTimes(1);
+  });
+
+  test('a long list reads a page at a time, newest first: no draft twice and none left out, also when all were made in one moment', async () => {
+    await knex('price_match_drafts').del();
+    const made = [];
+    for (const name of ['One', 'Two', 'Three', 'Four', 'Five']) made.push(await createDraft(knex, [match(name, 80)]));
+    await knex('price_match_drafts').whereNot({ id: made[4].id })
+      .update({ status: 'dismissed', dismissed_at: new Date(), created_at: new Date('2026-12-01T12:00:00Z') });
+    const over = ['sent', 'dismissed', 'superseded'];
+    const newestFirst = made.slice(0, 4).map((d) => d.id).reverse(); // the fifth still waits: it is not history
+
+    const first = await listDrafts(knex, { status: over, limit: 3 });
+    expect(first.map((d) => d.id)).toEqual(newestFirst.slice(0, 3));
+    const next = await listDrafts(knex, { status: over, limit: 3, before: first[2].id });
+    expect(next.map((d) => d.id)).toEqual(newestFirst.slice(3));
+    expect(await listDrafts(knex, { status: over, limit: 3, before: next[0].id })).toEqual([]);
+    expect((await listDrafts(knex, { status: ['pending', 'sending'] })).map((d) => d.id)).toEqual([made[4].id]);
   });
 });

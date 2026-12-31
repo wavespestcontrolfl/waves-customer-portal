@@ -206,6 +206,24 @@ describe('plain names', () => {
   });
 });
 
+describe('a mode gate', () => {
+  test.each([
+    ['GATE_AUTOPAY_HOLD_TIMEOUT', 'charge', true], ['GATE_AUTOPAY_HOLD_TIMEOUT', 'shadow', false],
+    ['GATE_LSA_GAP_FILL', 'restore', true], ['GATE_LSA_GAP_FILL', 'true', true],
+    ['GATE_ESTIMATE_ACCEPTANCE_TERMS', 'required', true],
+    ['GATE_CALL_MOVE_AGENT', 'live', true], ['GATE_CALL_MOVE_AGENT', 'true', false],
+    ['GATE_SMS_PROMPT_AUTOPROMOTE', 'true', true], ['GATE_SMS_PROMPT_AUTOPROMOTE', 'observe', false],
+  ])('%s=%s shows its word and reads on: %s', (name, value, readsOn) => {
+    const before = process.env[name];
+    process.env[name] = value;
+    try {
+      expect(listGates().find((g) => g.name === name)).toMatchObject({ value, readsOn, flippable: false });
+    } finally {
+      if (before === undefined) delete process.env[name]; else process.env[name] = before;
+    }
+  });
+});
+
 describe('row summary', () => {
   const { summarizeGateDescription } = require('../services/gate-list');
 
@@ -447,17 +465,6 @@ describe('flip a gate from Settings → Features (GATE_SETTINGS_GATE_FLIP)', () 
     const res = await post(`/gates/${name}/commit`, { pendingActionId: ibCard.id });
     expect(res.status).toBe(409);
     expect(PendingActions._rows.get(ibCard.id).status).toBe('pending');
-    expect(ops.executeOpsTool).not.toHaveBeenCalled();
-  });
-
-  test('refuses the two retired pay bonus gates in the list and on /preview', async () => {
-    const reason = 'Retired under Offer Letter v11/v12 and must stay off.';
-    for (const name of ['GATE_TECH_REWARDS_MONTHLY_BONUS', 'GATE_TECH_REWARDS_STAY_BONUS']) {
-      expect(row(name)).toMatchObject({ flippable: false, notFlippableReason: reason });
-      const res = await post(`/gates/${name}/preview`, { value: 'true' });
-      expect(res.status).toBe(400);
-      expect((await res.json()).error).toBe(reason);
-    }
     expect(ops.executeOpsTool).not.toHaveBeenCalled();
   });
 

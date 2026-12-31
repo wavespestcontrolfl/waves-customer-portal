@@ -7,7 +7,8 @@
  *   recordDraft        one row per drafted touch: the text and the record
  *                      lines the fact check cited per sentence, a draft held
  *                      as a repeat of an earlier touch, or why it fell back
- *                      to the fixed text.
+ *                      to the fixed text. Drafts our checks refused are kept
+ *                      too (evidence.rejected: reason, text, fact check).
  *                      Also the sender's own fallback: a draft that would
  *                      not fit with the full review link (reason 'long_link',
  *                      evidence.requestId = the request that carried the
@@ -53,6 +54,17 @@ function warnWrite(what, customerId, sequenceId, err) {
   logger.warn(`[review-ask-drafts] ${what} failed (customerId=${customerId} sequenceId=${sequenceId} code=${err?.code || 'none'} errType=${err?.name || 'Error'})`);
 }
 
+function evidenceOf(result) {
+  const kept = {
+    ...(result.outcome === 'fallback' ? {} : { sentences: result.sentences || [] }),
+    ...(result.repeat ? { repeat: result.repeat } : {}),
+    ...(result.friction ? { friction: result.friction } : {}),
+    ...(result.requestId ? { requestId: result.requestId } : {}),
+    ...(result.rejected?.length ? { rejected: result.rejected } : {}),
+  };
+  return Object.keys(kept).length ? JSON.stringify(kept) : null;
+}
+
 async function recordDraft({ customer, sequenceId = null, sequenceStep = null, channel = null, techName = null, serviceType = null, serviceDate = null }, result, database = db) {
   try {
     await database('review_ask_drafts').insert({
@@ -63,9 +75,7 @@ async function recordDraft({ customer, sequenceId = null, sequenceStep = null, c
       outcome: result.outcome,
       reason: result.reason ? String(result.reason).slice(0, 80) : (result.outcome === 'held' ? 'repeat' : null),
       body: result.body || null,
-      evidence: result.outcome === 'fallback'
-        ? (result.requestId ? JSON.stringify({ requestId: result.requestId }) : null)
-        : JSON.stringify({ sentences: result.sentences || [], ...(result.repeat ? { repeat: result.repeat } : {}), ...(result.friction ? { friction: result.friction } : {}) }),
+      evidence: evidenceOf(result),
       technician_name: techName ? String(techName).slice(0, 80) : null,
       service_type: serviceType ? String(serviceType).slice(0, 120) : null,
       service_date: dateOnly(serviceDate),
@@ -210,6 +220,7 @@ async function listRecent({ days = 14, database = db } = {}) {
       repeat: evidence.repeat || null,
       hold: evidence.hold || null,
       friction: evidence.friction || null,
+      rejected: evidence.rejected,
       technicianName: r.technician_name,
       serviceType: r.service_type,
       serviceDate: r.service_date ? dateOnly(r.service_date) : null,

@@ -64,7 +64,9 @@ async function startRun(config, triggeredBy = 'cron') {
 async function insertAuditRow(row, action, reasonCode) {
   try {
     await db('auto_dispatch_audit_logs').insert(row);
-  } catch (e) {
+  } catch (err) {
+    // Knex puts the row's own values in the message, and an unsure answer's reason can hold customer words.
+    const e = Object.assign(new Error(require('../notification-service').safeErrorSummary(err)), { code: err?.code });
     logger.error(`[auto-dispatch] audit insert failed (${action}/${reasonCode}): ${e.message}`);
     // Hard proofreader holds backstop day-replan and booking make-room; never silently drop them.
     if (PROOFREADER_HOLD_REASON_CODES.includes(reasonCode)) throw e;

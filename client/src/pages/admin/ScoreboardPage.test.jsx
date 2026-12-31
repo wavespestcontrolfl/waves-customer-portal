@@ -31,13 +31,20 @@ const LADDER = {
   gateEnabled: true, qualityGateMet: true, qualityGateMinScore: 80, isNewHireGrace: false, hasLadderEvents: true, effectivePlans90d: 4, earlyCancels90d: 1,
   effectiveRateBps: 750, plansToNextTier: 2, nextTierLabel: 'Pro', asOfDate: '2027-07-20', rateExamples: [rung('Starter', 1, 2, 500), rung('Builder', 3, 5, 750), rung('Pro', 6, null, 1000)],
 };
+const SALE = { id: 'l1', kind: 'commission', status: 'paid', cents: 20000, date: '2027-07-05', weekStart: '2027-07-05', customerName: 'Sample Customer', planLabel: 'Pest plan', half: 'Second visit', rateBps: 750 };
+const OWED = { ...SALE, id: 'l2', status: 'open', cents: 10000, date: '2027-07-14', customerName: 'Sample Buyer', planLabel: 'One-time job', half: null, rateBps: 500 };
 const PAY = {
   latestCheck: {
-    weekStart: '2027-07-05', payDate: '2027-07-16', grossCents: 145000, regularPayCents: 96000, overtimePayCents: 12000, commissionCents: 21000, reviewBonusCents: 6000,
-    productionShareCents: 9000, techRewardsCents: 1000, netCents: 118500,
+    weekStart: '2027-07-05', payDate: '2027-07-16', grossCents: 173000, regularPayCents: 96000, overtimePayCents: 12000, commissionCents: 21000, reviewBonusCents: 6000,
+    productionShareCents: 9000, techRewardsCents: 1000, netCents: 118500, hourlyRateCents: 2400, regularMinutes: 2400, overtimeMinutes: 200, ptoPayCents: 20000, healthAllowanceCents: 8000,
+    federalIncomeTaxCents: 40000, socialSecurityCents: 10726, medicareCents: 2509, simpleDeferralCents: 1265,
+    payLines: [
+      { ...SALE, cents: 21000 },
+      { id: 'r1', kind: 'review_bonus', cents: 4500, date: '2027-07-08', weekStart: '2027-07-05', catchUp: false },
+      { id: 'r2', kind: 'review_bonus', cents: 1500, date: '2027-07-06', weekStart: '2027-07-05', catchUp: true },
+      { id: 'b1', kind: 'monthly_score_bonus', cents: 1000, date: '2027-06-30', weekStart: '2027-07-05' },
+    ],
   },
-  // An older server still sent what the plan was sold for.
-  ownSoldPlanLines: [{ id: 'e1', paymentOn: '2027-07-14', planLabel: 'Pest plan', milestoneLabel: 'Second visit', rateBps: 750, status: 'paid', countedCents: 15000, commissionCents: 1125 }],
 };
 const LEAN = {
   fieldPaused: false,
@@ -50,8 +57,8 @@ const BOARD = {
   availableMonths: [{ value: '2027-07', label: 'Jul 2027' }, { value: '2027-06', label: 'Jun 2027' }],
   monthly: { status: 'in_progress', complete: true, score: 86.5, uncappedScore: 86.5, tier: 'silver', safetyCapped: false, parts: PARTS },
   streak: { consecutiveGoldPrior: 2, currentGoldStreak: 2, chips: [month('2027-04', 'Apr', null, null, 'pre_hire'), month('2027-05', 'May', 91, 'gold'), month('2027-06', 'Jun', 76, 'none'), month('2027-07', 'Jul', 86.5, 'silver', 'in_progress')] },
-  reviews: { countedCount: 8, paidCount: 5, earnedCents: 12000, baseRateCents: 1500, stepThresholdCount: 5, stepAmountCents: 2000, monthlyCapCount: null, latestReview: { earnedDate: '2027-07-18', amountCents: 1700, overCap: false } },
-  commission: { year: 2027, yearToDateCents: 30000, paidCents: 20000, unpaidCents: 10000 }, game: GAME, leanV3: LEAN,
+  reviews: { countedCount: 8, paidCount: 5, earnedCents: 3700, baseRateCents: 1500, stepThresholdCount: 5, stepAmountCents: 2000, monthlyCapCount: null, lines: [{ earnedDate: '2027-07-18', amountCents: 1700, overCap: false, status: 'earned' }, { earnedDate: '2027-07-09', amountCents: 2000, overCap: false, status: 'paid' }, { earnedDate: '2027-07-02', amountCents: 0, overCap: true, status: 'earned' }] },
+  commission: { year: 2027, yearToDateCents: 30000, paidCents: 20000, unpaidCents: 10000, lines: [OWED, SALE] }, game: GAME, leanV3: LEAN,
 };
 const STATEMENT = { year: 2027, years: [2027], checkCount: 0 };
 
@@ -103,7 +110,7 @@ describe('the page', () => {
 
   it('opens a view from its link, and Overview for one it does not have', async () => {
     await open('reviews');
-    expect(screen.getByRole('region', { name: 'How reviews count' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'This month' })).toBeInTheDocument();
     cleanup();
     await open('bonuses');
     expect(screen.getByRole('region', { name: 'Today' })).toBeInTheDocument();
@@ -188,16 +195,16 @@ describe('Overview', () => {
     expect(screen.queryByRole('region', { name: 'This week' })).toBeNull();
   });
 
-  it('says that payroll confirms a route share, once the week is above its bar', async () => {
+  it('says that payroll confirms a production share, once the week is above its bar', async () => {
     await open('', lean({ weeklyPace: { configured: true, shiftsWorked: 5, pacePct: 112, paceBand: 'above_bar', fourDayBarProtected: true } }));
-    expect(rows('This week')).toEqual(['PaceAbove bar. Payroll confirms any route share.112%', 'Shifts4-shift bar protected5']);
+    expect(rows('This week')).toEqual(['PaceAbove bar. Payroll confirms any production share.112%', 'Shifts4-shift bar protected5']);
   });
 
-  it('the score opens the months before and how it counts; a part opens its goal, its count and its weight', async () => {
+  it('the score opens the months before and the levels; a part opens its goal, its count and its weight', async () => {
     await open();
     tap(/^Score /);
     expect(within(sheet('Score')).getAllByRole('listitem').slice(0, 2).map((row) => row.textContent)).toEqual(['Jun76', 'MayGold91']);
-    expect(sheet('Score')).toHaveTextContent('higher commission rates require a prior-month score of at least 80');
+    expect(sheet('Score')).toHaveTextContent('LevelsGold90 and upSilver80 to 89.9');
     tap('Close');
     tap(/^Arrival on time/);
     expect(within(sheet('Arrival on time')).getAllByRole('listitem').map((row) => row.textContent)).toEqual(['52/60 stops inside the 2-hour window.', 'GoalArrival on time goal', 'Weight27%']);
@@ -259,65 +266,60 @@ describe('the weekly challenge', () => {
 });
 
 describe('Earnings', () => {
-  it('shows no amount until it is asked for, and then only that one', async () => {
+  const lines = (name) => within(sheet(name)).getAllByRole('listitem').map((row) => row.textContent);
+  const opens = (row, name, expected) => { tap(row); expect(lines(name)).toEqual(expected); tap('Close'); };
+
+  it('shows every amount on opening, without asking for one', async () => {
     await open('earnings');
-    expect(rows('Pay')).toEqual(['Latest paycheckPayday Jul 16, 2027Show', 'Commission2027Show', 'Review bonusesJul 2027Show', 'Pay statementBy yearShow']);
-    expect(page()).not.toMatch(/\$/);
-    expect(paths()).toEqual(['/tech/rewards-scoreboard']);
-
-    tap('Show Latest paycheck');
-    expect(within(sheet('Latest paycheck')).getAllByRole('listitem').map((row) => row.textContent)).toEqual([
-      'Net paycheckPayday Jul 16, 2027$1,185.00', 'GrossWeek of Jul 5, 2027$1,450.00', 'Base and overtime$1,080.00', 'Commission$210.00', 'Reviews$60.00', 'Route share and rewards$100.00']);
-    expect(sheet('Latest paycheck')).toHaveTextContent('Amounts hide in 10 seconds. Payroll confirms final amounts.');
-    expect(sheet('Latest paycheck')).toHaveTextContent('A finalized check does not confirm a bank deposit.');
-    tap('Close');
-    expect(page()).not.toMatch(/\$/);
-
-    tap('Show Review bonuses');
-    expect(within(sheet('Review bonuses')).getAllByRole('listitem').map((row) => row.textContent)).toEqual(['Review bonuses$120.00', 'Each review$20.00 each at 5 reviews$15.00', 'Latest reviewJul 18, 2027+$17.00']);
-    tap('Close');
-
-    tap('Show Pay statement');
+    expect(rows('Latest paycheck')).toEqual(['Net paycheckPayday Jul 16, 2027$1,185.00', 'GrossWeek of Jul 5, 2027$1,730.00', 'Regular and overtime$1,080.00', 'Commission$210.00', 'Reviews$60.00',
+      'Production share and rewards$100.00', 'Time off, holidays and other pay$280.00']);
+    expect(rows('Commission in 2027')).toEqual(['Total$300.00', 'Paid$200.00', 'Open$100.00']);
+    expect(rows('Review bonuses')).toEqual(['Jul 2027$37.00', 'Each review$20.00 each at 5 reviews$15.00']);
+    expect(page()).not.toMatch(/undefined|null|NaN/);
     await waitFor(() => expect(paths()).toContain('/tech/rewards-scoreboard/year-statement'));
   });
 
-  it('names a sold plan and its locked rate, never what it was sold for', async () => {
+  it('a paycheck amount opens the rows payroll added up to it', async () => {
     await open('earnings');
-    tap('Show Commission');
-    expect(within(sheet('Commission')).getAllByRole('listitem').map((row) => row.textContent)).toEqual(['Total$300.00', 'Paid$200.00', 'Open$100.00', 'Pest plan, 7.5% lockedJul 14, 2027 · Second visitPaid']);
-    expect(page()).not.toMatch(/\$150\.00|\$11\.25/);
+    opens(/^Net paycheck/, 'Net paycheck', ['Gross$1,730.00', 'Federal income tax-$400.00', 'Social Security-$107.26', 'Medicare-$25.09', 'SIMPLE IRA (pre-tax)-$12.65', 'Total$1,185.00']);
+    opens(/^Regular and overtime/, 'Regular and overtime', ['Regular pay40 hours at $24.00$960.00', 'Overtime pay3.33 hours at 1.5 × $24.00$120.00', 'Total$1,080.00']);
+    opens(/^Commission/, 'Commission', ['Sample CustomerPest plan · Second visit · 7.5% · Jul 5$210.00']);
+    opens(/^Reviews ./, 'Reviews', ['Jul 8$45.00', 'Jul 6Higher rate$15.00', 'Total$60.00']);
+    opens(/^Production share/, 'Production share and rewards', ['Production shareWeek of Jul 5, 2027$90.00', 'Monthly score bonusJun 2027$10.00', 'Total$100.00']);
+    opens(/^Time off/, 'Time off, holidays and other pay', ['Paid time off$200.00', 'Health allowance$80.00', 'Total$280.00']);
+    expect(screen.queryByRole('button', { name: /^Gross/ })).toBeNull();
   });
 
-  it('has no paycheck to show before the first one', async () => {
-    await open('earnings', { ...lean({ fridayPay: { latestCheck: null, ownSoldPlanLines: [] } }), reviews: { ...BOARD.reviews, stepThresholdCount: null, stepAmountCents: null, latestReview: null } });
-    expect(rows('Pay')).toEqual(['Commission2027Show', 'Review bonusesJul 2027Show', 'Pay statementBy yearShow']);
-    tap('Show Review bonuses');
-    expect(within(sheet('Review bonuses')).getAllByRole('listitem').map((row) => row.textContent)).toEqual(['Review bonuses$120.00', 'Each review$15.00']);
+  it('names what the rows do not, so a list always adds up to its amount', async () => {
+    await open('earnings', lean({ fridayPay: { latestCheck: { ...PAY.latestCheck, payLines: [], healthAllowanceCents: 0 } } }));
+    opens(/^Commission/, 'Commission', ['Other pay$210.00']);
+    opens(/^Time off/, 'Time off, holidays and other pay', ['Paid time off$200.00', 'Other pay$80.00', 'Total$280.00']);
   });
 
-  it('hides the amounts again after ten seconds', async () => {
+  it('commission opens each sale with its customer and amount; paid and open have only theirs', async () => {
     await open('earnings');
-    vi.useFakeTimers();
-    try {
-      tap('Show Commission');
-      await act(async () => vi.advanceTimersByTime(9000));
-      expect(page()).toMatch(/\$/);
-      await act(async () => vi.advanceTimersByTime(1000));
-      expect(page()).not.toMatch(/\$/);
-    } finally { vi.useRealTimers(); }
+    const paid = 'Sample CustomerPest plan · Second visit · 7.5% · Jul 5$200.00';
+    const owed = 'Sample BuyerOne-time job · 5% · Jul 14$100.00';
+    opens(/^Total/, 'Commission', [owed, paid, 'Total$300.00']);
+    opens(/^Paid/, 'Paid commission', [paid]);
+    opens(/^Open/, 'Open commission', [owed]);
   });
 
-  it.each([['loses focus', () => fireEvent.blur(window)], ['is left', () => fireEvent(window, new Event('pagehide'))]])('hides the amounts when the app %s', async (_name, leave) => {
+  it('a month opens its reviews, without a name', async () => {
     await open('earnings');
-    tap('Show Commission');
-    expect(page()).toMatch(/\$/);
-    leave();
-    expect(page()).not.toMatch(/\$/);
+    opens(/^Jul 2027/, 'Reviews in Jul 2027', ['Jul 18Awaiting pay$17.00', 'Jul 9$20.00', 'Jul 2Monthly cap reached$0.00', 'Total$37.00']);
+  });
+
+  it('has no rows of zeros before the first paycheck, sale and review', async () => {
+    await open('earnings', { ...lean({ fridayPay: { latestCheck: null } }), commission: { year: 2027, yearToDateCents: 0, paidCents: 0, unpaidCents: 0, lines: [] },
+      reviews: { ...BOARD.reviews, earnedCents: 0, lines: [], stepThresholdCount: null, stepAmountCents: null, latestReview: null } });
+    expect(rows('Review bonuses')).toEqual(['Each review$15.00']);
+    expect(screen.queryByRole('region', { name: /paycheck|Commission/ })).toBeNull();
   });
 
   it('asks again whether they are driving when their clock changes, also on an older month', async () => {
     await open('earnings', { isCurrentMonth: false });
-    tap('Show Commission');
+    tap(/^Total/);
     board = { ...BOARD, ...lean({ fieldPaused: true }) };
     fireEvent(window, new Event('waves:time-clock-changed'));
     await screen.findByText(/Scoreboard paused/);
@@ -330,9 +332,8 @@ describe('Sales', () => {
 
   it('has the plans that count, what is missing to the next tier, the rate, and the ladder with their own rung', async () => {
     await sales();
-    expect(rows('Last 90 days')).toEqual(['Qualifying plans1 cancelled early, not counted4', 'Plans to Pro2', 'Rate for eligible recurring plansYour prior quality score qualifies you for higher rates.7.5%']);
+    expect(rows('Last 90 days')).toEqual(['Qualifying plans1 cancelled early, not counted4', 'Plans to Pro2', 'Rate for eligible recurring plans7.5%']);
     expect(rows('Sales ladder')).toEqual(['Pro6+ plans10%', 'Builder3–5 plans · You are here7.5%', 'Starter1–2 plans5%']);
-    expect(rows('How commission works').join(' ')).toMatch(/second visit.*day 180/);
     expect(page()).not.toMatch(/\$/);
   });
 
@@ -365,10 +366,8 @@ describe('Sales', () => {
 it('Reviews: how many count, are paid and wait for pay, without an amount', async () => {
   await open('reviews');
   expect(rows('This month')).toEqual(['Verified reviews8', 'Paid5', 'Awaiting pay3']);
-  expect(rows('How reviews count')[1]).toBe('No monthly cap. Waves pays review bonuses through payroll. Reviews do not affect your quality score.');
   expect(page()).not.toMatch(/\$/);
   cleanup();
   await open('reviews', { reviews: { ...BOARD.reviews, countedCount: 0, paidCount: 0, monthlyCapCount: 10 } });
-  expect(rows('This month')).toEqual(['Verified reviews0']);
-  expect(rows('How reviews count')[1]).toMatch(/^Monthly cap of 10\. /);
+  expect(rows('This month')).toEqual(['Verified reviews0', 'Monthly cap10']);
 });

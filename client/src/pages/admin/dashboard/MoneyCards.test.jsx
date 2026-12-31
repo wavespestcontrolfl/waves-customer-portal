@@ -3,7 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { labelled } from "../../../components/dashboard/RoundedColumns";
+import RoundedColumns, { labelled } from "../../../components/dashboard/RoundedColumns";
 import KeyNumbers from "./KeyNumbers";
 import { buildMoneyCards } from "./money-cards";
 
@@ -34,7 +34,7 @@ const slides = (feeds, errors) => Object.fromEntries(buildMoneyCards(feeds, erro
 describe("buildMoneyCards", () => {
   it("sets each week of this month beside the same dates last month", () => {
     const { Month } = slides(values).revenue;
-    expect(Month).toMatchObject({ say: "$775 so far, $415 ahead", sub: "Revenue by week, beside the same days last month" });
+    expect(Month).toMatchObject({ say: "You are $415 ahead of last month, at $775", sub: "Revenue by week, beside the same days last month" });
     expect(Month.columns.map((c) => [c.label, c.value, c.sub])).toEqual([["1–7", "$700", "$350 last month"], ["8–9", "$75", "$10 last month"]]);
   });
 
@@ -53,7 +53,7 @@ describe("buildMoneyCards", () => {
 
   it("draws all work beside the year's largest service each month, from the first month with work", () => {
     const { Trend, Year } = slides(values).services;
-    expect(Trend).toMatchObject({ say: "$750 of Pest Control so far" });
+    expect(Trend).toMatchObject({ say: "November had the most work, $1,575" });
     expect(Trend.line.map((c) => [c.name, c.value, c.sub])).toEqual([
       ["November 2026", "$1,575", "Lawn Care $900, Pest Control $600, Rodent $50"], ["December 2026 so far", "$1,000", "Pest Control $750, Lawn Care $250"],
     ]);
@@ -77,8 +77,16 @@ describe("buildMoneyCards", () => {
     expect(Changes).toMatchObject({ say: "Lost plans beat added plans", tone: "bad", sub: "Plan dollars by month. 12 added, 8 lost" });
     expect(Changes.line.at(-1)).toMatchObject({ amount: 200, bad: 347 });
     expect(Total).toMatchObject({ say: "Down $147 since November 2026", tone: "bad" });
-    expect(Kept).toMatchObject({ say: "You kept 88.4%", sub: "Of $11,200 a month in plans a year ago" });
+    expect(Kept).toMatchObject({ say: "You kept 88.4% of last year’s plan dollars", sub: "Of $11,200 a month in plans a year ago" });
     expect(Kept.rows.map((row) => row.value)).toEqual(["$9,901", "$1,299"]);
+  });
+
+  it("waits for five plans that are a year old before it says what was kept", () => {
+    const kept = (customers) => slides({ ...values, recurringPlansBridge: { ...values.recurringPlansBridge, kept: { pct: 100, monthly: 50, keptMonthly: 50, customers } } }).recurring.Kept;
+    expect(kept(1)).toMatchObject({ say: "Too early to say who stays a year", sub: "Only 1 plan is a year old. This needs 5." });
+    expect(kept(4).sub).toBe("Only 4 plans are a year old. This needs 5.");
+    expect(kept(1).rows).toBeUndefined();
+    expect(kept(5).say).toBe("You kept 100% of last year’s plan dollars");
   });
 
   it("calls equal adds and losses even, and says when what was kept is missing", () => {
@@ -124,7 +132,16 @@ describe("the slider cards", () => {
     fireEvent.click(week);
     expect(screen.getByText("Dec 1 to 7, $350 last month")).toBeInTheDocument();
     fireEvent.click(week);
-    expect(screen.getByText("$775 so far, $415 ahead")).toBeInTheDocument();
+    expect(screen.getByText("You are $415 ahead of last month, at $775")).toBeInTheDocument();
+  });
+
+  it("says a failed read once, in the red line, and leaves its charts out", () => {
+    const down = new Error("down");
+    render(<MemoryRouter><KeyNumbers values={{ ...values, compare: undefined, revenueByService: undefined }} errors={{ compare: down, revenueByService: down }} /></MemoryRouter>);
+    expect(screen.getByRole("alert")).toHaveTextContent("Some numbers could not be refreshed.");
+    expect(screen.queryByText("Unavailable")).toBeNull();
+    expect(screen.queryByText("Services")).toBeNull();
+    expect(screen.getByText("November was your best month")).toBeInTheDocument();
   });
 
   it("names a month's figures when its point on the line is tapped", () => {
@@ -143,5 +160,16 @@ describe("the slider cards", () => {
     expect(labelled(run([1, 2, 3, 9, 3, 2, 1, 1, 4]))).toEqual([8, 3, 0]);
     expect(labelled(run([1, 9, 3, 3, 3, 2, 1, 1, 4]))).toEqual([8, 1]);
     expect(labelled(run([1, 2, 3, 4, 5, 6, 7, 9, 4]))).toEqual([7, 0]);
+  });
+
+  it("puts a week's figure over this month's bar, not over last month's taller one", () => {
+    const { columns } = slides({ compare: { period: values.compare.against, against: values.compare.period } }).revenue.Month;
+    const { container } = render(<RoundedColumns columns={columns} label="Revenue" onPick={() => {}} />);
+    const [lastMonth, thisMonth] = container.querySelectorAll(".waves-chart-col");
+    const figure = screen.getByText("$350");
+    expect(parseFloat(lastMonth.style.height.split(",")[1])).toBeCloseTo(86);
+    expect(thisMonth.style.height).toContain("43%");
+    expect(figure.style.bottom).toBe("43%");
+    expect(figure).toHaveClass("left-[76%]");
   });
 });

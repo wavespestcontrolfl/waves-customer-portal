@@ -192,7 +192,7 @@ describe('schema 1.28.0, normalizer, flat view, prompt, replay watch list', () =
   });
 
   test('prompt v30 carries the rule and allows both flags on a shared line that cannot get texts (codex r10 P1)', () => {
-    expect(PROMPT_VERSION).toBe('v39');
+    expect(PROMPT_VERSION).toBe('v40');
     const prompt = buildExtractionPrompt('', '', '');
     expect(prompt).toMatch(/- ani_cannot_text: set true whenever the caller says the line they are calling from cannot receive text messages/);
     expect(prompt).toMatch(/WITH or WITHOUT naming another number to text/);
@@ -380,7 +380,7 @@ describe('processor wiring (source pins; nothing automatic uses the dictated num
   });
 
   test('finalization judges the early-filed text card by its CURRENT state, so a settled card never reopens review_status', () => {
-    expect(src).toContain("const settledReasons = await settledCardReasons(trx, call.id, bridgeNeedsConfirmation, ['missing_first_name', 'text_number_differs', 'caller_phone_not_on_file', ALREADY_BOOKED]);");
+    expect(src).toContain("const settledReasons = await settledCardReasons(trx, call.id, bridgeNeedsConfirmation, ['missing_first_name', 'text_number_differs', 'last_name_heard_differently', 'caller_phone_not_on_file', ALREADY_BOOKED]);");
     expect(src).toContain('&& !settledReasons.includes(r)).length;');
     // judged after the per-call lock taken for the final write
     expect(src.indexOf('await lockTriageCall(trx, call.id);\n      // A street-level hold')).toBeLessThan(src.indexOf('const settledReasons'));
@@ -407,7 +407,7 @@ describe('processor wiring (source pins; nothing automatic uses the dictated num
 
   test('the appointment-contact backfill never saves a no-text ANI into a blank customers.phone', () => {
     expect(src).toContain('let callerPhoneUnverified = callAniCannotText;');
-    expect(src).toContain('{ suppressPhone: callerPhoneUnverified }');
+    expect(src).toContain('{ suppressPhone: callerPhoneUnverified || Boolean(callPartner) }');
     // and the "save this number to the account" card is not filed for a no-text line
     expect(src).toContain('if (linked && !phoneOnFile && !callAniCannotText) {');
   });
@@ -418,7 +418,7 @@ describe('processor wiring (source pins; nothing automatic uses the dictated num
     expect(src).toMatch(/text_number_differs: "caller said the line they called from can't get texts/);
     expect(src).not.toContain('texts to the calling line resume');
     const client = fs.readFileSync(path.join(__dirname, '../../client/src/pages/admin/TriageInboxTabV2.jsx'), 'utf8');
-    expect(client).toContain('text_number_differs: "Caller\'s line can\'t get texts — fix the phones"');
+    expect(client).toContain('text_number_differs: "Caller\'s line can\'t get texts: fix the phones"');
     expect(client).toContain('livePhone: item.customer_phone');
     // in the shared tables, not parallel branches
     expect(client).toMatch(/const NO_VERDICT_REASONS = new Set\(\[[^\]]*"text_number_differs"/);

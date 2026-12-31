@@ -5,6 +5,9 @@ closed days skipped) with no reply from a person, the house-voice reply already 
 shown to staff as a suggestion goes out on its own. Ordinary questions only. Dark behind
 `GATE_SMS_UNANSWERED_REPLY` (strict `'true'`, read at call time).
 
+The gate also takes `shadow` (#9397, 2026-12-14): the sweep runs and logs what it
+would have sent, as `sms_unanswered_shadow` rows, and sends nothing.
+
 Code: `server/services/sms-unanswered-reply.js`, swept every 5 minutes from `scheduler.js`.
 The send itself goes through the Phase E executor (`sms-auto-send.js`): same thread-lock claim,
 same send-once key per inbound, same send-time rechecks and policy-checked provider path.
@@ -34,6 +37,9 @@ same send-once key per inbound, same send-time rechecks and policy-checked provi
 - Nothing moved on the thread: no staff reply or reply in flight, no newer customer text, no
   call either way, no visit changed after the facts were read. The newer-text and call checks
   run again at the provider boundary; a miss there returns the card to staff.
+- Also refused: a technician's line, a spoke line held from automatic texts, an open dispute
+  hold, a confirmation or reschedule text sent since the customer wrote, and a draft that states
+  a fact its facts block does not hold.
 
 ## Bookkeeping
 
@@ -44,7 +50,7 @@ card; a crash between send and label is repaired by the next sweep.
 
 ## Staff replies always win
 
-While the variable is present (`true` or `false`), staff sends (admin composer, scheduled sends,
+While the variable is present (`true`, `false` or `shadow`), staff sends (admin composer, scheduled sends,
 tech line, and every operator REPLY route through `sendManualCustomerSms`, pinned by
 `staff-reply-surfaces-interlock.test.js`; notifications and nudges (receipts, delivered documents, follow-ups, upsells)
 stay on the direct sender and are covered by the provider-handoff reservation) take the same

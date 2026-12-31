@@ -16,6 +16,7 @@
  */
 const logger = require('./logger');
 const { cardKeyFor } = require('./reservice-pest-card');
+const { roachCardKey } = require('./roach-kind');
 const { addDateOnlyDays, dateOnlyString, diffDateOnlyDays, formatDateOnly } = require('../utils/date-only');
 
 const PLAN_KEYS = new Set(['mosquito_monthly', 'mosquito_seasonal']);
@@ -27,6 +28,11 @@ const CARD_KEYS = Object.freeze({
   none: 'mosquito_plan_no_spray',
   callback: 'mosquito_plan_callback',
 });
+// The program's steps those cards are (protocol-matcher.js).
+const ROTATION_VISITS = [4, 6, 7, 8];
+/** The program's step a plan visit's SOP can be asked for because of what went down there before, or undefined. */
+const rotationVisit = (program, serviceKey, visit) => (PLAN_KEYS.has(serviceKey) && ROTATION_VISITS.includes(Number(visit))
+  ? program.visits.find((step) => step.visit === Number(visit)) : undefined);
 /** The columns bookedCardKey reads, beside the id and cardKeyFor's own. */
 const ROTATION_COLUMNS = ['customer_id', 'property_id', 'scheduled_date', 'service_type', 'followup_source_service_id'];
 
@@ -105,22 +111,22 @@ async function mosquitoRotation(dbh, visit, serviceKey) {
   return { step: rotationStep({ ...facts, callback: isCallback(visit) }), note: rotationNote(facts) };
 }
 
-/** A booked visit's card key, the rotation's for a mosquito plan visit and else cardKeyFor's, and what the card must warn of. */
+/** A booked visit's card key, the rotation's for a mosquito plan visit, the picked roach's for a cockroach one and else cardKeyFor's, and what the card must warn of. */
 async function bookedCard(dbh, visit, serviceKey) {
   const rotation = await mosquitoRotation(dbh, visit, serviceKey);
-  return { cardKey: CARD_KEYS[rotation?.step] || cardKeyFor(visit, serviceKey), cardNote: rotation?.note || null };
+  return { cardKey: CARD_KEYS[rotation?.step] || await roachCardKey(dbh, visit, serviceKey) || cardKeyFor(visit, serviceKey), cardNote: rotation?.note || null };
 }
 const bookedCardKey = async (...args) => (await bookedCard(...args)).cardKey;
 
-/** `{ mix, mixNote }`: what a plan visit's close-out sheet starts from; {} for any other visit. Unreadable history starts with no spray and says so, never a guess. */
+/** `{ mix, mixNote, mixUnread }`: what a plan visit's close-out sheet starts from; {} for any other visit. Unreadable history starts with no spray and says so, never a guess. */
 async function mosquitoMixFor(dbh, visit, profile) {
   try {
     const rotation = await mosquitoRotation(dbh, visit, profile?.serviceKey);
     return rotation ? { mix: rotation.step, mixNote: rotation.note } : {};
   } catch (err) {
     logger.warn(`[mosquito-rotation] spray history unavailable for ${visit.id}: ${err?.code || err?.name || 'Error'}`);
-    return { mix: 'none', mixNote: 'Past sprays didn’t load. Check what went down here last before you spray.' };
+    return { mix: 'none', mixUnread: true, mixNote: 'Past sprays didn’t load. Check what went down here last before you spray.' };
   }
 }
 
-module.exports = { CARD_KEYS, ROTATION_COLUMNS, bookedCard, bookedCardKey, mosquitoMixFor, rotationNote, rotationStep };
+module.exports = { CARD_KEYS, INTERVALS, ROTATION_COLUMNS, bookedCard, bookedCardKey, mosquitoMixFor, rotationNote, rotationStep, rotationVisit };

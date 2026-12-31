@@ -127,7 +127,9 @@ const KEEP_OPEN_CONTACT_CATEGORIES = [
 ];
 // Pre-deploy unpriced-series rows stored under 'alert' stay protected from both quiet-72h and age30
 // alongside new rows filed under 'billing' (owner ruling 2026-12-06).
-const KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES = ['unpriced-series:'];
+// So is "call <customer> to rebook" for a visit on hold (visit-hold.js): it stays until the hold ends (owner 2026-12-28).
+// And the Approvals bell (approvals-bell.js): it stays until every request is decided (owner 2026-12-28).
+const KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES = ['unpriced-series:', 'visit-hold-day14:', 'approvals:'];
 const isKeptMoneyDedupeKey = (meta) => KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES
   .some((prefix) => String(meta?.dedupeKey || '').startsWith(prefix));
 const KEPT_MONEY_DEDUPE_SQL = KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES
@@ -169,6 +171,8 @@ const KEEP_OPEN_CRITICAL_OPS_SQL = "COALESCE(COALESCE(category, '') IN ('missed_
   + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'accepted-schedule:')"
   + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'reservice-booked:')"
   + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'bid-desk:new:')"
+  // A missed callback stays until someone reaches the person (owner 2026-12-27); its watcher closes it.
+  + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'followup-sla-rolling:')"
   + ` OR ${CALL_REQUEST_BELL_SQL}, FALSE)`;
 const CRITICAL_OPS_CATEGORIES = new Set(['missed_call', 'review_low_rating', 'estimate_stuck']);
 const CRITICAL_OPS_PREFIXES = [
@@ -177,6 +181,7 @@ const CRITICAL_OPS_PREFIXES = [
   'accepted-schedule:',
   'reservice-booked:',
   'bid-desk:new:',
+  'followup-sla-rolling:',
 ];
 const isKeptCriticalOps = (row, meta) => {
   const dedupeKey = String(meta?.dedupeKey || '');
@@ -233,10 +238,14 @@ const RERING = [
     decision: 'expire: only a new held draft for the same lead (a new lead agent run) raises it again' },
   { emitter: 'autopay-hold-charge', files: ['services/invoice-followups.js'], prefixes: ['autopay_hold_charge:'], kind: 'event',
     decision: 'expire: only a new Auto Pay hold charge attempt raises it again; an attempt keeps its invoice out of the charge sweep, and a review (over the agreed price, no price, not performed, a payer, a refusal) re-rings only after the bill or visit price changes' },
+  { emitter: 'amazon-order', files: ['services/procurement/amazon-orders.js'], prefixes: ['amazon-order:'], kind: 'event',
+    decision: 'expire: only an answer from Amazon that comes after a person settled the order raises it again; until settled the cart itself asks' },
   { emitter: 'sms-account-match', files: ['services/sms-account-match.js'], prefixes: ['sms-account-match:'], kind: 'event',
     decision: 'expire: only a new text asking for service from the same number raises it again' },
   { emitter: 'dead-number', files: ['services/dead-number-alert.js'], prefixes: ['dead-number:'], kind: 'event',
     decision: 'expire: only a failed text (30003 or 30005) to the same number sent after the row\'s newest failure (metadata.lastFailureAt) raises it again; a retried or late callback does not' },
+  { emitter: 'social-post-queue', files: ['services/social-post-queue.js'], prefixes: ['social-post:'], kind: 'event',
+    decision: 'expire: only the same post failing again after someone fixed it raises it again; it stays under Not posted on the Social page' },
   // The send key first: 'payroll-mercury-key' is a prefix of its key too, and the first match wins.
   { emitter: 'payroll-mercury-key-send', files: ['services/payroll-mercury-alerts.js'], prefixes: ['payroll-mercury-key-send'], kind: 'event',
     decision: 'expire: only a new Send to Mercury that Mercury refuses for the key raises it again' },
@@ -252,6 +261,8 @@ const RERING = [
     decision: 'expire: only a new save that stamps monthly_membership without an explicit lane raises it again' },
   { emitter: 'inventory-margin-watchdog', files: ['services/inventory-margin-watchdog.js'], prefixes: ['inventory-margin-watchdog:'], kind: 'periodic',
     decision: 'expire, capped: while a vendor cost spike or modeled margin breach still holds, the next daily watchdog sweep raises one fresh row' },
+  { emitter: 'protocol-list-watch', files: ['services/protocol-list-watch.js'], prefixes: ['protocol-list:'], kind: 'periodic',
+    decision: 'expire, capped: while a service product list still differs from its protocol, the next 5:35 AM run raises one fresh row' },
   { emitter: 'family-drop-below-two', files: ['services/multi-home-family.js'], prefixes: ['family-drop-below-two:'], kind: 'event',
     decision: 'expire: only another family unlink, archive, or cancellation that drops a family below 2 active homes raises it again' },
   { emitter: 'account-self-deleted', files: ['routes/auth.js'], prefixes: ['account-self-deleted:'], kind: 'event',

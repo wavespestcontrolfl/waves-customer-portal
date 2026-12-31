@@ -9,6 +9,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
+const { etDateString } = require('../utils/datetime-et');
 
 // 2026-08-25 role lockdown: per-job revenue/cost/profit/margin data and
 // expense records are owner-only (only live consumer is the owner-only
@@ -58,6 +59,43 @@ router.get('/summary', async (req, res, next) => {
     );
 
     res.json({ summary: rows[0] });
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/job-costs/margins?months=3|12: what every service should keep and what it made (Pricing > Margins).
+router.get('/margins', async (req, res, next) => {
+  try {
+    const { PERIODS, getRealMargins } = require('../services/real-margins');
+    const months = req.query.months === undefined ? PERIODS[0] : Number(req.query.months);
+    if (!PERIODS.includes(months)) return res.status(400).json({ error: 'months must be 3 or 12' });
+    const { TARGET_PCT } = require('../services/customer-margins');
+    const { besideMade, plannedServices } = require('../services/planned-margins');
+    const { byName, ...margins } = await getRealMargins(db, { months });
+    res.json({ ...margins, targetPct: TARGET_PCT, planned: besideMade(await plannedServices(db), byName) });
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/job-costs/margins/findings: what lost money lately, each with its visits, customers or bills (Pricing > Margins).
+router.get('/margins/findings', async (_req, res, next) => {
+  try {
+    res.json(await require('../services/margin-findings').getMarginFindings(db));
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/job-costs/margins/price-check: whether each service is priced too high or too low (Pricing > Margins > Price check).
+router.get('/margins/price-check', async (_req, res, next) => {
+  try {
+    res.json(await require('../services/price-study').getPriceStudy(db));
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/job-costs/margins/customers?year=: what each customer makes this year or next (Pricing > Margins > Customers).
+router.get('/margins/customers', async (req, res, next) => {
+  try {
+    const thisYear = Number(etDateString().slice(0, 4));
+    const year = req.query.year === undefined ? thisYear : Number(req.query.year);
+    if (![thisYear, thisYear + 1].includes(year)) return res.status(400).json({ error: 'year must be this year or next' });
+    res.json(await require('../services/customer-margins').getCustomerMargins(db, { year }));
   } catch (err) { next(err); }
 });
 

@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { etDatetimeLocalValue } from '../../lib/timezone';
 import SheetRows, { InfoSheet, OpenRow, RowCard, TakeOff } from '../protocols/SheetRows';
-import { ActionFeedback, Button, Checkbox, Field, Input, Select, Textarea, cn } from '../ui';
+import { ActionFeedback, Button, Field, Input, Select, SwitchRow, Textarea, cn } from '../ui';
 import { FormCard, FormPage, ListSection, useSave } from './FormParts';
 import { dateLabel, request } from './common';
 import useStaffRead from './useStaffRead';
@@ -98,7 +98,7 @@ function ValuesForm({ revisions, onSaved, onClose }) {
           <FormCard title="Issue">
             <Field label="Effective date and time (Eastern)"><Input type="datetime-local" value={effective} onChange={(event) => { setEffective(event.target.value); setApproved(false); }} required /></Field>
             <p className="m-0">Issuing creates a new published version of every document bound to these values and requires staff to re-acknowledge affected onboarding policies.</p>
-            <Checkbox id="values-approved" label="I approve these terms and their application to all bound documents." checked={approved} onChange={(event) => setApproved(event.target.checked)} required />
+            <SwitchRow label="I approve these terms and their application to all bound documents." checked={approved} onChange={setApproved} />
             {failed && <ActionFeedback error>{failed}</ActionFeedback>}
             <div><Button type="submit" loading={busy} disabled={!approved}>Issue</Button></div>
           </FormCard>

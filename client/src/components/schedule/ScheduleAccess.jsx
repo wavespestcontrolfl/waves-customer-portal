@@ -1,9 +1,11 @@
+// admin-ui-standard: v1
 // Gate and access codes on the office schedule (owner ruling 2026-10-26; lines from lib/schedule-access.js).
 //   ScheduleAccessLine     — one line on the Schedule list row
 //   ScheduleAccessSection  — "Access" in the Details sheet (variant "sheet",
 //                            with Worked / Wrong code / Add gate code / Report gate
 //                            issue on gated stops) and in the
-//                            desktop side panel (variant "panel", read only)
+//                            desktop side panel (variant "panel", read only) and
+//                            on a visit's Products (variant "card", read only)
 // The section also lists the codes the office accepted for this stop (door,
 // call box, visitor pass…) from GET /admin/access-codes/visits/:id, the read
 // the tech app's stop brief uses; if that read fails, the block shows the
@@ -18,8 +20,7 @@ import { adminFetch } from '../../utils/admin-fetch';
 import { withPassLinks } from '../../pages/tech/passLinks';
 import { ACCESS_KIND_LABELS, acceptedRowsFor, accessLinesOf } from '../../lib/schedule-access';
 import { ReportGateSheet } from '../tech/GateNavigationPanel';
-
-const WARN = { background: '#FEF3C7', border: '#FCD34D', text: '#854D0E' };
+import { Button, Input, cn } from '../ui';
 
 export function lineTag(line) {
   if (!line.neighborhood) return null;
@@ -38,13 +39,9 @@ export function ScheduleAccessLine({ service }) {
   return (
     <span
       data-testid="schedule-access-line"
-      className={`flex items-center flex-wrap rounded-xs border-hairline border-solid ${warn ? '' : 'bg-zinc-50 border-zinc-200'}`}
-      style={{
-        marginTop: 8, padding: '6px 10px', gap: '4px 8px', fontSize: 14,
-        ...(warn ? { background: WARN.background, borderColor: WARN.border } : {}),
-      }}
+      className={cn('mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xs border-hairline border-solid px-2.5 py-1.5 text-14', warn ? 'waves-tint-warn' : 'border-zinc-200 bg-zinc-50')}
     >
-      <KeyRound size={15} strokeWidth={1.75} aria-hidden="true" style={{ color: warn ? WARN.text : '#52525B', flexShrink: 0 }} />
+      <KeyRound size={15} strokeWidth={1.75} aria-hidden="true" className={cn('shrink-0', warn ? 'text-warn-fg' : 'text-ink-secondary')} />
       {lines.map((line, i) => (
         <span key={line.key} className="inline-flex items-baseline flex-wrap" style={{ gap: 6 }}>
           {i > 0 && <span aria-hidden="true" className="text-ink-tertiary">·</span>}
@@ -53,18 +50,13 @@ export function ScheduleAccessLine({ service }) {
             {line.value}
           </span>
           {lineTag(line) && (
-            <span style={{ fontSize: 14, color: line.unconfirmed ? WARN.text : undefined, fontWeight: line.unconfirmed ? 500 : undefined }} className={line.unconfirmed ? '' : 'text-ink-secondary'}>
-              {lineTag(line)}
-            </span>
+            <span className={line.unconfirmed ? 'font-medium text-warn-fg' : 'text-ink-secondary'}>{lineTag(line)}</span>
           )}
         </span>
       ))}
     </span>
   );
 }
-
-const sheetButton = 'rounded-sm bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 font-medium u-focus-ring disabled:opacity-50';
-const darkButton = 'rounded-sm border-0 bg-zinc-900 text-white font-medium u-focus-ring disabled:opacity-50';
 
 function useAcceptedCodes(service) {
   const visitId = service?.id ? String(service.id) : '';
@@ -140,7 +132,7 @@ function PanelLine({ line }) {
     <div className="flex items-baseline gap-2 flex-wrap mt-1">
       <span className="text-14 text-ink-secondary">{line.label}</span>
       <span className={valueClass(line.codeLike)} style={{ fontSize: 15, overflowWrap: 'anywhere' }}>{line.value}</span>
-      {lineTag(line) && <span className="text-14" style={{ color: line.unconfirmed ? WARN.text : undefined }}>{lineTag(line)}</span>}
+      {lineTag(line) && <span className={cn('text-14', line.unconfirmed && 'text-warn-fg')}>{lineTag(line)}</span>}
     </div>
   );
 }
@@ -148,9 +140,7 @@ function PanelLine({ line }) {
 function WrongCodeControl({ line, actions, onAsk }) {
   if (line.failedHere) return <span className="text-ink-secondary" style={{ fontSize: 14, flexShrink: 0 }}>Reported wrong</span>;
   return (
-    <button type="button" className={sheetButton} style={{ padding: '6px 12px', fontSize: 14, flexShrink: 0 }} disabled={actions.busy} onClick={onAsk}>
-      Wrong code
-    </button>
+    <Button variant="row" density="comfortable" className="shrink-0" disabled={actions.busy} onClick={onAsk}>Wrong code</Button>
   );
 }
 
@@ -158,13 +148,11 @@ function WrongCodeControl({ line, actions, onAsk }) {
 // window.confirm, so the operator reads the exact code before it is sent.
 function WrongCodeConfirm({ line, actions, onDone }) {
   return (
-    <div role="group" aria-label="Confirm wrong code" className="mt-2 rounded-sm border border-hairline border-solid border-zinc-300 bg-zinc-50" style={{ padding: '10px 12px' }}>
-      <div className="text-zinc-900" style={{ fontSize: 14 }}>Report {line.value} as not working? The office will check it.</div>
+    <div role="group" aria-label="Confirm wrong code" className="mt-2">
+      <div className="text-14 text-ink-primary">Report {line.value} as not working? The office will check it.</div>
       <div className="flex gap-2 mt-2">
-        <button type="button" className={darkButton} style={{ padding: '8px 16px', fontSize: 14 }} disabled={actions.busy} onClick={() => { onDone(); actions.reportWrong(line); }}>
-          Report
-        </button>
-        <button type="button" className={sheetButton} style={{ padding: '8px 16px', fontSize: 14 }} onClick={onDone}>Cancel</button>
+        <Button density="comfortable" disabled={actions.busy} onClick={() => { onDone(); actions.reportWrong(line); }}>Report</Button>
+        <Button variant="ghost" density="comfortable" onClick={onDone}>Cancel</Button>
       </div>
     </div>
   );
@@ -179,15 +167,13 @@ function SheetLine({ line, actions, canSayWorked, confirming, onConfirming }) {
     <div className="py-2 border-0 border-b-hairline border-solid border-zinc-200">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-ink-secondary" style={{ fontSize: 14, color: line.unconfirmed ? WARN.text : undefined }}>{label}</div>
+          <div className={cn('text-14', line.unconfirmed ? 'text-warn-fg' : 'text-ink-secondary')}>{label}</div>
           <div className={valueClass(line.codeLike)} style={{ fontSize: line.codeLike ? 18 : 15, overflowWrap: 'anywhere' }}>{line.value}</div>
         </div>
         {actions && line.entryId && (
           <div className="flex items-center gap-2" style={{ flexShrink: 0 }}>
             {canSayWorked && (
-              <button type="button" className={sheetButton} style={{ padding: '6px 12px', fontSize: 14 }} aria-label={`${line.value} worked`} disabled={actions.busy} onClick={() => actions.reportWorked(line)}>
-                Worked
-              </button>
+              <Button variant="row" density="comfortable" aria-label={`${line.value} worked`} disabled={actions.busy} onClick={() => actions.reportWorked(line)}>Worked</Button>
             )}
             <WrongCodeControl line={line} actions={actions} onAsk={() => onConfirming(line.key)} />
           </div>
@@ -227,14 +213,13 @@ function AddGateCode({ actions }) {
   };
   if (!adding) {
     return (
-      <button type="button" className={`w-full mt-3 ${sheetButton}`} style={{ padding: '13px 20px', fontSize: 15 }} disabled={actions.busy} onClick={() => { setAdding(true); actions.clearNote(); }}>
-        Add gate code
-      </button>
+      <Button variant="row" density="comfortable" className="mt-3 w-full" disabled={actions.busy} onClick={() => { setAdding(true); actions.clearNote(); }}>Add gate code</Button>
     );
   }
   return (
     <form onSubmit={save} className="flex flex-wrap gap-2 mt-3">
-      <input
+      <Input
+        density="comfortable"
         aria-label="Neighborhood gate code"
         value={code}
         onChange={(e) => setCode(e.target.value)}
@@ -242,15 +227,10 @@ function AddGateCode({ actions }) {
         autoComplete="off"
         maxLength={12}
         placeholder="Gate code"
-        className="bg-white border-hairline border-zinc-300 rounded-sm px-3 text-ink-primary focus:outline-none focus:ring-2 focus:ring-zinc-900"
-        style={{ fontSize: 16, flex: '1 1 140px', minWidth: 0, height: 44 }}
+        className="!w-auto flex-[1_1_140px]"
       />
-      <button type="submit" className={darkButton} style={{ padding: '0 14px', minWidth: 88, fontSize: 14, height: 44 }} disabled={actions.busy || !typed}>
-        {actions.busy ? 'Saving…' : 'Save'}
-      </button>
-      <button type="button" className={sheetButton} style={{ padding: '0 14px', minWidth: 88, fontSize: 14, height: 44 }} disabled={actions.busy} onClick={() => { close(); actions.clearNote(); }}>
-        Cancel
-      </button>
+      <Button type="submit" density="comfortable" disabled={actions.busy || !typed}>{actions.busy ? 'Saving…' : 'Save'}</Button>
+      <Button variant="ghost" density="comfortable" disabled={actions.busy} onClick={() => { close(); actions.clearNote(); }}>Cancel</Button>
     </form>
   );
 }
@@ -264,9 +244,7 @@ function ReportGateIssue({ service }) {
   return (
     <div className="mt-3">
       {!open && (
-        <button type="button" className={`w-full ${sheetButton}`} style={{ padding: '13px 20px', fontSize: 15 }} onClick={() => { setOpen(true); setNotice(''); }}>
-          Report gate issue
-        </button>
+        <Button variant="row" density="comfortable" className="w-full" onClick={() => { setOpen(true); setNotice(''); }}>Report gate issue</Button>
       )}
       {open && <ReportGateSheet visitId={service.id} gateId={entryGateId} onClose={() => setOpen(false)} onSaved={setNotice} />}
       {notice && <div role="status" className="text-ink-secondary" style={{ fontSize: 14, marginTop: 8 }}>{notice}</div>}
@@ -300,9 +278,9 @@ function ActionNote({ note }) {
 
 function LoadFailed({ onRetry }) {
   return (
-    <div role="alert" className="text-ink-secondary" style={{ fontSize: 14, marginTop: 6 }}>
+    <div role="alert" className="mt-2 text-14 text-alert-fg">
       Could not load this stop's accepted codes.{' '}
-      <button type="button" className="underline bg-transparent border-0 p-0 text-zinc-900" onClick={onRetry}>Retry</button>
+      <Button variant="row" density="comfortable" onClick={onRetry}>Retry</Button>
     </div>
   );
 }
@@ -310,14 +288,14 @@ function LoadFailed({ onRetry }) {
 // `onChanged` (Details only) refetches the day after a gate change and
 // resolves to this stop's fresh row, or null; the section then shows the
 // fresh row's codes while the sheet keeps its own snapshot.
-export function ScheduleAccessSection({ service, variant = 'sheet', actions = false, onChanged }) {
+export function ScheduleAccessSection({ service, variant = 'sheet', actions, onChanged }) {
   const [fresh, setFresh] = useState(null);
   const current = fresh && service && String(fresh.id) === String(service.id) ? fresh : service;
   const lines = accessLinesOf(current);
   const accepted = useAcceptedCodes(current);
   const gate = useGateActions(current?.id, onChanged, setFresh);
   const [confirming, setConfirming] = useState(null);
-  const panel = variant === 'panel';
+  const panel = variant !== 'sheet';
   const rows = acceptedRowsFor(current, accepted.rows, lines);
   const act = actions && !panel ? gate : null;
   const tools = gateToolsOf(current, act);
@@ -338,10 +316,18 @@ export function ScheduleAccessSection({ service, variant = 'sheet', actions = fa
     </div>
   );
 
+  if (variant === 'card') {
+    return (
+      <section className="mb-4" aria-label="Access">
+        <h3 className="m-0 mb-1.5 text-18 font-semibold text-[color:var(--text-primary)]">Access</h3>
+        <div className="rounded-md border border-solid border-[color:var(--border-default)] bg-[var(--surface-primary)] px-3.5 pt-2 pb-3">{items}</div>
+      </section>
+    );
+  }
   if (panel) {
     return (
       <div className="mt-4">
-        <div className="u-label text-ink-tertiary mb-1">Access</div>
+        <div className="text-14 font-medium text-ink-tertiary mb-1">Access</div>
         {items}
       </div>
     );

@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import KeptRoom from "../../../components/KeptRoom";
 import { Card, CardBody, UiSurface, cn } from "../../../components/ui";
 import {
   EmptyState,
@@ -34,12 +35,18 @@ export function KpiGrid({ children, className = "grid grid-cols-2 lg:grid-cols-[
 // Shared loading/error/empty shell for the per-section KPI strips. Callers must
 // short-circuit tile JSX on `kpis &&` themselves — children are evaluated
 // eagerly, so this component can't guard property access for them.
-export function KpiStrip({ loading, error, ready, gridClassName, children }) {
-  if (loading) return <EmptyState>Loading KPIs…</EmptyState>;
+export function KpiStrip({ loading, section, ...strip }) {
+  return <KeptRoom id={`dashboard|kpis|${section}`} waiting={!strip.ready}>{loading ? <EmptyState>Loading KPIs…</EmptyState> : <KpiTiles {...strip} />}</KeptRoom>;
+}
+
+function KpiTiles({ error, ready, gridClassName, children }) {
   if (error) return <EmptyState>Failed to load KPIs for this period</EmptyState>;
   if (!ready) return <EmptyState>No KPI data for this period</EmptyState>;
   return <KpiGrid className={gridClassName}>{children}</KpiGrid>;
 }
+
+// A tile only when there is a number to show. One that could not be read still gets a KpiTile, with its dash.
+export const KnownTile = ({ known, ...tile }) => (known == null ? null : <KpiTile {...tile} />);
 
 // `metricKey` opts a tile into the target store + sparkline history:
 // targets/history are the metric-keyed maps DashboardPageV2 fetches in wave3
@@ -64,7 +71,7 @@ export function KpiTile({ label, value, sub, alert, chart, metricKey, historyKey
   const subText = lowConfidence ? (
     <>
       {sub}
-      {sub ? " · " : ""}n={n} — low sample
+      {sub ? " · " : ""}n={n}, low sample
     </>
   ) : sub;
   // The store's target/direction override the JSX chart's (the JSX values are

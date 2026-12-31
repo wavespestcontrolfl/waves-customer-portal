@@ -1,6 +1,6 @@
 # Estimator pricing audit — owner follow-up, 2026-09-02
 
-Addendum to `docs/estimator-pricing-audit.md`. Adam's response to the audit: disregard the pest labor comparison (check-out often happens while driving, so recorded minutes are not on-site time); the low-confidence areas are **termite bait stations, recurring lawn, and tree & shrub**; the open definitional question is **what "palm count" and "bedding area" mean**; the termite quotes sent have not converted; both the lawn and T&S protocols need review or clarity; and one-time services may not carry the same multiplier off the recurring price across all areas.
+Addendum to `docs/archive/estimator-pricing-audit.md`. Adam's response to the audit: disregard the pest labor comparison (check-out often happens while driving, so recorded minutes are not on-site time); the low-confidence areas are **termite bait stations, recurring lawn, and tree & shrub**; the open definitional question is **what "palm count" and "bedding area" mean**; the termite quotes sent have not converted; both the lawn and T&S protocols need review or clarity; and one-time services may not carry the same multiplier off the recurring price across all areas.
 
 Everything below is read-only analysis. No price, protocol or record was changed. Market figures are third-party published ranges, cited at the end.
 

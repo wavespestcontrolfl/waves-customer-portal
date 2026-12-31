@@ -13,16 +13,16 @@ const order = { photoUrl: null, orderSize: { key: 'k', label: '10 oz bottle', un
 const stock = [{ productId: 'p1', name: 'Product A', status: 'hold', share: 0, note: 'Out of stock', order }];
 const products = [{ productId: 'p1', name: 'Product A', need: 0.6, unit: 'oz' }];
 const visit = (id, technicianId, technicianName) => ({ id, technicianId, technicianName, status: 'confirmed', serviceType: 'Lawn care', windowStart: '08:00:00', city: 'Venice', customerId: `c${id}`, customerName: 'Sample Customer', customerPhone: '+12025550100' });
-const kit = { truck: { id: 'v1', name: 'Sample truck' }, kit: [{ id: 'e1', name: 'Moisture meter', asset_tag: null, open_issue: null }] };
+const kit = { truck: { id: 'v1', name: 'Sample truck' }, truckParts: [], kit: [{ id: 'e1', name: 'Moisture meter', asset_tag: null, open_issue: null }] };
 const truck = (technicianId, name) => ({ id: name, name, technicianId, technicianName: null, toolsListed: true, missingTools: [] });
 
 let answers;
 const hubHeader = (own) => <AdminCommandHeader title="Schedule" {...own} />;
 const Where = () => <output data-testid="address">{useLocation().search}</output>;
-function mount(role, path = '/admin/dispatch?tab=truck') {
+function mount(role, path = '/admin/dispatch?tab=truck', props = {}) {
   return render(
     <MemoryRouter initialEntries={[path]}>
-      <Routes><Route element={<><Outlet context={{ user: { id: 'u', role } }} /><Where /></>}><Route path="/admin/dispatch" element={<TruckPage renderHubHeader={hubHeader} />} /></Route></Routes>
+      <Routes><Route element={<><Outlet context={{ user: { id: 'u', role } }} /><Where /></>}><Route path="/admin/dispatch" element={<TruckPage renderHubHeader={hubHeader} {...props} />} /></Route></Routes>
     </MemoryRouter>,
   );
 }
@@ -62,6 +62,20 @@ describe('TruckPage', () => {
     expect(adminFetch.mock.calls.every(([, options]) => !options?.method)).toBe(true);
   });
 
+  it.each(['admin', 'technician'])('the %s taps Picked up on an order that is ready: its card and the number on the tab are read again', async (role) => {
+    const onPickedUp = vi.fn(async () => {});
+    answers[`/admin/schedule?date=${etDateString()}`].services = [];
+    answers['/tech/truck-day'] = { ...answers['/tech/truck-day'], trucks: [truck('t1', 'Truck A')], pickups: [{ name: 'SiteOne', website: null, stopKey: 'siteone:9', branch: 'Sarasota', ready: { number: 'M900000001', by: '2099-01-09', products: [] } }] };
+    answers['/tech/truck-day/picked-up'] = { number: 'M900000001' };
+    mount(role, undefined, { onPickedUp });
+    fireEvent.click(await screen.findByRole('button', { name: 'SiteOne order ready (Sarasota)' }));
+    answers['/tech/truck-day'] = { ...answers['/tech/truck-day'], pickups: [] };
+    fireEvent.click(screen.getByRole('button', { name: 'Picked up' }));
+    await waitFor(() => expect(screen.queryByText('SiteOne order ready (Sarasota)')).toBeNull());
+    expect(onPickedUp).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('No stops.')).toBeTruthy();
+  });
+
   it('a corrected phone number reaches Text on the next refresh, without starting the checks over', async () => {
     mount('admin', '/admin/dispatch?tab=truck&tech=t1');
     const text = await screen.findByRole('link', { name: 'Text Sample Customer' });
@@ -86,13 +100,29 @@ describe('TruckPage', () => {
   });
 
   it('each sprayer says the water its visits take, and how many lawns are not in it', async () => {
-    const gear = ['lawn_spray_gun', 'backpack_sprayer', 'mist_blower'].map((key) => ({ key, name: `Sample ${key}`, checklist: null }));
+    const gear = ['lawn_gun_tip', 'backpack_sprayer', 'mist_blower'].map((key) => ({ key, name: `Sample ${key}`, checklist: null, flow: key === 'backpack_sprayer' ? 'Up to 1 gal/min' : undefined }));
     fetch.mockImplementation(async () => ({ ok: true, json: async () => ({ enabled: true, visits: [{ serviceId: '1', checkedAt: 'now', ordersReadAt: 'a', issues: [], products, stock: [], gear }] }) }));
     answers[`/admin/schedule?date=${etDateString()}`].services.pop();
-    answers['/tech/truck-day'].water = { t1: { gallons: { lawn_spray_gun: 26, backpack_sprayer: 0, bg_sprayer: 0 }, lawnsNotMeasured: 1 }, t2: { gallons: { lawn_spray_gun: 90 } } };
+    answers['/tech/truck-day'].water = { t1: { gallons: { lawn_gun_tip: 26, backpack_sprayer: 0, bg_sprayer: 0 }, lawnsNotMeasured: 1 }, t2: { gallons: { lawn_gun_tip: 90 } } };
     mount('technician');
     const bring = within(await screen.findByRole('list', { name: 'Bring' }));
-    expect(bring.getAllByRole('listitem').map((item) => item.textContent.replace(/\u00a0/g, ' '))).toEqual(['Sample lawn_spray_gun (26 gal of water)1 lawn not measured', 'Sample backpack_sprayer', 'Sample mist_blower']);
+    expect(bring.getAllByRole('listitem').map((item) => item.textContent.replace(/\u00a0/g, ' '))).toEqual(['Sample lawn_gun_tip (26 gal of water)1 lawn not measured', 'Sample backpack_sprayerUp to 1 gal/min', 'Sample mist_blower']);
+  });
+
+  it.each(['admin', 'technician'])('the %s sees a full tank, less for a top-off, and nothing past what the tank holds', async (role) => {
+    const tanks = [{ gallons: 38.53, products: [{ productId: 'n', name: 'Micros', perGallon: 3, unit: 'fl oz' }] }];
+    fetch.mockImplementation(async () => ({ ok: true, json: async () => ({ enabled: true, visits: [{ serviceId: '1', checkedAt: 'now', ordersReadAt: 'a', issues: [], products, stock: [], tanks }] }) }));
+    answers[`/admin/schedule?date=${etDateString()}`].services.pop();
+    answers['/tech/truck-day'].trucks.pop();
+    mount(role);
+    const rows = () => within(screen.getByRole('list', { name: 'Tank' })).getAllByRole('listitem').map((item) => item.textContent);
+    const water = await screen.findByLabelText('Water to add (gal)');
+    expect(rows()).toEqual(['Micros2.58 gal (330 fl oz)', 'Today uses38.5 gal']);
+    fireEvent.change(water, { target: { value: '40' } });
+    expect(rows()[0]).toBe('Micros120 fl oz');
+    fireEvent.change(water, { target: { value: '200' } });
+    expect(rows()[0]).toBe('Micros');
+    expect(screen.getByRole('alert').textContent).toBe('The tank holds 110 gal');
   });
 
   it('one truck out is open already; a low product is said once, and another day has its own things', async () => {
@@ -149,6 +179,15 @@ describe('TruckPage', () => {
     fireEvent.click(check.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.getByTestId('address').textContent).toBe('?tab=truck&tech=t1');
+  });
+
+  it.each(['admin', 'technician'])('Photos opens the truck photos (%s)', async (role) => {
+    mount(role);
+    fireEvent.click(await screen.findByRole('button', { name: 'Photos' }));
+    const photos = within(await screen.findByRole('dialog', { name: 'Truck photos' }));
+    expect(await photos.findByLabelText('Take Chemical box')).toBeTruthy();
+    fireEvent.click(photos.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('leaves out what has no reading, and says so when nothing loads', async () => {

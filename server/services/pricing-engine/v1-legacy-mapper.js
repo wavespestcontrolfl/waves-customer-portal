@@ -16,6 +16,7 @@ const { TREE_SHRUB } = require('./constants');
 const { isDeadRodentLine } = require('./dead-rodent-lines');
 const { pricedTreeShrubPalmCount } = require('./tree-shrub-palm-priced');
 const { isOfficeOnlyTreeShrubTier } = require('./retired-sale-catalog');
+const { applyDiscount } = require('./discount-engine');
 const { hasIncludedReentryGuarantee, includedReentryGuaranteeFields } = require('../../../shared/estimate-purchased-warranty.cjs');
 const { roofStyleRowFields } = require('../estimate-roof-style-replay');
 const { isMistingSelection, mistingCustomerFacts } = require('../../utils/mosquito-misting-system');
@@ -95,8 +96,8 @@ function officeOnlyTreeShrubRowFields(tsLI) {
   return { tier: tsLI.tier, frequency: 'quarterly', serviceKey: 'tree_shrub_quarterly' };
 }
 
-// An office-only 4x quote (owner 2026-12-22) shows its own program and nothing
-// else; a 6x quote never carries a 4x row, so no customer can pick it.
+// A 4x quote saved before both programs were offered, or one staff quoted alone:
+// it shows its own program and nothing else.
 function officeOnlyTreeShrubRows(tsLI) {
   const label = treeShrubTierLabel(tsLI.tier);
   return [{
@@ -203,7 +204,27 @@ function treeShrubPalmAddFields(v1Result, tsLI, rows) {
   return add > 0 || atMinimum ? { palmAddPerVisit: add } : {};
 }
 
+// A staff quote saves both programs (owner 2026-12-28), the one staff picked first, so a
+// reader that takes the first row still reads the quoted program. Each row is priced the
+// way a quote for that program alone is.
+function fourAndSixTreeShrubRows(v1Result, tsLI) {
+  const programs = tsLI.tier === 'four_x' ? ['four_x', 'standard'] : ['standard', 'four_x'];
+  return programs.map((tier) => {
+    const picked = tier === tsLI.tier;
+    const values = picked
+      ? { pa: tsLI.perApp, v: tsLI.frequency, ann: tsLI.annual, mo: tsLI.monthly }
+      : roundedTreeShrubTierQuote(v1Result, tsLI, tier);
+    return {
+      ...values,
+      annualAfterDiscount: picked ? tsLI.annualAfterDiscount : applyDiscount(values.ann, tsLI.discount),
+      name: treeShrubTierLabel(tier), tier,
+      selected: picked, isSelected: picked, recommended: picked && tier === 'standard', dimmed: !picked,
+    };
+  });
+}
+
 function treeShrubLegacyTierRows(v1Result = {}, tsLI = {}) {
+  if (tsLI.offerFourAndSix === true) return fourAndSixTreeShrubRows(v1Result, tsLI);
   if (isOfficeOnlyTreeShrubTier(tsLI.tier)) return officeOnlyTreeShrubRows(tsLI);
   // priceableTier is the tier tsLI's raw pa/v/ann/mo fields ACTUALLY price —
   // only true when tsLI.tier is still on this (now standard/enhanced-only)
@@ -347,11 +368,13 @@ const SERVICE_LABEL = {
   bed_bug_chemical: 'Bed Bug (Chemical)',
   bed_bug_heat: 'Bed Bug (Heat)',
   bed_bug: 'Bed Bug',
+  powderpost_beetle: 'Powderpost Beetle Treatment Service',
   wdo: 'WDO Inspection',
   wdo_inspection: 'WDO Inspection',
   flea: 'Flea Treatment',
   flea_package: 'Flea Treatment Package',
   german_roach: 'German Roach',
+  vehicle_german_roach: 'Cockroach Treatment Service (Vehicle)',
   german_roach_initial: 'German Roach Initial Service (3-Visit)',
   pest_initial_roach: 'Cockroach Treatment Service',
   stinging: 'Stinging Insect',
@@ -516,6 +539,7 @@ const TERMITICIDE_METADATA_FIELDS = [
   'requiresLabelConfirmation',
   'certificateOfTreatmentRequired',
   'slabSqFt',
+  'footers',
   'slabSqFtSource',
   'productOzPer10SqFt',
   'productOz',
@@ -776,7 +800,7 @@ function specItemFlags(s) {
     ...(s.includedFollowUps !== undefined ? { includedFollowUps: s.includedFollowUps } : {}),
     ...(s.includedCallbacks !== undefined ? { includedCallbacks: s.includedCallbacks } : {}),
     ...(typeof s.unlimitedCallbacks === 'boolean' ? { unlimitedCallbacks: s.unlimitedCallbacks } : {}),
-    ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(s, ['legacyBedBugSubcontractFloor']),
+    ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(s, ['legacyBedBugSubcontractFloor', 'legacyBedBugPrices1228']),
     ...(s.retainerBilling ? { retainerBilling: s.retainerBilling } : {}),
   };
 }
@@ -819,7 +843,7 @@ function mapSpecItemForLegacyOneTime(s) {
     customQuoteReason: s.customQuoteReason,
     fleaExteriorZones: s.fleaExteriorZones,
     ...specItemFlags(s),
-    ...presentFields(s, ['sameDayDate']),
+    ...presentFields(s, ['sameDayDate', 'catalogServiceKey']),
     ...boraCareRowFields(s),
     source: s.source,
     pricingModel: s.pricingModel,
@@ -1490,7 +1514,7 @@ function mapV1ToLegacyShape(v1Result) {
         name,
         price,
         detail: mappedDetail,
-        ...oneTimeLineIdentityFields(li), ...areaAddOnFields(li),
+        ...oneTimeLineIdentityFields(li), ...areaAddOnFields(li), ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(li, require('./one-time-minimum').STAMPS),
         ...pluggingMetadataFields(li),
         ...measurementMetadataFields(li),
         ...termiticideMetadataFields(li),
@@ -1580,7 +1604,7 @@ function mapV1ToLegacyShape(v1Result) {
         visits: li.visits,
         warrantyType: li.warrantyType,
         warrantyLabel: li.warrantyLabel,
-        ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(li, ['legacyBedBugSubcontractFloor']),
+        ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(li, ['legacyBedBugSubcontractFloor', 'legacyBedBugPrices1228']),
         guaranteeScope: li.guaranteeScope,
         guaranteeStatus: li.guaranteeStatus,
         guaranteeExclusions: li.guaranteeExclusions || [],

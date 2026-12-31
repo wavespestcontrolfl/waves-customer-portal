@@ -1,21 +1,22 @@
 // admin-ui-standard: v1
 import DashboardFeed from "../DashboardFeed";
 import {
-  fmtInt,
+  ChartCard,
   fmtMoneyCompact,
   fmtMonth,
 } from "../../../../components/dashboard/charts";
 import DashboardSection from "../DashboardSection";
-import FoldCard from "../FoldCard";
 import BillingHealthPanel from "../BillingHealthPanel";
-import { KpiStrip, KpiTile } from "../KpiTile";
+import { KnownTile, KpiStrip, KpiTile } from "../KpiTile";
+import { billingHead } from "../section-headlines";
 
 // Two separate facts: work customers already paid for, and invoices nobody sent.
 function PrepaidAndDraftTiles({ staleDrafts, buyerView }) {
   const { value: owed, month } = buyerView?.prepaidOwed || {};
   return (
     <>
-      <KpiTile
+      <KnownTile
+        known={buyerView ? owed : 0}
         label="Prepaid Owed"
         value={owed != null ? fmtMoneyCompact(owed) : "—"}
         sub={owed == null ? "unavailable" : month ? `${fmtMonth(month)} snapshot` : "monthly snapshot"}
@@ -43,12 +44,11 @@ const AUTOPAY_UNIT = { recurring_plans: "recurring plans" };
 function autopaySub(billing) {
   if (billing?.customerBase == null) return "unavailable";
   const unit = AUTOPAY_UNIT[billing.autopayScope] || "customers";
-  return billing.customerBase ? `${billing.autopayCount} of ${billing.customerBase} ${unit}` : `no ${unit}`;
+  return `${billing.autopayCount} of ${billing.customerBase} ${unit}`;
 }
 
 function collectionSub(billing) {
   if (!billing || billing.collectionFailed) return "unavailable";
-  if (!billing.issuedCount) return "no invoices issued";
   return `${fmtMoneyCompact(billing.collected)} / ${fmtMoneyCompact(billing.billed)} · ${billing.collectedCount}/${billing.issuedCount} paid`;
 }
 
@@ -59,8 +59,9 @@ function CollectionTiles({ kpis, kpiTargets, kpiHistory }) {
   const tile = { targets: kpiTargets, history: kpiHistory };
   return (
     <>
-      <KpiTile
+      <KnownTile
         {...tile}
+        known={billing?.issuedCount === 0 && !billing.collectionFailed ? null : 0}
         label="Collection Rate"
         metricKey="collection_rate"
         n={billing?.issuedCount || null}
@@ -76,8 +77,9 @@ function CollectionTiles({ kpis, kpiTargets, kpiHistory }) {
         sub={ar.open == null ? "unavailable" : `${fmtMoneyCompact(ar.open)} open · ${ar.overdueCount} overdue`}
         chart={{ kind: "bullet", value: ar.days }}
       />
-      <KpiTile
+      <KnownTile
         {...tile}
+        known={billing?.customerBase === 0 ? null : 0}
         label="Autopay Coverage"
         metricKey="recurring_autopay_pct"
         value={pct(billing?.autopayPct)}
@@ -105,7 +107,7 @@ export default function CashSection({
   return (
     <DashboardSection id="cash" title="Cash">
       <div className="mb-4 md:mb-5">
-        <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis}>
+        <KpiStrip section="cash" loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && (
             <>
               <CollectionTiles kpis={kpis} kpiTargets={kpiTargets} kpiHistory={kpiHistory} />
@@ -116,14 +118,11 @@ export default function CashSection({
         </KpiStrip>
       </div>
 
-      <FoldCard
-        title="Billing health"
-        sub={billing && `${fmtInt(billing.total_billable)} billable · ${fmtInt(billing.charged_this_month)} charged this month`}
-      >
+      <ChartCard {...billingHead(billing)}>
         <DashboardFeed value={billing} pending={pending.billing} label="billing health" onRetry={onRetry}>
           <BillingHealthPanel summary={billing} />
         </DashboardFeed>
-      </FoldCard>
+      </ChartCard>
     </DashboardSection>
   );
 }

@@ -52,14 +52,16 @@ describe('MobileDispatchList technician workflow', () => {
     }
   });
 
-  it("lists one person's stops and reminders when the day is narrowed to them", () => {
+  it("lists one person's stops, the unassigned ones and their reminders when the day is narrowed to them", () => {
     const date = etDateString();
     const mine = { ...SERVICE, technicianId: 'tech-1', scheduledDate: date };
     const theirs = { ...mine, id: 'svc-2', technicianId: 'tech-2' };
     const note = (id, assignedToId) => ({ id, status: 'active', reminderDate: date, title: `Note ${id}`, assignedToId });
-    const { container } = render(<MobileDispatchList date={date} services={[mine, theirs]} compactDay onlyTechId="tech-1"
+    const nobodys = { ...mine, id: 'svc-3', technicianId: null, technicianName: null };
+    const { container } = render(<MobileDispatchList date={date} services={[mine, theirs, nobodys]} compactDay onlyTechId="tech-1"
       reminders={[note('a', 'tech-1'), note('b', 'tech-2')]} onOpenStopMenu={vi.fn()} />);
-    expect([...container.querySelectorAll('[data-place-id]')].map((el) => el.dataset.placeId)).toEqual([mine.id]);
+    expect([...container.querySelectorAll('[data-place-id]')].map((el) => el.dataset.placeId)).toEqual([mine.id, nobodys.id]);
+    expect(screen.getByText(/Pest Control · Unassigned/)).toBeVisible();
     expect(screen.queryByText('Note b')).toBeNull();
   });
 
@@ -72,10 +74,10 @@ describe('MobileDispatchList technician workflow', () => {
     expect(screen.getByText(/Pest Control · Alex Tech/)).toBeVisible();
     expect(screen.getByText('65% rain')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Tech En Route' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Products' })).toBeVisible();
+    expect(screen.getByRole('button', { name: /^Brief/ })).toBeVisible();
     rerender(<MobileDispatchList {...props} services={[{ ...visit, technicianId: null, technicianName: null }]} />);
     expect(screen.getByRole('button', { name: 'Assign technician' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Products' })).toBeVisible();
+    expect(screen.getByRole('button', { name: /^Brief/ })).toBeVisible();
   });
 
   it('offers technician assignment for an unassigned appointment and refreshes after success', async () => {
@@ -104,6 +106,31 @@ describe('MobileDispatchList technician workflow', () => {
       }),
     ));
     expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('MobileDispatchList skipped visits', () => {
+  const next = { ...SERVICE, technicianId: 'tech-1', technicianName: 'Alex Tech' };
+  const skip = { ...next, id: 'svc-skip', customerName: 'Sky Skipped', status: 'skipped' };
+  const places = (container) => [...container.querySelectorAll('[data-place-id]')].map((el) => el.dataset.placeId);
+
+  it('leaves a skipped visit off the route, under one line that opens it', () => {
+    const onEdit = vi.fn();
+    const { container } = render(<MobileDispatchList date="2026-07-15" compactDay services={[skip, next]} onEdit={onEdit} />);
+    expect(places(container)).toEqual([next.id]);
+    fireEvent.click(screen.getByRole('button', { name: '1 skipped' }));
+    expect(places(container)).toEqual([next.id, skip.id]);
+    expect(screen.getByText('Skipped')).toBeVisible();
+    fireEvent.click(screen.getByText('Sky Skipped'));
+    expect(onEdit).toHaveBeenCalledWith(skip);
+  });
+
+  it("counts only the shown person's skips, and shows no line on a day without one", () => {
+    const theirs = { ...skip, id: 'svc-theirs', technicianId: 'tech-2' };
+    const { rerender } = render(<MobileDispatchList date="2026-07-15" compactDay onlyTechId="tech-1" services={[next, skip, theirs]} />);
+    expect(screen.getByRole('button', { name: '1 skipped' })).toBeVisible();
+    rerender(<MobileDispatchList date="2026-07-15" compactDay onlyTechId="tech-1" services={[next, theirs]} />);
+    expect(screen.queryByText(/skipped/)).toBeNull();
   });
 });
 
@@ -214,14 +241,14 @@ describe('MobileDispatchList protocol opener', () => {
       />,
     );
 
-    const trigger = screen.getByRole('button', { name: 'Products' });
+    const trigger = screen.getByRole('button', { name: /^Brief/ });
     fireEvent.click(trigger);
 
     expect(onProtocol).toHaveBeenCalledWith(SERVICE);
     expect(focusedAtOpen).toBe(trigger);
   });
 
-  it('gives a lawn stop one Products button and no separate Plan button (the Plan lives in the panel)', () => {
+  it('gives a lawn stop one Brief button and no separate Plan button (the Plan lives in the panel)', () => {
     render(
       <MobileDispatchList
         date="2026-07-15"
@@ -229,7 +256,7 @@ describe('MobileDispatchList protocol opener', () => {
         onProtocol={vi.fn()}
       />,
     );
-    expect(screen.getByRole('button', { name: 'Products' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Brief/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Treatment plan' })).not.toBeInTheDocument();
   });
 });
@@ -339,6 +366,29 @@ describe('MobileDispatchList tie-proximity display order', () => {
     const names = screen.getAllByText(/Customer$/).map((el) => el.textContent)
       .filter((n) => n.startsWith('A '));
     expect(names).toEqual(['A Near Customer', 'A Far Customer']);
+  });
+
+  it('keeps jobs linked at one home together: no other tech, open hour or reminder between them', () => {
+    fetch.mockResolvedValue({ ok: true, json: async () => ({}) });
+    const job = (id, windowStart, more) => ({
+      ...SERVICE, id, customerName: `${id} Customer`, technicianId: 'tech-1', windowStart, windowEnd: `${Number(windowStart.slice(0, 2)) + 1}:00`, ...more,
+    });
+    const { container } = render(
+      <MobileDispatchList
+        date="2099-07-15"
+        services={[
+          job('Other', '11:00', { technicianId: 'tech-2', displayOrder: 0 }), job('Termite', '14:00', { displayOrder: 1, linkedBeside: 'Pest', linkedJobs: true }),
+          job('Next', '12:00', { displayOrder: 2 }), job('Pest', '10:00', { displayOrder: 0, linkedJobs: true }),
+        ]}
+        reminders={[{ id: 'r1', kind: 'reminder', title: 'Reminder Customer', status: 'active', reminderDate: '2099-07-15', reminderTime: '10:30' }]}
+        technicians={[{ id: 'tech-1', name: 'Tech One' }, { id: 'tech-2', name: 'Tech Two' }]}
+        onCreateSlot={vi.fn()}
+      />,
+    );
+    const text = container.textContent;
+    const order = ['Pest Customer', 'Termite Customer', 'Reminder Customer', 'Other Customer', 'Next Customer'];
+    expect([...order].sort((a, b) => text.indexOf(a) - text.indexOf(b))).toEqual(order);
+    expect(text.slice(text.indexOf('Pest Customer'), text.indexOf('Termite Customer'))).not.toContain('+ Book');
   });
 
   it('falls back to plain windowStart order when displayOrder is absent (gate off)', () => {
@@ -698,7 +748,7 @@ describe('MobileDispatchList card button labels', () => {
       />,
     );
     expect(screen.getByRole('button', { name: 'Technician: Alex Tech' })).toHaveTextContent(/^Tech$/);
-    expect(screen.getByRole('button', { name: 'Products' })).toHaveTextContent('Products');
+    expect(screen.getByRole('button', { name: /^Brief/ })).toHaveTextContent('Brief');
     expect(screen.getByRole('button', { name: 'Tech En Route' })).toHaveTextContent('En route');
     expect(screen.getByRole('link', { name: 'Open 1 Test Lane in Google Maps' })).toHaveTextContent('Map');
   });
@@ -1021,7 +1071,6 @@ it('renders word buttons in the owner’s order and uniform weight in route tota
         onReschedule={vi.fn()}
         onBlockTime={vi.fn()}
         onEnRoute={vi.fn()}
-        onBrief={vi.fn()}
         onProtocol={vi.fn()}
         onMessage={vi.fn()}
         onOpenStopMenu={vi.fn()}
@@ -1037,7 +1086,7 @@ it('renders word buttons in the owner’s order and uniform weight in route tota
     // One sliding row of plain words; the first ones show before a slide.
     const actionsRow = container.querySelector('.phone-stop-actions');
     expect(actionsRow.querySelector('svg')).toBeNull();
-    expect([...actionsRow.children].map((el) => el.textContent)).toEqual(['Map', 'En route', 'Move', 'Block', 'Call', 'Text', 'Brief', 'Products', 'More']);
+    expect([...actionsRow.children].map((el) => el.textContent)).toEqual(['Map', 'En route', 'Move', 'Block', 'Call', 'Text', 'Brief', 'More']);
   } finally {
     vi.useRealTimers();
   }

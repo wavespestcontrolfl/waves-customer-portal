@@ -247,18 +247,18 @@
       "tmBait": null
     },
     "oneTime": {
-      "total": 2950,
+      "total": 1845,
       "tmInstall": 0,
       "items": [],
       "specItems": [
         {
           "name": "Bed Bug Hybrid Heat + Residual Program — 3 room(s)",
-          "price": 2950
+          "price": 1845
         }
       ]
     },
     "totals": {
-      "year1": 2950,
+      "year1": 1845,
       "year2": 0
     }
   },
@@ -538,21 +538,21 @@
     "recurring": {
       "tier": "Silver",
       "discount": 0.1,
-      "annualBeforeDiscount": 1012,
-      "annualAfterDiscount": 910.8,
-      "monthlyTotal": 75.9,
-      "savings": 101.2,
+      "annualBeforeDiscount": 1048,
+      "annualAfterDiscount": 943.2,
+      "monthlyTotal": 78.6,
+      "savings": 104.8,
       "serviceCount": 2
     },
     "results": {
       "lawn": [
         {
-          "mo": 47,
+          "mo": 50,
           "recommended": true,
           "name": "9x applications/yr"
         },
         {
-          "mo": 62,
+          "mo": 66,
           "recommended": false,
           "name": "12x applications/yr"
         }
@@ -588,8 +588,8 @@
       "specItems": []
     },
     "totals": {
-      "year1": 910.8,
-      "year2": 910.8
+      "year1": 943.2,
+      "year2": 943.2
     }
   }
 }

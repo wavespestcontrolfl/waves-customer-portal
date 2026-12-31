@@ -13,6 +13,7 @@ const { isTechnicianRequest, technicianCurrentVisitFilter } = require('../servic
 const { WAVES_LOCATIONS, resolveReviewLocationId } = require('../config/locations');
 const logger = require('../services/logger');
 const { applyListSearch } = require('../services/list-search-sql');
+const { applyReviewSearch } = require('../services/review-search');
 const { etDateString, addETDays, startOfETMonth } = require('../utils/datetime-et');
 const { getServiceContact, getServiceContactSmsRecipient, phoneKeyOf } = require('../services/customer-contact');
 const { runExclusive } = require('../utils/cron-lock');
@@ -303,21 +304,7 @@ router.get('/', async (req, res, next) => {
       // Open lists what can still be answered. A review Google removed cannot be, so it is left to the Removed
       // list (missing=true), which is where the removal alert opens.
       if (responded === 'false') q = q.modify(whereNeedsRealReply).whereNull('google_reviews.missing_since');
-      if (search) {
-        q = applyListSearch(q, search, {
-          nameGroups: [
-            ['google_reviews.reviewer_name'],
-            ['customers.first_name', 'customers.last_name'],
-          ],
-          textExprs: [
-            'google_reviews.reviewer_name',
-            'google_reviews.review_text',
-            'customers.first_name',
-            'customers.last_name',
-            "CONCAT_WS(' ', customers.first_name, customers.last_name)",
-          ],
-        });
-      }
+      if (search) q = applyReviewSearch(q, search);
       return q;
     };
     query = withFilters(query);
@@ -857,9 +844,8 @@ router.get('/outreach-candidates', requireAdmin, async (req, res, next) => {
     });
 
     // Channel-complete review-ask history (count + most recent) per customer —
-    // counts delivered review_requests on BOTH SMS and email so the cooldown /
-    // 3-cap eligibility matches the send-time guards (audit: an sms_log-only
-    // count missed email asks).
+    // counts delivered review_requests on BOTH SMS and email (audit: an
+    // sms_log-only count missed email asks).
     const askMap = customerIds.length > 0
       ? await ReviewService.getDeliveredAskStatsBatch(customerIds).catch(() => ({}))
       : {};
@@ -907,7 +893,6 @@ router.get('/outreach-candidates', requireAdmin, async (req, res, next) => {
       sentimentMap[r.customer_id] = rt >= 7 ? 'happy' : rt <= 4 ? 'issue' : 'neutral';
     });
 
-    const thirtyDaysAgo = Date.now() - 30 * 86400000;
     res.json({
       // Rides with the rows it explains: the page never shows a plan against an unknown gate (codex #4140 r15 P2).
       reviewSequencesEnabled: isEnabled('reviewSequences') && isEnabled('cronJobs'),
@@ -924,14 +909,11 @@ router.get('/outreach-candidates', requireAdmin, async (req, res, next) => {
         const smsPrefOff = !!prefs && prefs.sms_enabled === false;
         const emailPreferred = !!prefs && prefs.review_request_channel === 'email';
         const suppressed = phone ? suppressedSet.has(toE164(phone) || phone) : false;
-        const inCooldown = ask.lastAsked ? (new Date(ask.lastAsked).getTime() >= thirtyDaysAgo) : false;
-        const atCap = ask.askCount >= 3;
         const smsable = !!phone && !reviewOptedOut && !smsPrefOff && !suppressed && !emailPreferred;
         // Email review requests are disabled (owner 2026-12-21): cadences are SMS-only.
         const sequence = sequenceMap[c.id] || null;
-        const baseBlocked = atCap || inCooldown || !!sequence;
-        const sendable = smsable && !baseBlocked;
-        const cadenceable = smsable && !baseBlocked;
+        const sendable = smsable && !sequence;
+        const cadenceable = sendable;
         const eligibilityReasons = [];
         if (!smsable) {
           if (reviewOptedOut) eligibilityReasons.push('opted_out');
@@ -940,8 +922,6 @@ router.get('/outreach-candidates', requireAdmin, async (req, res, next) => {
           else if (smsPrefOff) eligibilityReasons.push('sms_opted_out');
           else eligibilityReasons.push('no_contact');
         }
-        if (atCap) eligibilityReasons.push('at_cap');
-        if (inCooldown) eligibilityReasons.push('cooldown');
         if (sequence) eligibilityReasons.push('in_sequence');
         return {
           id: c.id,
@@ -995,9 +975,8 @@ router.post('/send-request', requireAdmin, async (req, res, next) => {
       return res.status(400).json({ error: 'Unknown templateId' });
     }
 
-    // The whole gate stack (archived / already-reviewed / consented recipient /
-    // per-customer lock / active-cadence block / 3-ask cap / 30-day cooldown /
-    // queued-ask reuse) lives in ReviewService.sendGatedAsk, shared with the
+    // The whole gate stack (archived / consented recipient /
+    // per-customer lock / active-cadence block / queued-ask reuse) lives in ReviewService.sendGatedAsk, shared with the
     // customer-portal satisfaction prompt so there is ONE unscheduled-ask path.
     // This route only maps the outcome onto HTTP.
     const result = await ReviewService.sendGatedAsk({
@@ -1009,6 +988,7 @@ router.post('/send-request', requireAdmin, async (req, res, next) => {
       techName: techName || null,
       triggeredBy: 'admin',
       manageRetryVia: 'cron',
+      allowReviewed: true,
     });
 
     switch (result.outcome) {
@@ -1026,18 +1006,12 @@ router.post('/send-request', requireAdmin, async (req, res, next) => {
         return res.status(404).json({ error: 'Customer not found' });
       case 'archived':
         return res.status(409).json({ error: 'Customer is archived' });
-      case 'already_reviewed':
-        return res.status(409).json({ error: 'Customer is marked as already having left a Google review' });
       case 'no_contact':
         return res.status(400).json({ error: 'No SMS-capable phone on file' });
       case 'concurrent':
         return res.status(409).json({ error: 'A review request to this customer is already being sent.' });
       case 'in_cadence':
         return res.status(409).json({ error: 'Customer is in an active review cadence — manage outreach from the cadence instead of a one-off send.' });
-      case 'at_cap':
-        return res.status(409).json({ error: 'Customer has already received 3 review requests in the last 6 months' });
-      case 'cooldown':
-        return res.status(409).json({ error: 'Customer received a review request in the last 30 days' });
       case 'already_queued':
         return res.status(202).json({
           success: false, deferred: true, alreadyQueued: true,
@@ -1172,7 +1146,7 @@ router.post('/outreach/start-sequence', requireAdmin, async (req, res, next) => 
       try {
         // Take the SAME per-customer lock as /send-request so a Send + Cadence
         // double-click (or a batch overlapping a manual send) can't both read
-        // the cap/cooldown before either Twilio log lands and double-ask.
+        // the ask state before either Twilio log lands and double-ask.
         const r = await runExclusive(`review-send:${customerId}`, async () => {
           // No explicit plan from the operator → the same per-type
           // classification as post-service enrollment (codex #3235 r19 P1):
@@ -1583,40 +1557,6 @@ router.get('/stats', async (req, res, next) => {
       monthlyCounts: monthlyCounts.map(m => ({ month: m.month, count: parseInt(m.count), avgRating: parseFloat(m.avg_rating) })),
       conversionRate,
       ratingBreakdown: Object.fromEntries(breakdown.map(b => [b.star_rating, parseInt(b.count)])),
-    });
-  } catch (err) { next(err); }
-});
-
-// =========================================================================
-// QR CODE — generate QR for a location's review page
-// =========================================================================
-
-// GET /api/admin/reviews/qr/:locationId
-router.get('/qr/:locationId', async (req, res, next) => {
-  try {
-    const loc = WAVES_LOCATIONS.find(l => l.id === req.params.locationId);
-    if (!loc) return res.status(404).json({ error: 'Location not found' });
-
-    const reviewUrl = loc.googleReviewUrl;
-
-    // QR via the QR Server API — avoids adding a QR library dependency.
-    // (Google Image Charts, the previous primary, was retired and returned
-    // 404s — review audit 2026-08-07. qrImageUrlAlt used to carry this same
-    // qrserver URL; collapsed since the primary now IS the working one.)
-    const qrApiUrl = `https://api.qrserver.com/v1/create-qr-code/?size=400x400&data=${encodeURIComponent(reviewUrl)}`;
-
-    const { format } = req.query;
-
-    if (format === 'redirect') {
-      return res.redirect(qrApiUrl);
-    }
-
-    // Default: return JSON with the QR image URL and review URL
-    res.json({
-      locationId: loc.id,
-      locationName: loc.name,
-      reviewUrl,
-      qrImageUrl: qrApiUrl,
     });
   } catch (err) { next(err); }
 });

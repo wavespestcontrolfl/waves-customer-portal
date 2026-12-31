@@ -21,6 +21,7 @@ const { approvedPhotos, approvedPhotosOf } = require('../services/pest-id-photos
 const { productDocumentUrl, readDocument } = require('../services/product-document-cache');
 const { GUIDE_PATHS, loadLawnGuides } = require('../services/lawn-guides');
 const { palmTypesGuide } = require('../services/tree-shrub-field-guide');
+const { filmVisitGuide } = require('../services/film-visit-guide');
 
 const RETIRED_MIRROR_SOURCES = ['auto-sync', 'wiki-sync', 'wiki-import'];
 const isMlUnit = (unit) => normalizeInventoryUnit(baseQuantityUnit(unit)) === 'ml';
@@ -52,7 +53,7 @@ async function loadReferenceArticles() {
       tags: typeof row.tags === 'string' ? safeJsonArray(row.tags) : (Array.isArray(row.tags) ? row.tags : []),
       updatedAt: row.updated_at || null,
     }))
-    .concat(palmTypesGuide());
+    .concat(palmTypesGuide(), filmVisitGuide());
 }
 
 function safeJsonArray(raw) {
@@ -123,7 +124,9 @@ function formatReferenceProduct(p) {
   };
 }
 
-async function loadReferenceProducts(isAdmin) {
+// With two trucks, in stock means on the technician's own (truck-limits.js).
+async function loadReferenceProducts({ techRole, technicianId }) {
+  const isAdmin = techRole === 'admin';
   const rows = await db('products_catalog')
     .where({ active: true })
     .orderBy('name', 'asc')
@@ -132,13 +135,13 @@ async function loadReferenceProducts(isAdmin) {
       'container_size', 'default_rate', 'default_unit', 'default_rate_per_1000',
       'min_label_rate_per_1000', 'max_label_rate_per_1000', 'rate_unit', 'service_lines',
       'use_site_rates', 'net_bag_weight_lb', 'burn_or_site_warning', 'tech_selectable',
-      'inventory_on_hand', 'signal_word', 'rei_hours',
+      'inventory_on_hand', 'inventory_unit', 'signal_word', 'rei_hours',
       'reentry_text', 'reentry_summary', 'rainfast_minutes', 'rain_free_hours', 'max_wind_mph',
       'restricted_use', 'pollinator_precautions', 'compatibility_notes',
       'label_verified_at', 'label_url', 'sds_url',
     );
 
-  return rows
+  return (await require('../services/truck-limits').withOwnStock(isAdmin ? null : technicianId, rows))
     .filter((p) => p && clean(p.name) && (isAdmin || p.tech_selectable !== false))
     .map(formatReferenceProduct);
 }
@@ -166,7 +169,7 @@ router.get('/reference', async (req, res, next) => {
     const [guides, articles, products, species] = await Promise.all([
       read('articles', loadLawnGuides),
       read('articles', loadReferenceArticles),
-      read('products', () => loadReferenceProducts(req.techRole === 'admin')),
+      read('products', () => loadReferenceProducts(req)),
       read('species', loadReferenceSpecies),
     ]);
     res.json({ guides, articles, products, species });
@@ -186,14 +189,14 @@ router.get('/species/:slug', async (req, res, next) => {
   } catch (err) { return next(err); }
 });
 
-// GET /api/tech/knowledge/products/:id/documents/:type   (label | sds)
-// A catalog product's own label or safety sheet as a PDF, for the viewer that opens over a stop. The address is always the
-// catalog's, never the caller's. 502: the maker's site did not hand it over, and the screen links to it instead.
-const PRODUCT_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+// GET /api/tech/knowledge/products/:id/documents/:type?url=   (label | sds)
+// A product's own label or safety sheet as a PDF, for the viewer. The address read is always one the portal holds, never the
+// caller's: `url` only says which one the screen shows, and 404 is the answer when the portal no longer holds that one. 502: the maker's site did not hand it over, and the screen links to it instead.
+const PRODUCT_ID = /^([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|document-[\d-]+)$/i;
 router.get('/products/:id/documents/:type', async (req, res, next) => {
   const { id, type } = req.params;
   try {
-    const url = PRODUCT_ID.test(id) ? await productDocumentUrl(id, type) : null;
+    const url = PRODUCT_ID.test(id) ? await productDocumentUrl(id, type, req.query.url) : null;
     if (!url) return res.status(404).json({ error: 'Document not found' });
     const bytes = await readDocument(url).catch((err) => { logger.warn(`[tech-knowledge] ${type} of product ${id} not read: ${err.message}`); return null; });
     if (!bytes) return res.status(502).json({ error: 'This document did not load from its site.' });

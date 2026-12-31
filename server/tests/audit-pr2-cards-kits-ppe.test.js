@@ -21,9 +21,9 @@ describe('PR 2 audit protocol safety, catalog-name lint, rodent kit & 11 active 
   describe('rodent protocol attic safety, allergen-free lure, count-out & biohazard rules', () => {
     const rodent = protocols.rodent;
 
-    test('rodent.safety_rules includes Florida attic heat cutoff, footing, bleach warning, and 100-ft bait limit', () => {
+    test('rodent.safety_rules includes footing, bleach warning, and 100-ft bait limit', () => {
       const joined = rodent.safety_rules.join('\n');
-      expect(joined).toMatch(/May through October.*10:00 AM/i);
+      expect(joined).not.toMatch(/10:00 AM/i); // owner 2026-12-28
       expect(joined).toMatch(/trusses or joists.*never drywall/i);
       expect(joined).toMatch(/never mix bleach/i);
       expect(joined).toMatch(/within 100 ft of man-made structures/i);
@@ -40,11 +40,11 @@ describe('PR 2 audit protocol safety, catalog-name lint, rodent kit & 11 active 
       expect(v6.primary).toMatch(/hatch count tag/i);
     });
 
-    // Owner 2026-12-24: the traps stay in on sealing day (v3) and are counted out at the final check about a week later (v4, v7).
-    test('rodent traps stay in at sealing; v4/v7 require trap count-out against hatch tag and Traps removed entry', () => {
+    // Owner 2026-12-28: the customer chooses whether traps stay in after sealing (v3); a pickup counts them out (v4, v7).
+    test('the customer chooses at sealing; v4/v7 require trap count-out against hatch tag and Traps removed entry', () => {
       const [v3, v4, v7] = [3, 4, 7].map((num) => rodent.visits.find((v) => v.visit === num));
       expect(v3.primary).toMatch(/log catches by trap/i);
-      expect(v3.primary).toMatch(/leave them in until the final check/i);
+      expect(v3.primary).toMatch(/Ask the customer: leave the traps in, or take them out today/);
       expect(v3.primary).not.toMatch(/remove every trap/i);
       expect(v7.primary).toMatch(/count out and remove every trap against the hatch count tag/i);
       expect(v7.primary).toMatch(/Traps removed/i);

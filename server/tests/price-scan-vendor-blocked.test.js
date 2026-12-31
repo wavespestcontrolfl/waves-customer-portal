@@ -91,7 +91,7 @@ describe('veseris adapter opts in; the others do not', () => {
     expect(veseris.config.shortQueryFallback).toBe(true);
     expect(domyown.config.searchMayLandOnProduct).toBeFalsy();
     expect(domyown.config.shortQueryFallback).toBeFalsy();
-    expect(keystone.config.shortQueryFallback).toBeFalsy();
+    expect(keystone.config.shortQueryFallback).toBe(true);
   });
 });
 
@@ -342,8 +342,90 @@ describe('candidateTier: one ranking for a scraped candidate', () => {
   test('a priced page at another size does not confirm: UNVERIFIED', () => {
     expect(candidateTier(page({ name: 'Termidor SC Termiticide/Insecticide - 20 oz', quantity: '20 oz' }), product)).toBe(CANDIDATE_TIER.UNVERIFIED);
   });
-  test('lower is better: IDEAL < BUYABLE < UNBUYABLE < UNVERIFIED < NONE', () => {
+  test('lower is better: IDEAL < BUYABLE < UNBUYABLE < OTHER_SIZES < UNVERIFIED < NONE', () => {
     const t = CANDIDATE_TIER;
-    expect([t.IDEAL, t.BUYABLE, t.UNBUYABLE, t.UNVERIFIED, t.NONE]).toEqual([0, 1, 2, 3, 4]);
+    expect([t.IDEAL, t.BUYABLE, t.UNBUYABLE, t.OTHER_SIZES, t.UNVERIFIED, t.NONE]).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+});
+
+describe('a page that lists several pack sizes', () => {
+  const sizes = [{ size: '1 Pint', price: 25, availabilityRaw: 'InStock' }, { size: '1 Gallon', price: 90, availabilityRaw: 'InStock' }, { size: '2.5 Gallon', price: 180, availabilityRaw: 'OutOfStock' }];
+  const read = (variants, quantity, jsonLd = [], more = {}) => makeShop({ magentoVariants: true }).fetchCandidate({
+    goto: async () => null, url: () => 'https://shop.example/zorvex', context: () => ({}),
+    evaluate: async (fn) => (fn.name === 'collectSnapshot' ? { title: 'Zorvex TC Insecticide', jsonLd, priceTexts: [], variants, bodyText: '', ...more } : {}),
+  }, { ...vendor, url: 'https://shop.example/zorvex' }, { productName: 'Zorvex TC Insecticide', quantity });
+  const packsOf = (candidate) => candidate.other_packs.map((pack) => [pack.quantity, pack.price, pack.availability]);
+
+  test('gives our size, with the others beside it', async () => {
+    const found = await read(sizes, '1 gal');
+    expect([found.quantity, found.price]).toEqual(['1 Gallon', 90]);
+    expect(packsOf(found)).toEqual([['1 Pint', 25, 'in_stock'], ['2.5 Gallon', 180, 'out_of_stock']]);
+  });
+  test('gives the others when it does not have our size, and nothing when it lists no size', async () => {
+    expect(packsOf(await read(sizes, '55 gal'))).toHaveLength(3);
+    expect(await read([], '1 gal')).toBeNull();
+  });
+  test('sizes a little apart stay two packs: 25 oz can cost less per ounce than 24 oz', async () => {
+    const found = await read([{ size: '24 oz', price: 24 }, { size: '25 oz', price: 24.5 }], '1 gal');
+    expect(found.other_packs.map((pack) => pack.quantity)).toEqual(['24 oz', '25 oz']);
+  });
+  test('a near size taken as ours leaves the exact one beside it', async () => {
+    const found = await read([{ size: '24 oz', price: 24 }, { size: '25 oz', price: 24.5 }], '25 oz');
+    expect([found.quantity, ...found.other_packs.map((pack) => pack.quantity)]).toEqual(['24 oz', '25 oz']);
+  });
+  test('sizes named only in the page data count too, with their own stock', async () => {
+    const named = (size, price, more = {}) => ({ '@type': 'Offer', name: `Zorvex TC Insecticide ${size}`, price, priceCurrency: 'USD', availability: 'InStock', ...more });
+    const page = [JSON.stringify({ '@type': 'Product', name: 'Zorvex TC Insecticide', offers: [named('1 gal', 90), named('2.5 gal', 180, { availability: 'OutOfStock', priceCurrency: 'USD' })] })];
+    const found = await read([], '1 gal', page);
+    expect(found.price).toBe(90);
+    expect(found.other_packs).toMatchObject([{ quantity: '2.5 gal', price: 180, availability: 'out_of_stock', name: 'Zorvex TC Insecticide 2.5 gal' }]);
+  });
+  describe('from the page data', () => {
+    const offer = (name, price, more = {}) => ({ '@type': 'Offer', name, price, priceCurrency: 'USD', ...more });
+    const page = (...offers) => [JSON.stringify({ '@type': 'Product', name: 'Zorvex TC Insecticide', offers })];
+
+    test('another product on the page does not borrow our EPA number', async () => {
+      const found = await read([], '1 gal', page(offer('Zorvex TC Insecticide 1 gal', 90), offer('Quilbar Fungicide 2.5 gal', 20)), { bodyText: 'EPA Reg. No. 1234-56' });
+      const { isSameProduct } = require('../services/price-scan/extract');
+      const product = { productName: 'Zorvex TC Insecticide', quantity: '1 gal', epaReg: '1234-56' };
+      expect(found.other_packs.filter((pack) => isSameProduct(pack, product))).toEqual([]);
+    });
+    test('a cheaper product in the same size does not push ours out', async () => {
+      const found = await read([], '1 gal', page(offer('Zorvex TC Insecticide 2.5 gal', 180), offer('Quilbar Fungicide 2.5 gal', 20)));
+      expect(found.other_packs.map((pack) => pack.price)).toEqual([180, 20]);
+    });
+    test('a lone offer without a name takes the size of its product', async () => {
+      const lone = [JSON.stringify({ '@type': 'Product', name: 'Zorvex TC Insecticide 2.5 gal', offers: { '@type': 'Offer', price: 180, priceCurrency: 'USD' } })];
+      const found = await read([], '1 gal', lone);
+      expect(found.other_packs.map((pack) => [pack.quantity, pack.price])).toEqual([['2.5 gal', 180]]);
+    });
+    test('a price in another currency does not push the dollar price out', async () => {
+      const cad = { priceCurrency: 'CAD' };
+      const found = await read([], '1 gal', page(offer('Zorvex TC Insecticide 2.5 gal', 180), offer('Zorvex TC Insecticide 2.5 gal', 90, cad), offer('Zorvex TC Insecticide 2.5 gallon', 100, cad)));
+      expect(found.other_packs.map((pack) => pack.price)).toEqual([180]);
+    });
+    test('a page with only a shown price gives the size in its title', async () => {
+      const shown = { title: 'Zorvex TC Insecticide 2.5 gal', priceTexts: ['$180.00'], availabilityText: 'In stock' };
+      const found = await read([], '1 gal', [], shown);
+      expect(packsOf(found)).toEqual([['2.5 gal', 180, 'in_stock']]);
+      expect((await read([], '1 gal', [], { ...shown, title: 'Zorvex TC Insecticide' })) || null).toBeNull();
+    });
+    test('a "from" price never stands for a size', async () => {
+      const from = { '@type': 'AggregateOffer', name: 'Zorvex TC Insecticide 2.5 gal', lowPrice: 15, priceCurrency: 'USD' };
+      const found = await read([], '1 gal', page(offer('Zorvex TC Insecticide 1 gal', 90), offer('Zorvex TC Insecticide 2.5 gal', 180), from));
+      expect(found.other_packs.map((pack) => pack.price)).toEqual([180]);
+      expect((await read([], '1 gal', page(from))) || null).toBeNull();
+    });
+    test('a lone pack the page calls sold out is sold out', async () => {
+      const found = await read([], '1 gal', page(offer('Zorvex TC Insecticide 2.5 gal', 180)), { availabilityText: 'Out of stock' });
+      expect(found.other_packs.map((pack) => pack.availability)).toEqual(['out_of_stock']);
+    });
+  });
+  test('a page of our product without our size ranks above another product', () => {
+    const { candidateTier, CANDIDATE_TIER } = require('../services/price-scan/adapters/base');
+    const product = { productName: 'Zorvex TC Insecticide', quantity: '1 gal' };
+    const page = (name) => ({ name, quantity: '2.5 Gallon', price: 180, other_packs: [{ name, quantity: '2.5 Gallon', price: 180 }] });
+    expect(candidateTier(page('Zorvex TC Insecticide'), product)).toBe(CANDIDATE_TIER.OTHER_SIZES);
+    expect(candidateTier(page('Quilbar Fungicide'), product)).toBe(CANDIDATE_TIER.UNVERIFIED);
   });
 });

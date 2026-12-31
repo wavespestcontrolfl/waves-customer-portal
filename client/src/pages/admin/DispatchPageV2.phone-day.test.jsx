@@ -27,13 +27,21 @@ vi.mock('../../components/schedule/CalendarRemindersStrip', () => ({
   ReminderModal: () => null, patchCalendarReminder: vi.fn(),
 }));
 vi.mock('./HeldVisitsStrip', () => ({ default: () => null, heldVisitFormDefaults: () => ({}) }));
+vi.mock('./useDayStrips', () => ({
+  default: () => ({ callers: [], unassigned: [], alerts: { alerts: [] }, reminders: {}, answered: true }), useSettledDay: (date, { reading }) => !reading, warmStrips: vi.fn(),
+}));
 vi.mock('../../components/schedule/BatchRainOutSheet', () => ({ default: () => null }));
 vi.mock('../../components/schedule/TimeGridDay', () => ({ default: ({ onReassignReminder }) => <button type="button" data-testid="day-grid" onClick={() => onReassignReminder?.('r1', 'tech-1')}>Day grid</button> }));
 vi.mock('./SchedulePage', () => ({
   CompletionPanel: ({ service }) => <div data-testid="completion-panel">Completion for {service.id}</div>,
   EditServiceModal: ({ service }) => <div data-testid="edit-service-modal">Edit modal for {service.id}</div>,
   RescheduleModal: () => null,
-  ProtocolPanel: () => null,
+  ProtocolPanel: ({ service, dayServices, onOpenDetails, onClose }) => (
+    <div role="dialog" aria-label={`Brief for ${service.customerName}`}>
+      <span>{dayServices.length} stops today</span>
+      <button type="button" onClick={() => { onClose(); onOpenDetails(service); }}>Details</button>
+    </div>
+  ),
 }));
 vi.mock('../../components/schedule/MobileAppointmentDetailSheet', () => ({
   default: ({ service }) => <div data-testid="detail-sheet">Detail sheet for {service.id}</div>,
@@ -131,6 +139,19 @@ it("reports today's visits for the time clock, and never another day's", async (
   expect(onToday).not.toHaveBeenCalled();
 });
 
+it('reads the day once when the page comes back on screen, however many events that brings', async () => {
+  renderPage();
+  await screen.findAllByText('Jordan Brooks');
+  const dayReads = () => adminFetch.mock.calls.filter(([url]) => url === `/admin/schedule?date=${TODAY}`).length;
+  const before = dayReads();
+  // The events come a moment apart, while the read is on its way.
+  adminFetch.mockImplementation((url) => (String(url).startsWith('/admin/schedule?date=') ? new Promise(() => {}) : answer(url)));
+  for (const back of [() => document.dispatchEvent(new Event('visibilitychange')), () => window.dispatchEvent(new Event('focus')), () => window.dispatchEvent(new Event('focus'))]) {
+    await act(async () => { back(); await new Promise((resolve) => { setTimeout(resolve, 5); }); });
+  }
+  expect(dayReads()).toBe(before + 1);
+});
+
 const row = async (id) => {
   await screen.findAllByText('Jordan Brooks');
   return within(document.querySelector(`[data-place-id="${id}"]`));
@@ -144,8 +165,8 @@ describe('Today on a phone', () => {
     const next = await row('visit-2');
     const labels = (r) => [...r.getByRole('button', { name: /^More actions/ }).parentElement.children].map((el) => el.textContent);
     const office = role === 'admin' ? ['Move', 'Block'] : [];
-    expect(labels(next)).toEqual(['Map', 'En route', ...office, 'Call', 'Text', 'Brief', 'Products', 'More']);
-    expect(labels(now)).toEqual(['Map', ...office, 'Call', 'Text', 'Brief', 'Products', 'More']);
+    expect(labels(next)).toEqual(['Map', 'En route', ...office, 'Call', 'Text', 'Brief', 'More']);
+    expect(labels(now)).toEqual(['Map', ...office, 'Call', 'Text', 'Brief', 'More']);
     expect(now.getByText('On site')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Close out' })).toBeNull();
   });
@@ -157,13 +178,13 @@ describe('Today on a phone', () => {
     expect(statusWrites()).toEqual([]);
   });
 
-  it.each(['admin', 'technician'])('opens the brief of any stop, warnings included, and Details from it, for %s', async (role) => {
+  it.each(['admin', 'technician'])('opens the one visit screen of any stop with the day around it, and Details from it, for %s', async (role) => {
     appointments = [ACTIVE_STOP, { ...NEXT, id: 'visit-3', customerId: '33333333-3333-4333-8333-333333333333', customerName: 'Pat Next', prepaidYearPlan: 'Pest year', prepaidYearEnds: '2027-01-05' }];
     renderPage({ role });
     await row('svc-active');
     fireEvent.click(screen.getByRole('button', { name: 'Brief for Pat Next' }));
     const brief = within(await screen.findByRole('dialog', { name: 'Brief for Pat Next' }));
-    ['No spray near the pond.', 'Dog in backyard. Use the front door.', 'Pest year ends Jan 5. Ask about next year.'].forEach((text) => expect(brief.getByText(text)).toBeVisible());
+    expect(brief.getByText('2 stops today')).toBeVisible();
     fireEvent.click(brief.getByRole('button', { name: 'Details' }));
     expect(await screen.findByTestId('detail-sheet')).toHaveTextContent('visit-3');
     expect(screen.queryByRole('dialog', { name: 'Brief for Pat Next' })).toBeNull();
@@ -208,6 +229,16 @@ describe('Today on a phone', () => {
     expect(screen.queryByText('Lee Sample')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Everyone' }));
     expect(document.querySelectorAll('[data-place-id]')).toHaveLength(2);
+  });
+
+  it('keeps a stop nobody has yet on Mine, labeled Unassigned (owner 2026-12-26)', async () => {
+    appointments = [{ ...LATER, technicianId: 'tech-2', technicianName: 'Sam Tech' }, { ...NEXT, technicianId: 'staff-admin' },
+      { ...LATER, id: 'visit-nobody', customerName: 'Pat Open', technicianId: null, technicianName: null }];
+    renderPage({ role: 'admin' });
+    expect(await screen.findByText('Pat Open')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Mine' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText(/· Unassigned/)).toBeVisible();
+    expect(screen.queryByText('Lee Sample')).toBeNull();
   });
 
   it.each([['on_site', 'admin'], ['en_route', 'admin'], ['on_site', 'technician']])('keeps the technician change in More for a stop that is %s, for the office only: %s', async (status, role) => {
@@ -289,7 +320,7 @@ describe('A phone that gets no answer', () => {
     const stop = await row('visit-1');
     expect(document.querySelector('[data-compact-day="true"]')).toBeInTheDocument();
     expect([...stop.getByRole('button', { name: /^More actions/ }).parentElement.children].map((el) => el.textContent))
-      .toEqual(['Map', 'En route', 'Call', 'Text', 'Brief', 'Products', 'More']);
+      .toEqual(['Map', 'En route', 'Call', 'Text', 'Brief', 'More']);
     expect((await line()).textContent).toMatch(/^No signalSaved \d+:\d\d [AP]M$/);
     expect(screen.queryByRole('button', { name: /open hour/ })).toBeNull();
     expect(screen.queryByText(/open hrs|left$|Weather/)).toBeNull();

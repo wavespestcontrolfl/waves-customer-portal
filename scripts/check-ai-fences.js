@@ -7,6 +7,7 @@ const { DEAD_BELL_BASELINE_REL, checkDeadBellBaselineGrowth } = require('./lib/d
 const { PAID_SDK_BASELINE_REL, checkPaidSdkBaselineGrowth } = require('./lib/paid-sdk-guards');
 const { DIRECT_MOVE_BASELINE_REL, checkDirectVisitMoveBaselineGrowth } = require('./lib/direct-visit-move-guards');
 const { PRELAUNCH_BASELINE_REL, checkPrelaunchFenceBaselineGrowth } = require('./lib/prelaunch-fences');
+const { MISSING_EXPORT_BASELINE_REL } = require('./lib/missing-export-guards');
 const { runCodeHealth } = require('./lib/code-health-fences');
 const { reportOutcome } = require('./lib/check-outcome');
 const GIT_OPTS = { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] };
@@ -48,6 +49,11 @@ function checkBaselineDiff(cwd, mergeBase, headRef, env) {
     ...checkOneShrinkBaseline(
       cwd, mergeBase, headRef, PRELAUNCH_BASELINE_REL, checkPrelaunchFenceBaselineGrowth,
       (r) => `prelaunchFence.${r.section}[${r.file}.${r.kind}]: ${r.headVal} > ${r.baseVal} (${r.reason})`, env,
+    ),
+    // The same file > key > count shape as the paid-SDK baseline.
+    ...checkOneShrinkBaseline(
+      cwd, mergeBase, headRef, MISSING_EXPORT_BASELINE_REL, checkPaidSdkBaselineGrowth,
+      (r) => `missingExport[${r.file}.${r.kind}]: ${r.headVal} > ${r.baseVal} (${r.reason})`, env,
     ),
   ];
 }

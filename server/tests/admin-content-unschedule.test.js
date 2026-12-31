@@ -4,9 +4,8 @@
  * so the cancel is refused instead of reported; a preview PR the run already
  * opened is named in the response. Handlers are invoked off the router stack.
  *
- * Also covers Calendar scheduling of a saved Social Studio campaign draft
- * (SOC-01): the draft list, POST /schedule-social with a postId, and
- * unscheduling it back to a pickable draft. The social tests run against a
+ * Also covers scheduling a typed social post and taking a social row off the
+ * schedule (SOC-01). The social tests run against a
  * small in-memory social_media_posts table so the conditional WHEREs decide.
  */
 
@@ -16,7 +15,6 @@ jest.mock('../middleware/admin-auth', () => ({
   requireAdmin: (req, res, next) => next(),
 }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-jest.mock('../services/content/blog-writer', () => ({}));
 jest.mock('../config/models', () => ({}));
 jest.mock('../services/content-astro/spoke-sites', () => ({ invalidSpokeSites: () => [] }));
 jest.mock('../services/content/autonomous-review-queue', () => ({}));
@@ -106,21 +104,10 @@ function draftRow(over = {}) {
 
 // Minimal knex stand-in: where/whereNull filter, update reports rows touched
 // (and supports .returning), insert returns the new row.
-function fakeSocialDb(rows, runs = []) {
+function fakeSocialDb(rows) {
   db.mockImplementation((table) => {
-    let matches = table === 'social_media_posts' ? rows.slice()
-      : table === 'social_content_studio_runs' ? runs.slice() : [];
-    let selected = null;
+    let matches = table === 'social_media_posts' ? rows.slice() : [];
     const q = {
-      rows: () => matches,
-      selectedColumn: () => selected,
-      modify(fn) { fn(q); return q; },
-      whereNotNull(col) { matches = matches.filter((r) => r[col] != null); return q; },
-      whereNotIn(col, sub) {
-        const ids = sub.rows().map((r) => r[sub.selectedColumn()]);
-        matches = matches.filter((r) => !ids.includes(r[col]));
-        return q;
-      },
       where(a, b) {
         const cond = typeof a === 'object' ? a : { [a]: b };
         matches = matches.filter((r) => Object.entries(cond).every(([k, v]) => r[k] === v));
@@ -128,9 +115,6 @@ function fakeSocialDb(rows, runs = []) {
       },
       whereNull(col) { matches = matches.filter((r) => r[col] == null); return q; },
       whereIn(col, values) { matches = matches.filter((r) => values.includes(r[col])); return q; },
-      select(col) { selected = col; return q; },
-      orderBy() { return q; },
-      limit() { return q; },
       first: () => Promise.resolve(matches[0]),
       update(updates) {
         matches.forEach((r) => Object.assign(r, updates));
@@ -161,53 +145,8 @@ async function callRoute(method, path, { params = {}, body = {} } = {}) {
   return { statusCode, payload };
 }
 
-// 2026-11-05 09:00 Eastern is EST (the clocks went back Nov 1).
-const NOV_5_9AM_ET = '2026-11-05T14:00:00.000Z';
-
-describe('POST /schedule-social with a saved draft (SOC-01)', () => {
-  test('gives the saved row its time and keeps its copy, image, channels, title and link', async () => {
-    const rows = [draftRow()];
-    fakeSocialDb(rows);
-    const r = await callRoute('post', '/schedule-social', { body: { postId: ID, scheduledFor: '2026-11-05T09:00:00' } });
-    expect(r.statusCode).toBe(200);
-    expect(rows).toHaveLength(1); // the same row, not a new title-only one
-    expect(rows[0].scheduled_for.toISOString()).toBe(NOV_5_9AM_ET);
-    expect(rows[0]).toMatchObject({
-      status: 'scheduled',
-      publish_status: 'pending',
-      source_type: 'campaign_builder',
-      title: 'Synthetic campaign',
-      source_url: 'https://wavespestcontrol.com/pest-control/',
-      image_url: 'https://cdn.example.com/card.png',
-      platforms_posted: JSON.stringify(['facebook', 'gbp']),
-    });
-    expect(r.payload.post.id).toBe(ID);
-  });
-
-  test.each([
-    ['already published', { status: 'published', publish_status: 'published' }],
-    ['already scheduled', { status: 'scheduled', scheduled_for: new Date('2026-11-06T14:00:00Z') }],
-    ['claimed by the scheduler', { publish_status: 'publishing' }],
-    ['not a campaign draft', { source_type: 'scheduled' }],
-  ])('a row that is %s is refused with 409 and not changed', async (_label, over) => {
-    const rows = [draftRow(over)];
-    const before = JSON.stringify(rows[0]);
-    fakeSocialDb(rows);
-    const r = await callRoute('post', '/schedule-social', { body: { postId: ID, scheduledFor: '2026-11-05T09:00:00' } });
-    expect(r.statusCode).toBe(409);
-    expect(JSON.stringify(rows[0])).toBe(before);
-  });
-
-  test('an unknown id is 409, a junk id is 404 before the database, a missing time is 400', async () => {
-    fakeSocialDb([draftRow()]);
-    expect((await callRoute('post', '/schedule-social', { body: { postId: '9f2a9c34-1111-2222-3333-444455556666', scheduledFor: '2026-11-05T09:00:00' } })).statusCode).toBe(409);
-    db.mockClear();
-    expect((await callRoute('post', '/schedule-social', { body: { postId: 'not-a-uuid', scheduledFor: '2026-11-05T09:00:00' } })).statusCode).toBe(404);
-    expect(db).not.toHaveBeenCalled();
-    expect((await callRoute('post', '/schedule-social', { body: { postId: ID } })).statusCode).toBe(400);
-  });
-
-  test('without a postId a typed post still creates a new scheduled row', async () => {
+describe('POST /schedule-social (SOC-01)', () => {
+  test('a typed post creates a new scheduled row', async () => {
     const rows = [draftRow()];
     fakeSocialDb(rows);
     const r = await callRoute('post', '/schedule-social', { body: { title: 'Typed post', scheduledFor: '2026-11-05T09:00:00' } });
@@ -218,46 +157,13 @@ describe('POST /schedule-social with a saved draft (SOC-01)', () => {
   });
 });
 
-describe('GET /social-drafts (SOC-01)', () => {
-  test('lists only saved campaign drafts that have no time, with their channels', async () => {
-    fakeSocialDb([
-      draftRow(),
-      draftRow({ id: 'p2', status: 'scheduled', scheduled_for: new Date() }),
-      draftRow({ id: 'p3', status: 'published', publish_status: 'published' }),
-      draftRow({ id: 'p4', source_type: 'scheduled' }),
-    ]);
-    const r = await callRoute('get', '/social-drafts');
-    expect(r.payload).toEqual({ drafts: [{ id: ID, title: 'Synthetic campaign', channels: ['facebook', 'gbp'] }] });
-  });
-});
-
-describe('autonomous-run drafts stay out of the Calendar (SOC-01)', () => {
-  const RUN_POST = '9c1d2e3f-aaaa-bbbb-cccc-ddddeeeeffff';
-  const runs = [{ id: 'run-1', social_media_post_id: RUN_POST }, { id: 'run-2', social_media_post_id: null }];
-
-  test('a draft an autonomous run saved is not listed', async () => {
-    fakeSocialDb([draftRow(), draftRow({ id: RUN_POST, title: 'Run draft' })], runs);
-    const r = await callRoute('get', '/social-drafts');
-    expect(r.payload.drafts.map((d) => d.id)).toEqual([ID]);
-  });
-
-  test('scheduling an autonomous run draft is a 409 and leaves it untouched', async () => {
-    const rows = [draftRow({ id: RUN_POST })];
-    fakeSocialDb(rows, runs);
-    const r = await callRoute('post', '/schedule-social', { body: { postId: RUN_POST, scheduledFor: '2026-11-02T14:00:00.000Z' } });
-    expect(r.statusCode).toBe(409);
-    expect(rows[0]).toMatchObject({ status: 'draft', scheduled_for: null });
-  });
-});
-
 describe('DELETE /schedule/:id — social rows (SOC-01)', () => {
-  test('a scheduled saved draft goes back to a draft with no time, and can be picked again', async () => {
+  test('a scheduled saved draft goes back to a draft with no time', async () => {
     const rows = [draftRow({ status: 'scheduled', scheduled_for: new Date('2026-11-05T14:00:00Z') })];
     fakeSocialDb(rows);
     const r = await callRoute('delete', '/schedule/:id', { params: { id: ID } });
     expect(r.payload).toEqual({ success: true, type: 'social', id: ID });
     expect(rows[0]).toMatchObject({ status: 'draft', publish_status: 'pending', scheduled_for: null });
-    expect((await callRoute('get', '/social-drafts')).payload.drafts.map((d) => d.id)).toEqual([ID]);
   });
 
   test.each([['publishing'], ['published']])('a saved draft the scheduler already %s is refused with 409 and not changed', async (state) => {
@@ -277,7 +183,7 @@ describe('DELETE /schedule/:id — social rows (SOC-01)', () => {
     expect(rows[0]).toMatchObject({ status: 'draft', publish_status: null, scheduled_for: null });
   });
 
-  test('a saved draft that hit a dry run unschedules back to a pickable pending draft', async () => {
+  test('a saved draft that hit a dry run unschedules back to a pending draft', async () => {
     const rows = [draftRow({ status: 'dry_run', publish_status: 'dry_run', scheduled_for: new Date('2026-11-05T14:00:00Z') })];
     fakeSocialDb(rows);
     const r = await callRoute('delete', '/schedule/:id', { params: { id: ID } });

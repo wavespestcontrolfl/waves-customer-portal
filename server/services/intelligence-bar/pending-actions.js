@@ -448,6 +448,7 @@ async function createPendingAction({ toolName, params, requestedBy, taskId, requ
     if (intent) await lockIntent(trx, requestedBy, toolName, intent);
     const { row, created } = await insertPendingRow(trx, { ...card, toolName, params: stored, requestedBy, taskId });
     const result = created && intent ? await applySupersession(trx, row, { toolName, params: stored }) : row;
+    require('./spoken-wallet').noteCard(result.id);
     if (result === row) logger.info(`[intelligence-bar:pending] Proposed ${toolName} as pending action ${row.id}`);
     return result;
   };
@@ -611,6 +612,21 @@ async function findDerivedCard(pin, sourceId, requestedBy) {
 // caller's transaction, so a failed re-proposal puts the card back.
 // `replacesStep`: the fresh card takes this card's step in the same task,
 // unless the continued task already replaced this card.
+/** Whether another of Claude's waiting requests already does what this new card does. One edit at a time looks, and a chat asking
+ * for the same thing (`asks`, its hash) waits its turn on the lock claude-changes.js takes. */
+async function alsoWaiting(id, requestedBy, trx, asks) {
+  await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`claude-edits:${requestedBy}`]);
+  await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', [`claude-asks:${requestedBy}`, asks]);
+  return Boolean(await trx('ib_pending_actions as made').join('ib_pending_actions as other', 'other.step_key', 'made.step_key').join('ib_tasks as task', 'task.id', 'other.task_id')
+    .where({ 'made.id': id, 'other.requested_by': String(requestedBy), 'other.status': 'pending' }).whereNot('other.id', id)
+    .whereRaw("task.request->>'asked_by' = 'claude'").first('other.id'));
+}
+
+/** Ends an open card now, inside the transaction that stores the one the owner changed it into. */
+async function endOpenAction(id, requestedBy, trx) {
+  await trx('ib_pending_actions').where({ id, requested_by: String(requestedBy), status: 'pending' }).update({ expires_at: trx.fn.now() });
+}
+
 async function retireExpiredAction(id, requestedBy, { trx = null, replacesStep = false } = {}) {
   const q = trx || db;
   const [row] = await q('ib_pending_actions')
@@ -710,6 +726,8 @@ module.exports = {
   cancelPendingAction,
   getPendingRow,
   findDerivedCard,
+  alsoWaiting,
+  endOpenAction,
   retireExpiredAction,
   recordResult,
   getActionReceipt,

@@ -4,7 +4,7 @@ import { swipeHold } from "../../../components/admin/PageSwipe";
 import {
   ActionFeedback,
   Badge,
-  Button,
+  Button, CloseButton,
   Card,
   CardBody,
   CardFooter,
@@ -308,9 +308,7 @@ function KnowledgeEntryDetail({
           <EntryDetailMeta selected={selected} readOnlyLabel={readOnlyLabel} showAudience={editable} />
         </div>
         {!isMobile && (
-          <Button variant="ghost" aria-label="Close entry details" onClick={onClose} className="shrink-0">
-            Close
-          </Button>
+          <CloseButton label="Close entry details" onClick={onClose} />
         )}
       </CardHeader>
 
@@ -597,7 +595,7 @@ export default function BrowseTab({
   };
 
   const confirmDelete = async (entry) => {
-    if (!(await confirm(`Delete "${entry.title}"?`, { confirmLabel: "Delete article" }))) return;
+    if (!(await confirm(`Delete "${entry.title}"? This cannot be undone.`, { confirmLabel: "Delete article" }))) return;
     const deleted = await runEntryWrite(
       `delete:${entry.id}`,
       () => adminFetch(`/admin/kb/${entry.id}`, { method: "DELETE" }),

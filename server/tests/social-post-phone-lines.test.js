@@ -51,23 +51,19 @@ describe('the LinkedIn article card', () => {
   beforeEach(() => { Object.assign(process.env, ENV); });
   afterEach(() => { for (const key of Object.keys(ENV)) delete process.env[key]; });
 
-  test('a single LinkedIn post refuses a website-only line in the card title or description', async () => {
-    const post = (card) => social.postToSingle('linkedin', { ...card, link: BLOG, content: 'A clean caption.', complianceJudged: true });
-    expect(await post({ title: WEB_LINE_CARD, description: 'Fixture guide.' })).toEqual(refusedForPhone);
-    expect(await post({ title: 'Fixture guide', description: WEB_LINE_CARD })).toEqual(refusedForPhone);
-    expect(await post({ title: 'Fixture guide', description: `Call ${TWILIO_NUMBERS.mainLine.formatted}.` })).toMatchObject({ dryRun: true });
+  const post = async (card) => (await social.publishToAll({ source: 'manual', customContent: { linkedin: 'A clean caption.' }, channels: ['linkedin'], noAiImage: true, ...card })).platforms;
+  const sent = [expect.objectContaining({ platform: 'linkedin', dryRun: true })];
+
+  test('a LinkedIn post refuses a website-only line in the card title or description', async () => {
+    expect(await post({ link: BLOG, title: WEB_LINE_CARD, description: 'Fixture guide.' })).toEqual([refusedForPhone]);
+    expect(await post({ link: BLOG, title: 'Fixture guide', description: WEB_LINE_CARD })).toEqual([refusedForPhone]);
+    expect(await post({ link: BLOG, title: 'Fixture guide', description: `Call ${TWILIO_NUMBERS.mainLine.formatted}.` })).toEqual(sent);
   });
 
   test('the check reads only the card LinkedIn shows: a post with no link has none, and a description is cut at 300 characters', async () => {
-    const post = (card) => social.postToSingle('linkedin', { content: 'A clean caption.', complianceJudged: true, ...card });
-    expect(await post({ title: WEB_LINE_CARD, description: WEB_LINE_CARD })).toMatchObject({ dryRun: true });
-    expect(await post({ link: BLOG, title: 'Fixture guide', description: `${'x'.repeat(300)} ${WEB_LINE_CARD}` })).toMatchObject({ dryRun: true });
-    expect(await post({ link: BLOG, title: 'Fixture guide', description: `${'x'.repeat(250)} ${WEB_LINE_CARD}` })).toEqual(refusedForPhone);
-    const publish = social.publishToAll({
-      title: WEB_LINE_CARD, description: WEB_LINE_CARD, source: 'manual',
-      customContent: { linkedin: 'A clean caption.' }, channels: ['linkedin'], noAiImage: true,
-    });
-    expect((await publish).platforms).toEqual([expect.objectContaining({ platform: 'linkedin', dryRun: true })]);
+    expect(await post({ title: WEB_LINE_CARD, description: WEB_LINE_CARD })).toEqual(sent);
+    expect(await post({ link: BLOG, title: 'Fixture guide', description: `${'x'.repeat(300)} ${WEB_LINE_CARD}` })).toEqual(sent);
+    expect(await post({ link: BLOG, title: 'Fixture guide', description: `${'x'.repeat(250)} ${WEB_LINE_CARD}` })).toEqual([refusedForPhone]);
   });
 
   test('a publish to all channels refuses it on LinkedIn too, and its log masks the number', async () => {
@@ -78,7 +74,7 @@ describe('the LinkedIn article card', () => {
     });
     const refused = (await publish(WEB_LINE_CARD)).platforms;
     expect(refused).toEqual([refusedForPhone]);
-    expect(refused[0].platform).toBe('linkedin');
+    expect(refused[0]).toMatchObject({ platform: 'linkedin', linkCard: true });
     // The number may be a customer's: the log line names the issue, never the number.
     const logged = logger.warn.mock.calls.map(([line]) => String(line)).join('\n');
     expect(logged).toContain('Content validation failed for linkedin: Unknown phone number: [phone]');

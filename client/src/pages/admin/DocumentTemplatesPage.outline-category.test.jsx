@@ -117,7 +117,7 @@ it("selecting Treatment outline when creating a new template sets view-only defa
   });
 
   render(<DocumentTemplatesPage />);
-  fireEvent.click(await screen.findByRole("button", { name: "New template" }));
+  fireEvent.click(await screen.findByRole("button", { name: "New Contract" }));
 
   const eSignCheckbox = screen.getByLabelText("Requires e-sign");
   expect(eSignCheckbox).toBeChecked();

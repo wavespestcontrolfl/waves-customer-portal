@@ -3,8 +3,8 @@ import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { CompactStatSummary } from "../../components/admin/CompactStatSummary";
-import { BarList } from "../../components/dashboard/chartPrimitives";
-import { cleanSearchInput, matchesRecordQuery, tokenizeSearch } from "@search-query";
+import { BarRows, Exhibit } from "../../components/dashboard/exhibits";
+import { payoutHeadline } from "../../lib/teamHeadlines";
 import {
   CheckCircle2,
   Download,
@@ -16,6 +16,7 @@ import {
 import ActionSlider from "../../components/admin/ActionSlider";
 import MobileListFilters from "../../components/admin/MobileListFilters";
 import useIsMobile from "../../hooks/useIsMobile";
+import { TierMark } from "../../components/admin/TierShield";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { swipeHold } from "../../components/admin/PageSwipe";
 import {
@@ -36,6 +37,7 @@ import {
 import ReviewVelocityEngine from "./ReviewVelocityEngine";
 import ReviewDraftsPanel from "./ReviewDraftsPanel";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
+import { midSentence, requestReason } from "../../lib/requestReason";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
 // The four sections and each one's second-row views. ?tab= names the open view (a section's first
@@ -84,15 +86,15 @@ function adminFetch(path, options = {}) {
         data = JSON.parse(text);
       } catch {
         // Non-JSON body (proxy/gateway error page, stale cached bundle, timeout).
-        // Surface the HTTP status instead of a raw "Unexpected token" parse error.
+        // Say so in plain words instead of a raw "Unexpected token" parse error.
         throw new Error(
           r.ok
             ? "Unexpected non-JSON response from server"
-            : `HTTP ${r.status}`,
+            : requestReason("", r.status, options.method),
         );
       }
     }
-    if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+    if (!r.ok) throw new Error(requestReason(data.error, r.status, options.method));
     return data;
   });
 }
@@ -724,8 +726,8 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
 
       {/* Matched customer */}
       {review.matchedCustomer && (
-        <div className="text-ui-body text-zinc-900 mb-[12px]">
-          Matched: {[review.matchedCustomer.name, review.matchedCustomer.tier].filter(Boolean).join(", ")}
+        <div className="flex items-center gap-2 text-ui-body text-zinc-900 mb-[12px]">
+          Matched: {review.matchedCustomer.name} <TierMark tier={review.matchedCustomer.tier} />
         </div>
       )}
 
@@ -922,7 +924,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
       <ConfirmActionDialog
         open={confirmDismissOpen}
         title="Dismiss this review?"
-        confirmLabel="Dismiss Review"
+        confirmLabel="Dismiss"
         busy={dismissBusy}
         busyLabel="Dismissing..."
         onCancel={() => setConfirmDismissOpen(false)}
@@ -1019,10 +1021,10 @@ function fmtDateTime(value) {
   }
 }
 // Owner 2026-11-20 D4: the monthly cap on paid reviews per technician (null = none).
-// "No monthly cap" only for a policy that loaded; a failed load shows "Unavailable", never a guess.
+// "No monthly cap" only for a policy that loaded; a failed load shows a dash, never a guess. The red line above says why.
 function monthlyCapLabel(policy, readFailed) {
   // A failed policy read, first or a later refresh, means the policy on screen may be stale: say so.
-  if (!policy || readFailed) return "Unavailable";
+  if (!policy || readFailed) return "—";
   return policy.monthlyCapCount
     ? `${policy.monthlyCapCount} reviews a month`
     : "No monthly cap";
@@ -1078,7 +1080,7 @@ const NO_VISIT_CONFIRM_REASONS = new Set([
 const QUEUE_REASON_WORDS = {
   missing_customer: "No customer matched",
   missing_technician: "No technician matched",
-  click_auto_confirm: "Matched by a review link tap",
+  click_auto_confirm: "Matched automatically",
 };
 
 function nameMatchReasonText(review) {
@@ -1224,6 +1226,18 @@ function RepairCandidateCard({
 }
 const PAYOUT_LEDGER_INITIAL_LIMIT = 50;
 const countOf = (n, one, many = `${one}s`) => `${n || 0} ${Number(n) === 1 ? one : many}`;
+
+function PayoutLeaders({ leaders }) {
+  const rows = leaders.map((row, index) => ({
+    key: row.technicianId || index, label: row.technicianName, amount: row.earnedCents,
+    value: money(row.earnedCents), reviews: `${row.reviewCount} review${row.reviewCount === 1 ? "" : "s"}`,
+  }));
+  return (
+    <Exhibit headline={payoutHeadline(rows)}>
+      <BarRows rows={rows.map((row) => ({ ...row, value: `${row.value} · ${row.reviews}` }))} />
+    </Exhibit>
+  );
+}
 
 function PayoutLedgerCard({
   payouts,
@@ -1436,7 +1450,7 @@ function ReviewIncentivesPanel() {
           },
         },
       );
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason("", res.status));
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -1824,16 +1838,7 @@ function ReviewIncentivesPanel() {
           </Card>
 
           <div className="grid grid-cols-1 md:grid-cols-[minmax(260px,0.8fr)_minmax(0,1.4fr)] items-start gap-[14px]">
-            <Card className="p-[16px]">
-              <div className="text-ui-body font-medium text-zinc-900 mb-[12px]">
-                Leaderboard
-              </div>
-              <BarList label="Leaderboard" rows={(data.leaderboard || []).map((row, index) => ({
-                key: row.technicianId || index, label: row.technicianName,
-                value: money(row.earnedCents), amount: row.earnedCents,
-                note: `${row.reviewCount} review${row.reviewCount === 1 ? "" : "s"}`,
-              }))} />
-            </Card>
+            <PayoutLeaders leaders={data.leaderboard || []} />
 
             <PayoutLedgerCard
               payouts={payouts}
@@ -1853,7 +1858,7 @@ function ReviewIncentivesPanel() {
       <ConfirmActionDialog
         open={confirmPayOpen}
         title="Mark pending payouts as paid?"
-        confirmLabel="Confirm Mark Paid"
+        confirmLabel="Mark paid"
         busy={markingPaid}
         busyLabel="Updating..."
         disabled={pendingIds.length === 0}
@@ -1928,7 +1933,7 @@ function applyReplyToReviewsData(prev, reviewId, replyText) {
 
 function matchesReviewFilters(
   r,
-  { filterLocation, filterRating, filterResponded, trimmedSearch },
+  { filterLocation, filterRating, filterResponded },
 ) {
   if (filterLocation !== "all" && r.locationId !== filterLocation) return false;
   if (filterRating !== "all" && r.starRating !== Number(filterRating))
@@ -1939,14 +1944,6 @@ function matchesReviewFilters(
   if (filterResponded === "needs-reply" && (r.reply || r.missingSince))
     return false;
   if (filterResponded === "removed" && !r.missingSince) return false;
-  if (trimmedSearch) {
-    const cleaned = cleanSearchInput(trimmedSearch).toLowerCase();
-    const fields = [r.reviewerName, r.reviewText, r.matchedCustomer?.name];
-    const matches = tokenizeSearch(cleaned).length
-      ? matchesRecordQuery(fields, cleaned)
-      : fields.some((value) => String(value || "").toLowerCase().includes(cleaned));
-    if (!matches) return false;
-  }
   return true;
 }
 
@@ -2193,13 +2190,11 @@ export default function ReviewsPage() {
   } = stats;
 
   // --- Filtering ---
-  const trimmedSearch = search.trim().toLowerCase();
   const filtered = reviews.filter((r) =>
     matchesReviewFilters(r, {
       filterLocation,
       filterRating,
       filterResponded,
-      trimmedSearch,
     }),
   );
 
@@ -2327,7 +2322,7 @@ export default function ReviewsPage() {
                   className="border-hairline border-zinc-200 text-alert-fg rounded-md mb-[14px] text-ui-body flex flex-wrap items-center justify-between gap-[8px] p-[12px]"
                 >
                   <span>
-                    Could not refresh reviews: {error}. The list below is
+                    Could not refresh reviews: {midSentence(error)}. The list below is
                     from the last successful load.
                   </span>
                   <Button onClick={loadData}>

@@ -23,6 +23,7 @@ import {
 import { Button, Input } from '../ui';
 import { Chip } from './FastCompleteParts';
 import '../../styles/tech-workflow.css';
+import { useDraftState } from '../../hooks/useSheetDraft';
 
 const NO_ITEMS = [];
 export const ASKS_READ_TIMEOUT_MS = 12000;
@@ -35,7 +36,7 @@ export function useReserviceAsks({ service, request, rows, readTimeoutMs = ASKS_
   const base = `/admin/dispatch/${service?.id}`;
   const [load, setLoad] = useState({ status: on ? 'loading' : 'off', items: NO_ITEMS });
   const [attempt, setAttempt] = useState(0);
-  const [answers, setAnswers] = useState({});
+  const [answers, setAnswers] = useDraftState('asks', {});
 
   useEffect(() => {
     if (!on) return undefined;
@@ -118,7 +119,7 @@ export default function FastCompleteReserviceAsks({ asks, locked = false }) {
     return (
       <section className="tech-visit-choice-section" aria-label="They told us">
         <p className="tech-visit-feedback" role="status">{ASKS_LOAD_FAILED}</p>
-        <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={asks.retry}>Retry</Button>
+        <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={asks.retry}>Retry</Button>
       </section>
     );
   }

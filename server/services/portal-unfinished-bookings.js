@@ -155,8 +155,8 @@ async function findDropOffPage(now, { conn = db, cursor = null, pageSize = PAGE_
   return { items, next: rows.length < pageSize || !last ? null : { at: last.cursor_at, id: String(last.id) } };
 }
 
-// A person reached the customer after the drop-off: the witnesses' text, call back, answered call or Gmail send.
-const reached = (bundle) => [bundle.textAt, bundle.backAt, bundle.inAt, bundle.replyAt]
+// A person reached the customer after the drop-off: the witnesses' text, call back, answered call, Gmail send or portal message.
+const reached = (bundle) => [bundle.textAt, bundle.backAt, bundle.inAt, bundle.replyAt, bundle.portalAt]
   .some((at) => at && new Date(at).getTime() > bundle.anchor.getTime());
 
 // The drop-offs no person has followed up. A customer-less drop-off is matched by its phone. A witness read that

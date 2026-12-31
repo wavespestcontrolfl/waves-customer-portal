@@ -96,6 +96,21 @@ describe('createRequestState', () => {
   });
 });
 
+describe('thinkingConfig', () => {
+  test.each(['claude-opus-5-6', 'claude-sonnet-5-6'])('%s leaves out old thinking after a changed prompt instead of refusing the call', (model) => {
+    expect(ToolAdditions.thinkingConfig(model)).toEqual({ thinking: { type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'drop_block' } } });
+    expect(ToolAdditions.requestOptions([question], model)).toEqual({ headers: { 'anthropic-beta': 'thinking-binding-controls-2026-08-01' } });
+    expect(ToolAdditions.requestOptions([question, call, results, ToolAdditions.additionMessage([tool('a')])], model))
+      .toEqual({ headers: { 'anthropic-beta': `${ToolAdditions.INLINE_TOOLS_BETA},thinking-binding-controls-2026-08-01` } });
+    expect(ToolAdditions.modelTakesToolAdditions(model)).toBe(true);
+  });
+
+  test('a model that can run without thinking gets neither', () => {
+    expect(ToolAdditions.thinkingConfig('claude-opus-4-8')).toEqual({});
+    expect(ToolAdditions.requestOptions([question], 'claude-opus-4-8')).toBeUndefined();
+  });
+});
+
 describe('requestOptions', () => {
   test('the beta header only when the sent messages hold an addition', () => {
     expect(ToolAdditions.requestOptions([question, call, results])).toBeUndefined();

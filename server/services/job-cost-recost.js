@@ -21,6 +21,8 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { dateString, loadVisitRates } = require('./tech-cost-rates');
+const { etDayBounds } = require('./visit-gps-context');
+const { etDateString } = require('../utils/datetime-et');
 
 const LOG = '[job-cost-recost]';
 
@@ -71,15 +73,16 @@ async function recostVisits(conn, scheduledServiceIds, { dryRun = false } = {}) 
 }
 
 /**
- * The nightly run: the visits whose legs sit on the same ET days the trip link links tonight.
+ * The nightly run: the visits whose legs sit on the last two ET days, and every leg the trip link wrote tonight.
  * Gate off (either gate) = returns before any query. Throws when any visit failed, after the whole loop,
  * so the job health reads red.
  */
 async function recostNightly({ now = new Date(), conn = db } = {}) {
   if (!gateOn('techOpenTimeLive') || !gateOn('techCostRatesLive')) return { skipped: 'gated' };
-  const tripLink = require('./trip-link');
-  const days = tripLink.nightlyDays(now, await tripLink.lateArrivals(conn, now));
-  const ids = await conn('visit_gps_legs').whereIn('service_date', days).pluck('scheduled_service_id');
+  const days = require('./trip-link').nightlyDays(now);
+  // An older day the link filled tonight is known by its rows' stamp: once linked, lateArrivals no longer finds it.
+  const today = new Date(etDayBounds(etDateString(now)).startMs);
+  const ids = await conn('visit_gps_legs').whereIn('service_date', days).orWhere('computed_at', '>=', today).pluck('scheduled_service_id');
   const result = await recostVisits(conn, ids, { now });
   logger.info(`${LOG} done`, { days, ...result });
   if (result.failed > 0) throw new Error(`${LOG} ${result.failed} visit(s) failed to re-cost`);

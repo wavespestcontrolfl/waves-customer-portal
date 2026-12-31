@@ -3,12 +3,15 @@
 import React, { useState } from "react";
 import { ChevronRight, X } from "lucide-react";
 import { Link } from "react-router-dom";
-import { Button, Card, Sheet, SheetBody, SheetHeader, UiSurface, cn } from "../ui";
+import { gearPicture } from "../schedule/SlideParts";
+import SlideRow, { Slide } from "../schedule/SlideRow";
+import { Button, CloseButton, Card, Sheet, SheetBody, SheetHeader, UiSurface, cn } from "../ui";
 
 const LINE = "border-t border-hairline border-zinc-200 first:border-t-0";
 const ROW = "box-border flex min-h-12 w-full items-center gap-3 border-0 bg-transparent px-4 py-2 text-left text-16 font-medium text-zinc-900 no-underline u-focus-ring";
 
-export function InfoSheet({ title, note, ariaLabel = title, swipeToClose = true, layer, onClose, children }) {
+/** `touch`: the 48 px controls, where a technician works in it. */
+export function InfoSheet({ title, note, ariaLabel = title, swipeToClose = true, layer, touch = false, onClose, children }) {
   return (
     <Sheet open layer={layer} swipeToClose={swipeToClose} onClose={onClose} width="lg" ariaLabel={ariaLabel}>
       <SheetHeader className="gap-3">
@@ -16,10 +19,10 @@ export function InfoSheet({ title, note, ariaLabel = title, swipeToClose = true,
           <h2 className="m-0 break-words text-18 font-medium text-zinc-900">{title}</h2>
           {note && <div className="text-14 text-ink-secondary">{note}</div>}
         </div>
-        <Button variant="ghost" density="comfortable" onClick={onClose} className="shrink-0">Close</Button>
+        <CloseButton onClick={onClose} />
       </SheetHeader>
       <SheetBody>
-        <UiSurface density="comfortable" className="space-y-5 text-16 text-zinc-900">{children}</UiSurface>
+        <UiSurface density={touch ? "touch" : "comfortable"} className="space-y-5 text-16 text-zinc-900">{children}</UiSurface>
       </SheetBody>
     </Sheet>
   );
@@ -65,6 +68,17 @@ export function OpenRow({ picture, name, note, value, href, to, onOpen, action, 
         {Frame !== "div" && <ChevronRight size={18} aria-hidden className={cn("shrink-0 text-ink-secondary", expanded && "rotate-90")} />}
       </Frame>
       {expanded && children}
+    </li>
+  );
+}
+
+/** Two or more tools that do the same job, in one row that swipes (owner 2026-12-30). Each `tool` is { key, name, photo, note, onOpen }. */
+export function EitherRow({ title, tools }) {
+  return (
+    <li className={cn(LINE, "px-4 py-3")}>
+      <SlideRow title={`${title}: use either`}>
+        {tools.map((tool) => <Slide key={tool.key} picture={gearPicture(tool)} name={tool.name} note={tool.note} onOpen={tool.onOpen} />)}
+      </SlideRow>
     </li>
   );
 }

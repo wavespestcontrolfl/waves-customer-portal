@@ -450,8 +450,16 @@ const ELIGIBILITY = [
   {
     check: async (c) => {
       const tech = await resolveTechnician(c.input);
-      c.tech = tech.tech;
-      return tech.refusal || null;
+      if (tech.refusal) return tech.refusal;
+      // Nobody named: the office pick for the first visit takes the plan, as the Schedule screen's Auto does.
+      const first = await require('../scheduling/booking-drive-check').checkBookingDrive({
+        technicianId: tech.tech?.id || null, date: c.dateStr, windowStart: c.windowStart, windowEnd: deriveWindowEnd(c.windowStart, c.durationMinutes),
+        durationMinutes: c.durationMinutes, serviceId: c.catalogRow.id, serviceKey: c.catalogRow.service_key, serviceType: c.catalogRow.name,
+        customerId: c.customerId, lat: c.bookingProperty.lat, lng: c.bookingProperty.lng, zip: c.bookingProperty.service_address_zip,
+      });
+      c.tech = tech.tech || first.technician;
+      c.firstVisitDrive = first;
+      return null;
     },
   },
   {
@@ -553,6 +561,7 @@ function cardFor(c) {
     visits,
     visit_count_shown: visits.length,
     technician: tech ? tech.name : null,
+    first_visit_drive: [c.firstVisitDrive.warning, ...c.firstVisitDrive.closer.map((time) => `Closer: ${time}`)].filter(Boolean),
     price_per_visit: priced.price == null ? null : money(priced.price),
     price_note: priced.duesCovered ? "covered by the customer's monthly dues (no per-visit price is stamped)" : null,
     send_texts: c.sendTexts,
@@ -586,7 +595,8 @@ function cardLines(preview) {
   for (const v of preview.visits || []) lines.push({ kind: 'operational', text: `Visit ${String(v.number).padStart(2, '0')} · ${weekdayDate(v.date)} · ${v.window}` });
   if (preview.ongoing) lines.push({ kind: 'operational', text: `Ongoing plan: these are the first ${preview.visit_count_shown} visits. The plan adds later visits itself on ${preview.cadence_pattern === LAWN_ROUNDS_PATTERN ? 'the nine fixed lawn rounds' : 'the same cadence'}.` });
   if (preview.shortfall) lines.push({ kind: 'operational', text: preview.shortfall });
-  lines.push({ kind: 'operational', text: `Technician: ${preview.technician || 'none picked (the plan leaves the visits unassigned)'}` });
+  lines.push({ kind: 'operational', text: `Technician: ${preview.technician || 'Unassigned'}` });
+  for (const text of preview.first_visit_drive || []) lines.push({ kind: 'operational', text: `First visit: ${text}` });
   lines.push({ kind: 'billing', text: preview.price_per_visit ? `Price per visit: ${preview.price_per_visit}, the catalog price, as the Schedule screen stamps it` : `Price per visit: ${preview.price_note || 'none stamped'}` });
   lines.push({ kind: 'billing', text: NO_CHANGE_LINE });
   if (preview.send_texts) {
@@ -606,7 +616,7 @@ async function verifiedPlan(input) {
   const plan = await planBooking(input);
   if (plan.error) return { refusal: { ...plan, preview_changed: true } };
   if (plan._version !== pinned) {
-    return { refusal: { error: 'The customer, the visit dates, the price or the address changed after the card was shown. Nothing was booked. Ask again for a fresh confirmation card.', preview_changed: true } };
+    return { refusal: { error: 'The customer, the technician, the visit dates, the price or the address changed after the card was shown. Nothing was booked. Ask again for a fresh confirmation card.', preview_changed: true } };
   }
   return { plan };
 }

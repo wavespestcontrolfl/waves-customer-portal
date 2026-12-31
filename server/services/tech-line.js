@@ -326,6 +326,24 @@ async function resolveTechLineCardMeta({ tech, matchedCustomer, lineNumber, from
   return fallbackCustomerCard({ customer, from, customerReplyVisitId });
 }
 
+// Technician alerts are off (tech-alerts.js). A customer's text already rang the office (sms_reply); one from a number that is
+// no customer's (an on-site contact, a new person) rang only this technician, so the office is told.
+async function tellOfficeOfText({ tech, card, matchedCustomer, from, text, snippet, messageSid }) {
+  if (matchedCustomer || require('./internal-test-customers').isInternalTestContact({ phone: from })) return true;
+  // Masked like every text's alert (docs/admin-notifications.md).
+  const { maskPhone, redactSensitiveText } = require('./notification-triggers').__private;
+  const read = async () => (await db('messages').where({ channel: 'sms', twilio_sid: messageSid }).first('is_read').catch(() => null))?.is_read === true;
+  if (await read()) return true;
+  await require('./tech-alerts').tellOffice({
+    technicianId: tech.id, textSid: messageSid, key: `tech-line-text:${messageSid}`, detail: redactSensitiveText(text || snippet), link: `/admin/communications?message=${encodeURIComponent(messageSid)}`,
+    customer: ['Unknown sender', 'On-site contact', displayPhone(from)].includes(card.senderName) ? maskPhone(from) : card.senderName,
+    say: (who, name) => `text from ${who} on ${name}'s number`, why: () => 'The number is not on a customer account, so only this alert says it came',
+  });
+  // The conversation was opened while this was being written.
+  if (await read()) await require('./notification-service').markInboundSmsReadAdmin({ twilioSid: messageSid });
+  return true;
+}
+
 // One tech_notifications card (kept until the tech taps "Got it") + one
 // best-effort push. Returns true when the card was written.
 async function notifyTechLineText({ lineNumber, from, body, customer: matchedCustomer = null, mediaCount = 0, standaloneReply = null, messageSid }) {
@@ -360,6 +378,7 @@ async function notifyTechLineText({ lineNumber, from, body, customer: matchedCus
     logger.error(`[tech-line] text card failed for technician ${tech.id} (${errorTag(err)})`);
     return false;
   }
+  if (!require('./tech-alerts').techAlertsOn()) return tellOfficeOfText({ tech, card, matchedCustomer, from, text, snippet, messageSid });
   // Off today: the card waits for their next work day and the office bell rings
   // as always; their own phone stays quiet.
   if (await holderOffToday(tech, { onError: false })) return true;

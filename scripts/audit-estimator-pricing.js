@@ -280,11 +280,11 @@ function lawnMarketMonthly({ track, lawnSqFt, tier }) {
   }
   return monthly;
 }
-// One lawn price lane (owner 2026-11-26, new quotes): a bermuda or zoysia plan reads the St. Augustine rows of the market table.
+// One lawn price lane (owner 2026-11-26, bahia added 2026-12-30; new quotes): every plan reads the St. Augustine rows of the market table.
 // Written here as a literal, not read from the engine's constant: this file is the independent check. Only the market rows move;
 // the cost stack, the suppression add-on and every other step below keep the real grass. Every track of LAWN_BRACKETS is listed,
 // so a new track fails loudly here instead of pricing on rows nobody checked.
-const LAWN_MARKET_ROWS_TRACK = { st_augustine: 'st_augustine', bermuda: 'st_augustine', zoysia: 'st_augustine', bahia: 'bahia' };
+const LAWN_MARKET_ROWS_TRACK = { st_augustine: 'st_augustine', bermuda: 'st_augustine', zoysia: 'st_augustine', bahia: 'st_augustine' };
 // Sold price = market, lifted by the ARMED cost floor (annualCost ÷ (1 − target
 // margin), ceiled to a whole-dollar per-app), then the program minimum, then —
 // under armed floors inside the table — the cadence-ladder lift that keeps
@@ -534,7 +534,9 @@ function expectOneTimePest({ homeSqFt, stories = 1, features = {}, propertyType 
   const mult = afterHours ? (u.afterHours || u.standard || 1) : (u.standard || 1);
   const perkRate = isRecurringCustomer ? constants.WAVEGUARD.recurringCustomerOneTimePerk : 0;
   const discounted = Math.round(preUrgency * mult * (1 - perkRate));
-  let price = Math.max(O.newRule.floor, discounted);
+  // A customer already on a plan goes down to $149 on a new quote (owner 2026-12-28).
+  const { PLAN_CUSTOMER_MINIMUM } = require('../server/services/pricing-engine/one-time-minimum');
+  let price = Math.max(isRecurringCustomer ? PLAN_CUSTOMER_MINIMUM : O.newRule.floor, discounted);
   const visitOne = round2(q.basePrice + constants.PEST.initialFee);
   const clamped = price <= visitOne;
   if (clamped) price = visitOne + 1;

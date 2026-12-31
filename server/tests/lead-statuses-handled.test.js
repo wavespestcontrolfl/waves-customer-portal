@@ -115,13 +115,13 @@ describe("lead status 'handled'", () => {
     const la = fs.readFileSync(path.join(__dirname, '../services/lead-attribution.js'), 'utf8');
     expect(la).toMatch(/\.modify\(\(q\) => \{ if \(onlyIf\) q\.where\(onlyIf\); \}\)\.update\(\{\s*status: 'lost',/);
     const ui = fs.readFileSync(path.join(__dirname, '../../client/src/pages/admin/LeadsTabs.jsx'), 'utf8');
-    expect(ui).toMatch(/body: \{ status, seen_status: seenStatus, seen_updated_at: seenUpdatedAt \}/);
-    // the stage dropdown hands over the lead its row showed
-    expect(ui).toMatch(/updateLeadStatus\(lead, stage\)/);
-    expect(ui).toMatch(/const \{ id: leadId, status: seenStatus, updated_at: seenUpdatedAt \} = lead;/);
+    expect(ui).toMatch(/const seenOf = \(lead\) => \(\{ seen_status: lead\.status, seen_updated_at: lead\.updated_at \}\);/);
+    expect(ui).toMatch(/body: \{ status, \.\.\.seenOf\(each\) \}/);
+    // the stage dropdown hands over the leads its row showed
+    expect(ui).toMatch(/updateLeadStatus\(person\.leads, stage\)/);
     // Lost and Won open their popups from the stage dropdown, with what the page showed.
-    expect(ui).toMatch(/openLostModal\(leadId, seenStatus, seenUpdatedAt\)/);
-    expect(ui).toMatch(/leadId, seen_status: seenStatus, seen_updated_at: seenUpdatedAt \}\);\s*setShowModal\("convert"\)/);
+    expect(ui).toMatch(/\/lost`, \{ method: "POST", body: \{ \.\.\.form, \.\.\.seenOf\(each\) \} \}/);
+    expect(ui).toMatch(/leadId: lead\.id, \.\.\.seenOf\(lead\) \}\);\s*setShowModal\("convert"\)/);
     expect(route).toMatch(/if \(responseLead\.refusal\) return res\.status\(responseLead\.refusal\.code\)/);
     const { handledStatusRefusal } = require('../services/lead-statuses');
     expect(handledStatusRefusal('handled', 'new', 'new')).toMatchObject({ code: 400 }); // staff never set it

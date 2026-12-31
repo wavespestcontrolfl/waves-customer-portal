@@ -42,6 +42,7 @@ import { LeadsSection } from "./LeadsTabs";
 import { useKeepLastList } from "../../hooks/usePhoneListReturn";
 import { readLastList } from "../../lib/adminReadCache";
 import RowActionsMenu from "../../components/admin/RowActionsMenu";
+import { TierMark } from "../../components/admin/TierShield";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 const EstimateToolViewV2 = lazyPanel(() => import("./EstimateToolViewV2"));
@@ -67,6 +68,7 @@ import {
   STILL_DECIDING_HELP,
   isCallableEstimate,
   isCallTodayEstimate,
+  LEAD_LOST_REASON,
 } from "@estimate-call-today";
 import { etDateString, formatETDate, formatETTime } from "../../lib/timezone";
 import {
@@ -88,21 +90,17 @@ import {
   useConfirmDialog,
 } from "../../components/ui";
 import {
-  Flag,
   Users,
   Bot,
   Phone,
   MessageSquare,
   Send,
   FilePlus2,
-  Check,
   X,
   Plus,
-  Trash2,
   CalendarCheck,
   ExternalLink,
   FileText,
-  Link as LinkIcon,
   DollarSign,
   Pencil,
 } from "lucide-react";
@@ -117,7 +115,6 @@ import {
   canScheduleEstimate,
   estimateDocumentMenuItems,
   estimateOptionMenuItems,
-  isOpenPlanStartQuote,
   markLostMenuItem,
   priorityMenuItem,
   scheduleMenuItem,
@@ -125,10 +122,23 @@ import {
   canExtendEstimate,
   extendMenuItem,
   useEstimateToggles,
+  canMarkEstimateWon,
+  canTextFollowUp,
+  copyEstimateLink,
+  copyLinkMenuItem,
+  deleteDraftEstimate,
+  deleteDraftMenuItem,
+  followUpMenuItem,
+  markWonMenuItem,
+  extendedNotice,
+  pickReasonMenuItem,
+  useActionLocks,
+  wonQuestion,
 } from "./estimateRowActions";
-import { canFollowUp, estimateStage, isOpenEstimate, isOutWithCustomer } from "./quotes/quote-people";
+import { estimateStage, isOpenEstimate, isOutWithCustomer } from "./quotes/quote-people";
 import QuotesDashboard from "./quotes/QuotesDashboard";
-import { estimateListWords, estimateSearchFinds, readEstimateSearch } from "./quotes/estimateSearch";
+import { estimateListWords, estimateSearchFinds, isTypedAmount, readEstimateSearch } from "./quotes/estimateSearch";
+import { requestReason } from "../../lib/requestReason";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -150,7 +160,7 @@ function adminFetch(path, options = {}) {
           /* ignore */
         }
       }
-      throw new Error(serverMsg || `HTTP ${r.status}`);
+      throw new Error(requestReason(serverMsg, r.status, options.method));
     }
     return r.json();
   });
@@ -173,7 +183,9 @@ function isPipelineVisibleQuote(e) {
 
 function estimatePipelineFetchPaths(filter, selectedQuote) {
   if (selectedQuote) return [`/admin/estimates?selectedQuote=${encodeURIComponent(selectedQuote)}&archived=all&limit=1&pricingRisk=1`];
-  // limit=all → server-side ESTIMATE_LIST_LIMIT cap. The Open chart
+  // Only a sent or viewed estimate can be open, and that chart shows no pricing risk.
+  if (filter === "open") return ["sentOnly=1", "status=viewed"].map((which) => `/admin/estimates?${which}&limit=all`);
+  // limit=all → server-side ESTIMATE_LIST_LIMIT cap. Leads
   // counts every open estimate from this list, so a numeric page-size here would
   // silently undercount once the table outgrows it.
   const base = `limit=all&pricingRisk=1`;
@@ -204,7 +216,7 @@ async function fetchEstimatePipelineRows(filter, selectedQuote) {
   };
 }
 
-// The rows Leads and the Open chart on the Dashboard tab count: the open pipeline plus archived wins (won = won forever).
+// The rows Leads counts: the open pipeline plus archived wins (won = won forever).
 async function fetchEstimateAnalyticsRows() {
   const [pipeline, archivedAccepted = {}] = await Promise.all([
     fetchEstimatePipelineRows("all"),
@@ -215,6 +227,9 @@ async function fetchEstimateAnalyticsRows() {
     truncated: !!pipeline.truncated || !!archivedAccepted.truncated,
   };
 }
+
+// The rows the Open chart on the Dashboard tab counts.
+const fetchOpenEstimateRows = () => fetchEstimatePipelineRows("open");
 
 // The estimate a link asks for, archived or not, with every live one: its person may have another out.
 async function fetchLinkedEstimateRows(id) {
@@ -272,26 +287,6 @@ function DraftsTriageBanner({ filter, rows }) {
     </div>
   );
 }
-async function deleteDraftEstimate({ estimate, actionLocks, performDelete, onDeleted, confirm, notify }) {
-  if (
-    !(await confirm(
-      `Delete draft estimate for ${estimate.customerName || "this customer"}?\n\nThis is permanent.`,
-      { confirmLabel: "Delete draft" },
-    ))
-  ) {
-    return;
-  }
-  const lockKey = `delete:${estimate.id}`;
-  if (!actionLocks.enter(lockKey)) return;
-  try {
-    await performDelete();
-    onDeleted?.();
-  } catch (err) {
-    notify({ error: true, text: "Delete failed: " + err.message });
-  } finally {
-    actionLocks.leave(lockKey);
-  }
-}
 // What a row action came to, in place of the browser's alert: { text, error }. It scrolls into view, as on Leads.
 function ActionNotice({ notice }) {
   const ref = useRef(null);
@@ -304,17 +299,6 @@ function ActionNotice({ notice }) {
       <ActionFeedback error={notice.error}>{notice.text}</ActionFeedback>
     </div>
   );
-}
-// The menus offer this on live sent or viewed quotes only: an archived quote's link no longer opens, and a quote
-// without a token has no customer link (/estimate/<id> 404s for customers).
-async function copyEstimateLink(estimate, notify) {
-  if (!estimate.token) return;
-  try {
-    await navigator.clipboard.writeText(`${window.location.origin}/estimate/${estimate.token}`);
-    notify({ text: "Estimate link copied." });
-  } catch {
-    notify({ error: true, text: "The estimate link could not be copied." });
-  }
 }
 // Naming another list reads its rows again without blanking the page. Archived is its own load.
 function useQuietReloadOnList(filter, refresh) {
@@ -386,9 +370,9 @@ export function useCallOutcomes({ setEstimates, refresh, onNotInterested, notify
     },
     [held],
   );
-  // `lead` goes with this save alone: another row can be saving at the same time.
+  // `leads` go with this save alone: another row can be saving at the same time.
   const save = useCallback(
-    async (estimate, outcome, lead = null) => {
+    async (estimate, outcome, leads = null) => {
       setSaving((prev) => new Set(prev).add(estimate.id));
       try {
         const r = await adminFetch(`/admin/estimates/${estimate.id}/call-outcome`, {
@@ -400,7 +384,7 @@ export function useCallOutcomes({ setEstimates, refresh, onNotInterested, notify
           prev.map((e) => (e.id === estimate.id ? { ...e, lastCallOutcome: r.callOutcome } : e)),
         );
         refresh({ silent: true });
-        if (outcome === "not_interested") onNotInterested(estimate, lead);
+        if (outcome === "not_interested") onNotInterested(estimate, leads);
       } catch (err) {
         notify({ error: true, text: "Could not save the call outcome: " + err.message });
       } finally {
@@ -869,7 +853,7 @@ function EstimatePricingAuditModal({
               />{" "}
               <CompactStatItem
                 label="WaveGuard"
-                value={audit.estimate.waveguardTier || "—"}
+                value={audit.estimate.waveguardTier ? <TierMark tier={audit.estimate.waveguardTier} /> : "—"}
                 sub={audit.estimate.pricingVersion || "saved result"}
               />{" "}
             </CompactStatSummary>
@@ -878,7 +862,7 @@ function EstimatePricingAuditModal({
                 {" "}
                 <Card className="p-4">
                   {" "}
-                  <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+                  <div className="text-ui-body text-ink-tertiary mb-2">
                     Sent Snapshot
                   </div>{" "}
                   <div className="grid grid-cols-3 gap-3">
@@ -914,7 +898,7 @@ function EstimatePricingAuditModal({
                 </Card>{" "}
                 <Card className="p-4">
                   {" "}
-                  <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+                  <div className="text-ui-body text-ink-tertiary mb-2">
                     Current Audit
                   </div>{" "}
                   <div className="grid grid-cols-3 gap-3">
@@ -991,7 +975,7 @@ function EstimatePricingAuditModal({
             </div>{" "}
             <div className="border-hairline border-zinc-200 rounded-md overflow-hidden">
               {" "}
-              <div className="hidden md:grid grid-cols-[1.1fr_0.85fr_0.75fr_0.65fr_0.75fr_1fr_0.65fr] gap-3 px-3 py-2 bg-zinc-50 text-ui-body uppercase tracking-label text-ink-tertiary font-medium">
+              <div className="hidden md:grid grid-cols-[1.1fr_0.85fr_0.75fr_0.65fr_0.75fr_1fr_0.65fr] gap-3 px-3 py-2 bg-zinc-50 text-ui-body text-ink-tertiary font-medium">
                 {" "}
                 <div>Line</div> <div>Price Source</div> <div>Protocol</div>{" "}
                 <div>Revenue</div> <div>COGS</div> <div>Margin / Warnings</div>{" "}
@@ -1227,7 +1211,7 @@ function EstimateSource({ source }) {
 // the public endpoint. Whether staff should read it before sending:
 export function draftNeedsReview(engine, agentReview) {
   return Boolean(
-    (engine && engine.lane !== "green") ||
+    (engine?.lane && engine.lane !== "green") ||
     (engine?.marginWarnings || []).length > 0 ||
     (agentReview?.uncertainty || []).length > 0 ||
     (agentReview?.belowTargetServices || []).length > 0 ||
@@ -1271,7 +1255,7 @@ export function EngineReviewModal({ estimate, onClose }) {
         </Badge>
         {(engine.laneReasons || []).length > 0 && (
           <div>
-            <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+            <div className="text-ui-body text-ink-tertiary mb-2">
               Review reasons
             </div>
             <ul className="list-disc pl-5 space-y-1 text-ui-body text-zinc-800">
@@ -1283,7 +1267,7 @@ export function EngineReviewModal({ estimate, onClose }) {
         )}
         {engine.reviewNotes && (
           <div>
-            <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+            <div className="text-ui-body text-ink-tertiary mb-2">
               Engine notes and evidence
             </div>
             <pre className="whitespace-pre-wrap font-sans text-ui-body text-zinc-800 bg-zinc-50 border-hairline border-zinc-200 rounded-xs p-3">
@@ -1293,8 +1277,8 @@ export function EngineReviewModal({ estimate, onClose }) {
         )}
         {(engine.marginWarnings || []).length > 0 && (
           <div>
-            <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
-              Margin review (report-only — nothing moved the price)
+            <div className="text-ui-body text-ink-tertiary mb-2">
+              Margin review (report only, nothing moved the price)
             </div>
             <ul className="list-disc pl-5 space-y-1 text-ui-body text-zinc-800">
               {engine.marginWarnings.map((warning, i) => (
@@ -1310,7 +1294,7 @@ export function EngineReviewModal({ estimate, onClose }) {
         )}
         {agentReview?.reasoning && (
           <div>
-            <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+            <div className="text-ui-body text-ink-tertiary mb-2">
               Agent reasoning
             </div>
             <pre className="whitespace-pre-wrap font-sans text-ui-body text-zinc-800 bg-zinc-50 border-hairline border-zinc-200 rounded-xs p-3">
@@ -1328,7 +1312,7 @@ export function EngineReviewModal({ estimate, onClose }) {
         )}
         {(agentReview?.assumptions || []).length > 0 && (
           <div>
-            <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+            <div className="text-ui-body text-ink-tertiary mb-2">
               Assumptions made
             </div>
             <ul className="list-disc pl-5 space-y-1 text-ui-body text-zinc-800">
@@ -1340,7 +1324,7 @@ export function EngineReviewModal({ estimate, onClose }) {
         )}
         {(agentReview?.uncertainty || []).length > 0 && (
           <div>
-            <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+            <div className="text-ui-body text-ink-tertiary mb-2">
               Uncertainty flags
             </div>
             <ul className="list-disc pl-5 space-y-1 text-ui-body text-zinc-800">
@@ -1352,7 +1336,7 @@ export function EngineReviewModal({ estimate, onClose }) {
         )}
         {(agentReview?.belowTargetServices || []).length > 0 && (
           <div>
-            <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+            <div className="text-ui-body text-ink-tertiary mb-2">
               Below margin target
             </div>
             <ul className="list-disc pl-5 space-y-1 text-ui-body text-zinc-800">
@@ -1365,8 +1349,8 @@ export function EngineReviewModal({ estimate, onClose }) {
         {(agentReview?.unverifiedLineCount || 0) > 0 && (
           <div className="text-ui-body text-zinc-800">
             Margin could not be verified on {agentReview.unverifiedLineCount}{" "}
-            priced line{agentReview.unverifiedLineCount === 1 ? "" : "s"} —
-            check the pricing audit before sending.
+            priced line{agentReview.unverifiedLineCount === 1 ? "" : "s"}.
+            Check the pricing audit before sending.
           </div>
         )}
         {!engine.reviewNotes &&
@@ -1392,6 +1376,7 @@ const ESTIMATE_STATUS_SEARCH_WORDS = { accepted: "won", declined: "lost" };
 function estimateMatchesTableSearch(estimate, query) {
   const cleaned = cleanSearchInput(query);
   if (!cleaned) return true;
+  if (isTypedAmount([estimate.monthlyTotal, estimate.annualTotal, estimate.onetimeTotal], cleaned)) return true;
   const fields = [
     estimate.customerName,
     estimate.address,
@@ -1466,24 +1451,6 @@ function canEditEstimateInPlace(estimate) {
     !estimate.archivedAt
   );
 }
-function canMarkEstimateWon(estimate) {
-  if (estimate.archivedAt) return false;
-  if (!["sent", "viewed"].includes(estimate.status)) return false;
-  if (isOpenPlanStartQuote(estimate)) return false;
-  if (estimate.riskTypeNeedsReview) return false;
-  if (estimate.expiresAt && new Date(estimate.expiresAt).getTime() <= Date.now()) {
-    return false;
-  }
-  // The server rejects any estimate with a one-time option from manual accept
-  // (recurring-vs-one-time must be recorded via the customer link) — proposals
-  // included. Don't offer a Mark Won that always 400s.
-  if (estimate.showOneTimeOption) return false;
-  // Commercial proposals are won manually even with no linked customer or in
-  // invoice mode — the win auto-creates/promotes the customer and (in invoice
-  // mode) builds the first invoice from the proposal lines (#1917).
-  if (estimate.isCommercialProposal) return true;
-  return !!estimate.customerId && !estimate.billByInvoice;
-}
 function isFollowableEstimate(estimate) {
   return (
     !estimate.archivedAt &&
@@ -1534,18 +1501,11 @@ function estimateProblems(e, on) {
     risk.missingCogsCount > 0 && { label: "Missing cost", onClick: audit("missing_cogs") },
     risk.lowMarginCount > 0 && { label: "Low margin", onClick: audit("low_margin") },
     (price || auto) && { label: auto || "Check price", onClick: audit("all") },
-    draftNeedsReview(e.estimatorEngine, e.agentDraftReview) && { label: "Check AI draft", onClick: () => on.review(e) },
+    ["draft", "send_failed", "scheduled"].includes(e.status) && draftNeedsReview(e.estimatorEngine, e.agentDraftReview) && { label: "Check AI draft", onClick: () => on.review(e) },
     e.riskTypeNeedsReview && { label: "Set business type", onClick: () => on.edit(e) },
   ].filter(Boolean);
 }
 
-const canTextFollowUp = (e) => Boolean(e.customerPhone) && canFollowUp(e);
-const followUpMenuItem = (estimate, onFollow) => canTextFollowUp(estimate) && {
-  key: "follow-up",
-  label: "Follow up",
-  icon: <MessageSquare size={16} strokeWidth={1.75} />,
-  onClick: () => onFollow(estimate),
-};
 
 // Everything that can be done with one estimate. The row of buttons above it holds what is used most.
 function estimateMenuItems(estimate, on, toggles, navigate) {
@@ -1557,7 +1517,7 @@ function estimateMenuItems(estimate, on, toggles, navigate) {
       key: "edit",
       label: "Edit",
       icon: <Pencil size={16} strokeWidth={1.75} />,
-      title: "Reopen in the builder — saving updates this estimate and its existing customer link",
+      title: "Reopen in the builder. Saving updates this estimate and its existing customer link",
       onClick: () => on.edit(estimate),
     },
     ...estimateOptionMenuItems(estimate, toggles),
@@ -1570,31 +1530,15 @@ function estimateMenuItems(estimate, on, toggles, navigate) {
     followUpMenuItem(estimate, on.follow),
     bookingLinkMenuItem(estimate, on.link),
     extendMenuItem(estimate, on.extend),
-    isPickReasonEstimate(estimate) && {
-        key: "pick-reason",
-        label: "Pick reason",
-        icon: <Flag size={16} strokeWidth={1.75} />,
-        onClick: () => on.reason(estimate),
-      },
-    canMarkEstimateWon(estimate) && {
-      key: "mark-won",
-      label: "Mark won",
-      icon: <Check size={16} strokeWidth={1.75} />,
-      onClick: () => on.won(estimate),
-    },
+    pickReasonMenuItem(estimate, on.reason),
+    markWonMenuItem(estimate, on.won),
     canMarkEstimateAnnualPrepay(estimate) && {
       key: "annual-prepay",
       label: "Mark annual prepay",
       icon: <DollarSign size={16} strokeWidth={1.75} />,
       onClick: () => on.prepay(estimate),
     },
-    // No token, no customer link.
-    isOutWithCustomer(estimate) && Boolean(estimate.token) && {
-      key: "copy-link",
-      label: "Copy",
-      icon: <LinkIcon size={16} strokeWidth={1.75} />,
-      onClick: () => on.copy(estimate),
-    },
+    copyLinkMenuItem(estimate, on.copy),
     estimateViewMenuItem(estimate, on.viewError),
     Boolean(estimate.estimatorEngine || estimate.agentDraftReview) && {
       key: "engine-review",
@@ -1616,12 +1560,7 @@ function estimateMenuItems(estimate, on, toggles, navigate) {
     }),
     markLostMenuItem(estimate, on.lost),
     archiveMenuItem(estimate, on),
-    estimate.status === "draft" && {
-      key: "delete",
-      label: "Delete draft",
-      icon: <Trash2 size={16} strokeWidth={1.75} />,
-      onClick: () => on.remove(estimate),
-    },
+    deleteDraftMenuItem(estimate, on.remove),
   ];
 }
 
@@ -1694,10 +1633,6 @@ function useLastEstimates(selectedQuote, filter, loading) {
 }
 
 // The lead's reason for the reason picked on its estimate.
-const LEAD_LOST_REASON = {
-  declined_price: "price", declined_competitor: "competitor", declined_timing: "not_ready", not_needed: "no_need",
-  diy: "diy", no_response: "no_response",
-};
 const markLeadLost = (lead, reason) => adminFetch(`/admin/leads/${lead.id}/lost`, {
   method: "POST",
   body: JSON.stringify({ reason: LEAD_LOST_REASON[reason] || "other", seen_status: lead.status, seen_updated_at: lead.updated_at }),
@@ -1796,11 +1731,6 @@ function useEstimateRows(filter, selectedId) {
   return { estimates, setEstimates, held, blank, loading, truncated, error, saves, refreshEstimates, retry };
 }
 
-// What Mark won does. A commercial proposal win creates the customer when none is linked. It makes no invoice.
-const wonQuestion = (e) => {
-  const billed = e.isCommercialProposal && e.billByInvoice ? " Each visit is billed when it is done." : "";
-  return `Mark ${e.customerName || "this quote"} won?\n\nTurns on the customer. No text, visit or invoice is made.${billed}`;
-};
 const prepayQuestion = (e) => {
   const annualAmount = e.annualTotal > 0 ? e.annualTotal : (e.monthlyTotal || 0) * 12;
   return `Mark ${e.customerName || "this customer"} as accepted for annual prepay?\n\nThis activates the customer, creates a pending annual prepay invoice${annualAmount > 0 ? ` for about $${annualAmount.toFixed(2)}` : ""}, and creates the renewal term. The customer is NOT texted, NOT emailed, and NOT auto-scheduled.`;
@@ -1839,7 +1769,7 @@ function useEstimateSaves({ confirm, notify, refreshEstimates, actionLocks }) {
     },
   });
   const link = (e) => {
-    if (!e.customerPhone) return notify({ error: true, text: "No phone on file for this estimate — can't text a booking link." });
+    if (!e.customerPhone) return notify({ error: true, text: "No phone on file for this estimate, so we can't text a booking link." });
     return save(e, {
       key: "send-booking", ask: `Text ${e.customerName || "the customer"} a booking link so they can self-schedule?`,
       confirmLabel: "Text booking link", failed: "Send booking link failed",
@@ -1858,7 +1788,7 @@ function useEstimateSaves({ confirm, notify, refreshEstimates, actionLocks }) {
   });
   const call = (e, onCalled) => save(e, {
     key: "call", confirmLabel: "Call", failed: "Call failed",
-    ask: `Call ${e.customerName || "customer"} at ${e.customerPhone}?\n\nWaves will call your phone first — press 1 to connect.`,
+    ask: `Call ${e.customerName || "customer"} at ${e.customerPhone}?\n\nWaves will call your phone first. Press 1 to connect.`,
     work: async () => {
       const r = await adminFetch("/admin/communications/call", {
         method: "POST",
@@ -1886,11 +1816,11 @@ function usePopups() {
 
 function EstimatePopups({ popup, show, refreshEstimates, onFollowedUp, notify }) {
   const saved = (kind) => () => { show(kind)(null); refreshEstimates(); };
-  // Marks the estimate lost, and its lead with it, so the person leaves the open list once.
+  // Marks the estimate lost, and its person's leads with it, so the person leaves the open list once.
   const loseLead = async (reason) => {
-    const { lead } = popup.lost;
+    const { leads } = popup.lost;
     show("lost")(null);
-    if (lead) await markLeadLost(lead, reason).catch((err) => notify({ error: true, text: `The estimate is lost. The lead is still open: ${err.message}` }));
+    await Promise.all((leads || []).map((lead) => markLeadLost(lead, reason))).catch((err) => notify({ error: true, text: `The estimate is lost. The lead is still open: ${err.message}` }));
     refreshEstimates();
   };
   return (
@@ -1901,7 +1831,7 @@ function EstimatePopups({ popup, show, refreshEstimates, onFollowedUp, notify })
       )}
       <AcceptedEstimatePanel estimate={popup.price || null} onTarget={show("price")} onAudit={show("audit")} onCustomer={show("customer")} />
       {popup.review && <EngineReviewModal estimate={popup.review} onClose={() => show("review")(null)} />}
-      {popup.extend && <ExtendEstimateModalV2 estimate={popup.extend} onClose={() => show("extend")(null)} onExtended={saved("extend")} />}
+      {popup.extend && <ExtendEstimateModalV2 estimate={popup.extend} onClose={() => show("extend")(null)} onExtended={(result) => { saved("extend")(); notify(extendedNotice(result)); }} />}
       {popup.reason && <DeclineModalV2 estimate={popup.reason} reasonOnly onClose={() => show("reason")(null)} onSaved={saved("reason")} />}
       {/* A sent text stamps the estimate, which takes the row off Call today (a row a call from the list was holding too). */}
       {popup.follow && (
@@ -1930,7 +1860,7 @@ function useEstimateDesk({ search, selectedId }) {
   const callOutcomes = useCallOutcomes({
     setEstimates,
     refresh: refreshEstimates,
-    onNotInterested: (estimate, lead) => show("lost")({ estimate, lead }),
+    onNotInterested: (estimate, leads) => show("lost")({ estimate, leads }),
     notify: setNotice,
   });
   const toggles = useEstimateToggles({ adminFetch, applyToRows: setEstimates, refreshEstimates, confirm, notify: setNotice });
@@ -1958,7 +1888,7 @@ function useEstimateDesk({ search, selectedId }) {
     again: (e) => navigate(newEstimateHref(e)),
     copy: (e) => copyEstimateLink(e, setNotice),
     audit: (estimate, focus = "all") => show("audit")({ estimate, focus }),
-    lost: (estimate, lead) => show("lost")({ estimate, lead }),
+    lost: (estimate, leads) => show("lost")({ estimate, leads }),
   };
   const reload = useCallback(() => refreshEstimates({ silent: true }), [refreshEstimates]);
   return {
@@ -1978,10 +1908,9 @@ function useEstimateDesk({ search, selectedId }) {
     source: (e) => <EstimateSource source={e?.source} />,
     problem: (e) => (e && isOpenEstimate(e) ? estimateProblems(e, on)[0] : null),
     buttons: (e) => estimateButtons(e, on, actionLocks, filter),
-    openHistory: show("customer"),
-    renderEstimate: (e, lead) => <EstimateLine key={e.id} estimate={e} on={{ ...on, lost: (row) => on.lost(row, lead) }} toggles={toggles} onSoldByChanged={refreshEstimates} />,
-    outcomes: (e, lead) => filter === "call_today" && e && (
-      <CallOutcomeButtons estimate={e} onPick={(row, outcome) => callOutcomes.save(row, outcome, lead)} saving={callOutcomes.saving.has(e.id)} className="mt-2" />
+    renderEstimate: (e, leads) => <EstimateLine key={e.id} estimate={e} on={{ ...on, lost: (row) => on.lost(row, leads) }} toggles={toggles} onSoldByChanged={refreshEstimates} />,
+    outcomes: (e, leads) => filter === "call_today" && e && (
+      <CallOutcomeButtons estimate={e} onPick={(row, outcome) => callOutcomes.save(row, outcome, leads)} saving={callOutcomes.saving.has(e.id)} className="mt-2" />
     ),
     above: (
       <>
@@ -1992,22 +1921,6 @@ function useEstimateDesk({ search, selectedId }) {
       </>
     ),
   };
-}
-
-function useActionLocks() {
-  const ref = useRef(new Set());
-  const [keys, setKeys] = useState(() => new Set());
-  const enter = useCallback((key) => {
-    if (ref.current.has(key)) return false;
-    ref.current.add(key);
-    setKeys(new Set(ref.current));
-    return true;
-  }, []);
-  const leave = useCallback((key) => {
-    if (ref.current.delete(key)) setKeys(new Set(ref.current));
-  }, []);
-  const isBusy = useCallback((key) => keys.has(key), [keys]);
-  return useMemo(() => ({ enter, leave, isBusy }), [enter, leave, isBusy]);
 }
 
 function useUnarchiveEstimate(actionLocks, refreshEstimates, notify) {
@@ -2185,7 +2098,7 @@ function EstimatesWorkspace() {
       {activeTab === "leads" && !hasIncoming && (
         <LeadsTab newLeadRequest={newLeadRequest} />
       )}
-      {activeTab === "dashboard" && <QuotesDashboard readEstimates={fetchEstimateAnalyticsRows} onList={openList} onLead={(id) => setSearchParams({ lead: id })} />}
+      {activeTab === "dashboard" && <QuotesDashboard readEstimates={fetchOpenEstimateRows} onList={openList} onLead={(id) => setSearchParams({ lead: id })} />}
       {activeTab === "new" && (
         <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading estimator…</div>}>
           <EstimateSendProvider onSent={() => selectTab("leads")}><EstimateToolViewV2 sayIt

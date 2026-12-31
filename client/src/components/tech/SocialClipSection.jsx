@@ -3,9 +3,8 @@
 //
 // The clip a technician talks through on the job, picked from the phone for a social video (GATE_SOCIAL_VIDEOS; off,
 // the visit's clip answers 404 and nothing shows). Optional: it never holds up finishing the visit, and an upload
-// keeps going after the sheet closes.
-import React, { useEffect, useRef, useState } from 'react';
-import { ActionFeedback, Button } from '../ui';
+// keeps going after the sheet closes. Its button stands beside Video and Photos (VisitCapture.jsx).
+import React, { useEffect, useState } from 'react';
 import { holdForRecapUpload } from '../../lib/recapUploads';
 
 const MAX_BYTES = 100 * 1024 * 1024;
@@ -14,7 +13,7 @@ const UPLOAD_FAILED = 'The clip did not upload.';
 // Uploads still running, by visit: the section leaves the page when the technician moves to another step.
 const uploading = new Map();
 
-function useVisitClip({ serviceId, request }) {
+export function useVisitClip({ serviceId, request }) {
   const path = `/admin/social-videos/visits/${serviceId}/clip`;
   // `clip` is undefined until the visit's clip is read: until then nothing shows.
   const [state, setState] = useState({ clip: undefined, busy: uploading.has(path), error: '', retry: null });
@@ -57,35 +56,16 @@ function useVisitClip({ serviceId, request }) {
   return { ...state, add, remove };
 }
 
-export default function SocialClipSection({ serviceId, request, locked }) {
-  const { clip, busy, error, retry, add, remove } = useVisitClip({ serviceId, request });
-  const inputRef = useRef(null);
-  if (clip === undefined) return null;
+/** The clip on the visit, under the row it was picked from. */
+export function VisitClip({ clip: { clip, busy, remove }, locked }) {
+  if (!clip) return null;
   return (
-    <section className="tech-visit-choice-section">
-      <h3 className="tech-visit-section-title">Social</h3>
-      {clip ? (
-        <figure className="tech-ts-slot-figure tech-social-clip">
-          {/* Safari draws no first frame unless a moment is named. */}
-          <video src={`${clip.url}#t=0.1`} aria-label="Clip" muted playsInline preload="metadata" />
-          {clip.removable && (
-            <button type="button" className="tech-ts-slot-remove" aria-label="Remove clip" disabled={locked || busy} onClick={() => remove(clip)}><span aria-hidden="true">×</span></button>
-          )}
-        </figure>
-      ) : (
-        <Button variant="primary" className="tech-visit-action tech-visit-wide" loading={busy} disabled={locked || busy} onClick={() => inputRef.current?.click()}>
-          {busy ? 'Uploading' : '+ Clip'}
-        </Button>
+    <figure className="tech-ts-slot-figure tech-social-clip">
+      {/* Safari draws no first frame unless a moment is named. */}
+      <video src={`${clip.url}#t=0.1`} aria-label="Clip" muted playsInline preload="metadata" />
+      {clip.removable && (
+        <button type="button" className="tech-ts-slot-remove" aria-label="Remove clip" disabled={locked || busy} onClick={() => remove(clip)}><span aria-hidden="true">×</span></button>
       )}
-      <input
-        ref={inputRef} type="file" accept="video/mp4,video/quicktime" className="sr-only" tabIndex={-1} aria-label="Clip file" disabled={locked || busy}
-        onChange={(event) => {
-          const file = event.target.files?.[0];
-          event.target.value = '';
-          if (file) add(file);
-        }}
-      />
-      {error && <ActionFeedback error className="tech-visit-feedback" onRetry={retry || undefined}>{error}</ActionFeedback>}
-    </section>
+    </figure>
   );
 }

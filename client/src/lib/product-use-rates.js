@@ -67,12 +67,15 @@ export function formatFieldAmount(amount, rawUnit) {
   return `${trim(n, digits)} ${u}`;
 }
 
+// Under a pound (a bait, a dust) is weighed in ounces: in pounds, two decimals would round it to nothing.
+const formatDryLb = (lb) => (lb < 1 ? formatFieldAmount(lb * 16, "oz") : `${round(lb, 2)} lb`);
+
 function calcPer1000Site({ product, site, rate, gallons, sqft, carrier }) {
   if (/^lbs?$/i.test(site.unit) && !site.carrierGalPer1000) {
     if (!(sqft > 0)) return { error: 'Enter lawn area in sq ft.' };
-    const totalLb = round((sqft / 1000) * rate, 2);
+    const totalLb = round((sqft / 1000) * rate, 4);
     const bagLb = bagWeightForProductName(product.name, product.netBagWeightLb);
-    return { formatted: `${totalLb} lb`, ...calcBagBreakdown(totalLb, bagLb), formula: `${sqft} sq ft ÷ 1,000 × ${rate} lb` };
+    return { formatted: formatDryLb(totalLb), ...calcBagBreakdown(totalLb, bagLb), formula: `${sqft} sq ft ÷ 1,000 × ${rate} lb` };
   }
   const effCarrier = Number(carrier) > 0 ? Number(carrier) : (Number(site.carrierGalPer1000) || 2);
   if (gallons > 0) {

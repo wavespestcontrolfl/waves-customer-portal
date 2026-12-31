@@ -38,6 +38,7 @@
 const express = require('express');
 const router = express.Router();
 const rateLimit = require('express-rate-limit');
+const nestAddon = require('../services/nest-addon');
 const multer = require('multer');
 const db = require('../models/db');
 const { visitPrepPhotosLive } = require('../config/feature-gates');
@@ -64,6 +65,7 @@ const visitPrep = require('../services/visit-prep');
 const { unauthenticatedAuthLimitKey } = require('../middleware/rate-limit-key');
 const { recordPageView } = require('../services/customer-page-views');
 const { dayOnlyVisit, dayOnlyIds, dayOnlyFields, shownSlotFor } = require('../services/time-display');
+const { atToldStart, toldStarts } = require('../services/scheduling/told-window');
 const { lastVisitTechRelation } = require('../services/last-visit-tech');
 const { sameSlotVisits } = require('../services/same-slot-visits');
 const { customerTrackState } = require('../services/track-transitions');
@@ -499,6 +501,13 @@ function calendarWindowStart(svc, visitInfo) {
   return visitInfo?.visit?.windowStart || hhmm(svc?.window_start);
 }
 
+// The start of the arrival window the customer has: the stop's start, or the told one when the visit moved later since.
+async function toldWindowStart(svc, visitInfo) {
+  const start = calendarWindowStart(svc, visitInfo);
+  const [known] = await atToldStart(db, [{ id: svc.id, scheduled_date: svc.scheduled_date, window_start: start }]);
+  return hhmm(known.window_start);
+}
+
 // Grouped stop ⇒ the calendar identity is the VISIT, not the member row
 // (the ungrouped key is unchanged so existing customers' events still
 // update in place).
@@ -759,11 +768,11 @@ async function blankDayOnlyVisit(svc, visitInfo, members) {
 // The page payload's hour fields. windowStart stays the ROW's own start: it pins the slot the confirm POST proves
 // (slotMatchesShown). The arrival promise is the VISIT's when grouped: the technician arrives for the stop. A day-only
 // visit has neither, plus day_only and the note (nothing is added otherwise).
-function appointmentTimeFields(svc, visitInfo, dayOnly) {
+async function appointmentTimeFields(svc, visitInfo, dayOnly) {
   if (dayOnly) return { windowStart: null, arrivalWindow: null, ...dayOnlyFields(true) };
   return {
     windowStart: hhmm(svc.window_start),
-    arrivalWindow: arrivalWindowLabel(visitInfo.visit?.windowStart || hhmm(svc.window_start)),
+    arrivalWindow: arrivalWindowLabel(await toldWindowStart(svc, visitInfo)),
   };
 }
 
@@ -811,12 +820,13 @@ async function dayVisitsField(svc, dayKey, stop = []) {
     const earliest = [svc, ...listed.visits].map((v) => v.window_start).filter(Boolean).sort()[0];
     const dayOnly = await dayOnlyIds(db, listed.visits.map((v) => ({ ...v, window_start: v.window_start && (v.id === svc.id ? svc.window_start : earliest) })));
     const lawnPrep = await dayLawnPrep(svc, listed);
+    const told = await toldStarts(db, listed.visits.map((v) => ({ ...v, scheduled_date: svc.scheduled_date })));
     if (listed.visits.every((v) => stop.some((m) => String(m.id) === String(v.id)))) return lawnPrep;
     return {
       dayVisits: await Promise.all(listed.visits.map(async (v) => ({
         address: dayVisitAddress(v, listed.customer),
         service: await memberServiceLabel(v),
-        arrivalWindow: dayOnly.has(String(v.id)) ? null : arrivalWindowLabel(hhmm(v.window_start)),
+        arrivalWindow: dayOnly.has(String(v.id)) ? null : arrivalWindowLabel(told.get(String(v.id)) || hhmm(v.window_start)),
         dayOnly: dayOnly.has(String(v.id)),
         state: dayVisitState(v),
         thisVisit: String(v.id) === String(svc.id),
@@ -873,7 +883,7 @@ router.get('/:token', async (req, res, next) => {
         // windowStart stays the ROW's own start — it pins the slot the
         // confirm POST proves (slotMatchesShown). The arrival promise is
         // the VISIT's when grouped: the technician arrives for the stop.
-        ...appointmentTimeFields(svc, visitInfo, dayOnly),
+        ...(await appointmentTimeFields(svc, visitInfo, dayOnly)),
       },
       // Whether the .ics route would actually serve this visit (codex r33
       // P2): the page must not render an Add-to-calendar action whose
@@ -943,6 +953,8 @@ router.get('/:token', async (req, res, next) => {
       },
       weather,
       ...(await lawnPrepField(svc, state, visitMembers)),
+      // GATE_MUD_DAUBER_ADDON: key absent when nests are not offered on this visit.
+      ...(await nestAddon.nestField(svc.id)),
       rescheduleToken: pageRescheduleToken(svc, visitInfo),
       // Dead-link guard (C3/C6): the "See open times" CTA's own destination
       // (/reschedule/:token) refuses to MOVE a visit that already starts
@@ -1026,7 +1038,7 @@ router.get('/:token/calendar.ics', async (req, res, next) => {
     if (!calendarEligible(svc, visitInfo)) return res.status(404).json({ error: 'Not found' });
 
     const date = apptDateStr(svc.scheduled_date);
-    const start = calendarWindowStart(svc, visitInfo);
+    const start = await toldWindowStart(svc, visitInfo);
 
     // ET wall-clock -> real instants, so the event lands correctly in any
     // device timezone. The event spans the customer-quoted 2-hour arrival
@@ -1658,6 +1670,18 @@ router.post(
     }
   },
 );
+
+// PUT /:token/nests: how many mud dauber nests to remove at this visit (GATE_MUD_DAUBER_ADDON). A bad token, a visit that is not
+// upcoming and a closed account are the same 404; the service judges the locked row.
+router.put('/:token/nests', nestAddon.customerGuards((req) => `nests-link:${req.params.token}`), async (req, res, next) => {
+  try {
+    const svc = TOKEN_RE.test(req.params.token || '') ? await loadByToken(req.params.token) : null;
+    if (!svc || svc.customer_deleted_at || svc.customer_active !== true) return res.status(404).json({ error: 'Not found' });
+    const { state } = await module.exports.pageStateForVisit(svc);
+    if (state !== 'upcoming') return res.status(404).json({ error: 'Not found' });
+    return res.json({ nests: await nestAddon.setCustomerNests({ visitId: svc.id, customerId: svc.customer_id, count: req.body?.count, was: req.body?.was }) });
+  } catch (err) { return nestAddon.sendNestError(err, res, next); }
+});
 
 router._test = {
   pageState,

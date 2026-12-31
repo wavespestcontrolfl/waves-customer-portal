@@ -14,7 +14,7 @@ import { formatETDate } from "../../lib/timezone";
 // An unknown hold (the read failed or is still running) is surfaced, never
 // rendered as "no hold".
 export const HOLD_UNKNOWN_MESSAGE =
-  "Couldn't check for a billing hold — reload before charging";
+  "Couldn't check for a billing hold. Reload before charging";
 
 const ALERT_BOX = "rounded-md border border-[color:var(--waves-tint-alert-border)] bg-[color:var(--waves-tint-alert-bg)] p-3";
 
@@ -23,14 +23,6 @@ export function CollectionHoldStatus({ hold, variant = "banner", className = "" 
   if (!hold) return null;
   const { status, dispute, releasing, releaseErr, releaseNote, release, reload } = hold;
   const charge = variant === "charge";
-
-  if (status === "loading" && charge) {
-    return (
-      <div role="status" className={`text-14 text-ink-secondary ${className}`}>
-        Checking for a billing hold…
-      </div>
-    );
-  }
 
   if (status === "error") {
     return (
@@ -48,12 +40,20 @@ export function CollectionHoldStatus({ hold, variant = "banner", className = "" 
     );
   }
 
+  if (charge && !dispute) {
+    // The line keeps its room when there is no hold, so the charge controls do not move.
+    return (
+      <div role="status" hidden={status === "idle"} className={`min-h-5 text-14 text-ink-secondary ${className}`}>
+        {status === "loading" && "Checking for a billing hold…"}
+      </div>
+    );
+  }
+
   if (charge) {
-    if (!dispute) return null;
     return (
       <div role="alert" className={`${ALERT_BOX} ${className}`}>
         <div className="text-14 font-medium text-alert-fg">
-          Billing on hold — customer disputed a bill on a collections call
+          Billing on hold: customer disputed a bill on a collections call
         </div>
         <div className="text-14 text-ink-secondary mt-1">
           A charge you make here goes past the hold.
@@ -67,7 +67,7 @@ export function CollectionHoldStatus({ hold, variant = "banner", className = "" 
       {dispute && (
         <div role="alert" className={`mb-3 ${ALERT_BOX} ${className}`}>
           <div className="text-14 font-medium text-alert-fg">
-            Billing on hold — customer disputed a bill on a collections call
+            Billing on hold: customer disputed a bill on a collections call
           </div>
           <div className="text-14 text-ink-secondary mt-1">
             {dispute.reason ? `Reason: ${dispute.reason}. ` : ""}

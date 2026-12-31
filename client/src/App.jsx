@@ -747,7 +747,7 @@ export function ProtectedRoute({ children }) {
       <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'transparent', fontFamily: FONTS.body, padding: 24, boxSizing: 'border-box' }}>
         <div data-glass="card" style={{ width: 'min(360px, 100%)', background: '#fff', border: '1px solid #E7E2D7', borderRadius: 16, padding: 28, textAlign: 'center', color: COLORS.glassNavy, boxShadow: '0 1px 2px rgba(15,23,42,0.04)', position: 'relative' }}>
           <img
-            src="/waves-logo.png"
+            src="/waves-logo-small.png"
             alt="Waves"
             style={{ height: 64, display: 'block', margin: '0 auto 14px' }}
           />
@@ -890,6 +890,7 @@ export default function App() {
             <Route path="drafts" element={<AdminTabRedirect to="/admin/agents" tab="drafts" />} />
             <Route path="blog" element={<Suspense fallback={<RouteFallback label="Loading blog..." />}><AdminBlogPage /></Suspense>} />
             <Route path="knowledge" element={<Suspense fallback={<RouteFallback label="Loading knowledge..." />}><KnowledgeHubPage /></Suspense>} />
+            <Route path="approvals" element={<AdminTabRedirect to="/admin/agents" tab="needs-you" />} />
             <Route path="referrals" element={<Suspense fallback={<RouteFallback label="Loading referrals..." />}><AdminReferralsPage /></Suspense>} />
             <Route path="social-media" element={<Suspense fallback={<RouteFallback label="Loading social media..." />}><AdminSocialMediaPage /></Suspense>} />
             <Route path="tax" element={<Suspense fallback={<RouteFallback label="Loading tax..." />}><AdminTaxPage /></Suspense>} />
@@ -902,20 +903,7 @@ export default function App() {
             <Route path="lawn-assessment" element={<LawnAssessmentRedirect />} />
             <Route path="lawn-assessments" element={<Suspense fallback={<RouteFallback label="Loading assessments..." />}><AdminAssessmentsHubPage /></Suspense>} />
             <Route path="recruiting" element={<AdminTabRedirect to="/admin/timetracking" tab="recruiting" remapQuery={{ from: 'tab', to: 'stage' }} />} />
-            <Route
-              path="lawn-protocol"
-              element={(
-                <AdminTabRedirect
-                  to="/admin/service-library"
-                  tab="protocols"
-                  remapQuery={{
-                    from: "tab",
-                    to: "protocolTab",
-                    preserveValues: ["mixing", "overview", "readiness", "products", "gates", "calibration", "bridges", "audit"],
-                  }}
-                />
-              )}
-            />
+            <Route path="lawn-protocol" element={<AdminTabRedirect to="/admin/service-library" tab="protocols" remapQuery={{ from: 'tab', to: 'protocolTab', preserveValues: ['mixing', 'overview', 'readiness', 'products', 'gates', 'calibration', 'bridges', 'audit'] }} />} />
             {/* Standalone turf-height review screen retired (0 views in 4 months); keep bookmark redirect to Schedule. */}
             <Route path="turf-height" element={<Navigate to="/admin/schedule" replace />} />
             <Route path="equipment-calibration" element={<AdminTabRedirect to="/admin/equipment" tab="calibrations" />} />

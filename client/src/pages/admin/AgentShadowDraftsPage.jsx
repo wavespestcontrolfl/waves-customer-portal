@@ -216,13 +216,13 @@ const MODE_TOGGLE = {
 const modeToggle = (mode) => MODE_TOGGLE[mode] || MODE_TOGGLE.shadow;
 const GENERAL_AUTO_SEND_UI = {
   blockedFallback: "Sends fall back to review cards; unused cards re-enter the judge pool. Demote to shadow to rebuild evidence faster.",
-  gateOff: "GATE_SMS_AUTO_SEND is off — the mode saves, but drafts keep going to the review queue until the gate is enabled.",
+  gateOff: "GATE_SMS_AUTO_SEND is off. The mode saves, but drafts keep going to the review queue until the gate is enabled.",
   confirmationGateOff: "Note: GATE_SMS_AUTO_SEND is currently OFF, so drafts keep going to the review queue until the gate is enabled.",
 };
 const AUTO_SEND_UI_BY_BASIS = {
   fixed_copy_exam: {
     blockedFallback: "Gratitude replies remain shadow-only until qualification passes again.",
-    gateOff: "GATE_SMS_GRATITUDE_REPLIES is off — the mode saves, but gratitude replies remain shadow-only until the gate is enabled.",
+    gateOff: "GATE_SMS_GRATITUDE_REPLIES is off. The mode saves, but gratitude replies remain shadow-only until the gate is enabled.",
     confirmationGateOff: "Note: GATE_SMS_GRATITUDE_REPLIES is currently OFF, so gratitude replies remain shadow-only until the gate is enabled.",
   },
 };
@@ -237,12 +237,12 @@ const PROFILE_REVIEW = {
   approve: {
     verb: "Approve",
     description: "It becomes the live voice guidance for the phone agent (and any future consumer). The previous approved version is superseded.",
-    confirmLabel: "Approve — make this the live voice",
+    confirmLabel: "Approve: make this the live voice",
   },
   revoke: {
     verb: "Revoke",
     description: "The phone agent goes back to its base voice until the next green profile auto-applies.",
-    confirmLabel: "Revoke — back to base voice",
+    confirmLabel: "Revoke: back to base voice",
   },
   reject: {
     verb: "Reject",
@@ -253,8 +253,8 @@ const PROFILE_REVIEW = {
 const PROPOSAL_REVIEW = {
   accept: {
     verb: "Accept",
-    description: "This records your go-ahead — the change itself still ships as a new prompt version you review as a PR. Nothing changes today.",
-    confirmLabel: "Accept — worth building",
+    description: "This records your go-ahead. The change itself still ships as a new prompt version you review as a PR. Nothing changes today.",
+    confirmLabel: "Accept: worth building",
   },
   dismiss: {
     verb: "Dismiss",
@@ -321,7 +321,7 @@ function GraduationNote({ g }) {
   return (
     <div className="flex flex-wrap items-center gap-2 border-t border-hairline border-zinc-200 pt-2 text-ui-caption text-ink-secondary">
       {g.eligibleFor === "suggest" && (
-        <Badge tone="neutral">Ready — enable suggest</Badge>
+        <Badge tone="neutral">Ready: enable suggest</Badge>
       )}
       {g.eligibleFor === "auto_send" && (
         <Badge tone="neutral">Earned the auto-send rung</Badge>
@@ -571,7 +571,7 @@ function SealedExamSection({ exam, busy, onSeal, onRun, onResume }) {
                 <Button
                   key={leg}
                   className="shrink-0 whitespace-nowrap"
-                  aria-label={`Run exam — ${label}`}
+                  aria-label={`Run exam: ${label}`}
                   disabled={busy || gateOff || !items.active}
                   onClick={(event) => onRun(leg, event.currentTarget)}
                 >
@@ -586,7 +586,7 @@ function SealedExamSection({ exam, busy, onSeal, onRun, onResume }) {
           Object.entries(exam.legs).map(([leg, run]) => (run ? <SealedRunRow key={leg} run={run} runsById={runsById} /> : null))
         ) : (
           <div className="border-t border-hairline border-zinc-200 pt-2 text-ui-caption text-ink-secondary">
-            No completed exam for {exam.currentVersion} yet{items.active ? " — run one per leg to baseline this version." : " — seal items first, then run each leg."}
+            No completed exam for {exam.currentVersion} yet{items.active ? ". Run one per leg to baseline this version." : "; seal items first, then run each leg."}
           </div>
         )}
         {/* History (already-shown current-leg headliners included for context). */}
@@ -623,7 +623,7 @@ function ProposalCard({ proposal, busy, onReview, currentVersion }) {
         </Badge>
         {targetVersion && (
           <Badge tone={staleVersion ? "alert" : "neutral"}>
-            {staleVersion ? `written for ${targetVersion} — live is ${currentVersion}` : `for ${targetVersion}`}
+            {staleVersion ? `written for ${targetVersion}, live is ${currentVersion}` : `for ${targetVersion}`}
           </Badge>
         )}
         <span className="text-ui-caption text-ink-secondary u-nums">{proposal.evidence_count} failures behind it</span>
@@ -931,8 +931,8 @@ export default function AgentShadowDraftsPage() {
     const legLabel = LEG_LABELS[providerLeg] || providerLeg;
     requestConfirmation({
       title: `Run the sealed exam on the ${legLabel}?`,
-      description: `Replays all ${n} sealed items through the current drafter and judges each one — roughly ${n * 2}–${n * 5} AI calls. Takes several minutes; progress shows here.`,
-      confirmLabel: `Run exam — ${legLabel}`,
+      description: `Replays all ${n} sealed items through the current drafter and judges each one: roughly ${n * 2}–${n * 5} AI calls. Takes several minutes; progress shows here.`,
+      confirmLabel: `Run exam: ${legLabel}`,
       run: () => runExamNow(providerLeg),
     }, trigger);
   }, [exam, requestConfirmation, runExamNow]);
@@ -1080,7 +1080,7 @@ export default function AgentShadowDraftsPage() {
         <section className="space-y-3">
           <h2 className="text-18 font-medium text-zinc-900">Intent graduation</h2>
           {modes.gateEnabled === false && (
-            <ActionFeedback error>GATE_SMS_SUGGEST_MODE is off — suggest flips are saved but take effect once the gate is enabled.</ActionFeedback>
+            <ActionFeedback error>GATE_SMS_SUGGEST_MODE is off. Suggest flips are saved but take effect once the gate is enabled.</ActionFeedback>
           )}
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {modes.intents.map((row) => (

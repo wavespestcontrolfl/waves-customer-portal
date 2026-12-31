@@ -21,8 +21,8 @@ const {
   defaultTimeWindow,
   timeWindowForPreferenceKey,
   classifyServiceCategory,
-  clearanceFor,
 } = require('./service-category');
+const { skillNeeds, groupOf } = require('../technician-skills');
 const { toDateStr } = require('./dates');
 const { withDryTime } = require('./dry-time');
 const mowingDays = require('./mowing-days');
@@ -43,9 +43,7 @@ function normalizePreferences(prefs, serviceType) {
     if (DAY_NAME_TO_INDEX[explicitDay] != null) preferred_days.push(explicitDay);
   }
 
-  const explicitTime = (prefs && prefs.preferred_time && prefs.preferred_time !== 'no_preference')
-    ? timeWindowForPreferenceKey(prefs.preferred_time)
-    : null;
+  const explicitTime = timeWindowForPreferenceKey(prefs && prefs.preferred_time);
   const defaultTime = defaultTimeWindow(serviceType);
 
   const blackout = (prefs && prefs.blackout_start && prefs.blackout_end)
@@ -69,8 +67,8 @@ function normalizePreferences(prefs, serviceType) {
     has_explicit_prefs: !!(explicitDay || explicitTime || blackout),
     strict: false,
     service_category: classifyServiceCategory(serviceType),
-    // The category with the clearance beside it (WDO, Arborjet), for the capability read (candidate-slots.js).
-    capability_categories: [classifyServiceCategory(serviceType), clearanceFor({ serviceType })].filter(Boolean),
+    // The job and its category (technician-skills.js), or the category with its clearance, for the capability read (candidate-slots.js).
+    capability_categories: skillNeeds({ serviceType }),
     raw_snapshot: prefs
       ? {
           preferred_day: prefs.preferred_day || null,
@@ -113,7 +111,7 @@ async function getCustomerSchedulingPreferences(customerId, serviceType, conn = 
     const [categories] = await require('../technician-capabilities').capabilitiesForServices(
       conn, [{ service_type: serviceType, service_id: serviceId, service_key: serviceKey }],
     );
-    [normalized.service_category] = categories;
+    normalized.service_category = groupOf(categories[0]);
     normalized.capability_categories = categories;
   }
   // Every caller (pass 1, the pass-2 changed check, the proofreader's locked re-read)

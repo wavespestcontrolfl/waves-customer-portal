@@ -1929,6 +1929,10 @@ const REGISTRY = {
     dispatch: (meta) => require('../payer-invoice-sms').replayHeldPayerText(meta),
   },
 
+  // "Email and text payer" for a visit booked at night (payer-visit-notice.js): read, checked and written again, never the
+  // stored words. A visit or payer that changed overnight drops it.
+  payer_visit_notice_deferred: { dispatch: (meta) => require('../payer-visit-notice').replayHeldText(meta) },
+
   appointment_tagger_prep_deferred: {
     async recheck(meta) {
       // Prep instructions are for an upcoming visit — a cancellation or

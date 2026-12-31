@@ -7,13 +7,12 @@ import { siblingCoverageCopy } from '../../lib/siblingInvoiceCoverage';
 // inbox. Server-computed (services/billing-lane.js rides the same predicates
 // the completion path uses); this component only renders the payload.
 //
-// Same visual family as EstimateProvenanceCard: neutral card, amber
-// operational heads-up (never the admin alert red).
+// Same visual family as EstimateProvenanceCard: neutral card, warnings in red words.
 
 const NEUTRAL = { bg: 'var(--surface-hover, #F8FAFC)', border: 'var(--border-default, #E2E8F0)', ink: 'var(--text-primary, #0F172A)' };
-const WARN = { bg: 'var(--waves-tint-warn-bg, #FFFBEB)', border: 'var(--waves-tint-warn-border, #FDE68A)', ink: 'var(--waves-tint-warn-ink, #92400E)' };
+const WARN_INK = 'var(--waves-ring-alert, #B91C1C)';
 // Genuine alert red (billing hold = service is paused; running the visit
-// anyway is a real mistake) — distinct from the amber operational notes.
+// anyway is a real mistake): the one filled box here.
 const HOLD = { bg: 'var(--waves-tint-alert-bg, #FEF2F2)', border: 'var(--waves-tint-alert-border, #FECACA)', ink: 'var(--waves-ring-alert, #B91C1C)' };
 const GREEN = 'var(--waves-tint-success-ink, #166534)';
 const MUTED = 'var(--text-secondary, #64748B)';
@@ -44,18 +43,18 @@ function predictionLine(prediction, siblingCoverage) {
   if (!prediction) return null;
   switch (prediction.kind) {
     case 'covered_membership':
-      return { color: GREEN, text: 'On completion: no invoice — covered by membership dues.' };
+      return { color: GREEN, text: 'On completion: no invoice, covered by membership dues.' };
     case 'covered_annual':
-      return { color: GREEN, text: 'On completion: no invoice — covered by the annual prepay plan.' };
+      return { color: GREEN, text: 'On completion: no invoice, covered by the annual prepay plan.' };
     case 'prepaid':
       return {
         color: GREEN,
         text: prediction.amount == null
-          ? 'On completion: no new charge — prepaid for this visit.'
-          : `On completion: no new charge — ${money(prediction.amount)} already paid for this visit.`,
+          ? 'On completion: no new charge, prepaid for this visit.'
+          : `On completion: no new charge, ${money(prediction.amount)} already paid for this visit.`,
       };
     case 'payer':
-      return { color: MUTED, text: 'On completion: invoices the third-party billing party — do not collect from the customer.' };
+      return { color: MUTED, text: 'On completion: invoices the third-party billing party. Do not collect from the customer.' };
     case 'auto_charge':
       return {
         color: NEUTRAL.ink,
@@ -72,7 +71,7 @@ function predictionLine(prediction, siblingCoverage) {
       };
     case 'covered_sibling_invoice': {
       const sibling = prediction.siblingServiceType ? ` on the ${prediction.siblingServiceType} visit` : '';
-      const invoiceRef = prediction.invoiceNumber ? ` invoice ${prediction.invoiceNumber}` : ' an invoice';
+      const invoiceRef = prediction.invoiceNumber ? ` Invoice ${prediction.invoiceNumber}` : ' An invoice';
       // The server's own siblingCoverage verdict (billing-lane.js
       // siblingCoverageForSchedule) decides settled vs. collectible —
       // "no charge" either way let a technician walk off a job whose
@@ -82,11 +81,11 @@ function predictionLine(prediction, siblingCoverage) {
       if (coverage?.collectible) {
         const due = coverage.amountDue != null ? ` ${money(coverage.amountDue)}` : '';
         return {
-          color: WARN.ink,
-          text: `On completion: no NEW invoice for this visit —${invoiceRef} already covers it${sibling} (same trip), but${due} is still due on that invoice. Collect there, not here.`,
+          color: WARN_INK,
+          text: `On completion: no NEW invoice for this visit.${invoiceRef} already covers it${sibling} (same trip), but${due} is still due on that invoice. Collect there, not here.`,
         };
       }
-      return { color: GREEN, text: `On completion: no charge —${invoiceRef} already covers this${sibling} (same trip).` };
+      return { color: GREEN, text: `On completion: no charge.${invoiceRef} already covers this${sibling} (same trip).` };
     }
     // Codex round 5 P2: the same-trip sibling invoice this visit would
     // otherwise defer to is refunded/terminal (or the lookup itself
@@ -94,7 +93,7 @@ function predictionLine(prediction, siblingCoverage) {
     // either way, so this must read as "go resolve it," never as a $ amount
     // due or a false "covered."
     case 'sibling_needs_review':
-      return { color: WARN.ink, text: 'On completion: this visit’s combined-trip invoice needs review before charging — resolve it on Customer 360.' };
+      return { color: WARN_INK, text: 'On completion: this visit’s combined-trip invoice needs review before charging. Resolve it on Customer 360.' };
     case 'no_charge':
       return { color: MUTED, text: 'On completion: nothing bills for this visit.' };
     default:
@@ -148,14 +147,14 @@ export default function BillingLaneCard({ billingLane, linkedJobs, style, onSend
 
   const onHold = !!billingLane.servicePausedAt;
   // Money gap — this visit bills nothing and nothing about it says it
-  // should. Amber, not alert red: the owner ruled 2026-08-31 that this
-  // warns and never blocks completion, so it must not read as a stop sign
-  // (the BILLING HOLD block above is the only genuine stop here).
+  // should. Red words with no box: the owner ruled 2026-08-31 that this
+  // warns and never blocks completion, and 2026-12-24 that a warning is
+  // never amber (the filled BILLING HOLD box is the only genuine stop here).
   const gap = billingLane.unbilledGap;
 
   return (
     <div style={style}>
-      <div style={{ background: NEUTRAL.bg, border: `1px solid ${NEUTRAL.border}`, borderRadius: 4, padding: '10px 12px' }}>
+      <div style={{ background: NEUTRAL.bg, border: `1px solid ${NEUTRAL.border}`, borderRadius: 'var(--corner-control, 4px)', padding: '10px 12px' }}>
         {onHold && (
           <div
             role="alert"
@@ -163,14 +162,14 @@ export default function BillingLaneCard({ billingLane, linkedJobs, style, onSend
               marginBottom: 8,
               background: HOLD.bg,
               border: `1px solid ${HOLD.border}`,
-              borderRadius: 4,
+              borderRadius: 'var(--corner-control, 4px)',
               padding: '8px 10px',
               fontSize: 14,
               fontWeight: 500,
               color: HOLD.ink,
             }}
           >
-            BILLING HOLD — service is paused after failed dues collection. Resolve billing before running this visit.
+            BILLING HOLD: service is paused after failed dues collection. Resolve billing before running this visit.
           </div>
         )}
         {gap && (
@@ -178,11 +177,7 @@ export default function BillingLaneCard({ billingLane, linkedJobs, style, onSend
             role="note"
             style={{
               marginBottom: 8,
-              background: WARN.bg,
-              border: `1px solid ${WARN.border}`,
-              borderRadius: 4,
-              padding: '8px 10px',
-              color: WARN.ink,
+              color: WARN_INK,
             }}
           >
             <div style={{ fontSize: 14, fontWeight: 500 }}>
@@ -191,7 +186,7 @@ export default function BillingLaneCard({ billingLane, linkedJobs, style, onSend
             <div style={{ fontSize: 14, marginTop: 2 }}>
               {gap.reason === 'no_invoice_will_mint'
                 ? (gap.noPaymentMethod === true
-                  ? 'This visit is priced, but no invoice will be created on completion — and there is no card on file.'
+                  ? 'This visit is priced, but no invoice will be created on completion, and there is no card on file.'
                   : 'This visit is priced, but no invoice will be created on completion.')
                 : gap.noPaymentMethod === true
                   ? 'No rate or price is set, and there is no card on file.'
@@ -208,10 +203,10 @@ export default function BillingLaneCard({ billingLane, linkedJobs, style, onSend
                   padding: '9px 12px',
                   fontSize: 14,
                   fontWeight: 500,
-                  color: WARN.ink,
+                  color: WARN_INK,
                   background: 'var(--surface-primary, #FFFFFF)',
-                  border: `1px solid ${WARN.border}`,
-                  borderRadius: 4,
+                  border: `1px solid ${NEUTRAL.border}`,
+                  borderRadius: 'var(--corner-control, 4px)',
                   opacity: sendingCardLink ? 0.6 : 1,
                 }}
               >
@@ -231,7 +226,7 @@ export default function BillingLaneCard({ billingLane, linkedJobs, style, onSend
             )}
           </span>
           {billingLane.source === 'inferred' && (
-            <span style={{ fontSize: 14, color: MUTED }}>(inferred — set it on the customer profile)</span>
+            <span style={{ fontSize: 14, color: MUTED }}>(inferred, set it on the customer profile)</span>
           )}
         </div>
         {/* The gap note already says "nothing will bill", and says it with the
@@ -256,9 +251,9 @@ export default function BillingLaneCard({ billingLane, linkedJobs, style, onSend
           </div>
         )}
         {showBalance && (
-          <div style={{ fontSize: 14, color: billingLane.hasOverdue ? WARN.ink : MUTED, marginTop: 4 }}>
+          <div style={{ fontSize: 14, color: billingLane.hasOverdue ? WARN_INK : MUTED, marginTop: 4 }}>
             Open balance: {money(balance)} across {invoiceCount} unpaid invoice{invoiceCount === 1 ? '' : 's'}
-            {billingLane.hasOverdue ? ' — includes overdue' : ''}.
+            {billingLane.hasOverdue ? ', includes overdue' : ''}.
           </div>
         )}
         {autopayOff && (
@@ -266,15 +261,11 @@ export default function BillingLaneCard({ billingLane, linkedJobs, style, onSend
             role="note"
             style={{
               marginTop: 8,
-              background: WARN.bg,
-              border: `1px solid ${WARN.border}`,
-              borderRadius: 4,
-              padding: '8px 10px',
               fontSize: 14,
-              color: WARN.ink,
+              color: WARN_INK,
             }}
           >
-            Membership autopay is not active — dues cannot collect, so visits will bill instead of being covered.
+            Membership autopay is not active. Dues cannot collect, so visits will bill instead of being covered.
           </div>
         )}
         {conflict && (
@@ -282,15 +273,11 @@ export default function BillingLaneCard({ billingLane, linkedJobs, style, onSend
             role="note"
             style={{
               marginTop: 8,
-              background: WARN.bg,
-              border: `1px solid ${WARN.border}`,
-              borderRadius: 4,
-              padding: '8px 10px',
               fontSize: 14,
-              color: WARN.ink,
+              color: WARN_INK,
             }}
           >
-            This visit carries a stamped per-visit price, but membership dues cover it — the stamp will be ignored, not billed.
+            This visit carries a stamped per-visit price, but membership dues cover it. The stamp will be ignored, not billed.
           </div>
         )}
       </div>

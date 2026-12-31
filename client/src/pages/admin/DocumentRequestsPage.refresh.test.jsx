@@ -132,7 +132,7 @@ it("renders blank search input, preserved status tab state, primary row actions,
 
   const searchInput = screen.getByLabelText("Search requests");
   expect(searchInput).toHaveAttribute("type", "search");
-  expect(searchInput).not.toHaveAttribute("placeholder");
+  expect(searchInput).toHaveAttribute("placeholder", "Search");
 
   const openTab = screen.getByRole("button", { name: "Open" });
   expect(openTab).toHaveAttribute("aria-current", "page");

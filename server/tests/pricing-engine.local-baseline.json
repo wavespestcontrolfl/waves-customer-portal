@@ -71,9 +71,9 @@
   },
   "zone_d_quarterly_pest_bahia_basic": {
     "summary": {
-      "recurringAnnualAfterDiscount": 865.8,
-      "recurringMonthlyAfterDiscount": 72.15,
-      "year1Total": 865.8
+      "recurringAnnualAfterDiscount": 878.4,
+      "recurringMonthlyAfterDiscount": 73.2,
+      "year1Total": 878.4
     },
     "waveGuard": {
       "tier": "silver",
@@ -86,8 +86,8 @@
         "monthly": 34.33
       },
       "lawn_care": {
-        "annual": 516,
-        "monthly": 43
+        "annual": 564,
+        "monthly": 47
       }
     }
   },

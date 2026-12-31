@@ -1,8 +1,12 @@
 // admin-ui-standard: v1
-import { useCallback, useEffect, useState } from 'react';
-import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader, CardTitle } from '../ui';
+import { useEffect, useState } from 'react';
+import { ActionFeedback, Badge, Button, CloseButton, Card, CardBody, CardHeader, CardTitle } from '../ui';
+import useKeptRead from '../../hooks/useKeptRead';
+import { HoldUntilFresh, PhoneListLoading } from '../../hooks/usePhoneListReturn';
+import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { CompactStatSummary } from './CompactStatSummary';
 import { formatETDateOnly } from '../../lib/timezone';
+import { requestReason } from '../../lib/requestReason';
 
 const GRASS_CHOICES = [
   { key: 'st_augustine', label: 'St. Augustine' },
@@ -34,7 +38,7 @@ function FlagPhotoCard({ photo, onClose }) {
     <Card>
       <CardHeader className="flex flex-row items-center justify-between gap-2">
         <CardTitle>Field flag photo · {photo.label}</CardTitle>
-        <Button type="button" variant="ghost" onClick={onClose}>Close</Button>
+        <CloseButton onClick={onClose} />
       </CardHeader>
       <CardBody className="flex flex-col gap-3 sm:flex-row sm:items-start">
         <img src={photo.url} alt={photo.label} className="max-h-64 rounded-lg border-hairline border-zinc-200 object-contain" />
@@ -110,12 +114,11 @@ function EveningSpotCheckCard({ check, asOfDate }) {
   );
 }
 
-function GrassLockCard({ grass, savingId, onConfirm, onRefresh }) {
+function GrassLockCard({ grass, savingId, onConfirm }) {
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between gap-2">
+      <CardHeader>
         <CardTitle>Confirm active lawn grass types ({grass.unconfirmedCount} of {grass.totalActiveLawns} left)</CardTitle>
-        <Button type="button" onClick={onRefresh}>Refresh</Button>
       </CardHeader>
       <CardBody>
           <div className="divide-y divide-zinc-200">
@@ -144,29 +147,25 @@ function GrassLockCard({ grass, savingId, onConfirm, onRefresh }) {
   );
 }
 
+async function readFieldAi(token) {
+  const answers = await Promise.all([
+    fetch('/api/admin/field-ai/scoreboard', { headers: authHeaders(token) }),
+    fetch('/api/admin/field-ai/unconfirmed-grass-lawns', { headers: authHeaders(token) }),
+  ]);
+  const refused = answers.find((res) => !res.ok);
+  if (refused) throw Object.assign(new Error(requestReason("", refused.status)), { status: refused.status });
+  const [board, grass] = await Promise.all(answers.map((res) => res.json()));
+  return { board, grass };
+}
+
 export default function FieldAiScoreboardTab({ token }) {
-  const [board, setBoard] = useState(null);
-  const [grass, setGrass] = useState(null);
+  const read = useKeptRead('field-ai', () => readFieldAi(token), { anyWidth: true });
+  const { board, grass } = read.value || {};
   const [flagPhoto, setFlagPhoto] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [savingId, setSavingId] = useState(null);
 
-  const load = useCallback(async () => {
-    setLoading(true); setLoadError(''); setError('');
-    try {
-      const [bRes, gRes] = await Promise.all([
-        fetch('/api/admin/field-ai/scoreboard', { headers: authHeaders(token) }),
-        fetch('/api/admin/field-ai/unconfirmed-grass-lawns', { headers: authHeaders(token) }),
-      ]);
-      if (!bRes.ok || !gRes.ok) throw new Error(`HTTP ${!bRes.ok ? bRes.status : gRes.status}`);
-      const [bData, gData] = await Promise.all([bRes.json(), gRes.json()]);
-      setBoard(bData); setGrass(gData);
-    } catch (err) { setLoadError(`Couldn't load Field AI: ${err?.message || 'no answer from the server'}`); } finally { setLoading(false); }
-  }, [token]);
-
-  useEffect(() => { load(); }, [load]);
+  useVisiblePageRefresh(read.reread, { intervalMs: 0, enabled: !savingId });
 
   useEffect(() => {
     const id = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('flagPhoto') : null;
@@ -185,25 +184,29 @@ export default function FieldAiScoreboardTab({ token }) {
       });
       const data = res.ok ? null : await res.json().catch(() => ({}));
       if (res.status === 409) {
-        // Reload first: load() clears the message, so the reason is shown once the fresh list is in.
-        await load();
+        // The reason is shown once the fresh list is in.
+        await read.reread();
         setError(data.error || 'Customer address changed: the list was reloaded.');
         return;
       }
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      setGrass((prev) => prev ? { ...prev, unconfirmedCount: Math.max(0, prev.unconfirmedCount - 1), lawns: prev.lawns.filter((l) => l.customerId !== customerId) } : prev);
+      if (!res.ok) throw new Error(requestReason(data.error, res.status, 'POST'));
+      read.change((now) => ({ ...now, grass: { ...now.grass, unconfirmedCount: Math.max(0, now.grass.unconfirmedCount - 1), lawns: now.grass.lawns.filter((l) => l.customerId !== customerId) } }));
+      // A read already under way still has this lawn: a newer one takes its place.
+      if (!read.fresh) read.reread();
     } catch (err) { setError(`Couldn't save the grass type: ${err?.message || 'no answer from the server'}`); } finally { setSavingId(null); }
   };
 
-  if (loading && !board) return <ActionFeedback>Loading Field AI scoreboard…</ActionFeedback>;
+  if (!read.answered) return <PhoneListLoading>Loading Field AI scoreboard…</PhoneListLoading>;
   return (
     <div className="ui-tags-plain space-y-4">
-      {loadError && <ActionFeedback error onRetry={load}>{loadError}</ActionFeedback>}
+      {read.error && <ActionFeedback error onRetry={read.reread}>Couldn't load Field AI: {read.error.message || 'no answer from the server'}</ActionFeedback>}
       {error && <ActionFeedback error>{error}</ActionFeedback>}
       <FlagPhotoCard photo={flagPhoto} onClose={() => setFlagPhoto(null)} />
+      <HoldUntilFresh held={!read.known}><div className="space-y-4">
       {board && <ScoreboardGrid board={board} />}
       {board && <EveningSpotCheckCard check={board.mattEveningSpotCheck} asOfDate={board.asOfDate} />}
-      {grass?.lawns.length > 0 && <GrassLockCard grass={grass} savingId={savingId} onConfirm={confirmGrass} onRefresh={load} />}
+      {grass?.lawns.length > 0 && <GrassLockCard grass={grass} savingId={savingId} onConfirm={confirmGrass} />}
+      </div></HoldUntilFresh>
     </div>
   );
 }

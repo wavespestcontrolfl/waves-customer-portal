@@ -50,10 +50,10 @@ const LEAD_WRITERS = [
   // ── Routes ────────────────────────────────────────────────────────────────
   {
     file: 'routes/admin-leads.js',
-    anchor: "const [lead] = await db('leads').insert({",
+    anchor: "const [lead] = await leadSourceEdit.fileUnderSource(lead_source_id, (trx) => trx('leads').insert({",
     context: 'POST /api/admin/leads — manual lead create from the admin UI',
     identityResolver: 'none',
-    reason: PENDING_RULING_REASON,
+    reason: 'staff decide: the form lists possible matches (GET /contact-matches) and never merges them',
   },
   {
     file: 'routes/lead-webhook.js',
@@ -246,6 +246,20 @@ const DYNAMIC_TABLE_INSERTS = [
   },
   {
     file: 'models/migrations/20261224230000_dead_rodent_sanitation_catalog.js',
+    anchor: 'await knex(table).insert(Object.fromEntries(Object.entries(row).filter(([column]) => column in columns)));',
+    expr: 'table',
+    reason: 'catalog seed for one service: its services, completion profile and taxability rows, never leads',
+    callerContract: { kind: 'positional-call', helper: 'insertMissing', argIndex: 1, minCallers: 3 },
+  },
+  {
+    file: 'models/migrations/20261228235500_powderpost_beetle_catalog.js',
+    anchor: 'await knex(table).insert(Object.fromEntries(Object.entries(row).filter(([column]) => column in columns)));',
+    expr: 'table',
+    reason: 'catalog seed for one service: its services, completion profile and taxability rows, never leads',
+    callerContract: { kind: 'positional-call', helper: 'insertMissing', argIndex: 1, minCallers: 3 },
+  },
+  {
+    file: 'models/migrations/20261228235900_beetle_furniture_catalog.js',
     anchor: 'await knex(table).insert(Object.fromEntries(Object.entries(row).filter(([column]) => column in columns)));',
     expr: 'table',
     reason: 'catalog seed for one service: its services, completion profile and taxability rows, never leads',

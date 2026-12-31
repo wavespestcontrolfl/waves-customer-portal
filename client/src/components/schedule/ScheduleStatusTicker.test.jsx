@@ -3,18 +3,21 @@ import React from 'react';
 import fs from 'node:fs';
 import path from 'node:path';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import ScheduleStatusTicker, { ScheduleStatusBar } from './ScheduleStatusTicker';
 
-afterEach(() => cleanup());
+afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe('ScheduleStatusTicker', () => {
-  it('adds the rest of the day totals', () => {
+  it('adds the rest of the day totals and keeps the finish time current', () => {
+    vi.useFakeTimers({ now: new Date('2026-07-15T17:43:00Z') });
     const { container } = render(<ScheduleStatusTicker totals={{ doneCount: 1, leftCount: 1 }}
-      plan={{ range: { totalCount: 3, totalMin: 105, revenue: 1234 }, finishTime: '3:08 PM' }} />);
+      plan={{ range: { totalCount: 3, totalMin: 105, revenue: 970.3, services: [{ status: 'confirmed', estimatedDuration: 85 }] }, today: true }} />);
     const labels = [...container.querySelectorAll('[data-ticker-primary="true"] .schedule-status-item')].map((el) => el.textContent);
-    expect(labels).toEqual(['1 done', '1 left', '3 services', '~1h 45m total', 'ETA 3:08 PM', '$1,234 revenue']);
+    expect(labels).toEqual(['1 done', '1 left', '3 services', '~1h 45m total', 'ETA 3:08 PM', '$970.30 revenue']);
+    for (let i = 0; i < 6; i += 1) act(() => { vi.advanceTimersByTime(60000); });
+    expect(container.querySelector('[data-ticker-primary="true"]')).toHaveTextContent('ETA 3:14 PM');
   });
 
   it('combines weather and route totals into one continuously scrolling ticker where every item has an icon and uniform weight', () => {
@@ -124,6 +127,9 @@ describe('ScheduleStatusTicker', () => {
     expect(css).toMatch(/\.schedule-status-ticker\s*\{[^}]*box-sizing:\s*border-box;/);
     expect(css).toMatch(/\.schedule-status-item--alert\s*\{\s*color:\s*#c8312f;/);
     expect(css).toMatch(/\.schedule-status-item--caution\s*\{\s*color:\s*#b45309;/);
+    // A tap leaves :focus and :hover behind on a phone; neither may stop the ticker.
+    expect(css).not.toMatch(/\.schedule-status-ticker:focus(-within)? /);
+    expect(css).toMatch(/@media \(hover: hover\) \{\s*\.schedule-status-ticker:hover/);
     expect(css).toMatch(/@keyframes schedule-status-ticker-scroll/);
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*\.schedule-status-ticker__track\s*\{\s*animation:\s*none;/);
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*\.schedule-status-ticker__clone\s*\{\s*display:\s*none;/);

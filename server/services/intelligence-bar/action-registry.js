@@ -12,7 +12,7 @@ const {
 } = require('./write-gates');
 const { threadsEnabled } = require('./threads');
 const { mergeCustomersEnabled, deleteDuplicateCustomerEnabled } = require('./customer-lifecycle-tools');
-const { gateEnvValue, ibAcceptEstimateLive, ibBookPlanVisitsLive, ibQuickMoveLive, ibSendEstimateLive, ibLeadConvertLive, ibRecordPaymentLive, ibVoidInvoiceLive, ibRefundPaymentLive, ibChargeSavedCardLive, ibApplyCreditLive, ibInvoiceAmountsLive, ibPayoutsLive, ibStaffLoginsLive, ibStoreOrdersLive, ibNewsletterHoldLive, ibBlogPublishLive, ibSocialPostLive, ibEnRouteLive, ibSplitVisitLive, ibCompleteVisitLive, ibPlaceCallLive, ibSendContractLive, ibNewContractLive, ibEnterExpenseLive, ibPrepaySwitchLive, ibScheduleSmsLive, ibInvoiceEditsLive, ibInvoiceRemindersLive, ibPaymentPlanLive, ibComposeEmailLive, ibSetBillToLive, ibUnblockSenderLive, ibAgentReviewDraftsLive } = require('../../config/feature-gates');
+const { gateEnvValue, ibAddVisitServiceLive, ibLabelPhotoLive, ibAcceptEstimateLive, ibBookPlanVisitsLive, ibQuickMoveLive, ibSendEstimateLive, ibLeadConvertLive, ibRecordPaymentLive, ibVoidInvoiceLive, ibRefundPaymentLive, ibChargeSavedCardLive, ibApplyCreditLive, ibInvoiceAmountsLive, ibPayoutsLive, ibStaffLoginsLive, ibStoreOrdersLive, ibNewsletterHoldLive, ibBlogPublishLive, ibSocialPostLive, ibEnRouteLive, ibSplitVisitLive, ibCompleteVisitLive, ibPlaceCallLive, ibSendContractLive, ibNewContractLive, ibEnterExpenseLive, ibPrepaySwitchLive, ibScheduleSmsLive, ibInvoiceEditsLive, ibInvoiceRemindersLive, ibPaymentPlanLive, ibComposeEmailLive, ibSetBillToLive, ibUnblockSenderLive, ibAgentReviewDraftsLive } = require('../../config/feature-gates');
 const { invoiceActionsLive } = require('./invoice-action-tools');
 const { repriceVisitsLive } = require('./reprice-visits-tools');
 const { adminReadLive, ADMIN_READ_FIND_TOOL, ADMIN_READ_DATA_TOOL } = require('./admin-read-tools');
@@ -39,6 +39,7 @@ const MODULES = [
   ['procurement-tools', 'PROCUREMENT_TOOLS', 'executeProcurementTool'],
   ['revenue-tools', 'REVENUE_TOOLS', 'executeRevenueTool'],
   ['tech-tools', 'TECH_TOOLS', 'executeTechTool'],
+  ['tech-action-tools', 'TECH_ACTION_TOOLS', 'executeTechActionTool'],
   ['truck-kit-tools', 'TRUCK_KIT_TOOLS', 'executeTruckKitTool'],
   ['review-tools', 'REVIEW_TOOLS', 'executeReviewTool'],
   ['comms-tools', 'COMMS_TOOLS', 'executeCommsTool'],
@@ -91,15 +92,21 @@ const MODULES = [
   ['newsletter-hold-tools', 'NEWSLETTER_HOLD_TOOLS', 'executeNewsletterHoldTool'],
   ['blog-publish-tools', 'BLOG_PUBLISH_TOOLS', 'executeBlogPublishTool'],
   ['social-post-tools', 'SOCIAL_POST_TOOLS', 'executeSocialPostTool'],
+  ['social-unschedule-tools', 'SOCIAL_UNSCHEDULE_TOOLS', 'executeSocialUnscheduleTool'],
   ['en-route-tools', 'EN_ROUTE_TOOLS', 'executeEnRouteTool'],
   ['shelf-count-tools', 'SHELF_COUNT_TOOLS', 'executeShelfCountTool'],
   ['split-visit-tools', 'SPLIT_VISIT_TOOLS', 'executeSplitVisitTool'],
+  ['add-visit-service-tools', 'ADD_VISIT_SERVICE_TOOLS', 'executeAddVisitServiceTool'],
+  ['photo-label-tools', 'PHOTO_LABEL_TOOLS', 'executePhotoLabelTool'],
   ['complete-visit-tools', 'COMPLETE_VISIT_TOOLS', 'executeCompleteVisitTool'],
   ['place-call-tools', 'PLACE_CALL_TOOLS', 'executePlaceCallTool'],
   ['send-contract-tools', 'SEND_CONTRACT_TOOLS', 'executeSendContractTool'],
   ['new-contract-tools', 'NEW_CONTRACT_TOOLS', 'executeNewContractTool'],
   ['enter-expense-tools', 'ENTER_EXPENSE_TOOLS', 'executeEnterExpenseTool'],
   ['house-note-tools', 'HOUSE_NOTE_TOOLS', 'executeHouseNoteTool'],
+  ['customer-decision-tools', 'CUSTOMER_DECISION_TOOLS', 'executeCustomerDecisionTool'],
+  ['learned-price-tools', 'LEARNED_PRICE_TOOLS', 'executeLearnedPriceTool'],
+  ['staff-document-draft-tools', 'STAFF_DOCUMENT_DRAFT_TOOLS', 'executeStaffDocumentDraftTool'],
   ['prepay-switch-tools', 'PREPAY_SWITCH_TOOLS', 'executePrepaySwitchTool'],
   ['schedule-sms-tools', 'SCHEDULE_SMS_TOOLS', 'executeScheduleSmsTool'],
   ['invoice-edit-tools', 'INVOICE_EDIT_TOOLS', 'executeInvoiceEditTool'],
@@ -119,12 +126,19 @@ const MODULES = [
   ['admin-read-tools', 'ADMIN_READ_TOOLS', 'executeAdminReadTool'],
   ['admin-write-tools', 'ADMIN_WRITE_TOOLS', 'executeAdminWriteTool'],
   ['address-tools', 'ADDRESS_TOOLS', 'executeAddressTool'],
+  ['outside-account-tools', 'OUTSIDE_ACCOUNT_TOOLS', 'executeOutsideAccountTool'],
   ['field-dev-notes-tools', 'FIELD_DEV_NOTES_TOOLS', 'executeFieldDevNotesTool'],
 ];
 
 const ajv = new Ajv({ strict: false, allErrors: true, coerceTypes: false });
 addFormats(ajv);
 const actions = new Map();
+// What a technician may reach: the reads in tech-tools, and the carded actions in tech-action-tools, which are theirs alone.
+const TECH_MODULES = new Set(['tech-tools.js', 'tech-action-tools.js']);
+function roleFits(moduleName, p) {
+  if (moduleName === 'tech-action-tools') return p.role === 'technician' && p.approval === 'ui_confirm';
+  return p.role === 'admin' || (p.role === 'technician_or_admin' && moduleName === 'tech-tools' && p.kind === 'read');
+}
 const policyErrors = [];
 for (const [moduleName, exportName, executeName] of MODULES) {
   const mod = require(`./${moduleName}`);
@@ -135,13 +149,16 @@ for (const [moduleName, exportName, executeName] of MODULES) {
     if (!p || p.module !== `${moduleName}.js` || p.approval !== approval
       || !['read', 'internal_write', 'external_action'].includes(p.kind)
       || (p.kind === 'read') !== (approval === null)
-      || !['admin', 'technician_or_admin'].includes(p.role)
-      || (p.role === 'technician_or_admin' && (moduleName !== 'tech-tools' || p.kind !== 'read'))
+      || !roleFits(moduleName, p)
       // A tool without a reviewed data scope is unreachable: not discoverable,
       // not executable, and refused by the task-context guards (scope-policy.js).
       || !validScope(p)
       // say_aloud: the glasses may read such an answer aloud. Never a tool that returns a balance, code, rate or customer.
       || !(p.say_aloud === undefined || (p.say_aloud === true && p.kind === 'read'))
+      // asks_aloud: a change that asks for what is missing; the glasses may read that question aloud, never a claim.
+      || !(p.asks_aloud === undefined || (p.asks_aloud === true && p.kind !== 'read'))
+      // press_with_own_gate: its card takes the double press on the glasses without GATE_GLASSES_PRESS_FINISH.
+      || !(p.press_with_own_gate === undefined || (p.press_with_own_gate === true && p.approval === 'ui_confirm'))
       || typeof mod[executeName] !== 'function' || actions.has(tool.name)) {
       policyErrors.push(tool.name);
       continue;
@@ -201,6 +218,8 @@ const GATED_ACTIONS = {
   open_blog_preview: () => ibBlogPublishLive(),
   publish_blog_post: () => ibBlogPublishLive(),
   post_to_social: () => ibSocialPostLive(),
+  // No gate of its own: it sends nothing. Platform path only.
+  unschedule_social_post: () => gateEnvValue('GATE_IB_PLATFORM'),
   // Listed but never runnable from the bar; hidden while the carded pair above does the same job.
   request_instant_payout: () => !ibPayoutsLive(),
   request_standard_payout: () => !ibPayoutsLive(),
@@ -209,6 +228,8 @@ const GATED_ACTIONS = {
   schedule_sms: () => ibScheduleSmsLive(),
   mark_en_route: () => ibEnRouteLive(),
   split_visit: () => ibSplitVisitLive(),
+  add_visit_service: () => ibAddVisitServiceLive(),
+  label_visit_photo: () => ibLabelPhotoLive(),
   complete_visit: () => ibCompleteVisitLive(),
   place_call: () => ibPlaceCallLive(),
   send_contract: () => ibSendContractLive(),
@@ -247,16 +268,23 @@ const GATED_ACTIONS = {
   find_admin_edits: () => adminWriteLive(),
   propose_admin_edit: () => adminWriteLive(),
   save_field_dev_note: () => gateEnvValue('GATE_IB_PLATFORM'),
+  remember_customer_decision: () => gateEnvValue('GATE_IB_PLATFORM'),
+  set_learned_price: () => gateEnvValue('GATE_IB_PLATFORM') && require('../learned-prices').live(),
   list_field_dev_notes: () => gateEnvValue('GATE_IB_PLATFORM'),
+  read_staff_document: () => gateEnvValue('GATE_IB_PLATFORM') && gateEnvValue('GATE_CONTROLLED_STAFF_DOCUMENTS'),
+  draft_staff_document: () => gateEnvValue('GATE_IB_PLATFORM') && gateEnvValue('GATE_CONTROLLED_STAFF_DOCUMENTS'),
+  issue_staff_document: () => gateEnvValue('GATE_IB_PLATFORM') && gateEnvValue('GATE_CONTROLLED_STAFF_DOCUMENTS'),
   // Per person (the dashboard-ai-charts feature), so the route says it for each question (chart-tools.js request()).
   make_chart: scope => scope.charts === true,
 };
 
+// Which logins an action's role in action-policy.json admits.
+const LOGINS_FOR = { admin: ['admin'], technician: ['technician'], technician_or_admin: ['admin', 'technician'] };
 function allowed(action, scope = {}) {
   const { role, context, fullAccess } = scope;
-  if (!action) return false;
+  if (!action || !LOGINS_FOR[action.role].includes(role)) return false;
   if (context === 'agent_estimate' && !AGENT_ESTIMATE_TOOL_NAMES.has(action.id)) return false;
-  if (role !== 'admin') return role === 'technician' && action.role === 'technician_or_admin';
+  if (role !== 'admin') return true;
   if (context === 'tech') return action.role === 'technician_or_admin';
   if (GATED_ACTIONS[action.id] && !GATED_ACTIONS[action.id](scope)) return false;
   // The dedicated lead-drafting rail has its own per-user gate and narrower
@@ -390,9 +418,7 @@ const EVERY_PAGE_TOOL_NAMES = Object.freeze([
   // "show blocked numbers" match neither static description). Still subject to
   // allowed(): GATE_IB_GENERAL_READ on AND an admin login (the owner, or the
   // office login limited to reviewed office rows), so technicians, the tech
-  // rail and a gate-off deploy never see them. With GATE_IB_TOOL_SEARCH the
-  // eager page list is built without full access, which still offers them to
-  // an admin, so they stay in the eager list there too.
+  // rail and a gate-off deploy never see them.
   'find_admin_reads', 'read_admin_data',
 ]);
 
@@ -402,9 +428,11 @@ const EVERY_PAGE_TOOL_NAMES = Object.freeze([
 // emails and texts) ride the pages that write those; Communications has them
 // by domain. Not every page: the Estimates list stays under 40 tools.
 const QUICK_LINKS = 'search_quick_links';
+// Schedule actions said while looking at a customer (owner 2026-10-07 re-price, 2026-11-05 prepay switch, 2026-12-30 add a service).
+const VISIT_PRICE_TOOLS = ['reprice_future_visits', 'switch_visit_to_annual_prepay', 'add_visit_service'];
 const PAGE_EXTRA_TOOL_NAMES = Object.freeze({
-  customers: ['accept_estimate', 'book_plan_visits', 'send_estimate', QUICK_LINKS], dashboard: ['accept_estimate', 'book_plan_visits', 'send_estimate', QUICK_LINKS],
-  schedule: [QUICK_LINKS], dispatch: [QUICK_LINKS], seo: [QUICK_LINKS], blog: [QUICK_LINKS],
+  customers: ['accept_estimate', 'book_plan_visits', 'send_estimate', QUICK_LINKS, ...VISIT_PRICE_TOOLS], dashboard: ['accept_estimate', 'book_plan_visits', 'send_estimate', QUICK_LINKS, ...VISIT_PRICE_TOOLS],
+  schedule: [QUICK_LINKS, 'get_product_info'], dispatch: [QUICK_LINKS, 'get_product_info'], procurement: ['get_product_info'], seo: [QUICK_LINKS], blog: [QUICK_LINKS],
   email: [QUICK_LINKS], reviews: [QUICK_LINKS], leads: [QUICK_LINKS],
 });
 
@@ -418,17 +446,13 @@ function isOrdinaryAdminPage(context, scope) {
 // without the discovery tool.
 function pageTools(context, scope) {
   const domain = { estimates: 'estimate', agent_estimate: 'estimate', inventory: 'procurement', dispatch: 'schedule', reviews: 'review', blog: 'seo' }[context] || context;
-  const common = new Set(['query_customers', 'get_customer_detail', 'get_schedule_view', 'query_leads', 'list_gap_reports', 'needs_me', ...EVERY_PAGE_TOOL_NAMES, ...(PAGE_EXTRA_TOOL_NAMES[context] || [])]);
+  // scope.spoken: the lookups the glasses can answer aloud (services/glasses-answers.js).
+  const common = new Set([...(scope?.spoken || []), 'query_customers', 'get_customer_detail', 'get_schedule_view', 'query_leads', 'list_gap_reports', 'needs_me', ...EVERY_PAGE_TOOL_NAMES, ...(PAGE_EXTRA_TOOL_NAMES[context] || [])]);
   // send_invoice (domain customers) also rides the Invoices / Revenue page and dashboard (owner 2026-10-07).
-  if (context === 'revenue' || context === 'dashboard') { common.add('send_invoice'); common.add('record_payment'); common.add('create_invoice'); }
-  // The Invoices page's edit-type actions (GATE_IB_INVOICE_EDITS) ride the Invoices / Revenue page and dashboard too.
-  if (context === 'revenue' || context === 'dashboard') for (const name of ['edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice']) common.add(name);
+  // So do the Invoices page's edit-type actions (GATE_IB_INVOICE_EDITS).
+  if (context === 'revenue' || context === 'dashboard') for (const name of ['send_invoice', 'record_payment', 'create_invoice', 'edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice']) common.add(name);
   // The bell's Explain button. Typed questions find the tool by discovery, so no page carries it all the time.
   if (scope?.pageData?.alert_id) common.add('explain_alert');
-  // reprice_future_visits (domain schedule) also rides the Customers page and dashboard (owner 2026-10-07).
-  if (context === 'customers' || context === 'dashboard') common.add('reprice_future_visits');
-  // switch_visit_to_annual_prepay (domain schedule) also rides the Customers page and dashboard (owner 2026-11-05).
-  if (context === 'customers' || context === 'dashboard') common.add('switch_visit_to_annual_prepay');
   return [...actions.values()]
     .filter(a => allowed(a, { ...scope, context }) && a.approval !== 'confirmed_endpoint' && (context === 'agent_estimate' || common.has(a.id) || a.domain === domain))
     .map(a => a.definition);
@@ -465,7 +489,7 @@ function execute(name, input, { role, context, techContext, actionContext = {} }
   const pins = Object.fromEntries(Object.entries(actionContext.executionPins || {}).filter(([key]) => key.startsWith('_')));
   const executionInput = { ...input, ...pins,
     ...(WRITE_TWO_STEP_TOOL_NAMES.has(name) ? { confirmed: actionContext.confirmed === true } : {}) };
-  return action.executor(name, executionInput, action.module === 'tech-tools.js' ? (techContext || {}) : actionContext);
+  return action.executor(name, executionInput, ...(TECH_MODULES.has(action.module) ? [{ ...techContext }, actionContext] : [actionContext]));
 }
 
 module.exports = { actions, policyErrors, DISCOVERY_TOOL, EVERY_PAGE_TOOL_NAMES, initialTools, discover, validateInput, allowed, execute };

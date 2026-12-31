@@ -1,0 +1,3 @@
+[
+  {"id":"c8e6fe1f76a493cc67e52095","module":"PriceCheck.jsx","ui":{"file":"client/src/pages/admin/PriceCheck.jsx","line":125,"handler":"PriceCheck"},"operation":{"method":"GET","endpoint":"/admin/job-costs/margins/price-check","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"6f-WvIqYyVE3fodg37-W3F9sS0gqgKApc50Z2IvH3g4","exception":{"review":"client/src/pages/admin/PriceCheck.test.jsx; server/tests/price-study.db.test.js; docs/design/decisions/2026-12-30-price-check.md","reason":"Reads whether each service is priced too high or too low, and competitor prices, for Pricing > Margins > Price check. Read only and admin only. The bar has no tool for it yet."}}
+]

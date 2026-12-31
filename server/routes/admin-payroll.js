@@ -320,6 +320,11 @@ router.post('/pay-lines', payLinesOnly, requireFullAccess, async (req, res) => {
   } catch (err) { fail(res, 'add pay line', err); }
 });
 
+router.put('/pay-lines/:id', payLinesOnly, requireFullAccess, async (req, res) => {
+  try {
+    res.json({ payLine: await payrollPayLines.updatePayLine(req.params.id, req.body, req.technicianId) });
+  } catch (err) { fail(res, 'change pay line', err); }
+});
 router.delete('/pay-lines/:id', payLinesOnly, requireFullAccess, async (req, res) => {
   try {
     res.json(await payrollPayLines.deletePayLine(req.params.id, req.technicianId));

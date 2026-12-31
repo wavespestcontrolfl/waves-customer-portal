@@ -24,8 +24,8 @@ const dayOnly = {
 describe('HeldVisitsStrip', () => {
   it('renders each caller with the promised time and service', () => {
     render(<HeldVisitsStrip heldVisits={[timed]} onBook={() => {}} />);
-    expect(screen.getByRole('heading', { name: 'Unbooked' })).toBeInTheDocument();
-    expect(screen.getByText('Promised 11:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('Unbooked')).toBeInTheDocument();
+    expect(screen.getByText('Promised 11 AM')).toBeInTheDocument();
     expect(screen.getByText('Pat Sample')).toBeInTheDocument();
     expect(screen.getByText('General Pest Control')).toBeInTheDocument();
   });
@@ -40,6 +40,23 @@ describe('HeldVisitsStrip', () => {
     render(<HeldVisitsStrip heldVisits={[{ ...dayOnly, daypart: 'morning', notes: 'Caller can meet after 10:30.' }]} onBook={() => {}} />);
     expect(screen.getByText('No time set, asked for the morning')).toBeInTheDocument();
     expect(screen.queryByText(/Caller can meet/)).not.toBeInTheDocument();
+  });
+
+  it('says what the caller did since the call, and nothing when they did nothing (owner 2026-12-28)', () => {
+    const at = '2026-10-13T14:30:00.000Z';
+    render(<HeldVisitsStrip onBook={() => {}} heldVisits={[
+      { ...timed, since_call: { kind: 'canceled', at } }, { ...dayOnly, since_call: { kind: 'texted', at } }, { ...dayOnly, call_log_id: 'call-3', since_call: null },
+    ]} />);
+    expect(screen.getByText('Canceled on a call, Tue, Oct 13, 10:30 AM')).toBeInTheDocument();
+    expect(screen.getAllByText(/since/)).toHaveLength(1);
+  });
+
+  it('shows a cancel in red, and any other contact in plain text (owner 2026-12-28)', () => {
+    const at = '2026-10-13T14:30:00.000Z';
+    render(<HeldVisitsStrip onBook={() => {}} heldVisits={['canceled', 'asked_to_cancel', 'texted'].map((kind) => ({ ...timed, call_log_id: kind, since_call: { kind, at } }))} />);
+    expect(screen.getByText(/^Canceled on a call/)).toHaveClass('text-alert-fg');
+    expect(screen.getByText(/^Asked to cancel/)).toHaveClass('text-alert-fg');
+    expect(screen.getByText(/^Texted since/)).not.toHaveClass('text-alert-fg');
   });
 
   it('never calls a day-only row a promise', () => {
@@ -59,7 +76,7 @@ describe('HeldVisitsStrip', () => {
   it('marks a day that passed unbooked as overdue, and Book opens on today with no time picked', () => {
     const late = { ...timed, overdue: true };
     render(<HeldVisitsStrip heldVisits={[late, { ...dayOnly, overdue: true, daypart: 'morning' }]} onBook={() => {}} />);
-    expect(screen.getByText('Overdue, promised Wed, Oct 14, 11:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('Overdue, promised Wed, Oct 14, 11 AM')).toBeInTheDocument();
     expect(screen.getByText('Overdue, asked for Wed, Oct 14, morning')).toBeInTheDocument();
     const form = heldVisitFormDefaults(late);
     expect(form).toMatchObject({ date: etDateString(), windowStart: undefined, requireTimeChoice: true });
@@ -204,11 +221,22 @@ describe('a day-only move row', () => {
 });
 
 describe('heldVisitFormDefaults (what Book it opens the form on)', () => {
+  it('carries the payer the caller named, and nothing when nobody was', () => {
+    const payer = { name: 'Morgan Homes', email: null, phone: '9415550188' };
+    expect(heldVisitFormDefaults({ ...timed, payer }).payer).toEqual(payer);
+    expect(heldVisitFormDefaults({ ...timed, payer: null })).not.toHaveProperty('payer');
+  });
+
   it('a whole-hour confirmed slot: the time, the call marker and the stated address', () => {
     expect(heldVisitFormDefaults(timed)).toEqual({
       date: '2026-10-14', windowStart: '11:00', requireTimeChoice: false,
       internalNotes: 'Booked from a phone call. Call ID: call-1. Address stated on the call: 12 Test Lane, Bradenton, 34205.',
     });
+  });
+
+  it('names the service only when the call named one', () => {
+    expect(heldVisitFormDefaults({ ...timed, service_name: 'Cockroach Treatment Service' }).serviceName).toBe('Cockroach Treatment Service');
+    expect(heldVisitFormDefaults({ ...timed, service_name: null })).not.toHaveProperty('serviceName');
   });
 
   it('an off-hour slot or a day-only row: no time, a required choice, and what the call said in the notes', () => {

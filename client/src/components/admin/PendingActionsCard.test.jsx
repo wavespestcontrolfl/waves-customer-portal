@@ -107,12 +107,16 @@ test('remounting after clarification keeps the original expiration deadline', ()
   vi.useFakeTimers();
   vi.setSystemTime(1000000);
   const first = render(<PendingActionsCard actions={[{ ...action, receivedAt: 1000000 }]} variant="light" />);
-  expect(screen.getByText('Expires in 10:00')).toBeTruthy();
+  expect(screen.queryByText(/Expires in/)).toBeNull(); // the clock is quiet until two minutes are left
   first.unmount();
+  vi.setSystemTime(1500000);
+  const late = render(<PendingActionsCard actions={[{ ...action, receivedAt: 1000000 }]} variant="light" />);
+  expect(screen.getByText('Expires in 1:40')).toBeTruthy();
+  late.unmount();
   vi.setSystemTime(1600001);
   render(<PendingActionsCard actions={[{ ...action, receivedAt: 1000000 }]} variant="light" />);
   expect(screen.queryByRole('button', { name: 'Confirm' })?.disabled ?? true).toBe(true);
-  expect(screen.queryByText('Expires in 10:00')).toBeNull();
+  expect(screen.queryByText(/Expires in/)).toBeNull();
 });
 
 test('resolved cards do not offer another confirmation after a follow-up', () => {
@@ -140,8 +144,8 @@ test('renders the saved request lifecycle and link from a verified receipt, incl
 
 test('a recovered expired receipt asks for a fresh proposal without implying execution failed', () => {
   render(<PendingActionsCard actions={[{ ...action, contract: { action_label: 'Save request', approval: { required: true, reason: 'Confirm to run' } }, receipt: { outcome: 'expired', result: null } }]} variant="light" />);
-  expect(screen.getByText('Expired proposal: Save request')).toBeTruthy();
-  expect(screen.getByText(/no longer confirmable/)).toBeTruthy();
+  expect(screen.getByText('This card expired.')).toBeTruthy();
+  expect(screen.getByText('Save request')).toBeTruthy();
   expect(screen.queryByText(/Awaiting your confirmation/)).toBeNull();
   expect(screen.queryByText('Confirm to run')).toBeNull();
   expect(screen.queryByText('Failed')).toBeNull();
@@ -208,12 +212,18 @@ test.each(['light', 'dark'])('a picker card lists the shortlist and sends only t
   expect(screen.queryByRole('button', { name: 'Confirm' })).toBeNull();
   const use = screen.getByRole('button', { name: 'Use this product' });
   expect(use).toBeDisabled();
-  const radios = screen.getAllByRole('radio');
-  expect(radios).toHaveLength(3);
-  expect(radios[2]).toBeDisabled();
+  const switches = screen.getAllByRole('switch');
+  expect(switches).toHaveLength(3);
+  expect(switches[2]).toBeDisabled();
   expect(screen.getByText(/Cannot convert fl_oz to lb/)).toBeInTheDocument();
-  expect(screen.getByText(/on hand not counted yet → 78 fl_oz/)).toBeInTheDocument();
-  fireEvent.click(radios[1]);
+  expect(screen.getByText(/On hand not counted yet → 78 fl_oz/)).toBeInTheDocument();
+  // One product at a time; turning the picked one off picks none.
+  fireEvent.click(switches[0]);
+  fireEvent.click(switches[1]);
+  expect(switches[0]).not.toBeChecked();
+  fireEvent.click(switches[1]);
+  expect(use).toBeDisabled();
+  fireEvent.click(switches[1]);
   expect(use).toBeEnabled();
   fireEvent.click(use);
   expect(await screen.findByText('Product chosen. Confirm the new card below.')).toBeInTheDocument();
@@ -230,7 +240,7 @@ test.each(['light', 'dark'])('a picker card lists the shortlist and sends only t
 test('a refused pick keeps the card and shows why', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 409, json: async () => ({ error: 'That product was not on this card. Nothing was written.' }) }));
   render(<PendingActionsCard actions={[PICKER]} variant="light" />);
-  fireEvent.click(screen.getAllByRole('radio')[0]);
+  fireEvent.click(screen.getAllByRole('switch')[0]);
   fireEvent.click(screen.getByRole('button', { name: 'Use this product' }));
   expect(await screen.findByText('That product was not on this card. Nothing was written.')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Use this product' })).toBeEnabled();
@@ -240,7 +250,7 @@ test.each(['light', 'dark'])('an expired card offers Show again and puts the fre
   const fetch = vi.fn().mockResolvedValue(response({ success: true, pendingAction: NEXT_CARD }));
   vi.stubGlobal('fetch', fetch);
   render(<PendingActionsCard actions={[{ ...stockAction, receipt: { outcome: 'expired', result: null } }]} variant={variant} />);
-  expect(screen.getByText(/Expired — this proposal is no longer confirmable/)).toBeInTheDocument();
+  expect(screen.getByText('This card expired.')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Show again' }));
   expect(await screen.findByText('Shown again below.')).toBeInTheDocument();
   expect(fetch.mock.calls[0][0]).toContain('/admin/intelligence-bar/show-again');
@@ -248,7 +258,6 @@ test.each(['light', 'dark'])('an expired card offers Show again and puts the fre
   expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ pending_action_id: action.id });
   expect(screen.queryByRole('button', { name: 'Show again' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Confirm' })).toBeEnabled();
-  expect(screen.getByText('Expires in 10:00')).toBeInTheDocument();
 });
 
 test('a card that runs out of time while open offers Show again; a refusal stays on the expired card', async () => {
@@ -271,7 +280,7 @@ test('a lost choose response replays the same request and shows the card the ser
     .mockResolvedValueOnce(response({ success: true, replayed: true, pendingAction: NEXT_CARD }));
   vi.stubGlobal('fetch', fetch);
   render(<PendingActionsCard actions={[PICKER]} variant="light" />);
-  fireEvent.click(screen.getAllByRole('radio')[1]);
+  fireEvent.click(screen.getAllByRole('switch')[1]);
   fireEvent.click(screen.getByRole('button', { name: 'Use this product' }));
   expect(await screen.findByText('Product chosen. Confirm the new card below.')).toBeInTheDocument();
   expect(fetch).toHaveBeenCalledTimes(2);
@@ -283,7 +292,7 @@ test('a lost choose response replays the same request and shows the card the ser
 test('a follow-up card that the host list also carries after a refresh renders once', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({ success: true, outcome: 'completed', pendingAction: NEXT_CARD })));
   const view = render(<PendingActionsCard actions={[PICKER]} variant="light" />);
-  fireEvent.click(screen.getAllByRole('radio')[1]);
+  fireEvent.click(screen.getAllByRole('switch')[1]);
   fireEvent.click(screen.getByRole('button', { name: 'Use this product' }));
   expect(await screen.findByText('Product chosen. Confirm the new card below.')).toBeInTheDocument();
   view.rerender(<PendingActionsCard actions={[PICKER, NEXT_CARD]} variant="light" />);
@@ -293,7 +302,7 @@ test('a follow-up card that the host list also carries after a refresh renders o
 test('a refreshed host entry for a follow-up card wins: its settled receipt replaces the cached pending card', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({ success: true, outcome: 'completed', pendingAction: NEXT_CARD })));
   const view = render(<PendingActionsCard actions={[PICKER]} variant="light" />);
-  fireEvent.click(screen.getAllByRole('radio')[1]);
+  fireEvent.click(screen.getAllByRole('switch')[1]);
   fireEvent.click(screen.getByRole('button', { name: 'Use this product' }));
   expect(await screen.findByText('Product chosen. Confirm the new card below.')).toBeInTheDocument();
   view.rerender(<PendingActionsCard actions={[PICKER, { ...NEXT_CARD, receipt: { outcome: 'canceled', result: null } }]} variant="light" />);
@@ -316,14 +325,17 @@ test('Show again cannot be sent twice while its request is in flight', async () 
 });
 
 test('an expired task card points to the task Continue action instead of Show again', () => {
-  render(<PendingActionsCard actions={[{ ...stockAction, receipt: { outcome: 'expired', result: null } }]} variant="light" inTask />);
-  expect(screen.getByText(/Continue the request to get a fresh card/)).toBeInTheDocument();
+  const onRefresh = vi.fn();
+  render(<PendingActionsCard actions={[{ ...stockAction, receipt: { outcome: 'expired', result: null } }]} inTask={{ onRefresh }} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  expect(onRefresh).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText('Ask again to get a new card.')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Show again' })).toBeNull();
 });
 
 test('an expired card of any other tool keeps the ask-again line and offers no Show again', () => {
   render(<PendingActionsCard actions={[{ ...action, receipt: { outcome: 'expired', result: null } }]} variant="light" />);
-  expect(screen.getByText('Expired — this proposal is no longer confirmable. Ask again to re-propose it.')).toBeInTheDocument();
+  expect(screen.getByText('Ask again to get a new card.')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Show again' })).toBeNull();
 });
 

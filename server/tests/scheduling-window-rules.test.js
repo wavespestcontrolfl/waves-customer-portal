@@ -42,11 +42,15 @@ describe('assertAdminAppointmentWindow', () => {
     try {
       process.env.GATE_SCHEDULING_CAPACITY = 'true';
       expect(assertAdminAppointmentWindow(open)).toEqual({ window_start: '10:00', window_end: '11:00' });
-      // A typed duration is unchanged in capacity mode.
-      expect(assertAdminAppointmentWindow({ ...open, durationMinutes: 45 })).toEqual({ window_start: '10:00', window_end: '10:45' });
+      expect(assertAdminAppointmentWindow({ ...open, durationMinutes: 45 })).toEqual({ window_start: '10:00', window_end: '11:00' });
       delete process.env.GATE_SCHEDULING_CAPACITY;
       expect(assertAdminAppointmentWindow(open)).toEqual({ window_start: '10:00', window_end: '11:00' });
     } finally { delete process.env.GATE_SCHEDULING_CAPACITY; }
+  });
+
+  test('a short job holds the full hour; a longer one keeps its own length (owner 2026-12-27)', () => {
+    const end = (durationMinutes) => assertAdminAppointmentWindow({ windowStart: '16:00', durationMinutes }).window_end;
+    expect([15, 45, 60, 90].map(end)).toEqual(['17:00', '17:00', '17:00', '17:30']);
   });
 
   function expect422(args, pattern) {

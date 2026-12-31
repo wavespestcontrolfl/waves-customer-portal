@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 vi.mock("../../components/schedule/RainOutSheet", () => ({ default: ({ service, initialReason, onClose, onDone }) => (
   <div role="dialog" aria-label="Move visit">{service.id} {initialReason}
     <button onClick={() => onDone({ movedCount: 1 })}>Moved</button>
-    <button onClick={() => onDone({ movedCount: 1, notTexted: true })}>Moved, no text</button>
+    <button onClick={() => onDone({ movedCount: 1, needsAttention: true })}>Moved, no text</button>
     <button onClick={onClose}>Close move</button></div>) }));
 const lock = vi.hoisted(() => ({ navigationBusy: false, setNavigationBusy: () => {} }));
 vi.mock("../../components/tech/TechNavigationLock", async (original) => ({ ...(await original()), useTechNavigationLock: () => lock }));
@@ -44,20 +44,21 @@ afterEach(() => { lock.navigationBusy = false; cleanup(); vi.unstubAllGlobals();
 it("shows a text to the technician's line at once, and one line for what waits, a row each", async () => {
   answers["/tech/notifications"] = { notifications: [{ id: "n1", type: "tech_line_sms", message: "Text", created_at: new Date().toISOString(),
     payload: { headline: "Text on your line", customer_name: "Avery Example", body: "Gate is open", from: "+15555550100" } }] };
-  answers["/tech/truck-check"] = { truck: { id: "t1", name: "Truck 2" }, kit: [], due: true, lastCheck: null };
+  answers["/tech/truck-check"] = { truck: { id: "t1", name: "Truck 2" }, kit: [], due: true, photosDue: true, lastCheck: null };
   answers["/staff-documents/availability"] = { available: true };
   answers["/staff-documents/onboarding"] = { enabled: true, documents: [{ document_id: "d1", version_id: "v1", title: "Handbook" }, { document_id: "d2", version_id: "v2", title: "Vehicle agreement" }] };
   answers["/timetracking/pending-signoff"] = WEEK("2026-12-14", "t1");
   answers["/admin/schedule?date="] = { services: [], unfinishedPriorVisits: [LATE_VISIT] };
   show();
   expect(await screen.findByText("Gate is open")).toBeInTheDocument();
-  const line = await toDo(5);
+  const line = await toDo(6);
   expect(line).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByText("Handbook")).toBeNull();
   fireEvent.click(line);
   expect(line).toHaveAttribute("aria-expanded", "true");
   expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-    "Riley ExampleNot closed out, Dec 20Close", "TimecardWeek of Dec 14Sign", "HandbookSign", "Vehicle agreementSign", "Truck checkCheck"]);
+    "Riley ExampleNot closed out, Dec 20Close", "TimecardWeek of Dec 14Sign", "HandbookSign", "Vehicle agreementSign", "Truck checkCheck", "Truck photosTake"]);
+  expect(screen.getByRole("link", { name: "Take truck photos" })).toHaveAttribute("href", "/admin/dispatch?tab=truck&check=photos");
   expect(screen.getByRole("link", { name: "Sign Handbook" })).toHaveAttribute("href", "/admin/timetracking?tab=documents&document=d1&version=v1");
   expect(screen.getByRole("link", { name: "Check truck" })).toHaveAttribute("href", "/admin/dispatch?tab=truck&check=1");
   fireEvent.click(line);

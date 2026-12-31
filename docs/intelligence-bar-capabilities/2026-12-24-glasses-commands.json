@@ -19,7 +19,7 @@
       "server/tests/glasses-pass-db.test.js"
     ],
     "exception": {
-      "review": "Commands from the glasses, page part: source review plus GlassesCommandsCard.test.jsx and GlobalCommandPalette.glasses-answer.test.jsx; the routes in glasses-pass-db.test.js and glasses-commands-db.test.js (own passes only, off by default, full-access admin).",
+      "review": "Commands from the glasses, page part: source review plus GlassesCommandsCard.test.jsx and GlobalCommandPalette.glasses-answer.test.jsx; the routes in glasses-pass-db.test.js and glasses-commands-db.test.js (own passes only, off by default, full-access admin or technician).",
       "reason": "The signed-in owner's own pass for this iPhone: made, renewed or ended. It changes no customer, visit or billing record. A login's own access is not an Intelligence Bar action."
     }
   },
@@ -43,16 +43,16 @@
       "server/tests/glasses-pass-db.test.js"
     ],
     "exception": {
-      "review": "Commands from the glasses, page part: source review plus GlassesCommandsCard.test.jsx and GlobalCommandPalette.glasses-answer.test.jsx; the routes in glasses-pass-db.test.js and glasses-commands-db.test.js (own passes only, off by default, full-access admin).",
+      "review": "Commands from the glasses, page part: source review plus GlassesCommandsCard.test.jsx and GlobalCommandPalette.glasses-answer.test.jsx; the routes in glasses-pass-db.test.js and glasses-commands-db.test.js (own passes only, off by default, full-access admin or technician).",
       "reason": "Lists the owner's own iPhones that hold a pass. A read of his own sign-ins, not business data."
     }
   },
   {
-    "id": "5ddbc81644cfa8630281c2c3",
+    "id": "495d1f1d64e7553f919ae54e",
     "module": "shared admin",
     "ui": {
       "file": "client/src/hooks/useGlassesAnswer.js",
-      "line": 48,
+      "line": 52,
       "handler": "useGlassesAnswer"
     },
     "operation": {
@@ -61,14 +61,14 @@
       "resolution": "literal_or_template"
     },
     "status": "reviewed_unmapped",
-    "reviewedFingerprint": "eQ2pudMJVACBLmJVFNrz8a_Xtk3JqgKxzscDiQ-OffY",
+    "reviewedFingerprint": "MQRDs68Km3q-9o6f2O7bBjzwQg94beNz5P-7yrkWmw4",
     "evidence": [
       "client/src/components/admin/GlobalCommandPalette.glasses-answer.test.jsx",
       "server/tests/glasses-pass-db.test.js"
     ],
     "exception": {
-      "review": "Commands from the glasses, page part: source review plus GlassesCommandsCard.test.jsx and GlobalCommandPalette.glasses-answer.test.jsx; the routes in glasses-pass-db.test.js and glasses-commands-db.test.js (own passes only, off by default, full-access admin).",
-      "reason": "Finds the spoken command a notification is about, so Ask Waves can open the answer it already gave."
+      "review": "Commands from the glasses, page part: source review plus GlassesCommandsCard.test.jsx and GlobalCommandPalette.glasses-answer.test.jsx; the routes in glasses-pass-db.test.js and glasses-commands-db.test.js (own passes only, off by default, full-access admin or technician).",
+      "reason": "Finds the spoken command a notification is about, or the newest one, so Ask Waves can open the answer it already gave."
     }
   },
   {
@@ -91,7 +91,7 @@
       "server/tests/glasses-pass-db.test.js"
     ],
     "exception": {
-      "review": "Commands from the glasses, page part: source review plus GlassesCommandsCard.test.jsx and GlobalCommandPalette.glasses-answer.test.jsx; the routes in glasses-pass-db.test.js and glasses-commands-db.test.js (own passes only, off by default, full-access admin).",
+      "review": "Commands from the glasses, page part: source review plus GlassesCommandsCard.test.jsx and GlobalCommandPalette.glasses-answer.test.jsx; the routes in glasses-pass-db.test.js and glasses-commands-db.test.js (own passes only, off by default, full-access admin or technician).",
       "reason": "Ends the pass of one of the owner's own iPhones. A login's own access is not an Intelligence Bar action."
     }
   }

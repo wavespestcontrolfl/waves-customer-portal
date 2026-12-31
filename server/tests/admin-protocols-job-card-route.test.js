@@ -87,7 +87,7 @@ describe('job-card routes', () => {
     const response = await run('/job-card/readiness', { serviceIds: `${SERVICE_ID},${SERVICE_ID}` });
     expect(response.body).toEqual({ enabled: true, visits: [summary] });
     expect(jobCard.buildJobCard).toHaveBeenCalledTimes(1);
-    expect(jobCard.buildJobCard).toHaveBeenCalledWith(SERVICE_ID, { readinessOnly: true, stockOutlook: mockOutlook });
+    expect(jobCard.buildJobCard).toHaveBeenCalledWith(SERVICE_ID, { readinessOnly: true, stockOutlook: mockOutlook, deps: { once: expect.any(Function) } });
     expect(response.set).toHaveBeenCalledWith('Cache-Control', 'private, no-store');
   });
 
@@ -104,6 +104,21 @@ describe('job-card routes', () => {
     expect(visit).toMatchObject({ ordersReadAt: expect.any(String), stock: [{ ...stock[0], order }] });
     read.mockRejectedValueOnce(new Error('down'));
     expect((await run('/job-card/readiness', { serviceIds: SERVICE_ID })).body.visits[0].stock).toEqual([{ ...stock[0], order: null }]);
+    read.mockRestore();
+  });
+
+  test('the card gives every product its place on the order list, low or not, and still opens when that read fails', async () => {
+    process.env.GATE_JOB_CARD = 'true';
+    const queue = require('../services/inventory-restock-queue');
+    jobCard.buildJobCard.mockResolvedValue({ serviceId: SERVICE_ID, products: [{ id: 'dipel', name: 'DiPel PRO DF', lowStock: false, order: { quantity: 1, unit: 'lb' } }] });
+    const order = { orderSize: { key: 'pack' }, onList: null, request: null, cart: true };
+    const read = jest.spyOn(queue, 'orderStateFor').mockResolvedValueOnce(new Map([['dipel', order]]));
+    db.ownedRow = { id: SERVICE_ID };
+    const query = { serviceId: SERVICE_ID, __tech: true };
+    expect((await run('/job-card/:serviceId', query)).body.products[0].order).toEqual({ quantity: 1, unit: 'lb', cart: { productId: 'dipel', name: 'DiPel PRO DF', ordersReadAt: expect.any(String), order } });
+    expect(read).toHaveBeenCalledWith(['dipel'], { isAdmin: false, actorId: 'tech-1' });
+    read.mockRejectedValueOnce(new Error('down'));
+    expect((await run('/job-card/:serviceId', query)).body).toMatchObject({ serviceId: SERVICE_ID, products: [{ id: 'dipel', order: { quantity: 1, unit: 'lb' } }] });
     read.mockRestore();
   });
 
@@ -247,6 +262,8 @@ describe('job-card routes', () => {
     expect((await run('/job-card/mix', { serviceId: SERVICE_ID, productId: 'x', gallons: '1' })).statusCode).toBe(400);
     // The visit's rig decides the carrier: no serviceId, no mix.
     expect((await run('/job-card/mix', { productId: SERVICE_ID, gallons: '1' })).statusCode).toBe(400);
+    // The FlowZone's 4 gal is a button on pest and tree & shrub stops.
+    expect((await run('/job-card/mix', { serviceId: SERVICE_ID, productId: SERVICE_ID, gallons: '4' })).statusCode).toBe(200);
     const ok = await run('/job-card/mix', { serviceId: SERVICE_ID, productId: SERVICE_ID, gallons: '1' });
     expect(ok.body).toEqual({ enabled: true, amount: 0.75, unit: 'oz' });
     expect(jobCard.mixForProduct).toHaveBeenCalledWith(SERVICE_ID, 1, { serviceId: SERVICE_ID, includePricing: true, selectedConditionalProductIds: [] });

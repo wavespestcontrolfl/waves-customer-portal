@@ -40,6 +40,16 @@ describe('KB AI audit', () => {
     expect(buildAuditPrompt(manualEntry, NOW)).not.toContain('generated from');
   });
 
+  test('an entry with a stored source quote shows it to the reviewer', () => {
+    const quote = 'Water lightly once or twice daily for a week or two after planting.';
+    [{ quote }, JSON.stringify({ quote })].forEach((metadata) => {
+      expect(buildAuditPrompt({ ...manualEntry, metadata }, NOW)).toContain(quote);
+    });
+    [undefined, null, '{}', 'not json', { quote: '' }].forEach((metadata) => {
+      expect(buildAuditPrompt({ ...manualEntry, metadata }, NOW)).not.toContain('SOURCE QUOTE');
+    });
+  });
+
   test('generated entries route to their source screen', () => {
     expect(auditSourceFor(productEntry)).toMatchObject({ fixIn: 'products_catalog', link: '/admin/inventory?tab=products' });
     expect(auditSourceFor({ source: 'auto-sync', slug: 'cogs-pre-slab-termidor' })).toMatchObject({ fixIn: 'service_product_usage', link: '/admin/inventory?tab=protocols' });

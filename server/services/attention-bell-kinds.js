@@ -22,8 +22,14 @@ const { callButtons } = require('./alert-call-button');
 const { CHECK_KINDS } = require('./attention-bell-checks');
 const { DISPATCH_ALERT_KINDS } = require('./dispatch-alert-bell-kinds');
 const { DUPLICATE_KINDS } = require('./duplicate-bell-kinds');
+const { TRUCK_KINDS, loadLowTrucks } = require('./truck-bell-kinds');
+const { STUCK_MESSAGE_KINDS } = require('./stuck-message-bell-kinds');
+const { PAYER_UNCONFIRMED_KIND } = require('./booking-payer');
+const { PAYER_NOT_TOLD_KIND } = require('./payer-visit-notice');
 const { FAILING_CODE_KIND } = require('./gate-code-results');
+const { SITEONE_READY_KIND } = require('./procurement/siteone-ready');
 const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
+const { quoteCustomerLeftSql } = require('./customer-stages');
 const { etDateString, addETDays, dateOnlyString } = require('../utils/datetime-et');
 
 const OVERDUE_DAYS = 30;
@@ -99,10 +105,10 @@ function declinedDone(row) {
 
 const estimatesSettledBy = (reasonOf) => async (conn, ids) => {
   const rows = await conn('estimates').whereRaw('id::text = ANY(?::text[])', [ids])
-    .select('id', 'status', 'sent_at', 'accepted_at', 'archived_at', 'expires_at');
+    .select('id', 'status', 'sent_at', 'accepted_at', 'archived_at', 'expires_at', conn.raw(`${quoteCustomerLeftSql('estimates')} AS customer_left`));
   const byId = new Map(rows.map((row) => [String(row.id), row]));
   const now = new Date();
-  return new Map(ids.map((id) => [id, reasonOf(byId.get(id), now)]).filter(([, reason]) => reason));
+  return new Map(ids.map((id) => [id, reasonOf(byId.get(id), now) || (byId.get(id).customer_left ? 'The customer left' : null)]).filter(([, reason]) => reason));
 };
 
 /* The records each kind is true for now. */
@@ -113,6 +119,7 @@ async function loadExpiring() {
     .whereNull('e.archived_at').whereNull('e.accepted_at').whereIn('e.status', ['sent', 'viewed'])
     .where('e.expires_at', '>', now)
     .whereRaw("(e.expires_at AT TIME ZONE 'America/New_York')::date <= ?::date", [etDateString(addETDays(now, 1))])
+    .whereRaw(`NOT ${quoteCustomerLeftSql('e')}`)
     // A self-serve quote nobody delivered carries a no-follow-up contract (dashboard-alerts.js, C4).
     .where(require('./self-serve-estimates').whereNotUndeliveredSelfServe('e'))
     .select('e.id', 'e.customer_id', 'e.customer_name', 'e.customer_phone', 'e.monthly_total', 'e.onetime_total', 'e.expires_at', 'e.viewed_at', 'c.first_name', 'c.last_name');
@@ -210,14 +217,22 @@ async function loadUnsentInvoices() {
   }));
 }
 
+// One stop, one alert (owner 2026-12-27): the visits of one customer, day and address share one id, the lowest of
+// them all, open or not, so finishing one of them neither closes the alert nor rings a new one.
+const STOP_ID = `(SELECT MIN(s.id::text) FROM scheduled_services s WHERE s.customer_id = ss.customer_id AND s.scheduled_date = ss.scheduled_date
+  AND s.property_id IS NOT DISTINCT FROM ss.property_id
+  AND lower(concat_ws('|', s.service_address_line1, NULLIF(s.service_address_line2, ''), s.service_address_zip)) = lower(concat_ws('|', ss.service_address_line1, NULLIF(ss.service_address_line2, ''), ss.service_address_zip)))`;
+
 async function loadOverdueVisits() {
   const { applyStaleVisitEligibility } = require('./stale-visit-sweep');
   const rows = await applyStaleVisitEligibility(db('scheduled_services as ss'), etDateString(), 'ss')
-    .join('customers as c', 'c.id', 'ss.customer_id')
-    .select('ss.id', 'ss.customer_id', 'ss.service_type', 'c.first_name', 'c.last_name', db.raw("to_char(ss.scheduled_date, 'YYYY-MM-DD') as day"));
-  return rows.filter((row) => !isTest(nameOf(row))).map((row) => item({
-    id: row.id, area: 'Schedule', name: nameOf(row) || 'A customer', templates: [(who) => `${possessive(who)} visit is overdue`],
-    why: row.service_type || 'It is still open.', dueDate: row.day,
+    .join('customers as c', 'c.id', 'ss.customer_id').orderBy('ss.id')
+    .select('ss.id', 'ss.customer_id', 'ss.service_type', 'c.first_name', 'c.last_name', db.raw("to_char(ss.scheduled_date, 'YYYY-MM-DD') as day"), db.raw(`${STOP_ID} as stop_id`));
+  const stops = new Map();
+  for (const row of rows.filter((r) => !isTest(nameOf(r)))) stops.set(row.stop_id, [...(stops.get(row.stop_id) || []), row]);
+  return [...stops].map(([stopId, [row, ...more]]) => item({
+    id: stopId, area: 'Schedule', name: nameOf(row) || 'A customer', templates: [(who) => `${possessive(who)} visit is overdue`],
+    why: more.length ? 'More than one service was open at this stop.' : row.service_type || 'It is still open.', dueDate: row.day,
     link: `/admin/schedule?date=${row.day}&appointment=${row.id}`, subject: { type: 'visit', id: String(row.id) },
     doneWhen: 'visit_closed_or_moved', customerId: row.customer_id, refs: { scheduledServiceId: String(row.id) },
   }));
@@ -228,23 +243,25 @@ const productItem = (row, { templates, why, link, doneWhen }) => item({
   subject: { type: 'check', id: `product:${row.id}` }, refs: { productId: String(row.id) },
 });
 
-// At or under its own low mark, or short for the booked visits in the forecast that still holds against today's count.
+// In use and at or under its own low mark, or short for the booked visits in the forecast that still holds against today's count.
 async function loadLowStock() {
   const forecast = await db('admin_alerts').where({ dedupe_key: 'waveguard_inventory_forecast', status: 'open' }).first('metadata');
   const needed = new Map((forecast?.metadata?.shortProducts || []).map((row) => [String(row.productId), row]));
   const rows = await db('products_catalog').whereNotNull('inventory_on_hand')
-    .where((q) => q.whereRaw('inventory_on_hand <= low_stock_threshold').orWhereRaw('id::text = ANY(?::text[])', [[...needed.keys()]]))
+    .where((q) => q.whereRaw('active IS NOT FALSE AND inventory_on_hand <= low_stock_threshold').orWhereRaw('id::text = ANY(?::text[])', [[...needed.keys()]]))
     .select('id', 'name', 'inventory_on_hand', 'inventory_unit', 'low_stock_threshold');
   const stillLow = (row) => {
     if (row.low_stock_threshold != null && Number(row.inventory_on_hand) <= Number(row.low_stock_threshold)) return true;
     const need = needed.get(String(row.id));
     return Boolean(need) && (need.inventoryUnit !== row.inventory_unit || Number(row.inventory_on_hand) < Number(need.committedDemand));
   };
-  return rows.filter(stillLow).map((row) => productItem(row, {
+  const low = rows.filter(stillLow);
+  const company = low.map((row) => productItem(row, {
     templates: [(name) => `${name} is running low`],
     why: `${Number(row.inventory_on_hand)} ${String(row.inventory_unit || '').replace(/_/g, ' ')} left`.replace(/\s+/g, ' '),
     link: '/admin/inventory?tab=forecast', doneWhen: 'restocked',
   }));
+  return [...company, ...await loadLowTrucks(new Set(low.map(({ id }) => id)))];
 }
 
 async function loadUnitMissing() {
@@ -286,11 +303,48 @@ async function loadExpiringCards() {
   }));
 }
 
+// A saved card was not charged because the bill's promo code could not be applied (promo-charge-bell.js rings it).
+const PROMO_CHARGE_BLOCKED_PREFIX = 'promo-charge-blocked:';
+const promoChargeBlockedItem = (row) => item({
+  id: row.id, area: 'Billing', name: nameOf(row) || 'A customer',
+  templates: [(who) => `${possessive(who)} card was not charged`, (who) => `${who}: card not charged`],
+  why: `The promo code on ${row.invoice_number} did not apply, so charge it again or switch the code off in Discounts.`,
+  link: `/admin/invoices?invoice=${row.id}`, subject: { type: 'invoice', id: String(row.id) },
+  doneWhen: 'promo_code_settled', refs: { invoiceId: String(row.id) },
+});
+
+// Done once no code waits on the bill (applied, or cancelled as dead) or the bill itself is paid or closed.
+async function promoChargesUnblocked(conn, ids) {
+  const { isInvoiceCollectibleStatus } = require('./invoice-helpers');
+  const waiting = await conn('invoice_promo_codes as p').join('invoices as i', 'i.id', 'p.invoice_id')
+    .whereIn('i.id', ids).where('p.status', 'entered').whereNull('i.archived_at').select('i.id', 'i.status');
+  const blocked = new Set(waiting.filter((row) => isInvoiceCollectibleStatus(row.status)).map((row) => String(row.id)));
+  return new Map(ids.filter((id) => !blocked.has(id)).map((id) => [id, 'Promo code was settled, or the invoice was paid or closed']));
+}
+
 // An expired card still on Auto Pay is not done: it left the list above only because its month ended.
 async function cardsDone(_conn, ids) {
   const { query } = await require('./dashboard-alerts').expiringCardsQuery(CARD_DAYS, { expiredToo: true });
   const waiting = new Set((await query.whereIn('payment_methods.id', ids).select('payment_methods.id')).map((row) => String(row.id)));
   return new Map(ids.filter((id) => !waiting.has(id)).map((id) => [id, 'Card was updated or is no longer used']));
+}
+
+// The bank withdrew its approval, which turned Auto Pay off (stripe-webhook.js handleMandateUpdated), and it is still off.
+// Judged by the newest on/off record, so a customer whom staff or their own choice turned off later is not listed.
+async function loadEndedBankApprovals() {
+  const lastSwitch = db('autopay_log').distinctOn('customer_id').select('customer_id', 'event_type', 'details')
+    .whereIn('event_type', ['autopay_enabled', 'autopay_disabled'])
+    .orderBy([{ column: 'customer_id' }, { column: 'created_at', order: 'desc' }]).as('s');
+  const rows = await db(lastSwitch).join('customers as c', 'c.id', 's.customer_id')
+    .where({ 's.event_type': 'autopay_disabled', 'c.active': true, 'c.autopay_enabled': false }).whereNull('c.deleted_at')
+    .whereRaw("s.details->>'source' = 'ach_mandate_revoked'")
+    .select('c.id', 'c.first_name', 'c.last_name');
+  return rows.filter((row) => !isTest(nameOf(row))).map((row) => item({
+    id: row.id, area: 'Billing', name: nameOf(row) || 'A customer', templates: [(who) => `${possessive(who)} Auto Pay stopped`],
+    why: 'Their bank approval ended, so Auto Pay stays off until they add a way to pay.',
+    link: `/admin/customers?customerId=${row.id}`, subject: { type: 'customer', id: String(row.id) },
+    doneWhen: 'autopay_back_on', customerId: row.id,
+  }));
 }
 
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
@@ -309,8 +363,9 @@ const KINDS = [
     group: { area: 'Billing', action: (n) => `${plural(n, 'older invoice is', 'older invoices are')} overdue`, link: '/admin/invoices' } },
   { prefix: 'invoice-unsent:', category: 'billing', load: loadUnsentInvoices, backlog: true, done: 'Invoice was sent, scheduled again or closed',
     group: { area: 'Billing', action: (n) => `${plural(n, 'more invoice', 'more invoices')} did not send`, link: '/admin/invoices' } },
-  // The nightly stale-visit sweep counts the older ones.
-  { prefix: 'visit-overdue:', category: 'schedule', load: loadOverdueVisits, backlog: true, done: 'Visit was closed or moved' },
+  { prefix: PROMO_CHARGE_BLOCKED_PREFIX, category: 'billing', raises: false, settled: promoChargesUnblocked },
+  { prefix: 'visit-overdue:', category: 'schedule', load: loadOverdueVisits, backlog: true, done: 'Visit was closed or moved, or its stop has another alert',
+    group: { area: 'Schedule', action: (n) => `${plural(n, 'more visit is', 'more visits are')} overdue`, link: '/admin/dispatch?tab=schedule&view=follow-ups' } },
   { prefix: 'stock-low:', category: 'inventory', load: loadLowStock, backlog: true, done: 'Back in stock',
     group: { area: 'Inventory', action: (n) => `${plural(n, 'more product is', 'more products are')} running low`, link: '/admin/inventory?tab=forecast' } },
   { prefix: 'stock-unit:', category: 'inventory', load: loadUnitMissing, backlog: true, done: 'Unit was set',
@@ -319,13 +374,20 @@ const KINDS = [
     group: { area: 'Customers', action: (n) => `${plural(n, 'more customer', 'more customers')} may cancel`, link: '/admin/customers?healthRisk=at_risk' } },
   { prefix: 'card-expiring:', category: 'billing', load: loadExpiringCards, backlog: true, settled: cardsDone,
     group: { area: 'Billing', action: (n) => `${plural(n, 'more card is', 'more cards are')} expiring`, link: '/admin/customers' } },
+  // Rare, and each one is money not being collected: always by name, so no backlog.
+  { prefix: 'bank-approval-ended:', category: 'billing', load: loadEndedBankApprovals, done: 'Auto Pay was switched on or off since, or they are no longer a customer' },
   FAILING_CODE_KIND,
+  SITEONE_READY_KIND,
+  PAYER_UNCONFIRMED_KIND,
+  PAYER_NOT_TOLD_KIND,
   ...DISPATCH_ALERT_KINDS,
   ...DUPLICATE_KINDS,
+  ...TRUCK_KINDS,
+  ...STUCK_MESSAGE_KINDS,
   ...CHECK_KINDS,
 ];
 
 // These also close once a person called, texted or emailed the customer back (admin-alert-relevance.js).
 const CONTACT_CLOSES = [['estimate-viewed:', 'estimate'], ['estimate-declined:', 'estimate'], ['estimate-expiring:', 'estimate'], ['may-cancel:', 'customer']];
 
-module.exports = { KINDS, CONTACT_CLOSES, WORK_THE_LIST, estimateItem, item };
+module.exports = { KINDS, CONTACT_CLOSES, WORK_THE_LIST, PROMO_CHARGE_BLOCKED_PREFIX, promoChargeBlockedItem, estimateItem, item };

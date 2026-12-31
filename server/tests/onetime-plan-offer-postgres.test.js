@@ -42,6 +42,7 @@ const savedReviewGate = process.env.GATE_REVIEW_SEQUENCES;
 process.env.GATE_REVIEW_SEQUENCES = 'true';
 
 const crypto = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { formatDateOnly } = require('../utils/date-only');
 
@@ -119,7 +120,7 @@ postgres('one-time job to plan offer, shadow step (live Postgres)', () => {
     const tag = hex(4);
     const [row] = await trx('customers').insert({
       first_name: 'Jordan', last_name: 'Example', email: `jordan.${tag}@example.test`,
-      phone: `+1941${String(parseInt(tag, 16) % 10000000).padStart(7, '0')}`,
+      phone: testPhone(),
       address_line1: `${(parseInt(tag, 16) % 9000) + 100} Example Test Ln`, city: 'Parrish', state: 'FL', zip: '34219',
       active: true, pipeline_stage: 'won', ...overrides,
     }).returning('*');
@@ -259,6 +260,39 @@ postgres('one-time job to plan offer, shadow step (live Postgres)', () => {
     expect(summary.failed).toBe(0);
     const everyJob = [...Object.values(due), ...Object.values(notDue)].map((seeded) => seeded.job);
     expect(await sampledJobIds(everyJob)).toEqual(Object.values(due).map((seeded) => seeded.job.id).sort());
+  });
+
+  // Owner 2026-12-29: the accepted estimate says an assessment sold, not a mark on the assessment.
+  test('an assessment whose customer accepted an estimate on or after its day is not a due job', async () => {
+    const savedExpanded = process.env.GATE_ONETIME_PLAN_EXPANDED_SERVICES;
+    process.env.GATE_ONETIME_PLAN_EXPANDED_SERVICES = 'true';
+    try {
+      const assessment = { service_key_snapshot: 'lawn_inspection', service_type: 'Waves Assessment', invoice: null, record: { structured_notes: { visitOutcome: 'completed' } } };
+      const seedEstimate = (customer, overrides = {}) => trx('estimates').insert({
+        customer_id: customer.id, token: hex(16), status: 'accepted', accepted_at: NOW, onetime_total: 225, estimate_data: '{}', ...overrides,
+      });
+      const noEstimate = await seedJob(assessment);
+      const accepted = await seedJob(assessment);
+      await seedEstimate(accepted.customer);
+      const viaLead = await seedJob(assessment);
+      const [lead] = await trx('leads').insert({ first_name: 'Jordan', customer_id: viaLead.customer.id }).returning('id');
+      await seedEstimate({ id: null }, { estimate_data: JSON.stringify({ lead_id: lead.id }) });
+      const older = await seedJob(assessment);
+      await seedEstimate(older.customer, { accepted_at: addETDays(NOW, -30) });
+      const declined = await seedJob(assessment);
+      await seedEstimate(declined.customer, { status: 'declined', accepted_at: null });
+      // Only an assessment is judged this way: another job keeps its own rules.
+      const wasp = await seedJob({ service_key_snapshot: 'bee_wasp_removal', service_type: 'Wasp Removal' });
+      await seedEstimate(wasp.customer);
+
+      const due = await Offer._test.dueJobsPage(trx, day(0), null);
+      const seeded = { noEstimate, accepted, viaLead, older, declined, wasp };
+      const dueNames = Object.keys(seeded).filter((name) => due.some((row) => row.id === seeded[name].job.id));
+      expect(dueNames).toEqual(['noEstimate', 'older', 'declined', 'wasp']);
+    } finally {
+      if (savedExpanded === undefined) delete process.env.GATE_ONETIME_PLAN_EXPANDED_SERVICES;
+      else process.env.GATE_ONETIME_PLAN_EXPANDED_SERVICES = savedExpanded;
+    }
   });
 
   // The visit row says 'completed' also when the visit was closed without the service, so the visit's service

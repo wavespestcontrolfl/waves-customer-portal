@@ -247,7 +247,6 @@ function applyStrictNullableNumbers(row, body, fields) {
 }
 
 function buildSettingsRow(latest, body, todayStr, now = new Date()) {
-  const { countEnteredOverhead } = require('../services/ebitda-bridge');
   // Carry EVERY prior value forward (minus row identity/bookkeeping), then
   // overlay only the fields this request explicitly sent.
   const carried = { ...(latest || {}) };
@@ -265,7 +264,7 @@ function buildSettingsRow(latest, body, todayStr, now = new Date()) {
   // Clearing all six overhead fields clears overhead_entered_at too.
   const overhead = applyStrictNullableNumbers(row, body, OVH_FIELDS);
   if (overhead.error) return { error: overhead.error };
-  if (overhead.touched) row.overhead_entered_at = countEnteredOverhead(row) > 0 ? now : null;
+  if (overhead.touched) row.overhead_entered_at = Object.values(OVH_FIELDS).some(({ col }) => row[col] != null) ? now : null;
   const ownerTime = applyStrictNullableNumbers(row, body, OWNER_OFFICE_FIELDS);
   if (ownerTime.error) return { error: ownerTime.error };
 
@@ -311,6 +310,16 @@ router.put('/settings', async (req, res, next) => {
       user_agent: req.get?.('user-agent') || null,
     });
     res.json({ success: true, settings });
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/revenue/costs?month=YYYY-MM: a month's costs from the books, line by line (services/book-costs.js).
+router.get('/costs', async (req, res, next) => {
+  try {
+    const { monthRange, getBookCosts } = require('../services/book-costs');
+    const range = monthRange(req.query.month);
+    if (!range) return res.status(400).json({ error: 'Pick one of the last 12 months' });
+    res.json(await getBookCosts(db, range));
   } catch (err) { next(err); }
 });
 

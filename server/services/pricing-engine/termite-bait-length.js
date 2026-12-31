@@ -63,6 +63,9 @@ function photoReason({ wallsFt, aroundCageFt, photoFt }, stationsFor) {
   return counts.some((count) => Math.abs(photo - count) <= 1) ? null : REASONS.PHOTO;
 }
 
+/** Does the roof outline give the walls' own station count, one either way? */
+const roofConfirmsWalls = (walls, stationsFor) => photoReason(walls, stationsFor) === null;
+
 // A whole home's walls never count stations for a unit, an attached home or a business.
 const isDetachedHome = (property) => property.isCommercial !== true && property.unitScoped !== true
   && !NOT_A_DETACHED_HOME.test(String(property.propertyType || ''));
@@ -93,7 +96,8 @@ function resolveCountyBaitLength({ property = {}, knobs = null, formulaFt = null
   return {
     source: COUNTY_WALLS_SOURCE,
     feet: length,
-    reviewReasons: [
+    // Settled at the lookup, where the roof outline agreed (Sarasota, owner 2026-12-28): nothing is left for the office.
+    reviewReasons: stamp.roofConfirmed === true ? [] : [
       photoReason({ ...stamp, wallsFt }, stationsFor),
       // Only one of the two has a cage: the office settles which way around the stations go.
       Boolean(cageFt) !== (stamp.cageSeen === true) ? REASONS.CAGE : null,
@@ -102,4 +106,4 @@ function resolveCountyBaitLength({ property = {}, knobs = null, formulaFt = null
   };
 }
 
-module.exports = { vouchForBaitWalls, resolveCountyBaitLength, keptBaitLength, isCountyBaitReview, COUNTY_WALLS_SOURCE, REASONS };
+module.exports = { vouchForBaitWalls, roofConfirmsWalls, resolveCountyBaitLength, keptBaitLength, isCountyBaitReview, COUNTY_WALLS_SOURCE, REASONS };

@@ -64,7 +64,7 @@ export function seriesMoveSummary(preview) {
   const later = Math.max((Number(preview.movableCount) || 1) - 1, 0);
   const through = formatDateShort(preview.lastAffectedDate);
   let line = later === 0
-    ? 'Moves this visit — it is the last one in the recurring plan.'
+    ? 'Moves this visit. It is the last one in the recurring plan.'
     : `Moves this visit and ${later} later visit${later === 1 ? '' : 's'} in the recurring plan`
       + (through ? ` (through ${through})` : '')
       + '.';

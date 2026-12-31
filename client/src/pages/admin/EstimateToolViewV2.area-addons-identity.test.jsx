@@ -41,11 +41,11 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear(); });
 
-const box = (name) => screen.getByRole("checkbox", { name });
+const box = (name) => screen.getByRole("switch", { name });
 const renderNew = () => render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
 async function openGroup() {
   const group = await screen.findByTestId("area-addons-group");
-  if (within(group).queryAllByRole("checkbox").length === 0) fireEvent.click(within(group).getByRole("button", { name: "Show" }));
+  if (within(group).queryAllByRole("switch").length === 0) fireEvent.click(within(group).getByRole("button", { name: "Show" }));
   return group;
 }
 async function lookUp() {

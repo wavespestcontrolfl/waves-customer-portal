@@ -24,13 +24,13 @@ describe('PR 1 audit closeout truth, trap count-out & explicit routing', () => {
   describe('explicit per-key closeout requirements table', () => {
     const CASES = [
       // EPA rodenticide stations MUST log pesticide applications + allow noPesticideApplied on monitoring-only stops
-      { key: 'rodent_bait_quarterly', cat: 'rodent', name: 'Quarterly Rodent Bait Station Service', appLog: true, notice: true, photos: 2, noPest: true },
-      { key: 'rodent_bait_setup', cat: 'rodent', name: 'Rodent Bait Station Setup Fee Service', appLog: true, notice: true, photos: 2, noPest: true },
+      { key: 'rodent_bait_quarterly', cat: 'rodent', name: 'Quarterly Rodent Bait Station Service', appLog: true, notice: true, photos: 0, noPest: true },
+      { key: 'rodent_bait_setup', cat: 'rodent', name: 'Rodent Bait Station Setup Fee Service', appLog: true, notice: true, photos: 0, noPest: true },
       // Rodent non-chemical & billing keys MUST NOT require pesticide logs
-      { key: 'rodent_general_one_time', cat: 'rodent', name: 'Rodent Pest Control Service', appLog: false, notice: false, photos: 2, noPest: false },
-      { key: 'rodent_guarantee', cat: 'rodent', name: 'Rodent Guarantee Service', appLog: false, notice: false, photos: 2, noPest: false },
-      { key: 'rodent_trapping', cat: 'rodent', name: 'Rodent Trapping Service', appLog: false, notice: false, photos: 2, noPest: false },
-      { key: 'rodent_exclusion_only', cat: 'rodent', name: 'Rodent Exclusion Service', appLog: false, notice: false, photos: 2, noPest: false },
+      { key: 'rodent_general_one_time', cat: 'rodent', name: 'Rodent Pest Control Service', appLog: false, notice: false, photos: 0, noPest: false },
+      { key: 'rodent_guarantee', cat: 'rodent', name: 'Rodent Guarantee Service', appLog: false, notice: false, photos: 0, noPest: false },
+      { key: 'rodent_trapping', cat: 'rodent', name: 'Rodent Trapping Service', appLog: false, notice: false, photos: 0, noPest: false },
+      { key: 'rodent_exclusion_only', cat: 'rodent', name: 'Rodent Exclusion Service', appLog: false, notice: false, photos: 0, noPest: false },
       // Mechanical zero-chemical lawn services MUST NOT require pesticide logs
       { key: 'plugging', cat: 'lawn_care', name: 'Lawn Plugging Service', appLog: false, notice: false, photos: 0, noPest: false },
       // Tick control applies EPA pesticides when unparked
@@ -58,6 +58,8 @@ describe('PR 1 audit closeout truth, trap count-out & explicit routing', () => {
     test('EXPLICIT_KEY_APPLICATION_LOG covers every audited override key', () => {
       expect(Object.keys(EXPLICIT_KEY_APPLICATION_LOG).sort()).toEqual([
         'plugging',
+        'powderpost_beetle',
+        'powderpost_beetle_furniture',
         'rodent_bait_quarterly',
         'rodent_bait_setup',
         'rodent_general_one_time',
@@ -451,7 +453,7 @@ describe('PR 1 audit closeout truth, trap count-out & explicit routing', () => {
 
       expect(bait.requires_application_log).toBe(true);
       expect(bait.requires_customer_notice).toBe(true);
-      expect(bait.required_photo_count).toBe(2);
+      expect(bait.required_photo_count).toBe(0);
       expect(bait.closeout_requirements_source).toBe('audit_closeout_truth_v1');
 
       expect(dethatch.requires_application_log).toBe(false);

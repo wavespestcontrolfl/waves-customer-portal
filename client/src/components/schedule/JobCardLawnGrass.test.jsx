@@ -11,7 +11,7 @@ const OFFICE = { profile: null, irrigation_home_changed_at: "2026-11-02T15:00:00
 const TECH = { ...OFFICE, lawnSqftReadOnly: true };
 const MISSING = { state: "missing", title: "No lawn size on file", covers: [], grassType: "st_augustine", grassLabel: "St. Augustine", lawnSqft: null };
 const SAVED = { state: "saved", title: null, covers: [], grassType: "zoysia", grassLabel: "Zoysia", lawnSqft: 4200 };
-const BAHIA = { state: "no_program", title: "No lawn program for Bahia", covers: [], grassType: "bahia", grassLabel: "Bahia", lawnSqft: 4200 };
+const BAHIA = { state: "saved", title: null, covers: [], grassType: "bahia", grassLabel: "Bahia", lawnSqft: 4200 };
 
 function setup(lawnGrass, { turf = OFFICE, request = vi.fn(async (url, { body }) => ({ profile: JSON.parse(body) })) } = {}) {
   const onSaved = vi.fn();
@@ -82,10 +82,9 @@ describe("job card grass type and lawn size", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("Bahia says why the plan is empty, and Change is the way out", async () => {
+  it("Bahia reads like any saved grass, with nothing about a program, and can be changed", async () => {
     const { sent } = setup(BAHIA);
-    expect(screen.getByText("No lawn program for Bahia")).toBeInTheDocument();
-    expect(screen.getByText("Enter the actual work.")).toBeInTheDocument();
+    expect(screen.queryByText(/program|actual work/i)).not.toBeInTheDocument();
     tap("Change");
     tap("Bermuda");
     tap("Save");

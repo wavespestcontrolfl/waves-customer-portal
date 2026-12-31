@@ -1,0 +1,22 @@
+[
+ {
+  "id": "d0fafac3f2e3a04fb879b6ab",
+  "module": "BidContractsPage.jsx",
+  "ui": {
+   "file": "client/src/pages/admin/BidContractsPage.jsx",
+   "line": 20,
+   "handler": "contractsApi"
+  },
+  "operation": {
+   "method": "GET",
+   "endpoint": "/admin/bid-contracts:param",
+   "resolution": "literal_or_template"
+  },
+  "status": "reviewed_unmapped",
+  "reviewedFingerprint": "mep9YOy0YtO_piAx0Sf0pfe8cXSJGV6OcmXpgR4GIv0",
+  "exception": {
+   "review": "client/src/pages/admin/BidContractsPage.test.jsx; server/tests/bid-contracts.db.test.js; docs/design/decisions/2026-12-30-bids-contracts.md",
+   "reason": "Admin-only list of contracts other companies hold: one helper reads it, saves a contract, records a renewal and sends the email the office reviewed from the shared mailbox. No Intelligence Bar capability is claimed for it."
+  }
+ }
+]

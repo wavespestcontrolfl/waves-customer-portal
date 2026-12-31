@@ -1,5 +1,7 @@
 # Inactive email period-relation candidates
 
+**Removed 2026-11-29 (#8915).** The module and its test are gone. The commands below no longer run.
+
 `recognizeEmailReplyPeriodRelations(text = '')` calls
 `recognizeEmailReplyPricingContext` exactly once and adds a `periodRelations`
 array to each clause. It has no runtime caller and does not authorize a

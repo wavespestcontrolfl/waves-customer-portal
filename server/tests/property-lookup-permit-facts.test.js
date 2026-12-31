@@ -5,7 +5,8 @@
  * has no county record at all) carries its own building permit's plan
  * figures in construction_permit_records (collected by R2-A). Pins: the
  * fresh path stamps _permitBuildingFacts on the record, the enriched profile
- * exposes it ONLY beside an empty homeSqFt and only while the gate is live,
+ * exposes it beside an empty homeSqFt (or in place of a web size, for staff
+ * lookups) and only while the gate is live,
  * the sq ft verify flag names the permit, a permit story count fills an empty
  * record count, and a built record (roll posted) hides it again.
  */
@@ -301,6 +302,112 @@ describe('performPropertyLookup — permit building facts for a new home the rol
     expect(result.enriched.permitBuildingFacts).toBeNull();
     expect(result.enriched.stories).toBe(1);
     expect(result.enriched.storiesSource).not.toBe('permit');
+  });
+});
+
+describe('a web size on a new home the county has no size for (owner 2026-12-30)', () => {
+  const OPTED_IN = { refresh: true, livePermitLookup: true };
+  const webSize = (sourceType, squareFootage = 3000, extra = {}) => () => vacantTrioRecord({
+    squareFootage,
+    yearBuilt: 2025,
+    _fieldEvidence: {
+      squareFootage: { value: squareFootage, sourceType, sourceLabel: 'Web', winningSource: 'https://web.example/home', fieldVerify: false, evidence: [] },
+    },
+    ...extra,
+  });
+  const sizeFlags = (result) => result.enriched.fieldVerifyFlags.filter((f) => ['homeSqFt', 'squareFootage'].includes(f.field));
+
+  it('uses the permit size over a listing, on the profile and on the record, and says they disagree', async () => {
+    trioRecord.current = webSize('listing');
+    const result = await performPropertyLookup(ADDRESS, OPTED_IN);
+    expect(result.enriched.homeSqFt).toBe(2314);
+    expect(result.propertyRecord.squareFootage).toBe(2314);
+    expect(result.rentcast.squareFootage).toBe(2314);
+    expect(result.propertyRecord._fieldEvidence.squareFootage).toMatchObject({ sourceType: 'permit', winningSource: null, fieldVerify: true });
+    expect(result.enriched.homeSizeChoice).toEqual({ basis: 'permit', webSqft: 3000, disagrees: true });
+    expect(result.enriched.permitBuildingFacts).toMatchObject({ conditionedSqft: 2314 });
+    expect(sizeFlags(result)).toHaveLength(1);
+    expect(sizeFlags(result)[0].reason).toContain('The web says 3,000 sq ft, so the two disagree');
+  });
+
+  it('divides the permit size by the permit story count for the ground floor', async () => {
+    trioRecord.current = webSize('listing');
+    const { enriched } = await performPropertyLookup(ADDRESS, OPTED_IN);
+    expect(enriched.stories).toBe(2);
+    expect(enriched).toMatchObject({ footprint: 1157, estimatedSlabSqFt: 1157, estimatedAtticSqFt: 1157 });
+  });
+
+  it('does not call two close sizes a disagreement', async () => {
+    trioRecord.current = webSize('listing', 2300);
+    const result = await performPropertyLookup(ADDRESS, OPTED_IN);
+    expect(result.enriched.homeSqFt).toBe(2314);
+    expect(sizeFlags(result)[0].reason).not.toContain('disagree');
+  });
+
+  it('gives the estimator the permit size as the permit plan', async () => {
+    const { resolvePropertyFacts, SQFT_SOURCES } = require('../services/estimator-engine/source-arbitration');
+    trioRecord.current = webSize('listing');
+    const result = await performPropertyLookup(ADDRESS, OPTED_IN);
+    const facts = resolvePropertyFacts({ propertyRecord: result.propertyRecord, isCommercial: false, permitFacts: result.enriched.permitBuildingFacts });
+    expect(facts.home).toMatchObject({ value: 2314, source: SQFT_SOURCES.PERMIT_PLAN });
+  });
+
+  it('keeps a real listing when there is no permit, marked to confirm', async () => {
+    permitFacts.current = null;
+    trioRecord.current = webSize('listing');
+    const result = await performPropertyLookup(ADDRESS, OPTED_IN);
+    expect(result.enriched.homeSqFt).toBe(3000);
+    expect(sizeFlags(result)).toEqual([expect.objectContaining({ field: 'homeSqFt', priority: 'HIGH', reason: expect.stringContaining('3,000 sq ft is from an online listing') })]);
+  });
+
+  it('leaves the size empty for a page that is not a listing, and says to ask the customer', async () => {
+    permitFacts.current = null;
+    trioRecord.current = webSize('unknown');
+    const result = await performPropertyLookup(ADDRESS, OPTED_IN);
+    expect(result.enriched.homeSqFt).toBe(0);
+    expect(result.propertyRecord.squareFootage).toBeNull();
+    expect(result.propertyRecord._fieldEvidence.squareFootage).toBeUndefined();
+    expect(sizeFlags(result)[0].reason).toContain('Ask the customer for the size on their builder\'s floor plan');
+  });
+
+  it.each(['county', 'cadastral', 'verified'])('never replaces a %s size', async (sourceType) => {
+    trioRecord.current = webSize(sourceType);
+    const result = await performPropertyLookup(ADDRESS, OPTED_IN);
+    expect(result.enriched.homeSqFt).toBe(3000);
+    expect(result.enriched.homeSizeChoice).toBeUndefined();
+    expect(result.enriched.permitBuildingFacts).toBeNull();
+  });
+
+  it('leaves an older home alone when it has no permit and the roll is not vacant', async () => {
+    permitFacts.current = null;
+    trioRecord.current = () => noCountyTrioRecord({ squareFootage: 1800, _fieldEvidence: { squareFootage: { value: 1800, sourceType: 'unknown', fieldVerify: true, evidence: [] } } });
+    const result = await performPropertyLookup(ADDRESS, OPTED_IN);
+    expect(result.enriched.homeSqFt).toBe(1800);
+    expect(result.enriched.homeSizeChoice).toBeUndefined();
+  });
+
+  it('changes nothing for a customer page, for one unit, or with the switch off', async () => {
+    trioRecord.current = webSize('listing');
+    const customerPage = await performPropertyLookup(ADDRESS, { refresh: true });
+    expect(customerPage.enriched.homeSqFt).toBe(3000);
+    expect(customerPage.enriched.permitBuildingFacts).toBeNull();
+    expect(customerPage.enriched.homeSizeChoice).toBeUndefined();
+    const unit = await performPropertyLookup(ADDRESS.replace('Loop,', 'Loop Unit 4,'), OPTED_IN);
+    expect(unit.enriched.homeSizeChoice).toBeUndefined();
+    delete process.env.GATE_LOOKUP_PERMIT_FACTS;
+    const off = await performPropertyLookup(ADDRESS, OPTED_IN);
+    expect(off.enriched.homeSqFt).toBe(3000);
+    expect(off.enriched.homeSizeChoice).toBeUndefined();
+  });
+
+  it('never shares a run between a staff lookup and a customer page', async () => {
+    trioRecord.current = webSize('listing');
+    const [staff, customer] = await Promise.all([
+      performPropertyLookup(ADDRESS, { livePermitLookup: true }),
+      performPropertyLookup(ADDRESS, {}),
+    ]);
+    expect(staff.enriched.homeSqFt).toBe(2314);
+    expect(customer.enriched.homeSqFt).toBe(3000);
   });
 });
 

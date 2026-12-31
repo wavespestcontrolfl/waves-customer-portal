@@ -174,7 +174,10 @@ describe('completing an invoiced visit on a sheet', () => {
       await open();
       await screen.findByText(SHEET_TEXT[kind]);
       fireEvent.click(screen.getByRole('button', { name: 'Sheet completed' }));
-      expect(await screen.findByText('Payment sheet for inv-fixture')).toBeInTheDocument();
+      // The pest sheet takes its bill itself, so the page opens no second one.
+      if (kind === 'pest') await waitFor(() => expect(screen.queryByText(SHEET_TEXT.pest)).not.toBeInTheDocument());
+      else expect(await screen.findByText('Payment sheet for inv-fixture')).toBeInTheDocument();
+      if (kind === 'pest') expect(screen.queryByText(/Payment sheet for/)).not.toBeInTheDocument();
     });
 
     it(`${kind}: an invoice the visit already sent opens no second payment prompt`, async () => {
@@ -188,7 +191,7 @@ describe('completing an invoiced visit on a sheet', () => {
     });
   }
 
-  for (const kind of ['lawn', 'tree_shrub']) {
+  for (const kind of ['lawn', 'tree_shrub', 'lawn_reservice']) {
     it(`${kind}: the same response for a visit with no sent invoice still opens the payment prompt (control)`, async () => {
       mount([visit(kind, { invoicedVisitFastCompleteEnabled: true })]);
       await open();
@@ -198,8 +201,17 @@ describe('completing an invoiced visit on a sheet', () => {
     });
   }
 
-  for (const kind of ['pest', 'lawn_reservice']) {
-    it(`${kind}: a visit with no invoice marker completes as it always did (no payment prompt from the sheet)`, async () => {
+  it('a bill whose pay link was texted opens the payment screen too', async () => {
+    Object.assign(UNPAID_RESPONSE, { completionSmsType: 'service_complete_with_invoice', completionSmsStatus: 'sent' });
+    mount([visit('lawn')]);
+    await open();
+    await screen.findByText(SHEET_TEXT.lawn);
+    fireEvent.click(screen.getByRole('button', { name: 'Sheet completed' }));
+    expect(await screen.findByText('Payment sheet for inv-fixture')).toBeInTheDocument();
+  });
+
+  for (const kind of ['pest']) {
+    it(`${kind}: a visit with no invoice marker gets no payment screen from the page`, async () => {
       mount([visit(kind, { invoicedVisitFastCompleteEnabled: true })]);
       await open();
       await screen.findByText(SHEET_TEXT[kind]);

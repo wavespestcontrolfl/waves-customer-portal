@@ -46,6 +46,9 @@ describe('recordDraft', () => {
     expect(JSON.parse(inserts[0].evidence).repeat).toEqual(repeat);
     await Drafts.recordDraft(ARGS, { outcome: 'fallback', reason: 'fact_check_unavailable' }, database);
     expect(inserts[1]).toMatchObject({ outcome: 'fallback', reason: 'fact_check_unavailable', body: null, evidence: null });
+    const rejected = [{ reason: 'emoji', body: 'Hi' }];
+    await Drafts.recordDraft(ARGS, { outcome: 'fallback', reason: 'emoji', rejected }, database);
+    expect(inserts.pop()).toMatchObject({ body: null, evidence: JSON.stringify({ rejected }) });
     const friction = { source: 'sms', signal: 'billing_dispute', at: '2026-10-02T14:00:00.000Z' };
     await Drafts.recordDraft(ARGS, { outcome: 'held', reason: Drafts.FRICTION_HOLD_REASON, body: null, sentences: [], friction }, database);
     expect(inserts[2]).toMatchObject({ outcome: 'held', reason: 'recent_friction', body: null });
@@ -106,7 +109,7 @@ describe('listRecent', () => {
     const { database, calls } = readDb({
       review_ask_drafts: [draftRow({
         id: 7, customer_id: 'cust-1', first_name: 'Marta', last_name: 'R', outcome: 'drafted', body: 'Hi',
-        evidence: { sentences: [{ sentence: 'Hi.', quotes: [], ask_only: false, greeting_only: true }] },
+        evidence: { sentences: [{ sentence: 'Hi.', quotes: [], ask_only: false, greeting_only: true }], rejected: [{ reason: 'emoji', body: 'Hey' }] },
         technician_name: 'Adam', service_type: 'Pest', service_date: '2026-10-01',
       })],
       review_requests: [request({ custom_body: 'Hi', sms_sent_at: new Date('2026-10-02T15:05:00Z') })],
@@ -121,7 +124,7 @@ describe('listRecent', () => {
     expect(out.truncated).toBe(false);
     expect(out.drafts[0]).toMatchObject({
       id: 7, customerName: 'Marta R', step: 1, outcome: 'drafted', technicianName: 'Adam', serviceDate: '2026-10-01',
-      sentences: [{ sentence: 'Hi.', greeting_only: true }], sentAt: new Date('2026-10-02T15:05:00Z'),
+      sentences: [{ sentence: 'Hi.', greeting_only: true }], rejected: [{ reason: 'emoji', body: 'Hey' }], sentAt: new Date('2026-10-02T15:05:00Z'),
     });
     // an email step held for payment is labelled an email
     expect(out.paymentHolds[0]).toMatchObject({ sequenceId: 'seq-2', customerName: 'Lee', step: 2, channel: 'email', detail: { hold: 'overdue_invoice' } });

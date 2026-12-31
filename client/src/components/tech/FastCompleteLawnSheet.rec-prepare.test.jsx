@@ -10,7 +10,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { dropProduct } from './productLinesTestKit';
+import { tapCard } from './productLinesTestKit';
 import FastCompleteLawnSheet from './FastCompleteLawnSheet';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => null }));
@@ -96,7 +96,7 @@ afterEach(() => {
 
 async function openSheet(request) {
   render(<FastCompleteLawnSheet service={SERVICE} request={request} catalog={CATALOG} onClose={() => {}} onCompleted={() => {}} onFullForm={() => {}} />);
-  await screen.findByRole('heading', { name: 'Lawn assessment' });
+  await screen.findByRole('heading', { name: 'Lawn photos' });
 }
 const completeButton = () => document.querySelector('.tech-visit-footer .tech-visit-complete');
 const prepareCalls = () => requests.filter((r) => r.path.endsWith('/lawn-fast/prepare-recommendations'));
@@ -151,7 +151,7 @@ describe('the sheet names its products before the Complete tap', () => {
     await confirmAssessment();
     await waitFor(() => expect(prepareCalls()).toHaveLength(1), { timeout: 5000 });
 
-    dropProduct('Iron Plus');
+    tapCard('Iron Plus');
     await waitFor(() => expect(prepareCalls()).toHaveLength(2), { timeout: 5000 });
     expect(prepareCalls()[1].body).toEqual({ assessmentId: 'assessment-1', productIds: [P_TALAK] });
   });

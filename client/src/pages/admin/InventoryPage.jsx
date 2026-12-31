@@ -40,7 +40,9 @@ import {
   CountTab,
   DetailSection,
   InventorySectionHeader,
+  KeptRows,
   LoadRetry,
+  ProductRowActions,
   ProductsSearchToolbar,
   ProductForm,
   ProductNameButton,
@@ -48,19 +50,22 @@ import {
   formatStockText,
   UnitSelect,
   adminFetch,
+  unitCostText,
+  packText,
   safeExternalHref,
   unitText,
 } from "./inventoryCompactHelpers";
 import ProductPhoto, { BesideProductPhoto } from "../../components/ProductPhoto";
+import { limitFields, TruckLimits, TruckLines, trucksOf, withLimits } from "./truckStock";
 import ProductStockPanel from "./ProductStockPanel";
 import { blocksPerStockUnit, shownStock, storedStock } from "../../lib/bait-blocks";
 import { readStock } from "../../lib/dry-ounces";
 import {
   ActionFeedback,
   Badge,
-  Button,
+  Button, CloseButton,
   Card,
-  Checkbox,
+  Switch, SwitchRow,
   Dialog,
   DialogBody,
   DialogFooter,
@@ -82,47 +87,17 @@ import {
   useConfirmDialog,
 } from "../../components/ui";
 import useIsMobile from "../../hooks/useIsMobile";
+import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
+import useKeptRead from "../../hooks/useKeptRead";
+import useLastCopy from "../../hooks/useLastCopy";
 import { formatETDate, formatETDateOnly } from "../../lib/timezone";
-function formatMoney(value, decimals = 2) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return "—";
-  return `$${numeric.toFixed(decimals)}`;
-}
-function formatUnitCost(value, unit) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric) || !unit) return "—";
-  const decimals = numeric >= 10 ? 2 : 4;
-  return `${formatMoney(numeric, decimals)}/${unit}`;
-}
-
-// Format a single $/unit value, widening decimals for sub-cent prices.
-function formatPerUnit(value) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return null;
-  const abs = Math.abs(numeric);
-  let decimals = 2;
-  if (abs < 0.1) decimals = 4;
-  if (abs < 0.001) decimals = 6;
-  return `$${numeric.toFixed(decimals)}`;
-}
-
-// Render a server-provided unitPrices array as "$/g · $/oz · $/lb".
-function formatUnitPriceList(unitPrices) {
-  if (!Array.isArray(unitPrices) || unitPrices.length === 0) return null;
-  const parts = unitPrices
-    .map((u) => {
-      const formatted = formatPerUnit(u?.pricePerUnit);
-      return formatted ? `${formatted}/${u.unit}` : null;
-    })
-    .filter(Boolean);
-  return parts.length ? parts.join(" · ") : null;
-}
+import { moaText } from "../../lib/moa-text";
 
 // The flat 13-tab bar is organized into parent groups, each revealing its leaf
 // tabs in a sub-row. `tab` state still holds the LEAF key, so every
 // {tab === "..."} render block below is unchanged.
 // Vendors is one section with these screens under it.
-const VENDOR_TABS = ["vendors", "approvals", "mapping", "price-match"];
+const VENDOR_TABS = ["vendors", "approvals", "mapping", "price-match", "rebates"];
 const TAB_GROUPS = [
   {
     key: "products",
@@ -176,6 +151,10 @@ const LEAF_META = {
     label: "Price match",
     Icon: Store,
   },
+  rebates: {
+    label: "Rebates",
+    Icon: Store,
+  },
   forecast: {
     label: "Forecast",
     Icon: ShoppingCart,
@@ -195,7 +174,7 @@ const LEAF_META = {
     Icon: ClipboardList,
   },
   restock: {
-    label: "Order",
+    label: "Buy",
     Icon: ShoppingCart,
   },
   registry: {
@@ -231,6 +210,7 @@ const OWNER_ONLY_INVENTORY_TABS = new Set([
   "vendors",
   // Emails to the SiteOne rep (admin-price-match.js is requireAdmin).
   "price-match",
+  "rebates",
   // Content authoring (product registry copy, lawn facts/content modules)
   // is owner-only too — its PATCH/PUT surface 403s the technician role.
   "registry",
@@ -271,6 +251,7 @@ function inventoryBookmarkGroup(tab) {
 }
 
 const PriceMatchPage = lazyPanel(() => import("./PriceMatchPage"));
+const RebatesPage = lazyPanel(() => import("./RebatesPage"));
 
 // Sections that take only the toast and the header-count refresh.
 const PLAIN_TABS = {
@@ -280,6 +261,7 @@ const PLAIN_TABS = {
   registry: RegistryTab,
   vendors: VendorsTab,
   "price-match": PriceMatchPage,
+  rebates: RebatesPage,
   approvals: ApprovalsSection,
   limits: ReorderLimitsTab,
   "missed-stock": MissedStockTab,
@@ -366,7 +348,7 @@ export default function InventoryPage() {
     if (["vendors", "approvals"].includes(key) && stats?.approvals?.pending > 0)
       return `${LEAF_META[key].label} (${stats.approvals.pending})`;
     if (key === "restock" && stats?.restockRequests?.open > 0)
-      return `Order (${stats.restockRequests.open})`;
+      return `Buy (${stats.restockRequests.open})`;
     return LEAF_META[key].label;
   };
   return (
@@ -451,33 +433,20 @@ function useEditorForm(closeEditor) {
     setForm(values);
   };
   const close = async () => {
-    if (form === opened.current || (await confirm("Close without saving?", { confirmLabel: "Close" }))) closeEditor();
+    if (form === opened.current || (await confirm("Leave without saving?", { confirmLabel: "Leave" }))) closeEditor();
   };
   return { form, setForm, openForm, close, confirmDialog, saving, setSaving };
 }
 
+const readLawnFacts = () => adminFetch("/admin/inventory/lawn-outline-facts");
+
 function LawnFactsTab({ showToast }) {
-  const [facts, setFacts] = useState([]);
-  const [summary, setSummary] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const read = useKeptRead("inventory:lawn-facts", readLawnFacts, { anyWidth: true });
+  const { facts = [], summary } = read.value || {};
   const [editing, setEditing] = useState(null);
   const { form, setForm, openForm, close, confirmDialog, saving, setSaving } = useEditorForm(() => setEditing(null));
   const [statusFilter, setStatusFilter] = useState("all");
-  const [loadError, setLoadError] = useState(null);
-  const load = useCallback(() => {
-    setLoading(true);
-    adminFetch("/admin/inventory/lawn-outline-facts")
-      .then((data) => {
-        setFacts(data.facts || []);
-        setSummary(data.summary || null);
-        setLoadError(null);
-      })
-      .catch((err) => setLoadError(err.message))
-      .finally(() => setLoading(false));
-  }, []);
-  useEffect(() => {
-    load();
-  }, [load]);
+  const load = read.reread;
   const startEdit = (row) => {
     const p = row.product || {};
     const suggestion = row.suggestedCopy || {};
@@ -556,9 +525,6 @@ function LawnFactsTab({ showToast }) {
       </Badge>
     );
   };
-  if (loading)
-    return <ActionFeedback>Loading lawn product facts...</ActionFeedback>;
-  if (loadError) return <LoadRetry what="lawn product facts" error={loadError} onRetry={load} />;
   const visibleFacts =
     statusFilter === "all"
       ? facts
@@ -571,10 +537,10 @@ function LawnFactsTab({ showToast }) {
           ["all", "All", "total"], ["needs_facts", "Needs facts", "needs_facts"], ["ready_to_approve", "Ready to approve", "ready_to_approve"],
           ["approved", "Approved", "approved"], ["missing_product", "No product match", "missing_product"],
         ].map(([key, label, count]) => (
-          <CountTab key={key} label={label} showCount value={summary?.[count] || 0} active={statusFilter === key} onClick={() => setStatusFilter(key)} />
+          <CountTab key={key} label={label} showCount={Boolean(read.value)} value={summary?.[count] || 0} active={statusFilter === key} onClick={() => setStatusFilter(key)} />
         ))}
       </div>
-      <Card>
+      <KeptRows read={read} what="lawn product facts"><Card>
           <Table layout="records" aria-label="Lawn product facts">
             <THead>
               <TR>
@@ -648,11 +614,11 @@ function LawnFactsTab({ showToast }) {
             </TBody>
           </Table>
           {visibleFacts.length === 0 && <div className="p-4 text-ui-body text-ink-secondary">No products match this status.</div>}
-      </Card>
+      </Card></KeptRows>
 
       {editing && (
         <Dialog open size="lg" onClose={close} aria-label="Edit product fact">
-          <DialogHeader className="flex items-start justify-between gap-3"><DialogTitle className="min-w-0 [overflow-wrap:anywhere]">{editing.product?.name}</DialogTitle><Button variant="ghost" className="shrink-0" onClick={close}>Close</Button></DialogHeader>
+          <DialogHeader className="flex items-start justify-between gap-3"><DialogTitle className="min-w-0 [overflow-wrap:anywhere]">{editing.product?.name}</DialogTitle><CloseButton onClick={close} /></DialogHeader>
           <DialogBody>
           <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
           {editing.suggestedCopy && (
@@ -720,25 +686,14 @@ function LawnFactsTab({ showToast }) {
     </div>
   );
 }
+const readLawnContent = () => adminFetch("/admin/service-outlines/content-modules");
+
 function LawnContentModulesTab({ showToast }) {
-  const [modules, setModules] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const read = useKeptRead("inventory:lawn-content", readLawnContent, { anyWidth: true });
+  const { modules = [] } = read.value || {};
   const [editing, setEditing] = useState(null);
   const { form, setForm, openForm, close, confirmDialog, saving, setSaving } = useEditorForm(() => setEditing(null));
-  const [loadError, setLoadError] = useState(null);
-  const load = useCallback(() => {
-    setLoading(true);
-    adminFetch("/admin/service-outlines/content-modules")
-      .then((data) => {
-        setModules(data.modules || []);
-        setLoadError(null);
-      })
-      .catch((err) => setLoadError(err.message))
-      .finally(() => setLoading(false));
-  }, []);
-  useEffect(() => {
-    load();
-  }, [load]);
+  const load = read.reread;
   const latest = [];
   const seen = new Set();
   for (const module of modules) {
@@ -777,13 +732,10 @@ function LawnContentModulesTab({ showToast }) {
       setSaving(false);
     }
   };
-  if (loading)
-    return <ActionFeedback>Loading lawn content modules...</ActionFeedback>;
-  if (loadError) return <LoadRetry what="lawn content" error={loadError} onRetry={load} />;
   return (
     <div>
       {confirmDialog}
-      <Card>
+      <KeptRows read={read} what="lawn content"><Card>
           <Table layout="records" aria-label="Lawn content modules">
             <THead>
               <TR>
@@ -819,11 +771,11 @@ function LawnContentModulesTab({ showToast }) {
               ))}
             </TBody>
           </Table>
-      </Card>
+      </Card></KeptRows>
 
       {editing && (
         <Dialog open size="lg" onClose={close} aria-label="Edit content module">
-          <DialogHeader className="flex items-start justify-between gap-3"><DialogTitle className="min-w-0 [overflow-wrap:anywhere]">{editing.key}</DialogTitle><Button variant="ghost" className="shrink-0" onClick={close}>Close</Button></DialogHeader>
+          <DialogHeader className="flex items-start justify-between gap-3"><DialogTitle className="min-w-0 [overflow-wrap:anywhere]">{editing.key}</DialogTitle><CloseButton onClick={close} /></DialogHeader>
           <DialogBody>
           <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
           <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-[12px]">
@@ -1326,10 +1278,10 @@ function ReorderLimitsTab({ showToast, onUpdate }) {
       {data?.forecastError && (
         <div className="text-ui-body text-warn-fg">Lawn schedule: {data.forecastError}</div>
       )}
-      <Checkbox
+      <SwitchRow
         label={`Show all${hidden ? ` (${hidden} hidden)` : ""}`}
         checked={showAll}
-        onChange={(e) => setShowAll(e.target.checked)}
+        onChange={setShowAll}
       />
       {loadError ? (
         <LoadRetry what="suggested limits" error={loadError} onRetry={load} />
@@ -1485,10 +1437,10 @@ function UnitReviewTab({ showToast }) {
                             Save unit
                           </Button>
                           <div className="col-span-full">
-                            <Checkbox
+                            <SwitchRow
                               label="Convert existing stock and low-stock threshold"
                               checked={draft.convertExistingStock !== false}
-                              onChange={(e) => setDraft(product.id, { convertExistingStock: e.target.checked })}
+                              onChange={(on) => setDraft(product.id, { convertExistingStock: on })}
                             />
                           </div>
                         </div>
@@ -1524,12 +1476,24 @@ function UnitReviewTab({ showToast }) {
   );
 }
 
+const PER_PAGE = 50;
+function productsQuery({ query, page, filter, linkedId }) {
+  const linked = linkedId && !query ? `&productId=${encodeURIComponent(linkedId)}` : "";
+  return `search=${encodeURIComponent(query)}&limit=${PER_PAGE}&page=${page}&photos=1&listed=1${LIST_FILTERS[filter] || ""}${linked}`;
+}
+
+// A list's place on the page: why it failed, a placeholder of its size, or its rows, locked while they are last time's.
+function LoadedRows({ what, error, onRetry, loading, held, children }) {
+  if (error) return <LoadRetry what={what} error={error} onRetry={onRetry} />;
+  return loading ? <PhoneListLoading>Loading {what}…</PhoneListLoading> : <HoldUntilFresh held={held}>{children}</HoldUntilFresh>;
+}
+
 // ══════════════════════════════════════════════════════════════
 // PRODUCTS TAB
 // ══════════════════════════════════════════════════════════════
-const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", in_stock: "&stock=in", low_stock: "&stock=low" };
+const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", in_stock: "&stock=in", low_stock: "&stock=low", missing_documents: "&stock=missing_documents", archived: "&stock=archived" };
 const EDIT_FIELDS = ["name", "displayName", "category", "activeIngredient", "moaGroup", "containerSize", "formulation", "sku",
-  "inventoryOnHand", "inventoryUnit", "lowStockThreshold"];
+  "inventoryOnHand", "inventoryUnit", "lowStockThreshold", "labelUrl", "sdsUrl"];
 const STOCK_AMOUNTS = ["inventoryOnHand", "lowStockThreshold"];
 const NEW_PRODUCT = {
   name: "", category: "", activeIngredient: "", moaGroup: "", defaultUnit: "",
@@ -1570,7 +1534,6 @@ export function ProductsTab({
       cancelled = true;
     };
   }, [canAuthor]);
-  const [products, setProducts] = useState([]);
   const [search, setSearch] = useState(initialSearch);
   // The list waits for a pause in typing: one request per search, not per letter.
   const [query, setQuery] = useState(initialSearch);
@@ -1579,7 +1542,6 @@ export function ProductsTab({
     const timer = setTimeout(() => setQuery(search), 250);
     return () => clearTimeout(timer);
   }, [search]);
-  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [expanded, setExpanded] = useState(initialProductId);
   const loadSequence = useRef(0);
@@ -1610,21 +1572,18 @@ export function ProductsTab({
       setSaving(false);
     }
   };
-  const [deleting, setDeleting] = useState(null);
   const [page, setPage] = useState(1);
-  const [totalProducts, setTotalProducts] = useState(0);
-  const PER_PAGE = 50;
+  const params = productsQuery({ query, page, filter, linkedId: initialProductId });
+  const { list: { rows: products, total: totalProducts, held }, read } = useLastCopy(`products:${params}`); // held: last time's counts
+  const [loading, setLoading] = useState(!held);
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
+    const show = read(`products:${params}`);
     try {
-      const linked = initialProductId && !query ? `&productId=${encodeURIComponent(initialProductId)}` : "";
-      const pData = await adminFetch(
-        `/admin/inventory?search=${encodeURIComponent(query)}&limit=${PER_PAGE}&page=${page}&photos=1${LIST_FILTERS[filter] || ""}${linked}`,
-      );
+      const pData = await adminFetch(`/admin/inventory?${params}`);
       if (sequence !== loadSequence.current) return;
       const rows = pData.products || [];
-      setProducts(rows);
-      setTotalProducts(pData.total || 0);
+      show(rows, pData.total || 0);
       setLoadError(null);
       // The last row of the last page is gone: step back instead of showing an empty page.
       if (!rows.length && page > 1) setPage(page - 1);
@@ -1636,7 +1595,7 @@ export function ProductsTab({
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
     }
-  }, [query, page, filter, initialProductId]);
+  }, [params, page, read]);
   useEffect(() => {
     let current = true;
     void load().catch(() => { if (current) setLoading(false); });
@@ -1678,15 +1637,9 @@ export function ProductsTab({
       return false;
     }
   };
-  const deleteProduct = async (product) => {
-    await adminFetch(`/admin/inventory/${product.id}`, { method: "DELETE" });
-    showToast(`Deleted ${product.name}`);
-    setDeleting(null);
-    reload();
-  };
   const startEdit = (p, e) => {
     e && e.stopPropagation();
-    const form = { inBlocks: !!blocksPerStockUnit(p), ...Object.fromEntries(EDIT_FIELDS.map((field) => [field, STOCK_AMOUNTS.includes(field) ? shownStock(p, p[field] ?? "").amount : p[field] ?? ""])) };
+    const form = { inBlocks: !!blocksPerStockUnit(p), onTrucks: trucksOf(p).length > 0, ...limitFields(p), ...Object.fromEntries(EDIT_FIELDS.map((field) => [field, STOCK_AMOUNTS.includes(field) ? shownStock(p, p[field] ?? "").amount : p[field] ?? ""])) };
     editStart.current = { ...form, held: p.inventoryOnHand ?? "", product: p };
     setEditing(p.id);
     setEditForm(form);
@@ -1713,7 +1666,7 @@ export function ProductsTab({
     try {
       await adminFetch(`/admin/inventory/${p.id}`, {
         method: "PUT",
-        body: JSON.stringify(changes),
+        body: JSON.stringify(withLimits(start.product, changes)),
       });
       showToast("Product updated");
       setEditing(null);
@@ -1733,25 +1686,17 @@ export function ProductsTab({
       setSaving(false);
     }
   };
-  if (loadError)
-    return (
-      <LoadRetry
-        what="products"
-        error={loadError}
-        onRetry={() => {
-          // Clear the error first so the loading branch renders during the
-          // retry; leaving it up allowed repeated clicks and overlapping loads.
-          setLoadError(null);
-          setLoading(true);
-          load();
-        }}
-      />
-    );
+  const retry = () => {
+    // Clear the error first so the loading branch renders during the
+    // retry; leaving it up allowed repeated clicks and overlapping loads.
+    setLoadError(null);
+    setLoading(true);
+    load();
+  };
   const changeCriteria = (update) => (value) => {
     update?.(value);
     setPage(1);
   };
-  if (loading) return <ActionFeedback>Loading products...</ActionFeedback>;
   return (
     <div>
       <ProductsSearchToolbar
@@ -1765,10 +1710,11 @@ export function ProductsTab({
       />
       {canAuthor && showAddForm && (
         <Card className="mb-4">
-          <ProductForm title="New product" form={newProduct} setForm={setNewProduct} saving={saving}
+          <ProductForm title="New product" form={{ ...newProduct, onTrucks: stats?.onTrucks }} setForm={setNewProduct} saving={saving}
             onCancel={() => { setShowAddForm(false); ask.backToList(); }} onSave={addProduct}><ItemLookup form={newProduct} setForm={setNewProduct} /></ProductForm>
         </Card>
       )}
+      <LoadedRows what="products" error={loadError} onRetry={retry} loading={loading} held={held}>
       <div className="inv-products-table-wrap">
         {" "}
         <Table overflow={stacked ? "visible" : "auto"} className="w-full inv-products-table">
@@ -1779,10 +1725,10 @@ export function ProductsTab({
                 "Active Ingredient",
                 "MOA",
                 "Stock",
-                // Prices, vendor and the priced flag are the owner's: the
+                // Prices and the vendor are the owner's: the
                 // server sends a technician none of them (owner 2026-10-03,
                 // audit A17 / C27), so the columns go too.
-                ...(canAuthor ? ["Best Price", "Unit Cost", "Vendor", "Status", ""] : []),
+                ...(canAuthor ? ["Unit Cost", "Vendor", ""] : []),
               ].map((h) => (
                 <TH key={h}>{h}</TH>
               ))}
@@ -1792,13 +1738,13 @@ export function ProductsTab({
             {products.map((p) => {
               if (editing === p.id) return (
                 <TR key={p.id} className="inv-expanded-row">
-                  <TD colSpan={9}>
+                  <TD colSpan={7}>
                     <ProductForm title={p.name} form={editForm} setForm={setEditForm} saving={saving}
-                      onCancel={() => setEditing(null)} onSave={() => saveEdit(p)} />
+                      onCancel={() => setEditing(null)} onSave={() => saveEdit(p)} limits={(parts) => <TruckLimits product={p} {...parts} />} />
                   </TD>
                 </TR>
               );
-              const isExpanded = expanded === p.id;
+              const isExpanded = !held && expanded === p.id; // its form keeps the values it opens with, so it opens on fresh ones
               return [
                 <TR
                   key={p.id}
@@ -1807,49 +1753,37 @@ export function ProductsTab({
                   className={cn("inv-product-row cursor-pointer", isExpanded && "bg-zinc-50")}
                 >
                   <TD className="inv-cell-name font-medium text-zinc-900" data-label="Product">
-                    <ProductNameButton product={p} expanded={isExpanded} canAuthor={canAuthor} />
+                    <ProductNameButton product={p} expanded={isExpanded}><TruckLines product={p} /></ProductNameButton>
                   </TD>
                   <TD className="inv-cell-ingredient text-ink-secondary" data-label="Active Ingredient">
-                    {p.activeIngredient || "—"}
+                    {p.activeIngredient}
                   </TD>
                   <TD className="inv-cell-moa text-ink-secondary" data-label="MOA">
-                    {p.moaGroup || "—"}
+                    {moaText(p.moaGroup)}
                   </TD>
                   <TD nums className="inv-cell-stock" data-label="Stock">
                     <ProductStock product={p} />
                   </TD>
                   {canAuthor && (
                     <>
-                      <TD nums className="inv-cell-price" data-label="Best Price">{formatMoney(p.bestPrice)}</TD>
                       <TD nums className="inv-cell-unit-cost" data-label="Unit Cost">
-                        {formatUnitPriceList(p.unitPrices) ||
-                          formatUnitCost(p.costPerUnit, p.costUnit)}
+                        <div>
+                          <div>{unitCostText({ ...p, price: p.bestPrice })}</div>
+                          {(p.needsPricing || p.bestPrice == null) && <div className="font-medium text-warn-fg">Needs price</div>}
+                        </div>
                       </TD>
-                      <TD className="inv-cell-vendor" data-label="Vendor">{p.bestVendor ? <BrandName name={p.bestVendor} /> : "—"}</TD>
-                      <TD className="inv-cell-status" data-label="Status">
-                        {/* Main painted these amber vs green; both sides neutral
-                            erased the at-a-glance signal. The kit has no success
-                            tone, so Priced keeps neutral and Needs Price is warn. */}
-                        {p.needsPricing ? (
-                          <Badge tone="warn">Needs Price</Badge>
-                        ) : (
-                          <Badge tone="neutral">Priced</Badge>
-                        )}
-                      </TD>
+                      <TD className="inv-cell-vendor" data-label="Vendor">{p.bestVendor && <BrandName name={p.bestVendor} />}</TD>
                     </>
                   )}
                   {canAuthor && (
                     <TD className="inv-cell-actions min-w-[128px]">
-                      <div onClick={(e) => e.stopPropagation()} className="grid grid-cols-2 gap-2 xl:flex xl:gap-1">
-                        <Button variant="ghost" onClick={() => setDeleting(p)}>Delete</Button>
-                        <Button variant="row" onClick={(e) => startEdit(p, e)}>Edit</Button>
-                      </div>
+                      <ProductRowActions product={p} expanded={isExpanded} onEdit={(e) => startEdit(p, e)} onChanged={reload} showToast={showToast} />
                     </TD>
                   )}
                 </TR>,
                 isExpanded && (
                   <TR key={`${p.id}-exp`} className="inv-expanded-row">
-                    <TD colSpan={canAuthor ? 9 : 4}>
+                    <TD colSpan={canAuthor ? 7 : 4}>
                       {" "}
                       <ExpandedProduct
                         product={p}
@@ -1870,16 +1804,6 @@ export function ProductsTab({
           </TBody>
         </Table>{" "}
       </div>
-      {deleting && (
-        <ConfirmDeleteDialog
-          title={`Delete ${deleting.name}?`}
-          action="Delete product"
-          onCancel={() => setDeleting(null)}
-          onConfirm={() => deleteProduct(deleting)}
-        >
-          This also deletes its vendor prices and price history. It cannot be undone.
-        </ConfirmDeleteDialog>
-      )}
       {products.length === 0 && (
         <Card className="p-5 mb-3 text-center p-[40px] text-ink-secondary">
           No products found
@@ -1889,6 +1813,7 @@ export function ProductsTab({
         <TablePagination label="Products" page={page} totalPages={Math.ceil(totalProducts / PER_PAGE)} total={totalProducts}
           pageSize={PER_PAGE} itemLabel="products" onPageChange={setPage} />
       )}
+      </LoadedRows>
     </div>
   );
 }
@@ -1896,9 +1821,24 @@ export function ProductsTab({
 // Presigned evidence URLs last 1 h server-side; treat them as stale 5 min early.
 const EVIDENCE_LINK_TTL_MS = 55 * 60 * 1000;
 
-// The Order tab: the shared list of what to buy, and the card that adds to it. The office sees and works the whole
+const OFFICE_VIEWS = [["active", "To buy"], ["deciding", "Deciding"], ["all", "All"]];
+const TECHNICIAN_VIEWS = [["active", "My asks"], ["all", "All"]];
+// The status the server reads for each view. Deciding is a part of what is open.
+const QUEUE_OF_VIEW = { active: "active", deciding: "active", all: "all" };
+
+// What a view lists. Deciding holds only what the office has not said yes to, so it has no restock lines. The ask an alert
+// opened always shows. What is still to buy comes first; a bought line stays below it until its stock is in.
+function buyLines(view, requests, itemAsks, askId) {
+  const deciding = view === "deciding";
+  return {
+    asks: itemAsks.filter((ask) => view === "all" || ask.id === askId || Boolean(ask.deciding) === deciding),
+    lines: (deciding ? [] : [...requests]).sort((a, b) => REQUEST_ORDER.indexOf(a.status) - REQUEST_ORDER.indexOf(b.status)),
+  };
+}
+
+// The Buy tab, here and on Equipment: the shared list of what to buy, and the card that adds to it. The office sees and works the whole
 // list; a technician sees their own asks.
-function RestockRequestsTab({
+export function RestockRequestsTab({
   showToast,
   onUpdate,
   canAuthor,
@@ -1913,7 +1853,8 @@ function RestockRequestsTab({
   const [status, setStatus] = useState("active");
   // Back may restore the pinned URL before React commits the intermediate
   // unpinned render. A saved request always includes its terminal state.
-  const queueStatus = requestId ? "all" : status;
+  const view = requestId ? "all" : status;
+  const queueStatus = QUEUE_OF_VIEW[view];
   const [loadError, setLoadError] = useState(null);
   const loadSequence = useRef(0);
   const [receivingId, setReceivingId] = useState("");
@@ -2042,9 +1983,8 @@ function RestockRequestsTab({
     setOrdersRefreshId((n) => n + 1);
     onUpdate?.();
   }, [onUpdate]);
-  const listTitle = canAuthor ? "To buy" : "My asks";
-  // What is still to buy comes first; a bought line stays below it until its stock is in.
-  const lines = [...(requests || [])].sort((a, b) => REQUEST_ORDER.indexOf(a.status) - REQUEST_ORDER.indexOf(b.status));
+  const views = canAuthor ? OFFICE_VIEWS : TECHNICIAN_VIEWS;
+  const { asks, lines } = buyLines(view, requests || [], extras.itemAsks || [], askId);
   const list = (
     <Card className="p-4 mb-3">
       {requestId ? (
@@ -2064,16 +2004,16 @@ function RestockRequestsTab({
         </Button>
       ) : (
         <div role="group" aria-label="Request status" className="inv-tabs-row u-scroll-strip mb-1">
-          {[["active", listTitle], ["all", "All"]].map(([key, label]) => (
-            <CountTab key={key} label={label} active={status === key} onClick={() => setStatus(key)} />
+          {views.map(([key, label]) => (
+            <CountTab key={key} label={label} active={status === key} onClick={() => (key === status || confirmLeaveIfGuarded()) && setStatus(key)} />
           ))}
         </div>
       )}
       {loadError ? <LoadRetry what="restock requests" error={loadError} onRetry={load} />
         : !requests ? <ActionFeedback>Loading restock requests...</ActionFeedback>
-          : !lines.length && !extras.itemAsks?.length && <div className="py-2 text-ink-secondary">{emptyListText(canAuthor, requestId)}</div>}
-      {requests && <ItemAskList asks={extras.itemAsks} askId={askId} canAuthor={canAuthor} askFirst={askFirst} onChanged={onAdded} showToast={showToast} />}
-      <ul className="m-0 list-none p-0" aria-label={listTitle}>
+          : !lines.length && !asks.length && <div className="py-2 text-ink-secondary">{emptyListText(canAuthor, requestId)}</div>}
+      {requests && <ItemAskList asks={asks} askId={askId} canAuthor={canAuthor} askFirst={askFirst} onChanged={onAdded} showToast={showToast} />}
+      <ul className="m-0 list-none p-0" aria-label={views[0][1]}>
         {lines.map((request) => (
           <RestockRequestRow
             key={request.id}
@@ -2124,8 +2064,7 @@ function RestockRequestsTab({
                 : "Vendor cancellation recorded. The request is cancelled.",
             );
             await load();
-            setOrdersRefreshId((n) => n + 1);
-            onUpdate && onUpdate();
+            onAdded();
           }}
         />
       )}
@@ -2171,6 +2110,7 @@ function RestockRequestRow({
   request, startOpen, draft, setReceiveDrafts, busy, runAction, askThenEnd,
   canAuthor, evidence, loadEvidence, onVendorCancel,
 }) {
+  const navigate = useNavigate();
   const [open, setOpen] = useState(startOpen);
   const words = (
     <BesideProductPhoto as="span" productId={request.productId}>
@@ -2180,6 +2120,9 @@ function RestockRequestRow({
     </BesideProductPhoto>
   );
   const toBuy = canAuthor && request.status === "open" && !orderOutstanding(request.order);
+  // `portalOrders`, from the server (owner 2026-12-26): Order opens the cart, which asks the store, and Bought is under the line.
+  const name = request.shortName || request.productName;
+  const bought = <Button variant="primary" disabled={busy} aria-label={`Bought ${name}`} onClick={() => runAction(request, "mark_ordered")}>Bought</Button>;
   const stateDay = request.boughtAt || request.closedAt;
   return (
     <li className="inv-line items-center">
@@ -2187,7 +2130,7 @@ function RestockRequestRow({
         <button type="button" className="inv-row-toggle u-focus-ring" aria-expanded={open} onClick={() => setOpen((was) => !was)}>{words}</button>
       ) : words}
       {toBuy ? (
-        <Button variant="primary" disabled={busy} aria-label={`Bought ${request.shortName || request.productName}`} onClick={() => runAction(request, "mark_ordered")}>Bought</Button>
+        request.portalOrders ? <Button variant="primary" aria-label={`Order ${name}`} onClick={() => navigate("/admin/schedule?cart=1")}>Order</Button> : bought
       ) : (
         <span className="text-ink-secondary">{REQUEST_STATE[request.status]}{stateDay ? ` ${shortDay(stateDay)}` : ""}</span>
       )}
@@ -2197,7 +2140,7 @@ function RestockRequestRow({
           {request.order && <RestockOrderOutcome request={request} evidence={evidence} loadEvidence={loadEvidence} />}
           <RestockActions
             request={request} draft={draft} setReceiveDrafts={setReceiveDrafts} busy={busy}
-            runAction={runAction} askThenEnd={askThenEnd} onVendorCancel={onVendorCancel}
+            runAction={runAction} askThenEnd={askThenEnd} onVendorCancel={onVendorCancel} bought={request.portalOrders && bought}
           />
         </div>
       )}
@@ -2318,7 +2261,7 @@ function restockReadOnly(request) {
   return live ? "" : "Closed";
 }
 
-function RestockActions({ request, draft, setReceiveDrafts, busy, runAction, askThenEnd, onVendorCancel }) {
+function RestockActions({ request, draft, setReceiveDrafts, busy, runAction, askThenEnd, onVendorCancel, bought }) {
   const setDraft = (patch) =>
     setReceiveDrafts((prev) => ({
       ...prev,
@@ -2349,6 +2292,7 @@ function RestockActions({ request, draft, setReceiveDrafts, busy, runAction, ask
       </Field>
       {/* Buttons never stack (owner 2026-12-20): the three share one row that swipes when it is too narrow. */}
       <div className="col-span-full -m-1 flex gap-2 p-1 u-scroll-strip [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+        {bought}
         <Button variant="primary" disabled={busy} onClick={() => runAction(request, "receive")}>Receive</Button>
         <Button variant="primary" disabled={busy} onClick={() => askThenEnd(request, "close_counted")}>Close, already counted</Button>
         {cancelHere ? (
@@ -2370,8 +2314,8 @@ function OrderOutNote({ late }) {
   return (
     <span className="col-span-full text-ink-secondary text-ui-body">
       {late
-        ? "Late auto-order — receive it, or record a vendor cancellation."
-        : "Order out — receive it when it arrives, or record a vendor cancellation."}
+        ? "Late auto-order. Receive it, or record a vendor cancellation."
+        : "Order out. Receive it when it arrives, or record a vendor cancellation."}
     </span>
   );
 }
@@ -2412,14 +2356,14 @@ const COMPLETION_SERVICE_LINES = [
 function ServiceLineChoices({ name, wholeLabel, lines, onChange }) {
   const picked = lines || [];
   return (
-    <div role="group" aria-label={name} className="grid grid-cols-2 gap-x-3 md:flex md:flex-wrap md:gap-x-5">
-      <Checkbox label={wholeLabel} checked={!lines} onChange={(e) => onChange(e.target.checked ? null : [])} />
+    <div role="group" aria-label={name} className="grid grid-cols-2 gap-x-6 md:grid-cols-4 [&>div]:border-b-0">
+      <SwitchRow label={wholeLabel} checked={!lines} onChange={(on) => onChange(on ? null : [])} />
       {COMPLETION_SERVICE_LINES.map(({ id, label }) => (
-        <Checkbox
+        <SwitchRow
           key={id}
           label={label}
           checked={picked.includes(id)}
-          onChange={(e) => onChange(e.target.checked ? [...picked, id] : picked.filter((x) => x !== id))}
+          onChange={(on) => onChange(on ? [...picked, id] : picked.filter((x) => x !== id))}
         />
       ))}
     </div>
@@ -2488,7 +2432,7 @@ function ProductSettingsEditor({ product, vendors, showToast, onInventoryChanged
       <AutoReorderFields product={product} vendors={vendors} unit={unit} form={form} change={change} />
       {/* products_catalog.no_restock: left out of Running low and the weekly low-stock alert, unless a booked visit needs it. */}
       <DetailSection title="Restock">
-        <Checkbox label="Don't restock. List it only when a booked visit needs it" checked={form.noRestock} onChange={(e) => change({ noRestock: e.target.checked })} />
+        <div className="col-span-full"><SwitchRow label="Don't restock unless a visit needs it" checked={form.noRestock} onChange={(on) => change({ noRestock: on })} /></div>
       </DetailSection>
       <DetailSection title="Left at every visit">
         <Field label={`Used per visit${unit}`}>
@@ -2507,26 +2451,23 @@ function ProductSettingsEditor({ product, vendors, showToast, onInventoryChanged
       </DetailSection>
       {/* products_catalog.bid_list: a product proposed in bids but not applied on a customer visit in the last 12 months. */}
       <DetailSection title="Bid kit product list">
-        <Checkbox label="Show on the Bid kit product list (bid work)" checked={form.bidList} onChange={(e) => change({ bidList: e.target.checked })} />
+        <div className="col-span-full"><SwitchRow label="On the list" checked={form.bidList} onChange={(on) => change({ bidList: on })} /></div>
       </DetailSection>
       <Button onClick={saveProductSettings} disabled={saving || Object.keys(changes).length === 0} variant="primary" className="mb-4 w-full">{saving ? "Saving…" : "Save"}</Button>
     </fieldset>
   );
 }
 function AutoReorderFields({ product, vendors, unit, form, change }) {
-  const navigate = useNavigate();
-  const picked = vendors.find((v) => String(v.id) === String(form.autoReorderVendorId));
-  const isStickerMule = Number(picked?.code) === 25 || /sticker\s*mule/i.test(String(picked?.name || ""));
   // Turning reorder on with no vendor picked starts on the best-price vendor still in use.
-  const toggle = (e) => {
+  const toggle = (on) => {
     const best = product.vendorPricing.find((vp) => vp.isBest && vendors.some((v) => v.active && v.id === vp.vendorId));
-    change(e.target.checked
+    change(on
       ? { autoReorderEnabled: true, autoReorderVendorId: form.autoReorderVendorId || best?.vendorId || "" }
       : { autoReorderEnabled: false, autoReorderVendorId: product.autoReorderVendorId || "", reorderQuantity: product.reorderQuantity ?? "" });
   };
   return (
     <DetailSection title="Auto-reorder">
-      <Checkbox label="Reorder when low" checked={form.autoReorderEnabled} onChange={toggle} />
+      <div className="col-span-full"><SwitchRow label="Reorder when low" checked={form.autoReorderEnabled} onChange={toggle} /></div>
       {form.autoReorderEnabled && (
         <>
           <VendorSelect label="Reorder from" vendors={vendors} value={form.autoReorderVendorId} onChange={(e) => change({ autoReorderVendorId: e.target.value })}>
@@ -2535,7 +2476,6 @@ function AutoReorderFields({ product, vendors, unit, form, change }) {
           <Field label={`Reorder amount${unit}`}>
             <Input type="number" inputMode="decimal" step="0.0001" min="0" value={form.reorderQuantity} onChange={(e) => change({ reorderQuantity: e.target.value })} />
           </Field>
-          {isStickerMule && <Button variant="ghost" className="w-full md:w-auto" onClick={() => navigate({ search: "?tab=restock" })}>Open Sticker Mule limits</Button>}
         </>
       )}
     </DetailSection>
@@ -2588,19 +2528,25 @@ function AddPriceForm({ vendors, onSave }) {
     </div>
   );
 }
+// Cheapest per ounce or per item first, in the unit the best price is in. A pack with no readable size, or one that
+// cannot be compared in that unit (a case against single items), goes last.
+function cheapestPerUnitFirst(vendorPricing) {
+  const base = (vp) => vp?.unitPrices?.find(({ unit }) => ["oz", "fl-oz", "each"].includes(unit));
+  const unit = (base(vendorPricing.find((vp) => vp.isBest)) || base(vendorPricing.find(base)))?.unit;
+  const cost = (vp) => (base(vp)?.unit === unit ? base(vp)?.pricePerUnit : null) ?? Number.MAX_VALUE;
+  return [...vendorPricing].sort((a, b) => cost(a) - cost(b));
+}
+
 function VendorPriceRow({ vp }) {
-  const unitCost =
-    formatUnitPriceList(vp.unitPrices) ||
-    (vp.normalizedUnitPrice != null && vp.normalizedUnit && formatUnitCost(vp.normalizedUnitPrice, vp.normalizedUnit));
+  const cost = unitCostText({ unitPrices: vp.unitPrices, costPerUnit: vp.normalizedUnitPrice, costUnit: vp.normalizedUnit, price: vp.price });
   const href = safeExternalHref(vp.url);
   return (
     <li className="inv-line">
-      <span className="font-medium"><BrandName name={vp.vendorName} />{vp.isBest && <span className="text-[var(--waves-ocean)]"> · Best</span>}</span>
-      <span className="u-nums font-medium">{formatMoney(vp.price)}</span>
+      <span className="col-span-full font-medium"><BrandName name={vp.vendorName} />{vp.isBest && <span className="text-[var(--waves-ocean)]"> · Best</span>}</span>
+      <span className="col-span-full u-nums font-medium">{cost}</span>
       <span className="inv-line-meta u-nums">
         {[
-          vp.quantity,
-          unitCost,
+          packText(vp.price, vp.quantity),
           vp.sourceType && String(vp.sourceType).replace(/_/g, " "),
           vp.availability,
           vp.branchLocation,
@@ -2621,9 +2567,13 @@ function ProductFacts({ product }) {
   const low = readStock(product, product.lowStockThreshold);
   const facts = [
     ["Full name", product.displayName && product.name],
+    ["Category", product.categoryGroup || product.category],
     ["Formulation", product.formulation],
-    ["Size (oz)", product.unitSizeOz],
+    ["Size", product.containerSize],
+    ["Size (oz)", !product.containerSize && product.unitSizeOz],
     ["SKU", product.sku],
+    // On a supply this note says what it is; on a treatment product it is label research.
+    ["Specs", product.category === "supplies" && product.labelSourceNote],
     ["Stock", formatStockText(product)],
     ["Low at", product.lowStockThreshold != null && `${low.amount} ${unitText(low.unit)}`],
   ];
@@ -2663,13 +2613,13 @@ function ExpandedProduct({
     <div className="p-3">
       <ProductFacts product={product} />
       <ProductPhoto url={product.photoUrl} size={72} enlarge={product.name} />
-      {canAuthor && (
+      {canAuthor && !product.archivedAt && (
         <div className="xl:columns-2 xl:gap-8 [&>*]:break-inside-avoid">
           <ProductStockPanel {...shared} />
           <DetailSection title="Vendor prices">
             {product.vendorPricing.length > 0 && (
               <ul className="m-0 list-none p-0">
-                {product.vendorPricing.map((vp, i) => <VendorPriceRow key={i} vp={vp} />)}
+                {cheapestPerUnitFirst(product.vendorPricing).map((vp, i) => <VendorPriceRow key={i} vp={vp} />)}
               </ul>
             )}
             <AddPriceForm vendors={vendors} onSave={(...values) => onSave(product.id, ...values)} />
@@ -2679,7 +2629,7 @@ function ExpandedProduct({
           {labelRatesEnabled && <ProductLabelReview product={product} kind="rates" />}
         </div>
       )}
-      <Button variant="ghost" className="w-full xl:hidden" onClick={close}>Close</Button>
+      <CloseButton className="w-full xl:hidden" onClick={close} />
     </div>
   );
 }
@@ -2727,29 +2677,15 @@ const REGISTRY_VIEWS = [
   ["needs_content", "Incomplete", (p) => p.customerVisibility !== "internal_only" && !p.publicSummary],
 ];
 
+const readRegistry = () => adminFetch("/admin/inventory?limit=500");
+
 function RegistryTab({ showToast }) {
-  const [products, setProducts] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
+  const read = useKeptRead("inventory:registry", readRegistry, { anyWidth: true });
+  const { products = [] } = read.value || {};
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({});
   const [filter, setFilter] = useState("all");
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await adminFetch("/admin/inventory?limit=500");
-      setProducts(data.products || []);
-      setLoadError(null);
-    } catch (e) {
-      // A failed read is a failure, not an empty registry.
-      setLoadError(e?.message || "Request failed");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-  useEffect(() => {
-    load();
-  }, [load]);
+  const load = read.reread;
   const startEdit = (p) => {
     setEditing(p.id);
     setForm({
@@ -2793,18 +2729,15 @@ function RegistryTab({ showToast }) {
     }
   };
   const filtered = products.filter(REGISTRY_VIEWS.find(([key]) => key === filter)[2]);
-  if (loadError) return <LoadRetry what="the registry" error={loadError} onRetry={() => { setLoadError(null); load(); }} />;
-  if (loading)
-    return <ActionFeedback>Loading...</ActionFeedback>;
   return (
     <div>
       <div role="group" aria-label="Registry view" className="inv-tabs-row u-scroll-strip mb-3">
         {REGISTRY_VIEWS.map(([key, label, matches]) => (
-          <CountTab key={key} label={label} showCount value={products.filter(matches).length} active={filter === key} onClick={() => setFilter(key)} />
+          <CountTab key={key} label={label} showCount={Boolean(read.value)} value={products.filter(matches).length} active={filter === key} onClick={() => setFilter(key)} />
         ))}
       </div>
 
-      <div className="grid gap-[8px]">
+      <KeptRows read={read} what="the registry"><div className="grid gap-[8px]">
         {filtered.map((p) => {
           const isEditing = editing === p.id;
           const vis = VISIBILITY_OPTIONS.find(
@@ -2914,7 +2847,7 @@ function RegistryTab({ showToast }) {
                     </Field>
                   </div>
 
-                  <Field label="Public Summary (why we use it — 1-2 sentences)">
+                  <Field label="Public Summary (why we use it, 1-2 sentences)">
                     <Textarea
                       value={form.publicSummary}
                       onChange={(e) =>
@@ -2969,7 +2902,7 @@ function RegistryTab({ showToast }) {
                           }))
                         }
                         rows={2}
-                        placeholder="Safe once dry — technician confirms timing"
+                        placeholder="Safe once dry, technician confirms timing"
                         className="resize-y"
                       />
                     </Field>
@@ -2984,7 +2917,7 @@ function RegistryTab({ showToast }) {
             </Card>
           );
         })}
-      </div>
+      </div></KeptRows>
     </div>
   );
 }
@@ -3101,8 +3034,8 @@ function ApprovalsTab({ showToast, onUpdate, hideEmpty }) {
       if (failed.length || skipped.length) {
         showToast(
           `${verb} ${result?.processed ?? 0} of ${selected.size}` +
-            `${failed.length ? ` — ${failed.length} failed (kept selected)` : ""}` +
-            `${skipped.length ? ` — ${skipped.length} already decided` : ""}`,
+            `${failed.length ? `, ${failed.length} failed (kept selected)` : ""}` +
+            `${skipped.length ? `, ${skipped.length} already decided` : ""}`,
         );
         if (samePage) setSelected(new Set(failed));
       } else {
@@ -3124,7 +3057,6 @@ function ApprovalsTab({ showToast, onUpdate, hideEmpty }) {
       return n;
     });
   if (loadError) return <LoadRetry what="approvals" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
-  if (loading) return <ActionFeedback>Loading approvals...</ActionFeedback>;
   return (
     <div>
       {selected.size > 0 && (
@@ -3135,22 +3067,21 @@ function ApprovalsTab({ showToast, onUpdate, hideEmpty }) {
           <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleBulk("approve")}>Approve selected</Button>
         </Card>
       )}
-      {approvals.length === 0 ? !hideEmpty && (
+      {loading ? <PhoneListLoading>Loading approvals…</PhoneListLoading> : approvals.length === 0 ? !hideEmpty && (
         <Card className="mb-3 p-4 text-ui-body text-ink-secondary">
           No pending approvals
         </Card>
       ) : (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))] gap-3">
-          {approvals.map((a) => {
-            return (
-              <PriceChangeCard key={a.id} disabled={deciding} onDecide={(action) => handleAction(a.id, action)}
-                select={<Checkbox aria-label={`Select ${a.product_name} from ${a.vendor_name}`} checked={selected.has(a.id)} onChange={() => toggleSel(a.id)} />}
-                change={{
-                  productId: a.product_id, productName: a.product_name, vendorName: a.vendor_name, category: a.category, notes: a.notes, sourceUrl: a.source_url,
-                  newPrice: a.new_price, pack: a.new_quantity, savedPrice: a.savedPrice, savedPack: a.savedPack, unitChange: a.unitChange,
-                }} />
-            );
-          })}
+          {approvals.map((a) => (
+            <PriceChangeCard key={a.id} disabled={deciding} onDecide={(action) => handleAction(a.id, action)}
+              select={<Switch aria-label={`Select ${a.product_name} from ${a.vendor_name}`} checked={selected.has(a.id)} onChange={() => toggleSel(a.id)} />}
+              change={{
+                productId: a.product_id, productName: a.product_name, vendorName: a.vendor_name, category: a.category, notes: a.notes, sourceUrl: a.source_url,
+                newPrice: a.new_price, pack: a.new_quantity, savedPrice: a.savedPrice, savedPack: a.savedPack, unitChange: a.unitChange,
+                unitPrices: a.unitPrices, savedUnitPrices: a.savedUnitPrices,
+              }} />
+          ))}
         </div>
       )}
       {total > APPROVALS_PER_PAGE && (
@@ -3222,17 +3153,25 @@ function byServiceLine(services) {
   return [...services].sort((a, b) => order(a) - order(b));
 }
 
+const NO_USAGE = { services: [], products: [], health: null };
+async function readUsage() {
+  const [sData, pData, hData] = await Promise.all([
+    adminFetch("/admin/inventory/service-usage"),
+    adminFetch("/admin/inventory?limit=1000"),
+    adminFetch("/admin/inventory/protocol-health").catch(() => null),
+  ]);
+  return { services: sData.services || [], products: pData.products || [], health: hData };
+}
+
 function ProtocolsTab({
   showToast,
   initialServiceLine = "all",
   initialAction = "",
 }) {
   const navigate = useNavigate();
-  const [services, setServices] = useState([]);
-  const [products, setProducts] = useState([]);
-  const [health, setHealth] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
+  const read = useKeptRead("inventory:usage", readUsage, { anyWidth: true });
+  const { services, products, health } = read.value || NO_USAGE;
+  const load = read.reread;
   const normalizedInitialLine = PROTOCOL_FILTERS.some(
     (f) => f.key === initialServiceLine,
   )
@@ -3257,29 +3196,9 @@ function ProtocolsTab({
   const [newServiceType, setNewServiceType] = useState("");
   const [showNewService, setShowNewService] = useState(false);
   const [appliedDeepLink, setAppliedDeepLink] = useState(false);
-  const load = async () => {
-    try {
-      const [sData, pData, hData] = await Promise.all([
-        adminFetch("/admin/inventory/service-usage"),
-        adminFetch("/admin/inventory?limit=1000"),
-        adminFetch("/admin/inventory/protocol-health").catch(() => null),
-      ]);
-      setServices(sData.services || []);
-      setProducts(pData.products || []);
-      setHealth(hData);
-      setLoadError(null);
-    } catch (e) {
-      setLoadError(e?.message || "Request failed");
-    } finally {
-      setLoading(false);
-    }
-  };
-  useEffect(() => {
-    load();
-  }, []);
   useEffect(() => {
     // A failed read must not open the deep-linked "add" form over an empty list.
-    if (loading || loadError || appliedDeepLink || normalizedInitialLine === "all") return;
+    if (!read.known || appliedDeepLink || normalizedInitialLine === "all") return;
     setAppliedDeepLink(true);
     if (initialAction === "add") {
       const existingService = services.find(
@@ -3298,8 +3217,7 @@ function ProtocolsTab({
       );
     }
   }, [
-    loading,
-    loadError,
+    read.known,
     appliedDeepLink,
     normalizedInitialLine,
     initialAction,
@@ -3375,8 +3293,6 @@ function ProtocolsTab({
       setSaving(false);
     }
   };
-  if (loadError) return <LoadRetry what="product usage" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
-  if (loading) return <ActionFeedback>Loading product usage...</ActionFeedback>;
   // Units already stored stay choosable, so a form never shows a different one. Most liquids are in fl_oz.
   const unitOpts = [...new Set([
     "fl_oz", "oz", "ml", "gal", "lb", "g", "packets", "tube", "station", "blocks", "traps", "each",
@@ -3419,11 +3335,8 @@ function ProtocolsTab({
           <CountTab key={key} label={label} active={serviceFilter === key} onClick={() => selectLine(key)} />
         ))}
       </div>
-      <UsageLines lines={health?.lines || []} selected={serviceFilter} lineLabel={lineLabel} addOpen={Boolean(showAdd)}
-        onSelect={selectLine} onAdd={openAddForLine} onShowMissing={highlightMissingCosts}
-        onOpenSops={(lineKey) => navigate(protocolLibraryHref(lineKey))} />
       {!showNewService && (
-        <MobileCreateAction variant="primary" className="mb-3 w-full md:w-auto" onClick={() => setShowNewService(true)}>New service type</MobileCreateAction>
+        <MobileCreateAction aria-label="New service type" variant="primary" className="mb-3 w-full md:w-auto" onClick={() => setShowNewService(true)}>+ Service</MobileCreateAction>
       )}
       {showNewService && (
         <MobileInlineFormReveal><Card className="mb-3 grid grid-cols-2 gap-2 p-4">
@@ -3444,6 +3357,10 @@ function ProtocolsTab({
           </Button>
         </Card></MobileInlineFormReveal>
       )}
+      <KeptRows read={read} what="product usage" held={!read.known}>
+      <UsageLines lines={health?.lines || []} selected={serviceFilter} lineLabel={lineLabel} addOpen={Boolean(showAdd)}
+        onSelect={selectLine} onAdd={openAddForLine} onShowMissing={highlightMissingCosts}
+        onOpenSops={(lineKey) => navigate(protocolLibraryHref(lineKey))} />
       {showAdd && !services.find((s) => s.serviceType === showAdd) && (
         <Card className="mb-3 p-4">
           <h2 className="inv-detail-title">{showAdd}</h2>
@@ -3475,6 +3392,7 @@ function ProtocolsTab({
           onAdd={() => { setCostHighlightLine(null); setShowAdd(svc.serviceType); }}
         />
       ))}
+      </KeptRows>
       {removing && (
         <ConfirmDeleteDialog
           title={`Remove ${removing.productName} from ${removing.serviceType}?`}

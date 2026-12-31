@@ -1,13 +1,16 @@
 const crypto = require('crypto');
 const express = require('express');
 const router = express.Router();
-const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
+const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const db = require('../models/db');
+const { isTechnicianRequest, ownCustomerOnly } = require('../services/technician-visit-scope');
+const { autopayForTechnician } = require('../services/customers/tech-customer-billing');
 const { excludeNeverAttemptedHoldDeferrals } = require('../services/collections/collection-hold');
 const logger = require('../services/logger');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const { renderRequiredSmsTemplate } = require('../services/sms-template-renderer');
 const { logAutopay } = require('../services/autopay-log');
+const { AUTOPAY_OFF_UPDATES, disableAutopayInTransaction, sendAutopayDisabledNotice } = require('../services/autopay-disable');
 const { etDateString, etParts, addETDays } = require('../utils/datetime-et');
 const { isPaused, autopayActivePredicate } = require('../services/autopay-eligibility');
 const { whereRecurringPlanCustomer } = require('../services/mrr-breakdown');
@@ -23,13 +26,13 @@ const chargeNowOverrideTrail = (req) => ({
   userAgent: req.get('user-agent') || null, route: 'admin_charge_now',
 });
 
-router.use(adminAuthenticate);
-router.use(requireAdmin);
+router.use(adminAuthenticate, requireTechOrAdmin);
 
 /**
- * GET /api/admin/customers/:id/autopay-state — admin read of autopay + recent events.
+ * GET /api/admin/customers/:id/autopay-state — autopay + recent events. The one route here a technician reaches, for a
+ * customer on their own route, and they get the state and its dates only.
  */
-router.get('/customers/:id/autopay-state', async (req, res, next) => {
+router.get('/customers/:id/autopay-state', ownCustomerOnly, async (req, res, next) => {
   try {
     const customerId = req.params.id;
     const customer = await db('customers')
@@ -52,7 +55,7 @@ router.get('/customers/:id/autopay-state', async (req, res, next) => {
       .orderBy('created_at', 'desc')
       .limit(20);
 
-    res.json({
+    const answer = {
       state,
       autopay_enabled: !!customer.autopay_enabled,
       paused_until: customer.autopay_paused_until,
@@ -62,7 +65,33 @@ router.get('/customers/:id/autopay-state', async (req, res, next) => {
       next_charge_date: customer.next_charge_date,
       monthly_rate: customer.monthly_rate,
       recent_events,
-    });
+    };
+    res.json(isTechnicianRequest(req) ? autopayForTechnician(answer) : answer);
+  } catch (err) { next(err); }
+});
+
+router.use(requireAdmin);
+
+/**
+ * POST /api/admin/customers/:id/autopay-off — staff turn Auto Pay off and the
+ * saved card stays on file (owner 2026-12-28: a customer who would rather pay by
+ * Zelle). The portal's own disable (services/autopay-disable.js), so the opt-out
+ * is logged with it and the customer gets the portal's notice when those emails
+ * are on. Card holds and agreed late-cancel fees are separate and unchanged.
+ */
+router.post('/customers/:id/autopay-off', async (req, res, next) => {
+  try {
+    const customerId = req.params.id;
+    const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('id');
+    if (!customer) return res.status(404).json({ error: 'Customer not found' });
+
+    const { transition, methodId } = await db.transaction((trx) => disableAutopayInTransaction(trx, customerId, {
+      updates: { ...AUTOPAY_OFF_UPDATES },
+      details: { source: 'admin_customer_page', actor_id: req.technicianId || null },
+    }));
+    // Only the call that flipped it sends; the sender never rejects.
+    if (transition) void sendAutopayDisabledNotice({ customerId, paymentMethodId: methodId });
+    res.json({ success: true, turned_off: transition });
   } catch (err) { next(err); }
 });
 

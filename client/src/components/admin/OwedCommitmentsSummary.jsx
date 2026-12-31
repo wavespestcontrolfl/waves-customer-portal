@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionFeedback, Badge, Button } from "../ui";
 import { adminFetch } from "../../utils/admin-fetch";
+import { endingsFor, OwnerOnly, withPromiseEnding } from "../follow-through/usePromiseEnding";
 
 function fmtWhen(value) {
   if (!value) return null;
@@ -17,7 +18,8 @@ function fmtWhen(value) {
 
 const SUMMARY_LIMIT = 20;
 
-export default function OwedCommitmentsSummary({ customerId, source = "call" }) {
+export default withPromiseEnding(OwedCommitmentsSummary);
+function OwedCommitmentsSummary({ customerId, source = "call", end }) {
   const scope = `${customerId}:${source}`;
   const [loaded, setLoaded] = useState({ scope: null, rows: [], nextOffset: null });
   const [enabled, setEnabled] = useState(false);
@@ -60,13 +62,13 @@ export default function OwedCommitmentsSummary({ customerId, source = "call" }) 
 
   const loadRef = useRef(load);
   useEffect(() => { loadRef.current = load; }, [load]);
-  const act = async (row, action) => {
+  const act = async (row, change) => {
     if (busyId) return;
     const forScope = scope;
     setBusyId(row.id);
     try {
       await adminFetch(`/admin/call-recordings/commitments/${encodeURIComponent(row.id)}`, {
-        method: "PATCH", body: JSON.stringify({ action, expected_at: row.updated_at, ...(source === "sms" ? { customer_id: customerId } : {}) }),
+        method: "PATCH", body: JSON.stringify({ ...change, expected_at: row.updated_at, ...(source === "sms" ? { customer_id: customerId } : {}) }),
       });
       if (requestRef.current.scope !== forScope) return;
       await loadRef.current();
@@ -102,10 +104,10 @@ export default function OwedCommitmentsSummary({ customerId, source = "call" }) 
           {row.human_note && <p className="mt-1 text-ink-secondary whitespace-pre-line break-words">{row.human_note}</p>}
           <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <span className="text-ink-secondary">{source === "sms" ? (row.channel === "email" ? "Email" : "SMS") : "Call"} {fmtWhen(row.sms_started_at || row.call_started_at)}</span>
-            {enabled && (
+            <OwnerOnly row={row} />{endingsFor(row, enabled).includes("fulfill") && (
               <div className="grid grid-cols-2 gap-2">
-                <Button className="w-full" variant="primary" disabled={!!busyId || loading} onClick={() => act(row, "fulfill")}>Done</Button>
-                <Button className="w-full" variant="ghost" disabled={!!busyId || loading} onClick={() => act(row, "dismiss")}>Dismiss</Button>
+                <Button className="w-full" variant="primary" disabled={!!busyId || loading} onClick={() => end(row, "fulfill", act)}>Done</Button>
+                <Button className="w-full" variant="ghost" disabled={!!busyId || loading} onClick={() => end(row, "dismiss", act)}>Dismiss</Button>
               </div>
             )}
           </div>

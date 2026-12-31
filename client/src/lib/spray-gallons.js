@@ -3,15 +3,16 @@
 // Gallons sprayed to the product that went in them (owner 2026-12-23): the technician says the gallons, the sheet works out the
 // fluid ounces or grams from the strength this visit mixes the product at (mixRateFor), else the low end of its catalog rate. A product with no rate per gallon (a granule, a bait, a dust) is measured as before.
 import { measureUnit } from './fast-complete-products';
+import { isMlUnit } from './measure-units';
 import { houseMixKey } from './fast-complete-dosage';
-import { convertAmount, gallonsOf } from './lawn-weed-gallons';
+import { convertAmount, gallonsDose, gallonsOf } from './lawn-weed-gallons';
 import { PER_GALLON } from './pest-tanks';
 import { visitGallonRate } from './visit-rates';
 import { testedBandRate } from './protocol-completion-defaults';
 import { SPRAYERS } from './protocol-mix-amounts';
-import { isPerGallonUnit, resolveRatePrefill } from './product-rate-prefill';
+import { isPerBasisUnit, isPerGallonUnit, prefillRateCeiling, resolveRatePrefill } from './product-rate-prefill';
 
-const SPRAYED = new Set(['spot_treatment', 'perimeter_spray', 'broadcast_spray']);
+export const SPRAYED = new Set(['spot_treatment', 'perimeter_spray', 'broadcast_spray']);
 
 export const bandOf = ({ cardDefaults, houseMix, dosageHints }) => cardDefaults?.pestBand || (houseMix && dosageHints?.pestBand) || null;
 
@@ -67,6 +68,53 @@ export function perGallonOf(row, method) {
   return unit && amount > 0 ? { amount, unit } : null;
 }
 
+/** What a different mix says when its amount over its gallons is stronger than the product's label allows; else null. */
+export function overLabelMix(row) {
+  const gallons = row.ownMix && gallonsOf(row);
+  if (!gallons) return null;
+  const catalog = resolveRatePrefill(row.product, { serviceLine: 'pest' });
+  const unit = isPerGallonUnit(catalog.rateUnit) && measureUnit(catalog.rateUnit, row.dimension);
+  const max = unit && prefillRateCeiling(catalog, row.product);
+  return max && convertAmount(Number(row.totalAmount), row.amountUnit, unit, row.dimension) / gallons > max + 1e-6 ? `> label max ${max}` : null;
+}
+
+const SQFT_PER_ACRE = 43560;
+
+/** `{ rate, base }` per 1,000 sq ft of a program or catalog rate, or null for one kept another way (per gallon, per palm, mL). */
+export function areaRateOf(source) {
+  const rateUnit = String(source?.rateUnit || '').trim();
+  const perAcre = /\/acre$/i.test(rateUnit);
+  if (!rateUnit || (isPerBasisUnit(rateUnit) && !perAcre) || isMlUnit(rateUnit)) return null;
+  // The base in the record's own spelling ("fl oz" and "fl_oz" are one unit;
+  // shared/rate-units.json spells it fl_oz), so the figured rate is sendable.
+  const base = rateUnit.split('/')[0].trim().toLowerCase().replace(/\s+/g, '_');
+  const rate = perAcre ? Number(((source.rate * 1000) / SQFT_PER_ACRE).toFixed(4)) : Number(source.rate);
+  return { rate, base };
+}
+
+/**
+ * What goes in each gallon of a product kept by the gallon, `{ amount, unit, rate: null }`: the strength this visit mixed it at, else its
+ * catalog rate; null for one kept by the area. No rate per 1,000 sq ft is known for it, so none is recorded.
+ */
+export function tankRateOf(product, { visitId, serviceLine, method, dimension }) {
+  const catalog = resolveRatePrefill(product, { serviceLine, applicationMethod: method });
+  const each = visitGallonRate(visitId, product.id) || { amount: Number(catalog.rate), unit: isPerGallonUnit(catalog.rateUnit) ? catalog.rateUnit : '' };
+  const unit = measureUnit(each.unit, dimension);
+  return unit && unit !== 'lb' && each.amount > 0 ? { amount: each.amount, unit, rate: null } : null;
+}
+
+/**
+ * A row entered in gallons at its own strength (`gallonRate`): its amount follows the gallons picked. An amount said aloud, or kept
+ * from last time, stands until then.
+ */
+export function atSprayedGallons(row) {
+  const dose = row.gallonRate && !row.ownMix && row.totalAmount === '' ? gallonsDose(row) : null;
+  return dose ? { ...row, totalAmount: dose.amount, amountUnit: dose.unit } : row;
+}
+
+/** What Complete waits for on such a row with no amount. */
+export const sprayAsk = (row) => (row.gallonRate && !row.ownMix ? `Pick how many gallons of ${row.name} you sprayed.` : `Enter the amount for ${row.name}.`);
+
 /** A spray around the home with no rule and no rate typed: the technician reads its label. */
 export const needsLabel = (row, method) => !(Number(row.rateInput ?? row.mixRate) > 0) && !!aroundHome(row, method)?.checkLabel;
 
@@ -84,6 +132,8 @@ export function sprayersFor(product, { cardDefaults }) {
 
 /** The row's change for the gallons picked: the amount they come to and the rate they were mixed at, or a blank amount with no gallons. */
 export function gallonsPatch(row, each, patch) {
+  // Its strength is not known: its amount stays the technician's to enter.
+  if (!each) return patch;
   const gallons = gallonsOf({ ...row, ...patch });
   const unit = row.amountUnit === 'tsp' ? 'tsp' : each.unit;
   const amount = gallons && Math.round(convertAmount(each.amount * gallons, each.unit, unit, row.dimension) * 1000) / 1000;
@@ -91,6 +141,8 @@ export function gallonsPatch(row, each, patch) {
     gallonsOther: !!row.gallonsOther,
     ...patch,
     amountTyped: false,
+    amountFilled: '',
+    workedGallons: null,
     mixRate: String(each.amount),
     totalAmount: amount ? String(amount) : '',
     amountUnit: unit,

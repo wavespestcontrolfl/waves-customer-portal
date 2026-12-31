@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import VisitDetailsButton from './VisitDetailsButton';
+import NoCardMark from '../admin/NoCardMark';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 // Multi-day time grid (5-day or 7-day Week views).
 // Each column is a calendar day; appointments stack inside their column at
@@ -27,6 +28,9 @@ import { SERIES_ACK_REQUIRED, apiErrorMessage, parseSeriesAckError } from './ser
 import { etStartOfWeek } from '../../lib/timezone';
 import { effectiveDuration, rangeTotals } from './rangeTotals';
 import { useBoardOpenTimes, LitHours } from './BoardOpenTimes';
+import { blankWeek, GridHold } from './calendarWaiting';
+import { readLastList, startLastList } from '../../lib/adminReadCache';
+import { getAdminUser } from '../../lib/adminAuth';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -245,10 +249,11 @@ function VisitNameRow({ service, onViewCustomer, owesCompletion, showPrepaid = t
         {service.customerName || 'Unassigned'}
       </button>
       <VisitDetailsButton service={service} />
+      <NoCardMark service={service} size={18} onFill />
       {owesCompletion?.(service) && <CloseoutOwedChip />}
       {showPrepaid && service.prepaidAmount != null && Number(service.prepaidAmount) > 0 && (
         <span
-          className="inline-flex items-center shrink-0 rounded-full uppercase tracking-label font-medium"
+          className="inline-flex items-center shrink-0 rounded-full font-medium"
           style={{ height: 18, padding: '0 6px', background: 'var(--waves-tint-success-bg)', color: 'var(--waves-tint-success-ink)', fontSize: 14 }}
           title="Prepaid"
         >$</span>
@@ -413,7 +418,7 @@ function AnytimeStrip({ services, dayLabel, scheduledDate, onEdit, onTreatmentPl
       style={{ height: ANYTIME_HEADER_HEIGHT, borderBottom: '1px solid var(--border-default, #e4e4e7)' }}
     >
       {services.length > 0 && (
-        <div className="text-14 uppercase tracking-label text-ink-tertiary">
+        <div className="text-14 text-ink-tertiary">
           Any time
         </div>
       )}
@@ -500,7 +505,7 @@ function DayColumn({ day, onEdit, onComplete, onTreatmentPlan, onViewCustomer, o
           </span>
           <DayRainChip rainChance={day.rainChance} />
         </span>
-        <span className="u-nums text-14 text-zinc-400">{assignedServices.length}</span>
+        <span className="u-nums text-14 text-zinc-400">{day.waiting || assignedServices.length}</span>
       </div>
       <AnytimeStrip
         services={anytimeServices}
@@ -651,9 +656,11 @@ function RailItem({ service, dayLabel, onEdit, onTreatmentPlan, onViewCustomer, 
   );
 }
 
-function UnassignedRail({ items, onEdit, onTreatmentPlan, onViewCustomer, owesCompletion, collapsed, onToggleCollapsed }) {
+function UnassignedRail({ items, waiting, onEdit, onTreatmentPlan, onViewCustomer, owesCompletion, collapsed, onToggleCollapsed }) {
   const { setNodeRef, isOver } = useDroppable({
     id: 'rail-unassigned',
+    // PUT /admin/schedule/:id/assign is the office's, so a technician cannot drop here (as on the day grid).
+    disabled: getAdminUser()?.role !== 'admin',
     data: { target: 'rail' },
   });
   return (
@@ -685,11 +692,11 @@ function UnassignedRail({ items, onEdit, onTreatmentPlan, onViewCustomer, owesCo
           </button>
         ) : (
           <>
-            <span className="uppercase tracking-label text-ink-tertiary font-medium text-14">Unassigned</span>
+            <span className="text-ink-tertiary font-medium text-14">Unassigned</span>
             <div className="flex items-center gap-2">
               {/* Count rendered in waves-blue + bold so the dispatcher can
                   spot a non-zero unassigned backlog at a glance. */}
-              <span className="u-nums text-14 font-bold text-[color:var(--waves-ocean)]">{items.length}</span>
+              <span className="u-nums text-14 font-bold text-[color:var(--waves-ocean)]">{waiting || items.length}</span>
               <button
                 type="button"
                 onClick={onToggleCollapsed}
@@ -725,6 +732,14 @@ function UnassignedRail({ items, onEdit, onTreatmentPlan, onViewCustomer, owesCo
       )}
     </div>
   );
+}
+
+// Each week's last answer, shown (locked) while that week is read again.
+const KEPT = { anyWidth: true };
+const weekKey = (monday) => `schedule-week-grid|${monday}`;
+function readWeek(monday) {
+  const keep = startLastList(weekKey(monday), KEPT);
+  return adminFetch(`/admin/schedule/week?start=${monday}`).then((week) => { keep(week); return week; });
 }
 
 // Mon→Sun week start. ET-safe — see lib/timezone.etStartOfWeek.
@@ -769,10 +784,10 @@ export default function TimeGridDays({
     const gen = genRef.current;
     setLoading(true);
     setLoadError(null);
-    setData(null);
+    setData((now) => (now?.startDate === monday ? now : readLastList(weekKey(monday), KEPT)));
     setOptimistic(null);
     setStatus(null);
-    adminFetch(`/admin/schedule/week?start=${monday}`)
+    readWeek(monday)
       .then((j) => {
         if (gen !== genRef.current) return;
         setData(j);
@@ -789,10 +804,10 @@ export default function TimeGridDays({
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
 
+  // Another week's visits never show under this week's dates.
+  const shown = [optimistic, data].find((week) => week?.startDate === monday);
   const days = useMemo(() => {
-    // optimistic is `{ ...data, days: [...] }` (an object) — read its days
-    // array, not the wrapper, or `.slice` / `.forEach` blow up downstream.
-    const all = (optimistic?.days || data?.days || []);
+    const all = shown?.days || blankWeek(monday);
     if (dayCount === 1) {
       // Day view — render the single column for the selected date. The
       // /admin/schedule/week fetch returns Mon→Sun for the anchor's week,
@@ -802,7 +817,8 @@ export default function TimeGridDays({
     }
     if (dayCount === 5) return all.slice(0, 5);
     return all;
-  }, [data, optimistic, dayCount, date]);
+  }, [shown, monday, dayCount, date]);
+  const held = loading || !shown;
 
   // The visit in flight, and the hours that fit it on its own route across
   // the shown days (a week drop keeps the technician).
@@ -923,7 +939,7 @@ export default function TimeGridDays({
     setStatus({ text: 'Refreshing…' });
     let next = null;
     try {
-      next = await adminFetch(`/admin/schedule/week?start=${monday}`);
+      next = await readWeek(monday);
     } catch (err) {
       console.error(err);
     }
@@ -1008,9 +1024,6 @@ export default function TimeGridDays({
     setPending(null);
   }, []);
 
-  if (loading) {
-    return <div className="py-10 text-center text-14 text-ink-secondary">Loading…</div>;
-  }
   if (loadError) {
     return (
       <div className="py-10 text-center text-14 text-alert-fg">
@@ -1021,29 +1034,22 @@ export default function TimeGridDays({
       </div>
     );
   }
-  if (!days.length) {
-    return (
-      <div className="py-10 text-center text-14 text-ink-secondary">
-        No services scheduled this week.
-      </div>
-    );
-  }
-
   return (
     <div
       className="bg-white rounded-md overflow-hidden"
       style={{ border: '1px solid var(--border-default, #e4e4e7)' }}
     >
+      <GridHold held={held} blank={!shown}>
       <DndContext
         sensors={sensors}
         collisionDetection={pointerWithin}
         onDragStart={(event) => setDragging(event.active?.data?.current?.service || null)}
         onDragCancel={() => setDragging(null)}
-        onDragEnd={onDragEnd}
+        onDragEnd={(event) => (held ? setDragging(null) : onDragEnd(event))}
       >
         <div className="flex" style={{ maxHeight: '70vh' }}>
           <UnassignedRail
-            items={unassignedList}
+            items={unassignedList} waiting={!shown}
             onEdit={onEdit}
             onTreatmentPlan={onTreatmentPlan}
             onViewCustomer={onViewCustomer} owesCompletion={owesCompletion}
@@ -1074,6 +1080,7 @@ export default function TimeGridDays({
           </div>
         </div>
       </DndContext>
+      </GridHold>
       {status && (
         <div
           role="status"

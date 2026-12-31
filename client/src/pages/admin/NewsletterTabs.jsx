@@ -12,7 +12,6 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   Download,
   Upload,
-  UserPlus,
 } from "lucide-react";
 import {
   Dialog,
@@ -27,13 +26,16 @@ import {
   cn,
   Field,
   Input, SearchInput,
-  Checkbox,
+  SwitchRow,
   UiSurface,
 } from "../../components/ui";
 import { MIN_BASE } from "../../lib/chartHeadlines";
 import { formatETDate } from "../../lib/timezone";
-import { BarList, ChartFigures } from "../../components/dashboard/chartPrimitives";
+import { ChartFigures } from "../../components/dashboard/chartPrimitives";
+import { BarRows, Exhibit } from "../../components/dashboard/exhibits";
+import { campaignHeadline, quizHeadline, reactionsHeadline } from "../../lib/salesHeadlines";
 import { SectionCreateButton } from "../../components/admin/AdminMobileActionSlot";
+import { requestReason } from "../../lib/requestReason";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function formatEtDateTime(value) {
   if (!value) return "";
@@ -106,7 +108,7 @@ function adminFetch(path, options = {}) {
     ...options,
   }).then(async (r) => {
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error(data?.error || `HTTP ${r.status}`), { status: r.status, code: data?.code, detail: data });
+    if (!r.ok) throw Object.assign(new Error(requestReason(data?.error, r.status, options.method)), { status: r.status, code: data?.code, detail: data });
     return data;
   });
 }
@@ -327,7 +329,7 @@ function CampaignRecord({ send: s, onClose }) {
   const [quiz, retryQuiz] = useRecordRead(s.has_quiz ? `/admin/newsletter/sends/${s.id}/quiz-results` : null);
   return (
     <Dialog open onClose={onClose}>
-      <DialogHeader>
+      <DialogHeader onClose={onClose}>
         <DialogTitle>{s.subject}</DialogTitle>
       </DialogHeader>
       <DialogBody className="space-y-4">
@@ -335,12 +337,14 @@ function CampaignRecord({ send: s, onClose }) {
           {formatEtDateTime(s.sent_at)}
           {s.segment_filter && <Badge tone="neutral">Segmented</Badge>}
         </div>
-        <BarList label="Results" rows={[
-          { label: "Sent", amount: s.recipient_count, value: s.recipient_count },
-          { label: "Delivered", amount: s.delivered_count, value: ofWhole(s.delivered_count, s.recipient_count) },
-          { label: "Opened", amount: s.opened_count, value: ofWhole(s.opened_count, s.delivered_count) },
-          { label: "Clicked", amount: s.clicked_count, value: ofWhole(s.clicked_count, s.delivered_count) },
-        ]} />
+        <Exhibit card={false} headline={campaignHeadline({ opened: s.opened_count, delivered: s.delivered_count })}>
+          <BarRows rows={[
+            { key: "sent", label: "Sent", amount: s.recipient_count, value: s.recipient_count },
+            { key: "delivered", label: "Delivered", amount: s.delivered_count, value: ofWhole(s.delivered_count, s.recipient_count) },
+            { key: "opened", label: "Opened", amount: s.opened_count, value: ofWhole(s.opened_count, s.delivered_count) },
+            { key: "clicked", label: "Clicked", amount: s.clicked_count, value: ofWhole(s.clicked_count, s.delivered_count) },
+          ]} />
+        </Exhibit>
         <ChartFigures items={[
           ["Bounced", s.bounced_count, manyBounced(s) && "text-alert-fg"],
           ["Unsubscribed", s.unsubscribed_count],
@@ -353,9 +357,6 @@ function CampaignRecord({ send: s, onClose }) {
         <QuizResultsBreakdown data={quiz} />
         <FeedbackBreakdown data={detail} />
       </DialogBody>
-      <DialogFooter>
-        <Button variant="ghost" onClick={onClose}>Close</Button>
-      </DialogFooter>
     </Dialog>
   );
 }
@@ -375,47 +376,11 @@ function QuizResultsBreakdown({ data }) {
         {data.responseRate}% of {data.totalRecipients} recipient
         {data.totalRecipients === 1 ? "" : "s"}
       </div>
-      {data.quizzes.map((q) => {
-        const max = Math.max(1, ...q.answers.map((a) => a.count));
-        return (
-          <div
-            key={q.quizId}
-            className="border-hairline border-zinc-200 rounded-sm p-3 bg-white"
-          >
-            <div className="text-ui-body font-medium text-zinc-900 mb-2">
-              {q.question}
-            </div>
-            <div className="space-y-1.5">
-              {q.answers.map((a) => {
-                const share = q.responses
-                  ? Math.round((a.count / q.responses) * 100)
-                  : 0;
-                return (
-                  <div
-                    key={a.key}
-                    className="flex items-center gap-2 text-ui-body"
-                  >
-                    <span className="w-28 shrink-0 text-ink-secondary truncate">
-                      {a.label}
-                    </span>
-                    <span className="flex-1 h-3 bg-zinc-100 rounded-sm overflow-hidden">
-                      <span
-                        className="block h-full bg-[var(--waves-ocean)]"
-                        style={{
-                          width: `${Math.round((a.count / max) * 100)}%`,
-                        }}
-                      />
-                    </span>
-                    <span className="w-16 shrink-0 text-right u-nums text-ink-secondary">
-                      {a.count} · {share}%
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        );
-      })}
+      {data.quizzes.map((q) => (
+        <Exhibit key={q.quizId} headline={quizHeadline(q)}>
+          <BarRows rows={q.answers.map((a) => ({ key: a.key, label: a.label, amount: a.count, value: ofWhole(a.count, q.responses) }))} />
+        </Exhibit>
+      ))}
     </div>
   );
 }
@@ -430,15 +395,15 @@ function QuizResultsBreakdown({ data }) {
 const FEEDBACK_REACTION_LABELS = [
   {
     key: "great",
-    label: "👍 Great",
+    label: "Great",
   },
   {
     key: "okay",
-    label: "😐 Okay",
+    label: "Okay",
   },
   {
     key: "needs-work",
-    label: "👎 Needs work",
+    label: "Needs work",
   },
 ];
 const FEEDBACK_MISSING_LABELS = {
@@ -453,10 +418,6 @@ function FeedbackBreakdown({ data }) {
   const missing = data?.feedback?.missing || {};
   const total = Object.values(reactions).reduce((sum, n) => sum + n, 0);
   if (!total) return null;
-  const max = Math.max(
-    1,
-    ...FEEDBACK_REACTION_LABELS.map((r) => reactions[r.key] || 0),
-  );
   const missingEntries = Object.entries(FEEDBACK_MISSING_LABELS)
     .map(([key, label]) => ({
       key,
@@ -466,33 +427,9 @@ function FeedbackBreakdown({ data }) {
     .filter((m) => m.count > 0);
   return (
     <div className="space-y-3">
-      <div className="text-ui-body text-ink-secondary u-nums">
-        {total} reaction{total === 1 ? "" : "s"}
-      </div>
-      <div className="border-hairline border-zinc-200 rounded-sm p-3 bg-white space-y-1.5">
-        {FEEDBACK_REACTION_LABELS.map((r) => {
-          const count = reactions[r.key] || 0;
-          const share = total ? Math.round((count / total) * 100) : 0;
-          return (
-            <div key={r.key} className="flex items-center gap-2 text-ui-body">
-              <span className="w-28 shrink-0 text-ink-secondary truncate">
-                {r.label}
-              </span>
-              <span className="flex-1 h-3 bg-zinc-100 rounded-sm overflow-hidden">
-                <span
-                  className="block h-full bg-[var(--waves-ocean)]"
-                  style={{
-                    width: `${Math.round((count / max) * 100)}%`,
-                  }}
-                />
-              </span>
-              <span className="w-16 shrink-0 text-right u-nums text-ink-secondary">
-                {count} · {share}%
-              </span>
-            </div>
-          );
-        })}
-      </div>
+      <Exhibit headline={reactionsHeadline({ great: reactions.great, total })}>
+        <BarRows rows={FEEDBACK_REACTION_LABELS.map((r) => ({ key: r.key, label: r.label, amount: reactions[r.key] || 0, value: ofWhole(reactions[r.key], total) }))} />
+      </Exhibit>
       {missingEntries.length > 0 && (
         <div className="border-hairline border-zinc-200 rounded-sm p-3 bg-white">
           <div className="text-ui-body font-medium text-zinc-900 mb-2">
@@ -767,8 +704,8 @@ function ImportSubscribers({ target, onDone }) {
         <form onSubmit={(event) => { event.preventDefault(); confirmImport(); }}>
           <DialogBody className="space-y-3">
             <p className="text-ui-body text-ink-secondary">{plural(subscribers?.length || 0, "row")} in this file.</p>
-            <Checkbox label="They already agreed to get our emails" checked={preConsented} disabled={importing}
-              onChange={(event) => setPreConsented(event.target.checked)} />
+            <SwitchRow label="They already agreed to get our emails" checked={preConsented} disabled={importing}
+              onChange={setPreConsented} />
             <p className="text-ui-body text-zinc-900">
               {preConsented
                 ? "Each new address is subscribed right away. No confirmation email goes out."
@@ -837,6 +774,46 @@ function UnsubscribeDialog({ target, onClose, onDone }) {
     </Dialog>
   );
 }
+// The name on one subscriber. The address stays: another address needs its own yes, so it is added as a new subscriber.
+function EditSubscriberDialog({ target, onClose, onDone }) {
+  const [names, setNames] = useState({ firstName: target.first_name || "", lastName: target.last_name || "" });
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const set = (key) => (event) => setNames((current) => ({ ...current, [key]: event.target.value }));
+  const save = async (event) => {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    try {
+      await adminFetch(`/admin/newsletter/subscribers/${target.id}`, { method: "PATCH", body: JSON.stringify({ email: target.email, ...names }) });
+      onDone(`${target.email} is saved.`);
+    } catch (e) {
+      if (e.code === "SUBSCRIBER_CHANGED") onDone("This subscriber changed. Nothing was saved.", true);
+      else setError("Could not save the name. Try again.");
+      setSaving(false);
+    }
+  };
+  const close = () => { if (!saving) onClose(); };
+  return (
+    <Dialog open onClose={close} size="sm">
+      <DialogHeader onClose={close} closeDisabled={saving}>
+        <DialogTitle>Edit subscriber</DialogTitle>
+      </DialogHeader>
+      <form onSubmit={save}>
+        <DialogBody className="space-y-3">
+          <p className="text-ui-body text-ink-secondary [overflow-wrap:anywhere]">{target.email}</p>
+          <Field label="First name"><Input autoFocus maxLength={100} value={names.firstName} onChange={set("firstName")} /></Field>
+          <Field label="Last name"><Input maxLength={100} value={names.lastName} onChange={set("lastName")} /></Field>
+          {error && <ActionFeedback error>{error}</ActionFeedback>}
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button type="submit" loading={saving}>Save</Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
+  );
+}
 // The stored word for where an address came from, as staff say it.
 const SOURCE_WORDS = {
   "astro-website": "Website",
@@ -851,8 +828,9 @@ const sourceWord = (source) => SOURCE_WORDS[source] || String(source || "").repl
 
 // One subscriber: the address, a mark only for a state that needs a look, then who, from where and since when (Eastern).
 // Most active subscribers are customers, so that is not marked.
-// Nothing is cut short: a long address or name wraps, and on a phone Unsubscribe sits under the text, not beside it.
-function SubscriberRow({ subscriber: s, onUnsubscribe }) {
+// Nothing is cut short: a long address or name wraps, and on a phone the buttons sit under the text, not beside it.
+function SubscriberRow({ subscriber: s, onEdited, onUnsubscribe }) {
+  const [editing, setEditing] = useState(false);
   const name = `${s.first_name || ""} ${s.last_name || ""}`.trim();
   const joined = s.subscribed_at ? formatETDate(s.subscribed_at, { month: "short", day: "numeric", year: "numeric" }) : "";
   return (
@@ -868,7 +846,11 @@ function SubscriberRow({ subscriber: s, onUnsubscribe }) {
           {[name, sourceWord(s.source), joined].filter(Boolean).join(" · ")}
         </div>
       </div>
-      {s.status === "active" && <Button type="button" variant="ghost" className="self-end md:self-auto" onClick={onUnsubscribe}>Unsubscribe</Button>}
+      <div className="flex gap-2 self-end md:self-auto">
+        <Button type="button" variant="ghost" onClick={() => setEditing(true)}>Edit</Button>
+        {s.status === "active" && <Button type="button" variant="ghost" onClick={onUnsubscribe}>Unsubscribe</Button>}
+      </div>
+      {editing && <EditSubscriberDialog target={s} onClose={() => setEditing(false)} onDone={(message, error) => { setEditing(false); onEdited(message, error); }} />}
     </li>
   );
 }
@@ -996,13 +978,13 @@ export function SubscribersView({ mobileActionTarget }) {
             <SearchInput value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search subscribers" />
           </div>
           <div className="flex items-center gap-2 md:ml-auto">
-            <SectionCreateButton target={mobileActionTarget} icon={UserPlus} className="gap-2"
+            <SectionCreateButton target={mobileActionTarget} aria-label="Add subscriber" className="gap-2"
               onClick={(event) => {
                 event.currentTarget.focus({ preventScroll: true });
                 setAddOpen(true);
               }}
             >
-              Add
+              Subscriber
             </SectionCreateButton>
             <ImportSubscribers target={mobileActionTarget} onDone={(message, error) => (error ? showStatus(message, true) : acted(message))} />
             <Button onClick={exportCsv} className="gap-2">
@@ -1032,7 +1014,7 @@ export function SubscribersView({ mobileActionTarget }) {
           // Rows of the last list stay while the next one is read; a slow read dims them.
           <ul aria-busy={loading} className={cn("m-0 list-none p-0 transition-opacity", loading && "opacity-50 delay-300")}>
             {subs.map((s) => (
-              <SubscriberRow key={s.id} subscriber={s}
+              <SubscriberRow key={s.id} subscriber={s} onEdited={acted}
                 onUnsubscribe={(event) => {
                   event.currentTarget.focus({ preventScroll: true });
                   setUnsubscribeTarget({ id: s.id, email: s.email });

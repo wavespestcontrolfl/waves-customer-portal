@@ -6,7 +6,9 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SettingsPage from "./SettingsPage";
 import ToolHealthPage from "./ToolHealthPage";
-import IntegrationHealthSection from "../../components/admin/IntegrationHealthSection";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+afterEach(_resetAdminReadCacheForTests);
 
 vi.mock("../../hooks/useIsMobile", () => ({ default: () => false }));
 vi.mock("../../lib/adminUsage", () => ({ trackAdminPageView: vi.fn() }));
@@ -17,8 +19,6 @@ const runtime = {
   agents: [], contexts: [], recentErrors: [],
   alerts: [{ severity: "critical", title: "Synthetic runtime failure", detail: "Inspect the existing agent run" }],
 };
-const catalog = { integrations: [{ id: "fixture-provider", name: "Synthetic provider", category: "Messaging",
-  description: "Fixture only", health: { status: "expired", label: "Expired", reason: "Credential needs attention" } }] };
 let role;
 let pending;
 let failure;
@@ -32,9 +32,10 @@ beforeEach(() => {
     if (failure && url.includes(failure)) return { ok: false, status: 503, json: async () => ({ error: "Fixture unavailable" }) };
     const data = url.includes("/auth/me") ? { id: "fixture-user", name: "Fixture operator", email: "operator@example.invalid", role }
       : url.includes("/tool-health?") ? runtime
-        : url.includes("/integrations/health") ? catalog
           : url.endsWith("/health") ? { gates: {} }
-            : url.includes("/gbp/locations") ? { locations: [] } : {};
+            : url.includes("/gbp/locations") ? { locations: [] }
+              : url.endsWith("/admin/claude-access") ? { on: true, changes: true, keys: [], areas: [] }
+                : url.endsWith("/admin/glasses/passes") ? { phones: [] } : {};
     return { ok: true, status: 200, json: async () => data };
   }));
 });
@@ -57,17 +58,6 @@ describe("preserved Settings and diagnostic capabilities", () => {
     expect(screen.getByText("Fixture operator")).toBeInTheDocument();
   });
 
-  it("retains cached credential detail and executes one requested check followed by one reload", async () => {
-    mount(<IntegrationHealthSection />);
-    expect(await screen.findByText("Synthetic provider")).toBeInTheDocument();
-    expect(screen.getByText("Expired")).toBeInTheDocument();
-    expect(screen.getByText("Credential needs attention")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Refresh checks" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Refresh checks" })).toBeEnabled());
-    expect(fetch.mock.calls.filter(([url, opts]) => url.endsWith("/token-health/check") && opts.method === "POST")).toHaveLength(1);
-    expect(fetch.mock.calls.filter(([url]) => url.endsWith("/integrations/health"))).toHaveLength(2);
-  });
-
   it("keeps the old Team identity available when the separate health endpoint is offline", async () => {
     healthOffline = true;
     mount(<SettingsPage />, "/admin/settings?tab=team");
@@ -84,35 +74,11 @@ describe("preserved Settings and diagnostic capabilities", () => {
     expect(screen.queryByRole("button", { name: "Integrations", exact: true })).not.toBeInTheDocument();
   });
 
-  it("shows loading and failed catalog reads instead of a successful empty catalog, and Try again reloads", async () => {
-    pending = "/integrations/health";
-    mount(<IntegrationHealthSection />);
-    expect(screen.getByText("Loading integrations...")).toBeInTheDocument();
-    cleanup(); pending = null; failure = "/integrations/health";
-    mount(<IntegrationHealthSection />);
-    expect(await screen.findByText(/Failed to load integrations: HTTP 503/)).toBeInTheDocument();
-    expect(screen.queryByText("Synthetic provider")).not.toBeInTheDocument();
-    failure = null;
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("Synthetic provider")).toBeInTheDocument();
-    expect(screen.queryByText(/Failed to load integrations/)).not.toBeInTheDocument();
-  });
-
-  it("says so when Refresh checks fails, and keeps the list", async () => {
-    mount(<IntegrationHealthSection />);
-    expect(await screen.findByText("Synthetic provider")).toBeInTheDocument();
-    failure = "/token-health/check";
-    fireEvent.click(screen.getByRole("button", { name: "Refresh checks" }));
-    expect((await screen.findByText("Failed to refresh checks: HTTP 503")).closest('[role="alert"]')).not.toBeNull();
-    expect(screen.getByText("Synthetic provider")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Refresh checks" })).toBeEnabled();
-  });
-
   it("keeps runtime alerts, time windows, resume refresh and polling cleanup", async () => {
     mount(<ToolHealthPage />);
     expect(await screen.findByText("Synthetic runtime failure")).toBeInTheDocument();
     expect(fetch.mock.calls.some(([url]) => url.includes("/integrations/health"))).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "1h" }));
+    fireEvent.click(screen.getByRole("button", { name: "1 hour" }));
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.endsWith("tool-health?hours=1"))).toBe(true));
     const before = fetch.mock.calls.filter(([url]) => url.endsWith("tool-health?hours=1")).length;
     fireEvent(window, new Event("focus"));
@@ -132,7 +98,7 @@ describe("preserved Settings and diagnostic capabilities", () => {
   it("keeps a failed runtime read visible with its retry action", async () => {
     failure = "/tool-health?";
     mount(<ToolHealthPage />);
-    expect(await screen.findByText("Failed to load: HTTP 503")).toBeInTheDocument();
+    expect(await screen.findByText("Failed to load: The server had a problem. Try again.")).toBeInTheDocument();
     failure = null;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Synthetic runtime failure")).toBeInTheDocument();

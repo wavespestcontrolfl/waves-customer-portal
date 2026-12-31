@@ -2,20 +2,29 @@
 // one file and one line here; public/brands/README.md records each source.
 // [file, website hosts, other names it goes by]
 const BRANDS = [
+  ["a-to-z-lawn-supply.png", ["atozlawnsupply.com"], ["A to Z Lawn Supply"]],
   ["amazon.ico", ["amazon.com"], ["Amazon", "Amazon Business"]],
   ["bwi.ico", ["bwicompanies.com"], ["BWI", "BWI Companies"]],
   ["chemical-warehouse.png", ["chemicalwarehouse.com"], ["Chemical Warehouse"]],
   ["diy-pest-control.png", ["diypestcontrol.com"], ["DIY Pest Control"]],
+  ["costco.svg", ["costco.com"], ["Costco", "Costco Business"]],
   ["domyown.jpg", ["domyown.com"], ["DoMyOwn", "Do My Own"]],
   ["ewing.ico", ["ewingirrigation.com", "ewingoutdoorsupply.com"], ["Ewing", "Ewing Outdoor Supply", "Ewing Irrigation"]],
+  ["foremost-hat.png", ["foremosthat.com"], ["Foremost Hat"]],
   ["forestry-distributing.ico", ["forestrydistributing.com"], ["Forestry Distributing"]],
   ["gci-turf-academy.png", ["gciturfacademy.com"], ["GCI Turf Academy"]],
   ["gemplers.png", ["gemplers.com"], ["Gemplers"]],
   ["geoponics.ico", ["geoponicscorp.com"], ["Geoponics"]],
   ["golf-course-lawn-store.png", ["golfcourselawn.store"], ["Golf Course Lawn Store"]],
   ["helena.png", ["helenaagri.com"], ["Helena", "Helena Agri-Enterprises"]],
+  ["home-depot.ico", ["homedepot.com"], ["Home Depot", "The Home Depot"]],
   ["intermountain-turf.jpg", ["intermountainturf.com"], ["Intermountain Turf"]],
+  ["jiffy.jpg", ["jiffy.com"], ["Jiffy", "Jiffy.com"]],
   ["keystone-pest-solutions.ico", ["keystonepestsolutions.com"], ["Keystone Pest Solutions"]],
+  ["mypestwarehouse.jpg", ["mypestwarehouse.com"], ["MyPestWarehouse", "My Pest Warehouse"]],
+  ["ninja-patches.png", ["ninjapatches.com"], ["Ninja Patches"]],
+  ["ninja-transfers.png", ["ninjatransfers.com"], ["Ninja Transfers"]],
+  ["pest-control-superstore.png", ["pestcontrolsuperstore.com"], ["Pest Control Superstore"]],
   ["reinders.png", ["reinders.com"], ["Reinders"]],
   ["seed-world-usa.png", ["seedworldusa.com"], ["Seed World USA", "Seed World"]],
   ["seedbarn.png", ["seedbarn.com"], ["SeedBarn"]],
@@ -26,6 +35,7 @@ const BRANDS = [
   ["target-specialty.png", ["target-specialty.com"], ["Target Specialty Products"]],
   ["veseris.png", ["veseris.com"], ["Veseris"]],
   ["walmart.ico", ["walmart.com"], ["Walmart", "Walmart Business"]],
+  ["webstaurantstore.png", ["webstaurantstore.com"], ["WebstaurantStore", "Webstaurant Store"]],
 ];
 
 const nameKey = (name) => String(name || "").toLowerCase().replace(/[^a-z0-9]/g, "");

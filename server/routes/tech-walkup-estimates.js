@@ -11,6 +11,8 @@ const featureGates = require('../config/feature-gates');
 const { assertNoOperatorPriceAdjustments } = require('../services/pricing-engine/operator-price-adjustments');
 const walkup = require('../services/tech-walkup-estimates');
 const techDiscounts = require('../services/pricing-engine/tech-catalog-discount');
+const clientEstimates = require('../services/tech-client-estimates');
+const priceTerms = require('../services/tech-price-terms');
 
 function isPlainObject(val) {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
@@ -34,7 +36,7 @@ router.use(async (req, res, next) => {
     if (!featureGates.walkupTechEstimateLive()) return off(req, res);
     const tech = await db('technicians')
       .where({ id: req.technicianId })
-      .first('id', 'name', 'role', 'active', 'can_create_estimates', 'can_raise_estimate_prices');
+      .first('id', 'name', 'role', 'active', 'can_create_estimates');
     if (!tech || tech.active !== true) return res.status(403).json({ error: 'Technician account is inactive.' });
     if (req.techRole !== 'admin' && tech.can_create_estimates !== true) return off(req, res);
     req.walkupTech = tech;
@@ -70,7 +72,6 @@ router.get('/setup', (req, res) => {
     enabled: true,
     consentVersion: walkup.WALKUP_CONSENT_VERSION,
     consentText: walkup.WALKUP_CONSENT_TEXT,
-    canRaiseEstimatePrices: req.techRole === 'admin',
     dailyLookupCap: walkup.dailyLookupCap(),
     maxSendsPerIntake: walkup.WALKUP_MAX_SENDS,
   });
@@ -78,7 +79,7 @@ router.get('/setup', (req, res) => {
 
 // The technician's own estimates, for their Estimates page.
 router.get('/mine', (req, res, next) => answer(req, res, next, 'mine', () => (
-  require('../services/tech-own-estimates').listOwnEstimates(req.walkupTech.id)
+  require('../services/tech-own-estimates').listOwnEstimates(req.walkupTech.id, { handlesBilling: require('../services/tech-billing').techHandlesBilling(req) })
 )));
 
 router.get('/pricing-config/:key', (req, res, next) => answer(req, res, next, 'pricing-config', async () => {
@@ -106,7 +107,10 @@ router.get('/intakes/:intakeId', (req, res, next) => answer(req, res, next, 'rea
     technicianId: req.walkupTech.id,
     isAdmin: req.techRole === 'admin',
   });
-  return walkup.presentScopedIntake(intake, { canRaiseEstimatePrices: req.techRole === 'admin' });
+  return {
+    ...walkup.presentScopedIntake(intake),
+    ...(intake.client_scope ? await clientEstimates.presentClientScope(intake, { technicianId: req.walkupTech.id, isAdmin: req.techRole === 'admin' }) : {}),
+  };
 }));
 
 router.post('/intakes/:intakeId/property-lookup', async (req, res, next) => {
@@ -121,6 +125,8 @@ router.post('/intakes/:intakeId/property-lookup', async (req, res, next) => {
       req._onBeforeLiveLookup = () => walkup.consumeDailyPropertyLookupSlot({ technicianId: req.walkupTech.id });
     }
     req.body = { ...req.body, address };
+    // Never a customer the request names: only the one this visit was tied to.
+    if (req.body.savedSizes === true && featureGates.estimateSavedSizesLive()) req._savedSizesCustomerId = (await walkup.resolveIntakeCustomerBinding(intake)).effectiveCustomerId;
     return invokeEstimatorHandler('/property-lookup', req, res, next);
   } catch (err) {
     if (err instanceof walkup.WalkupError) {
@@ -146,9 +152,28 @@ router.post('/intakes/:intakeId/turf-preview', async (req, res, next) => {
   }
 });
 
-function scopeCalculateEstimateBody(intake, rawBody = {}, { isAdmin = false, effectiveCustomerId = undefined, catalogDiscount = null } = {}) {
+// A client's saved estimate previews as its save will price it: on its own row, in its group, and on the move it was made for.
+function savedEstimateLinks(estimate) {
+  if (!estimate) return {};
+  return { reviseEstimateId: estimate.id, estimateGroupId: estimate.estimate_group_id || undefined, ...(clientEstimates.dataOf(estimate).move ? { moveEstimateId: estimate.id } : {}) };
+}
+
+// The technician's own route decides what they may change here, so the office's handler only prices it.
+function answerAsTechnician(req, res, intake, terms) {
+  req._operatorAdjustmentsAllowed = terms;
+  req._technicianPriceTerms = terms;
+  const origJson = res.json.bind(res);
+  res.json = (payload) => {
+    if (terms) return origJson(clientEstimates.resultForTechnician(payload, { savedReasons: priceTerms.savedReasons(intake.estimate) }));
+    const { stripInternalMarginFieldsDeep } = require('./estimate-public');
+    return origJson(clientEstimates.forTechnician(stripInternalMarginFieldsDeep(payload)));
+  };
+}
+
+function scopeCalculateEstimateBody(intake, rawBody = {}, { isAdmin = false, effectiveCustomerId = undefined, serverOptions = {} } = {}) {
   const raw = isPlainObject(rawBody) ? rawBody : {};
   if (!isAdmin) assertNoOperatorPriceAdjustments(raw);
+
   const rawOptions = isPlainObject(raw.options) ? raw.options : {};
   const customerIdForEngine = effectiveCustomerId !== undefined ? effectiveCustomerId : (intake.customer_id || undefined);
   return {
@@ -157,19 +182,32 @@ function scopeCalculateEstimateBody(intake, rawBody = {}, { isAdmin = false, eff
       ...rawOptions,
       address: intake.submitted_address,
       existingCustomerId: customerIdForEngine || undefined,
-      propertyId: null,
+      propertyId: intake.property_id || null,
       moveId: undefined,
       moveEstimateId: undefined,
       groupWithEstimateId: undefined,
       estimateGroupId: undefined,
       reviseEstimateId: undefined,
       catalogDiscountKey: undefined,
-      // The server's own object from the Discounts list. The engine refuses any other for a technician.
-      ...(catalogDiscount && { manualDiscount: catalogDiscount }),
+      ...serverOptions,
     },
     lead: undefined,
     ...(isAdmin ? {} : { operatorSetupFeeWaiver: undefined, operatorFirstVisitDiscount: undefined, operatorTermiteTerms: undefined }),
   };
+}
+
+// What the office's handler prices: the technician's own terms on a client's estimate, else a discount from the list.
+async function previewBody(req, intake, terms) {
+  const { effectiveCustomerId } = await walkup.resolveIntakeCustomerBinding(intake);
+  if (terms) {
+    const body = await priceTerms.previewRequest({ database: db, body: req.body, saved: clientEstimates.dataOf(intake.estimate) });
+    // Its prices are settled above, so nothing more is taken off it.
+    return scopeCalculateEstimateBody(intake, body, { isAdmin: true, effectiveCustomerId, serverOptions: savedEstimateLinks(intake.estimate) });
+  }
+  const isAdmin = req.techRole === 'admin';
+  const catalogDiscount = await techDiscounts.resolveCatalogDiscount(db, req.body?.options?.catalogDiscountKey, { byTechnician: !isAdmin });
+  // The server's own object from the Discounts list. The engine refuses any other for a technician.
+  return scopeCalculateEstimateBody(intake, req.body, { isAdmin, effectiveCustomerId, serverOptions: catalogDiscount ? { manualDiscount: catalogDiscount } : {} });
 }
 
 router.post('/intakes/:intakeId/calculate-estimate', async (req, res, next) => {
@@ -179,24 +217,10 @@ router.post('/intakes/:intakeId/calculate-estimate', async (req, res, next) => {
       technicianId: req.walkupTech.id,
       isAdmin: req.techRole === 'admin',
     });
-    const resolvedIdentity = await walkup.resolveIntakeCustomerBinding(intake);
     req._intakeEstimateId = intake.estimate_id; // the server's own link: a revision previews on the saved bait length
-    const catalogDiscount = await techDiscounts.resolveCatalogDiscount(db, req.body?.options?.catalogDiscountKey, {
-      byTechnician: req.techRole !== 'admin',
-    });
-    req.body = scopeCalculateEstimateBody(intake, req.body, {
-      isAdmin: req.techRole === 'admin',
-      effectiveCustomerId: resolvedIdentity.effectiveCustomerId,
-      catalogDiscount,
-    });
-    if (req.techRole !== 'admin') {
-      req._operatorAdjustmentsAllowed = false;
-      const origJson = res.json.bind(res);
-      res.json = (payload) => {
-        const { stripInternalMarginFieldsDeep } = require('./estimate-public');
-        return origJson(stripInternalMarginFieldsDeep(payload));
-      };
-    }
+    const terms = Boolean(intake.client_scope) && req.techRole !== 'admin';
+    req.body = await previewBody(req, intake, terms);
+    if (req.techRole !== 'admin') answerAsTechnician(req, res, intake, terms);
     return invokeEstimatorHandler('/calculate-estimate', req, res, next);
   } catch (err) {
     if (err instanceof walkup.WalkupError || (err?.statusCode >= 400 && err?.statusCode < 500)) {

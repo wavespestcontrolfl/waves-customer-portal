@@ -59,7 +59,7 @@ describe('Link customer on a visit booked by address', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Link to Pat Example' }));
     await waitFor(() => expect(onCustomerLinked).toHaveBeenCalledWith(expect.objectContaining({ customerId: 'cust-pat' })));
     expect(JSON.parse(linkCalls()[0][1].body)).toEqual({ customerId: 'cust-pat', sendConfirmation: true });
-    expect(global.fetch.mock.calls.some(([u]) => String(u).includes('/admin/customers?search=Pat&limit=10'))).toBe(true);
+    expect(global.fetch.mock.calls.some(([u]) => String(u).includes('/admin/customers?search=Pat&suggest=1'))).toBe(true);
     expect(showScheduleSaveNotice).not.toHaveBeenCalled();
   });
 

@@ -149,9 +149,8 @@ describe('the verdict on the send-time preview read at submit', () => {
   });
 });
 
-// The server preview names the after-report rule; the Automatic hint words it
-// as the first cadence send at least 10 minutes after the report text.
-describe('the Automatic hint while the ask goes out after the report text', () => {
+// Owner 2026-12-28: a review text that goes out as usual says nothing; only what stops or moves it is said.
+describe('the review timing hint', () => {
   const afterReport = {
     schedulerEnabled: true, reviewSequencesEnabled: true, afterReport: true, afterReportMinutes: 10,
     at: '2026-10-20T15:10:00.000Z', earliestAt: '2026-10-20T15:10:00.000Z', latestAt: '2026-10-20T15:10:00.000Z',
@@ -165,58 +164,22 @@ describe('the Automatic hint while the ask goes out after the report text', () =
     });
     expect(hint('2026-12-18T18:30')).toBe('Review texts stop at 5 PM, so this one goes out the next morning, a little after 10 AM.');
     expect(hint('2026-12-18T16:50')).toMatch(/next morning/); // its first send is 5:14 PM
-    expect(hint('2026-12-18T15:30')).toMatch(/3:44 PM/);
-    expect(hint('2026-12-18T18:30', false)).toMatch(/6:45 PM/); // the older sender has no 5 PM stop
+    expect(hint('2026-12-18T15:30')).toBe('');
+    expect(hint('2026-12-18T18:30', false)).toBe(''); // the older sender has no 5 PM stop
     vi.useRealTimers();
   });
 
-  test('names the first :14/:44 send at least 10 minutes after the report text, and the 8 PM limit (codex #6434 r12 P2)', () => {
-    const text = timedReviewHint({ reviewTiming: 'auto', preview: afterReport });
-    expect(text).toBe('Review text goes out separately at the first review send (:14 and :44 each hour) at least 10 minutes after the report text. A target after 8 PM waits for the next morning. If the report is held for the morning, it goes about 10 minutes after that report text goes out. If the report goes by the Waves app, or texts are turned off for this customer, it goes at the smart send window.');
-    expect(text).not.toMatch(/cadence tick/i);
+  test.each(['auto', 'tomorrow_8'])('%s says nothing when the text goes out as usual, and still says when nothing will send', (reviewTiming) => {
+    const hint = (preview, previewStatus) => completionReviewHint({ willReview: true, effectiveSendSms: true, reviewTiming, preview, previewStatus }).text;
+    expect(hint(afterReport)).toBe('');
+    expect(hint({ ...afterReport, afterReport: false })).toBe('');
+    expect(hint({ schedulerEnabled: false })).toMatch(/paused/);
+    expect(hint(null, 'failed')).toMatch(/Could not load review timing/);
   });
 
-  test('twelve ticks read as "every 5 minutes"', () => {
-    const fast = { ...afterReport, cadenceTickMinutesOfHour: [4, 9, 14, 19, 24, 29, 34, 39, 44, 49, 54, 59] };
-    expect(timedReviewHint({ reviewTiming: 'auto', preview: fast })).toMatch(/^Review text goes out separately at the first review send \(every 5 minutes\) at least 10 minutes after the report text\./);
-  });
-
-  test('without the send window gate the window is not promised', () => {
-    expect(timedReviewHint({ reviewTiming: 'auto', preview: { ...afterReport, smsSendWindowEnabled: false } }))
-      .toBe('Review text goes out separately at the first review send (:14 and :44 each hour) at least 10 minutes after the report text. If the report is held for the morning, it goes about 10 minutes after that report text goes out. If the report goes by the Waves app, or texts are turned off for this customer, it goes at the smart send window.');
-  });
-
-  test('an unpaid invoice gets the same 10 minutes after the report text, and the link still stays out of the pay-link text', () => {
-    const unpaid = completionReviewHint({ willReview: true, effectiveSendSms: true, reviewTiming: 'auto', preview: afterReport, reviewAwaitsPayment: true });
-    expect(unpaid.text).toBe(completionReviewHint({ willReview: true, effectiveSendSms: true, reviewTiming: 'auto', preview: afterReport }).text);
-    expect(unpaid.text).toMatch(/at least 10 minutes after the report text/);
-    expect(unpaid.text).not.toMatch(/invoice/);
+  test('an unpaid invoice keeps a requested link out of the pay-link text', () => {
     const asked = completionReviewHint({ willReview: true, effectiveSendSms: true, reviewTiming: 'customer_requested', preview: { ...afterReport, bundlesImmediateAsk: true }, reviewAwaitsPayment: true });
     expect(asked.bundled).toBe(false);
-    expect(asked.text).not.toMatch(/waits for invoice payment/);
-  });
-
-  test.each([
-    ['the completion text is off', { effectiveSendSms: false }],
-    ['the customer has no phone', { effectiveSendSms: true, customerPhone: '' }],
-  ])('no report text to follow (%s): the hint keeps the smart window', (_label, opts) => {
-    const now = completionReviewHint({ willReview: true, reviewTiming: 'auto', preview: afterReport, ...opts });
-    expect(now.text).toMatch(/smart send window, because no report text goes out/);
-    expect(now.text).not.toMatch(/after the report text/);
-    const paid = completionReviewHint({ willReview: true, reviewTiming: 'auto', preview: afterReport, reviewAwaitsPayment: true, ...opts });
-    expect(paid.text).toBe(now.text);
-  });
-
-  test('legacy/fallback preview: the smart-window wording is unchanged', () => {
-    const off = { ...afterReport, afterReport: false, afterReportMinutes: null, cadenceTickMinutesOfHour: [14, 44], earliestAt: '2026-10-20T20:00:00.000Z', latestAt: '2026-10-20T20:30:00.000Z', at: '2026-10-20T20:15:00.000Z' };
-    expect(timedReviewHint({ reviewTiming: 'auto', preview: off })).not.toMatch(/after the report text/);
-    const { text } = completionReviewHint({ willReview: true, effectiveSendSms: true, reviewTiming: 'auto', preview: off, reviewAwaitsPayment: true });
-    expect(text).toContain(timedReviewHint({ reviewTiming: 'auto', preview: off }));
-    expect(text).not.toMatch(/invoice/);
-  });
-
-  test('explicit timings keep their own wording', () => {
-    expect(timedReviewHint({ reviewTiming: 'tomorrow_8', preview: afterReport })).toMatch(/tomorrow/);
   });
 
   test('the preview bucket is stable between reads, so Automatic never asks for a second look', () => {
@@ -323,13 +286,13 @@ describe('late close ask (GATE_REVIEW_LATE_CLOSE_ASK)', () => {
 
 describe('backdate checkbox hint (GATE_REVIEW_LATE_CLOSE_ASK)', () => {
   test('checked and no ask: today\'s words', () => {
-    expect(backfillCheckboxHint({ backfillCloseout: true })).toBe('Records to the visit day, sends no customer messages, and skips auto-charge.');
+    expect(backfillCheckboxHint({ backfillCloseout: true })).toBe('Saved to the visit day. No messages, no charge.');
   });
   test('checked and the review ask goes: keeps the review request without promising delivery', () => {
-    expect(backfillCheckboxHint({ backfillCloseout: true, reviewAskGoes: true })).toBe('Records to the visit day. Skips the completion text, report email and auto-charge; a separate review request may still go.');
+    expect(backfillCheckboxHint({ backfillCloseout: true, reviewAskGoes: true })).toBe('Saved to the visit day. No charge. Only a review request may go.');
   });
   test('unchecked: the normal-messages line either way', () => {
-    expect(backfillCheckboxHint({ backfillCloseout: false, reviewAskGoes: true })).toBe('Unchecked: completes as today with the normal customer messages.');
+    expect(backfillCheckboxHint({ backfillCloseout: false, reviewAskGoes: true })).toBe('Saved as today. Usual messages and charge.');
   });
 });
 

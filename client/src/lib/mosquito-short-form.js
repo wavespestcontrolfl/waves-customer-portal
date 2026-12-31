@@ -8,8 +8,9 @@
 import shortForm from '../../../shared/mosquito-short-form.json';
 import { submittedAmount } from './measure-units';
 import { hasAmount } from './fast-complete-products';
-import { gallonsOf } from './lawn-weed-gallons';
-import { OTHER_DAY, clausesOf, namesStated, placeClauses, reportLines, sentencesOf } from './termite-short-form';
+import { floor2, gallonsRecord } from './amount-gallons';
+import { GALLON_CHOICES, gallonsOf } from './lawn-weed-gallons';
+import { OTHER_DAY, REPORTED, clausesOf, namesStated, placeClauses, reportLines, sentencesOf } from './termite-short-form';
 
 export const MOSQUITO_SHORT_FORM = 'mosquito';
 export const MOSQUITO_EVENT_TYPE = 'mosquito_event';
@@ -18,7 +19,8 @@ export const isMosquitoShortFormProfile = (profile) => shortForm.serviceKeys.inc
   && [undefined, null, '', MOSQUITO_EVENT_TYPE].includes(profile.findingsType);
 
 // ── the products ────────────────────────────────────────────────────────────
-const round1 = (value) => Math.round(value * 10) / 10;
+// Down, so the planned water never carries more than the label's share for the yard.
+const floor1 = (value) => Math.floor(value * 10 + 1e-9) / 10;
 // Ounces keep hundredths: 0.75 fl oz a gallon must never read 0.8.
 const round2 = (value) => Math.round(value * 100) / 100;
 const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
@@ -31,8 +33,9 @@ export const mosquitoMixFor = (mix) => shortForm.mixes[mix === 'callback' ? 'non
 
 // The barrier tank's products share one tap on the gallons (PestProductLines); the dunk is counted.
 // 3.7 is a full tank of the Invatech, which sprays every mosquito visit (owner 2026-12-26).
-const GALLON_CHOICES = [[0.5, '½'], [0.75, '¾'], [1, '1'], [2, '2'], [3.7, '3.7'], [4, '4'], [6, '6'], [8, '8']];
-const TANK_LINE = { kind: 'tank', gallonChoices: GALLON_CHOICES, active: true, sharedTank: true, tapGallons: true, dimension: 'liquid', amountUnit: 'fl_oz' };
+const FULL_TANK = 3.7;
+const TANK_GALLONS = [...GALLON_CHOICES.filter(([gallons]) => gallons < FULL_TANK), [FULL_TANK, '3.7']];
+const TANK_LINE = { kind: 'tank', gallonChoices: TANK_GALLONS, active: true, sharedTank: true, tapGallons: true, dimension: 'liquid', amountUnit: 'fl_oz' };
 const DUNK_LINE = { kind: 'dunk', active: false, dimension: 'count', amountUnit: 'each', totalAmount: '1', rateNote: '1 per 100 sq ft of water' };
 
 /** The mix's products the catalog holds: what goes in the barrier tank starts on, at the yard's gallons; the dunk starts off. */
@@ -43,18 +46,18 @@ export const protocolRows = (products, mix, yardSqft = null) => mosquitoMixFor(m
   return [{ product, productId: product.id, name: product.name, ...line }];
 });
 
-const plannedTank = (mixRate, gallons) => ({ plannedGallons: gallons, totalAmount: gallons ? String(round2(gallons * mixRate)) : '' });
+const plannedTank = (mixRate, gallons) => ({ plannedGallons: gallons, totalAmount: gallons ? String(floor2(gallons * mixRate)) : '' });
 
 /** What another yard size changes: the planned gallons, and the amounts still worked out from them. */
 export function yardPatches(rows, yardSqft, mix) {
   const gallons = tankGallons(yardSqft, mix);
   return Object.fromEntries(rows.filter((row) => row.kind === 'tank').map((row) => [
-    row.productId, gallonsOf(row) || row.amountTyped ? { plannedGallons: gallons } : plannedTank(Number(row.mixRate), gallons),
+    row.productId, gallonsOf(row) || row.amountTyped || row.workedGallons || row.ownMix ? { plannedGallons: gallons } : plannedTank(Number(row.mixRate), gallons),
   ]));
 }
 
 /** The barrier tank for this many sprayed square feet, in gallons, or null when the size is not known or nothing is sprayed. */
-export const tankGallons = (yardSqft, mix) => (Number(yardSqft) > 0 && mosquitoMixFor(mix).sqftPerGallon ? Math.max(0.1, round1(Number(yardSqft) / mosquitoMixFor(mix).sqftPerGallon)) : null);
+export const tankGallons = (yardSqft, mix) => (Number(yardSqft) > 0 && mosquitoMixFor(mix).sqftPerGallon ? floor1(Number(yardSqft) / mosquitoMixFor(mix).sqftPerGallon) || null : null);
 
 /** What the record gets for one row, or null while its amount is missing. */
 export function rowAmount(row) {
@@ -122,8 +125,6 @@ function statementsOf(sentence) {
   const parts = clausesOf(sentence).flatMap((clause) => clause.split(/\b(?:and|then)\b/i));
   return parts.reduce((list, part) => (list.length && !NEW_STATEMENT.test(part) ? [...list.slice(0, -1), [...list.at(-1), part]] : [...list, [part]]), []);
 }
-// What someone else said or did is not what the tech saw or did.
-const REPORTED = /\b(?:said|says|mentioned|report(?:s|ed)|thinks|claim(?:s|ed))\b|\b(?:customers?|homeowners?|owners?|tenants?|clients?|neighbou?rs?|they)\s+(?:\w+\s+)?(?:had|has|have|dumped|tipped|emptied|drained|flipped|poured|found|saw|sees?)\b/i;
 const waterStatements = (note) => sentencesOf(note).flatMap(statementsOf).filter((parts) => !REPORTED.test(parts.join(', ')));
 // The whole statement is judged at once, so "no", "will" or "should" anywhere in it covers
 // every item it lists: the tech is not shown what was read, so a doubtful one stays out.
@@ -187,11 +188,12 @@ const joined = (values) => values.join(', ');
 // Gallons worked out from the yard are a plan; only the ones the technician tapped were measured.
 function tankRecord(row, yardSqft) {
   if (row.kind !== 'tank') return {};
-  const gallons = gallonsOf(row);
+  const each = { amount: Number(row.mixRate), unit: 'fl_oz' };
+  const isPlan = !gallonsOf(row) && !row.amountTyped && !row.workedGallons && !row.ownMix;
   return {
-    ...(row.amountTyped ? {} : { rate: Number(row.mixRate), rateUnit: 'fl_oz/gal' }),
-    ...(gallons ? { sprayedGallons: gallons } : {}),
-    ...(yardSqft && !gallons && !row.amountTyped ? { areaValue: yardSqft, areaUnit: 'sqft' } : {}),
+    ...(row.amountTyped || row.ownMix ? {} : { rate: Number(row.mixRate), rateUnit: 'fl_oz/gal' }),
+    ...gallonsRecord(row, each),
+    ...(yardSqft && isPlan ? { areaValue: yardSqft, areaUnit: 'sqft' } : {}),
   };
 }
 

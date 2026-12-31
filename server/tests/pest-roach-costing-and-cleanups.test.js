@@ -131,11 +131,11 @@ describe('PR 2: General Pest & Cockroach $0 cleanups (2026-12-02 all rec)', () =
     expect(unitInterior.margin).toBeLessThan(1);
   });
 
-  test('pricePestInitialRoach standalone 2-visit costing includes full 2-visit labor, drive, and materials with zero price change', () => {
+  test('pricePestInitialRoach standalone 2-visit costing includes full 2-visit labor, drive, and materials', () => {
     const standalone = pricePestInitialRoach({ homeSqFt: 2000 }, { roachType: 'regular', standalone: true });
     const addOn = pricePestInitialRoach({ homeSqFt: 2000 }, { roachType: 'regular', standalone: false });
     expect(standalone.treatments).toBe(2);
-    expect(standalone.price).toBe(239); // in-code default unchanged ($0 price change)
+    expect(standalone.price).toBe(350);
     expect(standalone.costs.driveLaborMin).toBeGreaterThan(0);
     expect(standalone.costs.extraLaborMin).toBe(75); // 45m visit 1 + 30m follow-up (owner 2026-12-08)
     expect(standalone.costs.totalCost).toBeGreaterThan(addOn.costs.incrementalCost);

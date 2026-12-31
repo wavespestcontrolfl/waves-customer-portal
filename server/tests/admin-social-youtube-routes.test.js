@@ -24,7 +24,6 @@ jest.mock('../middleware/admin-auth', () => {
 });
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/linkedin', () => ({ getStatus: jest.fn() }));
-jest.mock('../services/social-content-studio', () => ({ AUTONOMOUS_FLAGS: { enabled: true } }));
 
 const mockIsYouTubeAutoPostLive = jest.fn(() => false);
 jest.mock('../config/feature-gates', () => {

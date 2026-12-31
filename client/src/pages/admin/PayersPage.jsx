@@ -24,7 +24,7 @@ import {
   Textarea,
   Badge,
   ActionFeedback,
-  Checkbox,
+  SwitchRow,
   Field,
   SearchInput,
   UiSurface,
@@ -37,6 +37,7 @@ import {
 import { adminFetch } from "../../lib/adminFetch";
 import PayerDetailSheet from "./PayerDetailSheet";
 import PayerArAgingDialog from "./PayerArAgingDialog";
+import { requestReason } from "../../lib/requestReason";
 
 const TERMS = [
   { value: "due_on_receipt", label: "Due on receipt" },
@@ -129,7 +130,7 @@ function PayerList({ payers, loading, loadError, load, search, openStatements, o
               className="max-md:mt-2 md:shrink-0"
               actions={[
                 { key: "statements", label: "Statements", "aria-label": `Statements for ${p.display_name}`, onClick: (event) => openStatements(p, event) },
-                { key: "edit", label: "Edit", "aria-label": `Edit ${p.display_name}`, onClick: (event) => { event.currentTarget.focus({ preventScroll: true }); openEdit(p); } },
+                { key: "edit", label: "Edit", variant: "row", "aria-label": `Edit ${p.display_name}`, onClick: (event) => { event.currentTarget.focus({ preventScroll: true }); openEdit(p); } },
               ]}
             />
           </article>
@@ -185,7 +186,7 @@ export default function PayersPage() {
       const r = await adminFetch(`/admin/payers?${params.toString()}`);
       const data = await r.json().catch(() => null);
       if (version !== loadVersion.current) return;
-      if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+      if (!r.ok) throw new Error(requestReason(data?.error, r.status));
       if (!Array.isArray(data?.payers)) throw new Error("Could not load payers.");
       setPayers(data.payers);
     } catch (err) {
@@ -339,7 +340,7 @@ export default function PayersPage() {
           <ActionSlider
             label="Payer actions"
             actions={[
-              { key: "new", label: <><Plus size={17} strokeWidth={2} aria-hidden="true" />New payer</>, onClick: openNew },
+              { key: "new", label: <><Plus size={17} strokeWidth={2} aria-hidden="true" />Payer</>, "aria-label": "New payer", onClick: openNew },
               { key: "unpaid", label: "Unpaid statements", onClick: openUnpaidStatements },
             ]}
           />
@@ -396,7 +397,7 @@ export default function PayersPage() {
                 placeholder="Street"
               />
             </Field>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-[2fr_1fr_1.4fr] gap-3">
               <Field label="City">
                 <Input
                   value={form.billing_city}
@@ -430,13 +431,6 @@ export default function PayersPage() {
                   ))}
                 </Select>
               </Field>
-              <Field label="Tax-exempt certificate #" help={!form.tax_exempt ? "Select Tax-exempt to enter a certificate." : undefined}>
-                <Input
-                  value={form.tax_exempt_cert}
-                  onChange={(e) => set("tax_exempt_cert", e.target.value)}
-                  disabled={!form.tax_exempt}
-                />
-              </Field>
             </div>
             {form.payment_terms !== "due_on_receipt" && (
               <p className="text-ui-caption text-ink-secondary">
@@ -445,22 +439,16 @@ export default function PayersPage() {
                 reconcile, and track AR on its statements.
               </p>
             )}
-            <div className="flex flex-col gap-2 pt-1">
-                <Checkbox
-                  label="Usually needs a PO (advisory — staff are reminded, not blocked)"
-                  checked={!!form.requires_po}
-                  onChange={(e) => set("requires_po", e.target.checked)}
-                />
-                <Checkbox
-                  label="Tax-exempt (zeroes tax on this payer’s invoices)"
-                  checked={!!form.tax_exempt}
-                  onChange={(e) => set("tax_exempt", e.target.checked)}
-                />
-                <Checkbox
-                  label="Active"
-                  checked={!!form.active}
-                  onChange={(e) => set("active", e.target.checked)}
-                />
+            <div>
+              <SwitchRow label="Active" checked={form.active} onChange={(on) => set("active", on)} />
+              <SwitchRow label="Usually needs a PO" checked={form.requires_po} onChange={(on) => set("requires_po", on)} />
+              <SwitchRow label="Tax-exempt" checked={form.tax_exempt} onChange={(on) => set("tax_exempt", on)}>
+                {(form.tax_exempt || form.tax_exempt_cert) && (
+                  <Field label="Tax-exempt certificate #">
+                    <Input value={form.tax_exempt_cert} onChange={(e) => set("tax_exempt_cert", e.target.value)} disabled={!form.tax_exempt} />
+                  </Field>
+                )}
+              </SwitchRow>
             </div>
             <Field label="Notes">
               <Textarea

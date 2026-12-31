@@ -3,6 +3,7 @@
 const dbModule = require('../../models/db');
 const { runInvoiceCheck } = require('./invoice-check');
 const { runPriceWatch } = require('./price-watch');
+const { latestStores } = require('./scan-runs');
 const { loadProgramHistory } = require('../procurement/siteone-programs-check');
 const { addETDays, etDateString } = require('../../utils/datetime-et');
 
@@ -73,14 +74,20 @@ function savedByList(decisions, { savedByItem, familyOf }) {
 
 /** Everything the Price Match page and the Monday note show. */
 async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRows } = {}) {
-  const [check, watch, rows, history] = await Promise.all([
+  const [check, watch, rows, history, stores] = await Promise.all([
     runInvoiceCheck({ conn, now, days, scoreVendorRows }), runPriceWatch({ conn, now }), conn(TABLE).orderBy('decided_at', 'desc').select('*'),
-    loadProgramHistory(conn, { months: 1 }),
+    loadProgramHistory(conn, { months: 1 }), latestStores({ conn, now }),
   ]);
-  const { top, rest, checkItems, savedByItem, familyOf, ...totals } = check;
+  const { top, rest, checkItems, savedByItem, familyOf, items, ...totals } = check;
+  const generics = await require('./generic-check').checkGenerics({ conn, now, items, scoreVendorRows }); // here: find-prices.js, which it asks, reads this file
   const decisions = rows.map(toRow);
   const since = addETDays(now, -SKIP_DAYS);
-  const withListing = (finding) => {
+  // "Buy the generic" only for the very offer the check calls cheaper than its brand; else it is only a price to ask Mark for.
+  const beatsBrand = ({ productId, best }) => generics.pairs.filter((pair) => pair.on && pair.generic === best.generic && [pair.brandId, pair.genericId].includes(productId))
+    .flatMap((pair) => pair.cheaperOffers).some((offer) => offer.store === best.vendor && offer.url === best.url && offer.per === best.per && Math.abs(offer.rate - best.rate) < 1e-6);
+  const isUnproven = (finding) => finding.best?.action === 'buy' && Boolean(finding.best.generic) && !beatsBrand(finding);
+  const withListing = (found) => {
+    const finding = isUnproven(found) ? { ...found, best: { ...found.best, action: 'ask_match' } } : found;
     const line = listingOf(watch.lines, finding);
     const priceNow = priceToday(line);
     return { ...finding, itemNumber: line?.itemNumber ?? null, priceNow, readOn: priceNow == null ? null : line.readOn, overQuote: priceNow != null && line.up.quote > 0 ? line.quote : null };
@@ -92,15 +99,17 @@ async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRo
   const week = findings.filter((finding) => finding.yearlySaving >= TOP_MIN_YEARLY).slice(0, TOP_LINES);
   // SiteOne's price of today for a decision: never one of another size, sold another way, or only on request.
   const lineOf = (row) => only(watch.lines.filter((line) => !line.byRequest && sameItem(row, line)));
+  // The catalog product behind a list row, for its picture. One we have not bought in the last year has none.
+  const productOf = new Map(items.map((item) => [item.key, item.productId]));
   const myList = decisions.filter((row) => LIVE.includes(row.status))
-    .map((row) => ({ ...row, priceNow: priceToday(lineOf(row)), readOn: lineOf(row)?.readOn ?? null }));
+    .map((row) => ({ ...row, productId: productOf.get(row.key) ?? null, priceNow: priceToday(lineOf(row)), readOn: lineOf(row)?.readOn ?? null }));
   // What went up and is not said already: neither one of this week's items (which say a rise over Mark's price when they know
   // the listing) nor one he decided about.
   const said = (line) => week.some((finding) => sameItem(finding, line) && (finding.overQuote || !(line.up.quote > 0)));
   const isNews = (line) => !said(line) && !isSettled({ price: line.price, on: line.readOn }, findItem(decisions, line), since);
   return {
-    ...totals, savedFromList: savedByList(decisions, { savedByItem, familyOf }), week, rest: findings.filter((finding) => !week.includes(finding)), checkItems, myList,
-    points: pointsOf(history[0]),
+    ...totals, savedFromList: savedByList(decisions, { savedByItem, familyOf }), week, rest: findings.filter((finding) => !week.includes(finding)), checkItems, myList, generics,
+    points: pointsOf(history[0]), stores,
     watch: {
       readOn: watch.readOn, read: watch.read, notRead: watch.notRead, endingSoon: watch.endingSoon,
       wentUp: watch.wentUp.filter(isNews),
@@ -177,6 +186,23 @@ function listText(row) {
   return `${row.name}: ${row.status === 'asked' ? 'asking Mark' : 'on your list'}${wanted}${row.priceNow != null ? `, SiteOne shows ${money(row.priceNow)}` : ''}`;
 }
 
+const priceText = ({ delivered, pack, store, rate, per }) => `${money(delivered)} for ${pack} at ${store} (${money(rate)} ${per === 'oz' ? 'an ounce' : 'each'})`;
+const percent = (share) => `${Math.max(1, Math.round(Math.abs(share) * 100))}%`;
+
+// Both answers (owner 2026-12-28), for what we bought. A pair the price speaks against is told whether we bought it or not.
+function genericText({ brand, generic, on, verdict, brandPrice, genericPrice, lessPct }) {
+  if (verdict === 'no_price') return `${generic}: not proven cheaper than ${brand}, no ${genericPrice ? `price for ${brand}` : 'price for it'}. Do not use it yet`;
+  const prices = `${priceText(genericPrice)}, against ${priceText(brandPrice)}`;
+  if (verdict === 'cheaper') return `${generic} is ${percent(lessPct)} cheaper than ${brand}: ${prices}${on ? '' : '. It is switched off: you can switch it back on'}`;
+  return `${generic} is not cheaper than ${brand}: ${prices}. Do not use it`;
+}
+const isToTell = ({ bought, on, verdict }) => bought || (verdict !== 'no_price' && on !== (verdict === 'cheaper'));
+const possibleText = ({ product, possible, price, possiblePrice, lessPct }) => `${possible} could stand in for ${product}, ${percent(lessPct)} less: ${priceText(possiblePrice)}, against ${priceText(price)}. Not approved`;
+// A product we do not carry (new-products.js): what is the same, what EPA's record says of its label, and what nobody checked.
+const foundText = ({ product, found, registration, price, foundPrice, lessPct, same, form, pests, places }) => `${found} (EPA ${registration}), which we do not carry, could stand in for ${product}, ${percent(lessPct)} less an ounce: `
+  + `${priceText(foundPrice)}${foundPrice.estimated ? ', shipping is an estimate' : ''}, against ${priceText(price)}. Same ${same.toLowerCase()}, ${form}. `
+  + `Its label names ${pests[0]} of the ${pests[1]} pests and ${places[0]} of the ${places[1]} places on ours. The price is a lead, not proof. Florida registration not checked. Read its label rates first. Not approved`;
+
 /** The Monday note, as plain lines. Empty when there is nothing to say. */
 function noteLines(week, cleared = []) {
   const bought = (line) => line.boughtInYear > 0;
@@ -186,6 +212,8 @@ function noteLines(week, cleared = []) {
     ["Mark's price ends soon:", week.watch.endingSoon.map(watchText)],
     ['On your list:', week.myList.filter((row) => !cleared.some(({ id }) => id === row.id)).map(listText)],
     ['Back to the price you wanted:', cleared.map((row) => row.name)],
+    ['Generics:', (week.generics?.pairs || []).filter(isToTell).map(genericText)],
+    ['Possible new generics, for you to approve:', [...(week.generics?.possible || []).map(possibleText), ...(week.generics?.found || []).map(foundText)]],
   ].filter(([, lines]) => lines.length);
   if (!sections.length) return [];
   const share = week.overpaidPct == null ? '' : ` (${(week.overpaidPct * 100).toFixed(1)}%)`;
@@ -198,7 +226,7 @@ function noteLines(week, cleared = []) {
 /** Clears matched items and returns the Monday note's lines. */
 async function mondayNote({ conn = dbModule, now = new Date() } = {}) {
   const week = await loadWeek({ conn, now });
-  return noteLines(week, await clearMatched(week, { conn, now }));
+  return [...noteLines(week, await clearMatched(week, { conn, now })), ...await require('./saved-prices').savedPriceLines({ conn, now })];
 }
 
 module.exports = { loadWeek, listEntry, decide, clearMatched, mondayNote, noteLines, STATUSES };

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
-import { atVisitRate, keepVisitRates, visitGallonRate, visitRate, visitRateIn } from "./visit-rates";
+import { atVisitRate, keepVisitPick, keepVisitRates, missedPicksNote, pickLineFor, settleVisitPicks, visitGallonRate, visitPicks, visitRate, visitRateIn } from "./visit-rates";
 import { VISIT_RATES_KEY } from "./visit-rates-key";
 import { atMixedRate, gallonsPatch, perGallonOf } from "./spray-gallons";
 import { applyPropertySizedPestRows, pestFeetInUse, pestGallonsPatches } from "./fast-complete-dosage";
@@ -20,8 +20,43 @@ it("keeps a pick for its own visit, and a rate only shown never stands over it",
 it("drops a visit's rates after two days, and reads nothing from a broken store", () => {
   localStorage.setItem(VISIT_RATES_KEY, JSON.stringify({ v1: { at: Date.now() - 49 * 3600000, rates: { g: high } } }));
   expect(visitRate("v1", "g")).toBeNull();
+  keepVisitPick("v1", "pest", "p");
+  expect(visitRate("v1", "g")).toBeNull(); // a new pick never brings an old rate back
+  const old = Date.now() - 49 * 3600000;
+  localStorage.setItem(VISIT_RATES_KEY, JSON.stringify({ v1: { at: old, rates: { g: high } }, "picks:v1": { line: "pest", at: old, picks: ["p"] } }));
+  keepVisitRates("v1", { h: high }, true);
+  expect([visitRate("v1", "g"), visitPicks("v1", "pest")]).toEqual([null, []]);
   localStorage.setItem(VISIT_RATES_KEY, "{");
   expect(visitRate("v1", "g")).toBeNull();
+});
+
+it("a pick, or a finish screen opening, never keeps an old rate going longer", () => {
+  const nearly = Date.now() - 47 * 3600000;
+  localStorage.setItem(VISIT_RATES_KEY, JSON.stringify({ v9: { at: nearly, rates: { g: high } }, "picks:v9": { line: "pest", at: nearly, picks: ["p"] } }));
+  settleVisitPicks("v9", "pest", []);
+  expect(JSON.parse(localStorage.getItem(VISIT_RATES_KEY))["picks:v9"]).toEqual({ line: "pest", at: nearly, picks: ["p"], added: ["p"] });
+  keepVisitPick("v9", "pest", "q");
+  expect(JSON.parse(localStorage.getItem(VISIT_RATES_KEY)).v9.at).toBe(nearly);
+});
+
+it("names what was picked in Diagnose and is not on the full form", () => {
+  const products = [{ id: "G", name: "Gel" }, { id: "B", name: "Bait" }];
+  expect(missedPicksNote("v1", "Quarterly Pest Control", products, [])).toBeNull();
+  keepVisitPick("v1", "pest", "G");
+  expect(missedPicksNote("v1", "Quarterly Pest Control", products, [{ productId: "B" }])).toBe("Picked in Diagnose and not added yet: Gel.");
+  expect(missedPicksNote("v1", "Quarterly Pest Control", products, [{ productId: "G" }])).toBeNull();
+  expect(missedPicksNote("v1", "Lawn Care", products, [])).toBeNull(); // the visit is a lawn now
+});
+
+it("a visit changed to other work forgets what its old picks put on the sheet", () => {
+  keepVisitPick("v1", "pest", "G");
+  settleVisitPicks("v1", "pest", []);
+  keepVisitPick("v1", "lawn", "L");
+  expect(settleVisitPicks("v1", "lawn", ["G"])).toEqual({ picked: ["l"], takenBack: [] });
+});
+
+it.each([["Quarterly Pest Control", "pest"], ["Pest & Rodent Control", "pest"], ["Cockroach Control Service", "pest"], ["Wasp Nest Removal", "pest"], ["Bed Bug Treatment", "pest"], ["Rodent Pest Control", null], ["Palmetto Roach Knockdown Service", "pest"], ["Lawn Fungicide Treatment", "lawn"], ["Tree & Shrub Fertilization", "tree_shrub"], ["Rodent Bait Stations", null], ["Termite Bait Station", null], ["Mosquito Treatment", null]])("%s takes Diagnose picks for %s", (service, line) => {
+  expect(pickLineFor(service)).toBe(line);
 });
 
 it("records the gallons sprayed at the strength on the slider", () => {

@@ -1,7 +1,6 @@
 const {
   composeMarkEmail,
   perPackUnit,
-  perOzEquiv,
   hasProof,
   savingsPctOf,
   shippingOfSide,
@@ -27,9 +26,6 @@ describe('mark-email per-unit math', () => {
   test('perPackUnit null on unparseable / bad price', () => {
     expect(perPackUnit(95, 'each')).toBeNull();
     expect(perPackUnit(0, '78 oz')).toBeNull();
-  });
-  test('perOzEquiv normalizes for cross-unit savings', () => {
-    expect(perOzEquiv(300, '2.5 gal')).toBeCloseTo(0.9375, 4); // 300 / 320 oz
   });
   test('savingsPctOf always derives from the displayed $/oz prices', () => {
     expect(savingsPctOf(taurus)).toBeCloseTo(0.0632, 4);

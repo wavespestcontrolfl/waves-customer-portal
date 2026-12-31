@@ -126,6 +126,24 @@ postgres('buyer view (live Postgres)', () => {
     require('../services/pricing-engine').invalidatePricingConfigCache();
   });
 
+  it('the ten biggest customers: payments less refunds inside the months, test accounts and marker rows left out', async () => {
+    await trx('payments').del();
+    const pay = async (customerId, amount, fields = {}) => trx('payments').insert({
+      customer_id: customerId, amount, status: 'paid', payment_date: '2026-10-10', processor: 'stripe', ...fields,
+    });
+    const months = [{ month: '2026-09-01' }, { month: '2026-10-01' }];
+    for (let i = 0; i < 10; i += 1) await pay(await customer(), '90.00');
+    expect(await view.topCustomers(trx, months)).toEqual({ pct: null, customers: 10 });
+    const small = await customer();
+    await pay(small, '100.00', { status: 'refunded', refund_amount: '50.00' });
+    await pay(small, '50.00', { payment_date: '2026-10-31' });
+    await pay(small, '900.00', { payment_date: '2026-11-01' });
+    await pay(small, '900.00', { status: 'failed' });
+    await pay(small, '900.00', { metadata: JSON.stringify({ source: 'invoice_refund' }) });
+    // 10 customers at 90 and one at 100: the top ten are 910 of 1,000.
+    expect(await view.topCustomers(trx, months)).toEqual({ pct: 91, customers: 11 });
+  });
+
   describe('the owner and the owner\'s field time', () => {
     it('counts the owner\'s completed stops at standard minutes, a grouped visit once, and nobody else\'s', async () => {
       const owner = await technician({ role: 'admin', phone: OWNER_PHONE });

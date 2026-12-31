@@ -18,7 +18,7 @@ const { _internals: { adapterKeyFor } } = require('../services/procurement/order
 const { priceAndBuy } = require('./helpers/cart-two-taps');
 
 jest.setTimeout(60000);
-const GATES = { AUTO_ORDER_MAX_PER_ORDER_CENTS: '70000', AUTO_ORDER_MAX_MONTHLY_CENTS: '200000', GATE_TECH_CART_ORDERS: 'true', GATE_OFFICE_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac' };
+const GATES = { AUTO_ORDER_MAX_PER_ORDER_CENTS: '70000', AUTO_ORDER_MAX_WEEKLY_CENTS: '200000', GATE_TECH_CART_ORDERS: 'true', GATE_OFFICE_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac' };
 const env = { ...GATES };
 const SKIP = !process.env.DATABASE_URL;
 (SKIP ? describe.skip : describe)("Order in the office's cart, on PostgreSQL", () => {
@@ -48,7 +48,7 @@ const SKIP = !process.env.DATABASE_URL;
       if (!verdict.ok) throw Object.assign(new Error(verdict.message), { refuse: verdict.reason, clicked: false });
       return { externalOrderNumber: 'TEST-1', amountCents: total, evidence: {} };
     });
-    const registry = { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, packagedQuantity: true, preSubmitTotal: 'vendor', place: buy } };
+    const registry = { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, place: buy } };
     return dispatchCartOrders({ conn: mockTrx, registry, env: using, notify, onlyAdapters: ['siteone'] }).then((results) => ({ results, buy }));
   };
 
@@ -91,6 +91,20 @@ const SKIP = !process.env.DATABASE_URL;
     process.env.GATE_AUTO_ORDER_SITEONE = 'false';
     await expect(ask([id])).rejects.toMatchObject({ code: 'store_by_hand' });
     expect((await row(id)).source).toBe('admin_order_screen');
+  });
+
+  test("the Inventory list says Order only on the lines Order in the cart would send", async () => {
+    const [can, unpriced, sentAlready] = [await put(), await put(null), await put(100, { source: 'cart_order' })];
+    const [other] = await mockTrx('vendors').insert({ name: 'Synthetic Supply', active: true }).returning('id');
+    const byHand = await put(100, { store: other.id });
+    const theirs = await put(100, { source: 'tech_cart' });
+    const cameIn = await put();
+    const all = [can, unpriced, sentAlready, byHand, theirs].map((id) => ({ id, status: 'open' })).concat({ id: cameIn, status: 'open', cameIn: { enough: true } }, { id: await put(), status: 'ordered' });
+    expect(await techCart.portalOrderIds(all)).toEqual([can]);
+    process.env.GATE_OFFICE_CART_ORDERS = 'false';
+    expect(await techCart.portalOrderIds(all)).toEqual([]);
+    Object.assign(process.env, { GATE_OFFICE_CART_ORDERS: 'true', GATE_AUTO_ORDER_SITEONE: 'false' });
+    expect(await techCart.portalOrderIds(all)).toEqual([]);
   });
 
   test('a product already approved for a technician is not ordered a second time', async () => {
@@ -180,6 +194,20 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await sent(id)).toMatchObject({ state: 'ordered', store: { id: siteOne.id }, url: null });
   });
 
+  test('once SiteOne emails that it is ready, the line says so with that number, and then that it was picked up', async () => {
+    const id = await put();
+    await order([id]);
+    await mac(21400);
+    const soon = (minutes) => new Date(Date.now() + minutes * 60 * 1000);
+    await mockTrx('emails').insert({
+      gmail_id: randomUUID(), gmail_thread_id: randomUUID(), from_address: 'customersupport@ec.siteone.com', subject: 'Your SiteOne order #M900000001 is ready to go.', received_at: soon(1),
+      authentication_results: 'mx.google.com; dkim=pass header.i=@ec.siteone.com',
+    });
+    expect(await sent(id)).toMatchObject({ state: 'ready', orderNumber: 'M900000001', paidCents: 21400 });
+    await require('../services/procurement/siteone-ready').pickUp({ number: 'M900000001', now: soon(2), conn: mockTrx });
+    expect(await sent(id)).toMatchObject({ state: 'picked_up', orderNumber: 'M900000001' });
+  });
+
   describe('with two SiteOne branches', () => {
     const { branchEnvs } = require('../services/procurement/siteone-branches');
     const branched = { ...env, SITEONE_APPROVED_STORE_ID: '238', SITEONE_CDP_URL: 'http://127.0.0.1:9222', SITEONE_BRANCHES: '238|Lakewood Ranch;9|Sarasota|Sarasota,9' };
@@ -231,7 +259,7 @@ const SKIP = !process.env.DATABASE_URL;
       await mockTrx('technicians').where({ id: admin }).update({ supply_store: 'SiteOne Sarasota' });
       const id = await put(300, { source: 'tech_cart' });
       expect((await techCart.readTechCart({ techId: admin })).pickup).toMatchObject({ usual: '9' });
-      expect(await techCart.orderCart({ requestIds: [id], techId: admin, techName: 'Sam Example', branchId: '9' })).toMatchObject({ state: 'asked', why: 'over_limit' });
+      expect(await techCart.orderCart({ requestIds: [id], techId: admin, techName: 'Sam Example', branchId: '9' })).toMatchObject({ state: 'asked', why: null });
       expect((await techCart.readOfficeApprovals()).asked.find((line) => line.requestId === id)).toMatchObject({ branch: 'Sarasota' });
       await priceAndBuy(mockTrx, { requestId: id, totalCents: 64200, adminId: admin, env: branchEnvs(branched)[1] });
       expect(await row(id)).toMatchObject({ source: 'cart_order', metadata: { branchStoreId: '9' } });

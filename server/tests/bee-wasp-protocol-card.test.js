@@ -1,7 +1,7 @@
 // C6b — Bee / Wasp protocol card + honey bee referral rule (owner pick D14, 2026-11-25).
 // Verifies matcher routing, follow-up/comb-out routing, honey bee referral rules (FL R. 5E-14.151),
-// live catalog product alignment (Delta Dust 101563-6, Antapex 91234-401, Crosscheck 10404-120,
-// Taurus 53883-279, buy-list PT Wasp-Freeze II 499-550), job card safety & mixRates projection,
+// live catalog product alignment (Crosscheck 10404-120 with its surfactant, Antapex 91234-401,
+// Taurus 53883-279), job card safety & mixRates projection,
 // zero automatic prefill (no completionDefaultProducts), and /programs + /match exposure.
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../middleware/admin-auth', () => ({
@@ -22,6 +22,7 @@ const { _internals: { buildCompletionActions } } = adminProtocolsRouter;
 const routeHandler = (path) => adminProtocolsRouter.stack.find((layer) => layer.route?.path === path && layer.route.methods.get).route.stack[0].handle;
 
 const LIVE_CATALOG = [
+  { id: 'nis', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant', active: true, default_rate: null, default_unit: 'fl_oz', epa_reg_number: null, aliases: [] },
   { id: 'delta', name: 'Delta Dust', category: 'insecticide', active: true, default_rate: null, default_unit: 'oz', epa_reg_number: '101563-6', label_verified_at: '2026-07-12T17:55:44Z', aliases: [] },
   { id: 'antapex', name: 'Atticus Antapex WSG', category: 'insecticide', active: true, default_rate: '10-30', default_unit: 'g/gal', epa_reg_number: '91234-401', label_verified_at: '2026-10-26T22:05:25Z', aliases: [] },
   { id: 'crosscheck', name: 'LESCO Crosscheck Plus', category: 'insecticide', active: true, default_rate: null, default_unit: null, epa_reg_number: '10404-120', label_verified_at: '2026-07-12T17:55:44Z', aliases: [] },
@@ -122,13 +123,26 @@ describe('bee_wasp protocol content, honey bee rule, and label rules', () => {
 
   test('enforces critical label prohibitions and safety rules (no blocking, warn/rule text only)', () => {
     const text = `${program.notes.join('\n')}\n${program.safety_rules.join('\n')}\n${v1.primary}\n${v1.secondary}\n${v2.secondary}`;
-    expect(text).toMatch(/Delta Dust.*overhead/i);
+    // Owner 2026-12-28: bifenthrin with surfactant; Delta Dust and Wasp-Freeze are off the program.
+    expect(JSON.stringify(program)).not.toMatch(/Delta Dust|Wasp-Freeze/i);
+    expect(text).toMatch(/Crosscheck no more than once every 7 days/i);
     expect(text).toMatch(/Antapex.*honey bees/i);
     expect(text).toMatch(/sting allergy/i);
     expect(text).toMatch(/911/);
     expect(text).toMatch(/never seal an active entrance|do not seal an active entrance/i);
     // Copy compliance: no forbidden customer claims or mL units.
     expect(text).not.toMatch(/\b(pet-?safe|epa-?approved|mL)\b/i);
+  });
+
+  test('every spray of Crosscheck says its surfactant, and the follow-up holds Crosscheck to 7 days', () => {
+    for (const visit of [v1, v2]) {
+      const sprays = `${visit.primary}\n${visit.secondary}`.split('\n').filter((line) => /LESCO Crosscheck Plus/.test(line));
+      expect(sprays.length).toBeGreaterThan(1);
+      for (const line of sprays) expect(line).toMatch(/1 fl oz per gallon plus surfactant/);
+      expect(visit.mixRates.find((row) => row.product === 'LESCO 90/10 Nonionic Surfactant')).toMatchObject({ mixedWith: 'LESCO Crosscheck Plus', perGallon: { amount: 0.0625, unit: 'fl oz' } });
+      expect(Object.keys(visit.lineMeta)).toEqual(`${visit.primary}\n${visit.secondary}`.split('\n'));
+      if (visit === v2) for (const line of sprays) expect(line).toMatch(/7 days or more after the last Crosscheck/);
+    }
   });
 
   test('never prefills completionDefaultProducts automatically (species ID and referral come first)', () => {
@@ -171,18 +185,15 @@ describe('bee_wasp job card, admin routes, and Snap-to-ID integration', () => {
     expect(out.procedure?.name).toBe('Bee & Wasp Control Protocol');
     expect(out.procedure?.safety?.length).toBeGreaterThanOrEqual(5);
     const byName = Object.fromEntries((out.procedure?.mixRates || []).map((r) => [r.product, r]));
-    expect(byName['Delta Dust']?.productId).toBe('delta');
+    expect(byName['LESCO 90/10 Nonionic Surfactant']?.productId).toBe('nis');
     expect(byName['Atticus Antapex WSG']?.productId).toBe('antapex');
     expect(byName['Atticus Antapex WSG']?.labelWarning).toBeUndefined();
     expect(byName['LESCO Crosscheck Plus']?.productId).toBe('crosscheck');
     expect(byName['Taurus SC']?.productId).toBe('taurus');
     expect(byName['Taurus SC']?.labelWarning).toBeUndefined();
-    // Buy-list item not yet in live catalog stays rendered without crashing.
-    expect(byName['PT Wasp-Freeze II']?.productId).toBeNull();
-    expect(byName['PT Wasp-Freeze II']?.epa).toBe('499-550');
-    // Delta Dust never picks up Taurus's 0.8 fl_oz/gal declared rate.
-    const deltaLine = out.lines.find((l) => l.product?.id === 'delta');
-    expect(deltaLine?.declaredRate).toBeUndefined();
+    // The surfactant comes along with a product line of its own, and never Delta Dust.
+    expect(out.lines.some((l) => l.product?.id === 'crosscheck')).toBe(true);
+    expect(out.lines.some((l) => l.product?.id === 'delta')).toBe(false);
   });
 
   test('/programs lists bee_wasp and /match + /completion-actions serve visit 1', async () => {
@@ -207,6 +218,6 @@ describe('bee_wasp job card, admin routes, and Snap-to-ID integration', () => {
     expect(proto).not.toBeNull();
     expect(proto.key).toBe('bee_wasp');
     expect(proto.safetyRules.length).toBeGreaterThan(0);
-    expect(proto.approvedProducts.map((p) => p.name)).toEqual(expect.arrayContaining(['Delta Dust', 'Atticus Antapex WSG', 'LESCO Crosscheck Plus']));
+    expect(proto.approvedProducts.map((p) => p.name)).toEqual(expect.arrayContaining(['LESCO 90/10 Nonionic Surfactant', 'Atticus Antapex WSG', 'LESCO Crosscheck Plus']));
   });
 });

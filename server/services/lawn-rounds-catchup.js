@@ -5,8 +5,8 @@
 // A rounds series joins the calendar where it finds it. A customer whose first visit lands in round 3 (Mar 15 to Apr 23) missed rounds 1
 // and 2, the two rounds that carry the spring pre-emergent, and round 3's bag is a 24-0-11 feeding with no pre-emergent in it. When that
 // first visit finds no pre-emergent (dithiopyr or prodiamine) on the lawn's application ledger since Jan 1 of its year, the plan adds ONE
-// extra selected line: Dimension 2EW at 0.5 fl oz per 1,000 sq ft, hose, 1 gal carrier, the row of the March window. It has no nitrogen, so
-// round 3 stays at 1.0 lb N. Round 4 reads May, where Tetrino is applied alone: no catch-up there, nor in any other round.
+// extra selected line: Dimension 2EW at 0.5 fl oz per 1,000 sq ft, hose, 2 gal carrier, the row of the March window. It has no nitrogen, so
+// round 3 stays at 1.0 lb N. Round 4 reads May, where Tetrino has its own spray: no catch-up there, nor in any other round.
 //
 // This file holds the whole decision and the line's shape; the plan, the tank sheet, the brief and the report only call it. A catch-up
 // that cannot be applied (the yearly cap, an unlinked or inactive product) is dropped with a warning and never blocks the visit.
@@ -20,7 +20,7 @@ const CATCH_UP_ROUND = 3;
 const CATCH_UP_MONTH = 3;
 const CATCH_UP_PRODUCT = /dimension\s+2ew/i;
 const CATCH_UP_LABEL = 'Spring pre-emergent catch-up for a new customer';
-const CATCH_UP_NOTE = 'This lawn has had no pre-emergent this year and this is its first visit, so it also gets the spring pre-emergent: Dimension 2EW, 0.5 fl oz per 1,000 sq ft, hose, 1 gal carrier. It adds no nitrogen.';
+const CATCH_UP_NOTE = 'This lawn has had no pre-emergent this year and this is its first visit, so it also gets the spring pre-emergent: Dimension 2EW, 0.5 fl oz per 1,000 sq ft, hose, 2 gal carrier. It adds no nitrogen.';
 const CATCH_UP_NOTE_KEY = 'roundsCatchUp';
 const CATCH_UP_UNAVAILABLE_CODE = 'lawn_rounds_catchup_unavailable';
 // The pre-emergents the owner named for the check. A lawn with either applied this year already has its spring pre-emergent.
@@ -142,9 +142,9 @@ function settleCatchUp(items, { rowOf, calculates, cappedIds = new Set() }) {
   return { items: items.filter((item) => !dropped.includes(item)), warnings, dropped };
 }
 
-// The catch-up is a hose pass at its own row's carrier (1 gal per 1,000 sq ft), whatever rig the round's spreader visit names; every other
-// line keeps `fallback`.
-const carrierFor = (item, row, fallback) => (isCatchUpItem(item) && Number(row?.carrierGalPer1000) > 0 ? Number(row.carrierGalPer1000) : fallback);
+// The catch-up is a hose pass at its own row's carrier (2 gal per 1,000 sq ft), whatever rig the round's spreader visit names, and so is a
+// product whose row sets its own water (Tetrino, gates.ownWater) or that goes out alone in its tank. Every other line keeps `fallback`.
+const carrierFor = (item, row, fallback) => ((isCatchUpItem(item) || row?.gates?.ownWater === true || row?.gates?.applyAlone === true) && Number(row?.carrierGalPer1000) > 0 ? Number(row.carrierGalPer1000) : fallback);
 
 // The line's note, in the shape every reader of a line's gateNotes already shows (the plan panel, the tank sheet, the completion sheet).
 const catchUpNotes = (item) => (isCatchUpItem(item) ? [{ key: CATCH_UP_NOTE_KEY, severity: 'note', text: `${CATCH_UP_LABEL}. ${CATCH_UP_NOTE}` }] : []);

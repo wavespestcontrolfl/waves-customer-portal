@@ -266,7 +266,7 @@ async function fullRangeForLimit(svc, limit, range, config) {
   if (!inRange) return null;
   let full = null;
   try {
-    full = await buildAvailabilityForService(svc, { ...range, config });
+    full = await buildAvailabilityForService(svc, { ...range, config, routeOffers: 'list' });
   } catch (err) {
     logger.warn(`[reschedule-public] move-limit availability failed for ${svc.id}: ${err.message}`);
   }
@@ -302,7 +302,7 @@ async function driveLimitRange(svc, elig, { limit, fullRange, shown, range, conf
   if (fullRange) return applyMoveLimit(limit, fullRange, fullRange, range).availability;
   if (!driveLimit.hasFarTime(shown)) return null;
   try {
-    return await buildAvailabilityForService({ ...svc, ...shown[BUILT_AT] }, { ...range, config, offer: !limit?.lastDate });
+    return await buildAvailabilityForService({ ...svc, ...shown[BUILT_AT] }, { ...range, config, offer: !limit?.lastDate, routeOffers: 'list' });
   } catch (err) {
     logger.warn(`[reschedule-public] drive-limit availability failed for ${svc.id}: ${err.message}`);
     return null;
@@ -940,10 +940,16 @@ function rescheduleEligibleDateFor(svc) {
   return null;
 }
 
+// GATE_PICKER_ROUTE_OFFERS (scheduling/picker-route-offers.js): the route test of this page's lists ('list') and of its
+// check of the picked hour ('commit'). Its two saves prove the hour again. Services that share a stop move together: none.
+function routeOffersFor(svc, mode) {
+  return mode && !svc.visit_id ? { mode, visit: require('../services/scheduling/picker-route-offers').visitFacts(svc) } : undefined;
+}
+
 // The map pin a list was built at, on the list itself. A symbol key: no payload carries it.
 const BUILT_AT = Symbol('builtAt');
 
-async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, timeOfDay, offer = false, singleMove, allowMakeRoom, makeRoomTargetStart }) {
+async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, timeOfDay, offer = false, singleMove, allowMakeRoom, makeRoomTargetStart, routeOffers, review }) {
   const booking = require('./booking');
   const { resolveBookingCoords, buildBookingAvailability, normalizeBookingServiceKey, bookInsertionOffersLive } = booking._internals;
 
@@ -991,6 +997,7 @@ async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, ti
     ...(offer ? { surface: 'reschedule' } : {}),
     allowMakeRoom: allowMakeRoomOffer,
     makeRoomTargetStart,
+    routeOffers: routeOffersFor(svc, routeOffers),
     serviceKey,
     serviceIdentity,
     // Self-serve surface — a new target starting within the notice window
@@ -1025,6 +1032,8 @@ async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, ti
     // The visit's own technician, else the line and territory ranking.
     ...(await offerTechnicianScope(svc)),
     mintSignedOffers: false,
+    // Only the nightly audit passes it (auto-dispatch/picker-audit.js): its own time, nothing bought, more visits left out.
+    ...review,
   });
   if (!availability) return availability;
   availability[BUILT_AT] = { latitude: lat, longitude: lng };
@@ -1088,7 +1097,8 @@ router.get('/:token', async (req, res, next) => {
       missed: !!elig.missed,
       current: {
         date: apptDateStr(svc.scheduled_date),
-        windowStart: hhmm(svc.window_start),
+        // The page prints it as the arrival window the customer has.
+        windowStart: hhmm((await require('../services/scheduling/told-window').atToldStart(db, [svc]))[0].window_start),
         windowEnd: hhmm(svc.window_end),
       },
     };
@@ -1117,7 +1127,7 @@ router.get('/:token', async (req, res, next) => {
       return {};
     });
     try {
-      availability = await buildAvailabilityForService(svc, { ...range, config, offer: !limit?.lastDate });
+      availability = await buildAvailabilityForService(svc, { ...range, config, offer: !limit?.lastDate, routeOffers: 'list' });
     } catch (err) {
       logger.error(`[reschedule-public] availability failed for ${svc.id}: ${err.message}`);
     }
@@ -1206,6 +1216,7 @@ router.post('/:token/find-slots', findSlotsLimiter, async (req, res, next) => {
         config,
         timeOfDay: when.timeOfDay,
         offer: !limit?.lastDate,
+        routeOffers: 'list',
       });
     } catch (err) {
       logger.error(`[reschedule-public] find-slots availability failed for ${svc.id}: ${err.message}`);
@@ -1420,7 +1431,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
       // Only with the move-limit gate set: unset, this path is unchanged.
       let refreshed = null;
       try {
-        refreshed = await buildAvailabilityForService(svc, { ...range, config });
+        refreshed = await buildAvailabilityForService(svc, { ...range, config, routeOffers: 'list' });
       } catch (err) {
         logger.warn(`[reschedule-public] refresh availability failed for ${svc.id}: ${err.message}`);
       }
@@ -1454,7 +1465,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
       rangeFrom: date,
       rangeTo: date,
       config,
-      makeRoomTargetStart: startTime,
+      makeRoomTargetStart: startTime, routeOffers: 'commit',
     });
     const day = dayAvailability?.days?.find((d) => d.date === date);
     const slot = day?.slots?.find((s) => s.start_time === startTime);
@@ -1584,7 +1595,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
             sourceSurface: 'customer_web',
             ...holdRelease,
             disclosedFuturePlacementDays: req.body.disclosed_future_placement_days ?? null,
-            travelGap: true,
+            travelGap: true, routeOffers: true,
             // Number each moved visit's day (stop numbers only; no road
             // purchase, no message). Arrival routing off: false.
             placeInRoute: bookingPlacesInRoute(),
@@ -1611,7 +1622,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
           {
             technicianId: slot.technician_id,
             seriesPolicy: 'single',
-            travelGap: true,
+            travelGap: true, routeOffers: true,
             // Single-visit ONLY — see buildAvailabilityForService above.
             capacityPlacement: true,
             expect: { scheduled_date: svc.scheduled_date, window_start: svc.window_start },
@@ -1854,6 +1865,9 @@ module.exports._internals = {
   loadById,
   pageEligibility,
   bookingRange,
+  rescheduleEligibleDateFor,
+  applyMoveLimit,
+  applyDriveLimit,
   buildAvailabilityForService,
   // The single-or-series split for a picked date (the SMS move executor
   // commits through the same one, services/sms-scheduling-act.js).

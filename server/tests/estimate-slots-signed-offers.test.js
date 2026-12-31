@@ -7,6 +7,8 @@
  * The clients stay untouched because the sig rides inside the slotId string.
  */
 jest.mock('../models/db', () => jest.fn());
+// No real weather.gov call: under fake timers its time limit never fires, so a slow answer hangs the test.
+jest.mock('../services/weather-forecast', () => ({ getDailyRainOutlookBounded: jest.fn(async () => null), getHourlyRainOutlook: jest.fn(async () => null) }));
 jest.mock('../services/logger', () => ({
   info: jest.fn(),
   warn: jest.fn(),

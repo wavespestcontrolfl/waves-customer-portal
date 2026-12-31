@@ -19,10 +19,14 @@
 //   - recordings that arrived after processing, adoptable in one click;
 //   - later outcomes (lead, estimate, visit, invoice) as associations;
 //   - the call sound check's notes (caller mood, talk-over, rushed, risky claim).
+import MoreMatches from "./MoreMatches";
+import PickerStatus from "./PickerStatus";
+import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
 import { renderWithDidYouMean } from "./DidYouMean";
 import { useEffect, useRef, useState } from "react";
 import { ActionFeedback, Badge, Button, Input, SearchInput, Select, cn } from "../ui";
 import { adminFetch } from "../../utils/admin-fetch";
+import { endingsFor, OwnerOnly, possiblyKept, VisitBooked, withPromiseEnding } from "../follow-through/usePromiseEnding";
 import { etDatetimeLocalToISO, etDatetimeLocalValue, formatETDateTime } from "../../lib/timezone";
 
 const PHASE_LABEL = {
@@ -151,13 +155,15 @@ export function commitmentStatusTone(c) {
 // lag the transcript beside them (Codex r9 P1).
 // It loads when it is mounted, which is when staff open the call's Details.
 // `children` are the call row's own controls, shown first.
-export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt, onCallChanged, refreshKey = null, children }) {
+export default withPromiseEnding(CallIntelligencePanel);
+function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt, onCallChanged, refreshKey = null, children, end }) {
   const [state, setState] = useState({ status: "idle", data: null, error: null });
   const [busy, setBusy] = useState(null);
   const [notice, setNotice] = useState(null);
   const [editing, setEditing] = useState(null); // { id, description, due_at }
   const [adding, setAdding] = useState(null); // { party, kind, description, due_at }
-  const [relink, setRelink] = useState(null); // { query, results }
+  const [relink, setRelink] = useState(null); // the words typed, null while closed
+  const relinkFound = useCustomerSuggestions(relink);
   const loadSeq = useRef(0);
   const load = async () => {
     const seq = ++loadSeq.current;
@@ -178,11 +184,6 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
     loadSeq.current += 1;
     setState((s) => ({ ...s, status: "idle" }));
   }, [refreshKey]);
-
-  // Each customer search carries its sequence number; a response that is
-  // not the latest is dropped, so buttons never name customers from an
-  // obsolete query (Codex r8 P2).
-  const searchSeq = useRef(0);
 
   // A recording can be adopted while its pass still waits, or be refused (409) because another pass runs.
   const act = async (label, fn) => {
@@ -304,37 +305,21 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
               {view.links.customer_link.source === "human" ? "set by office" : view.links.customer_link.source === "generated" ? "generated" : "none"}
             </Badge>
             {isAdmin && (
-              <Button size="sm" aria-expanded={!!relink} onClick={() => setRelink(relink ? null : { query: "", results: [] })} aria-label="Change linked customer">
+              <Button size="sm" aria-expanded={relink !== null} onClick={() => setRelink(relink === null ? "" : null)} aria-label="Change linked customer">
                 Change
               </Button>
             )}
           </div>
-          {relink && (
+          {relink !== null && (
             <div className="space-y-1.5">
               <SearchInput
                 aria-label="Search customers by name or phone"
-                value={relink.query}
-                onChange={async (e) => {
-                  const query = e.target.value;
-                  setRelink((r) => ({ ...r, query, results: [] }));
-                  // New text shows NO results until its own search answers: stale
-                  // buttons from the previous query could relink the call
-                  // to a customer the field no longer names (Codex r7 P2).
-                  const seq = ++searchSeq.current;
-                  if (query.trim().length < 2) return;
-                  try {
-                    const body = await adminFetch(`/admin/customers?search=${encodeURIComponent(query.trim())}&limit=8&suggest=1&view=compact`);
-                    if (seq !== searchSeq.current) return;
-                    const results = Array.isArray(body?.customers) ? body.customers : Array.isArray(body) ? body : [];
-                    setRelink((r) => (r ? { ...r, results } : r));
-                  } catch (err) {
-                    if (seq !== searchSeq.current) return;
-                    setNotice({ tone: "alert", text: err.message || "Customer search failed." });
-                  }
-                }}
+                value={relink}
+                onChange={(e) => setRelink(e.target.value)}
               />
+              <PickerStatus search={relinkFound} none="No matching customers" />
               <div className="flex flex-wrap gap-1.5">
-                {renderWithDidYouMean(relink.results, (cust) => (
+                {renderWithDidYouMean(relinkFound.results, (cust) => (
                   <Button
                     key={cust.id}
                     size="sm"
@@ -348,6 +333,7 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
                     {[cust.firstName || cust.first_name, cust.lastName || cust.last_name].filter(Boolean).join(" ") || cust.id}
                   </Button>
                 ), { style: { flexBasis: "100%" } })}
+                <MoreMatches {...relinkFound.paging} className="basis-full" />
                 {view.links.customer_id && (
                   <Button
                     size="sm"
@@ -463,7 +449,8 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
                         <span className="text-ink-tertiary"> · {humanize(c.fulfillment.basis)}</span>
                       </div>
                     )}
-                    {c.status === "open" && c.fulfillment?.strength === "association" && (
+                    <VisitBooked row={c} /><OwnerOnly row={c} />
+                    {possiblyKept(c) && (
                       <div className="text-14 text-ink-secondary">
                         Possibly kept: {humanize(c.fulfillment.kind)}{c.fulfillment.matched_at ? ` on ${fmtWhen(c.fulfillment.matched_at)}` : ""}
                         <span className="text-ink-tertiary"> · {humanize(c.fulfillment.basis)} · same customer, not linked to this call; confirm with Done</span>
@@ -498,23 +485,16 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
                         {c.status === "open" && c.human_state !== "confirmed" && (
                           <Button size="sm" variant="primary" disabled={!!busy} onClick={() => act("confirm", () => patchCommitment(c.id, { action: "confirm" }))}>Confirm</Button>
                         )}
-                        {c.status === "open" && (
-                          <Button size="sm" variant="primary" disabled={!!busy} onClick={() => act("fulfill", () => patchCommitment(c.id, { action: "fulfill" }))}>Done</Button>
+                        {endingsFor(c, c.status === "open").includes("fulfill") && (
+                          <Button size="sm" variant="primary" disabled={!!busy} onClick={() => end(c, "fulfill", (_, change) => act(change.action, () => patchCommitment(c.id, change)))}>Done</Button>
                         )}
-                        {c.status === "open" && (
-                          <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => act("dismiss", () => patchCommitment(c.id, { action: "dismiss" }))}>Dismiss</Button>
+                        {endingsFor(c, c.status === "open").includes("dismiss") && (
+                          <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => end(c, "dismiss", (_, change) => act(change.action, () => patchCommitment(c.id, change)))}>Dismiss</Button>
                         )}
                         {c.status !== "open" && (
                           <Button size="sm" variant="primary" disabled={!!busy} onClick={() => act("reopen", () => patchCommitment(c.id, { action: "reopen" }))}>Reopen</Button>
                         )}
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          disabled={!!busy}
-                          onClick={() => setEditing({ id: c.id, description: c.description, due_at: etDatetimeLocalValue(c.due_at) })}
-                        >
-                          Edit
-                        </Button>
+                        {!c.owner_only && <Button size="sm" variant="primary" disabled={!!busy} onClick={() => setEditing({ id: c.id, description: c.description, due_at: etDatetimeLocalValue(c.due_at) })}>Edit</Button>}
                       </div>
                     )}
                   </li>

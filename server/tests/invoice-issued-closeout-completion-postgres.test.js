@@ -412,10 +412,29 @@ postgres('invoice issued ⇒ visit completed through the canonical completion (P
     const records = await mockPg('service_records').where({ scheduled_service_id: f.serviceId });
     expect(records).toHaveLength(1);
     expect(records[0].structured_notes).toMatchObject({ visitOutcome: 'inspection_only' });
-    expect(records[0].structured_notes.customerRecap).toMatch(/No treatment was needed during this visit\./);
+    // Nothing was written for the customer: one fixed sentence on the report, and no report email.
+    expect(records[0].structured_notes).toMatchObject({ customerRecap: 'We inspected your property today and did not apply a treatment.', serviceReportV1EmailStatus: 'skipped' });
+    expect(await mockPg('service_report_deliveries').where({ service_record_id: records[0].id })).toHaveLength(0);
     expect(await mockPg('invoices').where({ customer_id: f.customerId })).toHaveLength(0);
     expect(chargeInvoiceWithSavedCard).not.toHaveBeenCalled();
     expect(ReviewService.enrollPostService).not.toHaveBeenCalled();
+  });
+
+  test('No treatment needed puts the words the tech wrote on the report, screened even with no findings form', async () => {
+    await fixture({ serviceType: 'Fixture Rodent Trapping Service', category: 'rodent', day: etDateString(),
+      profile: { completion_mode: 'service_report', project_type: 'rodent_trapping', creates_service_record: true } });
+    await mockPg('invoices').where({ id: f.invoiceId }).del();
+    const { completeScheduledService } = require('../services/complete-scheduled-service');
+    const close = (customerRecap) => completeScheduledService({ serviceId: f.serviceId, idempotencyKey: randomUUID(),
+      body: { visitOutcome: 'inspection_only', noTreatmentNeeded: true, customerRecap, technicianNotes: customerRecap, products: [], areasServiced: [], sendCompletionSms: false, requestReview: false },
+      actor: { techRole: 'admin', technicianId: f.techId, technician: null } });
+    for (const words of ['The pesticide is safe.', 'The traps were empty. The gate code is 4471.', 'The gate password is sunshineflorida.', 'Use BLUE at the keypad.']) {
+      expect(await close(words)).toMatchObject({ status: 422, body: { code: 'completion_banned_copy' } });
+    }
+    expect(await close('The traps were empty and the entry hole is sealed.')).toMatchObject({ status: 200 });
+    const [record] = await mockPg('service_records').where({ scheduled_service_id: f.serviceId });
+    expect(record.structured_notes.customerRecap).toBe('The traps were empty and the entry hole is sealed.');
+    expect(record.structured_notes.serviceReportV1EmailError).toBeUndefined();
   });
 
   test.each([
@@ -435,6 +454,32 @@ postgres('invoice issued ⇒ visit completed through the canonical completion (P
     expect(done).toMatchObject({ status: 200 });
     expect((await mockPg('scheduled_services').where({ id: f.serviceId }).first()).status).toBe('completed');
     expect(await mockPg('invoices').where({ customer_id: f.customerId })).toHaveLength(0);
+  });
+
+  // Details not recorded (owner 2026-12-30): an old visit nobody wrote up closes from the office with no findings form
+  // and no customer report. Its bill is untouched: a priced visit still gets its draft invoice.
+  test('Details not recorded closes an old typed-findings visit with no form and no report, and bills it as usual', async () => {
+    await fixture({ serviceType: 'Fixture Rodent Trapping Service', category: 'rodent',
+      profile: { completion_mode: 'service_report', project_type: 'rodent_trapping', creates_service_record: true, companion_types: JSON.stringify([{ type: 'rodent_exclusion' }]) } });
+    await mockPg('invoices').where({ id: f.invoiceId }).del();
+    const { completeScheduledService } = require('../services/complete-scheduled-service');
+    const close = (body, techRole = 'admin') => completeScheduledService({ serviceId: f.serviceId, idempotencyKey: randomUUID(),
+      body: { visitOutcome: 'completed', backfill: true, sendCompletionSms: false, requestReview: false, ...body },
+      actor: { techRole, technicianId: f.techId, technician: null } });
+    expect(await close({})).toMatchObject({ status: 422, body: { code: 'typed_findings_required' } });
+    expect(await close({ detailsNotRecorded: true, backfill: false })).toMatchObject({ status: 422, body: { code: 'typed_findings_required' } });
+    expect(await close({ detailsNotRecorded: true }, 'technician')).toMatchObject({ status: 403, body: { code: 'backfill_admin_only' } });
+    expect(await close({ detailsNotRecorded: true })).toMatchObject({ status: 200 });
+    expect((await mockPg('scheduled_services').where({ id: f.serviceId }).first()).status).toBe('completed');
+    const records = await mockPg('service_records').where({ scheduled_service_id: f.serviceId });
+    expect(records).toHaveLength(1);
+    expect(records[0].structured_notes).toMatchObject({ visitOutcome: 'completed', backfill: true, detailsNotRecorded: true, typedReportDelivery: 'disabled' });
+    expect(records[0].report_view_token).toBeNull();
+    expect(await mockPg('service_report_deliveries').where({ service_record_id: records[0].id })).toHaveLength(0);
+    expect(await mockPg('invoices').where({ customer_id: f.customerId })).toHaveLength(1);
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+    expect(chargeInvoiceWithSavedCard).not.toHaveBeenCalled();
+    expect(ReviewService.enrollPostService).not.toHaveBeenCalled();
   });
 
   test('a profile with companion sections closes without them (no companion_findings_required)', async () => {

@@ -1,4 +1,5 @@
 const express = require('express');
+const { withoutLateLines, notesNow } = require('../services/lawn-weed-mix');
 const router = express.Router();
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
@@ -33,7 +34,8 @@ const { dayOnlyIds, dayOnlyFields } = require('../services/time-display');
 async function followupTimeFields(appointment) {
   if (!appointment) return {};
   const dayOnly = (await dayOnlyIds(db, [appointment])).has(String(appointment.id));
-  return { windowStart: dayOnly ? null : appointment.window_start, ...dayOnlyFields(dayOnly) };
+  const [known] = await require('../services/scheduling/told-window').atToldStart(db, [appointment]);
+  return { windowStart: dayOnly ? null : known.window_start, ...dayOnlyFields(dayOnly) };
 }
 // Canonical (sorted-key) serializer — the repo's existing one, already shared
 // across service-report modules. Used to compare a JSONB round-trip against a
@@ -2564,7 +2566,7 @@ router.get('/:token', async (req, res, next) => {
     // routes notes through customerSafeVisitNotes (codex P1 #2797).
 
     // Generate PDF on-the-fly
-    const products = await db('service_products').where({ service_record_id: service.id });
+    const products = await db('service_products').where({ service_record_id: service.id }).then(async (rows) => withoutLateLines(rows, await notesNow(db, service)));
     const weather = service.weather_data ? (typeof service.weather_data === 'string' ? JSON.parse(service.weather_data) : service.weather_data) : null;
     const dryTimes = service.dry_time_data ? (typeof service.dry_time_data === 'string' ? JSON.parse(service.dry_time_data) : service.dry_time_data) : null;
     const irrigation = service.irrigation_recommendation ? (typeof service.irrigation_recommendation === 'string' ? JSON.parse(service.irrigation_recommendation) : service.irrigation_recommendation) : null;
@@ -2881,7 +2883,7 @@ router.get('/:token/data', async (req, res, next) => {
     }
 
     const [products] = await Promise.all([
-      db('service_products').where({ service_record_id: service.id }),
+      db('service_products').where({ service_record_id: service.id }).then(async (rows) => withoutLateLines(rows, await notesNow(db, service))),
       shouldTrackView ? trackServiceReportView(service) : Promise.resolve(),
     ]);
 

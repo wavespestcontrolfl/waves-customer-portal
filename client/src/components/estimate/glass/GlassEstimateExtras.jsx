@@ -1,14 +1,17 @@
 /**
- * Glass estimate components (docs/design/estimate-glass-plan.md, PR C) —
+ * Glass estimate components (docs/archive/estimate-glass-plan.md, PR C) —
  * real React components for the behaviors the approved blueprint prototyped
  * with DOM injection (injected nodes kept getting teleported by re-renders).
  * Every component here no-ops or is simply not rendered unless the page is
  * under the glass theme (now unconditional); chrome lives in glass-components.css,
  * scoped to html[data-glass-theme].
  */
+import { useEffect, useState } from 'react';
 import { Clock } from 'lucide-react';
 import { approveSlotWhen } from '../../../lib/estimate-glass-slots';
 import './glass-components.css';
+
+const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
 /**
  * The featured-reviews endpoint returns star_rating >= 4 — every glass
@@ -23,20 +26,12 @@ export function fiveStarReviews(reviews) {
 }
 
 /**
- * Frequency selector as glass pills (gold when active, "Recommended" chip on
- * the server-recommended cadence) — same {frequencies, selected, onChange,
+ * Frequency selector as glass pills (gold when active; no "Recommended" badge,
+ * owner 2026-12-29) — same {frequencies, selected, onChange,
  * disabled} contract as FrequencySlider, driving the existing selection state.
  */
 export function GlassFrequencyPills({ frequencies, selected, onChange, disabled = false }) {
   if (!frequencies || frequencies.length === 0) return null;
-  // The pricing payload marks the actual recommendation (lawn/tree tiers can
-  // recommend non-quarterly programs) — keying the chip on `quarterly` would
-  // mislabel those (codex P2, PR #2439). Quarterly is only the fallback when
-  // no frequency in the payload carries the flag (the pest default).
-  const anyFlagged = frequencies.some((frequency) => frequency?.recommended === true);
-  const isRecommended = (frequency) => (anyFlagged
-    ? frequency?.recommended === true
-    : /^quarterly$/i.test(frequency.key));
   return (
     <div role="group" aria-label="Service frequency" style={{ padding: '0 0 6px', marginBottom: 8 }}>
       <div className="gc-freq">
@@ -55,12 +50,69 @@ export function GlassFrequencyPills({ frequencies, selected, onChange, disabled 
               onClick={() => { if (!disabled) onChange(frequency.key); }}
             >
               {frequency.label}
-              {isRecommended(frequency) ? (
-                <span className="gc-freq-rec" aria-label="Recommended">Recommended</span>
-              ) : null}
             </button>
           );
         })}
+      </div>
+    </div>
+  );
+}
+
+// The curated Google-review pool; [] until it loads or when it fails, so callers render nothing.
+function useFeaturedReviews(limit) {
+  const [reviews, setReviews] = useState([]);
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`${API_BASE}/reviews/featured?limit=${limit}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('reviews fetch failed'))))
+      .then((body) => {
+        if (!cancelled) setReviews((body?.reviews || []).filter((x) => x?.text && !x.fallback));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [limit]);
+  return reviews;
+}
+
+// One short pull-quote per review — first sentence if it stays punchy,
+// otherwise skip. Real 5-star quotes only, never truncated mid-thought.
+function tickerQuotes(reviews) {
+  return fiveStarReviews(reviews)
+    .map((r) => {
+      const first = String(r.text).split(/(?<=[.!?])\s/)[0].trim();
+      return first.length >= 20 && first.length <= 90 ? { quote: first, name: r.reviewerName } : null;
+    })
+    .filter(Boolean)
+    .slice(0, 7);
+}
+
+/**
+ * Hero proof strip — continuous single-line ticker of short review quotes
+ * above the price card. Renders nothing without at least 3 usable quotes
+ * (a 1-quote "marquee" reads as filler, not proof).
+ */
+export function GlassProofStrip() {
+  const quotes = tickerQuotes(useFeaturedReviews(12));
+  if (quotes.length < 3) return null;
+  const items = quotes.map((q, i) => (
+    <span key={`${q.name}-${i}`} className="gc-proof-item">
+      <span className="gc-proof-stars" aria-hidden="true">★★★★★</span>
+      <span style={{ fontStyle: 'italic' }}>“{q.quote}”</span>
+      <span style={{ fontWeight: 600, color: '#04395E' }}>— {q.name}</span>
+    </span>
+  ));
+  return (
+    <div className="gc-proof" aria-label="Recent 5-star Google reviews">
+      <div className="gc-proof-track">
+        {items}
+        {/* second copy makes the -50% keyframe loop seamless */}
+        {quotes.map((q, i) => (
+          <span key={`dup-${q.name}-${i}`} className="gc-proof-item" aria-hidden="true">
+            <span className="gc-proof-stars">★★★★★</span>
+            <span style={{ fontStyle: 'italic' }}>“{q.quote}”</span>
+            <span style={{ fontWeight: 600, color: '#04395E' }}>— {q.name}</span>
+          </span>
+        ))}
       </div>
     </div>
   );
@@ -117,12 +169,16 @@ export function GlassReviewMarquee({ reviews }) {
  * Hidden entirely off-mobile and without glass (display:none default; the
  * media query only flips it on under html[data-glass-theme]).
  */
-export function GlassStickyBookBar({ show = false, slotMeta, onApprove }) {
+// pickTimeAsked: an approve tap already sent the customer to the times. The bar
+// then names that step; "Approve my plan" again read as a button that does nothing.
+export function GlassStickyBookBar({ show = false, slotMeta, onApprove, oneTime = false, pickTimeAsked = false }) {
   if (!show) return null;
+  const approveLabel = oneTime ? 'Approve and schedule →' : 'Approve my plan →';
+  const fallbackLabel = pickTimeAsked ? 'Pick a visit time first' : approveLabel;
   return (
     <div className="gc-mbb">
       <button type="button" className="gc-mbb-btn" data-glass-pill="" style={{ flex: 1, width: '100%' }} onClick={onApprove}>
-        {slotMeta ? `Approve ${approveSlotWhen(slotMeta)}` : 'Approve'}
+        {slotMeta ? `Approve ${approveSlotWhen(slotMeta)} →` : fallbackLabel}
       </button>
     </div>
   );
@@ -166,3 +222,16 @@ export function GlassScarcityBadge({ info }) {
   );
 }
 
+/**
+ * Gold section CTA pill ("This price fits my home — lock it in →",
+ * "Join your neighbors →") — scrolls to the approve/booking section.
+ */
+export function GlassSectionCta({ label, onClick, style }) {
+  return (
+    <div style={{ display: 'flex', margin: '16px 0 4px', ...style }}>
+      <button type="button" className="gc-section-cta" data-glass-pill="" onClick={onClick}>
+        {label}
+      </button>
+    </div>
+  );
+}

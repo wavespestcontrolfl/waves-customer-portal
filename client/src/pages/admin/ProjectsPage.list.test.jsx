@@ -67,7 +67,7 @@ describe("Reports list", () => {
     await screen.findByText("Customer a");
     expect(asked.filter((path) => path.startsWith("/admin/projects?"))).toEqual(["/admin/projects?limit=500&offset=0"]);
     expect(screen.queryAllByRole("combobox")).toHaveLength(0);
-    expect(screen.getByRole("searchbox", { name: "Search" })).not.toHaveAttribute("placeholder");
+    expect(screen.getByRole("searchbox", { name: "Search" })).toHaveAttribute("placeholder", "Search");
   });
 
   it("still reaches every row the status and type filters reached, by typing the same words", async () => {

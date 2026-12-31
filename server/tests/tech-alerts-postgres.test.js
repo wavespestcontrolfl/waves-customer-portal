@@ -4,6 +4,9 @@
  * technician has today or tomorrow. DB-gated: skips without DATABASE_URL, runs in CI. Every row is synthetic and removed
  * afterwards; push is mocked, so nothing is sent.
  */
+// These are the alerts as a technician gets them; tech-alerts-off*.test.js covers the switch off.
+process.env.GATE_TECH_ALERTS = 'true';
+
 const SKIP = !process.env.DATABASE_URL;
 const describeDb = SKIP ? describe.skip : describe;
 
@@ -17,6 +20,7 @@ jest.mock('../services/staff-onboarding', () => ({
 }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const db = require('../models/db');
 const TwilioService = require('../services/twilio');
 const PushService = require('../services/push-notifications');
@@ -241,7 +245,7 @@ describeDb('technician alerts on PostgreSQL', () => {
     const { etDateString, addETDays } = require('../utils/datetime-et');
     const [technicianId, other, customerId] = [await makeTech(), await makeTech(), randomUUID()];
     customerIds.push(customerId);
-    await db('customers').insert({ id: customerId, first_name: 'Test', last_name: 'Sample', phone: `+1941${String(Date.now()).slice(-7)}` });
+    await db('customers').insert({ id: customerId, first_name: 'Test', last_name: 'Sample', phone: testPhone() });
     const now = new Date();
     await db('scheduled_services').insert({
       id: randomUUID(), technician_id: technicianId, customer_id: customerId, scheduled_date: etDateString(addETDays(now, days)), service_type: 'Fixture Pest', status, ...extra,
@@ -258,7 +262,7 @@ describeDb('technician alerts on PostgreSQL', () => {
     const day = (n) => etDateString(addETDays(new Date(), n));
     const [technicianId, other, customerId] = [await makeTech(), await makeTech(), randomUUID()];
     customerIds.push(customerId);
-    const phone = `+1941${String(Date.now()).slice(-7)}`;
+    const phone = testPhone();
     await db('customers').insert({ id: customerId, first_name: 'Test', last_name: 'Sample', phone, address_line1: '1 Sample St', city: 'Sampleton', state: 'FL', zip: '34200' });
     const add = async (extra = {}) => {
       const id = randomUUID();

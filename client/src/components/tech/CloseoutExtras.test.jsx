@@ -27,18 +27,11 @@ describe('the optional parts of a closeout', () => {
   });
 });
 
-describe('the line above Send and finish', () => {
-  const HELD = { enabled: true, acceptNew: true };
-  test('says the send can be undone only when it is held', () => {
-    const { rerender, container } = render(<WrapUpFooterStrip wrapUp={{ enabled: false }} undoSend={HELD} />);
-    expect(screen.getByText('Sends the report. You have 60 seconds to undo.')).toBeTruthy();
-    rerender(<WrapUpFooterStrip wrapUp={{ enabled: false }} undoSend={{ enabled: true, acceptNew: false }} />);
-    expect(container.textContent).toBe('');
-  });
-
-  test('does not say the report is sent with the completion text off', () => {
-    render(<WrapUpFooterStrip wrapUp={wrap({ choice: { sendSms: false } })} undoSend={HELD} />);
-    expect(screen.getByText('You have 60 seconds to undo.')).toBeTruthy();
-    expect(screen.getByText('Completion text is OFF')).toBeTruthy();
-  });
+test('nothing about undo stands above Send and finish (owner 2026-12-30); a text turned off still does', () => {
+  const { container, rerender } = render(<WrapUpFooterStrip wrapUp={wrap()} />);
+  expect(container.textContent).toBe('Review ask is OFF');
+  rerender(<WrapUpFooterStrip wrapUp={{ enabled: false }} />);
+  expect(container.textContent).toBe('');
+  rerender(<WrapUpFooterStrip wrapUp={wrap({ choice: { sendSms: false }, willReview: true })} />);
+  expect(container.textContent).toBe('Completion text is OFF');
 });

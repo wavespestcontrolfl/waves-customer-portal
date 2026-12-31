@@ -1,3 +1,6 @@
+// These are the alerts as a technician gets them; tech-alerts-off*.test.js covers the switch off.
+process.env.GATE_TECH_ALERTS = 'true';
+
 // Spoken alerts, dry run, through PostgreSQL: the real service writes the real table. Synthetic rows only, each test
 // in a transaction that is rolled back. Skips without DATABASE_URL (CI runs it against the migrated database).
 const SKIP = !process.env.DATABASE_URL;
@@ -12,7 +15,7 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 jest.mock('../services/service-report/visit-promises', () => ({
-  ...jest.requireActual('../services/service-report/visit-promises'), openVisitPromises: jest.fn(async () => []),
+  ...jest.requireActual('../services/service-report/visit-promises'), loadVisitPromises: jest.fn(),
 }));
 
 // Apple is mocked: nothing is sent.
@@ -21,7 +24,7 @@ jest.mock('../services/apns', () => ({ ...jest.requireActual('../services/apns')
 const knex = require('knex');
 const { randomUUID } = require('crypto');
 const logger = require('../services/logger');
-const { openVisitPromises } = require('../services/service-report/visit-promises');
+const { loadVisitPromises } = require('../services/service-report/visit-promises');
 const apns = require('../services/apns');
 const spokenAlerts = require('../services/spoken-alerts');
 const spokenPush = require('../services/spoken-alert-push');
@@ -47,7 +50,7 @@ describeDb('spoken alerts dry run', () => {
   afterAll(async () => { await database.destroy(); });
   beforeEach(async () => {
     jest.clearAllMocks();
-    openVisitPromises.mockResolvedValue([]);
+    loadVisitPromises.mockResolvedValue({ promises: [] });
     apns.send.mockResolvedValue({ ok: true });
     sequence = 0;
     trx = await database.transaction();
@@ -384,7 +387,7 @@ describeDb('spoken alerts dry run', () => {
   });
 
   test('house facts: on arrival only, at most 3, once per visit, and no word or code in the row or the log', async () => {
-    openVisitPromises.mockResolvedValue([{ description: `Look at the ${SECRET} shed` }]);
+    loadVisitPromises.mockResolvedValue({ promises: [{ description: `Look at the ${SECRET} shed` }] });
     const customer = await addCustomer('+12025550101');
     await addPrefs(customer, {
       pet_details: `Two dogs, ${SECRET}`, access_notes: 'Side gate on the left. The gate code is 4821', parking_notes: 'Park on the street', property_gate_code: '4821',
@@ -407,7 +410,7 @@ describeDb('spoken alerts dry run', () => {
   });
 
   test('house facts: the promise and the house note fill the room that is left', async () => {
-    openVisitPromises.mockResolvedValue([{ description: 'Treat the shed' }, { description: 'Bring a ladder' }]);
+    loadVisitPromises.mockResolvedValue({ promises: [{ description: 'Treat the shed' }, { description: 'Bring a ladder' }] });
     const customer = await addCustomer('+12025550101');
     await trx('home_notes').insert({ customer_id: customer, body: 'Beehive by the shed', updated_by_type: 'admin' });
     await addVisit(customer, { arrived_at: at(-20) });
@@ -506,6 +509,22 @@ describeDb('spoken alerts dry run', () => {
       await trx('notification_preferences').where({ admin_user_id: tech.id, trigger_key: 'all' }).del();
       await text(await addText(customer, 'The gate is still open'));
       expect(apns.send).toHaveBeenCalledTimes(1);
+    });
+
+    test('technician alerts off: nothing is spoken, and his own switch stays as he set it', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addVisit(customer);
+      await logTrip('trip-end', -600);
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      delete process.env.GATE_TECH_ALERTS;
+      try {
+        await text(await addText(customer, 'The gate is open'));
+        expect(apns.send).not.toHaveBeenCalled();
+        expect(await spokenPush.speechSettings(tech.id)).toMatchObject({ on: true });
+      } finally {
+        process.env.GATE_TECH_ALERTS = 'true';
+      }
     });
 
     test('its own quiet push: the sentences in speak, only counts on the screen, no word in the row or the log', async () => {

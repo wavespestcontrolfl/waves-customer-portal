@@ -26,6 +26,9 @@ jest.mock('../services/sms-operational-actions', () => ({
   listSmsCommitments: jest.fn(),
   applySmsCommitmentUpdate: jest.fn(),
 }));
+// promise-finish-lines-db.test.js reads the real rule: money, damage or a complaint stays open after a visit.
+const mockOwnerOnly = jest.fn(async () => false);
+jest.mock('../services/promise-owner-only', () => ({ isOwnerOnly: (...args) => mockOwnerOnly(...args) }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/notification-service', () => ({ notifyAdmin: jest.fn(async () => ({ id: 'n-1' })) }));
 jest.mock('../services/admin-alert-episodes', () => ({ closeAdminAlertKeys: jest.fn(async () => 1) }));

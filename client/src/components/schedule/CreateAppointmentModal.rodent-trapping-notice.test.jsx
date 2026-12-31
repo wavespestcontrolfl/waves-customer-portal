@@ -66,7 +66,7 @@ function installFetch({ visits = () => json(TWO_VISITS), properties = { properti
     if (url.endsWith('/admin/technicians')) return Promise.resolve(json({ technicians: [] }));
     if (url.endsWith('/admin/discounts')) return Promise.resolve(json([]));
     if (url.endsWith('/annual-prepay-availability')) return Promise.resolve(json({ enabled: false }));
-    if (url.endsWith('/card-request-availability')) return Promise.resolve(json({ enabled: false }));
+    if (url.includes('/card-request-availability')) return Promise.resolve(json({ enabled: false }));
     if (url.endsWith('/admin/dispatch/slot-check')) return Promise.resolve(json({ ok: true, results: [{ conflicts: [] }] }));
     if (url.includes('/admin/schedule/find-time')) return Promise.resolve(json({ gated: true }));
     throw new Error(`Unhandled fetch in test: ${url}`);
@@ -155,7 +155,7 @@ describe('the rodent trapping notice', () => {
     await screen.findByTestId('rodent-trapping-notice');
     expect(lookups(fetcher).map((q) => q.propertyId)).toEqual(['prop-home']);
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Service address 200 Synthetic Ln' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Service address 200 Synthetic Ln' }));
     await waitFor(() => expect(lookups(fetcher).map((q) => q.propertyId)).toEqual(['prop-home', 'prop-rental']));
     await waitFor(() => expect(screen.queryByTestId('rodent-trapping-notice')).toBeNull());
   });

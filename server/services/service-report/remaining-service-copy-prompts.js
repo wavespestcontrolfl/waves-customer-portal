@@ -312,6 +312,9 @@ const SERVICE_KEY_BINDINGS = Object.freeze({
   foam_recurring: ['termite_localized', 'termite_treatment'],
   termite_spot_treatment: ['termite_localized', 'termite_treatment'],
   bora_care: ['termite_localized', null],
+  // Not the termite module: a beetle report must not talk about termites.
+  powderpost_beetle: ['other_targeted_pest', null],
+  powderpost_beetle_furniture: ['other_targeted_pest', null],
   cockroach_control: ['cockroach', 'cockroach'],
   german_roach: ['cockroach', 'cockroach'],
   german_roach_initial: ['cockroach', 'cockroach'],
@@ -321,6 +324,7 @@ const SERVICE_KEY_BINDINGS = Object.freeze({
   flea_tick: ['flea', 'flea'],
   tick_control: ['tick', null],
   bed_bug_treatment: ['bed_bug', null],
+  bed_bug_heat_treatment: ['bed_bug', null],
   bee_wasp_removal: ['stinging_insects', null],
   honey_bee_removal: ['stinging_insects', null],
   mud_dauber_removal: ['stinging_insects', null],

@@ -36,7 +36,8 @@ describe('wiki & Estimate Assistant retired-facts guard (2026-12-03 MD audit)', 
     expect(text).toMatch(/## Lawn Care[\s\S]*?9x\s+or\s+12x/i);
     // Mosquito Misting: no retired "21-day barrier" cadence wording
     expect(text).not.toMatch(/\b21-day\s+barrier\b/i);
-    // Tree & Shrub: 6x or 9x (4x retired for new sales) and no hardcoded $35/$75 palm pricing
+    // Tree & Shrub: 6 a year, or 4 quoted by the office (owner 2026-12-28), and no hardcoded $35/$75 palm pricing
+    expect(text.match(/## Tree & Shrub Care[\s\S]*?(?=\n## )/)[0]).not.toMatch(/\b9x\b/i);
     expect(text).not.toMatch(/## Tree & Shrub Care[\s\S]*?\b4x\s+or\s+6x\b/i);
     expect(text).not.toMatch(/\$35\/palm|\$75\s+visit\s+minimum/i);
     expect(text).toMatch(/## Tree & Shrub Care[\s\S]*?assessment/i);
@@ -54,6 +55,7 @@ describe('wiki & Estimate Assistant retired-facts guard (2026-12-03 MD audit)', 
     expect(routing).toMatch(/he takes all visits, for every service/i);
     const dispatch = readRepoFile('wiki/services/service-dispatch-rules.md');
     for (const text of [profiles, routing, dispatch]) {
+      expect(text).not.toMatch(/January 4\b|own route \(?(?:from )?January 18|first solo day: Monday, January 18/i); // starts January 18, solo February 1 (owner 2026-12-26)
       expect(text).not.toMatch(/second tech's line|(?:lawn|tree & shrub) stays with Adam|Adam only|split is (?:\*\*)?by service line/i);
     }
   });

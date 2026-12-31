@@ -391,13 +391,19 @@ function voiceCallLinkFlags(call) {
   const callMeta = parseMetadata(call.metadata);
   const override = callMeta.customer_link_override;
   const isStandaloneOnSiteCall = !call.customer_id && callMeta.onsiteContact === true;
-  const explicitUnlink = !call.customer_id && !!override && typeof override === 'object' && override.customer_id === null;
+  const operatorUnlink = !!override && typeof override === 'object' && override.customer_id === null;
+  // A referral partner's call leaves the customer it was dialed from the same way (call-referral-partner.js).
+  const partnerUnlink = callMeta.referral_partner_unlinked === true;
+  const explicitUnlink = !call.customer_id && (operatorUnlink || partnerUnlink);
+  const otherParty = call.direction === 'outbound' ? call.to_phone : call.from_phone;
+  // A form callback's to_phone is the staff phone it rang first.
+  const contactPhone = partnerUnlink ? require('./call-referral-partner').contactPhoneOf(call) : otherParty;
   const messageMetadata = JSON.stringify({
     ...callMeta,
     ...(isStandaloneOnSiteCall ? { standalone_contact: true, onsite_contact: true } : {}),
     source: 'voice_message_sync',
   });
-  return { isStandaloneOnSiteCall, explicitUnlink, messageMetadata };
+  return { isStandaloneOnSiteCall, explicitUnlink, messageMetadata, contactPhone };
 }
 
 // Strip any card-pause live supplement from a voice-message patch if the call
@@ -444,7 +450,6 @@ async function syncVoiceMessageForCall(callSid, extraPatch = {}) {
 
     const direction = call.direction || 'inbound';
     const ourEndpointId = direction === 'outbound' ? call.from_phone : call.to_phone;
-    const contactPhone = direction === 'outbound' ? call.to_phone : call.from_phone;
     const createdAt = call.created_at || new Date();
     // An operator's explicit unlink (metadata.customer_link_override with a
     // null customer_id) has to move the message OUT of the previous
@@ -452,7 +457,7 @@ async function syncVoiceMessageForCall(callSid, extraPatch = {}) {
     // customer's history (Codex #3764 r1 P1). A plain NULL link — never
     // attributed, or cleared by the processor — is left where it is; the
     // relink sweep and the customer-linked branch below own those.
-    const { isStandaloneOnSiteCall, explicitUnlink, messageMetadata } = voiceCallLinkFlags(call);
+    const { isStandaloneOnSiteCall, explicitUnlink, messageMetadata, contactPhone } = voiceCallLinkFlags(call);
 
     return await db.transaction(async (trx) => {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`message:voice:${call.twilio_call_sid}`]);

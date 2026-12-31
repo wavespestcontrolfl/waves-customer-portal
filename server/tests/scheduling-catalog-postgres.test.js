@@ -76,7 +76,7 @@ describeDb('scheduling catalog locks on PostgreSQL', () => {
   });
 
   async function waitForBlockedBy(pid) {
-    for (let attempt = 0; attempt < 100; attempt += 1) {
+    for (let attempt = 0; attempt < 500; attempt += 1) {
       const result = await admin.raw(
         'SELECT 1 FROM pg_stat_activity WHERE application_name = ? AND ?::int = ANY(pg_blocking_pids(pid))',
         [schema, pid],

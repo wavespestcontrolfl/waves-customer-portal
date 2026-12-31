@@ -13,8 +13,10 @@
  *     order (Rung 1 occupancy:<date> -> Rung 6 customer-comms:<customerId> ->
  *     offer row FOR UPDATE), re-checks conflicts (including technician-NULL rows)
  *     and live findAvailableSlots before booking via createScheduledService.
- *   - Post-booking / slot-taken SMS reply notices pass shared quiet-hour,
- *     veto, and 2/24h touch-cap guards and never roll back committed bookings.
+ *   - Post-booking / slot-taken SMS reply notices answer the customer's own text, so
+ *     they go out at any hour and outside the 2/24h touch cap (owner 2026-12-30). STOP,
+ *     DNC and past-decline vetoes still hold, and a notice never rolls back a booking.
+ *   - A booking whose confirmation did not go out rings the office.
  */
 
 const defaultDb = require('../models/db');
@@ -33,16 +35,13 @@ const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
 const { dateOnlyString } = require('../utils/date-only');
 const { parseETDateTime } = require('../utils/datetime-et');
 const {
-  MAX_TOUCHES_24H,
   SERVICE_CONTACT_COLUMNS,
   phoneLast10,
   normalizeUsSmsPhone,
   isAuthorizedAccountCaller,
   addressSnapshotMatchesCustomer,
   isPositivelyServedTerritory,
-  checkCallerAndEtQuietHours,
   buildWideNetSmsCopy,
-  countRecentOutboundTouches24h,
   checkSmsVetoes,
   hasPendingRescheduleOffer,
   callAlreadyHasBookedVisit,
@@ -189,14 +188,9 @@ function buildBookedPromiseFields(kind, serviceId, chosen) {
   };
 }
 
-async function sendGuardedReplyNotice(db, { offer, phoneNorm, kind, firstName, whenLabel, serviceId, chosen, now, deps }) {
+async function sendGuardedReplyNotice(db, { offer, phoneNorm, kind, firstName, whenLabel, serviceId, chosen, deps }) {
   try {
-    const quiet = checkCallerAndEtQuietHours(phoneNorm.e164, now);
-    if (!quiet.allowed) return false;
-    if (deps.skipReplyGuardDb !== true) {
-      if (await checkSmsVetoes(db, phoneNorm.e164)) return false;
-      if (await countRecentOutboundTouches24h(db, phoneNorm.last10, now) >= MAX_TOUCHES_24H) return false;
-    }
+    if (deps.skipReplyGuardDb !== true && await checkSmsVetoes(db, phoneNorm.e164)) return false;
     const sendMsg = deps.sendCustomerMessage || sendCustomerMessage;
     const body = buildWideNetSmsCopy(kind, { firstName, whenLabel });
     const promise = buildBookedPromiseFields(kind, serviceId, chosen);
@@ -222,6 +216,31 @@ async function sendGuardedReplyNotice(db, { offer, phoneNorm, kind, firstName, w
   } catch (err) {
     logger.warn(`[call-wide-net-sms] reply notice failed (${err?.code || err?.name || 'error'})`);
     return false;
+  }
+}
+
+// The visit is on the calendar and the customer has not been told: a person has to tell them. Never throws.
+async function ringBookedWithoutNotice({ customer, whenLabel, serviceId, deps }) {
+  try {
+    const { fitAction } = require('./admin-alert-names');
+    const { raiseAdminAlert } = require('./admin-alert-compose');
+    const name = [customer.first_name, customer.last_name].filter(Boolean).join(' ') || 'the customer';
+    await (deps.raiseAdminAlert || raiseAdminAlert)('appointment', {
+      area: 'Schedule',
+      action: fitAction('Schedule', name, [(who) => `tell ${who} their visit is booked`]),
+      why: `They picked ${whenLabel} by text, and our confirmation text did not go through.`,
+      severity: 'needs-you',
+      link: `/admin/customers?customerId=${encodeURIComponent(customer.id)}`,
+      subject: { type: 'visit', id: String(serviceId) },
+      doneWhen: 'customer_contacted',
+      who: 'person',
+    }, {
+      bell: true,
+      dedupeKey: `slot-reply-unconfirmed:${serviceId}`,
+      metadata: { scheduledServiceId: serviceId, customerId: customer.id },
+    });
+  } catch (err) {
+    logger.error(`[call-wide-net-sms] no confirmation went out for visit ${serviceId} and the office bell failed (${err?.code || err?.name || 'error'})`);
   }
 }
 
@@ -290,7 +309,7 @@ async function isSlotClearUnderLock(trx, { chosen, customer, deps }) {
 
 async function loadLockedAuthorizedCustomer(trx, customerId, phoneLast10Val, chosen) {
   const cols = [...new Set([
-    'id', 'first_name', 'active', 'service_preferences', 'service_contacts_consent_at',
+    'id', 'first_name', 'last_name', 'active', 'service_preferences', 'service_contacts_consent_at',
     'address_line1', 'address_line2', 'city', 'zip',
     'latitude as lat', 'longitude as lng',
     ...KNOWN_CALLER_PHONE_COLS,
@@ -367,21 +386,21 @@ async function handleWideNetSlotReply({ db = defaultDb, env = process.env, deps 
     offerId: candidate.id, chosen, choice, phoneNorm, toLineLast10,
     smsLogId, messageSid, now, deps,
   }));
-  if (!outcome.matched) {
-    return outcome.ambiguousWithReschedule ? { matched: false, ambiguousWithReschedule: true } : { matched: false };
-  }
+  if (!outcome.matched) return outcome;
 
   const noticeSent = await sendGuardedReplyNotice(db, {
     offer: outcome.offer,
     phoneNorm,
     kind: outcome.booked ? 'slot_booked' : 'slot_taken',
-    firstName: outcome.customer && outcome.customer.first_name,
+    firstName: outcome.customer.first_name,
     whenLabel: outcome.chosen.label,
     serviceId: outcome.serviceId,
     chosen: outcome.chosen,
-    now,
     deps,
   });
+  if (outcome.booked && !noticeSent) {
+    await ringBookedWithoutNotice({ customer: outcome.customer, whenLabel: outcome.chosen.label, serviceId: outcome.serviceId, deps });
+  }
   return { matched: true, booked: outcome.booked, noticeSent, serviceId: orNull(outcome.serviceId) };
 }
 

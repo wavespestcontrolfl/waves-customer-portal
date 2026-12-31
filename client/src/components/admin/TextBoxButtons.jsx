@@ -23,7 +23,7 @@ export function QuickLinksButton({ open, onOpen, ...props }) {
     <RoundButton
       icon={Link2}
       aria-label="Quick Links"
-      title="Quick Links — insert a link or send a prep guide"
+      title="Quick Links: insert a link or send a prep guide"
       aria-haspopup="dialog"
       aria-expanded={open}
       onClick={(event) => {

@@ -7,9 +7,12 @@
  * the 404 wiring, the account-deleted push) is tech-login-privacy.test.js.
  */
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 // Read when the gate map loads, so it is set before any require.
 process.env.GATE_CALL_COMMITMENTS = 'true';
+// What a technician may see once technicians get alerts; off, their bell is empty (tech-alerts-off-postgres.test.js).
+process.env.GATE_TECH_ALERTS = 'true';
 
 const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;
@@ -61,8 +64,8 @@ maybeDescribe('technician login privacy (live Postgres)', () => {
     ]);
     made.staff.push(ids.techA, ids.techB, ids.admin);
     await db('customers').insert([
-      { id: customer.a, first_name: `${RUN}A`, last_name: 'Example', phone: `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}` },
-      { id: customer.b, first_name: `${RUN}B`, last_name: 'Example', phone: `+1941556${String(Math.floor(Math.random() * 9000) + 1000)}` },
+      { id: customer.a, first_name: `${RUN}A`, last_name: 'Example', phone: testPhone() },
+      { id: customer.b, first_name: `${RUN}B`, last_name: 'Example', phone: testPhone() },
     ]);
     made.customers.push(customer.a, customer.b);
     // Tech A services customer A; tech B services customer B.
@@ -297,7 +300,7 @@ maybeDescribe('technician login privacy (live Postgres)', () => {
         const untouched = await db('call_commitments').whereIn('id', [ctx.promiseB, ctx.promiseNone]).select('status', 'human_state');
         expect(untouched.map((r) => [r.status, r.human_state])).toEqual([['open', null], ['open', null]]);
 
-        const ok = await req(base, 'PATCH', `/commitments/${ctx.promiseA}`, { action: 'dismiss' });
+        const ok = await req(base, 'PATCH', `/commitments/${ctx.promiseA}`, { action: 'dismiss', ending: 'duplicate' });
         expect(ok.status).toBe(200);
         expect((await db('call_commitments').where({ id: ctx.promiseA }).first('human_state')).human_state).toBe('dismissed');
       });

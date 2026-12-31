@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, cleanup, within } from '@testing-library/react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import CallScreenPop from './CallScreenPop';
 
 const socketHandlers = {};
@@ -198,13 +198,13 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
     expect(screen.getByText('Loading caller context...')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Book' })).toBeDisabled();
 
-    // Dismissing while call-2 fetch is still in flight prevents late response from resurrecting call-2
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss call screen-pop' }));
-    expect(screen.queryByTestId('call-screen-pop-bar')).toBeNull();
+    // Dismissing while call-2 fetch is still in flight brings back the live call it was hiding, never call-2
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Dismiss call screen-pop' })); });
+    expect(screen.getByTestId('call-screen-pop-bar')).toHaveTextContent('Tom Miller');
     await act(async () => {
       resolveSecond({ ok: true, json: async () => ({ ok: true, enabled: true, call: { ...EXISTING_DETAIL, call_id: 'call-2', caller_name: 'Jane Caller' } }) });
     });
-    expect(screen.queryByTestId('call-screen-pop-bar')).toBeNull();
+    expect(screen.getByTestId('call-screen-pop-bar')).toHaveTextContent('Tom Miller');
   });
 
   it('prevents stale /active snapshot from overwriting a newer call and resyncs /active on socket reconnect', async () => {
@@ -339,5 +339,343 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
     renderPop({ isMobile: true });
     await signalAgain();
     expect(screen.queryByTestId('call-screen-pop-bar')).toBeNull();
+  });
+
+  it('shows a new caller\'s source on the bar and in the caller screen, and does not count the first call script as a question', async () => {
+    const detail = {
+      ...EXISTING_DETAIL, caller_type: 'new', caller_name: '+19415550101', customer: null, properties: [], open_visits: [], best_slots: [], previous_context: {},
+      source: { kind: 'google_business', label: 'Google Business, Parrish' },
+      open_questions: [{ kind: 'checklist', label: 'First call checklist', text: 'Ask for name.' }],
+    };
+    global.fetch = vi.fn(async (url) => ({ ok: true, json: async () => (url.endsWith('/active')
+      ? { ok: true, enabled: true, calls: [{ call_id: detail.call_id, state: 'live', started_at: detail.started_at, caller_name: detail.caller_name, caller_type: 'new', source: detail.source }] }
+      : { ok: true, enabled: true, call: detail }) }));
+    renderPop();
+    expect(await screen.findByText('First call checklist')).toBeInTheDocument();
+    const facts = [...screen.getByTestId('call-screen-pop-facts').querySelectorAll('.schedule-status-item')];
+    expect(facts.slice(1).map((el) => el.textContent)).toEqual(['+19415550101', 'Google Business, Parrish']);
+    expect(facts[1].querySelector('img')).toHaveAttribute('src', expect.stringContaining('google-business-profile'));
+    expect(within(screen.getByTestId('call-screen-pop-drawer')).getByText('Google Business, Parrish')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['notes on a lead', [{ kind: 'lead_note', label: 'Lead inquiry', text: 'Ants' }, { kind: 'lead_scope', label: 'Service interest', text: 'Pest' }]],
+    ['no open items', []],
+  ])('shows no question count for %s', async (_name, open_questions) => {
+    global.fetch = vi.fn(async (url) => ({ ok: true, json: async () => (url.endsWith('/active')
+      ? { ok: true, enabled: true, calls: [{ call_id: EXISTING_DETAIL.call_id, state: 'live', started_at: EXISTING_DETAIL.started_at, caller_name: 'Tom Miller' }] }
+      : { ok: true, enabled: true, call: { ...EXISTING_DETAIL, open_questions } }) }));
+    renderPop();
+    expect(await screen.findByText('1 visit')).toBeInTheDocument();
+    expect(screen.queryByText(/question/)).toBeNull();
+  });
+
+  describe('when the call ends', () => {
+    const MIN = 60 * 1000;
+    const T0 = Date.parse('2035-01-02T15:00:00Z');
+    const CALL = 'call-a';
+    const iso = (ms) => new Date(ms).toISOString();
+    const payload = (over = {}) => ({ call_id: CALL, state: 'live', started_at: iso(T0), ended_at: null, caller_name: 'Tom Miller', ...over });
+    const signal = (over) => act(async () => { socketHandlers['dispatch:call_screen_pop'](payload(over)); });
+    const hangUp = (callId, at) => act(async () => { socketHandlers['dispatch:call_screen_pop_ended']({ call_id: callId, ended_at: iso(at) }); });
+    const pass = (ms) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const bar = () => screen.queryByTestId('call-screen-pop-bar');
+    // What the server answers now: the calls in /active, and each call's own detail.
+    let server;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(T0);
+      server = { active: [], detail: {} };
+      global.fetch = vi.fn(async (url) => {
+        if (url.endsWith('/active')) return { ok: true, json: async () => ({ ok: true, enabled: true, calls: server.active }) };
+        const id = url.split('/').pop().split('?')[0];
+        return { ok: true, json: async () => ({ ok: true, enabled: true, call: { ...EXISTING_DETAIL, ended_at: null, call_id: id, started_at: iso(T0), ...server.detail[id] } }) };
+      });
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('says "Call ended" after an answered call, stays 15 minutes, then closes itself for good', async () => {
+      renderPop();
+      await signal();
+      await pass(4 * MIN);
+      expect(bar()).toHaveTextContent('Live call 4:00');
+      await hangUp(CALL, T0 + 4 * MIN);
+      expect(bar()).toHaveTextContent('Call ended');
+      expect(bar()).not.toHaveTextContent('Live call');
+      await pass(14 * MIN);
+      expect(bar()).toBeInTheDocument();
+      await pass(MIN + 10 * 1000);
+      expect(bar()).toBeNull();
+      await signal();
+      expect(bar()).toBeNull();
+    });
+
+    const spamOverRealCaller = async (realOver = {}) => {
+      const real = payload({ caller_name: 'Real Caller', state: 'ended', ended_at: iso(T0 + MIN), ...realOver });
+      const spam = payload({ call_id: 'call-spam', caller_name: 'Spam Caller', state: 'ended', started_at: iso(T0 + 2 * MIN), ended_at: iso(T0 + 3 * MIN) });
+      server.detail = { [CALL]: real, 'call-spam': spam };
+      renderPop();
+      await signal(real);
+      server.detail['call-spam'] = { ...spam, state: 'live', ended_at: null };
+      await signal(server.detail['call-spam']);
+      await hangUp('call-spam', T0 + 3 * MIN);
+      server.detail['call-spam'] = spam;
+      expect(bar()).toHaveTextContent('Spam Caller');
+      server.active = [spam, real];
+    };
+    const clear = (callId) => act(async () => { socketHandlers['dispatch:call_screen_pop_cleared']({ call_id: callId }); });
+
+    it('closing a call shows the one it was hiding, on the bar only', async () => {
+      await spamOverRealCaller({ state: 'live', ended_at: null });
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Dismiss call screen-pop' })); });
+      expect(bar()).toHaveTextContent('Real Caller');
+      expect(screen.queryByTestId('call-screen-pop-drawer')).toBeNull();
+    });
+
+    it('a call labeled spam goes at once and the real caller comes back for the rest of their 15 minutes', async () => {
+      await spamOverRealCaller();
+      server.active = [server.detail[CALL]]; // the server stops listing it
+      await clear('call-spam');
+      expect(bar()).toHaveTextContent('Real Caller');
+      await pass(17 * MIN);
+      expect(bar()).toBeNull();
+    });
+
+    it('a label on a hidden call leaves the call on screen alone and keeps the hidden one away', async () => {
+      await spamOverRealCaller();
+      await clear(CALL);
+      expect(bar()).toHaveTextContent('Spam Caller');
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Dismiss call screen-pop' })); });
+      expect(bar()).toBeNull();
+    });
+
+    it('says "Call ended" after a missed call, and never closes a call that is still live', async () => {
+      renderPop();
+      server.detail[CALL] = { state: 'ringing' };
+      await signal({ state: 'ringing' });
+      expect(bar()).toHaveTextContent('Incoming call');
+      await hangUp(CALL, T0 + 20 * 1000);
+      expect(bar()).toHaveTextContent('Call ended');
+      server.detail['call-b'] = { state: 'live' };
+      await signal({ call_id: 'call-b' });
+      await pass(60 * MIN);
+      expect(bar()).toHaveTextContent('Live call 60:00');
+    });
+
+    it('never opens a card, reopens a dismissed one, or touches a newer call', async () => {
+      renderPop();
+      await hangUp('never-shown', T0);
+      expect(bar()).toBeNull();
+      await signal();
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss call screen-pop' }));
+      await hangUp(CALL, T0);
+      expect(bar()).toBeNull();
+      await signal({ call_id: 'call-b', caller_name: 'Newer Caller' });
+      await hangUp(CALL, T0);
+      await hangUp('call-c', T0);
+      await signal({ call_id: 'call-c', caller_name: 'Late Signal' });
+      // The same when this browser missed the hang-up and the late signal carries the time itself.
+      await signal({ call_id: 'call-d', caller_name: 'Late Signal', ended_at: iso(T0) });
+      expect(global.fetch).not.toHaveBeenCalledWith(expect.stringMatching(/call-[cd]/), expect.anything());
+      await pass(20 * MIN);
+      expect(bar()).toHaveTextContent('Live call 20:00');
+    });
+
+    it('shows a quick missed call over an older ended card, but not the other way round', async () => {
+      renderPop();
+      await signal({ state: 'ended', ended_at: iso(T0 + MIN) });
+      const newer = { call_id: 'call-b', state: 'ringing', started_at: iso(T0 + 2 * MIN) };
+      server.detail['call-b'] = { caller_name: 'Newer Caller', started_at: newer.started_at };
+      await hangUp('call-b', T0 + 2 * MIN);
+      await signal(newer);
+      expect(bar()).toHaveTextContent('Newer Caller');
+      expect(bar()).toHaveTextContent('Call ended');
+      await signal();
+      expect(bar()).toHaveTextContent('Newer Caller');
+
+      // A live call and the older call's late ring land together: the live call stays.
+      await act(async () => {
+        const send = socketHandlers['dispatch:call_screen_pop'];
+        send(payload({ call_id: 'call-c', started_at: iso(T0 + 3 * MIN) }));
+        send(payload({ call_id: 'call-d', started_at: iso(T0 + 2.5 * MIN), ended_at: iso(T0 + 2.6 * MIN) }));
+      });
+      expect(bar()).toHaveTextContent('Live call');
+      expect(global.fetch.mock.lastCall[0]).toContain('call-c');
+    });
+
+    it('a reconnect keeps the live call when a newer call was missed, then shows that one once the live call is over', async () => {
+      renderPop();
+      await signal();
+      const missed = payload({ call_id: 'call-b', state: 'ended', caller_name: 'Newer Caller', started_at: iso(T0 + MIN), ended_at: iso(T0 + MIN) });
+      server.detail['call-b'] = { ...missed };
+      server.active = [missed, payload()];
+      await act(async () => { socketHandlers.connect(); });
+      expect(bar()).toHaveTextContent('Live call');
+      server.active = [missed, payload({ state: 'ended', ended_at: iso(T0 + 2 * MIN) })];
+      await act(async () => { socketHandlers.connect(); });
+      expect(bar()).toHaveTextContent('Newer Caller');
+    });
+
+    it('a call the server refused does not block the next quick missed call', async () => {
+      const answer = global.fetch;
+      renderPop();
+      await signal();
+      global.fetch = vi.fn(async (url) => (url.endsWith('/active') ? answer(url) : { ok: false, status: 404, json: async () => ({}) }));
+      await act(async () => { socketHandlers.connect(); });
+      expect(bar()).toBeNull();
+      global.fetch = answer;
+      await hangUp('call-b', T0);
+      await signal({ call_id: 'call-b', state: 'ringing' });
+      expect(bar()).toHaveTextContent('Call ended');
+    });
+
+    it('stays ended when an answer signal or a slower read lands after the hang-up', async () => {
+      renderPop();
+      await signal({ state: 'ringing' });
+      await hangUp(CALL, T0 + MIN);
+      await signal({ state: 'live' });
+      expect(bar()).toHaveTextContent('Call ended');
+      server.active = [payload()];
+      await act(async () => { socketHandlers.connect(); });
+      expect(bar()).toHaveTextContent('Call ended');
+    });
+
+    it('keeps a hang-up learned on reconnect when an older detail read lands after it', async () => {
+      const answer = global.fetch;
+      let landOldRead;
+      global.fetch = vi.fn((url) => (url.endsWith('/active') ? answer(url) : new Promise((resolve) => { landOldRead = () => resolve(answer(url)); })));
+      renderPop();
+      await signal();
+      server.active = [payload({ state: 'ended', ended_at: iso(T0) })];
+      await act(async () => { socketHandlers.connect(); });
+      expect(bar()).toHaveTextContent('Call ended');
+      await act(async () => { landOldRead(); });
+      expect(screen.getByText(/On site · Quarterly Pest · Adam/)).toBeInTheDocument();
+      expect(bar()).toHaveTextContent('Call ended');
+      await pass(15 * MIN + 10 * 1000);
+      expect(bar()).toBeNull();
+    });
+
+    it('recovers a missed hang-up on reconnect: inside the window it says ended, after it the card closes', async () => {
+      renderPop();
+      await signal();
+      await pass(5 * MIN);
+      const ended = { state: 'ended', ended_at: iso(T0 + 2 * MIN) };
+      server.active = [payload(ended)];
+      await act(async () => { socketHandlers.connect(); });
+      expect(bar()).toHaveTextContent('Call ended');
+
+      await signal({ call_id: 'call-b' });
+      await pass(40 * MIN);
+      expect(bar()).toHaveTextContent('Live call');
+      server.active = [];
+      server.detail['call-b'] = ended;
+      await act(async () => { socketHandlers.connect(); });
+      expect(bar()).toBeNull();
+    });
+
+    it('on reconnect keeps the property just picked, closes a call the server no longer serves, and rides out an error', async () => {
+      const answer = global.fetch;
+      renderPop();
+      await signal();
+      // The switch is still loading when the socket reconnects.
+      global.fetch = vi.fn((url) => (url.endsWith('/active') ? answer(url) : new Promise(() => {})));
+      fireEvent.click(screen.getByRole('button', { name: 'Rental Condo' }));
+      await act(async () => { socketHandlers.connect(); });
+      expect(global.fetch.mock.lastCall[0]).toContain('propertyId=prop-2');
+
+      const failWith = (status) => vi.fn(async (url) => (url.endsWith('/active') ? answer(url) : { ok: false, status, json: async () => ({ error: 'no' }) }));
+      global.fetch = failWith(500);
+      await act(async () => { socketHandlers.connect(); });
+      expect(bar()).toBeInTheDocument();
+      global.fetch = failWith(404);
+      await act(async () => { socketHandlers.connect(); });
+      expect(bar()).toBeNull();
+      server.active = [payload()]; // an older list that still carries it
+      await act(async () => { socketHandlers.connect(); });
+      expect(bar()).toBeNull();
+    });
+
+    it('keeps a long live call open when the reconnect list no longer carries it', async () => {
+      renderPop();
+      await signal();
+      await pass(125 * MIN);
+      await act(async () => { socketHandlers.connect(); });
+      expect(bar()).toHaveTextContent('Live call 125:00');
+    });
+
+    it('running out never loses a newer call that a reconnect is about to find', async () => {
+      const answer = global.fetch;
+      let held = false;
+      renderPop();
+      await signal({ state: 'ended', ended_at: iso(T0) });
+      // A second call was missed while this browser was offline, and the reconnect read is still out.
+      global.fetch = vi.fn((url) => {
+        if (!url.endsWith('/active') || held) return answer(url);
+        held = true;
+        return new Promise(() => {});
+      });
+      await act(async () => { socketHandlers.connect(); });
+      server.active = [payload({ call_id: 'call-b', caller_name: 'Newer Caller' })];
+      await pass(15 * MIN + 10 * 1000);
+      expect(bar()).toHaveTextContent('Live call');
+    });
+
+    it('running out never cancels another call that is still loading', async () => {
+      const answer = global.fetch;
+      let landDetail;
+      render(<MemoryRouter><CallScreenPop /><Link to="/admin/schedule?callPop=call-b">banner</Link></MemoryRouter>);
+      await signal({ state: 'ended', ended_at: iso(T0) });
+      await pass(14 * MIN);
+      global.fetch = vi.fn((url) => new Promise((resolve) => { landDetail = () => resolve(answer(url)); }));
+      expect(screen.getByRole('button', { name: 'Book' })).toBeEnabled();
+      fireEvent.click(screen.getByText('banner'));
+      expect(screen.getByRole('button', { name: 'Book' })).toBeDisabled();
+      await hangUp('call-z', T0); // someone else's hang-up changes nothing here
+      await pass(2 * MIN);
+      expect(bar()).toBeNull();
+      await act(async () => { landDetail(); });
+      expect(bar()).toHaveTextContent('Live call');
+    });
+
+    it.each([
+      ['the server answers with an error', async () => ({ ok: false, status: 500, json: async () => ({}) })],
+      ['the connection drops', async () => { throw new TypeError('Failed to fetch'); }],
+    ])('a tapped banner that cannot load leaves the current card working: %s', async (_label, failing) => {
+      const answer = global.fetch;
+      render(<MemoryRouter><CallScreenPop /><Link to="/admin/schedule?callPop=call-b">banner</Link></MemoryRouter>);
+      await signal({ state: 'ended', ended_at: iso(T0) });
+      global.fetch = vi.fn((url) => (url.endsWith('/active') ? answer(url) : failing()));
+      fireEvent.click(screen.getByText('banner'));
+      await pass(0);
+      expect(bar()).toHaveTextContent('Call ended');
+      global.fetch = answer;
+      server.detail['call-c'] = { caller_name: 'Newer Caller' };
+      await hangUp('call-c', T0 + MIN);
+      await signal({ call_id: 'call-c', state: 'ringing', started_at: iso(T0 + MIN) });
+      expect(bar()).toHaveTextContent('Newer Caller');
+    });
+
+    it('starts the 15 minutes again when the banner is tapped while the ended card is still up', async () => {
+      server.detail[CALL] = { state: 'ended', ended_at: iso(T0) };
+      const link = `/admin/schedule?callPop=${CALL}`;
+      render(<MemoryRouter initialEntries={[link]}><CallScreenPop /><Link to={link}>banner</Link></MemoryRouter>);
+      await pass(10 * MIN);
+      fireEvent.click(screen.getByText('banner'));
+      await pass(14 * MIN);
+      expect(bar()).toBeInTheDocument();
+      await pass(MIN + 10 * 1000);
+      expect(bar()).toBeNull();
+    });
+
+    it('gives a banner tapped long after the call its own 15 minutes', async () => {
+      server.detail[CALL] = { state: 'ended', ended_at: iso(T0 - 60 * MIN) };
+      renderPop({ initialUrl: `/admin/schedule?callPop=${CALL}` });
+      await pass(14 * MIN);
+      expect(bar()).toHaveTextContent('Call ended');
+      await pass(MIN + 10 * 1000);
+      expect(bar()).toBeNull();
+    });
   });
 });

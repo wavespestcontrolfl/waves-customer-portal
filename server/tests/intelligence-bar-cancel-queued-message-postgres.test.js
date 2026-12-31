@@ -22,6 +22,8 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const { randomUUID } = require('node:crypto');
 const db = require('../models/db');
 const { executeCommsTool } = require('../services/intelligence-bar/comms-tools');
+const { startOfETDay } = require('../utils/datetime-et');
+const { testPhone } = require('./helpers/test-phone');
 jest.setTimeout(30000);
 
 postgres('cancel_queued_message / list_queued_messages (real PostgreSQL, SMS-only)', () => {
@@ -346,12 +348,16 @@ postgres('cancel_queued_message / list_queued_messages (real PostgreSQL, SMS-onl
   test('a cancelled-and-kept text does not count as a reply or as sent in the stats and today readers', async () => {
     const custId = await customer();
     await trx('sms_log').where({ customer_id: custId }).del();
+    // Both readers count the whole table, so what other suites left behind is counted first and taken off.
+    const statsBefore = await executeCommsTool('get_sms_stats', { days: 1 });
+    const todayBefore = await executeCommsTool('get_todays_activity', {});
+    const phone = testPhone();
     await trx('sms_log').insert({
-      id: randomUUID(), customer_id: custId, direction: 'inbound', from_phone: '+19415550177', to_phone: '+19413529161',
+      id: randomUUID(), customer_id: custId, direction: 'inbound', from_phone: phone, to_phone: '+19413529161',
       message_body: 'Synthetic question from a customer', message_type: 'inbound', status: 'received',
-      created_at: new Date(Date.now() - 60000),
+      created_at: new Date(Math.max(Date.now() - 60000, startOfETDay().getTime())), // still today just after midnight
     });
-    const keptId = await scheduledSms(custId, { to_phone: '+19415550177', message_body: 'Synthetic reply that is cancelled', created_at: new Date() });
+    const keptId = await scheduledSms(custId, { to_phone: phone, message_body: 'Synthetic reply that is cancelled', created_at: new Date() });
     const preview = await executeCommsTool('cancel_queued_message', { message_id: keptId, customer_id: custId, channel: 'sms' });
     await executeCommsTool('cancel_queued_message', {
       message_id: keptId, customer_id: custId, channel: 'sms', confirmed: true, _verified_message_version: preview._version,
@@ -360,12 +366,12 @@ postgres('cancel_queued_message / list_queued_messages (real PostgreSQL, SMS-onl
 
     const stats = await executeCommsTool('get_sms_stats', { days: 1 });
     expect(stats.error).toBeUndefined();
-    expect(stats.total_sent).toBe(0);
-    expect(stats.total_received).toBe(1);
+    expect(stats.total_sent - statsBefore.total_sent).toBe(0);
+    expect(stats.total_received - statsBefore.total_received).toBe(1);
     const today = await executeCommsTool('get_todays_activity', {});
     expect(today.error).toBeUndefined();
-    expect(today.sms_sent).toBe(0);
-    expect(today.unanswered_messages).toBe(1); // the cancelled reply did not answer the customer
+    expect(today.sms_sent - todayBefore.sms_sent).toBe(0);
+    expect(today.unanswered_messages - todayBefore.unanswered_messages).toBe(1); // the cancelled reply did not answer the customer
   });
 
   test('the voice-corpus miner never mines a cancelled-and-kept text as a human reply', async () => {

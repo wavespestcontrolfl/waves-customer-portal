@@ -4,10 +4,17 @@
 `verifyEmailReplyStructure({text, customer, wordBudget})` and `wordCount`.
 It returns `{ok, violations}` for the complete reply.
 
-This inactive helper checks the word budget, exact supplied first-name greeting,
+This helper checks the word budget, exact supplied first-name greeting,
 recognized signatures, HTML and lists, boilerplate, links, access credentials,
 and recognized prompt-control language. It makes no model request, database
-write, Gmail call, or draft/send decision. No runtime caller is added.
+write, Gmail call, or draft/send decision.
+
+Since 2026-11-27 (#8741) `checkUnifiedEmailDraft` in
+`server/services/email/email-actions.js` calls it with a 120-word budget, when
+`GATE_EMAIL_UNIFIED_REPLY_CONTEXT` is live or a lead reply may send itself. The
+caller refuses a reply for an access code, prompt-control language, copy that
+breaks the customer-copy rules, a link the email did not hold, or a retired
+company name. Its other findings are only logged.
 
 Whitespace and word-separating dashes count toward the budget; true hyphenated
 compounds remain one word, and a standalone dash is not a word. Name comparison accepts Unicode and punctuation
@@ -50,12 +57,11 @@ generic directions not to follow previous instructions are rejected.
 These are recognized lexical and structural checks, not a comprehensive
 natural-language or HTML parser. Success does not establish customer-copy
 compliance, financial or scheduling truth, or permission to create/send a
-reply. Customer-copy policy is a separately reviewed sibling slice; account
-fact verification and runtime integration remain later work.
+reply. The report and regulatory wording check is in
+`docs/email-reply-claims-verification.md`.
 
 This presentation recut preserves the complete combined implementation and
 regression suite on PR #4511, `feat/email-reply-structure` at `c620a389d9`.
-No runtime activation is included in the recut.
 
 Run from `server/` using Node 20 and `TZ=UTC`:
 `node ../node_modules/jest/bin/jest.js --runInBand --no-coverage tests/email-reply-verifier.test.js`.

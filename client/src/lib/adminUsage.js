@@ -17,9 +17,12 @@
 // newest server it has heard from (lib/portalVersion.js), and the code name
 // of what kept its last page move from reloading it (lib/portalReload.js).
 // From those four the route stores only whether the tab's build is out of
-// date and, for such a tab, that code name (routes/admin-usage.js).
+// date and, for such a tab, that code name (routes/admin-usage.js). `opens`
+// is how long the phone's bottom-tab screens took to open since the last
+// beacon: a screen id and milliseconds each, written to the server log.
 // =============================================================================
 
+import { takeTabTimings } from '../hooks/useMobileTabTiming';
 import { heardServerBoot, heardServerBuild, loadedBuild } from './portalVersion';
 import { moveBlockerFor } from './portalReload';
 
@@ -230,7 +233,7 @@ function flushPendingBeacon() {
     },
     // Read as it goes out: an answer from a newer server during the settle
     // wait counts.
-    body: JSON.stringify({ ...body, boot: heardServerBoot() || undefined, liveBuild: heardServerBuild() || undefined }),
+    body: JSON.stringify({ ...body, boot: heardServerBoot() || undefined, liveBuild: heardServerBuild() || undefined, opens: takeTabTimings() }),
   }).catch(() => {});
 }
 

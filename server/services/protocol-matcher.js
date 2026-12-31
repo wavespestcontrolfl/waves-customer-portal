@@ -1,4 +1,6 @@
 const { CARD_KEYS } = require('./reservice-pest-card');
+const { NATIVE_CARD_KEY } = require('./roach-kind');
+const { BED_BUG_HEAT_SERVICE_KEY } = require('../utils/bed-bug-heat-service');
 const { isMistingDesignConsultation, isMistingSystemServiceUnconfigured } = require('../utils/mosquito-misting-system');
 
 // A rule's `serviceKeys` are the catalog service keys it claims: a booking
@@ -10,14 +12,15 @@ const { isMistingDesignConsultation, isMistingSystemServiceUnconfigured } = requ
 const MATCH_RULES = [
   // Bed bug cards (2026-11-25): 1 inspection, 2 treatment 1, 3 the follow-up card for every later visit (treatment 2
   // at day 14, each clearance check, the third treatment on a heavy job). The stage of a later visit is never read
-  // from its name: one card covers them all. Waves does not sell heat, so a booking that says heat or hybrid anywhere
-  // gets the inspection / scope card (no product prefilled) and the office reviews the scope first.
+  // from its name: one card covers them all. There is no heat card yet, so a booking that says heat or hybrid anywhere
+  // gets the inspection / scope card (no product prefilled), which says to call the office before any treatment.
   // `explicitStage`: the name states the stage, so the rule outranks the booking's catalog service key.
   {
     programKey: 'bed_bug',
     visit: 1,
     reason: 'bed_bug_heat_scope_review',
     explicitStage: true,
+    serviceKeys: [BED_BUG_HEAT_SERVICE_KEY],
     terms: ['heat', 'hybrid'],
   },
   {
@@ -113,7 +116,7 @@ const MATCH_RULES = [
     visit: 4,
     reason: 'vehicle_roach',
     serviceKeys: ['vehicle_german_roach'],
-    terms: ['vehicle german roach', 'vehicle roach', 'vehicle cockroach'],
+    terms: ['vehicle german roach', 'vehicle roach', 'vehicle cockroach', 'cockroach treatment service vehicle'],
   },
   {
     programKey: 'cockroach',
@@ -130,7 +133,8 @@ const MATCH_RULES = [
     // Knockdown Service" (pest_initial_palmetto_knockdown); without these it
     // fell through to the generic cockroach rule and the German interior
     // cleanout visit (Codex/pre-push audit on #5049).
-    serviceKeys: ['pest_initial_palmetto_knockdown'],
+    // Native, as picked on the visit's screen (roach-kind.js), is a card key, never a booked service.
+    serviceKeys: ['pest_initial_palmetto_knockdown', NATIVE_CARD_KEY],
     terms: [
       'native roach',
       'american roach',
@@ -142,6 +146,21 @@ const MATCH_RULES = [
       'smokybrown roach',
       'smoky brown roach',
       'sewer roach',
+      'native cockroach',
+      'american cockroach',
+      'large cockroach',
+      'smokybrown cockroach',
+      'smoky brown cockroach',
+      'australian roach',
+      'australian cockroach',
+      'oriental roach',
+      'oriental cockroach',
+      'florida woods roach',
+      'florida woods cockroach',
+      'asian roach',
+      'asian cockroach',
+      'surinam roach',
+      'surinam cockroach',
     ],
   },
   {
@@ -179,8 +198,8 @@ const MATCH_RULES = [
       'rodent followup',
     ],
   },
-  // An exclusion follow-up: a re-inspection of the sealed entries about a week later. Traps left in from before the sealing come out
-  // on this card once it is quiet (owner 2026-12-24). Not named *_followup: followupVisitMatch takes the program's one *_followup rule.
+  // An exclusion follow-up: a re-inspection of the sealed entries, only when one is booked. Traps left in come out
+  // on this card once it is quiet. Not named *_followup: followupVisitMatch takes the program's one *_followup rule.
   {
     programKey: 'rodent',
     visit: 7,
@@ -474,6 +493,9 @@ const MATCH_RULES = [
   { programKey: 'field_nonchemical', visit: 1, reason: 'mud_dauber_removal', serviceKeys: ['mud_dauber_removal'], terms: ['mud dauber', 'mud daubers'] },
   { programKey: 'field_nonchemical', visit: 2, reason: 'area_addon_web_sweep', serviceKeys: ['area_addon_web_sweep'], terms: ['web sweep', 'cobweb sweep'] },
   { programKey: 'field_nonchemical', visit: 3, reason: 'wildlife_trapping', serviceKeys: ['wildlife_trapping'], terms: ['wildlife trapping', 'wildlife removal', 'wildlife'] },
+  // Lawn jobs that put no product down, by catalog key only: their names read as lawn care, whose visits spray.
+  { programKey: 'lawn_jobs', visit: 1, reason: 'plugging', serviceKeys: ['plugging'], terms: [] },
+  { programKey: 'lawn_jobs', visit: 2, reason: 'lawn_soil_test', serviceKeys: ['lawn_soil_test'], terms: [] },
   // The converted mosquito misting system (misting PR 2a): routed by catalog service key, and by the system's own plan phrase
   // for a keyless row. Bare "misting" (the barrier program's 21-day cycle wording) never reaches these.
   { programKey: 'mosquito_misting', visit: 1, reason: 'misting_system_service', serviceKeys: ['mosquito_misting_service'], terms: ['misting service plan'] },
@@ -728,11 +750,11 @@ function matchServiceProtocol(protocols, serviceType, { serviceKey = null, month
   // is the match, and the program is that rule's.
   // (No rule lists an empty key, so a visit with no key finds none. No rule belongs to the lawn program: its plan engine owns the visit.)
   const keyRule = MATCH_RULES.find((rule) => rule.serviceKeys?.includes(serviceKey));
-  const fallbackProgramKey = keyRule?.programKey || programKeyForService(serviceType);
-  const rules = MATCH_RULES.filter((rule) => rule.programKey === fallbackProgramKey);
-  const matchedRule = ruleFor(keyRule, rules, normalized, serviceType, fallbackProgramKey, !serviceKey);
-  const programKey = matchedRule?.programKey || fallbackProgramKey;
-  const program = protocols?.[programKey] || null;
+  const programKey = keyRule?.programKey || programKeyForService(serviceType);
+  const rules = MATCH_RULES.filter((rule) => rule.programKey === programKey);
+  // A picked native roach wins over the name's stage: "Treatment 2" is the German follow-up.
+  const matchedRule = serviceKey === NATIVE_CARD_KEY ? keyRule : ruleFor(keyRule, rules, normalized, serviceType, programKey, !serviceKey);
+  const program = protocols?.[programKey];
   if (!program) return { programKey, program: null, matchedVisit: null, matched: false, reason: 'program_missing' };
   // No protocol = no chemical plan (owner pick D18, 2026-11-25). "pest" is where a name that says nothing lands
   // (programKeyForService's last line), so a service no pest rule claims (mud dauber removal, a bird box, wildlife
@@ -751,6 +773,8 @@ function matchServiceProtocol(protocols, serviceType, { serviceKey = null, month
     matchedVisit,
     matched: !!matchedRule,
     reason: matchedRule?.reason || 'category_default',
+    // Booked on the heat row: sold heat work, so its later visit still gets the follow-up card (followupVisitMatch).
+    soldHeat: serviceKey === BED_BUG_HEAT_SERVICE_KEY,
   };
 }
 
@@ -762,11 +786,12 @@ function matchServiceProtocol(protocols, serviceType, { serviceKey = null, month
 // its match. A follow-up rule with `followupOf` replaces only the cards it lists (the first treatment): a visit
 // whose own name already says its stage (a clearance check, a third treatment, a scope review) keeps that card.
 function followupVisitMatch(match, isFollowup) {
-  // A re-service's card is the pest it was booked for (reservice-pest-card.js), whatever visit it was booked from.
-  if (!isFollowup || !match?.program || match.reason.startsWith('reservice_')) return match;
+  // A re-service's card is the pest it was booked for (reservice-pest-card.js), whatever visit it was booked from. The native
+  // roach card has no follow-up card: the one there is treats German roaches.
+  if (!isFollowup || !match?.program || /^(?:reservice_|american_roach_exterior$)/.test(match.reason)) return match;
   // The rule that lists this card in followupOf, else the program's catch-all *_followup rule (one with no followupOf).
   const rules = MATCH_RULES.filter((entry) => entry.programKey === match.programKey && (entry.followupOf || /_followup$/.test(entry.reason || '')));
-  const rule = rules.find((entry) => entry.followupOf?.includes(match.reason)) || rules.find((entry) => !entry.followupOf);
+  const rule = rules.find((entry) => entry.followupOf?.includes(match.soldHeat ? 'bed_bug_treatment' : match.reason)) || rules.find((entry) => !entry.followupOf);
   if (!rule) return match;
   const visit = findVisit(match.program, rule.visit);
   return visit ? { ...match, matchedVisit: visit, matched: true, reason: rule.reason } : match;

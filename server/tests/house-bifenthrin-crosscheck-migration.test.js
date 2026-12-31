@@ -1607,3 +1607,35 @@ describe('follow-up 20261119011100: every substitution the plan can still use fo
     expect(snapshot(knex)).toEqual(before);
   });
 });
+
+// Follow-up 20261229230000 (owner 2026-12-29): Talak stays in inventory and leaves the lawn sheet's list.
+describe('follow-up 20261229230000: Talak loses its lawn tag and nothing else', () => {
+  const off = require('../models/migrations/20261229230000_talak_off_the_lawn_sheet');
+  const withTags = (serviceLines) => {
+    const tables = baseTables();
+    tables.products_catalog[0].service_lines = serviceLines;
+    return makeKnex(tables);
+  };
+
+  test.each([['production\'s tags', ['lawn'], []], ['another tag stays', ['pest', 'lawn'], ['pest']]])('%s: one audit row, and a re-run and down() change nothing', async (_label, before, expected) => {
+    const knex = withTags(before);
+    const was = { ...byId(knex, 'products_catalog', TALAK) };
+    await off.up(knex);
+    const { service_lines: tags, updated_at: _at, ...rest } = byId(knex, 'products_catalog', TALAK);
+    const { service_lines: _tags, updated_at: _was, ...kept } = was;
+    expect([tags, rest]).toEqual([expected, kept]);
+    const events = knex.tables.audit_log.filter((e) => e.action === `migration:${off.MIGRATION}:tags`);
+    expect(events.map((e) => e.metadata.before.service_lines)).toEqual([before]);
+    const after = snapshot(knex);
+    await off.up(knex);
+    await off.down(knex);
+    expect(snapshot(knex)).toEqual(after);
+  });
+
+  test.each([['untagged', null], ['no lawn tag', ['pest']]])('%s: nothing changes', async (_label, serviceLines) => {
+    const knex = withTags(serviceLines);
+    const before = snapshot(knex);
+    await off.up(knex);
+    expect(snapshot(knex)).toEqual(before);
+  });
+});

@@ -55,6 +55,7 @@ function load() {
       call: require('../services/llm/call'),
       deep: require('../services/llm/deep'),
       context: require('../services/agent-control/context'),
+      pool: require('../services/llm/credit-key-pool'),
     };
   });
   return mods;
@@ -145,6 +146,20 @@ describe('llm call ledger', () => {
       });
       expect(row.latency_ms).toBeGreaterThanOrEqual(0);
       expect(typeof row.latency_ms).toBe('number');
+    });
+
+    it('records the key that paid: the free credit, or the main key once the credit is gone', async () => {
+      const spent = { ok: false, status: 429, clone: () => ({ json: async () => ({ error: { code: 'insufficient_quota' } }) }) };
+      let creditLeft = true;
+      const { call, pool } = load();
+      global.fetch = pool.createCreditKeyFetch(async (url, init) => (
+        !creditLeft && new Headers(init.headers).get('authorization') === 'Bearer free' ? spent : fetchJson(OPENAI_BODY)()
+      ), { env: { OPENAI_API_KEY: process.env.OPENAI_API_KEY, OPENAI_CREDIT_KEYS: 'free' }, logger: {} });
+      await call.callOpenAI({ model: 'm', text: 't' });
+      creditLeft = false;
+      await call.callOpenAI({ model: 'm', text: 't' });
+      await flush();
+      expect(callRows().map((r) => r.billed_key)).toEqual(['credit', 'main']);
     });
 
     it('records openai_incomplete as a failed call WITH usage (tokens were billed)', async () => {
@@ -320,6 +335,12 @@ describe('llm call ledger', () => {
       expect(await call.callAnthropic({ model: 'a', text: 't', jsonMode: false })).toMatchObject({ ok: false, reason: 'anthropic_refusal' });
       await flush();
       expect(callRows().map((r) => [r.ok, r.error_code, r.error_class, r.input_tokens])).toEqual([[false, 'anthropic_refusal', 'instruction', 200], [false, 'anthropic_refusal', 'instruction', 200]]);
+    });
+
+    it('an answer that broke its JSON schema (HTTP 200) is a failed leg, never read', async () => {
+      const { call } = load();
+      mockAnthropicCreate.mockResolvedValue({ ...ANTHROPIC_MESSAGE, stop_reason: 'schema_enforcement_failed', content: [{ type: 'text', text: '{"c":1}' }] });
+      expect(await call.callAnthropic({ model: 'a', text: 't', jsonSchema: { type: 'object', properties: { c: { type: 'number' } } } })).toMatchObject({ ok: false, reason: 'anthropic_schema' });
     });
 
     it('a max_tokens stop is a FAILED leg in both modes — anthropic_incomplete recorded AND returned, like openai_incomplete', async () => {

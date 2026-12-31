@@ -1,4 +1,6 @@
 import { ProductPhotoById } from "../../components/ProductPhoto";
+import { FieldSwitch, FieldSwitchRow } from "../../components/tech/FieldSwitch";
+import { byName } from "../../lib/by-name";
 import AdminLink from "../../components/admin/AdminLink";
 import { isAdminLogin } from "../../lib/adminAuth";
 import { useVisitDialogs } from "../../hooks/useVisitDialogs";
@@ -28,6 +30,7 @@ import {
   StationZoomStack,
 } from "../../components/StationMarkingControls";
 import BigJobDurationWarning from "../../components/schedule/BigJobDurationWarning";
+import LateProducts from "../../components/schedule/LateProducts";
 import { initialEditableServiceNotes, ScheduleAppointmentNoteField } from "../../components/schedule/ScheduleAppointmentNoteField";
 import OnSiteContactFields, { changedOnSitePatch, normalizeOnSiteDraft, onSiteContactPayload, savedServiceContactsOf } from "../../components/schedule/OnSiteContactFields";
 import PropertyServiceAreas from "../../components/tech/PropertyServiceAreas";
@@ -80,7 +83,7 @@ import usePriorTrapsSet, { needsTrapCountOutRoster } from "../../hooks/usePriorT
 import useIsMobile from "../../hooks/useIsMobile";
 import useLockBodyScroll from "../../hooks/useLockBodyScroll";
 import { formatLabelRate, formatMeasuredAmount, formatMeasuredRange } from "../../lib/mix-amount";
-import { filterRankedProducts } from "../../lib/fast-complete-products";
+import { filterRankedProducts, noAmountNote } from "../../lib/fast-complete-products";
 import {
   STATION_TYPE_PROGRAM, TREATMENT_AREA_FIELD_KEYS, completionAreasForTypedFindings, isNoPesticideCloseoutAllowed, parseApplicationAreas,
   priorTrapCountFromStations, rodentTrapCountOutWarning,
@@ -95,34 +98,44 @@ import { STATION_PROGRAM_UI, STATION_STATUS_UI, onStationPhoto, photoOf, station
 // here for existing importers.
 export { completionAreasForTypedFindings, typedActivityScoreConflict, typedFieldLabel, typedFieldRequiredNow, typedTreatmentAreaField };
 import useModalFocus from "../../hooks/useModalFocus";
+import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
 import CompletionPricingCard from "../../components/schedule/CompletionPricingCard";
 import BlogPostPicker from "../../components/schedule/BlogPostPicker";
 import NoteBoxPhotos from "../../components/schedule/NoteBoxPhotos";
 import VisitPhotoReview from "../../components/tech/VisitPhotoReview";
 import LawnPlanTab from "../../components/schedule/LawnPlanTab";
 import VisitProtocol from "../../components/admin/VisitProtocol";
+import { StopBrief, membersOf } from "../../components/schedule/StopBrief";
 import { OrderControl } from "../../components/schedule/StockOrderRow";
 import { useStockOrders } from "../../components/schedule/StockOrders";
 import { visitNoteRows } from "../../components/schedule/VisitNotes";
 import { fieldName } from "../../lib/field-names";
 import StopLookFor from "../../components/admin/StopLookFor";
 import StopDocuments from "../../components/admin/StopDocument";
-import { visitProductRates, visitProtocolForAsk } from "../../lib/visit-product-rates";
+import { stopProducts, visitProductRates, visitProtocolForAsk } from "../../lib/visit-product-rates";
 import { outsideRowFields, tracedSprayFill } from "../../lib/outside-spray-rules";
-import { pickedFeetByStop, shownTanks } from "../../lib/pest-tanks";
+import { pickedFeetByStop } from "../../lib/pest-tanks";
+import { feetMissingNote, shownTanks } from "../../lib/pest-sheet-rows";
 import { bandOf, pestBandNote } from "../../lib/spray-gallons";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import JobCardLawnTreatment from "../../components/schedule/JobCardLawnTreatment";
+import JobCardRoachKind from "../../components/schedule/JobCardRoachKind";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
 import MixSheet from "../../components/protocols/MixSheet";
 import VisitDiagnose, { OVER_VISIT } from "../../components/admin/VisitDiagnose";
 import ServiceMixSheet from "../../components/admin/ServiceMixSheet";
+import EquipmentSection from "../../components/schedule/EquipmentSection";
+import { OnSiteContactSection } from "../../components/schedule/OnSiteContactRow";
+import { ScheduleAccessSection } from "../../components/schedule/ScheduleAccess";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
 import { VisitRatesContext } from "../../components/admin/useVisitRate";
 import { visitRateIn } from "../../lib/visit-rates";
+import { useMissedPicksNote } from "../../components/tech/useCheckedPicks";
 import { ProductFacts } from "../../components/admin/YearUse";
 import StopSheet from "../../components/admin/StopSheet";
 import { OpenProductContext, OrderProductContext, stockProblem } from "../../components/admin/ProductName";
+import { ProductWarning, isPlanProblem, useProductWarnings, useRateWarning, useQuiet, useWarned } from "../../components/ProductWarnings";
+import { bahiaStop, unreadOnly } from "../../lib/quiet-notes";
 import { LawnNitrogen, LawnPlanWarnings } from "../../components/schedule/LawnPlanChecks";
 import PestMixSheet, { usePickedHomeFeet } from "../../components/admin/PestMixSheet";
 import HomeNoteSection from "../tech/HomeNoteSection";
@@ -131,8 +144,9 @@ import RescheduleDialogView from "../../components/schedule/RescheduleDialogView
 
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import { completionDraftKey } from "../../lib/completion-drafts";
+import { InvoiceOnCompletion, MoveStopChoice, RepeatSwitch } from "../../components/schedule/VisitEditChoices";
 import AutoDispatchLockSwitch, { lockMoveFields, lockSaveFields, lockSeed } from "../../components/schedule/AutoDispatchLockSwitch";
-import { onSiteMinutesOf, elapsedSince, onSiteTimeOf } from "../../lib/on-site-time";
+import { onSiteMinutesOf, elapsedSince, onSiteTimeOf, timeOnSiteText } from "../../lib/on-site-time";
 import {
   MAX_REVIEW_DELAY_MS,
   FIRST_ASK_OPT_OUT_REASONS,
@@ -149,7 +163,10 @@ import {
   withAbortTimeout,
   claimPreviewRecheck,
   LATE_CLOSE_NOW_KEPT_MESSAGE,
+  BACKFILL_DEFAULT_DAYS,
   backfillCheckboxHint,
+  backfillCheckboxLabel,
+  visitDaysPast,
   customReviewTimeProblem,
   firstAskReasonsFrom,
   firstReviewAskFrom,
@@ -163,6 +180,7 @@ import {
   reviewPreviewSubmitVerdict,
   reviewScheduledForOf,
 } from "../../lib/completion-review-timing";
+import { RECONCILE_LABELS, SEND_AS_IS_LABELS } from "../../lib/completionQuestionLabels";
 import { completionInvoicePrediction, isCallbackVisit } from "../../lib/completion-invoice-prediction";
 import { FullFormNotBilledNote } from "../../components/schedule/InspectionNotBilledNote";
 import { sprayEvidence, sprayProductFromSelection } from "../../lib/spray-evidence";
@@ -238,7 +256,6 @@ import {
 } from "../../lib/service-completion-presets";
 import { LAWN_DEFAULT_AREAS, LAWN_FIELD_ACTIONS, isLawnFindingSelection, lawnPlanSelections, reconcileLawnPlanSelections, lawnPlanActionOptions, knownLawnArea, withdrawLawnPlanSuggestions } from "../../lib/lawn-completion";
 import { lawnPhotosOptional } from "../../components/lawn/lawnPhotoRequirement";
-import LawnFindingPicker from "../../components/tech/LawnFindingPicker";
 import { useZeroChemPrompt } from "../../lib/closeout-zero-chem-prompt";
 import ZeroChemPromptBanner from "../../components/ZeroChemPromptBanner";
 import CancelVisitDialog from "../../components/schedule/CancelVisitDialog";
@@ -252,6 +269,7 @@ import {
   getCompletionDraft,
   putCompletionDraft,
 } from "../../lib/completion-resume-store";
+import trackSafetyRules from "../../../../shared/lawn-track-safety-rules.json";
 import termiteTreatmentMethods from "../../../../shared/termite-treatment-methods.json";
 import AREA_SCOPES from "../../../../shared/treatment-area-scopes.json";
 import legacyCompletionAreas from "../../../../shared/legacy-completion-areas.json";
@@ -267,7 +285,7 @@ import MoveNotificationSection, {
 } from "../../components/schedule/TimePromiseChoice";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import useDictationPending from "../../hooks/dictationPending";
-import { Check } from "lucide-react";
+import { ChevronDown, Check, X } from "lucide-react";
 import { MicGlyph } from "../../components/tech/DictationButton";
 import { InlineSearchInput } from "../../components/InlineSearchInput";
 import ProjectFindingFieldInput from "../../components/tech/ProjectFindingFieldInput";
@@ -297,15 +315,19 @@ import {
 } from "../../components/schedule/cardLinkStatus";
 import { shouldResetCompletionIdempotencyKey } from "../../lib/completion-idempotency";
 import { completionInvoiceFields } from "../../lib/completion-invoice-fields";
-import { NEXT_VISIT_NOTE_MAX, nextVisitNoteFields } from "../../lib/completion-next-visit-note";
-import { derivePanelSkipCardState, normalizeSkipCardCharge } from "../../lib/fast-complete-wrap-up";
+import { derivePanelSkipCardState } from "../../lib/fast-complete-wrap-up";
 import { SkipCardChargeSlot } from "../../components/tech/FastCompleteWrapUp";
 import { AppliedProductName, FullFormContact } from "../../components/tech/FullFormVisitParts";
+import { FullFormStock, NO_STOCK_USED, SpotGallons, anyStockUsed, restoredStockUsed, stockLinesOf, stockUsedFields } from "../../components/tech/FullFormStock";
+import { amountUnitsFor, pickSpotGallons, takesSpotGallons, withSpotGallons } from "../../lib/full-form-stock";
+import { gallonsOf } from "../../lib/lawn-weed-gallons";
 import { rankTechTips, techTipSubtext, techTipSentLabel, pickableTipIds, rotatedTipGroups, techTipYardLine, techTipSourceLabels } from "../../lib/tech-tips";
-import { LAWN_TARGET_SUGGESTIONS, NUTRITION_TARGET_SUGGESTIONS, productControlsTargets, productTargetsNutrition } from "../../lib/lawn-targets";
+import { productTargetsNutrition } from "../../lib/lawn-targets";
 import { directionsHref } from "../../lib/directionsHref";
 import { remapRestoredActionLabels } from "../../lib/protocol-action-renames";
 import { tankCoverageLines, tankFillLines } from "./protocolTankOptions";
+import { midSentence, requestReason } from "../../lib/requestReason";
+import { onceDrySide, reentryMoved, reentryProductsOf, reentryShown } from "../../lib/fast-complete-wrap-up";
 // The marker under "Time on site" on a completed visit (server timeOnSite.evidence).
 const TIME_ON_SITE_SOURCE_LABEL = {
   gps_measured: "Measured by truck GPS",
@@ -389,7 +411,7 @@ function softenApprovalWording(text) {
   return String(text || "")
     .replace(
       /;\s*manager (?:review|approval) is required before applying it\.?/gi,
-      " — double-check before applying.",
+      ". Double-check before applying.",
     )
     .replace(/\brequires manager approval\b/gi, "flagged for review")
     .trim();
@@ -397,6 +419,8 @@ function softenApprovalWording(text) {
 // Rig-calibration states worth a closeout advisory line. A missing or
 // ambiguous rig is not one (the plan falls back to the protocol's default
 // carrier); only a calibration that exists but is stale or unverified is.
+// Lawn mix lines about the sprayer or an unmatched line: not product warnings (ProductWarnings.jsx). The Bahia line always shows.
+const HOW_TO_MIX = /calibration|sprayer|tank|unmatched|not_on_bahia/;
 const CALIBRATION_ADVISORY_CODES = new Set([
   "expired_calibration",
   "calibration_not_field_verified",
@@ -441,7 +465,6 @@ function rateUnitsMatch(a, b) {
 // own "ml/inch dbh" is never offered. A small liquid amount is in tsp (the
 // spoon set), which the completion body sends as fl oz.
 const STANDARD_RATE_UNIT_OPTIONS = ["oz", "fl_oz", "g", "lb", "gal", "oz/gal", "fl_oz/gal", "g/gal"];
-const STANDARD_AMOUNT_UNIT_OPTIONS = ["tsp", "oz", "fl_oz", "g", "lb", "gal"];
 export function catalogUnitOption(unit, standardOptions) {
   if (!unit || isMlUnit(unit) || standardOptions.includes(unit)) return null;
   return <option value={unit}>{unit.replace(/_/g, " ")}</option>;
@@ -605,15 +628,10 @@ function markerTexts(notes, tags) {
   return markerLines(notes).filter((entry) => wanted.has(entry.tag)).map((entry) => entry.text);
 }
 // Lane and typed voice fill (GATE_LANE_VOICE_FILL, GATE_TYPED_VOICE_FILL):
-// the words a field was filled from on Generate, shown under the field while
-// it still holds the filled value; or, for a field the notes left unclear
-// and nobody picked, an ask to pick (one, or what applies for a list).
-function LaneHeardLine({ quotes, unclear, color, ask = "Pick one." }) {
-  if (quotes?.length) {
-    return <div style={{ fontSize: 14, color, marginTop: 4 }}>Heard: {quotes.map((quote) => `“${quote}”`).join(" · ")}</div>;
-  }
-  if (unclear) return <div style={{ fontSize: 14, color, marginTop: 4 }}>The notes didn’t make this clear. {ask}</div>;
-  return null;
+// for a field the notes left open and nobody picked, an ask to pick (one, or
+// what applies for a list).
+function LeftOpenLine({ unclear, color, ask = "Pick one." }) {
+  return unclear ? <div style={{ fontSize: 14, color, marginTop: 4 }}>{ask}</div> : null;
 }
 export function labelsPresentInMarkerNotes(notes, labels) {
   const markerValues = new Set(markerLines(notes).map((entry) => entry.text.toLowerCase()));
@@ -886,7 +904,7 @@ function adminFetch(path, options = {}) {
       // "HTTP 409" string breaks that routing.
       let body = null;
       try { body = await r.json(); } catch { /* non-JSON error */ }
-      const err = new Error(body?.error || `HTTP ${r.status}`);
+      const err = new Error(requestReason(body?.error, r.status, options.method));
       err.status = r.status;
       if (body) {
         err.body = body;
@@ -931,7 +949,7 @@ async function generateAiReport(payload) {
     /* non-JSON body */
   }
   if (!r.ok) {
-    const detail = body?.error || `HTTP ${r.status}`;
+    const detail = requestReason(body?.error, r.status);
     const err = new Error(detail);
     err.status = r.status;
     throw err;
@@ -1051,7 +1069,7 @@ function fmtProtocolNumber(value, suffix = "") {
 // fl oz) on its own basis: nothing a tech sees is in mL (owner ruling
 // 2026-09-29), whatever unit a protocol product is given.
 function mixQuantityText(amount, unit) {
-  if (!isMlUnit(unit)) return `${fmtProtocolNumber(amount)} ${unit || ""}`;
+  if (!isMlUnit(unit)) return `${fmtProtocolNumber(amount)} ${String(unit || "").replace("_", " ")}`;
   const basis = String(unit).split("/").slice(1).join("/").trim();
   return `${formatMeasuredAmount(amount, "ml") || "— fl oz"}${basis ? `/${basis}` : ""}`;
 }
@@ -1065,20 +1083,19 @@ function protocolTrackForLawnType(lawnType) {
     b_st_aug_shade: "st_augustine",
     c1_bermuda: "bermuda",
     c2_zoysia: "zoysia",
+    d: "bahia",
     d_bahia: "bahia",
+    argentine: "bahia",
+    pensacola: "bahia",
   };
   if (legacyTrackMap[value]) return legacyTrackMap[value];
   if (["st_augustine", "bermuda", "zoysia", "bahia"].includes(value))
     return value;
   if (value.includes("bermuda")) return "bermuda";
   if (value.includes("zoysia")) return "zoysia";
+  // Read before Bahia, as the server does: "St. Augustine with Bahia patches" is a St. Augustine lawn.
+  if (/augustine|floratam|palmetto|seville/.test(value)) return "st_augustine";
   if (value.includes("bahia")) return "bahia";
-  if (
-    value.includes("st. augustine") ||
-    value.includes("st augustine") ||
-    value.includes("st_augustine")
-  )
-    return "st_augustine";
   return null;
 }
 
@@ -1141,7 +1158,7 @@ export function createCompletionIdempotencyKey(serviceId) {
 const SIDE_EFFECTS_RETRY_MS = 5000;
 const SIDE_EFFECTS_MAX_RETRIES = 24;
 export const SIDE_EFFECTS_GIVE_UP_MESSAGE =
-  "This visit is saved — its report and billing steps are still wrapping up on the server. You can leave this screen; if the visit still shows incomplete in about 10 minutes, open it and complete it again to finish up.";
+  "This visit is saved. Its report and billing steps are still wrapping up on the server. You can leave this screen; if the visit still shows incomplete in about 10 minutes, open it and complete it again to finish up.";
 
 // The retry decision for a submit error, given how many quiet retries this
 // submit chain has already made: retry (same key, fixed delay), give up with
@@ -1162,7 +1179,7 @@ export function completionSideEffectsRetryPlan(error, retryCount) {
 // finishes. Inside a committed chain that response IS completion, never a
 // failure (codex P1 #3187 r6).
 export const CROSS_KEY_COMPLETED_MESSAGE =
-  "This visit is completed and saved — the original submission finished while this screen was retrying. If today's invoice is due for collection, open the visit's billing to take payment.";
+  "This visit is completed and saved. The original submission finished while this screen was retrying. If today's invoice is due for collection, open the visit's billing to take payment.";
 export function completionCrossKeyCompleted(error, chainCommitted) {
   return chainCommitted === true && error?.code === "service_already_completed";
 }
@@ -1192,7 +1209,7 @@ export function completionReconcilePrompt(error) {
   if (error?.code !== "report_reconcile") return null;
   const lead = String(error?.message || "").trim()
     || "The report disagrees with the recorded values.";
-  return `${lead}\n\nOK — complete anyway (the recorded values stay authoritative on the report).\nCancel — go back to fix the fields or regenerate the AI report.`;
+  return `${lead}\n\nIf you complete it anyway, the recorded values win on the report. To change it, go back and fix the fields or regenerate the AI report.`;
 }
 
 // Whether the notes still carry a generated report's titles: the two-section
@@ -1231,13 +1248,13 @@ export const PHOTO_DESCRIPTION_OPEN_ALERT = "Save or cancel the photo descriptio
 export function completionPromiseMarksPrompt(error) {
   if (error?.code !== "promise_marks_changed") return null;
   const lead = String(error?.message || "").trim();
-  return `${lead}\n\nOK — send as is.\nCancel — go back.`;
+  return lead;
 }
 
 // A dismissed question can lead to the next reason. Leaving the visit ends the sequence.
 async function chooseFirstAskReason(reasons, ask) {
-  for (const [message, code] of firstAskOptOutChoices(reasons)) {
-    const approved = await ask(message, { confirmLabel: "OK" });
+  for (const [message, code, labels] of firstAskOptOutChoices(reasons)) {
+    const approved = await ask(message, labels);
     if (approved === null) return undefined;
     if (approved) return code;
   }
@@ -1247,7 +1264,7 @@ async function chooseFirstAskReason(reasons, ask) {
 export function completionReportRulesPrompt(error) {
   if (error?.code !== "report_rules_review") return null;
   const lead = String(error?.message || "").trim();
-  return `Heads-up on your edits:\n${lead}\n\nOK — send as is.\nCancel — go back and edit the report.`;
+  return `Heads-up on your edits:\n${lead}`;
 }
 
 const DEFAULT_PEST_RATING_SCALE = ["none", "very low", "low", "moderate", "elevated", "high"];
@@ -1266,8 +1283,7 @@ export function pestRatingScaleCaptionText(labels) {
 
 export function completionPreferencesNeedDraft({
   sendSms = true,
-  includePayLink = true,
-  skipCardCharge = null,
+  skipCardCharge = false,
   requestReview = true,
   clientPestRating = null,
   // First visits start the picker at 5 (owner ruling 2026-09-24): the
@@ -1283,8 +1299,7 @@ export function completionPreferencesNeedDraft({
 } = {}) {
   return [
     sendSms !== true,
-    includePayLink !== true,
-    Boolean(skipCardCharge),
+    skipCardCharge,
     requestReview !== true,
     (clientPestRating ?? null) !== (clientPestRatingDefault ?? null),
     offerInspectionCredit !== true,
@@ -1516,20 +1531,15 @@ export function buildPhotoReconcileFailureOutcome(draft, errorCode) {
 // CTA — it dismisses via the Done button. Keep the panel open when a pest
 // recap is pending too — it renders async and the tech approves/sends it
 // from the success overlay (the approve UI is otherwise unreachable once the
-// panel auto-closes). Completion advisories also hold the overlay open
-// (codex P2 r2 on #3179): the 1.2s auto-dismiss isn't enough to read even
-// one shortfall message — the tech dismisses via the Done button instead.
-// Photo work still owed holds it open the same way. Otherwise it
-// auto-closes, later when the SMS status needs a glance.
+// panel auto-closes). Product warnings never hold it: they go to the
+// office's notifications, not this screen (owner 2026-12-26). Photo work
+// still owed holds it open the same way. Otherwise it auto-closes, later
+// when the SMS status needs a glance.
 export function completionAutoCloseDelay(completion, photosOwed, recapEligible) {
   const smsNeedsAttention = ["blocked", "failed"].includes(completion.completionSmsStatus);
-  const advisoriesNeedReading =
-    Array.isArray(completion.completionAdvisories) &&
-    completion.completionAdvisories.length > 0;
   if (
     completion.followupSuggestion?.required ||
     recapEligible ||
-    advisoriesNeedReading ||
     photosOwed
   ) {
     return null;
@@ -1636,7 +1646,7 @@ const btnBase = {
   borderRadius: 12,
   border: "none",
   fontWeight: 500,
-  fontSize: 13,
+  fontSize: 14,
   cursor: "pointer",
   transition: "all 0.2s",
   display: "inline-flex",
@@ -1852,7 +1862,6 @@ const EDIT_FALLBACK_SERVICES = [
     items: [
       { name: "Pest Control Service", serviceKey: "one_time_pest_control" },
       { name: "Mosquito Control Service", serviceKey: "mosquito_one_time" },
-      { name: "Tick Control Service", serviceKey: "tick_control" },
       { name: "Wasp Control Service", serviceKey: "bee_wasp_removal" },
       { name: "Quarterly Pest Control Service", serviceKey: "pest_general_quarterly" },
       { name: "Bi-Monthly Pest Control Service", serviceKey: "pest_general_bimonthly" },
@@ -1862,7 +1871,7 @@ const EDIT_FALLBACK_SERVICES = [
   {
     category: "rodent",
     items: [
-      { name: "Rodent Control Service", serviceKey: "rodent_general_one_time" },
+      { name: "Rodent Inspection Service", serviceKey: "rodent_inspection" },
       { name: "Rodent Trapping Service", serviceKey: "rodent_trapping" },
       { name: "Rodent Exclusion Service", serviceKey: "rodent_exclusion_only" },
       { name: "Dead Rodent Removal", serviceKey: "rodent_dead_animal_removal" },
@@ -1882,7 +1891,6 @@ const EDIT_FALLBACK_SERVICES = [
   {
     category: "termite",
     items: [
-      { name: "Termite Monitoring Service", serviceKey: "termite_monitoring" },
       { name: "Quarterly Termite Active Bait Station Service", serviceKey: "termite_active_bait_quarterly" },
       { name: "Termite Spot Treatment Service", serviceKey: "termite_spot_treatment" },
       { name: "Termite Trenching Service", serviceKey: "termite_trenching" },
@@ -2671,7 +2679,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             d.show_in_invoices &&
             (d.discount_type === "percentage" ||
               d.discount_type === "fixed_amount"),
-        );
+        ).sort(byName);
         setDiscountPresets(filtered);
         // GitHub Codex round 24 P2 (#4657, :2220): a ZERO-value preset (the
         // seeded WaveGuard Bronze 0% tier) was offered here and stayed
@@ -3184,11 +3192,11 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
         setNewPayer({ displayName: "", companyName: "", apEmail: "", apPhone: "" });
         setNewPayerNotice(
           r?.deduped
-            ? `Matched existing payer "${created.display_name}" by AP email — selected it instead.`
+            ? `Matched existing payer "${created.display_name}" by AP email, selected it instead.`
             : "",
         );
       } else {
-        setNewPayerError("Unexpected response — payer not created");
+        setNewPayerError("Unexpected response. Payer not created");
       }
     } catch (e) {
       setNewPayerError(e.message || "Failed to create payer");
@@ -3321,19 +3329,19 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     if (!serviceIsRecurringTemplate) return null;
     if (seriesSummaryState === "loading") return "Reading the current plan…";
     if (seriesSummaryState === "error") {
-      return "Couldn’t read the current plan — type a number to set it.";
+      return "Couldn’t read the current plan. Type a number to set it.";
     }
     if (seriesSummary?.upcomingCount == null) return null;
     // Exhausted plan: nothing is submitted until the operator types a number,
     // so say that rather than describing a diff against zero.
     if (seriesSummary.upcomingCount === 0 && !recurringCountTouched.current) {
-      return "This plan has no visits left — type a number to schedule more.";
+      return "This plan has no visits left. Type a number to schedule more.";
     }
     const delta = recurringCount - seriesSummary.upcomingCount;
     if (delta === 0) {
       // Nothing is sent unless the number is changed, so an untouched field
       // is genuinely a no-op rather than a value being re-submitted.
-      return `${seriesSummary.upcomingCount} visit${seriesSummary.upcomingCount === 1 ? "" : "s"} scheduled — no change to the plan length.`;
+      return `${seriesSummary.upcomingCount} visit${seriesSummary.upcomingCount === 1 ? "" : "s"} scheduled, no change to the plan length.`;
     }
     if (delta > 0) {
       return `Adds ${delta} visit${delta === 1 ? "" : "s"} after the last one booked.`;
@@ -3918,8 +3926,8 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
         // and silently claiming the target hides missing service.
         showScheduleSaveNotice(
           shortfall
-            ? `Plan now has ${now} visit${now === 1 ? "" : "s"}, not the ${target} requested — ${moves.join(", ")}. The cadence had no open date for the remaining ${shortfall}; add ${shortfall === 1 ? "it" : "them"} by hand. The customer was not notified.`
-            : `Plan now has ${now} visit${now === 1 ? "" : "s"} — ${moves.join(", ")}. The customer was not notified.`,
+            ? `Plan now has ${now} visit${now === 1 ? "" : "s"}, not the ${target} requested: ${moves.join(", ")}. The cadence had no open date for the remaining ${shortfall}; add ${shortfall === 1 ? "it" : "them"} by hand. The customer was not notified.`
+            : `Plan now has ${now} visit${now === 1 ? "" : "s"}: ${moves.join(", ")}. The customer was not notified.`,
         );
       }
       // Details are saved — now the duration correction, so its server-side
@@ -3945,8 +3953,8 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
           if (patchResult?.recordUpdated === false) {
             showScheduleSaveNotice(
               patchResult?.recordAmbiguous
-                ? "Duration corrected on the appointment, but several legacy report records match this visit — the customer report was NOT changed and needs a manual fix."
-                : "Duration corrected on the appointment, but no report record was found for this visit — the customer report was not changed.",
+                ? "Duration corrected on the appointment, but several legacy report records match this visit. The customer report was NOT changed and needs a manual fix."
+                : "Duration corrected on the appointment, but no report record was found for this visit. The customer report was not changed.",
             );
           }
           // The costing refresh is derived state — a failure there must not
@@ -3957,7 +3965,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
           // happens HERE, while the correction is still in hand.
           if (patchResult?.costingUpdated === false) {
             const retryNow = await askRetry(
-              "Duration corrected, but the job-cost refresh failed — costs may show the old labor until the next recalculation. Retry the refresh now?",
+              "Duration corrected, but the job-cost refresh failed. Costs may show the old labor until the next recalculation. Retry the refresh now?",
             );
             let retried = null;
             if (retryNow) {
@@ -3975,7 +3983,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             }
             if (retryNow && retried?.costingUpdated !== true) {
               showScheduleSaveNotice(
-                "The job-cost refresh failed again — the corrected duration itself is saved; use Job Costs → Recalculate to refresh the labor cost.",
+                "The job-cost refresh failed again. The corrected duration itself is saved; use Job Costs → Recalculate to refresh the labor cost.",
               );
             }
           }
@@ -3997,12 +4005,12 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     ? "several timer entries are linked to this visit"
                     : "it could not be edited automatically";
             showScheduleSaveNotice(
-              `Duration corrected, but the technician's linked job timer was NOT changed (${timerReason}) — it still shows the old span in Timesheets until corrected there.`,
+              `Duration corrected, but the technician's linked job timer was NOT changed (${timerReason}). It still shows the old span in Timesheets until corrected there.`,
             );
           }
         } catch (patchErr) {
           showScheduleSaveNotice(
-            `Appointment saved, but the time-on-site correction failed: ${patchErr.message}. Reopen the appointment to retry it.`,
+            `Appointment saved, but the time-on-site correction failed: ${midSentence(patchErr.message)}. Reopen the appointment to retry it.`,
           );
         }
       }
@@ -4029,7 +4037,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
           });
         } catch (patchErr) {
           showScheduleSaveNotice(
-            `Appointment saved, but the re-entry correction failed: ${patchErr.message}. Reopen the appointment to retry it.`,
+            `Appointment saved, but the re-entry correction failed: ${midSentence(patchErr.message)}. Reopen the appointment to retry it.`,
           );
         }
       }
@@ -4053,8 +4061,8 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
         // Nothing saved, nothing moved — the server refused up front. Show
         // the refreshed recurring-plan line; the operator saves again.
         seriesPreview.replace(ack.preview);
-        setSeriesStale(ack.message || "The recurring plan changed — confirm again.");
-        setSaveError(ack.message || "This save moves a recurring visit and its later visits — review the recurring-plan line and save again.");
+        setSeriesStale(ack.message || "The recurring plan changed. Confirm again.");
+        setSaveError(ack.message || "This save moves a recurring visit and its later visits. Review the recurring-plan line and save again.");
       } else if (e.code === "VISIT_CHANGED_RETRY") {
         // GATE_DISCOUNT_STACKING (slice 7): a marked row's frozen
         // stamp/add-on rows moved under this save's own compare-and-swap
@@ -4626,7 +4634,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 style={{
                   minHeight: 44,
                   padding: "6px 10px",
-                  borderRadius: 4,
+                  borderRadius: 'var(--corner-control, 4px)',
                   background: "transparent",
                   color: D.red,
                   border: `1px solid ${D.alertBorder}`,
@@ -4678,7 +4686,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   maxHeight: 260,
                   overflowY: "auto",
                   border: `1px solid ${D.inputBorder}`,
-                  borderRadius: 4,
+                  borderRadius: 'var(--corner-control, 4px)',
                   padding: 6,
                   background: D.card,
                 }}
@@ -4708,7 +4716,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                           width: "100%",
                           textAlign: "left",
                           padding: "8px 10px",
-                          borderRadius: 4,
+                          borderRadius: 'var(--corner-control, 4px)',
                           background: isOpen ? D.ice : D.card,
                           border: `1px solid ${isOpen ? D.iceBorder : D.border}`,
                           color: D.text,
@@ -4780,7 +4788,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                                 padding: "8px 10px",
                                 background: D.card,
                                 border: `1px solid ${D.border}`,
-                                borderRadius: 4,
+                                borderRadius: 'var(--corner-control, 4px)',
                                 color: D.text,
                                 fontSize: 14,
                                 cursor: "pointer",
@@ -4936,7 +4944,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     className="font-medium"
                     style={{
                       padding: "8px 10px",
-                      borderRadius: 4,
+                      borderRadius: 'var(--corner-control, 4px)',
                       background: "transparent",
                       color: D.red,
                       border: `1px solid ${D.alertBorder}`,
@@ -5047,7 +5055,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   style={{
                     width: 44,
                     height: 44,
-                    borderRadius: 4,
+                    borderRadius: 'var(--corner-control, 4px)',
                     background: "transparent",
                     color: D.text,
                     border: "none",
@@ -5123,7 +5131,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   style={{
                     minHeight: 44,
                     padding: "10px 14px",
-                    borderRadius: 4,
+                    borderRadius: 'var(--corner-control, 4px)',
                     background: "transparent",
                     color: D.red,
                     border: `1px solid ${D.alertBorder}`,
@@ -5169,7 +5177,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 style={{
                   width: 44,
                   height: 44,
-                  borderRadius: 4,
+                  borderRadius: 'var(--corner-control, 4px)',
                   background: "transparent",
                   color: D.muted,
                   border: "none",
@@ -5773,7 +5781,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   }}
                 >
                   <span>
-                    Could not confirm how multiple discounts combine — retry before saving.
+                    Could not confirm how multiple discounts combine. Retry before saving.
                   </span>
                   <button
                     type="button"
@@ -5825,7 +5833,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               )}
               {lineDiscountPriceMissing && (
                 <div style={editorAlert}>
-                  A line has a discount selected but no price — enter a price for that line, or
+                  A line has a discount selected but no price. Enter a price for that line, or
                   remove the discount, before saving.
                 </div>
               )}
@@ -5913,9 +5921,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                         color: D.muted,
                       }}
                     >
-                      Live service catalog unavailable — lines whose percentage
+                      Live service catalog unavailable. Lines whose percentage
                       exclusion is unknown (e.g. rodent bait) are withheld from
-                      this preview; the server applies the live rules on save.
+                      this preview. The server applies the live rules on save.
                     </div>
                   )}
                 {effectiveDiscountInPlay &&
@@ -5964,7 +5972,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   </strong>{" "}
                 </div>{" "}
               </div>{" "}
-            </section>{" "}
+            </section>{" "}<LateProducts service={service} place="window" boxStyle={{ ...sectionStyle, order: 1 }} titleStyle={sectionTitleStyle} />
             <section style={{ ...sectionStyle, order: 3 }}>
               {" "}
               <h2 data-editor-section="time" tabIndex={-1} style={sectionTitleStyle}>Date and time</h2>{" "}
@@ -6027,14 +6035,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     This stop has {comboCount} services
                     {Array.isArray(comboVisit.serviceTypes) && comboVisit.serviceTypes.length === comboCount ? ` (${comboVisit.serviceTypes.join(", ")})` : ""}.
                   </div>
-                  <label style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, cursor: "pointer" }}>
-                    <input type="radio" name="combo-move" checked={comboMove === "together"} onChange={() => setComboMove("together")} disabled={saving} />
-                    Move all of them together
-                  </label>
-                  <label style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, cursor: "pointer" }}>
-                    <input type="radio" name="combo-move" checked={comboMove === "separate"} onChange={() => setComboMove("separate")} disabled={saving} />
-                    Separate: move only this service
-                  </label>
+                  <MoveStopChoice value={comboMove} disabled={saving} onChange={setComboMove} />
                   {comboTogether && (service.isRecurring ?? service.is_recurring) ? (
                     <div data-testid="combo-move-scope" style={{ color: D.muted }}>
                       Only this visit moves{comboTechChanged ? " and changes technician" : ""}. Later visits in the plan stay where they are{comboTechChanged ? ", with their technician" : ""}.
@@ -6044,7 +6045,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               )}
               {!comboTogether && (
                 <SeriesMoveNotice
-                  tone="inline"
                   preview={seriesPreview.preview}
                   loading={seriesPreview.loading}
                   stale={seriesStale}
@@ -6085,7 +6085,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                         style={{
                           minHeight: 44,
                           padding: "0 12px",
-                          borderRadius: 4,
+                          borderRadius: 'var(--corner-control, 4px)',
                           border: "none",
                           background: "transparent",
                           color: D.muted,
@@ -6153,10 +6153,8 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     style={inputStyle}
                   />{" "}
                   <div style={{ fontSize: 14, color: D.muted, marginTop: 6 }}>
-                    Recorded duration for this completed visit — correct it
-                    here if the on-site timer wasn&rsquo;t closed out on time.
-                    Saving updates the report and job costing; no customer
-                    messages are sent, and the report PDF regenerates.
+                    Saving updates the customer&rsquo;s report and job costing. No customer
+                    messages are sent.
                   </div>{" "}
                 </div>
               )}{" "}
@@ -6237,28 +6235,8 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               ) : (
                 <AutoDispatchLockSwitch service={service} checked={locked} onChange={setLocked} disabled={saving} />
               )}
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                  marginBottom: recurringControlsActive ? 14 : 0,
-                }}
-              >
-                {" "}
-                <input
-                  type="checkbox"
-                  checked={recurringControlsActive}
-                  onChange={(e) => setIsRecurring(e.target.checked)}
-                  disabled={serviceHasSeries}
-                  style={{ width: 17, height: 17, accentColor: D.teal }}
-                />{" "}
-                <div>
-                  {" "}
-                  <div style={{ fontSize: 14, fontWeight: 500 }}>
-                    Repeat
-                  </div>{" "}
-                </div>{" "}
+              <div style={{ marginBottom: recurringControlsActive ? 14 : 0 }}>
+                <RepeatSwitch on={recurringControlsActive} disabled={serviceHasSeries} onChange={setIsRecurring} />
               </div>
               {recurringControlsActive && (
                 <div
@@ -6525,10 +6503,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               <label style={labelStyle}>Appointment notes</label>{" "}
               <ScheduleAppointmentNoteField value={form.notes} service={service} disabled={saving} onChange={(v) => update("notes", v)} rows={5} className="font-medium" style={{ ...inputStyle, resize: "vertical" }} hintClassName="" hintStyle={{ fontSize: 14, color: D.muted, marginTop: 4 }} />{" "}
               <div style={{ marginTop: 14 }}><OnSiteContactFields value={onSiteContact} onChange={setOnSiteContact} savedContacts={savedServiceContactsOf(customer)} autoTextsEnabled={Boolean(service.onsiteContactAutoTextsEnabled)} mode="edit" disabled={saving} idPrefix="edit-appt-onsite" /></div>
-              <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", marginTop: 14, minHeight: 44, padding: "10px 12px", background: D.subtle, border: `1px solid ${D.border}`, borderRadius: 10 }}>{" "}
-                <input type="checkbox" checked={createInvoice} onChange={(e) => setCreateInvoice(e.target.checked)} style={{ width: 16, height: 16, accentColor: D.teal }} />{" "}
-                <span style={{ fontSize: 14, color: D.text, fontWeight: 500 }}>Create invoice on completion</span>{" "}
-              </label>
+              <div style={{ marginTop: 14, padding: "0 12px", background: D.subtle, border: `1px solid ${D.border}`, borderRadius: 10 }}><InvoiceOnCompletion on={createInvoice} onChange={setCreateInvoice} /></div>
               <div style={{ marginTop: 14 }}>
                 <label style={labelStyle}>Bill to (third-party payer)</label>
                 <select
@@ -6545,20 +6520,20 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                           )
                         : null;
                       return def
-                        ? `Use account default — ${def.display_name}`
+                        ? `Use account default: ${def.display_name}`
                         : "Customer pays (self)";
                     })()}
                   </option>
                   {customer.payerId && (
                     <option value="__self__">
-                      Customer pays (self) — override default
+                      Customer pays (self), not the default payer
                     </option>
                   )}
                   {payers.map((p) => (
                     <option key={p.id} value={String(p.id)}>
                       {p.display_name}
                       {p.company_name && p.company_name !== p.display_name
-                        ? ` — ${p.company_name}`
+                        ? ` (${p.company_name})`
                         : ""}
                     </option>
                   ))}
@@ -6571,7 +6546,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                       padding: 12,
                       background: D.subtle,
                       border: `1px solid ${D.border}`,
-                      borderRadius: 4,
+                      borderRadius: 'var(--corner-control, 4px)',
                     }}
                   >
                     <div style={{ fontSize: 14, color: D.heading, fontWeight: 600, marginBottom: 8 }}>
@@ -6650,7 +6625,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                           background: "transparent",
                           color: D.muted,
                           border: "none",
-                          borderRadius: 4,
+                          borderRadius: 'var(--corner-control, 4px)',
                           fontSize: 14,
                           cursor: "pointer",
                           minHeight: 44,
@@ -6668,7 +6643,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 )}
                 <div style={{ fontSize: 14, color: D.muted, marginTop: 6 }}>
                   {form.selfPayOverride
-                    ? "Pinned to customer pays (self) for this visit — the account default payer is ignored."
+                    ? "Pinned to customer pays (self) for this visit. The account default payer is ignored."
                     : customer.payerId
                     ? "Blank inherits this customer’s default payer; pick a payer to override for just this visit."
                     : "Routes this visit’s invoice to a builder / property manager instead of the customer."}{" "}
@@ -6699,7 +6674,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                       />
                       {needsPo && (
                         <div style={{ fontSize: 14, color: D.amber, marginTop: 6 }}>
-                          This payer usually requires a PO — consider adding one
+                          This payer usually requires a PO. Consider adding one
                           before billing.
                         </div>
                       )}
@@ -6725,7 +6700,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                       width: "100%",
                       minHeight: 44,
                       padding: "0 14px",
-                      borderRadius: 4,
+                      borderRadius: 'var(--corner-control, 4px)',
                       background: "transparent",
                       color: D.red,
                       border: `1px solid ${D.alertBorder}`,
@@ -6840,11 +6815,9 @@ function JobCardCollapsible({ title, right, corner, cornerShut, aside, summary, 
           fontWeight: 500,
         }}
       >
-        <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-          <span style={{ color: D.muted, fontSize: 12, width: 10, flexShrink: 0 }}>{open ? "▾" : "▸"}</span>
-          <span style={{ overflowWrap: "anywhere" }}>{title}</span>
-        </span>
+        <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{title}</span>
         {right && !cornered && <span style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 6, flexWrap: "wrap", flexShrink: 0, maxWidth: "50%", textAlign: "right" }}>{right}</span>}
+        <ChevronDown size={18} aria-hidden="true" style={{ flexShrink: 0, transform: open ? "rotate(180deg)" : undefined }} />
       </button>
   );
   return (
@@ -6852,46 +6825,6 @@ function JobCardCollapsible({ title, right, corner, cornerShut, aside, summary, 
       {aside || corner ? <div style={{ display: "flex", alignItems: "center" }}>{header}{cornered && <CardCorner right={right}>{corner}</CardCorner>}{aside}</div> : header}
       {summary}
       {open && <div style={{ padding: "0 14px 14px", borderTop: `1px solid ${D.border}` }}>{children}</div>}
-    </div>
-  );
-}
-
-function JobCardStrip({ strip, D }) {
-  const [shown, setShown] = useState({});
-  const phoneHref = strip?.phone ? strip.phone.replace(/[^\d+]/g, "") : "";
-  const btn = { ...D.action, flex: 1, boxSizing: "border-box", display: "inline-flex", alignItems: "center", justifyContent: "center", textDecoration: "none" };
-  return (
-    <div style={{ marginBottom: 12 }}>
-      {phoneHref && (
-        <div style={{ display: "flex", gap: 8 }}>
-          <a href={`tel:${phoneHref}`} style={btn}>Call</a>
-          <a href={`sms:${phoneHref}`} style={btn}>Text</a>
-        </div>
-      )}
-      {(strip?.access?.codes || []).length > 0 && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
-          {strip.access.codes.map((c) => (
-            <button
-              key={c.label}
-              type="button"
-              onClick={() => setShown((s) => ({ ...s, [c.label]: !s[c.label] }))}
-              style={{
-                minHeight: 48,
-                padding: "0 10px",
-                borderRadius: 8,
-                border: `1px solid ${D.inputBorder}`,
-                background: D.card,
-                color: D.text,
-                fontSize: 13,
-                cursor: "pointer",
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
-              {c.label}: {shown[c.label] ? c.code : "tap to show"}
-            </button>
-          ))}
-        </div>
-      )}
     </div>
   );
 }
@@ -6956,9 +6889,12 @@ function VisitStock({ readiness, children }) {
   const stock = useMemo(() => new Map((readiness?.stock || []).map((item) => [String(item.productId), { ...item, ordersReadAt: readiness.ordersReadAt }])), [readiness]);
   return <VisitStockContext.Provider value={stock}>{children}</VisitStockContext.Provider>;
 }
+// The newer of two reads of one product's place on the order list.
+const newerRead = (a, b) => (!a?.order || (b?.order && b.ordersReadAt > a.ordersReadAt) ? b : a);
 export function JobCardOrderButton(props) {
   const stockOrders = useStockOrders();
-  const item = useContext(VisitStockContext)?.get(String(props.productId));
+  // The card says it for every product, low or not (`order.cart`, owner 2026-12-26).
+  const item = newerRead(useContext(VisitStockContext)?.get(String(props.productId)), props.order?.cart);
   if (!stockOrders || !item?.order) return <RestockRequestButton {...props} />;
   const state = stockOrders.stateOf(item);
   return (
@@ -7015,11 +6951,13 @@ function RestockRequestButton({ productId, name, order, serviceId, corner = fals
 // grass shows its reason as a warning beside the rate; the rate always shows (owner 2026-11-26). `pending`: the card is being read again, so no rate
 // from the old read shows (the card's header says "Checking the amounts…").
 export function JobCardGoverned({ governed, D, pending = false }) {
+  const noteOf = useQuiet(unreadOnly);
   if (!governed) return null;
+  const rateNote = noteOf(governed.rateNote);
   const rate = (
     <>
       <div>Rate: {governed.rate}</div>
-      {governed.rateNote && <div role="alert" style={{ color: D.red }}>Warning: {governed.rateNote}</div>}
+      {rateNote && <div role="alert" style={{ color: D.red }}>Warning: {rateNote}</div>}
     </>
   );
   return (
@@ -7040,22 +6978,50 @@ function JobCardServiceAmount({ row, gallons, rigName, D }) {
   return (
     <div style={{ fontSize: 16, fontWeight: 500, color: D.heading, fontVariantNumeric: "tabular-nums" }}>
       {row.service}{row.conditional ? " (if needed, confirm the call)" : ""}: {row.amount != null ? formatMeasuredRange(row.amount, row.amountMax, row.unit) : "no amount"}{" "}
-      <span style={{ fontSize: 13, fontWeight: 400, color: D.muted }}>
+      <span style={{ fontSize: 14, fontWeight: 400, color: D.muted }}>
         in {gallons} gal{rigName ? ` · ${rigName}` : ""}{row.sprayVolumeGalPer1000 ? ` · card spray ${row.sprayVolumeGalPer1000} gal per 1,000 sq ft` : ""}{row.coversSqft ? ` · covers ${row.coversSqft.toLocaleString()} sq ft` : ""}{row.fromCard ? "" : " · label rate, not this service's card rate"}
       </span>
     </div>
   );
 }
 
+// Beside a planned amount. With product warnings off, only the weather and a number that is not on file.
+function AmountNote({ note, D }) {
+  const said = useQuiet(unreadOnly)(note);
+  return said ? <span role="alert" style={{ color: D.red, maxWidth: 220 }}>Warning: {said}</span> : null;
+}
+
+// The lawn mix's own warnings. With product warnings off, the notes, the sprayer, and what is missing or was not read.
+function LawnMixWarnings({ warnings, D }) {
+  const shown = useProductWarnings();
+  const stays = (w) => w.severity === "note" || HOW_TO_MIX.test(w.code) || isPlanProblem(w);
+  return warnings.filter((w) => shown || stays(w)).map((w, index) => (
+    // A standing sprayer number is a note, not an alert.
+    <div key={`${w.code}-${index}`} style={{ fontSize: 14, color: w.severity === "note" ? D.muted : D.red, marginBottom: 6 }}>
+      {" "}
+      <strong>{w.code.replace(/_/g, " ")}:</strong>
+      {w.message}
+    </div>
+  ));
+}
+
+// Why a searched product has no amount. With product warnings off, a product not for this lawn's grass has none and no reason.
+function NoMix({ mix }) {
+  const why = mix?.reason || "No mix available";
+  return <ProductWarning instead={mix?.grassHold ? "No amount for this lawn." : why}>{why}</ProductWarning>;
+}
+
 // What rides beside a searched product's amount (owner 2026-11-26): every check that used to withhold it as a warning (the dose's own, then
 // any chemical-group repeats), and each booked area add-on's rate under its service name in the same layout as the card's area add-on text.
-function JobCardMixNotes({ mix, D }) {
-  const notes = [mix?.warnings, mix?.rotationWarnings].flat().filter(Boolean);
+// `stop`: that the product stays off this Bahia lawn, which shows with product warnings on or off (quiet-notes.js bahiaStop).
+function JobCardMixNotes({ mix, stop, D }) {
+  const shown = useProductWarnings();
+  const notes = [stop, ...(shown ? [mix?.warnings, mix?.rotationWarnings] : [mix?.useNotes])].flat().filter(Boolean);
   return (
     <>
       {notes.length > 0 && (
         <div role="alert" style={{ fontSize: 14, color: D.red, display: "grid", gap: 4 }}>
-          {notes.map((warning, i) => <div key={i}>Warning: {warning}</div>)}
+          {notes.map((note, i) => <div key={i}>{shown && "Warning: "}{note}</div>)}
         </div>
       )}
       {mix?.governedRates?.map((row) => (
@@ -7068,13 +7034,13 @@ function JobCardMixNotes({ mix, D }) {
   );
 }
 
-// The "Use" tick on an "if needed" lawn product: asks the job card to plan it. Not saved to the visit.
+// The "Use" switch on an "if needed" lawn product: asks the job card to plan it. Not saved to the visit.
 function JobCardUse({ name, use, D }) {
   return (
-    <label style={{ display: "flex", alignItems: "center", gap: 6, padding: "0 14px 0 4px", minHeight: 44, fontSize: 14, color: D.text, cursor: use.disabled ? "default" : "pointer", flexShrink: 0 }}>
-      <input type="checkbox" checked={use.checked} disabled={use.disabled} onChange={() => use.onSet(!use.checked)} aria-label={`Use ${name}`} style={{ width: 18, height: 18, accentColor: D.heading }} />
+    <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "0 14px 0 4px", minHeight: 48, fontSize: 14, color: D.text }}>
+      <FieldSwitch checked={use.checked} disabled={use.disabled} onChange={() => use.onSet(!use.checked)} aria-label={`Use ${name}`} />
       Use
-    </label>
+    </div>
   );
 }
 
@@ -7086,7 +7052,7 @@ function JobCardMixingOrder({ title, steps, D }) {
       <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
         {steps.map((step) => (
           <div key={`${step.step}-${step.productId}`} style={{ display: "flex", gap: 10, fontSize: 14, color: D.text }}>
-            <span style={{ width: 22, height: 22, borderRadius: 8, background: D.heading, color: D.white, fontSize: 13, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{step.step}</span>
+            <span style={{ width: 22, height: 22, borderRadius: 8, background: D.heading, color: D.white, fontSize: 14, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{step.step}</span>
             <div style={{ minWidth: 0 }}>
               <div style={{ fontWeight: 500 }}>{step.productName}</div>
               <div style={{ color: D.muted }}>{step.instruction}</div>
@@ -7121,6 +7087,7 @@ function JobCardSpreader({ spreader, pending, D }) {
 
 // The protocol's rates for a product no plan has sized for this visit (tree & shrub, pest): one line per place it goes.
 function JobCardRates({ rates, pending, D }) {
+  const warningOf = useRateWarning();
   if (pending || rates.length === 0) return null;
   return (
     <div style={{ display: "grid", gap: 6, padding: "0 14px 12px", fontSize: 16, color: D.text }}>
@@ -7128,7 +7095,7 @@ function JobCardRates({ rates, pending, D }) {
         <div key={i}>
           {rates.length > 1 && <div style={{ color: D.muted }}>{rate.where}</div>}
           {rate.amounts.map((amount) => <div key={amount} style={{ fontWeight: 500 }}>{amount}</div>)}
-          {rate.warning && <div role="alert" style={{ color: D.red }}>Warning: {rate.warning}</div>}
+          {warningOf(rate) && <div role="alert" style={{ color: D.red }}>Warning: {warningOf(rate)}</div>}
         </div>
       ))}
     </div>
@@ -7167,7 +7134,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, F
       {stock && <span style={{ color: lacking ? D.red : D.muted }}>{stock}</span>}
       {amount && <span style={{ color: D.text, fontVariantNumeric: "tabular-nums" }}>{amount}</span>}
       {/* The warning rides beside the amount wherever the amount shows, collapsed card included (owner 2026-11-26). */}
-      {p.amountNote && !pending && <span role="alert" style={{ color: D.red, maxWidth: 220 }}>Warning: {p.amountNote}</span>}
+      {!pending && <AmountNote note={p.amountNote} D={D} />}
       {pending && <span style={{ color: D.muted }}>Checking the amounts…</span>}
     </>
   );
@@ -7186,7 +7153,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, F
         {p.signalWord && <div style={{ color: D.muted }}>Signal word: {p.signalWord}</div>}
         {!pending && p.short && <div style={{ color: D.red }}>{Number(p.onHand) > 0 && `${fmtAmount(p.onHand, p.onHandUnit)} left. `}{need}</div>}
         {p.stockNote && <div style={{ color: D.muted }}>{p.stockNote}</div>}
-        {p.rotation && <div style={{ color: D.muted }}>{p.rotation}</div>}
+        {p.rotation && <ProductWarning of={p.rotation}><div style={{ color: D.muted }}>{p.rotation}</div></ProductWarning>}
         <StopDocuments product={p} D={D} />
       </div>
     </Frame>
@@ -7194,7 +7161,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, F
 }
 
 // `ticks`: the Use ticks (comma list) the card was read with; the search reads the same plan.
-function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
+function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", onBahia, D }) {
   const [gallons, setGallons] = useState(primaryGallons);
   // A rig row picked in place of the 110 / 1 gal presets: a full tank of
   // that rig, dosed on its own carrier and volume.
@@ -7269,7 +7236,7 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
   return (
       <div style={{ display: "grid", gap: 10, marginBottom: 20 }}>
         {tank && !tank.calibrated && (
-          <div style={{ fontSize: 13, color: D.red }}>{tank.reason}. Per-1,000 sq ft amounts for a searched product need a rig calibration or protocol carrier on file to be worked out; per-gallon dilutions still mix.</div>
+          <div style={{ fontSize: 14, color: D.red }}>{tank.reason}. Per-1,000 sq ft amounts for a searched product need a rig calibration or protocol carrier on file to be worked out; per-gallon dilutions still mix.</div>
         )}
         <div style={{ display: "flex", gap: 8 }}>
           <button type="button" style={pill(!rig && gallons === primaryGallons)} onClick={() => { setGallons(primaryGallons); setRigId(null); }}>{primaryGallons} gal</button>
@@ -7335,12 +7302,12 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
               <div style={{ fontSize: 14, color: D.red }}>{mix.sprayCheck.reason}</div>
             )}
             {mix?.sprayCheck?.action && <div style={{ fontSize: 14, color: D.text }}>{mix.sprayCheck.action}</div>}
-            {mix?.context?.line && <div style={{ fontSize: 12, color: D.muted }}>Under add-on: {mix.context.line}{mix.context.conditional ? " · if needed" : ""}</div>}
+            {mix?.context?.line && <div style={{ fontSize: 14, color: D.muted }}>Under add-on: {mix.context.line}{mix.context.conditional ? " · if needed" : ""}</div>}
             {busy ? (
-              <div style={{ fontSize: 13, color: D.muted }}>Working out the mix…</div>
+              <div style={{ fontSize: 14, color: D.muted }}>Working out the mix…</div>
             ) : mix?.amount != null ? (
               <div style={{ fontSize: 20, fontWeight: 500, color: D.heading, fontVariantNumeric: "tabular-nums" }}>
-                {formatMeasuredRange(mix.amount, mix.amountMax, mix.unit)} <span style={{ fontSize: 13, fontWeight: 400, color: D.muted }}>in {mix.gallons ?? gallons} gal{mix.rig?.name ? ` · ${mix.rig.name}` : ""}{mix.coversSqft ? ` · covers ${mix.coversSqft.toLocaleString()} sq ft` : ""}</span>
+                {formatMeasuredRange(mix.amount, mix.amountMax, mix.unit)} <span style={{ fontSize: 14, fontWeight: 400, color: D.muted }}>in {mix.gallons ?? gallons} gal{mix.rig?.name ? ` · ${mix.rig.name}` : ""}{mix.coversSqft ? ` · covers ${mix.coversSqft.toLocaleString()} sq ft` : ""}</span>
               </div>
             ) : mix?.serviceAmounts ? (
               // Two services name the product at their own rates: one labeled amount for each, never one headline (owner 2026-11-26).
@@ -7348,15 +7315,15 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
                 {mix.serviceAmounts.map((row) => <JobCardServiceAmount key={row.service} row={row} gallons={mix.gallons ?? gallons} rigName={mix.rig?.name} D={D} />)}
               </div>
             ) : (
-              <div style={{ fontSize: 13, color: D.red }}>{mix?.reason || "No mix available"}</div>
+              <div style={{ fontSize: 14, color: D.red }}><NoMix mix={mix} /></div>
             )}
             {/* A card's label rate holds only at its own spray volume (Tekko Pro on cockroaches: 1 gal per 1,000 sq ft). */}
             {!busy && mix?.amount != null && mix.sprayVolumeGalPer1000 > 0 && (
               <div style={{ fontSize: 14, color: D.text }}>Spray {mix.sprayVolumeGalPer1000} gal per 1,000 sq ft. More water per area puts down more than the label amount, less water puts down less.</div>
             )}
-            {!busy && <JobCardMixNotes mix={mix} D={D} />}
+            {!busy && <JobCardMixNotes mix={mix} stop={bahiaStop(picked.name, onBahia)} D={D} />}
             {mix && (mix.ratePer1000 != null || mix.ratePerGallon) && (
-              <div style={{ fontSize: 12, color: D.muted }}>
+              <div style={{ fontSize: 14, color: D.muted }}>
                 Label rate {mix.ratePerGallon ? `${formatLabelRate(mix.ratePerGallon.lo, mix.ratePerGallon.hi, mix.ratePerGallon.unit)} per gallon` : `${fmtAmount(mix.ratePer1000, mix.unit)} per 1,000 sq ft`}{mix.rateVerified ? "" : " (not yet verified)"}
               </div>
             )}
@@ -7422,7 +7389,7 @@ function JobCardWeatherSection({ card, products, D }) {
 function JobCardMixSection({ card, lawn, D }) {
   if (lawn?.pending) return <p role="status">Checking the amounts…</p>;
   const ticks = lawn?.ticks || "";
-  const primaryGallons = !card.serviceLine || card.serviceLine === "lawn" || card.serviceLine === "tree_shrub" ? 110 : 4;
+  const primaryGallons = !card.serviceLine || card.serviceLine === "lawn" ? 110 : 4;
   return (
     <>
       {!card.hideTank && (
@@ -7432,6 +7399,7 @@ function JobCardMixSection({ card, lawn, D }) {
           serviceId={card.serviceId}
           primaryGallons={primaryGallons}
           ticks={ticks}
+          onBahia={card.lawnGrass?.grassType === "bahia"}
           D={D}
         />
       )}
@@ -7456,8 +7424,10 @@ function tickFor(p, products, lawn) {
   };
 }
 
-// What changes the spraying: the sensitivity, the visit's "do not spray" and service warnings (`careful`, the Brief's own rows) and the pets.
-function JobCardCareful({ notes, careful = [], D }) {
+// What changes the spraying: the sensitivity, the visit's "do not spray" and service warnings and the pets. From the schedule the brief above says them, from this same card.
+function JobCardCareful({ notes, service, dayServices, D }) {
+  if (dayServices) return null;
+  const careful = visitNoteRows(service).filter((row) => row.warn);
   const pets = [notes.pets, notes.petsSecured].filter(Boolean).join(". ");
   const rows = [
     notes.chemicalSensitivity && ["Sensitivity", notes.chemicalSensitivity, true],
@@ -7469,10 +7439,26 @@ function JobCardCareful({ notes, careful = [], D }) {
   ));
 }
 
-// Why the card lists no products. A one-time lawn visit still waiting for its treatment says so in the pick at the top.
-function NoProductsNote({ card, products, D }) {
-  if (products.length > 0 || card.lawnTreatment?.picked === null) return null;
-  return <div style={{ fontSize: 14, color: D.muted }}>{card.lineNote || "No protocol products matched this visit."}</div>;
+// Above the products: the visit they are for, each add-on's note, or why the card lists none. A one-time lawn visit still waiting for
+// its treatment says so in the pick at the top, and a bait station visit has its products on its own card (`products` leaves them out).
+function ProductsHead({ card, products, D }) {
+  const addons = card.addons || [];
+  const visitOf = ({ visit }) => (visit?.number ? `visit ${visit.number}` : "");
+  const extra = addons.map((a) => (visitOf(a) ? `${a.name} (${visitOf(a)})` : a.name)).join(", ");
+  // A trapping or exclusion visit pictures what it uses right below.
+  const pictured = card.serviceLine === "rodent" && card.equipment?.length > 0;
+  const none = !card.products?.length && card.lawnTreatment?.picked !== null && !pictured;
+  return <>
+    {products.length > 0 && (
+      <div style={{ fontSize: 14, fontWeight: 500, color: D.muted, margin: "14px 0 6px" }}>
+        {["Products", visitOf(card), extra && `+ ${extra}`].filter(Boolean).join(" · ")}
+      </div>
+    )}
+    {addons.filter((a) => a.note).map((a) => (
+      <div key={a.name} style={{ fontSize: 14, color: D.muted, marginBottom: 6 }}>{a.name}: {a.note}</div>
+    ))}
+    {none && <div style={{ fontSize: 14, color: D.muted }}>{card.lineNote || "No protocol products matched this visit."}</div>}
+  </>;
 }
 
 // The stop's one screen (owner 2026-12-23): how to reach them, what to check, amounts, then what to know. A product's name,
@@ -7484,17 +7470,29 @@ function VisitSheetButtons({ card, onOpen, D }) {
   const sheets = [
     !card.hideTank && ["tank", "Tank"],
     ["mix", "Other products"],
-    ["lawn", "tree_shrub", "pest"].includes(mixLineOf(card)) && ["photo", "Diagnose"],
   ].filter(Boolean);
-  return sheets.map(([sheet, label]) => <button key={sheet} type="button" onClick={() => onOpen(sheet)} style={{ ...D.action, flex: "1 1 40%" }}>{label}</button>);
+  return sheets.map(([sheet, label]) => <button key={sheet} type="button" onClick={() => onOpen(sheet)} style={{ ...D.action, flex: "1 0 auto", whiteSpace: "nowrap" }}>{label}</button>);
+}
+
+// Right under Ask, where the technician is when they spot something (owner 2026-12-28).
+// Until the card is read, `line` (the visit's own category) says whether it will be there, so nothing under it moves.
+function DiagnoseButton({ card, line, D }) {
+  const [open, setOpen] = useState(null);
+  if (!["lawn", "tree_shrub", "pest"].includes(mixLineOf(card || { serviceLine: line }))) return null;
+  return (
+    <>
+      <button type="button" onClick={() => setOpen("photo")} style={{ ...D.action, width: "100%", marginTop: 10, fontSize: 16 }}>Diagnose</button>
+      {card && <VisitSheets open={open} onOpen={setOpen} card={card} D={D} />}
+    </>
+  );
 }
 
 // What those buttons open, over the visit. The rates set in them are kept for its finish screen.
 function VisitSheets({ open, onOpen, card, lawn, D }) {
   const onClose = () => onOpen(null);
   const sheet = {
-    mix: () => <MixSheet layer={OVER_VISIT} lawnGrass={card.lawnGrass} ownIds={(card.products || []).map((p) => p.id)} lines={[mixLineOf(card)]} onClose={onClose} />,
-    photo: () => <VisitDiagnose card={card} colors={D} onOther={() => onOpen("mix")} onClose={onClose} />,
+    mix: () => <MixSheet layer={OVER_VISIT} lawnGrass={card.lawnGrass} ownIds={(card.products || []).map((p) => p.id)} lines={[card.serviceLine === "palm" ? "tree_shrub" : mixLineOf(card)]} onClose={onClose} />,
+    photo: () => <VisitDiagnose card={card} isAdmin={isAdminLogin()} onOther={() => onOpen("mix")} onClose={onClose} />,
     tank: () => <StopSheet title="Tank" onClose={onClose} D={D}><JobCardMixSection card={card} lawn={lawn} D={D} /></StopSheet>,
   }[open];
   return sheet ? <VisitRatesContext.Provider value={card.serviceId}>{sheet()}</VisitRatesContext.Provider> : null;
@@ -7505,16 +7503,16 @@ function VisitSheets({ open, onOpen, card, lawn, D }) {
 // box; it reads the server's own selection (`!conditional`), or the local tick while a re-read is pending. While
 // `pending` the card's amounts, the mixing orders and the Tank search belong to the old selection, so none shows.
 // `grassBox`: what the grass and size box saves with ({ customerId, turf, onSaved }).
-export function JobCardTab({ card, careful, loading, error, D, lawn = null, pestSize, grassBox, onInfoChanged }) {
+export function JobCardTab({ card, service, dayServices, loading, error, D, lawn = null, pestSize, grassBox, onInfoChanged }) {
   // By row id, so an open product shows the card's newest read.
   const [openSheet, setOpenSheet] = useState(null);
   if (loading) {
-    return <div style={{ padding: 40, textAlign: "center", color: D.muted }}>Loading job card...</div>;
+    return <div style={{ padding: 40, textAlign: "center", color: D.muted }}>Loading</div>;
   }
   if (error || !card) {
     return <div style={{ padding: 24, textAlign: "center", color: D.muted }}>Job card unavailable right now.</div>;
   }
-  const products = card.products || [];
+  const products = stopProducts(card);
   const notes = card.notes || {};
   const pending = Boolean(lawn?.pending);
   // The grass and size box says these plan blocks in plain words, so the warnings below it list only the others.
@@ -7531,8 +7529,9 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
     <div>
       {/* The customer and the home are the Brief's; only what changes the spraying is said here too (owner 2026-12-26). */}
       <JobCardLawnTreatment lawnTreatment={card.lawnTreatment} {...grassBox} serviceId={card.serviceId} request={adminFetch} D={D} />
+      <JobCardRoachKind roach={card.roach} serviceId={card.serviceId} request={adminFetch} onSaved={onInfoChanged} D={D} />
       <JobCardLawnGrass {...grassBox} lawnGrass={card.lawnGrass} request={adminFetch} D={D} />
-      <JobCardCareful notes={notes} careful={careful} D={D} />
+      <JobCardCareful notes={notes} service={service} dayServices={dayServices} D={D} />
       <JobCardWeatherSection card={card} products={products} D={D} />
       {!pending && <LawnPlanWarnings blocks={planBlocks} products={products} plan={lawn && lawn.plan} D={D} />}
       <VisitRatesContext.Provider value={card.serviceId}>
@@ -7542,16 +7541,8 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
       <LawnMixSheet card={card} colors={D} lawn={lawn}>
       <TreeShrubMixSheet card={card} colors={D} request={adminFetch} onSaved={onInfoChanged}>
       <ServiceMixSheet card={card} colors={D}>
-      {products.length > 0 && (
-        <div style={{ fontSize: 14, fontWeight: 500, color: D.muted, margin: "14px 0 6px" }}>
-          Products{card.visit?.number ? ` · visit ${card.visit.number}` : ""}{card.addons?.length ? ` · + ${card.addons.map((a) => (a.visit?.number ? `${a.name} (visit ${a.visit.number})` : a.name)).join(", ")}` : ""}
-        </div>
-      )}
-      {(card.addons || []).filter((a) => a.note).map((a) => (
-        <div key={a.name} style={{ fontSize: 13, color: D.muted, marginBottom: 6 }}>{a.name}: {a.note}</div>
-      ))}
+      <ProductsHead card={card} products={products} D={D} />
       {products.map((p) => productCard(p))}
-      <NoProductsNote card={card} products={products} D={D} />
       </ServiceMixSheet>
       </TreeShrubMixSheet>
       </LawnMixSheet>
@@ -7559,8 +7550,9 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
       </OrderProductContext.Provider>
       </OpenProductContext.Provider>
       </VisitRatesContext.Provider>
+      <div style={{ margin: "18px 0" }}><EquipmentSection gear={card.equipment} layer={OVER_VISIT} /></div>
       {lawn && !pending && <LawnNitrogen plan={lawn.plan} D={D} />}
-      {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={sheetButtons} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 20 }}>{sheetButtons}</div>}
+      {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={sheetButtons} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : <div className="u-scroll-strip" style={{ display: "flex", gap: 8, marginBottom: 20 }}>{sheetButtons}</div>}
       {opened && <StopSheet title={jobCardProductTitle(opened)} onClose={closeSheet} D={D}>{productCard(opened, ProductSheetBody)}</StopSheet>}
       <VisitSheets open={openSheet} onOpen={setOpenSheet} card={card} lawn={lawn} D={D} />
     </div>
@@ -7587,6 +7579,7 @@ function currentETMonthNumber() {
 }
 
 const NO_TICKS = [];
+const templateMonth = ({ month }) => (month && month !== "Any" ? ` · ${month}` : "");
 
 const PROTOCOL_THEME = {
   bg: "var(--surface-page, #f3f7fa)",
@@ -7614,25 +7607,27 @@ const PROTOCOL_THEME = {
 
 // `initialSection`: the tab to open on ("lawn_plan" from the Plan entry points); lawn visits only.
 // `onLawnSaved`: a grass type or lawn size was saved on the Job tab, so the schedule's bar has to be read again.
-// Brief (the customer and the home) shows on a computer, whose schedule has no Brief button of its own; a phone has it on the visit.
-function ProtocolPanelButtons({ service, onBrief, onClose, D }) {
-  const phone = useIsMobile();
-  const openBrief = () => { onClose(); onBrief(service); };
+// `dayServices` and `onOpenDetails`: from the schedule, whose visit also shows what to know about the stop around its products.
+function ProtocolPanelClose({ onClose, D }) {
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-      {onBrief && !phone && <button type="button" onClick={openBrief} style={D.action}>Brief</button>}
-      <button type="button" onClick={onClose} style={{ minHeight: 48, padding: "8px 12px", border: "none", background: "transparent", color: D.heading, fontSize: 16, fontWeight: 500, cursor: "pointer" }}>Close</button>
-    </div>
+      <button type="button" onClick={onClose} aria-label="Close" style={{ display: "grid", placeItems: "center", flexShrink: 0, width: 48, height: 48, padding: 0, border: "none", background: "transparent", color: D.heading, cursor: "pointer" }}><X size={20} aria-hidden /></button>
   );
 }
 
-export function ProtocolPanel({ service, onClose, onBrief, initialSection = null, onLawnSaved }) {
+function VisitFrame({ service, card, dayServices, onOpenDetails, onClose, children }) {
+  const access = <><OnSiteContactSection service={service} className="mb-3" /><ScheduleAccessSection service={service} variant="card" /></>;
+  if (!dayServices) return <>{access}{children}</>;
+  return <StopBrief services={membersOf(service, dayServices)} card={card} access={access} onOpenDetails={(visit) => { onClose(); onOpenDetails(visit); }}>{children}</StopBrief>;
+}
+
+export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, initialSection = null, onLawnSaved }) {
   // Reactive (rotation-safe) — the module-level snapshot never recomputes.
   const isMobile = useIsMobile(640);
   const panelRef = useModalFocus(true, onClose);
   useLockBodyScroll();
   const adminShellClass = useAdminPortalShellClass();
   const fieldClass = useFieldPortalClass();
+  const productWarnings = useProductWarnings();
   const D = PROTOCOL_THEME;
   const [lawnProtocol, setLawnProtocol] = useState(null);
   const [lawnMix, setLawnMix] = useState(null);
@@ -7640,7 +7635,6 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
   const [lawnContext, setLawnContext] = useState({ trackKey: null, lawnSqft: null });
   const [serviceProtocol, setServiceProtocol] = useState(null);
   const [matchedProtocolVisit, setMatchedProtocolVisit] = useState(null);
-  const [protocolMatchReason, setProtocolMatchReason] = useState(null);
   const [productLabels, setProductLabels] = useState([]);
   const [loading, setLoading] = useState(true);
   // Job card (GATE_JOB_CARD): { enabled:false } from the server shows the older tabs instead of the one screen.
@@ -7680,9 +7674,9 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
   const panelServiceType = service.serviceTypeRaw || service.serviceType;
   const serviceCategory = visitServiceCategory(service, panelServiceType);
   const isLawn = serviceCategory === "lawn";
-  // Fail closed: only an affirmative { enabled: true } opens the gated tab and
-  // ask bar. A failed request is shown as a notice under the header instead.
+  // Fail closed: only an affirmative { enabled: true } unlocks the card and ask bar. A failed read is a notice in the header.
   const jobCardEnabled = Boolean(jobCard?.enabled);
+  const jobCardShown = jobCardEnabled || jobCardLoading;
   // The shown card was read with other ticks, or a Refresh is out: nothing that card says about amounts, blocks or
   // mixes shows as current until the new read lands.
   const cardPending = Boolean(jobCard) && jobCardQuery !== selectedQuery;
@@ -7797,7 +7791,6 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
     setLawnContext({ trackKey: null, lawnSqft: null });
     setServiceProtocol(null);
     setMatchedProtocolVisit(null);
-    setProtocolMatchReason(null);
 
     (async () => {
       const failedSections = [];
@@ -7816,12 +7809,8 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
       const recordedLawnTypes = profileLawnTypes.some((value) => String(value || "").trim())
         ? profileLawnTypes
         : [service.lawnType, service.lawn_type];
-      // The server says when GATE_LAWN_V13 is on and this lawn records bahia in any field (any
-      // spelling): the v13 program has none, so the track is bahia and the server answers no program
-      // instead of another grass's program. Otherwise the resolution is the old one, unchanged.
-      const noBahiaProgram = profileResponse?.lawn_v13_no_program === true;
       const trackKey = isLawn && !failedSections.includes("Turf profile")
-        ? (noBahiaProgram ? "bahia" : recordedLawnTypes.map(protocolTrackForLawnType).find(Boolean))
+        ? recordedLawnTypes.map(protocolTrackForLawnType).find(Boolean)
           || (recordedLawnTypes.some((value) => String(value || '').trim()) ? null : "st_augustine")
         : null;
       const lawnSqft = isLawn
@@ -7834,7 +7823,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
       const visitMonth = protocolMonthForService(service);
       const results = await Promise.allSettled([
         isLawn && trackKey
-          ? adminFetch(`/admin/protocols/programs?track=${trackKey}`)
+          ? adminFetch(`/admin/protocols/programs?track=${trackKey}${service.id ? `&scheduledServiceId=${encodeURIComponent(service.id)}` : ""}`)
           : Promise.resolve(null),
         isLawn && trackKey && lawnSqft
           ? adminFetch(
@@ -7863,7 +7852,6 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
       setLawnContext({ trackKey, lawnSqft, turf: profileResponse });
       setServiceProtocol(sp?.program || null);
       setMatchedProtocolVisit(sp?.matchedVisit || null);
-      setProtocolMatchReason(sp?.reason || null);
       setLoading(false);
     })().catch(() => {
       if (!cancelled) {
@@ -7893,13 +7881,12 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
 
   // Only without a job card (its gate off, or its read failed): the one screen has no tabs.
   const SECTIONS = [
-    ...(isLawn ? [{ id: "lawn_plan", label: "Plan", count: null }] : []),
+    ...(isLawn ? [{ id: "lawn_plan", label: "Plan" }] : []),
     ...(isLawn
       ? [
           {
             id: "lawn_protocol",
             label: "Lawn",
-            count: lawnProtocol?.visits?.length || null,
           },
         ]
       : []),
@@ -7907,10 +7894,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
       ? [
           {
             id: "service_protocol",
-            label: " Protocol",
-            count: matchedProtocolVisit
-              ? 1
-              : serviceProtocol?.visits?.length || null,
+            label: "Protocol",
           },
         ]
       : []),
@@ -7978,46 +7962,42 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
           alignItems: "center",
         }}
       >
-        {" "}
         <div>
-          {" "}
           <h2 style={{ fontSize: 18, fontWeight: 500, color: D.heading, margin: 0 }}>
-            {jobCard?.strip?.name || "Service Protocol"}
+            {jobCard?.strip?.name || service.customerName}
           </h2>{" "}
-          {jobCard?.strip?.program && <div style={{ fontSize: 14, color: D.muted }}>Products for {jobCard.strip.program}</div>}
+          {jobCard?.strip?.program && <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>{jobCard.strip.program}</div>}
           {!jobCardEnabled && service && (
             <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>
-              {service.serviceType} — {service.customerName}
+              {service.serviceType}
             </div>
           )}
           {!jobCardEnabled && jobCardError && (
             <div style={{ fontSize: 14, color: D.red, marginTop: 2 }}>
-              Job card unavailable right now — safety facts, precautions and plan checks did not load.
+              Job card unavailable right now. Safety facts, precautions and plan checks did not load.
             </div>
           )}
         </div>{" "}
-        <ProtocolPanelButtons service={service} onBrief={onBrief} onClose={onClose} D={D} />
+        <ProtocolPanelClose onClose={onClose} D={D} />
       </div>
       {/* One scroll for the whole panel: the ask box and its answer, then the sections. The section row stays in reach. */}
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
-      {/* Ask bar — the dispatch IB context, scoped to this stop */}
-      {jobCardEnabled && (
-        <div style={{ padding: "12px 16px 0" }}>
+      {/* Ask bar — the dispatch IB context, scoped to this stop. Locked until the card it asks about is read. */}
+      {jobCardShown && <div style={{ padding: "12px 20px 0" }}><HoldUntilFresh held={!jobCardEnabled} noted>
           <IntelligenceBarShell
             key={service.id}
             context="dispatch"
             buildPageData={() => ({
-              appointment_id: service.id, visit_protocol: visitProtocolForAsk(jobCard, cardPending, pestSize.picked),
-              customer_id: service.customerId,
-              serviceType: panelServiceType,
+              appointment_id: service.id, visit_protocol: visitProtocolForAsk(jobCard, cardPending, pestSize.picked, productWarnings),
+              customer_id: service.customerId, serviceType: panelServiceType,
               date: service.scheduledDate || service.date || null,
             })}
             dictationContext={{ customerId: service.customerId }}
             placeholder="Ask about this stop"
           />
-        </div>
-      )}
-      {!jobCardEnabled && !jobCardLoading && <div
+          <DiagnoseButton card={jobCard} line={serviceCategory} D={D} />
+      </HoldUntilFresh></div>}
+      {!jobCardShown && <div
         role="group"
         aria-label="Service sections"
         style={{
@@ -8049,18 +8029,16 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                 fontWeight: active ? 600 : 500,
               }}
             >
-              {s.label.trim()}
-              {s.count !== null ? ` (${s.count})` : ""}
+              {s.label}
             </button>
           );
         })}
       </div>}
-      {/* Content */}
-      <div style={{ padding: "16px 20px" }}>
-        {loadErrors.length > 0 && !jobCardEnabled && !jobCardLoading && activeSection !== "lawn_plan" && (
+      {/* Content, led by who lets them in and the codes, as on Details (owner 2026-12-27). */}
+      <div style={{ padding: "16px 20px" }}><VisitFrame service={service} card={jobCard} dayServices={dayServices} onOpenDetails={onOpenDetails} onClose={onClose}>
+        {loadErrors.length > 0 && !jobCardShown && activeSection !== "lawn_plan" && (
           <div role="alert" style={{ border: `1px solid ${D.border}`, padding: 12, marginBottom: 16, fontSize: 14, color: D.text }}>
             <div>Could not load: {loadErrors.join(", ")}.</div>
-            <div style={{ marginTop: 4 }}>Available guidance is shown below.</div>
             <button
               type="button"
               onClick={() => { if (jobCardError) rereadCard(); setLoadAttempt((attempt) => attempt + 1); }}
@@ -8070,9 +8048,9 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
             </button>
           </div>
         )}
-        {jobCardEnabled || jobCardLoading ? (
+        {jobCardShown ? (
           <VisitStock readiness={service.readiness}><JobCardTab
-            card={jobCard} careful={visitNoteRows(service).filter((row) => row.warn)}
+            card={jobCard} service={service} dayServices={dayServices}
             loading={jobCardLoading} error={jobCardError}
             D={D} onInfoChanged={rereadCard} pestSize={pestSize}
             grassBox={{ customerId: service.customerId, turf: lawnContext.turf, onSaved: onLawnGrassSaved }}
@@ -8107,20 +8085,6 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
             {activeSection === "lawn_protocol" && isLawn && (
               <div>
                 {" "}
-                <div
-                  style={{
-                    fontSize: 14,
-                    fontWeight: 500,
-                    color: D.heading,
-                    marginBottom: 4,
-                  }}
-                >
-                  {lawnProtocol?.name || "Lawn Protocol"}
-                </div>{" "}
-                <div style={{ fontSize: 14, color: D.muted, marginBottom: 12 }}>
-                  Current month products, mix math, tank calibration, and full
-                  annual calendar
-                </div>
                 {!lawnContext.trackKey ? (
                   <div
                     style={{
@@ -8235,11 +8199,9 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                                 fontSize: 14,
                                 fontWeight: 500,
                                 color: D.teal,
-                                textTransform: "uppercase",
-                                letterSpacing: 0.6,
                               }}
                             >
-                              Visit {lawnMix.visit?.visit} — {lawnMix.month}
+                              Visit {lawnMix.visit?.visit}, {lawnMix.month}
                             </div>{" "}
                             <div
                               style={{
@@ -8273,21 +8235,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                               .map((line) => <div key={line}>{line}</div>)}{" "}
                           </div>{" "}
                         </div>
-                        {(lawnMix.warnings || []).map((w, index) => (
-                          <div
-                            key={`${w.code}-${index}`}
-                            style={{
-                              fontSize: 14,
-                              // A standing sprayer number is a note, not an alert.
-                              color: w.severity === "note" ? D.muted : D.red,
-                              marginBottom: 6,
-                            }}
-                          >
-                            {" "}
-                            <strong>{w.code.replace(/_/g, " ")}:</strong>
-                            {w.message}
-                          </div>
-                        ))}
+                        <LawnMixWarnings warnings={lawnMix.warnings || []} D={D} />
                         {(lawnMix.items || []).map((item, i) => {
                           const areaMix = item.jobMix || item.plannedMix;
                           const tankMix = item.fullTankMix || item.plannedFullTankMix;
@@ -8325,7 +8273,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                                   </div>{" "}
                                   <div
                                     style={{
-                                      fontSize: 10,
+                                      fontSize: 14,
                                       color: D.muted,
                                       lineHeight: 1.4,
                                     }}
@@ -8371,12 +8319,10 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                                 fontSize: 14,
                                 fontWeight: 500,
                                 color: D.muted,
-                                textTransform: "uppercase",
-                                letterSpacing: 0.6,
                                 marginBottom: 6,
                               }}
                             >
-                              Mixing Order
+                              Mixing order
                             </div>
                             {lawnMix.mixingOrder.map((step) => (
                               <div
@@ -8416,8 +8362,6 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                                 fontSize: 14,
                                 fontWeight: 500,
                                 color: D.muted,
-                                textTransform: "uppercase",
-                                letterSpacing: 0.6,
                                 marginBottom: 6,
                               }}
                             >
@@ -8459,7 +8403,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                             marginBottom: 8,
                           }}
                         >
-                          Annual Protocol Calendar
+                          Full year
                         </div>
                         {(lawnProtocol.visits || []).map((v) => (
                           <div
@@ -8492,7 +8436,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                                 Visit {v.visit} · {v.month}
                               </div>{" "}
                               <div style={{ fontSize: 14, color: D.muted }}>
-                                Legacy mat: ${v.material_cost || "—"}
+                                {v.material_cost ? `Materials $${v.material_cost}` : null}
                               </div>{" "}
                             </div>{" "}
                             <div
@@ -8521,7 +8465,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                             {stripLegacyBoilerplate(v.notes) && (
                               <div
                                 style={{
-                                  fontSize: 10,
+                                  fontSize: 14,
                                   color: D.muted,
                                   lineHeight: 1.4,
                                   marginTop: 6,
@@ -8552,17 +8496,11 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                       fontSize: 14,
                       fontWeight: 500,
                       color: D.heading,
-                      marginBottom: 4,
+                      marginBottom: 12,
                     }}
                   >
                     {serviceProtocol.name}
                   </div>{" "}
-                  <div
-                    style={{ fontSize: 14, color: D.muted, marginBottom: 12 }}
-                  >
-                    Best matching template first, with the full service-line
-                    protocol available below.
-                  </div>
                   {(serviceProtocol.notes || []).map((note, i) => (
                     <div
                       key={i}
@@ -8604,15 +8542,13 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                           {" "}
                           <div
                             style={{
-                              fontSize: 10,
+                              fontSize: 14,
                               fontWeight: 500,
                               color: D.teal,
-                              textTransform: "uppercase",
-                              letterSpacing: 0.6,
                               marginBottom: 3,
                             }}
                           >
-                            Matched Template
+                            This visit
                           </div>{" "}
                           <div
                             style={{
@@ -8621,47 +8557,24 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                               color: D.heading,
                             }}
                           >
-                            Template {matchedProtocolVisit.visit} ·{" "}
-                            {matchedProtocolVisit.month}
+                            Template {matchedProtocolVisit.visit}{templateMonth(matchedProtocolVisit)}
                           </div>{" "}
                           <div
                             style={{
-                              fontSize: 10,
+                              fontSize: 14,
                               color: D.muted,
                               marginTop: 2,
                             }}
                           >
-                            {matchedProtocolVisit.notes ||
-                              protocolMatchReason ||
-                              "Best match for this service"}
+                            {matchedProtocolVisit.notes}
                           </div>{" "}
                         </div>{" "}
-                        <div
-                          style={{
-                            textAlign: "right",
-                            fontSize: 10,
-                            color: D.muted,
-                            flexShrink: 0,
-                          }}
-                        >
-                          {" "}
-                          <div>
-                            Legacy Mat:{" "}
-                            {matchedProtocolVisit.material_cost || "inventory"}
-                          </div>{" "}
-                          <div>
-                            Labor:{" "}
-                            {matchedProtocolVisit.labor_cost || "standard"}
-                          </div>{" "}
                         </div>{" "}
-                      </div>{" "}
                       <div
                         style={{
                           fontSize: 14,
                           fontWeight: 500,
                           color: D.teal,
-                          textTransform: "uppercase",
-                          letterSpacing: 0.5,
                           marginBottom: 4,
                         }}
                       >
@@ -8685,13 +8598,11 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                               fontSize: 14,
                               fontWeight: 500,
                               color: D.muted,
-                              textTransform: "uppercase",
-                              letterSpacing: 0.5,
                               marginTop: 10,
                               marginBottom: 4,
                             }}
                           >
-                            Conditional / Follow-up
+                            Also
                           </div>{" "}
                           <div
                             style={{
@@ -8712,12 +8623,10 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                       fontSize: 14,
                       fontWeight: 500,
                       color: D.muted,
-                      textTransform: "uppercase",
-                      letterSpacing: 0.6,
                       margin: "12px 0 8px",
                     }}
                   >
-                    Full Program
+                    Full program
                   </div>
                   {(serviceProtocol.visits || [])
                     .filter(
@@ -8754,40 +8663,24 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                                 color: D.heading,
                               }}
                             >
-                              Template {v.visit} · {v.month}
+                              Template {v.visit}{templateMonth(v)}
                             </div>{" "}
                             <div
                               style={{
-                                fontSize: 10,
+                                fontSize: 14,
                                 color: D.muted,
                                 marginTop: 2,
                               }}
                             >
-                              {v.notes || "Standard service workflow"}
+                              {v.notes}
                             </div>{" "}
                           </div>{" "}
-                          <div
-                            style={{
-                              textAlign: "right",
-                              fontSize: 10,
-                              color: D.muted,
-                              flexShrink: 0,
-                            }}
-                          >
-                            {" "}
-                            <div>
-                              Legacy Mat: {v.material_cost || "inventory"}
-                            </div>{" "}
-                            <div>Labor: {v.labor_cost || "standard"}</div>{" "}
                           </div>{" "}
-                        </div>{" "}
                         <div
                           style={{
                             fontSize: 14,
                             fontWeight: 500,
                             color: D.teal,
-                            textTransform: "uppercase",
-                            letterSpacing: 0.5,
                             marginBottom: 4,
                           }}
                         >
@@ -8811,13 +8704,11 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                                 fontSize: 14,
                                 fontWeight: 500,
                                 color: D.muted,
-                                textTransform: "uppercase",
-                                letterSpacing: 0.5,
                                 marginTop: 10,
                                 marginBottom: 4,
                               }}
                             >
-                              Conditional / Follow-up
+                              Also
                             </div>{" "}
                             <div
                               style={{
@@ -8843,7 +8734,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
             )}
           </>
         )}
-      </div>
+      </VisitFrame></div>
       </div>{" "}
       </section>
     </div>,
@@ -8993,7 +8884,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
       } else {
         console.error(e);
         await inform(
-          `Reschedule failed: ${e.message || "the slot may have just been taken — pick another"}`,
+          `Reschedule failed: ${e.message || "the slot may have just been taken, pick another"}`,
         );
       }
     } finally {
@@ -9031,7 +8922,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     }
     const window = windowFor(manualTime);
     if (!window) {
-      await inform("That start time would run past midnight for this visit's duration — pick an earlier hour.");
+      await inform("That start time would run past midnight for this visit's duration. Pick an earlier hour.");
       return;
     }
     await submitReschedule({
@@ -9053,8 +8944,8 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
   }
 
   const REASONS = [
-    { value: "weather_rain", label: "Weather — Rain" },
-    { value: "weather_wind", label: "Weather — Wind" },
+    { value: "weather_rain", label: "Weather: Rain" },
+    { value: "weather_wind", label: "Weather: Wind" },
     { value: "customer_request", label: "Customer Request" },
     { value: "customer_noshow", label: "Customer No-Show" },
     { value: "gate_locked", label: "Gate Locked" },
@@ -9110,7 +9001,6 @@ const CP_M = {
   ink4: "var(--cp-faint, #A3A3A3)",
   success: "var(--cp-success, #16A34A)",
   warn: "var(--cp-warn, #EA580C)",
-  warnBg: "var(--cp-warn-bg, rgba(234, 88, 12, 0.08))",
   err: "var(--cp-error, #C2410C)",
   errBg: "var(--cp-error-bg, rgba(194, 65, 12, 0.06))",
   info: "var(--cp-accent, #2563EB)",
@@ -9159,7 +9049,6 @@ const CP_DESKTOP = {
   gray: "var(--cp-faint, #A3A3A3)",
   inputBorder: "var(--cp-border-strong, #E5E5E5)",
   overlayBg: "var(--cp-overlay-bg, rgba(250, 250, 250, 0.93))",
-  warnBg: "var(--cp-warn-bg, rgba(115, 115, 115, 0.08))",
   errBg: "var(--cp-error-bg, rgba(194, 65, 12, 0.07))",
   accentBg: "var(--cp-accent-bg, rgba(17, 17, 17, 0.1))",
   accentBorder: "var(--cp-accent-border, rgba(17, 17, 17, 0.27))",
@@ -9245,7 +9134,7 @@ export function typedFieldValueConflicts(schemaType, values, fields = null) {
     const offList = offListTypedAreaValues(parts, field, schemaType);
     if (offList.length) {
       conflicts.push(
-        `Legacy area${offList.length === 1 ? "" : "s"} ${offList.map((a) => `"${a}"`).join(", ")} ${offList.length === 1 ? "is" : "are"} no longer offered for this service — remove or replace with a current area`,
+        `Legacy area${offList.length === 1 ? "" : "s"} ${offList.map((a) => `"${a}"`).join(", ")} ${offList.length === 1 ? "is" : "are"} no longer offered for this service. Remove or replace with a current area`,
       );
     }
   }
@@ -9258,7 +9147,7 @@ export function typedFieldValueConflicts(schemaType, values, fields = null) {
       notice !== "Yes"
     ) {
       conflicts.push(
-        `Posted notice "${notice}" conflicts with the ${method} application — exterior/perimeter treatments require the posted notice: place it and select "Yes"`,
+        `Posted notice "${notice}" conflicts with the ${method} application. Exterior/perimeter treatments require the posted notice: place it and select "Yes"`,
       );
     }
   }
@@ -9267,7 +9156,7 @@ export function typedFieldValueConflicts(schemaType, values, fields = null) {
     String(values?.inspection_notice_affixed ?? "").trim() === "No"
   ) {
     conflicts.push(
-      'The inspection notice must be affixed before completing — affix the notice and select "Yes"',
+      'The inspection notice must be affixed before completing. Affix the notice and select "Yes"',
     );
   }
   // Initial-setup constraints on rodent trapping (shared with the tech
@@ -9413,7 +9302,7 @@ export function StandardWordingCard({ wording }) {
         gap: 8,
       }}
     >
-      <div style={{ fontSize: 11, fontWeight: 500, letterSpacing: "0.06em", textTransform: "uppercase", color: CP_M.ink4 }}>
+      <div style={{ fontSize: 14, fontWeight: 500, color: CP_M.ink4 }}>
         Report the customer will see · standard wording
       </div>
       {wording.headline && <p style={text}>{wording.headline}</p>}
@@ -9438,14 +9327,9 @@ export function TypedFindingsSection({
   insectEvidencePath: controlledInsectEvidencePath,
   onInsectEvidencePathChange,
   frozen = false,
-  // Typed voice fill (GATE_TYPED_VOICE_FILL): the words each filled field
-  // came from ({ key: { value, quotes } }) and the fields the notes left
-  // unclear (keys). Null off.
-  heard = null,
+  // Typed voice fill (GATE_TYPED_VOICE_FILL): the fields the notes left
+  // unclear (keys, null off), and whether they left the rating unclear.
   unclear = null,
-  // The technician's own rating heard from the notes ({ value, quote }) and
-  // whether the notes left it unclear (step 4). Null off.
-  heardScore = null,
   scoreUnclear = false,
   // Step 5: whether Generate fills this form from the notes (a notice
   // question then says it is always a tap), and the record fields the visit
@@ -9556,7 +9440,6 @@ export function TypedFindingsSection({
   const leftUnclear = (f) => !!unclear?.includes(f.key) && !holdsValue(f);
   const staysPrimary = (f) => !f.detail || typedFieldRequiredNow(f, values) || holdsValue(f) || leftUnclear(f);
   // The words a field was filled from, while it still holds that value.
-  const heardQuotes = (f) => (heard?.[f.key] && heard[f.key].value === values?.[f.key] ? heard[f.key].quotes : null);
   // Where the visit filled a field from (its products or its trace), while it
   // still holds that value.
   const sourceOf = (f) => (sources?.[f.key]?.value && sources[f.key].value === values?.[f.key] ? sources[f.key].source : null);
@@ -9598,8 +9481,7 @@ export function TypedFindingsSection({
         onChange={(value) => onFieldChange(field.key, value)}
         inputStyle={{ width: "100%", boxSizing: "border-box" }}
       />
-      <LaneHeardLine
-        quotes={heardQuotes(field)}
+      <LeftOpenLine
         unclear={leftUnclear(field)}
         color={mutedColor}
         ask={({ chips: "Pick what applies.", count: "Enter the number.", text: "Type it in." })[field.type] || "Pick one."}
@@ -9717,15 +9599,14 @@ export function TypedFindingsSection({
             }}
             inputStyle={{ width: "100%", boxSizing: "border-box" }}
           />
-          <div style={{ fontSize: 12, color: mutedColor, marginTop: 6 }}>
+          <div style={{ fontSize: 14, color: mutedColor, marginTop: 6 }}>
             {activityScoreTouched
               ? "Set by technician"
               : activityScore != null
-                ? `Prefills from findings: ${scoreLabels[activityScore] || activityScore} — choose to confirm or change`
+                ? `Prefills from findings: ${scoreLabels[activityScore] || activityScore}. Choose to confirm or change`
                 : "Prefills from findings until you choose"}
           </div>
-          <LaneHeardLine
-            quotes={heardScore && activityScore === heardScore.value ? [heardScore.quote] : []}
+          <LeftOpenLine
             unclear={scoreUnclear && activityScore == null}
             color={mutedColor}
           />
@@ -9822,13 +9703,7 @@ export function defaultApplicationMethod(product = {}, serviceType = "", { inter
   });
 }
 
-// Whether a product controls something a tech would list as a target.
-// Adjuvants/surfactants, soil amendments/wetting agents, and growth
-// regulators don't — their cards skip the Targets picker. Fertilizer-family
-// products DO (owner request 2026-07-23): their targets are the nutrition
-// goals of the application (green-up, iron chlorosis, potassium deficiency),
-// prefilled from the catalog like pest targets. Unknown catalog rows keep it.
-export { productTargetsNutrition, productControlsTargets };
+export { productTargetsNutrition };
 
 function requiresLinearFt(method) {
   return normalizeApplicationMethod(method) === "perimeter_spray";
@@ -10005,13 +9880,13 @@ function PesticideComplianceWarnings({ warnings, warnColor }) {
         padding: 10,
         margin: "0 0 16px",
         color,
-        fontSize: 13,
+        fontSize: 14,
         lineHeight: 1.4,
       }}
     >
       {warnings.map((warning) => <div key={warning}>{warning}</div>)}
-      <div style={{ marginTop: 4, fontSize: 12 }}>
-        Warning only — you can still complete this visit. Missing compliance details will be recorded as warnings on this visit.
+      <div style={{ marginTop: 4, fontSize: 14 }}>
+        Warning only. You can still complete this visit. Missing compliance details will be recorded as warnings on this visit.
       </div>
     </div>
   );
@@ -10286,7 +10161,8 @@ export function treeShrubCloseoutBlocksClient({
 }) {
   if (isIncompleteVisit) return [];
   const blocks = [];
-  const push = (message, field) => blocks.push({ message, field });
+  // `limit`: a product warning, not something missing or wrong on the form (ProductWarnings.jsx).
+  const push = (message, field, limit) => blocks.push({ message, field, ...(limit && { limit }) });
   const bedSqft = treeShrubNumber(closeout.bedSqft);
   const palmCount = treeShrubNumber(closeout.palmCount);
   const palmRootZoneSqft = treeShrubNumber(closeout.palmRootZoneSqft);
@@ -10325,7 +10201,7 @@ export function treeShrubCloseoutBlocksClient({
   if (snapshotYtd === null || snapshotYtd < 0 || !Number.isInteger(snapshotYtd)) {
     push("Record Snapshot applications year-to-date.", "snapshotAppliedYtd");
   } else if (snapshotYtd > 4) {
-    push("Snapshot applications YTD cannot exceed the quarterly program limit.", "snapshotAppliedYtd");
+    push("Snapshot applications YTD cannot exceed the quarterly program limit.", "snapshotAppliedYtd", true);
   }
   if (!String(closeout.fertilizerAppliedYtd || "").trim()) {
     push("Record fertilizer applied YTD or none.", "fertilizerAppliedYtd");
@@ -10344,7 +10220,7 @@ export function treeShrubCloseoutBlocksClient({
   }
   if (productFlags.hasNpFertilizer && (treeShrubDateInBlackout(service, closeout.ordinanceZone)
     || (productFlags.hasNutriRoot && treeShrubDateInBlackout(service, fertilizerContext?.ordinanceZone || "other_unknown")))) {
-    push("N/P fertilizer is blocked for this ordinance zone from June 1 through September 30.", "ordinanceZone");
+    push("N/P fertilizer is blocked for this ordinance zone from June 1 through September 30.", "ordinanceZone", true);
   }
 
   if (closeout.injectionPerformed || productFlags.hasInjectionProduct) {
@@ -10712,27 +10588,14 @@ export function TreeShrubCloseoutBlock({
             borderRadius: 10,
             padding: 10,
             color: colors.warn || colors.error,
-            fontSize: 12,
+            fontSize: 14,
             lineHeight: 1.4,
           }}
         >
           {blocks.slice(0, 4).map((block) => block.message).join(" ")}
-          {blocks.length > 4 ? ` ${blocks.length - 4} more warning(s).` : ""} Warning only — you can still complete this visit.
+          {blocks.length > 4 ? ` ${blocks.length - 4} more warning(s).` : ""} Warning only. You can still complete this visit.
         </div>
       )}
-      <div
-        style={{
-          background: colors.card,
-          border: `1px solid ${colors.border}`,
-          borderRadius: 10,
-          padding: 10,
-          color: colors.muted,
-          fontSize: 12,
-          lineHeight: 1.4,
-        }}
-      >
-        Recommended for Tree &amp; Shrub closeout: ordinance, plant inventory, pollinator status, pest/life stage, YTD Snapshot/fertilizer, product actuals, and photos. Missing items warn without blocking closeout.
-      </div>
       <select
         value={value.ordinanceZone || fertilizerContext?.ordinanceZone || "other_unknown"}
         onChange={(e) => setField("ordinanceZone", e.target.value)}
@@ -10829,14 +10692,7 @@ export function TreeShrubCloseoutBlock({
           ))}
         </select>
       </div>
-      <label style={{ display: "flex", alignItems: "center", gap: 8, color: colors.text, fontSize: 13, fontWeight: 500 }}>
-        <input
-          type="checkbox"
-          checked={!!value.iracFracLogged}
-          onChange={(e) => setField("iracFracLogged", e.target.checked)}
-        />
-        IRAC/FRAC history checked and logged
-      </label>
+      <FieldSwitchRow style={{ color: colors.text }} label="IRAC/FRAC history checked and logged" checked={value.iracFracLogged} onChange={(on) => setField("iracFracLogged", on)} />
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
         <input
           type="number"
@@ -10859,15 +10715,7 @@ export function TreeShrubCloseoutBlock({
         placeholder="Customer note"
         style={textarea}
       />
-      <label style={{ display: "flex", alignItems: "center", gap: 8, color: colors.text, fontSize: 13, fontWeight: 500 }}>
-        <input
-          type="checkbox"
-          checked={!!value.injectionPerformed || productFlags.hasInjectionProduct}
-          onChange={(e) => setField("injectionPerformed", e.target.checked)}
-          disabled={productFlags.hasInjectionProduct}
-        />
-        Injection add-on performed
-      </label>
+      <FieldSwitchRow style={{ color: colors.text }} label="Injection add-on performed" checked={!!value.injectionPerformed || productFlags.hasInjectionProduct} disabled={productFlags.hasInjectionProduct} onChange={(on) => setField("injectionPerformed", on)} />
       {injectionVisible && (
         <TreeShrubInjectionRecord
           value={value}
@@ -10920,21 +10768,21 @@ function smsRecapPreview(value) {
 // derives the friendly customer caption (recap-media.js ROLE_MAP). Mirrors the
 // tech-capture-preview, but here the native camera records and uploads for real.
 const RECAP_CHIPS_TOP = [
-  { role: "perimeter", label: "Spray — perimeter" },
-  { role: "eaves", label: "Spray — eaves/soffits" },
-  { role: "entry", label: "Spray — entry points" },
-  { role: "deweb", label: "De-web — eaves/corners" },
-  { role: "sweep", label: "Sweep — lanai/pool cage" },
+  { role: "perimeter", label: "Spray: perimeter" },
+  { role: "eaves", label: "Spray: eaves/soffits" },
+  { role: "entry", label: "Spray: entry points" },
+  { role: "deweb", label: "De-web: eaves/corners" },
+  { role: "sweep", label: "Sweep: lanai/pool cage" },
   { role: "bait", label: "Bait placement" },
   { role: "granule", label: "Granule spread" },
   { role: "pest", label: "Live pest (found)" },
 ];
 const RECAP_CHIPS_MORE = [
-  { role: "inside", label: "Spray — inside" },
-  { role: "foundation", label: "Spray — foundation/weep holes" },
-  { role: "garage", label: "Spray — garage" },
-  { role: "shrubs", label: "Spray — shrubs/beds" },
-  { role: "dust", label: "Dust — crack & crevice" },
+  { role: "inside", label: "Spray: inside" },
+  { role: "foundation", label: "Spray: foundation/weep holes" },
+  { role: "garage", label: "Spray: garage" },
+  { role: "shrubs", label: "Spray: shrubs/beds" },
+  { role: "dust", label: "Dust: crack & crevice" },
   { role: "wasp", label: "Wasp nest removal" },
   { role: "acpad", label: "Treat AC pad" },
   { role: "before", label: "Before" },
@@ -11091,18 +10939,14 @@ export function ZoneMarkingStep({
   return (
     <div style={{ marginTop: 12, border: `1px solid ${hairline}`, borderRadius: 12, background: cardBg, padding: 12 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
-        <div style={{ fontSize: 13, fontWeight: 500, color: ink }}>Mark treated areas on the map</div>
-        <div style={{ fontSize: 11, color: markedCount === areas.length ? "#10b981" : mutedInk, fontWeight: 500 }}>
+        <div style={{ fontSize: 14, fontWeight: 500, color: ink }}>Mark treated areas on the map</div>
+        <div style={{ fontSize: 14, color: markedCount === areas.length ? "#10b981" : mutedInk, fontWeight: 500 }}>
           {markedCount} of {areas.length} marked
         </div>
       </div>
-      <div style={{ fontSize: 11, color: mutedInk, margin: "2px 0 8px" }}>
-        Pick an area, then tap the photo to drop a circle (or switch to box and drag).
-        Mark every area to unlock the satellite map on the customer report.
-      </div>
       {markedCount > 0 && markedCount < areas.length ? (
-        <div style={{ fontSize: 11, color: "#f59e0b", fontWeight: 500, margin: "0 0 8px" }}>
-          Marks only save when every area is marked — finish the remaining {areas.length - markedCount} or they will be discarded.
+        <div style={{ fontSize: 14, color: "#f59e0b", fontWeight: 500, margin: "0 0 8px" }}>
+          Marks only save when every area is marked. Finish the remaining {areas.length - markedCount} or they will be discarded.
         </div>
       ) : null}
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
@@ -11117,7 +10961,7 @@ export function ZoneMarkingStep({
               style={{
                 padding: "5px 12px",
                 borderRadius: 999,
-                fontSize: 12,
+                fontSize: 14,
                 fontWeight: 500,
                 cursor: "pointer",
                 background: isActive ? accent : "transparent",
@@ -11160,23 +11004,23 @@ export function ZoneMarkingStep({
           ) : null}
         </svg>
         {map.image.attributionText ? (
-          <div style={{ position: "absolute", right: 6, bottom: 4, fontSize: 10, color: "#fff", textShadow: "0 1px 2px rgba(0,0,0,0.9)", pointerEvents: "none" }}>
+          <div style={{ position: "absolute", right: 6, bottom: 4, fontSize: 14, color: "#fff", textShadow: "0 1px 2px rgba(0,0,0,0.9)", pointerEvents: "none" }}>
             {map.image.attributionText}
           </div>
         ) : null}
       </div>
       <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
-        <button type="button" onClick={() => setTool("circle")} style={{ padding: "4px 12px", borderRadius: 8, fontSize: 12, fontWeight: 500, cursor: "pointer", background: tool === "circle" ? accent : "transparent", color: tool === "circle" ? "#fff" : ink, border: `1px solid ${tool === "circle" ? accent : hairline}` }}>Circle</button>
-        <button type="button" onClick={() => setTool("rect")} style={{ padding: "4px 12px", borderRadius: 8, fontSize: 12, fontWeight: 500, cursor: "pointer", background: tool === "rect" ? accent : "transparent", color: tool === "rect" ? "#fff" : ink, border: `1px solid ${tool === "rect" ? accent : hairline}` }}>Box</button>
+        <button type="button" onClick={() => setTool("circle")} style={{ padding: "4px 12px", borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: "pointer", background: tool === "circle" ? accent : "transparent", color: tool === "circle" ? "#fff" : ink, border: `1px solid ${tool === "circle" ? accent : hairline}` }}>Circle</button>
+        <button type="button" onClick={() => setTool("rect")} style={{ padding: "4px 12px", borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: "pointer", background: tool === "rect" ? accent : "transparent", color: tool === "rect" ? "#fff" : ink, border: `1px solid ${tool === "rect" ? accent : hairline}` }}>Box</button>
         {activeMark && activeMark.type === "circle" ? (
           <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
             <button type="button" disabled={disabled} onClick={() => resizeActiveCircle(-0.015)} style={{ width: 28, height: 28, borderRadius: 8, border: `1px solid ${hairline}`, background: "transparent", color: ink, fontSize: 15, cursor: disabled ? "default" : "pointer", opacity: disabled ? 0.5 : 1 }}>-</button>
             <button type="button" disabled={disabled} onClick={() => resizeActiveCircle(0.015)} style={{ width: 28, height: 28, borderRadius: 8, border: `1px solid ${hairline}`, background: "transparent", color: ink, fontSize: 15, cursor: disabled ? "default" : "pointer", opacity: disabled ? 0.5 : 1 }}>+</button>
-            <span style={{ fontSize: 11, color: mutedInk }}>size</span>
+            <span style={{ fontSize: 14, color: mutedInk }}>size</span>
           </span>
         ) : null}
         {activeMark ? (
-          <button type="button" disabled={disabled} onClick={() => { if (!disabled) onClearMark(activeLabel); }} style={{ padding: "4px 12px", borderRadius: 8, fontSize: 12, fontWeight: 500, cursor: disabled ? "default" : "pointer", background: "transparent", color: dark ? "#f87171" : "#b91c1c", border: `1px solid ${dark ? "#7f1d1d" : "#fecaca"}`, opacity: disabled ? 0.5 : 1 }}>Remove</button>
+          <button type="button" disabled={disabled} onClick={() => { if (!disabled) onClearMark(activeLabel); }} style={{ padding: "4px 12px", borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: disabled ? "default" : "pointer", background: "transparent", color: dark ? "#f87171" : "#b91c1c", border: `1px solid ${dark ? "#7f1d1d" : "#fecaca"}`, opacity: disabled ? 0.5 : 1 }}>Remove</button>
         ) : null}
       </div>
     </div>
@@ -11215,7 +11059,8 @@ export function StationMarkingStep({
   // counts can never claim a pin the registry will refuse
   maxStations = 80,
   program = "termite", // 'termite' | 'rodent' | 'trapping' — labels only, mechanics shared
-  disabled = false,
+  hint, // the resting instruction, in place of the default
+  disabled,
   dark = false,
   // A declared trap SETUP cannot carry serviced pins (the server rejects
   // the completion) — hide the chip so the conflict can't be created by
@@ -11420,7 +11265,7 @@ export function StationMarkingStep({
   };
 
   const chipStyle = (active, color) => ({
-    padding: "4px 12px", borderRadius: 999, fontSize: 12, fontWeight: 500,
+    padding: "4px 12px", borderRadius: 999, fontSize: 14, fontWeight: 500,
     cursor: disabled ? "default" : "pointer",
     background: active ? color : "transparent",
     color: active ? "#fff" : ink,
@@ -11451,31 +11296,30 @@ export function StationMarkingStep({
   return (
     <div style={{ marginTop: 12, border: `1px solid ${hairline}`, borderRadius: 12, background: cardBg, padding: 12 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
-        <div style={{ fontSize: 13, fontWeight: 500, color: ink }}>{programUi.title}</div>
-        <div style={{ fontSize: 11, color: showStatuses && activityCount ? "#ef4444" : mutedInk, fontWeight: 500 }}>
+        <div style={{ fontSize: 14, fontWeight: 500, color: ink }}>{programUi.title}</div>
+        <div style={{ fontSize: 14, color: showStatuses && activityCount ? "#ef4444" : mutedInk, fontWeight: 500 }}>
           {pinned.length} pinned{showStatuses && activityCount ? ` · ${activityCount} ${programUi.activityCounter}` : ""}
         </div>
       </div>
-      <div style={{ fontSize: 11, color: mutedInk, margin: "2px 0 8px" }}>
+      <div style={{ fontSize: 14, color: mutedInk, margin: "2px 0 8px" }}>
         {addMode
           ? "Tap open ground to add pins, or drag any pin to fine-tune its spot."
           : armedMoveKey
             ? `Tap the photo to place ${programUi.noun} ${stations.find((s) => s.key === armedMoveKey)?.number ?? ""}.`
-            : showStatuses
+            : hint ?? (showStatuses
               ? `${programUi.hint} Drag any pin to move it.`
-              : "Drag any pin to move it, tap a pin to nudge or retire, or add more."}
+              : "Drag any pin to move it, tap a pin to nudge or retire, or add more.")}
       </div>
       {moveHint && (
-        <div role="status" style={{ fontSize: 12, color: dark ? "#fca5a5" : "#b91c1c", margin: "0 0 6px" }}>
+        <div role="status" style={{ fontSize: 14, color: dark ? "#fca5a5" : "#b91c1c", margin: "0 0 6px" }}>
           {moveHint}
         </div>
       )}
       {stale.length > 0 && !addMode && !armedMoveKey && (
-        <div style={{ fontSize: 11, color: "#f59e0b", fontWeight: 500, margin: "0 0 8px", display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-          <span>
-            The satellite image changed — re-pin {programUi.noun}{stale.length === 1 ? "" : "s"}{" "}
-            {stale.map((station) => station.number).join(", ")}:
-          </span>
+        <div style={{ fontSize: 14, color: "#f59e0b", fontWeight: 500, margin: "0 0 8px", display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          {/* One with no id is new and was never on a map. */}
+          {stale.some((station) => station.id) && (
+            <span>The satellite image changed. Re-pin {stale.map((station) => `#${station.number}`).join(", ")}:</span>)}
           {stale.map((station) => (
             <button
               key={station.key}
@@ -11515,12 +11359,12 @@ export function StationMarkingStep({
         </svg>
         <StationZoomStack zoomLevel={zoomLevel} canPan={canPan} disabled={disabled} onZoom={changeZoom} onReset={resetZoom} />
         {canPan ? (
-          <div style={{ position: "absolute", bottom: 4, left: 6, padding: "3px 8px", borderRadius: 999, background: "rgba(15,25,35,0.72)", color: "#fff", fontSize: 11, fontWeight: 500, pointerEvents: "none" }}>
+          <div style={{ position: "absolute", bottom: 4, left: 6, padding: "3px 8px", borderRadius: 999, background: "rgba(15,25,35,0.72)", color: "#fff", fontSize: 14, fontWeight: 500, pointerEvents: "none" }}>
             {Math.round(10 / viewScale) / 10}× · drag to pan
           </div>
         ) : null}
         {map.image.attributionText ? (
-          <div style={{ position: "absolute", right: 6, bottom: 4, fontSize: 10, color: "#fff", textShadow: "0 1px 2px rgba(0,0,0,0.9)", pointerEvents: "none" }}>
+          <div style={{ position: "absolute", right: 6, bottom: 4, fontSize: 14, color: "#fff", textShadow: "0 1px 2px rgba(0,0,0,0.9)", pointerEvents: "none" }}>
             {map.image.attributionText}
           </div>
         ) : null}
@@ -11573,7 +11417,7 @@ export function StationMarkingStep({
               || !disallowServiced
               || stations.some((station) => statusOf(station.key) === "serviced"))
             .map(([status, meta]) => (
-              <span key={status} style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, color: mutedInk }}>
+              <span key={status} style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 14, color: mutedInk }}>
                 <span style={{ width: 8, height: 8, borderRadius: "50%", background: meta.color }} />
                 <LegendMark program={program} status={status} />
                 {stationStatusLabel(status, program)}
@@ -11632,7 +11476,7 @@ function RecapCapture({ serviceId, onChange }) {
     } catch (e) {
       // Surface the server reason (e.g. unsupported iPhone HEVC/MOV or HEIC) instead of
       // silently dropping the clip; closeout stays unblocked either way.
-      setErr(e?.message || "Couldn’t add that clip — use an MP4 video or JPEG photo.");
+      setErr(e?.message || "Couldn’t add that clip. Use an MP4 video or JPEG photo.");
     } finally { uploadEnded(); setUploading((n) => Math.max(0, n - 1)); }
   };
 
@@ -11649,7 +11493,6 @@ function RecapCapture({ serviceId, onChange }) {
         <span style={{ display: "flex", alignItems: "center", gap: 8 }}><span style={{ width: 8, height: 8, borderRadius: "50%", background: CP_M.info }} /> Recap clips</span>
         <span style={{ fontSize: 14, color: CP_M.ink3 }}>{items.length ? `${items.length} captured` : "optional"}</span>
       </div>
-      <div style={{ fontSize: 14, color: CP_M.ink3, margin: "6px 0 10px", lineHeight: 1.45 }}>Grab a few 5-sec clips of the work — they play in the customer’s recap. Skip it and the recap still generates.</div>
 
       <input ref={fileRef} type="file" accept="video/*,image/*" capture="environment" onChange={onPick} style={{ display: "none" }} />
 
@@ -11867,7 +11710,7 @@ export function PestRecapCard({ serviceId }) {
               </div>
             ) : (
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                <span style={{ flex: 1, fontSize: 14, color: CP_M.warn, fontWeight: 500, minWidth: 130 }}>Approved — the text didn’t send</span>
+                <span style={{ flex: 1, fontSize: 14, color: CP_M.warn, fontWeight: 500, minWidth: 130 }}>Approved. The text didn’t send</span>
                 <button style={btn(CP_M.actionBg, CP_M.actionFg)} disabled={busy} onClick={() => act("approve")}>Retry</button>
                 <button style={btn("transparent", CP_M.ink3)} disabled={busy} onClick={regenerate}>Regenerate</button>
               </div>
@@ -11926,7 +11769,7 @@ function DesktopCompletionHeading({ service, admin, onPrepared, onClose }) {
   const D = CP_DESKTOP;
   const customerId = service.customerId || service.customer_id;
   const nameStyle = { fontSize: 14, color: D.text, fontWeight: 500 };
-  const secondary = { fontSize: 12, color: D.muted, marginTop: 2 };
+  const secondary = { fontSize: 14, color: D.muted, marginTop: 2 };
   return (
     <>
       <div style={{ display: "grid", gridTemplateColumns: "44px minmax(0, 1fr) 44px", alignItems: "center", gap: 8, marginBottom: admin ? 0 : 8 }}>
@@ -11956,14 +11799,20 @@ function DesktopCompletionHeading({ service, admin, onPrepared, onClose }) {
   );
 }
 
-// What the finished screen says went out. "waiting_linked_jobs": the text goes with the customer's last linked job of the day.
+// What the finished screen says went out. "waiting_linked_jobs": the text goes with the customer's last linked job of the day;
+// "waiting_stop_jobs": with the last job at the stop.
 function completionOutcomeLine({ typedDeliveryMode, completionSmsStatus: sms, completionSmsError } = {}, textAsked) {
   if (typedDeliveryMode === "disabled") return "Completion recorded";
   if (typedDeliveryMode === "internal_only") return "Report stored internally";
-  if (!textAsked || sms === "waiting_linked_jobs") return "Report saved";
+  if (!textAsked || ["waiting_linked_jobs", "waiting_stop_jobs"].includes(sms)) return "Report saved";
   if (sms === "blocked" || sms === "failed") return `Report saved. SMS ${sms}${completionSmsError ? `: ${completionSmsError}` : ""}`;
   return "SMS + Report sent";
 }
+
+// A full form under the customer's record or Details: out of sight, with everything typed in it kept.
+const waitingBehind = (suspended) => (suspended
+  ? { style: { display: "none" }, inert: "" }
+  : { style: { display: "contents" } });
 
 export function CompletionPanel({
   service,
@@ -11973,7 +11822,7 @@ export function CompletionPanel({
   // The stop sheet prepares every canonical form before one visit submit.
   onPrepared,
   preparedDraft,
-  onViewDetails,
+  onViewDetails, suspended,
   // Typed specialty completion (PR 4): parent-owned success-screen
   // follow-up CTA (the button only renders when provided).
   onScheduleFollowup,
@@ -12095,7 +11944,7 @@ export function CompletionPanel({
     return () => { live = false; };
   }, [serverBilledTo, effectivePayerId]);
   const payerBanner = payerBillTo
-    ? `Billed to ${payerBillTo.name} — don't collect payment on site. The invoice goes to the payer, and the customer's completion text gets no pay link.`
+    ? `Billed to ${payerBillTo.name}. Don't collect payment on site. The invoice goes to the payer, and the customer's completion text gets no pay link.`
     : null;
   // Measured lawn sqft from the turf profile: seeds the Sq ft field (and the
   // derived Total) when a broadcast/granular lawn product is added. No
@@ -12207,8 +12056,7 @@ export function CompletionPanel({
   const { pesticideProductPresent } = typedPesticideComplianceScope;
   const [productSearch, setProductSearch] = useState("");
   const [sendSms, setSendSms] = useState(true);
-  const [includePayLink, setIncludePayLink] = useState(true);
-  const [skipCardCharge, setSkipCardCharge] = useState(null);
+  const [skipCardCharge, setSkipCardCharge] = useState(false);
   // Re-entry countdown steppers (owner rule 2026-08-11): tech-adjustable at
   // completion. Seeds come from the tech-accessible /reentry-defaults
   // endpoint (what a hands-off completion would persist for this service
@@ -12226,10 +12074,8 @@ export function CompletionPanel({
   const reentrySeedsRef = useRef(null);
   // Dirty per side = the tech moved the stepper off its seed (or a restored
   // draft carries a moved value). Only dirty sides post — see the body build.
-  const reentryExtDirty =
-    reentryExtMinutes != null && reentryExtMinutes !== (reentrySeeds?.exteriorMinutes ?? null);
-  const reentryIntDirty =
-    reentryIntMinutes != null && reentryIntMinutes !== (reentrySeeds?.interiorMinutes ?? null);
+  const reentryExtDirty = reentryMoved(reentryExtMinutes, reentrySeeds?.exteriorMinutes);
+  const reentryIntDirty = reentryMoved(reentryIntMinutes, reentrySeeds?.interiorMinutes);
   const stepReentryMinutes = (setter) => (delta) =>
     setter((cur) => Math.min(1440, Math.max(0, (cur ?? 0) + delta)));
   const stepReentryExt = stepReentryMinutes(setReentryExtMinutes);
@@ -12287,14 +12133,9 @@ export function CompletionPanel({
   const backfillScheduledDate = String(
     service.scheduledDate || service.scheduled_date || service.date || "",
   ).split("T")[0];
-  const backfillDaysPast = /^\d{4}-\d{2}-\d{2}$/.test(backfillScheduledDate)
-    ? Math.round(
-        (Date.parse(etDateString()) - Date.parse(backfillScheduledDate)) /
-          86400000,
-      )
-    : 0;
+  const backfillDaysPast = visitDaysPast(backfillScheduledDate);
   const backfillEligible = panelIsAdmin && backfillDaysPast >= 1;
-  const backfillCloseoutDefault = panelIsAdmin && backfillDaysPast >= 7;
+  const backfillCloseoutDefault = panelIsAdmin && backfillDaysPast >= BACKFILL_DEFAULT_DAYS;
   const [backfillCloseout, setBackfillCloseout] = useState(
     backfillCloseoutDefault,
   );
@@ -12338,7 +12179,7 @@ export function CompletionPanel({
   const [success, setSuccess] = useState(false);
   // Keep nested trace/capture state mounted if the viewport rotates mid-form.
   const [isMobile] = useState(() => window.innerWidth < 640);
-  const panelRef = useModalFocus(true, () => onClose(success));
+  const panelRef = useModalFocus(!suspended, () => onClose(success));
   const successRef = useModalFocus(success, () => onClose(true));
   useLockBodyScroll();
   const [submitError, setSubmitError] = useState("");
@@ -13020,9 +12861,8 @@ export function CompletionPanel({
       cancelled = true;
     };
   }, [service && service.id]);
-  const [nextVisit, setNextVisit] = useState(null);
-  const [nextVisitNote, setNextVisitNote] = useState("");
-  const [showNextVisitNote, setShowNextVisitNote] = useState(false);
+  // What the visit used that is not a product on its report (components/tech/FullFormStock.jsx).
+  const [stockUsed, setStockUsed] = useState(NO_STOCK_USED);
   const [treatmentPlanBlocks, setTreatmentPlanBlocks] = useState([]);
   // Calibration state of the plan's auto-selected rig — advisory-only since
   // the closeout no longer has an equipment step (missing/expired/unverified
@@ -13119,11 +12959,11 @@ export function CompletionPanel({
     observations: selectedObservationLabels,
     recommendations: selectedRecommendationLabels,
   });
-  // Lane voice fill (GATE_LANE_VOICE_FILL): what the last Generate filled
-  // from the notes (each field's words) and the groups it left for a person.
-  const [laneHeard, setLaneHeard] = useState(null);
-  // Typed voice fill: { values: { key: { value, quotes } }, unclear: [keys] }.
-  const [typedHeard, setTypedHeard] = useState(null);
+  // Lane voice fill (GATE_LANE_VOICE_FILL): the groups
+  // the last Generate left for a person.
+  const [laneOpen, setLaneOpen] = useState(null);
+  // Typed voice fill: { unclear: [keys], scoreUnclear }.
+  const [typedOpen, setTypedOpen] = useState(null);
   // The fill's picks land on the next render; Generate then writes the
   // report from them.
   const [generateQueued, setGenerateQueued] = useState(0);
@@ -13317,7 +13157,7 @@ export function CompletionPanel({
     || service.completionProfile?.serviceKey === "rodent_inspection"
     || service.completionProfile?.serviceKey === "termite_inspection")
     && service.inspectionCreditAvailable === true;
-  const isBedBugVisit = service.completionProfile?.serviceKey === "bed_bug_treatment"
+  const isBedBugVisit = ["bed_bug_treatment", "bed_bug_heat_treatment"].includes(service.completionProfile?.serviceKey)
     || /\bbed\s*bugs?\b/.test(String(service.serviceType || "").toLowerCase());
   // Rodent trapping skips the spray tracer for the same reason bed bug does:
   // nothing is sprayed on a trapping stop, so "Trace where we sprayed" has
@@ -13380,10 +13220,6 @@ export function CompletionPanel({
     bedCoverageSeenRef.current = String(propertyTreatedArea);
     setFindingsValues(current => ({ ...current, bed_sqft_serviced: String(propertyTreatedArea) }));
   }, [currentPropertyAreas, isTypedFindings, propertyAreaLine, propertyTreatedArea, propertyVisitOverride, findingsValues.bed_sqft_serviced, service.id]);
-  // Tree & shrub / palm visits swap the Targets picker suggestions to the
-  // ornamental pest list (see targetPickerConfig).
-  const isTreeShrub =
-    !isTypedFindings && ["tree_shrub", "palm"].includes(serviceLineForCloseout);
   // Under a backdated quiet closeout the server never enqueues the recap
   // render and recap delivery refuses the send — so hide the capture/approve
   // cards and let the success overlay auto-close instead of holding it open
@@ -13424,6 +13260,7 @@ export function CompletionPanel({
     products: selectedProducts.map((p) => sprayProductFromSelection(p, products)),
     actionScopes: activeSelectedLabels(selectedProtocolActionLabels).map((label) => actionScopeByLabel[label]),
   });
+  const reentryProducts = reentryProductsOf(selectedProducts.map((p) => ({ productId: p.productId, method: p.applicationMethod })));
   // Re-entry stepper seeds (owner rule 2026-08-11): what a hands-off
   // completion would persist for this visit. Re-fetched whenever spray
   // evidence appears/disappears so a bait/inspection identity that gains a
@@ -13433,12 +13270,13 @@ export function CompletionPanel({
   useEffect(() => {
     let live = true;
     if (!service?.id) return undefined;
-    adminFetch(`/admin/dispatch/${service.id}/reentry-defaults?applicationsRecorded=${sprayEvidenceInForm ? 1 : 0}`)
+    adminFetch(`/admin/dispatch/${service.id}/reentry-defaults?applicationsRecorded=${sprayEvidenceInForm ? 1 : 0}&products=${encodeURIComponent(reentryProducts)}`)
       .then((d) => {
         if (!live) return;
         const ext = Number(d?.exteriorMinutes);
         const int_ = Number(d?.interiorMinutes);
         const seeds = {
+          ...d,
           exteriorMinutes: Number.isFinite(ext) && ext > 0 ? Math.round(ext) : 0,
           interiorMinutes: Number.isFinite(int_) && int_ > 0 ? Math.round(int_) : 0,
         };
@@ -13469,7 +13307,7 @@ export function CompletionPanel({
         setReentryIntMinutes(null);
       });
     return () => { live = false; };
-  }, [service?.id, sprayEvidenceInForm]);
+  }, [service?.id, sprayEvidenceInForm, reentryProducts]);
   const typedTreatmentArea = typedTreatmentAreaField(typedFindingsSchema);
   const typedFindingsOwnAreas = Boolean(typedTreatmentArea);
   // Memoized on its scalar inputs: this array is an effect dependency (the
@@ -13520,10 +13358,6 @@ export function CompletionPanel({
     // records spray evidence gets the picker back (typedFormTakesPlaces,
     // shared with the tech sheet).
     || !typedFormTakesPlaces(service.completionProfile?.findingsType, { sprayed: sprayEvidenceInForm });
-  // The visit-level field is also gone on a regular pest visit, but its areas
-  // live on the product rows there, so this never clears them (unlike
-  // areasTreatedHidden above).
-  const areasTreatedFieldHidden = areasTreatedHidden || isRegularPestVisit;
 
   // Auto-run the AI photo review once enough closeout photos are captured. The
   // photo read lives server-side (no persistence); the result rides the
@@ -13673,7 +13507,7 @@ export function CompletionPanel({
       return;
     }
     pestDefaultMixSeededRef.current = true;
-    const rows = applyTaurusYearlyLimit(pestDefaultMixSelections(products, shownTanks(service.id, protocolCompletionDefaults?.pestBand)), taurusYearly)
+    const rows = applyTaurusYearlyLimit(pestDefaultMixSelections(products, shownTanks(service.id, protocolCompletionDefaults)), taurusYearly)
       .filter(({ product }) => !protocolCompletionDefaultsRemovedIds.includes(String(product.id)))
       .map(({ product, totalAmount }) => ({
       // A regular pest visit's seeded rows start on their area (owner
@@ -14045,12 +13879,15 @@ export function CompletionPanel({
   // toggle is hidden and the preview drops the marker. Keyed on the
   // CONFIRMED-active payer (payerBanner), matching server resolution — an
   // inactive/stale link resolves self-pay and keeps the normal pay-link UI.
-  const skipCard = derivePanelSkipCardState({ service, skipCardCharge, setSkipCardCharge, isAdmin: panelIsAdmin, payerBanner, backfillQuietCloseout, oneTimeRecapOnly, visitOutcome, includePayLink });
-  const willSendPayLink = willInvoice && skipCard.effectiveIncludePayLink && !payerBanner;
+  const skipCard = derivePanelSkipCardState({ service, skipCardCharge, setSkipCardCharge, payerBanner, backfillQuietCloseout, oneTimeRecapOnly, visitOutcome });
+  const willSendPayLink = willInvoice && skipCard.includePayLink && !payerBanner;
   const completionSmsTemplateName = willSendPayLink
     ? "Service Complete + Invoice"
     : "Service Complete";
   const isIncompleteVisit = visitOutcome === "incomplete";
+  // No second Recommendations box on trapping (owner 2026-12-29): the one under the notes is it. Text a draft holds in this one still shows.
+  const typedRecommendationsChange = typedFindingsSchema?.type === "rodent_trapping" && !typedRecommendations ? null : handleTypedRecommendationsChange;
+  const stockLines = stockLinesOf({ defaults: protocolCompletionDefaults, visitOutcome, schema: typedFindingsSchema, values: findingsValues, companions: companionSchemas, companionState });
   // Backfill rides the suppression chain (reason "backfill"): willReview goes
   // false while the backdate checkbox is active, so the review checkbox shows
   // "Review request suppressed", the timing selector hides, and the
@@ -14093,7 +13930,6 @@ export function CompletionPanel({
     reviewCustomAt,
     preview: reviewSendPreview,
     reviewAwaitsPayment,
-    customerPhone: service?.customerPhone,
   });
   const smsPreview = [
     smsRecapPreview(customerRecap),
@@ -14187,6 +14023,7 @@ export function CompletionPanel({
     if (reviewFirstAsk && !requestReview && !reviewOptOutReason && !lateCloseSuppressedByFailure) setRequestReview(true);
   }, [reviewFirstAsk, requestReview, reviewOptOutReason, lateCloseSuppressedByFailure]);
   const reviewBoxText = reviewBoxLabel({ reviewSuppressionReason, oneTimeRecapOnly, firstAsk: reviewFirstAsk, reviewedOn: reviewAlreadyReviewed?.reviewedOn, lateCloseAskKept: backfillQuietCloseout && reviewLateCloseAskKept, willReview });
+  const completionSmsLabel = isIncompleteVisit ? "Completion SMS suppressed" : oneTimeRecapOnly ? "Completion SMS included" : "Send completion SMS to customer";
   const handleReviewToggle = async (checked) => {
     let reason = null;
     if (!checked && reviewFirstAsk) {
@@ -14346,7 +14183,7 @@ export function CompletionPanel({
     })),
     ...conditionalProtocolSelectedProducts.map((product) => ({
       code: "conditional_protocol_product_review",
-      message: `${product.name || "Selected product"} is conditional on the WaveGuard protocol card and was not in the generated mix — double-check the fit before applying.`,
+      message: `${product.name || "Selected product"} is conditional on the WaveGuard protocol card and was not in the generated mix. Double-check the fit before applying.`,
     })),
     ...highRateSelectedProducts.map((product) => {
       // Per-basis rates carry their basis in the unit itself — appending
@@ -14360,7 +14197,7 @@ export function CompletionPanel({
     }),
     ...labelUnitReviewProducts.map((product) => ({
       code: "label_rate_unit_review",
-      message: `${product.name || "Selected product"} rate unit ${product.rateUnit || "unknown"} does not match label unit ${product.catalogRateUnit || "unknown"} — double-check the rate math before applying.`,
+      message: `${product.name || "Selected product"} rate unit ${product.rateUnit || "unknown"} does not match label unit ${product.catalogRateUnit || "unknown"}. Double-check the rate math before applying.`,
     })),
   ];
   const managerApprovalRequired =
@@ -14419,7 +14256,7 @@ export function CompletionPanel({
             ];
             if (names.length) {
               lines.push(
-                `${window.jurisdictionName || "The local ordinance"} restricts ${nutrient} during this visit window — ${names.join(", ")} contains ${nutrient}; completion records this.`,
+                `${window.jurisdictionName || "The local ordinance"} restricts ${nutrient} during this visit window. ${names.join(", ")} contains ${nutrient}; completion records this.`,
               );
             }
           }
@@ -14430,7 +14267,8 @@ export function CompletionPanel({
   // office/N-budget/manager approval ceremonies are gone — each condition is
   // one quiet line the tech can read and move past. The server records the
   // same conditions on the completion for the audit trail.
-  const closeoutAdvisories = [
+  const warned = useWarned(), productWarnings = useProductWarnings(), quietLimit = useQuiet(unreadOnly);
+  const closeoutAdvisories = [...warned([
     ...(blackoutApprovalRequired ? [blackoutHelpText] : []),
     ...offPlanNpAdvisories,
     ...(nLimitApprovalRequired
@@ -14445,7 +14283,7 @@ export function CompletionPanel({
     // shows both); only the label-ceiling rows step aside for the approval text, which already lists them.
     ...(!isIncompleteVisit
       ? treeShrubRateAdvisories({ selectedProducts, highRateSelectedProducts, primaryIsTreeShrub: serviceLineForCloseout === "tree_shrub" && !managerApprovalRequired, treeShrubWork: hasTreeShrubWork })
-      : []),
+      : [])]),
     ...(calibrationRequired && !isIncompleteVisit
       ? treatmentPlanCalibrationBlocks
           .map((block) => block?.message)
@@ -14455,7 +14293,7 @@ export function CompletionPanel({
     // computed — say so instead of rendering an empty (falsely clean) list.
     ...(calibrationRequired && !isIncompleteVisit && treatmentPlanError
       ? [
-          `WaveGuard plan unavailable (${treatmentPlanError}) — blackout/N-budget/protocol advisories can't be shown for this visit.`,
+          `WaveGuard plan unavailable (${treatmentPlanError}). Blackout/N-budget/protocol advisories can't be shown for this visit.`,
         ]
       : []),
   ];
@@ -14495,7 +14333,7 @@ export function CompletionPanel({
         customerRecap,
         notes,
         isIncompleteVisit,
-      })
+      }).filter((block) => productWarnings || !block.limit)
     : [];
   const typedPesticideComplianceWarnings = completionPesticideComplianceWarnings({
     isTypedFindings,
@@ -14585,17 +14423,6 @@ export function CompletionPanel({
       document.documentElement.style.overflow = prevHtml;
     };
   }, []);
-
-  useEffect(() => {
-    if (!service.customerId) return undefined;
-    let cancelled = false;
-    adminFetch(`/admin/schedule/next-visit?customerId=${service.customerId}`)
-      .then((d) => {
-        if (!cancelled && d.nextVisit) setNextVisit(d.nextVisit);
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [service.customerId]);
 
   // A restored draft can carry a tip id the library has since retired; the
   // freeze would drop it silently, so prune to the loaded library (and let
@@ -14841,13 +14668,11 @@ export function CompletionPanel({
         lawnPlanVerifiedRef.current = service.id;
         // The plan's own bermuda removal warnings (why the mix is not offered) ride with the completion
         // defaults, so the drawer shows them beside the Additional work selector like the actions list's.
-        const planWarnings = (Array.isArray(data?.plan?.propertyGate?.warnings) ? data.plan.propertyGate.warnings : [])
+        const plan = data?.plan;
+        const planWarnings = (Array.isArray(plan?.propertyGate?.warnings) ? plan.propertyGate.warnings : [])
           .filter((warning) => String(warning?.code || "").startsWith("lawn_bermuda_"));
-        setLawnCompletionDefaults({ ...(data?.plan?.completionDefaults || { enabled: false }), serviceId: service.id, ...(planWarnings.length ? { planWarnings } : {}) });
-        const blocks =
-          data?.plan?.propertyGate?.blocks ||
-          data?.plan?.protocol?.blocked ||
-          [];
+        setLawnCompletionDefaults({ ...(plan?.completionDefaults || { enabled: false }), serviceId: service.id, ...(planWarnings.length ? { planWarnings } : {}) });
+        const blocks = plan?.propertyGate?.blocks || plan?.protocol?.blocked || [];
         setTreatmentPlanBlocks(Array.isArray(blocks) ? blocks : []);
         setTreatmentPlanCalibrationBlocks(
           (Array.isArray(data?.plan?.equipmentCalibration?.blocks)
@@ -15089,7 +14914,7 @@ export function CompletionPanel({
       blogPost ||
       parkedFound.trim() ||
       parkedNext.trim() ||
-      nextVisitNote.trim() ||
+      anyStockUsed(stockUsed) ||
       oneTimeRecapOnly ||
       reviewTiming !== REVIEW_TIMING_DEFAULT ||
       reviewCustomAt.trim() ||
@@ -15107,7 +14932,7 @@ export function CompletionPanel({
           entry?.score != null,
       ) ||
       completionPreferencesNeedDraft({
-        sendSms, includePayLink, skipCardCharge, requestReview,
+        sendSms, skipCardCharge, requestReview,
         clientPestRating,
         clientPestRatingDefault,
         backfillCloseout,
@@ -15169,7 +14994,7 @@ export function CompletionPanel({
         lawnRemovedDefaultNames: lawnDefaultsEnabled || lawnRemovedDefaultIds.length > 0 ? lawnRemovedDefaultNamesRef.current : undefined,
         protocolCompletionDefaultsRemovedIds: protocolCompletionDefaultsRemovedIds.length > 0 ? protocolCompletionDefaultsRemovedIds : undefined,
         lawnDefaultsSeedSuppressed,
-        sendSms, includePayLink, skipCardCharge, requestReview,
+        sendSms, skipCardCharge, requestReview,
         // The confirmed "Complaint on site" reason: without it a restored
         // draft's box re-arms on.
         reviewOptOutReason,
@@ -15278,8 +15103,7 @@ export function CompletionPanel({
         // registry's post-reload load re-derives the SAME counts against an
         // empty baseline and clears a valid draft (codex r28).
         stationAutoCounts: stationAutoCountsRef.current,
-        nextVisitNote,
-        showNextVisitNote,
+        stockUsed,
         treeShrubCloseout,
         // Typed specialty findings — must survive the billing-409 checkout
         // detour (the panel closes while the tech collects payment).
@@ -15315,7 +15139,7 @@ export function CompletionPanel({
     success,
     servicePhotos,
     notes,
-    selectedProducts, sendSms, includePayLink, skipCardCharge, requestReview,
+    selectedProducts, sendSms, skipCardCharge, requestReview,
     reviewOptOutReason,
     clientPestRating,
     clientPestRatingDefault,
@@ -15375,8 +15199,7 @@ export function CompletionPanel({
     parkedNext,
     chipLinesDetached,
     aiReportUsed,
-    nextVisitNote,
-    showNextVisitNote,
+    stockUsed,
     treeShrubCloseout,
     findingsValues,
     typedActivityScore,
@@ -15482,7 +15305,7 @@ export function CompletionPanel({
         : [],
     ));
     setSendSms(savedDraft.sendSms !== false);
-    setIncludePayLink(savedDraft.includePayLink !== false); setSkipCardCharge(normalizeSkipCardCharge(savedDraft.skipCardCharge, { isAdmin: panelIsAdmin }));
+    setSkipCardCharge(Boolean(savedDraft.skipCardCharge));
     setRequestReview(savedDraft.requestReview !== false);
     setReviewOptOutReason(FIRST_ASK_OPT_OUT_REASONS.includes(savedDraft.reviewOptOutReason) ? savedDraft.reviewOptOutReason : null);
     // An untouched picker (legacy drafts stored null for it) keeps whatever
@@ -15711,8 +15534,7 @@ export function CompletionPanel({
     // Restoring sets the watched generation inputs — reset the watcher
     // baseline so the restore itself never invalidates the restored draft.
     generationInputsRef.current = null;
-    setNextVisitNote(savedDraft.nextVisitNote || "");
-    setShowNextVisitNote(!!savedDraft.showNextVisitNote);
+    setStockUsed(restoredStockUsed(savedDraft.stockUsed));
     setTreeShrubCloseout(
       normalizeTreeShrubCloseoutDraft(savedDraft.treeShrubCloseout),
     );
@@ -15796,7 +15618,7 @@ export function CompletionPanel({
       if (draftHadTypedEntries) {
         restorePruned = true;
         void inform(
-          "This service now completes with the standard form. The typed findings saved in this draft (rooms, evidence, treatment, activity…) can't be restored — re-enter anything still needed in the notes or observations.",
+          "This service now completes with the standard form. The typed findings saved in this draft (rooms, evidence, treatment, activity…) can't be restored. Re-enter anything still needed in the notes or observations.",
         );
       }
       setFindingsValues({});
@@ -16364,8 +16186,8 @@ export function CompletionPanel({
     if (note && heard?.status !== "read") return;
     if (!heard) {
       // No notes to read leaves no group unclear: the asks were about words
-      // that are gone. Words beside values still standing stay.
-      setLaneHeard((prev) => (prev?.unclear?.length ? { ...prev, unclear: [] } : prev));
+      // that are gone.
+      setLaneOpen(null);
       return;
     }
     // A value fills only an unpicked group and only beside what is chosen:
@@ -16391,13 +16213,7 @@ export function CompletionPanel({
     }
     const areas = areasServiced.length ? [] : heard.areas.filter((entry) => areaOptions.includes(entry.area));
     if (findings.length || areas.length) applyLaneFill(findings, areas);
-    // Words heard earlier stay beside values still standing; a group or
-    // area filled again takes its new words.
-    setLaneHeard((prev) => ({
-      areas: [...(prev?.areas || []).filter((entry) => !areas.some((next) => next.area === entry.area)), ...areas],
-      findings: [...(prev?.findings || []).filter((entry) => !findings.some((next) => next.group === entry.group)), ...findings],
-      unclear: [...unclear],
-    }));
+    setLaneOpen({ unclear: [...unclear] });
   }
   // A fill changes the record an installed report was written from, as a
   // tap does: the report goes and the tech's own notes, with their marker
@@ -16439,7 +16255,7 @@ export function CompletionPanel({
       // or found nothing left to fill) leaves no field unclear: the asks
       // always reflect the latest Generate (pre-push P1). Words beside
       // values still standing stay.
-      setTypedHeard((prev) => (prev?.unclear?.length || prev?.scoreUnclear ? { ...prev, unclear: [], scoreUnclear: false } : prev));
+      setTypedOpen((prev) => (prev?.unclear?.length || prev?.scoreUnclear ? { ...prev, unclear: [], scoreUnclear: false } : prev));
       return;
     }
     const fills = Object.entries(heard.values || {}).filter(([key, value]) => (
@@ -16449,20 +16265,9 @@ export function CompletionPanel({
     // (step 4), fills the gauge only while nobody has set it.
     const activity = typedFindingsSchema?.activity;
     const heardScore = activity && !activity.deriveField && !typedActivityTouched && typedActivityScore == null
-      && Number.isInteger(heard.score?.value) ? heard.score : null;
-    if (fills.length || heardScore) applyTypedFill(fills, heardScore?.value ?? null);
-    // Words heard earlier stay beside values still standing; a field filled
-    // again takes its new words.
-    setTypedHeard((prev) => ({
-      values: {
-        ...(prev?.values || {}),
-        // One quote per words heard: two values said in the same words show them once.
-        ...Object.fromEntries(fills.map(([key, value]) => [key, { value, quotes: [...new Set((heard.heard?.[key] || []).map((entry) => entry.quote))] }])),
-      },
-      unclear: Array.isArray(heard.unclearFields) ? heard.unclearFields : [],
-      score: heardScore ? { value: heardScore.value, quote: heardScore.quote } : prev?.score || null,
-      scoreUnclear: heard.scoreUnclear === true,
-    }));
+      && Number.isInteger(heard.score?.value) ? heard.score.value : null;
+    if (fills.length || heardScore != null) applyTypedFill(fills, heardScore);
+    setTypedOpen({ unclear: Array.isArray(heard.unclearFields) ? heard.unclearFields : [], scoreUnclear: heard.scoreUnclear === true });
   }
   // A fill changes what an installed report was written from, as a typed
   // edit does (the report goes and the notes come back). It writes the
@@ -16894,7 +16699,7 @@ export function CompletionPanel({
     // state — a draft restored under an outage carries removed ids too, and
     // the skip payload must never list an applied product (pre-push audit P1).
     setLawnRemovedDefaultIds(ids => ids.filter(id => String(id) !== String(product.id)));
-    setSelectedProducts((prev) => [...prev, row]);
+    setSelectedProducts((prev) => withSpotGallons([...prev, row], spotFacts));
     setProductSearch("");
   }
   // One construction path for a selected-product row — the picker
@@ -16902,15 +16707,26 @@ export function CompletionPanel({
   // tsp is the spoon set for a liquid (6 to the fl oz, sent as fl oz): offered
   // only for a product the Fast Complete sheet also measures as a liquid
   // (productDimension), never a granule, dust or gel bait.
-  function offersTsp(sp) {
+  function measureOf(sp) {
     const catalogRow = (products || []).find((p) => String(p.id) === String(sp.productId));
-    return productDimension(catalogRow || { name: sp.name, category: sp.category }) === "liquid";
+    return productDimension(catalogRow || { name: sp.name, category: sp.category });
   }
 
   // Bait blocks are recorded as blocks ("each"); the server takes their weight off the stock.
   const isBlockProduct = (product) => productDimension((products || []).find((p) => String(p.id) === String(product.id)) || product) === "block";
-  const countsBlocks = (sp) => isBlockProduct({ id: sp.productId, name: sp.name, category: sp.category });
-  const amountUnitsListed = (sp) => (countsBlocks(sp) ? [...STANDARD_AMOUNT_UNIT_OPTIONS, "each"] : STANDARD_AMOUNT_UNIT_OPTIONS);
+  const amountUnitsOffered = (sp) => amountUnitsFor(measureOf(sp));
+  const amountUnitsListed = (sp) => amountUnitsOffered(sp).map(([unit]) => unit);
+  // A lawn spot spray is measured in gallons, as on the short lawn sheet (lib/full-form-stock.js).
+  const spotFacts = (sp) => ({
+    lawn: serviceLineFromType(typeFor(sp)) === "lawn", method: productApplicationMethod(sp, typeFor(sp)),
+    product: (products || []).find((p) => String(p.id) === String(sp.productId)) || { name: sp.name, category: sp.category },
+  });
+  function updateSpotGallons(rowId, patch) {
+    if (generating) return;
+    lawnDefaultMixSeededRef.current = true;
+    invalidateGeneratedReportOnTypedEdit();
+    setSelectedProducts((prev) => withSpotGallons(prev.map((p) => (productRowId(p) === rowId ? pickSpotGallons(p, patch) : p)), spotFacts));
+  }
 
   // Palm feeds (and bed-only products on a lawn visit) never take the shared
   // property area — on any path that seeds or follows it. The lawn area is a
@@ -17143,7 +16959,7 @@ export function CompletionPanel({
     setSelectedProducts((prev) =>
       // The row itself goes by its row id (an add-on's row of a product and the host's row are separate); the rest of a
       // completion group goes by product, and never takes an add-on's tagged row with it.
-      promoteTankOwner(prev.filter((p) => productRowId(p) !== rowId && !(mates.productIds.has(p.productId) && !p.areaAddOnKey))),
+      withSpotGallons(promoteTankOwner(prev.filter((p) => productRowId(p) !== rowId && !(mates.productIds.has(p.productId) && !p.areaAddOnKey))), spotFacts),
     );
   }
   // The x on a report pill. A label that belongs to a completion group (the bermuda
@@ -17179,7 +16995,7 @@ export function CompletionPanel({
       // it does, and the rows still on its mix keep the tank: without an heir
       // the next gallons edit — a detached row's included — would propagate
       // over them (pre-push audit P1). Idempotent while an owner remains.
-      return promoteTankOwner(prev.map((p) => {
+      return withSpotGallons(promoteTankOwner(prev.map((p) => {
         if (productRowId(p) !== rowId) return propagateTank ? followTank(p, value) : p;
         const next = { ...p, [field]: value };
         // Leaving a per-gallon rate retires the tank with it, on every lane —
@@ -17256,8 +17072,7 @@ export function CompletionPanel({
         // so a stale full-lawn total can't be submitted. The derived total is
         // in the rate's unit, so a rate-unit change moves the total unit too.
         if (field === "totalAmount") {
-          next.totalAmountManual = true;
-          next.totalAmountSeeded = false;
+          Object.assign(next, { totalAmountManual: true, totalAmountSeeded: false, sprayedGallons: "", gallonsOther: false });
         } else if (governed && field === "amountUnit") {
           // A still-derived total is the plan's quantity in the plan's unit:
           // a unit change alone withdraws it (never keeps the number under
@@ -17335,21 +17150,8 @@ export function CompletionPanel({
         // totals the plan cannot express; none of them has to know about
         // tanks (Codex r1 P1).
         return applyTankDose(next);
-      }));
+      })), spotFacts);
     });
-  }
-  function toggleArea(area) {
-    if (generating) return;
-    lawnAreasInitializedRef.current = true;
-    invalidateGeneratedReportOnTypedEdit();
-    setAreasServiced((prev) =>
-      prev.includes(area) ? prev.filter((a) => a !== area) : [...prev, area],
-    );
-    // A person's tick is theirs: the words the lane fill heard for this place
-    // go with it.
-    setLaneHeard((prev) => (prev?.areas?.some((entry) => entry.area === area)
-      ? { ...prev, areas: prev.areas.filter((entry) => entry.area !== area) }
-      : prev));
   }
   const maxCompletionPhotos = maxCompletionPhotosFor(treeShrubCloseoutOn);
   async function handlePhotoSelect(e) {
@@ -17440,7 +17242,7 @@ export function CompletionPanel({
         multiple_job_entries: "several timer entries are linked to this visit",
       }[completion.timeEntryCorrectionBlocked] || "it could not be edited automatically";
       await inform(
-        `Service completed with the corrected duration, but the technician's linked job timer was NOT changed (${timerReason}) — it still shows the old span in Timesheets until corrected there.`,
+        `Service completed with the corrected duration, but the technician's linked job timer was NOT changed (${timerReason}). It still shows the old span in Timesheets until corrected there.`,
       );
     }
     setCompletionResult(result || null);
@@ -17784,7 +17586,7 @@ export function CompletionPanel({
     // replace the notes, and submitting now would either lose the generated copy
     // or rebuild the structured fields from soon-to-be-overwritten notes.
     if (generating) {
-      await inform("Hang on — finishing the AI draft. Try again in a moment.");
+      await inform("Hang on, finishing the AI draft. Try again in a moment.");
       return;
     }
     // A billing-detour draft can restore station pins, moves, statuses, and
@@ -17796,21 +17598,21 @@ export function CompletionPanel({
     // the registry note.
     if (stationEditsBlocked) {
       await inform(stationEditsBlockTransient
-        ? "Hang on — confirming the existing trap/station map. Try again in a moment."
+        ? "Hang on, confirming the existing trap/station map. Try again in a moment."
         : "The trap/station map isn't available for this completion, so it can't save the map edits restored from your draft. Discard them from the station section, or reload to retry.");
       return;
     }
     // WaveGuard lawn: the compliance advisories come from the plan request —
     // completing before it settles would record conditions the tech never saw.
     if (closeoutAdvisoriesPending) {
-      await inform("Hang on — loading the WaveGuard plan. Try again in a moment.");
+      await inform("Hang on, loading the WaveGuard plan. Try again in a moment.");
       return;
     }
     // The turf-height flag drives the (optional) gauge-reading section on lawn
     // visits; don't submit until its state is loaded so a pre-load submit can't
     // silently drop a reading/photo. The flag is session-cached so this rarely waits.
     if (isLawn && !turfHeightFlagReady) {
-      await inform("Completion options are still loading — please try again in a moment.");
+      await inform("Completion options are still loading. Please try again in a moment.");
       return;
     }
     // Tree/Shrub closeout findings warn inline in TreeShrubCloseoutBlock without blocking submission (owner 2026-11-26).
@@ -17874,7 +17676,7 @@ export function CompletionPanel({
         ["Recommendations", recommendationEntries, normalizedEntries(recommendationFreeText())],
       ]);
       if (freeTextProblems.length) {
-        await inform(`Shorten these before submitting — ${freeTextProblems.join("; ")}.`);
+        await inform(`Shorten these before submitting: ${freeTextProblems.join("; ")}.`);
         return;
       }
     }
@@ -17957,7 +17759,7 @@ export function CompletionPanel({
       ) {
         completionTelemetryRef.current.requiredFieldErrorCount += 1;
         await inform(
-          'A trap marked "Serviced" contradicts an initial setup — the traps went out on this visit. Clear the serviced mark, or set this visit to "Follow-up check".',
+          'A trap marked "Serviced" contradicts an initial setup. The traps went out on this visit. Clear the serviced mark, or set this visit to "Follow-up check".',
         );
         return;
       }
@@ -18018,7 +17820,7 @@ export function CompletionPanel({
     }
     if (calibrationRequired && !isIncompleteVisit && !selectedProducts.length) {
       await inform(
-        "Add the products applied on this visit before closeout — a WaveGuard lawn completion records product actuals.",
+        "Add the products applied on this visit before closeout. A WaveGuard lawn completion records product actuals.",
       );
       return;
     }
@@ -18259,7 +18061,7 @@ export function CompletionPanel({
             p.applicationArea ||
             (!isRegularPestVisit && completionAreasServiced.length === 1 ? completionAreasServiced[0] : null),
           areaValue: p.areaValue,
-          areaUnit: p.areaUnit,
+          areaUnit: p.areaUnit, ...(gallonsOf(p) ? { sprayedGallons: gallonsOf(p) } : {}),
           // The area add-on this row records (the server keeps it only for an add-on the visit carries).
           areaAddOnKey: p.areaAddOnKey,
           targets: Array.isArray(p.targets) ? p.targets : [],
@@ -18297,7 +18099,7 @@ export function CompletionPanel({
         // Only meaningful when an invoice/pay link would be texted; mirror the
         // sub-toggle's visibility (invoice + SMS being sent) so a stale false
         // never posts when the completion SMS is off. false = report-only SMS.
-        ...skipCard.submitFields(willInvoice, effectiveSendSms),
+        ...skipCard.submitFields,
         // Only meaningful on an inspection closeout; mirror the toggle's
         // visibility so a stale cleared box can't suppress the credit on a
         // non-inspection visit (where the server ignores it anyway).
@@ -18536,7 +18338,7 @@ export function CompletionPanel({
       }
       // The note is stored on the NEXT visit's staff note by the server; the
       // card's visit id rides with it so the note lands on the visit shown.
-      Object.assign(body, nextVisitNoteFields({ nextVisitNote, nextVisit }));
+      Object.assign(body, stockUsedFields(stockUsed, stockLines));
       // The invoice fields of the body: the Fast Complete sheets build theirs
       // with the same helper (lib/completion-invoice-fields.js).
       Object.assign(body, completionInvoiceFields(service));
@@ -18602,17 +18404,17 @@ export function CompletionPanel({
     const reconcileText = completionReconcilePrompt(e);
     if (reconcileText) {
       setSubmitting(false);
-      if (await ask(reconcileText, { confirmLabel: "OK" })) {
+      if (await ask(reconcileText, RECONCILE_LABELS)) {
         return handleSubmit(true, { rulesConfirmed });
       }
       return;
     }
-    // Edit heads-up (409, key preserved): never blocks — OK sends the
-    // report as is, Cancel goes back to edit it.
+    // Edit heads-up (409, key preserved): never blocks — Send as is sends the
+    // report unchanged, Go back returns to it.
     const rulesText = completionReportRulesPrompt(e);
     if (rulesText) {
       setSubmitting(false);
-      if (await ask(rulesText, { confirmLabel: "OK" })) {
+      if (await ask(rulesText, SEND_AS_IS_LABELS)) {
         return handleSubmit(reconcileConfirmed, { rulesConfirmed: true });
       }
       return;
@@ -18644,7 +18446,7 @@ export function CompletionPanel({
       setCommittedReplayReady(false);
       clearCompletionResumeOwed(service.id);
       await inform(
-        "This closeout is already saved — the retry didn't match the original submission. The office can bill the visit from Billing Recovery.",
+        "This closeout is already saved. The retry didn't match the original submission. The office can bill the visit from Billing Recovery.",
       );
       setSubmitting(false);
       return;
@@ -18754,7 +18556,7 @@ export function CompletionPanel({
     .map((note) => (note.key === "testPatchFirst" ? BERMUDA_TEST_PATCH_LINE : note.text)))];
   // The actions list's own warnings (/completion-actions): why the bermuda removal mix is not
   // offered (an excluded cultivar, a blocked or capped product), one short line each.
-  const protocolActionWarningLines = [...new Set((protocolActionMeta?.warnings || []).map((warning) => warning?.message).filter(Boolean))];
+  const protocolActionWarningLines = [...new Set((protocolActionMeta?.warnings || []).filter((warning) => productWarnings || isPlanProblem(warning)).map((warning) => warning?.message).filter(Boolean))];
   const selectedProtocolActionCount = protocolActionSelectOptions.filter(
     (opt) => opt.selected,
   ).length;
@@ -18868,12 +18670,6 @@ export function CompletionPanel({
       };
     }));
   }
-  function handleLawnFindingAdd(text) {
-    if (generating || photoAnalyzing || activeSelectedLabels(selectedObservationLabels).includes(text)) return;
-    const detached = invalidateGeneratedReportOnTypedEdit();
-    appendUniqueLabel(setSelectedObservationLabels, text);
-    if (!detached) addChipNote("Found", text);
-  }
   function handleSpecialtyFindingChange(group, value) {
     if (generating || photoAnalyzing) return;
     const groupValues = new Set((group?.options || []).map((item) => item.value));
@@ -18918,12 +18714,6 @@ export function CompletionPanel({
         .trim());
     }
     setSelectedObservationLabels(reconciled);
-    // A person's pick is theirs: the edited group's heard words go, and so do
-    // those of a value the pick reconciled away, even when the filled value
-    // is picked again later (Codex P2 r3 on #5632, the typed fill's rule).
-    setLaneHeard((prev) => (prev
-      ? { ...prev, findings: prev.findings.filter((entry) => entry.group !== group?.key && reconciled.includes(entry.value)) }
-      : prev));
   }
   function markTypedFirstFieldTouch() {
     if (!completionTelemetryRef.current.firstFieldTouchedAt) {
@@ -19066,12 +18856,6 @@ export function CompletionPanel({
     invalidateGeneratedReportOnTypedEdit();
     markTypedFirstFieldTouch();
     setFindingsValues((prev) => ({ ...prev, [key]: value }));
-    // A person's edit is theirs: the words a fill stood on no longer show
-    // beside the field, even when the same value is picked again (Codex P2
-    // r3 on #5632).
-    setTypedHeard((prev) => (prev?.values?.[key]
-      ? { ...prev, values: Object.fromEntries(Object.entries(prev.values).filter(([field]) => field !== key)) }
-      : prev));
     // Derived prefill (contract §4): while the picker is untouched, the
     // score recomputes from the derive-field select on every change.
     const activity = typedFindingsSchema?.activity;
@@ -19091,8 +18875,6 @@ export function CompletionPanel({
     // First tap pins technician-set, even when the value doesn't change.
     setTypedActivityTouched(true);
     setTypedActivityScore(n);
-    // A person's pick is theirs: the words a heard rating stood on go.
-    setTypedHeard((prev) => (prev?.score ? { ...prev, score: null } : prev));
   }
   function handleTypedRecommendationsChange(value) {
     // While a Generate request is in flight the snapshot must stay what the
@@ -19209,13 +18991,13 @@ export function CompletionPanel({
           setTypedPhotoSummary(r.photoSummary);
         } else {
           setTypedPhotoSummary("");
-          setPhotoAiError("Photos changed during analysis — analyze again for an updated summary.");
+          setPhotoAiError("Photos changed during analysis. Analyze again for an updated summary.");
         }
       } else {
-        setPhotoAiError("Photo analysis unavailable — caption manually or skip.");
+        setPhotoAiError("Photo analysis unavailable. Caption manually or skip.");
       }
     } catch {
-      setPhotoAiError("Photo analysis unavailable — caption manually or skip.");
+      setPhotoAiError("Photo analysis unavailable. Caption manually or skip.");
     }
     setPhotoAnalyzing(false);
   }
@@ -19228,7 +19010,7 @@ export function CompletionPanel({
   const photoReconcileHandedOff = completionResult?.completionPhotoUpload?.handedOff === true;
   const photoRecoveryNotice = (completionResult?.completionPhotoUpload?.failed > 0 || photoReconcileOwed) && (
     <div role="status" style={{ marginTop: 16, padding: 16, width: "100%", maxWidth: 360, boxSizing: "border-box",
-      color: "#111111", background: "#FFFFFF", border: "1px solid #E5E5E5", borderRadius: 12, fontSize: 14, lineHeight: 1.5 }}>
+      color: CP_M.ink, background: CP_M.card, border: `1px solid ${CP_M.hairline}`, borderRadius: 14, fontSize: 14, lineHeight: 1.5 }}>
       <p style={{ margin: "0 0 12px" }}>
         {photoReconcileHandedOff
           ? "The visit is saved. Report repair was handed to the office because your access changed."
@@ -19240,23 +19022,23 @@ export function CompletionPanel({
       {draftStorageStatus}
       {!photoRetryConflict && !photoReconcileHandedOff && (
         <button type="button" onClick={retryCompletionPhotos} disabled={photoRetrying}
-          style={{ padding: "12px 16px", borderRadius: 24, border: "none", background: "#111111", color: "#FFFFFF", fontSize: 14 }}>
+          style={{ padding: "12px 16px", borderRadius: 10, border: "none", background: CP_M.actionBg, color: CP_M.actionFg, fontSize: 14 }}>
           {photoRetrying ? (photoReconcileOwed ? "Updating report…" : "Uploading photos…") : (photoReconcileOwed ? "Finish report update" : "Retry")}
         </button>
       )}
       {!photoReconcileOwed && (
         <button type="button" onClick={discardRetainedCompletionPhotos} disabled={photoRetrying}
-          style={{ marginLeft: photoRetryConflict ? 0 : 8, padding: "12px 16px", borderRadius: 24, border: "none", background: "#111111", color: "#FFFFFF", fontSize: 14 }}>
+          style={{ marginLeft: photoRetryConflict ? 0 : 8, padding: "12px 16px", borderRadius: 10, border: "none", background: "transparent", color: CP_M.ink, fontSize: 14 }}>
           Discard retained photos
         </button>
       )}
       {photoReconcileHandedOff && (
         <button type="button" onClick={discardRetainedCompletionPhotos}
-          style={{ padding: "12px 16px", borderRadius: 24, border: "none", background: "#111111", color: "#FFFFFF", fontSize: 14 }}>
+          style={{ padding: "12px 16px", borderRadius: 10, border: "none", background: "transparent", color: CP_M.ink, fontSize: 14 }}>
           Dismiss local recovery
         </button>
       )}
-      <button type="button" onClick={() => onClose(true)} style={{ marginLeft: 8, padding: 12, border: "none", background: "transparent", color: "#111111", fontSize: 14 }}>
+      <button type="button" onClick={() => onClose(true)} style={{ marginLeft: 8, padding: 12, border: "none", background: "transparent", color: CP_M.ink, fontSize: 14 }}>
         Later
       </button>
     </div>
@@ -19299,11 +19081,10 @@ export function CompletionPanel({
   );
   // Taurus SC's yearly label limit at this home, shown in both layouts. Warns only, never blocks the save.
   // Subterranean termite visits are governed by the separate termite label section, not the exterior perimeter pest cap.
-  const mixNotes = [taurusYearlyNote(taurusYearly, selectedProducts, {
+  const mixNotes = [quietLimit(taurusYearlyNote(taurusYearly, selectedProducts, {
     mixVisit: isRegularPestVisit && protocolCompletionDefaultsSettled,
-    countChecked: protocolCompletionDefaultsSettled,
-    service,
-  }), termiteMixNote(service, selectedProducts), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults })].filter(Boolean);
+    countChecked: protocolCompletionDefaultsSettled, service,
+  })), noAmountNote(selectedProductsMissingActualAmount), feetMissingNote(selectedProducts, service.id, protocolCompletionDefaults), ...warned([termiteMixNote(service, selectedProducts)]), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults }), useMissedPicksNote(service, products, selectedProducts)].filter(Boolean);
   if (isMobile) {
     const M = CP_M;
     const font = "'Roboto', Arial, sans-serif";
@@ -19385,7 +19166,7 @@ export function CompletionPanel({
     const Chip = CPChip;
 
     return createPortal(
-      <>
+      <div {...waitingBehind(suspended)}>
         {dialog}
         <div
           role="presentation"
@@ -19505,35 +19286,7 @@ export function CompletionPanel({
                           : "Report saved"}{" "}
                 for {service.customerName}
               </div>{" "}
-              {/* Advisories recorded on the completion (inventory shortfall,
-                  blackout, annual-N, …) — surfaced here per owner 2026-08-03,
-                  reversing the 2026-07-29 minimal-success-screen call; they
-                  are also recorded server-side and surface in Customer 360. */}
               {photoRecoveryNotice}
-              {Array.isArray(completionResult?.completionAdvisories) &&
-                completionResult.completionAdvisories.length > 0 && (
-                  <div
-                    style={{
-                      fontFamily: font,
-                      fontSize: 14,
-                      color: M.warn,
-                      background: M.warnBg,
-                      border: `1px solid ${M.warn}`,
-                      borderRadius: 10,
-                      padding: "10px 12px",
-                      marginTop: 10,
-                      maxWidth: "min(100%, 360px)",
-                      textAlign: "left",
-                      lineHeight: 1.4,
-                    }}
-                  >
-                    {completionResult.completionAdvisories.map((msg, i) => (
-                      <div key={i} style={{ marginTop: i ? 6 : 0 }}>
-                        {msg}
-                      </div>
-                    ))}
-                  </div>
-                )}
               {["internal_only", "disabled"].includes(completionResult?.typedDeliveryMode) && (
                 <div
                   style={{
@@ -19545,8 +19298,8 @@ export function CompletionPanel({
                   }}
                 >
                   {completionResult.typedDeliveryMode === "internal_only"
-                    ? "Report stored — customer delivery is off for this service type."
-                    : "Customer delivery is off for this service — no report or SMS was sent."}
+                    ? "Report stored. Customer delivery is off for this service type."
+                    : "Customer delivery is off for this service. No report or SMS was sent."}
                 </div>
               )}
               {recapEligible && (
@@ -19554,9 +19307,7 @@ export function CompletionPanel({
                   <PestRecapCard serviceId={service.id} />
                 </div>
               )}
-              {(recapEligible ||
-                (completionResult?.completionAdvisories?.length ?? 0) > 0) &&
-                !completionResult?.followupSuggestion?.required && (
+              {recapEligible && !completionResult?.followupSuggestion?.required && (
                 <button
                   type="button"
                   onClick={() => onClose(true)}
@@ -19824,7 +19575,7 @@ export function CompletionPanel({
                     lineHeight: 1.15,
                   }}
                 >
-                  {elapsed}
+                  {timeOnSiteText(onSiteTime)}
                 </div>{" "}
               </div>
             )}
@@ -19861,7 +19612,7 @@ export function CompletionPanel({
                     lineHeight: 1.4,
                   }}
                 >
-                  Callback visit — will be noted as included with WaveGuard
+                  Callback visit. Will be noted as included with WaveGuard
                   membership on the customer's report.
                 </div>{" "}
               </div>
@@ -19974,14 +19725,7 @@ export function CompletionPanel({
                 ))}
               </select>{" "}<FullFormNotBilledNote service={service} visitOutcome={visitOutcome} />
               {noPesticideEligible && selectedProducts.length === 0 && !["inspection_only", "customer_declined", "incomplete"].includes(visitOutcome) && (
-                <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, fontSize: 14, cursor: "pointer" }}>
-                  <input
-                    type="checkbox"
-                    checked={noPesticideApplied}
-                    onChange={(e) => setNoPesticideApplied(e.target.checked)}
-                  />
-                  <span>No pesticide applied (physical removal or heat-only visit)</span>
-                </label>
+                <FieldSwitchRow style={{ margin: "8px 0", color: M.ink }} label="No pesticide applied (physical removal or heat-only visit)" checked={noPesticideApplied} onChange={setNoPesticideApplied} />
               )}
             </Field>{" "}
             <details open={!(completionImprovements && isLawn) || undefined}>{completionImprovements && isLawn && <summary style={{ fontSize: 14, cursor: "pointer", padding: "12px 0" }}>Add a note{notes.trim() ? " · recorded" : ""}</summary>}<Field label={noteBoxPhotos ? "Notes and photos" : "Technician notes"}>
@@ -20058,7 +19802,7 @@ export function CompletionPanel({
                     describing={photoAnalyzing}
                     describeError={photoAiError}
                     summary={typedPhotoSummary}
-                    summaryLabel={isTypedFindings ? "Photo summary (appears on the customer report)" : "Photo summary — review, then add to notes if useful"}
+                    summaryLabel={isTypedFindings ? "Photo summary (appears on the customer report)" : "Photo summary"}
                     onSummary={setTypedPhotoSummary}
                     onAddSummaryToNotes={isTypedFindings ? null : addPhotoSummaryToNotes}
                   />
@@ -20135,15 +19879,13 @@ export function CompletionPanel({
                     onChange={(value) => handleSpecialtyFindingChange(group, value)}
                     inputStyle={{ width: "100%", boxSizing: "border-box" }}
                   />
-                  <LaneHeardLine
-                    quotes={laneHeard?.findings.filter((entry) => entry.group === group.key && entry.value === selected).map((entry) => entry.quote)}
-                    unclear={!selected && laneHeard?.unclear.includes(group.key)}
+                  <LeftOpenLine
+                    unclear={!selected && laneOpen?.unclear.includes(group.key)}
                     color={M.ink3}
                   />
                 </Field>
               );
             })}
-            {completionImprovements && isLawn && <LawnFindingPicker disabled={generating || photoAnalyzing} onAdd={handleLawnFindingAdd} />}
             {!isTypedFindings && !hideProtocolActionsField && (
               <details open={!(completionImprovements && isLawn) || undefined}>
                 {completionImprovements && isLawn && <summary style={{ fontSize: 14, cursor: "pointer", padding: "12px 0" }}>Additional work{selectedProtocolActionCount ? ` · ${selectedProtocolActionCount} recorded` : ""}</summary>}
@@ -20256,7 +19998,7 @@ export function CompletionPanel({
               </Field>
             )}
             {blogPostShown && (
-              <Field label="Blog post for the customer">
+              <Field label="Blog">
                 <BlogPostPicker
                   search={searchBlogPosts}
                   suggest={suggestBlogPost}
@@ -20312,7 +20054,7 @@ export function CompletionPanel({
                   value={observationsText}
                   onChange={(e) => setObservationsText(e.target.value)}
                   rows={2}
-                  placeholder="Optional — anything you noticed (one per line)"
+                  placeholder="Optional, one per line"
                   disabled={generating || photoAnalyzing}
                   style={{ ...mTextarea, opacity: generating || photoAnalyzing ? 0.55 : 1 }}
                 />{" "}
@@ -20326,7 +20068,7 @@ export function CompletionPanel({
                   value={recommendationsText}
                   onChange={(e) => setRecommendationsText(e.target.value)}
                   rows={2}
-                  placeholder="Optional — next steps if needed (one per line)"
+                  placeholder="Optional, one per line"
                   disabled={generating}
                   style={{ ...mTextarea, opacity: generating ? 0.55 : 1 }}
                 />{" "}
@@ -20367,31 +20109,12 @@ export function CompletionPanel({
             {/* Sits under the button it modifies (owner 2026-09-01); 14px is
                 the readable-text floor. */}
             {!quickComplete && (
-              <label
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  fontSize: 14,
-                  color: M.ink3,
-                  cursor: "pointer",
-                  marginTop: -12,
-                  marginBottom: 20,
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={aiReportIncludeComms}
-                  onChange={(e) => setAiReportIncludeComms(e.target.checked)}
-                  style={{ width: 16, height: 16 }}
-                />
-                Include recent customer calls/texts/emails
-              </label>
+              <FieldSwitchRow style={{ marginTop: -12, marginBottom: 20, color: M.ink3 }} label="Include recent customer calls/texts/emails" checked={aiReportIncludeComms} onChange={setAiReportIncludeComms} />
             )}
             {!quickComplete && <StandardWordingCard wording={standardWording} />}
             {!quickComplete && generatedReportCleared && (
               <div style={{ fontSize: 14, color: M.warn, marginTop: -12, marginBottom: 16 }}>
-                Findings changed after the AI report was generated — the draft
+                Findings changed after the AI report was generated. The draft
                 was cleared. Generate again to include the updated findings.
               </div>
             )}
@@ -20447,13 +20170,6 @@ export function CompletionPanel({
                     yardMode={isMosquitoTrace}
                   />
                 )}
-                <span style={{ fontSize: 14, color: M.ink3, marginLeft: 10 }}>
-                  {traceOutlineMode
-                    ? (isMosquitoTrace
-                      ? "Auto-trace the yard — lawn and landscape beds — on the satellite photo; it renders as the treated-area outline on the customer report."
-                      : "Auto-trace the lawn on the satellite photo — it renders as a highlighted treated-area outline on the customer report.")
-                    : "Auto-trace the perimeter on the satellite photo — it renders as the spray map on the customer report."}
-                </span>
               </Field>
             )}
             {!quickComplete && !hideServicePhotos && !noteBoxPhotos && (
@@ -20576,7 +20292,7 @@ export function CompletionPanel({
                         <div style={{ fontSize: 14, fontWeight: 500, color: M.ink, marginBottom: 4 }}>
                           {isTypedFindings
                             ? "Photo summary (appears on the customer report)"
-                            : "Photo summary — review, then add to notes if useful"}
+                            : "Photo summary"}
                         </div>
                         <textarea
                           value={typedPhotoSummary}
@@ -20660,7 +20376,7 @@ export function CompletionPanel({
                   <>
                     Existing {stationProgram === "trapping" ? "traps" : "stations"} couldn&apos;t
                     be loaded, so marking is unavailable for this completion. Complete the visit
-                    normally — the registry is unchanged.
+                    normally. The registry is unchanged.
                   </>
                 )}
               </div>
@@ -20682,11 +20398,9 @@ export function CompletionPanel({
                 activityScoreTouched={typedActivityTouched}
                 onActivityTap={handleTypedActivityTap}
                 recommendations={typedRecommendations}
-                onRecommendationsChange={handleTypedRecommendationsChange}
-                heard={typedVoiceFill ? typedHeard?.values : null}
-                unclear={typedVoiceFill ? typedHeard?.unclear : null}
-                heardScore={typedVoiceFill ? typedHeard?.score : null}
-                scoreUnclear={typedVoiceFill && typedHeard?.scoreUnclear === true}
+                onRecommendationsChange={typedRecommendationsChange}
+                unclear={typedVoiceFill ? typedOpen?.unclear : null}
+                scoreUnclear={typedVoiceFill && typedOpen?.scoreUnclear === true}
                 voiceFill={typedVoiceFill}
                 sources={termiteRecord}
                 priorTrapsSet={priorTrapsSet}
@@ -20738,6 +20452,7 @@ export function CompletionPanel({
               selectStyle={mSelect}
               labelStyle={eyebrowStyle}
             />
+            <FullFormStock {...stockLines} value={stockUsed} locked={generating} onChange={setStockUsed} />
             {/* Products applied */}
             <Field label="Products applied">
               {protocolCompletionDefaults?.holds?.map(hold => <p key={hold.name} style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{hold.name}: {hold.reason}</p>)}
@@ -20830,7 +20545,7 @@ export function CompletionPanel({
                       }}
                     >
                       {" "}
-                      <AppliedProductName service={service} product={sp} style={{ fontFamily: font, fontSize: 15, color: M.ink }} />{" "}
+                      <AppliedProductName service={service} product={sp} onBahia={protocolCompletionDefaults?.grassType === "bahia"} style={{ fontFamily: font, fontSize: 15, color: M.ink }} />{" "}
                       <span style={{ fontSize: 14, fontWeight: 500, color: M.ink3 }}>
                         {isPerBasisUnit(sp.rateUnit) ? "Rate" : sp.areaUnit === "sqft" ? "Rate /1k sq ft" : "Rate"}
                       </span>{" "}
@@ -20911,7 +20626,7 @@ export function CompletionPanel({
                         }
                         style={{
                           ...mInput,
-                          width: 84,
+                          width: 104,
                           height: 40,
                           padding: "0 12px",
                         }}
@@ -20934,18 +20649,13 @@ export function CompletionPanel({
                       >
                         {" "}
                         <option value="" disabled>Unit</option>
-                        {offersTsp(sp) ? <option value="tsp">tsp</option> : null}{" "}
-                        {countsBlocks(sp) ? <option value="each">blocks</option> : null}{" "}
-                        <option value="oz">oz</option>{" "}
-                        <option value="fl_oz">fl oz</option>{" "}
-                        <option value="g">g</option>{" "}
-                        <option value="lb">lb</option>{" "}
-                        <option value="gal">gal</option>{" "}
+                        {amountUnitsOffered(sp).map(([unit, label]) => <option key={unit} value={unit}>{label}</option>)}{" "}
                         {catalogUnitOption(baseUnitOf(sp.catalogRateUnit), amountUnitsListed(sp))}{" "}
                         {sp.amountUnit !== baseUnitOf(sp.catalogRateUnit)
                           ? catalogUnitOption(sp.amountUnit, amountUnitsListed(sp))
                           : null}{" "}
                       </select>{" "}
+                      <SpotGallons row={sp} shown={takesSpotGallons(sp, spotFacts(sp))} locked={generating} onChange={(patch) => updateSpotGallons(productRowId(sp), patch)} />
                       {productAreaPickerChoices.length > 0 && (() => {
                         const selectedAreas = parseApplicationAreas(
                           sp.applicationArea,
@@ -21064,79 +20774,11 @@ export function CompletionPanel({
                         ×
                       </button>{" "}
                       {lawnDefaultsEnabled && sp.lawnAmountReason && <p style={{ width: "100%", margin: "4px 0", fontSize: 14, color: M.ink3 }}>{sp.lawnAmountReason}</p>}
-                      {(() => {
-                        // Fall back to the selected row's serialized category
-                        // when the catalog row is absent (protocol- or
-                        // substitution-added products), so fertilizer rows keep
-                        // the nutrition suggestions and excluded helper
-                        // categories stay hidden.
-                        const pickerProduct = (products || []).find(
-                          (p) => String(p.id) === String(sp.productId),
-                        ) || sp;
-                        if (!productControlsTargets(pickerProduct)) return null;
-                        const picker = targetPickerConfig(pickerProduct, {
-                          isLawn,
-                          isTreeShrub,
-                        });
-                        return (
-                        <ProductTargetsPicker
-                          idSuffix={productRowId(sp)}
-                          targets={sp.targets}
-                          suggestions={picker.suggestions}
-                          noun={picker.noun}
-                          onChange={(next) =>
-                            updateProduct(productRowId(sp), "targets", next)
-                          }
-                          theme={{
-                            labelColor: M.ink3,
-                            chipBg: M.muted,
-                            chipText: M.ink,
-                            chipBorder: M.hairline,
-                            inputStyle: {
-                              ...mInput,
-                              height: 40,
-                              padding: "0 12px",
-                              fontSize: 14,
-                              width: "auto",
-                            },
-                          }}
-                        />
-                        );
-                      })()}
                     </div>
                   ))}
                 </div>
               )}
             </Field>
-            {/* Areas serviced — hidden for Tree & Shrub and rodent lines
-                (owner 2026-07-23): the chips are structural-pest rooms/zones;
-                those visits carry their own location semantics (zone trace,
-                trap locations, entry points, station map). */}
-            {!quickComplete && !areasTreatedFieldHidden && (
-              <Field label="Areas treated">
-                {" "}
-                {/* Owner directive 2026-08-27: every multi-choice control is
-                    the checkbox-dropdown, no chip walls. Diff-toggle through
-                    toggleArea so its side effects stay intact. */}
-                <ProjectFindingFieldInput
-                  field={{ key: "areas_treated", label: "Areas treated", type: "multi_select", options: areaOptions }}
-                  id="cp-areas-treated-mobile"
-                  name="areasServiced"
-                  value={areasServiced.join(", ")}
-                  onChange={(value) => {
-                    const next = String(value || "").split(",").map((s) => s.trim()).filter(Boolean);
-                    const added = next.filter((a) => !areasServiced.includes(a));
-                    const removed = areasServiced.filter((a) => !next.includes(a));
-                    [...added, ...removed].forEach((area) => toggleArea(area));
-                  }}
-                  inputStyle={{ width: "100%", boxSizing: "border-box" }}
-                />
-                <LaneHeardLine
-                  quotes={[...new Set((laneHeard?.areas || []).filter((entry) => areasServiced.includes(entry.area)).map((entry) => entry.quote))]}
-                  color={M.ink3}
-                />
-              </Field>
-            )}
             {/* The customer-facing report summary is now auto-generated from the
                 technician notes at completion (server: CompletionRecap.generateRecap)
                 — no manual "Customer recap" box or SMS preview here. */}
@@ -21238,7 +20880,7 @@ export function CompletionPanel({
                   {pestRatingScaleCaption} Tap a number again to clear.
                   {clientPestRatingDefault === 5 && (
                     <div style={{ marginTop: 4 }}>
-                      First visit — starts at 5. Lower it if you saw less.
+                      First visit. Starts at 5. Lower it if you saw less.
                     </div>
                   )}
                 </div>
@@ -21252,12 +20894,12 @@ export function CompletionPanel({
                   style={{
                     padding: "12px 16px",
                     marginBottom: 8,
-                    background: M.warnBg,
-                    border: `1px solid ${M.warn}`,
+                    background: M.card,
+                    border: `1px solid ${M.hairline}`,
                     borderRadius: 12,
                     fontFamily: font,
                     fontSize: 14,
-                    color: M.warn,
+                    color: M.err,
                   }}
                 >
                   {payerBanner}
@@ -21269,119 +20911,19 @@ export function CompletionPanel({
                   actually book. Clearing this is the opt-out for the rare
                   inspection that shouldn't carry it. */}
               {isInspectionVisit && (
-                <label
-                  style={{
-                    display: "flex",
-                    alignItems: "flex-start",
-                    gap: 12,
-                    padding: "12px 16px",
-                    margin: "0 0 8px",
-                    background: M.card,
-                    border: `0.5px solid ${M.hairline}`,
-                    borderRadius: 12,
-                    cursor: "pointer",
-                  }}
-                >
-                  {" "}
-                  <input
-                    type="checkbox"
-                    checked={offerInspectionCredit}
-                    onChange={(e) => setOfferInspectionCredit(e.target.checked)}
-                    style={{ width: 18, height: 18, accentColor: M.ink, marginTop: 1 }}
-                  />{" "}
-                  <span style={{ fontFamily: font, fontSize: 14, color: M.ink }}>
-                    Credit this inspection toward booked service
-                    <span
-                      style={{
-                        display: "block",
-                        fontSize: 14,
-                        color: M.ink3,
-                        marginTop: 2,
-                      }}
-                    >
-                      Applies as account credit only if they book — nothing is
-                      credited now.
-                    </span>
-                  </span>{" "}
-                </label>
+                <FieldSwitchRow style={{ padding: "8px 16px", marginBottom: 8, background: M.card, border: `0.5px solid ${M.hairline}`, borderRadius: 12, color: M.ink }} label="Credit this inspection toward booked service" detail="Applies as account credit only if they book. Nothing is credited now." checked={offerInspectionCredit} onChange={setOfferInspectionCredit} />
               )}{" "}
               {/* Bed bug never offers the no-invoice recap: a performed
                   treatment must mint its invoice (typed-era parity; the
                   server 409s this too — codex P1 r7). */}
               {!isBedBugVisit && (
-              <label
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 12,
-                  padding: "14px 16px",
-                  background: M.card,
-                  border: `0.5px solid ${oneTimeRecapOnly ? M.ink : M.hairline}`,
-                  borderRadius: 12,
-                  marginBottom: 8,
-                  cursor: isIncompleteVisit ? "not-allowed" : "pointer",
-                  opacity: isIncompleteVisit ? 0.55 : 1,
-                }}
-              >
-                {" "}
-                <input
-                  type="checkbox"
-                  checked={oneTimeRecapOnly && !isIncompleteVisit}
-                  disabled={isIncompleteVisit}
-                  onChange={(e) =>
-                    handleOneTimeRecapOnlyChange(e.target.checked)
-                  }
-                  style={{ width: 18, height: 18, accentColor: M.ink }}
-                />{" "}
-                <span style={{ fontFamily: font, fontSize: 15, color: M.ink }}>
-                  One-time recap + review only (no invoice)
-                </span>{" "}
-              </label>
+              <FieldSwitchRow style={{ padding: "8px 16px", marginBottom: 8, background: M.card, border: `0.5px solid ${oneTimeRecapOnly ? M.ink : M.hairline}`, borderRadius: 12, color: M.ink }} label="One-time recap + review only (no invoice)" checked={oneTimeRecapOnly && !isIncompleteVisit} disabled={isIncompleteVisit} onChange={handleOneTimeRecapOnlyChange} />
               )}{" "}
               {backfillEligible && (
-                <label
-                  style={{
-                    display: "flex",
-                    alignItems: "flex-start",
-                    gap: 12,
-                    padding: "14px 16px",
-                    background: M.card,
-                    border: `0.5px solid ${backfillCloseout ? M.ink : M.hairline}`,
-                    borderRadius: 12,
-                    marginBottom: 8,
-                    cursor: "pointer",
-                  }}
-                >
-                  {" "}
-                  <input
-                    type="checkbox"
-                    checked={backfillCloseout}
-                    onChange={(e) => setBackfillCloseout(e.target.checked)}
-                    style={{
-                      width: 18,
-                      height: 18,
-                      accentColor: M.ink,
-                      marginTop: 1,
-                    }}
-                  />{" "}
-                  <span style={{ fontFamily: font, fontSize: 15, color: M.ink }}>
-                    Backdated closeout — {backfillDaysPast} day
-                    {backfillDaysPast === 1 ? "" : "s"} past its date
-                    <span
-                      style={{
-                        display: "block",
-                        fontSize: 14,
-                        color: M.ink3,
-                        marginTop: 2,
-                      }}
-                    >
-                      {backfillCheckboxHint({
+                <FieldSwitchRow style={{ padding: "8px 16px", marginBottom: 8, background: M.card, border: `0.5px solid ${backfillCloseout ? M.ink : M.hairline}`, borderRadius: 12, color: M.ink }} label={backfillCheckboxLabel(backfillDaysPast)} detail={backfillCheckboxHint({
                         backfillCloseout,
                         reviewAskGoes: reviewLateCloseAskKept && willReview && !oneTimeRecapOnly,
-                      })}
-                    </span>
-                  </span>{" "}
-                </label>
+                      })} checked={backfillCloseout} onChange={setBackfillCloseout} />
               )}{" "}
               {backfillEligible && backfillCloseout && (
                 <div
@@ -21426,7 +20968,7 @@ export function CompletionPanel({
                     }}
                   >
                     The running timer spans the missed days and is not
-                    submitted — leave blank to record no duration.
+                    submitted. Leave blank to record no duration.
                   </span>{" "}
                 </div>
               )}{" "}
@@ -21472,16 +21014,13 @@ export function CompletionPanel({
                       marginTop: 6,
                     }}
                   >
-                    Overrides the running timer ({elapsed}) in the recorded
-                    duration — use it when the visit wasn't closed out on
-                    time. Leave blank to record the timer.
+                    Overrides the running timer ({timeOnSiteText(onSiteTime)}) in the recorded
+                    duration. Leave blank to record the timer.
                   </span>{" "}
                 </div>
               )}{" "}
               {!isIncompleteVisit &&
-                reentrySeeds &&
-                (reentrySeeds.exteriorMinutes > 0 ||
-                  reentrySeeds.interiorMinutes > 0) && (
+                reentryShown(reentrySeeds, reentryExtMinutes, reentryIntMinutes) && (
                 <div
                   style={{
                     padding: "14px 16px",
@@ -21500,7 +21039,7 @@ export function CompletionPanel({
                       color: M.ink,
                     }}
                   >
-                    Re-entry countdown
+                    Re-entry
                   </span>{" "}
                   <span
                     style={{
@@ -21518,14 +21057,14 @@ export function CompletionPanel({
                   {[
                     reentrySeeds.exteriorMinutes > 0 && {
                       key: "exterior",
-                      label: "Exterior (dry-down)",
+                      label: "Outside", byLabel: onceDrySide(reentrySeeds, reentryExtMinutes, reentrySeeds.exteriorMinutes),
                       value: reentryExtMinutes ?? reentrySeeds.exteriorMinutes,
                       step: 5,
                       onStep: stepReentryExt,
                     },
                     reentrySeeds.interiorMinutes > 0 && {
                       key: "interior",
-                      label: "Interior re-entry",
+                      label: "Inside", byLabel: onceDrySide(reentrySeeds, reentryIntMinutes, reentrySeeds.interiorMinutes),
                       value: reentryIntMinutes ?? reentrySeeds.interiorMinutes,
                       step: 15,
                       onStep: stepReentryInt,
@@ -21562,10 +21101,10 @@ export function CompletionPanel({
                               marginTop: 2,
                             }}
                           >
-                            {formatReentryStepperMinutes(row.value)}
+                            {row.byLabel ? "Once dry" : formatReentryStepperMinutes(row.value)}
                           </span>
                         </span>{" "}
-                        <button
+                        {!row.byLabel && <><button
                           type="button"
                           aria-label={`Decrease ${row.label} by ${row.step} minutes`}
                           disabled={row.value <= 0}
@@ -21602,108 +21141,14 @@ export function CompletionPanel({
                           }}
                         >
                           +{row.step}
-                        </button>{" "}
+                        </button></>}{" "}
                       </div>
                     ))}{" "}
                 </div>
               )}{" "}
-              <label
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 12,
-                  padding: "14px 16px",
-                  background: M.card,
-                  border: `0.5px solid ${M.hairline}`,
-                  borderRadius: 12,
-                  marginBottom: 8,
-                  cursor: "pointer",
-                }}
-              >
-                {" "}
-                <input
-                  type="checkbox"
-                  checked={effectiveSendSms}
-                  disabled={isIncompleteVisit || oneTimeRecapOnly}
-                  onChange={(e) => setSendSms(e.target.checked)}
-                  style={{ width: 18, height: 18, accentColor: M.ink }}
-                />{" "}
-                <span style={{ fontFamily: font, fontSize: 15, color: M.ink }}>
-                  {isIncompleteVisit
-                    ? "Completion SMS suppressed"
-                    : oneTimeRecapOnly
-                      ? "Completion SMS included"
-                      : "Send completion SMS to customer"}
-                </span>{" "}
-              </label>{" "}
+              <FieldSwitchRow style={{ padding: "8px 16px", marginBottom: 8, background: M.card, border: `0.5px solid ${M.hairline}`, borderRadius: 12, color: M.ink }} label={completionSmsLabel} checked={effectiveSendSms} disabled={isIncompleteVisit || oneTimeRecapOnly} onChange={setSendSms} />{" "}
               <SkipCardChargeSlot {...skipCard.slotProps} noticeStyle={{ fontFamily: font, fontSize: 14, color: M.ink3, margin: "0 0 8px 4px" }} blockStyle={{ margin: "0 0 8px" }} />
-              {skipCard.showPayLinkToggle(willInvoice, effectiveSendSms) && (
-                <label
-                  style={{
-                    display: "flex",
-                    alignItems: "flex-start",
-                    gap: 12,
-                    padding: "12px 16px",
-                    margin: "0 0 8px 30px",
-                    background: M.card,
-                    border: `0.5px solid ${M.hairline}`,
-                    borderRadius: 12,
-                    cursor: "pointer",
-                  }}
-                >
-                  {" "}
-                  <input
-                    type="checkbox"
-                    checked={includePayLink}
-                    onChange={(e) => setIncludePayLink(e.target.checked)}
-                    style={{
-                      width: 18,
-                      height: 18,
-                      accentColor: M.ink,
-                      marginTop: 1,
-                    }}
-                  />{" "}
-                  <span style={{ fontFamily: font, fontSize: 14, color: M.ink }}>
-                    Include payment link in the text
-                    <span
-                      style={{
-                        display: "block",
-                        fontSize: 14,
-                        color: M.ink3,
-                        marginTop: 2,
-                      }}
-                    >
-                      {includePayLink
-                        ? "Texts the service report and the pay link."
-                        : "Report only — no pay link (e.g. paid in person)."}
-                    </span>
-                  </span>{" "}
-                </label>
-              )}{" "}
-              <label
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 12,
-                  padding: "14px 16px",
-                  background: M.card,
-                  border: `0.5px solid ${M.hairline}`,
-                  borderRadius: 12,
-                  cursor: "pointer",
-                }}
-              >
-                {" "}
-                <input
-                  type="checkbox"
-                  checked={willReview}
-                  disabled={!!reviewSuppressionReason || oneTimeRecapOnly}
-                  onChange={(e) => handleReviewToggle(e.target.checked)}
-                  style={{ width: 18, height: 18, accentColor: M.ink }}
-                />{" "}
-                <span style={{ fontFamily: font, fontSize: 15, color: M.ink }}>
-                  {reviewBoxText}
-                </span>{" "}
-              </label>{" "}
+              <FieldSwitchRow style={{ padding: "8px 16px", marginBottom: 8, background: M.card, border: `0.5px solid ${M.hairline}`, borderRadius: 12, color: M.ink }} label={reviewBoxText} checked={willReview} disabled={!!reviewSuppressionReason || oneTimeRecapOnly} onChange={handleReviewToggle} />{" "}
               <CompletionReviewTimingSlot
                 willReview={willReview} oneTimeRecapOnly={oneTimeRecapOnly} panelIsAdmin={panelIsAdmin}
                 composerMeta={visitComposerMeta} composerState={visitComposer} backfillQuietCloseout={backfillQuietCloseout}
@@ -21713,71 +21158,6 @@ export function CompletionPanel({
                 margin="0 0 8px 30px" maxCustomAt={`${etDateString(new Date(Date.now() + MAX_REVIEW_DELAY_MS))}T23:59`} request={adminFetch}
               />
             </Field>
-            {/* Next visit */}
-            {nextVisit && (
-              <div
-                style={{
-                  background: M.card,
-                  border: `0.5px solid ${M.hairline}`,
-                  borderRadius: 12,
-                  padding: 16,
-                  marginBottom: 24,
-                }}
-              >
-                {" "}
-                <div style={eyebrowStyle}>Next scheduled visit</div>{" "}
-                <div
-                  style={{
-                    fontFamily: font,
-                    fontSize: 15,
-                    fontWeight: 500,
-                    color: M.ink,
-                  }}
-                >
-                  {nextVisit.date
-                    ? new Date(nextVisit.date + "T00:00:00").toLocaleDateString(
-                        "en-US",
-                        { weekday: "short", month: "short", day: "numeric" },
-                      )
-                    : "N/A"}
-                </div>{" "}
-                <div
-                  style={{
-                    fontFamily: font,
-                    fontSize: 14,
-                    color: M.ink3,
-                    marginTop: 2,
-                  }}
-                >
-                  {nextVisit.serviceType || "Standard service"}
-                </div>
-                {!showNextVisitNote ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowNextVisitNote(true)}
-                    style={{
-                      ...tertiaryPill,
-                      padding: "0 14px",
-                      marginTop: 10,
-                      width: "auto",
-                      border: `1px solid ${M.hairline}`,
-                      fontSize: 14,
-                    }}
-                  >
-                    Needs adjustment?
-                  </button>
-                ) : (
-                  <input
-                    type="text"
-                    value={nextVisitNote}
-                    onChange={(e) => setNextVisitNote(e.target.value)}
-                    maxLength={NEXT_VISIT_NOTE_MAX}
-                    placeholder="Note about next visit adjustment…"
-                    style={{ ...mInput, marginTop: 10 }}
-                  />
-                )}
-              </div>
-            )}
           </div>
           {/* Sticky footer */}
           <div
@@ -21833,7 +21213,7 @@ export function CompletionPanel({
             </button>{" "}
           </div>{" "}
         </div>{" "}
-      </>,
+      </div>,
       document.body,
     );
   }
@@ -21852,7 +21232,7 @@ export function CompletionPanel({
    
   const inputStyle = CP_DESKTOP_INPUT;
   return createPortal(
-    <>
+    <div {...waitingBehind(suspended)}>
       {dialog}
       <div
         onClick={(event) => { event.stopPropagation(); onClose(false); }}
@@ -21887,8 +21267,6 @@ export function CompletionPanel({
           flexDirection: "column",
           animation: "slideIn 0.25s ease",
           fontFamily: CP_FONT,
-          // Native checkbox/radio accents inherit ink — no browser blue.
-          accentColor: CP_DESKTOP.text,
         }}
       >
         {submitError && <div ref={submitErrorRef} tabIndex={-1} role="alert" style={{ padding: 20, fontSize: 14, color: "#C8312F" }}>{submitError}</div>}
@@ -21943,47 +21321,20 @@ export function CompletionPanel({
             {["internal_only", "disabled"].includes(completionResult?.typedDeliveryMode) && (
               <div
                 style={{
-                  fontSize: 13,
+                  fontSize: 14,
                   color: D.muted,
                   marginTop: 8,
                   textAlign: "center",
                 }}
               >
                 {completionResult.typedDeliveryMode === "internal_only"
-                  ? "Report stored — customer delivery is off for this service type."
-                  : "Customer delivery is off for this service — no report or SMS was sent."}
+                  ? "Report stored. Customer delivery is off for this service type."
+                  : "Customer delivery is off for this service. No report or SMS was sent."}
               </div>
             )}
-            {/* Completion advisories (inventory shortfall, blackout, annual-N,
-                …) — surfaced per owner 2026-08-03; also in Customer 360. */}
             {photoRecoveryNotice}
-            {Array.isArray(completionResult?.completionAdvisories) &&
-              completionResult.completionAdvisories.length > 0 && (
-                <div
-                  style={{
-                    fontSize: 14,
-                    color: D.amber,
-                    background: D.warnBg,
-                    border: `1px solid ${D.amber}`,
-                    borderRadius: 8,
-                    padding: "10px 12px",
-                    marginTop: 12,
-                    maxWidth: 360,
-                    textAlign: "left",
-                    lineHeight: 1.4,
-                  }}
-                >
-                  {completionResult.completionAdvisories.map((msg, i) => (
-                    <div key={i} style={{ marginTop: i ? 6 : 0 }}>
-                      {msg}
-                    </div>
-                  ))}
-                </div>
-              )}
             <DesktopRecapCard eligible={recapEligible} serviceId={service.id} />
-            {(recapEligible ||
-              (completionResult?.completionAdvisories?.length ?? 0) > 0) &&
-              !completionResult?.followupSuggestion?.required && (
+            {recapEligible && !completionResult?.followupSuggestion?.required && (
               <button
                 type="button"
                 onClick={() => onClose(true)}
@@ -22073,11 +21424,9 @@ export function CompletionPanel({
                 {" "}
                 <div
                   style={{
-                    fontSize: 10,
+                    fontSize: 14,
                     fontWeight: 500,
                     color: D.teal,
-                    textTransform: "uppercase",
-                    letterSpacing: 0.5,
                   }}
                 >
                   Time on-site
@@ -22091,7 +21440,7 @@ export function CompletionPanel({
                     letterSpacing: 1,
                   }}
                 >
-                  {elapsed}
+                  {timeOnSiteText(onSiteTime)}
                 </div>{" "}
               </div>{" "}
             </div>
@@ -22104,13 +21453,13 @@ export function CompletionPanel({
               padding: "10px 24px",
               background: D.accentBg,
               borderBottom: `1px solid ${D.accentBorder}`,
-              fontSize: 13,
+              fontSize: 14,
               color: D.green,
               fontWeight: 500,
               lineHeight: 1.5,
             }}
           >
-            Callback visit — will be noted as included with WaveGuard membership
+            Callback visit. Will be noted as included with WaveGuard membership
             on the customer's report.
           </div>
         )}
@@ -22136,7 +21485,7 @@ export function CompletionPanel({
               <div style={{ fontSize: 14, fontWeight: 500, color: D.heading }}>
                 Restore saved draft?
               </div>{" "}
-              <div style={{ fontSize: 12, color: D.muted, marginTop: 3 }}>
+              <div style={{ fontSize: 14, color: D.muted, marginTop: 3 }}>
                 Saved{" "}
                 {savedDraft?.savedAt
                   ? new Date(savedDraft.savedAt).toLocaleString()
@@ -22251,11 +21600,6 @@ export function CompletionPanel({
                     ? (isMosquitoTrace ? "Outline the treated yard" : "Outline the treated lawn")
                     : "Trace where we sprayed"}
                 </button>
-                <span style={{ fontSize: 14, color: D.muted }}>
-                  {traceOutlineMode
-                    ? "Optional — outlines the treated area on the customer report."
-                    : "Optional — replays the traced perimeter on the customer report."}
-                </span>
               </div>
               {zoneMapOpen && (
                 <TechTreatmentZoneModal
@@ -22313,7 +21657,7 @@ export function CompletionPanel({
                           borderRadius: 10,
                           padding: 10,
                           color: D.text,
-                          fontSize: 12,
+                          fontSize: 14,
                           lineHeight: 1.4,
                         }}
                       >
@@ -22337,7 +21681,7 @@ export function CompletionPanel({
                             border: `1px solid ${selected ? D.green : D.border}`,
                             background: selected ? D.accentBg : D.card,
                             color: selected ? D.green : D.text,
-                            fontSize: 12,
+                            fontSize: 14,
                             fontWeight: 500,
                             cursor: selected ? "default" : "pointer",
                             opacity: isIncompleteVisit || submitting ? 0.6 : 1,
@@ -22366,7 +21710,7 @@ export function CompletionPanel({
                 <div
                   key={i}
                   style={{
-                    fontSize: 12,
+                    fontSize: 14,
                     color: D.muted,
                     lineHeight: 1.4,
                     marginTop: i === 0 ? 0 : 6,
@@ -22391,14 +21735,7 @@ export function CompletionPanel({
             ))}
           </select><FullFormNotBilledNote service={service} visitOutcome={visitOutcome} color={D.text} />
           {noPesticideEligible && selectedProducts.length === 0 && !["inspection_only", "customer_declined", "incomplete"].includes(visitOutcome) && (
-            <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, marginBottom: 8, fontSize: 14, cursor: "pointer", color: D.text }}>
-              <input
-                type="checkbox"
-                checked={noPesticideApplied}
-                onChange={(e) => setNoPesticideApplied(e.target.checked)}
-              />
-              <span>No pesticide applied (physical removal or heat-only visit)</span>
-            </label>
+            <FieldSwitchRow style={{ margin: "8px 0", color: D.text }} label="No pesticide applied (physical removal or heat-only visit)" checked={noPesticideApplied} onChange={setNoPesticideApplied} />
           )}
           {/* Technician Notes */}
           <details open={!(completionImprovements && isLawn) || undefined}>{completionImprovements && isLawn && <summary style={{ fontSize: 14, cursor: "pointer", padding: "12px 0" }}>Add a note{notes.trim() ? " · recorded" : ""}</summary>}
@@ -22482,7 +21819,7 @@ export function CompletionPanel({
                 describing={photoAnalyzing}
                 describeError={photoAiError}
                 summary={typedPhotoSummary}
-                summaryLabel={isTypedFindings ? "Photo summary (appears on the customer report)" : "Photo summary — review, then add to notes if useful"}
+                summaryLabel={isTypedFindings ? "Photo summary (appears on the customer report)" : "Photo summary"}
                 onSummary={setTypedPhotoSummary}
                 onAddSummaryToNotes={isTypedFindings ? null : addPhotoSummaryToNotes}
               />
@@ -22510,7 +21847,7 @@ export function CompletionPanel({
                     display: "inline-flex",
                     alignItems: "center",
                     gap: 6,
-                    fontSize: 12,
+                    fontSize: 14,
                     color: D.text,
                     background: D.card,
                     border: `1px solid ${D.border}`,
@@ -22562,15 +21899,13 @@ export function CompletionPanel({
                     onChange={(value) => handleSpecialtyFindingChange(group, value)}
                     inputStyle={inputStyle}
                   />
-                  <LaneHeardLine
-                    quotes={laneHeard?.findings.filter((entry) => entry.group === group.key && entry.value === selected).map((entry) => entry.quote)}
-                    unclear={!selected && laneHeard?.unclear.includes(group.key)}
+                  <LeftOpenLine
+                    unclear={!selected && laneOpen?.unclear.includes(group.key)}
                     color={D.muted}
                   />
                 </div>
               );
             })}
-            {completionImprovements && isLawn && <LawnFindingPicker disabled={generating || photoAnalyzing} onAdd={handleLawnFindingAdd} />}
             {!isTypedFindings && !hideProtocolActionsField && (
             <details open={!(completionImprovements && isLawn) || undefined}>
                 {completionImprovements && isLawn && <summary style={{ fontSize: 14, cursor: "pointer", padding: "12px 0" }}>Additional work{selectedProtocolActionCount ? ` · ${selectedProtocolActionCount} recorded` : ""}</summary>}
@@ -22579,7 +21914,7 @@ export function CompletionPanel({
                 Protocol Actions
               </label>
               {!specialtyCompletion && protocolActionMeta?.programName && (
-                <div style={{ fontSize: 11, color: D.muted, marginBottom: 6 }}>
+                <div style={{ fontSize: 14, color: D.muted, marginBottom: 6 }}>
                   {protocolActionMeta.programName}
                   {protocolActionMeta.visit?.month
                     ? ` - ${protocolActionMeta.visit.month}`
@@ -22587,7 +21922,7 @@ export function CompletionPanel({
                 </div>
               )}
               {!specialtyCompletion && protocolActionsLoading ? (
-                <span style={{ fontSize: 12, color: D.muted }}>
+                <span style={{ fontSize: 14, color: D.muted }}>
                   Loading protocol actions...
                 </span>
               ) : (
@@ -22599,7 +21934,7 @@ export function CompletionPanel({
                   )}
                   {!specialtyCompletion && protocolActionError && !protocolActions.length && !noProtocolCard && (
                     <div
-                      style={{ fontSize: 12, color: D.muted, marginBottom: 6 }}
+                      style={{ fontSize: 14, color: D.muted, marginBottom: 6 }}
                     >
                       Protocol actions unavailable.
                     </div>
@@ -22631,7 +21966,7 @@ export function CompletionPanel({
                     <div key={line} role="note" style={{ fontSize: 14, color: D.muted }}>{line}</div>
                   ))}
                   {selectedProtocolActionCount > 0 && (
-                    <div style={{ fontSize: 11, color: D.muted }}>
+                    <div style={{ fontSize: 14, color: D.muted }}>
                       {selectedProtocolActionCount} protocol action
                       {selectedProtocolActionCount === 1 ? "" : "s"} applied
                     </div>
@@ -22673,7 +22008,7 @@ export function CompletionPanel({
             )}
             {blogPostShown && (
               <div style={{ marginBottom: 12 }}>
-                <label style={labelStyle}>Blog post for the customer</label>{" "}
+                <label style={labelStyle}>Blog</label>{" "}
                 <BlogPostPicker
                   search={searchBlogPosts}
                   suggest={suggestBlogPost}
@@ -22729,7 +22064,7 @@ export function CompletionPanel({
                   value={observationsText}
                   onChange={(e) => setObservationsText(e.target.value)}
                   rows={2}
-                  placeholder="Optional — anything you noticed (one per line)"
+                  placeholder="Optional, one per line"
                   disabled={generating || photoAnalyzing}
                   style={{ ...inputStyle, height: "auto", resize: "vertical", opacity: generating || photoAnalyzing ? 0.55 : 1 }}
                 />{" "}
@@ -22745,7 +22080,7 @@ export function CompletionPanel({
                   value={recommendationsText}
                   onChange={(e) => setRecommendationsText(e.target.value)}
                   rows={2}
-                  placeholder="Optional — next steps if needed (one per line)"
+                  placeholder="Optional, one per line"
                   disabled={generating}
                   style={{ ...inputStyle, height: "auto", resize: "vertical", opacity: generating ? 0.55 : 1 }}
                 />{" "}
@@ -22794,31 +22129,12 @@ export function CompletionPanel({
           {/* Sits under the button it modifies (owner 2026-09-01); 14px is
               the readable-text floor. */}
           {!quickComplete && (
-            <label
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                fontSize: 14,
-                color: "#71717A",
-                cursor: "pointer",
-                marginTop: -12,
-                marginBottom: 20,
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={aiReportIncludeComms}
-                onChange={(e) => setAiReportIncludeComms(e.target.checked)}
-                style={{ width: 16, height: 16 }}
-              />
-              Include recent customer calls/texts/emails
-            </label>
+            <FieldSwitchRow style={{ marginTop: -12, marginBottom: 20, color: D.muted }} label="Include recent customer calls/texts/emails" checked={aiReportIncludeComms} onChange={setAiReportIncludeComms} />
           )}
           {!quickComplete && <StandardWordingCard wording={standardWording} />}
           {!quickComplete && generatedReportCleared && (
-            <div style={{ fontSize: 13, color: "#B45309", marginTop: -14, marginBottom: 18 }}>
-              Findings changed after the AI report was generated — the draft
+            <div style={{ fontSize: 14, color: CP_M.warn, marginTop: -14, marginBottom: 18 }}>
+              Findings changed after the AI report was generated. The draft
               was cleared. Generate again to include the updated findings.
             </div>
           )}
@@ -22847,7 +22163,7 @@ export function CompletionPanel({
                   color: D.teal,
                   border: `1px solid ${D.accentBorder}`,
                   height: 40,
-                  fontSize: 13,
+                  fontSize: 14,
                   opacity: servicePhotos.length >= maxCompletionPhotos || generating ? 0.5 : 1,
                 }}
               >
@@ -22892,7 +22208,7 @@ export function CompletionPanel({
                           background: D.red,
                           color: "#fff",
                           border: "none",
-                          fontSize: 12,
+                          fontSize: 14,
                           cursor: "pointer",
                           display: "flex",
                           alignItems: "center",
@@ -22955,7 +22271,7 @@ export function CompletionPanel({
                       <div style={{ fontSize: 14, fontWeight: 500, color: D.text, marginBottom: 4 }}>
                         {isTypedFindings
                           ? "Photo summary (appears on the customer report)"
-                          : "Photo summary — review, then add to notes if useful"}
+                          : "Photo summary"}
                       </div>
                       <textarea
                         value={typedPhotoSummary}
@@ -23046,7 +22362,7 @@ export function CompletionPanel({
                 <>
                   Existing {stationProgram === "trapping" ? "traps" : "stations"} couldn&apos;t
                   be loaded, so marking is unavailable for this completion. Complete the visit
-                  normally — the registry is unchanged.
+                  normally. The registry is unchanged.
                 </>
               )}
             </div>
@@ -23068,11 +22384,9 @@ export function CompletionPanel({
               activityScoreTouched={typedActivityTouched}
               onActivityTap={handleTypedActivityTap}
               recommendations={typedRecommendations}
-              onRecommendationsChange={handleTypedRecommendationsChange}
-              heard={typedVoiceFill ? typedHeard?.values : null}
-              unclear={typedVoiceFill ? typedHeard?.unclear : null}
-              heardScore={typedVoiceFill ? typedHeard?.score : null}
-              scoreUnclear={typedVoiceFill && typedHeard?.scoreUnclear === true}
+              onRecommendationsChange={typedRecommendationsChange}
+              unclear={typedVoiceFill ? typedOpen?.unclear : null}
+              scoreUnclear={typedVoiceFill && typedOpen?.scoreUnclear === true}
               voiceFill={typedVoiceFill}
               sources={termiteRecord}
               priorTrapsSet={priorTrapsSet}
@@ -23122,6 +22436,7 @@ export function CompletionPanel({
             selectStyle={inputStyle}
             labelStyle={labelStyle}
           />
+          <FullFormStock {...stockLines} value={stockUsed} locked={generating} onChange={setStockUsed} />
           {/* Products Applied */}
           <label style={labelStyle}>Products Applied</label>
           {protocolCompletionDefaults?.holds?.map(hold => <p key={hold.name} style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{hold.name}: {hold.reason}</p>)}
@@ -23148,7 +22463,7 @@ export function CompletionPanel({
                     style={{
                       padding: "6px 12px",
                       borderRadius: 8,
-                      fontSize: 12,
+                      fontSize: 14,
                       fontWeight: 500,
                       cursor: "pointer",
                       background: isSelected ? D.accentBg : D.card,
@@ -23190,7 +22505,7 @@ export function CompletionPanel({
                       onClick={() => addProduct(p)}
                       style={{
                         padding: "8px 12px",
-                        fontSize: 13,
+                        fontSize: 14,
                         color: D.text,
                         cursor: "pointer",
                         borderBottom: `1px solid ${D.border}`,
@@ -23228,8 +22543,8 @@ export function CompletionPanel({
                   }}
                 >
                   {" "}
-                  <AppliedProductName service={service} product={sp} style={{ fontSize: 13, color: D.text }} />{" "}
-                  <span style={{ fontSize: 12, fontWeight: 500, color: D.muted }}>
+                  <AppliedProductName service={service} product={sp} onBahia={protocolCompletionDefaults?.grassType === "bahia"} style={{ fontSize: 14, color: D.text }} />{" "}
+                  <span style={{ fontSize: 14, fontWeight: 500, color: D.muted }}>
                     {isPerBasisUnit(sp.rateUnit) ? "Rate" : sp.areaUnit === "sqft" ? "Rate /1k sq ft" : "Rate"}
                   </span>{" "}
                   <input
@@ -23265,7 +22580,7 @@ export function CompletionPanel({
                   </select>{" "}
                   {isPerGallonUnit(sp.rateUnit) ? (
                     <>
-                      <span style={{ fontSize: 12, fontWeight: 500, color: D.muted }}>
+                      <span style={{ fontSize: 14, fontWeight: 500, color: D.muted }}>
                         Gallons mixed
                       </span>{" "}
                       <input
@@ -23279,7 +22594,7 @@ export function CompletionPanel({
                       />{" "}
                     </>
                   ) : null}
-                  <span style={{ fontSize: 12, fontWeight: 500, color: D.muted }}>
+                  <span style={{ fontSize: 14, fontWeight: 500, color: D.muted }}>
                     Total used
                   </span>{" "}
                   <input
@@ -23289,7 +22604,7 @@ export function CompletionPanel({
                     onChange={(e) =>
                       updateProduct(productRowId(sp), "totalAmount", e.target.value)
                     }
-                    style={{ ...inputStyle, width: 70, marginBottom: 0 }}
+                    style={{ ...inputStyle, width: 96, marginBottom: 0 }}
                   />{" "}
                   <select
                     value={sp.amountUnit ?? sp.rateUnit ?? ""}
@@ -23300,18 +22615,13 @@ export function CompletionPanel({
                   >
                     {" "}
                     <option value="" disabled>Unit</option>
-                    {offersTsp(sp) ? <option value="tsp">tsp</option> : null}{" "}
-                        {countsBlocks(sp) ? <option value="each">blocks</option> : null}{" "}
-                    <option value="oz">oz</option>{" "}
-                    <option value="fl_oz">fl oz</option>{" "}
-                    <option value="g">g</option>{" "}
-                    <option value="lb">lb</option>{" "}
-                    <option value="gal">gal</option>{" "}
+                    {amountUnitsOffered(sp).map(([unit, label]) => <option key={unit} value={unit}>{label}</option>)}{" "}
                     {catalogUnitOption(baseUnitOf(sp.catalogRateUnit), amountUnitsListed(sp))}{" "}
                         {sp.amountUnit !== baseUnitOf(sp.catalogRateUnit)
                           ? catalogUnitOption(sp.amountUnit, amountUnitsListed(sp))
                           : null}{" "}
                   </select>{" "}
+                  <SpotGallons row={sp} shown={takesSpotGallons(sp, spotFacts(sp))} locked={generating} onChange={(patch) => updateSpotGallons(productRowId(sp), patch)} />
                   {productAreaPickerChoices.length > 0 && (() => {
                     const selectedAreas = parseApplicationAreas(
                       sp.applicationArea,
@@ -23332,7 +22642,7 @@ export function CompletionPanel({
                       >
                         <span
                           style={{
-                            fontSize: 12,
+                            fontSize: 14,
                             fontWeight: 500,
                             color: D.muted,
                           }}
@@ -23359,7 +22669,7 @@ export function CompletionPanel({
                               style={{
                                 padding: "6px 14px",
                                 borderRadius: 20,
-                                fontSize: 12,
+                                fontSize: 14,
                                 fontWeight: 500,
                                 cursor: "pointer",
                                 background: selected ? D.accentBg : D.card,
@@ -23435,72 +22745,8 @@ export function CompletionPanel({
                     &times;
                   </button>{" "}
                   {lawnDefaultsEnabled && sp.lawnAmountReason && <p style={{ width: "100%", margin: "4px 0", fontSize: 14, color: D.muted }}>{sp.lawnAmountReason}</p>}
-                  {(() => {
-                    // Fall back to the selected row's serialized category when
-                    // the catalog row is absent (protocol- or substitution-
-                    // added products), so fertilizer rows keep the nutrition
-                    // suggestions and excluded helper categories stay hidden.
-                    const pickerProduct = (products || []).find(
-                      (p) => String(p.id) === String(sp.productId),
-                    ) || sp;
-                    if (!productControlsTargets(pickerProduct)) return null;
-                    const picker = targetPickerConfig(pickerProduct, {
-                      isLawn,
-                      isTreeShrub,
-                    });
-                    return (
-                    <ProductTargetsPicker
-                      idSuffix={productRowId(sp)}
-                      targets={sp.targets}
-                      suggestions={picker.suggestions}
-                      noun={picker.noun}
-                      onChange={(next) =>
-                        updateProduct(productRowId(sp), "targets", next)
-                      }
-                      theme={{
-                        labelColor: D.muted,
-                        chipBg: D.bg,
-                        chipText: D.text,
-                        chipBorder: D.border,
-                        inputStyle: {
-                          ...inputStyle,
-                          marginBottom: 0,
-                          width: "auto",
-                        },
-                      }}
-                    />
-                    );
-                  })()}
                 </div>
               ))}
-            </div>
-          )}
-          {/* Areas Serviced — hidden for Tree & Shrub and rodent lines (owner
-              2026-07-23): the chips are structural-pest rooms/zones; those
-              visits carry their own location semantics. */}
-          {!quickComplete && !areasTreatedFieldHidden && (
-            <div style={{ marginBottom: 20 }}>
-              {" "}
-              <label style={labelStyle}>Areas Treated</label>{" "}
-              {/* Owner directive 2026-08-27: checkbox-dropdown, no chip
-                  walls \u2014 desktop kept in lockstep with mobile. */}
-              <ProjectFindingFieldInput
-                field={{ key: "areas_treated", label: "Areas treated", type: "multi_select", options: areaOptions }}
-                id="cp-areas-treated-desktop"
-                name="areasServiced"
-                value={areasServiced.join(", ")}
-                onChange={(value) => {
-                  const next = String(value || "").split(",").map((s) => s.trim()).filter(Boolean);
-                  const added = next.filter((a) => !areasServiced.includes(a));
-                  const removed = areasServiced.filter((a) => !next.includes(a));
-                  [...added, ...removed].forEach((area) => toggleArea(area));
-                }}
-                inputStyle={{ width: "100%", boxSizing: "border-box" }}
-              />
-              <LaneHeardLine
-                quotes={[...new Set((laneHeard?.areas || []).filter((entry) => areasServiced.includes(entry.area)).map((entry) => entry.quote))]}
-                color={D.muted}
-              />
             </div>
           )}
           {/* Customer recap + SMS preview removed (desktop) — the report summary is
@@ -23593,14 +22839,14 @@ export function CompletionPanel({
               <div
                 style={{
                   marginTop: 6,
-                  fontSize: 12,
+                  fontSize: 14,
                   color: D.muted,
                 }}
               >
                 {pestRatingScaleCaption} Tap a number again to clear.
                 {clientPestRatingDefault === 5 && (
                   <div style={{ marginTop: 4 }}>
-                    First visit — starts at 5. Lower it if you saw less.
+                    First visit. Starts at 5. Lower it if you saw less.
                   </div>
                 )}
               </div>
@@ -23613,11 +22859,11 @@ export function CompletionPanel({
               style={{
                 padding: "10px 12px",
                 marginBottom: 8,
-                background: "#FFF7ED",
-                border: "1px solid #FDBA74",
-                borderRadius: 8,
-                fontSize: 13,
-                color: "#9A3412",
+                background: CP_M.card,
+                border: `1px solid ${CP_M.hairline}`,
+                borderRadius: 10,
+                fontSize: 14,
+                color: CP_M.err,
               }}
             >
               {payerBanner}
@@ -23626,22 +22872,7 @@ export function CompletionPanel({
           {/* Bed bug never offers the no-invoice recap (typed-era parity;
               server 409s this too — codex P1 r7). */}
           {!isBedBugVisit && (
-          <label
-            style={{
-              ...checkboxRow,
-              borderColor: oneTimeRecapOnly ? D.teal : checkboxRow.borderColor,
-              opacity: isIncompleteVisit ? 0.55 : 1,
-            }}
-          >
-            {" "}
-            <input
-              type="checkbox"
-              checked={oneTimeRecapOnly && !isIncompleteVisit}
-              disabled={isIncompleteVisit}
-              onChange={(e) => handleOneTimeRecapOnlyChange(e.target.checked)}
-            />{" "}
-            <span>One-time recap + review only (no invoice)</span>{" "}
-          </label>
+          <FieldSwitchRow style={{ marginBottom: 8, color: D.text }} label="One-time recap + review only (no invoice)" checked={oneTimeRecapOnly && !isIncompleteVisit} disabled={isIncompleteVisit} onChange={handleOneTimeRecapOnlyChange} />
           )}{" "}
           {/* Inspection credit — DEFAULT ON, mirroring the mobile closeout
               (Codex #3178 r22 P1: the control existed only in the isMobile
@@ -23650,71 +22881,13 @@ export function CompletionPanel({
               customer is promised the inspection fee toward anything they
               book in the window; it becomes real money only on a booking. */}
           {isInspectionVisit && (
-            <label
-              style={{
-                ...checkboxRow,
-                alignItems: "flex-start",
-                fontSize: 14,
-                borderColor: offerInspectionCredit ? D.teal : checkboxRow.borderColor,
-              }}
-            >
-              {" "}
-              <input
-                type="checkbox"
-                checked={offerInspectionCredit}
-                onChange={(e) => setOfferInspectionCredit(e.target.checked)}
-                style={{ marginTop: 2 }}
-              />{" "}
-              <span>
-                Credit this inspection toward booked service
-                <span
-                  style={{
-                    display: "block",
-                    fontSize: 14,
-                    color: D.muted,
-                    marginTop: 2,
-                  }}
-                >
-                  Applies as account credit only if they book — nothing is
-                  credited now.
-                </span>
-              </span>{" "}
-            </label>
+            <FieldSwitchRow style={{ marginBottom: 8, color: D.text }} label="Credit this inspection toward booked service" detail="Applies as account credit only if they book. Nothing is credited now." checked={offerInspectionCredit} onChange={setOfferInspectionCredit} />
           )}{" "}
           {backfillEligible && (
-            <label
-              style={{
-                ...checkboxRow,
-                alignItems: "flex-start",
-                fontSize: 14,
-                borderColor: backfillCloseout ? D.teal : checkboxRow.borderColor,
-              }}
-            >
-              {" "}
-              <input
-                type="checkbox"
-                checked={backfillCloseout}
-                onChange={(e) => setBackfillCloseout(e.target.checked)}
-                style={{ marginTop: 2 }}
-              />{" "}
-              <span>
-                Backdated closeout — {backfillDaysPast} day
-                {backfillDaysPast === 1 ? "" : "s"} past its date
-                <span
-                  style={{
-                    display: "block",
-                    fontSize: 14,
-                    color: D.muted,
-                    marginTop: 2,
-                  }}
-                >
-                  {backfillCheckboxHint({
+            <FieldSwitchRow style={{ marginBottom: 8, color: D.text }} label={backfillCheckboxLabel(backfillDaysPast)} detail={backfillCheckboxHint({
                     backfillCloseout,
                     reviewAskGoes: reviewLateCloseAskKept && willReview && !oneTimeRecapOnly,
-                  })}
-                </span>
-              </span>{" "}
-            </label>
+                  })} checked={backfillCloseout} onChange={setBackfillCloseout} />
           )}{" "}
           {backfillEligible && backfillCloseout && (
             <div style={{ marginBottom: 8 }}>
@@ -23734,8 +22907,8 @@ export function CompletionPanel({
                 style={{ ...inputStyle, fontSize: 14, marginBottom: 4 }}
               />{" "}
               <div style={{ fontSize: 14, color: D.muted }}>
-                The running timer spans the missed days and is not submitted —
-                leave blank to record no duration.
+                The running timer spans the missed days and is not submitted.
+                Leave blank to record no duration.
               </div>{" "}
             </div>
           )}{" "}
@@ -23757,20 +22930,17 @@ export function CompletionPanel({
                 style={{ ...inputStyle, fontSize: 14, marginBottom: 4 }}
               />{" "}
               <div style={{ fontSize: 14, color: D.muted }}>
-                Overrides the running timer ({elapsed}) in the recorded
-                duration — use it when the visit wasn't closed out on time.
-                Leave blank to record the timer.
+                Overrides the running timer ({timeOnSiteText(onSiteTime)}) in the recorded
+                duration. Leave blank to record the timer.
               </div>{" "}
             </div>
           )}{" "}
           {!isIncompleteVisit &&
-            reentrySeeds &&
-            (reentrySeeds.exteriorMinutes > 0 ||
-              reentrySeeds.interiorMinutes > 0) && (
+            reentryShown(reentrySeeds, reentryExtMinutes, reentryIntMinutes) && (
             <div style={{ marginBottom: 8 }}>
               {" "}
               <div style={{ fontSize: 14, color: D.text, marginBottom: 2 }}>
-                Re-entry countdown
+                Re-entry
               </div>{" "}
               <div style={{ fontSize: 14, color: D.muted, marginBottom: 8 }}>
                 What the customer's report counts down before treated areas
@@ -23779,14 +22949,14 @@ export function CompletionPanel({
               {[
                 reentrySeeds.exteriorMinutes > 0 && {
                   key: "exterior",
-                  label: "Exterior (dry-down)",
+                  label: "Outside", byLabel: onceDrySide(reentrySeeds, reentryExtMinutes, reentrySeeds.exteriorMinutes),
                   value: reentryExtMinutes ?? reentrySeeds.exteriorMinutes,
                   step: 5,
                   onStep: stepReentryExt,
                 },
                 reentrySeeds.interiorMinutes > 0 && {
                   key: "interior",
-                  label: "Interior re-entry",
+                  label: "Inside", byLabel: onceDrySide(reentrySeeds, reentryIntMinutes, reentrySeeds.interiorMinutes),
                   value: reentryIntMinutes ?? reentrySeeds.interiorMinutes,
                   step: 15,
                   onStep: stepReentryInt,
@@ -23807,10 +22977,10 @@ export function CompletionPanel({
                     <span style={{ fontSize: 14, color: D.text, flex: 1 }}>
                       {row.label}:{" "}
                       <span style={{ color: D.heading, fontWeight: 500 }}>
-                        {formatReentryStepperMinutes(row.value)}
+                        {row.byLabel ? "Once dry" : formatReentryStepperMinutes(row.value)}
                       </span>
                     </span>{" "}
-                    <button
+                    {!row.byLabel && <><button
                       type="button"
                       aria-label={`Decrease ${row.label} by ${row.step} minutes`}
                       disabled={row.value <= 0}
@@ -23845,53 +23015,14 @@ export function CompletionPanel({
                       }}
                     >
                       +{row.step}
-                    </button>{" "}
+                    </button></>}{" "}
                   </div>
                 ))}{" "}
             </div>
           )}{" "}
-          <label style={checkboxRow}>
-            {" "}
-            <input
-              type="checkbox"
-              checked={effectiveSendSms}
-              disabled={isIncompleteVisit || oneTimeRecapOnly}
-              onChange={(e) => setSendSms(e.target.checked)}
-            />{" "}
-            <span>
-              {isIncompleteVisit
-                ? "Completion SMS suppressed"
-                : oneTimeRecapOnly
-                  ? "Completion SMS included"
-                  : "Send completion SMS to customer"}
-            </span>{" "}
-          </label>{" "}
+          <FieldSwitchRow style={{ marginBottom: 8, color: D.text }} label={completionSmsLabel} checked={effectiveSendSms} disabled={isIncompleteVisit || oneTimeRecapOnly} onChange={setSendSms} />{" "}
           <SkipCardChargeSlot {...skipCard.slotProps} noticeStyle={{ fontSize: 14, color: D.muted, margin: "4px 0 8px" }} blockStyle={{ margin: "8px 0" }} />
-          {skipCard.showPayLinkToggle(willInvoice, effectiveSendSms) && (
-            <label style={{ ...checkboxRow, marginLeft: 24 }}>
-              {" "}
-              <input
-                type="checkbox"
-                checked={includePayLink}
-                onChange={(e) => setIncludePayLink(e.target.checked)}
-              />{" "}
-              <span>
-                {includePayLink
-                  ? "Include payment link in the text"
-                  : "Report only — no pay link (paid in person)"}
-              </span>{" "}
-            </label>
-          )}{" "}
-          <label style={checkboxRow}>
-            {" "}
-            <input
-              type="checkbox"
-              checked={willReview}
-              disabled={!!reviewSuppressionReason || oneTimeRecapOnly}
-              onChange={(e) => handleReviewToggle(e.target.checked)}
-            />{" "}
-            <span>{reviewBoxText}</span>{" "}
-          </label>
+          <FieldSwitchRow style={{ marginBottom: 8, color: D.text }} label={reviewBoxText} checked={willReview} disabled={!!reviewSuppressionReason || oneTimeRecapOnly} onChange={handleReviewToggle} />
           <CompletionReviewTimingSlot
             willReview={willReview} oneTimeRecapOnly={oneTimeRecapOnly} panelIsAdmin={panelIsAdmin}
             composerMeta={visitComposerMeta} composerState={visitComposer} backfillQuietCloseout={backfillQuietCloseout}
@@ -23900,76 +23031,6 @@ export function CompletionPanel({
             inputStyle={inputStyle} hintStyle={{ gridColumn: "1 / -1", fontSize: 14, color: D.muted }}
             margin="-4px 0 12px 30px" request={adminFetch}
           />
-          {/* Next Visit Prompt */}
-          {nextVisit && (
-            <div
-              style={{
-                marginTop: 16,
-                padding: "12px 16px",
-                borderRadius: 10,
-                background: D.card,
-                border: `1px solid ${D.border}`,
-              }}
-            >
-              {" "}
-              <div
-                style={{
-                  fontSize: 12,
-                  fontWeight: 500,
-                  color: D.muted,
-                  textTransform: "uppercase",
-                  letterSpacing: 0.5,
-                  marginBottom: 6,
-                }}
-              >
-                Next Scheduled Visit
-              </div>{" "}
-              <div style={{ fontSize: 14, color: D.heading, fontWeight: 500 }}>
-                {nextVisit.date
-                  ? new Date(nextVisit.date + "T00:00:00").toLocaleDateString(
-                      "en-US",
-                      { weekday: "short", month: "short", day: "numeric" },
-                    )
-                  : "N/A"}
-                <span
-                  style={{
-                    fontSize: 12,
-                    color: D.muted,
-                    fontWeight: 400,
-                    marginLeft: 8,
-                  }}
-                >
-                  ({nextVisit.serviceType || "Standard service"})
-                </span>{" "}
-              </div>
-              {!showNextVisitNote ? (
-                <button
-                  onClick={() => setShowNextVisitNote(true)}
-                  style={{
-                    background: "none",
-                    border: "none",
-                    color: D.amber,
-                    fontSize: 12,
-                    cursor: "pointer",
-                    padding: 0,
-                    marginTop: 6,
-                    textDecoration: "underline",
-                  }}
-                >
-                  Needs adjustment?
-                </button>
-              ) : (
-                <input
-                  type="text"
-                  value={nextVisitNote}
-                  onChange={(e) => setNextVisitNote(e.target.value)}
-                  maxLength={NEXT_VISIT_NOTE_MAX}
-                  placeholder="Note about next visit adjustment..."
-                  style={{ ...inputStyle, marginTop: 8, marginBottom: 0 }}
-                />
-              )}
-            </div>
-          )}
           <Visit1TrappingExclusionPrompt service={service} />
         </div>
         {/* Footer */}
@@ -24050,7 +23111,7 @@ export function CompletionPanel({
           </button>{" "}
         </div>{" "}
       </div>{" "}
-    </>,
+    </div>,
     document.body,
   );
   }
@@ -24058,23 +23119,11 @@ export function CompletionPanel({
 
 const labelStyle = {
   display: "block",
-  fontSize: 12,
+  fontSize: 14,
   fontWeight: 500,
   color: D.muted,
-  textTransform: "uppercase",
-  letterSpacing: 0.8,
   marginBottom: 8,
 };
-const checkboxRow = {
-  display: "flex",
-  alignItems: "center",
-  gap: 8,
-  fontSize: 13,
-  color: D.text,
-  cursor: "pointer",
-  marginBottom: 8,
-};
-
 // Quick-pick suggestions for the per-product pest-target picker. The field is
 // free-text (string[]), so this list is convenience only — techs can type any
 // target. Common SWFL household/lawn pests.
@@ -24299,87 +23348,6 @@ export function filterLabelTargetsForLine(targets, allowedLines) {
     .slice(0, MAX_LABEL_TARGET_PREFILL);
 }
 
-// Species-specific, not category-broad (owner request 2026-07-23): the chips
-// a tech commits become the report's "targets tagged today", so "Ghost ants"
-// beats "ants" and "German cockroaches" beats "roaches".
-const PEST_TARGET_SUGGESTIONS = [
-  "Ghost ants",
-  "Big-headed ants",
-  "Crazy ants",
-  "White-footed ants",
-  "Carpenter ants",
-  "Fire ants",
-  "Argentine ants",
-  "Pharaoh ants",
-  "Rover ants",
-  "German cockroaches",
-  "American cockroaches",
-  "Smokybrown cockroaches",
-  "Australian cockroaches",
-  "Florida woods cockroaches",
-  "Wolf spiders",
-  "Widow spiders",
-  "Orb-weaver spiders",
-  "Jumping spiders",
-  "Silverfish",
-  "Earwigs",
-  "Millipedes",
-  "Centipedes",
-  "Springtails",
-  "Booklice",
-  "Crickets",
-  "Paper wasps",
-  "Mud daubers",
-  "Yellowjackets",
-  "Drain flies",
-  "House flies",
-  "Fleas",
-  "Ticks",
-  "Bed bugs",
-  "Pantry moths & beetles",
-  "Subterranean termites",
-  "Drywood termites",
-  "Roof rats",
-  "Norway rats",
-  "House mice",
-  "Mosquitoes",
-  "Scorpions",
-];
-
-// Tree & shrub / palm targets: the SWFL ornamental pests a T&S tech actually
-// treats — whitefly species, scale, thrips, mites — plus the foliar diseases.
-const ORNAMENTAL_TARGET_SUGGESTIONS = [
-  "Ficus whitefly",
-  "Rugose spiraling whitefly",
-  "Chilli thrips",
-  "Sri Lanka weevil",
-  "Aphids",
-  "Scale insects",
-  "Mealybugs",
-  "Spider mites",
-  "Leafminers",
-  "Caterpillars",
-  "Wood borers",
-  "Sooty mold (sap-feeder cleanup)",
-  "Fungal leaf spot",
-  "Powdery mildew",
-];
-
-// Which suggestion list / placeholder noun a product's Targets picker gets:
-// fertilizer-family products always take the nutrition goals; otherwise the
-// service line decides (lawn → weeds/turf pests/diseases, tree & shrub →
-// ornamental pests, pest default).
-function targetPickerConfig(product, { isLawn, isTreeShrub } = {}) {
-  if (productTargetsNutrition(product)) {
-    return { suggestions: NUTRITION_TARGET_SUGGESTIONS, noun: "nutrition" };
-  }
-  if (isLawn) return { suggestions: LAWN_TARGET_SUGGESTIONS, noun: "" };
-  if (isTreeShrub) {
-    return { suggestions: ORNAMENTAL_TARGET_SUGGESTIONS, noun: "pest" };
-  }
-  return { suggestions: PEST_TARGET_SUGGESTIONS, noun: "pest" };
-}
-
 // The standard field rig. The protocol mix amounts are shown for this tank so
 // the tech reads the ratios off one number they recognize.
 const PROTOCOL_TANK_GAL = 110;
@@ -24427,17 +23395,17 @@ function ProtocolMixSummary({ protocol, mixItems = [], carrierGalPer1000, invent
   const rows = planRows.length ? planRows : staticRows;
   return (
     <div style={{ background: t.card, border: `1px solid ${t.border}`, borderRadius: 12, padding: 12 }}>
-      <div style={{ fontFamily: t.font, fontSize: 13, fontWeight: 500, color: t.ink }}>
+      <div style={{ fontFamily: t.font, fontSize: 14, fontWeight: 500, color: t.ink }}>
         {protocol.window.title}
       </div>
       {protocol.window.goal ? (
-        <div style={{ fontFamily: t.font, fontSize: 12, color: t.muted, lineHeight: 1.35, marginTop: 4 }}>
+        <div style={{ fontFamily: t.font, fontSize: 14, color: t.muted, lineHeight: 1.35, marginTop: 4 }}>
           {protocol.window.goal}
         </div>
       ) : null}
       {rows.length ? (
         <div style={{ marginTop: 10 }}>
-          <div style={{ fontFamily: t.font, fontSize: 11, fontWeight: 500, color: t.muted, textTransform: "uppercase", letterSpacing: 0.3 }}>
+          <div style={{ fontFamily: t.font, fontSize: 14, fontWeight: 500, color: t.muted }}>
             Mix for a {PROTOCOL_TANK_GAL}-gal tank
           </div>
           <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 5 }}>
@@ -24447,7 +23415,7 @@ function ProtocolMixSummary({ protocol, mixItems = [], carrierGalPer1000, invent
                   ? row.ratePer1000 * (PROTOCOL_TANK_GAL / carrier)
                   : null;
               return (
-                <div key={row.key || i} style={{ display: "flex", justifyContent: "space-between", gap: 10, fontFamily: t.font, fontSize: 13, color: t.ink }}>
+                <div key={row.key || i} style={{ display: "flex", justifyContent: "space-between", gap: 10, fontFamily: t.font, fontSize: 14, color: t.ink }}>
                   <span>{row.name}</span>
                   <strong style={{ whiteSpace: "nowrap" }}>
                     {amt == null ? "—"
@@ -24458,143 +23426,21 @@ function ProtocolMixSummary({ protocol, mixItems = [], carrierGalPer1000, invent
               );
             })}
           </div>
-          <div style={{ marginTop: 6, fontFamily: t.font, fontSize: 11, color: t.muted }}>
+          <div style={{ marginTop: 6, fontFamily: t.font, fontSize: 14, color: t.muted }}>
             {hasCarrier
-              ? `Based on ${carrier} gal/1K carrier — reference only, nothing to fill in.`
-              : "Carrier rate unavailable — see the treatment plan for amounts."}
+              ? `Based on ${carrier} gal/1K carrier`
+              : "Carrier rate unavailable. See the treatment plan for amounts."}
           </div>
         </div>
       ) : null}
       {inventoryBlocks.length ? (
-        <div style={{ marginTop: 10, background: t.errBg, border: `1px solid ${t.err}`, borderRadius: 10, color: t.err, fontFamily: t.font, fontSize: 12, lineHeight: 1.35, padding: 10 }}>
+        <div style={{ marginTop: 10, background: t.errBg, border: `1px solid ${t.err}`, borderRadius: 10, color: t.err, fontFamily: t.font, fontSize: 14, lineHeight: 1.35, padding: 10 }}>
           {inventoryBlocks.map((b) => b.message).filter(Boolean).join(" ")}
         </div>
       ) : null}
     </div>
   );
 }
-
-// Per-product target multiselect: free-text chips with datalist suggestions.
-// Stored on the selected product as `targets` (string[]); the completion route
-// persists it to service_products.targets. Optional. `suggestions`/`noun` are
-// service-line aware — pest services get pests, lawn services get weeds/turf
-// pests/diseases — so the label and datalist match what's actually being treated.
-function ProductTargetsPicker({ targets, onChange, idSuffix, theme, suggestions = PEST_TARGET_SUGGESTIONS, noun = "pest" }) {
-  const [draft, setDraft] = useState("");
-  const list = Array.isArray(targets) ? targets : [];
-  const datalistId = `targets-${idSuffix}`;
-  function commit(raw) {
-    const cleaned = String(raw || "")
-      .split(",")
-      .map((part) => part.trim())
-      .filter(Boolean);
-    if (!cleaned.length) {
-      setDraft("");
-      return;
-    }
-    const next = [...list];
-    for (const value of cleaned) {
-      if (!next.some((t) => t.toLowerCase() === value.toLowerCase())) {
-        next.push(value);
-      }
-    }
-    if (next.length !== list.length) onChange(next);
-    setDraft("");
-  }
-  function remove(value) {
-    onChange(list.filter((t) => t !== value));
-  }
-  return (
-    <div
-      style={{
-        display: "flex",
-        flexWrap: "wrap",
-        alignItems: "center",
-        gap: 6,
-        flex: "1 1 100%",
-        minWidth: 0,
-      }}
-    >
-      <span style={{ fontSize: 12, fontWeight: 500, color: theme.labelColor }}>
-        Targets
-      </span>
-      {list.map((t) => (
-        <span
-          key={t}
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 4,
-            background: theme.chipBg,
-            border: `1px solid ${theme.chipBorder}`,
-            color: theme.chipText,
-            borderRadius: 999,
-            padding: "2px 4px 2px 10px",
-            fontSize: 12,
-          }}
-        >
-          {t}
-          <button
-            type="button"
-            onClick={() => remove(t)}
-            aria-label={`Remove ${t}`}
-            style={{
-              background: "none",
-              border: "none",
-              color: theme.chipText,
-              cursor: "pointer",
-              fontSize: 14,
-              lineHeight: 1,
-              padding: "0 2px",
-            }}
-          >
-            ×
-          </button>
-        </span>
-      ))}
-      <input
-        type="text"
-        list={datalistId}
-        value={draft}
-        placeholder={list.length || !noun ? "Add target…" : `Add ${noun} target…`}
-        onChange={(e) => {
-          const value = e.target.value;
-          if (value.includes(",")) {
-            commit(value);
-            return;
-          }
-          // Auto-commit when the value exactly matches a suggestion (datalist
-          // pick), so selecting works without relying on Enter/blur on mobile.
-          if (
-            suggestions.some(
-              (s) => s.toLowerCase() === value.trim().toLowerCase(),
-            )
-          ) {
-            commit(value);
-            return;
-          }
-          setDraft(value);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            commit(draft);
-          } else if (e.key === "Backspace" && !draft && list.length) {
-            remove(list[list.length - 1]);
-          }
-        }}
-        onBlur={() => commit(draft)}
-        style={{ ...theme.inputStyle, flex: "1 1 140px", minWidth: 120 }}
-      />
-      <datalist id={datalistId}>
-        {suggestions.map((p) => (
-          <option key={p} value={p} />
-        ))}
-      </datalist>
-    </div>
-  );
-}
-
 
 /* ── Tips from your tech — searchable picker ─────────────────────────
    Replaces the free-text Observations / Recommendations boxes on the
@@ -24781,7 +23627,7 @@ function TechTipPicker({
     : error
       ? "Tips unavailable"
       : full
-        ? `${TECH_TIP_MAX} of ${TECH_TIP_MAX} — remove one to add another`
+        ? `${TECH_TIP_MAX} of ${TECH_TIP_MAX}. Remove one to add another`
         : undefined;
 
   return (
@@ -24846,10 +23692,8 @@ function TechTipPicker({
                 <div
                   style={{
                     fontFamily: theme.font,
-                    fontSize: 11,
+                    fontSize: 14,
                     fontWeight: 500,
-                    letterSpacing: "0.3px",
-                    textTransform: "uppercase",
                     color: theme.labelColor,
                     padding: "12px 14px 5px",
                     background: theme.groupBg,
@@ -24876,7 +23720,7 @@ function TechTipPicker({
                   alignItems: "center",
                   gap: 6,
                   fontFamily: theme.font,
-                  fontSize: 12,
+                  fontSize: 14,
                   color: theme.chipText,
                   background: theme.chipBg,
                   border: `1px solid ${theme.chipBorder}`,
@@ -24942,8 +23786,8 @@ function TechTipPicker({
           maxLength={240}
           disabled={disabled || customLocked}
           placeholder={customLocked
-            ? "Remove a tip to write your own — three is the limit"
-            : "One sentence, in your words — it prints in the same note"}
+            ? "Remove a tip to write your own. Three is the limit."
+            : "One sentence, in your words. It prints in the same note."}
           style={{ ...theme.inputStyle, marginTop: 8 }}
         />
       )}
@@ -24974,8 +23818,8 @@ const PRODUCT_DESCRIPTIONS = {
   "acelepryn insecticide": "chlorantraniliprole for leaf-feeding caterpillars (IRAC 28)",
   "acelepryn xtra": "prevents chinch bugs, webworms, and grubs for 2-3 months",
   acelepryn: "prevents chinch bugs, webworms, and grubs for 2-3 months",
-  "speedzone southern": "kills broadleaf weeds — NOT for St. Augustine unless the variety is confirmed; 50-85\u00b0F only",
-  speedzone: "kills broadleaf weeds — NOT for any St. Augustine; 50-85\u00b0F only",
+  "speedzone southern": "kills broadleaf weeds, NOT for St. Augustine unless the variety is confirmed; 50-85\u00b0F only",
+  speedzone: "kills broadleaf weeds, NOT for any St. Augustine; 50-85\u00b0F only",
   "celsius wg": "selective weed killer for warm-season grass (max 3x/year)",
   celsius: "selective weed killer for warm-season grass (max 3x/year)",
   "k-flow 0-0-25":
@@ -25001,32 +23845,32 @@ const PRODUCT_DESCRIPTIONS = {
   headway:
     "dual-action fungicide for large patch and take-all root rot (FRAC 11+3)",
   "medallion sc":
-    "fungicide for large patch — different mode of action (FRAC 12)",
-  medallion: "fungicide for large patch — different mode of action (FRAC 12)",
+    "fungicide for large patch, different mode of action (FRAC 12)",
+  medallion: "fungicide for large patch, different mode of action (FRAC 12)",
   "armada 50 wdg": "fungicide for fall disease prevention (FRAC 3+11)",
   armada: "fungicide for fall disease prevention (FRAC 3+11)",
-  velista: "fungicide for large patch rescue — SDHI mode of action (FRAC 7)",
+  velista: "fungicide for large patch rescue, SDHI mode of action (FRAC 7)",
   "sedgehammer plus": "kills nutsedge without damaging turf",
   sedgehammer: "kills nutsedge without damaging turf",
-  dismiss: "fast-acting sedge control — visible results in days",
+  dismiss: "fast-acting sedge control, visible results in days",
   "primo maxx":
     "plant growth regulator for denser, thicker turf (Premium only)",
   "talstar p": "broad-spectrum insecticide for chinch bug rescue treatment",
   talstar: "broad-spectrum insecticide for chinch bug rescue treatment",
   "arena 50 wdg":
-    "backup insecticide if Talstar fails — different mode of action (Group 4A)",
+    "backup insecticide if Talstar fails, different mode of action (Group 4A)",
   arena:
-    "backup insecticide if Talstar fails — different mode of action (Group 4A)",
+    "backup insecticide if Talstar fails, different mode of action (Group 4A)",
   hydretain: "moisture manager that reduces watering needs by 50%",
   "atrazine 4l":
     "winter broadleaf and grassy weed control (apply under 85F only)",
   atrazine: "winter broadleaf and grassy weed control (apply under 85F only)",
   "three-way":
-    "broadleaf weed killer — backup when Atrazine is weather-blocked",
+    "broadleaf weed killer, backup when Atrazine is weather-blocked",
   "blindside wdg":
-    "broadleaf + sedge control — safe fallback after Celsius cap (Groups 14+2)",
+    "broadleaf + sedge control, safe fallback after Celsius cap (Groups 14+2)",
   blindside:
-    "broadleaf + sedge control — safe fallback after Celsius cap (Groups 14+2)",
+    "broadleaf + sedge control, safe fallback after Celsius cap (Groups 14+2)",
   "pillar sc":
     "dual fungicide for take-all root rot / low-light stress sites (FRAC 11+3)",
   pillar:
@@ -25062,44 +23906,8 @@ const PRODUCT_DESCRIPTIONS = {
   shortstop: "plant growth regulator add-on for healthy established hedges",
 };
 
-/* Safety rules per track */
-const TRACK_SAFETY_RULES = {
-  st_augustine: [
-    "Celsius WG: MAX 3 apps/year/property",
-    "No SpeedZone on any St. Augustine lawn (Waves rule)",
-    "Hold PGR/hot herbicide on stressed turf",
-    "N blackout Jun 1 \u2013 Sep 30",
-  ],
-  A_St_Aug_Sun: [
-    "Celsius WG: MAX 3 apps/year/property",
-    "No SpeedZone on any St. Augustine lawn (Waves rule)",
-    "Hold PGR/hot herbicide on stressed turf",
-    "N blackout Jun 1 \u2013 Sep 30",
-  ],
-  B_St_Aug_Shade: [
-    "Celsius WG: MAX 3 apps/year/property",
-    "No SpeedZone on any St. Augustine lawn (Waves rule)",
-    "Hold PGR/hot herbicide on stressed turf",
-    "N blackout Jun 1 \u2013 Sep 30",
-  ],
-  C1_Bermuda: [
-    "Celsius WG: MAX 3 apps/year/property",
-    "No Atrazine on Bermuda \u2014 EVER",
-    "SpeedZone: apply only 50\u201385\u00b0F",
-    "N blackout Jun 1 \u2013 Sep 30",
-  ],
-  C2_Zoysia: [
-    "Celsius WG: MAX 3 apps/year/property",
-    "No Atrazine on Zoysia \u2014 EVER",
-    "SpeedZone: apply only 50\u201385\u00b0F",
-    "N blackout Jun 1 \u2013 Sep 30",
-  ],
-  D_Bahia: [
-    "Celsius WG: MAX 3 apps/year/property",
-    "SpeedZone: apply only 50\u201385\u00b0F",
-    "N blackout Jun 1 \u2013 Sep 30",
-  ],
-};
+/* Safety rules per track: shared with the mixing sheet's PDF */
+const TRACK_SAFETY_RULES = trackSafetyRules;
 
 /* Overrides for a lawn payload that carries its own safety_rules (the v13 program,
    GATE_LAWN_V13): Celsius is limited to 2 applications a year there. The base list above keeps the

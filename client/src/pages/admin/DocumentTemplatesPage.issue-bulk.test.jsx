@@ -6,6 +6,15 @@ import DocumentTemplatesPage from "./DocumentTemplatesPage";
 
 const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
 vi.mock("../../lib/adminFetch", () => ({ adminFetch }));
+// The customer search reads parsed answers through the shared helper.
+vi.mock("../../utils/admin-fetch", async (original) => ({
+  ...(await original()),
+  adminFetch: async (...args) => {
+    const reply = await adminFetch(...args);
+    if (!reply.ok) throw new Error("refused");
+    return reply.json();
+  },
+}));
 
 const response = (data, { ok = true, status = 200 } = {}) => ({
   ok,

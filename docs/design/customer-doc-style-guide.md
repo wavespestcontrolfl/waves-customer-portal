@@ -2,12 +2,24 @@
 
 **No clutter (owner 2026-12-26).** This covers the signed-in portal, the sign-in page, customer emails and every customer document (estimate, pay, receipt, contract, report, letters, booking).
 
+- The estimate page keeps its fuller look (owner 2026-12-26, `decisions/2026-12-26-estimate-old-look-back.md`). Do not trim it under this rule.
 - Say each thing once. A heading, a chip and a sentence that say the same thing become one heading.
 - Show no row of zeros and no count the customer does not act on. Keep a zero that answers their question, such as $0.00 owed.
 - Put no dot, tag or box around plain words. Say the status in words.
 - Say a failure once, in one line with the way to fix it. Never show a failed or missing number as zero.
 - Use the homeowner's words, never a name from our code or systems.
 - Never cut prices, what is included, dates, deadlines, legal terms, permission wording for texts and calls, or product and safety information. Shorter words must still be true.
+- When you write or change words on a customer page, load the `better-microcopy` skill. New customer wording waits for Adam.
+
+## Charts (McKinsey style, owner 2026-12-28)
+
+This covers every chart of a customer's own numbers, on the web and in a PDF ([decision](decisions/2026-12-28-mckinsey-style-charts-everywhere.md)). Admin charts follow rule 24 of the [admin contract](admin-ui-consistency-contract.md).
+
+- Open with the point in one full sentence: "Water was 0.9\" below the weekly target", never "Water Gap". The chart's name goes in the gray line under it.
+- Fixed rules in `components/report/chartHeadlines.js` write the sentence from the chart's own numbers. It states what was measured. It never promises a result, and it never disagrees with a status shown on the same page. With nothing to say, the chart keeps its name.
+- Say the point once: no status tag that repeats the headline.
+- Things over time are a line, things compared are bars. Put the number beside its bar or point, and never let labels touch.
+- Drawings that show no measurement, such as a treatment diagram, keep their titles.
 
 ## Field document standard (owner approved 2026-10-25)
 
@@ -137,6 +149,10 @@ Inputs are 48px, r10, 16px text (no iOS zoom), placeholder 14px `#64748B`.
 Every control shows the shared `:focus-visible` ring (2px accent, 2px
 offset). Under `prefers-reduced-transparency` and `forced-colors` cards
 render solid with a real border — the same fallback as no `backdrop-filter`.
+Anything a customer turns on or off, and which saved card or bank account to
+use, is the gold slider (`client/src/components/portal/GoldSwitch.jsx`), never
+a box or a circle (owner 2026-12-30). A box they tick to agree to something (a
+contract, a saved card, texts) stays a box.
 
 ## Glass tiers
 
@@ -195,6 +211,11 @@ Deliberate palette forks (do not "fix"):
 - **Report status-badge palette** (~40 hexes) and status washes on the pay
   family are semantic sets, not drift.
 - **GoogleProfilesCard** Roboto and Stripe iframe font stacks stay literal.
+
+## Product pictures (owner 2026-12-30)
+
+A product picture on a customer page is one of our own, cut out, so the page's or card's color shows behind it.
+Never a white box ([decision](decisions/2026-12-30-no-white-box-behind-a-product.md)).
 
 ## Primitives
 

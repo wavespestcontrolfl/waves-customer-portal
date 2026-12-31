@@ -21,7 +21,7 @@ export function Exhibit({ headline: { say, sub, bad }, card = true, className, c
     <figure className={cn("m-0", !card && className)}>
       <figcaption className="mb-4">
         <strong className={cn("block text-22 font-semibold leading-tight u-nums", bad ? "text-alert-fg" : "text-[var(--waves-navy)]")}>{say}</strong>
-        <span className="mt-1 block text-14 text-[var(--text-secondary)]">{sub}</span>
+        {sub && <span className="mt-1 block text-14 text-[var(--text-secondary)]">{sub}</span>}
       </figcaption>
       <DrawIn>{children}</DrawIn>
     </figure>
@@ -40,7 +40,7 @@ export function ChartSlides({ label, className, children }) {
       tabIndex={0}
       className={cn(
         "grid grid-cols-2 gap-4 [&>*]:min-w-0 [&>*:only-child]:col-span-full",
-        "max-md:flex max-md:snap-x max-md:snap-mandatory max-md:gap-3 max-md:overflow-x-auto max-md:overscroll-x-contain max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden",
+        "u-edge-fade max-md:flex max-md:snap-x max-md:snap-mandatory max-md:gap-3 max-md:overflow-x-auto max-md:overscroll-x-contain max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden",
         "max-md:[&>*]:shrink-0 max-md:[&>*]:basis-[88%] max-md:[&>*]:snap-start max-md:[&>*:only-child]:basis-full",
         className,
       )}
@@ -53,7 +53,7 @@ export function ChartSlides({ label, className, children }) {
 // Bars on one scale, longest full width unless `max` is given. A row has an `amount`, or `parts` that make it up.
 export function BarRows({ rows, max }) {
   const partsOf = (row) => row.parts || [{ key: "all", amount: row.amount, color: row.color || TONE.main }];
-  const sizeOf = (row) => partsOf(row).reduce((sum, part) => sum + part.amount, 0);
+  const sizeOf = (row) => partsOf(row).reduce((sum, part) => sum + (part.amount || 0), 0);
   const most = max || Math.max(1, ...rows.map(sizeOf));
   return (
     <ul className="m-0 list-none space-y-3 p-0">

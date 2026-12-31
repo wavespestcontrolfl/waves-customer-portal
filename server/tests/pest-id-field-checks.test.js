@@ -42,9 +42,16 @@ describe('staff field checks', () => {
     expect(readers.map((f) => path.relative(SERVER, f)).sort()).toEqual([
       'services/pest-id-photos.js', 'services/species-field-checks.js', 'services/species-staff-entry.js', 'services/species-staff-search.js',
     ]);
-    // The staff entry carries them too: the Pest ID list, and a stop's screen.
+    // The staff entry carries them too: the Pest ID list, a stop's screen, and the staff tree & shrub card, which sends only the pictures.
     const entries = sourceFiles(SERVER).filter((f) => /species-staff-entry'/.test(fs.readFileSync(f, 'utf8')));
-    expect(entries.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/tech-knowledge.js', 'services/stop-reference.js']);
+    expect(entries.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/tech-knowledge.js', 'services/diagnose-answers.js', 'services/diagnose-read.js', 'services/stop-reference.js', 'services/tree-shrub-card.js']);
+    // The Diagnose answers name problems by the staff entry: the owner's list, a staff read of a photo, and the
+    // staff route that checks a pick again (it sends product ids only).
+    const answers = sourceFiles(SERVER).filter((f) => /\/diagnose-answers'/.test(fs.readFileSync(f, 'utf8')));
+    expect(answers.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/admin-protocols.js', 'routes/tech-snap-id.js', 'services/diagnose-read.js']);
+    // What was diagnosed on a visit shows on two staff screens (owner 2026-12-28): the Brief's past visits and the customer's page.
+    const photoReads = sourceFiles(SERVER).filter((f) => /\/diagnose-reads?'/.test(fs.readFileSync(f, 'utf8')));
+    expect(photoReads.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/admin-protocols.js', 'routes/tech-snap-id.js', 'services/customers/load-customer-360.js', 'services/previsit-brief.js', 'services/scheduler.js']);
     // The picture cards carry them, so only signed-in staff routes may use the cards.
     const cards = sourceFiles(SERVER).filter((f) => /services\/pest-id-photos'|'\.\/pest-id-photos'/.test(fs.readFileSync(f, 'utf8')));
     expect(cards.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/admin-protocols.js', 'routes/tech-knowledge.js', 'services/lawn-guides.js']);

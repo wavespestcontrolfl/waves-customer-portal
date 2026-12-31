@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { webkit } = require("playwright");
-const { previewServer, launchBrowser, evidence, waitForFonts } = require("./browser");
+const { PHONE_TAB_PRELOADS, previewServer, launchBrowser, evidence, waitForFonts } = require("./browser");
 const root = path.resolve(__dirname, "../..");
 const output = path.join(root, ".tmp/design-system/browser");
 
@@ -87,6 +87,7 @@ async function main() {
       else if (url.pathname === "/api/tech/dictation/availability")
         body = { available: false };
       else if (url.pathname === "/api/admin/usage/track") body = { ok: true };
+      else if (PHONE_TAB_PRELOADS[url.pathname.slice(4)]) body = PHONE_TAB_PRELOADS[url.pathname.slice(4)];
       else {
         report.unmatched.push(url.pathname);
         body = { error: "Unmatched synthetic fixture" };
@@ -198,9 +199,9 @@ async function main() {
       await page.mouse.move(0, 0);
       assert.equal(await button(groups, "Site").getAttribute("aria-current"), "page");
       assert.equal(await button(states, "Open").getAttribute("aria-current"), "page");
-      assert.equal(await search.getAttribute("placeholder"), null);
+      assert.equal(await search.getAttribute("placeholder"), "Search");
       assert.equal(await fill(button(notes, "Add note")), "rgb(255, 215, 0)");
-      assert.equal(await fill(button(notes, "Edit note")), "rgb(255, 215, 0)");
+      assert.equal(await fill(button(notes, "Edit")), "rgb(255, 215, 0)");
       assert.notEqual(await fill(button(notes, "Archive note")), "rgb(255, 215, 0)");
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
       await screenshot(page, `${name}-notes-${theme}`, notes);
@@ -210,9 +211,9 @@ async function main() {
       await button(groups, "Site").click();
       await search.fill("side");
       await button(notes, "Filters").click();
-      await notes.getByRole("checkbox", { name: "Starred only" }).check();
+      await notes.getByRole("switch", { name: "Starred only" }).check();
       await notes.getByText("No matching notes.").waitFor();
-      await button(notes, "Clear filters").click();
+      await button(notes, "Clear").click();
       assert.equal(await search.inputValue(), "side");
       await button(notes, "Filters").click();
       await search.fill("");
@@ -255,7 +256,7 @@ async function main() {
     await search.fill("supplies");
     await button(notes, "Add star").click();
     await button(notes, "Remove star").waitFor();
-    await button(notes, "Edit note").click();
+    await button(notes, "Edit").click();
     const editor = page.getByRole("dialog", { name: "Edit note" });
     const input = editor.getByRole("textbox", { name: "Note" });
     assert.equal(await input.inputValue(), "Check supplies");
@@ -287,15 +288,14 @@ async function main() {
       exact: true,
     });
     await note.fill("Preserve this failed-save draft.");
-    const save = page.getByRole("button", { name: "Save", exact: true });
+    const form = page.getByRole("form", { name: "Save behavior example" });
+    const save = form.getByRole("button", { name: "Save", exact: true });
     await save.scrollIntoViewIfNeeded();
     const before = await save.boundingBox();
-    await page
-      .getByRole("form", { name: "Save behavior example" })
-      .evaluate((form) => {
-        form.requestSubmit();
-        form.requestSubmit();
-      });
+    await form.evaluate((node) => {
+      node.requestSubmit();
+      node.requestSubmit();
+    });
     assert.equal(await save.isDisabled(), true);
     assert.equal(await save.getAttribute("aria-busy"), "true");
     const during = await save.boundingBox();
@@ -316,7 +316,7 @@ async function main() {
       1,
     );
     await page
-      .getByRole("checkbox", { name: "Simulate a save failure" })
+      .getByRole("switch", { name: "Simulate a save failure" })
       .uncheck();
     await save.click();
     await page.getByText("Example saved.", { exact: true }).waitFor();
@@ -356,8 +356,8 @@ async function main() {
     const columnsButton = tableControls.getByRole("button", { name: "Columns", exact: true });
     await columnsButton.click();
     const columnDialog = page.getByRole("dialog", { name: "Example directory columns", exact: true });
-    await columnDialog.getByRole("checkbox", { name: "Property", exact: true }).uncheck();
-    assert.equal(await columnDialog.getByRole("checkbox", { name: "Customer", exact: true }).isDisabled(), true);
+    await columnDialog.getByRole("switch", { name: "Property", exact: true }).uncheck();
+    assert.equal(await columnDialog.getByRole("switch", { name: "Customer", exact: true }).isDisabled(), true);
     await page.keyboard.press("Escape");
     await columnDialog.waitFor({ state: "hidden" });
     assert.equal(await columnsButton.evaluate((node) => node === document.activeElement), true);

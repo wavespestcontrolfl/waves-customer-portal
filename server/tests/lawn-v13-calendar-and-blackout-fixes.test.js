@@ -17,7 +17,7 @@ const TRACKS = Object.keys(v13);
 const { NT, STW4, DIM2, F24, POLY44, TET, K20, DEC1022, BLACKOUT } = migration.NAMES;
 
 describe('v13 calendar & blackout fixes (owner 2026-12-07)', () => {
-  test.each(TRACKS)('%s: annual N is 2.98 lb N/1k on BOTH 12x and 9x with 0.0 lb N in Nov/Dec', (track) => {
+  test.each(TRACKS)('%s: annual N is 2.98 lb N/1k on 12x and 3.21 on 9x (round 2 at Dimension\'s label rate, owner 2026-12-28) with 0.0 lb N in Nov/Dec', (track) => {
     const visits = v13[track].visits;
     const byMonth = Object.fromEntries(visits.map((v) => [v.month, v]));
     const n12 = visits.reduce((sum, v) => sum + (engine.parseVisitNutrientTargets(visitForCadence(v, 12).visit.notes).targetNPer1000 || 0), 0);
@@ -36,7 +36,7 @@ describe('v13 calendar & blackout fixes (owner 2026-12-07)', () => {
         : step.variant === 'rounds' ? base.roundVariants[LAWN_ROUNDS_9] : base;
       return sum + (engine.parseVisitNutrientTargets(resolved.notes).targetNPer1000 || 0);
     }, 0);
-    expect(Number(n9.toFixed(2))).toBe(2.98);
+    expect(Number(n9.toFixed(2))).toBe(3.21);
   });
 
   test.each(TRACKS)('%s: exactly 2 Group 3 pre-emergents/yr (no Jan Stonewall 4FL, no Jun Dimension 2EW)', (track) => {

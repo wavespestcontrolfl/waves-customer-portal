@@ -13,6 +13,7 @@ import { seriesScopeSaveNotice, showScheduleSaveNotice } from './ScheduleSaveNot
 
 import { useAdminDialogs } from '../../hooks/useAdminDialogs';
 import { Button, buttonStyles } from '../ui/Button';
+import { SwitchRow } from '../ui/FormParts';
 import { createPortal } from 'react-dom';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Check } from 'lucide-react';
@@ -39,7 +40,7 @@ function adminFetch(path, options = {}) {
 // Visit-cadence variants the tech can swap to at the door. These map to
 // serviceType strings the server already recognises (matches the pattern
 // used by estimate-converter + services-dropdown). Keeping the labels
-// short and Square-style — the full marketing names live elsewhere.
+// short — the full marketing names live elsewhere.
 // "Monthly" is a visit cadence, never a billing term (owner ruling 2026-09-01:
 // never bill monthly). Visits stamped by the old "Billed Monthly" label still
 // match the monthly pattern; "Bi-Monthly" does not.
@@ -330,53 +331,20 @@ function MobileServiceEditModal({
         <div className="visit-sheet-muted" style={{ fontSize: 14, padding: '0 0 12px' }}>
           Changes the visit name only. Use Edit appointment to change how often visits repeat.
         </div>
-        <div className="visit-sheet-panel mb-4">
+        <div className="visit-sheet-panel mb-4 px-4">
           {TIER_OPTIONS.map((opt) => {
             const selected = tier === opt.key;
             const priceLabel = selected && price !== '' && !isNaN(parseFloat(price))
               ? `$${parseFloat(price).toFixed(2)}`
               : 'Variable';
             return (
-              <button
+              <SwitchRow
                 key={opt.key}
-                type="button"
-                aria-pressed={selected} onClick={() => setTier(opt.key)}
-                className="visit-sheet-option u-focus-ring"
-                style={{ padding: '14px 16px' }}
-              >
-                <div className="flex-1 min-w-0">
-                  <div
-                    className="font-medium text-inherit break-words"
-                    style={{ fontSize: 15 }}
-                  >
-                    {opt.label}
-                  </div>
-                  <div
-                    className="visit-sheet-muted u-nums"
-                    style={{ fontSize: 14, marginTop: 2 }}
-                  >
-                    {opt.duration} min · {opt.subtitle}
-                  </div>
-                </div>
-                <div
-                  className="u-nums visit-sheet-muted shrink-0"
-                  style={{ fontSize: 14 }}
-                >
-                  {priceLabel}
-                </div>
-                <span
-                  aria-hidden
-                  className="shrink-0 flex items-center justify-center rounded-full"
-                  style={{
-                    width: 22,
-                    height: 22,
-                    background: selected ? 'var(--sheet-accent)' : 'transparent',
-                    border: selected ? 'none' : '1.5px solid var(--border-strong, #bfd2e2)',
-                  }}
-                >
-                  {selected && <Check size={14} style={{ color: 'var(--surface-primary, white)' }} strokeWidth={3} />}
-                </span>
-              </button>
+                label={opt.label}
+                detail={`${opt.duration} min · ${opt.subtitle} · ${priceLabel}`}
+                checked={selected}
+                onChange={() => setTier(opt.key)}
+              />
             );
           })}
         </div>
@@ -426,42 +394,11 @@ function MobileServiceEditModal({
             >
               Apply price change to
             </div>
-            <div className="visit-sheet-panel mb-4" role="radiogroup" aria-labelledby={priceScopeLabelId}>
-              {PRICE_SCOPE_OPTIONS.map((opt) => {
-                const selected = priceScope === opt.key;
-                return (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    onClick={() => setPriceScope(opt.key)}
-                    className="visit-sheet-option u-focus-ring"
-                    style={{ padding: '14px 16px' }}
-                  >
-                    <div className="flex-1 min-w-0">
-                      <div
-                        className="font-medium text-inherit break-words"
-                        style={{ fontSize: 15 }}
-                      >
-                        {opt.label}
-                      </div>
-                    </div>
-                    <span
-                      aria-hidden
-                      className="shrink-0 flex items-center justify-center rounded-full"
-                      style={{
-                        width: 22,
-                        height: 22,
-                        background: selected ? 'var(--sheet-accent)' : 'transparent',
-                        border: selected ? 'none' : '1.5px solid var(--border-strong, #bfd2e2)',
-                      }}
-                    >
-                      {selected && <Check size={14} style={{ color: 'var(--surface-primary, white)' }} strokeWidth={3} />}
-                    </span>
-                  </button>
-                );
-              })}
+            <div className="visit-sheet-panel mb-4 px-4" role="group" aria-labelledby={priceScopeLabelId}>
+              {/* A price change always goes to one of these, so only turning one on does something. */}
+              {PRICE_SCOPE_OPTIONS.map((opt) => (
+                <SwitchRow key={opt.key} label={opt.label} checked={priceScope === opt.key} onChange={() => setPriceScope(opt.key)} />
+              ))}
             </div>
           </div>
         )}

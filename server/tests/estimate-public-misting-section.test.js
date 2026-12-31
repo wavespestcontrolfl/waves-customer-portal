@@ -274,7 +274,11 @@ describe('GET /:token/data: misting beside other services', () => {
     expect(misting.frequencies).toHaveLength(1);
     expect(misting.refill).toEqual({ label: 'Standard solution', perFill: 129, refillsPerYear: 4 });
     expect(barrier.refill).toBeUndefined();
-    const barrierMonthly = barrier.frequencies[0].monthly;
+    // Both sold visit counts show; the page opens on the quoted 12 (owner 2026-12-30).
+    expect(barrier.frequencies.map((entry) => entry.visitsPerYear).sort((a, b) => a - b)).toEqual([9, 12]);
+    const quoted = barrier.frequencies.find((entry) => entry.key === barrier.defaultFrequencyKey);
+    expect(quoted.visitsPerYear).toBe(12);
+    const barrierMonthly = quoted.monthly;
     expect(page.pricing.combinedRecurring.monthlySubtotal).toBeCloseTo(barrierMonthly + 59, 2);
     expect(page.pricing.combinedRecurring.savingsPerMonth).toBe(0);
     expect(page.pricing.frequencies[0].monthly).toBeCloseTo(barrierMonthly + 59, 2);

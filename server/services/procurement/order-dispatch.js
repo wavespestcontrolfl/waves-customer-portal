@@ -4,10 +4,10 @@
  *
  * Runs right after runSuppliesAutoReorderSweep in the same 6:10 ET tick.
  * For each OPEN `auto_reorder` restock request whose vendor has an adapter
- * (SiteOne → browser bot, Sticker Mule → reorder API) and no ledger row:
+ * (SiteOne) and no ledger row:
  *
  *   1. Gates, at CALL time: GATE_AUTO_ORDER AND the vendor's gate
- *      (GATE_AUTO_ORDER_STICKERMULE / GATE_AUTO_ORDER_SITEONE). Unset = kill
+ *      (GATE_AUTO_ORDER_SITEONE). Unset = kill
  *      for NEW orders only: reconciliation (stale 'placing' claims, bells
  *      that never landed) runs on every tick regardless, because an order
  *      that may already have been submitted does not stop existing when the
@@ -32,19 +32,16 @@
  *      size) converts the request's inventory-unit amount into the vendor's
  *      order unit: SiteOne's cart quantity is PACKAGES (ceil(requested /
  *      pack size), same dimension only — 256 fl oz of a "1 gal" jug = 2);
- *      Sticker Mule's is the item COUNT (the request must be in 'each').
  *      Unreadable or mismatched pack size → needs_review 'no_pack_size',
  *      never a quantity typed into the vendor's field (Codex r1 P1). The
- *      amount comes from the VENDOR, never a local estimate: Sticker Mule =
- *      the account's most recent order of the identical item at the identical
- *      quantity (its reorder API has no quote endpoint; same item + same count
- *      + same account = same charge) — no such order → needs_review
- *      'no_binding_total'; SiteOne = the CHECKOUT total (tax + shipping) the
+ *      amount comes from the VENDOR, never a local estimate: the CHECKOUT
+ *      total (tax + shipping) the
  *      bot reads immediately before the place-order click (the cart total is
  *      only a screen + dry-run stop). The vendor's read-back total is
  *      re-checked after placement as a detector: over cap → needs_review
  *      'over_cap_after_placement' + bell, request ordered, counted.
- *   4. Caps: AUTO_ORDER_MAX_PER_ORDER_CENTS and AUTO_ORDER_MAX_MONTHLY_CENTS
+ *   4. Caps (a cart order keeps a weekly one instead: cart-order-dispatch.js):
+ *      AUTO_ORDER_MAX_PER_ORDER_CENTS and AUTO_ORDER_MAX_MONTHLY_CENTS
  *      — BOTH required (unset = no order ever fires, needs_review
  *      'caps_unconfigured'). The check is an atomic RESERVATION: one
  *      transaction takes pg_advisory_xact_lock(CAPS_LOCK_KEY), sums this ET
@@ -72,17 +69,6 @@
  *      parked order — above all a post-submit one whose money may have
  *      moved — therefore never sits silent (Codex r1 P1).
  *
- * Only an adapter whose pre-submit total is VENDOR-CONFIRMED (preSubmitTotal
- * 'vendor': SiteOne reads the checkout total live) auto-places by default.
- * Sticker Mule ('history') parks needs_review 'no_vendor_confirmed_total'
- * with the last identical charge in the bell unless the DB-backed policy in
- * system_settings (`procurement.history_total_auto_order`, owner ruling
- * 2026-11-28 "move the switch") is enabled and lists `stickermule:<sku>` with
- * per-order and monthly caps. When enabled for a listed item, the claim holds
- * the full DB per-order cap until Sticker Mule confirms a paid charge, re-locks
- * the policy FOR SHARE inside the cap-lock transaction right before POST, and
- * retries unreadable charges for 35 ET days (history-order-settlement.js).
- *
  * The sweep consults canAutoOrder() and skips its "order manually" bell for
  * a vendor this module will order from, so every request ends either
  * silently ordered or with exactly one bell naming why it parked.
@@ -94,34 +80,16 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const { gateEnvValue, fullAutoInventoryLive, techCartOrdersLive, officeCartOrdersLive } = require('../../config/feature-gates');
-const { startOfETMonth, addETDays, etDateString } = require('../../utils/datetime-et');
+const { startOfETMonth, startOfETDay, etWeekStart, addETDays, etDateString } = require('../../utils/datetime-et');
 const { getVendorLoginCredentials } = require('../vendor-credentials');
 const { auditVendorOrder } = require('../audit-log');
 const { parsePackSize, parsePackCount, countUnitsCompatible, convertToOz } = require('../product-costing');
 const { normalizeInventoryUnit, unitDefinition } = require('../inventory-units');
 const { fitAction } = require('../admin-alert-names');
 const { raiserFor, ringOnRefreshAfterConversion } = require('../admin-alert-injected');
-const {
-  POLICY_KEY,
-  CAPS_LOCK_KEY,
-  isItemApproved,
-  readHistoryOrderPolicy,
-  findDuplicateSkuProducts,
-} = require('./history-order-policy');
-const {
-  CAP_ALERT_SQL,
-  capAlert,
-  alsoCheck,
-  historyTotalCheck,
-  heldCheck,
-  withHistoryTotal,
-  rewriteCapAlertForReceipt,
-  savedOrderPark,
-  bellStillOpen,
-  settleHoldLocked,
-  settleHistoryHolds: settleHistoryHoldsCore,
-} = require('./history-order-settlement');
 
+// The advisory lock every spend-limit check and every reserved amount is written under.
+const CAPS_LOCK_KEY = 'vendor-order-caps';
 const GATE = 'GATE_AUTO_ORDER';
 const SOURCE_AUTO_INVENTORY = 'auto_inventory';
 // A cart line: a technician's, inside the weekly limit or approved by the office, or the office's own (tech-cart.js).
@@ -129,8 +97,6 @@ const SOURCE_CART_ORDER = 'cart_order';
 const { exceptDrafts } = require('./live-restock-request');
 const DISPATCHABLE_SOURCES = ['auto_reorder', SOURCE_AUTO_INVENTORY, SOURCE_CART_ORDER];
 const RESTOCK_TAB = '/admin/inventory?tab=restock';
-// The DB policy key: an injected test env may override it; prod always reads POLICY_KEY.
-const policyKey = (env) => (env && env !== process.env && env.AUTO_ORDER_HISTORY_POLICY_KEY) || POLICY_KEY;
 // Ledger outcomes AFTER the vendor call was dispatched: the order may or does
 // exist, so the bell must never say "order manually".
 // Every reason a row can park AFTER the vendor call went out: placed_at is
@@ -142,7 +108,7 @@ const policyKey = (env) => (env && env !== process.env && env.AUTO_ORDER_HISTORY
 // evidence.landedAfterReceive, which keeps the live-order guards closed on a
 // received request until the revoke CLI records a revoke or the request is
 // received once more — its own receipt (Codex r27 P1, owner ruling).
-const POST_SUBMIT_REASONS = new Set(['ambiguous_after_submit', 'persist_after_placement', 'over_cap_after_placement', 'stale_placing', 'no_final_total', 'placed_on_received_request', 'history_total_check']);
+const POST_SUBMIT_REASONS = new Set(['ambiguous_after_submit', 'persist_after_placement', 'over_cap_after_placement', 'stale_placing', 'no_final_total', 'placed_on_received_request']);
 // A park BEFORE the buy click (needs_review, a reason that is neither post-submit nor a dry run) gets its own alert
 // wording: the robot stopped, staff buy it and press Mark Ordered, or press Cancel and the next morning check
 // opens a fresh request. (Cancel is open on such a park: assertManualActionAllowed refuses it only for an order out.)
@@ -167,9 +133,9 @@ const RECEIVED_SETTLES_SQL = "(vo.status = 'placing' OR prr.status <> 'received'
 
 // vendors.code → adapter (.claude/vendor-codes.md). Name is the fallback for
 // a row that predates the code column.
-const ADAPTER_BY_CODE = { 1: 'siteone', 25: 'stickermule' };
-const ADAPTER_BY_NAME = { siteone: 'siteone', 'sticker mule': 'stickermule' };
-const VENDOR_GATE = { siteone: 'GATE_AUTO_ORDER_SITEONE', stickermule: 'GATE_AUTO_ORDER_STICKERMULE' };
+const ADAPTER_BY_CODE = { 1: 'siteone' };
+const ADAPTER_BY_NAME = { siteone: 'siteone' };
+const VENDOR_GATE = { siteone: 'GATE_AUTO_ORDER_SITEONE' };
 
 // SiteOne blocks every server-side browser (ERR_HTTP2_PROTOCOL_ERROR) and takes no email orders, so its
 // orders are placed by a job on the owner's Mac that drives his own signed-in Chrome
@@ -191,7 +157,6 @@ const siteoneSlot = (env) => (siteoneRunsOnMac(env) ? MAC_RUNNER_MARKER : INVALI
 function loadAdapters(env = process.env) {
   return {
     siteone: siteoneSlot(env),
-    stickermule: require('./adapters/stickermule'),
   };
 }
 
@@ -207,7 +172,7 @@ function parseCents(v) {
   return Number.isInteger(n) && n >= 0 ? n : null;
 }
 function caps(env = process.env) {
-  return { perOrder: parseCents(env.AUTO_ORDER_MAX_PER_ORDER_CENTS), monthly: parseCents(env.AUTO_ORDER_MAX_MONTHLY_CENTS) };
+  return { perOrder: parseCents(env.AUTO_ORDER_MAX_PER_ORDER_CENTS), weekly: parseCents(env.AUTO_ORDER_MAX_WEEKLY_CENTS), monthly: parseCents(env.AUTO_ORDER_MAX_MONTHLY_CENTS) };
 }
 
 function meta(raw) {
@@ -226,7 +191,7 @@ const bellKey = (ledgerId, v = null) => (v ? `auto-order:${ledgerId}:${v}` : `au
 const num = (v) => { const n = Number(v); return v == null || v === '' || !Number.isFinite(n) ? null : n; };
 
 // A technician's cart line may cost no more than was approved. Only a store whose own checkout total is checked before the
-// order is sent can hold that (the Mac runs such an adapter); a total read from past orders has its own limits.
+// order is sent can hold that (the Mac runs such an adapter).
 const capsAtCheckout = (adapter) => Boolean(adapter.quotesAtPlace || adapter.remoteRunner);
 const cartAdapters = () => Object.fromEntries(Object.entries(loadAdapters()).filter(([, adapter]) => capsAtCheckout(adapter)));
 
@@ -263,26 +228,7 @@ async function canAutoOrder({ conn = db, vendorId, vendor = null, adapters = nul
 
 // Pack-size count for count-based stock: "100", "100 each", "50 ct", "1 pc".
 
-/**
- * The quantity typed into the VENDOR's order field, derived from the request
- * (inventory unit) and the eligible price row's pack size.
- *   adapter.packagedQuantity = true  (SiteOne: cart qty = packages) →
- *     ceil(requested / pack size), pack size from vendor_pricing.quantity in
- *     the same dimension as the inventory unit.
- *   adapter.packagedQuantity = false (Sticker Mule: item count) → the
- *     request count itself; the request must be in 'each'.
- * Returns { quantity, packSize } or { error, message } — an unreadable or
- * cross-dimension pack size never becomes a number in a cart (Codex r1 P1).
- */
 const measurable = (d) => d === 'volume' || d === 'weight';
-
-// Count-ordering vendors (Sticker Mule): the vendor quantity IS the item
-// count, so the request must be stocked in each.
-function countOrderQuantity({ adapter, requested, unit, requestUnit }) {
-  if (unit !== 'each') return { error: 'count_unit_required', message: `${adapter.key || 'this vendor'} orders by item count, but the request is in ${requestUnit}; set the product's inventory unit to each` };
-  const quantity = Math.ceil(requested);
-  return { quantity, packSize: null, orderedQuantity: quantity };
-}
 
 // Package-ordering vendors (SiteOne): packages = ceil(requested / pack size),
 // same dimension only. orderedQuantity is what those packages hold in the
@@ -313,7 +259,10 @@ function packagedOrderQuantity({ requested, unit, requestUnit, packRaw }) {
   // becomes a package count sent to a vendor (Codex r4 P1).
   if (reqDim === 'ambiguous' || packDim === 'ambiguous') return { error: 'ambiguous_unit', message: `${reqDim === 'ambiguous' ? `request unit ${requestUnit}` : `price row pack size "${packRaw}"`} is an unresolved ounce (weight or volume?) — resolve it in Unit Review first` };
   if (measurable(reqDim) && measurable(packDim) && reqDim !== packDim) return { error: 'pack_unit_mismatch', message: `price row pack size "${packRaw}" (${packDim}) does not match a request in ${requestUnit} (${reqDim})` };
-  const quantity = Math.ceil(requestedOz / packOz - 1e-9);
+  // The request is saved with four decimals, so one 78 fl oz bottle reads 0.6094 gal, a hair more than a bottle. A pack rounded
+  // the same way (by 1% at most) keeps that one bottle, not two.
+  const pack4 = Number((packOz / convertToOz(1, unit)).toFixed(4));
+  const quantity = Math.ceil(requestedOz / Math.min(Math.max(packOz, convertToOz(pack4, unit)), packOz * 1.01) - 1e-9);
   const orderedQuantity = Number(((quantity * packOz) / convertToOz(1, unit)).toFixed(4));
   return { quantity, packSize: `${pack.amount} ${pack.unit}`, orderedQuantity };
 }
@@ -321,16 +270,15 @@ function packagedOrderQuantity({ requested, unit, requestUnit, packRaw }) {
 /**
  * The quantity typed into the VENDOR's order field, derived from the request
  * (inventory unit) and the eligible price row's pack size — see
- * countOrderQuantity / packagedOrderQuantity. Returns { quantity, packSize,
+ * packagedOrderQuantity. Returns { quantity, packSize,
  * orderedQuantity } or { error, message }: an unreadable or cross-dimension
  * pack size never becomes a number in a cart (Codex r1 P1).
  */
-function vendorOrderQuantity({ adapter, request, pricing }) {
+function vendorOrderQuantity({ request, pricing }) {
   const requested = num(request.requested_quantity);
   const unit = normalizeInventoryUnit(request.unit);
   if (!requested || requested <= 0 || !unit) return { error: 'no_quantity', message: `request has no positive quantity/unit (${request.requested_quantity} ${request.unit || ''})` };
-  const args = { adapter, requested, unit, requestUnit: request.unit, packRaw: String(pricing?.quantity || '').trim() };
-  return adapter.packagedQuantity ? packagedOrderQuantity(args) : countOrderQuantity(args);
+  return packagedOrderQuantity({ requested, unit, requestUnit: request.unit, packRaw: String(pricing?.quantity || '').trim() });
 }
 
 /**
@@ -420,128 +368,11 @@ async function assertManualActionAllowed(trx, requestId, action) {
 // The ledger row is LOCKED before its notifications — the order deliverBell
 // and the manual restock actions take, so a caller that holds no ledger lock
 // yet (the sweep's hand-off) cannot deadlock against them (hook r31 P1).
-const isPreSubmitParkRow = (row) => (
-  !!row
-  && !row.placed_at
-  && ['needs_review', 'failed'].includes(row.status)
-);
-const isOutstandingParkRow = (row) => (
-  isPreSubmitParkRow(row)
-  && meta(row.evidence).outstandingOrder != null
-);
-async function skuMappingStillDuplicated(trx, row) {
-  const payload = meta(row.request_payload);
-  const vendorSku = payload.vendorSku ? String(payload.vendorSku).trim() : null;
-  if (!row.vendor_id || !vendorSku || !payload.productId) return true;
-  const self = await trx('products_catalog')
-    .where({ id: payload.productId, active: true, auto_reorder_enabled: true, auto_reorder_vendor_id: row.vendor_id })
-    .first('id');
-  if (!self) return false;
-  const selfPricing = await require('./auto-reorder').vendorPricingFor(trx, payload.productId, row.vendor_id);
-  if (String(selfPricing?.vendor_sku || '').trim() !== vendorSku) return false;
-  const conflicts = await findDuplicateSkuProducts(trx, {
-    vendorId: row.vendor_id,
-    vendorSku,
-    excludeProductId: payload.productId,
-  });
-  return conflicts.length > 0;
-}
-async function competingLedgerStillLive(trx, ledgerId) {
-  if (!ledgerId) return false;
-  const row = await trx('vendor_orders as vo')
-    .join('product_restock_requests as prr', 'prr.id', 'vo.restock_request_id')
-    .where('vo.id', ledgerId)
-    .whereRaw("NULLIF(vo.evidence->>'revokedAt', '') IS NULL")
-    .whereRaw(RECEIVED_SETTLES_SQL)
-    .whereRaw(`(${maybePlacedSql('vo')} OR (vo.status = 'placing' AND NULLIF(vo.evidence->>'postAuthorizedAt', '') IS NOT NULL))`)
-    .first('vo.id');
-  return !!row;
-}
-async function preservedPreSubmitWarning(trx, row, ev) {
-  if (!isPreSubmitParkRow(row)) return null;
-  if (ev.competingOrder?.ledgerId) {
-    if (await competingLedgerStillLive(trx, ev.competingOrder.ledgerId)) return 'vendor_sku_order_live';
-    return (await skuMappingStillDuplicated(trx, row)) ? 'duplicate_sku_mapping' : null;
-  }
-  if (isOutstandingParkRow(row)) return 'vendor_order_outstanding';
-  if (Array.isArray(ev.duplicateSkuProducts) && ev.duplicateSkuProducts.length > 0 && await skuMappingStillDuplicated(trx, row)) {
-    return 'duplicate_sku_mapping';
-  }
-  return null;
-}
-
-async function rewriteCapAlertOnReceipt(trx, { row, requestId, ev }) {
-  if (ev.landedAfterReceive || !ev.bell?.body) return;
-  const req = await trx('product_restock_requests').where({ id: requestId }).first('status');
-  if (req?.status !== 'received') return;
-  if (ev.bellAt && !(await bellStillOpen(trx, row.id, ev, bellKey))) return;
-  const vendor = row.vendor_id ? await trx('vendors').where({ id: row.vendor_id }).first('name') : null;
-  const updatedBell = rewriteCapAlertForReceipt(ev.bell, {
-    vendorName: vendor?.name || row.adapter || null,
-    orderNumber: row.external_order_number || null,
-    versioned,
-  });
-  if (!updatedBell) return;
-  // Close the previously delivered alert right away so staff never see stale
-  // "receive the stock / record vendor cancellation" instructions while the
-  // rewritten received-state charge-review alert waits for delivery.
-  await retireLedgerBells(trx, row.id, 'Stock received — charge review alert updated');
-  await trx('vendor_orders').where({ id: row.id }).update({
-    evidence: trx.raw("(COALESCE(evidence, '{}'::jsonb) - 'bellAt') || ?::jsonb", [JSON.stringify({ bell: updatedBell })]),
-    updated_at: new Date(),
-  });
-}
-
-async function hasLiveSkuOrderForRequest(conn, requestId, requestRow = null) {
-  const req = requestRow || await conn('product_restock_requests').where({ id: requestId }).first('product_id', 'metadata');
-  if (!req?.product_id) return false;
-  const m = meta(req.metadata);
-  if (!m.vendorId) return false;
-  const vendor = await conn('vendors').where({ id: m.vendorId }).first('id', 'name', 'code');
-  const adapterKey = adapterKeyFor(vendor);
-  if (adapterKey !== 'stickermule') return false;
-  const pricing = await require('./auto-reorder').vendorPricingFor(conn, req.product_id, vendor.id);
-  const skus = [...new Set([pricing?.vendor_sku, m.vendorSku].map((s) => String(s || '').trim()).filter(Boolean))];
-  for (const vendorSku of skus) {
-    if (await liveSkuOrderRefusal(conn, { adapterKey, vendorSku, vendorName: vendor.name, excludeLedgerId: null })) return true;
-  }
-  return false;
-}
-
-async function settleRequestLedgerBells(trx, requestId, { preserveOutstanding = false } = {}) {
-  const row = await trx('vendor_orders')
-    .where({ restock_request_id: requestId })
-    .forUpdate()
-    .first('id', 'status', 'placed_at', 'evidence', 'vendor_id', 'external_order_number', 'adapter', 'request_payload');
-  if (!row) {
-    if (preserveOutstanding && await hasLiveSkuOrderForRequest(trx, requestId)) return { preserved: 'vendor_sku_order_live' };
-    return { settled: false };
-  }
-  const ev = meta(row.evidence);
-  const preserved = preserveOutstanding ? await preservedPreSubmitWarning(trx, row, ev) : null;
-  if (preserved) return { preserved };
-  if (preserveOutstanding && await hasLiveSkuOrderForRequest(trx, requestId)) return { preserved: 'vendor_sku_order_live' };
-  if (capAlert(ev)) {
-    await rewriteCapAlertOnReceipt(trx, { row, requestId, ev });
-    return { preserved: 'cap_alert' };
-  }
+async function settleRequestLedgerBells(trx, requestId) {
+  const row = await trx('vendor_orders').where({ restock_request_id: requestId }).forUpdate().first('id');
+  if (!row) return;
   await retireLedgerBells(trx, row.id);
   await trx('vendor_orders').where({ id: row.id }).update({ evidence: trx.raw("COALESCE(evidence, '{}'::jsonb) - 'bell' - 'bellAt'"), updated_at: new Date() });
-  return { settled: true };
-}
-
-// A request parked because a vendor order may already cover it (evidence.outstandingOrder), or
-// because the history lookup failed before ruling one out: its alert names the account check.
-// The sweep never rings a plain "order by hand" hand-off beside it, whatever gate or vendor changed
-// since; receiving or cancelling the request is what ends it.
-async function outstandingVendorOrder(conn, requestId) {
-  const row = await conn('vendor_orders')
-    .where({ restock_request_id: requestId })
-    .whereIn('status', ['needs_review', 'failed'])
-    .whereNull('placed_at')
-    .whereRaw("evidence->'outstandingOrder' IS NOT NULL")
-    .first('id');
-  return !!row;
 }
 
 // Unlocked read for a pre-check (the IB tool's confirmation card); the
@@ -579,7 +410,7 @@ async function orderedQuantityFor(conn, requestId) {
 // Month-to-date money that is spent OR may be: live reservations (placing)
 // and every row whose vendor call was dispatched (placed_at set — placed,
 // and the post-submit needs_review parks). A row parked BEFORE submission
-// (over cap, no binding total, dry run, refusal) keeps its amount for the
+// (over cap, dry run, refusal) keeps its amount for the
 // tab but has no placed_at and must not consume headroom (Codex hook P1).
 // The accounting month is FIXED at reservation: reserveUnderCaps re-stamps
 // the row's created_at when it reserves headroom, and that stamp — never
@@ -596,22 +427,39 @@ async function orderedQuantityFor(conn, requestId) {
 // for it: a canceled line keeps counting, here and in the technician's week, until every line of its order is canceled.
 const orderStillLiveSql = (alias) => `EXISTS (SELECT 1 FROM vendor_orders sib WHERE sib.request_payload->>'orderId' = ${alias}.request_payload->>'orderId' AND NULLIF(sib.evidence->>'revokedAt', '') IS NULL)`;
 
+const ALL_SOURCES = 'all';
 async function monthlySpentCents(conn, { now = new Date(), excludeId = null, sourceFilter = null } = {}) {
   const monthStart = startOfETMonth(now);
-  const nextMonthStart = startOfETMonth(addETDays(monthStart, 32));
+  return spentBetweenCents(conn, { from: monthStart, until: startOfETMonth(addETDays(monthStart, 32)), excludeId, sourceFilter });
+}
+
+/**
+ * The one weekly limit (owner 2026-12-26: "ok 500 ac week to start"): the whole company's orders together, Monday to Sunday
+ * Eastern, whoever or whatever sent them (full-auto inventory too) and whether or not a restock request is behind them. Null when `cents` more still fits, else a
+ * refusal. It holds cart orders only: automatic reorders and full-auto inventory have limits of their own from the owner, so
+ * they count here but are not stopped by it. No limit set = no order. Only reads: to spend, call it inside the CAPS_LOCK_KEY transaction that writes the amount.
+ */
+async function weeklyCapRefusal(conn, { cents, now = new Date(), excludeId = null, env = process.env }) {
+  const { weekly } = caps(env);
+  if (weekly == null) return { ok: false, reason: 'caps_unconfigured', message: 'AUTO_ORDER_MAX_WEEKLY_CENTS must be set' };
+  const from = startOfETDay(etWeekStart(now));
+  const spent = await spentBetweenCents(conn, { from, until: startOfETDay(addETDays(from, 7)), excludeId, sourceFilter: ALL_SOURCES });
+  return spent + cents > weekly ? { ok: false, reason: 'over_weekly_cap', message: `${dollars(cents)} would take this week to ${dollars(spent + cents)}, over the weekly limit ${dollars(weekly)}` } : null;
+}
+
+async function spentBetweenCents(conn, { from, until, excludeId, sourceFilter = null }) {
   // A revoked order (evidence.revokedAt — cancelled with the vendor) no longer
   // consumes headroom, matching the live-order guards: its replacement must
   // be able to dispatch (pre-push P1).
   let q = conn('vendor_orders')
     .whereNot('status', 'failed')
     .whereRaw(`(NULLIF(evidence->>'revokedAt', '') IS NULL OR ${orderStillLiveSql('vendor_orders')})`)
-    .where('created_at', '>=', monthStart)
-    .where('created_at', '<', nextMonthStart)
+    .where('created_at', '>=', from)
+    .where('created_at', '<', until)
     .where(function dispatched() { this.where('status', 'placing').orWhereRaw(maybePlacedSql('vendor_orders')); });
-  if (sourceFilter === SOURCE_AUTO_INVENTORY) {
-    q = q.whereRaw('EXISTS (SELECT 1 FROM product_restock_requests prr_cap WHERE prr_cap.id = vendor_orders.restock_request_id AND prr_cap.source = ?)', [SOURCE_AUTO_INVENTORY]);
-  } else {
-    q = q.whereRaw('NOT EXISTS (SELECT 1 FROM product_restock_requests prr_cap WHERE prr_cap.id = vendor_orders.restock_request_id AND prr_cap.source = ?)', [SOURCE_AUTO_INVENTORY]);
+  // The month keeps full-auto inventory apart, under its own limit; the week counts everything.
+  if (sourceFilter !== ALL_SOURCES) {
+    q = q.whereRaw(`${sourceFilter === SOURCE_AUTO_INVENTORY ? '' : 'NOT '}EXISTS (SELECT 1 FROM product_restock_requests prr_cap WHERE prr_cap.id = vendor_orders.restock_request_id AND prr_cap.source = ?)`, [SOURCE_AUTO_INVENTORY]);
   }
   if (excludeId) q = q.whereNotIn('id', [].concat(excludeId)); // one row, or every row of one cart order
   const row = await q.sum({ total: 'amount_cents' }).first();
@@ -638,44 +486,33 @@ async function monthlySpentCents(conn, { now = new Date(), excludeId = null, sou
 // order was reserved in stays its month (the documented fixed-at-reservation
 // policy): the increase is checked against THAT month's headroom and
 // created_at is left alone (Codex r19 P2).
-// `authorize` (a history-total order's last check, authorizeHistoryOrder) runs inside the same
-// transaction, right after the cap lock: what it checks cannot change before the hold is granted.
-// `capsOverride` lets DB-backed history-total orders use their DB limits instead of Railway env vars.
 function capInputError({ perOrder, monthly, cents }) {
   if (perOrder == null || monthly == null) return { ok: false, reason: 'caps_unconfigured', message: 'AUTO_ORDER_MAX_PER_ORDER_CENTS and AUTO_ORDER_MAX_MONTHLY_CENTS must both be set' };
   if (!Number.isFinite(cents) || cents <= 0) return { ok: false, reason: 'no_binding_total', message: 'no positive vendor total to reserve' };
   return null;
 }
 
-async function reserveUnderCaps(conn, ledgerId, cents, { env = process.env, accountingAt = null, postPlacement = false, authorize = null, capsOverride = null, sourceFilter = null, markPostAuthorized = false } = {}) {
+async function reserveUnderCaps(conn, ledgerId, cents, { env = process.env, accountingAt = null, postPlacement = false, capsOverride = null, sourceFilter = null } = {}) {
   const now = new Date();
   const monthAnchor = accountingAt || now;
   const limits = capsOverride || caps(env);
   const effectiveSource = sourceFilter || capsOverride?.sourceFilter || null;
   const inputErr = capInputError({ ...limits, cents });
   const overPerOrder = !inputErr && cents > limits.perOrder ? { ok: false, reason: 'over_per_order_cap', message: `${dollars(cents)} exceeds the per-order cap ${dollars(limits.perOrder)}` } : null;
-  // Before the vendor call an over-cap figure is simply refused (unless an
-  // authorize hook must run under CAPS_LOCK_KEY first, e.g. competing SKU check).
+  // Before the vendor call an over-cap figure is simply refused.
   // After it (postPlacement) the money has MOVED: the actual charge is written
   // under the cap lock whatever the verdict, so no concurrent reservation can
   // read the stale lower amount in the gap before the park (pre-push P0).
-  if (!authorize) {
-    if (inputErr) return inputErr;
-    if (overPerOrder && !postPlacement) return overPerOrder;
-  }
+  if (inputErr) return inputErr;
+  if (overPerOrder && !postPlacement) return overPerOrder;
   return conn.transaction(async (trx) => {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [CAPS_LOCK_KEY]);
-    const refusal = authorize ? await authorize(trx) : null;
-    if (refusal) return refusal;
-    if (inputErr) return inputErr;
-    if (overPerOrder && !postPlacement) return overPerOrder;
     const spent = await monthlySpentCents(trx, { now: monthAnchor, excludeId: ledgerId, sourceFilter: effectiveSource });
     const overMonthly = spent + cents > limits.monthly ? { ok: false, reason: 'over_monthly_cap', message: `${dollars(cents)} would take this month to ${dollars(spent + cents)}, over the monthly cap ${dollars(limits.monthly)}` } : null;
     if (overMonthly && !postPlacement) return overMonthly;
     const patch = {
       amount_cents: cents,
       ...(accountingAt ? {} : { created_at: now }),
-      ...(markPostAuthorized ? { evidence: trx.raw("COALESCE(evidence, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ postAuthorizedAt: now.toISOString() })]) } : {}),
       updated_at: now,
     };
     const n = await trx('vendor_orders').where({ id: ledgerId, status: 'placing' }).update(patch);
@@ -704,11 +541,6 @@ async function findDispatchable(conn = db) {
 // The headline, why and done-when for a persisted bell. The title and body are written into the ledger row
 // (evidence.bell) and re-rung from it, so they keep their text and ride in the alert's detail; the
 // headline and why are one short line each, chosen from the kind of bell the title and body name.
-// The words of parkBellText's account check, read back out of a persisted bell's body by
-// bellAlertParts (as 'Do NOT re-order' is), so the headline carries the check too.
-const ACCOUNT_CHECK = 'account first: if an order already in covers this request in full';
-const WAIT_CONFLICT_PHRASE = 'Do NOT order by hand — wait for';
-const DUPLICATE_SKU_PHRASE = 'Fix the duplicate SKU mapping before buying';
 function bellAlertParts({ title, body, productName }) {
   const named = (templates) => fitAction('Inventory', productName, templates);
   const text = String(title || '');
@@ -720,33 +552,10 @@ function bellAlertParts({ title, body, productName }) {
     };
   }
   if (/^Auto-order (?:failed|needs review)/.test(text) && !String(body || '').includes('Do NOT re-order')) {
-    if (String(body || '').includes(WAIT_CONFLICT_PHRASE)) {
-      return {
-        action: named([(n) => `wait on competing ${n} auto-order`, (n) => `wait on ${n} auto-order`]),
-        why: 'Another automatic order for this SKU is already live; wait for it to settle before buying.',
-        doneWhen: 'order_reconciled',
-      };
-    }
-    if (String(body || '').includes(DUPLICATE_SKU_PHRASE)) {
-      return {
-        action: named([(n) => `fix duplicate vendor SKU on ${n}`, (n) => `fix duplicate SKU on ${n}`]),
-        why: 'Nothing was sent because multiple products share this SKU; fix the mapping before buying.',
-        doneWhen: 'auto_order_reviewed',
-      };
-    }
     if (String(body || '').includes(STOPPED_PHRASE)) {
       return {
         action: named([(n) => `${n} auto-order stopped, buy it or cancel`, (n) => `${n} auto-order stopped`]),
         why: 'No order was sent; buy it and press Mark Ordered, or press Cancel for a fresh check.',
-        doneWhen: 'restock_request_ordered',
-      };
-    }
-    // A vendor the dispatcher never places for: an order placed by hand may already be in. The
-    // check leads the alert itself — the detail alone would leave the headline at "order by hand".
-    if (String(body || '').includes(ACCOUNT_CHECK)) {
-      return {
-        action: named([(n) => `order ${n} by hand if not yet on order`, (n) => `order ${n} if not yet on order`]),
-        why: 'No order was sent; check the vendor account first, then order by hand only what is not already on order.',
         doneWhen: 'restock_request_ordered',
       };
     }
@@ -856,8 +665,7 @@ async function reringPendingBells({ conn = db, notify = null, now = new Date() }
     // r24 P2, r25 P2, hook r27 P1). jsonb_exists, not the ? operator: Knex
     // reads a bare ? as a binding placeholder (hook r27 P1).
     // A cancelled request still owes its reconciliation alert while its order may be out (the one outstanding-order rule).
-    // A history-total cap alert (overHoldAt / holdExpiredAt) keeps re-ringing regardless of request status unless revoked.
-    .whereRaw(`(((prr.status <> 'cancelled' OR (NULLIF(vo.evidence->>'revokedAt', '') IS NULL AND ${maybePlacedSql('vo')})) AND ${RECEIVED_SETTLES_SQL}) OR (NULLIF(vo.evidence->>'revokedAt', '') IS NULL AND ${CAP_ALERT_SQL}))`)
+    .whereRaw(`((prr.status <> 'cancelled' OR (NULLIF(vo.evidence->>'revokedAt', '') IS NULL AND ${maybePlacedSql('vo')})) AND ${RECEIVED_SETTLES_SQL})`)
     // A pre-submit park's bell ("order manually") is re-rung only while the
     // request is still open: staff who ordered by hand and marked it ordered
     // must not be told again (hook r27 P1). Dispatched rows (placed_at set)
@@ -885,7 +693,7 @@ async function reringPendingBells({ conn = db, notify = null, now = new Date() }
 // The bell a park rings — persisted with the outcome (evidence.bell) so a
 // failed send is re-rung, never lost. Post-submit reasons say do-NOT-re-order.
 function parkBell(args) { return versioned(parkBellText(args)); }
-function parkBellText({ reason, status, product, vendor, request, amountCents, message, placed, checkAccountFirst = false }) {
+function parkBellText({ reason, status, product, vendor, request, amountCents, message, placed }) {
   if (reason === 'dry_run') {
     return {
       title: `Auto-order dry run: ${product.name} (${vendor.name})`,
@@ -896,27 +704,11 @@ function parkBellText({ reason, status, product, vendor, request, amountCents, m
   if (POST_SUBMIT_REASONS.has(reason)) {
     return { title, body: `${message} Do NOT re-order: check the ${vendor.name} account${placed?.externalOrderNumber ? ` (order ${placed.externalOrderNumber})` : ''} and reconcile by hand — receive the stock, or cancel with the vendor and then use Record vendor cancellation on the Restock tab.` };
   }
-  if (reason === 'vendor_sku_order_live') {
-    return { title, body: `${message} ${WAIT_CONFLICT_PHRASE} that competing restock request to settle on the Restock tab and reconcile the duplicate SKU mapping before buying.` };
-  }
-  if (reason === 'duplicate_sku_mapping') {
-    return { title, body: `${message} ${DUPLICATE_SKU_PHRASE} — do NOT order by hand until only one active auto-reorder product maps to that ${vendor.name} SKU.` };
-  }
-  // A pre-submit park: no order was sent, so the next step is an order placed by hand. A vendor the
-  // dispatcher never places for (checkAccountFirst) gets ALL its orders by hand, on an account the
-  // portal does not read: one may already be in (in production, or not paid yet), and "order
-  // manually" alone could buy it twice. Every pre-submit park of such a vendor says so, whatever
-  // its reason — a failed lookup included. The request's own quantity is named: an order already
-  // in for fewer does not cover it.
-  // A park before the click on a vendor the robot places for: buy it and press Mark Ordered, or press Cancel.
-  if (!checkAccountFirst && isPreClickPark({ status, reason })) {
+  // A park before the buy click: no order was sent, so staff buy it and press Mark Ordered, or press Cancel.
+  if (isPreClickPark({ status, reason })) {
     return { title, body: `${STOPPED_PHRASE}: ${String(message).replace(/[.\s]+$/, '')}. Buy it yourself and press Mark Ordered, or press Cancel and the next morning check opens a fresh request.` };
   }
-  const needed = [request?.requested_quantity, request?.unit].filter((part) => part != null && part !== '').join(' ');
-  const next = checkAccountFirst
-    ? `check the ${vendor.name} ${ACCOUNT_CHECK}${needed ? ` (${needed})` : ''}, mark the request ordered; if not, order what is missing by hand, then mark it ordered.`
-    : 'order manually, then mark it ordered.';
-  return { title, body: `${message} The restock request stays open — ${next}` };
+  return { title, body: `${message} The restock request stays open — order manually, then mark it ordered.` };
 }
 
 // The ledger row's parked state. placed_at = when the vendor call was
@@ -941,10 +733,10 @@ function parkPatch({ status, reason, message, evidence, bell, amountCents, postS
  * dispatcher or pod already settled keeps that outcome — no overwrite, no
  * second audit (pre-push P1). Then the bell.
  */
-async function park(conn, { ledger, request, product, vendor, adapterKey, reason, message, amountCents = null, evidence = null, status = 'needs_review', notify, placed = null, markRequestOrdered = false, staleBefore = null, checkAccountFirst = false }) {
+async function park(conn, { ledger, request, product, vendor, adapterKey, reason, message, amountCents = null, evidence = null, status = 'needs_review', notify, placed = null, markRequestOrdered = false, staleBefore = null }) {
   const postSubmit = POST_SUBMIT_REASONS.has(reason);
   if (postSubmit && status !== 'needs_review') throw new Error(`post-submit reason ${reason} must park as needs_review`);
-  const bell = parkBell({ reason, status, product, vendor, request, amountCents, message, placed, checkAccountFirst });
+  const bell = parkBell({ reason, status, product, vendor, request, amountCents, message, placed });
   const patch = parkPatch({ status, reason, message, evidence, bell, amountCents, postSubmit, placed });
   const transitioned = await conn.transaction(async (trx) => {
     let rowPatch = patch;
@@ -1228,7 +1020,7 @@ async function stampAuthorizedSku(trx, { request, pricing }) {
 async function insertClaim(trx, { request, product, vendor, adapterKey, registry, quantity }) {
   const { vendorPricingFor } = require('./auto-reorder');
   const pricing = await vendorPricingFor(trx, product.id, vendor.id);
-  const order = pricing?.vendor_sku ? vendorOrderQuantity({ adapter: registry[adapterKey], request, pricing }) : null;
+  const order = pricing?.vendor_sku ? vendorOrderQuantity({ request, pricing }) : null;
   const payload = { productId: product.id, quantity, unit: request.unit || null, vendorSku: pricing?.vendor_sku || null, vendorQuantity: order?.quantity ?? null, packSize: order?.packSize ?? null, orderedQuantity: order?.orderedQuantity ?? null };
   const claimRow = { restock_request_id: request.id, vendor_id: vendor.id, adapter: adapterKey, status: 'placing', request_payload: JSON.stringify(payload) };
   // The unique claim is re-armed ONLY over a dry-run park (nothing was ever
@@ -1301,153 +1093,6 @@ async function claimRequest(trx, { requestId, registry, deadAdapters = null, log
   return { request, vendor, adapterKey, product, quantity, ledger, pricing, order, credentials };
 }
 
-/**
- * Binding total BEFORE anything is sent, for adapters that do not quote at
- * placement (Sticker Mule): the vendor's own figure for this exact order
- * from history, cap-reserved atomically. Returns { quoteCents } to proceed or
- * { parked } — the park result to return as this request's outcome.
- */
-// An adapter whose API confirms no current total before an order (Sticker Mule: 'history').
-// resolveBindingTotal parks its request with the last identical order's figure unless the DB
-// policy (`procurement.history_total_auto_order`) is enabled and lists `<adapter>:<vendorSku>`.
-const noTotalBeforeOrder = (adapter) => adapter?.preSubmitTotal !== 'vendor';
-// What proves a delivered vendor order is already in the product's stock count. countedAt: the
-// product's last PHYSICAL count (inventory-count-guard's own classification and effective time),
-// ISO text or null. receivedOrders: the numbers of this vendor's portal-placed orders (placed_at +
-// external_order_number, unrevoked, not awaiting a second receipt via landedAfterReceive) whose
-// request was received. A manual receipt on a parked request records no vendor order number, so an
-// unlinked candidate named in evidence.outstandingOrder is NEVER treated as received here.
-async function deliveryEvidence(conn, { productId, vendorId }) {
-  const count = await require('../inventory-count-guard').latestCount(conn, productId);
-  const placedNumbers = await conn('vendor_orders as vo')
-    .join('product_restock_requests as prr', 'prr.id', 'vo.restock_request_id')
-    .where({ 'prr.product_id': productId, 'prr.status': 'received', 'vo.vendor_id': vendorId })
-    .whereNotNull('vo.placed_at')
-    .whereNotNull('vo.external_order_number')
-    .whereRaw("NULLIF(vo.evidence->>'revokedAt', '') IS NULL")
-    .whereRaw("NULLIF(vo.evidence->>'landedAfterReceive', '') IS NULL")
-    .pluck('vo.external_order_number');
-  const receivedOrders = (placedNumbers || []).filter((n) => n != null).map(String);
-  return { countedAt: count?.countedAt ? new Date(count.countedAt).toISOString() : null, receivedOrders };
-}
-const requestSince = (request) => (request?.created_at ? new Date(request.created_at).toISOString() : null);
-
-function outstandingMessage(vendorName, vendorSku, { number, why }) {
-  const order = `${vendorName} order ${number || '(no number)'}`;
-  const check = `Check the ${vendorName} account before any reorder.`;
-  const text = {
-    coming: `${order} holds item ${vendorSku} and is not complete and delivered yet, so it may already cover this request. ${check} If it covers the need, receive this request when it arrives, then record a stock count so the robot knows that order is counted.`,
-    since: `${order} holds item ${vendorSku}, was placed after this request was raised and shows delivered: it may be this request's stock, bought by hand. ${check} If it is, receive this request now, then record a stock count so the robot knows that order is counted.`,
-    arrived: `${order} holds item ${vendorSku} and was delivered after the last stock count, or at a time ${vendorName} does not show: it may not be in the stock count yet. ${check} If it covers this request, receive this request now, then record a stock count. If it was already counted and stock is still low, record a stock count, order by hand on ${vendorName}, then mark this request ordered.`,
-    conflict: `${order} holds item ${vendorSku}, and ${vendorName}'s order list and the order itself disagree on its state, so it may still be open. ${check} Reorder by hand only if it has arrived and was received.`,
-    unreadable: `${order} could not be read in full, so it may hold item ${vendorSku}. ${check} Reorder by hand only if no order of the item is open or arrived unreceived.`,
-    unchecked: `${vendorName} has more orders than the newest 50 the robot reads, so an older order of item ${vendorSku} may still be open. ${check} Reorder by hand only if none is.`,
-  };
-  return text[why] || text.unreadable;
-}
-
-async function historyPolicyFor(conn, { adapter, adapterKey, vendorSku, env }) {
-  if (adapter.preSubmitTotal !== 'history') return { policy: null, history: false, policyCaps: null };
-  const policy = await readHistoryOrderPolicy(conn, { key: policyKey(env) });
-  const history = isItemApproved(policy, adapterKey, vendorSku);
-  const policyCaps = !policy.invalid && policy.maxPerOrderCents != null && policy.maxMonthlyCents != null
-    ? { perOrder: policy.maxPerOrderCents, monthly: policy.maxMonthlyCents }
-    : null;
-  return { policy, history, policyCaps };
-}
-
-function unapprovedHistoryNote(policy, vendorSku) {
-  if (policy?.invalid) return ' Saved Sticker Mule auto-reorder settings are invalid, so auto-reorder is off.';
-  if (policy?.enabled) return ` Item ${vendorSku} is not approved for automatic reorder on the Inventory page.`;
-  return '';
-}
-
-const SKU_CONFLICT_REASONS = new Set(['vendor_sku_order_live', 'duplicate_sku_mapping']);
-
-async function historySkuConflictRefusal(trx, { ctx, vendor, vendorSku }) {
-  const live = await liveSkuOrderRefusal(trx, { adapterKey: ctx.adapterKey, vendorSku, vendorName: vendor.name, excludeLedgerId: ctx.ledger.id });
-  if (live) return live;
-  return duplicateSkuMappingRefusal(trx, { product: ctx.product, vendor, vendorSku });
-}
-
-async function parkHistoryConflict(conn, { adapter, ctx, vendor, vendorSku, extraEvidence = null }) {
-  if (!noTotalBeforeOrder(adapter)) return null;
-  const conflict = await conn.transaction(async (trx) => {
-    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [CAPS_LOCK_KEY]);
-    return historySkuConflictRefusal(trx, { ctx, vendor, vendorSku });
-  });
-  if (!conflict) return null;
-  const evidence = extraEvidence ? { ...extraEvidence, ...(conflict.evidence || {}) } : conflict.evidence;
-  return { parked: await park(conn, { ...ctx, reason: conflict.reason, message: conflict.message, evidence }) };
-}
-
-function capRefusalParkArgs(cap, { vendor, bq, holdCents, quoteCents }) {
-  if (SKU_CONFLICT_REASONS.has(cap.reason)) {
-    return { reason: cap.reason, message: cap.message, amountCents: quoteCents, evidence: cap.evidence };
-  }
-  const lastOrder = `the last identical order${bq.source ? `, ${bq.source}` : ''}`;
-  const refused = holdCents === quoteCents
-    ? `${vendor.name} total for ${lastOrder}`
-    : `the amount held for a ${vendor.name} order with no price shown first; ${lastOrder}, was ${dollars(quoteCents)}`;
-  return { reason: cap.reason, message: `${cap.message} (${refused})`, amountCents: quoteCents };
-}
-
-async function resolveBindingTotal(conn, { adapter, ctx, vendor, vendorSku, quantity, env }) {
-  let bq;
-  let delivery = { countedAt: null, receivedOrders: [] };
-  try {
-    delivery = await deliveryEvidence(conn, { productId: ctx.request.product_id, vendorId: vendor.id });
-    bq = await adapter.bindingQuote({ vendorSku, quantity, since: requestSince(ctx.request), ...delivery });
-  } catch (err) {
-    const conflict = await parkHistoryConflict(conn, { adapter, ctx, vendor, vendorSku });
-    if (conflict) return conflict;
-    return {
-      parked: await park(conn, {
-        ...ctx,
-        status: 'failed',
-        reason: 'adapter_error',
-        message: `binding total lookup failed: ${err.message}`,
-        ...(noTotalBeforeOrder(adapter) ? { evidence: { outstandingOrder: { number: null, why: 'unreadable' } } } : {}),
-      }),
-    };
-  }
-  if (bq?.outstanding) {
-    const outstandingEvidence = { outstandingOrder: { number: bq.outstanding.number ?? null, why: bq.outstanding.why } };
-    const conflict = await parkHistoryConflict(conn, { adapter, ctx, vendor, vendorSku, extraEvidence: outstandingEvidence });
-    if (conflict) return conflict;
-    return {
-      parked: await park(conn, {
-        ...ctx,
-        reason: 'vendor_order_outstanding',
-        message: outstandingMessage(vendor.name, vendorSku, bq.outstanding),
-        amountCents: positiveCents(bq.cents),
-        evidence: outstandingEvidence,
-      }),
-    };
-  }
-  if (!bq || !Number.isFinite(bq.cents) || bq.cents <= 0) {
-    const conflict = await parkHistoryConflict(conn, { adapter, ctx, vendor, vendorSku });
-    if (conflict) return conflict;
-    return { parked: await park(conn, { ...ctx, reason: 'no_binding_total', message: `${vendor.name} has no usable prior order of item ${vendorSku} at ${quantity}: there is none among its newest orders, or the latest one is not paid yet, was canceled, or cannot be read. So there is no binding total to cap.` }) };
-  }
-  const quoteCents = bq.cents;
-  const { policy, history, policyCaps } = await historyPolicyFor(conn, { adapter, adapterKey: ctx.adapterKey, vendorSku, env });
-  // A history-total order approved in the DB policy HOLDS the full DB per-order cap, never the old
-  // quote: until Sticker Mule confirms the paid charge, every fallback counts the order at that hold.
-  // Check competing live/in-flight SKU orders and duplicate SKU mappings under CAPS_LOCK_KEY BEFORE
-  // any cap refusal so a request blocked by a sibling never gets a "buy by hand" cap-refusal bell.
-  const holdCents = history ? Math.max(quoteCents, policyCaps.perOrder) : quoteCents;
-  const checkCompeting = noTotalBeforeOrder(adapter)
-    ? (trx) => historySkuConflictRefusal(trx, { ctx, vendor, vendorSku })
-    : null;
-  const cap = await reserveUnderCaps(conn, ctx.ledger.id, holdCents, { env, capsOverride: policyCaps, authorize: checkCompeting });
-  if (!cap.ok) return { parked: await park(conn, { ...ctx, ...capRefusalParkArgs(cap, { vendor, bq, holdCents, quoteCents }) }) };
-  if (noTotalBeforeOrder(adapter) && !history) {
-    return { parked: await park(conn, { ...ctx, reason: 'no_vendor_confirmed_total', message: `${vendor.name}'s API confirms no current total before ordering; the last identical order (${bq.source || 'history'}) was ${dollars(quoteCents)}, which fits the caps. A reorder by hand is item ${vendorSku} × ${quantity}.${unapprovedHistoryNote(policy, vendorSku)}`, amountCents: quoteCents }) };
-  }
-  return { quoteCents: holdCents, historyCents: history ? quoteCents : null, orderCaps: history ? policyCaps : null, delivery };
-}
-
 // What an adapter.place() rejection means. Run-level errors are the caller's
 // (claim released, batch aborts); everything else is this request's park.
 // A post-submit park with NO positive total anywhere (nothing confirmed, no
@@ -1472,31 +1117,22 @@ async function reservePostSubmitAmount(conn, ledger, cents, env, orderCaps = nul
 }
 
 // An ambiguous submit (the click happened) parks with the best figure known:
-// the total the adapter had at the click, else the binding quote/hold, else
+// the total the adapter had at the click, else the caller's own figure, else
 // what beforeSubmit reserved on the ledger — else the per-order cap.
-async function parkAmbiguousSubmit(conn, err, { ctx, vendor, quoteCents, historyCents, orderCaps, env }) {
+async function parkAmbiguousSubmit(conn, err, { ctx, vendor, quoteCents = null, orderCaps, env }) {
   const known = positiveCents(err.cents) ?? positiveCents(quoteCents) ?? (await ledgerReservation(conn, ctx.ledger)).cents;
   const { amountCents, counted } = known == null ? unconfirmedAmount(env, orderCaps) : { amountCents: known, counted: '' };
   const reserved = await reservePostSubmitAmount(conn, ctx.ledger, amountCents, env, orderCaps);
-  const held = heldCheck(historyCents, amountCents);
-  if (reserved.reason === 'claim_lost') return recordPlaced(conn, { ctx, placed: { externalOrderNumber: err.externalOrderNumber || null, amountCents, response: err.body || null, evidence: err.evidence || null, ambiguous: true }, finalCents: amountCents, quoteCents, check: held });
+  if (reserved.reason === 'claim_lost') return recordPlaced(conn, { ctx, placed: { externalOrderNumber: err.externalOrderNumber || null, amountCents, response: err.body || null, evidence: err.evidence || null, ambiguous: true }, finalCents: amountCents, quoteCents });
   const placed = err.body || err.externalOrderNumber ? { ...(err.body ? { response: err.body } : {}), externalOrderNumber: err.externalOrderNumber || null } : null;
-  return park(conn, { ...ctx, reason: 'ambiguous_after_submit', message: `${err.message} — the order MAY exist at ${vendor.name}.${counted}${held ? ` ${held.message}` : ''}`, amountCents, evidence: err.evidence || null, placed });
+  return park(conn, { ...ctx, reason: 'ambiguous_after_submit', message: `${err.message} — the order MAY exist at ${vendor.name}.${counted}`, amountCents, evidence: err.evidence || null, placed });
 }
 
-async function parkForPlaceError(conn, err, { ctx, vendor, quoteCents, historyCents = null, orderCaps = null, env }) {
-  // The need ended at the last check (authorizeHistoryOrder): the request is cancelled or closed
-  // and the claim released in that transaction. Nothing was sent and nothing is parked.
-  if (err.refuse === 'need_ended') return { requestId: ctx.request.id, skipped: 'need_ended' };
-  // DB spend limits changed while preparing the order (authorizeHistoryOrder): the unsent claim was
-  // released, the request stays open, and the next run re-evaluates under the new limits.
-  if (err.refuse === 'approval_changed') { logger.warn(`[order-dispatch] request ${ctx.request.id}: ${err.message}`); return { requestId: ctx.request.id, skipped: 'approval_changed' }; }
-  // A refusal that names the vendor total it was decided on (SiteOne's cap refusal) parks with THAT
-  // amount; an unsent history-total order shows the last identical order's total, not its cap hold.
-  if (err.refuse) return park(conn, { ...ctx, reason: err.refuse, message: err.message, amountCents: err.cents ?? historyCents ?? quoteCents, evidence: err.evidence || null });
-  if (err.ambiguous) return parkAmbiguousSubmit(conn, err, { ctx, vendor, quoteCents, historyCents, orderCaps, env });
-  const failEvidence = err.evidence || (historyCents ? { outstandingOrder: { number: null, why: 'unreadable' } } : null);
-  return park(conn, { ...ctx, status: 'failed', reason: 'adapter_error', message: err.message, amountCents: historyCents ?? quoteCents, evidence: failEvidence });
+async function parkForPlaceError(conn, err, { ctx, vendor, orderCaps = null, env }) {
+  // A refusal names the vendor total it was decided on (SiteOne's cap refusal): it parks with THAT amount.
+  if (err.refuse) return park(conn, { ...ctx, reason: err.refuse, message: err.message, amountCents: err.cents ?? null, evidence: err.evidence || null });
+  if (err.ambiguous) return parkAmbiguousSubmit(conn, err, { ctx, vendor, orderCaps, env });
+  return park(conn, { ...ctx, status: 'failed', reason: 'adapter_error', message: err.message, evidence: err.evidence || null });
 }
 
 /**
@@ -1520,7 +1156,7 @@ function requestToOrdered(trx, requestId) {
   return trx('product_restock_requests').where({ id: requestId }).whereIn('status', ['open', 'cancelled']).update({ status: 'ordered', closed_at: null, updated_at: new Date() });
 }
 
-const settlementHelpers = () => ({ parkBell, versioned, retireLedgerBells, bellKey });
+const alsoCheck = (check) => (check ? ` Also: ${check.message}` : '');
 
 function latePlacementBell({ placed, product, vendor, orderFacts, quoteCents, wasRevoked, fresh, check }) {
   const after = wasRevoked ? 'the operator revoked it' : `it was parked and the request marked ${fresh?.status || 'missing'}`;
@@ -1554,25 +1190,6 @@ async function attachLatePlacement(trx, conn, { ctx, placed, orderFacts, quoteCe
   return { bell, settledElsewhere: true };
 }
 
-// The claim left 'placing' before its order was recorded here. If stale recovery already recorded
-// THIS order from its saved order number (savedOrderPark), keep that record/revoke and apply any
-// charge read by this worker via settleHoldLocked; otherwise attach as a late placement.
-async function settleTakenClaim(trx, conn, args) {
-  const number = args.placed.externalOrderNumber || null;
-  const recorded = number && await trx('vendor_orders').where({ id: args.ctx.ledger.id, external_order_number: number }).first('id');
-  if (!recorded) return attachLatePlacement(trx, conn, args);
-  const cents = positiveCents(args.placed.amountCents);
-  const { ledger, request, product, vendor, adapterKey } = args.ctx;
-  const settled = cents != null && await settleHoldLocked(
-    trx,
-    { id: ledger.id, adapter: adapterKey, external_order_number: number, restock_request_id: request.id, vendor_id: vendor.id, product_name: product.name, vendor_name: vendor.name },
-    cents,
-    settlementHelpers()
-  );
-  const current = await trx('vendor_orders').where({ id: ledger.id }).first('amount_cents');
-  return { bell: settled?.bell || null, settledElsewhere: true, amountCents: current?.amount_cents == null ? null : Number(current.amount_cents) };
-}
-
 // The order landed on a request an older pod received by hand while the
 // call ran and the row is still 'placing': park it placed_on_received_request
 // inside the record transaction (cap + row locks held) with
@@ -1604,8 +1221,8 @@ function placedRowState({ check, fresh, midFlightBell, ctx, placed, finalCents }
 /**
  * Green path: ledger placed + request ordered + audit in ONE transaction, no
  * bell — unless the office closed the request mid-flight (back to ordered,
- * one reconcile bell), a history-total/over-cap check flagged it, or stale
- * recovery already parked the row (settleTakenClaim / attachLatePlacement).
+ * one reconcile bell), an over-cap check flagged it, or stale recovery
+ * already parked the row (attachLatePlacement).
  */
 async function recordPlaced(conn, { ctx, placed, finalCents, quoteCents, check = null }) {
   const { ledger, request, product, vendor, adapterKey, notify } = ctx;
@@ -1622,7 +1239,7 @@ async function recordPlaced(conn, { ctx, placed, finalCents, quoteCents, check =
     const row = await trx('vendor_orders').where({ id: ledger.id }).forUpdate().first('id', 'status');
     const fresh = await trx('product_restock_requests').where({ id: request.id }).forUpdate().first('status');
     if (fresh?.status === 'received') {
-      if (row?.status !== 'placing') return settleTakenClaim(trx, conn, { ctx, placed, orderFacts, quoteCents, fresh, check });
+      if (row?.status !== 'placing') return attachLatePlacement(trx, conn, { ctx, placed, orderFacts, quoteCents, fresh, check });
       return parkOnReceivedLocked(trx, { ctx, placed, finalCents, check });
     }
     const { bell, status, error } = placedRowState({ check, fresh, midFlightBell: closedMidFlightBell, ctx, placed, finalCents });
@@ -1632,21 +1249,20 @@ async function recordPlaced(conn, { ctx, placed, finalCents, quoteCents, check =
       evidence: JSON.stringify({ ...(placed.evidence || {}), ...(bell ? { bell } : {}) }),
       error,
     });
-    if (!n) return settleTakenClaim(trx, conn, { ctx, placed, orderFacts, quoteCents, fresh, check });
+    if (!n) return attachLatePlacement(trx, conn, { ctx, placed, orderFacts, quoteCents, fresh, check });
     await requestToOrdered(trx, request.id);
     await auditVendorOrder({ vendor_order_id: ledger.id, restock_request_id: request.id, vendor_id: vendor.id, adapter: adapterKey, outcome: status, amount_cents: finalCents, external_order_number: placed.externalOrderNumber || null, reason: check ? error : null, trx });
     return { bell, checked: check?.reason || null };
   });
   const bellDelivered = outcome.bell ? await deliverBell(conn, { notify, ledgerId: ledger.id, requestId: request.id, productName: product.name, vendorName: vendor.name, ...outcome.bell }) : true;
-  const recordedCents = outcome.amountCents !== undefined ? outcome.amountCents : finalCents;
-  logger.info(`[order-dispatch] ${placed.ambiguous ? 'ambiguous submit attached for' : 'placed'} ${vendor.name} order ${placed.externalOrderNumber || '?'} for ${product.name} (${dollars(recordedCents)})`);
+  logger.info(`[order-dispatch] ${placed.ambiguous ? 'ambiguous submit attached for' : 'placed'} ${vendor.name} order ${placed.externalOrderNumber || '?'} for ${product.name} (${dollars(finalCents)})`);
   return {
     requestId: request.id,
     ledgerId: ledger.id,
     status: outcome.settledElsewhere || outcome.parkedOnReceived || outcome.checked ? 'needs_review' : 'placed',
     ...(outcome.parkedOnReceived ? { reason: 'placed_on_received_request' } : outcome.settledElsewhere ? { reason: 'placed_after_stale_park' } : outcome.checked ? { reason: outcome.checked } : {}),
     externalOrderNumber: placed.externalOrderNumber || null,
-    amountCents: recordedCents,
+    amountCents: finalCents,
     ...(bellDelivered ? {} : { bellPending: true }),
   };
 }
@@ -1660,17 +1276,16 @@ async function recordPlaced(conn, { ctx, placed, finalCents, quoteCents, check =
  * 'unrecorded' — the run turns red on it (Codex r2 P1) and stale recovery
  * parks the row next tick.
  */
-async function settleAfterError(conn, err, { ctx, vendor, submitted, placed, quoteCents, historyCents = null, orderCaps = null, env }) {
+async function settleAfterError(conn, err, { ctx, vendor, submitted, placed, quoteCents = null, orderCaps = null, env }) {
   const { ledger, request, product } = ctx;
   logger.error(`[order-dispatch] ${product.name}: ${err.message}`);
   try {
     if (submitted) {
       const known = await settledFinalCents(conn, { ledger, placed, quoteCents });
       const { amountCents, counted } = known == null ? unconfirmedAmount(env, orderCaps) : { amountCents: known, counted: '' };
-      const check = placed ? historyTotalCheck({ vendor, placed, finalCents: amountCents, historyCents }) : heldCheck(historyCents, amountCents);
       const reserved = await reservePostSubmitAmount(conn, ledger, amountCents, env, orderCaps);
-      if (reserved.reason === 'claim_lost') return await recordPlaced(conn, { ctx, placed: placed || { externalOrderNumber: null, amountCents, evidence: null }, finalCents: amountCents, quoteCents, check });
-      const parked = await park(conn, { ...ctx, markRequestOrdered: true, reason: 'persist_after_placement', message: `${vendor.name} order ${placed?.externalOrderNumber || '(number unknown)'}${known != null ? ` (${dollars(known)})` : ''} was placed but recording it failed: ${err.message}.${counted}${alsoCheck(check)}`, amountCents, evidence: placed?.evidence || null, placed });
+      if (reserved.reason === 'claim_lost') return await recordPlaced(conn, { ctx, placed: placed || { externalOrderNumber: null, amountCents, evidence: null }, finalCents: amountCents, quoteCents });
+      const parked = await park(conn, { ...ctx, markRequestOrdered: true, reason: 'persist_after_placement', message: `${vendor.name} order ${placed?.externalOrderNumber || '(number unknown)'}${known != null ? ` (${dollars(known)})` : ''} was placed but recording it failed: ${err.message}.${counted}`, amountCents, evidence: placed?.evidence || null, placed });
       if (parked.skipped === 'already_settled') return { requestId: request.id, ledgerId: ledger.id, status: 'unrecorded', reason: 'persist_after_placement', externalOrderNumber: placed?.externalOrderNumber || null, error: `${err.message}; the row had already left placing and the late placement was not attached` };
       return parked;
     }
@@ -1719,139 +1334,16 @@ function parkIfUnpriced(conn, { ctx, pricing, order, vendor, product }) {
 // came out higher and breaks a cap, the order exists but parks for the owner
 // (cancel with the vendor / revoke); the request is ordered. Returns the park
 // result, or null when the final total fits.
-// The baseline is whatever the caps already admitted: the pre-submit binding
-// quote, or — for a quotesAtPlace adapter — the amount beforeSubmit reserved
-// on the ledger row. A checkout-quoting vendor whose confirmation comes back
-// higher than the reserved checkout figure is re-checked exactly like a
-// quoted one (pre-push P0): no adapter kind skips the detector.
-async function parkIfOverCapAfterPlacement(conn, { ctx, vendor, ledger, placed, finalCents, quoteCents, orderCaps = null, env, check = null }) {
-  if (finalCents == null) return null;
+// The baseline is what the caps already admitted: the amount beforeSubmit
+// reserved on the ledger row (pre-push P0).
+async function parkIfOverCapAfterPlacement(conn, { ctx, vendor, ledger, placed, finalCents, orderCaps = null, env }) {
   const reservation = await ledgerReservation(conn, ledger);
-  const admitted = positiveCents(quoteCents) ?? reservation.cents;
-  if (finalCents <= (admitted ?? 0)) return null;
+  if (finalCents <= (reservation.cents ?? 0)) return null;
   const finalCap = await reserveUnderCaps(conn, ledger.id, finalCents, { env, capsOverride: orderCaps, accountingAt: reservation.createdAt, postPlacement: true });
   if (finalCap.ok) return null;
-  if (finalCap.reason === 'claim_lost') return recordPlaced(conn, { ctx, placed, finalCents, quoteCents, check });
-  const message = `${vendor.name} charged ${dollars(finalCents)} for order ${placed.externalOrderNumber || '?'}: ${finalCap.message}.${check ? ` ${check.message}` : ''}`;
-  return recordPlaced(conn, { ctx, placed, finalCents, quoteCents, check: { reason: 'over_cap_after_placement', message } });
-}
-
-// Persists the confirmed external order number + cap hold BEFORE asking Sticker Mule for the paid
-// charge so a crash during readCharge leaves a recoverable order number on the row.
-async function historyOrderWithCharge(conn, { adapter, ledger, placed, historyCents, holdCents }) {
-  if (!historyCents) return placed;
-  const evidence = { ...(placed.evidence || {}), historyCents, holdCents, totalSource: 'none' };
-  const number = placed.externalOrderNumber || null;
-  let saved = false;
-  try {
-    if (number) {
-      saved = (await conn('vendor_orders').where({ id: ledger.id, status: 'placing' }).update({
-        external_order_number: number,
-        evidence: conn.raw("COALESCE(evidence, '{}'::jsonb) || ?::jsonb", [JSON.stringify(evidence)]),
-        updated_at: new Date(),
-      })) > 0;
-    }
-  } catch (err) { logger.warn(`[order-dispatch] order ${number} was not saved on ledger ${ledger.id} before its charge read: ${err.message}`); }
-  if (number && !saved) logger.warn(`[order-dispatch] order ${number} is not on ledger ${ledger.id}: its charge is left to a later run`);
-  let cents = null;
-  try { cents = positiveCents(saved && typeof adapter.readCharge === 'function' ? await adapter.readCharge(number) : null); }
-  catch (err) { logger.warn(`[order-dispatch] charge read failed for ledger ${ledger.id} (order ${number}): ${err.message}`); }
-  return withHistoryTotal({ ...placed, amountCents: cents, evidence: { ...evidence, totalSource: cents != null ? 'vendor' : 'none' } }, historyCents, holdCents);
-}
-
-async function endedNeed(trx, { ledger, fresh, product, vendor }) {
-  const why = fresh?.status !== 'open' || !product ? null : claimIneligibility({ product, request: fresh, vendor });
-  if (fresh?.status === 'open' && product && !why) return null;
-  await trx('vendor_orders').where({ id: ledger.id, status: 'placing' }).delete();
-  if (why) await cancelAtClaim(trx, { request: fresh, product, m: meta(fresh.metadata), ineligible: why });
-  return { ok: false, reason: 'need_ended', message: why ? `the restock need ended (${why}): the request was cancelled and nothing was sent` : `the restock request is ${fresh?.status || 'gone'}: nothing was sent` };
-}
-
-// Cross-product SKU exclusion inside CAPS_LOCK_KEY: if another product mapped to the same
-// (adapter, vendorSku) already holds a post-authorized placing claim or unreconciled order,
-// refuse unsent so two catalog rows sharing one Sticker Mule SKU can never double-order it.
-async function liveSkuOrderRefusal(trx, { adapterKey, vendorSku, vendorName, excludeLedgerId = null }) {
-  const q = trx('vendor_orders as vo')
-    .join('product_restock_requests as prr', 'prr.id', 'vo.restock_request_id')
-    .leftJoin('products_catalog as pc', 'pc.id', 'prr.product_id')
-    .where('vo.adapter', adapterKey)
-    .whereRaw("vo.request_payload->>'vendorSku' = ?", [String(vendorSku)])
-    .whereRaw("NULLIF(vo.evidence->>'revokedAt', '') IS NULL")
-    .whereRaw(RECEIVED_SETTLES_SQL)
-    .whereRaw(`(${maybePlacedSql('vo')} OR (vo.status = 'placing' AND NULLIF(vo.evidence->>'postAuthorizedAt', '') IS NOT NULL))`);
-  if (excludeLedgerId) q.whereNot('vo.id', excludeLedgerId);
-  const skuLive = await q.first('vo.id', 'vo.restock_request_id', 'vo.status', 'vo.external_order_number', 'pc.name as product_name');
-  if (!skuLive) return null;
-  const num = skuLive.external_order_number ? String(skuLive.external_order_number) : null;
-  const other = skuLive.product_name ? `${skuLive.product_name} (request ${skuLive.restock_request_id})` : `request ${skuLive.restock_request_id}`;
-  return {
-    ok: false,
-    reason: 'vendor_sku_order_live',
-    message: `${vendorName} already has a live automatic order${num ? ` (${num})` : ''} for item ${vendorSku} on ${other}; nothing was sent.`,
-    evidence: {
-      outstandingOrder: { number: num, why: 'coming' },
-      competingOrder: { ledgerId: skuLive.id, requestId: skuLive.restock_request_id, status: skuLive.status, productName: skuLive.product_name || null, externalOrderNumber: num },
-    },
-  };
-}
-
-async function livePolicyAuthRefusal(trx, { ledger, adapterKey, vendorSku, historyCents, expectedCaps, env, withdrawn }) {
-  const livePolicy = await readHistoryOrderPolicy(trx, { forShare: true, key: policyKey(env) });
-  if (!isItemApproved(livePolicy, adapterKey, vendorSku)) {
-    return withdrawn(livePolicy.invalid ? 'saved auto-reorder settings are invalid' : 'the Sticker Mule switch or approved item list changed on the Inventory page');
-  }
-  if (livePolicy.maxPerOrderCents === expectedCaps.perOrder && livePolicy.maxMonthlyCents === expectedCaps.monthly) return null;
-  if (historyCents > livePolicy.maxPerOrderCents) {
-    return withdrawn(`the per-order limit was lowered to ${dollars(livePolicy.maxPerOrderCents)}, below the last identical order (${dollars(historyCents)})`);
-  }
-  await trx('vendor_orders').where({ id: ledger.id, status: 'placing' }).delete();
-  return { ok: false, reason: 'approval_changed', message: 'Sticker Mule spend limits changed on the Inventory page while preparing the order; the claim was released and nothing was sent' };
-}
-
-async function duplicateSkuMappingRefusal(trx, { product, vendor, vendorSku }) {
-  const conflicts = await findDuplicateSkuProducts(trx, { vendorId: vendor.id, vendorSku, excludeProductId: product.id });
-  if (conflicts.length === 0) return null;
-  const names = conflicts.map((c) => c.name || c.productId).join(', ');
-  return {
-    ok: false,
-    reason: 'duplicate_sku_mapping',
-    message: `Multiple active auto-reorder products share ${vendor.name} SKU ${vendorSku} (${names}); nothing was sent.`,
-    evidence: { duplicateSkuProducts: conflicts },
-  };
-}
-
-// Re-checks live DB policy (FOR SHARE inside CAPS_LOCK_KEY), vendor/catalog state, winning SKU,
-// cross-product SKU exclusivity, and SKU mapping uniqueness right before POST. Lock order:
-// CAPS_LOCK_KEY (already held) -> pricing -> ledger -> request -> vendor (FOR SHARE) ->
-// product -> system_settings (FOR SHARE).
-async function authorizeHistoryOrder(trx, { request, vendor, ledger, adapterKey, vendorSku, historyCents, expectedCaps, env }) {
-  const withdrawn = (why) => ({ ok: false, reason: 'approval_withdrawn', message: `the automatic order of item ${vendorSku} is no longer authorized (${why}); nothing was sent` });
-  if (!gateEnvValue(GATE) || !gateEnvValue(VENDOR_GATE[adapterKey])) return withdrawn('an auto-order gate was turned off');
-  const { lockProductPricing, vendorPricingFor } = require('./auto-reorder');
-  await lockProductPricing(trx, request.product_id);
-  const row = await trx('vendor_orders').where({ id: ledger.id }).forUpdate().first('id', 'status');
-  if (row?.status !== 'placing') return null;
-  const fresh = await trx('product_restock_requests').where({ id: request.id }).forUpdate().first();
-  const liveVendor = await trx('vendors').where({ id: vendor.id }).forShare().first('active');
-  const product = await trx('products_catalog').where({ id: request.product_id }).forUpdate().first('id', 'name', 'active', 'auto_reorder_enabled', 'inventory_on_hand', 'low_stock_threshold', 'auto_reorder_vendor_id', 'reorder_quantity', 'inventory_unit');
-  const ended = await endedNeed(trx, { ledger, fresh, product, vendor });
-  if (ended) return ended;
-  const policyRefusal = await livePolicyAuthRefusal(trx, { ledger, adapterKey, vendorSku, historyCents, expectedCaps, env, withdrawn });
-  if (policyRefusal) return policyRefusal;
-  if (liveVendor?.active !== true) return withdrawn(`${vendor.name} is no longer an active vendor`);
-  const pricing = await vendorPricingFor(trx, product.id, vendor.id);
-  if (String(pricing?.vendor_sku ?? '') !== String(vendorSku)) {
-    await trx('product_restock_requests').where({ id: fresh.id }).update({ metadata: JSON.stringify({ ...meta(fresh.metadata), vendorSku: pricing?.vendor_sku ?? null, vendorProductUrl: pricing?.vendor_product_url ?? null }), updated_at: new Date() });
-    return withdrawn(`the eligible ${vendor.name} price row no longer names item ${vendorSku}`);
-  }
-  const live = await liveSkuOrderRefusal(trx, { adapterKey, vendorSku, vendorName: vendor.name, excludeLedgerId: ledger.id });
-  if (live) return live;
-  return duplicateSkuMappingRefusal(trx, { product, vendor, vendorSku });
-}
-
-function placeArgsFor({ adapter, base, beforeSubmit, holdCheck, request, delivery }) {
-  if (adapter.quotesAtPlace) return { ...base, beforeSubmit };
-  return holdCheck ? { ...base, beforeSubmit: holdCheck, since: requestSince(request), ...(delivery || {}) } : base;
+  if (finalCap.reason === 'claim_lost') return recordPlaced(conn, { ctx, placed, finalCents });
+  const message = `${vendor.name} charged ${dollars(finalCents)} for order ${placed.externalOrderNumber || '?'}: ${finalCap.message}.`;
+  return recordPlaced(conn, { ctx, placed, finalCents, check: { reason: 'over_cap_after_placement', message } });
 }
 
 // The amount a PLACED order is recorded and cap-counted at: the vendor's
@@ -1870,7 +1362,7 @@ async function settledFinalCents(conn, { ledger, placed, quoteCents }) {
   return positiveCents(placed?.amountCents) ?? positiveCents(quoteCents) ?? (await ledgerReservation(conn, ledger)).cents;
 }
 
-// Stages after a committed claim: price → binding total → vendor call →
+// Stages after a committed claim: price → vendor call →
 // post-submit detector → record. Every exit is a park, a record, or a
 // run-level throw after releasing the claim.
 // The eligible price row's price per package in millionths of a dollar (its column has 4 decimals, so this is exact):
@@ -1881,10 +1373,10 @@ const priceArgs = (adapter, pricing) => (adapter.checksPrice ? { priceOnFileMicr
 // The lines of one cart order share the PO it was placed with.
 const poNumberFor = (ledger) => meta(ledger.request_payload).poNumber || `WAVES-${String(ledger.id).replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase()}`;
 
-async function parkMissingFinalTotal(conn, { ctx, vendor, ledger, placed, quoteCents, orderCaps, env }) {
+async function parkMissingFinalTotal(conn, { ctx, vendor, ledger, placed, orderCaps, env }) {
   const { amountCents, counted } = unconfirmedAmount(env, orderCaps);
   const reserved = await reservePostSubmitAmount(conn, ledger, amountCents, env, orderCaps);
-  if (reserved.reason === 'claim_lost') return recordPlaced(conn, { ctx, placed, finalCents: amountCents, quoteCents });
+  if (reserved.reason === 'claim_lost') return recordPlaced(conn, { ctx, placed, finalCents: amountCents });
   return park(conn, { ...ctx, markRequestOrdered: true, reason: 'no_final_total', message: `${vendor.name} order ${placed.externalOrderNumber || '?'} was placed but no positive total was confirmed or reserved — verify the charge with the vendor and record it.${counted}`, amountCents, evidence: placed.evidence || null, placed });
 }
 
@@ -1895,68 +1387,43 @@ function defaultOrderCaps(request) {
 async function dispatchClaimed(conn, claim, { registry, notify, now, env }) {
   const { request, vendor, adapterKey, product, ledger, pricing, order, credentials } = claim;
   const adapter = registry[adapterKey];
-  // Each pre-submit park of a history-total adapter's request sends staff to the vendor
-  // account first (parkBellText) because manual orders may already exist there.
-  const ctx = { ledger, request, product, vendor, adapterKey, notify, checkAccountFirst: noTotalBeforeOrder(adapter) };
+  const ctx = { ledger, request, product, vendor, adapterKey, notify };
   const releaseClaim = () => conn('vendor_orders').where({ id: ledger.id, status: 'placing' }).delete();
   let submitted = false; // true once the vendor call left the process
   let placed = null;
-  let quoteCents = null;
-  let historyCents = null; // last identical order's total (history adapters); quoteCents is then the cap hold
-  let orderCaps = defaultOrderCaps(request);
-  let delivery = null;
+  const orderCaps = defaultOrderCaps(request);
   try {
     const unpriced = await parkIfUnpriced(conn, { ctx, pricing, order, vendor, product });
     if (unpriced) return unpriced;
-    const vendorSku = pricing.vendor_sku;
-    const quantity = order.quantity;
-    if (!adapter.quotesAtPlace) {
-      const binding = await resolveBindingTotal(conn, { adapter, ctx, vendor, vendorSku, quantity, now, env });
-      if (binding.parked) return binding.parked;
-      quoteCents = binding.quoteCents;
-      historyCents = binding.historyCents || null;
-      orderCaps = binding.orderCaps || null;
-      delivery = binding.delivery || null;
-    }
-    const base = { vendorSku, quantity, quoteCents, credentials, ...(adapter.acceptsPoNumber ? { poNumber: poNumberFor(ledger) } : {}), ...priceArgs(adapter, pricing) };
+    const base = { vendorSku: pricing.vendor_sku, quantity: order.quantity, credentials, ...(adapter.acceptsPoNumber ? { poNumber: poNumberFor(ledger) } : {}), ...priceArgs(adapter, pricing) };
     let accountingAt = null;
     const beforeSubmit = async (cents) => {
       const verdict = await reserveUnderCaps(conn, ledger.id, cents, { env, accountingAt, capsOverride: orderCaps });
       if (verdict.ok === true && !accountingAt) accountingAt = (await ledgerReservation(conn, ledger)).createdAt;
       return verdict;
     };
-    const holdCheck = async () => reserveUnderCaps(conn, ledger.id, quoteCents, {
-      env,
-      capsOverride: orderCaps,
-      markPostAuthorized: true,
-      accountingAt: (await ledgerReservation(conn, ledger)).createdAt,
-      authorize: (trx) => authorizeHistoryOrder(trx, { request, vendor, ledger, adapterKey, vendorSku, historyCents, expectedCaps: orderCaps, env }),
-    });
-    const placeArgs = placeArgsFor({ adapter, base, beforeSubmit, holdCheck: historyCents ? holdCheck : null, request, delivery });
     const stopHeartbeat = startClaimHeartbeat(conn, ledger.id);
     try {
-      placed = await adapter.place(placeArgs);
+      placed = await adapter.place({ ...base, beforeSubmit });
     } catch (err) {
       if (err.runLevel) { await releaseClaim(); throw err; }
       if (err.ambiguous) submitted = true;
       if (err.adapterDown) err.adapterDown = adapterKey;
       let parked;
-      try { parked = await parkForPlaceError(conn, err, { ctx, vendor, quoteCents, historyCents, orderCaps, env }); }
+      try { parked = await parkForPlaceError(conn, err, { ctx, vendor, orderCaps, env }); }
       catch (parkErr) { parkErr.adapterDown = err.adapterDown; throw parkErr; }
       return withAdapterDown(parked, err);
     } finally { stopHeartbeat(); }
     if (placed.dryRun) return await park(conn, { ...ctx, reason: 'dry_run', message: 'dry run', amountCents: placed.amountCents, evidence: placed.evidence || null });
     submitted = true; // from here every failure is post-placement: needs_review, never "order manually"
-    placed = await historyOrderWithCharge(conn, { adapter, ledger, placed, historyCents, holdCents: quoteCents });
-    const finalCents = await settledFinalCents(conn, { ledger, placed, quoteCents });
-    if (finalCents == null) return await parkMissingFinalTotal(conn, { ctx, vendor, ledger, placed, quoteCents, orderCaps, env });
-    const check = historyTotalCheck({ vendor, placed, finalCents, historyCents });
-    const overCap = await parkIfOverCapAfterPlacement(conn, { ctx, vendor, ledger, placed, finalCents, quoteCents, orderCaps, env, check });
+    const finalCents = await settledFinalCents(conn, { ledger, placed });
+    if (finalCents == null) return await parkMissingFinalTotal(conn, { ctx, vendor, ledger, placed, orderCaps, env });
+    const overCap = await parkIfOverCapAfterPlacement(conn, { ctx, vendor, ledger, placed, finalCents, orderCaps, env });
     if (overCap) return overCap;
-    return await recordPlaced(conn, { ctx, placed, finalCents, quoteCents, check });
+    return await recordPlaced(conn, { ctx, placed, finalCents });
   } catch (err) {
     if (err.runLevel) { err.adapterKey = adapterKey; throw err; }
-    return withAdapterDown(await settleAfterError(conn, err, { ctx, vendor, submitted, placed, quoteCents, historyCents, orderCaps, env }), err);
+    return withAdapterDown(await settleAfterError(conn, err, { ctx, vendor, submitted, placed, orderCaps, env }), err);
   }
 }
 // The per-request result carries the adapter-down marker (the adapter key)
@@ -1982,7 +1449,7 @@ async function bellUndispatchable(conn, requestId, notify, now = new Date()) {
   // ambiguous / stale park, or a late order on a received sibling): the
   // ledger bell says do-not-reorder; a gate closed since must not hand the
   // office an "order manually" bell beside it (hook r27 P0/P1).
-  if (await findLiveAutoOrder(conn, request.product_id) || await hasLiveSkuOrderForRequest(conn, requestId, request)) return { autoOrderLive: true };
+  if (await findLiveAutoOrder(conn, request.product_id)) return { autoOrderLive: true };
   const { FERTILIZER_COLUMNS } = require('./fertilizer-blackout');
   const product = await conn('products_catalog').where({ id: request.product_id }).first('id', 'name', 'inventory_unit', 'inventory_on_hand', ...FERTILIZER_COLUMNS);
   if (!product) return { bellLost: true };
@@ -2005,7 +1472,7 @@ async function bellUndispatchable(conn, requestId, notify, now = new Date()) {
   }
   // Another pod claimed it meanwhile (rolling gate change): its claim
   // retired a bell that did not exist yet — retire this one (Codex r29 P1).
-  if (await findLiveAutoOrder(conn, request.product_id) || await hasLiveSkuOrderForRequest(conn, requestId, request)) {
+  if (await findLiveAutoOrder(conn, request.product_id)) {
     await retireRequestBell(conn, requestId);
     return { autoOrderLive: true };
   }
@@ -2181,7 +1648,6 @@ async function recoverStalePlacing({ conn = db, notify = null, now = new Date() 
         ledger: { id: row.id }, request: { id: row.request_id }, product: { name: row.product_name || '?' }, vendor: { id: row.vendor_id, name: row.vendor_name || '?' }, adapterKey: row.adapter, notify,
         staleBefore: cutoff,
         reason: 'stale_placing', message: `the dispatcher died mid-order (claimed ${new Date(row.created_at).toISOString()}, last heartbeat ${new Date(row.updated_at || row.created_at).toISOString()}); the ${row.vendor_name || 'vendor'} call may or may not have gone out.`, amountCents: row.amount_cents,
-        ...savedOrderPark(row),
       });
       if (parked.skipped) continue; // settled by its own dispatcher between the scan and the park
       recovered.push(row.id);
@@ -2196,24 +1662,13 @@ async function recoverStalePlacing({ conn = db, notify = null, now = new Date() 
   return { recovered, bellPending, unrecovered };
 }
 
-function settleHistoryHolds({ conn = db, registry = loadAdapters(), now = new Date() } = {}) {
-  return settleHistoryHoldsCore({ conn, registry, now }, settlementHelpers());
-}
-
-function reconcileBells(first, recovered, second) {
-  const earlier = [...first.pending, ...recovered.bellPending];
-  if (!second) return { rung: first.rung, pending: earlier };
-  return { rung: [...new Set([...first.rung, ...second.rung])], pending: [...earlier.filter((id) => !second.rung.includes(id)), ...second.pending] };
-}
-
 // The bounded dispatch passes (Codex r3 P2): a request another replica's
 // sweep raised while a slow vendor order was in flight is picked up now, not
 // tomorrow; a pass that finds nothing new ends. A run-level error (the
 // environment is broken for every remaining request) stops the batch with
 // its claims released — job_health records it, tomorrow retries.
 // The vendor adapter a request would dispatch through (null = none): the Mac runner's onlyAdapters
-// filter, so a SiteOne-only registry never reaches a Sticker Mule request (it would read no_adapter
-// and hand the request to the office while the server's own run would order it).
+// filter, so it never reaches another vendor's request.
 async function requestAdapterKey(conn, requestId) {
   const request = await conn('product_restock_requests').where({ id: requestId }).first('metadata');
   const vendorId = request ? meta(request.metadata).vendorId : null;
@@ -2306,10 +1761,7 @@ async function runVendorOrderDispatch({ conn = db, notify = null, adapters = nul
   const firstBells = reconcile ? await reringPendingBells({ conn, notify, now }) : { rung: [], pending: [] };
   const dead = await require('./cart-order-dispatch').returnDeadOrders({ conn, staleBefore: new Date(now.getTime() - STALE_PLACING_MS) }); // any run: nothing went out, and the office waits to order again
   const recovered = reconcile ? await recoverStalePlacing({ conn, notify, now }) : { recovered: [], unrecovered: [], bellPending: [] };
-  // A DB failure here stops the run before any new order.
-  const settled = reconcile ? await settleHistoryHolds({ conn, now, registry: adapters || loadAdapters(env) }) : [];
-  // A confirmed late charge or 35-day expiry may have written or rewritten a row's bell: re-ring delivers it.
-  const bells = { ...firstBells, ...reconcileBells(firstBells, recovered, settled.length ? await reringPendingBells({ conn, notify, now }) : null) };
+  const bells = { ...firstBells, pending: [...firstBells.pending, ...recovered.bellPending] };
   // One alert per automatic request open over 7 days (stale-request-alert.js); the server's run owns it.
   let staleAlertError = null;
   if (reconcile) {
@@ -2324,7 +1776,7 @@ async function runVendorOrderDispatch({ conn = db, notify = null, adapters = nul
   if (runLevelError) throw runLevelError;
   const problems = runProblems({ results, recovered, bellsPending, staleAlertError, unreturned: dead.filter((r) => r.unreturned) });
   if (problems.length) throw new Error(`vendor order dispatch: ${problems.join('; ')}`);
-  return { ...(gated ? { skipped: 'gated' } : {}), results, recovered: recovered.recovered, settled, bells };
+  return { ...(gated ? { skipped: 'gated' } : {}), results, recovered: recovered.recovered, bells };
 }
 
 module.exports = {
@@ -2334,7 +1786,6 @@ module.exports = {
   retireRequestBell,
   cancelAtClaim,
   findLiveAutoOrder,
-  hasLiveSkuOrderForRequest,
   maybePlacedSql,
   liveOrderSql,
   isMaybePlaced,
@@ -2343,15 +1794,14 @@ module.exports = {
   landedAfterReceiveFor,
   settleLandedAfterReceive,
   runVendorOrderDispatch,
-  settleHistoryHolds,
   recoverStalePlacing,
   reringPendingBells,
   dispatchRestockOrder,
   canAutoOrder,
   cartAdapters,
-  outstandingVendorOrder,
   reserveUnderCaps,
   monthlySpentCents,
+  weeklyCapRefusal,
   orderStillLiveSql,
   caps,
   capInputError,
@@ -2370,5 +1820,5 @@ module.exports = {
   DISPATCHABLE_SOURCES,
   SOURCE_CART_ORDER,
   AUTO_ORDER_GATE: GATE,
-  _internals: { siteoneRunsOnMac, macWatchdog, macStaleMs, poNumberFor, requestAdapterKey, adapterKeyFor, parseCents, VENDOR_GATE, ADAPTER_BY_CODE, POLICY_KEY, POST_SUBMIT_REASONS, STALE_PLACING_MS, HEARTBEAT_MS, bellAlertParts, deliveryEvidence, autoInventoryPackMismatch },
+  _internals: { siteoneRunsOnMac, macWatchdog, macStaleMs, poNumberFor, requestAdapterKey, adapterKeyFor, parseCents, VENDOR_GATE, ADAPTER_BY_CODE, POST_SUBMIT_REASONS, STALE_PLACING_MS, HEARTBEAT_MS, bellAlertParts, autoInventoryPackMismatch },
 };

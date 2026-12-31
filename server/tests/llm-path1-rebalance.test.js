@@ -1,13 +1,12 @@
 /**
  * Path 1 Claude-to-OpenAI overflow rebalance guards:
  *  - MODEL_CATALOG registers gpt-6.2-sol as non-voice text/vision OpenAI model
- *  - All 7 moved overflow policies dispatch OpenAI primary -> Anthropic fallback
+ *  - The moved overflow policies dispatch OpenAI primary -> Anthropic fallback
  *  - Locked customer-facing / high-stakes Claude policies stay Anthropic primary
  *  - intent-composer dispatches TEXT_POLICIES.intentComposer, falls back to Claude
  *    DEEP on OpenAI failure, honors live ESTIMATOR_ENGINE_MODEL overrides without
  *    same-provider fallback, enforces 2-attempt schema repair (incl. scope-guards),
  *    and throws on total provider outage
- *  - event-normalizer dispatches TEXT_POLICIES.eventsEditorial
  */
 
 jest.mock('../services/logger', () => ({
@@ -91,10 +90,8 @@ describe('models.js Path 1 overflow rebalance policies', () => {
     expect(MODELS.MODEL_CATALOG['gpt-6.2-sol'].voice).toBeUndefined();
   });
 
-  test('all 6 rebalanced overflow policies use OpenAI primary with Anthropic fallback', () => {
+  test('all rebalanced overflow policies use OpenAI primary with Anthropic fallback', () => {
     const moved = [
-      'eventsIngest',
-      'eventsEditorial',
       'csrCoach',
       'smsVerifier',
       'intentComposer',
@@ -126,7 +123,6 @@ describe('models.js Path 1 overflow rebalance policies', () => {
     const lockedPolicies = [
       'reportAsk',
       'reviewAskComms',
-      'newsletterWriter',
       'contentDraft',
       'highStakes',
       'deepAnalysis',
@@ -257,71 +253,5 @@ describe('intent-composer Path 1 dispatch and fallback', () => {
     dispatchMock.mockResolvedValueOnce({ ok: false, reason: 'all_providers_failed' });
     await expect(composeIntent(SAMPLE_CONTEXT, SAMPLE_FACTS))
       .rejects.toThrow(/intent composer LLM unavailable/);
-  });
-});
-
-describe('event-normalizer Path 1 policy dispatch', () => {
-  beforeEach(() => {
-    jest.resetModules();
-  });
-
-  test('dispatches TEXT_POLICIES.eventsEditorial with laneId events_editorial and strict schema', async () => {
-    const MODELS = require('../config/models');
-    const dispatchMock = jest.fn().mockResolvedValue({
-      ok: true,
-      model: MODELS.OPENAI_EVENTS_EDITORIAL,
-      json: {
-        venueName: 'Bayfront Park',
-        venueAddress: '5 Bayfront Dr, Sarasota, FL 34236',
-        eventType: 'one_time',
-        recurrenceType: 'none',
-        familyFriendly: true,
-        isFree: true,
-      },
-    });
-    const updateMock = jest.fn().mockResolvedValue(1);
-    const dbMock = jest.fn(() => ({
-      where: () => ({ update: updateMock }),
-    }));
-    dbMock.fn = { now: () => 'NOW()' };
-
-    jest.doMock('../models/db', () => dbMock);
-    jest.doMock('../services/geocoder', () => ({
-      geocodeAddress: jest.fn().mockResolvedValue({ lat: 27.3364, lng: -82.5307 }),
-    }));
-    jest.doMock('../services/llm/call', () => ({ dispatchWithFallback: dispatchMock }));
-
-    const { normalizeRow } = require('../services/event-normalizer');
-    const result = await normalizeRow({
-      id: 42,
-      title: 'Bayfront Sunset Concert',
-      description: 'Free family concert at Bayfront Park in Sarasota.',
-      city: 'Sarasota',
-      venue_name: null,
-      venue_address: null,
-      event_type: 'unknown',
-      recurrence_type: 'unknown',
-      start_at: '2026-12-20T22:00:00Z',
-      end_at: null,
-      geo_lat: null,
-      geo_lng: null,
-    });
-
-    expect(result.claudeCalled).toBe(true);
-    expect(dispatchMock).toHaveBeenCalledTimes(1);
-    const [policy, payload] = dispatchMock.mock.calls[0];
-    expect(policy).toBe(MODELS.TEXT_POLICIES.eventsEditorial);
-    expect(payload).toMatchObject({
-      laneId: 'events_editorial',
-      jsonMode: true,
-      maxTokens: 500,
-    });
-    expect(payload.jsonSchema.required).toEqual(
-      expect.arrayContaining(['venueName', 'venueAddress', 'eventType', 'recurrenceType', 'familyFriendly', 'isFree']),
-    );
-    expect(updateMock).toHaveBeenCalledWith(expect.objectContaining({
-      venue_name: 'Bayfront Park',
-      event_type: 'one_time',
-    }));
   });
 });

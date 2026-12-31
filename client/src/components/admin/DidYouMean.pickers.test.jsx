@@ -51,13 +51,30 @@ describe('PrepGuideForm customer picker', () => {
   });
 });
 
+describe('PrepGuideForm with one match', () => {
+  const guide = { pestType: 'flea', name: 'Flea treatment' };
+  const show = (customers) => { stubCustomers(customers); render(<PrepGuideForm active guide={guide} initialSearch="Orlan" onSendingChange={() => {}} />); };
+  it('picks the one customer who matches, and Change customer starts a new search', async () => {
+    show([exact]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Change customer' }));
+    expect(screen.getByRole('searchbox', { name: 'Search customer' })).toHaveValue('');
+    expect(screen.queryByText('Orlan Stompf')).toBeNull();
+  });
+  it.each([['two match', [exact, { ...exact, id: 'e2', lastName: 'Stomp' }]], ['the one row only sounds alike', [sound]]])('waits for a tap when %s', async (_when, customers) => {
+    show(customers);
+    await screen.findByRole('button', { name: new RegExp(customers[0].lastName) });
+    expect(screen.queryByRole('button', { name: 'Change customer' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Send email and text' })).toBeDisabled();
+  });
+});
+
 describe('PrepGuideForm how-to guide', () => {
   it('emails the guide with no channel choice, and offers the steps for the draft instead', async () => {
     const fetcher = stubCustomers([exact]);
     const onInsertSteps = vi.fn();
     render(<PrepGuideForm active guide={{ key: 'howto:alerts_iphone', name: 'Make app alerts show on iPhone', steps: ['Open Settings.'] }}
       initialSearch="Orlan Stompf" onSendingChange={() => {}} onInsertSteps={onInsertSteps} />);
-    expect(screen.queryByRole('radio')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
     fireEvent.click(await screen.findByText('Orlan Stompf'));
     fetcher.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ success: true, message: 'Guide emailed.' }) });
     fireEvent.click(screen.getByRole('button', { name: 'Send by email' }));
@@ -77,7 +94,7 @@ describe('PrepGuideForm send-it-again emails', () => {
   ])('%s goes by email only through its own route, with no steps button', async (key, path) => {
     const fetcher = stubCustomers([exact]);
     render(<PrepGuideForm active guide={EMAIL_AGAIN_LINKS.find((link) => link.key === key)} initialSearch="Orlan Stompf" onSendingChange={() => {}} onInsertSteps={() => {}} />);
-    expect(screen.queryByRole('radio')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Put the steps in my message instead' })).toBeNull();
     fireEvent.click(await screen.findByText('Orlan Stompf'));
     fetcher.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ success: true, message: 'Welcome email sent.' }) });

@@ -19,7 +19,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
     calls.push({ url: String(url), ...options });
     let data; let status = 200;
-    if (String(url).endsWith('/send-preview')) data = {
+    if (String(url).includes('/send-preview')) data = {
       ...saved.estimate, editVersion: previewVersion, updatedAt: '2026-01-01T12:00:00Z',
       previewPath: '/estimate/synthetic?adminPreview=1', messageVersion: 'message-version',
       messages: { sms: 'Synthetic proposal link', email: { subject: 'Synthetic proposal', text: 'Review the proposal PDF.' } },
@@ -130,7 +130,7 @@ it('hides bid controls while disabled and omits fields that an older editor cann
   mount(); await screen.findByDisplayValue('Synthetic proposal');
   expect(screen.queryByLabelText('Quantity unit')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Add project cost' })).toBeNull();
-  expect(screen.queryByLabelText(/Valid through \(Eastern time\)/)).toBeNull();
+  expect(screen.queryByLabelText(/Valid through/)).toBeNull();
   fireEvent.change(screen.getByDisplayValue('Synthetic proposal'), { target: { value: 'Ordinary edit' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await screen.findByRole('button', { name: 'Saved' });
@@ -146,7 +146,7 @@ it('preserves decimal quantities, units, unit rates, validity and private cost i
   fireEvent.change(screen.getByLabelText('Quantity', { exact: true }), { target: { value: '25.8' } });
   fireEvent.change(screen.getByLabelText('Quantity unit'), { target: { value: 'acre' } });
   fireEvent.change(screen.getByLabelText('Unit price', { exact: true }), { target: { value: '0.0755' } });
-  fireEvent.change(screen.getByLabelText(/Valid through \(Eastern time\)/), { target: { value: '2026-12-21' } });
+  fireEvent.change(screen.getByLabelText(/Valid through/), { target: { value: '2026-12-21' } });
   fireEvent.click(screen.getByRole('button', { name: 'Add project cost' }));
   fireEvent.change(screen.getByLabelText('Cost description'), { target: { value: 'Private crew hours' } });
   fireEvent.change(screen.getByLabelText('Cost quantity', { exact: true }), { target: { value: '40' } });
@@ -170,7 +170,7 @@ it('keeps saved bid details visible but read-only after the gate is disabled', a
   mount(); await screen.findByDisplayValue('Synthetic proposal');
   expect(screen.getByLabelText('Quantity unit')).toBeDisabled();
   expect(screen.getByLabelText('Quantity unit')).toHaveValue('acre');
-  expect(screen.getByLabelText(/Valid through \(Eastern time\)/)).toBeDisabled();
+  expect(screen.getByLabelText(/Valid through/)).toBeDisabled();
   expect(screen.getByLabelText('Cost description')).toBeDisabled();
   fireEvent.change(screen.getByDisplayValue('Synthetic proposal'), { target: { value: 'Ordinary bid title edit' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -181,14 +181,21 @@ it('keeps saved bid details visible but read-only after the gate is disabled', a
   expect(payload.proposal).not.toHaveProperty('validThrough');
 });
 
+// Email is on when the window opens; Text goes off when there is a phone to text.
+const emailAlone = async () => {
+  const text = await screen.findByRole('switch', { name: 'Text', exact: true });
+  if (text.getAttribute('aria-checked') === 'true') fireEvent.click(text);
+  expect(screen.getByRole('switch', { name: 'Email', exact: true })).toBeChecked();
+};
+
 it('saves edits before review and sends only the explicitly reviewed channel/version', async () => {
   mount();
   fireEvent.change(await screen.findByDisplayValue('Synthetic proposal'), { target: { value: 'Revised proposal' } });
   fireEvent.click(screen.getByRole('button', { name: 'Review and send' }));
   await screen.findByRole('dialog');
-  fireEvent.click(await screen.findByLabelText('Email'));
+  await emailAlone();
   expect(calls.filter((call) => call.url.endsWith('/send'))).toHaveLength(0);
-  expect(calls.findIndex((call) => call.method === 'PUT')).toBeLessThan(calls.findIndex((call) => call.url.endsWith('/send-preview')));
+  expect(calls.findIndex((call) => call.method === 'PUT')).toBeLessThan(calls.findIndex((call) => call.url.includes('/send-preview')));
   fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   const sends = calls.filter((call) => call.url.endsWith('/send'));
@@ -202,7 +209,7 @@ it('keeps the form read-only while the reload after a send runs, then opens it a
   mount();
   await screen.findByDisplayValue('Synthetic proposal');
   fireEvent.click(screen.getByRole('button', { name: 'Review and send' }));
-  fireEvent.click(await screen.findByLabelText('Email'));
+  await emailAlone();
   let release; let reloading = false;
   holdNextGet = () => new Promise((resolve) => { reloading = true; release = resolve; });
   fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
@@ -219,7 +226,7 @@ it('keeps a changed saved offer blocked and cancel sends nothing', async () => {
   saved.proposal.commercialTerms = { initialTermMonths: 12 };
   mount(); await screen.findByDisplayValue('Synthetic proposal'); previewVersion = 'concurrent-version';
   fireEvent.click(screen.getByRole('button', { name: 'Review and send' }));
-  fireEvent.click(await screen.findByLabelText('Email'));
+  await emailAlone();
   expect(screen.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(calls.filter((call) => call.url.endsWith('/send'))).toHaveLength(0);
@@ -289,8 +296,8 @@ it('offers neither Review and send nor Mark won while the saved fixed date has p
   expect(screen.getByText(/The bid validity date has passed/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Review and send' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Won' })).not.toBeInTheDocument();
-  expect(screen.getByLabelText(/Valid through \(Eastern time\)/)).toBeEnabled();
-  fireEvent.change(screen.getByLabelText(/Valid through \(Eastern time\)/), { target: { value: '2099-12-21' } });
+  expect(screen.getByLabelText(/Valid through/)).toBeEnabled();
+  fireEvent.change(screen.getByLabelText(/Valid through/), { target: { value: '2099-12-21' } });
   // Not yet saved: the server still holds the old date.
   expect(screen.queryByRole('button', { name: 'Review and send' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -306,10 +313,10 @@ it('updates costing eligibility when tax pushes the combined first invoice over 
   };
   saved.projectCosting = { revenueYears: 1, rows: [{ category: 'labor', description: 'Synthetic cost', quantity: 1, unit: 'hour', unitCost: 10, occurrences: 1 }] };
   mount(); await screen.findByText('$95,999,990.00');
-  fireEvent.change(screen.getByLabelText('Tax rate (%) — taxable lines only'), { target: { value: '7' } });
+  fireEvent.change(screen.getByLabelText('Tax rate (%), taxable lines only'), { target: { value: '7' } });
   expect(screen.queryByText('$95,999,990.00')).not.toBeInTheDocument();
   expect(screen.getByText(/combined acceptance invoice/)).toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText('Tax rate (%) — taxable lines only'), { target: { value: '0' } });
+  fireEvent.change(screen.getByLabelText('Tax rate (%), taxable lines only'), { target: { value: '0' } });
   expect(screen.getByText('$95,999,990.00')).toBeInTheDocument();
 });
 
@@ -475,7 +482,7 @@ it('arms beforeunload and leave guard when dirty and preserves the editor if pos
   expect(screen.getByDisplayValue('Dirty proposal')).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: 'Review and send' }));
-  fireEvent.click(await screen.findByLabelText('Email'));
+  await emailAlone();
   holdNextGet = async () => { throw new Error('Transient reload failure'); };
   fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
   expect(await screen.findByText(/Saved, but could not refresh the proposal: Transient reload failure/)).toBeInTheDocument();

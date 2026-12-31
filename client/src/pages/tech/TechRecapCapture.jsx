@@ -18,21 +18,21 @@ const C = {
 
 // role keys must match server ROLE_MAP (recap-media.js).
 const CHIPS_TOP = [
-  { role: 'perimeter', label: 'Spray — perimeter' },
-  { role: 'eaves', label: 'Spray — eaves/soffits' },
-  { role: 'entry', label: 'Spray — entry points' },
-  { role: 'deweb', label: 'De-web — eaves/corners' },
-  { role: 'sweep', label: 'Sweep — lanai/pool cage' },
+  { role: 'perimeter', label: 'Spray: perimeter' },
+  { role: 'eaves', label: 'Spray: eaves/soffits' },
+  { role: 'entry', label: 'Spray: entry points' },
+  { role: 'deweb', label: 'De-web: eaves/corners' },
+  { role: 'sweep', label: 'Sweep: lanai/pool cage' },
   { role: 'bait', label: 'Bait placement' },
   { role: 'granule', label: 'Granule spread' },
   { role: 'pest', label: 'Live pest (found)' },
 ];
 const CHIPS_MORE = [
-  { role: 'inside', label: 'Spray — inside' },
-  { role: 'foundation', label: 'Spray — foundation/weep holes' },
-  { role: 'garage', label: 'Spray — garage' },
-  { role: 'shrubs', label: 'Spray — shrubs/beds' },
-  { role: 'dust', label: 'Dust — crack & crevice' },
+  { role: 'inside', label: 'Spray: inside' },
+  { role: 'foundation', label: 'Spray: foundation/weep holes' },
+  { role: 'garage', label: 'Spray: garage' },
+  { role: 'shrubs', label: 'Spray: shrubs/beds' },
+  { role: 'dust', label: 'Dust: crack & crevice' },
   { role: 'wasp', label: 'Wasp nest removal' },
   { role: 'acpad', label: 'Treat AC pad' },
   { role: 'before', label: 'Before' },
@@ -56,7 +56,7 @@ function readVideoDurationMs(file) {
 
 async function reconcileConfirmDraft(draft, request) {
   const media = await request(`/tech/services/${draft.serviceId}/recap-media`);
-  if (!Array.isArray(media?.items)) throw new Error('Couldn’t verify the pending upload — try again.');
+  if (!Array.isArray(media?.items)) throw new Error('Couldn’t verify the pending upload. Try again.');
   const existing = media.items.find((item) => item.id === draft.mediaId);
   if (existing?.status === 'ready') return { draft, readyItems: media.items };
   if (!existing) {
@@ -75,14 +75,14 @@ async function deleteKnownDraft(draft, request) {
 
 async function recoverUploadFailure(error, draft, request) {
   let retainedDraft = draft;
-  let message = error?.message || 'Couldn’t add that clip — try again or discard it.';
+  let message = error?.message || 'Couldn’t add that clip. Try again or discard it.';
   if (error?.status === 403 && !error.cleanupFailed && !draft.uploaded && draft.mediaId) {
     try {
       // S3 answers 403 when a presign is no longer usable. Remove its known
       // uploading row before allowing Retry to mint a replacement row/key.
       await deleteKnownDraft(draft, request);
       retainedDraft = { ...draft, mediaId: null, uploadUrl: null, cleanupBeforeRetry: false };
-      message = 'Upload link expired — retry to request a new link.';
+      message = 'Upload link expired. Retry to request a new link.';
     } catch {
       // Keep the rejected presign until cleanup succeeds. This prevents a
       // fresh presign from leaving the known pending row orphaned.
@@ -121,7 +121,7 @@ function forgetFailedDraft(map, serviceId, attemptId, onChange = () => {}) {
 
 // A clip saved on the device while its upload was still running: the app
 // closed (or the phone restarted) before it finished.
-const INTERRUPTED_MESSAGE = 'This clip didn’t finish uploading — retry or discard it.';
+const INTERRUPTED_MESSAGE = 'This clip didn’t finish uploading. Retry or discard it.';
 
 // Unfinished clips are also kept on the device (completion-resume-store), so
 // closing the app in a dead zone does not lose them, scoped to the verified
@@ -454,7 +454,7 @@ export default function TechRecapCapture({ service, request, staffId, recoverySt
   const visiblePendingFile = pendingFile?.serviceId === serviceId ? pendingFile.file : null;
   const captureDisabled = Boolean(uploading) + Boolean(failedUpload) + Boolean(restoringFor === serviceId) > 0;
   const captureState = captureDisabled ? { cursor: 'default', opacity: 0.65 } : { cursor: 'pointer', opacity: 1 };
-  const chip = { display: 'flex', alignItems: 'center', gap: 7, padding: '12px 10px', borderRadius: 4, background: C.bg, border: `1px solid ${C.border}`, color: C.text, fontSize: 14, fontWeight: 500, cursor: 'pointer', textAlign: 'left' };
+  const chip = { display: 'flex', alignItems: 'center', gap: 7, padding: '12px 10px', borderRadius: 'var(--corner-control, 4px)', background: C.bg, border: `1px solid ${C.border}`, color: C.text, fontSize: 14, fontWeight: 500, cursor: 'pointer', textAlign: 'left' };
 
   return (
     <div style={{ background: C.card, border: `0.5px solid ${C.border}`, borderRadius: 6, padding: 14, marginTop: 10 }}>
@@ -473,8 +473,8 @@ export default function TechRecapCapture({ service, request, staffId, recoverySt
       {items.length > 0 && (
         <div style={{ display: 'grid', gap: 8, marginBottom: 10 }}>
           {items.map((m) => (
-            <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 10, background: C.bg, border: `1px solid ${C.border}`, borderRadius: 4, padding: 8 }}>
-              <div style={{ width: 38, height: 38, borderRadius: 4, background: C.bg, border: `1px solid ${C.border}`, flexShrink: 0 }} />
+            <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 10, background: C.bg, border: `1px solid ${C.border}`, borderRadius: 'var(--corner-control, 4px)', padding: 8 }}>
+              <div style={{ width: 38, height: 38, borderRadius: 'var(--corner-control, 4px)', background: C.bg, border: `1px solid ${C.border}`, flexShrink: 0 }} />
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 14, fontWeight: 500, color: C.text, textTransform: 'capitalize' }}>{m.role}</div>
                 <div style={{ fontSize: 14, color: C.teal }}>“{m.caption}”</div>
@@ -495,15 +495,15 @@ export default function TechRecapCapture({ service, request, staffId, recoverySt
                 {failedUpload.file.name} · {ROLE_LABELS.get(failedUpload.role)}
               </div>
               <div style={{ display: 'flex', gap: 8, marginTop: 9 }}>
-                {failedUpload.retryable && <button type="button" onClick={() => upload(failedUpload)} style={{ flex: 1, minHeight: 44, padding: 10, borderRadius: 4, border: 'none', background: C.action, color: C.onAction, fontWeight: 500, fontSize: 14, cursor: 'pointer' }}>Retry</button>}
-                <button type="button" disabled={failedUpload.discardPending} onClick={discardFailedUpload} style={{ flex: 1, minHeight: 44, padding: 10, borderRadius: 4, border: `1px solid ${C.border}`, background: 'none', color: C.text, fontWeight: 500, fontSize: 14, cursor: 'pointer' }}>{discardButtonLabel(failedUpload)}</button>
+                {failedUpload.retryable && <button type="button" onClick={() => upload(failedUpload)} style={{ flex: 1, minHeight: 44, padding: 10, borderRadius: 'var(--corner-control, 4px)', border: 'none', background: C.action, color: C.onAction, fontWeight: 500, fontSize: 14, cursor: 'pointer' }}>Retry</button>}
+                <button type="button" disabled={failedUpload.discardPending} onClick={discardFailedUpload} style={{ flex: 1, minHeight: 44, padding: 10, borderRadius: 'var(--corner-control, 4px)', border: `1px solid ${C.border}`, background: 'none', color: C.text, fontWeight: 500, fontSize: 14, cursor: 'pointer' }}>{discardButtonLabel(failedUpload)}</button>
               </div>
             </>
           )}
         </div>
       )}
       <div style={{ display: 'flex', gap: 8 }}>
-        <button type="button" disabled={captureDisabled} onClick={openPicker(fileRef)} style={{ flex: 1, minHeight: 44, padding: 12, borderRadius: 4, border: 'none', background: C.action, color: C.onAction, fontWeight: 500, fontSize: 14, ...captureState }}>
+        <button type="button" disabled={captureDisabled} onClick={openPicker(fileRef)} style={{ flex: 1, minHeight: 44, padding: 12, borderRadius: 'var(--corner-control, 4px)', border: 'none', background: C.action, color: C.onAction, fontWeight: 500, fontSize: 14, ...captureState }}>
           {captureButtonLabel(uploading, failedUpload)}
         </button>
       </div>
@@ -520,7 +520,7 @@ export default function TechRecapCapture({ service, request, staffId, recoverySt
                 <button type="button" key={c.role} onClick={() => tag(c.role)} style={chip}><span style={{ width: 9, height: 9, borderRadius: '50%', background: C.teal, flexShrink: 0 }} />{c.label}</button>
               ))}
             </div>
-            {!showMore && <button type="button" onClick={() => setShowMore(true)} style={{ marginTop: 9, width: '100%', padding: 10, borderRadius: 4, background: 'none', border: `1px solid ${C.border}`, color: C.muted, fontSize: 14, cursor: 'pointer' }}>More</button>}
+            {!showMore && <button type="button" onClick={() => setShowMore(true)} style={{ marginTop: 9, width: '100%', padding: 10, borderRadius: 'var(--corner-control, 4px)', background: 'none', border: `1px solid ${C.border}`, color: C.muted, fontSize: 14, cursor: 'pointer' }}>More</button>}
           </div>
         </div>
       )}

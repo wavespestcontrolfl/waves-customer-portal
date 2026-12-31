@@ -226,7 +226,7 @@ const DIGEST_TOLD_NOTICES_SQL = `
          FROM messaging_audit_log a
          CROSS JOIN LATERAL jsonb_array_elements(a.metadata->'digest_members') dm
          LEFT JOIN sms_log s ON s.twilio_sid = a.provider_message_id
-        WHERE a.purpose IN ('appointment_reminder_72h', 'appointment_reminder_24h')
+        WHERE a.purpose IN ('appointment_reminder_72h', 'appointment_reminder_24h', 'appointment')
           AND jsonb_exists(a.metadata, 'digest_members')
           AND dm->>'scheduled_service_id' IS NOT NULL
           AND (dm->>'rendered_slot_ms' IS NOT NULL OR COALESCE(dm->>'window_unknown', '') = 'true' OR COALESCE(dm->>'promise_level', '') = 'day')

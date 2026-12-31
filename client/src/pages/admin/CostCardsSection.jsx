@@ -1,5 +1,7 @@
 // admin-ui-standard: v1
 import React, { useCallback, useEffect, useState } from "react";
+import ActionSlider from "../../components/admin/ActionSlider";
+import { formatETDateOnly } from "../../lib/timezone";
 import {
   ActionFeedback,
   Badge,
@@ -18,6 +20,7 @@ import {
   THead,
   TR,
 } from "../../components/ui";
+import { requestReason } from "../../lib/requestReason";
 
 // Cost cards (GATE_TECH_COST_RATES). Lives on Settings > Operating costs. The
 // server answers { enabled: false } while the gate is off, and then nothing here
@@ -38,7 +41,7 @@ function adminFetch(path, options = {}) {
   }).then(async (r) => {
     const data = await r.json().catch(() => ({}));
     if (!r.ok) {
-      const err = new Error(data?.error || `Request failed (${r.status})`);
+      const err = new Error(requestReason(data?.error, r.status, options.method));
       err.status = r.status;
       throw err;
     }
@@ -48,23 +51,26 @@ function adminFetch(path, options = {}) {
 
 const money = (cents) => `$${(Number(cents || 0) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const plain = (n, places = 2) => (n == null ? "" : String(Number(Number(n).toFixed(places))));
+// Dollars always show cents. A per-mile rate keeps up to four places.
+const dollars = (amount, places = 2) => `$${Number(amount || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: places })}`;
+const day = (dateOnly) => formatETDateOnly(dateOnly, { month: "short", day: "numeric", year: "numeric" });
 
 const TECH_FIELDS = [
   { key: "paidHoursPerWeek", label: "Paid hours per week", def: "40" },
   { key: "paidHoursPerDay", label: "Paid hours per day", def: "10" },
-  { key: "healthMoneyMonthly", label: "Health money per month", def: "0", prefix: "$" },
-  { key: "retirementPct", label: "Retirement %", def: "0" },
-  { key: "workersCompPct", label: "Workers' comp %", def: "0" },
+  { key: "healthMoneyMonthly", label: "Health money per month ($)", def: "0" },
+  { key: "retirementPct", label: "Retirement (%)", def: "0" },
+  { key: "workersCompPct", label: "Workers' comp (%)", def: "0" },
   { key: "paidDaysOffPerYear", label: "Paid days off per year", def: "0" },
 ];
 
 const VEHICLE_FIELDS = [
-  { key: "lossOfValuePerYear", label: "Loss of value per year" },
-  { key: "insurancePerYear", label: "Insurance per year" },
-  { key: "loanInterestPerYear", label: "Loan interest per year" },
-  { key: "otherFixedPerYear", label: "Other fixed costs per year" },
-  { key: "fuelPerMile", label: "Fuel per mile" },
-  { key: "upkeepPerMile", label: "Upkeep per mile" },
+  { key: "lossOfValuePerYear", label: "Loss of value per year ($)" },
+  { key: "insurancePerYear", label: "Insurance per year ($)" },
+  { key: "loanInterestPerYear", label: "Loan interest per year ($)" },
+  { key: "otherFixedPerYear", label: "Other fixed costs per year ($)" },
+  { key: "fuelPerMile", label: "Fuel per mile ($)" },
+  { key: "upkeepPerMile", label: "Upkeep per mile ($)" },
 ];
 
 // Blank fields are left out so the server's defaults apply; anything else must be a number.
@@ -91,7 +97,7 @@ function BreakdownTable({ rate }) {
     return <p className="text-ui-caption text-ink-secondary">{why} Costing uses the company labor rate for this technician.</p>;
   }
   return (
-    <Table aria-label="Cost breakdown">
+    <Table layout="records" aria-label="Cost breakdown">
       <THead>
         <TR>
           <TH>Cost line</TH>
@@ -101,20 +107,20 @@ function BreakdownTable({ rate }) {
         </TR>
       </THead>
       <TBody>
-        {rate.lines.map((l) => (
-          <TR key={l.key}>
-            <TD>{l.label}</TD>
-            <TD className="text-right u-nums">{money(l.perYearCents)}</TD>
-            <TD className="text-right u-nums">{money(l.perPaidHourCents)}</TD>
-            <TD className="text-right u-nums">{money(l.perWorkedHourCents)}</TD>
-          </TR>
-        ))}
         <TR>
           <TD className="font-medium">Total labor cost</TD>
-          <TD className="text-right font-medium u-nums">{money(rate.totalPerYearCents)}</TD>
-          <TD className="text-right font-medium u-nums">{money(rate.laborPerPaidHourCents)}</TD>
-          <TD className="text-right font-medium u-nums">{money(rate.laborPerWorkedHourCents)}</TD>
+          <TD data-label="Per year" className="text-right font-medium u-nums">{money(rate.totalPerYearCents)}</TD>
+          <TD data-label="Per paid hour" className="text-right font-medium u-nums">{money(rate.laborPerPaidHourCents)}</TD>
+          <TD data-label="Per worked hour" className="text-right font-medium u-nums">{money(rate.laborPerWorkedHourCents)}</TD>
         </TR>
+        {rate.lines.filter((l) => l.perYearCents !== 0).map((l) => (
+          <TR key={l.key}>
+            <TD className="max-[1100px]:font-medium">{l.label}</TD>
+            <TD data-label="Per year" className="text-right u-nums">{money(l.perYearCents)}</TD>
+            <TD data-label="Per paid hour" className="text-right u-nums">{money(l.perPaidHourCents)}</TD>
+            <TD data-label="Per worked hour" className="text-right u-nums">{money(l.perWorkedHourCents)}</TD>
+          </TR>
+        ))}
       </TBody>
     </Table>
   );
@@ -122,17 +128,31 @@ function BreakdownTable({ rate }) {
 
 function VehicleRateLines({ rate }) {
   if (!rate || !rate.ok) return null;
+  // The two costs a visit carries first, then what the hourly one comes from. A zero is left out.
+  const fixed = rate.fixedPerYearCents > 0;
+  const spread = fixed && rate.spreadOverHoursPerYear;
+  const rows = [
+    rate.perMile > 0 && ["Per mile", dollars(rate.perMile, 4)],
+    spread && ["Per worked hour", money(rate.fixedPerWorkedHourCents)],
+    fixed && ["Fixed costs per year", money(rate.fixedPerYearCents)],
+    spread && ["Worked hours per year", Number(spread).toLocaleString("en-US")],
+  ].filter(Boolean);
   return (
-    <p className="text-ui-caption text-ink-secondary">
-      {rate.spreadOverHoursPerYear
-        ? `Fixed costs ${money(rate.fixedPerYearCents)} a year = ${money(rate.fixedPerWorkedHourCents)} per worked hour (spread over ${plain(rate.spreadOverHoursPerYear)} worked hours a year of the technicians whose cards name it). `
-        : `Fixed costs ${money(rate.fixedPerYearCents)} a year. No technician card names this vehicle, so no fixed cost is charged per hour yet. `}
-      Per mile: ${rate.perMile.toFixed(4)}.
-    </p>
+    <>
+      <dl className="divide-y divide-zinc-200 md:max-w-md">
+        {rows.map(([label, value]) => (
+          <div key={label} className="flex justify-between gap-3 py-3 first:pt-0 last:pb-0">
+            <dt className="text-ink-secondary">{label}</dt>
+            <dd className="font-medium text-ink-primary u-nums">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {fixed && !spread && <p className="text-ui-body text-ink-secondary">No technician card names this vehicle, so no fixed cost is charged per hour yet.</p>}
+    </>
   );
 }
 
-function TechnicianCardForm({ tech, vehicles, today, onSaved }) {
+function TechnicianCardForm({ tech, vehicles, today, onSaved, onClose }) {
   const [form, setForm] = useState({
     effectiveDate: today,
     kind: "w2",
@@ -141,7 +161,6 @@ function TechnicianCardForm({ tech, vehicles, today, onSaved }) {
   });
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(null);
-  const [added, setAdded] = useState(0); // an added card is no longer unsaved work, so its boxes start over
   const set = (key) => (ev) => setForm((f) => ({ ...f, [key]: ev.target.value }));
 
   const save = async () => {
@@ -167,9 +186,8 @@ function TechnicianCardForm({ tech, vehicles, today, onSaved }) {
     setSaving(true);
     try {
       await adminFetch(`/admin/cost-cards/technicians/${tech.id}`, { method: "POST", body: JSON.stringify(body) });
-      setMessage({ text: "Card added.", error: false });
-      setAdded((n) => n + 1);
       await onSaved();
+      onClose(true);
     } catch (err) {
       setMessage({ text: err.message || "Could not add the card.", error: true });
     } finally {
@@ -179,24 +197,23 @@ function TechnicianCardForm({ tech, vehicles, today, onSaved }) {
 
   const id = `tech-${tech.id}`;
   return (
-    <div className="space-y-3 border-t border-zinc-200 pt-4">
-      <p className="text-ui-body font-medium text-ink-primary">Add card for {tech.name}</p>
-      <fieldset key={added} disabled={saving} className="m-0 grid min-w-0 gap-3 border-0 p-0 sm:grid-cols-2 lg:grid-cols-3">
+    <div role="group" aria-label={`Add card for ${tech.name}`} className="space-y-3">
+      <fieldset disabled={saving} className="m-0 grid min-w-0 gap-3 border-0 p-0 sm:grid-cols-2 lg:grid-cols-3">
         <Field label="Effective date" id={`${id}-date`}>
           <Input type="date" value={form.effectiveDate} onChange={set("effectiveDate")} />
         </Field>
         <Field label="Kind of card" id={`${id}-kind`}>
           <Select value={form.kind} onChange={set("kind")}>
-            <option value="w2">W-2 employee (worked out from the hourly wage)</option>
-            <option value="imputed">Stated hourly rate (owner or other)</option>
+            <option value="w2">W-2 employee</option>
+            <option value="imputed">Stated hourly rate</option>
           </Select>
         </Field>
         {form.kind === "imputed" ? (
-          <Field label="Hourly rate" id={`${id}-imputed`}>
+          <Field label="Hourly rate ($)" id={`${id}-imputed`}>
             <Input type="number" min="0" step="any" value={form.imputedHourlyRate} onChange={set("imputedHourlyRate")} className="u-nums" />
           </Field>
         ) : (
-          <Field label="Hourly wage" id={`${id}-wage`}>
+          <Field label="Hourly wage ($)" id={`${id}-wage`}>
             <Input type="number" min="0" step="any" value={form.hourlyWage} onChange={set("hourlyWage")} className="u-nums" />
           </Field>
         )}
@@ -215,19 +232,19 @@ function TechnicianCardForm({ tech, vehicles, today, onSaved }) {
           <Input value={form.note} maxLength={500} onChange={set("note")} />
         </Field>
       </fieldset>
-      <div className="flex items-center gap-3">
-        <Button onClick={save} loading={saving}>{saving ? "Saving..." : "Add card"}</Button>
-        {message && <ActionFeedback error={message.error}>{message.text}</ActionFeedback>}
-      </div>
+      {message && <ActionFeedback error={message.error}>{message.text}</ActionFeedback>}
+      <ActionSlider label="Card actions" actions={[
+        { key: "cancel", label: "Cancel", quiet: true, disabled: saving, onClick: () => onClose(false) },
+        { key: "add", label: "Add card", loading: saving, onClick: save },
+      ]} />
     </div>
   );
 }
 
-function VehicleCardForm({ vehicle, today, onSaved }) {
+function VehicleCardForm({ vehicle, today, onSaved, onClose }) {
   const [form, setForm] = useState({ effectiveDate: today, note: "" });
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(null);
-  const [added, setAdded] = useState(0); // an added card is no longer unsaved work, so its boxes start over
   const set = (key) => (ev) => setForm((f) => ({ ...f, [key]: ev.target.value }));
 
   const save = async () => {
@@ -243,9 +260,8 @@ function VehicleCardForm({ vehicle, today, onSaved }) {
     setSaving(true);
     try {
       await adminFetch(`/admin/cost-cards/vehicles/${vehicle.id}`, { method: "POST", body: JSON.stringify(body) });
-      setMessage({ text: "Card added.", error: false });
-      setAdded((n) => n + 1);
       await onSaved();
+      onClose(true);
     } catch (err) {
       setMessage({ text: err.message || "Could not add the card.", error: true });
     } finally {
@@ -255,9 +271,8 @@ function VehicleCardForm({ vehicle, today, onSaved }) {
 
   const id = `veh-${vehicle.id}`;
   return (
-    <div className="space-y-3 border-t border-zinc-200 pt-4">
-      <p className="text-ui-body font-medium text-ink-primary">Add card for {vehicle.name}</p>
-      <fieldset key={added} disabled={saving} className="m-0 grid min-w-0 gap-3 border-0 p-0 sm:grid-cols-2 lg:grid-cols-3">
+    <div role="group" aria-label={`Add card for ${vehicle.name}`} className="space-y-3">
+      <fieldset disabled={saving} className="m-0 grid min-w-0 gap-3 border-0 p-0 sm:grid-cols-2 lg:grid-cols-3">
         <Field label="Effective date" id={`${id}-date`}>
           <Input type="date" value={form.effectiveDate} onChange={set("effectiveDate")} />
         </Field>
@@ -270,20 +285,46 @@ function VehicleCardForm({ vehicle, today, onSaved }) {
           <Input value={form.note} maxLength={500} onChange={set("note")} />
         </Field>
       </fieldset>
-      <div className="flex items-center gap-3">
-        <Button onClick={save} loading={saving}>{saving ? "Saving..." : "Add card"}</Button>
-        {message && <ActionFeedback error={message.error}>{message.text}</ActionFeedback>}
-      </div>
+      {message && <ActionFeedback error={message.error}>{message.text}</ActionFeedback>}
+      <ActionSlider label="Card actions" actions={[
+        { key: "cancel", label: "Cancel", quiet: true, disabled: saving, onClick: () => onClose(false) },
+        { key: "add", label: "Add card", loading: saving, onClick: save },
+      ]} />
     </div>
   );
 }
 
 function cardSummary(card) {
-  if (!card) return "No card yet. Costing uses the company labor rate, and the Average Drive Time at that rate for each stop.";
   const kind = card.kind === "imputed"
-    ? `stated rate $${plain(card.imputedHourlyRate)} an hour`
-    : card.hourlyWage != null ? `W-2 at $${plain(card.hourlyWage)} an hour` : "W-2";
-  return `In effect since ${card.effectiveDate}: ${kind}, ${plain(card.paidHoursPerWeek)} paid hours a week, ${plain(card.paidDaysOffPerYear, 1)} paid days off a year.`;
+    ? `stated rate ${dollars(card.imputedHourlyRate)} an hour`
+    : card.hourlyWage != null ? `W-2 at ${dollars(card.hourlyWage)} an hour` : "W-2";
+  return `In effect since ${day(card.effectiveDate)}: ${kind}, ${plain(card.paidHoursPerWeek)} paid hours a week, ${plain(card.paidDaysOffPerYear, 1)} paid days off a year.`;
+}
+
+// One technician or vehicle: its name, the add form behind "+ Card", then the card in effect (the children).
+// With no card and no open form it is its title and that button.
+function CostCard({ name, badge, form, children }) {
+  const [adding, setAdding] = useState(false);
+  const [added, setAdded] = useState(false);
+  const close = (didAdd) => { setAdding(false); setAdded(didAdd); };
+  return (
+    <Card>
+      <CardHeader className="flex items-center justify-between gap-3 last:border-b-0">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <CardTitle>{name}</CardTitle>
+          {badge}
+        </div>
+        {!adding && <Button className="shrink-0" aria-label={`Add card for ${name}`} onClick={() => { setAdded(false); setAdding(true); }}>+ Card</Button>}
+      </CardHeader>
+      {(adding || added || children) && (
+        <CardBody className="space-y-4">
+          {added && <ActionFeedback>Card added.</ActionFeedback>}
+          {adding && form(close)}
+          {children}
+        </CardBody>
+      )}
+    </Card>
+  );
 }
 
 const hours = (minutes) => String(Math.round((Number(minutes) || 0) / 6) / 10);
@@ -314,55 +355,48 @@ function OpenTimePanel({ version }) {
 
   if (error) return <ActionFeedback error>{error}</ActionFeedback>;
   if (!report || report.enabled !== true) return null;
-  const leftOut = report.leftOut || { days: 0, byReason: {} };
+  const leftOut = Object.entries(report.leftOut?.byReason || {});
 
   return (
     <Card data-testid="open-time">
-      <CardHeader>
-        <CardTitle>Open time, last 30 days</CardTitle>
-        <p className="mt-1 text-ui-body text-ink-secondary">
-          Paid hours with no visit booked, at each technician&apos;s cost per worked hour. A visit carries only its own
-          on-site and drive time, so customer margins stay steady; open time shows what an empty schedule costs.
-        </p>
-      </CardHeader>
-      <CardBody className="space-y-3">
-        {report.technicians.length > 0 ? (
-          <Table aria-label="Open time by technician">
-            <THead>
-              <TR>
-                <TH>Technician</TH>
-                <TH className="text-right">Days</TH>
-                <TH className="text-right">Paid hours</TH>
-                <TH className="text-right">Booked hours (on site + drive)</TH>
-                <TH className="text-right">Open hours</TH>
-                <TH className="text-right">Open cost</TH>
-                <TH className="text-right">Booked share</TH>
-              </TR>
-            </THead>
-            <TBody>
-              {report.technicians.map((t) => (
-                <TR key={t.technicianId}>
-                  <TD>{t.name || "Technician"}</TD>
-                  <TD className="text-right u-nums">{t.days}</TD>
-                  <TD className="text-right u-nums">{hours(t.paidMinutes)}</TD>
-                  <TD className="text-right u-nums">{hours(t.bookedMinutes)}</TD>
-                  <TD className="text-right u-nums">{hours(t.openMinutes)}</TD>
-                  <TD className="text-right u-nums">{money(t.openCostCents)}</TD>
-                  <TD className="text-right u-nums">{percent(t.bookedShare)}</TD>
+      <CardHeader className="last:border-b-0"><CardTitle>Open time, last 30 days</CardTitle></CardHeader>
+      {(report.technicians.length > 0 || leftOut.length > 0) && (
+        <CardBody className="space-y-3">
+          {report.technicians.length > 0 && (
+            <Table layout="records" aria-label="Open time by technician">
+              <THead>
+                <TR>
+                  <TH>Technician</TH>
+                  <TH className="text-right">Days</TH>
+                  <TH className="text-right">Paid hours</TH>
+                  <TH className="text-right">Booked hours (on site + drive)</TH>
+                  <TH className="text-right">Open hours</TH>
+                  <TH className="text-right">Open cost</TH>
+                  <TH className="text-right">Booked share</TH>
                 </TR>
-              ))}
-            </TBody>
-          </Table>
-        ) : null}
-        <p className="text-ui-caption text-ink-secondary">
-          Paid hours come from the time clock, else the card&apos;s paid hours a day on days with a visit.
-        </p>
-        {Object.entries(leftOut.byReason || {}).map(([reason, count]) => (
-          <p key={reason} className="text-ui-caption text-ink-secondary">
-            {count} {count === 1 ? "day" : "days"} left out: {LEFT_OUT_TEXT[reason] || "not enough data"}.
-          </p>
-        ))}
-      </CardBody>
+              </THead>
+              <TBody>
+                {report.technicians.map((t) => (
+                  <TR key={t.technicianId}>
+                    <TD className="max-[1100px]:font-medium">{t.name || "Technician"}</TD>
+                    <TD data-label="Days" className="text-right u-nums">{t.days}</TD>
+                    <TD data-label="Paid hours" className="text-right u-nums">{hours(t.paidMinutes)}</TD>
+                    <TD data-label="Booked hours" className="text-right u-nums">{hours(t.bookedMinutes)}</TD>
+                    <TD data-label="Open hours" className="text-right u-nums">{hours(t.openMinutes)}</TD>
+                    <TD data-label="Open cost" className="text-right u-nums">{money(t.openCostCents)}</TD>
+                    <TD data-label="Booked share" className="text-right u-nums">{percent(t.bookedShare)}</TD>
+                  </TR>
+                ))}
+              </TBody>
+            </Table>
+          )}
+          {leftOut.map(([reason, count]) => (
+            <p key={reason} className="text-ui-caption text-ink-secondary">
+              {count} {count === 1 ? "day" : "days"} left out: {LEFT_OUT_TEXT[reason] || "not enough data"}.
+            </p>
+          ))}
+        </CardBody>
+      )}
     </Card>
   );
 }
@@ -400,50 +434,45 @@ export default function CostCardsSection() {
 
   return (
     <div className="space-y-5" data-testid="cost-cards">
-      <Card>
-        <CardHeader>
-          <CardTitle>Cost cards</CardTitle>
-          <p className="mt-1 text-ui-body text-ink-secondary">
-            What each technician and each vehicle really costs. Job costs use the card in effect on the visit date:
-            the technician&apos;s cost per worked hour for on-site and drive time, plus the vehicle&apos;s cost per mile and per
-            worked hour. A technician with no card keeps the company labor rate. Customer prices never change.
-            A card is never edited; add a new card with a later effective date.
-          </p>
-        </CardHeader>
-      </Card>
+      <Card><CardHeader className="last:border-b-0"><CardTitle>Cost cards</CardTitle></CardHeader></Card>
 
       {data.technicians.map((tech) => {
         const current = tech.cards.find((c) => c.effectiveDate <= data.today) || null;
         return (
-          <Card key={tech.id}>
-            <CardHeader className="flex flex-wrap items-center gap-2">
-              <CardTitle>{tech.name}</CardTitle>
-              {tech.payRate != null && <Badge tone="neutral">Pay rate ${plain(tech.payRate)} an hour</Badge>}
-            </CardHeader>
-            <CardBody className="space-y-4">
-              <p className="text-ui-body text-ink-secondary">{cardSummary(current)}</p>
-              {current && <BreakdownTable rate={techRate(tech.id)} />}
-              <TechnicianCardForm tech={tech} vehicles={data.vehicles} today={data.today} onSaved={load} />
-            </CardBody>
-          </Card>
+          <CostCard
+            key={tech.id}
+            name={tech.name}
+            badge={tech.payRate != null && Number(tech.payRate) !== Number(current?.hourlyWage ?? NaN)
+              && <Badge tone="neutral">Pay rate {dollars(tech.payRate)} an hour</Badge>}
+            form={(close) => <TechnicianCardForm tech={tech} vehicles={data.vehicles} today={data.today} onSaved={load} onClose={close} />}
+          >
+            {current && (
+              <>
+                <p className="text-ui-body text-ink-secondary">{cardSummary(current)}</p>
+                <BreakdownTable rate={techRate(tech.id)} />
+              </>
+            )}
+          </CostCard>
         );
       })}
 
       {data.vehicles.map((vehicle) => {
         const current = vehicle.cards.find((c) => c.effectiveDate <= data.today) || null;
         return (
-          <Card key={vehicle.id}>
-            <CardHeader><CardTitle>{vehicle.name}</CardTitle></CardHeader>
-            <CardBody className="space-y-4">
-              <p className="text-ui-body text-ink-secondary">
-                {current
-                  ? `In effect since ${current.effectiveDate}: fuel $${plain(current.fuelPerMile, 4)} and upkeep $${plain(current.upkeepPerMile, 4)} per mile.`
-                  : "No card yet. No vehicle cost is added to visits."}
-              </p>
-              {current && <VehicleRateLines rate={vehicleRate(vehicle.id)} />}
-              <VehicleCardForm vehicle={vehicle} today={data.today} onSaved={load} />
-            </CardBody>
-          </Card>
+          <CostCard
+            key={vehicle.id}
+            name={vehicle.name}
+            form={(close) => <VehicleCardForm vehicle={vehicle} today={data.today} onSaved={load} onClose={close} />}
+          >
+            {current && (
+              <>
+                <p className="text-ui-body text-ink-secondary">
+                  {`In effect since ${day(current.effectiveDate)}: fuel ${dollars(current.fuelPerMile, 4)} and upkeep ${dollars(current.upkeepPerMile, 4)} per mile.`}
+                </p>
+                <VehicleRateLines rate={vehicleRate(vehicle.id)} />
+              </>
+            )}
+          </CostCard>
         );
       })}
 

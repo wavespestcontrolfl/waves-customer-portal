@@ -26,9 +26,9 @@ data, live providers) it says so.
 | 9 | Transcription | OpenAI `gpt-transcribe` → Gemini fallback → Twilio built-in text; speaker relabel pass; contact-dictation second pass; PAN scrub + quarantine; hallucination guard (`isImplausibleTranscript`). Persisted: `transcription`, `transcript_structured` (segments with `index/speaker/start_ms/end_ms/text`), provenance columns. |
 | 10 | Extraction | V1 legacy flat (`extractCallData`, Gemini, no schema) → `ai_extraction`; V2 (`extractCallDataV2`, gpt-5.6-sol primary, Claude fallback, ajv-validated against `server/schemas/call-extraction.*.schema.json`, `SCHEMA_VERSION 1.10.0`) → `ai_extraction_enriched`, `v2_extraction_status`. V2 drives routing in prod (`CALL_EXTRACTION_V2_DRIVES_ROUTING=true`). |
 | 11 | Resolution | customer (phone + name rules), lead mint/reuse (`findReusableCallLead`), property lookup, address validation/recovery, appointment (`findExistingCallAppointment`, catalog-anchored), consent-gated SMS. |
-| 12 | Synopsis, CSR score, disposition | `generateLeadSynopsis` (Claude FLAGSHIP), `csr-coach.scoreCall` (ownership re-checked before its insert), `decideDisposition` → `call_log.disposition`. |
+| 12 | Synopsis, disposition | `generateLeadSynopsis`, `decideDisposition` → `call_log.disposition`. |
 | 13 | Finalization | token-fenced write of `processing_status` (`processed` / `customer_creation_failed` / `lead_creation_failed`), `review_status`, attribution markers, and (new) `metadata.processing_timings`. |
-| 14 | Admin | `server/routes/admin-call-recordings.js` (list, process, process-all, synopsis, disposition, audio proxy with Bearer auth and no query strings) + `server/routes/ai-assistant.js` `GET /admin/calls` (the Calls tab list). UI: `client/src/pages/admin/CallLogTabV2.jsx` at `/admin/communications#tab=calls`. `CallRecordingsPanel.jsx` is unrouted dead code. |
+| 14 | Admin | `server/routes/admin-call-recordings.js` (list, process, process-all, synopsis, disposition, audio proxy with Bearer auth and no query strings) + `server/routes/ai-assistant.js` `GET /admin/calls` (the Calls tab list). UI: `client/src/pages/admin/CallLogTabV2.jsx` at `/admin/communications#tab=calls`. |
 | 15 | Monitoring | `call-ingest-watchdog` (Twilio ledger vs call_log, 30 min), `call-processing-stall-watchdog` (7 min, heartbeat-aware, per-day dedupe, ceiling from `utils/claim-ceiling.js`), `unrecorded-call-watchdog` (rides the recovery sweep), `call-booking-miss-watchdog`, `call-log-relink` (hourly retro-link). All gates ON in prod. |
 
 ### Status values (`call_log.processing_status`, free-form varchar, no CHECK)
@@ -343,9 +343,9 @@ Built on top of the commitments slice, all behind the same
 - **Overdue bell** (`services/call-commitments-watchdog.js`, daily 7:20am ET):
   a Waves promise is overdue when its stated due time passed, or, for the
   prompt kinds, when its implicit deadline passed (`implicitDueAt`): an
-  estimate 24 hours after the call (`OVERDUE_IMPLICIT_ESTIMATE_HOURS`, the
-  promised-estimate watcher's grace), a callback at the end of the call's
-  ET day (the EOD digest's contract), confirmation / report / paperwork
+  estimate, a report or paperwork 24 hours after the call
+  (`OVERDUE_IMPLICIT_ESTIMATE_HOURS`), a callback at the end of the call's
+  ET day (the EOD digest's contract), a confirmation
   after `OVERDUE_IMPLICIT_DAYS` (3); a human-recorded promise ages from
   its own `created_at`. The queue's SQL ordering (`effectiveDueSql`) is the
   same rule. One bell per promise per ET day (dedupeKey), `bell: true`,

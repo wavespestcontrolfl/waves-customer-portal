@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const sharp = require('sharp');
 const catalog = require('../services/species-catalog');
+const { ENTRIES } = require('../services/lawn-target-photos');
 const records = require('../data/pest-id-photos/photos.json');
 const { photoFile, photoProblems, photosForSpecies } = require('../services/species-library-photos');
 
@@ -33,10 +34,28 @@ describe('staff Pest ID pictures', () => {
     expect(photoProblems({ ...GOOD, ...change })).toEqual([field]);
   });
 
-  test('every record is credited, unique, captioned and on a real entry', () => {
+  test('an AI picture says so, and never claims a photographer, license or source', () => {
+    const ai = { id: 'x-1', aiMade: true };
+    expect(photoProblems(ai)).toEqual([]);
+    expect(photoProblems({ ...GOOD, aiMade: true })).toEqual(['author', 'license', 'source']);
+    const [photo] = photosForSpecies('mower-scalping');
+    expect(photo).toMatchObject({ aiMade: true, caption: expect.any(String) });
+    expect(photo).not.toHaveProperty('author');
+  });
+
+  test('a photo from a yard we service carries no credit fields and is never marked AI', () => {
+    expect(photoProblems({ id: 'x-1', ourPhoto: true })).toEqual([]);
+    expect(photoProblems({ ...GOOD, ourPhoto: true })).toEqual(['author', 'license', 'source']);
+    const photo = photosForSpecies('eastern-mole').find((p) => p.ourPhoto);
+    expect(photo.caption).toMatch(/we service/);
+    expect(photo).not.toHaveProperty('aiMade');
+    expect(photo).not.toHaveProperty('author');
+  });
+
+  test('every record is credited, unique, captioned and on a real entry, or on a name the lawn sheet shows', () => {
     expect(records.filter((r) => photoProblems(r).length)).toEqual([]);
     expect(new Set(records.map((r) => r.id)).size).toBe(records.length);
-    expect(records.filter((r) => !r.caption || !catalog.getEntry(r.slug)).map((r) => r.id)).toEqual([]);
+    expect(records.filter((r) => !r.caption || !(catalog.getEntry(r.slug) || Object.values(ENTRIES).includes(r.slug))).map((r) => r.id)).toEqual([]);
   });
 
   test('every record has both files, at most 900 px, and no file is left over', async () => {
@@ -54,9 +73,9 @@ describe('staff Pest ID pictures', () => {
     expect(photosForSpecies('ghost-ant')[0].closeRelative).toBeNull();
   });
 
-  test('only the staff reference route and the staff entry read the pictures, and the catalog entries never carry them', () => {
+  test('only the staff reference route, the staff entry and the staff lawn sheet read the pictures, and the catalog entries never carry them', () => {
     const readers = sourceFiles(SERVER).filter((f) => /species-library-photos|'data', 'pest-id-photos'|data\/pest-id-photos/.test(fs.readFileSync(f, 'utf8')));
-    expect(readers.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/tech-knowledge.js', 'services/species-library-photos.js', 'services/species-staff-entry.js']);
+    expect(readers.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/tech-knowledge.js', 'services/lawn-target-photos.js', 'services/species-library-photos.js', 'services/species-staff-entry.js']);
     expect(catalog.listEntries().filter((e) => 'photos' in e)).toEqual([]);
   });
 });

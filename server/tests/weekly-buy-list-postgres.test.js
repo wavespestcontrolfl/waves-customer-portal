@@ -18,10 +18,10 @@ jest.mock('../services/waveguard-inventory-forecast', () => ({
   buildWaveGuardInventoryForecast: jest.fn(async () => ({ serviceIds: [], serviceCount: 0, products: [], errors: [], skippedNonProgram: [] })),
 }));
 
-const { buildWeeklyBuyList } = require('../services/procurement/weekly-buy-list');
+const { buildWeeklyBuyList, readUpcomingDemand, readFullDemand } = require('../services/procurement/weekly-buy-list');
 const { runWeeklyBuyList } = require('../services/procurement/weekly-buy-alert');
 
-const TABLES = ['scheduled_services', 'technicians', 'products_catalog', 'vendors', 'vendor_pricing', 'notifications', 'services', 'service_completion_profiles', 'product_restock_requests', 'vendor_orders'];
+const TABLES = ['scheduled_services', 'technicians', 'products_catalog', 'vendors', 'vendor_pricing', 'notifications', 'services', 'service_completion_profiles', 'product_restock_requests', 'vendor_orders', 'emails'];
 const NOW = new Date('2026-12-09T12:00:00Z'); // Wednesday; the week is Dec 7 to Dec 12
 
 jest.setTimeout(60000);
@@ -118,6 +118,20 @@ jest.setTimeout(60000);
     expect(list.warnings).toEqual(['An order is being placed or waiting for review and is not confirmed yet: it is counted as on order for now.']);
   });
 
+  test('advice to wait gets no answer when a booked visit has no usable plan, and a product in another unit counts as needed', async () => {
+    const { buildWaveGuardInventoryForecast } = require('../services/waveguard-inventory-forecast');
+    const days = { knex: mockConn, now: NOW, fromDate: '2026-12-09', toDate: '2026-12-12' };
+    const cross = (await mockConn('products_catalog').where({ name: 'LESCO CrossCheck Plus' }).first('id')).id;
+    const visit = (await mockConn('scheduled_services').where({ scheduled_date: '2026-12-10', status: 'confirmed' }).first('id')).id;
+    expect((await readFullDemand(days)).get(cross)).toBeGreaterThan(0);
+    const forecast = { serviceIds: [visit], serviceCount: 1, products: [], errors: [], skippedNonProgram: [] };
+    buildWaveGuardInventoryForecast.mockResolvedValueOnce({ ...forecast, noUsablePlan: [visit] }).mockResolvedValueOnce({ ...forecast, noUsablePlan: [visit] });
+    await expect(readFullDemand(days)).rejects.toThrow('not fully known');
+    expect((await readUpcomingDemand(days)).get(cross).demand).toBeGreaterThan(0);
+    await mockConn('products_catalog').where({ id: cross }).update({ inventory_unit: 'lb' });
+    try { expect((await readFullDemand(days)).get(cross)).toBe(Infinity); } finally { await mockConn('products_catalog').where({ id: cross }).update({ inventory_unit: 'gal' }); }
+  });
+
   test('the supply reads work in a snapshot of their own and inside a transaction the caller already holds', async () => {
     const alone = await buildWeeklyBuyList({ knex: mockConn, now: NOW });
     const inside = await mockConn.transaction((trx) => buildWeeklyBuyList({ knex: trx, now: NOW }));
@@ -140,6 +154,22 @@ jest.setTimeout(60000);
       await mockConn('products_catalog').where({ id: taurus.id }).del();
       await mockConn.raw('DROP TABLE ??.property_application_history', [schema]);
     }
+  });
+
+  test('a live store email that names an item is beside it; when the emails cannot be read, the same list is built without it', async () => {
+    const domain = 'e.domyown.com';
+    await mockConn('emails').insert({
+      id: randomUUID(), gmail_id: 'synthetic-1', gmail_thread_id: 'synthetic-1', from_address: `domyown@${domain}`, from_name: 'DoMyOwn', subject: 'Winter sale', body_text: '10% off LESCO CrossCheck Plus through Dec 20, 2026',
+      received_at: new Date('2026-12-08T15:00:00Z'), label_ids: JSON.stringify(['INBOX']),
+      authentication_results: `mx.google.com; dkim=pass header.i=@${domain} header.s=s1 header.b=abc; spf=pass smtp.mailfrom=bounce@${domain}; dmarc=pass header.from=${domain}`,
+    });
+    const itemsOf = (list) => list.technicians.find((t) => t.technicianId === techId).items;
+    const withDeal = itemsOf(await buildWeeklyBuyList({ knex: mockConn, now: NOW }));
+    expect(withDeal.find((i) => i.name === 'LESCO CrossCheck Plus').activeDeal).toMatchObject({ kind: 'deal_email', vendorName: 'DoMyOwn', subject: 'Winter sale', deliveredPerUnit: null, endsAt: '2026-12-20' });
+    // Without the column the read errors in PostgreSQL, inside the list's own snapshot.
+    await mockConn.raw('ALTER TABLE ??.emails DROP COLUMN authentication_results', [schema]);
+    const without = itemsOf(await buildWeeklyBuyList({ knex: mockConn, now: NOW }));
+    expect(without).toEqual(withDeal.map((i) => ({ ...i, activeDeal: null })));
   });
 
   test('alerts are written on the connection the run was given: inside a caller\'s transaction they roll back with it', async () => {

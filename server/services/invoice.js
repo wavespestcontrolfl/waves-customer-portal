@@ -3,6 +3,7 @@ const { isDeepStrictEqual } = require("node:util");
 const { withVisitSameDayFee, isSameDayFeeLine, discountableTotal } = require("./same-day-fee");
 const db = require("../models/db");
 const { applyListSearch } = require("./list-search-sql");
+const { readSearchRun } = require("../../shared/search-period.cjs");
 
 // The list is searched word by word, so a typed "Dec 19" becomes "12/19": its 19 alone would match phones and invoice numbers.
 // The day is matched whole, between "=" signs, or "Jan 2" would also find 11/20 and 10/1/2026.
@@ -6092,7 +6093,7 @@ async function invoicePreServiceCopy(invoice, serviceDateIsFutureET) {
 // missing variant row never blocks the send. Returns null when every choice has been tried.
 function chooseInvoiceSmsTemplate(invoice, customer, ctx, tried = []) {
   const firstName = customer?.first_name || "";
-  const serviceType = invoice.service_type || invoice.title || "your service";
+  const serviceType = require("./service-phrase").invoiceServiceName(invoice) || invoice.title || "your service";
   const choices = [];
   if (ctx.prepayActive && ctx.invoiceSmsActive) {
     // A display-only prepay flag (no visit count) still gets the prepay framing, via a generic phrase.
@@ -8501,7 +8502,7 @@ const InvoiceService = {
 
     // Annual-prepay coverage callout (null for ordinary invoices). Built from
     // the parsed line items so setup-fee-waived detection sees the real text.
-    const annual_prepay = await loadInvoiceAnnualPrepay({ ...invoice, line_items }, database);
+    const annual_prepay = await loadInvoiceAnnualPrepay({ ...invoice, line_items }, database, { customerDocument: true });
 
     return {
       ...invoice,
@@ -11188,7 +11189,7 @@ const InvoiceService = {
       metadata: {
         original_message_type: "receipt",
         billingDeliveryCategory: "payment_receipt",
-        notificationEventKey: `invoice:${invoiceId}:receipt`,
+        notificationEventKey: await require("./receipt-round").receiptEventKey(invoiceId),
         templateKey: "invoice_receipt",
       },
       // Caller-declared (see the sendReceipt option doc above) — only flows
@@ -11434,9 +11435,11 @@ const InvoiceService = {
       if (validDate(from)) q.where(invoiceDate, ">=", from);
       if (validDate(to)) q.where(invoiceDate, "<=", to);
 
-      const term = String(search || "").trim();
-      if (term) {
-        applyListSearch(q, datesAsNumbers(term), {
+      const { from: since, to: until, words } = readSearchRun(search || "", today);
+      if (since) q.where(invoiceDate, ">=", since);
+      if (until) q.where(invoiceDate, "<=", until);
+      if (words) {
+        applyListSearch(q, datesAsNumbers(words), {
           nameExprs: ["customers.first_name", "customers.last_name", "customers.company_name"],
           textExprs: [
             // The number, amount and date a row shows, in the ways people type them.
@@ -11444,12 +11447,9 @@ const InvoiceService = {
             "to_char(invoices.total, 'FM$999,999,990.00 ') || to_char(invoices.total, 'FM$999999990.00')",
             `to_char(${dateColumn}, '=FMMM/FMDD=FMMM/FMDD/YYYY=FMMM/FMDD/YY= YYYY-MM-DD')`,
             "invoices.title",
-            "customers.first_name",
-            "customers.last_name",
-            "customers.company_name",
+            "customers.first_name", "customers.last_name", "customers.company_name",
             "CONCAT_WS(' ', customers.first_name, customers.last_name)",
-            "customers.phone",
-            "customers.email",
+            "customers.phone", "customers.email", "customers.address_line1",
           ],
           phoneExprs: ["customers.phone"],
         });

@@ -39,6 +39,7 @@ jest.mock('../services/lawn-fast-complete', () => ({
   prepareLawnRecommendations: jest.fn(),
   resolveLawnFastEligibility: jest.fn(),
 }));
+jest.mock('../services/visit-late-products', () => ({ ...jest.requireActual('../services/visit-late-products'), readLateProducts: jest.fn() }));
 jest.mock('../services/lawn-trouble-areas', () => ({ clearArea: jest.fn(), propertyOf: jest.fn(async (_knex, visit) => visit.property_id || null) }));
 jest.mock('../services/lawn-sod-sheet', () => ({ confirmSodRooted: jest.fn() }));
 
@@ -177,6 +178,24 @@ describe('GET lawn-fast/context', () => {
     expect(buildLawnFastContext).toHaveBeenLastCalledWith(VISIT, { technicianId: 'tech-1', sodAware: true });
     await invoke('get', CONTEXT, { params, query: { sodAware: 'true' }, actor: { techRole: 'technician', technicianId: 'tech-1' } });
     expect(buildLawnFastContext).toHaveBeenLastCalledWith(VISIT, { technicianId: 'tech-1' });
+  });
+
+  test('finished=1 opens a finished lawn visit for its products only when the visit has them', async () => {
+    const { readLateProducts } = require('../services/visit-late-products');
+    buildLawnFastContext.mockResolvedValue({ ok: true, eligible: true });
+    const asked = async (query) => {
+      await invoke('get', CONTEXT, { params, query });
+      return buildLawnFastContext.mock.calls.at(-1)[1].finished;
+    };
+    readLateProducts.mockResolvedValue({ eligible: true, line: 'lawn' });
+    expect(await asked({})).toBeUndefined();
+    expect(readLateProducts).not.toHaveBeenCalled();
+    expect(await asked({ finished: '1' })).toBe(true);
+    // The quick completion's own gate does not hold them back.
+    delete process.env.GATE_LAWN_FAST_COMPLETE;
+    expect(await asked({ finished: '1' })).toBe(true);
+    readLateProducts.mockResolvedValue({ eligible: false });
+    expect(await asked({ finished: '1' })).toBeUndefined();
   });
 
   test('an admin reads any visit; an ineligible visit is a 200 with its reason', async () => {
@@ -576,51 +595,6 @@ describe('POST lawn-fast/sod-rooted', () => {
     expect(res.statusCode).toBe(409);
     expect(res.body.code).toBe('visit_identity_changed');
     expect(confirmSodRooted).not.toHaveBeenCalled();
-  });
-});
-
-// ?productIds= on the context and the treatment-guide reads (GATE_LAWN_TROUBLE_AREAS): the products the sheet names after a refused place.
-describe('the sheet names its spot products after a refused place', () => {
-  const GUIDE = '/:lawnFastServiceId/lawn-fast/treatment-guide';
-  const GATES = ['GATE_LAWN_FAST_COMPLETE', 'GATE_LAWN_TREATMENT_GUIDE', 'GATE_LAWN_TROUBLE_AREAS', 'GATE_LAWN_SPOT_RULES', 'GATE_LAWN_V13'];
-  const saved = Object.fromEntries(GATES.map((name) => [name, process.env[name]]));
-  const A = '00000000-0000-4000-8000-0000000000a1';
-  const B = '00000000-0000-4000-8000-0000000000b2';
-  const { buildLawnTreatmentGuide } = require('../services/lawn-fast-complete');
-  const admin = { techRole: 'admin', technicianId: 'admin-1' };
-  beforeEach(() => {
-    for (const name of GATES) process.env[name] = 'true';
-    mockDbCurrent = dbWithOwner('tech-1');
-    buildLawnFastContext.mockReset().mockResolvedValue({ ok: true, eligible: true });
-    buildLawnTreatmentGuide.mockReset().mockResolvedValue({ ok: true, v: 1, cards: [] });
-  });
-  afterEach(() => {
-    for (const name of GATES) { if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name]; }
-    mockDbCurrent = null;
-  });
-
-  test('uuids only, deduplicated, at most 20, handed to the context and the guide', async () => {
-    const many = Array.from({ length: 25 }, (_, i) => `00000000-0000-4000-8000-${String(i + 100).padStart(12, '0')}`);
-    await invoke('get', CONTEXT, { params, actor: admin, query: { productIds: `${A}, ${B.toUpperCase()},${A},not-a-uuid,` } });
-    expect(buildLawnFastContext).toHaveBeenCalledWith(VISIT, { technicianId: 'admin-1', productIds: [A, B] });
-    await invoke('get', GUIDE, { params, actor: admin, query: { assessmentId: 'x', productIds: many.join(',') } });
-    expect(buildLawnTreatmentGuide.mock.calls[0][0].productIds).toEqual(many.slice(0, 20));
-  });
-
-  test('no parameter, no uuid in it, or the places gate off: the builders are called exactly as before', async () => {
-    await invoke('get', CONTEXT, { params, actor: admin, query: {} });
-    await invoke('get', CONTEXT, { params, actor: admin, query: { productIds: 'nope' } });
-    expect(buildLawnFastContext.mock.calls.map((call) => call[1])).toEqual([{ technicianId: 'admin-1' }, { technicianId: 'admin-1' }]);
-    delete process.env.GATE_LAWN_TROUBLE_AREAS;
-    await invoke('get', CONTEXT, { params, actor: admin, query: { productIds: A } });
-    expect(buildLawnFastContext.mock.calls[2][1]).toEqual({ technicianId: 'admin-1' });
-    await invoke('get', GUIDE, { params, actor: admin, query: { assessmentId: 'x', productIds: A } });
-    expect(buildLawnTreatmentGuide.mock.calls[0][0]).toEqual({ serviceId: VISIT, assessmentId: 'x' });
-  });
-
-  test('weeds: only the known keys reach the guide', async () => {
-    await invoke('get', GUIDE, { params, actor: admin, query: { assessmentId: 'x', weeds: 'sedge,<b>,dollarweed' } });
-    expect(buildLawnTreatmentGuide.mock.calls[0][0].namedWeeds).toEqual(['dollarweed', 'sedge']);
   });
 });
 

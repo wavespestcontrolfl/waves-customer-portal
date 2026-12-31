@@ -181,10 +181,27 @@ it.each([["pest", true], ["gate_code", false]])("offers the owner to keep a %s p
   fireEvent.click(button("Save example"));
   const form = within(await screen.findByRole("dialog", { name: "Add a Pest ID photo" }));
   expect(await form.findByLabelText(/What the photo shows/)).toHaveValue("ghost-ant");
-  fireEvent.click(form.getByRole("checkbox"));
+  fireEvent.click(form.getByRole("switch"));
   fireEvent.click(form.getByRole("button", { name: "Save" }));
   expect(await screen.findByText("Saved. Approve it in Pest ID photos.")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Save example" })).toBeNull();
   const [, { body }] = adminFetch.mock.calls.at(-1);
   expect(body.get("photo")).toBeInstanceOf(File);
+});
+
+it("with no signal Diagnose still opens for a login that has it, until that login signs out", async () => {
+  const { clearStaffDeviceData } = await import("../../lib/adminAuth");
+  const Tools = () => { const tools = useIdentify(); return <p>{tools === undefined ? "Loading" : `Diagnose ${Boolean(tools?.diagnose)}`}</p>; };
+  const says = async (server) => { adminFetch.mockReset().mockImplementation(server); render(<Tools />); await act(async () => {}); const { textContent } = screen.getByText(/^Diagnose/); cleanup(); return textContent; };
+  const offline = async () => { throw new TypeError("Failed to fetch"); };
+  const gives = (diagnose) => async () => ({ ok: true, json: async () => ({ enabled: true, diagnose }) });
+  localStorage.clear();
+  expect(await says(offline)).toBe("Diagnose false");
+  await says(gives(true));
+  expect(await says(offline)).toBe("Diagnose true");
+  await says(gives(false));
+  expect(await says(offline)).toBe("Diagnose false");
+  await says(gives(true));
+  clearStaffDeviceData();
+  expect(await says(offline)).toBe("Diagnose false");
 });

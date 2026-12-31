@@ -2,22 +2,20 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useOutletContext, useSearchParams } from "react-router-dom";
 import {
   Bot,
-  Camera,
   CheckCircle2,
   ChevronDown,
   ExternalLink,
-  FileText,
-  Phone,
   RefreshCw,
   Send,
   Sparkles,
   X,
 } from "lucide-react";
 import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
+import { TierMark } from "../../components/admin/TierShield";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { useIntelligenceBar } from "../../hooks/useIntelligenceBar";
 import { adminFetch } from "../../utils/admin-fetch";
-import { cn, Button, Card, CardHeader, Input, SearchInput, Textarea, UiSurface, Dialog, DialogHeader, DialogTitle, DialogBody } from "../../components/ui";
+import { cn, Badge, Button, Card, CardHeader, Input, SearchInput, Textarea, UiSurface, Dialog, DialogHeader, DialogTitle, DialogBody } from "../../components/ui";
 import PendingActionsCard from "../../components/admin/PendingActionsCard";
 import AskBarTools from "../../components/admin/AskBarTools";
 import { WavesFace } from "../../components/WavesIcons";
@@ -26,13 +24,6 @@ import useSendWhenSpoken from "../../hooks/useSendWhenSpoken";
 import { EstimateSendProvider, useEstimateSend } from "../../components/admin/EstimateSendDialog";
 
 const BUILD_PROMPT = "Build the estimate from all available evidence. If this is a recognized customer, preserve current services and price only requested additions using the selected lead account context. Verify property facts, protocols, inventory, presentation sections, and per-line margin, then propose the draft for my confirmation.";
-const NO_FALLBACK_ACTIONS = [];
-
-function formatGuardrailLaborRate(value) {
-  const rate = Number(value);
-  if (!Number.isFinite(rate) || rate <= 0) return "$35";
-  return Number.isInteger(rate) ? `$${rate}` : `$${rate.toFixed(2)}`;
-}
 
 // Failed-channel retry state persisted per estimate — the server does not
 // record per-channel outcomes, so without this a refresh or revisit after a
@@ -88,7 +79,7 @@ function spendSourceLabel(value) {
   if (value === "prepaid_allocation") return "prepaid allocation";
   if (value === "per_application_fee") return "billing stamp";
   if (value === "monthly_rate_derived") return "derived from monthly rate";
-  if (value === "mixed_basis") return "mixed basis — see properties";
+  if (value === "mixed_basis") return "mixed basis, see properties";
   return "price unavailable";
 }
 
@@ -265,12 +256,13 @@ export function CustomerAccountPanel({ account, profile }) {
   if (!account?.recognized) {
     return (
       <div className="border-b border-zinc-200 bg-zinc-50 px-4 py-3 text-ui-body leading-5 text-zinc-600">
-        No unambiguous customer account match. This will price as a new-customer estimate unless staff links the correct account.
+        No customer account matched. Priced as a new customer.
       </div>
     );
   }
 
   const services = account.current_services || [];
+  const tier = account.current_tier || profile?.waveguard_tier;
   return (
     <div className="border-b border-zinc-200 bg-zinc-50 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -278,13 +270,10 @@ export function CustomerAccountPanel({ account, profile }) {
           <div className="flex items-center gap-2 text-ui-body font-medium text-zinc-950">
             <CheckCircle2 size={18} aria-hidden="true" /> Existing customer recognized
           </div>
-          <p className="mt-1 text-ui-body leading-5 text-zinc-900">
-            Current services and their paid prices stay unchanged. They establish the starting tier; the estimator applies the combined tier only to requested additions.
-          </p>
         </div>
-        <span className="rounded-full border border-zinc-200 bg-white px-3 py-1 text-ui-body text-zinc-900">
-          {account.current_tier || profile?.waveguard_tier || (account.active_plan ? "Active plan" : "No active plan")}
-          {Number(account.current_discount_pct) > 0 ? ` · ${account.current_discount_pct}% current discount` : ""}
+        <span className="inline-flex items-center gap-2 rounded-full border border-zinc-200 bg-white px-3 py-1 text-ui-body text-zinc-900">
+          {tier ? <TierMark tier={tier} /> : account.active_plan ? "Active plan" : "No active plan"}
+          {Number(account.current_discount_pct) > 0 && <span>{account.current_discount_pct}% current discount</span>}
         </span>
       </div>
       <div className="mt-3 overflow-hidden rounded-sm border border-zinc-200 bg-white">
@@ -295,9 +284,7 @@ export function CustomerAccountPanel({ account, profile }) {
           // rendering that sum under "per application" quotes two $100
           // contracts as $200. Itemize instead — same treatment the estimate
           // builder's panel applies to the same payload.
-          const perProperty = Array.isArray(service.contracts) && service.contracts.length > 1
-            ? service.contracts
-            : [];
+          const perProperty = service.contracts?.length > 1 ? service.contracts : [];
           return (
             <div key={service.key} className="border-b border-zinc-100 px-3 py-3 last:border-b-0">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -351,7 +338,7 @@ export function CustomerAccountPanel({ account, profile }) {
             </div>
           );
         }) : (
-          <div className="px-3 py-3 text-ui-body text-zinc-600">Account matched, but no active recurring service rows were found.</div>
+          <div className="px-3 py-3 text-ui-body text-zinc-600">No active recurring services</div>
         )}
       </div>
     </div>
@@ -372,7 +359,7 @@ function summarizeSendOutcome(outcome) {
     return {
       failed,
       anyDelivered: entries.some(([, value]) => value && value.ok && value.real !== false && !value.uncertain),
-      message: "Send outcome is uncertain — check delivery records before resending.",
+      message: "Send outcome is uncertain. Check delivery records before resending.",
     };
   }
   const succeeded = entries.filter(([, value]) => value && value.ok && value.real !== false);
@@ -382,8 +369,8 @@ function summarizeSendOutcome(outcome) {
   const message = !issues.length
     ? "Estimate sent."
     : succeeded.length
-      ? `Estimate sent with an issue — ${issues.join("; ")}. Open Review & retry send to try again.`
-      : `Estimate send failed — ${issues.join("; ")}. Open Review & retry send to try again.`;
+      ? `Estimate sent with an issue: ${issues.join("; ")}. Open Review & retry send to try again.`
+      : `Estimate send failed: ${issues.join("; ")}. Open Review & retry send to try again.`;
   return { failed, anyDelivered: succeeded.length > 0, message };
 }
 
@@ -460,9 +447,6 @@ function DraftSummary({ draft, contact, account, onPreview, onSendOutcome, sendM
               ? ` · ${draft.service_template_keys.map(serviceTemplateLabel).join(" + ")}`
               : ""}
           </div>
-          {account?.recognized && (
-            <div className="mt-1 text-ui-body text-zinc-500">Expansion estimate; current services are not duplicated in this presentation.</div>
-          )}
         </div>
       )}
       {draft.lane_reasons?.length > 0 && (
@@ -487,7 +471,7 @@ function DraftSummary({ draft, contact, account, onPreview, onSendOutcome, sendM
           {draft.address && <div>{draft.address}</div>}
           {recipientMismatch && (
             <div className="mt-1">
-              The lead's contact info or service address changed after this draft was created — sending is disabled until you rebuild the draft so it prices and delivers against the current details.
+              The lead's contact info or service address changed after this draft was created. Sending is disabled until you rebuild the draft so it prices and delivers against the current details.
             </div>
           )}
         </div>
@@ -555,63 +539,54 @@ export function LearningPanel({ leadId, user, memories, onReload }) {
   };
 
   return (
-    <details className="group">
-      <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between px-4 py-3 text-ui-body font-medium text-zinc-900">
-        Controlled learning
-        <ChevronDown size={18} className="transition-transform group-open:rotate-180" aria-hidden="true" />
-      </summary>
-      <div className="space-y-4 border-t border-zinc-200 p-4">
-        <p className="text-ui-body leading-6 text-zinc-600">
-          A correction in this chat applies immediately to this estimate. Save repeatable rules here; the agent uses them only after an admin approves them.
-        </p>
-        <Textarea
-          aria-label="Learning rule"
-          value={rule}
-          onChange={(event) => setRule(event.target.value)}
-          placeholder="Example: For this HOA, verify irrigated turf area separately from common-area parcel size."
-          className="w-full min-h-24"
-        />
-        <Input
-          aria-label="Rationale (optional)"
-          value={rationale}
-          onChange={(event) => setRationale(event.target.value)}
-          placeholder="Why this should become a repeatable rule (optional)"
-          className="w-full"
-        />
-        <Button
-          type="button"
-          disabled={saving || rule.trim().length < 12}
-          onClick={submitCandidate}
-          className=""
-        >
-          {saving ? "Saving…" : "Save learning candidate"}
-        </Button>
-        {message && <div className="text-ui-body text-zinc-700">{message}</div>}
-        {memories.length > 0 && (
-          <div className="space-y-2">
-            {memories.slice(0, 12).map((memory) => (
-              <div key={memory.id} className="rounded-sm border border-zinc-200 p-3">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <p className="text-ui-body leading-5 text-zinc-800">{memory.rule_text}</p>
-                  <span className="rounded-full bg-zinc-100 px-2 py-1 text-ui-body text-zinc-600">{memory.status}</span>
-                </div>
-                {user?.role === "admin" && memory.status === "pending" && (
-                  <>
-                    <div className="mt-3 flex gap-2">
-                      <Button variant="primary" type="button" disabled={reviewingId !== null} onClick={() => review(memory.id, "approved")} className="">Approve</Button>
-                      <Button variant="ghost" type="button" disabled={reviewingId !== null} onClick={() => review(memory.id, "rejected")} className="">Reject</Button>
-                    </div>
-                    {reviewError?.id === memory.id && (
-                      <div role="alert" className="mt-2 text-ui-body text-zinc-700">{reviewError.message}</div>
-                    )}
-                  </>
-                )}
+    <div className="space-y-4 p-4">
+      <Textarea
+        aria-label="Learning rule"
+        value={rule}
+        onChange={(event) => setRule(event.target.value)}
+        placeholder="Example: For this HOA, verify irrigated turf area separately from common-area parcel size."
+        className="w-full min-h-24"
+      />
+      <Input
+        aria-label="Rationale (optional)"
+        value={rationale}
+        onChange={(event) => setRationale(event.target.value)}
+        placeholder="Why this should become a repeatable rule (optional)"
+        className="w-full"
+      />
+      <Button
+        type="button"
+        disabled={saving || rule.trim().length < 12}
+        onClick={submitCandidate}
+        className=""
+      >
+        {saving ? "Saving…" : "Save learning candidate"}
+      </Button>
+      {message && <div className="text-ui-body text-zinc-700">{message}</div>}
+      {memories.length > 0 && (
+        <div className="space-y-2">
+          {memories.slice(0, 12).map((memory) => (
+            <div key={memory.id} className="rounded-sm border border-zinc-200 p-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <p className="text-ui-body leading-5 text-zinc-800">{memory.rule_text}</p>
+                <Badge tone="neutral">{memory.status}</Badge>
               </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </details>
+              {user?.role === "admin" && memory.status === "pending" && (
+                <>
+                  <div className="mt-3 flex gap-2">
+                    <Button variant="primary" type="button" disabled={reviewingId !== null} onClick={() => review(memory.id, "approved")} className="">Approve</Button>
+                    <Button variant="ghost" type="button" disabled={reviewingId !== null} onClick={() => review(memory.id, "rejected")} className="">Reject</Button>
+                  </div>
+                  {reviewError?.id === memory.id && (
+                    <div role="alert" className="mt-2 text-ui-body text-zinc-700">{reviewError.message}</div>
+                  )}
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -715,7 +690,6 @@ export default function AgentEstimatePage() {
   const intelligence = useIntelligenceBar({
     context: "agent_estimate",
     buildPageData: () => ({ agent_estimate_context: context, current_estimate: draft }),
-    fallbackActions: NO_FALLBACK_ACTIONS,
     // Versioned by the evidence load: a response computed against pre-refresh
     // evidence is stale, not just a response for a different lead.
     getRequestKey: () => `${selectedLeadId}:${contextRequestRef.current}`,
@@ -770,7 +744,6 @@ export default function AgentEstimatePage() {
 
   const contact = context?.lead || null;
   const previewUrl = draft?.token ? `/estimate/${draft.token}?adminPreview=1` : null;
-  const quickActions = intelligence.quickActions || [];
   const buildDisabled = !context || contextLoading || intelligence.loading;
   const openLead = ["new", "contacted", "estimate_sent", "estimate_viewed"].includes(String(contact?.status || "new"));
   // A lead linked to a non-Agent estimate (legacy draft, or one already sent/
@@ -782,8 +755,8 @@ export default function AgentEstimatePage() {
   // blocks the Agent Estimate entry points.
   const buildBlocked = !!draft && !draft.archived && draft.editable_here !== true;
   // Closed (won/lost/unresponsive/duplicate) leads and blocked drafts must
-  // not reach the draft tool through ANY estimator entry — Build, quick
-  // actions, or a typed Ask AI prompt — since every Agent Estimate prompt is
+  // not reach the draft tool through ANY estimator entry — Build or a
+  // typed Ask AI prompt — since every Agent Estimate prompt is
   // instructed to propose create_agent_estimate_draft.
   const askDisabled = buildDisabled || !openLead || buildBlocked;
   const sendSpoken = useSendWhenSpoken(() => { if (!askDisabled) intelligence.submit(); }, intelligence.attachmentsLoading);
@@ -878,12 +851,12 @@ export default function AgentEstimatePage() {
                 <div className="space-y-3 p-4">
                   {!openLead && (
                     <div className="rounded-sm bg-zinc-50 p-3 text-ui-body leading-5 text-zinc-700">
-                      This lead is {String(contact?.status || "closed").replaceAll("_", " ")} — Agent Estimate drafting works on open leads only. Reopen the lead to build or revise a draft here.
+                      This lead is {String(contact?.status || "closed").replaceAll("_", " ")}. Agent Estimate drafting works on open leads only. Reopen the lead to build or revise a draft here.
                     </div>
                   )}
                   {openLead && buildBlocked && (
                     <div className="rounded-sm bg-zinc-50 p-3 text-ui-body leading-5 text-zinc-700">
-                      This lead is linked to {draft?.status === "draft" ? "a draft from another estimator flow" : `an estimate that is already ${String(draft?.status || "in progress").replaceAll("_", " ")}`} — Agent Estimate can’t revise it. Review it from the Estimates page instead.
+                      This lead is linked to {draft?.status === "draft" ? "a draft from another estimator flow" : `an estimate that is already ${String(draft?.status || "in progress").replaceAll("_", " ")}`}. Agent Estimate can’t revise it. Review it from the Estimates page instead.
                     </div>
                   )}
                   <Button variant="primary"
@@ -896,34 +869,21 @@ export default function AgentEstimatePage() {
                     {intelligence.loading ? "Building and checking…" : draft?.editable_here ? "Review or revise draft" : "Build estimate"}
                   </Button>
 
-                  <div className="flex gap-2 overflow-x-auto pb-1">
-                    {quickActions.filter((action) => action.id !== "build").map((action) => (
-                      <Button
-                        key={action.id}
-                        type="button"
-                        disabled={askDisabled}
-                        onClick={() => intelligence.submit(action.prompt)}
-                        className="shrink-0"
-                      >
-                        {action.label}
-                      </Button>
-                    ))}
-                    <Button
-                      type="button"
-                      disabled={askDisabled}
-                      onClick={() => setPasteOpen((open) => !open)}
-                      className="shrink-0"
-                    >
-                      Paste customer text…
-                    </Button>
-                  </div>
+                  <Button
+                    type="button"
+                    disabled={askDisabled}
+                    onClick={() => setPasteOpen((open) => !open)}
+                    className="w-full"
+                  >
+                    Paste customer text…
+                  </Button>
 
                   {pasteOpen && (
                     <div className="space-y-2 rounded-sm border border-zinc-300 bg-zinc-50 p-3">
                       <div className="text-ui-body font-medium text-zinc-800">Paste customer text</div>
                       <div className="text-ui-body leading-5 text-zinc-600">
                         An email, forwarded text, or note from this customer. The estimator reads it
-                        as customer-supplied context for the selected lead — it still verifies
+                        as customer-supplied context for the selected lead. It still verifies
                         contact and address against the lead record before using them.
                       </div>
                       <Textarea
@@ -1014,7 +974,7 @@ export default function AgentEstimatePage() {
                     <div className="space-y-2 py-2" role="status">
                       <div className="h-3 w-11/12 animate-pulse rounded bg-zinc-100" />
                       <div className="h-3 w-9/12 animate-pulse rounded bg-zinc-100" />
-                      <div className="text-ui-body text-zinc-500">Checking evidence, property facts, protocols, inventory, and pricing…</div>
+                      <div className="text-ui-body text-zinc-500">Checking…</div>
                     </div>
                   )}
 
@@ -1078,20 +1038,11 @@ export default function AgentEstimatePage() {
           </SectionCard>
 
           <SectionCard
-            title="Accuracy guardrails"
-            subtitle={`${formatGuardrailLaborRate(context?.pricing_policy?.loaded_labor_rate_per_hour)} loaded labor · 35% collected margin target`}
+            title="Learning rules"
           >
-            <div className="space-y-3 p-4 text-ui-body leading-5 text-zinc-700">
-              <div className="flex gap-2"><CheckCircle2 size={18} className="mt-0.5 shrink-0" aria-hidden="true" /> Pricing engine owns every dollar.</div>
-              <div className="flex gap-2"><FileText size={18} className="mt-0.5 shrink-0" aria-hidden="true" /> Protocol and inventory affect feasibility/review, never price.</div>
-              <div className="flex gap-2"><Camera size={18} className="mt-0.5 shrink-0" aria-hidden="true" /> Photo observations retain per-field confidence and occlusion notes.</div>
-              <div className="flex gap-2"><Phone size={18} className="mt-0.5 shrink-0" aria-hidden="true" /> Existing accounts supply current service/spend; only requested additions are priced.</div>
-            </div>
-            <div className="border-t border-zinc-200">
-              {/* key remounts the panel on lead switch so an in-progress rule
-                  draft can't be submitted with the wrong source_lead_id */}
-              <LearningPanel key={selectedLeadId || "none"} leadId={selectedLeadId} user={user} memories={memories} onReload={loadMemories} />
-            </div>
+            {/* key remounts the panel on lead switch so an in-progress rule
+                draft can't be submitted with the wrong source_lead_id */}
+            <LearningPanel key={selectedLeadId || "none"} leadId={selectedLeadId} user={user} memories={memories} onReload={loadMemories} />
           </SectionCard>
         </aside>
       </div>

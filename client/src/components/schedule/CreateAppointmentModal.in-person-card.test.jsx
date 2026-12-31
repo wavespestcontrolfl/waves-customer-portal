@@ -2,9 +2,9 @@
 /**
  * Book at the Table (GATE_IN_PERSON_CARD, owner 2026-11-02). The card choice in the
  * booking window: gate off keeps today's checkbox; gate on shows the "Card for Auto Pay"
- * radio group (default "No card ask"). "Text them the link" is today's sendCardOnFileLink;
- * "Customer saves it here, now" sends no link with the booking and, once it saves, shows the
- * Booked sheet instead of closing (callers close on a non-background report).
+ * radio group (default "Don't ask"). "Text the link" is today's sendCardOnFileLink;
+ * "Show the code" sends no link with the booking and, once it saves, shows the
+ * code screen instead of closing (callers close on a non-background report).
  */
 import "@testing-library/jest-dom/vitest";
 import React from "react";
@@ -16,6 +16,7 @@ vi.mock("../../hooks/useDiscountStacking", () => ({
   ensureStackingFresh: vi.fn(async () => ({ enabled: true, known: true })),
 }));
 vi.mock("qrcode", () => ({ default: { toDataURL: vi.fn(async () => "data:image/png;base64,QR") } }));
+vi.mock("../../lib/adminAuth", async (original) => ({ ...(await original()), isAdminLogin: () => true }));
 import CreateAppointmentModal from "./CreateAppointmentModal.jsx";
 
 afterEach(() => {
@@ -54,13 +55,14 @@ function installFetch({ availability, inPersonResult, catalog = null, postReplie
     if (url.endsWith("/admin/technicians")) return Promise.resolve(json({ technicians: [] }));
     if (url.endsWith("/admin/discounts")) return Promise.resolve(json([]));
     if (url.endsWith("/annual-prepay-availability")) return Promise.resolve(json({ enabled: false }));
-    if (url.endsWith("/card-request-availability")) return Promise.resolve(json(availability));
+    if (url.includes("/card-request-availability")) return Promise.resolve(json(typeof availability === "function" ? availability(url) : availability));
     if (url.endsWith("/admin/dispatch/slot-check")) return Promise.resolve(json({ ok: true, results: [{ conflicts: [] }] }));
     if (url.includes("/admin/schedule/find-time")) return Promise.resolve(json({ gated: true }));
     if (url.endsWith("/admin/schedule/preview") && options.method === "POST") {
       const groups = JSON.parse(options.body || "{}").groups || [];
       return Promise.resolve(json({ regime: true, results: groups.map((g) => ({ key: g.key })) }));
     }
+    if (url.endsWith("/admin/payers")) return Promise.resolve(json({ payers: [{ id: 7, display_name: "Oak Management", ap_email: "ap@oak.example" }] }));
     throw new Error(`Unhandled fetch in test: ${url}`);
   });
   vi.stubGlobal("fetch", fetcher);
@@ -93,47 +95,131 @@ async function submit() {
 }
 
 describe("card choice in the booking window", () => {
-  it("inPerson absent: today's checkbox and its copy, no radio group", async () => {
+  it("inPerson absent: today's checkbox and its copy, no choice group", async () => {
     installFetch({ availability: { enabled: true } });
     await mountWithService(handlers());
-    expect(await screen.findByLabelText("Text card-on-file link (Auto Pay setup)")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Text card link")).toBeInTheDocument();
     expect(screen.queryByText("Card for Auto Pay")).toBeNull();
-    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    expect(screen.queryByRole("switch", { name: "Show the code" })).toBeNull();
   });
 
   it("lane dark: no card control at all", async () => {
     const fetcher = installFetch({ availability: { enabled: false } });
     await mountWithService(handlers());
-    await waitFor(() => expect(fetcher.mock.calls.some(([u]) => String(u).endsWith("/card-request-availability"))).toBe(true));
-    expect(screen.queryByText("Text card-on-file link (Auto Pay setup)")).toBeNull();
-    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    await waitFor(() => expect(fetcher.mock.calls.some(([u]) => String(u).includes("/card-request-availability"))).toBe(true));
+    expect(screen.queryByText("Text card link")).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Show the code" })).toBeNull();
   });
 
-  it("inPerson true: radio group, default No card ask, three labelled choices", async () => {
+  it("inPerson true: two switches, both off until staff pick one, and never both on", async () => {
     installFetch({ availability: { enabled: true, inPerson: true } });
     await mountWithService(handlers());
     expect(await screen.findByText("Card for Auto Pay")).toBeInTheDocument();
-    const radios = screen.getAllByRole("radio", { name: /Customer saves it here, now|Text them the link|No card ask/ });
-    expect(radios).toHaveLength(3);
-    expect(screen.getByRole("radio", { name: /No card ask/ })).toBeChecked();
-    expect(screen.getByText("At the table, by QR code. Nothing charged today.")).toBeInTheDocument();
-    expect(screen.getByText("Texts a secure link to save a card.")).toBeInTheDocument();
-    expect(screen.queryByText("Text card-on-file link (Auto Pay setup)")).toBeNull();
+    const text = () => screen.getByRole("switch", { name: "Text the link" });
+    const code = () => screen.getByRole("switch", { name: "Show the code" });
+    expect(text()).not.toBeChecked();
+    expect(code()).not.toBeChecked();
+    fireEvent.click(text());
+    expect(text()).toBeChecked();
+    fireEvent.click(code());
+    expect(code()).toBeChecked();
+    expect(text()).not.toBeChecked();
+    fireEvent.click(code());
+    expect(code()).not.toBeChecked();
+    expect(text()).not.toBeChecked();
+    expect(screen.queryByText("Text card link")).toBeNull();
   });
 
-  it("Text them the link rides sendCardOnFileLink; No card ask does not", async () => {
+  it("a new customer with no card: Text the link is on, one of the two always stays on, and the booking carries the link", async () => {
+    const fetcher = installFetch({ availability: (url) => ({ enabled: true, inPerson: true, ...(url.includes("customerId=customer-a") ? { cardRequired: true } : {}) }) });
+    await mountWithService(handlers());
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Text the link" })).toBeChecked());
+    fireEvent.click(screen.getByRole("switch", { name: "Text the link" }));
+    expect(screen.getByRole("switch", { name: "Show the code" })).toBeChecked();
+    fireEvent.click(screen.getByRole("switch", { name: "Show the code" }));
+    expect(screen.getByRole("switch", { name: "Text the link" })).toBeChecked();
+    await submit();
+    await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
+    expect(JSON.parse(schedulePosts(fetcher)[0][1].body).sendCardOnFileLink).toBe(true);
+  });
+
+  it("someone else pays: no card ask even for a new customer, and the booking carries the payer", async () => {
+    const fetcher = installFetch({ availability: { enabled: true, inPerson: true, cardRequired: true } });
+    await mountWithService(handlers());
+    expect(await screen.findByText("Card for Auto Pay")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Bill to"), { target: { value: "new" } });
+    expect(screen.queryByText("Card for Auto Pay")).toBeNull();
+    expect(screen.getByRole("button", { name: "Schedule appointment" })).toBeDisabled();
+    await screen.findByRole("option", { name: "Oak Management" });
+    fireEvent.change(screen.getByLabelText("Bill to"), { target: { value: "7" } });
+    await submit();
+    await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
+    const body = JSON.parse(schedulePosts(fetcher)[0][1].body);
+    expect(body).toMatchObject({ payerId: 7, sendConfirmationSms: true });
+    expect(body).not.toHaveProperty("sendCardOnFileLink");
+  });
+
+  it("Save waits for the answer about this customer, then the booking carries the link", async () => {
+    let answer;
+    const fetcher = installFetch({ availability: () => new Promise((resolve) => { answer = resolve; }) });
+    await mountWithService(handlers());
+    const button = screen.getByRole("button", { name: "Schedule appointment" });
+    await waitFor(() => expect(answer).toBeTypeOf("function"));
+    await new Promise((resolve) => { setTimeout(resolve, 600); });
+    expect(button).toBeDisabled();
+    answer({ enabled: true, cardRequired: true });
+    await submit();
+    await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
+    expect(JSON.parse(schedulePosts(fetcher)[0][1].body).sendCardOnFileLink).toBe(true);
+  });
+
+  it("a read that fails locks no card ask, and the booking goes once the office says who pays", async () => {
+    const fetcher = installFetch({ availability: () => Promise.reject(new Error("down")) });
+    await mountWithService(handlers());
+    await waitFor(() => expect(screen.getByLabelText("Bill to")).toHaveValue(""));
+    fireEvent.change(screen.getByLabelText("Bill to"), { target: { value: "customer" } });
+    await submit();
+    await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
+    const body = JSON.parse(schedulePosts(fetcher)[0][1].body);
+    expect(body).not.toHaveProperty("sendCardOnFileLink");
+    expect(body.selfPayOverride).toBe(true);
+  });
+
+  it("a new customer who saves it by the code is not also texted the link", async () => {
+    const fetcher = installFetch({ availability: { enabled: true, inPerson: true, cardRequired: true }, inPersonResult: { requested: true, action: "link_created", secureUrl: "https://portal.test/secure/tok" } });
+    await mountWithService(handlers());
+    fireEvent.click(await screen.findByRole("switch", { name: "Show the code" }));
+    await submit();
+    await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
+    const body = JSON.parse(schedulePosts(fetcher)[0][1].body);
+    expect(body.collectCardInPerson).toBe(true);
+    expect(body).not.toHaveProperty("sendCardOnFileLink");
+  });
+
+  it("a new customer without the in-person step: the box is ticked and cannot be unticked", async () => {
+    const fetcher = installFetch({ availability: { enabled: true, cardRequired: true } });
+    await mountWithService(handlers());
+    const box = await screen.findByLabelText("Text card link");
+    await waitFor(() => expect(box).toBeChecked());
+    expect(box).toBeDisabled();
+    await submit();
+    await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
+    expect(JSON.parse(schedulePosts(fetcher)[0][1].body).sendCardOnFileLink).toBe(true);
+  });
+
+  it("Text the link rides sendCardOnFileLink; Don't ask does not", async () => {
     const fetcher = installFetch({ availability: { enabled: true, inPerson: true } });
     const h = handlers();
     await mountWithService(h);
-    fireEvent.click(await screen.findByRole("radio", { name: /Text them the link/ }));
-    expect(screen.getByRole("radio", { name: /Text them the link/ })).toBeChecked();
+    fireEvent.click(await screen.findByRole("switch", { name: /Text the link/ }));
+    expect(screen.getByRole("switch", { name: /Text the link/ })).toBeChecked();
     await submit();
     await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
     expect(JSON.parse(schedulePosts(fetcher)[0][1].body).sendCardOnFileLink).toBe(true);
     expect(fetcher.mock.calls.some(([u]) => String(u).endsWith("/card-request/in-person"))).toBe(false);
   });
 
-  it("default (No card ask) sends no card link and shows no sheet", async () => {
+  it("default (Don't ask) sends no card link and shows no sheet", async () => {
     const fetcher = installFetch({ availability: { enabled: true, inPerson: true } });
     const h = handlers();
     await mountWithService(h);
@@ -142,26 +228,22 @@ describe("card choice in the booking window", () => {
     await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
     expect(JSON.parse(schedulePosts(fetcher)[0][1].body)).not.toHaveProperty("sendCardOnFileLink");
     expect(fetcher.mock.calls.some(([u]) => String(u).endsWith("/card-request/in-person"))).toBe(false);
-    expect(screen.queryByRole("heading", { name: "Booked" })).toBeNull();
+    expect(screen.queryByText("Scan to save a card")).toBeNull();
   });
 
-  it("Customer saves it here, now: no link in the booking, then the Booked sheet stays open and the callers hear a background save", async () => {
+  it("Show the code: no link in the booking, then the code screen stays open and the callers hear a background save", async () => {
     const fetcher = installFetch({
       availability: { enabled: true, inPerson: true },
-      inPersonResult: { requested: true, action: "link_created", reason: "created", secureUrl: "https://portal.example.test/secure/tok123" },
+      inPersonResult: { requested: true, action: "link_created", reason: "created", canText: true, requestId: "req-1", secureUrl: "https://portal.example.test/secure/tok123" },
     });
     const h = handlers();
     await mountWithService(h);
-    fireEvent.click(await screen.findByRole("radio", { name: /Customer saves it here, now/ }));
+    fireEvent.click(await screen.findByRole("switch", { name: /Show the code/ }));
     await submit();
     await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
     expect(JSON.parse(schedulePosts(fetcher)[0][1].body)).not.toHaveProperty("sendCardOnFileLink");
 
-    expect(await screen.findByRole("heading", { name: "Booked" })).toBeInTheDocument();
-    expect(screen.getByText("Quarterly Pest Control Service")).toBeInTheDocument();
-    expect(screen.getByText("Confirmation text going out")).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "Show a QR code" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Hand the phone/ })).toBeNull();
+    expect(await screen.findByText("Scan to save a card")).toBeInTheDocument();
     expect(fetcher).toHaveBeenCalledWith(expect.stringContaining("/admin/schedule/appt-1/card-request/in-person"), expect.objectContaining({ method: "POST" }));
 
     // Callers close on a non-background report: both reports say background, so they stay mounted.
@@ -170,19 +252,44 @@ describe("card choice in the booking window", () => {
     for (const [, outcome] of [...h.onCreated.mock.calls, ...h.onChange.mock.calls]) expect(outcome?.background).toBe(true);
     expect(h.onClose).not.toHaveBeenCalled();
 
-    // Not now closes through the caller's own onClose.
-    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    // The X closes through the caller's own onClose.
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(h.onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("partial save then retry: the sheet keeps the FIRST group's appointment id and lines", async () => {
+  it("picking a payer turns prepayment off and holds it off, so no booking is refused half saved", async () => {
+    const catalog = [{ id: "svc-q", service_key: "pest_control_quarterly", name: "Quarterly Pest Control Service", billing_type: "recurring", frequency: "quarterly", base_price: 100, default_duration_minutes: 45, category: "pest" }];
+    const fetcher = installFetch({ availability: { enabled: true }, catalog });
+    render(
+      <MemoryRouter>
+        <CreateAppointmentModal defaultCustomer={CUSTOMER} defaultDate={futureDate()} defaultWindowStart="09:00" {...handlers()} />
+      </MemoryRouter>,
+    );
+    fireEvent.change(screen.getByLabelText("Search services"), { target: { value: "Quarterly" } });
+    fireEvent.click(await screen.findByRole("button", { name: /Quarterly Pest Control Service/ }));
+    fireEvent.change(await screen.findByPlaceholderText("Ongoing"), { target: { value: "2" } });
+    const prepay = () => screen.getByRole("switch", { name: /Collect prepayment/ });
+    fireEvent.click(prepay());
+    expect(prepay()).toBeChecked();
+    await screen.findByRole("option", { name: "Oak Management" });
+    fireEvent.change(screen.getByLabelText("Bill to"), { target: { value: "7" } });
+    expect(prepay()).not.toBeChecked();
+    expect(prepay()).toBeDisabled();
+    await submit();
+    await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
+    const body = JSON.parse(schedulePosts(fetcher)[0][1].body);
+    expect(body.payerId).toBe(7);
+    expect(body).not.toHaveProperty("prepaid");
+  });
+
+  it("partial save then retry: the screen is for the FIRST group's visit", async () => {
     const catalog = [
       { id: "svc-q", service_key: "pest_control_quarterly", name: "Quarterly Pest Control Service", billing_type: "recurring", frequency: "quarterly", base_price: 100, default_duration_minutes: 30 },
       { id: "svc-m", service_key: "mosquito_seasonal", name: "Seasonal Mosquito Control Service", billing_type: "recurring", frequency: "seasonal_feb_oct", visits_per_year: 9, base_price: 80, default_duration_minutes: 30 },
     ];
     const fetcher = installFetch({
       availability: { enabled: true, inPerson: true },
-      inPersonResult: { requested: true, action: "link_created", reason: "created", secureUrl: "https://portal.example.test/secure/tok123" },
+      inPersonResult: { requested: true, action: "link_created", reason: "created", canText: true, requestId: "req-1", secureUrl: "https://portal.example.test/secure/tok123" },
       catalog,
       postReplies: [{ id: "appt-g1" }, { error: "Group two failed" }, { id: "appt-g2" }],
     });
@@ -198,20 +305,19 @@ describe("card choice in the booking window", () => {
     fireEvent.click(screen.getByRole("button", { name: '+ Service' }));
     fireEvent.change(screen.getByLabelText("Search to add service"), { target: { value: "Mosquito" } });
     fireEvent.click(await screen.findByRole("button", { name: /Seasonal Mosquito Control Service/ }));
-    fireEvent.click(await screen.findByRole("radio", { name: /Customer saves it here, now/ }));
+    fireEvent.click(await screen.findByRole("switch", { name: /Show the code/ }));
 
     await submit();
     await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(2));
-    expect(screen.queryByRole("heading", { name: "Booked" })).toBeNull();
+    expect(screen.queryByText("Scan to save a card")).toBeNull();
+    expect(screen.getByLabelText("Bill to")).toBeDisabled(); // half is booked: the rest bills the same
 
     await submit();
-    expect(await screen.findByRole("heading", { name: "Booked" })).toBeInTheDocument();
+    expect(await screen.findByText("Scan to save a card")).toBeInTheDocument();
     expect(schedulePosts(fetcher)).toHaveLength(3);
-    // Group 1's visit and group 1's service, never the retry's group 2.
+    // Group 1's visit, never the retry's group 2.
     expect(fetcher).toHaveBeenCalledWith(expect.stringContaining("/admin/schedule/appt-g1/card-request/in-person"), expect.objectContaining({ method: "POST" }));
     expect(fetcher.mock.calls.some(([u]) => String(u).includes("appt-g2/card-request"))).toBe(false);
-    expect(screen.getByText("Quarterly Pest Control Service")).toBeInTheDocument();
-    expect(screen.queryByText(/Mosquito/)).toBeNull();
     expect(h.onChange).toHaveBeenCalledWith({ id: "appt-g1", scheduledDate: expect.any(String) }, { background: true });
   });
 });

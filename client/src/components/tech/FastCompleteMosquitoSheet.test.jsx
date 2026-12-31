@@ -10,6 +10,7 @@ vi.mock('../../lib/service-photo-recovery', async (original) => ({
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { amountIn, dropProduct, productLine, tapGallons, tapProduct } from './productLinesTestKit';
 import FastCompleteMosquitoSheet from './FastCompleteMosquitoSheet';
+import { ProductWarningsProvider } from '../ProductWarnings';
 import { forgetProductPhotos } from '../../lib/productPhotos';
 import activityIndicators from '../../../../server/services/service-report/activity-indicators.js';
 import closeouts from '../../../../shared/specialty-service-closeouts.js';
@@ -28,25 +29,26 @@ const PRODUCTS = [
   { id: 'dunk', name: 'Summit Mosquito Dunk Tablets', category: 'mosquito' },
 ];
 
-async function open(context = {}) {
+async function open(context = {}, warnings = true, capture = {}) {
   const calls = [];
   const request = vi.fn(async (path, options) => {
     calls.push({ path, options });
     if (path.endsWith('/mosquito/fast-context')) return { enabled: true, eligible: true, reason: null, service: VISIT, wrapUp: false, products: PRODUCTS, typed: false, yardSqft: 6500, ...context };
     if (path.endsWith('/complete')) return { success: true };
+    if (path.includes('/visit-captures/')) return capture;
     return {};
   });
-  render(<FastCompleteMosquitoSheet service={SERVICE} request={request} operatorId="tech-1" onClose={vi.fn()} onCompleted={vi.fn()} onFullForm={vi.fn()} />);
+  render(<ProductWarningsProvider value={warnings}><FastCompleteMosquitoSheet service={SERVICE} request={request} operatorId="tech-1" onClose={vi.fn()} onCompleted={vi.fn()} onFullForm={vi.fn()} /></ProductWarningsProvider>);
   await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
   await waitFor(() => expect(screen.queryByText(/Checking for an unfinished/)).toBeNull());
   return { body: () => JSON.parse(calls.findLast((call) => call.path.endsWith('/complete')).options.body) };
 }
 const tap = (name) => fireEvent.click(screen.getByRole('button', { name }));
 const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
-const note = (value) => fireEvent.change(screen.getByPlaceholderText(/What you sprayed/), { target: { value } });
+const note = (value) => fireEvent.change(screen.getByPlaceholderText('What did you do?'), { target: { value } });
 const footer = () => document.querySelector('.tech-visit-complete');
 const page = () => document.querySelector('.tech-visit-form-area').textContent;
-const finish = async () => { expect(footer().disabled).toBe(false); fireEvent.click(footer()); await screen.findByText('Mosquito visit complete'); };
+const finish = async () => { expect(footer().disabled).toBe(false); fireEvent.click(footer()); await screen.findByText('Service complete'); };
 
 test('a plan visit asks nothing; amounts come from the yard and nothing read is shown', async () => {
   const { body } = await open();
@@ -81,6 +83,18 @@ test('a visit with no spray says why and completes with nothing applied', async 
   expect(screen.queryByRole('group', { name: 'Suspend Polyzone' })).toBeNull();
   await finish();
   expect(body().products).toEqual([]);
+});
+
+test('with product warnings off the reason for no spray is not said, and the visit completes the same', async () => {
+  const { body } = await open({ mix: 'none', mixNote: 'Bifenthrin went down here on Mar 4, so none before Apr 1.' }, false);
+  expect(page()).not.toMatch(/Bifenthrin/);
+  await finish();
+  expect(body().products).toEqual([]);
+});
+
+test('with product warnings off, past sprays that did not load are still said', async () => {
+  await open({ mix: 'none', mixUnread: true, mixNote: 'Past sprays didn’t load. Check what went down here last before you spray.' }, false);
+  expect(page()).toContain('Past sprays didn’t load.');
 });
 
 test('a one-time spray with a changed amount and a dunk sends a typed record the server accepts', async () => {
@@ -126,6 +140,9 @@ test('a plan visit whose note says nothing about water is one the server accepts
 
 test('one tap on the gallons fills the whole tank: 3.7 is the Invatech full', async () => {
   const { body } = await open();
+  // A full tank is the last button: 4 gallons does not fit.
+  const buttons = within(within(productLine('Suspend Polyzone')).getByRole('group', { name: 'Gallons sprayed' })).getAllByRole('button').map((button) => button.textContent.trim());
+  expect(buttons.slice(-3)).toEqual(['3', '3.7', 'Other']);
   tapGallons('Suspend Polyzone', '3.7');
   expect(productLine('Suspend Polyzone').textContent).toContain('3.7 gal · 4.07 fl oz');
   expect(productLine('Tekko Pro IGR').textContent).toContain('3.7 gal · 3.7 fl oz');
@@ -136,13 +153,18 @@ test('one tap on the gallons fills the whole tank: 3.7 is the Invatech full', as
   expect(body().products.map((row) => [row.totalAmount, row.rate, row.sprayedGallons, row.areaValue])).toEqual([[4.07, 1.1, 3.7, undefined], [3.7, 1, 3.7, undefined]]);
 });
 
-test('another size changes the planned tank, and an amount can be tapped and changed on its own', async () => {
+test('another size changes the planned tank, and an amount entered for one product works out the other and the gallons', async () => {
   const { body } = await open();
   type('Square feet to spray', '3000');
   expect(productLine('Suspend Polyzone').textContent).toContain('2 gal · 2.2 fl oz');
   fireEvent.change(amountIn(productLine('Tekko Pro IGR')), { target: { value: '1.5' } });
+  expect(productLine('Suspend Polyzone').textContent).toContain('1½ gal · 1.65 fl oz');
   await finish();
-  expect(body().products.map((row) => [row.totalAmount, row.areaValue])).toEqual([[2.2, 3000], [1.5, undefined]]);
+  // Nobody measured the gallons or the feet: neither is recorded as if they had been.
+  expect(body().products.map((row) => [row.totalAmount, row.areaValue, row.sprayedGallons, row.sprayEntry])).toEqual([
+    [1.65, undefined, undefined, { entered: 'amount', typed: [], gallons: 1.5 }],
+    [1.5, undefined, undefined, { entered: 'amount', typed: ['amount'], gallons: 1.5 }],
+  ]);
 });
 
 test('with no size the tech taps the gallons; a visit with no spray needs none', async () => {
@@ -211,4 +233,13 @@ describe('the tip and the blog post', () => {
     await finish();
     expect(body()).not.toHaveProperty('blogPostId');
   });
+});
+
+test('Video and Photos take the place of the empty named photos; without them the named photos stay', async () => {
+  await open({}, true, { enabled: true, video: false, pictures: {} });
+  await screen.findByRole('button', { name: 'Photos' });
+  expect(screen.queryByRole('button', { name: /^Add .* photo$/ })).toBeNull();
+  cleanup();
+  await open();
+  expect(screen.getAllByRole('button', { name: /^Add .* photo$/ })).toHaveLength(3);
 });

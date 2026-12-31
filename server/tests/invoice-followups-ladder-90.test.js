@@ -209,7 +209,7 @@ describe('runPending under the Day 90 ladder', () => {
     expect(joined[1].wheres).toEqual(expect.arrayContaining([['s.status', 'active']]));
     expect(seqUpdates).toHaveLength(0);
     expect(transaction).toHaveBeenCalledTimes(1);
-    expect(result).toEqual({ sent: 1, skipped: 0 });
+    expect(result).toEqual({ sent: 0, skipped: 1 });
   });
 
   // codex #5126 r2: turning the ladder off restores the legacy day.
@@ -237,7 +237,7 @@ describe('runPending under the Day 90 ladder', () => {
     const result = await runPending();
     expect(seqUpdates[0].patch.next_touch_at).toEqual(tenAmET('2026-08-05'));
     expect(transaction).toHaveBeenCalledTimes(1);
-    expect(result).toEqual({ sent: 1, skipped: 0 });
+    expect(result).toEqual({ sent: 0, skipped: 1 });
   });
 
   test('gate off: the ladder day stands when the legacy day already passed, and early legacy rows are left alone', async () => {
@@ -314,7 +314,7 @@ describe('runPending under the Day 90 ladder', () => {
     const result = await runPending();
     expect(seqUpdates[0].patch.next_touch_at).toEqual(tenAmET('2026-08-11'));
     expect(transaction).toHaveBeenCalledTimes(1);
-    expect(result).toEqual({ sent: 1, skipped: 0 });
+    expect(result).toEqual({ sent: 0, skipped: 1 });
   });
 
   test('a sequence that changed since the batch select is left alone', async () => {
@@ -334,6 +334,6 @@ describe('runPending under the Day 90 ladder', () => {
     const { transaction } = setupDb({ joinedReads: [[], [], [row]] });
     const result = await runPending();
     expect(transaction).toHaveBeenCalledTimes(1);
-    expect(result).toEqual({ sent: 1, skipped: 0 });
+    expect(result).toEqual({ sent: 0, skipped: 1 });
   });
 });

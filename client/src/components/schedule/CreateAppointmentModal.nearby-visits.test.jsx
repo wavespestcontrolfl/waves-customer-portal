@@ -70,7 +70,7 @@ function installFetch({
     if (url.endsWith('/admin/technicians')) return Promise.resolve(json({ technicians: TECHS }));
     if (url.endsWith('/admin/discounts')) return Promise.resolve(json([]));
     if (url.endsWith('/annual-prepay-availability')) return Promise.resolve(json({ enabled: false }));
-    if (url.endsWith('/card-request-availability')) return Promise.resolve(json({ enabled: false }));
+    if (url.includes('/card-request-availability')) return Promise.resolve(json({ enabled: false }));
     if (url.endsWith('/admin/dispatch/slot-check')) return Promise.resolve(json({ ok: true, results: [{ conflicts: [] }] }));
     if (url.includes('/admin/schedule/find-time')) return Promise.resolve(json({ gated: true }));
     throw new Error(`Unhandled fetch in test: ${url}`);
@@ -166,11 +166,11 @@ describe('CreateAppointmentModal 14-day nearby-visit heads-up', () => {
     });
 
     // Switch to the second property: the technician adopted for prop-home must clear back to auto.
-    fireEvent.click(screen.getByRole('radio', { name: 'Service address 200 Synthetic Ln' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Service address 200 Synthetic Ln' }));
 
     await waitFor(() => {
       expect(screen.queryByTestId('nearby-property-visits-notice')).toBeNull();
-      expect(screen.queryByLabelText(/^Technician$/i)).toBeNull();
+      expect(screen.getByLabelText(/^Technician$/i).value).toBe('');
     });
   });
 

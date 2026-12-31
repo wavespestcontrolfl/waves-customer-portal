@@ -21,17 +21,18 @@ const path = require('path');
 
 const ROOT = path.resolve(__dirname, '../..');
 const VoiceFast = require(path.join(ROOT, 'server/services/intelligence-bar/voice-fast'));
+const Cover = require(path.join(ROOT, 'server/services/intelligence-bar/voice-cover'));
 const World = require(path.join(ROOT, 'server/tests/fixtures/ib-voice/world'));
 const { score } = require(path.join(ROOT, 'server/tests/fixtures/ib-voice/score'));
 
 const AT_ONCE = 6;
 const screenText = (screen) => (screen.visitId ? 'one visit of one customer' : screen.customerId ? 'one customer' : '');
 
-function askModel(model, input, cwd) {
+function askModel(model, input, cwd, { SYSTEM, SCHEMA } = VoiceFast) {
   const env = { ...process.env };
   delete env.ANTHROPIC_API_KEY;
   const args = ['-p', '--model', model, '--effort', 'low', '--tools', '', '--strict-mcp-config', '--setting-sources', '',
-    '--system-prompt', VoiceFast.SYSTEM, '--json-schema', JSON.stringify(VoiceFast.SCHEMA), '--output-format', 'json', input];
+    '--system-prompt', SYSTEM, '--json-schema', JSON.stringify(SCHEMA), '--output-format', 'json', input];
   return new Promise((resolve) => {
     const child = execFile('claude', args, { env, cwd, timeout: 90_000, maxBuffer: 1e7 }, (err, stdout) => {
       try { resolve(JSON.parse(stdout).structured_output || null); } catch { resolve(null); }
@@ -40,7 +41,7 @@ function askModel(model, input, cwd) {
   });
 }
 
-const wantOf = ([, , want, input]) => (input ? { tool: want, input } : { kind: want });
+const wantOf = ([, , want, input]) => (want === 'answer' ? { kind: want, says: input } : input ? { tool: want, input } : { kind: want });
 
 // The Claude CLI searches the folder it starts in, so it starts in an empty one, never the Mac's whole temp folder.
 async function main(argv) {
@@ -61,16 +62,18 @@ async function run(argv, cwd) {
       const [words, open] = cases[i];
       const screen = World.screenOf(open);
       const fields = await askModel(model, VoiceFast.modelInput(words, { screen: screenText(screen), now: World.NOW }), cwd);
-      const result = fields ? await VoiceFast.ground(fields, { words, screen, now: World.NOW, find: World.find }) : { kind: 'full_bar', reason: 'no_answer' };
-      rows[i] = { case: cases[i], fields, result, verdict: score(result, wantOf(cases[i])) };
+      let checked; // the second look, only for a card in doubt
+      const covers = async (said, card) => { checked = (await askModel(model, Cover.input(said, card, World.NOW), cwd, Cover))?.covers === true; return checked; };
+      const result = fields ? await VoiceFast.ground(fields, { words, screen, now: World.NOW, find: World.find, technicianId: World.TECHNICIAN, covers }) : { kind: 'full_bar', reason: 'no_answer' };
+      rows[i] = { case: cases[i], fields, checked, result, verdict: score(result, wantOf(cases[i])) };
     }
   }));
   for (const row of rows.filter((r) => r.verdict !== 'right')) {
     console.log(`${row.verdict.toUpperCase()}  "${row.case[0]}" [${row.case[1]}]\n   want ${JSON.stringify(row.case.slice(2))}\n   got  ${JSON.stringify(row.result.toolUse || row.result)}`);
   }
   const count = (verdict) => rows.filter((r) => r.verdict === verdict).length;
-  console.log(`${model}: right ${count('right')} of ${rows.length}, wrong cards ${count('wrong')}, missed ${count('missed')}, no answer ${rows.filter((r) => !r.fields).length}`);
-  if (argv.includes('--save')) fs.writeFileSync(value('--save'), `[\n${rows.map((r) => JSON.stringify({ case: r.case, fields: r.fields })).join(',\n')}\n]\n`);
+  console.log(`${model}: right ${count('right')} of ${rows.length}, wrong cards ${count('wrong')}, missed ${count('missed')}, no answer ${rows.filter((r) => !r.fields).length}, second looks ${rows.filter((r) => r.checked !== undefined).length}`);
+  if (argv.includes('--save')) fs.writeFileSync(value('--save'), `[\n${rows.map((r) => JSON.stringify({ case: r.case, fields: r.fields, checked: r.checked })).join(',\n')}\n]\n`);
 }
 
 if (require.main === module) main(process.argv.slice(2)).then(() => process.exit(0), (err) => { console.error(err); process.exit(1); });

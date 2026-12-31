@@ -63,7 +63,7 @@ describe('Solutions product page (trimmed real page)', () => {
   test('size-explicit Magento config yields the 10 oz price, not the single-dose packet', () => {
     const snap = snapshotOf(read('solutions-celsius.html'), solutions.config);
     expect(snap.variants.map((v) => v.size).sort()).toEqual(['0.226 Ounce', '10 Ounce']);
-    const offer = offerFromSnapshot(snap, { targetOz: 10 });
+    const offer = offerFromSnapshot(snap, { target: { per: 'oz', amount: 10 } });
     expect(offer).toMatchObject({ price: 126.35, quantity: '10 Ounce', fromVariant: true });
   });
 });

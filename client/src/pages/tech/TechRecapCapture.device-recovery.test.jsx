@@ -24,7 +24,7 @@ async function captureClip(name = 'perimeter.jpg') {
   await waitFor(() => expect(screen.getByRole('button', { name: '+ Capture recap clip' })).toBeEnabled());
   const input = document.querySelector('input[type="file"]');
   fireEvent.change(input, { target: { files: [new File(['fixture'], name, { type: 'image/jpeg' })] } });
-  fireEvent.click(screen.getByRole('button', { name: 'Spray — perimeter' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Spray: perimeter' }));
 }
 
 beforeEach(() => {
@@ -58,7 +58,7 @@ it('brings a clip that failed with no signal back after the app is reopened, and
 
   online = true;
   render(<TechRecapCapture service={SERVICE} request={request} staffId={staffId} />);
-  expect(await screen.findByRole('alert')).toHaveTextContent('dead-zone.jpg · Spray — perimeter');
+  expect(await screen.findByRole('alert')).toHaveTextContent('dead-zone.jpg · Spray: perimeter');
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
   await waitFor(() => expect(request.mock.calls.some(([path]) => path.endsWith('/media-one/confirm'))).toBe(true));
@@ -79,7 +79,7 @@ it('keeps a clip whose upload was still running when the app closed', async () =
 
   render(<TechRecapCapture service={SERVICE} request={request} staffId={staffId} />);
   expect(await screen.findByRole('alert')).toHaveTextContent('didn’t finish uploading');
-  expect(screen.getByRole('alert')).toHaveTextContent('mid-upload.jpg · Spray — perimeter');
+  expect(screen.getByRole('alert')).toHaveTextContent('mid-upload.jpg · Spray: perimeter');
 });
 
 it('removes a restored clip from the device when the tech discards it', async () => {

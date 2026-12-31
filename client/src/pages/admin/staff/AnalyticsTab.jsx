@@ -1,10 +1,13 @@
 // admin-ui-standard: v1
-import { useState, useEffect, useCallback, useRef } from "react";
-import { Badge, Button, Card, CardHeader, CardTitle, Field, Input, Table, TBody, TD, TH, THead, TR, UiSurface, cn } from "../../../components/ui";
+import { useState } from "react";
+import { Badge, Card, CardHeader, CardTitle, Field, Input, Table, TBody, TD, TH, THead, TR, UiSurface, cn } from "../../../components/ui";
 import useIsMobile from "../../../hooks/useIsMobile";
 import { etDateString, formatETDateOnly } from "../../../lib/timezone";
+import { utilizationWords } from "../../../lib/teamHeadlines";
 import { addStaffCalendarDays as addDays } from "../../../lib/staffTimeDate";
-import { adminFetch, dayWords, errMessage, fmt, resolveLaborRate, ymdOnly } from "./staffShared";
+import useKeptRead from "../../../hooks/useKeptRead";
+import { HoldUntilFresh, PhoneListLoading } from "../../../hooks/usePhoneListReturn";
+import { ANY_WIDTH, KeptReadFailed, adminFetch, dayWords, errMessage, fmt, resolveLaborRate, ymdOnly } from "./staffShared";
 
 const formatRateLabel = (rate) => (Number.isInteger(rate) ? `$${rate}` : `$${rate.toFixed(2)}`);
 const hrs = (min) => (parseFloat(min || 0) / 60).toFixed(1);
@@ -34,11 +37,11 @@ function NumCell({ label, tone, children }) {
 }
 
 // One card per read-out. A phone shows each row as a record under its first column; a wide screen shows a table.
-function Section({ title, note, empty, children }) {
+function Section({ title, say, note, empty, children }) {
   return (
     <Card role="region" aria-label={title} className="min-w-0 overflow-hidden">
       <CardHeader className="grid gap-1">
-        <CardTitle className="m-0">{title}</CardTitle>
+        <CardTitle className="m-0">{say || title}</CardTitle>
         {note && <p className="m-0 text-ui-caption text-ink-secondary">{note}</p>}
       </CardHeader>
       {empty ? <p className="m-0 px-4 py-3 text-ui-body text-ink-secondary">{empty}</p> : children}
@@ -271,7 +274,7 @@ function UtilizationChart({ weeks }) {
 function UtilizationSection({ trend }) {
   const weeks = utilizationWeeks(trend);
   return (
-    <Section title="Utilization, last 12 weeks" empty={weeks.length ? null : "No trend data yet."}>
+    <Section title="Utilization, last 12 weeks" say={weeks.length > 0 && utilizationWords(weeks.at(-1).util)} note={weeks.length > 0 && "Utilization, last 12 weeks"} empty={weeks.length ? null : "No trend data yet."}>
       <div className="px-4 py-3"><UtilizationChart weeks={weeks} /></div>
     </Section>
   );
@@ -310,46 +313,19 @@ function OvertimeTable({ trend }) {
   );
 }
 
+const readAnalytics = ({ start, end }) => Promise.all([
+  adminFetch(`/admin/timetracking/analytics?startDate=${start}&endDate=${end}`),
+  adminFetch(`/admin/timetracking/analytics/comparison?startDate=${start}&endDate=${end}`),
+]).then(([data, comparison]) => ({ data, comparison }));
+
 export function AnalyticsTab() {
-  const [data, setData] = useState(null);
-  const [comparison, setComparison] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
-  const reqSeqRef = useRef(0);
   const [range, setRange] = useState({
     start: addDays(etDateString(), -30),
     end: etDateString(),
   });
 
-  const load = useCallback(() => {
-    const seq = ++reqSeqRef.current;
-    setLoading(true);
-    setLoadError("");
-    Promise.all([
-      adminFetch(
-        `/admin/timetracking/analytics?startDate=${range.start}&endDate=${range.end}`,
-      ),
-      adminFetch(
-        `/admin/timetracking/analytics/comparison?startDate=${range.start}&endDate=${range.end}`,
-      ),
-    ])
-      .then(([ana, cmp]) => {
-        if (seq !== reqSeqRef.current) return;
-        setData(ana);
-        setComparison(cmp);
-      })
-      .catch((e) => {
-        if (seq !== reqSeqRef.current) return;
-        setLoadError(errMessage(e, "Failed to load analytics"));
-      })
-      .finally(() => {
-        if (seq === reqSeqRef.current) setLoading(false);
-      });
-  }, [range]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  const read = useKeptRead(`staff:analytics:${range.start}:${range.end}`, () => readAnalytics(range), ANY_WIDTH);
+  const { data, comparison } = read.value || {};
 
   // The dates stay on screen while a new range loads, so a date picker is never pulled away mid-change.
   const loadAhead = data?.loadAhead || {};
@@ -359,15 +335,12 @@ export function AnalyticsTab() {
         <Field label="Start"><Input type="date" value={range.start} onChange={(e) => setRange((r) => ({ ...r, start: e.target.value }))} /></Field>
         <Field label="End"><Input type="date" value={range.end} onChange={(e) => setRange((r) => ({ ...r, end: e.target.value }))} /></Field>
       </div>
-      {loadError && (
-        <p role="alert" className="m-0 flex flex-wrap items-center gap-3 text-alert-fg">
-          {data ? `Could not refresh analytics: ${loadError}` : loadError}
-          <Button variant="ghost" onClick={load}>Retry</Button>
-        </p>
-      )}
-      {loading && <p role="status" className="m-0 text-ui-body text-ink-secondary">Loading…</p>}
-      {!loading && data && (
-        <>
+      <KeptReadFailed read={read}>
+        {data ? `Could not refresh analytics: ${errMessage(read.error, "Failed to load analytics")}` : errMessage(read.error, "Failed to load analytics")}
+      </KeptReadFailed>
+      {!read.answered && <PhoneListLoading>Loading analytics…</PhoneListLoading>}
+      {data && (
+        <HoldUntilFresh held={!read.known}><div className="grid gap-4">
           <ServiceTypeTable stats={data.serviceTypeStats || []} />
           <ComparisonTable rows={comparison} />
           <EfficiencyTable rows={data.efficiencyByTech || []} />
@@ -376,7 +349,7 @@ export function AnalyticsTab() {
           <RpmhTable rows={data.rpmhByTech || []} rate={resolveLaborRate(data.defaultLaborRate)} />
           <UtilizationSection trend={data.overtimeTrend || []} />
           <OvertimeTable trend={data.overtimeTrend || []} />
-        </>
+        </div></HoldUntilFresh>
       )}
     </UiSurface>
   );

@@ -176,6 +176,7 @@ const MIN_DAY_COVERAGE = 20;
 // scope (AsyncLocalStorage, not a module flag) so a replay running
 // concurrently with live traffic cannot mislabel the live calls.
 const agentContext = require('./agent-control/context');
+const { billedKey, trackBilledKey } = require('./llm/billed-key');
 
 /**
  * Run `fn` with every LLM dispatch inside it recorded under the replay
@@ -405,30 +406,27 @@ function extractGeminiUsage(data, out) {
   }
 }
 
+// Providers whose token counts sit in the reply's `usage`. Any other one counts nothing.
+const USAGE_PROVIDERS = new Set(['anthropic', 'openai', 'perplexity', 'typesafe', 'cloudflare']);
+
 function extractUsage(provider, data) {
   const out = { input_tokens: null, cached_input_tokens: null, cache_write_tokens: null, output_tokens: null, reasoning_tokens: null };
   try {
+    if (provider === 'gemini') {
+      extractGeminiUsage(data, out);
+      return out;
+    }
+    const u = USAGE_PROVIDERS.has(provider) ? data?.usage : null;
+    if (!u || typeof u !== 'object') return out;
+    // Chat completions and embeddings say prompt / completion; every other reply says input / output.
+    out.input_tokens = toCount(u.input_tokens ?? u.prompt_tokens);
+    out.output_tokens = toCount(u.output_tokens ?? u.completion_tokens);
     if (provider === 'anthropic') {
-      const u = data?.usage;
-      if (!u || typeof u !== 'object') return out;
-      out.input_tokens = toCount(u.input_tokens);
       out.cached_input_tokens = toCount(u.cache_read_input_tokens);
       out.cache_write_tokens = toCount(anthropicCacheWrites(u));
-      out.output_tokens = toCount(u.output_tokens);
-    } else if (provider === 'openai') {
-      const u = data?.usage;
-      if (!u || typeof u !== 'object') return out;
-      out.input_tokens = toCount(u.input_tokens);
-      out.cached_input_tokens = toCount(u.input_tokens_details?.cached_tokens);
-      out.output_tokens = toCount(u.output_tokens);
+    } else {
+      out.cached_input_tokens = toCount((u.input_tokens_details ?? u.prompt_tokens_details)?.cached_tokens);
       out.reasoning_tokens = toCount(u.output_tokens_details?.reasoning_tokens);
-    } else if (provider === 'gemini') {
-      extractGeminiUsage(data, out);
-    } else if (provider === 'typesafe' || provider === 'cloudflare') {
-      const u = data?.usage;
-      if (!u || typeof u !== 'object') return out;
-      out.input_tokens = toCount(u.input_tokens);
-      out.output_tokens = toCount(u.output_tokens);
     }
   } catch { /* unexpected shape — counts stay null */ }
   return out;
@@ -450,7 +448,7 @@ async function writtenId(query) {
 // always carries one — `errorCode`, else `error`); `tokens` is an
 // extractUsage shape.
 const clip = (v, n) => (v === null || v === undefined || v === '' ? null : String(v).slice(0, n));
-function ledgerRow({ ctx, rowKind, laneId, policyLabel, provider, requestedModel, servedModel, ok, errorCode, tokens, latencyMs, promptVersion, providerRef }) {
+function ledgerRow({ ctx, rowKind, laneId, policyLabel, provider, requestedModel, servedModel, ok, errorCode, tokens, latencyMs, promptVersion, providerRef, billedKey: key }) {
   const code = ok ? null : (errorCode || 'error');
   return {
     ...contextColumns(ctx),
@@ -471,6 +469,7 @@ function ledgerRow({ ctx, rowKind, laneId, policyLabel, provider, requestedModel
     error_class: code && classifyFailure(code),
     prompt_version: clip(promptVersion, 60),
     provider_ref: clip(providerRef, 120),
+    billed_key: key,
   };
 }
 
@@ -517,6 +516,7 @@ async function recordCall({
       latencyMs,
       promptVersion: promptVersion || ctx.promptVersion,
       providerRef,
+      billedKey: billedKey(provider),
     }));
   } catch (err) {
     logger.debug(`[llm-dispatch-metrics] recordCall skipped: ${err.message}`);
@@ -878,6 +878,7 @@ async function recordSessionUsage({ laneId, sessionId, agentId = null, model = n
         ...ledgerRow({
           ctx,
           rowKind: 'session',
+          billedKey: 'main', // managed agents never run on a credit key
           laneId: lane,
           policyLabel: lane || `anthropic/${model || 'session'}`,
           provider: 'anthropic',
@@ -1481,7 +1482,7 @@ module.exports = {
   recordHeartbeat,
   recordCall,
   failCall,
-  ledgerCall,
+  ledgerCall: (...args) => trackBilledKey(() => ledgerCall(...args)),
   recordStreamedMessage,
   ledgerCallRejected,
   recordSessionUsage,

@@ -102,8 +102,13 @@ describe('intent schema', () => {
 
   test('live bee relocation is not an autonomous removal option', () => {
     const intent = baseIntent();
-    intent.services = { stinging: { species: 'HONEY_BEE', tier: 2, removal: 'RELOCATE' } };
+    intent.services = { stinging: { species: 'PAPER_WASP', tier: 2, removal: 'RELOCATE' } };
     expect(validateIntent(intent).valid).toBe(false);
+  });
+
+  test('honey bees are no longer drafted; the other stinging insects are', () => {
+    const badSpecies = (species) => validateIntent({ ...baseIntent(), services: { stinging: { species, tier: 2, removal: 'SMALL' } } }).errors?.some((e) => /species|stinging/i.test(JSON.stringify(e))) || false;
+    expect([badSpecies('HONEY_BEE'), badSpecies('PAPER_WASP')]).toEqual([true, false]);
   });
 
   test('a skip with empty evidence is still valid', () => {
@@ -1029,7 +1034,7 @@ describe('review fixes', () => {
     expect(validateIntent(badTrack).valid).toBe(false);
   });
 
-  test('a germanRoach intent prices the two-visit cleanout, not generic one-time pest', () => {
+  test('a germanRoach intent prices the two-visit Cockroach Treatment, not generic one-time pest', () => {
     const { generateEstimate } = require('../services/pricing-engine');
     const { SPECIALTY } = require('../services/pricing-engine/constants');
     const intent = {
@@ -1048,9 +1053,9 @@ describe('review fixes', () => {
       context: {},
     });
     const result = generateEstimate(input);
-    const line = (result.lineItems || []).find((l) => l.service === 'german_roach');
+    const line = (result.lineItems || []).find((l) => l.service === 'pest_initial_roach');
     expect(line).toBeTruthy();
-    expect(line.visits).toBe(SPECIALTY.germanRoach.visits);
+    expect(line.treatments).toBe(SPECIALTY.germanRoach.visits);
     expect(line.price).toBe(SPECIALTY.germanRoach.price);
     // No generic one-time pest line rides along uninvited.
     expect((result.lineItems || []).some((l) => l.service === 'one_time_pest')).toBe(false);
@@ -1445,7 +1450,7 @@ describe('Tree & Shrub palm count from the lookup (owner ruling 2026-10-05)', ()
     const zero = realLookup([{ provider: 'claude', analysis: { confidenceScore: 90, estimatedPalmCount: 0 } }]);
     expect(zero.palmCountConfidence).toBe(90);
     const input = build({ treeShrub: { tier: 'standard' } }, zero);
-    expect(input.services.treeShrub).toEqual({ tier: 'standard' });
+    expect(input.services.treeShrub).toEqual({ tier: 'standard', offerFourAndSix: true });
   });
 
   test('real zeros that are NOT trusted still flag: low confidence, a conflicting read, and no AI at all', () => {

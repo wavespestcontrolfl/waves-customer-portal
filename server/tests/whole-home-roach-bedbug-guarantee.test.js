@@ -52,7 +52,11 @@ const GUARANTEE_SERVICES = {
   rodentGuarantee: { eligibility: { trappingCompleted: true, exclusionCompleted: true, noActivityAfterFinalTrapCheck: true } },
 };
 
-const home = (homeSqFt, stories, extra = {}) => ({ homeSqFt, stories, lotSqFt: 9000, ...extra });
+// A new cockroach treatment is $350 whatever the size (cockroach-flat-price.test.js). `cockroachReplay: { sized: true }` is a quote sold by size
+// that kept no price, the only one the size scale still prices.
+// The bed bug numbers here are those of quotes made before 2026-12-28 (bed-bug-prices-20261228.test.js has the new ones).
+const OLD_BED_BUG = { legacyBedBugPrices1228: true };
+const home = (homeSqFt, stories, extra = {}) => ({ homeSqFt, stories, lotSqFt: 9000, cockroachReplay: { sized: true }, ...OLD_BED_BUG, ...extra });
 const lineOf = (estimate, service) => estimate.lineItems.find((line) => line.service === service);
 const bedBugServices = (rooms) => ({ bedBug: { ...BED_BUG_SERVICES.bedBug, rooms } });
 // Every price below marked "main" was computed by running the same inputs through origin/main's engine (00bbc3972b) before this
@@ -61,7 +65,7 @@ const roach = (homeSqFt, stories, extra) => lineOf(generateEstimate({ ...home(ho
 const bedBug = (homeSqFt, stories, extra) => lineOf(generateEstimate({ ...home(homeSqFt, stories, extra), services: BED_BUG_SERVICES }), 'bed_bug');
 const guarantee = (homeSqFt, stories, extra, services = GUARANTEE_SERVICES) => lineOf(generateEstimate({ ...home(homeSqFt, stories, extra), services }), 'rodent_guarantee');
 
-describe('cockroach treatment prices on the ground-floor footprint (owner 2026-11-27), as before #8666', () => {
+describe('a cockroach treatment sold by size prices on the ground-floor footprint (owner 2026-11-27)', () => {
   const STAMPS = [{}, { legacyWholeHomeSizing: false }, { legacyWholeHomeSizing: true }];
   const planRoach = (homeSqFt, stories, roachType, extra) => lineOf(generateEstimate({
     ...home(homeSqFt, stories, extra), services: { pest: { frequency: 'quarterly', roachType } },
@@ -112,7 +116,7 @@ describe('cockroach treatment prices on the ground-floor footprint (owner 2026-1
   });
 
   test('the pricer reads no whole-home key: legacy, commercial and measured-home keys change nothing', () => {
-    const regular = { roachType: 'regular', standalone: true };
+    const regular = { roachType: 'regular', standalone: true, soldTerms: { sized: true } };
     for (const property of [{ buildingSqFt: 2000, stories: 2 }, { homeSqFt: 2800, footprint: 900, stories: 2 }, { footprint: 1400, stories: 2 }, { stories: 2 }]) {
       const plain = sp.pricePestInitialRoach(property, regular);
       for (const extra of [{ wholeHomeSizingLegacy: true }, { wholeHomeSizingCommercial: true }, { fleaMeasuredHomeSqFt: 5000, fleaHomeSqFtIsDefault: true }]) {
@@ -166,7 +170,7 @@ describe('bed bug treatment prices on the whole home', () => {
 
   test('whole-home heat with no separate heat area uses the total living area', () => {
     const heat = (extra, property) => sp.priceBedBugTreatment({ stories: 2, ...property, ...extra }, {
-      rooms: 2, method: 'HEAT', equipment: 'INHOUSE', heatScope: 'WHOLE_HOME', severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily',
+      ...OLD_BED_BUG, rooms: 2, method: 'HEAT', equipment: 'INHOUSE', heatScope: 'WHOLE_HOME', severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily',
     });
     expect(heat({}, { homeSqFt: 3000, footprint: 1500 }).sqftBasedPrice).toBe(6000);
     // No living area: the footprint x stories is the whole home, not the ground floor alone.
@@ -177,12 +181,12 @@ describe('bed bug treatment prices on the whole home', () => {
   test('whole-home heat heats the resolved whole home, the size the modifier steps on (homeSqFt 1,500 beside livingAreaSqFt 3,000 heats 3,000)', () => {
     // homeSqFt equal to buildingSqFt may be a building measurement, so the resolver takes the explicit living area: 3,000.
     const property = { homeSqFt: 1500, buildingSqFt: 1500, livingAreaSqFt: 3000, stories: 2 };
-    const heatOptions = { rooms: 2, method: 'HEAT', equipment: 'INHOUSE', heatScope: 'WHOLE_HOME', severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily' };
+    const heatOptions = { ...OLD_BED_BUG, rooms: 2, method: 'HEAT', equipment: 'INHOUSE', heatScope: 'WHOLE_HOME', severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily' };
     const line = sp.priceBedBugTreatment(property, heatOptions);
     expect(line).toMatchObject({ footprintUsed: 3000, heatAreaSqFt: 3000, sqftBasedPrice: 6000 });
     expect(line.multipliers.footprint).toBe(1.1);
     // Through the engine too, and the hybrid method reads the same area.
-    const engineLine = lineOf(generateEstimate({ ...property, lotSqFt: 9000, services: { bedBug: heatOptions } }), 'bed_bug');
+    const engineLine = lineOf(generateEstimate({ ...property, lotSqFt: 9000, ...OLD_BED_BUG, services: { bedBug: heatOptions } }), 'bed_bug');
     expect(engineLine).toMatchObject({ footprintUsed: 3000, heatAreaSqFt: 3000, sqftBasedPrice: 6000 });
     expect(sp.priceBedBugTreatment(property, { ...heatOptions, method: 'HYBRID' }).heatAreaSqFt).toBe(3000);
     // A heat area of the treatment's own still wins for the heat charge.
@@ -242,7 +246,7 @@ describe('a commercial building keeps the footprint path (the whole-home rule is
   // What public-quote.js hands the engine for a commercial building: the measured footprint beside its 2,000 sq ft homeSqFt default.
   const hotel = (extra = {}) => ({
     isCommercial: true, propertyType: 'commercial', commercialSubtype: 'hotel', homeSqFt: 2000, footprintSqFt: 6000, stories: 1,
-    buildingSizeMeasured: true, lotSqFt: 20000,
+    buildingSizeMeasured: true, lotSqFt: 20000, ...OLD_BED_BUG,
     services: { bedBug: { method: 'CHEMICAL', rooms: 2, severity: 'light', prepStatus: 'ready', occupancyType: 'hotel' } }, ...extra,
   });
 
@@ -523,12 +527,12 @@ describe('replay: a quote priced before this change keeps the ground-floor basis
     // The add-service rail names the added service; this rule has no per-service marker, so it changes nothing.
     const revised = generateEstimate({ ...base, addedServiceKeys: ['pest_initial_roach', 'bed_bug'], currentRulesServices: ['pest_initial_roach', 'bed_bug'] });
     expect(lineOf(revised, 'pest_initial_roach').price).toBe(202.5);
-    expect(lineOf(revised, 'bed_bug').price).toBe(472);
+    expect(lineOf(revised, 'bed_bug').price).toBe(576); // added now: the 2026-12-28 $549 minimum x the footprint's 1.05 size step
     expect(revised.pricingMetadata.legacyWholeHomeSizing).toBe(true);
     expect(lineOf(revised, 'bed_bug').legacyWholeHomeSizing).toBe(true);
     const signals = replay.savedFloorReplaySignals({ engineResult: revised });
     expect(signals.legacyWholeHomeSizing).toBe(true);
-    expect(lineOf(generateEstimate({ ...base, ...signals }), 'bed_bug').price).toBe(472);
+    expect(lineOf(generateEstimate({ ...base, ...signals }), 'bed_bug').price).toBe(576);
     expect(lineOf(generateEstimate({ ...base, ...signals }), 'pest_initial_roach').price).toBe(202.5);
   });
 
@@ -616,11 +620,11 @@ describe('website quote: the server lookup\'s measured home replaces the wizard\
   const { serverRecomputeFromEstimateData } = require('../services/admin-estimate-persistence');
   const { fleaSizeReplayOverrides, fleaPriceRecord, generateWithFleaRecord } = require('../services/estimate-flea-size-replay');
   // What public-quote.js hands the engine when the wizard kept its placeholder and the lookup measured a 2,800 sq ft home.
-  const website = (services) => ({ homeSqFt: 2000, stories: 2, lotSqFt: 9000, propertyType: 'single_family', services, fleaMeasuredHomeSqFt: 2800, homeSqFtIsDefault: true });
-  const placeholderOnly = (services) => ({ homeSqFt: 2000, stories: 2, lotSqFt: 9000, propertyType: 'single_family', services });
+  const website = (services) => ({ homeSqFt: 2000, stories: 2, lotSqFt: 9000, propertyType: 'single_family', services, cockroachReplay: { sized: true }, ...OLD_BED_BUG, fleaMeasuredHomeSqFt: 2800, homeSqFtIsDefault: true });
+  const placeholderOnly = (services) => ({ homeSqFt: 2000, stories: 2, lotSqFt: 9000, propertyType: 'single_family', services, cockroachReplay: { sized: true }, ...OLD_BED_BUG });
   // The compact row the public writer stores (the fields it carries for a whole-home row).
   const compact = (line) => ({
-    service: line.service, name: line.label, price: line.price, legacyWholeHomeSizing: line.legacyWholeHomeSizing,
+    service: line.service, name: line.label, price: line.price, legacyWholeHomeSizing: line.legacyWholeHomeSizing, legacyBedBugPrices1228: line.legacyBedBugPrices1228,
     homeSizeBasis: line.homeSizeBasis, footprintUsed: line.footprintUsed, footprintSource: line.footprintSource, fleaPostedHomeSqFt: line.fleaPostedHomeSqFt,
   });
 
@@ -783,13 +787,12 @@ describe('the deprecated browser estimator mirrors the server (bed bug on total 
     return [...(estimate.oneTime.items || []), ...(estimate.oneTime.specItems || [])].find(match);
   };
 
-  test('standalone cockroach treatment: the browser prices the ground-floor footprint, as the server does', () => {
+  test('standalone cockroach treatment: the browser prices one price for a home, as the server does', () => {
     for (const homeSqFt of HOMES) {
       const client = (stories) => clientLine({ homeSqFt, stories, svcRoach: true, roachType: 'REGULAR' }, (row) => row.service === 'pest_initial_roach').price;
-      expect(client(2)).toBe(roach(homeSqFt, 2).price);
-      expect(client(1)).toBe(roach(homeSqFt, 1).price);
+      expect([client(2), client(1)]).toEqual([350, 350]);
+      expect(roach(homeSqFt, 2, { cockroachReplay: undefined }).price).toBe(350);
     }
-    expect(clientLine({ homeSqFt: 2800, stories: 2, svcRoach: true, roachType: 'REGULAR' }, (row) => row.service === 'pest_initial_roach').price).toBe(202.5);
     expect(calculateEstimate({ homeSqFt: 2800, stories: 2, lotSqFt: 9000, propertyType: 'single_family', svcRoach: true, roachType: 'REGULAR' }).pricingMetadata.legacyWholeHomeSizing).toBe(false);
   });
 
@@ -844,7 +847,7 @@ describe('the deprecated browser estimator mirrors the server (bed bug on total 
       }
       // The browser's stand-alone price is the server's.
       const row = [...(currentBundle().result.oneTime.items || []), ...(currentBundle().result.oneTime.specItems || [])].find((r) => r.service === 'pest_initial_roach');
-      expect(row.price).toBe(roach(2800, 2).price);
+      expect(row.price).toBe(roach(2800, 2, { cockroachReplay: undefined }).price);
     });
 
     test('a stored estimate re-saved with a guarantee row is refused too (no unchanged-resave exception): the server must price it', () => {

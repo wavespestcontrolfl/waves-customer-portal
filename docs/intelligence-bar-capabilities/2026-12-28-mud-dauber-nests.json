@@ -1,0 +1,22 @@
+[
+  {
+    "id": "0b4d885eb5d56b82312f7fc9",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/components/tech/TreatmentAddonsCheck.jsx",
+      "line": 37,
+      "handler": "saveNests"
+    },
+    "operation": {
+      "method": "PUT",
+      "endpoint": "/admin/schedule/:param/nests",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "43wRsMAKdBrJvOYXbzecUpzA9ACGsO1w432eN8CQJJk",
+    "exception": {
+      "review": "client/src/components/tech/TreatmentAddonsCheck.test.jsx; server/tests/nest-addon-postgres.test.js; docs/design/decisions/2026-12-28-mud-dauber-nests-added-to-a-pest-visit.md",
+      "reason": "PUT /admin/schedule/:id/nests. The person finishing the visit records how many mud dauber nests came off the building, and the visit price follows at $10 each. It charges and sends nothing by itself. No Intelligence Bar tool writes it, so it stays unsupported/unverified."
+    }
+  }
+]

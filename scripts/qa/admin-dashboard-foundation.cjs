@@ -99,7 +99,7 @@ function dashboardFixture(api, method = 'GET') {
   if (api === '/admin/ads/capital-allocation') return { channels: [] };
   if (api === '/admin/dashboard/kpi-history') return { series: {} };
   if (api === '/admin/kpi-targets') return { targets: [] };
-  if (api === '/admin/dashboard/ebitda-bridge') return { rows: [], revenue: 0 };
+  if (api === '/admin/dashboard/ebitda-bridge') return { lines: [], leftOut: [], revenue: 0, ebitda: 0 };
   if (api === '/admin/dashboard/ops-buyer-metrics') return { errors: {}, ownerReliance: null, revenuePerRouteDay: null, routeFill: null, returnVisitRate: null };
   if (api === '/admin/dashboard/buyer-view') return { months: { count: 0 }, revenue: {}, recurring: {}, planRevenueKept: {}, grossMargin: {}, ownerProfit: {}, officeCost: {} };
   if (api === '/admin/dashboard/mrr-bridge') return { months: [] };
@@ -111,7 +111,6 @@ function dashboardFixture(api, method = 'GET') {
     { kind: 'unknown', caller_type: 'existing_customer', label: 'Existing customer', detail: '', segment: 'other', count: 185 },
   ] };
   if (api === '/admin/call-recordings/stats') return { processing: 1, stalledClaims: 0, failed: 2, retrying: 1, reviewOpen: 3, parkedRecordings: 0, oldestUnfinishedMinutes: 12, p50PassMs7d: 41000 };
-  if (api === '/ai/admin/calls/route-calibration') return { windowDays: 30, total: 40, accepted: 36, denied: 4, denyRate: 0.1, byAction: [{ key: 'auto_route', denied: 3, total: 30 }, { key: 'needs_review', denied: 1, total: 10 }] };
   if (api === '/admin/dashboard/leads-by-source') return { sources: [], period: { label: 'This month' } };
   if (api === '/admin/dashboard/charts') return { unit: 'month', buckets: [], office: [], owner: { owner: 1, other: 9 } };
   if (api === '/admin/dashboard/channel-mix') return { channels: [] };

@@ -20,6 +20,7 @@ const { createHash } = require('crypto');
 const { composeAdminAlert, breaksAlertRules, cutAtWord, MAX_WHY_CHARS } = require('../admin-alert-compose');
 const { buildWeeklyBuyList, totalsOf } = require('./weekly-buy-list');
 const { buildLowStock } = require('./low-stock-list');
+const { addSaleWaits, saleToWatch, waitText, watchText } = require('./sale-days');
 
 const CATEGORY = 'system';
 const KEY_PREFIX = 'weekly-buy:';
@@ -35,6 +36,19 @@ const num = (n) => String(Number(Number(n).toFixed(Number(n) < 1 ? 4 : 2)));
 const money = (cents) => `$${(cents / 100).toFixed(2)}`;
 const plural = (n, one, many) => (n === 1 ? one : many);
 const hasContent = (group) => group.items.length > 0 || group.warnings.length > 0;
+const inWords = (item) => ({ ...item, unit: String(item.unit || '').replace(/_/g, ' ') });
+const moveText = ({ move, unit, shortQty }) => {
+  if (!move) return '';
+  if (move.untilOrder) return `, ${move.from} has ${num(move.spare)} ${unit} to spare until it comes`;
+  if (move.quantity < shortQty) return `, ${move.from} has ${num(move.spare)} ${unit} to spare, which leaves ${num(shortQty - move.quantity)} ${unit} short`;
+  return `, or move ${num(move.quantity)} ${unit} from ${move.from}, who has ${num(move.spare)} to spare`;
+};
+// What there is for one list: `noTruck` is stock no truck was named for, "already ordered" is bought and not yet received.
+const stockText = (item) => [
+  `need ${num(item.needQty)} ${item.unit}`, `${item.truck ? 'on the truck' : 'on hand'} ${num(item.onHand)} ${item.unit}`,
+  item.noTruck > 0 && `on no truck ${num(item.noTruck)} ${item.unit}`, item.onOrder > 0 && `already ordered ${num(item.onOrder)} ${item.unit}`,
+].filter(Boolean).join(', ');
+const coveredLine = (item) => `${item.name}: nothing to buy (${stockText(item)})`;
 
 function dealSuffix(deal) {
   if (!deal) return '';
@@ -51,10 +65,9 @@ function dealSuffix(deal) {
 // Every number says its unit and where it comes from: need and on hand in the stock unit, "already ordered" (bought,
 // not yet received), packs in the pack label, and the vendor the pack and price are from.
 function itemLine(item) {
-  const ordered = item.onOrder > 0 ? `, already ordered ${num(item.onOrder)} ${item.unit}` : '';
-  const stock = item.why || `need ${num(item.needQty)} ${item.unit}, on hand ${num(item.onHand)} ${item.unit}${ordered}`;
+  const stock = item.why || stockText(item);
   const from = item.vendorName ? ` from ${item.vendorName}` : '';
-  const deal = dealSuffix(item.activeDeal);
+  const deal = moveText(item) + (dealSuffix(item.activeDeal) || (item.waitFor ? ` — ${waitText(item.waitFor)}` : ''));
   if (item.packs === 0) return `HOLD ${item.name}: short ${num(item.shortQty)} ${item.unit} (${stock}); N/P fertilizer blackout, not bought${deal}`;
   const branch = item.otherBranch ? ', price not from the store\'s branch' : '';
   if (item.packs == null) return `${item.name}: buy about ${num(item.shortQty)} ${item.unit}, no pack or price on file${from}${branch} (${stock})${deal}`;
@@ -69,7 +82,7 @@ function partsOf(list) {
     { ...list.unassigned, heading: 'For visits with no technician' },
     ...(list.lowStock ? [{ ...list.lowStock, heading: 'Also low', low: true }] : []),
   ];
-  return named.filter(hasContent);
+  return named.filter((part) => hasContent(part) || part.covered?.length);
 }
 
 // One product on two technicians' lists is one product to buy: its packs add up when they are the same pack.
@@ -88,7 +101,7 @@ function sumItems(items) {
 // The whole list as one: what the alert's sentence counts and what the next recheck compares with.
 function wholeOf(list) {
   const parts = partsOf(list);
-  const stores = [...new Set(parts.filter((part) => !part.low).map((part) => part.supplyStore))];
+  const stores = [...new Set(parts.filter((part) => !part.low && hasContent(part)).map((part) => part.supplyStore))];
   return {
     ...totalsOf(parts.flatMap((part) => part.items)),
     parts, items: sumItems(parts.flatMap((part) => part.items)), warnings: parts.flatMap((part) => part.warnings),
@@ -103,10 +116,18 @@ function missingLines(missing) {
     ...missing.slice(0, MISSING_SHOWN).map((m) => `- ${m.name}: no ${m.lacks.join(', no ')}`), ...(more > 0 ? [`and ${more} more`] : [])];
 }
 
+// A sale about a week off or on now, said once, when there is something to buy.
+function saleLines(whole, list) {
+  const toBuy = buyLines(whole);
+  const sale = toBuy.length && list.saleDay ? saleToWatch(new Date(list.saleDay), toBuy.map((item) => item.vendorName)) : null;
+  return sale ? ['', watchText(sale)] : [];
+}
+
 function detailFor(whole, list) {
   return [
     `Week: ${monthDay(list.weekStart)} to ${monthDay(list.weekEnd)}${list.fromDate > list.weekStart ? `, counted from ${monthDay(list.fromDate)}` : ''}`,
     ...whole.parts.flatMap((part) => ['', part.heading, ...partLines(part)]),
+    ...saleLines(whole, list),
     ...missingLines(whole.missing),
   ].join('\n');
 }
@@ -114,7 +135,8 @@ function detailFor(whole, list) {
 function partLines(group) {
   const lines = [
     ...(group.low ? [] : [`Preferred store: ${group.supplyStore || 'not set'} (each line names the vendor its pack and price come from)`]),
-    ...group.items.map(itemLine),
+    ...group.items.map(inWords).map(itemLine),
+    ...(group.covered || []).map(inWords).map(coveredLine),
   ];
   if (group.estTotalCents != null || group.unpricedLines) lines.push(`Estimated total: ${totalText(group)}`);
   // List-wide warnings are already on every group they affect (weekly-buy-list.js warnGroups).
@@ -270,7 +292,9 @@ function raiseOn(knex) {
 // The week's list with what else is low and what cannot be judged.
 async function buildBuyList({ knex, now }) {
   const list = await buildWeeklyBuyList({ knex, now });
-  return { ...list, ...(await buildLowStock({ knex, now, list })) };
+  const low = await buildLowStock({ knex, now, list });
+  await addSaleWaits(low.candidates, { knex, now });
+  return { ...list, ...low, saleDay: now.toISOString() };
 }
 
 /**

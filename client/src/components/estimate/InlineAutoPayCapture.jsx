@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useRef, useState, forwardRef } from 'react';
-import { ACH_CONSENT_TEXT, AFTER_VISIT_CARD_CONSENT_TEXT, AFTER_VISIT_PREPAY_ACH_CONSENT_TEXT, AFTER_VISIT_PREPAY_CARD_CONSENT_TEXT, CARD_CONSENT_TEXT, PREPAY_ACH_CONSENT_TEXT, PREPAY_CARD_CONSENT_TEXT, latchConsentVersion } from '../../lib/paymentMethodConsentText';
+import { ACH_CONSENT_TEXT, AFTER_VISIT_CARD_CONSENT_TEXT, AFTER_VISIT_PREPAY_ACH_CONSENT_TEXT, AFTER_VISIT_PREPAY_CARD_CONSENT_TEXT, CARD_CONSENT_TEXT, PREPAY_ACH_CONSENT_TEXT, PREPAY_CARD_CONSENT_TEXT, SAVE_ONLY_CONSENT_TEXT, latchConsentVersion } from '../../lib/paymentMethodConsentText';
 import { FIRST_INVOICE_AT_CONFIRM_COPY } from '../../lib/paymentTiming';
 import WalletCardSaveButton from '../billing/WalletCardSaveButton';
 
@@ -83,6 +83,53 @@ function SavedMethodBanner({ replay, walletSaved, bank, savedFor }) {
   );
 }
 
+// The words that do not depend on the plan or the visit, by what the card is saved for and the tender picked.
+// saveOnly (the card screen's save-only page, owner 2026-12-29): the card is kept and nothing is charged automatically.
+const FIXED_WORDS = {
+  saveOnly: {
+    card: {
+      heading: 'Nothing charged today',
+      body: 'We ask before we charge this card.',
+      agree: 'I agree to Waves saving this card for future services. Remove it anytime.',
+      terms: SAVE_ONLY_CONSENT_TEXT,
+    },
+  },
+  prepay: {
+    card: {
+      heading: 'Annual prepay — your card pays for the year',
+      body: 'When you confirm, we show your exact 12-month total — including any card surcharge — and charge this card.',
+      agree: 'I authorize Waves to save this card and charge my 12-month annual prepay total now — at the exact total shown before I confirm — and future invoices as agreed. Cancel anytime.',
+      terms: PREPAY_CARD_CONSENT_TEXT,
+    },
+    bank: {
+      heading: 'Annual prepay — your bank account pays for the year',
+      body: 'When you confirm, we show your exact 12-month total and debit this bank account. Bank transfers have no added card surcharge.',
+      agree: 'I authorize Waves to save this bank account and debit my 12-month annual prepay total now — at the exact total shown before I confirm — and future invoices as agreed. Cancel anytime.',
+      terms: PREPAY_ACH_CONSENT_TEXT,
+    },
+  },
+  prepayAfterVisit: {
+    card: {
+      heading: 'Annual prepay — your card pays for the year',
+      body: 'Nothing is charged today. We show your exact 12-month total — including any card surcharge — before you confirm, and charge this card after your first visit.',
+      agree: 'I authorize Waves to save this card and charge my 12-month annual prepay total after my first visit — at the exact total shown before I confirm, or less if account credit applies — and future invoices as agreed. Cancel anytime.',
+      terms: AFTER_VISIT_PREPAY_CARD_CONSENT_TEXT,
+    },
+    bank: {
+      heading: 'Annual prepay — your bank account pays for the year',
+      body: 'Nothing is charged today. We show your exact 12-month total before you confirm, and debit it from this bank account after your first visit. Bank transfers have no added card surcharge.',
+      agree: 'I authorize Waves to save this bank account and debit my 12-month annual prepay total after my first visit — at the exact total shown before I confirm, or less if account credit applies — and future invoices as agreed. Cancel anytime.',
+      terms: AFTER_VISIT_PREPAY_ACH_CONSENT_TEXT,
+    },
+  },
+};
+function fixedWords({ saveOnly, prepay, prepayAfterVisit, bank }) {
+  const tender = bank ? 'bank' : 'card';
+  if (saveOnly) return FIXED_WORDS.saveOnly.card;
+  if (!prepay) return null;
+  return FIXED_WORDS[prepayAfterVisit ? 'prepayAfterVisit' : 'prepay'][tender];
+}
+
 const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
   // prepay (GATE_PREPAY_CARD_AND_CHARGE): the accept charges the 12-month
   // prepay total on this card immediately after booking — the heading, the
@@ -120,7 +167,7 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
   // appointment), "Auto Pay" (standalone link). Copy only.
   // hideWallets: hand-off mode (Book at the Table) — the owner's phone is in the
   // customer's hand, so Apple Pay and Google Pay (his own wallet) are never offered.
-  { intent, loadStripeSdk, glassActive = false, website = false, bodyColor = '#3E5B73', borderColor = 'rgba(4,57,94,0.18)', busy = false, onStateChange, onReplace, prepay = false, prepayAfterVisit = false, savedFor = 'this plan', afterVisit = false, paused = false, autopayOff = false, firstInvoiceNow = false, afterVisitSetup = false, hideWallets, walletBlocked, onBeforeWalletConfirm, onWalletSaved, onWalletBusyChange },
+  { intent, loadStripeSdk, glassActive = false, website = false, bodyColor = '#3E5B73', borderColor = 'rgba(4,57,94,0.18)', busy = false, onStateChange, onReplace, saveOnly, prepay, prepayAfterVisit, savedFor = 'this plan', afterVisit = false, paused = false, autopayOff = false, firstInvoiceNow = false, afterVisitSetup = false, hideWallets, walletBlocked, onBeforeWalletConfirm, onWalletSaved, onWalletBusyChange },
   ref,
 ) {
   const held = paused || autopayOff;
@@ -167,6 +214,7 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
   const [staleReplay, setStaleReplay] = useState(false);
   const [replacing, setReplacing] = useState(false);
   const bank = methodType === 'us_bank_account';
+  const words = fixedWords({ saveOnly, prepay, prepayAfterVisit, bank });
   // Refs mirror the two values the confirm gesture must judge SYNCHRONOUSLY
   // (pre-push Codex P1): a tender switch clears consent inside the change
   // handler itself — never only in a post-render effect — so a click landing
@@ -355,20 +403,14 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
   return (
     <div style={{ marginTop: 20, paddingTop: 18, borderTop: `1px solid ${borderColor}`, textAlign: 'left' }}>
       <div style={{ fontSize: 15, fontWeight: 600, color: NAVY }}>
-        {prepay
-          ? (bank ? 'Annual prepay — your bank account pays for the year' : 'Annual prepay — your card pays for the year')
+        {words
+          ? words.heading
           // Tender-accurate (GitHub Codex #5481 r9 P2): a bank pick is not "a card".
           : (held ? `${bank ? 'Bank account' : 'Card'} on file — nothing charged today` : 'Auto Pay — nothing charged today')}
       </div>
       <div style={{ fontSize: 14, color: bodyColor, lineHeight: 1.5, marginTop: 4 }}>
-        {prepay
-          ? (prepayAfterVisit
-            ? (bank
-              ? 'Nothing is charged today. We show your exact 12-month total before you confirm, and debit it from this bank account after your first visit. Bank transfers have no added card surcharge.'
-              : 'Nothing is charged today. We show your exact 12-month total — including any card surcharge — before you confirm, and charge this card after your first visit.')
-            : bank
-            ? 'When you confirm, we show your exact 12-month total and debit this bank account. Bank transfers have no added card surcharge.'
-            : 'When you confirm, we show your exact 12-month total — including any card surcharge — and charge this card.')
+        {words
+          ? words.body
           : (held
             ? `${firstInvoiceNow ? `${FIRST_INVOICE_AT_CONFIRM_COPY} ` : ''}${paused ? 'Your Auto Pay is paused, so we' : 'We'} keep this ${bankOffered ? 'payment method' : 'card'} on file and send you a pay link after each completed service.`
             : afterVisitSetup
@@ -406,14 +448,8 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
           style={{ marginTop: 3, width: 16, height: 16, flex: 'none' }}
         />
         <span style={{ fontSize: 14, color: NAVY, lineHeight: 1.5, fontWeight: 600 }}>
-          {prepay
-            ? (prepayAfterVisit
-              ? (bank
-                ? 'I authorize Waves to save this bank account and debit my 12-month annual prepay total after my first visit — at the exact total shown before I confirm, or less if account credit applies — and future invoices as agreed. Cancel anytime.'
-                : 'I authorize Waves to save this card and charge my 12-month annual prepay total after my first visit — at the exact total shown before I confirm, or less if account credit applies — and future invoices as agreed. Cancel anytime.')
-            : bank
-              ? 'I authorize Waves to save this bank account and debit my 12-month annual prepay total now — at the exact total shown before I confirm — and future invoices as agreed. Cancel anytime.'
-              : 'I authorize Waves to save this card and charge my 12-month annual prepay total now — at the exact total shown before I confirm — and future invoices as agreed. Cancel anytime.')
+          {words
+            ? words.agree
             // The recorded terms (base v11, shown under "View full terms")
             // authorize charging "as agreed", so the short label says so too
             // rather than promising a save-only authorization (GitHub Codex
@@ -440,10 +476,8 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
       >{termsOpen ? 'Hide full terms' : 'View full terms'}</button>
       {termsOpen ? (
         <div style={{ fontSize: 14, color: bodyColor, lineHeight: 1.5, marginTop: 8, marginLeft: 26 }}>
-          {prepay
-            ? (prepayAfterVisit
-              ? (bank ? AFTER_VISIT_PREPAY_ACH_CONSENT_TEXT : AFTER_VISIT_PREPAY_CARD_CONSENT_TEXT)
-              : (bank ? PREPAY_ACH_CONSENT_TEXT : PREPAY_CARD_CONSENT_TEXT))
+          {words
+            ? words.terms
             : (bank ? ACH_CONSENT_TEXT : ((afterVisit || afterVisitSetup) ? AFTER_VISIT_CARD_CONSENT_TEXT : CARD_CONSENT_TEXT))}
         </div>
       ) : null}

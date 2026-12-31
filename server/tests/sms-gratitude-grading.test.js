@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const path = require('path');
 const {
   loadGratitudeExam,
   buildGratitudeExamInput,
@@ -71,7 +72,12 @@ describe('pure gratitude qualification grading', () => {
     ['duplicate fixture id', exam => ({ ...exam, fixtures: [exam.fixtures[0], exam.fixtures[0]] }), 'invalid_gratitude_fixture'],
   ])('rejects an invalid %s', (_label, mutate, error) => {
     const valid = loadGratitudeExam().exam;
-    const spy = jest.spyOn(fs, 'readFileSync').mockReturnValue(Buffer.from(JSON.stringify(mutate(valid))));
+    const raw = Buffer.from(JSON.stringify(mutate(valid)));
+    const readFile = fs.readFileSync;
+    // Fake only the exam file. Jest and Node read their own files through this too, and Node aborts on a wrong answer.
+    const spy = jest.spyOn(fs, 'readFileSync').mockImplementation((file, ...args) => (
+      path.basename(String(file)) === 'sms-gratitude-exam.json' ? raw : readFile(file, ...args)
+    ));
     try {
       expect(() => loadGratitudeExam()).toThrow(error);
     } finally {

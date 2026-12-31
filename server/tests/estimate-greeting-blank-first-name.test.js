@@ -128,6 +128,6 @@ describe('greeting sites route through the shared helper', () => {
     const add = read('services/estimate-add-service-request.js');
     expect(add).toContain('greetingFirstName({ customerName: estimate.customer_name, customer })');
     const agent = read('services/estimate-conversion-agent.js');
-    expect(agent.split('greetingFirstToken({ customerName: context.estimate?.customer_name, customer: context.customer })').length - 1).toBe(2);
+    expect(agent.split('greetingFirstToken({ customerName: context.estimate?.customer_name, customer: context.customer })').length - 1).toBe(1);
   });
 });

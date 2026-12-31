@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const esbuild = require('esbuild');
 
-const { priceGermanRoach } = require('../services/pricing-engine/service-pricing');
+const { pricePestInitialRoach } = require('../services/pricing-engine/service-pricing');
 const { ONE_TIME } = require('../services/pricing-engine/constants');
 
 const clientEstimatorPath = path.resolve(__dirname, '../../client/src/lib/estimateEngine.js');
@@ -202,7 +202,7 @@ describe('deprecated client estimator pricing drift guards', () => {
     });
   });
 
-  test('client fallback quotes German Roach Cleanout as a no-discount total', () => {
+  test('client fallback quotes a German roach pick as the no-discount Cockroach Treatment', () => {
     const baseInput = {
       homeSqFt: 2800,
       stories: 1,
@@ -215,23 +215,16 @@ describe('deprecated client estimator pricing drift guards', () => {
     };
     const standard = calculateEstimate({ ...baseInput, isRecurringCustomer: false });
     const recurringCustomer = calculateEstimate({ ...baseInput, isRecurringCustomer: true });
-    const cleanout = standard.oneTime.specItems.find((line) => line.service === 'german_roach');
-    const discountedCleanout = recurringCustomer.oneTime.specItems.find((line) => line.service === 'german_roach');
+    const cleanout = standard.oneTime.specItems.find((line) => line.service === 'pest_initial_roach');
+    const discountedCleanout = recurringCustomer.oneTime.specItems.find((line) => line.service === 'pest_initial_roach');
 
-    expect(cleanout).toEqual(expect.objectContaining({
-      name: 'German Roach Cleanout Service — 2 Visit Program',
-      price: 350,
-      visits: 2,
-      setupCharge: 0,
-      total: cleanout.price,
-      noRecurringDiscount: true,
-    }));
+    expect(cleanout).toEqual(expect.objectContaining({ name: 'Cockroach Treatment Service', price: 350, noRecurringDiscount: true }));
     expect(standard.oneTime.total).toBe(cleanout.price);
     expect(discountedCleanout.price).toBe(cleanout.price);
     expect(recurringCustomer.oneTime.total).toBe(cleanout.price);
   });
 
-  test('client fallback German Roach Cleanout matches the one server price, whatever severity is passed', () => {
+  test('client fallback German roach pick matches the one server price, whatever severity is passed', () => {
     ['light', 'medium', 'heavy', ''].forEach((roachSeverity) => {
       const estimate = calculateEstimate({
         homeSqFt: 2800,
@@ -244,16 +237,15 @@ describe('deprecated client estimator pricing drift guards', () => {
         urgency: 'NONE',
         isAfterHours: false,
       });
-      const cleanout = estimate.oneTime.specItems.find((line) => line.service === 'german_roach');
-      const server = priceGermanRoach({ footprint: 2800 });
+      const treatment = estimate.oneTime.specItems.find((line) => line.service === 'pest_initial_roach');
+      const server = pricePestInitialRoach({ footprint: 2800 }, { roachType: 'regular', standalone: true });
 
-      expect(cleanout.price).toBe(350);
-      expect(cleanout.price).toBe(server.total);
-      expect(cleanout.total).toBe(server.total);
-      expect(cleanout.visits).toBe(server.visits);
-      expect(cleanout.name).toBe(server.label);
-      expect(cleanout.pricingModel).toBe(server.pricingModel);
-      expect(estimate.oneTime.total).toBe(server.total);
+      expect(treatment.price).toBe(350);
+      expect(treatment.price).toBe(server.price);
+      expect(treatment.name).toBe(server.label);
+      expect(treatment.pricingModel).toBe(server.pricingModel);
+      expect(treatment.catalogServiceKey).toBe(server.catalogServiceKey);
+      expect(estimate.oneTime.total).toBe(server.price);
     });
   });
 
@@ -405,6 +397,7 @@ describe('deprecated client estimator pricing drift guards', () => {
     expect(ONE_TIME.mosquito.overAcreIncrementPrice).toBe(26);
     expect(ONE_TIME.mosquito.floor).toBe(199);
     expect(source).toContain(`export const ONE_TIME_MOSQUITO_FLOOR = ${ONE_TIME.mosquito.floor};`);
+    expect(source).toContain(`export const PLAN_CUSTOMER_MINIMUM = ${require('../services/pricing-engine/one-time-minimum').PLAN_CUSTOMER_MINIMUM};`);
 
     // Anchors + 500-sf interpolation must mirror the server curve
     // (service-pricing.js ONE_TIME_MOSQUITO_ANCHOR_SQFT + interpolateMosquitoPrice).
@@ -513,7 +506,7 @@ describe('deprecated client estimator pricing drift guards', () => {
     expect(saveAt).toBeGreaterThan(generateAt);
     const generate = adminToolViewSource.slice(generateAt, saveAt);
 
-    expect(generate).toContain('selectedServices.push("BEDBUG")');
+    expect(generate).toContain('["svcBedbug", "BEDBUG"]');
     expect(generate).toContain('bedbugMethod: form.bedbugMethod');
     expect(generate).toContain('bedbugSeverity: form.bedbugSeverity');
     expect(generate).toContain('bedbugPrepStatus: form.bedbugPrepStatus');

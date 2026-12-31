@@ -24,20 +24,19 @@ test('expands one product at a time and never offers the soil kit for granules',
 });
 
 test('truck amounts switch with equipment and palm quantities remain pounds', () => {
-  render(<TreeShrubFieldGuide guide={guide} mode="tech" />);
-  expect(screen.getByText('≈ 5¼ fl oz')).toBeTruthy();
+  render(<TreeShrubFieldGuide guide={guide} />);
+  // Both tanks have a column on a wide page; the phone's one amount follows the picked tank.
+  const shown = () => ['≈ 1½ fl oz', '≈ 5¼ fl oz'].map(text => screen.getAllByText(text).length);
+  expect(shown()).toEqual([1, 2]);
   fireEvent.click(screen.getByRole('button', { name: /TriTek/ }));
   const equipment = screen.getByLabelText('Equipment for TriTek 1%');
   expect(equipment.value).toBe('flowzone');
   fireEvent.change(equipment, { target: { value: 'bg' } });
   expect(screen.getByLabelText('Mix size').value).toBe('bg');
-  expect(screen.getByText('≈ 1½ fl oz')).toBeTruthy();
-  fireEvent.change(screen.getByLabelText('Mix size'), { target: { value: 'bg' } });
-  expect(screen.getByText('≈ 1½ fl oz')).toBeTruthy();
-  fireEvent.change(screen.getByLabelText('Mix size'), { target: { value: 'rig' } });
-  expect(equipment.value).toBe('rig');
-  // Fixed label-minimum doses round up, never below the 1% minimum.
-  expect(screen.getByText('≈ 141 fl oz')).toBeTruthy();
+  expect(shown()).toEqual([2, 1]);
+  // No 110 gal tank on shrubs (owner 2026-12-26).
+  expect(within(screen.getByLabelText('Mix size')).getAllByRole('option').map(option => option.value)).toEqual(['bg', 'flowzone']);
+  expect(within(equipment).getAllByRole('option').map(option => option.value)).toEqual(['bg', 'flowzone']);
   expect(screen.getByText('3.8 lb')).toBeTruthy();
   expect(screen.queryByText(/6x only|9x only|Look for scale/)).toBeNull();
 });
@@ -80,25 +79,25 @@ test('the palm chart keeps the 105 divisor and says why (owner 2026-10-09)', () 
 
 test('the Zylam tank amount is named foliar-only, so it is never read as the drench dose (Codex r5 #6200)', () => {
   const december = protocols.tree_shrub.visits.find(v => v.month === 'Dec');
-  render(<TreeShrubFieldGuide guide={{ ...december.fieldGuide, month: 'Dec', ...reference }} mode="tech" />);
-  const row = screen.getByRole('button', { name: /Zylam/ });
-  expect(within(row).getByText(/^Foliar spray only: /)).toBeTruthy();
+  render(<TreeShrubFieldGuide guide={{ ...december.fieldGuide, month: 'Dec', ...reference }} />);
+  const row = screen.getByRole('button', { name: /^Zylam/ });
+  expect(within(row).getAllByText(/^Foliar spray only: /)).toHaveLength(3);
   // A mix with a check against it still shows its amount, with the warning beside it (owner 2026-11-26).
   cleanup();
   const warned = { ...reference.products, zylam: { ...reference.products.zylam, mixWarning: 'Label rate not yet verified' } };
-  render(<TreeShrubFieldGuide guide={{ ...december.fieldGuide, month: 'Dec', ...reference, products: warned }} mode="tech" />);
-  const warnedRow = screen.getByRole('button', { name: /Zylam/ });
-  expect(within(warnedRow).getByText(/^Foliar spray only: /)).toBeTruthy();
+  render(<TreeShrubFieldGuide guide={{ ...december.fieldGuide, month: 'Dec', ...reference, products: warned }} />);
+  const warnedRow = screen.getByRole('button', { name: /^Zylam/ });
+  expect(within(warnedRow).getAllByText(/^Foliar spray only: /)).toHaveLength(3);
   expect(within(warnedRow).getByText('Warning: Label rate not yet verified')).toBeTruthy();
   // A product with no mix at all (no number exists) still shows its summary.
   cleanup();
   const held = { ...reference.products, zylam: { ...reference.products.zylam, mix: null, summary: 'See the product label for the mix' } };
-  render(<TreeShrubFieldGuide guide={{ ...december.fieldGuide, month: 'Dec', ...reference, products: held }} mode="tech" />);
-  expect(within(screen.getByRole('button', { name: /Zylam/ })).getByText('See the product label for the mix')).toBeTruthy();
+  render(<TreeShrubFieldGuide guide={{ ...december.fieldGuide, month: 'Dec', ...reference, products: held }} />);
+  expect(within(screen.getByRole('button', { name: /^Zylam/ })).getAllByText('See the product label for the mix').length).toBeGreaterThan(0);
 });
 
 test('palm-type table lists every palm, says type does not change price or fertilizer, and cites UF', () => {
-  render(<TreeShrubFieldGuide guide={guide} mode="tech" />);
+  render(<TreeShrubFieldGuide guide={guide} />);
   const section = screen.getByTestId('palm-types');
   expect(within(section).getAllByRole('row')).toHaveLength(reference.palmTypes.rows.length + 1);
   expect(within(section).getByRole('rowheader', { name: /Queen palm/ })).toBeTruthy();
@@ -127,15 +126,15 @@ const mixTableOf = () => screen.getByText('Mix Amounts').parentElement.querySele
 test("the month's Mix Amounts table sizes each tank from the card's equipment, shows doses as written and each line's condition", () => {
   render(<TreeShrubFieldGuide guide={monthGuide(0)} />);
   const table = mixTableOf();
-  // The card's own tanks: the rig column is the 110 gal rig, the same as the product grid.
-  expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['Product', 'B&G · 1 gal', 'FlowZone · 4 gal', 'Rig · 110 gal', 'Spray volume, placement, limit']);
+  // The card's own tanks, no 110 gal one (owner 2026-12-26).
+  expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['Product', 'B&G · 1 gal', 'FlowZone · 4 gal', 'Spray volume, placement, limit']);
   const row = (where) => within(table).getByText(where).closest('tr');
-  // TriStar aphids: one label rate (4 fl oz per 100 gal) times 1, 4 and 110 gal.
-  expect(within(row('Aphids')).getAllByRole('cell').slice(0, 3).map(cell => cell.lastChild.textContent)).toEqual(['0.04 fl oz (1.2 mL)', '0.16 fl oz (4.7 mL)', '4.4 fl oz']);
+  // TriStar aphids: one label rate (4 fl oz per 100 gal) times 1 and 4 gal.
+  expect(within(row('Aphids')).getAllByRole('cell').slice(0, 2).map(cell => cell.lastChild.textContent)).toEqual(['0.04 fl oz (1.2 mL)', '0.16 fl oz (4.7 mL)']);
   expect(within(row('Aphids')).getByText('If you find: Whitefly, mealybug, aphid or soft scale, live finds')).toBeTruthy();
   // Merit: a soil drench by trunk or shrub size, never a tank amount.
   const merit = row('Soil drench, FlowZone soil injector');
-  expect(within(merit).getAllByRole('cell').slice(0, 3).map(cell => cell.textContent)).toEqual(['—', '—', '—']);
+  expect(within(merit).getAllByRole('cell').slice(0, 2).map(cell => cell.textContent)).toEqual(['—', '—']);
   expect(within(merit).getByText(/per inch of trunk diameter, or per foot of shrub height/)).toBeTruthy();
   // Snapshot and the palm fertilizer: a rate per area or plant and the hand-spread note.
   expect(within(row('Planting beds, before weeds germinate')).getByText(/2\.3, 3\.45 or 4\.6 lb per 1,000 sq ft/)).toBeTruthy();
@@ -150,63 +149,14 @@ test('a product with no verified label rate (June copper) shows "Label rate not 
   render(<TreeShrubFieldGuide guide={monthGuide(5)} />);
   const copper = within(mixTableOf()).getByText('Disease, only with the exact product').closest('tr');
   expect(within(copper).getByText('Label rate not on file')).toBeTruthy();
-  expect(within(copper).getAllByRole('cell').slice(0, 3).map(cell => cell.textContent)).toEqual(['—', '—', '—']);
+  expect(within(copper).getAllByRole('cell').slice(0, 2).map(cell => cell.textContent)).toEqual(['—', '—']);
   expect(within(copper).queryByText(/\d+(\.\d+)? (fl oz|oz|lb)/)).toBeNull();
 });
 
-// The stop panel has no wide table: every line of the month's table must still be on its product.
-test.each(protocols.tree_shrub.visits.map((visit, index) => [visit.month, index]))('the %s stop card shows every product rate and warning without a table', (_month, index) => {
-  const month = monthGuide(index);
-  const mixRates = month.mixRates.map((row, i) => ({ ...row, labelWarning: `Fixture warning ${i}.` }));
-  render(<TreeShrubFieldGuide guide={{ ...month, mixRates }} mode="tech" />);
-  expect(screen.queryByText('Mix Amounts')).toBeNull();
-  for (let i = 0; i < mixRates.length; i += 1) expect(screen.getByText(new RegExp(`Fixture warning ${i}\\.`))).toBeTruthy();
-  for (const button of screen.getAllByRole('button')) expect(button.textContent).toMatch(/\d|canopy chart|Dose by plant size|Label rate not on file/);
-});
-
-test('a stop card names each place Zylam goes with its own dose', () => {
-  render(<TreeShrubFieldGuide guide={monthGuide(11)} mode="tech" />);
-  const zylam = screen.getByRole('button', { name: /Zylam/ });
-  expect(within(zylam).getByText(/^Foliar spray only: /)).toBeTruthy();
-  expect(within(zylam).getByText(/0\.18 to 0\.4 fl oz per foot of height/)).toBeTruthy();
-  expect(within(zylam).getByText(/0\.18 to 0\.8 fl oz per inch DBH/)).toBeTruthy();
-});
-
-test('on a stop, a single rate for the rig is never rounded under the label (TriStar aphids 4.4 fl oz)', () => {
-  render(<TreeShrubFieldGuide guide={monthGuide(0)} mode="tech" />);
-  fireEvent.change(screen.getByLabelText('Mix size'), { target: { value: 'rig' } });
-  expect(document.body.textContent).toContain('4.4 fl oz');
-  expect(document.body.textContent).not.toContain('4¼ fl oz');
-});
-
-// Every product cleared, as on a live card.
-const cleared = Object.values(reference.products).map((product, i) => ({ id: String(i), name: product.name, verdict: 'ok' }));
-const foldOf = (title) => screen.getByText(title, { selector: 'summary span' }).closest('details');
-
-test('a stop leads with what not to do, keeps safety open, and folds the "if you find" work and palm reference', () => {
-  const month = monthGuide(11);
-  render(<TreeShrubFieldGuide guide={month} mode="tech" safetyRules={protocols.tree_shrub.safety_rules} products={cleared} />);
-  const text = screen.getByTestId('tree-shrub-field-guide').textContent;
-  const order = [month.dont[0], 'Routine when due', protocols.tree_shrub.safety_rules[0], 'If you find', 'Palm types'].map(part => text.indexOf(part));
-  expect(order).toEqual([...order].sort((a, b) => a - b));
-  expect(order[0]).toBeGreaterThan(-1);
-  expect(screen.getByText(protocols.tree_shrub.safety_rules[0]).closest('details')).toBeNull();
-  for (const title of ['If you find', 'Palm chart', 'Palm types']) expect(foldOf(title).open).toBe(false);
-});
-
-test('the "if you find" work starts open when a product in it has a warning', () => {
-  const month = monthGuide(11);
-  const mixRates = month.mixRates.map(row => (row.product === reference.products.zylam.name ? { ...row, labelWarning: 'Fixture hold.' } : row));
-  render(<TreeShrubFieldGuide guide={{ ...month, mixRates }} mode="tech" products={cleared} />);
-  expect(foldOf('If you find').open).toBe(true);
-});
-
-test('a dose listed by place reads one line per place, with no word lost', () => {
-  const month = monthGuide(11);
-  render(<TreeShrubFieldGuide guide={month} mode="tech" products={cleared} />);
-  const palm = screen.getByRole('button', { name: /LESCO 8-0-12/ });
-  expect(within(palm).getByText('lb per palm from the canopy chart.')).toBeTruthy();
-  expect(within(palm).getByText(/^1 to 1¼ lb per 100 sq ft \(Waves cap: .*over it\)\.$/)).toBeTruthy();
-  const dose = month.mixRates.find(row => row.product === reference.products.f8012.name).dose;
-  expect(palm.textContent.replace(/\s/g, '')).toContain(dose.replace(/\s/g, ''));
+test('the guide lists the tools of the visit, with the wand only if it is fitted', () => {
+  render(<TreeShrubFieldGuide guide={{ ...monthGuide(0), visitTools: reference.visitTools }} />);
+  const useOf = (tool) => screen.getByText(tool).nextSibling.textContent;
+  expect(useOf('FlowZone 4 gal, #2 or #3')).toMatch(/Never #1/);
+  expect(useOf('Pulmic 16.4 ft wand (optional)')).toMatch(/if it is fitted to the FlowZone\. Keep the FlowZone at 70 psi or less.* power lines: it contains carbon/);
+  expect(JSON.stringify(reference.visitTools)).not.toMatch(/110|tank #/i);
 });

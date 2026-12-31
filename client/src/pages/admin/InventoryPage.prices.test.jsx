@@ -98,11 +98,11 @@ test('an old Prices link opens Vendors, where one row says what is left to do an
   await waitFor(() => expect(main.getByRole('button', { current: 'page' })).toHaveTextContent('Vendors (3)'));
   for (const name of [/Prices/, /Approvals/, /Matching/]) expect(main.queryByRole('button', { name })).not.toBeInTheDocument();
   const sub = within(screen.getByRole('navigation', { name: 'Vendors section' }));
-  expect(sub.getAllByRole('button').map((tab) => tab.textContent)).toEqual(['All vendors', 'Approvals (3)', 'Needs mapping', 'Price match']);
+  expect(sub.getAllByRole('button').map((tab) => tab.textContent)).toEqual(['All vendors', 'Approvals (3)', 'Needs mapping', 'Price match', 'Rebates']);
 });
 
 const UPDATE = { id: 'e1', productName: 'Synthetic bait', vendorName: 'Synthetic Vendor', category: 'Bait', oldPrice: 8, newPrice: 10, changePercent: 25,
-  pack: '2.5 gal', savedPrice: 8, savedPack: '1 gal', unitChange: { percent: -50, unit: 'gallon' }, sourceUrl: 'https://vendor.example/item', approvalReason: 'Vendor price report' };
+  pack: '2.5 gal', savedPrice: 8, savedPack: '1 gal', unitPrices: [{ unit: 'gal', pricePerUnit: 4 }], savedUnitPrices: [{ unit: 'gal', pricePerUnit: 8 }], unitChange: { percent: -50, unit: 'gallon' }, sourceUrl: 'https://vendor.example/item', approvalReason: 'Vendor price report' };
 const decisions = () => fetch.mock.calls.filter(([, opts]) => opts?.method === 'POST').map(([url]) => String(url).split('/admin/inventory/')[1]);
 
 test('a vendor price update shows its pack and source, and a double tap on Approve decides it once', async () => {
@@ -110,7 +110,7 @@ test('a vendor price update shows its pack and source, and a double tap on Appro
   open('approvals');
   const list = within((await screen.findByRole('heading', { name: 'Vendor price updates' })).closest('section'));
   expect(list.getByRole('heading', { name: 'Synthetic Vendor' })).toBeInTheDocument();
-  for (const text of ['$8.00 · 1 gal', '$10.00 · 2.5 gal', '50% less per gallon than the saved price']) expect(list.getByText(text)).toBeInTheDocument();
+  for (const text of ['$8.00/gal · $8.00 for 1 gal', '$4.00/gal', '$10.00 for 2.5 gal', '50% less per gallon than the saved price']) expect(list.getByText(text)).toBeInTheDocument();
   expect(list.getByRole('link', { name: /Price page/ })).toHaveAttribute('href', 'https://vendor.example/item');
   expect(screen.queryByText('No pending approvals')).not.toBeInTheDocument();
   const statsReads = () => fetch.mock.calls.filter(([url]) => String(url).endsWith('/inventory/stats')).length;

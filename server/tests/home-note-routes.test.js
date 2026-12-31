@@ -217,7 +217,7 @@ describe('visit brief read', () => {
     });
   });
 
-  test('a visit with no customer, or a failed note read, leaves the answer exactly as before', async () => {
+  test('a visit with no customer leaves the answer exactly as before, and a failed note read says something is missing', async () => {
     stubDb();
     await withServer(async (base) => {
       mockRead.mockResolvedValueOnce({ status: 200, note: null, editable: false });
@@ -225,7 +225,7 @@ describe('visit brief read', () => {
       mockRead.mockRejectedValueOnce(new Error('db down'));
       const res = await call(base, `/admin/schedule/${VISIT}/visit-brief`);
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ brief: null });
+      expect(await res.json()).toEqual({ brief: null, incomplete: true });
     });
   });
 });
@@ -271,7 +271,7 @@ describe('the ownership check cannot run', () => {
     await withServer(async (base) => {
       const res = await call(base, `/admin/schedule/${VISIT}/visit-brief`, { role: 'technician' });
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ brief: null });
+      expect(await res.json()).toEqual({ brief: null, incomplete: true });
     });
   });
 
@@ -293,16 +293,6 @@ describe('office routes', () => {
       const put = await call(base, `/admin/customers/${CUSTOMER}/home-note`, { method: 'PUT', body: { body: 'Call before arriving.' } });
       expect(put.status).toBe(200);
       expect(mockSave.mock.calls[0][0]).toEqual({ customer_id: CUSTOMER });
-    });
-  });
-
-  test('a technician is 403 on both office routes and the service is never called', async () => {
-    stubDb();
-    await withServer(async (base) => {
-      expect((await call(base, `/admin/customers/${CUSTOMER}/home-note`, { role: 'technician' })).status).toBe(403);
-      expect((await call(base, `/admin/customers/${CUSTOMER}/home-note`, { method: 'PUT', role: 'technician', body: { body: 'x' } })).status).toBe(403);
-      expect(mockRead).not.toHaveBeenCalled();
-      expect(mockSave).not.toHaveBeenCalled();
     });
   });
 
@@ -335,16 +325,15 @@ describe('photos beside the note', () => {
     });
   });
 
-  test('a technician without the visit, or on the office routes, is 403', async () => {
+  // A technician on the office routes: tech-customer-page-postgres.test.js.
+  test('a technician without the visit is 403', async () => {
     stubDb({ ownsVisit: false });
     await withServer(async (base) => {
       const answers = await Promise.all([
         call(base, `/admin/schedule/${VISIT}${PHOTO}`, { method: 'POST', role: 'technician', body: { data: 'AAAA' } }),
         call(base, `/admin/schedule/${VISIT}${PHOTO}/photo-a`, { method: 'DELETE', role: 'technician' }),
-        call(base, `/admin/customers/${CUSTOMER}${PHOTO}`, { method: 'POST', role: 'technician', body: { data: 'AAAA' } }),
-        call(base, `/admin/customers/${CUSTOMER}${PHOTO}/photo-a`, { method: 'DELETE', role: 'technician' }),
       ]);
-      expect(answers.map((r) => r.status)).toEqual([403, 403, 403, 403]);
+      expect(answers.map((r) => r.status)).toEqual([403, 403]);
     });
   });
 

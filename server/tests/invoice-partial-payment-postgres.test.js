@@ -19,6 +19,7 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 // The first test cold-loads the whole payment writer (invoice, Stripe, follow-up services).
 jest.setTimeout(60000);
@@ -73,7 +74,7 @@ postgres('Partial payments against migrated PostgreSQL', () => {
 
   async function makeCustomer(over = {}) {
     const [customer] = await database('customers')
-      .insert({ first_name: 'Synthetic', last_name: 'Part', phone: `+1555555${String(Math.floor(Math.random() * 1e4)).padStart(4, '0')}`.slice(0, 12), ...over })
+      .insert({ first_name: 'Synthetic', last_name: 'Part', phone: testPhone(), ...over })
       .returning('id');
     customerIds.push(customer.id);
     return customer.id;
@@ -290,7 +291,7 @@ postgres('Partial payments against migrated PostgreSQL', () => {
     expect((await database('invoice_followup_sequences').where({ invoice_id: invoice.id }).first()).status).toBe('active');
     // The invoice was edited by the Undo itself, so the earlier part is no longer the last thing that happened to it.
     const earlier = await describeManualPaymentUndo(invoice.id);
-    expect(earlier).toMatchObject({ eligible: false, code: 'too_late' });
+    expect(earlier).toMatchObject({ eligible: false, code: 'invoice_changed' });
   });
 
   it('an invoice with a part payment on it answers Undo only for the part, and refuses once the customer opened a payment page', async () => {

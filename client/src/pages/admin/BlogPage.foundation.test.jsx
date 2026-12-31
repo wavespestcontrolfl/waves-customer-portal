@@ -11,10 +11,8 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 
-vi.mock("./ContentCalendar", () => ({
-  default: () => <div>Calendar workspace</div>,
-}));
 vi.mock("./AutonomousContentReviewPage", () => ({
   default: () => <div>Autopilot workspace</div>,
 }));
@@ -78,6 +76,7 @@ function fixture(url, options = {}) {
 }
 
 beforeEach(() => {
+  _resetAdminReadCacheForTests();
   localStorage.setItem("waves_admin_token", "synthetic-token");
   vi.stubGlobal(
     "fetch",
@@ -172,16 +171,16 @@ describe("Blog workspace foundation", () => {
     );
   });
 
-  it("sends an old Calendar link to the same calendar on Social", async () => {
+  it("sends an old Calendar link to Social", async () => {
     render(
       <MemoryRouter initialEntries={["/admin/blog?tab=calendar"]}>
         <Routes>
           <Route path="/admin/blog" element={<BlogPage />} />
-          <Route path="/admin/social-media" element={<LocationSearch />} />
+          <Route path="/admin/social-media" element={<div data-testid="social" />} />
         </Routes>
       </MemoryRouter>,
     );
-    expect(await screen.findByText("?tab=calendar")).toBeInTheDocument();
+    expect(await screen.findByTestId("social")).toBeInTheDocument();
   });
 
   it("offers no manual create: an old Generate link opens Posts", async () => {

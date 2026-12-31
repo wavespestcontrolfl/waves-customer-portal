@@ -7,12 +7,13 @@
 // /complete submit lives in hooks/useFastCompleteSubmit.js. The amount entry,
 // "+ Other product" picker wiring, stale-visit check and footer are shared
 // by every sheet that takes products.
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useAdminPortalShellClass, useTechSurfacePortal } from './fieldPortal';
+import { ProductWarning } from '../ProductWarnings';
 import { createPortal } from 'react-dom';
 import { rankTechTips, techTipSubtext, techTipSentLabel } from '../../lib/tech-tips';
 import { UNIT_CHOICES } from '../../lib/fast-complete-products';
-import { elapsedSince } from '../../lib/on-site-time';
+import { timeOnSiteText } from '../../lib/on-site-time';
 import { isMlUnit } from '../../lib/measure-units';
 import { blockText } from '../../lib/bait-blocks';
 import { methodsForProduct, normalizeApplicationMethod } from '@application-method';
@@ -22,20 +23,22 @@ import { onStopPhotosChanged } from '../../lib/glasses-stop-photos';
 import RATE_UNITS from '../../../../shared/rate-units.json';
 import DictationButton from './DictationButton';
 import SlideRow from './SlideRow';
+import { WavesFace } from '../WavesIcons';
 import { ProductPhotoById } from '../ProductPhoto';
 import NoteDictationAssist from './NoteDictationAssist';
 import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
 import TapBar, { TapTools } from './TapBar';
 import FastCompleteProductPicker from './FastCompleteProductPicker';
 import { Plus } from 'lucide-react';
-import { UiSurface, ActionFeedback, Button, Field, Input, Select, Textarea, cn } from '../ui';
-import { HeaderMetaLines, VisitDetailsContext, resolveHeaderContact } from './FastCompleteHeaderParts';
+import { UiSurface, ActionFeedback, Button, CloseButton, Field, Input, Select, Textarea, cn } from '../ui';
+import { CaptureReadingContext, HeaderMetaLines, NOT_READING, SheetEditedContext, VisitDetailsContext, resolveHeaderContact } from './FastCompleteHeaderParts';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 import '../../styles/tech-workflow.css';
 import VisitReviewCode from './VisitReviewCode';
 import { usePaidByTap } from '../../lib/tap-paid-visits';
-import { completionAdvisoriesOf, finishedVisitNeeds } from '../../lib/finished-visit-needs';
+import { finishedVisitNeeds } from '../../lib/finished-visit-needs';
+import { SheetDraftContext, useSheetDraft, useSheetDraftStatus } from '../../hooks/useSheetDraft';
 
 // Tips shown before the tech searches or opens the whole list.
 // Mirrors MAX_CUSTOM_TIP_CHARS (server tip-library.js): the server rejects a
@@ -130,12 +133,6 @@ export function visitChangedSinceSchedule(visit, service) {
   return !!(movedCustomer || movedDay || propertyMoved(service, visit));
 }
 
-// "123 Oak St, Bradenton" from the context's resolved address.
-function liveAddressLine(address) {
-  if (!address || typeof address !== 'object') return '';
-  return [[address.line1, address.line2].filter(Boolean).join(' '), address.city].filter(Boolean).join(', ');
-}
-
 // The LIVE visit once loaded, so the tech sees whose property this
 // completion records against.
 export function customerNameOf(visit, service) {
@@ -159,7 +156,6 @@ export function FastCompleteFrame({
   hiddenProps,
   overlay,
   dialogClassName,
-  darkSurface = false,
   suspended = false,
   details = null,
   onInputCapture,
@@ -168,14 +164,20 @@ export function FastCompleteFrame({
   confirmingDiscard = false,
   onKeepEditing,
   onDiscardAndClose,
+  markDirty,
+  draft: draftOptions,
   children,
 }) {
-  const { portalClasses, inspectionAttr } = useTechSurfacePortal(darkSurface);
+  const draft = useSheetDraft(draftOptions);
+  // The draft notes the sheet as it stood before the first tap or keystroke.
+  const touched = (handler) => (event) => { draft?.touch(); handler?.(event); };
+  const discard = () => { draft?.drop(); onDiscardAndClose(); };
+  const portalClasses = useTechSurfacePortal();
+  const reading = useState(NOT_READING);
   return createPortal(
     <>
     <UiSurface
       density="touch"
-      data-inspection-mode={inspectionAttr}
       {...(suspended ? { style: { display: 'none' }, 'aria-hidden': true, inert: '' } : {})}
       className={cn('tech-visit-surface tech-visit-overlay', isMobile && 'tech-visit-overlay--fullscreen', ...portalClasses)}
       onClick={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) onDismiss(); }}
@@ -186,9 +188,9 @@ export function FastCompleteFrame({
         aria-modal="true"
         aria-labelledby={titleId}
         className={cn('tech-visit-dialog', isMobile && 'tech-visit-dialog--fullscreen', dialogClassName)}
-        onInputCapture={onInputCapture}
-        onChangeCapture={onChangeCapture}
-        onClickCapture={onClickCapture}
+        onInputCapture={touched(onInputCapture)}
+        onChangeCapture={touched(onChangeCapture)}
+        onClickCapture={touched(onClickCapture)}
         {...hiddenProps}
       >
         {confirmingDiscard && (
@@ -200,13 +202,19 @@ export function FastCompleteFrame({
             <p className="tech-visit-section-title" style={{ marginBottom: 4 }}>Discard unsaved changes?</p>
             <p className="tech-visit-muted" style={{ marginBottom: 8 }}>Your entered notes, photos, or product amounts will be lost if you close now.</p>
             <div className="tech-visit-tile-grid tech-visit-tile-grid--2">
-              <Button type="button" variant="secondary" className="tech-visit-action" onClick={onKeepEditing}>Keep editing</Button>
-              <Button type="button" variant="danger" className="tech-visit-action tech-visit-danger" onClick={onDiscardAndClose}>Discard &amp; close</Button>
+              <Button type="button" variant="ghost" className="tech-visit-action" onClick={onKeepEditing}>Keep editing</Button>
+              <Button type="button" variant="primary" className="tech-visit-action tech-visit-primary" onClick={discard}>Discard &amp; close</Button>
             </div>
           </div>
         )}
         <div style={{ display: 'contents' }} {...(confirmingDiscard ? { 'aria-hidden': true, inert: '' } : {})}>
-          <VisitDetailsContext.Provider value={details}>{children}</VisitDetailsContext.Provider>
+          <SheetEditedContext.Provider value={markDirty}>
+            <CaptureReadingContext.Provider value={reading}>
+              <VisitDetailsContext.Provider value={details}>
+                <SheetDraftContext.Provider value={draft}>{children}</SheetDraftContext.Provider>
+              </VisitDetailsContext.Provider>
+            </CaptureReadingContext.Provider>
+          </SheetEditedContext.Provider>
         </div>
       </section>
     </UiSurface>
@@ -246,7 +254,7 @@ export function useFastCompleteCloseGuard({ blocked = false, skipConfirm = false
   }, []);
 
   const markSelectionClick = useCallback((event) => {
-    const btn = event?.target?.closest?.('button[aria-pressed], button[role="radio"], button.tech-product-remove');
+    const btn = event?.target?.closest?.('button[aria-pressed], button[role="radio"], button[role="switch"], button.tech-product-remove');
     if (btn) dirtyRef.current = true;
   }, []);
 
@@ -273,8 +281,8 @@ export function useFastCompleteCloseGuard({ blocked = false, skipConfirm = false
 
   return {
     requestClose,
-    markDirty,
     frameProps: {
+      markDirty,
       onInputCapture: markFormEdit,
       onChangeCapture: markFormEdit,
       onClickCapture: markSelectionClick,
@@ -356,35 +364,52 @@ export function VisitBody({ service, ctx, children, contact, showFieldContact = 
           <SheetAccessCodes service={service} />
         </>
       )}
+      <SheetDraftLine />
       {children}
     </div>
   );
 }
 
+/** One line saying the sheet's draft is kept, or came back. `testId`: the lawn sheet's own. */
+export function DraftStatusNote({ restored, saved, testId = 'sheet-draft-status' }) {
+  if (!restored && !saved) return null;
+  return (
+    <div role="status" data-testid={testId} className="tech-visit-muted" style={{ fontSize: 14, marginTop: 4 }}>
+      {saved ? 'Draft saved on this device' : 'Draft restored'}
+    </div>
+  );
+}
+
+function SheetDraftLine() {
+  const status = useSheetDraftStatus();
+  return <DraftStatusNote restored={status === 'restored'} saved={status === 'saved'} />;
+}
+
+/** Every service's sheet has the one title (owner 2026-12-27); `title` is for a sheet that is not a service visit. No `service`: the
+ *  body names the customer in both portals (lawn). */
 export function SheetHeader({ titleId, title, service, visit, contact, done, locked, dictationPending, submitting, onFullForm, onClose, fullFormOffered = true, bodyContact = false }) {
   const compact = useAdminPortalShellClass() && bodyContact;
-  const address = liveAddressLine(visit?.address) || liveAddressLine(service?.address);
   const contactLinks = contactLinksOf(resolveHeaderContact(contact, service), keepsClassicCompleteSheet(service));
   return (
     <header className={cn('tech-visit-header tech-visit-header--centered', compact && 'tech-visit-header--compact')}>
-      <Button variant="ghost" className="tech-visit-action tech-visit-close" onClick={onClose} disabled={submitting} aria-label="Close">×</Button>
-      <h2 id={titleId} className="tech-visit-title">{title}</h2>
       <div className="tech-visit-header-actions">
         {!done && fullFormOffered && (
           <Button variant="ghost" className="tech-visit-action" onClick={onFullForm} disabled={locked || dictationPending}>Full form</Button>
         )}
       </div>
-      {compact ? (
+      <h2 id={titleId} className="tech-visit-title">{title || (done ? 'Service complete' : 'Complete service')}</h2>
+      <CloseButton className="tech-visit-action tech-visit-close" onClick={onClose} disabled={submitting} />
+      {service && (compact ? (
         done && <div className="tech-visit-header-text"><CompleteServiceContactBlock service={service} visit={visit} contact={contact} /></div>
       ) : (
         <div className="tech-visit-header-text">
           <HeaderMetaLines
             service={service} visit={visit} customerName={customerNameOf(visit, service)}
-            address={address} contactLinks={contactLinks} done={done}
+            contactLinks={contactLinks} done={done}
           />
           {!done && <SheetAccessCodes service={service} />}
         </div>
-      )}
+      ))}
     </header>
   );
 }
@@ -415,7 +440,6 @@ function useStraightToNext(leaving, { service, onCompleted }) {
 // Only what still needs someone (owner 2026-12-23): the header already names the visit, so with nothing left there is no card.
 // `children` is the sheet's own lines.
 function FinishedScreen({ service, notice, response, onCompleted, reviewCode = true, doneLabel = 'Next stop', children }) {
-  const advisories = completionAdvisoriesOf(response);
   const paidByTap = usePaidByTap(service?.id);
   const [texting, setTexting] = useState(false);
   const nextStop = texting ? { variant: 'secondary' } : { className: 'tech-visit-complete' }; // Send is the solid button then
@@ -423,7 +447,6 @@ function FinishedScreen({ service, notice, response, onCompleted, reviewCode = t
     <div className="tech-visit-body" data-testid="fast-complete-sent">
       <div className="tech-visit-card empty:hidden [&>p:last-child]:!mb-0">
         {notice && <p className="tech-visit-muted tech-visit-status--warn" role="status">{notice}</p>}
-        {advisories.map((text) => <p key={text} className="tech-visit-muted tech-visit-status--warn" role="status">{text}</p>)}
         {children}
       </div>
       {reviewCode && paidByTap && <div className="tech-visit-card empty:hidden"><VisitReviewCode visitId={service?.id} texting={texting} setTexting={setTexting} /></div>}
@@ -440,26 +463,36 @@ function FinishedScreen({ service, notice, response, onCompleted, reviewCode = t
   );
 }
 
-// `stay`: opened on purpose, so it waits to be closed. `collects` and `followupBooking`: what this sheet offers here.
-export function SavedView({ stay = false, collects = true, followupBooking = false, ...view }) {
+// `left`: the payment screen was closed on a bill whose link the customer has. `leave` says so.
+export const BillLeftContext = React.createContext({ left: false, leave: () => {} });
+
+// `opened`: opened on purpose, so it waits for its bill. `stay`: something else is still running. `collects` and
+// `followupBooking`: what this sheet offers here.
+export function SavedView({ stay = false, opened = false, collects = true, followupBooking = false, ...view }) {
   usePaidByTap(view.service?.id); // a tap can land while this is open, and then the review code is left to do
-  const leaving = !stay && !view.notice && !finishedVisitNeeds(view.response, { visitId: view.service?.id, collects, followupBooking });
+  const [left, setLeft] = useState(false);
+  const bill = useMemo(() => ({ left, leave: () => setLeft(true) }), [left]);
+  const asks = collects && !left && view.service?.completionInvoiceAlreadySent !== true;
+  const waits = stay || (opened && !left);
+  const leaving = !waits && !view.notice && !finishedVisitNeeds(view.response, { visitId: view.service?.id, collects: asks, followupBooking });
   useStraightToNext(leaving, view);
-  if (leaving) return <div hidden data-testid="fast-complete-sent">{view.children}</div>;
-  return <FinishedScreen {...view} />;
+  return (
+    <BillLeftContext.Provider value={bill}>
+      {leaving ? <div hidden data-testid="fast-complete-sent">{view.children}</div> : <FinishedScreen {...view} />}
+    </BillLeftContext.Provider>
+  );
 }
 
 // "Time on-site", as the full form's Complete service page shows it: a small
-// label over the live elapsed time since check-in (h:mm:ss), ticking every
-// second. The page shows the card only when the visit has a check-in time, and so
+// label over the time since check-in, in hours and minutes. The page shows the card only when the visit has a check-in time, and so
 // does this: no check-in time, no card. `onSiteAt` is that time (the on-site
 // status-log entry, else checkInTime; see lib/on-site-time.js), passed by Dispatch.
 // Shared by the lawn sheet and (with the Wrap-up) the Tree & Shrub sheet.
 export function TimeOnSite({ since }) {
-  const [elapsed, setElapsed] = useState(() => elapsedSince(since));
+  const [elapsed, setElapsed] = useState(() => timeOnSiteText(since));
   useEffect(() => {
-    setElapsed(elapsedSince(since));
-    const iv = setInterval(() => setElapsed(elapsedSince(since)), 1000);
+    setElapsed(timeOnSiteText(since));
+    const iv = setInterval(() => setElapsed(timeOnSiteText(since)), 5000);
     return () => clearInterval(iv);
   }, [since]);
   if (!since) return null;
@@ -473,7 +506,7 @@ export function TimeOnSite({ since }) {
 
 // One tile — a real button, aria-pressed, 44px min touch target via the
 // shared Button component's `touch` density.
-export function Chip({ label, pressed, onClick, className, disabled }) {
+export function Chip({ label, productId, pressed, onClick, className, disabled }) {
   return (
     <Button
       type="button"
@@ -483,6 +516,7 @@ export function Chip({ label, pressed, onClick, className, disabled }) {
       onClick={onClick}
       disabled={disabled}
     >
+      {productId && <ProductPhotoById productId={productId} size={40} />}
       {label}
     </Button>
   );
@@ -550,10 +584,10 @@ function SuggestedDoseChip({ suggestedDose, value, amountUnit, disabled, onPick 
 // "How much?" and its unit chips: the amount a row records, in the units its
 // measure allows (lib/fast-complete-products.js: never mL).
 // `oneUnit`: the product's one unit is named, with no other to pick.
-export function AmountEntry({ id, row, locked, inputRef, onChange, quickAmounts = false, suggestedDose = null, oneUnit = false }) {
+export function AmountEntry({ id, row, locked, inputRef, onChange, quickAmounts = false, suggestedDose = null, oneUnit = false, label = 'How much?' }) {
   return (
-    <div>
-      <label htmlFor={id} className="tech-product-editor-label">How much?</label>
+    <div className={oneUnit ? 'tech-one-amount' : undefined}>
+      <label htmlFor={id} className="tech-product-editor-label">{label}</label>
       <div className="tech-product-editor-amount">
         <Input
           ref={inputRef}
@@ -644,7 +678,7 @@ export function AmountRow({ row, rate, onChange, quickAmounts = false, suggested
           <span className="tech-visit-amount-label">{unitLabel(rate.rateUnit)}</span>
         </div>
       ) : null}
-      {overLabel && <p className="tech-visit-warning" role="status">&gt; label max {rate.max}</p>}
+      {overLabel && <ProductWarning><p className="tech-visit-warning" role="status">&gt; label max {rate.max}</p></ProductWarning>}
     </div>
   );
 }
@@ -716,14 +750,14 @@ export function methodChoicesOf(data) {
 // under "How" and the rest in a "More methods" select; `layout="select"` (the
 // lawn sheet, owner 2026-10-05) is one dropdown with every method, the common
 // ones first. `footnote` is the sheet's own line under the control, if any.
-export function MethodSection({ row, methods, locked, onChange, footnote = null, layout = 'chips' }) {
+export function MethodSection({ row, methods, locked, onChange, footnote = null, layout = 'chips', label = 'How' }) {
   const methodId = useId();
   if (layout === 'select') {
     const ordered = [...methods.filter((choice) => choice.common), ...methods.filter((choice) => !choice.common)];
     const known = ordered.some((choice) => choice.value === row.method);
     return (
       <div className="tech-visit-amount-row tech-visit-method-row">
-        <label htmlFor={methodId} className="tech-visit-amount-label">How</label>
+        <label htmlFor={methodId} className="tech-visit-amount-label">{label}</label>
         <Select
           id={methodId}
           aria-label={`Method for ${row.name}`}
@@ -772,8 +806,8 @@ export function MethodSection({ row, methods, locked, onChange, footnote = null,
 // line under it (an amount, "Tap if applied"), and the zero-stock flag. Each
 // sheet decides its own detail text, the states that dim or mark the tile and
 // its aria attributes (`ariaProps`: pressed for a toggle, expanded for a tile
-// that opens an editor).
-export function ProductTileButton({ tileRef, row, detail, off = false, added = false, editing = false, ariaProps, disabled, onClick }) {
+// that opens an editor). `planned`: its gallons are the plan's, not tapped yet.
+export function ProductTileButton({ tileRef, row, detail, off = false, added = false, editing = false, planned = false, pictureSize = 40, ariaProps, disabled, onClick }) {
   return (
     <Button
       ref={tileRef}
@@ -783,6 +817,7 @@ export function ProductTileButton({ tileRef, row, detail, off = false, added = f
         'tech-visit-product--off': off,
         'tech-visit-product--added': added,
         'tech-visit-product--editing': editing,
+        'tech-visit-product--planned': planned,
       })}
       disabled={disabled}
       onClick={onClick}
@@ -790,7 +825,8 @@ export function ProductTileButton({ tileRef, row, detail, off = false, added = f
     >
       {/* Two lines on the tile (the amount never wraps apart from its unit);
           one name for assistive tech: "Taurus SC — 4 fl oz". */}
-      <ProductPhotoById productId={row.productId} size={40} />
+      {/* `pictures`: the products behind a line that is not one itself, such as a mix. */}
+      <span className="flex gap-1 empty:hidden">{(row.pictures || [row.productId]).map((id) => <ProductPhotoById key={id} productId={id} size={pictureSize} />)}</span>
       <span className="tech-visit-product-name">{row.name}</span>
       <span className="sr-only"> — </span>
       <span className="tech-visit-product-amount">{detail}</span>
@@ -804,7 +840,7 @@ export function OtherProductButton({ buttonRef, locked, onClick, hasPicker, expa
       <Button
         ref={buttonRef}
         type="button"
-        variant="secondary"
+        variant="primary"
         className="tech-visit-action tech-visit-wide"
         disabled={locked}
         onClick={onClick}
@@ -825,8 +861,7 @@ export function OtherProductButton({ buttonRef, locked, onClick, hasPicker, expa
 // `inlineSearch`: a search box that
 // lives in the Products section itself and adds a product on one tap, with no
 // sheet to open. With no catalog it is null and the button's full-form hand-off stays.
-// `waiting` + `waitingNote` (the lawn sheet's inline search only): products listed but held, see FastCompleteProductPicker.
-export function useProductPicker({ products, waiting = null, waitingNote = null, commonProducts, rows, locked, isMobile, onFullForm, onPick, line }) {
+export function useProductPicker({ products, commonProducts, rows, locked, isMobile, onFullForm, onPick, line }) {
   const buttonRef = useRef(null);
   const [open, setOpen] = useState(false);
   const hasCatalog = products.length > 0;
@@ -850,7 +885,6 @@ export function useProductPicker({ products, waiting = null, waitingNote = null,
     <FastCompleteProductPicker
       variant="inline"
       {...(line ? { line } : {})}
-      {...(waiting?.length && waitingNote ? { waiting, waitingNote } : {})}
       products={products}
       commonProducts={commonProducts}
       onSheetIds={onSheetIds}
@@ -884,7 +918,10 @@ export function useProductPicker({ products, waiting = null, waitingNote = null,
 // The one button that finishes a visit, on every complete sheet (owner 2026-12-23).
 export const SEND_LABEL = 'Send and finish';
 
-export function CompleteFooter({ submission, missingReason, warn, warnings = [], statusStrip, label, onSubmit, coverProps, children, reasonInButton = false, isAction = false }) {
+export function CompleteFooter({ submission, missingReason: missing, warn, warnings = [], statusStrip, label, onSubmit, coverProps, children, reasonInButton = false, isAction = false }) {
+  const [reading] = useContext(CaptureReadingContext);
+  // A read comes first: what it finds may be what is missing.
+  const missingReason = [reading.hold, missing].find(Boolean);
   return (
     <footer className="tech-visit-footer tech-visit-footer--stacked" {...coverProps}>
       {submission.error && <ActionFeedback error className="tech-visit-feedback tech-visit-error-banner">{submission.error}</ActionFeedback>}
@@ -892,7 +929,7 @@ export function CompleteFooter({ submission, missingReason, warn, warnings = [],
       {missingReason && !submission.failure && !reasonInButton && (
         <p className={cn('tech-visit-muted', warn && 'tech-visit-status--warn')} role="status">{missingReason}</p>
       )}
-      {warnings.map((line) => <p key={line} className="tech-visit-status--warn" role="status">{line}</p>)}
+      {warnings.concat(reading.late).map((line) => <p key={line} className="tech-visit-status--warn" role="status">{line}</p>)}
       {statusStrip}
       <div className="tech-visit-actions">
         {children}
@@ -942,7 +979,7 @@ export function RecoveryOnlyView({ submission }) {
       <ActionFeedback className="tech-visit-feedback">{submission.rejectedCopy ? REJECTED_COPY_NOTICE : RECOVERY_ONLY_NOTICE}</ActionFeedback>
       {submission.rejectedCopy && (
         <div className="tech-visit-actions">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={submission.submitting} onClick={submission.discard}>
+          <Button type="button" variant="ghost" className="tech-visit-action tech-visit-wide" disabled={submission.submitting} onClick={submission.discard}>
             Discard saved retry
           </Button>
         </div>
@@ -979,7 +1016,7 @@ export function RecoveredCompletion({ submission }) {
       <div className="tech-visit-body">
         <ActionFeedback error className="tech-visit-feedback">{submission.error}</ActionFeedback>
         <div className="tech-visit-actions">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={submission.recheck}>Retry</Button>
+          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" onClick={submission.recheck}>Retry</Button>
         </div>
       </div>
     );
@@ -1004,7 +1041,7 @@ export function RecoveredCompletion({ submission }) {
         missingReason={submission.stageLoading ? 'Checking visit status…' : canRetry ? '' : 'Close and reopen this visit to make a new completion.'}
       >
         {canDiscard && (
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={submission.discard}>
+          <Button type="button" variant="ghost" className="tech-visit-action tech-visit-wide" onClick={submission.discard}>
             Discard saved retry
           </Button>
         )}
@@ -1053,7 +1090,7 @@ function noteMaxHeight(el) {
 
 export function VisitNote({
   note, onChange, onDictated, onDictationPending, serviceId, locked, onClip, noteClip, children,
-  micInside = false, addPhoto = null, placeholder = 'What you treated and saw', onBlur,
+  micInside = false, addPhoto = null, placeholder = 'What did you do?', onBlur,
 }) {
   const noteId = useId();
   const noteRef = useRef(null);
@@ -1085,6 +1122,7 @@ export function VisitNote({
           (() => {
             const field = (
               <div className="tech-visit-note-field tech-tap">
+                <WavesFace className="tech-visit-note-face text-ink-tertiary" />
                 {text}
                 <TapTools busy={talking} className="tech-visit-note-mic">
                   {addPhoto && !talking && (

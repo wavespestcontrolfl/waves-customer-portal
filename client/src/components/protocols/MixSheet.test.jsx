@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { adminFetch } from "../../lib/adminFetch";
 import { VisitRatesContext } from "../admin/useVisitRate";
 import { visitRate } from "../../lib/visit-rates";
+import { ProductWarningsProvider } from "../ProductWarnings";
+import { grassNotes } from "../../../../server/config/grass-notes";
 import MixSheet from "./MixSheet";
 
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
@@ -166,6 +168,16 @@ it("keeps the rate open while it is edited or outside the label", async () => {
   expect(screen.getByRole("button", { name: /^Rate/ })).toHaveTextContent("0.5 fl oz per gallon");
 });
 
+it("asks for an area, not a lawn, for a dust that goes in cracks", async () => {
+  const dust = { id: "w", name: "Dust W", useSiteRates: [rate("v", "Attic", "pest", { basis: "per_1000", unit: "lb", rateMin: 1, rateMax: 1, defaultRate: 1 })] };
+  answers["/tech/knowledge/reference?section=products"] = async () => reply({ products: [dust] });
+  await open(["pest"]);
+  choose("Product", "Dust W");
+  type("Area (sq ft)", "2000");
+  expect(amount()).toBe("2 lb");
+  expect(screen.queryByLabelText("Lawn (sq ft)")).toBeNull();
+});
+
 it("counts bags for a lawn and reads the spreader's dial for the rate", async () => {
   await open(["lawn"]);
   choose("Product", "Granule B");
@@ -303,7 +315,7 @@ it("opens one guide at a time, and the plant ones where plants are treated", asy
   expect(within(card("Guides")).getByText("Under 10 gallons left in the 110 gallon rig: spray it out before topping off.")).toBeVisible();
   expect(within(card("Guides")).getByText(/^FlowZone #1 is for turf herbicides only\. Plain water rinse will not clear/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Jar test" }));
-  expect(within(card("Guides")).getByText("A jar test proves physical mixing only — not plant safety or label legality.")).toBeVisible();
+  expect(within(card("Guides")).getByText("A jar test proves physical mixing only, not plant safety or label legality.")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Palms and beds" }));
   type("Palm canopy (ft)", "12");
   type("Beds (sq ft)", "400");
@@ -371,6 +383,21 @@ it("records the water typed on a visit with the rate, and opens with both again"
   expect(visitRate("v1", "a")).toMatchObject({ amount: 1, carrier: 5 });
 });
 
+it.each([[["tree_shrub"]], [[]], [["lawn"]]])("offers no truck tank on shrubs, and forgets one picked for another product (%j)", async (lines) => {
+  const leaf = { id: "u", name: "Leaf U", useSiteRates: [rate("t", "Shrub leaves", "tree_shrub", { basis: "per_1000", defaultRate: 1, carrierGalPer1000: 4 })] };
+  answers["/tech/knowledge/reference?section=products"] = async () => reply({ products: [PRODUCTS[0], leaf] });
+  await open(lines);
+  if (lines[0] !== "tree_shrub") { choose("Product", "Spray A"); choose("Sprayer", "110 gallon rig"); }
+  choose("Product", "Leaf U");
+  if (lines[0] === "lawn") choose("Use", "Shrub leaves");
+  expect(within(select("Sprayer")).getAllByRole("option").map(({ value }) => value)).toEqual(["1", "4", "other"]);
+  expect(select("Sprayer")).toHaveDisplayValue("4 gallon backpack");
+  expect(amount()).toBe("1 fl oz");
+  choose("Sprayer", "Other amount");
+  expect(amount()).toBe("1 fl oz");
+  expect(Boolean(screen.queryByText("This rate is for another service."))).toBe(lines[0] === "lawn");
+});
+
 it("names the one sprayer a product goes in", async () => {
   const gentrol = { id: "q", name: "Gentrol Q", useSiteRates: [rate("r", "Cracks", "pest", { sprayer: "1" })] };
   answers["/tech/knowledge/reference?section=products"] = async () => reply({ products: [...PRODUCTS, gentrol] });
@@ -387,4 +414,20 @@ it("finds a fertilizer by its grade and a product by an ingredient with a comma"
     fireEvent.change(search(), { target: { value: text } });
     expect(screen.getByRole("button", { name })).toBeVisible();
   }
+});
+
+it("says what to measure a tank amount with", async () => {
+  const taurus = { id: "t", name: "Taurus SC", useSiteRates: [rate("p", "Outside band", "pest", { defaultRate: 0.4 })] };
+  answers["/tech/knowledge/reference?section=products"] = async () => reply({ products: [taurus] });
+  await open(["pest"]);
+  choose("Product", "Taurus SC");
+  expect(rows("Add to tank")[0]).toBe("Taurus SCMeasure with: Tip-to-pour bottle1.6 fl oz");
+});
+
+it.each([["Celsius WG", "bahia", true], ["Blindside Herbicide", "bahia", true], ["Atrazine 4L", "bahia", false], ["Celsius WG", "st_augustine", false]])("with product warnings off, %s on a %s lawn says to stay off Bahia: %s", async (name, grassType, says) => {
+  answers["/tech/knowledge/reference?section=products"] = async () => reply({ products: [{ ...PRODUCTS[0], name, grassNotes: grassNotes(name) }] });
+  render(<ProductWarningsProvider value={false}>{onVisit({ lawnGrass: { grassType, lawnSqft: 5000 } })}</ProductWarningsProvider>);
+  await screen.findByRole("searchbox", { name: "Product" });
+  choose("Product", name);
+  expect(!!screen.queryByText("Not on Bahia. Use Three-Way for broadleaf weeds, Certainty for sedge.")).toBe(says);
 });

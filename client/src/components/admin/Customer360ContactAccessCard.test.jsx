@@ -50,13 +50,13 @@ afterEach(() => {
 });
 
 describe('Customer360ContactAccessCard', () => {
-  it('renders nothing and makes zero network requests for technicians (isAdmin=false)', async () => {
-    const fetchMock = vi.fn(() => jsonResponse({ enabled: true, contacts: sampleContacts() }));
-    vi.stubGlobal('fetch', fetchMock);
+  it('shows a technician who may sign in, with nothing to change it', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => jsonResponse({ enabled: true, contacts: sampleContacts() })));
     render(<Customer360ContactAccessCard customerId="cust-1" isAdmin={false} refreshKey={0} />);
-    await new Promise((r) => setTimeout(r, 20));
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(screen.queryByTestId('contact-access-card')).not.toBeInTheDocument();
+    const card = await screen.findByTestId('contact-access-card');
+    expect(card).toHaveTextContent('Taylor Spouse');
+    expect(card).toHaveTextContent('View only');
+    expect(within(card).queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('renders nothing when GATE_CONTACT_FULL_ACCESS is dark (enabled=false)', async () => {
@@ -94,17 +94,17 @@ describe('Customer360ContactAccessCard', () => {
     // Ineligible tenant slot disables Full access in the dialog.
     fireEvent.click(within(card).getByRole('button', { name: 'Manage app access for Casey Tenant' }));
     const tenantDialog = await screen.findByRole('dialog');
-    expect(within(tenantDialog).getByRole('radio', { name: /Full access/i })).toBeDisabled();
+    expect(within(tenantDialog).getByRole('switch', { name: /Full access/i })).toBeDisabled();
     fireEvent.click(within(tenantDialog).getByRole('button', { name: 'Cancel' }));
 
     // Eligible spouse slot requires verification method + note before submitting PUT.
     fireEvent.click(within(card).getByRole('button', { name: 'Manage app access for Taylor Spouse' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('radio', { name: /Full access/i }));
+    fireEvent.click(within(dialog).getByRole('switch', { name: /Full access/i }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(/Select how you verified/i);
 
-    fireEvent.click(within(dialog).getByRole('radio', { name: /Called back primary phone/i }));
+    fireEvent.click(within(dialog).getByRole('switch', { name: /Called back primary phone/i }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(/Enter a short verification note/i);
 
@@ -131,7 +131,7 @@ describe('Customer360ContactAccessCard', () => {
     // Revoking to 'none' requires no verification method.
     fireEvent.click(within(card).getByRole('button', { name: 'Manage app access for Taylor Spouse' }));
     const revokeDialog = await screen.findByRole('dialog');
-    fireEvent.click(within(revokeDialog).getByRole('radio', { name: /No app login/i }));
+    fireEvent.click(within(revokeDialog).getByRole('switch', { name: /No app login/i }));
     expect(within(revokeDialog).queryByText('Primary holder verification')).not.toBeInTheDocument();
     fireEvent.click(within(revokeDialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(within(card).getByText('No login')).toBeInTheDocument());

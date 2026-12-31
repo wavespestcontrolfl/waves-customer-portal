@@ -56,7 +56,8 @@ const { dayOnlyIds, dayOnlyFields } = require('./time-display');
 // told only the day for shows no hour and carries day_only + the note (one read).
 async function cardWindowFields(visit) {
   const dayOnly = visit ? (await dayOnlyIds(db, [visit])).has(String(visit.id)) : false;
-  return { windowDisplay: dayOnly ? null : arrivalWindowText(visit && visit.window_start), ...dayOnlyFields(dayOnly) };
+  const [known] = await require('./scheduling/told-window').atToldStart(db, [visit]);
+  return { windowDisplay: dayOnly ? null : arrivalWindowText(known && known.window_start), ...dayOnlyFields(dayOnly) };
 }
 
 // "9:00 AM - 11:00 AM": the customer-quoted arrival window of a visit starting at `start` ('09:00' / '09:00:00'), or null
@@ -2375,13 +2376,13 @@ function captureIntentFields(intent) {
 // `consentTextVersion`: the consent text version the requesting tab attested
 // (codex #5434 r1 P1) — validated current by the route before this runs, so
 // the intent minted for the page is stamped with the version it renders.
-async function loadSecureCardPageData(token, { consentTextVersion = null } = {}) {
+async function loadSecureCardPageData(token, { consentTextVersion = null, saveOnlyConsentTextVersion } = {}) {
   const request = await db('appointment_card_requests').where({ token }).first();
   if (!request) return null;
   // Standalone Auto Pay setup rows (kind='customer') have no visit to key
   // liveness/fees/plans on — their payload comes from the standalone module.
   if (request.kind === 'customer') {
-    return require('./autopay-setup-link').loadAutopaySetupPageData(request, { consentTextVersion });
+    return require('./autopay-setup-link').loadAutopaySetupPageData(request, { consentTextVersion, saveOnlyConsentTextVersion });
   }
 
   const visit = await db('scheduled_services')
@@ -2560,7 +2561,7 @@ async function loadSecureCardPageData(token, { consentTextVersion = null } = {})
   // booked series yields sound pricing (deriveSecurePlanContext returns null
   // otherwise) — its absence is the client's signal to render the original
   // card-only page. prepay_selected keeps the SetupIntent alive so the
-  // "save a card and pay per visit instead" fallback works on that state.
+  // "save a card and pay per application instead" fallback works on that state.
   //
   // Transient failure ≠ no-price (PR #3175 origin follow-up): the stamp
   // below reads a null context as "the page deliberately displayed no
@@ -3335,7 +3336,8 @@ async function handleAppointmentCardCancellation({ scheduledServiceId, serviceSt
     }
     return { handled: false, released: true, reason: skipReason };
   }
-  if (waiveFee) {
+  // Waived, or cancelled together with a job that carries the one fee for both (owner 2026-12-30).
+  if (await require('./linked-visits-cancel').noFeeOn(scheduledServiceId, waiveFee)) {
     const waived = await db('appointment_card_requests').where({ id: request.id }).whereNull('fee_status')
       .update({ fee_status: 'waived', updated_at: new Date() });
     if (waived !== 1) {
@@ -4189,6 +4191,7 @@ module.exports = {
   isWithinApptCancelWindow,
   sendDeferredInvitationEmailLeg,
   resolveExemption,
+  resolveVisitPayerOrHold,
   renderTemplate,
   dateLineFor,
   LIVE_VISIT_STATUSES,

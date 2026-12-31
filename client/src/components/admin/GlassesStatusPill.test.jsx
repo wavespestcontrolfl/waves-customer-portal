@@ -24,17 +24,40 @@ describe('GlassesStatusPill', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: /Waves Vision glasses controls/i }));
     expect(screen.queryByRole('button', { name: /Damage Shield/i })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Mark In Truck Case/i })).toBeNull();
-    expect(screen.getByText('To save a photo: open the visit, tap Photos, then Glasses.')).toBeTruthy();
+    expect(screen.queryByRole('switch', { name: 'In truck case' })).toBeNull();
+    expect(screen.queryByText('Press once')).toBeNull();
+    expect(screen.getByText('Oakley Meta HSTN · 85% battery')).toBeTruthy();
   });
 
-  test('names the voice that speaks, and says nothing about it for an app without one', () => {
-    const { rerender } = render(<GlassesStatusPill key="new" forceVisible initialStatus={{ connected: true, voiceName: 'Apple Ava' }} />);
+  test('shows a press of the button only when the installed app answers it', () => {
+    const { rerender } = render(<GlassesStatusPill key="new" forceVisible initialStatus={{ connected: true, voiceName: 'Apple Ava', noteMicrophone: 'granted' }} />);
     fireEvent.click(screen.getByRole('button', { name: /Waves Vision glasses controls/i }));
-    expect(screen.getByText('To hear the last alert in full: press the glasses’ button twice. Voice: Apple Ava.')).toBeTruthy();
+    expect(screen.getByText('Press twice').nextSibling.textContent).toBe('Repeat last alert');
+    expect(screen.getByText('Hold').nextSibling.textContent).toBe('Let go, wait for “Go ahead”, then say “Note” and the note');
+    expect(screen.queryByText(/Apple Ava/)).toBeNull();
     rerender(<GlassesStatusPill key="old" forceVisible initialStatus={{ connected: true }} />);
     fireEvent.click(screen.getByRole('button', { name: /Waves Vision glasses controls/i }));
-    expect(screen.queryByText(/Voice:/)).toBeNull();
+    expect(screen.queryByText('Press twice')).toBeNull();
+    expect(screen.queryByText('Hold')).toBeNull();
+  });
+
+  test('says heat only when the glasses are hot, and closes on its X', () => {
+    const open = () => fireEvent.click(screen.getByRole('button', { name: /Waves Vision glasses controls/i }));
+    const { rerender } = render(<GlassesStatusPill key="hot" forceVisible initialStatus={{ connected: true, batteryPercent: 85, thermalStatus: 'severe' }} />);
+    open();
+    expect(screen.getByText(/Too hot/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Waves Vision controls' })).toBeNull();
+    rerender(<GlassesStatusPill key="ok" forceVisible initialStatus={{ connected: true, batteryPercent: 85, thermalStatus: 'light' }} />);
+    open();
+    expect(screen.queryByText(/hot|light/i)).toBeNull();
+  });
+
+  test('names no device twice when nothing is paired', () => {
+    render(<GlassesStatusPill forceVisible initialStatus={{ connected: false, deviceName: 'No glasses paired' }} />);
+    fireEvent.click(screen.getByRole('button', { name: /Waves Vision glasses controls/i }));
+    expect(screen.getByText('Not connected')).toBeTruthy();
+    expect(screen.queryByText(/No glasses paired/)).toBeNull();
   });
 
   test('Reconnect with paired glasses says so and is no error', async () => {
@@ -95,7 +118,7 @@ describe('GlassesStatusPill', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /Stop Clip/i })).toBeTruthy());
 
     expect(screen.getByRole('group', { name: 'Glasses actions' }).querySelector('button').textContent).toContain('Stop Clip');
-    fireEvent.click(screen.getByRole('button', { name: /Mark In Truck Case/i, pressed: false }));
+    fireEvent.click(screen.getByRole('switch', { name: 'In truck case', checked: false }));
     expect(posted.some((m) => m.type === 'glassesSetInCase' && m.inCase === true)).toBe(true);
   });
 

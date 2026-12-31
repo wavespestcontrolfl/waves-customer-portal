@@ -65,7 +65,7 @@ for (const [name, Sheet, reportFlow] of [
       onClose={onClose} onCompleted={vi.fn()} onFullForm={vi.fn()} />);
     expect(await screen.findByText(/Checking for an unfinished completion/)).toBeInTheDocument();
     // The lawn visit sheet's header closes with Back.
-    fireEvent.click(screen.getByRole('button', { name: Sheet === FastCompleteLawnSheet ? 'Back' : 'Close' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(request.mock.calls.filter(([path]) => path.endsWith('/complete'))).toHaveLength(0);
   });
@@ -225,6 +225,10 @@ for (const [name, Sheet] of [['tree/shrub', FastCompleteTreeShrubSheet], ['lawn 
     render(<Sheet service={{ id: 'visit-owed' }} operatorId="tech-a" request={request} collectOnSheet={collectOnSheet}
       onClose={vi.fn()} onCompleted={vi.fn()} onFullForm={vi.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Retry', exact: true }));
+    if (collectOnSheet) {
+      await screen.findByRole('button', { name: 'Tap to Pay on iPhone' });
+      fireEvent.keyDown(document, { key: 'Escape' });
+    }
     await screen.findByRole('button', { name: 'Next stop' });
     if (collectOnSheet) expect(screen.getByRole('button', { name: /Take payment now/ })).toBeInTheDocument();
     else expect(screen.queryByRole('button', { name: /Take payment now/ })).not.toBeInTheDocument();
@@ -390,8 +394,7 @@ test('the assessment sheet tags its saved attempt as its own', async () => {
   });
   render(<FastCompleteAssessmentSheet service={{ id: 'visit-as', serviceType: 'Waves Assessment' }} operatorId="tech-a" request={request}
     onClose={vi.fn()} onCompleted={vi.fn()} onFullForm={vi.fn()} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Warm' }));
-  fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Walked the yard with the owner.' } });
+  fireEvent.change(await screen.findByLabelText('Tell me about the visit'), { target: { value: 'Walked the yard with the owner.' } });
   fireEvent.click(screen.getByRole('button', { name: 'Complete assessment' }));
   expect(await screen.findByRole('button', { name: 'Retry', exact: true })).toBeInTheDocument();
   const saved = (await getFastCompletionAttempt('visit-as', 'tech-a')).attempt;
@@ -423,7 +426,6 @@ test.each([
   await waitFor(async () => expect((await getFastCompletionAttempt('visit-as', 'tech-a')).attempt).toBeNull());
   await new Promise((resolve) => setTimeout(resolve, 20));
   if (status) expect(screen.getByText(message)).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Warm' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Complete assessment' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Full form' })).not.toBeInTheDocument();
   expect(request.mock.calls.filter(([path]) => path.endsWith('/complete'))).toHaveLength(status ? 1 : 0);

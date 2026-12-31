@@ -14,6 +14,7 @@ import {
   ActionFeedback, Button, Card, CardBody, CardHeader, CardTitle, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle,
   Field, Input, Select, Table, TBody, TD, TH, THead, TR,
 } from "../../components/ui";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -26,7 +27,7 @@ function adminFetch(path, options = {}) {
     ...options,
   }).then(async (r) => {
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+    if (!r.ok) throw new Error(requestReason(data?.error, r.status, options.method));
     return data;
   });
 }

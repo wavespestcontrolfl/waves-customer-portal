@@ -17,6 +17,7 @@ import {
   TD,
 } from "../../../components/ui";
 import { etParts, etDateString } from "../../../lib/timezone";
+import { requestReason } from "../../../lib/requestReason";
 
 // Florida sales tax return worksheet (DR-15): the lines
 // of the return for one period, worked out by the server from the books.
@@ -44,7 +45,7 @@ function adminFetch(path, options = {}) {
       } catch {
         /* non-JSON error body */
       }
-      throw new Error(detail || `HTTP ${r.status}`);
+      throw new Error(requestReason(detail, r.status, options.method));
     }
     return r.json();
   });
@@ -115,7 +116,7 @@ function PeriodBadges({ sheet }) {
 }
 
 const DOR_FILING_NOTE = (
-  <div className="text-sm text-ink-secondary">File on the Florida Department of Revenue site and copy these numbers across. Enter the "less" lines as positive amounts, as shown.</div>
+  <div className="text-sm text-ink-secondary">On the Florida site, enter the "less" lines as positive amounts.</div>
 );
 
 function FilingBox({ sheet, busy, onMarkFiled }) {
@@ -128,7 +129,7 @@ function FilingBox({ sheet, busy, onMarkFiled }) {
     return (
       <>
         {DOR_FILING_NOTE}
-        <div className="text-sm text-ink-secondary">No filing calendar row for this period, so it cannot be marked filed here.</div>
+        <div className="text-sm text-ink-secondary">This period is not in Filings, so it cannot be marked filed here.</div>
       </>
     );
   }

@@ -11,9 +11,9 @@ const APPLICATION_CATEGORIES = new Set([
 
 const INSPECTION_RE = /inspection|assessment|wdo|letter/i;
 const APPLICATION_RE = /pest|roach|ant|flea|bed|mosquito|termite|lawn|weed|fertili|tree|shrub|palm|fire ant|treatment|application/i;
-const PHOTO_RE = /termite|wdo|rodent|palm|tree|shrub|inspection|assessment/i;
 const NO_PESTICIDE_ELIGIBLE_SERVICE_KEYS = new Set([
   'bed_bug_treatment',
+  'bed_bug_heat_treatment',
   'bee_wasp_removal',
   'honey_bee_removal',
   'rodent_bait_quarterly',
@@ -32,6 +32,8 @@ const EXPLICIT_KEY_APPLICATION_LOG = Object.freeze({
   rodent_guarantee: false,
   plugging: false,
   tick_control: true,
+  powderpost_beetle: false,
+  powderpost_beetle_furniture: false,
   wildlife_trapping: false,
 });
 
@@ -67,10 +69,6 @@ function inferApplicationLog({ serviceKey = null, category, serviceType }) {
   return APPLICATION_CATEGORIES.has(String(category || '').toLowerCase()) || APPLICATION_RE.test(haystack);
 }
 
-function inferPhotoCount({ category, serviceType }) {
-  return PHOTO_RE.test(`${category || ''} ${serviceType || ''}`) ? 2 : 0;
-}
-
 function inferCloseoutDefaults(row = {}, serviceType = null) {
   const category = row.category || null;
   const label = row.name || serviceType || 'Service';
@@ -78,7 +76,8 @@ function inferCloseoutDefaults(row = {}, serviceType = null) {
   return {
     requires_service_report: true,
     requires_application_log: applicationLog,
-    required_photo_count: inferPhotoCount({ category, serviceType: label }),
+    // Photos are optional on every other service (owner 2026-12-27) unless the office set a count on it.
+    required_photo_count: /\bwdo\b/i.test(`${category || ''} ${label}`) ? 2 : 0,
     requires_customer_signature: false,
     requires_customer_notice: applicationLog,
     closeout_requirements_source: 'inferred_v1',

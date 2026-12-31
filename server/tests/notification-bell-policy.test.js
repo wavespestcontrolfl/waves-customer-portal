@@ -208,6 +208,16 @@ describe('NotificationService.create under the bell policy', () => {
     expect(result).toEqual({ id: 'n6' });
   });
 
+  // #12119 A1: the old settings page saved an untouched group as bell_enabled = false, with no level.
+  test.each([
+    ['an old "off" nobody picked, on a group that is off by default, does not count', { trigger_key: 'category:billing', bell_enabled: false, level: null }, 'billing', true],
+    ['an old "off" on a group that rings by default still counts', { trigger_key: 'category:email_digest', bell_enabled: false, level: null }, 'email_digest', false],
+  ])('a bell that rings by default: %s', async (_name, row, category, rings) => {
+    gateOn();
+    mockTables({ notification_preferences: chainMock([row]) });
+    expect(await bellPolicy.bellAllowed({ category, options: { bellDefault: true } })).toBe(rings);
+  });
+
   test('override rows only count from ADMIN-role technicians (query is role-filtered)', async () => {
     gateOn();
     const notifications = chainMock([{ id: 'n6b' }]);
@@ -593,18 +603,6 @@ describe('bellAllowed decision order', () => {
     // Only that one joins: the other payment bells keep today's answers.
     await expect(bellPolicy.bellAllowed({ category: 'payment', triggerKey: 'payment_succeeded' })).resolves.toBe(false);
     await expect(bellPolicy.bellAllowed({ category: 'payment', triggerKey: null })).resolves.toBe(false);
-    expect([...bellPolicy._private.GATED_TRIGGER_BELL_ALLOWLIST]).toEqual(['bill_payment_error']);
-  });
-
-  test('the waiting_summary banner passes the policy, even with the alert category silenced', async () => {
-    mockTables({ notification_preferences: chainMock([{ trigger_key: 'category:alert', bell_enabled: false }]) });
-    const summary = { category: 'alert', triggerKey: 'waiting_summary' };
-    await expect(bellPolicy.bellAllowed(summary)).resolves.toBe(true);
-    // Only that one joins: other alert-category events keep today's answer.
-    await expect(bellPolicy.bellAllowed({ category: 'alert', triggerKey: 'dashboard_alert' })).resolves.toBe(false);
-    await expect(bellPolicy.bellAllowed({ category: 'alert', triggerKey: null })).resolves.toBe(false);
-    expect(bellPolicy._private.TRIGGER_BELL_ALLOWLIST.has('waiting_summary')).toBe(true);
-    // The customer-alerts gate list is untouched.
     expect([...bellPolicy._private.GATED_TRIGGER_BELL_ALLOWLIST]).toEqual(['bill_payment_error']);
   });
 

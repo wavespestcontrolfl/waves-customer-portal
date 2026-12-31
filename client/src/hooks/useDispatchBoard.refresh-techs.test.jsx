@@ -527,3 +527,27 @@ describe('unknown-tech refetch is throttled per tech (pre-push auditor P1 on PR 
     }
   });
 });
+
+describe('a visit left open on an earlier day', () => {
+  // The live board on 2026-12-29: yesterday's last visit was never closed, so the technician read On site all night.
+  const at = (id) => ({ status: 'on_site', current_job_id: id, eta_minutes: null });
+  const load = async (current) => {
+    fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ ...initialBoard, techs: [{ ...initialBoard.techs[0], ...at(current) }] }) });
+    const { result } = renderHook(() => useDispatchBoard());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    return result;
+  };
+
+  it('does not put its technician on site today, also after the truck sends its position', async () => {
+    const result = await load('yesterday');
+    expect(result.current.techs[0]).toMatchObject({ status: 'idle', current_job_id: null });
+    act(() => { socketHandlers['dispatch:tech_status']({ tech_id: 'tech-1', ...at('yesterday'), lat: 27.4, lng: -82.4, updated_at: 't1' }); });
+    expect(result.current.techs[0]).toMatchObject({ status: 'idle', current_job_id: null, lat: 27.4, lng: -82.4 });
+  });
+
+  it('gives way to the first visit of today', async () => {
+    const result = await load('yesterday');
+    act(() => { socketHandlers['dispatch:tech_status']({ tech_id: 'tech-1', ...at('job-1'), updated_at: 't1' }); });
+    expect(result.current.techs[0]).toMatchObject(at('job-1'));
+  });
+});

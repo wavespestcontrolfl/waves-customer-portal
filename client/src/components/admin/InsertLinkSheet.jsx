@@ -4,8 +4,11 @@ import { Sheet, SheetHeader, SheetBody } from '../ui/Sheet';
 import { cn } from '../ui/cn';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
+import { CloseButton } from '../ui/CloseButton';
 import { SearchInput } from '../ui/SearchInput';
 import EmergencyContactsView from '../tech/EmergencyContactsView';
+import { isAdminLogin } from '../../lib/adminAuth';
+import CompanyDocuments from './CompanyDocuments';
 import LinkCode from './LinkCode';
 import { codeTitle } from '../../lib/quickLinkCodes';
 import PrepGuideForm, { PREP_GUIDE_LINKS, EMAIL_AGAIN_LINKS } from './PrepGuideForm';
@@ -20,7 +23,8 @@ import PrepGuideForm, { PREP_GUIDE_LINKS, EMAIL_AGAIN_LINKS } from './PrepGuideF
 //
 // onCode (owner 2026-12-21): each row also offers Code, which shows the link as a QR code; it returns the link for a
 // row that has no address yet. A row marked codeOnly has no Text, a row marked noCode no Code. With `emergency` set,
-// the emergency numbers sit on top of the list; that screen only calls, it never puts anything in a message.
+// the emergency numbers sit on top of the list; that screen only calls, it never puts anything in a message. An admin
+// login also has Company documents there (owner 2026-12-28), which only opens files for the office.
 
 export const LINK_GROUP_ORDER = [
   ['customer', 'For this customer'],
@@ -96,7 +100,7 @@ function rowSubtitle(link) {
   if (link.category === "partners") {
     return [link.phone, displayUrl(link.url), link.serviceArea].filter(Boolean).join(" · ");
   }
-  return link.description || displayUrl(link.url) || "Personal link — looked up on insert";
+  return link.description || displayUrl(link.url) || "Personal link, looked up on insert";
 }
 
 function rowBadge(link, busy) {
@@ -111,12 +115,13 @@ const hasCode = (link) => !link.noCode && Boolean(link.dynamic || link.url) && !
 
 const opensForm = (link) => Boolean(link.pestType || link.steps || link.sendForm);
 
-function EmergencyRow({ shown, onOpen }) {
+// A screen of its own on top of the list: the emergency numbers, the company documents.
+function ScreenRow({ shown, name, onOpen }) {
   if (!shown) return null;
   return (
-    <div className="flex items-center justify-between gap-3 px-5 pb-3 border-b border-zinc-200">
-      <span className="text-ui-body font-medium text-zinc-900">Emergency numbers</span>
-      <Button aria-label="Open emergency numbers" onClick={onOpen}>Open</Button>
+    <div className="flex items-center justify-between gap-3 px-5 py-1.5 border-b border-zinc-200">
+      <span className="text-ui-body font-medium text-zinc-900">{name}</span>
+      <Button aria-label={`Open ${name.toLowerCase()}`} onClick={onOpen}>Open</Button>
     </div>
   );
 }
@@ -242,12 +247,10 @@ export default function InsertLinkSheet({
   // Full width: the customer looks at the code, so it covers the inbox behind it.
   const showCode = (link) => setScreen({
     className: "!max-w-none",
-    content: <LinkCode name={codeTitle(link)} getUrl={() => link.url || onCode(link)} branded={link.key === "review_request"} />,
+    content: <LinkCode name={codeTitle(link)} getUrl={() => link.url || onCode(link)} />,
   });
-  const showEmergency = () => setScreen({
-    className: "!max-w-3xl",
-    content: <EmergencyContactsView active reporterId={emergency.reporterId} />,
-  });
+  const showEmergency = () => setScreen({ className: "!max-w-3xl", content: <EmergencyContactsView active reporterId={emergency.reporterId} /> });
+  const showDocuments = () => setScreen({ className: "", content: <CompanyDocuments /> });
   const close = () => {
     if (prepSending) return;
     setPrepGuide(null);
@@ -258,15 +261,7 @@ export default function InsertLinkSheet({
     <Sheet open={open} onClose={close} width="sm" ariaLabel="Quick Links" layer={layer} className={screen.className} keepMounted={!!prepGuide}>
       <SheetHeader>
         <span className="text-14 font-medium text-zinc-900">Quick Links</span>
-        <Button
-          variant="ghost"
-          onClick={close}
-          disabled={prepSending}
-          aria-label="Close"
-          className="ui-icon-action"
-        >
-          <span aria-hidden>✕</span>
-        </Button>
+        <CloseButton onClick={close} disabled={prepSending} />
       </SheetHeader>
       {prepGuide ? (
         <SheetScreen disabled={prepSending} onBack={() => setPrepGuide(null)}>
@@ -298,7 +293,8 @@ export default function InsertLinkSheet({
         </div>
       </div>
       <SheetBody className="p-0">
-        <EmergencyRow shown={emergency} onOpen={showEmergency} />
+        <ScreenRow shown={emergency} name="Emergency numbers" onOpen={showEmergency} />
+        <ScreenRow shown={isAdminLogin()} name="Company documents" onOpen={showDocuments} />
         {/* Groups render from whatever links the parent passed — the
             customer rows are local config, so a library fetch that is still
             loading (or failed) must never take the reschedule/re-service

@@ -125,6 +125,8 @@ const PRODUCT_CLASS_ENTRIES = [
   ['LESCO K-Flow 0-0-25 17% S Turfgrass Liquid Fertilizer', FAMILY.POTASSIUM],
   // August and September hose visits (v13): liquid potassium acetate. Exact name; the Nutra-TECH T&O micronutrient row below is a different product.
   ['LESCO Nutra-TECH 0-0-20 K-Acetate Turfgrass Liquid Fertilizer', FAMILY.POTASSIUM],
+  // July spreader visit on the 12x plan (v13, owner 2026-12-30): a granular potassium bag with no nitrogen.
+  ['LESCO Elite 0-0-50 AM 18% S SOP Turfgrass Granular Fertilizer', FAMILY.POTASSIUM],
   ['LESCO Green Flo Phyte Plus 0-0-26 + Micros Liquid Fertilizer', FAMILY.POTASSIUM],
   ['LESCO 0-0-18 Bio KMAG', FAMILY.POTASSIUM],
   ['LESCO 0-0-18 Bio KMAG 1% Fe 1% Mg 1% Mn 2.17% S Organic Turf Granular Fertilizer', FAMILY.POTASSIUM],
@@ -176,9 +178,8 @@ const PRODUCT_CLASS_ENTRIES = [
   // catalog's current name; the SiteOne title is its alias. Same product, same row as above.
   ['Arena S.E. 50 WDG Insecticide 2.5 lb. (Florida Only)', FAMILY.INSECTICIDE],
   ['Arena S.E. 50 WDG Insecticide 2.5 lb. (40 oz.) Jug (Florida Only)', FAMILY.INSECTICIDE],
-  // Tetrino: the May whole-lawn pass on sunny turf (preventive when nothing is tagged) and also the first
-  // product for chinch bugs found at a patch edge (curative on a tagged target or named issue). It is used
-  // both ways, so no lock: the default rule picks the true row.
+  // Tetrino: spot work after Arena for chinch bugs found at a patch edge, and optional for grubs in May. Visits before
+  // 2026-12-29 also used it over the whole lawn, so no lock: the default rule picks the true row.
   ['Tetrino Insecticide', FAMILY.INSECTICIDE],
   // Dylox 6.2 G is a curative grub / mole cricket granule: the v13 program uses it only for those pests
   // once seen. Its short residual makes "works ahead of the pests" untrue, so it is locked curative.

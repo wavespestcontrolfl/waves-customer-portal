@@ -28,6 +28,7 @@ import { CUSTOMER_SURFACE } from '../theme-customer';
 import { WavesShell, CustomerColumn, PublicStateCard } from '../components/brand';
 import Icon from '../components/Icon';
 import VisitPrepPhotoForm from '../components/visit-prep/VisitPrepPhotoForm';
+import NestAddon from '../components/nest-addon/NestAddon';
 import { LAWN_PREP_COPY, LAWN_PREP_PETS_HREF } from '../components/visit-prep/lawnPrepCopy';
 import { useGlassSurface } from '../glass/glass-engine';
 import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
@@ -116,6 +117,18 @@ function Page({ children }) {
   );
 }
 
+// Mud dauber nests: the server sends `nests` only while this visit can take them.
+function VisitNests({ data, token, onChanged }) {
+  const save = async (count, was) => {
+    const res = await fetch(apptUrl(token, '/nests'), {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ count, was }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(body.error || ''), { status: res.status });
+  };
+  return <NestAddon nests={data.nests} date={data.appointment.date} isRecurring={!!data.plan?.isRecurring} onSave={save} onChanged={onChanged} />;
+}
+
 function Card({ children, style, ...rest }) {
   return (
     <div data-glass="card" {...rest} style={{ background: S.surface, border: `1px solid ${S.border}`, borderRadius: 8, padding: 24, marginBottom: 16, ...style }}>
@@ -162,6 +175,21 @@ function SkeletonCard() {
       <div style={{ height: 14, width: '65%', background: S.page, borderRadius: 6 }} />
     </Card>
   );
+}
+
+// The hour under the visit's date: the time first, its label on the line below (owner 2026-12-28).
+function ArrivalWindowLines({ appt }) {
+  const small = { display: 'block', fontSize: 14, fontWeight: 500, color: S.body };
+  if (appt.arrivalWindow) {
+    return (
+      <>
+        <span style={{ display: 'block' }}>{appt.arrivalWindow}</span>
+        <small style={small}>2-hour arrival window</small>
+      </>
+    );
+  }
+  // GATE_DAY_ONLY_PROMISE: the customer was told only the day, so the server sends no hour.
+  return appt.day_only ? <small data-testid="appointment-day-only-note" style={small}>Arrival window: texted the day before</small> : null;
 }
 
 function MessageCard({ title, body, action }) {
@@ -585,17 +613,7 @@ function AppointmentPageInner({ token }) {
         }}>
           <span style={{ flex: 1, fontSize: 16, fontWeight: 600, color: S.text, lineHeight: 1.3 }}>
             {formatDateLabel(appt.date)}
-            {appt.arrivalWindow ? (
-              <small style={{ display: 'block', fontSize: 14, fontWeight: 500, color: S.body }}>
-                2-hour arrival window · {appt.arrivalWindow}
-              </small>
-            ) : null}
-            {/* GATE_DAY_ONLY_PROMISE: the customer was told only the day, so the server sends no hour. */}
-            {!appt.arrivalWindow && appt.day_only ? (
-              <small data-testid="appointment-day-only-note" style={{ display: 'block', fontSize: 14, fontWeight: 500, color: S.body }}>
-                Arrival window: texted the day before
-              </small>
-            ) : null}
+            <ArrivalWindowLines appt={appt} />
           </span>
           <WeatherChip weather={data.weather} />
         </div>
@@ -657,12 +675,12 @@ function AppointmentPageInner({ token }) {
             Add to calendar
           </a>
         ) : null}
+        <VisitNests data={data} token={token} onChanged={load} />
       </Card>
 
       <DayVisitsCard data={data} />
 
-      {/* GATE_VISIT_PREP_PHOTOS: key absent (gate off) or eligible:false
-          renders nothing — the page is byte-identical to before this lane. */}
+      {/* GATE_VISIT_PREP_PHOTOS: key absent (gate off) or eligible:false renders nothing. */}
       {data.prepPhotos?.eligible ? (
         <Card data-testid="visit-prep-card">
           <VisitPrepPhotoForm

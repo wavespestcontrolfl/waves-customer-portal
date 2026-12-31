@@ -400,3 +400,39 @@ test('no addOns when the plan is not eligible (no program on the visit)', () => 
   plan.mixCalculator.conditionalOptions = [{ role: 'conditional', selected: false, product: { id: 'celsius', name: 'Celsius WG', active: true } }];
   expect(buildLawnCompletionDefaults(plan, context).addOns).toEqual([]);
 });
+
+// Owner 2026-12-29: "the month's products or protocols should be for recurring lawn care services".
+describe('monthLines: what the month calls for on a lawn with no program assigned', () => {
+  const lawn = (serviceTier) => {
+    const { plan, context } = fixture();
+    plan.propertyGate.serviceTier = serviceTier;
+    plan.protocol.structured.products.push({ productId: 'celsius', defaultInPlan: false, gates: {}, applicationMode: 'spot' });
+    plan.mixCalculator.conditionalOptions = [{ role: 'conditional', selected: false, product: { id: 'celsius', name: 'Celsius WG', active: true } }];
+    return { plan, context };
+  };
+  const ids = (lines) => lines.map((line) => line.product.id);
+
+  test.each([null, 'Commercial'])('tier %s: nothing is planned or offered, and the month\'s products are named in the protocol\'s order', (tier) => {
+    const { plan, context } = lawn(tier);
+    const result = buildLawnCompletionDefaults(plan, context);
+    expect(result).toMatchObject({ eligible: false, items: [], addOns: [], options: [] });
+    expect(ids(result.monthLines)).toEqual(['product', 'celsius']);
+  });
+
+  test('a lawn with a program has them as its plan and its add-ons, and no second list', () => {
+    const { plan, context } = lawn('Silver');
+    const result = buildLawnCompletionDefaults(plan, context);
+    expect(ids([...result.items, ...result.addOns])).toEqual(['product', 'celsius']);
+    expect(result.monthLines).toEqual([]);
+  });
+
+  test.each([
+    ['another property\'s lawn profile', ({ context }) => { context.propertyMatchesProfile = false; }],
+    ['a protocol for another grass', ({ plan }) => { plan.propertyGate.trackKey = 'bermuda'; }],
+    ['a visit that is not lawn', ({ context }) => { context.isLawn = false; }],
+  ])('%s: none, never a guess', (_label, change) => {
+    const made = lawn(null);
+    change(made);
+    expect(buildLawnCompletionDefaults(made.plan, made.context).monthLines).toEqual([]);
+  });
+});

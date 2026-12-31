@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import PayrollSettings from './PayrollSettings';
 import { adminFetch } from '../../lib/adminFetch';
@@ -48,6 +48,16 @@ const STUB = {
 
 // The employee list: the settings table reads it plain, the Time off panel with the employees who have left.
 const TECH_LIST = ['/admin/payroll/technicians', '/admin/payroll/technicians?formerBank=1'];
+
+// These tests follow a change on one page of Payroll into another, so they visit all of them first, as an owner
+// does. A visited page stays loaded, hidden, and the queries by role read the hidden ones too.
+configure({ defaultHidden: true });
+const renderPayroll = () => {
+  const page = render(<PayrollSettings view="employees" />);
+  page.rerender(<PayrollSettings view="leave" />);
+  page.rerender(<PayrollSettings view="runs" />);
+  return page;
+};
 
 let calls;
 let gateOn;
@@ -101,7 +111,7 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
   // Phone first: up to 1100px each day off is a card, and each value names its column. An empty note leaves an
   // empty cell, which the card hides.
   it('labels each value of a day off with its column heading, so a phone card names it', async () => {
-    render(<PayrollSettings />);
+    renderPayroll();
     const view = within(await panel());
     const table = view.getByRole('table', { name: 'Time off this week' });
     expect(table.parentElement.classList.contains('ui-records-table')).toBe(true);
@@ -114,7 +124,7 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
   });
 
   it('lists the week and upcoming days, with the bank of an employee who has one and the year line of one who has not', async () => {
-    render(<PayrollSettings />);
+    renderPayroll();
     const view = within(await panel());
     const week = view.getByRole('table', { name: 'Time off this week' });
     expect(within(week).getByText('Sample Alpha')).toBeInTheDocument();
@@ -138,14 +148,14 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
     adminFetch.mockImplementation((path, options) => (path.includes('balance?technicianId=tech-a')
       ? reply({ balance: balanceFor('tech-a', { bank }) })
       : original(path, options)));
-    const first = render(<PayrollSettings />);
+    const first = renderPayroll();
     const lines = within(await panel()).getByRole('list', { name: 'Paid time off in 2026' });
     await waitFor(() => expect(lines).toHaveTextContent('Time-off bank: 2 hours. Waiting for a pay run: 10 hours'));
     expect(lines).toHaveTextContent('Until Dec 1, 2026 the bank pays illness days only');
     expect(lines).toHaveTextContent('The bank does not hold all the waiting hours today. A pay run pays only the hours the bank holds then.');
     first.unmount();
     bank = { ...BANK, waitingHours: '0.00', usableFrom: null };
-    render(<PayrollSettings />);
+    renderPayroll();
     const again = within(await panel()).getByRole('list', { name: 'Paid time off in 2026' });
     await waitFor(() => expect(again).toHaveTextContent('Time-off bank: 12.5 hours. Earns 1.54 hours for a full week, up to 120 hours. No hire date on file'));
     expect(again).not.toHaveTextContent('Waiting for a pay run');
@@ -153,7 +163,7 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
 
   it('adds a day and sends the typed values, then shows the bank warning from the server', async () => {
     writeReply = () => reply({ entry: entry({ id: 'off-9' }), warning: 'Sample Alpha has 1.54 hours in the time-off bank today and 9.50 hours of paid time off waiting for a pay run. A pay run pays only the hours the bank holds then. The day is saved.' }, true, 201);
-    render(<PayrollSettings />);
+    renderPayroll();
     const view = within(await panel());
     const form = view.getByRole('form', { name: 'Add time off' });
     expect(within(form).getByRole('button', { name: 'Add time off' })).toBeDisabled();
@@ -173,9 +183,9 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
     expect(screen.getByText(/A pay run pays only the hours the bank holds then\. The day is saved\./)).toBeInTheDocument();
   });
 
-  it('marks a paid-time-off day as illness with a checkbox that a holiday does not have', async () => {
+  it('marks a paid-time-off day as illness with a switch that a holiday does not have', async () => {
     entries = [entry({ illness: true })];
-    render(<PayrollSettings />);
+    renderPayroll();
     const view = within(await panel());
     expect(within(view.getByRole('table', { name: 'Time off this week' })).getByText('Paid time off (illness)')).toBeInTheDocument();
     const form = view.getByRole('form', { name: 'Add time off' });
@@ -183,7 +193,7 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
     fireEvent.change(within(form).getByLabelText(/Date/), { target: { value: '2026-10-15' } });
     fireEvent.change(within(form).getByLabelText(/Hours/), { target: { value: '10' } });
     fireEvent.click(within(form).getByLabelText('Illness'));
-    // A holiday has no illness mark: the checkbox goes, and a mark set before is not sent.
+    // A holiday has no illness mark: the switch goes, and a mark set before is not sent.
     fireEvent.change(within(form).getByLabelText(/Kind/), { target: { value: 'holiday' } });
     expect(within(form).queryByLabelText('Illness')).toBeNull();
     // Unpaid time off has no illness mark either.
@@ -200,7 +210,7 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
   });
 
   it('edits a day: employee and date are locked, kind, hours and note are sent', async () => {
-    render(<PayrollSettings />);
+    renderPayroll();
     const view = within(await panel());
     fireEvent.click(view.getByRole('button', { name: 'Edit time off for Sample Alpha on Oct 14, 2026' }));
     const form = view.getByRole('form', { name: 'Change time off' });
@@ -216,7 +226,7 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
 
   it('records and displays unpaid time off without an illness flag', async () => {
     entries = [entry({ id: 'off-u', kind: 'unpaid', hours: '10.00', note: 'Agreed day off', illness: false })];
-    render(<PayrollSettings />);
+    renderPayroll();
     const view = within(await panel());
     expect(within(view.getByRole('table', { name: 'Time off this week' })).getByText('Unpaid time off')).toBeInTheDocument();
     const form = view.getByRole('form', { name: 'Add time off' });
@@ -234,7 +244,7 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
   });
 
   it('removes a day', async () => {
-    render(<PayrollSettings />);
+    renderPayroll();
     const view = within(await panel());
     fireEvent.click(view.getByRole('button', { name: 'Remove time off for Sample Alpha on Oct 14, 2026' }));
     await waitFor(() => expect(writes()).toHaveLength(1));
@@ -258,7 +268,7 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
 
   it('sets a bank payout for the week on screen, says what happens, and takes it back', async () => {
     withPayout({ payout: null });
-    render(<PayrollSettings />);
+    renderPayroll();
     const view = within(await panel());
     const lines = view.getByRole('list', { name: 'Paid time off in 2026' });
     fireEvent.click(await within(lines).findByRole('button', { name: 'Pay out the bank of Sample Alpha in the week of Oct 12, 2026' }));
@@ -279,7 +289,7 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
 
   it('shows a payout set for another week with the button that takes it back, and no second payout button', async () => {
     withPayout({ payout: { weekStart: '2026-10-05', final: false } });
-    render(<PayrollSettings />);
+    renderPayroll();
     const lines = within(await panel()).getByRole('list', { name: 'Paid time off in 2026' });
     await waitFor(() => expect(lines).toHaveTextContent('Bank payout: on the pay run for the week of Oct 5, 2026.'));
     expect(within(lines).getByRole('button', { name: 'Do not pay out the bank of Sample Alpha' })).toBeInTheDocument();
@@ -289,14 +299,14 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
   it('offers no change of a payout whose pay run is final in its own week, and a new payout in another week', async () => {
     const state = { payout: { weekStart: '2026-10-12', final: true, hours: '3.08' } };
     withPayout(state);
-    const first = render(<PayrollSettings />);
+    const first = renderPayroll();
     const lines = within(await panel()).getByRole('list', { name: 'Paid time off in 2026' });
     await waitFor(() => expect(lines).toHaveTextContent('Bank payout: 3.08 h on the pay run for the week of Oct 12, 2026, which is final.'));
     expect(within(lines).queryByRole('button')).toBeNull();
     first.unmount();
     // The week on screen is a later one: the old payout is history, and the employee can leave a second time.
     state.payout = { weekStart: '2026-10-05', final: true, hours: '3.08' };
-    render(<PayrollSettings />);
+    renderPayroll();
     const again = within(await panel()).getByRole('list', { name: 'Paid time off in 2026' });
     expect(await within(again).findByRole('button', { name: 'Pay out the bank of Sample Alpha in the week of Oct 12, 2026' })).toBeInTheDocument();
     expect(again).not.toHaveTextContent('Bank payout:');
@@ -308,7 +318,7 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
 
   it('warns when a final pay run closed the payout week without paying the bank out, and takes the payout back', async () => {
     withPayout({ payout: { weekStart: '2026-10-05', final: false, missed: true } });
-    render(<PayrollSettings />);
+    renderPayroll();
     const lines = within(await panel()).getByRole('list', { name: 'Paid time off in 2026' });
     await waitFor(() => expect(lines).toHaveTextContent(
       'Bank payout: set for the week of Oct 5, 2026, but that pay run is final and did not pay the bank out. Void that pay run and make it again, or press "Do not pay out" and pick another week.',
@@ -339,7 +349,7 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
       if (banks[id]) return reply({ balance: balanceFor(id, { bank: banks[id] }) });
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     const view = within(await panel());
     const lines = view.getByRole('list', { name: 'Paid time off in 2026' });
     await waitFor(() => expect(lines).toHaveTextContent('Sample Gamma (left)'));
@@ -362,7 +372,7 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
 
   it('shows the server message when a payout is refused, and keeps the button', async () => {
     writeReply = () => reply({ error: "That week's pay run is final. Void it first, or pick a later pay run." }, false, 409);
-    render(<PayrollSettings />);
+    renderPayroll();
     const view = within(await panel());
     fireEvent.click(await view.findByRole('button', { name: 'Pay out the bank of Sample Alpha in the week of Oct 12, 2026' }));
     expect(await view.findByRole('alert')).toHaveTextContent("That week's pay run is final. Void it first, or pick a later pay run.");
@@ -384,7 +394,7 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
       }
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     const view = within(await panel());
     const lines = view.getByRole('list', { name: 'Paid time off in 2026' });
     fireEvent.click(await within(lines).findByRole('button', { name: 'Pay out the bank of Sample Alpha in the week of Oct 12, 2026' }));
@@ -396,7 +406,7 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
 
   it('shows the lock message from the server in plain words', async () => {
     writeReply = () => reply({ error: "This week's pay run is final. Void it first to change its pay." }, false, 409);
-    render(<PayrollSettings />);
+    renderPayroll();
     const view = within(await panel());
     fireEvent.click(view.getByRole('button', { name: 'Remove time off for Sample Alpha on Oct 14, 2026' }));
     expect(await view.findByRole('alert')).toHaveTextContent("This week's pay run is final. Void it first to change its pay.");
@@ -411,7 +421,7 @@ describe('Time off in the pay run table and stub', () => {
   });
 
   it('adds columns for time off and holiday only when a check has them, and lines on the stub', async () => {
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: 'Open pay run for Oct 12, 2026 to Oct 18, 2026' }));
     const detail = await screen.findByLabelText(/Pay run for/);
     const table = within(detail).getByRole('table', { name: 'Paychecks' });
@@ -427,7 +437,7 @@ describe('Time off in the pay run table and stub', () => {
   });
 
   it('shows the last day box as soon as minimum hours are typed, and sends both in one save', async () => {
-    render(<PayrollSettings />);
+    renderPayroll();
     await openSettings('Sample Beta');
     expect(screen.queryByLabelText('Last day for Sample Beta')).toBeNull();
     const hours = await screen.findByLabelText('Minimum paid hours a week for Sample Beta');
@@ -444,7 +454,7 @@ describe('Time off in the pay run table and stub', () => {
       if (TECH_LIST.includes(path)) return reply({ technicians: TECHS.map(tech => ({ ...tech, paidWeekMinimumHours: 40, paidWeekMinimumLastDay: null, ...(tech.id === 'tech-b' ? { notW2: true } : {}) })) });
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     const row = (await screen.findByText('Not W-2 now: clear the minimum in Settings')).closest('tr');
     expect(within(row).getAllByRole('button').map(button => button.textContent)).toEqual(['Settings']);
     const dialog = await openSettings('Sample Beta');
@@ -465,7 +475,7 @@ describe('Time off in the pay run table and stub', () => {
       }
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     const dialog = await openSettings('Sample Beta');
     const hours = within(dialog).getByLabelText('Minimum paid hours a week for Sample Beta');
     fireEvent.change(hours, { target: { value: '' } });
@@ -481,7 +491,7 @@ describe('Time off in the pay run table and stub', () => {
       if (TECH_LIST.includes(path)) return reply({ technicians: TECHS.map(tech => ({ ...tech, paidWeekMinimumHours: tech.id === 'tech-a' ? 40 : null, paidWeekMinimumLastDay: null })) });
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     await openSettings('Sample Alpha');
     const day = await screen.findByLabelText('Last day for Sample Alpha');
     fireEvent.change(day, { target: { value: '2026-10-13' } });
@@ -503,7 +513,7 @@ describe('Time off in the pay run table and stub', () => {
       }
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     const beta = await openSettings('Sample Beta');
     expect(within(beta).queryByLabelText('Last day for Sample Beta')).toBeNull();
     fireEvent.click(within(beta).getByRole('button', { name: 'Close' }));
@@ -524,7 +534,7 @@ describe('Time off in the pay run table and stub', () => {
       }
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: 'Open pay run for Oct 12, 2026 to Oct 18, 2026' }));
     const detail = await screen.findByLabelText(/Pay run for/);
     const table = within(detail).getByRole('table', { name: 'Paychecks' });
@@ -544,7 +554,7 @@ describe('Time off in the pay run table and stub', () => {
       }
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: 'Open pay run for Oct 12, 2026 to Oct 18, 2026' }));
     const detail = await screen.findByLabelText(/Pay run for/);
     const table = within(detail).getByRole('table', { name: 'Paychecks' });
@@ -556,14 +566,14 @@ describe('Time off in the pay run table and stub', () => {
   });
 
   it('shows no holiday work premium column on a run without one', async () => {
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: 'Open pay run for Oct 12, 2026 to Oct 18, 2026' }));
     const table = within(await screen.findByLabelText(/Pay run for/)).getByRole('table', { name: 'Paychecks' });
     expect(within(table).queryByRole('columnheader', { name: 'Holiday work premium' })).toBeNull();
   });
 
   it('shows no minimum week column on a run without one', async () => {
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: 'Open pay run for Oct 12, 2026 to Oct 18, 2026' }));
     const table = within(await screen.findByLabelText(/Pay run for/)).getByRole('table', { name: 'Paychecks' });
     expect(within(table).queryByRole('columnheader', { name: 'Minimum week' })).toBeNull();
@@ -579,7 +589,7 @@ describe('Time off in the pay run table and stub', () => {
       if (path === '/admin/payroll/checks/check-a/stub') return reply({ stub: { ...STUB, timeOffBank: bank } });
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: 'Open pay run for Oct 12, 2026 to Oct 18, 2026' }));
     const detail = await screen.findByLabelText(/Pay run for/);
     expect(within(detail).getByText('Time-off bank: earned 7.25 h, used 7.69 h, balance 7.25 h')).toBeInTheDocument();
@@ -608,7 +618,7 @@ describe('Time off in the pay run table and stub', () => {
       if (path === '/admin/payroll/checks/check-a/stub') return reply({ stub: { ...STUB, timeOffBank: bank } });
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: 'Open pay run for Oct 12, 2026 to Oct 18, 2026' }));
     const detail = await screen.findByLabelText(/Pay run for/);
     expect(within(detail).getByText('Time-off bank: earned 1.54 h, used 0.00 h, paid out 3.08 h, balance 0.00 h')).toBeInTheDocument();
@@ -630,14 +640,14 @@ describe('Time off in the pay run table and stub', () => {
       if (path === '/admin/payroll/runs/run-1') return reply({ run: { ...RUN, checks: [check({ timeOffBank: bank })] } });
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: 'Open pay run for Oct 12, 2026 to Oct 18, 2026' }));
     const detail = await screen.findByLabelText(/Pay run for/);
     expect(within(detail).getByText('This week was paid after the bank was paid out. It would have earned up to 1.54 h of time off (less if the bank was near the 120 h cap). They are not on this check: pay them by hand if you choose.')).toBeInTheDocument();
   });
 
   it('shows no bank and no list on a run without them', async () => {
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: 'Open pay run for Oct 12, 2026 to Oct 18, 2026' }));
     const detail = await screen.findByLabelText(/Pay run for/);
     expect(within(detail).queryByText(/Time-off bank:/)).toBeNull();
@@ -648,7 +658,7 @@ describe('Time off in the pay run table and stub', () => {
   });
 
   it('reloads the open pay run after a time-off change, so a stale draft shows', async () => {
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: 'Open pay run for Oct 12, 2026 to Oct 18, 2026' }));
     await screen.findByLabelText(/Pay run for/);
     const before = calls.filter(c => c.path === '/admin/payroll/runs/run-1').length;
@@ -673,7 +683,7 @@ describe('The banks on the time off panel stay current', () => {
       if (path === '/admin/payroll/runs/run-1/void' && method === 'POST') { status = 'voided'; return reply({ run: runNow() }); }
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: /Open pay run for/ }));
     await screen.findByRole('button', { name: 'Finalize' });
     await waitFor(() => expect(balanceCalls()).toBeGreaterThan(0));
@@ -699,7 +709,7 @@ describe('The banks on the time off panel stay current', () => {
       if (path === '/admin/payroll/runs/run-1/void' && method === 'POST') { status = 'voided'; return reply({ error: 'The connection dropped.' }, false, 502); }
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: /Open pay run for/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Void' }));
     await waitFor(() => expect(balanceCalls()).toBeGreaterThan(0));
@@ -729,12 +739,12 @@ describe('The banks on the time off panel stay current', () => {
     });
     // With nothing to pay and nothing left unpaid, the run cannot be finalized.
     list = [];
-    const first = render(<PayrollSettings />);
+    const first = renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: /Open pay run for/ }));
     expect(await screen.findByRole('button', { name: 'Finalize' })).toBeDisabled();
     first.unmount();
     list = notPaid;
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: /Open pay run for/ }));
     const finalize = await screen.findByRole('button', { name: 'Finalize' });
     expect(finalize).toBeEnabled();
@@ -764,7 +774,7 @@ describe('The banks on the time off panel stay current', () => {
       }
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: /Open pay run for/ }));
     const detail = await screen.findByLabelText(/Pay run for/);
     const rows = within(detail).getByRole('list', { name: 'Blocked' });
@@ -807,21 +817,21 @@ describe('The banks on the time off panel stay current', () => {
     // A run with a paycheck and both lists: the prompt is the one for paychecks.
     lists = { unpaidTimeOff: notPaid, bankPayouts: emptyBank };
     checks = [check({ status: 'draft' })];
-    const withCheck = render(<PayrollSettings />);
+    const withCheck = renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: /Open pay run for/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Finalize' }));
     expect(await screen.findByText('Finalize this pay run? The paychecks become final. You can void the run later to redo the week.')).toBeInTheDocument();
     withCheck.unmount();
     // The payout and time off not paid, on one run with no paycheck: the prompt names both.
     checks = [];
-    const first = render(<PayrollSettings />);
+    const first = renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: /Open pay run for/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Finalize' }));
     expect(await screen.findByText('Finalize this pay run? It has no paycheck. The week closes and the time off above stays unpaid, and the empty time-off bank above is settled with nothing paid out. You can void the run later to redo the week.')).toBeInTheDocument();
     first.unmount();
     // The payout alone.
     lists = { bankPayouts: emptyBank };
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: /Open pay run for/ }));
     const finalize = await screen.findByRole('button', { name: 'Finalize' });
     expect(finalize).toBeEnabled();
@@ -854,7 +864,7 @@ describe('The banks on the time off panel stay current', () => {
       return original(path, options);
     });
     const CHANGED = 'The numbers changed. Review them, then press Finalize again.';
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: /Open pay run for/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Finalize' }));
     expect(await screen.findByRole('group', { name: 'Confirm finalize' })).toBeInTheDocument();
@@ -892,7 +902,7 @@ describe('The banks on the time off panel stay current', () => {
       }
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     await openSettings('Sample Alpha');
     const input = await screen.findByLabelText('Paid time off hours per year for Sample Alpha');
     await waitFor(() => expect(asked).toBe(1));
@@ -924,7 +934,7 @@ describe('The banks on the time off panel stay current', () => {
       if (path === '/admin/payroll/technicians/tech-a/pto-allowance') hours = 96;
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: /Open pay run for/ }));
     expect(await screen.findByRole('button', { name: 'Finalize' })).toBeEnabled();
     const before = runReads();
@@ -957,7 +967,7 @@ describe('The banks on the time off panel stay current', () => {
       }
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: /Open pay run for/ }));
     expect(await screen.findByRole('button', { name: 'Finalize' })).toBeEnabled();
     const before = runReads();
@@ -989,7 +999,7 @@ describe('The banks on the time off panel stay current', () => {
       }
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: /Open pay run for/ }));
     expect(await screen.findByRole('button', { name: 'Finalize' })).toBeEnabled();
     const before = runReads();
@@ -1018,7 +1028,7 @@ describe('The banks on the time off panel stay current', () => {
       }
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: /Open pay run for/ }));
     expect(await screen.findByRole('button', { name: 'Finalize' })).toBeEnabled();
     const before = runReads();
@@ -1034,7 +1044,7 @@ describe('The banks on the time off panel stay current', () => {
     writeReply = () => new Promise(resolve => { release = () => resolve(reply({ deleted: true })); });
     const PREFIX = '/admin/payroll/time-off?from=';
     const weeksLoaded = () => calls.filter(c => c.method === 'GET' && c.path.startsWith(PREFIX)).map(c => c.path.slice(PREFIX.length, PREFIX.length + 10));
-    render(<PayrollSettings />);
+    renderPayroll();
     const view = within(await panel());
     fireEvent.click(view.getByRole('button', { name: 'Remove time off for Sample Alpha on Oct 14, 2026' }));
     await waitFor(() => expect(release).toBeTypeOf('function'));
@@ -1058,7 +1068,7 @@ describe('The banks on the time off panel stay current', () => {
       if (path === '/admin/payroll/technicians/tech-a/pto-allowance') hours = 96;
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     await openSettings('Sample Alpha');
     const input = await screen.findByLabelText('Paid time off hours per year for Sample Alpha');
     await waitFor(() => expect(balanceCalls()).toBeGreaterThan(0));
@@ -1103,7 +1113,7 @@ describe('The open pay run stays the one the owner picked', () => {
   };
   const openFirstThenSave = async () => {
     const held = holdTheReload();
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: 'Open pay run for Oct 12, 2026 to Oct 18, 2026' }));
     await screen.findByLabelText(FIRST);
     await openSettings('Sample Alpha');
@@ -1152,7 +1162,7 @@ describe('The open pay run stays the one the owner picked', () => {
       if (path === '/admin/payroll/technicians/tech-a/pto-allowance') hours = 96;
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: 'Open pay run for Oct 12, 2026 to Oct 18, 2026' }));
     await screen.findByLabelText(FIRST);
     const before = firstReads();
@@ -1204,7 +1214,7 @@ describe('The open pay run stays the one the owner picked', () => {
     });
     const firstReads = () => calls.filter(c => c.path === '/admin/payroll/runs/run-1').length;
     const land = () => act(async () => { held.release(); await new Promise(resolve => { setTimeout(resolve, 0); }); });
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: 'Open pay run for Oct 12, 2026 to Oct 18, 2026' }));
     await screen.findByLabelText(FIRST);
     // The owner waits for the recompute: its answer reads the run again.
@@ -1242,7 +1252,7 @@ describe('The open pay run stays the one the owner picked', () => {
     const balanceCalls = () => calls.filter(c => c.path.startsWith('/admin/payroll/time-off/balance?technicianId=tech-a')).length;
     const secondReads = () => calls.filter(c => c.path === '/admin/payroll/runs/run-2').length;
     const settle = () => act(async () => { await new Promise(resolve => { setTimeout(resolve, 0); }); });
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: 'Open pay run for Oct 12, 2026 to Oct 18, 2026' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Finalize' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Yes, finalize' }));
@@ -1280,7 +1290,7 @@ describe('The open pay run stays the one the owner picked', () => {
       return original(path, options);
     });
     const land = release => act(async () => { release(); await new Promise(resolve => { setTimeout(resolve, 0); }); });
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: 'Open pay run for Oct 12, 2026 to Oct 18, 2026' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Finalize' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Yes, finalize' }));
@@ -1329,7 +1339,7 @@ describe('The open pay run stays the one the owner picked', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Open pay run for Oct 5, 2026 to Oct 11, 2026' }));
       await waitFor(() => expect(held.second).toBeTypeOf('function'));
     };
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: 'Open pay run for Oct 12, 2026 to Oct 18, 2026' }));
     await screen.findByLabelText(FIRST);
     const before = firstReads();
@@ -1375,7 +1385,7 @@ describe('The open pay run stays the one the owner picked', () => {
       if (path === '/admin/payroll/runs/run-2') return reply({ error: 'Pay run not found.' }, false, 404);
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: 'Open pay run for Oct 12, 2026 to Oct 18, 2026' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Finalize' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Yes, finalize' }));
@@ -1401,7 +1411,7 @@ describe('The open pay run stays the one the owner picked', () => {
       return original(path, options);
     });
     const NOT_READ = 'This draft could not be read again after a change. Press Recompute.';
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: 'Open pay run for Oct 12, 2026 to Oct 18, 2026' }));
     expect(await screen.findByRole('button', { name: 'Finalize' })).toBeEnabled();
     expect(screen.queryByText(NOT_READ)).toBeNull();
@@ -1446,7 +1456,7 @@ describe('The open pay run stays the one the owner picked', () => {
 
   it('keeps a run the owner opened while a new pay run was being made', async () => {
     const held = holdTheNewRun();
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: 'New pay run' }));
     await waitFor(() => expect(held.started).toBe(true));
     fireEvent.click(await screen.findByRole('button', { name: 'Open pay run for Oct 5, 2026 to Oct 11, 2026' }));
@@ -1460,7 +1470,7 @@ describe('The open pay run stays the one the owner picked', () => {
   it('does not read the shown run again while a new pay run is being made, then shows the new run and reads it once more', async () => {
     const held = holdTheNewRun();
     const firstReads = () => calls.filter(c => c.path === '/admin/payroll/runs/run-1').length;
-    render(<PayrollSettings />);
+    renderPayroll();
     fireEvent.click(await screen.findByRole('button', { name: 'Open pay run for Oct 12, 2026 to Oct 18, 2026' }));
     await screen.findByLabelText(FIRST);
     const before = firstReads();
@@ -1497,7 +1507,7 @@ describe('Paid time off hours per year (settings)', () => {
       if (path === '/admin/payroll/technicians/tech-a/pto-allowance') hours = options.body.hoursPerYear == null ? null : Number(options.body.hoursPerYear);
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     await screen.findByRole('columnheader', { name: 'Paid time off hours per year' });
     // The card shows the value; the box to change it is in the Settings dialog.
     const employees = within(screen.getByRole('table', { name: 'W-2 employees' }));
@@ -1532,7 +1542,7 @@ describe('Paid time off hours per year (settings)', () => {
       if (path === '/admin/payroll/technicians/tech-a/pto-allowance') hours = 96;
       return original(path, options);
     });
-    render(<PayrollSettings />);
+    renderPayroll();
     const dialog = await openSettings('Sample Alpha');
     fireEvent.change(within(dialog).getByLabelText('Minimum paid hours a week for Sample Alpha'), { target: { value: '40' } });
     const allowance = within(dialog).getByLabelText('Paid time off hours per year for Sample Alpha');
@@ -1551,7 +1561,7 @@ describe('Paid time off hours per year (settings)', () => {
 
   it('shows the server message when the allowance is refused', async () => {
     writeReply = () => reply({ error: 'Hours per year must be 400 or fewer' }, false, 400);
-    render(<PayrollSettings />);
+    renderPayroll();
     await openSettings('Sample Beta');
     const input = await screen.findByLabelText('Paid time off hours per year for Sample Beta');
     fireEvent.change(input, { target: { value: '500' } });
@@ -1566,7 +1576,7 @@ describe('load failures', () => {
     adminFetch.mockImplementation((path, options = {}) => (path.startsWith('/admin/payroll/time-off?')
       ? (calls.push({ path, method: 'GET' }), reply({ error: 'Server error' }, false, 500))
       : original(path, options)));
-    render(<PayrollSettings />);
+    renderPayroll();
     await screen.findByText('Sample Alpha');
     await waitFor(() => expect(calls.some(c => c.path.startsWith('/admin/payroll/time-off?'))).toBe(true));
     expect(screen.queryByRole('region', { name: 'Time off' })).toBeNull();
@@ -1574,18 +1584,49 @@ describe('load failures', () => {
   });
 });
 
+describe('the week on the Leave page', () => {
+  it('follows the pay run on screen until the owner picks another, and the picked week is the one asked for', async () => {
+    renderPayroll();
+    const view = within(await panel());
+    expect(view.getByLabelText('Week')).toHaveValue('2026-10-12');
+    fireEvent.change(view.getByLabelText('Week'), { target: { value: '2026-10-05' } });
+    await waitFor(() => expect(calls.some(c => c.path.startsWith('/admin/payroll/time-off?') && c.path.includes('2026-10-05'))).toBe(true));
+    expect(view.getByLabelText('Week')).toHaveValue('2026-10-05');
+    fireEvent.change(within(screen.getByRole('form', { name: 'New pay run' })).getByLabelText('Week'), { target: { value: '2026-09-28' } });
+    expect(view.getByLabelText('Week')).toHaveValue('2026-09-28');
+  });
+});
+
+describe('the pages of Payroll', () => {
+  it('loads a page on its first visit, shows one at a time and keeps what was typed', async () => {
+    const page = render(<PayrollSettings view="leave" />);
+    const shown = name => screen.queryByRole('region', { name, hidden: false });
+    await panel();
+    expect(shown('Pay runs')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Tax forms' })).toBeNull();
+    page.rerender(<PayrollSettings view="runs" />);
+    expect(shown('Pay runs')).not.toBeNull();
+    expect(shown('Time off')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Pay date'), { target: { value: '2026-10-30' } });
+    page.rerender(<PayrollSettings view={null} />);
+    expect(shown('Pay runs')).toBeNull();
+    page.rerender(<PayrollSettings view="runs" />);
+    expect(screen.getByLabelText('Pay date')).toHaveValue('2026-10-30');
+  });
+});
+
 describe('gate off', () => {
   beforeEach(() => { gateOn = false; });
 
   it('renders no time off panel, no allowance column and no allowance field', async () => {
-    render(<PayrollSettings />);
+    renderPayroll();
     await screen.findByText('Sample Alpha');
     await waitFor(() => expect(calls.some(c => c.path.startsWith('/admin/payroll/time-off'))).toBe(true));
     expect(screen.queryByRole('region', { name: 'Time off' })).toBeNull();
     expect(screen.queryByRole('columnheader', { name: 'Paid time off hours per year' })).toBeNull();
     expect(screen.queryByLabelText(/Paid time off hours per year/)).toBeNull();
     expect(screen.queryByRole('button', { name: /Pay settings for/ })).toBeNull();
-    expect(screen.queryByText(/Time off/)).toBeNull();
+    expect(screen.getAllByText(/Time off/).map(line => line.textContent)).toEqual(['Time off is turned off.']);
     expect(writes()).toHaveLength(0);
   });
 });

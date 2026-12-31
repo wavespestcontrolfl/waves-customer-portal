@@ -179,6 +179,7 @@ function hasRodentBaitRefill(values) {
 
 const NO_PESTICIDE_ELIGIBLE_KEYS = new Set([
   "bed_bug_treatment",
+  "bed_bug_heat_treatment",
   "bee_wasp_removal",
   "honey_bee_removal",
   "rodent_bait_quarterly",

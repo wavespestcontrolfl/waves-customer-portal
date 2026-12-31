@@ -2,6 +2,8 @@ const express = require('express');
 const http = require('http');
 
 jest.mock('../models/db', () => jest.fn());
+// One truck: a delivery is saved for whoever it names (truck-split.db.test.js has two).
+jest.mock('../services/truck-split', () => ({ ...jest.requireActual('../services/truck-split'), deliveredTo: async (technicianId) => technicianId }));
 jest.mock('../services/audit-log', () => ({
   recordAuditEvent: jest.fn().mockResolvedValue({ ok: true }),
 }));
@@ -249,15 +251,15 @@ describe('siteone-tech-attribution (PR 2A)', () => {
 
     test('attributeMovementTechnician updates only restock movement technician_id with zero stock change', async () => {
       let updatedPatch = null;
-      const catalogTouched = jest.fn();
+      const catalogUpdated = jest.fn();
       const trx = jest.fn((table) => {
         if (table === 'products_catalog') {
-          catalogTouched();
-          return makeBuilder([]);
+          return { whereIn: () => ({ forUpdate: () => ({ select: async () => [{ id: PROD_TAURUS }] }) }), where: () => ({ update: catalogUpdated }), update: catalogUpdated };
         }
         if (table === 'product_inventory_movements') {
           return {
             where: jest.fn(() => ({
+              select: jest.fn(),
               forUpdate: jest.fn(() => ({
                 first: jest.fn().mockResolvedValue({
                   id: MOV_RESTOCK,
@@ -287,7 +289,7 @@ describe('siteone-tech-attribution (PR 2A)', () => {
       const assigned = await attributeMovementTechnician(MOV_RESTOCK, TECH_TWO, { actorId: TECH_ADAM, trx });
       expect(assigned.success).toBe(true);
       expect(updatedPatch).toEqual({ technician_id: TECH_TWO });
-      expect(catalogTouched).not.toHaveBeenCalled();
+      expect(catalogUpdated).not.toHaveBeenCalled();
       expect(recordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
         action: 'inventory.movement_technician_attributed',
         resource_id: MOV_RESTOCK,
@@ -303,7 +305,9 @@ describe('siteone-tech-attribution (PR 2A)', () => {
       await expect(attributeMovementTechnician(MOV_RESTOCK, 'bad-tech')).rejects.toMatchObject({ statusCode: 400 });
 
       const trx = jest.fn(() => ({
+        whereIn: () => ({ forUpdate: () => ({ select: async () => [] }) }),
         where: jest.fn(() => ({
+          select: jest.fn(),
           forUpdate: jest.fn(() => ({
             first: jest.fn().mockResolvedValue({ id: MOV_USAGE, movement_type: 'usage', product_id: PROD_TAURUS }),
           })),
@@ -482,7 +486,9 @@ describe('siteone-tech-attribution (PR 2A)', () => {
         }));
         jest.doMock('../services/inventory-operations', () => ({
           attributeMovementTechnician: jest.fn().mockResolvedValue({ success: true, movement: { id: MOV_RESTOCK, technician_id: TECH_TWO } }),
-          recordGarageTechTransfer: jest.fn().mockResolvedValue({ success: true, product: { id: PROD_TAURUS, name: 'Taurus SC' }, movement: { id: MOV_TRANSFER } }),
+        }));
+        jest.doMock('../services/truck-split-changes', () => ({
+          moveBetweenTrucks: jest.fn().mockResolvedValue({ success: true, product: { id: PROD_TAURUS, name: 'Taurus SC' }, movement: { id: MOV_TRANSFER } }),
         }));
         const router = require('../routes/admin-inventory');
         const app = express();

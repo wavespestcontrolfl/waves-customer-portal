@@ -2,7 +2,6 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const Engagement = require('../services/social-engagement');
-const Studio = require('../services/social-content-studio');
 
 describe('engagementTargets (platforms_posted → fetch targets)', () => {
   test('keeps successful FB/IG/LinkedIn entries with ids; drops GBP, failures, blanks, and dupes', () => {
@@ -63,12 +62,9 @@ describe('platform response parsers', () => {
 });
 
 describe('scoreCounts', () => {
-  test('matches the competitor swipe-file weights (likes + 3·comments + 5·shares; no views term)', () => {
+  test('is likes + 3·comments + 5·shares, with no views term', () => {
     const counts = { likes: 10, comments: 4, shares: 2 };
     expect(Engagement.scoreCounts(counts)).toBe(32);
-    expect(Engagement.scoreCounts(counts)).toBe(Studio.engagementScore({
-      likesCount: counts.likes, commentsCount: counts.comments, sharesCount: counts.shares, viewsCount: 0,
-    }));
   });
 });
 

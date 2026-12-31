@@ -8,15 +8,15 @@ import AgingBars from "./AgingBars";
 afterEach(cleanup);
 
 it("sizes each age against the largest, and turns orange after 30 days and red after 90", () => {
-  const amounts = { current: 400, days_30: 200, days_60: 100, days_90: 0, over_90: 40 };
-  const texts = { current: "$400", days_30: "$200", days_60: "$100", days_90: "$0", over_90: "$40" };
+  const amounts = { current: 400, days_30: 200, days_60: 100, days_90: 20, over_90: 40 };
+  const texts = { current: "$400", days_30: "$200", days_60: "$100", days_90: "$20", over_90: "$40" };
   render(<AgingBars amounts={amounts} texts={texts} />);
   const bars = screen.getAllByRole("listitem").map((row) => {
-    const { width, backgroundColor, background } = row.querySelector(".waves-progress-track").firstChild.style;
-    return [row.textContent, width, backgroundColor || background];
+    const bar = row.querySelector(".waves-chart-mark");
+    return [row.textContent, bar.style.width, bar.firstChild.style.background];
   });
   expect(bars.map(([text, width]) => [text, width])).toEqual([
-    ["Current$400", "100%"], ["1–30 days$200", "50%"], ["31–60 days$100", "25%"], ["61–90 days$0", "0%"], ["Over 90 days$40", "10%"],
+    ["Current$400", "100%"], ["1–30 days$200", "50%"], ["31–60 days$100", "25%"], ["61–90 days$20", "5%"], ["Over 90 days$40", "10%"],
   ]);
   const [current, late30, late60, late90, over90] = bars.map(([, , color]) => color);
   expect(late30).toBe(current);

@@ -45,19 +45,10 @@ const DEFAULTS = Object.freeze({
 });
 // buildWaveGuardInventoryForecast caps its visit list at 300.
 const FORECAST_VISIT_LIMIT = 300;
-// The dispatcher's package math, for a vendor that orders by package.
-const PACKAGE_ADAPTER = Object.freeze({ key: 'reorder-limit-report', packagedQuantity: true });
 
-// True when the vendor's order adapter orders by item count (Sticker Mule),
-// so the price row's quantity is a price tier, not a pack.
-function vendorOrdersByCount(vendor) {
-  if (!vendor) return false;
-  const { _internals } = require('./order-dispatch');
-  const key = _internals.adapterKeyFor(vendor);
-  if (!key) return false;
-  const adapter = require(`./adapters/${key}`);
-  return adapter.packagedQuantity === false;
-}
+// Sticker Mule (vendor code 25) sells by item count, so its price row's
+// quantity is a price tier, not a pack.
+const vendorOrdersByCount = (vendor) => Number(vendor?.code) === 25;
 
 const exact = (n) => Number(Number(n).toPrecision(12));
 const round4 = (n) => Math.round(n * 10000) / 10000;
@@ -80,7 +71,7 @@ function packInInventoryUnit(packRaw, inventoryUnit) {
   const unit = normalizeInventoryUnit(inventoryUnit);
   if (!String(packRaw || '').trim()) return { error: 'no_pack_size', message: 'No pack size on the price row.' };
   const { vendorOrderQuantity } = require('./order-dispatch');
-  const check = vendorOrderQuantity({ adapter: PACKAGE_ADAPTER, request: { requested_quantity: 1e-6, unit }, pricing: { quantity: packRaw } });
+  const check = vendorOrderQuantity({ request: { requested_quantity: 1e-6, unit }, pricing: { quantity: packRaw } });
   if (check.error) return { error: check.error, message: check.message };
   if (unit === 'each') {
     const count = parsePackCount(packRaw);
@@ -401,6 +392,7 @@ async function buildReorderLimitSuggestions({ knex, options = {}, forecast } = {
       .whereIn('pim.product_id', ids)
       .where('pim.movement_type', 'usage')
       .where('pim.created_at', '>=', since)
+      .whereRaw(require('../inventory-operations').notUndoneSql('pim'))
       .select('pim.product_id', 'pim.quantity', 'pim.unit', 'pim.created_at', 'ss.scheduled_date as visit_date', 'sr.service_date')
     : [];
   const pricing = ids.length
@@ -444,6 +436,7 @@ async function buildReorderLimitSuggestions({ knex, options = {}, forecast } = {
       today: day,
       options: o,
     });
+    suggestion.useIsPartial = unconverted > 0; // some use was in a unit that does not convert, so dailyUse reads low
     suggestion.usageRecords = usageRecords + (f ? 1 : 0);
     if (f && lawn.warning) suggestion.note = [suggestion.note, `Lawn schedule incomplete: ${lawn.warning}.`].filter(Boolean).join(' ');
     // Failed or cut-off forecast: "none scheduled" is not known, so the row

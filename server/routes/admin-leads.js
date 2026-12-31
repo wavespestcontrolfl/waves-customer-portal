@@ -13,6 +13,8 @@ const { lockCustomerComms, tryLockCustomerComms, lockSmsPhone } = require('../ut
 const { assertAdminAppointmentWindow, slotOverlapWarning } = require('../services/scheduling/window-rules');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const leadAttribution = require('../services/lead-attribution');
+const leadSourceEdit = require('../services/lead-source-edit');
+const { leadAppointmentCheck, leadTechnician } = require('../services/lead-appointment-technician');
 const { linkLeadEstimatesToCustomer, markLeadContactedFromEvidence } = require('../services/lead-estimate-link');
 const { getLeadStatusReconciliation, verifiedContactCallIds } = require('../services/lead-status-reconciliation');
 const { bridgeLeadFunnelStage } = require('../services/lead-funnel-bridge');
@@ -26,6 +28,7 @@ const { HEARD_ABOUT_OPTIONS, heardAboutHistory, sanitizeHeardAbout, staffHeardAb
 const { DIALED_PHONE_SQL, joinFirstContactLine, sourceEvidenceLabelSql, withSourceEvidence } = require('../services/lead-source-evidence');
 const { projectRelatedVisits } = require('../services/related-visit-links');
 const { withQuotePath } = require('../services/lead-quote-paths');
+const { withLastCalled } = require('../services/estimate-call-list');
 const { leadServiceDisplayLive } = require('../config/feature-gates');
 
 const { leadRelatedVisitQuery, RELATED_VISITS_LIMIT } = require('../services/lead-related-visits');
@@ -587,25 +590,18 @@ router.get('/sources', async (req, res, next) => {
         db.raw("COUNT(*) FILTER (WHERE leads.status = 'won') AS total_conversions"),
       )
       .as('source_counts');
-    // The planner prices this read in the tens of millions (the scope's
-    // recursive walks), so Postgres would JIT-compile it on every call, yet
-    // it reads Waves' leads in tens of milliseconds: JIT only adds compile
-    // time. SET LOCAL lasts until the transaction ends.
-    const sources = await db.transaction(async (trx) => {
-      await trx.raw('SET LOCAL jit = off');
-      return trx('lead_sources')
-        .leftJoin(sourceCounts, 'source_counts.lead_source_id', 'lead_sources.id')
-        .select(
-          'lead_sources.*',
-          trx.raw('COALESCE(source_counts.month_leads, 0) AS month_leads'),
-          trx.raw('COALESCE(source_counts.month_conversions, 0) AS month_conversions'),
-          trx.raw('COALESCE(source_counts.total_leads, 0) AS total_leads'),
-          trx.raw('COALESCE(source_counts.total_conversions, 0) AS total_conversions'),
-        )
-        .orderBy('lead_sources.name');
-    });
+    const sources = await db('lead_sources')
+      .leftJoin(sourceCounts, 'source_counts.lead_source_id', 'lead_sources.id')
+      .select(
+        'lead_sources.*',
+        db.raw('COALESCE(source_counts.month_leads, 0) AS month_leads'),
+        db.raw('COALESCE(source_counts.month_conversions, 0) AS month_conversions'),
+        db.raw('COALESCE(source_counts.total_leads, 0) AS total_leads'),
+        db.raw('COALESCE(source_counts.total_conversions, 0) AS total_conversions'),
+      )
+      .orderBy('lead_sources.name');
 
-    res.json({ sources });
+    res.json({ sources: sources.map((source) => ({ ...source, built_in: leadSourceEdit.isBuiltIn(source) })) });
   } catch (err) { next(err); }
 });
 
@@ -613,11 +609,12 @@ router.get('/sources', async (req, res, next) => {
 router.get('/sources/:id', async (req, res, next) => {
   try {
     const { start_date, end_date } = req.query;
-    const roi = await leadAttribution.calculateSourceROI(
-      req.params.id,
+    const all = await leadAttribution.calculateAllSourceROI(
       start_date ? parseInclusiveStart(start_date) : undefined,
       parseInclusiveEnd(end_date),
+      { includeInactive: true },
     );
+    const roi = all.find(({ source }) => source.id === req.params.id);
     if (!roi) return res.status(404).json({ error: 'Source not found' });
 
     const recentLeads = await db('leads')
@@ -654,42 +651,55 @@ router.post('/sources', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// PUT /api/admin/leads/sources/:id — update source
-router.put('/sources/:id', async (req, res, next) => {
+const sourceEdit = (work) => async (req, res, next) => {
   try {
-    const allowed = [
-      'name', 'source_type', 'channel', 'twilio_phone_number', 'twilio_phone_sid',
-      'domain', 'landing_page_url', 'gbp_location_id', 'cost_type',
-      'monthly_cost', 'cost_per_lead', 'setup_cost', 'is_active', 'notes',
-    ];
-    const updates = {};
-    for (const key of allowed) {
-      if (req.body[key] !== undefined) updates[key] = req.body[key];
-    }
-    if (updates.twilio_phone_number) updates.twilio_phone_number = leadAttribution.normalizePhone(updates.twilio_phone_number);
-    updates.updated_at = new Date();
+    res.json(await work(req, req.technicianId));
+  } catch (err) {
+    next(err);
+  }
+};
 
-    const [source] = await db('lead_sources').where('id', req.params.id).update(updates).returning('*');
-    if (!source) return res.status(404).json({ error: 'Source not found' });
-    res.json({ source });
-  } catch (err) { next(err); }
-});
+// PUT /api/admin/leads/sources/:id — update source
+router.put('/sources/:id', sourceEdit(async (req, actorId) => {
+  const allowed = [
+    'name', 'source_type', 'channel', 'twilio_phone_number', 'twilio_phone_sid',
+    'domain', 'landing_page_url', 'gbp_location_id', 'cost_type',
+    'monthly_cost', 'cost_per_lead', 'setup_cost', 'is_active', 'notes',
+  ];
+  const updates = Object.fromEntries(allowed.filter((key) => req.body[key] !== undefined).map((key) => [key, req.body[key]]));
+  if (updates.twilio_phone_number) updates.twilio_phone_number = leadAttribution.normalizePhone(updates.twilio_phone_number);
+  return { source: await leadSourceEdit.updateSource({ id: req.params.id, updates, actorId }) };
+}));
+
+// DELETE /api/admin/leads/sources/:id — a source nothing was filed under
+router.delete('/sources/:id', sourceEdit(async (req, actorId) => {
+  await leadSourceEdit.deleteSource({ id: req.params.id, actorId });
+  return { deleted: true };
+}));
+
+// The costs logged on a source: list, fix, delete
+router.get('/sources/:id/costs', sourceEdit(async (req) => ({ costs: await leadSourceEdit.listCosts(req.params.id) })));
+router.put('/sources/:id/costs/:costId', sourceEdit(async (req, actorId) => {
+  const { month, cost_amount: amount, cost_category: category, notes } = req.body;
+  return { cost: await leadSourceEdit.updateCost({ ...req.params, month, amount, category, notes, actorId }) };
+}));
+router.delete('/sources/:id/costs/:costId', sourceEdit(async (req, actorId) => {
+  await leadSourceEdit.deleteCost({ ...req.params, actorId });
+  return { deleted: true };
+}));
 
 // POST /api/admin/leads/sources/:id/cost — log monthly cost
-router.post('/sources/:id/cost', async (req, res, next) => {
-  try {
-    const { month, cost_amount, cost_category, notes } = req.body;
-    const [cost] = await db('lead_source_costs').insert({
-      lead_source_id: req.params.id,
-      month: month || startOfETMonth(),
-      cost_amount: cost_amount || 0,
-      cost_category: cost_category || 'monthly_fee',
-      notes,
-    }).returning('*').onConflict(['lead_source_id', 'month', 'cost_category']).merge();
-
-    res.json({ cost });
-  } catch (err) { next(err); }
-});
+router.post('/sources/:id/cost', sourceEdit(async (req) => {
+  const { month, cost_amount, cost_category, notes } = req.body;
+  const [cost] = await leadSourceEdit.fileUnderSource(req.params.id, (trx) => trx('lead_source_costs').insert({
+    lead_source_id: req.params.id,
+    month: month || startOfETMonth(),
+    cost_amount: cost_amount || 0,
+    cost_category: cost_category || 'monthly_fee',
+    notes,
+  }).returning('*').onConflict(['lead_source_id', 'month', 'cost_category']).merge());
+  return { cost };
+}));
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CAMPAIGN MANAGEMENT (must be before /:id)
@@ -730,44 +740,35 @@ router.get('/campaigns', async (req, res, next) => {
 });
 
 // POST /api/admin/leads/campaigns — create campaign
-router.post('/campaigns', async (req, res, next) => {
-  try {
-    const {
-      name, channel, lead_source_id, start_date, end_date,
-      budget, target_leads, target_conversions, offer_details,
-      utm_source, utm_medium, utm_campaign, notes,
-    } = req.body;
+router.post('/campaigns', sourceEdit(async (req) => {
+  const {
+    name, channel, lead_source_id, start_date, end_date,
+    budget, target_leads, target_conversions, offer_details,
+    utm_source, utm_medium, utm_campaign, notes,
+  } = req.body;
 
-    const [campaign] = await db('marketing_campaigns').insert({
-      name, channel, lead_source_id: lead_source_id || null,
-      start_date, end_date, budget: budget || 0,
-      target_leads, target_conversions, offer_details,
-      utm_source, utm_medium, utm_campaign, notes,
-    }).returning('*');
-
-    res.json({ campaign });
-  } catch (err) { next(err); }
-});
+  const [campaign] = await leadSourceEdit.fileUnderSource(lead_source_id, (trx) => trx('marketing_campaigns').insert({
+    name, channel, lead_source_id: lead_source_id || null,
+    start_date, end_date, budget: budget || 0,
+    target_leads, target_conversions, offer_details,
+    utm_source, utm_medium, utm_campaign, notes,
+  }).returning('*'));
+  return { campaign };
+}));
 
 // PUT /api/admin/leads/campaigns/:id — update campaign
-router.put('/campaigns/:id', async (req, res, next) => {
-  try {
-    const allowed = [
-      'name', 'channel', 'lead_source_id', 'status', 'start_date', 'end_date',
-      'budget', 'spend_to_date', 'target_leads', 'target_conversions',
-      'offer_details', 'utm_source', 'utm_medium', 'utm_campaign', 'notes',
-    ];
-    const updates = {};
-    for (const key of allowed) {
-      if (req.body[key] !== undefined) updates[key] = req.body[key];
-    }
-    updates.updated_at = new Date();
-
-    const [campaign] = await db('marketing_campaigns').where('id', req.params.id).update(updates).returning('*');
-    if (!campaign) return res.status(404).json({ error: 'Campaign not found' });
-    res.json({ campaign });
-  } catch (err) { next(err); }
-});
+router.put('/campaigns/:id', sourceEdit(async (req) => {
+  const allowed = [
+    'name', 'channel', 'lead_source_id', 'status', 'start_date', 'end_date',
+    'budget', 'spend_to_date', 'target_leads', 'target_conversions',
+    'offer_details', 'utm_source', 'utm_medium', 'utm_campaign', 'notes',
+  ];
+  const updates = Object.fromEntries(allowed.filter((key) => req.body[key] !== undefined).map((key) => [key, req.body[key]]));
+  const [campaign] = await leadSourceEdit.fileUnderSource(updates.lead_source_id, (trx) => trx('marketing_campaigns')
+    .where('id', req.params.id).update({ ...updates, updated_at: new Date() }).returning('*'));
+  if (!campaign) throw new leadSourceEdit.LeadSourceError(404, 'Campaign not found');
+  return { campaign };
+}));
 
 function parseEstimateDataSafe(raw) {
   if (!raw) return null;
@@ -1010,7 +1011,7 @@ router.get('/', async (req, res, next) => {
 
     leads = withEstimatePreview(leads);
     res.json({
-      leads: withSourceEvidence(await withQuotePath(await withServiceDisplay(leads))),
+      leads: withSourceEvidence(await withQuotePath(await withServiceDisplay(await withLastCalled(db, leads)))),
       total: parseInt(count, 10),
       page: pg,
       limit: lim,
@@ -1055,7 +1056,7 @@ router.post('/', async (req, res, next) => {
     const createPhoneProblem = nanpPhoneProblem(phone);
     if (createPhoneProblem) return res.status(400).json({ error: createPhoneProblem, code: 'INVALID_PHONE' });
 
-    const [lead] = await db('leads').insert({
+    const [lead] = await leadSourceEdit.fileUnderSource(lead_source_id, (trx) => trx('leads').insert({
       first_name, last_name,
       phone: leadAttribution.normalizePhone(phone),
       email, address, city, zip,
@@ -1070,7 +1071,7 @@ router.post('/', async (req, res, next) => {
       first_contact_at: new Date(),
       first_contact_channel: 'manual',
       status: 'new',
-    }).returning('*');
+    }).returning('*'));
 
     await db('lead_activities').insert({
       lead_id: lead.id,
@@ -1311,9 +1312,7 @@ router.put('/:id', async (req, res, next) => {
     if (!existingLead) return res.status(404).json({ error: 'Lead not found' });
 
     const updates = {};
-    for (const key of allowed) {
-      if (req.body[key] !== undefined) updates[key] = req.body[key];
-    }
+    for (const key of allowed) if (req.body[key] !== undefined) updates[key] = req.body[key];
     if (updates.status !== undefined && !LEAD_STATUS_SET.has(updates.status)) {
       return res.status(400).json({ error: 'Invalid lead status' });
     }
@@ -1368,8 +1367,6 @@ router.put('/:id', async (req, res, next) => {
       const assignee = await assertAssignableTechnician(updates.assigned_to || null);
       updates.assigned_to = assignee ? assignee.id : null;
     }
-    updates.updated_at = new Date();
-
     const performedBy = staffName(req);
     let previousStatus;
     const responseLead = await db.transaction(async (trx) => {
@@ -1383,6 +1380,7 @@ router.put('/:id', async (req, res, next) => {
       const refusal = handledStatusRefusal(updates.status, req.body.seen_status, current.status, req.body.seen_updated_at, current.updated_at);
       if (refusal) return { refusal };
       previousStatus = current.status;
+      await leadSourceEdit.holdSource(trx, updates.lead_source_id, current.lead_source_id);
       // Email-specific correction provenance (Codex round-4 P1 on the
       // V1/V2 email-disagreement hold, PR #4802): stamped ONLY when the
       // email field itself actually changes, never on an unrelated field
@@ -1397,10 +1395,9 @@ router.put('/:id', async (req, res, next) => {
       if (updates.email !== undefined && updates.email !== currentEmailKey) {
         updates.email_confirmed_at = new Date();
       }
-      Object.assign(updates, staffHeardAboutUpdate(req.body, current));
+      Object.assign(updates, { updated_at: new Date() }, staffHeardAboutUpdate(req.body, current));
       const statusChanged = updates.status && updates.status !== current.status;
-      // Match booking/conversion semantics: first win owns the timestamp.
-      // Reopening and retrying a manual win never re-dates earned revenue.
+      // As in booking/conversion, the first win owns the timestamp: reopening and retrying a manual win never re-dates earned revenue.
       if (updates.status === 'won') {
         updates.converted_at = current.converted_at || new Date();
         updates.is_qualified = true;
@@ -1423,6 +1420,7 @@ router.put('/:id', async (req, res, next) => {
 
     // Existing best-effort funnel settlement runs after the atomic lead/history write.
     if (updates.status && updates.status !== previousStatus) {
+      void require('../services/ai-incidents/people-corrections').recordRepeatedLead({ lead: responseLead, by: req.technicianId });
       if (updates.status === 'won') await leadAttribution.settleWonFunnelRow(req.params.id, responseLead.customer_id || null);
       else await bridgeLeadFunnelStage(req.params.id, updates.status);
     }
@@ -1721,9 +1719,6 @@ router.post('/:id/send-sms', async (req, res, next) => {
     if (fromNumber && !TWILIO_NUMBERS.findByNumber(fromNumber)) {
       return res.status(400).json({ error: 'fromNumber must be a Waves Twilio number' });
     }
-    // A website-only line texts only someone who already called or texted it.
-    const websiteLineBlock = await require('../services/website-line-contact').websiteLineRefusal(fromNumber, lead.phone);
-    if (websiteLineBlock) return res.status(400).json({ error: websiteLineBlock, code: 'WEBSITE_LINE_FIRST_CONTACT' });
 
     // A consultation link inserted here can go stale by the time the
     // operator actually sends (gate flipped off, the lead closed/converted,
@@ -1953,12 +1948,31 @@ router.post('/:id/schedule-callback', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// POST /api/admin/leads/:id/appointment-drive — who would take this appointment and what it adds to
+// their driving. Read only: nothing is booked and nobody is messaged.
+router.post('/:id/appointment-drive', async (req, res, next) => {
+  try {
+    const { date, time, serviceType, serviceId, technicianId, assignmentMode } = req.body || {};
+    if (!isRealCalendarDate(date) || !/^([01]\d|2[0-3]):00$/.test(time)) return res.status(400).json({ error: 'A real date and an on-the-hour time are required' });
+    const lead = await db('leads').where('id', req.params.id).whereNull('deleted_at').first();
+    if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    const service = serviceId ? await db('services').where({ id: serviceId }).first('id', 'service_key', 'default_duration_minutes') : null;
+    const check = await leadAppointmentCheck(lead, {
+      date, time, serviceType, service, technicianId, auto: assignmentMode === 'auto', durationMinutes: service?.default_duration_minutes || 60,
+    });
+    res.json({
+      technician: check.technician, addedMinutes: check.drive?.addedMinutes ?? null, warning: check.warning,
+      closer: (check.drive?.closer || []).map(({ date: day, start }, i) => ({ date: day, start, label: check.closer[i] })),
+    });
+  } catch (err) { next(err); }
+});
+
 // POST /api/admin/leads/:id/schedule-appointment — book an appointment for a lead.
 // Auto-creates (or reuses) a customer from the lead, creates the scheduled
 // service, and marks the lead converted.
 router.post('/:id/schedule-appointment', async (req, res, next) => {
   try {
-    const { date, time, serviceType, serviceId, technicianId, notes, durationMinutes } = req.body;
+    const { date, time, serviceType, serviceId, notes, durationMinutes } = req.body;
     // Explicit repeat booking on an already-converted lead (client sends it
     // when the card already shows a linked customer). Without it, any convert
     // of a converted lead is a double-submit/retry and is rejected.
@@ -2049,12 +2063,10 @@ router.post('/:id/schedule-appointment', async (req, res, next) => {
 
     // Resolve the customer: reuse the lead's linked customer if it still exists,
     // otherwise provision one from the lead's contact fields.
-    let customerId = lead.customer_id || null;
-    let existingCustomer = null;
-    if (customerId) {
-      existingCustomer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first();
-      if (!existingCustomer) customerId = null;
-    }
+    let existingCustomer = lead.customer_id
+      ? await db('customers').where({ id: lead.customer_id }).whereNull('deleted_at').first()
+      : null;
+    let customerId = existingCustomer ? lead.customer_id : null;
 
     // Retired-for-sale catalog rows (quarterly T&S) book only for a customer
     // already on that plan — the shared admin write gate (codex r13 on #4786).
@@ -2068,6 +2080,8 @@ router.post('/:id/schedule-appointment', async (req, res, next) => {
         code: 'RETIRED_SERVICE_NOT_SELLABLE',
       });
     }
+
+    const { technicianId, pickedTechnician } = await leadTechnician(lead, req.body, { date, time, serviceType: svcType, service: catalogService, durationMinutes: duration });
 
     // Provisional — re-derived from the row-locked re-read inside the
     // transaction below (a concurrent convert can have created the customer
@@ -2597,7 +2611,7 @@ router.post('/:id/schedule-appointment', async (req, res, next) => {
       lead: updated,
       customerId,
       appointmentId: appt.id,
-      createdCustomer: needsCustomer,
+      createdCustomer: needsCustomer, pickedTechnician,
       // Advisory occupancy-overlap notes — present only when this booking
       // stacked over an existing visit.
       ...(bookingWarnings.length ? { warnings: bookingWarnings } : {}),

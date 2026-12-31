@@ -48,16 +48,25 @@ function ProblemRow({ problem, onOpen, D }) {
   </li>;
 }
 
-function LookFor({ problems, month, pest, request, D }) {
+function ProblemList({ title, problems, onOpen, D }) {
   const [all, setAll] = useState(false);
-  const [opened, setOpened] = useState(null);
-  if (!problems?.length) return null;
   // A button for one more row would take as much room as the row.
   const shown = all || problems.length <= FIRST + 1 ? problems : problems.slice(0, FIRST);
+  return <>
+    {title && <h5 style={{ fontSize: 16, fontWeight: 500, margin: '12px 0 4px' }}>{title}</h5>}
+    <ul aria-label={title || undefined} style={{ listStyle: 'none', margin: 0, padding: 0 }}>{shown.map((problem) => <ProblemRow key={problem.id} problem={problem} onOpen={onOpen} D={D} />)}</ul>
+    {problems.length > shown.length && <button type="button" onClick={() => setAll(true)} style={{ ...D.action, width: '100%' }}>Show all {problems.length}{title ? ` for ${title.toLowerCase()}` : ''}</button>}
+  </>;
+}
+
+// A tree & shrub stop lists palms apart from shrubs; every other service is one list.
+function LookFor({ problems, month, pest, request, D }) {
+  const [opened, setOpened] = useState(null);
+  if (!problems?.length) return null;
+  const sections = [...new Set(problems.map((problem) => problem.section || null))];
   return <section>
     <h4 style={headingStyle}>{pest ? `Which ${pest}?` : month ? `Look for in ${month}` : 'Look for'}</h4>
-    <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>{shown.map((problem) => <ProblemRow key={problem.id} problem={problem} onOpen={setOpened} D={D} />)}</ul>
-    {problems.length > shown.length && <button type="button" onClick={() => setAll(true)} style={{ ...D.action, width: '100%' }}>Show all {problems.length}</button>}
+    {sections.map((title) => <ProblemList key={title || 'all'} title={title} problems={problems.filter((problem) => (problem.section || null) === title)} onOpen={setOpened} D={D} />)}
     {opened && <ProblemSheet problem={opened} request={request} onClose={() => setOpened(null)} D={D} />}
   </section>;
 }

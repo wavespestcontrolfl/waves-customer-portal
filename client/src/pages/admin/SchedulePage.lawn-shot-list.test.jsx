@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import React from 'react';
 import { afterEach, beforeEach, expect, it, vi, describe } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { CompletionPanel } from './SchedulePage';
 import { refetchFlags } from '../../hooks/useFeatureFlag';
 
@@ -118,9 +118,7 @@ describe('gate on', () => {
     mount();
     const list = await screen.findByTestId('lawn-shot-list');
     const rows = Array.from(list.querySelectorAll('li'));
-    expect(rows.map((row) => row.querySelector('div > div').textContent)).toEqual([
-      'Front · Required', 'Close-up · Optional', 'Problem spot · Optional',
-    ]);
+    expect(rows.map((row) => row.querySelector('.font-medium').textContent)).toEqual(['FrontRequired', 'Close-up', 'Problem spot']);
     expect(screen.getByTestId('lawn-shot-front').textContent).toMatch(/mailbox or driveway/);
     expect(screen.getByTestId('lawn-shot-trouble').textContent).toMatch(/something looks wrong/);
     expect(screen.getByText('0/3')).toBeTruthy();
@@ -138,14 +136,22 @@ describe('gate on', () => {
     expect(screen.getByRole('button', { name: 'Confirm photos' }).disabled).toBe(false);
   });
 
-  it('marks Front as (added) when tagged front and Close-up as (added) when tagged close_up', async () => {
+  it('shows each photo once, big, in the slot it is tagged with, and one in no slot after them', async () => {
     mount();
     await addFiles(['a', 'b']);
     await screen.findByLabelText('Slot for photo 2');
     fireEvent.change(screen.getByLabelText('Slot for photo 1'), { target: { value: 'front' } });
     fireEvent.change(screen.getByLabelText('Slot for photo 2'), { target: { value: 'close_up' } });
-    expect(screen.getByTestId('lawn-shot-front').textContent).toMatch(/\(added\)/);
-    expect(screen.getByTestId('lawn-shot-close_up').textContent).toMatch(/\(added\)/);
+    expect(within(screen.getByTestId('lawn-shot-front')).getByAltText('Today Front')).toBeTruthy();
+    expect(within(screen.getByTestId('lawn-shot-close_up')).getByAltText('Today Close-up')).toBeTruthy();
+    const list = screen.getByTestId('lawn-shot-list');
+    expect(list.querySelectorAll('img')).toHaveLength(2);
+    expect(document.querySelectorAll('img[src^="data:image"]')).toHaveLength(2);
+    fireEvent.change(screen.getByLabelText('Slot for photo 2'), { target: { value: '' } });
+    expect(list.querySelectorAll('img')).toHaveLength(2);
+    expect(within(list.lastElementChild).getByLabelText('Slot for photo 2').value).toBe('');
+    fireEvent.click(within(list.lastElementChild).getByRole('button', { name: 'Remove assessment photo' }));
+    expect(list.querySelectorAll('img')).toHaveLength(1);
   });
 
   it('offers the eight shots in each photo slot picker', async () => {
@@ -181,7 +187,7 @@ describe('gate on', () => {
     fireEvent.change(input, { target: { files: [file('a')] } });
     const select = await screen.findByLabelText('Slot for photo 1');
     expect(select.value).toBe('close_up');
-    expect(screen.getByRole('button', { name: 'Add photo for Close-up' }).disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Add photo for Close-up' })).toBeNull();
   });
 
   it('one photo per shot (the newest pick wins) but two for a problem area', async () => {
@@ -252,7 +258,7 @@ describe('gate on', () => {
     await screen.findByLabelText('Slot for photo 2');
     expect(screen.getByLabelText('Slot for photo 1').value).toBe('trouble');
     expect(screen.getByLabelText('Slot for photo 2').value).toBe('trouble');
-    expect(screen.getByRole('button', { name: 'Add photo for Problem spot' }).disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Add photo for Problem spot' })).toBeNull();
   });
 
   it('bounds a big pick before decoding: 10 files with 1 slot left decodes only 1 and the rest are named', async () => {
@@ -304,11 +310,11 @@ describe('gate on', () => {
   it('the shot rows and the Add buttons render at 14px or larger, and the hint is for screen readers', async () => {
     mount();
     const row = await screen.findByTestId('lawn-shot-front');
-    for (const el of [row.querySelector('div > div'), screen.getByRole('button', { name: 'Add photo for Front' })]) {
+    for (const el of [row.querySelector('.font-medium'), screen.getByRole('button', { name: 'Add photo for Front' })]) {
       expect(el.className).not.toMatch(/(^|\s)text-(11|12|13)(\s|$)/);
-      expect(el.className).toMatch(/text-14|ui-action/);
+      expect(el.className).toMatch(/text-1[46]|ui-action/);
     }
-    expect(row.querySelector('div > div + div').className).toBe('sr-only');
+    expect(row.querySelector('.sr-only').textContent).toMatch(/mailbox or driveway/);
   });
 
   it('holds a shot while its photo is still being read, so a second tap cannot queue a duplicate', async () => {
@@ -465,6 +471,6 @@ describe('GATE_LAWN_PHOTO_LABEL_PICK (labelPickEnabled from the lookup)', () => 
     expect(screen.queryByLabelText(/Shown to the customer as/)).toBeNull();
     // The disabled guard also holds while a result exists (hasResult, confirmed or confirming).
     expect(readFileSync(resolve(process.cwd(), 'src/components/lawn/LawnAssessmentCompletionBlock.jsx'), 'utf8'))
-      .toContain('disabled={disabled || analyzing || hasResult || confirmed || confirming}');
+      .toContain('labelDisabled={disabled || analyzing || hasResult || confirmed || confirming}');
   });
 });

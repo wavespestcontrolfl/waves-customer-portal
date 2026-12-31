@@ -226,7 +226,7 @@ describe("planFileReads (bound the batch before decoding)", () => {
     expect(planFileReads(files(3), { shot: "trouble" }).toRead).toHaveLength(2);
     expect(planFileReads(files(3), { shot: "trouble", inFlightForShot: 1 }).toRead).toHaveLength(1);
     const plan = planFileReads(files(3), { shot: "back" });
-    expect(describeAddResult({ rejected: plan.skipped.slice(0, 1) })).toBe('f2.jpg was not read: Back overview takes one photo and has room for 1. Use "Add turf photos" for the rest.');
+    expect(describeAddResult({ rejected: plan.skipped.slice(0, 1) })).toBe('f2.jpg was not read: Back overview takes one photo and has room for 1.');
   });
 });
 

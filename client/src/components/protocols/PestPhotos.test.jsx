@@ -80,7 +80,7 @@ it('will not save a photo until the privacy box is ticked', async () => {
   fireEvent.change(screen.getByLabelText('Photo'), { target: { files: [new File(['x'], 'x.jpg', { type: 'image/jpeg' })] } });
   const save = screen.getByRole('button', { name: 'Save' });
   expect(save).toBeDisabled();
-  fireEvent.click(screen.getByRole('checkbox'));
+  fireEvent.click(screen.getByRole('switch'));
   fireEvent.submit(save.closest('form'));
   await waitFor(() => expect(answers['POST /admin/protocols/pest-photos']).toHaveBeenCalled());
   const { body } = answers['POST /admin/protocols/pest-photos'].mock.calls[0][0];

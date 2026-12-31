@@ -75,6 +75,10 @@ const frequencyOutcome = (frequency) => {
 // makes the restart stub answer the 409 "priced by hand" state.
 const PERSONA = new URLSearchParams(window.location.search).get('persona') || 'active';
 const CANCELLED = PERSONA === 'cancelled';
+// &nests=0 or a count: Mud Dauber Nest Removal offered on the next visit (GATE_MUD_DAUBER_ADDON).
+const NESTS_PARAM = new URLSearchParams(window.location.search).get('nests');
+const NESTS = { count: Number(NESTS_PARAM), unitPrice: 10, max: 20 };
+const withNests = (visit) => (visit && NESTS_PARAM !== null ? { ...visit, nests: { ...NESTS } } : visit);
 const RESTART_MODE = new URLSearchParams(window.location.search).get('restart') || 'ready';
 // ?properties=saved renders the saved-property scope (GATE_APP_PROPERTY_SCOPE):
 // one profile with three saved properties — the picker, the per-property
@@ -432,7 +436,8 @@ Object.assign(api, {
       reservice: SAVED_PROPERTIES && savedSelected().propertyId !== SAVED_ENTRIES[0].propertyId ? null : { url: '/reservice/demo-reservice-token', lanes: ['pest', 'lawn'] },
       overlayHandoff: true,
     }),
-  getNextService: async () => ({ ...(SAVED_PROPERTIES ? { propertyScope: savedScopeEcho() } : {}), next: CANCELLED ? null : (scopedUpcoming()[0] || null) }),
+  getNextService: async () => ({ ...(SAVED_PROPERTIES ? { propertyScope: savedScopeEcho() } : {}), next: CANCELLED ? null : withNests(scopedUpcoming()[0] || null) }),
+  setVisitNests: async (_id, count) => { NESTS.count = count; return { nests: NESTS }; },
   // C4 restart hand-off: the real route mints a normal estimate and answers
   // its /estimate path. The demo path lands back on this harness so the
   // eyeball loop never leaves the preview.
@@ -768,6 +773,19 @@ Object.assign(api, {
     ],
   }),
   requestPropertyRecommendation: async () => ({ success: true }),
+  // My Plan "Add a service": tree and shrub is sold at 6 or 4 visits a year.
+  oneTapOffers: async () => {
+    const choice = (id, cadence, perVisit) => ({
+      option: { id, label: 'Tree & Shrub Care', cadence, perVisit, waveguardTier: 'Gold', confidence: 'high' }, fingerprint: `demo-${id}`,
+    });
+    const choices = [choice('tree-standard', '6 visits/year', 84), choice('tree-four', '4 visits/year', 104.55)];
+    const base = { mode: 'priced', relationship: 'add' };
+    return { offers: [
+      { ...base, serviceKey: 'tree_shrub', label: 'Tree & Shrub Care', ...choices[0], choices },
+      { ...base, serviceKey: 'mosquito', label: 'Mosquito Protection', fingerprint: 'demo-mosquito',
+        option: { id: 'mosquito-monthly', label: 'Monthly mosquito program', cadence: '12 visits/year', perVisit: 71.25, waveguardTier: 'Gold' } },
+    ] };
+  },
 
   // property alerts (GATE_PROPERTY_ALERTS) — recent advisories from the
   // daily sweep.

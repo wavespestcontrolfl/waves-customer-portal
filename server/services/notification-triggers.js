@@ -742,6 +742,24 @@ const TRIGGER_REGISTRY = {
       link: p.alertLink || '/admin/leads',
     }),
   },
+  // The phone banner for what a technician would have been told while technician alerts are off (tech-alerts.js, owner
+  // 2026-12-26). It writes the 'schedule' bell row and names this kind; `build` takes the row's own words. Admin-only.
+  tech_alert_office: {
+    label: 'Route and clock changes',
+    category: 'schedule',
+    priority: 'high',
+    group: 'Field Operations',
+    rule: { area: 'Schedule', severity: 'fyi', who: 'person', expiryDays: 7 },
+    adminRoleOnly: true,
+    // A visit's details go only to a phone the staff app has verified, as on the technician's own banner; any other device
+    // (a shared browser, an old sign-in) shows this.
+    elsewhere: { title: 'Schedule — a route or clock change', body: 'Open Waves Admin to see it.' },
+    build: (p) => ({
+      title: p.alertTitle || 'Schedule — the route changed',
+      body: p.alertBody || 'Open the schedule to see it.',
+      link: p.alertLink || '/admin/dispatch?tab=schedule',
+    }),
+  },
   // The phone banner for an upset caller on a live call (GATE_LIVE_CALL_UPSET_ALERT, bell-banners.js kind live_call_upset,
   // owner 2026-11-16). live-call-upset-alert.js writes the bell row (category live_call_upset, one per call) and names
   // this kind with notifyAdmin's bannerKind; `build` takes the row's own words. The call ends within the hour, so the
@@ -1350,6 +1368,36 @@ const TRIGGER_REGISTRY = {
       link: p.alertLink || '/admin/estimates',
     }),
   },
+  // The phone banner for bids with no decision: one a day for all of them. bid-desk/undecided-alert.js writes the one
+  // standing row, names this kind with notifyAdmin's bannerKind and closes it; `build` takes the row's own words.
+  bids_undecided: {
+    label: 'Bids still need a decision',
+    category: 'lead',
+    priority: 'normal',
+    group: 'Leads & Sales',
+    rule: { area: 'Estimates', severity: 'needs-you', who: 'person', doneWhen: 'bid_decided', closedBy: 'server/services/bid-desk/undecided-alert.js' },
+    adminRoleOnly: true,
+    build: (p) => ({
+      title: p.alertTitle || 'Bids need a decision',
+      body: p.alertBody || 'Open Bids and mark each one Bid or No bid.',
+      link: p.alertLink || '/admin/bids',
+    }),
+  },
+  // The phone banner for a broken job or look-up that touches customers, money or the schedule (owner 2026-12-30).
+  // broken-work-alert.js writes the one standing row, names this kind with notifyAdmin's bannerKind and closes it.
+  broken_work: {
+    label: 'A portal job that touches customers, money or the schedule broke',
+    category: 'system',
+    priority: 'high',
+    group: 'System',
+    rule: { area: 'System', severity: 'needs-you', who: 'either', doneWhen: 'count_zero', closedBy: 'server/services/broken-work-alert.js' },
+    adminRoleOnly: true,
+    build: (p) => ({
+      title: p.alertTitle || 'System — fix a broken job',
+      body: p.alertBody || 'Something that touches customers, money or the schedule stopped working.',
+      link: p.alertLink || '/admin/agents',
+    }),
+  },
   // The phone banner for a phone-yes card (owner 2026-11-18 "ok go", phone-yes step 1; under GATE_CALL_PHONE_YES_ACCEPT):
   // a call booked a visit while the customer's estimate was open, so its card waits for the office, or time runs short
   // on an open card. call-phone-yes-bell.js writes the bell row and names this kind with notifyAdmin's bannerKind;
@@ -1626,29 +1674,6 @@ const TRIGGER_REGISTRY = {
       };
     },
   },
-  // The 8:00 AM ET banner (owner 2026-11-03 "ok add", choice C): one phone banner that says how many
-  // items wait for the owner and opens his alert list. services/morning-banner.js sends it pushOnly, so it writes no bell
-  // row (rule: fyi, only the retention sweep would ever close one) and the owner can switch it off in Push Settings. It
-  // takes the place of a banner for each of his other action items. p = { count, areas: [{ area, count }], day }.
-  waiting_summary: {
-    label: 'Morning summary: items waiting for you',
-    category: 'alert',
-    priority: 'normal',
-    group: 'Alerts',
-    rule: { area: 'System', severity: 'fyi', who: 'person', expiryDays: 7 },
-    build: (p) => {
-      // count = unread waiting items (owner 2026-11-04 "fix count"); total = every waiting item, read or not.
-      const count = Number(p.count) || 0;
-      const total = Number(p.total) || 0;
-      const areas = (Array.isArray(p.areas) ? p.areas : []).slice(0, 3);
-      const parts = [...areas.map((a) => `${a.area} ${a.count}`), ...(total > count ? [`${total} open in all`] : [])];
-      return {
-        title: count === 1 ? '1 item waits for you' : `${count} items wait for you`,
-        body: parts.join(' \u00b7 ') || null,
-        link: '/admin/dashboard?bell=open',
-      };
-    },
-  },
   // The 9:00 AM ET "Call today" banner (owner 2026-11-19, plan page "Lead to Customer Plan", phase 1): how many viewed
   // estimates are on its Call today list, and a tap opens the Estimates page on its Call today filter. services/estimate-call-today-push.js
   // sends it pushOnly, so it writes no bell row (rule: fyi) and each admin can switch it off in Push Settings. The words
@@ -1681,7 +1706,7 @@ const TRIGGER_REGISTRY = {
     build: (p) => ({
       title: String(p.headline || 'Visits are still open'),
       body: ['Tap to close out.', ...(Array.isArray(p.lines) ? p.lines : []).map(String)].join('\n'),
-      link: require('./field-links').NOTICES_URL,
+      link: require('./field-links').noticesUrl(),
     }),
   },
 };
@@ -1791,10 +1816,6 @@ function pushTagFor(triggerKey, payload = {}, dedupeKey = null) {
     return `waves-${triggerKey}-${payload.serviceRecordId || 'unknown-record'}`;
   }
   // One banner per ET day: a late or repeated send replaces the same day's banner, and tomorrow's never replaces today's.
-  if (triggerKey === 'waiting_summary') {
-    return `waves-waiting_summary-${payload.day || 'unknown-day'}`;
-  }
-  // One "Call today" banner per ET day, like the morning summary.
   if (triggerKey === 'estimate_call_today') {
     return `waves-estimate_call_today-${payload.day || 'unknown-day'}`;
   }
@@ -1810,7 +1831,8 @@ function pushTagFor(triggerKey, payload = {}, dedupeKey = null) {
 function pushExpiryFor(triggerKey, payload = {}) {
   // The lead reminders' push (lead-reminder-sweep.js): the reminder's close that day, or the bell's late window, whichever
   // is first, so a phone that comes online later never shows a stale "call this lead".
-  if (triggerKey === 'lead_call_reminder') {
+  // Technician alerts off (tech-alerts.js): the technician's banner had its own end, and the admin's keeps it.
+  if (triggerKey === 'lead_call_reminder' || triggerKey === 'tech_alert_office') {
     const at = Date.parse(payload.expiresAt || '');
     return Number.isFinite(at) ? { expiresAt: new Date(at).toISOString() } : {};
   }
@@ -1995,7 +2017,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
       // explicit documentation on owner-only triggers; techVisible is the
       // operative flag for both push recipients and bell visibility.
       // adminOnly: a caller that sends the owner a banner (bell-banners.js) skips technicians even for a techVisible type.
-      if (!trigger.techVisible || adminOnly || trigger.ownerOnly) recipientQuery = recipientQuery.where({ role: 'admin' });
+      if (!require('./tech-alerts').ringsTechnicians(trigger, adminOnly)) recipientQuery = recipientQuery.where({ role: 'admin' });
       activeAdmins = await recipientQuery.select('id', 'role', ...(trigger.ownerOnly ? ['email'] : []));
       if (trigger.ownerOnly) {
         const { isFullAccessEmail } = require('./intelligence-bar/ib-access');
@@ -2335,7 +2357,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
               tag: triggerKey === 'sms_reply' && dedupeKey
                 ? `waves-sms_reply-${payload.twilioSid}`
                 : (triggerKey === 'promise_chaser' && dedupeKey ? dedupeKey : pushTagFor(triggerKey, payload, dedupeKey)),
-              priority: trigger.priority,
+              priority: trigger.priority, elsewhere: trigger.elsewhere,
               vibrate: wantsSound ? PRIORITY_VIBRATE[trigger.priority] : [0],
               silent: !wantsSound,
               // iPhone: a per-alert sound file (alert-sounds.js), only when the admin's Sound switch is on.

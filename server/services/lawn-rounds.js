@@ -201,7 +201,7 @@ function roundTaken(dates, dateStr) {
 // Which v13 program step a rounds visit takes (owner 2026-10-29). The 12x program names its step by the calendar month; a rounds
 // visit takes the step of its ROUND, so a visit placed a week early or late still gets its own round's products. `month` is the
 // v13 step's month (1-12); `variant` names the rounds-only form of that step:
-//   'cadence9'  the step's cadenceVariants["9"] (April's LESCO Dimension 18-0-10, 0.5 lb N) - round 2
+//   'cadence9'  the step's cadenceVariants["9"] (April's LESCO Dimension 18-0-10, 0.73 lb N) - round 2
 //   'rounds'    the step's roundVariants.lawn_rounds_9 (February's 24-0-11 at 1.0 lb N) - round 3
 //   null        the step as written
 // The spot and weed rows of a rounds visit do NOT follow this map; they follow the real date (roundSpotMonth).

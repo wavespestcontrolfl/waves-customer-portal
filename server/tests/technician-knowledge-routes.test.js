@@ -19,7 +19,6 @@ const mockRowsFor = (opts) => ROWS
   .map((r) => ({ ...r }));
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-jest.mock('../services/knowledge/wiki-compiler', () => ({}));
 jest.mock('../services/knowledge/wiki-linter', () => ({}));
 jest.mock('../services/knowledge/knowledge-gaps-weekly', () => ({ withoutSavedGaps: (q) => q }));
 jest.mock('../services/knowledge/wiki-qa', () => {

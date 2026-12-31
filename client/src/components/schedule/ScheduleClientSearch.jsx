@@ -1,23 +1,23 @@
 // admin-ui-standard: v1
 // Schedule client search — type a customer name to find their upcoming
 // appointments from any schedule view, then open the visit on its scheduled day.
+// "Past", "completed", "cancelled" and days ("last month", "jan 5") look elsewhere; the server reads them (visit-search.js).
 //
 // Reuses the existing GET /admin/schedule/list endpoint, which filters by
-// customer name and defaults to today-forward. A name that finds fewer than 3 appointments also returns the upcoming
+// customer name; a name alone reads today forward. A name that finds fewer than 3 appointments also returns the upcoming
 // appointments of sound-alike customers (`approximate: true`) after the exact
 // ones; they show under a "Did you mean" divider.
 // Results are grouped by customer (a name like "Smith" can match several) and
 // each row shows the service, date, and time window.
 //
-// ET-anchored: "from today" uses America/New_York (the business is in SW
-// Florida) so a late-night search doesn't drop the current ET day.
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { X } from 'lucide-react';
 import { adminFetch } from '../../utils/admin-fetch';
 import { etDateString, TIMEZONE } from '../../lib/timezone';
 import { useIntelligenceBarActions } from '../../hooks/useIntelligenceBarPageData';
-import { Button, cn, SearchInput } from '../ui';
+import MoreMatches from '../admin/MoreMatches';
+import { cn, SearchInput } from '../ui';
 import AskBarTools from '../admin/AskBarTools';
 import DictationButton from '../tech/DictationButton';
 import DidYouMean, { isApproximateRow } from '../admin/DidYouMean';
@@ -33,18 +33,28 @@ function formatDateLabel(dateStr) {
   if (dateStr === etDateString()) return 'Today';
   const d = new Date(`${dateStr}T12:00:00Z`);
   if (Number.isNaN(d.getTime())) return dateStr;
+  const year = dateStr.slice(0, 4) < etDateString().slice(0, 4) ? 'numeric' : undefined;
   return d.toLocaleDateString('en-US', {
     timeZone: TIMEZONE,
     weekday: 'short',
     month: 'short',
     day: 'numeric',
+    year,
   });
 }
 
-// Group upcoming appointments by customer so a multi-match search ("Smith")
+// How a visit that is over ended. The others need no word.
+const ENDED = { completed: 'Completed', cancelled: 'Cancelled', skipped: 'Skipped', no_show: 'No show' };
+
+function visitCount(count, upcomingOnly) {
+  if (upcomingOnly) return `${count} upcoming`;
+  return `${count} ${count === 1 ? 'visit' : 'visits'}`;
+}
+
+// Group appointments by customer so a multi-match search ("Smith")
 // reads as one block per person rather than a flat interleaved list. Results
 // arrive already ordered by date from the endpoint; the grouping preserves
-// that order within each customer and orders customers by their soonest appt.
+// that order within each customer and between customers.
 function groupByCustomer(services) {
   const groups = new Map();
   services.forEach((svc) => {
@@ -57,20 +67,19 @@ function groupByCustomer(services) {
   return Array.from(groups.values());
 }
 
-// Debounced search. Omitting `status` lets the endpoint apply its default
-// (exclude cancelled/rescheduled) so only live upcoming appointments show.
+// Debounced search. `upcomingOnly`: nothing typed asks for other visits than the live ones coming up.
 // `loadMore` adds the next page; `more` is its state: idle, loading or failed.
 const PAGE_SIZE = 50;
-const NO_VISITS = { results: [], total: 0, page: 0, loading: false, error: null, more: 'idle' };
+const NO_VISITS = { results: [], total: 0, page: 0, upcomingOnly: true, loading: false, error: null, more: 'idle' };
 
 function fetchVisits(q, page, signal) {
   return adminFetch(
-    `/admin/schedule/list?search=${encodeURIComponent(q)}&from=${etDateString()}&limit=${PAGE_SIZE}&page=${page}&suggest=1`,
+    `/admin/schedule/list?search=${encodeURIComponent(q)}&typed=1&limit=${PAGE_SIZE}&page=${page}&suggest=1`,
     { signal },
   );
 }
 
-function useUpcomingVisits(query) {
+function useVisitSearch(query) {
   const q = query.trim();
   const [state, setState] = useState(NO_VISITS);
   const requestRef = useRef(null);
@@ -86,7 +95,7 @@ function useUpcomingVisits(query) {
     const t = setTimeout(() => {
       fetchVisits(q, 1, request.signal)
         .then((d) => {
-          if (!request.signal.aborted) setState({ ...NO_VISITS, results: d.services || [], total: d.total || 0, page: 1 });
+          if (!request.signal.aborted) setState({ ...NO_VISITS, results: d.services || [], total: d.total || 0, page: 1, upcomingOnly: d.upcomingOnly !== false });
         })
         .catch((e) => {
           if (!request.signal.aborted) setState({ ...NO_VISITS, error: e.message || 'Search failed' });
@@ -118,23 +127,7 @@ function useUpcomingVisits(query) {
   return { ...state, loadMore };
 }
 
-// The server pages the results; this says how many are showing and gets the rest.
-function MoreVisits({ page, total, more, onMore }) {
-  if (page * PAGE_SIZE >= total) return null;
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-      <span role={more === 'failed' ? 'alert' : 'status'} className={cn('text-14', more === 'failed' ? 'text-alert-fg' : 'text-ink-secondary')}>
-        {more === 'failed' ? 'Could not load more. Try again.' : `Showing ${page * PAGE_SIZE} of ${total}`}
-      </span>
-      <Button type="button" density="comfortable" disabled={more === 'loading'} onClick={onMore}>
-        {more === 'loading' ? 'Loading…' : 'Load'}
-      </Button>
-    </div>
-  );
-}
-
-// The same box as Waves AI above the page, but it says "Search" and shows its mic
-// before it is tapped (owner 2026-12-24). The plus joins once it is in use.
+// The same box as Waves AI above the page. It shows its mic before it is tapped (owner 2026-12-24). The plus joins once it is in use.
 const SEARCH_WORDS = { channel: 'search' };
 
 function VisitSearchBox({ inputRef, query, setQuery, onType, inUse, onClear }) {
@@ -157,7 +150,6 @@ function VisitSearchBox({ inputRef, query, setQuery, onType, inUse, onClear }) {
           className="ask-bar__search"
           data-own-mic="true"
           ref={inputRef}
-          restHint="Search"
           value={query}
           onChange={(e) => onType(e.target.value)}
           aria-label="Search"
@@ -183,7 +175,7 @@ function VisitSearchBox({ inputRef, query, setQuery, onType, inUse, onClear }) {
 
 export default function ScheduleClientSearch({ onSelect, className }) {
   const [query, setQuery] = useState('');
-  const { results, total, page, loading, error, more, loadMore } = useUpcomingVisits(query);
+  const { results, total, page, upcomingOnly, loading, error, more, loadMore } = useVisitSearch(query);
   const [open, setOpen] = useState(false);
   const containerRef = useRef(null);
   const inputRef = useRef(null);
@@ -240,7 +232,7 @@ export default function ScheduleClientSearch({ onSelect, className }) {
           {!loading && error && <div role="alert" className="p-3 text-14 text-alert-fg">{error}</div>}
           {!loading && !error && results.length === 0 && (
             <div className="px-3 py-3 text-14 text-ink-secondary">
-              No upcoming appointments for “{trimmed}”.
+              {upcomingOnly ? 'No upcoming appointments' : 'No appointments'} for “{trimmed}”.
             </div>
           )}
           {!loading &&
@@ -256,7 +248,7 @@ export default function ScheduleClientSearch({ onSelect, className }) {
                     {group.name}
                   </span>
                   <span className="u-nums text-14 text-ink-secondary whitespace-nowrap">
-                    {group.appts.length} upcoming
+                    {visitCount(group.appts.length, upcomingOnly)}
                   </span>
                 </div>
                 {group.appts.map((svc) => (
@@ -270,15 +262,14 @@ export default function ScheduleClientSearch({ onSelect, className }) {
                       {svc.serviceType || 'Service'}
                     </span>
                     <span className="u-nums text-14 text-ink-secondary">
-                      {formatDateLabel(svc.scheduledDate)}
-                      {formatWindow(svc) ? ` · ${formatWindow(svc)}` : ''}
+                      {[formatDateLabel(svc.scheduledDate), formatWindow(svc), ENDED[svc.status]].filter(Boolean).join(' · ')}
                     </span>
                     {svc.address && <span className="text-14 text-ink-secondary [overflow-wrap:anywhere]">{svc.address}</span>}
                   </button>
                 ))}
               </div>
             ))}
-          <MoreVisits {...{ page, total, more }} onMore={loadMore} />
+          <MoreMatches shown={page * PAGE_SIZE} total={total} more={more} onMore={loadMore} />
         </div>
       )}
     </div>

@@ -88,7 +88,7 @@ describe('CancelPlanDialog', () => {
     );
 
     await screen.findByText('the whole plan');
-    fireEvent.click(screen.getByLabelText('Only these services'));
+    fireEvent.click(screen.getByLabelText('Cancel the whole account'));
     fireEvent.click(screen.getByLabelText('Waive the scheduled-visit fee on pulled visits'));
     expect(profileClose).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog', { name: 'Cancel plan' })).toBeInTheDocument();
@@ -118,7 +118,7 @@ describe('CancelPlanDialog', () => {
 
     await screen.findByText('the whole plan');
     expect(screen.getByText(/3 \(next Jan 5, 2099\)/)).toBeInTheDocument();
-    expect(screen.getByText('Silver → none')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'WaveGuard Silver' }).parentElement).toHaveTextContent('→ none');
     expect(screen.getByText('$105.00 → $0.00')).toBeInTheDocument();
     expect(screen.getByText('$12.50 (still payable)')).toBeInTheDocument();
     expect(screen.getByText('text + email')).toBeInTheDocument();
@@ -127,10 +127,10 @@ describe('CancelPlanDialog', () => {
     const commit = screen.getByRole('button', { name: 'Cancel the whole plan' });
     // Admin cancellations require a reason before committing.
     expect(commit).toBeDisabled();
-    expect(screen.getByText(/Pick a cancellation reason before cancelling/)).toBeInTheDocument();
+    expect(screen.getByText('Reason (required)')).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText('Waive the scheduled-visit fee on pulled visits'));
-    fireEvent.click(screen.getByRole('button', { name: 'Price' }));
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'price' } });
     fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Called in' } });
 
     expect(commit).toBeEnabled();
@@ -148,6 +148,27 @@ describe('CancelPlanDialog', () => {
     expect(screen.getByText('waived')).toBeInTheDocument();
     expect(onDone).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('button', { name: /^Cancel the whole plan/ })).not.toBeInTheDocument();
+  });
+
+  it('has one reason picker, and Other asks for a description that commits as the note', async () => {
+    stubFetch((path) => (path.endsWith('/cancel-plan/preview')
+      ? response(previewBody({ reasonCodes: ['price', 'service_experience', 'competitor', 'other'] }))
+      : response({ success: true, processed: true, visitsPulled: 3, scope: [], errors: [], effectiveDate: '2026-08-31' })));
+    render(<CancelPlanDialog customer={CUSTOMER} onClose={vi.fn()} onDone={vi.fn()} />);
+    await screen.findByText('the whole plan');
+
+    const picker = screen.getByLabelText('Reason');
+    expect([...picker.options].map((o) => o.value)).toEqual(['', 'price', 'competitor', 'service_experience', 'other']);
+    expect(screen.queryByRole('button', { name: 'Price' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Describe the reason')).not.toBeInTheDocument();
+
+    fireEvent.change(picker, { target: { value: 'other' } });
+    fireEvent.change(screen.getByLabelText('Describe the reason'), { target: { value: 'Selling to family' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the whole plan' }));
+
+    await screen.findByText('Done.');
+    const commitCall = calls.find((c) => c.path.endsWith('/cancel-plan'));
+    expect(commitCall.body).toEqual(expect.objectContaining({ reasonCode: 'other', note: 'Selling to family' }));
   });
 
   it('shows the per-visit prices and the series template that visits added later bill from', async () => {
@@ -192,7 +213,7 @@ describe('CancelPlanDialog', () => {
     await screen.findByText('the whole plan');
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'price' } });
     fireEvent.click(screen.getByRole('button', { name: 'Cancel the whole plan' }));
-    await screen.findByText('Partially done — the office review alert has the details.');
+    await screen.findByText('Partially done. The office review alert has the details.');
     expect(screen.queryByText('Done.')).not.toBeInTheDocument();
     expect(screen.getByText(/Needs review: refund_task_failed/)).toBeInTheDocument();
   });
@@ -225,17 +246,17 @@ describe('CancelPlanDialog', () => {
     render(<CancelPlanDialog customer={CUSTOMER} onClose={vi.fn()} onDone={vi.fn()} />);
     await screen.findByText('the whole plan');
 
-    fireEvent.click(screen.getByLabelText('Only these services'));
-    // Nothing ticked yet → cannot commit.
+    fireEvent.click(screen.getByLabelText('Cancel the whole account'));
+    // Nothing turned on yet → cannot commit.
     expect(screen.getByRole('button', { name: /^Cancel the selected services/ })).toBeDisabled();
 
-    fireEvent.click(screen.getByLabelText(/^Lawn Care/));
+    fireEvent.click(screen.getByLabelText('Cancel Lawn Care'));
     await screen.findByText(/cannot be priced from the plan-rate ledger/);
     expect(calls.at(-1).body.families).toEqual(['lawn_care']);
     expect(screen.getByRole('button', { name: /^Cancel Lawn Care/ })).toBeDisabled();
 
-    fireEvent.click(screen.getByLabelText(/^Lawn Care/));
-    fireEvent.click(screen.getByLabelText(/^Pest Control/));
+    fireEvent.click(screen.getByLabelText('Cancel Lawn Care'));
+    fireEvent.click(screen.getByLabelText('Cancel Pest Control'));
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'price' } });
     await waitFor(() => expect(calls.at(-1).body.families).toEqual(['pest_control']));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel Pest Control' })).toBeEnabled());
@@ -256,24 +277,24 @@ describe('CancelPlanDialog', () => {
     render(<CancelPlanDialog customer={CUSTOMER} onClose={vi.fn()} onDone={vi.fn()} />);
     await screen.findByText('the whole plan');
 
-    fireEvent.click(screen.getByLabelText('Only these services'));
-    // Nothing ticked yet: an EMPTY scope also previews as the whole account,
+    fireEvent.click(screen.getByLabelText('Cancel the whole account'));
+    // Nothing turned on yet: an EMPTY scope also previews as the whole account,
     // but the operator has not selected "every service" — no warning, just
     // a disabled button (ui-verify 2026-09-02).
-    await screen.findByLabelText(/^Pest Control/);
-    expect(screen.queryByText(/switch to "The whole plan"/)).not.toBeInTheDocument();
+    await screen.findByLabelText('Cancel Pest Control');
+    expect(screen.queryByText(/turn on "Cancel the whole account"/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Cancel/ })).toBeDisabled();
     // ...and the whole-account numbers do not masquerade as the selection's.
-    await screen.findByText(/Tick at least one service/);
-    expect(screen.queryByText('Silver → none')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText(/^Pest Control/));
+    await screen.findByText(/Turn on at least one service/);
+    expect(screen.queryByRole('img', { name: 'WaveGuard Silver' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Cancel Pest Control'));
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'price' } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel Pest Control' })).toBeEnabled());
 
-    fireEvent.click(screen.getByLabelText(/^Lawn Care/));
-    await screen.findByText(/switch to "The whole plan"/);
+    fireEvent.click(screen.getByLabelText('Cancel Lawn Care'));
+    await screen.findByText(/turn on "Cancel the whole account"/);
     // The commit stays disabled: a whole-account sweep (which can pull visits
-    // with no checkbox) must be approved from whole-plan mode.
+    // with no switch) must be approved from whole-plan mode.
     expect(screen.getByRole('button', { name: /^Cancel/ })).toBeDisabled();
   });
 
@@ -299,7 +320,7 @@ describe('CancelPlanDialog', () => {
     // The operator changes the facts; the refresh FAILS. The old facts stay
     // on screen, but the red button must not commit choices it never showed.
     failNext = true;
-    fireEvent.click(screen.getByLabelText(/^End of paid coverage/));
+    fireEvent.click(screen.getByLabelText(/^End now/));
     await waitFor(() => expect(screen.getByText('boom')).toBeInTheDocument());
     expect(screen.getByRole('button', { name: /^Cancel/ })).toBeDisabled();
   });
@@ -324,7 +345,7 @@ describe('CancelPlanDialog', () => {
     await screen.findByText(/\$360\.00 = \$480\.00 ÷ 4 visits × 3 remaining/);
     expect(screen.getByText(/not refunded automatically/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByLabelText(/^End of paid coverage/));
+    fireEvent.click(screen.getByLabelText(/^End now/));
     await waitFor(() => expect(calls.at(-1).body.effectiveDate).toBe('end_of_coverage'));
     await screen.findByText('Feb 28, 2027');
     expect(screen.queryByText(/not refunded automatically/)).not.toBeInTheDocument();
@@ -428,6 +449,6 @@ describe('CancelPlanDialog', () => {
       }))
       : response({})));
     render(<CancelPlanDialog customer={CUSTOMER} onClose={vi.fn()} onDone={vi.fn()} />);
-    await screen.findByText(/A scheduled-visit fee may apply to 1 pulled visit — the amount could not be verified/);
+    await screen.findByText(/A scheduled-visit fee may apply to 1 pulled visit\. The amount could not be verified/);
   });
 });

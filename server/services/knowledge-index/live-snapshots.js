@@ -155,7 +155,7 @@ function formatProductCatalogContent(p, { includeCategory = false } = {}) {
 }
 
 function formatPricingEngineContent(constants) {
-  const { PEST, PROPERTY_TYPE_ADJ, WAVEGUARD, LAWN_TIERS, LAWN_PRICING_V2 } = constants;
+  const { PEST, SPECIALTY, PROPERTY_TYPE_ADJ, WAVEGUARD, LAWN_TIERS, LAWN_PRICING_V2 } = constants;
   const signed = (n) => (n > 0 ? `+$${n}` : n < 0 ? `-$${Math.abs(n)}` : '$0');
   const adj = PEST.additionalAdjustments || {};
   const roachTierText = (rows) => (rows || []).map((r) => `$${r.price}`).join('/');
@@ -179,14 +179,14 @@ function formatPricingEngineContent(constants) {
     '',
     `Per-visit cadence multipliers (v2, LIVE default): Quarterly ${curve.quarterly}x | Bi-Monthly ${curve.bimonthly}x | Monthly ${curve.monthly}x`,
     '(v1 0.85/0.70 is RETIRED — replay-only for estimates sold under it; never quote v1 prices on new estimates)',
-    `Roach: recurring roach percentages are retired. Recurring pest with native roach adds a one-time ${PEST.pestInitialRoach?.display?.regular?.name || 'Cockroach Treatment Service'} (${roachTierText(PEST.pestInitialRoach?.regular)}); German adds ${PEST.pestInitialRoach?.display?.german?.name || 'German Cockroach Treatment'} (${roachTierText(PEST.pestInitialRoach?.german)}). These first-visit fees are not waived with annual prepay and do not receive the recurring-customer one-time discount. Standalone regular roach uses ${roachTierText(PEST.pestInitialRoach?.regular_standalone)} by footprint | WaveGuard Membership: flat $${PEST.initialFee} (waived with annual prepay)`,
+    `Roach: recurring roach percentages are retired. Recurring pest with native roach adds a one-time ${PEST.pestInitialRoach?.display?.regular?.name || 'Cockroach Treatment Service'} (${roachTierText(PEST.pestInitialRoach?.regular)}); German adds ${PEST.pestInitialRoach?.display?.german?.name || 'German Cockroach Treatment'} (${roachTierText(PEST.pestInitialRoach?.german)}). These first-visit fees are not waived with annual prepay and do not receive the recurring-customer one-time discount. A standalone cockroach treatment is $${SPECIALTY.germanRoach.price} for a home, ${SPECIALTY.germanRoach.visits} visits, any roach | WaveGuard Membership: flat $${PEST.initialFee} (waived with annual prepay)`,
     '',
     `WaveGuard tiers: Bronze ${tierPct('bronze')} | Silver ${tierPct('silver')} | Gold ${tierPct('gold')} | Platinum ${tierPct('platinum')}`,
     'Tier qualification: 1 service = Bronze | 2 = Silver | 3 = Gold | 4+ = Platinum',
     '',
     '**Lawn Care Pricing**',
     `Version: ${LAWN_PRICING_V2?.pricingVersion || 'LAWN_PRICING_V2'} — market bracket table (turf sqft × tier), DB-authoritative via lawn_pricing_brackets`,
-    'One lawn price (new quotes): a St. Augustine, Bermuda or Zoysia plan prices from the St. Augustine rows; Bahia keeps its own rows. A quote made before the rule keeps the rows of its own grass. Grass type still picks the program and the products.',
+    'One lawn price (new quotes): a St. Augustine, Bermuda, Zoysia or Bahia plan prices from the St. Augustine rows. A quote made before the rule keeps the rows of its own grass. Grass type still picks the program and the products.',
     `Tiers: ${Object.values(LAWN_TIERS || {}).map((t) => `${t.label}${t.hidden ? ' (retired/hidden)' : ''}`).join(' | ')}`,
     ...lawnTrackKnowledgeLines(),
     'Turf area: fixed hardscape (800sf base + 3% excess) + complexity scoring + smoothed turf factor',

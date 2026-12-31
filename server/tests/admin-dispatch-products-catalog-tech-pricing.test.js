@@ -15,6 +15,7 @@
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'audit-repro-dispatch-catalog-secret';
 
 jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/truck-limits', () => ({ closeoutStock: async (_req, context) => context })); // one truck: truck-limits.db.test.js has two
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const express = require('express');
@@ -47,6 +48,7 @@ const OWNER_ONLY_COLUMNS = [
   'cost_per_unit', 'cost_unit', 'monthly_cost_estimate',
 ];
 
+let catalogRows = [catalogRow];
 let lastCatalogSelect;
 let lastCatalogWhere;
 function query(table) {
@@ -60,7 +62,7 @@ function query(table) {
     return null;
   });
   q.then = (resolve, reject) => {
-    const rows = table === 'products_catalog' ? [{ ...catalogRow }] : [];
+    const rows = table === 'products_catalog' ? catalogRows.map((row) => ({ ...row })) : [];
     return Promise.resolve(rows).then(resolve, reject);
   };
   return q;
@@ -130,4 +132,11 @@ test('control: admin token still receives the pricing columns', async () => {
 test('control: anonymous is rejected (401) — guard exists, just not role-scoped', async () => {
   const res = await request('/dispatch/products/catalog', null);
   expect(res.status).toBe(401);
+});
+
+test.each(['technician', 'admin'])('a granule carries its spreader dial for the %s, a spray none', async (role) => {
+  catalogRows = [catalogRow, { ...catalogRow, id: 'prod-2', name: 'Dylox 6.2 G Granular Insecticide' }];
+  const { products } = await (await request('/dispatch/products/catalog', role)).json();
+  catalogRows = [catalogRow];
+  expect(products.map((product) => product.dial_rates.map(({ dial }) => dial))).toEqual([[], ['11', '14']]);
 });

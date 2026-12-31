@@ -7,6 +7,7 @@ import useStationRegistry from './useStationRegistry';
 import useStationMarks from './useStationMarks';
 import useStationMapEdits from './useStationMapEdits';
 import { checkedStatuses } from '../lib/station-checks';
+import { useDraftPart, useDraftSaved } from './useSheetDraft';
 
 const PROGRAM = 'trapping';
 
@@ -15,12 +16,15 @@ export default function useTrapMap({ serviceId, request, visitOutcome }) {
   const marks = useStationMarks({ program: PROGRAM, registry, registryRef, visitOutcome });
   const map = useStationMapEdits({ serviceId, request, program: PROGRAM, registry, onRosterChanged: reload, onMoved: reload });
   // The traps out when the sheet opened: one added or retired since is this visit's own work.
-  const atOpen = useRef(null);
+  const kept = useDraftSaved('trapsAtOpen');
+  const atOpen = useRef(kept ?? null);
   if (atOpen.current === null && registry.state === 'ready') atOpen.current = registry.stations.length;
+  useDraftPart('trapsAtOpen', registry.state !== 'ready' || registry.stations.length !== atOpen.current ? atOpen.current ?? undefined : undefined);
   const inspectionOnly = visitOutcome === 'inspection_only';
   const statuses = checkedStatuses(marks.marks, inspectionOnly);
   return {
     program: PROGRAM,
+    registry,
     state: registry.state,
     priorTraps: atOpen.current || null,
     pinned: registry.stations.filter((trap) => trap.pinned),

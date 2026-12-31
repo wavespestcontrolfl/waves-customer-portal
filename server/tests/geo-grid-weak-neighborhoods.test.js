@@ -2,11 +2,9 @@ jest.mock('../services/llm/call', () => ({ dispatchWithFallback: jest.fn() }));
 
 const { dispatchWithFallback } = require('../services/llm/call');
 const SocialMediaService = require('../services/social-media');
-const Studio = require('../services/social-content-studio');
 const WeakNeighborhoods = require('../services/seo/geo-grid-weak-neighborhoods');
 
 const {
-  OFFICE_NEIGHBORHOODS,
   normalizeOfficeId,
   isPrimaryOfficeCity,
   rankWeakNeighborhoods,
@@ -21,24 +19,6 @@ beforeEach(() => {
 });
 
 describe('geo-grid-weak-neighborhoods pure helpers', () => {
-  test('every catalog neighborhood passes Studio.mentionsOtherCity for its office primary city', () => {
-    const primaryCities = {
-      bradenton: ['Bradenton', 'Lakewood Ranch'],
-      parrish: ['Parrish'],
-      sarasota: ['Sarasota'],
-      venice: ['Venice'],
-    };
-
-    for (const [officeId, neighborhoods] of Object.entries(OFFICE_NEIGHBORHOODS)) {
-      expect(neighborhoods.length).toBeGreaterThanOrEqual(8);
-      for (const item of neighborhoods) {
-        for (const city of primaryCities[officeId]) {
-          expect(Studio.mentionsOtherCity(`${item.name} homeowners in ${city}: check your lanai.`, city)).toBe(false);
-        }
-      }
-    }
-  });
-
   test('normalizeOfficeId and isPrimaryOfficeCity allow primary cities and block outer towns', () => {
     expect(normalizeOfficeId('Lakewood Ranch')).toBe('bradenton');
     expect(normalizeOfficeId('lakewood-ranch')).toBe('bradenton');
@@ -273,99 +253,6 @@ describe('GBP 150-220 word prompts, line-1 weak neighborhood, and phone/word-cou
     expect(opts.text).toContain('End with a clear next step ("Schedule an inspection" or "See the full guide")');
     expect(opts.text).toContain('150-220 words total (stay strictly under 1,400 characters)');
     expect(out).toBe('North Port homeowners: ghost ants follow kitchen moisture lines.\n\nSchedule an inspection.');
-  });
-
-  test('generateCampaignDrafts forwards neighborhood to GBP prompt, enforces omitted neighborhood, keeps maxTokens 600, and strips GBP phones without flattening paragraphs', async () => {
-    const body = 'Sarasota homeowners often spot fire ant mounds along sunny walkways after afternoon showers.\n\nCheck fence lines and pavers before mowing. Call (941) 297-2606 for details.\n\nSchedule an inspection.';
-    dispatchWithFallback.mockResolvedValue({ ok: true, text: `${body}\n\n*(Word count: ~168)*` });
-
-    const drafts = await SocialMediaService.generateCampaignDrafts({
-      topic: 'fire ant mounds after rain',
-      facts: '- Fire ant mounds pop up along sunny walkways after rain.',
-      cta: 'Schedule an inspection',
-      city: 'Sarasota',
-      service: 'pest control',
-      channels: ['gbp'],
-      neighborhood: 'Artistry',
-    });
-
-    const [, opts] = dispatchWithFallback.mock.calls[0];
-    expect(opts.maxTokens).toBe(600);
-    expect(opts.text).toContain('Name Artistry (in Sarasota) naturally in the very first sentence — keep Sarasota as the ONLY city or town name');
-    expect(opts.text).toContain('150-220 words total (stay strictly under 1,400 characters)');
-
-    expect(drafts.gbp.startsWith('Artistry homeowners: Sarasota homeowners')).toBe(true);
-    expect(drafts.gbp).not.toMatch(/297-2606/);
-    expect(drafts.gbp).not.toMatch(/Word count/i);
-    expect(drafts.gbp.split('\n\n')).toHaveLength(3);
-  });
-
-  test('Studio.buildCampaignDrafts and buildCampaignDraftsAI keep weak neighborhood on AI success, missing API key, and AI throw', async () => {
-    const context = {
-      location: { id: 'venice', city: 'Venice', name: 'Venice' },
-      weakNeighborhood: { name: 'Pinebrook South' },
-      services: [{ name: 'Pest Control', short_name: 'Pest', description: 'Ghost ants trail along humid plumbing lines.' }],
-      content: [],
-      recentSocials: [],
-      pestPressure: null,
-      reviews: [],
-      competitorPatterns: Studio.DEFAULT_COMPETITOR_PATTERNS,
-    };
-    const input = {
-      topic: 'ghost ants after rain',
-      city: 'Venice',
-      service: 'pest control',
-      angle: 'what we are seeing',
-      cta: 'book inspection',
-      channels: ['gbp', 'facebook'],
-    };
-
-    const template = Studio.buildCampaignDrafts(input, context);
-    expect(template.gbp.startsWith('Pinebrook South (Venice) homeowners:')).toBe(true);
-    expect(Studio.mentionsOtherCity(template.gbp, 'Venice')).toBe(false);
-    expect(Studio.validateDrafts(template).gbp.valid).toBe(true);
-
-    const prevKey = process.env.ANTHROPIC_API_KEY;
-    delete process.env.ANTHROPIC_API_KEY;
-    const noKeyOut = await Studio.buildCampaignDraftsAI(input, context);
-    expect(noKeyOut.gbp.startsWith('Pinebrook South (Venice) homeowners:')).toBe(true);
-
-    process.env.ANTHROPIC_API_KEY = 'test-key';
-    const throwSpy = jest.spyOn(SocialMediaService, 'generateCampaignDrafts').mockRejectedValue(new Error('provider outage'));
-    try {
-      const errOut = await Studio.buildCampaignDraftsAI(input, context);
-      expect(errOut.gbp.startsWith('Pinebrook South (Venice) homeowners:')).toBe(true);
-    } finally {
-      throwSpy.mockRestore();
-    }
-
-    const spy = jest.spyOn(SocialMediaService, 'generateCampaignDrafts').mockResolvedValue({
-      facebook: 'Venice ghost ants are trailing indoors after the rain.',
-      gbp: 'Pinebrook South homeowners in Venice are spotting ghost ant trails near kitchen sinks.',
-    });
-    try {
-      const out = await Studio.buildCampaignDraftsAI(input, context);
-      expect(spy).toHaveBeenCalledWith(expect.objectContaining({
-        city: 'Venice',
-        neighborhood: 'Pinebrook South',
-      }));
-      expect(out.gbp).toContain('Pinebrook South');
-      expect(Studio.mentionsOtherCity(out.gbp, 'Venice')).toBe(false);
-    } finally {
-      spy.mockRestore();
-      if (prevKey === undefined) delete process.env.ANTHROPIC_API_KEY;
-      else process.env.ANTHROPIC_API_KEY = prevKey;
-    }
-
-    // Explicit foreign or outer-town neighborhood on input is rejected cleanly
-    const northPortCtx = { ...context, location: { id: 'venice', city: 'North Port', name: 'Venice' }, weakNeighborhood: null };
-    const badDrafts = Studio.buildCampaignDrafts({ ...input, city: 'North Port', neighborhood: 'Artistry' }, northPortCtx);
-    expect(badDrafts.gbp.startsWith('North Port homeowners:')).toBe(true);
-    expect(badDrafts.gbp).not.toContain('Artistry');
-
-    const wrongOfficeDrafts = Studio.buildCampaignDrafts({ ...input, neighborhood: 'Artistry' }, { ...context, weakNeighborhood: null });
-    expect(wrongOfficeDrafts.gbp.startsWith('Venice homeowners:')).toBe(true);
-    expect(wrongOfficeDrafts.gbp).not.toContain('Artistry');
   });
 
   test('previewContent keeps shared 4-office GBP preview neutral (no Bradenton neighborhood injected)', async () => {

@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UiSurface } from "../../ui";
 import { INTEGRATION_CATEGORIES, buildHubItems, filterHubItems, normalizeCategoryKey } from "./integrationsHubCatalog";
 import IntegrationsHubTab from "./IntegrationsHubTab";
+import { _resetAdminReadCacheForTests } from "../../../lib/adminReadCache";
+
+afterEach(_resetAdminReadCacheForTests);
 
 vi.mock("../../../hooks/useIsMobile", () => ({ default: () => false }));
 
@@ -131,9 +134,25 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("expiration on the card", () => {
+  const build = (id, linkedinStatus) => buildHubItems({
+    integrations: [{ id, name: id, category: "Social & Listings", health: { status: "connected", lastCheckedAt: new Date().toISOString(), expiresAt: "2027-08-10T12:00:00Z", children: [] }, gates: [], env: [] }],
+    linkedinStatus,
+  }).find((item) => item.id === id).footerText;
+  const signedIn = { configured: true, connected: true, tokenExpiresAt: "2027-02-24T12:00:00Z" };
+
+  it("shows the day for a key someone has to renew, and not for one that renews itself", () => {
+    expect(build("apple_wallet")).toMatch(/^Checked .+ · Expires 8\/10\/2027$/);
+    expect(build("linkedin", signedIn)).toBe("Expires 2/24/2027");
+    expect(build("linkedin", { ...signedIn, hasRefreshToken: true })).toBe("Sign-in renews itself");
+    expect(build("bouncie")).not.toMatch(/Expires/);
+    expect(build("google_business_profile")).not.toMatch(/Expires/);
+  });
+});
+
 describe("integration tabs", () => {
   it("keeps six tabs, and links saved with an old category open the tab that holds it", () => {
-    expect(INTEGRATION_CATEGORIES.map((c) => c.label)).toEqual(["All", "Needs attention", "Messaging", "Marketing", "Operations", "Systems"]);
+    expect(INTEGRATION_CATEGORIES.map((c) => c.label)).toEqual(["All", "Attention", "Messaging", "Marketing", "Operations", "Systems"]);
     for (const [old, tab] of [["ads", "marketing"], ["social", "marketing"], ["mobile", "messaging"], ["payments", "operations"], ["fleet", "operations"], ["ai", "systems"], ["data", "systems"], ["infra", "systems"], ["nope", "all"]]) {
       expect(normalizeCategoryKey(old)).toBe(tab);
     }
@@ -171,15 +190,15 @@ describe("IntegrationsHubTab", () => {
     expect(cardButtons[0]).toHaveTextContent("Facebook");
     expect(cardButtons[0]).toHaveTextContent("Facebook signed us out.");
 
-    // Category filter: Needs attention shows only Facebook.
-    fireEvent.click(screen.getByRole("button", { name: "Needs attention" }));
+    // Category filter: Attention shows only Facebook.
+    fireEvent.click(screen.getByRole("button", { name: "Attention" }));
     expect(screen.getByText("Facebook")).toBeInTheDocument();
     expect(screen.queryByText("Twilio")).not.toBeInTheDocument();
 
     // Search finds by env key name even when key names are hidden on the card.
     fireEvent.click(screen.getByRole("button", { name: "All" }));
     const search = screen.getByRole("searchbox", { name: "Search integrations" });
-    expect(search).not.toHaveAttribute("placeholder");
+    expect(search).toHaveAttribute("placeholder", "Search");
     fireEvent.change(search, { target: { value: "TWILIO_AUTH_TOKEN" } });
     expect(screen.getByText("Twilio")).toBeInTheDocument();
     expect(screen.queryByText("Meta Ads")).not.toBeInTheDocument();
@@ -289,7 +308,7 @@ describe("IntegrationsHubTab", () => {
     expect(await screen.findByText("LinkedIn refresh token rejected.")).toBeInTheDocument();
     expect(screen.queryByText("Sign-in renews itself")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Needs attention" }));
+    fireEvent.click(screen.getByRole("button", { name: "Attention" }));
     expect(screen.getByText("LinkedIn")).toBeInTheDocument();
 
     fireEvent.click(screen.getByText("LinkedIn"));
@@ -298,7 +317,7 @@ describe("IntegrationsHubTab", () => {
     expect(within(dialog).getByRole("button", { name: "Reconnect" })).toBeInTheDocument();
   });
 
-  it("preserves GBP per-office child check failures, LinkedIn missing company ID, and surfaces Check now errors inside the open sheet", async () => {
+  it("preserves GBP per-office child check failures, LinkedIn missing company ID, and surfaces Check errors inside the open sheet", async () => {
     overrides["/admin/gbp/locations"] = () => jsonResp({
       locations: [
         { id: "bradenton", name: "Lakewood Ranch", hasCredentials: true },
@@ -342,9 +361,10 @@ describe("IntegrationsHubTab", () => {
 
     fireEvent.click(screen.getByText("Google Business Profile"));
     const dialog = screen.getByRole("dialog", { name: "Google Business Profile details" });
-    expect(within(dialog).getAllByText("Refresh token revoked for LWR.").length).toBeGreaterThan(0);
+    // The office's own row names the problem, so the sheet does not say it again above the rows.
+    expect(within(dialog).getAllByText("Refresh token revoked for LWR.")).toHaveLength(1);
 
-    fireEvent.click(within(dialog).getByRole("button", { name: "Check now" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Check" }));
     expect(await within(dialog).findByText("Failed to refresh checks: Probe timeout")).toBeInTheDocument();
   });
 
@@ -383,7 +403,7 @@ describe("IntegrationsHubTab", () => {
     expect(screen.queryByText(/beehiiv/i)).not.toBeInTheDocument();
     expect(screen.getByText("Expiring soon")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Needs attention" }));
+    fireEvent.click(screen.getByRole("button", { name: "Attention" }));
     expect(screen.getByText("GitHub")).toBeInTheDocument();
     expect(screen.getByText("Twilio")).toBeInTheDocument();
 
@@ -413,7 +433,7 @@ describe("IntegrationsHubTab", () => {
     expect(screen.getByText("Token expires 12/26/2026.")).toBeInTheDocument();
     expect(screen.queryByText("Sign-in renews itself")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Needs attention" }));
+    fireEvent.click(screen.getByRole("button", { name: "Attention" }));
     expect(screen.getByText("Facebook")).toBeInTheDocument();
     expect(screen.getByText("LinkedIn")).toBeInTheDocument();
   });
@@ -507,7 +527,7 @@ describe("IntegrationsHubTab", () => {
     fireEvent.click(screen.getByText("Google LSA"));
     const lsaDialog = screen.getByRole("dialog", { name: "Google LSA details" });
     expect(within(lsaDialog).getByText(/Last sync status only\. Google LSA has no live key check\./)).toBeInTheDocument();
-    expect(within(lsaDialog).queryByRole("button", { name: "Check now" })).not.toBeInTheDocument();
+    expect(within(lsaDialog).queryByRole("button", { name: "Check" })).not.toBeInTheDocument();
     fireEvent.click(within(lsaDialog).getByRole("button", { name: "Close" }));
 
     fireEvent.click(screen.getByText("Bank feed"));
@@ -594,13 +614,13 @@ describe("IntegrationsHubTab", () => {
     fireEvent.click(screen.getByText("SAM.gov"));
     const samDialog = screen.getByRole("dialog", { name: "SAM.gov details" });
     expect(within(samDialog).getByText(/Last run status only\. No live ping runs on check\./)).toBeInTheDocument();
-    expect(within(samDialog).queryByRole("button", { name: "Check now" })).not.toBeInTheDocument();
+    expect(within(samDialog).queryByRole("button", { name: "Check" })).not.toBeInTheDocument();
     fireEvent.click(within(samDialog).getByRole("button", { name: "Close" }));
 
     fireEvent.click(screen.getByText("Perplexity"));
     const pplxDialog = screen.getByRole("dialog", { name: "Perplexity details" });
     expect(within(pplxDialog).getByText(/Last run status only\. No live ping runs on check\./)).toBeInTheDocument();
-    expect(within(pplxDialog).queryByRole("button", { name: "Check now" })).not.toBeInTheDocument();
+    expect(within(pplxDialog).queryByRole("button", { name: "Check" })).not.toBeInTheDocument();
   });
 
   it("renders Step 3 30-day activity counts on cards and detail sheet, merges Meta activity, and shows No count yet on partial failure", async () => {
@@ -667,5 +687,79 @@ describe("IntegrationsHubTab", () => {
     mountHub();
     await waitFor(() => expect(removeItem).toHaveBeenCalledWith("waves_admin_token"));
     expect(loc.href).toBe(`/admin/login?next=${encodeURIComponent("/admin/settings?tab=integrations")}`);
+  });
+});
+
+describe("Integrations look pass (2026-12-28 audit)", () => {
+  const allConnected = () => jsonResp({ integrations: SAMPLE_INTEGRATIONS.filter((entry) => entry.id !== "facebook") });
+
+  it("leaves a zero count out of the summary line and says nothing there while the list loads", async () => {
+    overrides["/admin/integrations/health"] = allConnected;
+    mountHub();
+    expect(screen.queryByText("Checking integrations...")).not.toBeInTheDocument();
+    expect(await screen.findByText("4 connected.")).toBeInTheDocument();
+    expect(screen.queryByText(/attention\./)).not.toBeInTheDocument();
+  });
+
+  it("shows nothing in an empty Attention tab, and still says when a search finds nothing", async () => {
+    overrides["/admin/integrations/health"] = allConnected;
+    mountHub();
+    await screen.findByText("Twilio");
+    fireEvent.click(screen.getByRole("button", { name: "Attention" }));
+    expect(screen.queryByText("Twilio")).not.toBeInTheDocument();
+    expect(screen.queryByText("Nothing needs attention.")).not.toBeInTheDocument();
+    expect(screen.queryByText("No integrations match your search.")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search integrations" }), { target: { value: "does-not-exist" } });
+    expect(screen.getByText("No integrations match your search.")).toBeInTheDocument();
+  });
+
+  it("keeps the sheet to facts: one word on the check button and no help sentences", async () => {
+    mountHub();
+    fireEvent.click(await screen.findByText("Twilio"));
+    const dialog = screen.getByRole("dialog", { name: "Twilio details" });
+    expect(within(dialog).getByRole("button", { name: "Check" })).toBeInTheDocument();
+    expect(within(dialog).getByText("SMS: On")).toBeInTheDocument();
+    for (const gone of [/Checks also run on their own/, /uses a key stored on the server/, /Change switches under/]) {
+      expect(within(dialog).queryByText(gone)).not.toBeInTheDocument();
+    }
+  });
+
+  it("still shows a service's problem in its sheet when no connection row names it", async () => {
+    mountHub();
+    fireEvent.click(await screen.findByText("Facebook"));
+    const dialog = screen.getByRole("dialog", { name: "Facebook details" });
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Facebook signed us out.");
+  });
+
+  it("keeps the Check all button's words while a check runs", async () => {
+    let finish;
+    overrides["/admin/token-health/check"] = () => new Promise((resolve) => { finish = () => resolve(jsonResp({ ok: true })); });
+    mountHub();
+    await screen.findByText("Twilio");
+    const check = screen.getByRole("button", { name: "Check all" });
+    fireEvent.click(check);
+    await waitFor(() => expect(check).toBeDisabled());
+    expect(check).toHaveTextContent("Check all");
+    expect(screen.queryByText("Checking...")).not.toBeInTheDocument();
+    finish();
+    await waitFor(() => expect(check).toBeEnabled());
+  });
+
+  it("shows no activity line for a count of zero, on the card or in the sheet", async () => {
+    const idle = (entry, label) => ({ ...entry, activity: { tracked: true, available: true, count: 0, label, window: "30d" } });
+    overrides["/admin/integrations/health"] = () => jsonResp({
+      integrations: [
+        idle(SAMPLE_INTEGRATIONS[0], "0 texts · 0 calls (30d)"),
+        { ...SAMPLE_INTEGRATIONS[1], activity: { tracked: true, available: true, count: 519, label: "519 ad clicks (30d)", window: "30d" } },
+        idle(SAMPLE_INTEGRATIONS[2], "0 conversions sent (30d)"),
+      ],
+    });
+    mountHub();
+    // Meta's two entries share one card: the one with a count still shows, the zero does not ride along.
+    expect(await screen.findByText("519 ad clicks in 30 days")).toBeInTheDocument();
+    expect(screen.queryByText(/0 texts/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/0 conversions/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("Twilio"));
+    expect(within(screen.getByRole("dialog", { name: "Twilio details" })).queryByText("Activity")).not.toBeInTheDocument();
   });
 });

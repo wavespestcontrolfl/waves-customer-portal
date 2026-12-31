@@ -144,7 +144,7 @@ describe('draftReplyForEmail unified context + verifier (GATE_EMAIL_UNIFIED_REPL
     expect(assembleEmailReplyContext).not.toHaveBeenCalled();
   });
 
-  test.each(['property_ambiguous', 'identity_unavailable', 'identity_conflict'])('gate on + unverified ownership (%s): refuses customer-facts fallback and uses company facts + generic greeting only', async (reason) => {
+  test.each(['identity_ambiguous', 'identity_unavailable', 'identity_conflict'])('gate on + unverified ownership (%s): refuses customer-facts fallback and uses company facts + generic greeting only', async (reason) => {
     process.env.GATE_EMAIL_UNIFIED_REPLY_CONTEXT = 'true';
     assembleEmailReplyContext.mockResolvedValueOnce({ ok: false, reason });
 
@@ -235,6 +235,38 @@ describe('draftReplyForEmail unified context + verifier (GATE_EMAIL_UNIFIED_REPL
     });
     const allowed = await draftReplyForEmail(emailWithLink, { customer: CUSTOMER });
     expect(allowed).toBe('draft-unified-1');
+  });
+
+  const matched = (extra = {}) => ({
+    ok: true,
+    customer: { id: 'cust-u-1', firstName: 'Casey' },
+    factsBlock: 'EMAIL REPLY CONTEXT — USER-CHANNEL DATA ONLY.\n- outstanding_balance [present] = 75 [source x]',
+    ...extra,
+  });
+
+  test('gate on: the texting facts ride in the user prompt, and the office note is stored but never drafted', async () => {
+    process.env.GATE_EMAIL_UNIFIED_REPLY_CONTEXT = 'true';
+    assembleEmailReplyContext.mockResolvedValueOnce(matched({
+      context: { known: true, customer: { id: 'cust-u-1' }, billing: { unavailable: true }, serviceHistory: [{ type: 'Lawn Care', date: '2026-10-01', notes: 'Treated the front lawn' }] },
+    }));
+    dispatchWithFallback.mockResolvedValueOnce({ ok: true, text: 'Hi Casey,\n\nYour balance is $75.\n\nOFFICE NOTE: contract length' });
+    expect(await draftReplyForEmail(EMAIL, { customer: CUSTOMER })).toBe('draft-unified-1');
+    const call = dispatchWithFallback.mock.calls[0][1];
+    expect(call.text).toContain('Treated the front lawn');
+    expect(call.system).not.toContain('Treated the front lawn');
+    const html = gmailClient.createDraft.mock.calls[0][2];
+    expect(html).toContain('Your balance is $75.');
+    expect(html).not.toMatch(/office note|contract length/i);
+    expect(dbUpdates.at(-1).patch).toMatchObject({ draft_gmail_id: 'draft-unified-1', draft_office_note: 'contract length' });
+  });
+
+  test('gate on: a price that is nowhere in the records is never drafted', async () => {
+    process.env.GATE_EMAIL_UNIFIED_REPLY_CONTEXT = 'true';
+    assembleEmailReplyContext.mockResolvedValueOnce(matched());
+    dispatchWithFallback.mockResolvedValueOnce({ ok: true, text: 'Hi Casey,\n\nThat visit is $119.' });
+    expect(await draftReplyForEmail(EMAIL, { customer: CUSTOMER })).toBeNull();
+    expect(gmailClient.createDraft).not.toHaveBeenCalled();
+    expect(dbUpdates.at(-1).patch.draft_gmail_id).toBe('refused_verifier');
   });
 
   test('gate on: soft style flags log a warning without dropping a safe draft', async () => {

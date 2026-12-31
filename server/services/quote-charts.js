@@ -20,14 +20,8 @@ const { countableViewAtSql, sentAtSql } = require('./self-serve-estimates');
 const { judge, sinceStart, speedSummary, stillWaiting, usualWait } = require('./speed-to-lead');
 
 // Every request up to the end of the window, each with how far its estimate got. The earlier ones tell who asked before.
-// The planner overprices this read, so Postgres would compile it on every call: 2.17 of its 2.18 seconds in production
-// (2026-12-26). SET LOCAL ends with the transaction.
-const requests = (window) => db.transaction(async (trx) => {
-  await trx.raw('SET LOCAL jit = off');
-  return requestRows(window, trx);
-});
-function requestRows({ before }, conn) {
-  return conn('leads').leftJoin('estimates as e', 'leads.estimate_id', 'e.id')
+function requests({ before }) {
+  return db('leads').leftJoin('estimates as e', 'leads.estimate_id', 'e.id')
     .whereNull('leads.deleted_at').modify(scopeToProspects)
     .where('leads.first_contact_at', '<', before)
     .whereNotIn(db.raw("LOWER(COALESCE(leads.first_name, '') || ' ' || COALESCE(leads.last_name, ''))"), INTERNAL_TEST_CUSTOMERS)
@@ -132,6 +126,15 @@ function lostReasons(losses, people) {
   return [...counts].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count);
 }
 
+/** The lost reasons alone, for everything lost between two instants: the same people and codes as the chart. */
+async function lostReasonsBetween({ from, before }) {
+  const [leads, { losses }] = await Promise.all([
+    requests({ before }),
+    lossesAndServiceWins({ from, before, narrow: (query) => notInternalTest(query, 'estimates') }),
+  ]);
+  return lostReasons(losses, peopleWhoAsked(leads, { from }));
+}
+
 // The people who first asked in the window, each request with whether one of us answered it.
 function peopleAnswered(leads, answers, window) {
   const answered = new Set(answers.filter((a) => a.at != null).flatMap((a) => a.leads.map((lead) => lead.id)));
@@ -166,4 +169,4 @@ async function quoteCharts(period, now = new Date()) {
   };
 }
 
-module.exports = { quoteCharts, quoteSteps, decidedEstimates, wonAndLost };
+module.exports = { quoteCharts, quoteSteps, lostReasonsBetween, decidedEstimates, wonAndLost };

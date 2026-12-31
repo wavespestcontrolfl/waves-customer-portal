@@ -2,7 +2,7 @@
 // The SMS "To" box: only the latest search may fill the result list.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { SmsTab } from './CommunicationsPageV2';
@@ -30,12 +30,17 @@ async function renderTo() {
   render(<MemoryRouter><SmsTab active /></MemoryRouter>);
   return screen.findByLabelText(TO_LABEL);
 }
+// Typed, and searched for: the box waits for a short pause first.
+const ask = async (to, term) => {
+  fireEvent.change(to, { target: { value: term } });
+  await waitFor(() => expect(pending[term]).toBeTruthy());
+};
 const reply = (term, customers) => act(async () => { pending[term](response({ customers })); });
 
 it('keeps only the newest search results when replies land out of order', async () => {
   const to = await renderTo();
-  fireEvent.change(to, { target: { value: 'Al' } });
-  fireEvent.change(to, { target: { value: 'Alice' } });
+  await ask(to, 'Al');
+  await ask(to, 'Alice');
   await reply('Alice', [customer('alice-id', 'Alice', '2025550101')]);
   expect(await screen.findByText(/Alice Synthetic/)).toBeInTheDocument();
   await reply('Al', [customer('alberto-id', 'Alberto', '2025550102')]);
@@ -46,9 +51,9 @@ it('keeps only the newest search results when replies land out of order', async 
 
 it('does not reopen the list when a reply lands after a pick', async () => {
   const to = await renderTo();
-  fireEvent.change(to, { target: { value: 'Al' } });
+  await ask(to, 'Al');
   await reply('Al', [customer('alice-id', 'Alice', '2025550101')]);
-  fireEvent.change(to, { target: { value: 'Alic' } });
+  await ask(to, 'Alic');
   fireEvent.click(await screen.findByText(/Alice Synthetic/));
   expect(screen.queryByText(/Alice Synthetic/)).not.toBeInTheDocument();
   await reply('Alic', [customer('alberto-id', 'Alberto', '2025550102')]);
@@ -57,7 +62,7 @@ it('does not reopen the list when a reply lands after a pick', async () => {
 
 it('shows no list when a reply lands after a phone number was typed', async () => {
   const to = await renderTo();
-  fireEvent.change(to, { target: { value: 'Al' } });
+  await ask(to, 'Al');
   fireEvent.change(to, { target: { value: '2025550199' } });
   await reply('Al', [customer('alberto-id', 'Alberto', '2025550102')]);
   expect(to).toHaveValue('2025550199');
@@ -66,7 +71,7 @@ it('shows no list when a reply lands after a phone number was typed', async () =
 
 it('shows no list when a reply lands after the box dropped under 2 characters', async () => {
   const to = await renderTo();
-  fireEvent.change(to, { target: { value: 'Al' } });
+  await ask(to, 'Al');
   fireEvent.change(to, { target: { value: 'A' } });
   await reply('Al', [customer('alberto-id', 'Alberto', '2025550102')]);
   expect(screen.queryByText(/Alberto Synthetic/)).not.toBeInTheDocument();

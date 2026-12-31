@@ -1,7 +1,9 @@
 // admin-ui-standard: v1
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { TierMark } from "../../components/admin/TierShield";
 import AdminLink from "../../components/admin/AdminLink";
-import { Button, Card, Select, buttonStyles } from "../../components/ui";
+import { Button, CloseButton, Card, Select, SwitchRow, buttonStyles } from "../../components/ui";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const POLL_MS = 5000;
@@ -17,7 +19,7 @@ async function fetchLiveCalls(signal) {
     headers: { Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}` },
     signal,
   });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok) throw new Error(requestReason("", response.status));
   const body = await response.json();
   return { enabled: body?.enabled !== false, calls: Array.isArray(body?.calls) ? body.calls : [] };
 }
@@ -209,13 +211,6 @@ function HoldControl({ call, now, lastPollOkAt, onHoldRequested }) {
   );
 }
 
-function formatBriefStage(stage, tier) {
-  const parts = [];
-  if (stage) parts.push(String(stage).replace(/_/g, " "));
-  if (tier) parts.push(`WaveGuard ${tier}`);
-  return parts.join(" · ");
-}
-
 function formatCatalogPrice(item) {
   if (item.pricing_type === "variable") return `${item.name}: Variable (use engine)`;
   if (item.price == null) return item.name;
@@ -236,14 +231,14 @@ function formatTouchLabel(recent) {
 
 function CallerBriefBlock({ brief }) {
   if (!brief) return null;
-  const stageLabel = formatBriefStage(brief.stage, brief.tier);
   const touchLabel = formatTouchLabel(brief.recent_48h);
   const estimates = Array.isArray(brief.open_estimates) ? brief.open_estimates : [];
   const notes = Array.isArray(brief.property_notes) ? brief.property_notes : [];
   return (
     <div className="space-y-1" data-testid="live-call-caller-brief">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        {stageLabel && <span className="font-medium capitalize text-zinc-900">{stageLabel}</span>}
+        {brief.stage && <span className="font-medium capitalize text-zinc-900">{String(brief.stage).replace(/_/g, " ")}</span>}
+        <TierMark tier={brief.tier} />
         {brief.address && <span className="text-zinc-700">{brief.address}</span>}
         {brief.lawn_sqft && <span className="text-zinc-500">{`${brief.lawn_sqft.toLocaleString()} sq ft lawn`}</span>}
         {brief.lot_sqft && <span className="text-zinc-500">{`${brief.lot_sqft.toLocaleString()} sq ft lot`}</span>}
@@ -539,7 +534,7 @@ function InlineBookPanel({
       });
       if (!res.ok) {
         if (res.status < 500) clearAttemptKey(slotScope);
-        setError(res.json?.error || `Booking failed (HTTP ${res.status})`);
+        setError(requestReason(res.json?.error, res.status, "POST"));
         return;
       }
       clearAttemptKey(slotScope);
@@ -555,10 +550,7 @@ function InlineBookPanel({
     <div className="rounded-md border-hairline border-zinc-200 bg-zinc-50 p-3 text-14 text-zinc-900 space-y-2" data-testid="live-call-inline-book">
       <div className="font-medium">{`Confirm booking: ${serviceLabel} · ${slot.label}`}</div>
       {ctx.address && <div className="text-zinc-700">{`Property: ${ctx.address}`}</div>}
-      <label className="flex min-h-11 items-center gap-2 text-14 text-ink-secondary">
-        <input type="checkbox" checked={sendConfirm} onChange={(e) => setSendConfirm(e.target.checked)} />
-        <span>Send booking confirmation text & email</span>
-      </label>
+      <SwitchRow label="Send booking confirmation text & email" checked={sendConfirm} onChange={setSendConfirm} />
       <div className="grid grid-cols-2 gap-2 sm:flex">
         <Button type="button" size="sm" onClick={confirm} disabled={submitting}>
           {submitting ? "Booking…" : "Confirm & Book"}
@@ -605,7 +597,7 @@ function FlexBookPanel({
       });
       if (!res.ok) {
         if (res.status < 500) clearAttemptKey(flexScope);
-        setError(res.json?.error || `Flex booking failed (HTTP ${res.status})`);
+        setError(requestReason(res.json?.error, res.status, "POST"));
         return;
       }
       clearAttemptKey(flexScope);
@@ -642,10 +634,7 @@ function FlexBookPanel({
           <option value="afternoon">Afternoon (12–5 PM)</option>
         </Select>
       </div>
-      <label className="flex min-h-11 items-center gap-2 text-14 text-ink-secondary">
-        <input type="checkbox" checked={sendConfirm} onChange={(e) => setSendConfirm(e.target.checked)} />
-        <span>Send booking confirmation text & email</span>
-      </label>
+      <SwitchRow label="Send booking confirmation text & email" checked={sendConfirm} onChange={setSendConfirm} />
       <div className="grid grid-cols-2 gap-2 sm:flex">
         <Button type="button" size="sm" onClick={submitFlex} disabled={submitting}>
           {submitting ? "Finding slot…" : "Find & Book Best Slot"}
@@ -736,7 +725,7 @@ function InlineQuotePanel({ callId, estimateId, preview, onClose, onSent }) {
         messageVersion: preview?.messageVersion,
         ...groupVersions,
       });
-      if (!res.ok) setError(res.json?.error || `Send failed (HTTP ${res.status})`);
+      if (!res.ok) setError(requestReason(res.json?.error, res.status, "POST"));
       else onSent(res.json);
     } catch {
       setError("Network error while sending quote.");
@@ -752,9 +741,7 @@ function InlineQuotePanel({ callId, estimateId, preview, onClose, onSent }) {
       <div className="text-14 text-ink-secondary">{recipientLine}</div>
       <ChannelMessagePreview preview={preview} sendMethod={sendMethod} />
       <QuoteSendControls preview={preview} sendMethod={sendMethod} onChangeMethod={setSendMethod} onSend={sendNow} sending={sending}>
-        <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={sending}>
-          Close
-        </Button>
+        <CloseButton onClick={onClose} disabled={sending} />
       </QuoteSendControls>
       {error && <div className="text-14 text-alert-fg" data-testid="live-call-quote-error">{error}</div>}
     </div>
@@ -899,7 +886,7 @@ function QuickActionsBar({ call, onActionComplete }) {
     setQuoteError(null);
     try {
       const res = await fetchLiveEstimatePreview(call.id, state.openEst.id);
-      if (!res.ok) setQuoteError(res.json?.error || `Preview failed (HTTP ${res.status})`);
+      if (!res.ok) setQuoteError(requestReason(res.json?.error, res.status));
       else setQuotePreview({ ...res.json, id: res.json?.id || state.openEst.id });
     } catch {
       setQuoteError("Network error loading quote preview.");

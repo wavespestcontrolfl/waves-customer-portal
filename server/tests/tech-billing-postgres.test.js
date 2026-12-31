@@ -15,9 +15,9 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 let mockTech;
 jest.mock('../middleware/admin-auth', () => ({
-  adminAuthenticate: (req, _res, next) => { Object.assign(req, { technician: mockTech, technicianId: mockTech.id, techRole: 'technician' }); next(); },
+  adminAuthenticate: (req, _res, next) => { Object.assign(req, { technician: mockTech, technicianId: mockTech.id, techRole: mockTech.role }); next(); },
   requireTechOrAdmin: (_req, _res, next) => next(),
-  requireAdmin: (_req, res) => res.status(403).json({ error: 'Admin access required' }),
+  requireAdmin: (req, res, next) => (req.techRole === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' })),
 }));
 // Side effects of a paid invoice that would outlive the rolled-back transaction.
 jest.mock('../services/review-request', () => ({ enrollForPaidInvoice: jest.fn(async () => null) }));
@@ -362,6 +362,33 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
       expect(mockRefund).toHaveBeenCalledWith(payment.id, expect.objectContaining({ amount: 40 }));
       const bell = (await bells()).find((row) => row.title === 'Billing — check Synthetic Payer\'s $40.00 refund');
       expect(bell.link).toBe(`/admin/customers?customerId=${customerId}&tab=billing`);
+    });
+
+    test('an office refund, from the customer page or the bar, rings with the amount and who gave it', async () => {
+      const customerId = await customerOn(mockTech.id);
+      const payment = await paymentFor(customerId);
+      const officeId = randomUUID();
+      [mockTech] = await trx('technicians').insert({ id: officeId, name: 'Synthetic Office', email: `${officeId}@example.invalid`, role: 'admin' }).returning('*');
+      const officeBells = async () => (await bells()).filter((row) => row.title === 'Billing — check Synthetic Payer\'s $40.00 refund' && row.body.startsWith('Synthetic Office refunded a payment'));
+      expect((await refund(customerId, payment.id)).status).toBe(200);
+      expect(await officeBells()).toHaveLength(1);
+      mockRefund.mockResolvedValue({ id: 'pay', status: 'paid', refund_issued_amount: '40.00', stripe_refund_id: 're_bar' });
+      await require('../routes/admin-customers').refundPaymentFromBar({ customerId, paymentId: payment.id, amount: 40, actor: { technicianId: officeId } });
+      expect(await officeBells()).toHaveLength(2);
+
+      mockRefund.mockRejectedValue(new Error('Refund processing failed'));
+      expect((await refund(customerId, payment.id)).status).toBe(500);
+      await trx('payments').where({ id: payment.id }).update({ metadata: JSON.stringify({ pending_refund_key: 'refund_pay_office' }) });
+      expect((await refund(customerId, payment.id)).status).toBe(500);
+      expect((await bells()).filter((row) => row.title.endsWith('unfinished refund'))).toHaveLength(1);
+    });
+
+    test('an office cash payment still rings nothing', async () => {
+      const invoice = await invoiceFor(mockTech.id);
+      const before = (await bells()).length;
+      mockTech = { ...mockTech, role: 'admin' };
+      expect((await recordCash(invoice.id)).status).toBe(200);
+      expect(await bells()).toHaveLength(before);
     });
 
     test('a second part-refund of the same amount on the same payment rings too', async () => {

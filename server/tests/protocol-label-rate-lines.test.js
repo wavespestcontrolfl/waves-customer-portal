@@ -14,6 +14,8 @@ const homeCard = () => protocols.cockroach.visits.find((visit) => visit.visit ==
 
 // program, visit, product, amount, unit: label source. In protocols.json order.
 const REVIEWED = [
+  // Tekko Pro IGR, EPA 53883-335, "CONTROL OF FLEAS AND TICKS": 1 fl oz per 1,500 sq ft, as on the flea card below (owner 2026-12-27).
+  ['pest', 4, 'Tekko Pro IGR', 0.66, 'fl_oz'],
   // Suspend PolyZone, EPA 101563-143 (label read 2026-11-26), outdoor use rate "0.25 to 1.5 fl oz of this product per 1,000 sq ft of
   // surfaces"; mosquitoes: "Treat with spray or mist around landscape plants ... and other places where mosquitoes may rest". The card's
   // 1.1 fl oz per gallon at 1 gallon per 1,500 sq ft is 0.73 fl oz per 1,000 (owner 2026-11-25, D7). Barrier visit and event visit.
@@ -24,9 +26,9 @@ const REVIEWED = [
   // weeks". PolyZone alone goes down at 1 gallon per 1,000 sq ft, so 0.75 per gallon is 0.75 per 1,000, inside the 0.25 to 1.5 above.
   ['mosquito', 6, 'LESCO Crosscheck Plus', 1, 'fl_oz'],
   ['mosquito', 7, 'Suspend Polyzone', 0.75, 'fl_oz'],
-  // Gentrol Complete EC3, EPA 89459-119 (label accepted 2026-02-04), page 6 rate table: maintenance 1.3, clean-out 2.6, severe 5.2 fl oz per gallon, 1 gallon per
-  // 800 to 1,600 sq ft. The first choice on German roach jobs (owner 2026-12-24); Tekko Pro is its backup.
-  ['cockroach', 1, 'Gentrol Complete EC3', 1.3, 'fl_oz'],
+  // Gentrol IGR Concentrate, EPA 2724-351 (label of October 2017), "SURFACE SPRAY/PAINT BRUSH, SPOT AND CRACK AND CREVICE PREPARATIONS": 1 ounce to
+  // 1 gallon. Its 1 gallon per 1,500 sq ft is for general surface sprays; the card treats cracks, crevices and spots only (owner 2026-12-27).
+  ['cockroach', 1, 'Gentrol IGR', 1, 'fl_oz'],
   // Tekko Pro IGR, EPA 53883-335, "CONTROL OF COCKROACHES AND CRICKETS": 2 oz per gallon of water, 1 gallon per 1,000 sq ft.
   ['cockroach', 1, 'Tekko Pro IGR', 2, 'fl_oz'],
   // The same label use on the two vehicle cards: the label lists "Transportation Equipment (automobiles, boxcars, buses, boats, trucks ...)".
@@ -54,7 +56,7 @@ function labelRateLines() {
 describe('card lines that carry a label rate for their own pest', () => {
   test('every such line is on the reviewed list', () => {
     expect(labelRateLines()).toEqual(REVIEWED);
-    // Only the flea Tekko Pro line is a weaker mix (below the label's dilution): the one line whose rate needs no registration match.
+    // Only the tick and flea Tekko Pro lines are a weaker mix (below the label's dilution): the lines whose rate needs no registration match.
     const weaker = [];
     for (const [programKey, program] of Object.entries(protocols)) {
       for (const visit of program?.visits || []) {
@@ -63,7 +65,7 @@ describe('card lines that carry a label rate for their own pest', () => {
         }
       }
     }
-    expect(weaker).toEqual([['flea', 1, 0.66, true]]);
+    expect(weaker).toEqual([['pest', 4, 0.66, true], ['flea', 1, 0.66, true]]);
   });
 
   test('the cockroach line governs the Tekko Pro tank rate above the catalog band; a plain declared rate never does', () => {
@@ -135,7 +137,7 @@ describe('card lines that carry a label rate for their own pest', () => {
     ]) {
       const match = matchServiceProtocol(protocols, name, serviceKey ? { serviceKey } : {});
       expect([name, match.matchedVisit.visit]).toEqual([name, card]);
-      expect(match.matchedVisit.completionDefaultProducts).toContain(card === 1 ? 'Gentrol Complete EC3' : 'Tekko Pro IGR');
+      expect(match.matchedVisit.completionDefaultProducts).toContain(card === 1 ? 'Gentrol IGR' : 'Tekko Pro IGR');
     }
   });
 
@@ -149,15 +151,16 @@ describe('card lines that carry a label rate for their own pest', () => {
 
 });
 
-test('Gentrol on the home cockroach card carries its label range, by the infestation (owner 2026-12-26)', () => {
-  const gentrol = { id: 'g', name: 'Gentrol Complete EC3', active: true, default_rate: '1.3', default_unit: 'fl_oz/gal', epa_reg_number: '89459-119', label_verified_at: '2026-02-04' };
+test('Gentrol on the home cockroach card carries its one label rate; Complete EC3 gets none of it (owner 2026-12-27)', () => {
+  const gentrol = { id: 'g', name: 'Gentrol IGR', active: true, default_rate: '1', default_unit: 'fl_oz/gal', epa_reg_number: '2724-351', label_verified_at: '2026-12-27' };
   const line = _test.linesFromLineMeta(homeCard(), [gentrol]).find((item) => item.product.id === 'g');
-  expect(line).toMatchObject({ declaredRate: { lo: 1.3, hi: 5.2, unit: 'fl_oz' }, labelUseRate: true });
-  // The close-out starts at the low end and is reviewed against the top.
-  const [meta] = Object.values(homeCard().lineMeta).filter((item) => item.catalogProductHints?.includes('Gentrol Complete EC3'));
-  expect(completionRateFields(meta, gentrol)).toEqual({ defaultRate: '1.3-5.2', labelUseRate: true });
+  expect(line).toMatchObject({ declaredRate: { lo: 1, unit: 'fl_oz' }, labelUseRate: true });
+  const [meta] = Object.values(homeCard().lineMeta).filter((item) => item.catalogProductHints?.includes('Gentrol IGR'));
+  expect(completionRateFields(meta, gentrol)).toEqual({ defaultRate: '1', labelUseRate: true });
+  // The label's gallon covers 1,500 sq ft (owner 2026-12-30).
+  expect(meta.labelRatePerGallon.carrierGalPer1000).toBeCloseTo(1000 / 1500, 3);
   // Another registration still gets none of it.
-  expect(completionRateFields(meta, { ...gentrol, epa_reg_number: '2724-351' })).toBeNull();
+  expect(completionRateFields(meta, { ...gentrol, epa_reg_number: '89459-119' })).toBeNull();
 });
 
 describe('the completion form gets the cockroach label rate', () => {

@@ -6,18 +6,19 @@
 // and FastCompleteLawnSheet.
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { createVisitReview, visitReviewPayload } from "./LawnVisitReview";
-import { derivePreSprayPhotoBrief, formatComparisonTag } from "./derivePreSprayPhotoBrief";
 import { Button, Input, Select, UiSurface } from "../ui";
+import ValueRow from "../tech/ValueRow";
 
 import "./lawn-assessment-controls.css";
 
 const PILL = "lawn-assessment-action";
 const PILL_OUTLINE = `${PILL} lawn-assessment-outline`;
 const FIELD = "!rounded-[12px] !border !border-[#E5E5E5]";
+const MENU = "flex min-w-0 flex-1 flex-col gap-1 text-14 text-ink-secondary";
+const MENU_SELECT = "!pl-3 !pr-6";
 import { SHOTS as LAWN_SHOTS, addPhotos as addLawnPhotos, assignShotZone, describeAddResult, dropStalePicks, pickOptions, pickedKey, setLabelPick, planFileReads } from "../../lib/lawn-photo-shots";
 import { extractPhotoExif } from "../../lib/photo-exif";
-import { formatTroubleSpotLabel } from "../tech/LawnTroubleAnchorStrip";
-import LawnSideBySideSlots from "./LawnSideBySideSlots";
+import LawnSideBySideSlots, { RemovePhoto } from "./LawnSideBySideSlots";
 import { assignMissingRequiredZones, hasRequiredLawnPhotos, lawnPhotoReadiness } from "./lawnPhotoRequirement";
 import useAutoLawnComparison from "./useAutoLawnComparison";
 import { adminFetch } from "../../utils/admin-fetch";
@@ -103,14 +104,46 @@ export async function readLawnAssessmentPhoto(file) {
   });
 }
 
+// The lawn sheet (compact) is a field screen with 48px targets; the Schedule form keeps 44px.
+const SURFACE_DENSITY = { true: "touch", false: "comfortable" };
+
+// Under a photo: which shot it is (all optional, and only one photo holds "front" at a time: setPhotoZone) and, with
+// GATE_LAWN_PHOTO_LABEL_PICK, what the customer reads under it, which starts as the shot's own words.
+function PhotoMenus({ photo, index, shotList, labelPick, disabled, labelDisabled, onZone, onLabel, className }) {
+  const shots = shotList ? LAWN_SHOTS.map((shot) => ({ value: shot.key, label: shot.label })) : LAWN_PHOTO_ZONES;
+  return (
+    <div className={className}>
+      <label className={MENU}>
+        Photo
+        <Select value={photo.zone || ""} disabled={disabled} onChange={(e) => onZone(index, e.target.value || null)} aria-label={`Slot for photo ${index + 1}`} className={MENU_SELECT}>
+          <option value="">No slot</option>
+          {shots.map((zone) => <option key={zone.value} value={zone.value}>{zone.label}</option>)}
+        </Select>
+      </label>
+      {labelPick && shotList && photo.zone && (
+        <label className={MENU}>
+          Customer sees
+          <Select value={pickedKey(photo)} disabled={labelDisabled} onChange={(e) => onLabel(index, e.target.value)} aria-label={`Shown to the customer as, photo ${index + 1}`} className={MENU_SELECT}>
+            {pickOptions().map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </Select>
+        </label>
+      )}
+    </div>
+  );
+}
+
 // Quietly archive full-res phone originals in the background after /assess
 // succeeds. Sequential with one silent retry on network/5xx error; never
 // blocks closeout or surfaces an error banner on weak cell signal.
+// One send per photo: the background read and Confirm can both hold the same
+// /assess reply. A send that failed frees the photo for a later try.
+const originalsStarted = new Set();
 export async function uploadOriginalPhotosInBackground(photoIds, capturedPhotos) {
   if (!Array.isArray(photoIds) || !photoIds.length) return;
   for (const entry of photoIds) {
     const rawFile = capturedPhotos?.[entry?.index]?.rawFile;
-    if (!entry?.id || !rawFile) continue;
+    if (!entry?.id || !rawFile || originalsStarted.has(entry.id)) continue;
+    originalsStarted.add(entry.id);
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const body = new FormData();
@@ -122,7 +155,8 @@ export async function uploadOriginalPhotosInBackground(photoIds, capturedPhotos)
         });
         break;
       } catch (err) {
-        if (attempt === 1 || (err?.status >= 400 && err?.status < 500)) break;
+        const status = err?.status;
+        if (attempt === 1 || (status >= 400 && status < 500)) { originalsStarted.delete(entry.id); break; }
         await new Promise((r) => setTimeout(r, 1500));
       }
     }
@@ -141,102 +175,38 @@ function abilities({ disabled, hasResult, confirmed, confirming, modeKnown, phot
   };
 }
 
-// Passive monochrome Visit-1 angle reference beside/above the Front shot row
-function ProblemSpotAnchorRow({ show = true, troubleAnchor, disabled, confirming }) {
-  if (!show || (!troubleAnchor?.spots?.length && !troubleAnchor?.zoomWarn)) return null;
+// Which known trouble area the problem photo shows, asked once there is one (owner 2026-12-26): the side, then the problem only when
+// that side has more than one. A second tap takes it off (a new spot).
+function ProblemSpotAnchorRow({ show = true, photos, shotList, troubleAnchor, disabled, confirming }) {
+  const [side, setSide] = useState(null);
+  const spots = troubleAnchor?.spots || [];
+  const active = spots.find((spot) => spot.id === troubleAnchor.activeId);
+  const shownSide = active?.place ?? side;
+  const hasPhoto = photos.some((photo) => !shotList || photo.zone === "trouble");
+  if (!show || !hasPhoto || (!spots.length && !troubleAnchor?.zoomWarn)) return null;
+  const at = (place) => spots.filter((spot) => spot.place === place);
+  const pickSide = (place) => {
+    const off = shownSide === place;
+    setSide(off ? null : place);
+    troubleAnchor.setActiveId(!off && at(place).length === 1 ? at(place)[0].id : null);
+  };
+  const chip = (key, label, pressed, onClick) => (
+    <Button key={key} type="button" variant="secondary" className="lawn-assessment-action" aria-pressed={pressed} disabled={disabled || confirming} onClick={onClick}>{label}</Button>
+  );
+  const sides = [...new Map(spots.map((spot) => [spot.place, spot.placeLabel])).entries()];
   return (
-    <div className="flex flex-col gap-1.5 border-t border-[#E5E5E5] pt-2" role="region" aria-label="Link problem photo to known spot">
-      {troubleAnchor.spots?.length > 0 && (
-        <>
-          <div className="text-14 text-zinc-600">Which spot is this photo of?</div>
-          <div className="flex flex-wrap gap-1.5">
-            {troubleAnchor.spots.map((spot) => (
-              <Button
-                key={spot.id}
-                type="button"
-                variant={troubleAnchor.activeId === spot.id ? "primary" : "secondary"}
-                className={troubleAnchor.activeId === spot.id ? PILL : PILL_OUTLINE}
-                disabled={disabled || confirming}
-                onClick={() => troubleAnchor.setActiveId(spot.id)}
-              >
-                {formatTroubleSpotLabel(spot)}
-              </Button>
-            ))}
-            <Button
-              type="button"
-              variant={troubleAnchor.activeId === null ? "primary" : "secondary"}
-              className={troubleAnchor.activeId === null ? PILL : PILL_OUTLINE}
-              disabled={disabled || confirming}
-              onClick={() => troubleAnchor.setActiveId(null)}
-            >
-              New spot
-            </Button>
-          </div>
-        </>
+    <div className="flex flex-col gap-1.5" role="region" aria-label="Link problem photo to known spot">
+      <div className="flex flex-wrap gap-1.5">
+        {sides.map(([place, label]) => chip(place, String(label || place).replace(/ side$/, ""), shownSide === place, () => pickSide(place)))}
+      </div>
+      {at(shownSide).length > 1 && (
+        <div className="flex flex-wrap gap-1.5">
+          {at(shownSide).map((spot) => chip(spot.id, spot.typeLabel, spot.id === active?.id, () => { setSide(shownSide); troubleAnchor.setActiveId(spot.id === active?.id ? null : spot.id); }))}
+        </div>
       )}
       {troubleAnchor.zoomWarn && (
         <div role="status" className="text-14 text-zinc-700">{troubleAnchor.zoomWarn}</div>
       )}
-    </div>
-  );
-}
-
-function PreSprayPhotoBriefRecap({ result }) {
-  const brief = derivePreSprayPhotoBrief(result, { requireVisitRun: true });
-  if (!brief || brief.status !== "complete") return null;
-  const signals = Array.isArray(brief.signals) ? brief.signals : [];
-  const handChecks = Array.isArray(brief.handChecks) ? brief.handChecks : [];
-  const modelText = brief.model ? (brief.fallbackUsed ? `${brief.model} fallback` : brief.model) : "";
-  const comparisonTag = formatComparisonTag(brief);
-  return (
-    <div data-testid="lawn-prespray-brief-recap" className="rounded-[12px] border border-[#E5E5E5] bg-[#F5F5F5] p-3 text-14 text-zinc-900">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-medium text-zinc-900">Arrival photo AI brief</span>
-        {modelText && <span className="text-14 text-zinc-500">{modelText}</span>}
-      </div>
-      {comparisonTag && <div data-testid="lawn-prespray-comparison-tag" className="mt-1 text-14 font-medium text-zinc-700">{comparisonTag}</div>}
-      {brief.needsCloseup && <div className="mt-1 text-14 text-zinc-700">Wide shots only — verify up close before curative spraying.</div>}
-      {signals.map((sig) => (
-        <div key={sig.code || sig.label} className="mt-1 text-14 text-zinc-900">
-          <span className="font-medium">{sig.label}</span>{sig.evidence ? ` — ${sig.evidence}` : ""}
-        </div>
-      ))}
-      {handChecks.length > 0 && (
-        <div className="mt-2">
-          <div className="text-14 font-medium text-zinc-700">Pre-spray check</div>
-          {handChecks.map((check, idx) => <div key={idx} className="text-14 text-zinc-900">• {check}</div>)}
-        </div>
-      )}
-      {brief.summary && <div className="mt-1 text-14 text-zinc-600">{brief.summary}</div>}
-    </div>
-  );
-}
-
-function AutoComparisonBanner({ status, onRunNow, disabled }) {
-  if (status === "idle") return null;
-  if (status === "running") {
-    return (
-      <div role="status" data-testid="lawn-auto-compare-status" className="rounded-[12px] border border-[#E5E5E5] bg-[#F5F5F5] px-3 py-2 text-14 text-zinc-700">
-        Comparing today&apos;s photos against last visit with AI… You can keep working while this finishes.
-      </div>
-    );
-  }
-  if (status === "failed") {
-    return (
-      <div role="status" data-testid="lawn-auto-compare-status" className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[#E5E5E5] bg-[#F5F5F5] px-3 py-2 text-14 text-zinc-700">
-        <span>Photo AI comparison unavailable — you can still confirm the photos.</span>
-        <Button type="button" variant="secondary" className={PILL_OUTLINE} disabled={disabled} onClick={onRunNow}>
-          Retry AI
-        </Button>
-      </div>
-    );
-  }
-  return (
-    <div role="status" data-testid="lawn-auto-compare-status" className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[#E5E5E5] bg-[#F5F5F5] px-3 py-2 text-14 text-zinc-700">
-      <span>AI photo comparison queued…</span>
-      <Button type="button" variant="secondary" className={PILL_OUTLINE} disabled={disabled} onClick={onRunNow}>
-        Compare now
-      </Button>
     </div>
   );
 }
@@ -298,7 +268,7 @@ function LawnAssessmentCompletionBlock({
   // ({ analyze, confirm, openPhotoPicker }) lets the sheet's bottom button run
   // the same step as the in-flow button, with the same disabled rules. The full
   // completion form passes neither and is unchanged.
-  compact = false, photosOptional, // photosOptional: a one-time lawn service (owner 2026-12-24)
+  compact = false, photosOptional, hasCapture, // a one-time lawn service (owner 2026-12-24); Video and Photos stand above it
   onProgress,
   // The lawn sheet's treatment guide (GATE_LAWN_TREATMENT_GUIDE): one soft prompt for a close-up of
   // the blades and crown when the photos include a problem area. Off everywhere else.
@@ -410,11 +380,10 @@ function LawnAssessmentCompletionBlock({
     };
   }, [serviceId]);
 
-  async function addPhotos(event) {
+  async function addPhotos(event, pendingZone) {
     const files = Array.from(event.target.files || []);
     // A shot's own "Add" button tags the photos it brings in; only set while
     // the shot list is on, so this is null (every photo untagged) off.
-    const pendingZone = pendingShotRef.current;
     pendingShotRef.current = null;
     // Shot list off keeps its original pre-read cut at the 3-photo cap and its
     // all-at-once decode. On, the batch is bounded BEFORE any file is decoded
@@ -457,13 +426,13 @@ function LawnAssessmentCompletionBlock({
         ...photosRef.current,
         ...assignMissingRequiredZones(photosRef.current, outcome.photos.slice(photosRef.current.length), pendingZone, compact),
       ];
-      const message = describeAddResult({ rejected: [...skipped, ...outcome.rejected], untagged: outcome.untagged });
-      if (message) setError(message);
+      setError((prev) => describeAddResult({ rejected: [...skipped, ...outcome.rejected], untagged: outcome.untagged }) || prev);
       if (taggedPhotos.length === photosRef.current.length) return;
       setPhotos(taggedPhotos);
       setResult(null);
       setConfirmedId(null);
       onConfirmed?.(null);
+      return true;
     } catch (err) {
       setError(err.message || "Photo read failed");
     } finally {
@@ -564,7 +533,7 @@ function LawnAssessmentCompletionBlock({
 
   const hasResult = !!result?.assessment?.id;
   const confirmed = !!confirmedId;
-  const { photosReady, missingPhotoLabel, slots } = lawnPhotoReadiness(photos, { compact, hasResult, photosOptional });
+  const { photosReady, missingPhotoLabel, slots } = lawnPhotoReadiness(photos, { compact, hasResult, photosOptional, hasCapture, readingShots });
   const autoCompare = useAutoLawnComparison({
     // It starts by itself only once Front and Close-up are both in, so one optional photo never cuts the second short.
     active: { compact, hasResult, confirmed, photosReady: hasRequiredLawnPhotos(photos), confirming, disabled },
@@ -580,32 +549,32 @@ function LawnAssessmentCompletionBlock({
   useImperativeHandle(ref, () => ({
     confirm: () => { if (can.confirm) confirm(); },
     openPhotoPicker: () => { if (can.addPhoto) openPhotoPicker(); },
+    // A picture found in the visit's video or photos, for a named photo that is still empty; false when not taken.
+    takePhoto: (zone, file) => can.addPhoto && photosRef.current.every((photo) => photo.zone !== zone) && addPhotos({ target: { files: [file] } }, zone),
   }));
   useEffect(() => {
     onProgress?.({ photos: photos.length + readsInFlight, assessed: hasResult, photosReady, missingPhotoLabel, canAddPhoto: can.addPhoto, canAnalyze: false, canConfirm: can.confirm, analyzing: false, confirming });
   }, [photos.length, readsInFlight, hasResult, photosReady, missingPhotoLabel, can.addPhoto, can.confirm, confirming]);
-  // The lawn sheet (compact, with the shot list) shows lawn length as one more
-  // row under the photo slots; everywhere else it stays beside the photo button.
   const showQuickSlots = compact || shotList;
-  const gaugeInSlots = compact && showQuickSlots && !hasResult;
-  const gaugeInput = (
-    <Input
-      type="number"
-      inputMode="decimal"
-      step="0.25"
-      min="0.5"
-      max="8"
-      value={gaugeHeightIn ?? ""}
-      disabled={disabled || confirming}
-      placeholder="e.g. 4"
-      aria-label="Lawn length in inches"
-      onChange={(e) => onGaugeHeight?.(e.target.value === "" ? null : Number(e.target.value))}
-      className={`!w-20 ${FIELD}`}
+  // Lawn length: on the lawn sheet (compact) a row of its own under the photos, before and after they are
+  // confirmed; everywhere else beside the photo button.
+  const gauge = {
+    "aria-label": "Lawn length in inches",
+    inputMode: "decimal", step: "0.25", min: "0.5", max: "8", placeholder: "e.g. 4", value: gaugeHeightIn ?? "", disabled: disabled || confirming,
+    onChange: (e) => onGaugeHeight?.(e.target.value === "" ? null : Number(e.target.value)),
+  };
+
+  const removePhoto = (index) => setPhotos((prev) => prev.filter((_, i) => i !== index));
+  const menusFor = (index) => (
+    <PhotoMenus
+      photo={photos[index]} index={index} shotList={shotList} labelPick={labelPick} className={showQuickSlots ? "lawn-photo-menus" : "mt-1 flex flex-col gap-1"}
+      disabled={disabled || confirming} labelDisabled={disabled || analyzing || hasResult || confirmed || confirming}
+      onZone={setPhotoZone} onLabel={(i, key) => setPhotos((prev) => setLabelPick(prev, i, key))}
     />
   );
 
   return (
-    <UiSurface density="comfortable" className="flex flex-col gap-3 text-zinc-900">
+    <UiSurface density={SURFACE_DENSITY[Boolean(compact)]} className="lawn-assessment-block flex flex-col gap-3 text-zinc-900">
       {loading && (
         <div className="text-14 text-zinc-500">Checking existing assessment...</div>
       )}
@@ -618,28 +587,28 @@ function LawnAssessmentCompletionBlock({
         aria-label="Add turf photos"
         accept="image/*"
         multiple
-        onChange={addPhotos}
+        onChange={(event) => addPhotos(event, pendingShotRef.current)}
         className="hidden"
       />
       <div className="flex flex-wrap items-center gap-2">
-        {!hasResult && (
+        {!hasResult && !compact && (
           <>
             <Button
-              variant="secondary"
-              className={PILL_OUTLINE}
+              variant="primary"
+              className={PILL}
               onClick={openPhotoPicker}
               disabled={disabled || photos.length >= photoCap || confirming || !modeKnown}
             >
               Add turf photos
             </Button>
-            <span className="text-14 text-zinc-500">{compact ? `${photos.length} added` : `${photos.length}/${photoCap}`}</span>
-            {!modeKnown && <span role="status" data-testid="lawn-photo-mode-pending" className="text-14 text-zinc-500">Checking photo options…</span>}
+            <span className="text-14 text-zinc-500">{photos.length}/{photoCap}</span>
           </>
         )}
-        {showGaugeReading && !gaugeInSlots && (
+        {!modeKnown && <span role="status" data-testid="lawn-photo-mode-pending" className="text-14 text-zinc-500">Checking photo options…</span>}
+        {showGaugeReading && !compact && (
           <>
             <span className="text-14 font-medium text-zinc-500">Lawn length</span>
-            {gaugeInput}
+            <Input type="number" className={`!w-20 ${FIELD}`} {...gauge} />
             <span className="text-14 text-zinc-500">inches</span>
           </>
         )}
@@ -651,83 +620,30 @@ function LawnAssessmentCompletionBlock({
             <LawnSideBySideSlots
               slots={slots} photos={photos} photoCap={photoCap}
               lastVisitPhotos={lastVisitPhotos} baselineFrontPhoto={baselineFrontPhoto}
-              troubleAnchor={troubleAnchor} readingShots={readingShots}
+              readingShots={readingShots}
               disabled={disabled} confirming={confirming}
               onAddSlot={(key) => { pendingShotRef.current = key; fileRef.current?.click(); }}
-              onRemovePhoto={(idx) => setPhotos((prev) => prev.filter((_, i) => i !== idx))}
-              troubleRow={<ProblemSpotAnchorRow troubleAnchor={troubleAnchor} disabled={disabled} confirming={confirming} />}
-              gaugeRow={showGaugeReading && gaugeInSlots ? (
-                <li data-testid="lawn-length-row" className="flex items-center gap-2 rounded-[12px] border border-[#E5E5E5] bg-white px-3 py-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="text-14 font-medium text-zinc-900">Lawn length</div>
-                    <div className="text-14 leading-snug text-zinc-500">In inches, if you measured it.</div>
-                  </div>
-                  {gaugeInput}
-                </li>
-              ) : null}
+              onRemovePhoto={removePhoto} menusFor={menusFor}
+              troubleRow={<ProblemSpotAnchorRow photos={photos} shotList={shotList} troubleAnchor={troubleAnchor} disabled={disabled} confirming={confirming} />}
             />
           )}
-          <ProblemSpotAnchorRow show={!showQuickSlots} troubleAnchor={troubleAnchor} disabled={disabled} confirming={confirming} />
-          {photos.length > 0 && (
-            <div className="flex flex-wrap gap-2">
+          <ProblemSpotAnchorRow show={!showQuickSlots} photos={photos} shotList={shotList} troubleAnchor={troubleAnchor} disabled={disabled} confirming={confirming} />
+          {!showQuickSlots && photos.length > 0 && (
+            <div className="u-scroll-strip flex gap-3 pr-2 pt-2">
               {photos.map((photo, index) => (
                 <div key={`${photo.name}-${index}`} className="relative w-28">
-                  <img
-                    src={photo.preview}
-                    alt=""
-                    className="block h-20 w-28 rounded-[12px] border border-[#E5E5E5] object-cover"
-                  />
-                  <button
-                    type="button"
-                    disabled={disabled || confirming}
-                    onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== index))}
-                    aria-label="Remove assessment photo"
-                    className="absolute -right-2 -top-2 flex h-8 w-8 items-center justify-center rounded-full border-0 bg-zinc-900 p-0 text-14 leading-none text-white disabled:opacity-50"
-                  >
-                    x
-                  </button>
-                  {/* Optional slot label — all optional, no count requirement.
-                      Only one photo may hold "front" at a time (setPhotoZone). */}
-                  <Select
-                    value={photo.zone || ""}
-                    disabled={disabled || confirming}
-                    onChange={(e) => setPhotoZone(index, e.target.value || null)}
-                    aria-label={`Slot for photo ${index + 1}`}
-                    className={`mt-1 !pl-2 !pr-6 !text-14 ${FIELD}`}
-                  >
-                    <option value="">No slot</option>
-                    {(shotList ? LAWN_SHOTS.map((shot) => ({ value: shot.key, label: shot.label })) : LAWN_PHOTO_ZONES).map((zone) => (
-                      <option key={zone.value} value={zone.value}>{zone.label}</option>
-                    ))}
-                  </Select>
-                  {/* GATE_LAWN_PHOTO_LABEL_PICK: what the customer reads under this photo.
-                      Defaults to the slot's own wording; the slot itself is unchanged. */}
-                  {labelPick && shotList && photo.zone && (
-                    <div className="mt-1 text-14 leading-snug text-zinc-500">Customer sees</div>
-                  )}
-                  {labelPick && shotList && photo.zone && (
-                    <Select
-                      value={pickedKey(photo)}
-                      disabled={disabled || analyzing || hasResult || confirmed || confirming}
-                      onChange={(e) => setPhotos((prev) => setLabelPick(prev, index, e.target.value))}
-                      aria-label={`Shown to the customer as, photo ${index + 1}`}
-                      className={`!pl-2 !pr-6 !text-14 ${FIELD}`}
-                    >
-                      {pickOptions().map((option) => (
-                        <option key={option.value} value={option.value}>{option.label}</option>
-                      ))}
-                    </Select>
-                  )}
+                  <img src={photo.preview} alt="" className="block h-20 w-28 rounded-[12px] border border-[#E5E5E5] object-cover" />
+                  <RemovePhoto label="Remove assessment photo" disabled={disabled || confirming} onClick={() => removePhoto(index)} />
+                  {menusFor(index)}
                 </div>
               ))}
             </div>
           )}
         </>
       )}
+      {showGaugeReading && compact && <div data-testid="lawn-length-row"><ValueRow label="Lawn length (inches)" {...gauge} /></div>}
       {!loading && (
         <>
-          <AutoComparisonBanner status={autoCompare.status} onRunNow={autoCompare.runNow} disabled={disabled || confirming} />
-          <PreSprayPhotoBriefRecap result={result} />
           <div className="flex gap-2">
             {confirmed ? (
               <div className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-[12px] border border-[#E5E5E5] bg-[#F5F5F5] px-3 text-14 font-medium text-zinc-900">
@@ -745,7 +661,8 @@ function LawnAssessmentCompletionBlock({
                 Preview report
               </a>
             ) : null}
-            {confirmed ? null : (
+            {/* On the sheet the bottom button confirms. */}
+            {confirmed || compact ? null : (
               <Button
                 className={`flex-1 ${PILL}`}
                 onClick={confirm}
@@ -754,10 +671,11 @@ function LawnAssessmentCompletionBlock({
                 {confirming ? "Confirming..." : "Confirm photos"}
               </Button>
             )}
-            {(hasResult || confirmed || photos.length > 0) && (
+            {/* On the sheet each photo has its own ×, so this starts over only once they are read. */}
+            {(hasResult || (!compact && photos.length > 0)) && (
               <Button
-                variant="secondary"
-                className={PILL_OUTLINE}
+                variant="primary"
+                className={PILL}
                 onClick={() => {
                   autoCompare.cancelPending();
                   setPhotos([]); setResult(null); setVisitReview(null);

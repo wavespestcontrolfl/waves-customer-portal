@@ -52,6 +52,7 @@ const OFFICE = [
       alert('call_phone_yes', 'Booked on a call'),
       alert('bundle_quote_requested', 'Bundle quote asked'),
       alert('estimate_stuck', 'Customer stuck on an estimate', { claims: ['estimate_stuck'] }),
+      alert('bids_undecided', 'Bids need a decision'),
       alert('payment_failed', 'Payment failed'),
       alert('bill_payment_error', 'Checkout failed'),
       alert('dispute_opened', 'Chargeback', { claims: ['dispute'] }),
@@ -79,6 +80,7 @@ const OFFICE = [
       alert('service_report_token_mint_failed', 'Report link failed'),
       alert('completion_sms_failed', 'Finished text not sent'),
       alert('job_complete', 'Job finished'),
+      alert('tech_alert_office', 'Route and clock changes'),
     ],
     groups: [
       group('schedule', 'Schedule', ['schedule', 'appointment']),
@@ -90,10 +92,10 @@ const OFFICE = [
     ] },
   { name: 'Company',
     alerts: [
-      alert('waiting_summary', 'Morning summary', { ringOnly: true }),
       alert('estimate_call_today', 'Estimates to call today', { ringOnly: true }),
       alert('regulatory_email_alert', 'Tax and government mail'),
       alert('twilio_failure', 'Texts or calls not sending'),
+      alert('broken_work', 'Portal job broken'),
       alert('credential_expiring_soon', 'License expiring'),
       alert('newsletter_autopilot_draft', 'Newsletter ready'),
       alert('newsletter_proof_blocked', 'Newsletter blocked'),

@@ -83,7 +83,7 @@ async function generate() {
   return calculateBodies()[before];
 }
 
-const checkbox = () => screen.findByRole("checkbox", { name: LABEL });
+const checkbox = () => screen.findByRole("switch", { name: LABEL });
 
 describe("availability (new quotes only)", () => {
   it("stays hidden while the gate is off, the row is missing or the read fails", async () => {
@@ -92,7 +92,7 @@ describe("availability (new quotes only)", () => {
       const { unmount } = renderNew();
       await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes("rodent_dead_animal_removal"))).toBe(true));
       await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(screen.queryByRole("checkbox", { name: LABEL })).not.toBeInTheDocument();
+      expect(screen.queryByRole("switch", { name: LABEL })).not.toBeInTheDocument();
       unmount();
     }
   });
@@ -116,7 +116,7 @@ describe("what the calculate request carries", () => {
   it("is unchanged with the choice off: no service, no option", async () => {
     renderNew();
     await checkbox();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Pest Control", exact: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
     await lookUp();
     const body = await generate();
     expect(body.selectedServices).not.toContain("RODENT_DEAD_ANIMAL");
@@ -149,7 +149,9 @@ describe("what the calculate request carries", () => {
   it("never sends a riding value, even beside other rodent work", async () => {
     renderNew();
     fireEvent.click(await checkbox());
-    fireEvent.click(screen.getByRole("checkbox", { name: "Rodent Sanitation", exact: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Rodent Sanitation", exact: true }));
+    fireEvent.change(screen.getByLabelText("Affected Sq Ft"), { target: { value: "400" } });
+    fireEvent.change(screen.getByLabelText("Insulation / Debris Removal (cu ft)"), { target: { value: "0" } });
     await lookUp();
     fireEvent.change(screen.getByLabelText("Access (required)"), { target: { value: "attic" } });
     const body = await generate();
@@ -164,8 +166,8 @@ describe("what the calculate request carries", () => {
     fireEvent.change(screen.getByLabelText("Access (required)"), { target: { value: "attic" } });
     expect(screen.getByTestId("dead-animal-note")).toHaveTextContent("Fixed price.");
     expect((await generate()).options).not.toHaveProperty("deadAnimalSanitation");
-    fireEvent.click(screen.getByRole("checkbox", { name: "Add light sanitation (up to 300 sq ft)" }));
-    expect(screen.getByTestId("dead-animal-note")).toHaveTextContent(/larger area, untick light sanitation and use Rodent Sanitation/);
+    fireEvent.click(screen.getByRole("switch", { name: "Add light sanitation (up to 300 sq ft)" }));
+    expect(screen.getByTestId("dead-animal-note")).toHaveTextContent(/larger area, turn off light sanitation and use Rodent Sanitation/);
     expect((await generate()).options).toMatchObject({ deadAnimalAccess: "attic", deadAnimalSanitation: "light" });
   });
 
@@ -175,7 +177,7 @@ describe("what the calculate request carries", () => {
     await lookUp();
     fireEvent.change(screen.getByLabelText("Access (required)"), { target: { value: "reachable" } });
     expect((await generate()).options).not.toHaveProperty("deadAnimalSameDayDate");
-    const box = screen.getByRole("checkbox", { name: "Same-day visit: add the $75 fee" });
+    const box = screen.getByRole("switch", { name: "Same-day visit: add the $75 fee" });
     fireEvent.click(box);
     expect(screen.getByTestId("dead-animal-same-day-note")).toHaveTextContent(/Only bookable for today/);
     expect((await generate()).options.deadAnimalSameDayDate).toBe(etDateString());

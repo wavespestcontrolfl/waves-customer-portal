@@ -191,6 +191,16 @@ describeDb('Bid Desk checklist (PostgreSQL)', () => {
       expect((await call('GET', '/estimates?q=%25')).body.estimates).toEqual([]); // a wildcard is a plain character
     });
 
+    test('the estimate search pages through every match, and finds an address and words in any order', async () => {
+      const ids = [];
+      for (let n = 0; n < 12; n += 1) ids.push((await estimate({ customer_name: 'Paging Fixture', address: '12 Sample Way' })).id);
+      const page = async (q, n) => (await call('GET', `/estimates?q=${encodeURIComponent(q)}&limit=5&page=${n}`)).body;
+      const pages = [await page('fixture paging', 1), await page('fixture paging', 2), await page('fixture paging', 3)];
+      expect(pages.map((p) => [p.estimates.length, p.total])).toEqual([[5, 12], [5, 12], [2, 12]]);
+      expect(pages.flatMap((p) => p.estimates.map((e) => e.id)).sort()).toEqual(ids.sort());
+      expect((await page('12 sample', 1)).total).toBe(12);
+    });
+
     test('the list adds checklist progress per bid', async () => {
       const bidId = await newBid();
       await call('POST', `/${bidId}/checklist/start`, { type: 'quote' });
@@ -441,6 +451,20 @@ describeDb('Bid Desk checklist (PostgreSQL)', () => {
       expect(rungKeys().filter((k) => k.includes(':remind:'))).toEqual([]);
       expect(rang).toBe(2); // the unconfirmed bid's questions and job walk
       expect(rungKeys().every((k) => k.startsWith('bid-desk:remind-questions:') || k.startsWith('bid-desk:remind-jobwalk:'))).toBe(true);
+    });
+
+    test('a bid marked Bid is reminded on an unconfirmed or flagged date, and the words say so', async () => {
+      const unconfirmed = await newBid({ status: 'bid', due_at: at(6), due_confirmed: false });
+      const flagged = await newBid({ status: 'bid', due_at: at(6), due_confirmed: true, needs_date_confirmation: true });
+      const sure = await newBid({ status: 'bid', due_at: at(6), due_confirmed: true });
+      await newBid({ status: 'bid', due_at: null });
+      await newBid({ status: 'bid', due_at: at(6), due_confirmed: false, source_active: false });
+      expect(await service.sendDueReminders({ now: NOW })).toBe(3);
+      expect(await service.sendDueReminders({ now: NOW })).toBe(0);
+      const whys = Object.fromEntries(raiseAdminAlertWithReopen.mock.calls.map(([, , why, opts]) => [opts.metadata.bidId, why]));
+      expect(whys[unconfirmed]).toMatch(/\(not confirmed\); marked as bid/);
+      expect(whys[flagged]).toMatch(/\(not confirmed\)/);
+      expect(whys[sure]).not.toMatch(/not confirmed/);
     });
 
     test('questions: once, 2 days before, with the date in the key; not earlier, not after', async () => {

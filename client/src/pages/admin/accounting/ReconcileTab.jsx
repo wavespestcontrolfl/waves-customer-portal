@@ -192,7 +192,7 @@ function lineMeta(line) {
   return [formatETDateOnly(line.entry_date), `Entry #${line.entry_number}`, feed].filter(Boolean).join(", ");
 }
 
-// One row per ledger line, ticked as a whole. Only a statement in progress can be ticked.
+// One row per ledger line, turned on as a whole. Only a statement in progress can change.
 function StatementLines({ workspace, busy, onToggle }) {
   const rec = workspace.reconciliation;
   if (!workspace.lines.length) {
@@ -378,7 +378,7 @@ export default function ReconcileTab({ onChanged }) {
 
   const handleCancelSession = async () => {
     if (!workspace) return;
-    const sure = await confirm("Every line ticked in this session goes back to unticked.", {
+    const sure = await confirm("Every line marked cleared in this session goes back to not cleared.", {
       title: "Discard this reconciliation session?",
       confirmLabel: "Discard session",
       cancelLabel: "Keep session",

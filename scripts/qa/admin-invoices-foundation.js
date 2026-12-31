@@ -127,12 +127,12 @@ async function geometry(page, state, surface) {
       }
       return false;
     };
-    const controls = [...root.querySelectorAll('button, input:not([type="checkbox"]):not([type="file"]), select, textarea, a')].filter(visible).map((node) => {
+    const controls = [...root.querySelectorAll('button:not([role="switch"]), input:not([type="checkbox"]):not([type="file"]), select, textarea, a')].filter(visible).map((node) => {
       const style = getComputedStyle(node);
       const rect = node.getBoundingClientRect();
       return { name: node.getAttribute('aria-label') || node.labels?.[0]?.textContent || node.textContent.trim(), tag: node.tagName, height: rect.height, width: rect.width, left: rect.left, right: rect.right, font: parseFloat(style.fontSize), family: style.fontFamily, transform: style.textTransform, labeled: !['INPUT','SELECT','TEXTAREA'].includes(node.tagName) || !!node.labels?.length || !!node.getAttribute('aria-label'), slides: slides(node) };
     });
-    const choices = [...root.querySelectorAll('input[type="checkbox"]')].filter(visible).map((node) => ({ name: node.getAttribute('aria-label') || node.labels?.[0]?.textContent, height: node.closest('label')?.getBoundingClientRect().height || 0 }));
+    const choices = [...root.querySelectorAll('input[type="checkbox"], .ui-switch-row [role="switch"]')].filter(visible).map((node) => ({ name: node.getAttribute('aria-label') || node.labels?.[0]?.textContent, height: node.closest('label')?.getBoundingClientRect().height || 0 }));
     const smallText = [...root.querySelectorAll('*')].filter(visible).filter((node) => [...node.childNodes].some((child) => child.nodeType === 3 && child.textContent.trim())).filter((node) => parseFloat(getComputedStyle(node).fontSize) < 14).map((node) => node.textContent.slice(0,70));
     return { controls, choices, smallText, overflow: document.documentElement.scrollWidth > innerWidth + 1, titleSize: parseFloat(getComputedStyle(document.querySelector('main h1')).fontSize) };
   });
@@ -244,7 +244,7 @@ async function failureWorkflows(page,server,state,report,name) {
   await dialog.getByRole('button',{name:'Zelle',exact:true}).click();
   await dialog.getByLabel('Zelle confirmation #').fill('SYNTHETIC-123');
   await dialog.getByLabel('Note (optional)').fill('Keep this payment note.');
-  await dialog.getByRole('checkbox',{name:/Send receipt now/}).uncheck();
+  await dialog.getByRole('switch',{name:/Send receipt now/}).uncheck();
   let key=`POST /api/admin/invoices/${invoice.id}/record-payment`;
   let submit=dialog.getByRole('button',{name:'Record payment',exact:true});
   await pendingFailure(page,state,submit,key);
@@ -258,7 +258,7 @@ async function failureWorkflows(page,server,state,report,name) {
   await page.getByRole('button',{name:'Resend',exact:true}).click();
   dialog=page.getByRole('dialog',{name:'Resend invoice',exact:true});
   await dialog.getByText('billing@example.invalid',{exact:true}).waitFor();
-  await dialog.getByRole('checkbox',{name:'Send invoice email to someone else'}).check();
+  await dialog.getByRole('switch',{name:'Send invoice email to someone else'}).check();
   await dialog.getByLabel('Name',{exact:true}).fill('Example Accounts');
   await dialog.getByLabel('Email',{exact:true}).fill('alternate@example.invalid');
   await geometry(page,state,'Recipient override');
@@ -277,7 +277,7 @@ async function failureWorkflows(page,server,state,report,name) {
   assert.equal(await dialog.getByText('$0.00',{exact:true}).count(),0,'Credit read failure is not zero');
   state.failures.delete(key);await dialog.getByRole('button',{name:'Try again',exact:true}).click();
   await dialog.getByLabel('Note (optional)').fill('Retain account credit note.');
-  await dialog.getByRole('checkbox',{name:'Record the setup fee as waived'}).check();
+  await dialog.getByRole('switch',{name:'Record the setup fee as waived'}).check();
   submit=dialog.getByRole('button',{name:'Apply & mark prepaid',exact:true});key=`POST /api/admin/invoices/${invoice.id}/apply-credit`;
   await pendingFailure(page,state,submit,key);assert.equal(await dialog.getByLabel('Note (optional)').inputValue(),'Retain account credit note.');
   await submit.click();await dialog.waitFor({state:'hidden'});
@@ -290,7 +290,7 @@ async function failureWorkflows(page,server,state,report,name) {
   await dialog.getByLabel('Start date',{exact:true}).fill('2099-01-01');
   await dialog.getByLabel('Next payment',{exact:true}).fill('2099-02-01');
   await dialog.getByLabel('Note (optional)').fill('Three synthetic payments.');
-  submit=dialog.getByRole('button',{name:'Create plan',exact:true});key=`POST /api/admin/invoices/${invoice.id}/payment-plan`;
+  submit=dialog.getByRole('button',{name:'Create & email plan',exact:true});key=`POST /api/admin/invoices/${invoice.id}/payment-plan`;
   await pendingFailure(page,state,submit,key);assert.equal(await dialog.getByLabel('Next payment').inputValue(),'2099-02-01');
   await submit.click();await dialog.waitFor({state:'hidden'});
   writes=state.requests.filter(request=>`${request.method} ${request.path}`===key);assert.deepEqual(writes[0].body,writes[1].body);
@@ -306,7 +306,7 @@ async function failureWorkflows(page,server,state,report,name) {
   await invoiceRoute(page,server,paid.id);
   await page.getByRole('button',{name:'Send receipt',exact:true}).click();
   dialog=page.getByRole('dialog',{name:'Send receipt',exact:true});
-  await dialog.getByRole('checkbox',{name:/^SMS/}).uncheck();
+  await dialog.getByRole('switch',{name:'Text',exact:true}).uncheck();
   await dialog.getByLabel('Note in the email (optional)').fill('Retain receipt memo.');
   submit=dialog.getByRole('button',{name:'Send receipt',exact:true});key=`POST /api/admin/invoices/${paid.id}/send-receipt`;
   await pendingFailure(page,state,submit,key);assert.equal(await dialog.getByLabel('Note in the email (optional)').inputValue(),'Retain receipt memo.');
@@ -360,7 +360,7 @@ async function initialWorkflow(page, server, state, report, name) {
   await page.getByRole('button', { name: /Avery Example.*WPC-QA-001/ }).click();
   await page.getByRole('button', { name: 'Payment', exact: true }).waitFor();
   await page.getByText(attachment.file_name, { exact: true }).waitFor();
-  await page.getByText('Automated follow-ups', { exact: true }).waitFor();
+  await page.getByText('Reminders', { exact: true }).waitFor();
   await screenshot(page, report, `${name}-expanded`);
   await geometry(page, state, 'Expanded invoice');
   await widths(page,state,'Expanded invoice');
@@ -399,7 +399,7 @@ async function initialWorkflow(page, server, state, report, name) {
   await screenshot(page, report, `${name}-receipt`); await geometry(page, state, 'Send receipt');
   await widths(page,state,'Send receipt');
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Create invoice', exact: true }).click();
+  await page.getByRole('button', { name: 'Invoice', exact: true }).click();
   await page.getByLabel('Find customer').fill('Avery');
   await page.getByRole('button', { name: /Avery Example/ }).click();
   await page.getByLabel('Service', { exact: true }).fill('Quarterly pest control');

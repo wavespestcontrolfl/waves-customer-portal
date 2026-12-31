@@ -3,7 +3,7 @@ import { formatETDate } from "../../../lib/timezone";
 
 export const INTEGRATION_CATEGORIES = [
   { key: "all", label: "All" },
-  { key: "needs_attention", label: "Needs attention" },
+  { key: "needs_attention", label: "Attention" },
   { key: "messaging", label: "Messaging" },
   { key: "marketing", label: "Marketing" },
   { key: "operations", label: "Operations" },
@@ -55,6 +55,7 @@ const CURATED_ORDER = [
   "google_postmaster",
   "stripe",
   "plaid",
+  "mercury",
   "google_ads",
   "google_lsa",
   "meta_ads",
@@ -62,6 +63,7 @@ const CURATED_ORDER = [
   "instagram",
   "linkedin",
   "youtube",
+  "zernio",
   "anthropic",
   "openai",
   "gemini",
@@ -70,10 +72,13 @@ const CURATED_ORDER = [
   "cloudflare_workers_ai",
   "google_apis",
   "google_search_console",
+  "google_analytics",
   "dataforseo",
   "open_meteo",
   "indexnow",
   "sam_gov",
+  "apify",
+  "sticker_mule",
   "github",
   "railway",
   "aws_s3",
@@ -144,7 +149,6 @@ const HUB_META = {
     tags: ["Bank sync"],
     usedBy: ["Banking", "Taxes"],
     externalRoute: { to: "/admin/tax?tab=bankimport", label: "Open Banking" },
-    connectionHint: "Bank sign-in stays on the Banking screen so Plaid can resume after bank login.",
   },
   google_ads: {
     name: "Google Ads",
@@ -448,6 +452,46 @@ const HUB_META = {
     usedBy: ["SEO"],
     syncOnly: true,
   },
+  mercury: {
+    name: "Mercury",
+    category: "payments",
+    logo: "/integrations/mercury.png",
+    description: "Payroll bank account.",
+    tags: ["Payroll"],
+    usedBy: ["Payroll"],
+  },
+  zernio: {
+    name: "Zernio",
+    category: "social",
+    logo: "/brands/zernio.png",
+    description: "Posts to X and TikTok.",
+    tags: ["X", "TikTok"],
+    usedBy: ["Social"],
+  },
+  google_analytics: {
+    name: "Google Analytics",
+    category: "data",
+    logo: "/integrations/google-analytics.svg",
+    description: "Website visits and where they come from.",
+    tags: ["Website visits"],
+    usedBy: ["SEO", "Dashboard"],
+  },
+  apify: {
+    name: "Apify",
+    category: "data",
+    logo: "/integrations/apify.svg",
+    description: "Vendor price scan.",
+    tags: ["Vendor prices"],
+    usedBy: ["Inventory"],
+  },
+  sticker_mule: {
+    name: "Sticker Mule",
+    category: "data",
+    logo: "/brands/sticker-mule.png",
+    description: "Sticker orders.",
+    tags: ["Orders"],
+    usedBy: ["Inventory"],
+  },
 };
 
 export function normalizeCategoryKey(raw) {
@@ -520,8 +564,9 @@ function dedupeEnv(envLists) {
   return Array.from(byKey.values());
 }
 
+// A count of zero shows no line. A count that could not be read says so, never as a zero.
 function resolveActivityText(activity) {
-  if (!activity || !activity.tracked) return "";
+  if (!activity || !activity.tracked || activity.count === 0) return "";
   if (activity.available && activity.label) return activity.label.replace(/\(30d\)$/, "in 30 days");
   return "No count yet";
 }
@@ -529,11 +574,10 @@ function resolveActivityText(activity) {
 function resolveMetaActivityText(metaEntries) {
   const tracked = metaEntries.map((e) => e.activity).filter((a) => a && a.tracked);
   if (!tracked.length) return "";
-  const labels = tracked
-    .filter((a) => a.available && a.label)
-    .map((a) => a.label.replace(/\s*\(30d\)$/, ""));
-  if (!labels.length) return "No count yet";
-  return `${labels.join(" · ")} in 30 days`;
+  const counted = tracked.filter((a) => a.available && a.label);
+  if (!counted.length) return "No count yet";
+  const labels = counted.filter((a) => a.count !== 0).map((a) => a.label.replace(/\s*\(30d\)$/, ""));
+  return labels.length ? `${labels.join(" · ")} in 30 days` : "";
 }
 
 function buildMetaGroupItem(metaEntries) {
@@ -799,7 +843,6 @@ function resolveItemMeta(integration, gates) {
       signin: curated.signin || null,
       connectionLabel: curated.connectionLabel || null,
       externalRoute: curated.externalRoute || null,
-      connectionHint: curated.connectionHint || null,
       syncOnly: Boolean(curated.syncOnly),
     };
   }
@@ -813,7 +856,6 @@ function resolveItemMeta(integration, gates) {
     signin: null,
     connectionLabel: null,
     externalRoute: null,
-    connectionHint: null,
     syncOnly: false,
   };
 }
@@ -1008,6 +1050,15 @@ function compareHubItems(a, b) {
   return a.name.localeCompare(b.name);
 }
 
+// These renew themselves (LinkedIn too, when it has a refresh token), so their date is nothing to act on.
+const RENEWS_ITSELF = new Set(["google_business_profile", "bouncie"]);
+function withExpiry(item, linkedinStatus) {
+  const renews = RENEWS_ITSELF.has(item.id) || (item.id === "linkedin" && linkedinStatus?.hasRefreshToken);
+  if (item.state !== "connected" || !item.expiryLabel || renews) return item;
+  const checked = item.id === "linkedin" ? "" : `${item.footerText} · `;
+  return { ...item, footerText: `${checked}Expires ${item.expiryLabel}` };
+}
+
 export function buildHubItems({
   integrations = [],
   gbpLocations = null,
@@ -1029,7 +1080,7 @@ export function buildHubItems({
   appendMissingOAuthItems(items, seen, overrides);
   appendUncoveredTokens(items, tokenList, covered);
 
-  return items.sort(compareHubItems);
+  return items.map((item) => withExpiry(item, linkedinStatus)).sort(compareHubItems);
 }
 
 function matchesSearch(item, needle) {

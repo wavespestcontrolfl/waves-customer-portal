@@ -1,44 +1,18 @@
 /**
  * Targeted regression tests for Communications Audit PR 5 (C2-26):
- * - C2-26: portal-late-rering live open status checks on ai_escalations & service_requests,
- *          admin-alert-relevance loadQuoteHandoffs anchored on bellEventAt,
- *          notification-service mergeRefreshMetadata clearing lateReRungAt on ringing refresh.
+ * - C2-26: portal-late-rering live open status checks on service_requests,
+ *          admin-alert-relevance loadQuoteHandoffs anchored on bellEventAt.
  */
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
-describe('C2-26c: notification-service clears lateReRungAt on ringing refresh', () => {
-  test('ringing refresh drops lateReRungAt while quiet refresh preserves it', () => {
-    jest.resetModules();
-    const { _private: { mergeRefreshMetadata } } = require('../services/notification-service');
-    const existing = {
-      dedupeKey: 'portal-chat-escalation:esc-1',
-      customerId: 'cust-1',
-      lateReRungAt: '2026-11-27T15:00:00.000Z',
-      retired: { by: 'alert-relevance', reason: 'Answered', at: '2026-11-27T16:00:00.000Z' },
-    };
-
-    const rung = mergeRefreshMetadata(existing, { dedupeVersion: 'v2' }, true);
-    expect(rung.lateReRungAt).toBeUndefined();
-    expect(rung.retired).toBeUndefined();
-    expect(rung.rungAt).toEqual(expect.any(String));
-    expect(rung.dedupeVersion).toBe('v2');
-
-    const quiet = mergeRefreshMetadata(existing, { dedupeVersion: 'v2' }, false);
-    expect(quiet.lateReRungAt).toBe('2026-11-27T15:00:00.000Z');
-  });
-});
-
-describe('C2-26a: portal-late-rering checks live open status on ai_escalations and service_requests', () => {
-  const NOW = new Date('2026-11-02T20:00:00Z'); // 3 PM ET; 10 AM ET ask was due at 11 AM ET
-  const ASK = new Date('2026-11-02T15:00:00Z');
-  const ESC_OPEN = '11111111-1111-4111-8111-111111111111';
-  const ESC_CLOSED = '22222222-2222-4222-8222-222222222222';
+describe('C2-26a: portal-late-rering checks live open status on service_requests', () => {
+  const NOW = new Date('2026-11-02T20:00:00Z');
   const REQ_OPEN = '33333333-3333-4333-8333-333333333333';
   const REQ_CLOSED = '44444444-4444-4444-8444-444444444444';
   const CUST = '55555555-5555-4555-8555-555555555555';
 
-  function setupReringMocks({ notificationRows, escalations = [], requests = [] }) {
+  function setupReringMocks({ notificationRows, requests = [] }) {
     jest.resetModules();
     const updatedIds = [];
     const mockDb = jest.fn((table) => {
@@ -53,8 +27,6 @@ describe('C2-26a: portal-late-rering checks live open status on ai_escalations a
                 result = 1;
               } else if (state.table === 'notifications') {
                 result = notificationRows;
-              } else if (state.table === 'ai_escalations') {
-                result = escalations;
               } else if (state.table === 'service_requests') {
                 result = requests;
               } else if (state.table === 'customers') {
@@ -84,17 +56,10 @@ describe('C2-26a: portal-late-rering checks live open status on ai_escalations a
       safeErrorSummary: (e) => e.message,
     }));
     jest.doMock('../services/admin-alert-relevance', () => ({
-      classify: (row) => {
-        if (row.metadata.triggerKey === 'bundle_quote_requested') return { key: 'portal_add_service_request' };
-        if (row.metadata.doneWhen === 'request_answered') return { key: 'portal_request_answered' };
-        return { key: 'portal_chat_answered' };
-      },
+      classify: () => ({ key: 'portal_add_service_request' }),
       bellEventAt: (row) => new Date(row.created_at),
       parseMeta: (m) => (typeof m === 'string' ? JSON.parse(m) : m || {}),
       quoteAnswered: jest.fn(async () => false),
-    }));
-    jest.doMock('../services/admin-alert-contact-witnesses', () => ({
-      loadContactBundles: jest.fn(async (items) => new Map(items.map((i) => [String(i.id), { anchor: ASK, textAt: null, backAt: null, inAt: null, replyAt: null }]))),
     }));
     jest.doMock('../services/portal-ask-push', () => ({
       pushPortalAsk: jest.fn(async () => ({})),
@@ -103,30 +68,6 @@ describe('C2-26a: portal-late-rering checks live open status on ai_escalations a
 
     return { rering: require('../services/portal-late-rering'), updatedIds };
   }
-
-  test('skips closed ai_escalations and closed service_requests in 1-hour late re-ring while ringing open ones', async () => {
-    const notificationRows = [
-      { id: 'n-esc-open', category: 'alert', title: 'Chat', body: 'Open chat', metadata: { customerId: CUST, escalationId: ESC_OPEN, dedupeKey: `portal-chat-escalation:${ESC_OPEN}` }, created_at: ASK, created_at_token: ASK.toISOString() },
-      { id: 'n-esc-closed', category: 'alert', title: 'Chat', body: 'Closed chat', metadata: { customerId: CUST, escalationId: ESC_CLOSED, dedupeKey: `portal-chat-escalation:${ESC_CLOSED}` }, created_at: ASK, created_at_token: ASK.toISOString() },
-      { id: 'n-req-open', category: 'service', title: 'Req', body: 'Open req', metadata: { customerId: CUST, requestId: REQ_OPEN, doneWhen: 'request_answered' }, created_at: ASK, created_at_token: ASK.toISOString() },
-      { id: 'n-req-closed', category: 'service', title: 'Req', body: 'Closed req', metadata: { customerId: CUST, requestId: REQ_CLOSED, doneWhen: 'request_answered' }, created_at: ASK, created_at_token: ASK.toISOString() },
-    ];
-    const { rering, updatedIds } = setupReringMocks({
-      notificationRows,
-      escalations: [
-        { id: ESC_OPEN, status: 'pending' },
-        { id: ESC_CLOSED, status: 'resolved' },
-      ],
-      requests: [
-        { id: REQ_OPEN, status: 'new' },
-        { id: REQ_CLOSED, status: 'resolved' },
-      ],
-    });
-
-    const out = await rering.runPortalLateRering({ now: NOW });
-    expect(out).toEqual({ skipped: false, due: 4, rung: 2 });
-    expect(updatedIds).toEqual(['n-esc-open', 'n-req-open']);
-  });
 
   test('skips closed service_requests in 2-business-day owed-estimate re-ring', async () => {
     const THREE_DAYS_AGO = new Date('2026-10-30T15:00:00Z');
@@ -160,8 +101,10 @@ describe('C2-26b: admin-alert-relevance loadQuoteHandoffs anchors on bellEventAt
       }),
       whereEstimateCustomerOwnership: jest.fn((query) => query),
     }));
+    // The customer is still with us: the read of who has left finds nobody.
     const mockConn = jest.fn(() => ({
       first: jest.fn(async () => ({ id: 'est-1' })),
+      whereIn: () => ({ where: () => ({ select: async () => [] }) }),
     }));
     jest.doMock('../models/db', () => mockConn);
 

@@ -3,7 +3,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import OpsScoreboardCard from "./OpsScoreboardCard";
+import OpsScoreboardCard, { hasOps } from "./OpsScoreboardCard";
 
 afterEach(cleanup);
 
@@ -23,12 +23,23 @@ describe("OpsScoreboardCard", () => {
     );
     const vmVal = screen.getByText("25%");
     expect(vmVal.className).toContain("text-alert-fg");
+    expect(screen.getByText("5 VM · 10 AI · 3 staff · 2 transferred")).toBeInTheDocument();
     expect(screen.getByText("11.4m")).toBeInTheDocument();
     expect(screen.getByText(/313 van mi/)).toBeInTheDocument();
     expect(screen.getByText("40%")).toBeInTheDocument();
     expect(screen.getByText(/2 pending/)).toBeInTheDocument();
     expect(screen.getByText("75%")).toBeInTheDocument();
     expect(screen.getByText(/50%/)).toBeInTheDocument();
+  });
+
+  it("counts the time picker as something to show, also when it could not be read", () => {
+    const quiet = { aiCallShare: {}, driveMinutesPerStop: {}, bookingsWithoutStaff: {}, aiRouteDays: {} };
+    expect(hasOps(quiet)).toBe(false);
+    expect(hasOps({ ...quiet, customerPickerConversion: { numerator: 0, denominator: 4, share: 0 } })).toBe(true);
+    expect(hasOps({ ...quiet, customerPickerConversion: { error: "unavailable" } })).toBe(true);
+    // Van miles and bookings waiting for review count without a share of their own.
+    expect(hasOps({ ...quiet, driveMinutesPerStop: { share: null, vanDrivingMiles: 40 } })).toBe(true);
+    expect(hasOps({ ...quiet, bookingsWithoutStaff: { share: null, aiPendingReview: 2 } })).toBe(true);
   });
 
   it("handles degraded sub-metrics without crashing", () => {

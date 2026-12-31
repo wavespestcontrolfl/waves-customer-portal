@@ -24,12 +24,19 @@ function hourKey(date, windowStart) {
 /**
  * Hourly outlooks for the zones present, each bounded so a slow forecast
  * never holds the payload: `{ [zone]: hours|null }`. Zones without
- * coordinates are left out (no figure, never a wrong place).
+ * coordinates are left out (no figure, never a wrong place). `nwsOnly` never
+ * asks the paid backup.
  */
-async function zoneHourlyOutlooks(zones, zoneCoords) {
+async function zoneHourlyOutlooks(zones, zoneCoords, { nwsOnly = false } = {}) {
   const known = [...new Set(zones || [])].filter((z) => zoneCoords?.[z]);
-  const pairs = await Promise.all(known.map(async (z) => [z, await boundedHourlyRain(zoneCoords[z].lat, zoneCoords[z].lng).catch(() => null)]));
+  const pairs = await Promise.all(known.map(async (z) => [z, await boundedHourlyRain(zoneCoords[z].lat, zoneCoords[z].lng, false, { nwsOnly }).catch(() => null)]));
   return Object.fromEntries(pairs);
+}
+
+/** The row of an outlook for the hour that "HH:MM" falls in on `date`, or null. */
+function hourAt(hours, date, time) {
+  const key = hourKey(date, time);
+  return (key && Array.isArray(hours) && hours.find((h) => String(h?.startTime || '').slice(0, 13) === key)) || null;
 }
 
 /**
@@ -41,10 +48,7 @@ function attachStopRain(services, date, hourlyByZone, zoneOf = (s) => s.zone) {
   for (const s of services || []) {
     s.rainAtStop = null;
     if (NOT_A_STOP.has(s.status)) continue;
-    const key = hourKey(date, s.windowStart);
-    const hours = hourlyByZone?.[zoneOf(s)];
-    if (!key || !Array.isArray(hours)) continue;
-    const hour = hours.find((h) => String(h?.startTime || '').slice(0, 13) === key);
+    const hour = hourAt(hourlyByZone?.[zoneOf(s)], date, s.windowStart);
     if (hour && Number.isFinite(hour.rainChance)) s.rainAtStop = hour.rainChance;
   }
 }
@@ -74,4 +78,4 @@ async function weatherNow(lat, lng, nowMs = Date.now()) {
   };
 }
 
-module.exports = { attachStopRain, zoneHourlyOutlooks, weatherNow, hourKey };
+module.exports = { attachStopRain, zoneHourlyOutlooks, weatherNow, hourAt, hourKey };

@@ -2,10 +2,11 @@
 // for a visit's Complete service sheet (PUT /admin/dispatch/:id/stations). The save is
 // immediate, not part of the completion: the note reader and the completion both work
 // from the stations on record, so a new station has to be on record first.
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useDraftPart, useDraftSaved } from './useSheetDraft';
 
 const PIN_RADIUS = 0.035; // normalized against the image's short side, as every station pin
-const NO_EDITS = Object.freeze({ added: [], moves: {}, retired: [] });
+const NO_EDITS = Object.freeze({ added: [], moves: {}, retired: [], image: null });
 const pinAt = ({ cx, cy }) => ({ type: 'circle', cx, cy, r: PIN_RADIUS });
 const without = (map, key) => Object.fromEntries(Object.entries(map).filter(([id]) => id !== key));
 
@@ -18,7 +19,7 @@ export function editedStations(stations, edits, nextNumber) {
       shape: edits.moves[station.id] || station.shape,
       stale: station.stale && !edits.moves[station.id],
     })),
-    ...edits.added.map((station, i) => ({ ...station, number: nextNumber + i, id: null, label: null, stale: false })),
+    ...edits.added.map((station, i) => ({ ...station, number: nextNumber + i, id: null, label: station.label || null, stale: false })),
   ];
 }
 
@@ -33,12 +34,45 @@ export function stationMapEntries(edits, image = {}, now = new Date()) {
   return [
     ...edits.retired.map((id) => ({ id, retire: true })),
     ...Object.entries(edits.moves).map(([id, shape]) => ({ id, shape: { ...shape, ref } })),
-    ...edits.added.map((station) => ({ shape: { ...station.shape, ref } })),
+    ...edits.added.map((station) => ({ shape: { ...station.shape, ref }, ...(station.label ? { label: station.label } : {}), ...(station.from ? { from: station.from } : {}) })),
   ];
 }
 
 // Every station of a plan as it stands, new to the record.
 export const planEntries = (stations, image) => stationMapEntries({ ...NO_EDITS, added: stations }, image);
+
+// Each place AI found in the visit's video or photos, by name with its picture, and the photo its pins were placed on. Stations
+// already on a map stay on their own picture, so the found ones are then placed by hand.
+function foundStations({ places, map }, registry, edits) {
+  const onMap = registry.stations.length + edits.added.length;
+  const usesPins = !!map && !onMap;
+  const found = places.slice(0, Math.max(0, registry.cap - onMap))
+    .map(({ name, pin, picture, from }) => ({ label: name || null, picture, from, shape: usesPins && pin ? pinAt(pin) : null }));
+  return [found, usesPins ? { ...registry.image, ...map } : edits.image];
+}
+
+const editCount = (edits) => edits.added.length + Object.keys(edits.moves).length + edits.retired.length;
+// A found pin's picture is too big for a draft; the pin and its name come back without it.
+const keptEdits = (edits, roster) => (editCount(edits) ? { roster, edits: { ...edits, added: edits.added.map(({ picture: _picture, ...pin }) => pin) } } : undefined);
+
+// Pins not saved yet come back with the sheet's draft, once the stations have loaded and are still the ones they were placed on.
+// Answers the counter new pins take their keys from.
+function useKeptPins({ name, registry, edits, setEdits, setOpen }) {
+  const seqRef = useRef(0);
+  const roster = registry.stations.map((station) => station.id).join();
+  const kept = useDraftSaved(name);
+  const [waiting, setWaiting] = useState(Boolean(kept));
+  useEffect(() => {
+    if (!waiting || registry.state !== 'ready') return;
+    setWaiting(false);
+    if (roster !== kept.roster) return;
+    seqRef.current = Math.max(0, ...kept.edits.added.map((pin) => Number(pin.key.slice('new-'.length)))); // past every kept pin's key
+    setEdits(kept.edits);
+    setOpen(true);
+  }, [waiting, registry.state, roster, kept, setEdits, setOpen]);
+  useDraftPart(name, waiting ? kept : keptEdits(edits, roster));
+  return seqRef;
+}
 
 export default function useStationMapEdits({ serviceId, request, program, registry, onRosterChanged, onMoved }) {
   const [open, setOpen] = useState(false);
@@ -46,9 +80,8 @@ export default function useStationMapEdits({ serviceId, request, program, regist
   const [retiring, setRetiring] = useState(null); // the station waiting on "Retire station 4?"
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const seqRef = useRef(0);
   const planned = registry.planned === true;
-
+  const seqRef = useKeptPins({ name: `stationMap:${program}`, registry, edits, setEdits, setOpen });
   const reset = useCallback((nextOpen) => {
     setEdits(NO_EDITS);
     setRetiring(null);
@@ -56,11 +89,12 @@ export default function useStationMapEdits({ serviceId, request, program, regist
     setOpen(nextOpen);
   }, []);
 
-  const add = (point) => {
-    seqRef.current += 1;
-    const key = `new-${seqRef.current}`;
-    setEdits((prev) => ({ ...prev, added: [...prev.added, { key, shape: pinAt(point) }] }));
+  const addAll = (list, image = edits.image) => {
+    const added = list.map((station) => { seqRef.current += 1; return { key: `new-${seqRef.current}`, ...station }; });
+    setEdits((prev) => ({ ...prev, image, added: [...prev.added, ...added] }));
   };
+  // What AI found (VisitCapture): the map opens with it.
+  const addFound = (found) => { addAll(...foundStations(found, registry, edits)); setOpen(true); };
   const move = (key, point) => setEdits((prev) => (prev.added.some((s) => s.key === key)
     ? { ...prev, added: prev.added.map((s) => (s.key === key ? { ...s, shape: pinAt(point) } : s)) }
     : { ...prev, moves: { ...prev.moves, [key]: pinAt(point) } }));
@@ -82,9 +116,11 @@ export default function useStationMapEdits({ serviceId, request, program, regist
   const stations = editedStations(registry.stations, edits, registry.nextNumber + (planned ? registry.stations.length : 0))
     // Not on record: the map offers "remove", never "retire", and the numbers are the ones the visit will save.
     .map((station, i) => (planned ? { ...station, id: null, number: i + 1 } : station));
-  const count = edits.added.length + Object.keys(edits.moves).length + edits.retired.length;
+  const image = edits.image || registry.image;
+  const unplaced = stations.filter((station) => !station.id && !station.shape);
+  const count = editCount(edits);
   const save = async () => {
-    if (!count || saving) return;
+    if (!count || saving || unplaced.length) return false;
     setSaving(true);
     setError('');
     try {
@@ -96,7 +132,7 @@ export default function useStationMapEdits({ serviceId, request, program, regist
           method: 'PUT',
           body: JSON.stringify({
             program,
-            stations: stationMapEntries(edits, registry.image),
+            stations: stationMapEntries(edits, image),
             // The stations this map showed: the save is refused if they have changed since.
             seen: { ids: registry.stations.map((station) => station.id), nextNumber: registry.nextNumber },
           }),
@@ -104,8 +140,8 @@ export default function useStationMapEdits({ serviceId, request, program, regist
       }
       reset(false);
       // New or retired stations are a new roster; a moved pin is not.
-      if (edits.added.length || edits.retired.length) onRosterChanged();
-      else onMoved();
+      (edits.added.length || edits.retired.length ? onRosterChanged : onMoved)();
+      return true;
     } catch (err) {
       // Someone else changed the stations: these edits no longer fit, so the map loads again.
       if (err?.code === 'station_roster_changed') {
@@ -113,6 +149,7 @@ export default function useStationMapEdits({ serviceId, request, program, regist
         onRosterChanged();
       }
       setError(err?.message || 'Couldn’t save the map. Try again.');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -121,13 +158,11 @@ export default function useStationMapEdits({ serviceId, request, program, regist
   return {
     // A plan is always on show; it holds the sheet only while it has edits to save.
     open: planned ? count > 0 : open,
-    planned, canSave: count > 0 && (!planned || stations.length > 0),
-    saving, error, retiring, count, program,
-    image: registry.image,
-    cap: registry.cap,
+    planned, canSave: count > 0 && !unplaced.length && (!planned || stations.length > 0),
+    saving, error, retiring, count, program, image, unplaced: planned ? [] : unplaced, cap: registry.cap,
     stations,
-    start: () => reset(true),
-    cancel: () => reset(false),
-    add, move, remove, answerRetire, save,
+    rename: (key, label) => setEdits((prev) => ({ ...prev, added: prev.added.map((s) => (s.key === key ? { ...s, label } : s)) })),
+    start: () => reset(true), cancel: () => reset(false),
+    add: (point) => addAll([{ shape: pinAt(point) }]), addFound, move, remove, answerRetire, save,
   };
 }

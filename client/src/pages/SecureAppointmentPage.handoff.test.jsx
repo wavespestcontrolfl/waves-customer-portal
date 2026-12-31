@@ -110,7 +110,7 @@ describe('SecureAppointmentPage hand-off mode', () => {
     const fetchMock = installFetch(READY);
     const { container } = render(<SecureAppointmentPage />);
     await screen.findByRole('button', { name: 'Save card & secure my visit' });
-    expect(String(fetchMock.mock.calls[0][0])).toMatch(/consentTextVersion=v\d+_\d{4}-\d{2}-\d{2}$/);
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/consentTextVersion=v\d+_\d{4}-\d{2}-\d{2}&saveOnlyConsentTextVersion=save_only_\d{4}-\d{2}-\d{2}$/);
     expect(outsideLinks(container)).toHaveLength(0);
     expect(screen.queryByText('Text Waves')).toBeNull();
     expect(screen.queryByText('Call Waves')).toBeNull();
@@ -357,7 +357,7 @@ describe('SecureAppointmentPage without the app bridge', () => {
     const fetchMock = installFetch(READY);
     const { container } = render(<SecureAppointmentPage />);
     await screen.findByRole('button', { name: 'Save card & secure my visit' });
-    expect(String(fetchMock.mock.calls[0][0])).toMatch(/consentTextVersion=v\d+_\d{4}-\d{2}-\d{2}$/);
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/consentTextVersion=v\d+_\d{4}-\d{2}-\d{2}&saveOnlyConsentTextVersion=save_only_\d{4}-\d{2}-\d{2}$/);
     expect(fetchMock.mock.calls[0]).toHaveLength(1);
     expect(outsideLinks(container).length).toBeGreaterThan(0);
     await waitFor(() => expect(createCalls.length).toBeGreaterThan(0));

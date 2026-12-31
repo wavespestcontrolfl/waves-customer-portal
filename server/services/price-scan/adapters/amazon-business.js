@@ -23,9 +23,8 @@
 // is 0.5 req/s burst 10 (we throttle below). Each is a one-line fix if live differs.
 
 const { searchQuery } = require('./base');
-const { extractSizeToken, quantityToOz, mapAvailability, verifyMatch } = require('../extract');
+const { packToken, basisOf, mapAvailability, verifyMatch } = require('../extract');
 const { isUnavailable } = require('../compare');
-const { convertToOz } = require('../../product-costing');
 const logger = require('../../logger');
 
 const LWA_TOKEN_URL = 'https://api.amazon.com/auth/o2/token';
@@ -218,7 +217,7 @@ const availabilityRank = (a) => (AVAIL_PREF[a] != null ? AVAIL_PREF[a] : 1);
 // buyable OFFER (account pricing + restrictions live there per the docs), skipping
 // offers the account can't purchase so a restricted product is never staged as an
 // opportunity; falls back to a product-level price.
-function candidateFromProduct(product, vendor) {
+function candidateFromProduct(product, vendor, per) {
   const offers = offersOf(product);
   // Evaluate ALL buyable, new, priced offers and pick the BEST — prefer in-stock
   // availability, then the lowest price — rather than stopping at the first priced offer
@@ -249,7 +248,7 @@ function candidateFromProduct(product, vendor) {
     currency: priced.currency,
     availability: availabilityOf(chosen || product),
     name,
-    quantity: extractSizeToken(name),
+    quantity: packToken(name, per),
     // Amazon search nodes carry no body text; the title is the only corroboration the
     // EPA/name check has (Amazon titles include the brand + pack size).
     text: name,
@@ -343,10 +342,6 @@ async function fetchCandidate(page, vendor, product, opts = {}) {
   if (!isConfigured()) return null; // belt-and-suspenders; scrapableVendors also gates this
   const deps = opts.amazonDeps || {};
 
-  const targetOz = product.packSizeValue != null && product.packSizeUnit
-    ? convertToOz(product.packSizeValue, product.packSizeUnit)
-    : quantityToOz(product.quantity);
-
   let products;
   try {
     products = await resolveProducts(vendor, product, deps); // by-ASIN (curated URL) then keyword
@@ -362,13 +357,10 @@ async function fetchCandidate(page, vendor, product, opts = {}) {
   let firstUnbuyable = null;
   let fallback = null;
   for (const p of products) {
-    const cand = candidateFromProduct(p, vendor);
+    const cand = candidateFromProduct(p, vendor, basisOf(product));
     if (!cand) continue;
     if (!fallback) fallback = cand;
-    const verdict = verifyMatch(
-      { name: cand.name, text: cand.text, quantity: cand.quantity },
-      { ...product, targetOz },
-    );
+    const verdict = verifyMatch({ name: cand.name, text: cand.text, quantity: cand.quantity }, product);
     if (!verdict.matched) continue;
     const buyable = !isUnavailable(cand);
     if ((!wantsEpa || verdict.signals.epa) && buyable) return cand;

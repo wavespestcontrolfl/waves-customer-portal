@@ -1,9 +1,9 @@
 import { TECHNICIAN_HOME } from '../lib/fieldView';
-import { clearStaffDeviceData } from '../lib/adminAuth';
+import { clearStaffDeviceData, watchPendingSignOut } from '../lib/adminAuth';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Eye, EyeOff } from 'lucide-react';
 import { refetchFlags } from '../hooks/useFeatureFlag';
+import { PasswordBox } from '../components/admin/PasswordBox';
 import {
   fetchGoogleSignInEnabled,
   finishGoogleSignIn,
@@ -50,7 +50,6 @@ export default function AdminLoginPage() {
   const [searchParams] = useSearchParams();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   // Two-step sign-in (GATE_ADMIN_MFA): the password step (or a Google re-auth
@@ -68,11 +67,12 @@ export default function AdminLoginPage() {
 
   useEffect(() => {
     let cancelled = false;
-    if (googleSignInWorksHere()) {
-      fetchGoogleSignInEnabled().then((enabled) => { if (!cancelled) setGoogleEnabled(enabled); });
-    }
+    if (googleSignInWorksHere()) fetchGoogleSignInEnabled().then((enabled) => { if (!cancelled) setGoogleEnabled(enabled); });
     return () => { cancelled = true; };
   }, []);
+
+  // A sign-out made with no signal ends here, as soon as the server can be reached.
+  useEffect(watchPendingSignOut, []);
 
   // Back from Google: the callback left a one-time result in the hash.
   useEffect(() => {
@@ -316,15 +316,7 @@ export default function AdminLoginPage() {
             style={{ ...authInputStyle, marginBottom: 12 }} />
 
           <label htmlFor="staff-password" style={authLabelStyle}>Password</label>
-          <div style={{ position: 'relative' }}>
-            <input id="staff-password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Password" required
-              style={{ ...authInputStyle, paddingRight: 48 }} />
-            <button type="button" onClick={() => setShowPassword(s => !s)}
-              aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword}
-              style={{ position: 'absolute', top: 0, right: 0, height: '100%', width: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: AUTH.muted }}>
-              {showPassword ? <EyeOff size={20} aria-hidden /> : <Eye size={20} aria-hidden />}
-            </button>
-          </div>
+          <PasswordBox id="staff-password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Password" required style={authInputStyle} />
 
           {error && <div role="alert" style={{ ...authErrorStyle, marginTop: 12 }}>{error}</div>}
 

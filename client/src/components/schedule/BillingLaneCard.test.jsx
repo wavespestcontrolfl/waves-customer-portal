@@ -22,7 +22,7 @@ describe('BillingLaneCard plan money', () => {
         }}
       />,
     );
-    expect(screen.getByText(/Open balance: \$143\.75 across 1 unpaid invoice — includes overdue\./i)).toBeInTheDocument();
+    expect(screen.getByText(/Open balance: \$143\.75 across 1 unpaid invoice, includes overdue\./i)).toBeInTheDocument();
     expect(document.body).toHaveTextContent('$49.00/mo');
     expect(screen.getByText(/This month's dues: collected/)).toBeInTheDocument();
   });

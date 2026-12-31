@@ -10,7 +10,9 @@ import {
   X,
 } from "lucide-react";
 import { Button, Dialog, DialogBody, DialogHeader, DialogTitle, Input, Select, UiSurface } from "../ui";
+import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
+import useKeptRead from "../../hooks/useKeptRead";
 import { filterOutInlinedReminders } from "./inlineReminders";
 
 function formatTime12(hhmm) {
@@ -308,7 +310,7 @@ function ReminderFormFields({ state, setField, allowReassign, teammates }) {
         Notes (optional)
         <Input
           type="text" maxLength={500} value={notes} onChange={(e) => setField("notes", e.target.value)}
-          placeholder="Helpful context — never texted to customers"
+          placeholder="Helpful context. Never texted to customers"
           className="mt-1"
         />
       </label>
@@ -364,7 +366,7 @@ function AddReminderForm({
     <UiSurface as="form" density="touch" onSubmit={handleFormSubmit} className="schedule-reminder-form mt-3 space-y-3 rounded-[14px] bg-surface-page p-3 [overflow-wrap:anywhere]">
       <ReminderKindButtons kind={form.kind} onChange={(k) => setField("kind", k)} />
       <ReminderFormFields state={form} setField={setField} allowReassign={allowReassign} teammates={teammates} />
-      {needsApproval && <div role="note" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[14px] text-warn-fg">Assigning to a teammate sends this to the office bell for approval first.</div>}
+      {needsApproval && <div role="note" className="text-14 text-alert-fg">Assigning to a teammate sends this to the office bell for approval first.</div>}
       {error && <div role="alert" className="text-14 text-alert-fg">{error}</div>}
       <div className="u-mobile-slider flex flex-wrap items-center gap-2">
         <Button type="submit" disabled={submitting || !form.title.trim()}>{submitText}</Button>
@@ -575,9 +577,6 @@ export function EditReminderModal({
         </Button>
       </DialogHeader>
       <DialogBody className="p-4">
-        <p className="mt-0 text-14 text-ink-secondary">
-          Timed stops reserve their slot · no customer texts
-        </p>
         <AddReminderForm
           key={reminder.id}
           date={reminder.reminderDate}
@@ -596,6 +595,20 @@ export function EditReminderModal({
       </DialogBody>
     </Dialog>
   );
+}
+
+const NONE = [];
+
+export async function readReminders(request, date) {
+  const data = await request(`/admin/schedule/reminders?date=${encodeURIComponent(date)}`);
+  return Array.isArray(data?.reminders) ? data.reminders : NONE;
+}
+
+// The strip's reminders. The Schedule page reads them beside the day, so the strip is there when the stops are.
+export function useReminders({ date, request, refreshKey = 0, enabled = true }) {
+  const read = useKeptRead(`reminders:${date}`, () => readReminders(request, date), { enabled: Boolean(enabled && request && date), again: refreshKey });
+  const reminders = read.value || NONE;
+  return { ...read, reminders, held: !read.known && reminders.length > 0, loadError: read.error ? "Could not load reminders." : null };
 }
 
 function hasVisibleReminderContent({ pending, active, completed, showForm, error, loadError }) {
@@ -651,7 +664,6 @@ export default function CalendarRemindersStrip({
   role = null,
   currentUserId = null,
   staff = null,
-  refreshKey = 0,
   allowCreate = true,
   hideWhenEmpty = false,
   inlineIds,
@@ -659,52 +671,19 @@ export default function CalendarRemindersStrip({
   onMutate,
   onEdit,
   request,
+  read,
 }) {
   const effectiveAdmin = isAdmin || role === "admin";
   const effectiveUserId = currentUserId || staff?.id || null;
-  const [reminders, setReminders] = useState([]);
   const [teammates, setTeammates] = useState([]);
   const [showForm, setShowForm] = useState(false);
   const [showCompleted, setShowCompleted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const [error, setError] = useState(null);
-  const [loadError, setLoadError] = useState(null);
-  const reqSeqRef = useRef(0);
-  const activeDateRef = useRef(date);
-  activeDateRef.current = date;
-  const lastDateRef = useRef(null);
+  const { reminders, known, held, reread, loadError } = read;
 
-  const loadReminders = useCallback(async ({ targetDate = activeDateRef.current } = {}) => {
-    if (!request || !targetDate) return;
-    const seq = ++reqSeqRef.current;
-    try {
-      const data = await request(`/admin/schedule/reminders?date=${encodeURIComponent(targetDate)}`);
-      if (seq !== reqSeqRef.current || targetDate !== activeDateRef.current) return;
-      setReminders(Array.isArray(data?.reminders) ? data.reminders : []);
-      setLoadError(null);
-    } catch {
-      if (seq === reqSeqRef.current && targetDate === activeDateRef.current) {
-        setLoadError("Could not load reminders.");
-      }
-    }
-  }, [request]);
-
-  useEffect(() => {
-    const switchedDate = lastDateRef.current !== date;
-    lastDateRef.current = date;
-    if (switchedDate) {
-      setReminders([]);
-      setLoadError(null);
-    }
-    void loadReminders({ targetDate: date });
-  }, [loadReminders, date, refreshKey]);
-
-  const backgroundRefresh = useCallback(
-    () => loadReminders({ targetDate: activeDateRef.current }),
-    [loadReminders]
-  );
-  useVisiblePageRefresh(backgroundRefresh, { intervalMs: 60_000, enabled: Boolean(request && date) });
+  useVisiblePageRefresh(reread, { intervalMs: 60_000, enabled: Boolean(request && date) });
 
   const openForm = useCallback(async () => {
     setError(null);
@@ -729,7 +708,7 @@ export default function CalendarRemindersStrip({
         body: JSON.stringify(payload),
       });
       setShowForm(false);
-      await loadReminders({ targetDate: activeDateRef.current });
+      await reread();
       onMutate?.();
     } catch (err) {
       setError(err?.message || "Could not save reminder.");
@@ -747,7 +726,7 @@ export default function CalendarRemindersStrip({
         method: "POST",
         body: JSON.stringify({ decision }),
       });
-      await loadReminders({ targetDate: activeDateRef.current });
+      await reread();
       onMutate?.();
     } catch (err) {
       setError(err?.message || "Could not update reminder approval.");
@@ -760,7 +739,7 @@ export default function CalendarRemindersStrip({
     if (!request) return;
     setBusyId(id);
     setError(null);
-    try { await patchCalendarReminder(request, id, { status }); await loadReminders({ targetDate: activeDateRef.current }); onMutate?.(); }
+    try { await patchCalendarReminder(request, id, { status }); await reread(); onMutate?.(); }
     catch (err) { setError(err?.message || "Could not update reminder."); }
     finally { setBusyId(null); }
   };
@@ -771,8 +750,8 @@ export default function CalendarRemindersStrip({
   const { pending, active, completed } = useMemo(() => partitionReminders(reminders, effectiveUserId, effectiveAdmin), [reminders, effectiveUserId, effectiveAdmin]);
 
   useEffect(() => {
-    if (onRemindersChange) onRemindersChange({ reminders, active, busyId, onStatusChange: stableStatusChange });
-  }, [onRemindersChange, reminders, active, busyId, stableStatusChange]);
+    if (onRemindersChange) onRemindersChange({ reminders: known ? reminders : NONE, active: known ? active : NONE, busyId, onStatusChange: stableStatusChange });
+  }, [onRemindersChange, known, reminders, active, busyId, stableStatusChange]);
 
   const topActive = useMemo(() => filterOutInlinedReminders(active, inlineIds), [active, inlineIds]);
 
@@ -792,11 +771,11 @@ export default function CalendarRemindersStrip({
       )}
 
       {loadError && (
-        <div role="alert" className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[14px] text-warn-fg">
+        <div role="alert" className="mt-2 flex flex-wrap items-center justify-between gap-2 text-14 text-alert-fg">
           <span>{loadError}</span>
           <Button density="comfortable"
             type="button"
-            onClick={() => void loadReminders({ targetDate: activeDateRef.current })}
+            onClick={() => void reread()}
           >
             Retry
           </Button>
@@ -816,6 +795,8 @@ export default function CalendarRemindersStrip({
         />
       )}
 
+      {/* The rows alone: Retry stays usable over last reminders. */}
+      <HoldUntilFresh held={held} noted>
       <ReminderSectionList
         pending={pending}
         active={topActive}
@@ -829,6 +810,7 @@ export default function CalendarRemindersStrip({
         onStatusChange={handleStatusChange}
         onEdit={onEdit}
       />
+      </HoldUntilFresh>
     </section>
   );
 }

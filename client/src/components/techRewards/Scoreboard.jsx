@@ -1,256 +1,99 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useState } from 'react';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { Field } from '../ui/Field';
 import { Select } from '../ui/Select';
-import { Table, TBody, TD, TH, THead, TR } from '../ui/Table';
 import { UiSurface } from '../ui/UiSurface';
 import { adminFetch } from '../../lib/adminFetch';
 import { centsToDollars, dayLabel } from '../payroll/payrollFormat';
-import { FridayPayCard, LeanScoreboardTopCards } from './TechLeanScoreboardCards';
-import { GameCards, SendPerk } from './ScoreboardGame';
+import { OpenRow, RowCard } from '../protocols/SheetRows';
+import Earnings from '../../pages/admin/scoreboard/Earnings';
+import Overview from '../../pages/admin/scoreboard/Overview';
+import Reviews from '../../pages/admin/scoreboard/Reviews';
+import Sales from '../../pages/admin/scoreboard/Sales';
+import { CARD } from '../../pages/admin/scoreboard/words';
+import { SendPerk } from './ScoreboardGame';
 import SalesCheck from './SalesCheck';
 import LadderStart from './LadderStart';
-import YearStatement from './YearStatement';
+import TruckCare from './TruckCare';
 
 // Tech Scorecard v2 (PR 8 of 8, owner rulings 2026-11-27 / 2026-11-28 Waterfall flat-cap lock).
 // The owner's Scoreboard preview (admin only, not gated, with the "Waiting on you" panel). The technician's own is the
 // Scoreboard tab of Schedule (pages/admin/ScoreboardPage.jsx, behind GATE_TECH_REWARDS_SCOREBOARD).
-// Owner monthly rating removed. No customer data is shown.
-
-const TIER_LABELS = { gold: 'Gold', silver: 'Silver', none: 'Building' };
-const TIER_STROKE_CLASS = { gold: 'waves-ring-tier-gold', silver: 'waves-ring-tier-silver', none: 'waves-ring-tier-none' };
-const RING_RADIUS = 44;
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+// Both are made of the same views, so a technician and the owner see the same thing. Commission names the customer.
 
 const STAY_FALLBACKS = {
-  no_hire_date: { value: 'Hire date not on file', note: 'Add a hire date on file to track anniversary dates.' },
-  hire_date_invalid: { value: 'Hire date needs correction', note: 'Update the hire date on the staff profile.' },
-  hired_future: { value: 'Starts after hire date', note: 'Starts once employment begins.' },
-  all_complete: { value: 'All milestones earned', note: 'All anniversary milestones are settled.' },
-  retired: { value: 'Not active', note: 'Anniversary stay bonuses are not part of the current pay plan.' },
+  no_hire_date: 'Hire date not on file',
+  hire_date_invalid: 'Hire date needs correction',
+  hired_future: 'Starts after hire date',
+  all_complete: 'All milestones earned',
 };
+const SALE_STATUS = { paid: 'Paid', offset_settled: 'Offset settled', refunded: 'Refund offset' };
 
-function fmtScore(value) {
-  if (value == null) return '—';
-  return Number.isInteger(value) ? `${value}` : Number(value).toFixed(1);
+function stayRow(stayBonus) {
+  if (!stayBonus || stayBonus.reason === 'retired') return null;
+  if (stayBonus.reason) return { name: 'Stay bonus', note: STAY_FALLBACKS[stayBonus.reason] || STAY_FALLBACKS.all_complete };
+  return { name: `${stayBonus.years}-year stay bonus`, note: `${stayBonus.status === 'due' ? 'Due' : 'Upcoming'} ${dayLabel(stayBonus.dueDate)}`, cents: stayBonus.amountCents };
 }
 
-function tierBadgeTone(tier) {
-  if (tier === 'gold' || tier === 'silver') return 'strong';
-  return 'neutral';
+function soldRow(line) {
+  const half = line.basisType === 'milestone' && (line.milestoneLabel || 'Milestone');
+  return {
+    key: line.id, name: line.planLabel, cents: line.commissionCents,
+    note: [dayLabel(line.paymentOn), half, `${line.rateBps / 100}%${line.mixedRate ? ' and 5%' : ''} of ${centsToDollars(line.countedCents)}`, SALE_STATUS[line.status] || 'Open'].filter(Boolean).join(' · '),
+  };
 }
 
-function Stat({ label, value, note }) {
-  return <div className="grid gap-1 waves-surface-tile p-3">
-    <span className="text-ui-caption text-ink-secondary">{label}</span>
-    <span className="text-ui-title font-semibold text-ink-primary u-nums">{value}</span>
-    {note && <span className="text-ui-caption text-ink-secondary">{note}</span>}
-  </div>;
-}
+const Part = ({ title, children }) => <section aria-label={title}>
+  <h2 className="m-0 mb-3 text-20 font-semibold waves-heading">{title}</h2>
+  {children}
+</section>;
 
-function ScoreRing({ monthly }) {
-  const score = monthly.complete && monthly.score != null ? Math.max(0, Math.min(100, monthly.score)) : 0;
-  const dashOffset = RING_CIRCUMFERENCE * (1 - score / 100);
-  const strokeClass = TIER_STROKE_CLASS[monthly.tier] || TIER_STROKE_CLASS.none;
-  const ringLabel = monthly.complete
-    ? `Monthly score ${fmtScore(monthly.score)} out of 100, ${TIER_LABELS[monthly.tier] || 'Building'}`
-    : 'Monthly score not yet available';
+const MoneyRows = ({ title, rows }) => rows.length > 0 && <RowCard title={title} className={CARD}>
+  {rows.map(row => <OpenRow key={row.key || row.name} name={row.name} note={row.note} value={row.cents != null && centsToDollars(row.cents)} />)}
+</RowCard>;
 
-  return <div className="flex items-center gap-4">
-    <svg width="108" height="108" viewBox="0 0 108 108" role="img" aria-label={ringLabel} className="shrink-0 waves-ring-ink">
-      <circle cx="54" cy="54" r={RING_RADIUS} fill="none" className="waves-ring-track" strokeWidth="10" />
-      {monthly.complete && <circle
-        cx="54"
-        cy="54"
-        r={RING_RADIUS}
-        fill="none"
-        className={strokeClass}
-        strokeWidth="10"
-        strokeLinecap="round"
-        strokeDasharray={RING_CIRCUMFERENCE}
-        strokeDashoffset={dashOffset}
-        transform="rotate(-90 54 54)"
-      />}
-      <text x="54" y="52" textAnchor="middle" fill="currentColor" className="text-20 font-semibold">
-        {monthly.complete ? fmtScore(monthly.score) : '—'}
-      </text>
-      <text x="54" y="70" textAnchor="middle" fill="currentColor" className="text-14 text-ink-secondary">
-        {monthly.complete ? '/ 100' : 'No data'}
-      </text>
-    </svg>
-    <div className="grid gap-1">
-      <div className="flex flex-wrap items-center gap-2">
-        <Badge tone={tierBadgeTone(monthly.tier)}>{monthly.complete ? (TIER_LABELS[monthly.tier] || 'Building') : 'No score yet'}</Badge>
-        <span className="text-ui-caption text-ink-secondary">
-          {monthly.status === 'in_progress' ? 'Month in progress' : (monthly.status === 'pre_hire' ? 'Before hire date' : 'Month closed')}
-        </span>
-      </div>
-      {monthly.safetyCapped && <p className="m-0 text-ui-caption font-medium text-alert-fg">
-        Safety cap active: held at 79 (uncapped {fmtScore(monthly.uncappedScore)}).
-      </p>}
-      <p className="m-0 text-ui-caption text-ink-secondary">
-        Gold starts at 90. Silver starts at 80. Quality and commission are tracked separately.
-      </p>
+// What only the owner sees: what a plan was sold for, commission still on its way, and the rewards payroll recorded.
+function OwnerMoney({ board }) {
+  const { moneyThisMonth, busySeason, stayBonus, leanV3 } = board;
+  const ladder = leanV3?.salesLadder;
+  const rewards = [
+    moneyThisMonth.monthlyBonusPaid && { name: 'Monthly score bonus', cents: moneyThisMonth.monthlyBonusCents },
+    busySeason.paidCents != null && { name: 'Busy-season prize', cents: busySeason.paidCents },
+    stayRow(stayBonus),
+  ].filter(Boolean);
+  const coming = [
+    { name: 'Waiting for the first two visits', cents: ladder?.prepayAwaitingVisit2Cents || 0 },
+    { name: 'Refunds off future commission', cents: -(ladder?.pendingRefundOffsetCents || 0) },
+  ].filter(({ cents }) => cents !== 0);
+  const sold = (leanV3?.fridayPay?.ownSoldPlanLines || []).map(soldRow);
+  if (!sold.length && !coming.length && !rewards.length) return null;
+  return <Part title="Owner only">
+    <div className="lg:columns-2 lg:gap-6">
+      <MoneyRows title="Sold plans" rows={sold} />
+      <MoneyRows title="Commission to come" rows={coming} />
+      <MoneyRows title="Bonuses" rows={rewards} />
     </div>
-  </div>;
+  </Part>;
 }
 
-function reviewNoteText(reviews) {
-  const rateWords = reviews.stepThresholdCount && reviews.stepAmountCents
-    ? `${centsToDollars(reviews.baseRateCents)} each, ${centsToDollars(reviews.stepAmountCents)} each for all reviews at ${reviews.stepThresholdCount}+`
-    : `${centsToDollars(reviews.baseRateCents)} each`;
-  const capWords = reviews.monthlyCapCount ? ` (up to ${reviews.monthlyCapCount}/mo)` : '';
-  const stepFlag = reviews.stepReached ? ' · Step rate active!' : '';
-  return `${reviews.count} confirmed Google ${reviews.count === 1 ? 'review' : 'reviews'} · ${rateWords}${capWords}${stepFlag}.`;
-}
-
-function MoneySummaryCard({ scoreboard }) {
-  const { moneyThisMonth, reviews, commission } = scoreboard;
-  return <Card className="grid gap-4 p-4" aria-label="Recorded incentives">
-    <h3 className="m-0 text-ui-title font-semibold waves-heading">Recorded incentives · {scoreboard.monthLabel}</h3>
-    <div className="grid gap-4 sm:grid-cols-2">
-      {moneyThisMonth.monthlyBonusPaid && <Stat label="Monthly score bonus on paycheck" value={centsToDollars(moneyThisMonth.monthlyBonusCents)} />}
-      <Stat
-        label="Google review bonuses"
-        value={centsToDollars(moneyThisMonth.reviewBonusCents)}
-        note={reviewNoteText(reviews)}
-      />
-      <Stat
-        label={`Commission recorded, ${commission.year}`}
-        value={centsToDollars(commission.yearToDateCents)}
-        note={`${commission.recordedThrough ? `Through ${dayLabel(commission.recordedThrough.weekEnd)}.` : 'Through last pay run.'} ${centsToDollars(commission.paidCents)} paid, ${centsToDollars(commission.unpaidCents)} open.`}
-      />
-    </div>
-  </Card>;
-}
-
-function InstantReviewNotice({ reviews, monthLabel }) {
-  if (!reviews.latestReview) return null;
-  const latest = reviews.latestReview;
-  return <Card className="flex flex-wrap items-center justify-between gap-2 waves-tint-success p-3" role="status" aria-label="Latest review notice">
-    <div className="grid gap-0.5">
-      <span className="text-ui-body font-semibold">
-        Latest review landed on {dayLabel(latest.earnedDate)} — {latest.overCap ? 'monthly cap reached' : `+${centsToDollars(latest.amountCents)}`}
-      </span>
-      <span className="text-ui-caption">
-        {reviews.count} confirmed {reviews.count === 1 ? 'review' : 'reviews'} in {monthLabel}
-        {reviews.stepReached && reviews.stepAmountCents ? ` · All capped reviews upgraded to ${centsToDollars(reviews.stepAmountCents)} each.` : '.'}
-      </span>
-    </div>
-    <Badge tone="strong">{reviews.count} {reviews.count === 1 ? 'review' : 'reviews'}</Badge>
-  </Card>;
-}
-
-function partStatusBadge(part) {
-  if (part.status === 'owner_missing') {
-    return <Badge>{part.key === 'productUse' ? 'Full points for now' : 'Full points (waiting on office)'}</Badge>;
-  }
-  if (part.status === 'low_volume') return <Badge>Re-weighted (low volume)</Badge>;
-  return null;
-}
-
-function PartsCard({ parts }) {
-  const weighted = parts.filter(part => part.weight > 0);
-  if (weighted.length === 0) return <Card className="p-4">No quality measurements for this month.</Card>;
-  return <Card className="grid gap-3 p-4" aria-label="Monthly score parts">
-    <div className="flex flex-wrap items-baseline justify-between gap-2">
-      <h3 className="m-0 text-ui-title font-semibold waves-heading">Quality factors</h3>
-      <span className="text-ui-caption text-ink-secondary">Missing office data gets full credit. If there is too little work, the other factors carry more weight.</span>
-    </div>
-    <Table aria-label="Score parts">
-      <THead>
-        <TR><TH>Part</TH><TH>Details</TH><TH align="right">Weight</TH><TH align="right">Score</TH></TR>
-      </THead>
-      <TBody>
-        {weighted.map(part => <TR key={part.key}>
-          <TD>
-            <div className="grid gap-0.5">
-              <span className="font-medium">{part.label}</span>
-              <span className="text-ui-caption text-ink-secondary">{part.target}</span>
-            </div>
-          </TD>
-          <TD>
-            <div className="flex flex-wrap items-center gap-2">
-              {partStatusBadge(part)}
-              <span className="text-ui-caption text-ink-secondary">{part.detail}</span>
-            </div>
-          </TD>
-          <TD nums align="right">{part.weight}%</TD>
-          <TD nums align="right">{part.status === 'low_volume' ? 'Re-weighted' : `${fmtScore(part.score)}%`}</TD>
-        </TR>)}
-      </TBody>
-    </Table>
-  </Card>;
-}
-
-function chipStyle(chip) {
-  if (chip.tier === 'gold') return 'waves-tint-warn border';
-  if (chip.tier === 'silver') return 'waves-pill-selected';
-  if (chip.status === 'upcoming' || chip.status === 'pre_hire') return 'border border-dashed border-default text-ink-secondary';
-  return 'waves-surface-tile text-ink-primary';
-}
-
-function MonthChip({ chip }) {
-  return <div className={`grid gap-0.5 rounded-lg border px-2.5 py-1.5 text-center ${chipStyle(chip)}`}>
-    <span className="text-ui-caption font-medium">{chip.label}</span>
-    <span className="text-ui-caption">{chip.score != null ? `${fmtScore(chip.score)}` : (chip.status === 'upcoming' ? 'Soon' : '—')}</span>
-  </div>;
-}
-
-function QualityHistory({ streak }) {
-  return <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
-    {streak.chips.map(chip => <MonthChip key={chip.month} chip={chip} />)}
-  </div>;
-}
-
-function StayBonusCard({ stayBonus }) {
-  if (stayBonus?.reason === 'retired') return null;
-  const fallback = stayBonus?.reason ? (STAY_FALLBACKS[stayBonus.reason] || STAY_FALLBACKS.all_complete) : null;
-  return <Card className="grid gap-2 p-4" aria-label="Anniversary stay bonus">
-    <div className="flex flex-wrap items-baseline justify-between gap-2">
-      <h3 className="m-0 text-ui-title font-semibold waves-heading">Anniversary stay bonus</h3>
-    </div>
-    {fallback
-      ? <Stat label="Next milestone" value={fallback.value} note={fallback.note} />
-      : <Stat
-        label={`${stayBonus.years}-year stay bonus (${stayBonus.status === 'due' ? 'Due for payroll' : 'Upcoming'})`}
-        value={`${centsToDollars(stayBonus.amountCents)} on ${dayLabel(stayBonus.dueDate)}`}
-        note="Flat anniversary bonus paid through payroll when employed on payday."
-      />}
-  </Card>;
-}
-
+// The technician's own four views (pages/admin/scoreboard), one under another, then what only the owner sees.
 export function ScoreboardView({ scoreboard, onMonthChange }) {
-  return <UiSurface density="comfortable" className="grid gap-4" aria-label={`Scoreboard for ${scoreboard.technician.name}`}>
-    <LeanScoreboardTopCards scoreboard={scoreboard} />
-    <GameCards game={scoreboard.game} ladder={scoreboard.leanV3?.salesLadder} />
-    <Card className="grid gap-4 p-4" aria-label="Monthly score summary">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 className="m-0 text-ui-title font-semibold waves-heading">{scoreboard.monthLabel} score</h3>
-          <p className="m-0 text-ui-caption text-ink-secondary">As of {dayLabel(scoreboard.asOf)}. Updates daily from measured work.</p>
-        </div>
-        {onMonthChange && scoreboard.availableMonths?.length > 0 && (
-          <Field label="Month">
-            <Select data-swipe-free value={scoreboard.month} onChange={e => onMonthChange(e.target.value)} aria-label="Scoreboard month">
-              {scoreboard.availableMonths.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
-            </Select>
-          </Field>
-        )}
-      </div>
-      <ScoreRing monthly={scoreboard.monthly} />
-    </Card>
-
-    <InstantReviewNotice reviews={scoreboard.reviews} monthLabel={scoreboard.monthLabel} />
-    <MoneySummaryCard scoreboard={scoreboard} />
-    <FridayPayCard fridayPay={scoreboard.leanV3?.fridayPay} />
-    <PartsCard parts={scoreboard.monthly.parts || []} />
-    <QualityHistory streak={scoreboard.streak} />
-    <StayBonusCard stayBonus={scoreboard.stayBonus} />
-    {scoreboard.busySeason.paidCents != null && <Stat label="Busy-season prize on paycheck" value={centsToDollars(scoreboard.busySeason.paidCents)} />}
-  </UiSurface>;
+  const statement = `/admin/tech-rewards-scoreboard/${encodeURIComponent(scoreboard.technician.id)}/year-statement`;
+  return <div className="grid gap-4" role="region" aria-label={`Scoreboard for ${scoreboard.technician.name}`}>
+    {scoreboard.availableMonths?.length > 1 && <Field label="Month">
+      <Select data-swipe-free value={scoreboard.month} onChange={event => onMonthChange(event.target.value)}>
+        {scoreboard.availableMonths.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+      </Select>
+    </Field>}
+    <Part title="Overview"><Overview board={scoreboard} /></Part>
+    <Part title="Earnings"><Earnings board={scoreboard} statementPath={statement} /></Part>
+    <Part title="Sales"><Sales board={scoreboard} /></Part>
+    <Part title="Reviews"><Reviews board={scoreboard} /></Part>
+    <OwnerMoney board={scoreboard} />
+  </div>;
 }
 
 async function call(path, options) {
@@ -264,17 +107,16 @@ function WaitingOnYouPanel({ waiting, busyId, onResolveTruckCheck, onSavePrizeCh
   if (!waiting) return null;
   const { truckPhotoChecks = [], topPrizeChoices = [], missingHireDates = [], totalCount = 0 } = waiting;
 
+  if (totalCount === 0) return null;
   return <Card className="grid gap-3 p-4" aria-label="Waiting on you">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="m-0 text-ui-title font-semibold waves-heading">Waiting on you</h3>
-      <Badge tone={totalCount > 0 ? 'strong' : 'neutral'}>{totalCount} open</Badge>
+      <Badge tone="strong">{totalCount} open</Badge>
     </div>
-
-    {totalCount === 0 && <p className="m-0 text-ui-caption text-ink-secondary">Nothing waiting on you right now.</p>}
 
     {truckPhotoChecks.length > 0 && <div className="grid gap-2">
       <h4 className="m-0 text-ui-body font-medium">Flagged truck photo checks</h4>
-      {truckPhotoChecks.map(item => <div key={item.id} className="grid gap-2 rounded-lg border waves-tint-warn p-3">
+      {truckPhotoChecks.map(item => <div key={item.id} className="grid gap-2 rounded-lg border border-zinc-200 p-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <span className="font-medium">{item.technicianName || 'Technician'} · {item.vehicleLabel || 'Truck'}</span>
           <span className="text-ui-caption text-ink-secondary">Payday {dayLabel(item.paydayDate)}</span>
@@ -333,7 +175,7 @@ function WaitingOnYouPanel({ waiting, busyId, onResolveTruckCheck, onSavePrizeCh
   </Card>;
 }
 
-// The ladder's start decides which one-time sales need a check, so saving it reloads the Sales card.
+// The ladder's start decides the rate a check locks, so saving it reloads the Sales card.
 export function SalesCards({ onSaved }) {
   const [starts, setStarts] = useState(0);
   return <><SalesCheck onSaved={onSaved} refresh={starts} /><LadderStart onSaved={() => { setStarts(n => n + 1); onSaved?.(); }} /></>;
@@ -408,7 +250,7 @@ export function ScoreboardPreview() {
       onSavePrizeChoice={handleSavePrizeChoice}
     />
     <SalesCards onSaved={() => setReloadTick(t => t + 1)} />
-    <Card className="grid gap-4 p-4" aria-label="Rewards">
+    <section className="grid gap-4" aria-label="Rewards">
       <Field label="Technician">
         <Select data-swipe-free value={technicianId} onChange={event => { setTechnicianId(event.target.value); setSelectedMonth(''); }} disabled={!technicians}>
           <option value="">Choose a technician</option>
@@ -419,11 +261,8 @@ export function ScoreboardPreview() {
       {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
       {technicianId && !board && !error && <p role="status" className="m-0">Loading…</p>}
       {board?.game && <SendPerk key={`perks:${technicianId}`} technician={board.technician} perks={board.game.perks} onSent={() => { setNotice('Perk sent.'); setReloadTick(t => t + 1); }} />}
-      {board && <ScoreboardView
-        scoreboard={board}
-        onMonthChange={setSelectedMonth}
-      />}
-      {technicianId && <YearStatement key={technicianId} path={`/admin/tech-rewards-scoreboard/${encodeURIComponent(technicianId)}/year-statement`} />}
-    </Card>
+      {board && <TruckCare key={`truck:${technicianId}:${board.month}`} board={board} onSaved={() => setReloadTick(t => t + 1)} />}
+      {board && <ScoreboardView key={`${board.technician.id}:${board.month}`} scoreboard={board} onMonthChange={setSelectedMonth} />}
+    </section>
   </UiSurface>;
 }

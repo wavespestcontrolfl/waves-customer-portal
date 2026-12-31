@@ -7,6 +7,7 @@
 // window and its red edge, the status look, the wording) is TimeGridDay's own:
 // imported, not copied.
 import VisitDetailsButton from './VisitDetailsButton';
+import NoCardMark from '../admin/NoCardMark';
 import { useCallback, useMemo, useState } from 'react';
 import { cn } from '../ui';
 import {
@@ -44,13 +45,13 @@ export function DayLayoutToggle({ layout, onChange }) {
       aria-pressed={layout === id}
       onClick={() => onChange(id)}
       className={cn(
-        'px-3 h-8 text-14 font-medium u-focus-ring',
-        layout === id ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-700 hover:bg-zinc-50',
+        'inline-flex min-h-11 items-center justify-center rounded-sm border-hairline border-solid px-4 text-14 font-medium u-focus-ring',
+        layout === id ? 'waves-pill-selected' : 'waves-seg-btn',
       )}
     >{label}</button>
   );
   return (
-    <div role="group" aria-label="Day layout" className="inline-flex overflow-hidden rounded-sm border border-zinc-300">
+    <div role="group" aria-label="Day layout" className="inline-flex gap-1.5">
       {option('grid', 'Grid')}
       {option('route', 'Route')}
     </div>
@@ -206,6 +207,7 @@ function StopLine({ service, onEdit, onViewCustomer, owesCompletion }) {
       >
         <StopTime plan={plan} bookedStart={bookedStart} />
         <span className="font-medium truncate min-w-0 flex-1 basis-40">{name}</span>
+        <NoCardMark service={service} size={18} />
         <span className="opacity-80 truncate min-w-0 basis-32 shrink">{serviceDisplayName(service)}</span>
         {plan && <span className="u-nums shrink-0 opacity-80" data-testid="stop-minutes">{plan.minutes} min</span>}
         {drive && <span className="u-nums shrink-0 opacity-70">{drive}</span>}

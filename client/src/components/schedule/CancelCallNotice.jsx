@@ -3,10 +3,7 @@
 // A warning only: nothing here stops the save.
 // 2026-10-30: a caller canceled at 7:08 AM while nothing was booked, and the
 // office booked her at 11:22 from this form, which showed nothing about it.
-// Same palette as CallBookingConflictNotice.
 import { useCanAccessCalls } from '../../hooks/useStaffCallAccess';
-
-const D = { border: '#E4E4E7', text: '#18181B', muted: '#71717A' };
 
 function whenLabel(iso) {
   const at = new Date(iso);
@@ -21,13 +18,13 @@ export default function CancelCallNotice({ call }) {
   if (!call) return null;
   return (
     <section role="note" aria-label="Customer canceled on a call" data-testid="cancel-call-notice"
-      style={{ marginTop: 10, padding: 12, border: `1px solid ${D.border}`, borderRadius: 8, fontSize: 14, lineHeight: 1.5, color: D.text }}>
-      <div style={{ fontWeight: 500 }}>Canceled on a call · {whenLabel(call.at)}</div>
+      style={{ marginTop: 10, padding: 12, border: '1px solid var(--border-default)', borderRadius: 14, background: 'var(--surface-primary)', fontSize: 14, lineHeight: 1.5, color: 'var(--text-primary)' }}>
+      <div style={{ fontWeight: 600, color: 'var(--waves-ring-alert, var(--status-red, #b91c1c))' }}>Canceled on a call · {whenLabel(call.at)}</div>
       {call.summary && <div style={{ marginTop: 4 }}>{call.summary}</div>}
-      <div style={{ marginTop: 4, color: D.muted }}>You can still book. Check with the customer first.</div>
+      <div style={{ marginTop: 4, color: 'var(--text-secondary)' }}>You can still book. Check with the customer first.</div>
       {canOpenCall && call.callId && (
         <a href={`/admin/communications#tab=calls&call=${encodeURIComponent(call.callId)}`} target="_blank" rel="noopener noreferrer"
-          style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, color: D.text, textDecoration: 'underline' }}>Open the call</a>
+          style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, color: 'var(--waves-ocean)', textDecoration: 'underline' }}>Open the call</a>
       )}
     </section>
   );

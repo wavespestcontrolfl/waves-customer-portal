@@ -16,7 +16,7 @@ async function openPhotos(files) {
   const photos = [];
   for (const [i, file] of files.entries()) {
     const part = await fileToImagePart(file).catch(() => null);
-    if (part) photos.push({ id: `${Date.now()}-${i}`, ...part });
+    if (part) photos.push({ id: `${Date.now()}-${i}`, file, ...part });
   }
   return photos;
 }
@@ -28,8 +28,8 @@ async function readPhotos(photos) {
   return answer;
 }
 
-// The photos and the answer for them: another photo drops it. Closing the pop-up drops one still on its way.
-function useDiagnosis() {
+// The photos and the answer `read` has for them: another photo drops it. Closing the pop-up drops one still on its way.
+export function useDiagnosis(read) {
   const [photos, setPhotos] = useState([]);
   const [state, setState] = useState({}); // { busy, error, answer }
   const turn = useRef(0);
@@ -47,29 +47,35 @@ function useDiagnosis() {
     const error = (added.length < chosen.length && "Could not open every photo.") || (chosen.length < files.length && `Only ${MAX} photos at a time.`);
     finish({ error }, [...photos, ...added]);
   };
-  const diagnose = async () => {
+  // `from`: photos to put here and read, in place of the ones that are.
+  const diagnose = async (ask, from = photos) => {
     const finish = start("read");
-    await readPhotos(photos).then((answer) => finish({ answer }), (err) => finish({ error: err.message }));
+    setPhotos(from);
+    await read(from, ask).then((answer) => finish({ answer }, from), (err) => finish({ error: err.message, answer: ask?.label && state.answer }, from)); // a label check that failed keeps the label
   };
   const remove = (id) => start()({}, photos.filter((photo) => photo.id !== id));
   return { photos, ...state, add, remove, diagnose };
 }
 
 // Each comes off with the × in its corner (owner 2026-12-24).
-function Photos({ photos, onRemove }) {
+export function PhotoTile({ photo: { id, previewUrl }, number, onRemove }) {
+  return (
+    <div className="relative">
+      <img src={previewUrl} alt={`Photo ${number}`} className="block aspect-square w-full rounded-[14px] object-cover" />
+      {onRemove && (
+        <button type="button" aria-label={`Remove photo ${number}`} onClick={() => onRemove(id)}
+          className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center border-0 bg-transparent p-0 text-zinc-900 u-focus-ring">
+          <span aria-hidden="true" className="flex h-7 w-7 items-center justify-center rounded-full bg-white"><X size={18} /></span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function Photos({ photos, onRemove }) {
   return (
     <ul aria-label="Photos" className="m-0 grid list-none grid-cols-3 gap-3 p-0">
-      {photos.map(({ id, previewUrl }, i) => (
-        <li key={id} className="relative">
-          <img src={previewUrl} alt={`Photo ${i + 1}`} className="block aspect-square w-full rounded-[14px] object-cover" />
-          {onRemove && (
-            <button type="button" aria-label={`Remove photo ${i + 1}`} onClick={() => onRemove(id)}
-              className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center border-0 bg-transparent p-0 text-zinc-900 u-focus-ring">
-              <span aria-hidden="true" className="flex h-7 w-7 items-center justify-center rounded-full bg-white"><X size={18} /></span>
-            </button>
-          )}
-        </li>
-      ))}
+      {photos.map((photo, i) => <li key={photo.id}><PhotoTile photo={photo} number={i + 1} onRemove={onRemove} /></li>)}
     </ul>
   );
 }
@@ -94,9 +100,9 @@ function Findings({ findings }) {
 
 const findingsOf = (answer) => answer?.reportContract.diagnosis?.findings || [];
 
-/** `use(names)`: on a visit, what that visit has for the findings; the report for a prospect is then left out. */
+/** `use()`: on a visit, the way to its other products; the report for a prospect is then left out. */
 export default function DiagnoseSheet({ use, layer, onClose }) {
-  const { photos, busy, error, answer, add, remove, diagnose } = useDiagnosis();
+  const { photos, busy, error, answer, add, remove, diagnose } = useDiagnosis(readPhotos);
   const input = useRef(null);
   const found = findingsOf(answer);
   const waiting = photos.length > 0 && !answer; // photos nobody has read yet
@@ -111,9 +117,9 @@ export default function DiagnoseSheet({ use, layer, onClose }) {
       <input ref={input} type="file" accept="image/*" multiple aria-label="Photos to diagnose" hidden onChange={onFiles} />
       {photos.length < MAX && <Button className="w-full" loading={busy === "add"} disabled={Boolean(busy)} onClick={() => input.current.click()}>Add photo</Button>}
       {photos.length > 0 && <Photos photos={photos} onRemove={!busy && remove} />}
-      {waiting && <Button className="w-full" loading={busy === "read"} disabled={Boolean(busy)} onClick={diagnose}>{busy === "read" ? "Reading" : "Diagnose"}</Button>}
+      {waiting && <Button className="w-full" loading={busy === "read"} disabled={Boolean(busy)} onClick={() => diagnose()}>{busy === "read" ? "Reading" : "Diagnose"}</Button>}
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      <div aria-live="polite" className="space-y-5 empty:hidden">{answer && <Findings findings={found} />}{found.length > 0 && use?.(found.map(({ name }) => name))}</div>
+      <div aria-live="polite" className="space-y-5 empty:hidden">{answer && <Findings findings={found} />}{found.length > 0 && use?.()}</div>
       {answer && !use && <DiagnosisReport answer={answer} photos={photos} />}
     </InfoSheet>
   );

@@ -4,6 +4,7 @@ import {
   overridableLines,
   raisableLines,
   resolveDraftRaise,
+  raisesForSelected,
 } from "./linePriceOverrides";
 
 describe("overridableLines", () => {
@@ -148,5 +149,11 @@ describe("buildLinePriceOverridesPayload", () => {
         { raiseMode: true, lines },
       ).error,
     ).toMatch(/Enter an internal reason/);
+  });
+
+  it("leaves out a raise whose service was cleared, and keeps every other one", () => {
+    const entries = { lawn_care: { raiseAmount: 6 }, pest_control: { raiseAmount: 5 }, one_time_pest: { price: "250" } };
+    expect(raisesForSelected(entries, { svcPest: true, svcLawn: false })).toEqual({ pest_control: { raiseAmount: 5 }, one_time_pest: { price: "250" } });
+    expect(raisesForSelected(undefined, {})).toEqual({});
   });
 });

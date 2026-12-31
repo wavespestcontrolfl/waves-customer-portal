@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import React, { useEffect, useRef, useState } from 'react';
-import { Button, Card, Checkbox, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Input, Select } from '../ui';
+import { FieldSwitchRow } from './FieldSwitch';
+import { Button, Card, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Input, Select } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import { knownLawnArea } from '../../lib/lawn-completion';
 
@@ -199,8 +200,8 @@ export default function PropertyServiceAreas({ serviceId, serviceLine, customerI
                 {Object.entries(SOURCES).map(([value,label]) => <option value={value} key={value}>{label}</option>)}
               </Select></label>
             </div>
-            <label className="flex items-center gap-3 min-h-11 mt-1"><Checkbox
-              checked={draft[key]?.reviewed || false} disabled={busy} onChange={event => setDraft(prev => ({ ...prev, [key]: { ...prev[key], reviewed: event.target.checked } }))} />Reviewed for this property</label>
+            <FieldSwitchRow label="Reviewed for this property"
+              checked={draft[key]?.reviewed} disabled={busy} onChange={reviewed => setDraft(prev => ({ ...prev, [key]: { ...prev[key], reviewed } }))} />
           </div>)}
           {error && <p role="alert" className="text-alert-fg mt-3">{error}</p>}
           {stale && <Button className={`mt-3 w-full sm:w-auto ${controlClass}`} disabled={busy} onClick={reloadSavedAreas}>Load latest saved areas</Button>}

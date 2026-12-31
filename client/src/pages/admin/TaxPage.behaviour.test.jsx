@@ -73,12 +73,12 @@ it('opens the tab named in the address and keeps the address in step as tabs are
   expect(window.location.search).toBe('?tab=pnl');
 
   fireEvent.click(nav('Taxes section').getByRole('button', { name: 'Exports' }));
-  expect(await screen.findByRole('button', { name: 'Download ZIP' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Download' })).toBeInTheDocument();
   expect(window.location.search).toBe('?tab=exports');
 
   // the Overview is the plain address, with no tab on it
   fireEvent.click(nav('Taxes section').getByRole('button', { name: 'Overview' }));
-  expect(await screen.findByText('Upcoming deadlines')).toBeInTheDocument();
+  expect(await screen.findByText('Deadlines')).toBeInTheDocument();
   expect(window.location.search).toBe('');
 });
 
@@ -93,21 +93,21 @@ it('picking a time for the charts keeps the page on its tab', async () => {
 
 it('a reload on any tab comes back to that tab, and a tab name the page does not have opens the Overview', async () => {
   const first = open('/admin/tax?tab=exports');
-  expect(await screen.findByRole('button', { name: 'Download ZIP' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Download' })).toBeInTheDocument();
   first.unmount();
 
   open('/admin/tax?tab=constructor');
-  expect(await screen.findByText('Upcoming deadlines')).toBeInTheDocument();
+  expect(await screen.findByText('Deadlines')).toBeInTheDocument();
 });
 
 it('Exports opens from its own tab, with no second button on the Overview', async () => {
   open('/admin/tax');
   fireEvent.click(await screen.findByRole('button', { name: 'Exports' }));
   expect(window.location.search).toBe('?tab=exports');
-  expect(await screen.findByRole('button', { name: 'Download ZIP' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Download' })).toBeInTheDocument();
 
   fireEvent.click(nav('Taxes section').getByRole('button', { name: 'Overview' }));
-  expect(await screen.findByText('Upcoming deadlines')).toBeInTheDocument();
+  expect(await screen.findByText('Deadlines')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Export tax package' })).not.toBeInTheDocument();
 });
 
@@ -157,10 +157,10 @@ it('keeps its own income statement when the Ledger is off or cannot be asked', a
 it('asks before it saves the vehicle method, and sends nothing on Cancel', async () => {
   open('/admin/tax?tab=pnl');
   const puts = () => calls.filter(({ method }) => method === 'PUT').map(({ path }) => path);
-  const pick = async () => fireEvent.change(await screen.findByLabelText(/^Intended vehicle method/), { target: { value: 'standard_mileage' } });
+  const pick = async () => fireEvent.change(await screen.findByLabelText('Vehicle method'), { target: { value: 'standard_mileage' } });
   await pick();
   fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
-  await waitFor(() => expect(screen.getByLabelText(/^Intended vehicle method/)).toBeEnabled());
+  await waitFor(() => expect(screen.getByLabelText('Vehicle method')).toBeEnabled());
   expect(puts()).toEqual([]);
   await pick();
   fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save method' }));
@@ -169,7 +169,7 @@ it('asks before it saves the vehicle method, and sends nothing on Cancel', async
 
 it('Add equipment with no purchase date says what is missing beside Save and sends nothing; with all three it saves', async () => {
   render(<EquipmentTab />);
-  fireEvent.click(await screen.findByRole('button', { name: '+ Add equipment' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Add equipment' }));
   fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'Sample spreader' } });
   fireEvent.change(screen.getByLabelText('Cost *'), { target: { value: '450' } });
   const save = screen.getByRole('button', { name: 'Save' });
@@ -177,7 +177,7 @@ it('Add equipment with no purchase date says what is missing beside Save and sen
   fireEvent.change(screen.getByLabelText('Purchase date *'), { target: { value: '' } });
   fireEvent.click(save);
   expect(await screen.findByText('Enter a name, a purchase date and a purchase cost.')).toBeInTheDocument();
-  expect(messageBefore(save)).toHaveTextContent('Enter a name, a purchase date and a purchase cost.');
+  expect(messageBefore(save.parentElement)).toHaveTextContent('Enter a name, a purchase date and a purchase cost.');
   expect(posts()).toHaveLength(0);
 
   fireEvent.change(screen.getByLabelText('Purchase date *'), { target: { value: '2026-11-02' } });
@@ -188,7 +188,7 @@ it('Add equipment with no purchase date says what is missing beside Save and sen
 
 it('Save on an expense with no amount says what is missing beside Save and sends nothing', async () => {
   render(<MemoryRouter><ExpensesTab /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole('button', { name: '+ Add expense' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Add expense' }));
   fireEvent.change(screen.getByLabelText('Description *'), { target: { value: 'Sample hose reel' } });
   expect(screen.getByLabelText('Date *')).toHaveValue(etDateString());
   const save = screen.getByRole('button', { name: 'Save' });
@@ -200,7 +200,7 @@ it('Save on an expense with no amount says what is missing beside Save and sends
 
 it('+ Add on a trip with no miles, or with miles below zero, says what is missing and sends nothing', async () => {
   render(<MileageTab />);
-  await screen.findByText(/No mileage entries yet/);
+  await screen.findByRole('button', { name: '+ Add' });
   fireEvent.click(screen.getByRole('button', { name: '+ Add' }));
   expect(await screen.findByText('Enter the trip date and the miles, more than 0.')).toBeInTheDocument();
 
@@ -215,7 +215,7 @@ const estimateAsks = () => calls.filter(({ path }) => path.startsWith('/admin/ta
 it('an old Revenue link opens Filings, where the quarterly estimate now sits', async () => {
   open('/admin/tax?tab=revenue');
   expect(await screen.findByText('FL DR-15 Q1')).toBeInTheDocument();
-  expect(await screen.findByText('Quarterly estimated tax payment: Q4')).toBeInTheDocument();
+  expect(await screen.findByText(/^Q4 estimated tax: /)).toBeInTheDocument();
   expect(estimateAsks()[0].path).toMatch(/\?quarter=Q[1-4]&year=\d{4}$/);
   expect(screen.queryByRole('button', { name: 'Revenue' })).not.toBeInTheDocument();
 });
@@ -243,6 +243,9 @@ it('an old A/R link and the Customer invoices tile both open Recovery > Unpaid',
 
   open('/admin/tax');
   const tile = await screen.findByRole('button', { name: /Customer invoices/ });
+  // First of the boxes that swipe, so unpaid money in red is never off the screen.
+  expect(tile.previousElementSibling).toBeNull();
+  expect(tile.parentElement.childElementCount).toBeGreaterThan(1);
   await waitFor(() => expect(tile).toHaveTextContent('$840.00'));
   expect(tile).toHaveTextContent('6 unpaid');
   fireEvent.click(tile);

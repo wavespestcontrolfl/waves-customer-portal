@@ -11,7 +11,7 @@ import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { isStationProduct, splitBothBodies, STATION_VISIT_TYPES, stationObservations } from '../../lib/finish-with-pest';
 import { isReserviceVisit } from '../../lib/pest-fast-complete';
 import { wrapUpBilling } from '../../lib/fast-complete-wrap-up';
-import { finishedVisitNeeds } from '../../lib/finished-visit-needs';
+import { collectibleBill, finishedVisitNeeds } from '../../lib/finished-visit-needs';
 import { rodentBaitNoPesticideExtra } from '../../lib/typed-findings-rules';
 import { ActionFeedback, Button } from '../ui';
 import { CollectPayment, SentSummary } from './FastCompleteReport';
@@ -344,7 +344,7 @@ function BaitVisitProblem({ name, submission }) {
     <>
       <ActionFeedback error className="tech-visit-feedback">{`${name} is not finished. ${prompt?.message || error || storageWarning}`}</ActionFeedback>
       {action
-        ? <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={() => action[1]()}>{action[0]}</Button>
+        ? <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" onClick={() => action[1]()}>{action[0]}</Button>
         : <p className="tech-visit-muted">Open it from the schedule to finish it.</p>}
     </>
   );
@@ -352,7 +352,7 @@ function BaitVisitProblem({ name, submission }) {
 
 /** The finished screen waits for the bait station visits: one still sending, not finished, or with something left to do. */
 export const baitVisitsWait = (baits) => (baits || []).some(({ visit, submission, sent }) => sent
-  && (!submission.done || !!finishedVisitNeeds(submission.done.response, { visitId: visit.id })));
+  && (!submission.done || !!finishedVisitNeeds(submission.done.response, { visitId: visit.id, collects: !collectibleBill(submission.done.response)?.linkWent })));
 
 function BaitVisitResult({ bait: { visit, submission, sent }, onPaymentOpen }) {
   const name = nameOf(visit);
@@ -361,7 +361,7 @@ function BaitVisitResult({ bait: { visit, submission, sent }, onPaymentOpen }) {
     return (
       <>
         <SentSummary result={submission.done.response} />
-        <CollectPayment result={submission.done.response} service={visit} onPaymentOpen={onPaymentOpen} />
+        <CollectPayment result={submission.done.response} service={visit} onPaymentOpen={onPaymentOpen} opens={false} />
       </>
     );
   }

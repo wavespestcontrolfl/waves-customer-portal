@@ -6,12 +6,15 @@
  * Left out: a line automatic ordering owns. Store, packs and cost are the weekly buy list's own, so the cart and the
  * alert never disagree. A line with no price is still listed, unpriced.
  */
+const { randomUUID } = require('crypto');
 const db = require('../../models/db');
 const { convertInventoryQuantity, normalizeInventoryUnit } = require('../inventory-units');
 const { orderAmountText, unitLabel } = require('../inventory-order-sizes');
 const { orderStateFor } = require('../inventory-restock-queue');
 const { buildWeeklyBuyList, lowItem, readPlanProducts } = require('./weekly-buy-list');
 const { buildLowStock } = require('./low-stock-list');
+const { addSaleWaits, waitText } = require('./sale-days');
+const { readUsualOrder } = require('./usual-order');
 const { DISPATCHABLE_SOURCES } = require('./order-dispatch');
 const { LOOKAHEAD_DAYS, stockChangeMark } = require('./stock-outlook');
 const { heldSnapshot } = require('./held-snapshot');
@@ -70,6 +73,11 @@ async function readCartLines(query, { now = new Date(), viewer = OFFICE } = {}) 
     .orderBy('prr.created_at')
     .select('prr.id', 'prr.product_id', 'prr.requested_quantity', 'prr.unit', 'pc.inventory_unit', 'pc.container_size',
       db.raw("coalesce(nullif(pc.display_name, ''), pc.name) as name"));
+  return linesFor(rows, { now, viewer });
+}
+
+/** The lines for `rows` ({ id, product_id, requested_quantity, unit, name }), one that is not saved yet too (quick-order.js). */
+async function linesFor(rows, { now = new Date(), viewer = OFFICE } = {}) {
   const ids = [...new Set(rows.map((row) => String(row.product_id)))];
   if (!ids.length) return [];
   const [products, orders] = await Promise.all([readPlanProducts({ ids, now }), orderStateFor(ids, viewer)]);
@@ -83,6 +91,7 @@ async function readCartLines(query, { now = new Date(), viewer = OFFICE } = {}) 
 /** The office's own open lines (`query`: product_restock_requests as prr). */
 const officeOpen = (query) => query
   .where('prr.status', 'open')
+  .whereRaw("prr.metadata->'quick' IS NULL") // on its way already (quick-order.js)
   // A technician's cart is theirs until they ask, and then it waits under its own Approve.
   .where((q) => q.whereNull('prr.source').orWhereNotIn('prr.source', [...DISPATCHABLE_SOURCES, 'tech_cart']))
   .whereNotExists(db('vendor_orders as vo').whereRaw('vo.restock_request_id = prr.id').select(db.raw('1')));
@@ -97,28 +106,66 @@ const amount = (n, unit) => `${Number(Number(n).toFixed(2))} ${unitLabel(unit)}`
 const visitGap = (item) => (item.reasons?.includes('low_stock') ? Math.max(0, item.needQty - item.onHand - (item.onOrder || 0)) : item.shortQty);
 // Booked visits take more than there is and what is on its way. Anything else is only running low.
 const forVisits = (item) => item.visitShort > 0;
-const noteOf = (item) => {
-  const left = item.onHand > 0 ? `${amount(item.onHand, item.unit)} left` : 'Out of stock';
+const stockNote = (item) => {
+  const where = item.truck ? ` on ${item.truck}'s truck` : '';
+  const left = item.onHand > 0 ? `${amount(item.onHand, item.unit)} left${where}` : item.truck ? `None${where}` : 'Out of stock';
   // The visits have taken all there is and is coming, so what they need is that and the gap: a list with enough is not in `needQty`.
-  return forVisits(item) ? `${left}, booked visits need ${amount(item.onHand + (item.onOrder || 0) + item.visitShort, item.unit)}` : left;
+  // With two trucks a list's `needQty` is all of its visits' need, and what no truck was named for may cover part of it.
+  const need = item.perTruck ? item.needQty : item.onHand + (item.onOrder || 0) + item.visitShort;
+  return forVisits(item) ? `${left}, booked visits need ${amount(need, item.unit)}` : left;
 };
+
+const moveNote = ({ move, unit, shortQty }) => move && (move.untilOrder || move.quantity < shortQty ? `${move.from} has ${amount(move.spare, unit)} to spare` : `or move ${amount(move.quantity, unit)} from ${move.from}`);
+const noteOf = (item) => [stockNote(item), moveNote(item), waitText(item.waitFor)].filter(Boolean).join(', ');
+
+// Two lists short of one product. With two trucks the row is then about all there is and all that is needed, a list with enough too.
+const bothLists = (had, item) => (had.perTruck
+  ? { truck: null, onHand: had.companyOnHand, needQty: had.companyNeed, move: had.move || item.move }
+  : { needQty: had.needQty + item.needQty });
 
 // The week's lists are per technician; the cart buys once, so what each list buys of a product adds up.
 function suggestedItems(groups) {
   const merged = new Map();
-  for (const item of groups.flatMap((group) => group.items).filter((i) => i.packs !== 0 && i.buyQty > 0).map((i) => ({ ...i, visitShort: visitGap(i) }))) {
+  for (const item of groups.flatMap((group) => group.items).filter((i) => i.packs !== 0 && i.buyQty > 0).map((i) => ({ ...i, perTruck: i.truck !== undefined, visitShort: visitGap(i) }))) {
     const had = merged.get(String(item.productId));
-    merged.set(String(item.productId), had ? { ...had, shortQty: had.shortQty + item.shortQty, buyQty: had.buyQty + item.buyQty, needQty: had.needQty + item.needQty, visitShort: had.visitShort + item.visitShort } : item);
+    merged.set(String(item.productId), had ? { ...had, ...bothLists(had, item), shortQty: had.shortQty + item.shortQty, buyQty: had.buyQty + item.buyQty, visitShort: had.visitShort + item.visitShort } : item);
   }
   return [...merged.values()];
 }
 
-async function readSuggestedItems(now) {
-  const list = await buildWeeklyBuyList({ now });
-  const { lowStock } = await buildLowStock({ now, list });
-  const items = suggestedItems([...list.technicians, list.unassigned, lowStock]);
+async function withServices(items) {
   const services = await servicesForProducts(items.map((item) => item.productId));
   return items.map((item) => ({ ...item, services: services.get(String(item.productId)) || null }));
+}
+
+async function readSuggestedItems(now) {
+  const list = await buildWeeklyBuyList({ now });
+  const { lowStock, needs, candidates } = await buildLowStock({ now, list });
+  return { items: await withServices(suggestedItems([...list.technicians, list.unassigned, lowStock])), needs, candidates, mark: randomUUID() };
+}
+
+// What takes much longer and the list does not wait for: which products can wait for a sale, and the week's usual SiteOne order.
+async function readExtras({ needs, candidates, mark }, now) {
+  const judged = candidates.map((c) => ({ ...c, item: { ...c.item } }));
+  await addSaleWaits(judged, { now });
+  const waits = new Map(judged.filter(({ item }) => item.waitFor).map(({ item }) => [String(item.productId), item.waitFor]));
+  return { mark, waits, usual: await withServices(await readUsualOrder({ now, needs })) };
+}
+
+// One row a product. What booked visits need stays under that, and one that can wait stays with what is running low; any other
+// low product we usually buy joins the usual order, at the larger amount.
+function withExtras({ items, mark }, extras) {
+  const usual = new Map((extras?.usual || []).map((item) => [String(item.productId), item]));
+  const waits = extras?.mark === mark ? extras.waits : new Map(); // advice worked out for an older stock count is not shown
+  const low = items.map((item) => {
+    const id = String(item.productId);
+    const due = usual.get(id);
+    usual.delete(id);
+    if (forVisits(item)) return item;
+    if (waits.has(id)) return { ...item, waitFor: waits.get(id) };
+    return due ? { ...item, usual: true, buyQty: Math.max(item.buyQty, due.buyQty) } : item;
+  });
+  return [...low, ...usual.values()];
 }
 
 // Changes with the day, stock and orders, a product's own settings, and any booking or add-on in the days the two lists plan.
@@ -137,27 +184,33 @@ async function suggestionsMark(now) {
   return [days[0], stock, `${catalog.n}@${catalog.at}`, visits.mark, addons.mark].join('|');
 }
 
+// A usual product that is not low has no count to show.
+const rowState = (item) => ({ usual: Boolean(item.usual), ...(item.onHand == null ? { note: item.note, forVisits: false, out: false } : { note: noteOf(item), forVisits: forVisits(item), out: !(item.onHand > 0) }) });
+
 const readHeldItems = heldSnapshot('cart-suggestions');
+const readHeldExtras = heldSnapshot('cart-extras');
 
 /**
- * What else to buy: everything the weekly alert counts, with how many containers. `order` says when it is on the list
+ * What else to buy: everything the weekly alert counts and the week's usual SiteOne order (usual-order.js), with how many containers. `order` says when it is on the list
  * already; the cart leaves those out, and offers one again when its line is taken off. Planning the visits takes seconds,
- * so the items are the last ones worked out (only the first reader waits) and `refreshing` says newer ones are coming.
+ * so the items are the last ones worked out (only the first reader waits, and never for the extras) and `refreshing` says newer ones are coming.
  * `order` is always read live.
  */
 async function currentCartSuggestions({ now = new Date() } = {}) {
   const readAt = now.toISOString();
   const { value, running } = await readHeldItems({ build: () => readSuggestedItems(now), readMark: () => suggestionsMark(now), nowMs: now.getTime() });
-  const items = value || await running;
-  if (!items) throw new Error('The low stock list could not be worked out');
+  const base = value || await running;
+  if (!base) throw new Error('The low stock list could not be worked out');
+  const extras = await readHeldExtras({ build: () => readExtras(base, now), readMark: async () => base.mark, nowMs: now.getTime() });
+  const items = withExtras(base, extras.value);
   const ids = items.map((item) => String(item.productId));
   const orders = await orderStateFor(ids, OFFICE);
   const low = items.filter((item) => orders.get(String(item.productId))?.orderSize).map((item) => {
     const order = orders.get(String(item.productId));
     const count = Math.max(1, Math.ceil(item.buyQty / order.orderSize.amountPerUnit - 1e-6));
-    return { productId: String(item.productId), name: item.name, note: noteOf(item), forVisits: forVisits(item), services: item.services, out: !(item.onHand > 0), count: Math.min(MAX_COUNT, count), order };
+    return { productId: String(item.productId), name: item.name, ...rowState(item), services: item.services, count: Math.min(MAX_COUNT, count), order };
   });
-  return { readAt, refreshing: Boolean(value && running), low: low.sort((a, b) => Number(b.out) - Number(a.out) || a.name.localeCompare(b.name)) };
+  return { readAt, refreshing: Boolean((value && running) || extras.running), low: low.sort((a, b) => Number(b.out) - Number(a.out) || a.name.localeCompare(b.name)) };
 }
 
-module.exports = { counterStoresFor, isCounterStore, readCartLines, siteLink, officeOpen, buildOrderCart, currentCartSuggestions, suggestedItems, forVisits, noteOf };
+module.exports = { counterStoresFor, isCounterStore, readCartLines, linesFor, siteLink, officeOpen, buildOrderCart, currentCartSuggestions, suggestedItems, withExtras, forVisits, noteOf };

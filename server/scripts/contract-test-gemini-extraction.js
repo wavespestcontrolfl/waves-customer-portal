@@ -16,7 +16,7 @@ Caller: Yes, texting is fine.
 Agent: Great, you're booked for Friday at 10 AM for general pest control.`;
 
 (async () => {
-  console.log(`Model under test: ${process.env.GEMINI_EXTRACTION_MODEL || 'gemini-2.5-pro'}\n`);
+  console.log(`Model under test: ${process.env.GEMINI_EXTRACTION_MODEL || 'gemini-3.8-flash'}\n`);
   const t0 = Date.now();
   const result = await CRP._test.extractCallDataV2(SYNTHETIC, '+19415551234', {
     callId: '00000000-0000-0000-0000-000000000000',

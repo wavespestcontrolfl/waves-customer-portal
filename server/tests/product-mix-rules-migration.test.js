@@ -43,7 +43,9 @@ describe('the table', () => {
 
 describe('the seed rules', () => {
   // Every double-quoted passage in a source names text that is in the card or catalog row it cites.
-  test.each(migration._SEED.map((rule) => [rule.reason, rule]))('%s: quotes text that exists in its source', (_reason, rule) => {
+  // Tetrino's rule quotes a card line that went when the rule did (20261230070000).
+  const REMOVED = 'Apply Tetrino alone. Do not mix it with any other product.';
+  test.each(migration._SEED.filter(({ reason }) => reason !== REMOVED).map((rule) => [rule.reason, rule]))('%s: quotes text that exists in its source', (_reason, rule) => {
     const quotes = [...rule.source.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
     expect(quotes.length).toBeGreaterThan(0);
     const haystack = rule.source.startsWith('Catalog row') ? catalogSeed : `${lawnCard}\n${protocols}`;

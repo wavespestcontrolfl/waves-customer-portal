@@ -8,6 +8,21 @@ export const TREE_SHRUB_PROGRAM_LABELS = {
   four_x: "4x applications/yr",
 };
 
+// A reopened quote that already went out with one program keeps it: the customer has seen that offer.
+export function sentWithOneShrubProgram(source) {
+  return source?.status !== "draft"
+    && source?.inputs?.svcTs === true
+    && source.engineRequest?.options?.treeShrubOfferFourAndSix !== true;
+}
+
+// Whether the customer gets both programs, 4 and 6 visits, to pick from: every new home quote, whoever
+// makes it (owner 2026-12-29). The builder then has no Program field: 6x is marked, and staff mark 4x by
+// tapping its price row. Commercial jobs, and a quote that went out with one program, quote one:
+// undefined, so the request leaves it out.
+export function offersBothShrubPrograms({ form, commercial, editMode }) {
+  return (form.svcTs && !commercial && !editMode?.oneShrubProgram) || undefined;
+}
+
 function countOf(n, noun) {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
 }
@@ -60,5 +75,6 @@ export function shownTreeShrubRows(rows, programTier) {
   const soldNine = rows.find((row) => Number(row.v) === 9 && (row.selected || row.isSelected));
   return rows
     .filter((row) => Number(row.v) !== 9 || row === soldNine)
+    .sort((a, b) => Number(a.v) - Number(b.v))
     .map((row) => ({ ...row, chosen: soldNine ? row === soldNine : row.tier === programTier }));
 }

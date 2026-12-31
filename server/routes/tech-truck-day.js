@@ -4,6 +4,8 @@
  * POST /api/tech/truck-day/gas: gas stations near a technician's route (one paid lookup, GATE_GAS_STATIONS).
  * POST /api/tech/truck-day/count: how much of a product is on a truck now (services/truck-stock.js).
  * POST /api/tech/truck-day/stops: adds gas or a SiteOne branch to a technician's day (services/truck-stops.js).
+ * GET /api/tech/truck-day/ready: how many SiteOne orders wait to be picked up (services/procurement/siteone-ready.js).
+ * POST /api/tech/truck-day/picked-up: someone has one of them. Whoever is nearest collects it, so it is not one technician's own.
  *
  * The office reads every truck. A technician reads only their own: the truck
  * and visits come from the login, never from the request.
@@ -14,6 +16,7 @@ const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-a
 const { truckDay } = require('../services/truck-day');
 const { gasFor, addStop, canPlan } = require('../services/truck-stops');
 const { recordTruckCount } = require('../services/truck-stock');
+const { waitingOrders, keptUntil, pickUp } = require('../services/procurement/siteone-ready');
 const { validDateOnly } = require('../utils/date-only');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -32,17 +35,22 @@ router.get('/', async (req, res, next) => {
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-// A technician acts on their own truck and day, whatever the request names; the office names one.
-const forTechnician = (work) => async (req, res, next) => {
+// The answer, or what stopped it in words for the screen.
+const answer = (work) => async (req, res, next) => {
   try {
-    const technicianId = req.techRole === 'admin' ? req.body?.technicianId : req.technicianId;
-    if (!UUID.test(technicianId || '')) return res.status(req.techRole === 'admin' ? 400 : 403).json({ error: 'No technician' });
-    return res.json(await work(technicianId, req));
+    return res.json(await work(req));
   } catch (err) {
     if (err.isOperational) return res.status(err.status || 400).json({ error: err.message });
     return next(err);
   }
 };
+
+// A technician acts on their own truck and day, whatever the request names; the office names one.
+const forTechnician = (work) => answer((req) => {
+  const technicianId = req.techRole === 'admin' ? req.body?.technicianId : req.technicianId;
+  if (!UUID.test(technicianId || '')) throw Object.assign(new Error('No technician'), { isOperational: true, status: req.techRole === 'admin' ? 400 : 403 });
+  return work(technicianId, req);
+});
 
 const planning = (work) => forTechnician(async (technicianId, req) => {
   const { date } = req.body;
@@ -57,8 +65,15 @@ router.post('/count', forTechnician((technicianId, req) => {
   return recordTruckCount({ technicianId, truckId, productId, quantity, unit, actor: { id: req.technicianId, role: req.techRole } });
 }));
 router.post('/gas', planning(async (day) => ({ stations: await gasFor(day) })));
-router.post('/stops', planning((day, req) => addStop({
-  ...day, stopKey: req.body.stopKey, station: req.body.station, actor: { id: req.technicianId, role: req.techRole, name: req.technician?.name || '' },
-})));
+// `number`: the ready order it is for, if any.
+router.post('/stops', planning((day, req) => {
+  const { stopKey, station, number } = req.body;
+  return addStop({
+    ...day, stopKey, station, keptUntil: (trx) => keptUntil(stopKey, { number, conn: trx }),
+    actor: { id: req.technicianId, role: req.techRole, name: req.technician?.name || '' },
+  });
+}));
+router.get('/ready', answer(async () => ({ count: (await waitingOrders()).length })));
+router.post('/picked-up', answer((req) => pickUp({ number: req.body?.number, technicianId: req.technicianId })));
 
 module.exports = router;

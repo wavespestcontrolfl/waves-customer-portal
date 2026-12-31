@@ -127,7 +127,7 @@ test('a row shows the product, its amount and what it needs; a tap opens its pri
 
 test('All keeps the services of one line together, Foam Drill Treatment sits with termite and a palm injection with trees', async () => {
   const service = (serviceType, over = {}) => ({ serviceType, totalCost: 4.1, products: [
-    { id: serviceType, productName: `${serviceType} product`, usageAmount: '0.5000', usageUnit: 'fl_oz', usagePer1000sf: '32.0000', costPerApp: 4.1, bestPrice: '39.08', ...over },
+    { id: serviceType, productName: `${serviceType} product`, usageAmount: '0.5000', usageUnit: 'fl_oz', usagePer1000sf: '32.0000', costPerApp: 4.1, bestPrice: '39.08', unitPrices: [{ unit: 'fl-oz', pricePerUnit: 0.31 }, { unit: 'gal', pricePerUnit: 39.08 }], ...over },
   ] });
   const answer = fetch.getMockImplementation();
   fetch.mockImplementation(async (url, opts) => (String(url).endsWith('/service-usage') && !opts?.method
@@ -135,13 +135,13 @@ test('All keeps the services of one line together, Foam Drill Treatment sits wit
     : answer(url, opts)));
   open();
   await screen.findByRole('group', { name: 'Flea Treatment' });
-  const cards = () => screen.getAllByRole('group').map((group) => group.getAttribute('aria-label')).filter((name) => name !== 'Service line');
+  const cards = () => screen.getAllByRole('group').map((group) => group.getAttribute('aria-label')).filter((name) => name && name !== 'Service line');
   expect(cards()).toEqual(['Flea Treatment', 'Bora-Care Treatment', 'Foam Drill Treatment', 'Lawn Care', 'Palm Fungal Injection']);
   const card = screen.getByRole('group', { name: 'Flea Treatment' });
   expect(card).toHaveTextContent('Cost $4.10');
   fireEvent.click(within(card).getByRole('button', { name: /^Flea Treatment product\s*0\.5 fl oz/ }));
   expect(within(card).getByText('32 fl oz')).toBeInTheDocument();
-  expect(within(card).getByText('$39.08')).toBeInTheDocument();
+  expect(within(card).getByText('$0.31/fl oz · $39.08/gal')).toBeInTheDocument();
   fireEvent.click(within(screen.getByRole('group', { name: 'Service line' })).getByRole('button', { name: 'Termite' }));
   expect(cards()).toEqual(['Bora-Care Treatment', 'Foam Drill Treatment']);
 });

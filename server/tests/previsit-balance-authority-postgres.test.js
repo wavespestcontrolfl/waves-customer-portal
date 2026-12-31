@@ -197,6 +197,25 @@ postgres('previsit billing quote authority (PostgreSQL)', () => {
     if (admin) { await admin.schema.dropSchemaIfExists(schema, true); await admin.destroy(); }
   });
 
+  test('one of the day\'s linked jobs is called by their count, any other visit by its own service', async () => {
+    const day = jest.spyOn(require('../services/first-stop-run'), 'linkedDay');
+    const { servicesOfDay } = _test;
+    day.mockResolvedValueOnce({ linked: new Set([visitId, 'b', 'c']) });
+    expect(await servicesOfDay(visit)).toBe('3 services');
+    expect(day.mock.calls[0].slice(1)).toEqual([customerId, visit.scheduled_date]);
+    day.mockResolvedValueOnce({ linked: new Set(['b', 'c']) });
+    expect(await servicesOfDay(visit)).toBe('Pest Control');
+    day.mockRejectedValueOnce(new Error('unreadable'));
+    expect(await servicesOfDay(visit)).toBe('Pest Control');
+    // The body and the email say it; the quote that is checked again before the send keeps the visit's own service.
+    day.mockResolvedValue({ linked: new Set([visitId, 'b', 'c']) });
+    const email = jest.spyOn(require('../services/account-membership-email'), 'sendPrevisitBalanceReminder').mockResolvedValue({ ok: true });
+    await _test.deliverLegacyEmail({ visit, amount: 96.6, fresh: [quotedInvoice], emailLegAvailable: true });
+    expect(email.mock.calls[0][0].serviceType).toBe('3 Waves services');
+    expect(visit.service_type).toBe('Pest Control');
+    email.mockRestore(); day.mockRestore();
+  });
+
   test('provider freeze holds payment, credit, new-debt, dues, and failed-payment writers', async () => {
     let entered;
     let release;
@@ -284,6 +303,18 @@ postgres('previsit billing quote authority (PostgreSQL)', () => {
       await expect(runAtProviderBoundary()).resolves.toMatchObject({ sent: false, retryable: true });
       expect(mockCreate).not.toHaveBeenCalled();
     } finally { await mockPg(table).where({ id }).update(original); }
+  }, 15000);
+
+  test.each([
+    ['active', 1], ['completed', 1], ['paused', 0], ['stopped', 0],
+  ])('a bill whose reminder sequence is %s is quoted %i time(s) and its frozen quote is rechecked the same way', async (status, count) => {
+    await mockPg('invoice_followup_sequences').insert({ invoice_id: invoiceId, customer_id: customerId, status, step_index: 0 });
+    try {
+      expect(await _test.freshOverdueRecurringInvoices(customerId)).toHaveLength(count);
+      // Paused or stopped after the quote was frozen: the last check before Twilio refuses it.
+      await expect(runAtProviderBoundary()).resolves.toMatchObject({ sent: count === 1 });
+      expect(mockCreate).toHaveBeenCalledTimes(count);
+    } finally { await mockPg('invoice_followup_sequences').where({ invoice_id: invoiceId }).del(); }
   }, 15000);
 
   test('a live monthly collector advisory claim refuses without entering provider dispatch', async () => {

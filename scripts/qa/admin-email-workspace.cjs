@@ -88,7 +88,7 @@ async function main() {
         else if (api.endsWith('/star')) { if (mail && !state.fail.has(api)) mail.is_starred = !mail.is_starred; body = { is_starred: mail?.is_starred }; }
         else if (/\/(archive|trash)$/.test(api)) { if (!state.fail.has(api)) state.emails = state.emails.filter((message) => message.id !== id); body = { success: true }; }
         else if (api.endsWith('/reclassify')) body = { classification: { category: 'customer_request', person_name: 'Avery Sample', urgency: 'normal' } };
-        else if (api.endsWith('/ai-draft')) { await state.draftHold; body = { reply_draft: 'Thanks for checking. We will review the access notes before your appointment.', check: ['$39', 'Jan 2'], files_in_gmail: ['Access notes.pdf'] }; }
+        else if (api.endsWith('/ai-draft')) { await state.draftHold; body = { reply_draft: 'Thanks for checking. We will review the access notes before your appointment.', check: ['$39', 'Jan 2'], files_in_gmail: ['Access notes.pdf'], office_note: 'whether the back gate can stay locked' }; }
         else if (api.includes('/attachment/')) return route.fulfill({ contentType: 'application/pdf', body: 'Synthetic attachment' });
         else { if (mail) mail.is_read = true; body = mail || { error: 'Message not found' }; status = mail ? 200 : 404; }
       }
@@ -108,6 +108,10 @@ async function main() {
       ], stats: [] };
       // A phone loads its other tabs' first lists in the background.
       else if (api === '/admin/schedule') body = { date: url.searchParams.get('date'), services: [], technicians: [] };
+      else if (api === '/admin/schedule/reminders') body = { reminders: [] };
+      else if (api === '/admin/schedule/held-visits') body = { heldVisits: [] };
+      else if (api === '/admin/schedule/unassigned') body = { visits: [] };
+      else if (api === '/admin/schedule/recurring-alerts') body = { alerts: [] };
       else if (api === '/admin/leads') body = { leads: [], total: 0 };
       else if (api === '/admin/communications/log') body = { messages: [], page: 1, hasMore: false };
       else if (api === '/ai/admin/calls') body = { calls: [] };
@@ -328,11 +332,11 @@ async function main() {
       await page.close();
     });
     if (!baseline) {
-      await scenario('Older email dates stay Eastern in a UTC browser', async () => {
+      await scenario('An email from another year shows its Eastern date in a UTC browser', async () => {
         const { page, state } = await openPage(1440, { timezone: 'UTC' });
         state.emails[0].received_at = '2020-07-02T02:30:00.000Z';
         await inbox(page);
-        await row(page).getByText('Jul 1', { exact: true }).waitFor();
+        await row(page).getByText('7/1/20', { exact: true }).waitFor();
         await page.close();
       });
       await scenario('Desktop draft browsing, refresh, channels and browser history', async () => {
@@ -580,7 +584,6 @@ async function main() {
             await page.goForward(); await page.getByRole('heading', { name: b.subject, exact: true }).waitFor();
           } else {
             await page.getByRole('heading', { name: a.subject, exact: true }).waitFor();
-            await page.getByText('0 matching messages', { exact: true }).waitFor();
           }
           await page.setViewportSize({ width: 390, height: 844 });
           await page.getByRole('button', { name: 'Back', exact: true }).click();
@@ -655,20 +658,19 @@ async function main() {
         await shot(page, 'blocked-senders-390');
         await page.close();
       });
-      await scenario('Filters, pagination and sandboxed HTML keep their existing contracts', async () => {
+      await scenario('Search, pagination and sandboxed HTML keep their contracts', async () => {
         const { page, state } = await openPage(1440);
         state.total = 101;
         state.emails[0].body_html = '<p>Fixture HTML email content</p><script>parent.fixtureUnsafe = true</script>';
         await inbox(page);
         await page.getByRole('button', { name: 'Next', exact: true }).click();
         await page.getByText('Page 2 of 3', { exact: true }).waitFor();
-        await page.getByRole('button', { name: 'Unread (7)', exact: true }).click();
-        await page.getByText('Page 1 of 3', { exact: true }).waitFor();
+        assert.equal(await page.getByText(/ found$/).count(), 0);
+        const found = page.waitForResponse((response) => response.url().includes('/email/inbox?page=1&limit=50&search=question'));
         await page.getByLabel('Search emails', { exact: true }).fill('question');
-        await page.waitForResponse((response) => response.url().includes('/email/inbox?') && response.url().includes('search=question'));
-        const archivedResponse = page.waitForResponse((response) => response.url().includes('/email/inbox?') && response.url().includes('is_archived=true'));
-        await page.getByRole('button', { name: 'Archived', exact: true }).click();
-        await archivedResponse;
+        await found;
+        await page.getByText('Page 1 of 3', { exact: true }).waitFor();
+        await page.getByText('101 found', { exact: true }).waitFor();
         await row(page).click();
         await page.frameLocator('iframe[title="Email body"]').getByText('Fixture HTML email content', { exact: true }).waitFor();
         assert.equal(await page.locator('iframe[title="Email body"]').getAttribute('sandbox'), 'allow-scripts allow-popups allow-popups-to-escape-sandbox');
@@ -719,12 +721,12 @@ async function main() {
           await scenario(`Email screens at ${width} in ${theme}`, async () => {
             const { page, state } = await openPage(width, { theme });
             state.history = [{ ...a, id: 'earlier-1', body_text: 'An earlier note.' }, a];
-            state.emails.find((mail) => mail.id === a.id).draft_ready = true;
+            Object.assign(state.emails.find((mail) => mail.id === a.id), { draft_ready: true, draft_office_note: 'whether the back gate can stay locked' });
             await inbox(page);
             await page.getByText('Draft ready', { exact: true }).waitFor();
             await shot(page, `theme-inbox-${width}-${theme}`);
             await openMail(page);
-            await page.getByText(/^Draft ready\. Tap the box, then AI draft/).waitFor();
+            await page.getByText(/^Draft ready\. Tap the box, then AI draft.* Not answered: whether the back gate can stay locked$/).waitFor();
             await shot(page, `theme-email-${width}-${theme}`);
             const reply = await openReply(page);
             await page.getByText(/^Draft ready\. Tap the box, then AI draft/).scrollIntoViewIfNeeded();

@@ -10,8 +10,8 @@
  *     one the tab showed;
  *   - ops/agents/auto-order-revoke.js (the maintenance CLI, a system actor).
  *
- * Nothing is sent to the vendor: cancelling with Sticker Mule / SiteOne stays
- * manual (Sticker Mule has no cancel endpoint). The record must FOLLOW that
+ * Nothing is sent to the vendor: cancelling with SiteOne stays
+ * manual. The record must FOLLOW that
  * cancellation, never precede it: it re-enables request cancel and replacement
  * ordering.
  *
@@ -128,6 +128,7 @@ async function revokeOrder(row, { actorType = 'system', actorId = null } = {}) {
       metadata: JSON.stringify({ ...parseEvidence(req.metadata), autoOrderCancelled: 'revoked_vendor_order', autoOrderCancelledAt: revokedAt, revokedVendorOrderId: row.id }),
       updated_at: new Date(),
     });
+    await require('../inventory-operations').closeTechRestockAskBell(trx, row.restock_request_id);
     await auditVendorOrder({ vendor_order_id: row.id, restock_request_id: row.restock_request_id, vendor_id: row.vendor_id, adapter: row.adapter, outcome: 'revoked', amount_cents: row.amount_cents, external_order_number: row.external_order_number, reason: `operator revoke (was ${locked.status})`, actor_type: actorType, actor_id: actorId, trx });
     return { requestStatus: req.status === 'received' ? 'received' : 'cancelled' };
   });

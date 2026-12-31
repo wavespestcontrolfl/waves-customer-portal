@@ -1316,6 +1316,7 @@ module.exports = {
   SHAPES,
   MAX_REPLY_CHARS,
   renderPaymentStatusSentences,
+  estimatePriceSentences: (estimateFacts) => [...estimateSentences({ estimateFacts }), ...estimateTermsSentences({ estimateFacts })].map((s) => s.text),
   renderPaymentStatusLines,
   sentencesFromFactsBlock,
   hasOutstandingObligation,

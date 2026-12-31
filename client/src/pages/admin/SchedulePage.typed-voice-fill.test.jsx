@@ -79,15 +79,13 @@ async function generate() {
 const generated = () => calls.find((call) => call.kind === 'generate').body;
 
 describe('typed voice fill on Generate', () => {
-  it('reads the notes with the form\'s present values, fills the empty fields with their words, and writes the report from them', async () => {
+  it('reads the notes with the form\'s present values, fills the empty fields, and writes the report from them', async () => {
     await openForm(ROACH);
     await generate();
     expect(calls.map((call) => call.kind)).toEqual(['typed', 'generate']);
     expect(calls[0].body).toEqual({ note: NOTE, current: {}, scoreSet: false });
     expect(generated().structuredFindings).toEqual({ type: 'cockroach', values: { species: 'German', activity_level: 'Heavy' } });
     expect(fieldSelect('species').value).toBe('German');
-    expect(screen.getAllByText('Heard: “german roaches”').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Heard: “heavy behind the fridge”').length).toBeGreaterThan(0);
   });
 
   it('never overwrites a pick: a field picked by hand goes to the server as present and stays', async () => {
@@ -99,37 +97,24 @@ describe('typed voice fill on Generate', () => {
     expect(calls[0].body.current).toEqual({ species: 'American' });
     expect(generated().structuredFindings.values).toEqual({ species: 'American', activity_level: 'Heavy' });
     expect(fieldSelect('species').value).toBe('American');
-    expect(screen.queryByText('Heard: “german roaches”')).toBeNull();
-  });
-
-  it('a person\'s edit drops the words a fill stood on, even when the filled value is picked again (Codex P2 r3 on #5632)', async () => {
-    await openForm(ROACH);
-    await generate();
-    expect(screen.getAllByText('Heard: “german roaches”').length).toBeGreaterThan(0);
-    fireEvent.change(fieldSelect('species'), { target: { value: 'American' } });
-    fireEvent.change(fieldSelect('species'), { target: { value: 'German' } });
-    expect(fieldSelect('species').value).toBe('German');
-    expect(screen.queryByText('Heard: “german roaches”')).toBeNull();
-    // A field nobody touched keeps its words.
-    expect(screen.getAllByText('Heard: “heavy behind the fridge”').length).toBeGreaterThan(0);
   });
 
   it('a field the notes left unclear asks to be picked, even one kept in the optional drawer', async () => {
     typedAnswer = () => ({ ok: true, json: async () => ({ ...READ, unclearFields: ['evidence_observed'] }) });
     await openForm(ROACH);
     await generate();
-    await waitFor(() => expect(screen.getAllByText('The notes didn’t make this clear. Pick what applies.').length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText('Pick what applies.').length).toBeGreaterThan(0));
   });
 
   it('the unclear asks follow the latest Generate: a later read that answers nothing clears them (pre-push P1)', async () => {
     typedAnswer = () => ({ ok: true, json: async () => ({ ...READ, unclearFields: ['evidence_observed'] }) });
     await openForm(ROACH);
     await generate();
-    await waitFor(() => expect(screen.getAllByText('The notes didn’t make this clear. Pick what applies.').length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText('Pick what applies.').length).toBeGreaterThan(0));
     typedAnswer = () => ({ ok: false, status: 500, json: async () => ({ error: 'boom' }) });
     await act(async () => fireEvent.click(screen.getAllByRole('button', { name: /generate ai/i })[0]));
     await waitFor(() => expect(calls.filter((call) => call.kind === 'typed')).toHaveLength(2));
-    await waitFor(() => expect(screen.queryByText('The notes didn’t make this clear. Pick what applies.')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Pick what applies.')).toBeNull());
   });
 
   it('a failed read fills nothing and the report is still written', async () => {
@@ -189,36 +174,16 @@ describe('counts and the technician\'s rating (step 4)', () => {
   const trapField = (key) => document.getElementById(`typed-finding-rodent_trapping-${key}`);
   const gauge = () => document.getElementById('typed-activity-rodent_trapping');
 
-  it('fills the counts and the technician\'s rating from the notes, each with its words, and writes the report from them', async () => {
+  it('fills the counts and the technician\'s rating from the notes, and writes the report from them', async () => {
     typedAnswer = () => ({ ok: true, json: async () => TRAP_READ });
     await openForm(TRAPS);
     await generate();
     expect(calls[0].body).toEqual({ note: NOTE, current: {}, scoreSet: false });
     expect(trapField('traps_checked').value).toBe('8');
-    expect(screen.getAllByText('Heard: “checked all 8 traps”').length).toBeGreaterThan(0);
     expect(gauge().value).toBe('2');
     expect(screen.getAllByText('Set by technician').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Heard: “i\'d call it a 2”').length).toBeGreaterThan(0);
     expect(generated().typedActivityScore).toBe(2);
     expect(generated().structuredFindings.values).toMatchObject({ traps_checked: '8', captures: '2' });
-  });
-
-  it('two values heard in the same words show those words once', async () => {
-    const schema = { ...TRAP_SCHEMA, fields: [...TRAP_SCHEMA.fields, { key: 'trap_actions', label: 'Trap actions', type: 'chips', options: ['Traps reset', 'Bait/lure refreshed'] }] };
-    typedAnswer = () => ({
-      ok: true,
-      json: async () => ({
-        ...TRAP_READ,
-        values: { ...TRAP_READ.values, trap_actions: 'Traps reset, Bait/lure refreshed' },
-        heard: {
-          ...TRAP_READ.heard,
-          trap_actions: [{ value: 'Traps reset', quote: 'reset and re-baited all of them' }, { value: 'Bait/lure refreshed', quote: 'reset and re-baited all of them' }],
-        },
-      }),
-    });
-    await openForm({ ...TRAPS, findingsSchema: schema });
-    await generate();
-    expect(screen.getAllByText('Heard: “reset and re-baited all of them”').length).toBeGreaterThan(0);
   });
 
   it('a rating set by hand is never filled over, and the reader is told it is set', async () => {
@@ -228,25 +193,14 @@ describe('counts and the technician\'s rating (step 4)', () => {
     await generate();
     expect(calls[0].body.scoreSet).toBe(true);
     expect(gauge().value).toBe('4');
-    expect(screen.queryByText('Heard: “i\'d call it a 2”')).toBeNull();
     expect(generated().typedActivityScore).toBe(4);
-  });
-
-  it('a pick drops the words a heard rating stood on, even when the heard rating is picked again', async () => {
-    typedAnswer = () => ({ ok: true, json: async () => TRAP_READ });
-    await openForm(TRAPS);
-    await generate();
-    fireEvent.change(gauge(), { target: { value: '3' } });
-    fireEvent.change(gauge(), { target: { value: '2' } });
-    expect(gauge().value).toBe('2');
-    expect(screen.queryByText('Heard: “i\'d call it a 2”')).toBeNull();
   });
 
   it('a rating the notes left unclear asks to be picked', async () => {
     typedAnswer = () => ({ ok: true, json: async () => ({ ...TRAP_READ, score: undefined, scoreUnclear: true }) });
     await openForm(TRAPS);
     await generate();
-    await waitFor(() => expect(screen.getAllByText('The notes didn’t make this clear. Pick one.').length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText('Pick one.').length).toBeGreaterThan(0));
     expect(gauge().value).toBe('');
   });
 });
@@ -314,7 +268,7 @@ describe('the termite treatment record (step 5)', () => {
   }
   const gallonsInput = () => document.querySelector('input[placeholder="Gal"]');
 
-  it('Generate fills target, method and solution strength with their words; the notice stays a tap', async () => {
+  it('Generate fills target, method and solution strength; the notice stays a tap', async () => {
     typedAnswer = () => ({ ok: true, json: async () => TRENCH_READ });
     await openTrench();
     fireEvent.change(document.querySelector('textarea'), { target: { value: 'Subterranean. Trenched the back wall, point zero six percent Termidor.' } });
@@ -322,7 +276,6 @@ describe('the termite treatment record (step 5)', () => {
     expect(field('target_termite').value).toBe('Subterranean termites');
     expect(field('treatment_method').value).toBe('Trenching');
     expect(field('percent_solution').value).toBe('0.06%');
-    expect(screen.getAllByText('Heard: “point zero six percent”').length).toBeGreaterThan(0);
     expect(field('posted_notice').value).toBe('');
     expect(screen.getAllByText('Always a tap: never filled from the notes.').length).toBeGreaterThan(0);
   });

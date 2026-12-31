@@ -33,6 +33,8 @@ function dbReturning(rows) {
       where() { return q; },
       whereNull() { return q; },
       whereNotIn() { return q; },
+      whereIn() { return q; },
+      pluck: () => Promise.resolve([]), // linked_day_choices: nobody was unlinked
       select: () => Promise.resolve(rows),
     };
     return q;
@@ -79,6 +81,10 @@ describe('same-driveway-siblings (PR 1A)', () => {
   });
 
   describe('syncSameDrivewaySiblings — canonical writer delegation & zero-SMS guard', () => {
+    const linking = process.env.GATE_LINKED_JOBS_ONE_INVOICE;
+    beforeEach(() => { delete process.env.GATE_LINKED_JOBS_ONE_INVOICE; });
+    afterAll(() => { if (linking !== undefined) process.env.GATE_LINKED_JOBS_ONE_INVOICE = linking; });
+
     it('delegates En Route and On Site to canonical track-transitions with SMS suppressed, _visitSibling, and state fences', async () => {
       const primary = { ...base, status: 'on_site', track_state: 'on_property' };
       const sib = {
@@ -104,7 +110,8 @@ describe('same-driveway-siblings (PR 1A)', () => {
         expectTechnicianId: 'tech-1',
         syncOperationalStatus: true,
         suppressCustomerSms: true,
-        expect: { visitId: '', scheduledDate: '2026-12-04', status: 'confirmed' },
+        keepCurrentJob: true,
+        expect: { visitId: '', scheduledDate: '2026-12-04', status: 'confirmed', propertyId: 'prop-1' },
       });
 
       const resOnSite = await syncSameDrivewaySiblings(primary, 'on_site', {
@@ -121,8 +128,42 @@ describe('same-driveway-siblings (PR 1A)', () => {
         expectTechnicianId: 'tech-1',
         _visitSibling: true,
         suppressArrivalSms: true,
-        expect: { visitId: '', scheduledDate: '2026-12-04', status: 'confirmed' },
+        expect: { visitId: '', scheduledDate: '2026-12-04', status: 'confirmed', propertyId: 'prop-1' },
       });
+    });
+
+    it('with linking switched off, an En route marks the jobs booked close by, but not one with its own on-site contact', async () => {
+      const contacts = jest.spyOn(require('../services/call-visit-recipient'), 'visitsWithOwnOnSite').mockResolvedValueOnce([]).mockResolvedValueOnce(['near']);
+      const marked = async () => (await syncSameDrivewaySiblings(base, 'en_route', {
+        db: dbReturning([base, { ...base, id: 'near', status: 'confirmed' }]), transition: { markEnRoute: jest.fn(async () => ({ ok: true })) },
+      })).siblingIds;
+      expect(await marked()).toEqual(['near']);
+      expect(await marked()).toEqual([]);
+      contacts.mockRestore();
+    });
+
+    it('with the links unreadable, an En route marks nobody and an arrival the jobs booked close by', async () => {
+      process.env.GATE_LINKED_JOBS_ONE_INVOICE = 'true';
+      const advance = jest.fn(async () => ({ ok: true }));
+      const spy = jest.spyOn(require('../services/linked-day-arrival'), 'linkedIdsToWatch').mockRejectedValue(new Error('down'));
+      const sync = (kind) => syncSameDrivewaySiblings(base, kind, {
+        db: dbReturning([base, { ...base, id: 'near', status: 'confirmed' }]), transition: { markEnRoute: advance, markOnProperty: advance },
+      });
+      expect([(await sync('en_route')).siblingIds, (await sync('on_site')).siblingIds]).toEqual([[], ['near']]);
+      spy.mockRestore();
+    });
+
+    it('with the on-site contacts unreadable, leaves a linked job to its own En route', async () => {
+      process.env.GATE_LINKED_JOBS_ONE_INVOICE = 'true';
+      const markEnRoute = jest.fn(async () => ({ ok: true }));
+      const links = jest.spyOn(require('../services/linked-day-arrival'), 'linkedIdsToWatch').mockResolvedValue([base.id, 'near']);
+      const contacts = jest.spyOn(require('../services/call-visit-recipient'), 'visitsWithOwnOnSite').mockRejectedValue(new Error('down'));
+      const res = await syncSameDrivewaySiblings(base, 'en_route', {
+        linkedOnly: true, db: dbReturning([base, { ...base, id: 'near', status: 'confirmed' }]), transition: { markEnRoute },
+      });
+      expect(contacts).toHaveBeenCalledTimes(1);
+      expect([res.siblingIds, markEnRoute.mock.calls]).toEqual([[], []]);
+      links.mockRestore(); contacts.mockRestore();
     });
 
     it('never advances held siblings, non-transitive outside-bucket rows, or rows refused by canonical hold/stale guards', async () => {
@@ -298,6 +339,18 @@ describe('same-driveway-siblings (PR 1A)', () => {
       const v1 = { ...base, status: 'completed', arrived_at: arrived, actual_start_time: arrived, actual_end_time: '2026-12-04T18:25:00.000Z' };
       const otherHome = { ...v1, id: '22222222-2222-4222-8222-222222222222', property_id: 'prop-2' };
       expect(await resolveSameDrivewayCostShare(dbReturning([otherHome]), v1)).toBeNull();
+    });
+
+    it('counts shared time once for linked jobs booked hours apart, and leaves a real second trip whole', async () => {
+      const at = (clock) => `2026-12-04T${clock}:00.000Z`;
+      const job = (id, windowStart, arrivedAt, endedAt) => ({
+        ...base, id, window_start: windowStart, status: 'completed', arrived_at: arrivedAt, actual_start_time: arrivedAt, actual_end_time: endedAt,
+      });
+      const first = job('a', '08:00:00', at('13:00'), at('13:30'));
+      const second = job('b', '13:00:00', at('13:00'), at('14:15'));
+      expect(await resolveSameDrivewayCostShare(dbReturning([second]), first)).toMatchObject({ ownsDriveCost: true });
+      expect(await resolveSameDrivewayCostShare(dbReturning([first]), second)).toMatchObject({ ownsDriveCost: false, allocatedLaborMinutes: 45 });
+      expect(await resolveSameDrivewayCostShare(dbReturning([first]), job('b', '13:00:00', at('18:00'), at('19:00')))).toBeNull();
     });
   });
 

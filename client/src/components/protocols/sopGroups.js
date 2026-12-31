@@ -1,5 +1,6 @@
 // Where each SOP sits on the SOPs page: its heading, and the view the heading is in. Pest carries cockroach, termite and the
 // rest (owner 2026-12-24). A heading with no view shows in All only.
+import { byName } from "../../lib/by-name";
 import { withoutIntent } from "./fieldProductSearch";
 
 export const SOP_VIEWS = [
@@ -19,13 +20,13 @@ export const SOP_LINK_PARAMS = ["view", "program", "visit", "card", "month", "se
 const INSECTS = "Flea, bed bug, bee and wasp";
 const HEADINGS = [
   ["Lawn care", "lawn"], ["Lawn projects", "lawn"], ["Tree & shrub", "tree-shrub"], ["Palm", "tree-shrub"],
-  ["General pest", "pest"], ["Cockroach", "pest"], ["Termite", "pest"], ["Rodent", "pest"], ["Mosquito", "pest"], [INSECTS, "pest"],
+  ["General pest", "pest"], ["Cockroach", "pest"], ["Termite", "pest"], ["Rodent", "pest"], ["Mosquito", "pest"], [INSECTS, "pest"], ["Specialty pests", "pest"],
   ["General", null],
 ];
 const BY_SERVICE = { pest_inspection: "General pest", wildlife_trapping: "General pest", mud_dauber_removal: INSECTS };
 const BY_PROGRAM = {
   palm_injection: "Palm", pest: "General pest", cockroach: "Cockroach", termite: "Termite", rodent: "Rodent",
-  flea: INSECTS, bed_bug: INSECTS, bee_wasp: INSECTS,
+  flea: INSECTS, bed_bug: INSECTS, bee_wasp: INSECTS, specialty_pest: "Specialty pests",
 };
 const BY_CATEGORY = { tree_shrub: "Tree & shrub", pest_control: "General pest", termite: "Termite", rodent: "Rodent", mosquito: "Mosquito" };
 
@@ -42,10 +43,10 @@ export function namedSop(services, { id, program, visit }) {
   return own.find(({ visitNumber }) => String(visitNumber) === String(visit)) || own[0];
 }
 
-/** The services of one view under their headings, in the order they came. */
+/** The services of one view under their headings, A to Z inside each. */
 export function groupSops(services, view = "all") {
   return HEADINGS.filter(([, shownIn]) => view === "all" || shownIn === view)
-    .map(([title]) => ({ title, services: services.filter((service) => headingOf(service) === title) }))
+    .map(([title]) => ({ title, services: services.filter((service) => headingOf(service) === title).sort(byName) }))
     .filter((group) => group.services.length);
 }
 

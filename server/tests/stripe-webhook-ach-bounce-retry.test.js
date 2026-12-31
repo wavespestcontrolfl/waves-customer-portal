@@ -30,7 +30,11 @@
  *    double-collect alongside the invoice/dunning lane.
  */
 const mockConstructEvent = jest.fn();
-jest.mock('stripe', () => jest.fn(() => ({ webhooks: { constructEvent: mockConstructEvent } })));
+const mockRetrieveIntent = jest.fn();
+jest.mock('stripe', () => jest.fn(() => ({
+  webhooks: { constructEvent: mockConstructEvent },
+  paymentIntents: { retrieve: mockRetrieveIntent },
+})));
 jest.mock('@sentry/node', () => ({ captureException: jest.fn() }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../config/stripe-config', () => ({ secretKey: 'sk_test_mock', webhookSecret: 'whsec_mock' }));
@@ -200,6 +204,7 @@ const armUpdates = () => mockState.updates.filter(
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockRetrieveIntent.mockResolvedValue({ status: 'requires_payment_method' });
   resetMockState();
 });
 
@@ -451,6 +456,57 @@ describe('async monthly-autopay bounce arming', () => {
     expect(arms).toHaveLength(1);
     expect(logAutopay).toHaveBeenCalledWith('cust-1', 'charge_failed',
       expect.objectContaining({ details: expect.objectContaining({ billed_month: '2026-06' }) }));
+  });
+});
+
+describe('a late payment_failed for an attempt the customer has replaced (sweep #9375 B4)', () => {
+  const { enqueuePaymentFailureNotification } = require('../services/payment-failure-notifications');
+  const lifecycleEmail = require('../services/payment-lifecycle-email');
+  const microdeposits = { status: 'requires_action', next_action: { type: 'verify_with_microdeposits' } };
+  const oldCardDecline = () => achBouncePI({ metadata: { waves_invoice_id: 'inv-1' }, last_payment_error: {
+    message: 'declined', code: 'card_declined', payment_method: { type: 'card' },
+  } });
+
+  beforeEach(() => {
+    mockState.processingRow = processingRow();
+    mockState.paymentRow = mockState.processingRow;
+    mockState.invoiceRow = { id: 'inv-1', status: 'processing', customer_id: 'cust-1' };
+  });
+
+  test.each([
+    ['a new bank debit is in flight', { status: 'processing' }],
+    ['the new attempt settled', { status: 'succeeded' }],
+    ['a new bank account awaits microdeposit verification', microdeposits],
+  ])('%s: the ledger, the invoice and the customer are left alone', async (_label, live) => {
+    mockRetrieveIntent.mockResolvedValue(live);
+    await handlePaymentIntentFailed(oldCardDecline(), 'evt_late');
+    expect(mockRetrieveIntent).toHaveBeenCalledWith('pi_ach_1');
+    expect([...mockState.updates, ...mockState.trxUpdates]).toEqual([]);
+    expect(lifecycleEmail.sendPaymentFailed).not.toHaveBeenCalled();
+    expect(enqueuePaymentFailureNotification).not.toHaveBeenCalled();
+  });
+
+  test('a debit still in flight is not armed for a second monthly collection', async () => {
+    mockState.invoiceRow = null;
+    mockRetrieveIntent.mockResolvedValue({ status: 'processing' });
+    await handlePaymentIntentFailed(achBouncePI(), 'evt_late_monthly');
+    expect(armUpdates()).toHaveLength(0);
+  });
+
+  test.each([
+    ['still failed', { status: 'requires_payment_method' }],
+    ['waiting on a card challenge, not on a bank', { status: 'requires_action', next_action: { type: 'use_stripe_sdk' } }],
+  ])('current failure (%s): the invoice reopens and the customer is told', async (_label, live) => {
+    mockRetrieveIntent.mockResolvedValue(live);
+    await handlePaymentIntentFailed(oldCardDecline(), 'evt_current');
+    expect(mockState.updates).toContainEqual(expect.objectContaining({ table: 'invoices', patch: expect.objectContaining({ status: 'sent', paid_at: null }) }));
+    expect(lifecycleEmail.sendPaymentFailed).toHaveBeenCalledTimes(1);
+  });
+
+  test('an unreadable intent rejects before any write, so Stripe redelivers', async () => {
+    mockRetrieveIntent.mockRejectedValue(new Error('stripe unavailable'));
+    await expect(handlePaymentIntentFailed(oldCardDecline(), 'evt_unreadable')).rejects.toThrow('stripe unavailable');
+    expect(mockState.updates).toEqual([]);
   });
 });
 

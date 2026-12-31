@@ -564,4 +564,137 @@ postgres('neighborhood gate codes from a visit', () => {
       expect(view.body.properties[0]).toMatchObject({ neighborhood: { name: 'View Glen' }, neighborhoodSource: 'caller', entries: [] });
     });
   });
+
+  // ---- a technician's Gates tab (owner 2026-12-27) ----
+  const mine = async (query = '') => (await call('GET', `/mine${query}`)).body.neighborhoods;
+  const bells = (entryId) => trx('notifications').whereRaw("metadata->>'dedupeKey' = ?", [`gate-code-by-tech:${entryId}`]);
+
+  test('Gates lists the neighborhoods of their stops they may read codes for now, and no homes', async () => {
+    const here = await neighborhood('Alder Run');
+    await entry(here);
+    await entry(here, { code: null, access_type: 'instructions', instructions: 'Synthetic unconfirmed words', status: 'needs_confirm', gate_label: 'Side' });
+    await entry(here, { code: '9999', status: 'retired', gate_label: 'Old' });
+    await visit(here);
+    const elsewhere = await neighborhood('Birch Hollow');
+    await visit(elsewhere, { technician_id: otherTech.id });
+    const later = await neighborhood('Cedar Later');
+    await visit(later, { scheduled_date: etDateString(addETDays(new Date(), 3)) });
+    const done = await neighborhood('Dogwood Done');
+    await visit(done, { status: 'completed' });
+
+    const list = await mine();
+    expect(list.map((n) => n.name)).toEqual(['Alder Run']);
+    expect(list[0].entries.map((e) => e.code)).toEqual(['1234']);
+    expect(list[0]).not.toHaveProperty('properties');
+    expect(await mine('?q=birch')).toEqual([]);
+    expect(await mine(`?neighborhood=${elsewhere}`)).toEqual([]);
+  });
+
+  test('a code corrected on Gates is live, is theirs, and rings the office each time without the code', async () => {
+    const n = await neighborhood('Alder Run');
+    const id = await entry(n, { status: 'needs_confirm', flagged_wrong_at: new Date(), flagged_wrong_by: tech.id });
+    await visit(n);
+    expect((await call('PATCH', `/mine/entries/${id}`, { code: '5678', gateLabel: 'Main gate', shown: '0000' })).body.code).toBe('entry_changed');
+    expect((await call('PATCH', `/mine/entries/${id}`, { code: '5678', gateLabel: 'North gate', shown: '1234' })).status).toBe(200);
+    expect(await trx('neighborhood_access').where({ id }).first()).toMatchObject({
+      code: '5678', gate_label: 'North gate', status: 'active', source: 'tech', source_technician_id: tech.id, flagged_wrong_at: null,
+    });
+    const [bell] = await bells(id);
+    expect(bell).toMatchObject({ title: 'Schedule — check the gate code at Alder Run', body: 'Synthetic Tech changed a gate code.', read_at: null });
+    // Its ids are random and can hold those four digits. Everything else, the link and the metadata included, must not.
+    expect(withoutIds(bell)).not.toContain('5678');
+
+    // Read, then changed again: it rings again on the same row. The office's own answer closes it.
+    await bells(id).update({ read_at: new Date() });
+    await call('PATCH', `/mine/entries/${id}`, { code: '6789', gateLabel: 'North gate', shown: '5678' });
+    expect(await bells(id)).toEqual([expect.objectContaining({ read_at: null })]);
+    mockStaff = admin;
+    await call('PATCH', `/entries/${id}`, { action: 'confirm' });
+    expect((await bells(id))[0].metadata.autoCleared).toBe(true);
+  });
+
+  test('a new name alone keeps the standing of the code', async () => {
+    const n = await neighborhood('Alder Run');
+    const id = await entry(n, { status: 'needs_confirm', last_confirmed_at: null });
+    await visit(n);
+    await call('PATCH', `/mine/entries/${id}`, { code: '1234', gateLabel: 'Back gate', shown: '1234' });
+    expect(await trx('neighborhood_access').where({ id }).first()).toMatchObject({ gate_label: 'Back gate', status: 'needs_confirm', source: 'office', last_confirmed_at: null });
+  });
+
+  test('a correction that sends no name, or an empty one, keeps the name of the entrance', async () => {
+    const n = await neighborhood('Alder Run');
+    const id = await entry(n, { gate_label: 'North gate' });
+    await visit(n);
+    expect((await call('PATCH', `/mine/entries/${id}`, { code: '5678', shown: '1234' })).status).toBe(200);
+    expect((await trx('neighborhood_access').where({ id }).first()).gate_label).toBe('North gate');
+    expect((await call('PATCH', `/mine/entries/${id}`, { code: '6789', gateLabel: '  ', shown: '5678' })).status).toBe(200);
+    expect(await trx('neighborhood_access').where({ id }).first()).toMatchObject({ code: '6789', gate_label: 'North gate' });
+  });
+
+  test('a code changed on Gates reaches the other open routes, and one refused does not', async () => {
+    const n = await neighborhood('Cedar Run');
+    const id = await entry(n);
+    const { id: visitId } = await visit(n);
+    mockEmit.mockClear();
+    await call('PATCH', `/mine/entries/${id}`, { code: '5678', gateLabel: 'Main gate', shown: '0000' });
+    expect(mockEmit).not.toHaveBeenCalled();
+    await call('PATCH', `/mine/entries/${id}`, { code: '5678', gateLabel: 'Main gate', shown: '1234' });
+    expect(mockEmit).toHaveBeenCalledWith(expect.objectContaining({ jobId: visitId }));
+  });
+
+  test.each([
+    ['put on hold', { held_at: new Date() }],
+    ['finished', { status: 'completed' }],
+    ['moved to next week', { scheduled_date: new Date(Date.now() + 7 * 86400000) }],
+  ])('a stop %s before the save takes its lock no longer opens the neighborhood', async (_what, change) => {
+    const scope = require('../services/technician-visit-scope');
+    const n = await neighborhood('Birch Run');
+    const id = await entry(n);
+    const { id: visitId } = await visit(n);
+    const read = scope.loadTechPrimaryAccessIds;
+    const holds = jest.replaceProperty(process, 'env', { ...process.env, GATE_VISIT_HOLD: 'true' });
+    const race = jest.spyOn(scope, 'loadTechPrimaryAccessIds').mockImplementationOnce(async (conn, ...rest) => {
+      const answer = await read(conn, ...rest);
+      await conn('scheduled_services').where({ id: visitId }).update(change);
+      return answer;
+    });
+    try {
+      expect((await call('PATCH', `/mine/entries/${id}`, { code: '5678', gateLabel: 'Main gate', shown: '1234' })).status).toBe(404);
+      expect((await trx('neighborhood_access').where({ id }).first()).code).toBe('1234');
+    } finally { race.mockRestore(); holds.restore(); }
+  });
+
+  test('a code added on Gates: confirmed puts the others to confirm, one not seen to work does not', async () => {
+    const n = await neighborhood('Alder Run');
+    const old = await entry(n);
+    await visit(n);
+    expect((await call('POST', `/mine/${n}/entries`, { code: '1234', gateLabel: 'Copy' })).status).toBe(409);
+    expect((await call('POST', `/mine/${n}/entries`, { code: '2468', gateLabel: 'Back', unconfirmed: true })).body.status).toBe('needs_confirm');
+    expect((await trx('neighborhood_access').where({ id: old }).first()).status).toBe('active');
+    const added = await call('POST', `/mine/${n}/entries`, { code: '1357', gateLabel: 'Front' });
+    expect(added.status).toBe(201);
+    expect((await trx('neighborhood_access').where({ id: old }).first()).status).toBe('needs_confirm');
+    expect((await bells(added.body.id))[0].body).toBe('Synthetic Tech added a gate code.');
+  });
+
+  test('no write reaches a neighborhood off their route, or an entrance that is not a keypad', async () => {
+    const theirs = await neighborhood('Alder Run');
+    await visit(theirs);
+    const guard = await entry(theirs, { access_type: 'guard', code: null, instructions: 'Say Waves' });
+    const other = await neighborhood('Birch Hollow');
+    await visit(other, { technician_id: otherTech.id });
+    const id = await entry(other);
+    const before = await trx('neighborhood_access').orderBy('id');
+    const answers = [
+      await call('PATCH', `/mine/entries/${id}`, { code: '5678', shown: '1234' }),
+      await call('PATCH', `/mine/entries/${guard}`, { code: '5678', shown: '' }),
+      await call('PATCH', `/mine/entries/${randomUUID()}`, { code: '5678', shown: '1234' }),
+      await call('POST', `/mine/${other}/entries`, { code: '5678' }),
+      await call('POST', '/mine/nonsense/entries', { code: '5678' }),
+    ];
+    expect(answers.map((r) => r.status)).toEqual([404, 404, 404, 404, 404]);
+    expect((await call('POST', `/mine/${theirs}/entries`, { code: 'say hello' })).status).toBe(400);
+    expect((await call('PATCH', `/entries/${id}`, { action: 'retire' })).status).toBe(403);
+    expect(await trx('neighborhood_access').orderBy('id')).toEqual(before);
+  });
 });

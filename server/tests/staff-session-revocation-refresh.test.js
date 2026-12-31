@@ -61,7 +61,7 @@ jest.mock('../services/technician-capabilities', () => ({ seedNewHireCapabilitie
 jest.mock('../sockets', () => ({ disconnectStaffSockets: jest.fn() }));
 
 const adminAuthRouter = require('../routes/admin-auth');
-const { login, logout, refreshSession } = adminAuthRouter._handlers;
+const { finishMissedLogout, login, logout, refreshSession } = adminAuthRouter._handlers;
 const { REFRESH_COOKIE } = adminAuthRouter._refreshCookie;
 const { adminAuthenticate, verifyStaffBearer } = require('../middleware/admin-auth');
 const { socketAuth } = require('../sockets/auth');
@@ -213,6 +213,63 @@ describe('staff session hardening (12h access TTL, jti revocation, HttpOnly refr
     }, refreshRes, jest.fn((e) => { throw e; }));
     expect(refreshRes.statusCode).toBe(401);
     expect(refreshRes.body.code).toBe('TOKEN_REVOKED');
+  });
+
+  describe('a sign-out that never reached the server, finished from the cookie', () => {
+    async function signIn() {
+      const res = makeRes();
+      await login({ body: { email: 'admin@waves.test', password: 'correct-password' }, headers: {} }, res, jest.fn((e) => { throw e; }));
+      return { accessToken: res.body.token, refreshToken: res.cookies[REFRESH_COOKIE].value, sid: jwt.verify(res.body.token, SECRET).sid };
+    }
+    async function finish(refreshToken, sid, headers = {}) {
+      const res = makeRes();
+      const next = jest.fn();
+      await finishMissedLogout({ body: { sid }, headers: { 'x-waves-refresh': '1', cookie: `${REFRESH_COOKIE}=${refreshToken}`, ...headers } }, res, next);
+      return { res, next };
+    }
+    async function refreshStatus(refreshToken) {
+      const res = makeRes();
+      await refreshSession({ headers: { 'x-waves-refresh': '1', cookie: `${REFRESH_COOKIE}=${refreshToken}` } }, res, jest.fn((e) => { throw e; }));
+      return res.statusCode;
+    }
+
+    test('ends the named login: its cookie and its access token stop working', async () => {
+      const { accessToken, refreshToken, sid } = await signIn();
+      expect(await refreshStatus(refreshToken)).toBe(200);
+      const { res } = await finish(refreshToken, sid);
+      expect(res.body).toEqual({ ok: true });
+      expect(await refreshStatus(refreshToken)).toBe(401);
+      expect(await verifyStaffBearer({ headers: { authorization: `Bearer ${accessToken}` } })).toBeNull();
+      expect(res.cleared.map((c) => c.name).sort()).toEqual(['waves_admin', 'waves_staff_device']);
+      expect(require('../sockets').disconnectStaffSockets).toHaveBeenCalledWith(mockTechRow.id, 'staff_logout', { sid });
+    });
+
+    test('a late retry never ends the login of whoever signed in after it', async () => {
+      const first = await signIn();
+      const second = await signIn();
+      const { res } = await finish(second.refreshToken, first.sid);
+      expect(res.body).toEqual({ ok: true });
+      expect(res.cleared).toEqual([]);
+      expect(revokedStore.size).toBe(0);
+      expect(await refreshStatus(second.refreshToken)).toBe(200);
+    });
+
+    test('without the page header, or with a bearer, the ordinary staff check still decides', async () => {
+      const { refreshToken, sid } = await signIn();
+      for (const headers of [{ 'x-waves-refresh': undefined }, { authorization: 'Bearer x' }]) {
+        const { next } = await finish(refreshToken, sid, headers);
+        expect(next).toHaveBeenCalledWith();
+      }
+      expect(revokedStore.size).toBe(0);
+    });
+
+    test('a forged or missing cookie changes nothing', async () => {
+      const { sid } = await signIn();
+      const forged = jwt.sign({ technicianId: mockTechRow.id, type: 'refresh', jti: 'forged-refresh-jti-1234', sid, tokenVersion: 2 }, 'other-secret');
+      expect((await finish(forged, sid)).res.body).toEqual({ ok: true });
+      expect((await finish('', undefined)).res.body).toEqual({ ok: true });
+      expect(revokedStore.size).toBe(0);
+    });
   });
 
   test('POST /logout does not revoke a refresh cookie belonging to a different technician', async () => {

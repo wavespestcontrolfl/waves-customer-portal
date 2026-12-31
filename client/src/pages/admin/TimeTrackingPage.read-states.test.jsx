@@ -10,8 +10,10 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TimeTrackingPage from "./TimeTrackingPage";
 import { ApprovalsTab } from "./staff/ApprovalsTab";
+import { EntriesTab } from "./staff/EntriesTab";
 import { TeamTab } from "./staff/TeamTab";
 import { TimesheetTab } from "./staff/TimesheetTab";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 
 vi.mock("../../hooks/useStaffDocumentsAvailable", () => ({ default: () => false }));
 vi.mock("../../hooks/usePayrollAvailable", () => ({ default: () => false }));
@@ -30,6 +32,7 @@ beforeEach(() => {
   localStorage.setItem("waves_admin_user", JSON.stringify({ id: "admin-1", role: "admin" }));
 });
 afterEach(() => {
+  _resetAdminReadCacheForTests();
   cleanup();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -206,11 +209,12 @@ describe("approvals week switch", () => {
     render(<ApprovalsTab showToast={toast} />);
 
     expect(await screen.findByText("Previous week technician")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("switch"));
     expect(screen.getByRole("button", { name: "Approve 1 selected" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Next/ }));
-    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringContaining("Load failed")));
+    expect(await screen.findByText(/Could not load timesheets/)).toBeInTheDocument();
+    expect(toast).not.toHaveBeenCalledWith(expect.stringContaining("Load failed"));
     expect(screen.getByText("Oct 26 to Nov 1, 2026")).toBeInTheDocument();
     expect(screen.queryByText("Previous week technician")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Select all pending" })).not.toBeInTheDocument();
@@ -437,4 +441,34 @@ describe("failed reads are not empty lists", () => {
     expect(await screen.findByText("No documents yet")).toBeInTheDocument();
     expect(screen.queryByText("Could not load documents.")).not.toBeInTheDocument();
   });
+});
+
+it("a failed entries read says so instead of No entries found, and Retry reads them again", async () => {
+  let fail = true;
+  vi.stubGlobal("fetch", vi.fn(async (url) => {
+    if (!String(url).includes("/entries")) return json({ allTechs: [TECH] });
+    return fail ? json({ error: "Synthetic outage" }, 503) : json({ entries: [], total: 0 });
+  }));
+  render(<EntriesTab showToast={vi.fn()} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the entries.");
+  expect(screen.queryByText("No entries found")).not.toBeInTheDocument();
+  fail = false;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("No entries found")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("a section opens at its top, not where the one before it was scrolled to", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({ entries: [], total: 0, allTechs: [], technicians: [TECH] })));
+  const scrollTo = vi.fn();
+  const { container } = render(
+    <main id="admin-main">
+      <MemoryRouter initialEntries={["/admin/timetracking?tab=team"]}><TimeTrackingPage /></MemoryRouter>
+    </main>,
+  );
+  container.querySelector("#admin-main").scrollTo = scrollTo;
+  await screen.findByText("Field Tech");
+  expect(scrollTo).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Documents" }));
+  await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "instant" }));
 });

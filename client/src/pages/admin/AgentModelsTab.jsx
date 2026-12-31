@@ -6,7 +6,7 @@ import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { useHubParams } from "./agents/hubParams";
 import MigrationSetDialog from "./agents/MigrationSetDialog";
 import PickModelDialog from "./agents/PickModelDialog";
-import { UNPIN, computeChanges, destinationLabel, discoveredEntry, sourceLabel, effectiveLegFor, envBlockOf, envForLeg as envForLegIn, holdsFor, legsOf, modelLabel, movesOnEnv, selectorDraftFor, selectorUnpinnedModel } from "./agents/modelDraft";
+import { UNPIN, computeChanges, destinationLabel, discoveredEntry, sourceLabel, effectiveLegFor, envBlockOf, envForLeg as envForLegIn, holdsFor, legsOf, modelLabel, movesOnEnv, selectorDraftFor, selectorUnpinnedModel, withSharedDeletes } from "./agents/modelDraft";
 
 // Changing which model a lane runs on: the draft, its dialogs and the pending
 // bar, as one hook the Agents overview uses on every view. Data comes resolved
@@ -86,7 +86,7 @@ function ReviewDialog({ data, catalog, changes, laneChanged, effectiveLeg, unver
 
   return (
     <Dialog open onClose={onClose} size="md">
-      <DialogHeader>
+      <DialogHeader onClose={onClose}>
         <DialogTitle>Apply these changes</DialogTitle>
         <p className="m-0 mt-1 text-14 text-ink-secondary">
           Paste into Railway → portal service → Variables. Railway restarts the service on save; every lane below picks up its
@@ -124,7 +124,7 @@ function ReviewDialog({ data, catalog, changes, laneChanged, effectiveLeg, unver
                 </span>
               )}
               {c.lockedLanes?.length > 0 && (
-                <span className="text-14 text-alert-fg">Also moves locked lanes that follow this selector by design: {c.lockedLanes.join(", ")}.</span>
+                <span className="text-14 text-alert-fg">Also moves locked lanes that follow this setting by design: {c.lockedLanes.join(", ")}.</span>
               )}
             </li>
           ))}
@@ -138,9 +138,6 @@ function ReviewDialog({ data, catalog, changes, laneChanged, effectiveLeg, unver
         <pre className="m-0 overflow-x-auto rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3 text-14 text-zinc-900 u-nums">{envBlock}</pre>
       </DialogBody>
       <DialogFooter>
-        <Button variant="ghost" onClick={onClose}>
-          Close
-        </Button>
         <Button onClick={copyEnv}>{copied ? "Copied" : "Copy env lines"}</Button>
       </DialogFooter>
     </Dialog>
@@ -194,10 +191,12 @@ function useDraft(data, invalidate) {
   // replaced or discarded, so an earlier unverified line keeps its warning.
   const [unverified, setUnverified] = useState({});
   const selectorByKey = useMemo(() => Object.fromEntries((data?.selectors || []).map((s) => [s.key, s])), [data]);
-  const selectorDraft = useMemo(() => selectorDraftFor(selectorByKey, draft), [selectorByKey, draft]);
-  const effectiveLeg = useMemo(() => effectiveLegFor(draft, selectorDraft), [draft, selectorDraft]);
+  // What the draft really does once applied: deleting a shared variable unpins every lane set through it.
+  const applied = useMemo(() => withSharedDeletes(data, draft), [data, draft]);
+  const selectorDraft = useMemo(() => selectorDraftFor(selectorByKey, applied), [selectorByKey, applied]);
+  const effectiveLeg = useMemo(() => effectiveLegFor(applied, selectorDraft), [applied, selectorDraft]);
   const laneChanged = useCallback((lane) => legsOf(lane).some((leg) => effectiveLeg(leg) !== leg.model), [effectiveLeg]);
-  const changes = useMemo(() => computeChanges({ data, draft, selectorDraft }), [data, draft, selectorDraft]);
+  const changes = useMemo(() => computeChanges({ data, draft: applied, selectorDraft }), [data, applied, selectorDraft]);
   const unverifiedDrafts = Object.entries(unverified).filter(([env]) => draft[env]).map(([env, label]) => `${label} (${env})`).join(", ");
 
   const setDraftValue = (env, value, unverifiedLabel = null) => {

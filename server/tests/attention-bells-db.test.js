@@ -136,6 +136,15 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     await opensThenClears('estimate-expiring:', row.id, () => change('estimates', row, patch), reason);
   });
 
+  test('an expiring estimate: clears once the customer left, and does not ring again', async () => {
+    const leaver = await insert('customers', { first_name: 'Lee', last_name: 'Fixture', phone: '+15555557309', active: true, pipeline_stage: 'active_customer' });
+    const row = await estimate({ customer_id: leaver.id, customer_name: 'Lee Fixture', sent_at: new Date(Date.now() - 72 * HOUR), created_at: new Date(Date.now() - 72 * HOUR), expires_at: endOfETDay(addETDays(new Date(), 1)) });
+    const left = { pipeline_stage: 'churned', active: false, churned_at: etDateString(), pipeline_stage_changed_at: new Date() };
+    const opened = await opensThenClears('estimate-expiring:', row.id, () => change('customers', leaver, left), 'The customer left');
+    await run('estimate-expiring:');
+    expect(await bell(`estimate-expiring:${row.id}`)).toMatchObject({ id: opened.id });
+  });
+
   test('an estimate with days left does not ring as expiring', async () => {
     const row = await estimate({ expires_at: addETDays(new Date(), 5) });
     await run('estimate-expiring:');
@@ -242,15 +251,51 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     const visit = await insert('scheduled_services', {
       customer_id: customer.id, scheduled_date: etDateString(addETDays(new Date(), -2)), service_type: 'General Pest Control', status: 'confirmed',
     });
-    const opened = await opensThenClears('visit-overdue:', visit.id, () => change('scheduled_services', visit, { status: 'completed' }), 'Visit was closed or moved');
+    const opened = await opensThenClears('visit-overdue:', visit.id, () => change('scheduled_services', visit, { status: 'completed' }), 'Visit was closed or moved, or its stop has another alert');
     // Schedule opens a visit from another day only when the link names that day.
     expect(opened.link).toBe(`/admin/schedule?date=${etDateString(addETDays(new Date(), -2))}&appointment=${visit.id}`);
   });
 
+  test('a stop with three open services is one overdue alert; the same day at another address is another (owner 2026-12-27)', async () => {
+    const day = etDateString(addETDays(new Date(), -9));
+    const at = (extra = {}) => insert('scheduled_services', { customer_id: customer.id, scheduled_date: day, service_type: 'General Pest Control', status: 'confirmed', ...extra });
+    const stop = [await at(), await at(), await at()];
+    const elsewhere = await at({ service_address_line1: '2 Other Way' });
+    const unit = await at({ service_address_line1: '2 Other Way', service_address_line2: 'Unit 4' });
+    const items = await kindOf('visit-overdue:').load();
+    expect(items).toHaveLength(3);
+    expect(items.map(({ id }) => id)).toEqual(expect.arrayContaining([elsewhere.id, unit.id]));
+    expect(items.find(({ id }) => ![elsewhere.id, unit.id].includes(id))).toMatchObject({ id: stop.map(({ id }) => id).sort()[0], spec: { why: 'More than one service was open at this stop.' } });
+    // The first one done: still the same alert for the two left.
+    await change('scheduled_services', { id: stop.map(({ id }) => id).sort()[0] }, { status: 'completed' });
+    expect((await kindOf('visit-overdue:').load()).map(({ id }) => id).sort()).toEqual(items.map(({ id }) => id).sort());
+  });
+
+  test('six visits overdue at once ring one counted bell that clears itself', async () => {
+    // Visits the tests above left open would join the count.
+    await db('scheduled_services').where({ customer_id: customer.id }).update({ status: 'completed' });
+    await run('visit-overdue:');
+    const visits = [];
+    for (let i = 0; i < 6; i += 1) {
+      visits.push(await insert('scheduled_services', { customer_id: customer.id, scheduled_date: etDateString(addETDays(new Date(), -20 - i)), service_type: 'General Pest Control', status: 'confirmed' }));
+    }
+    const { raised } = await run('visit-overdue:');
+    expect(raised).toBe(0);
+    expect(await bell(`visit-overdue:${visits[0].id}`)).toBeUndefined();
+    const group = await bell('attention-group:visit-overdue');
+    expect(group).toMatchObject({ category: 'schedule', link: '/admin/dispatch?tab=schedule&view=follow-ups', done_at: null });
+    expect(group.title).toMatch(/^Schedule — \d+ more visits are overdue$/);
+    await db('scheduled_services').whereIn('id', visits.map(({ id }) => id)).update({ status: 'completed' });
+    await run('visit-overdue:');
+    expect(await bell('attention-group:visit-overdue')).toMatchObject({ resolution: 'All of them are done' });
+  });
+
   test('stock: running low clears on a restock, a missing unit once it is set', async () => {
+    const off = await insert('products_catalog', { name: 'Fixture Product Off', active: false, inventory_on_hand: 1, low_stock_threshold: 5, inventory_unit: 'gal' });
     const low = await insert('products_catalog', { name: 'Fixture Product Low', inventory_on_hand: 1, low_stock_threshold: 5, inventory_unit: 'gal' });
     const opened = await opensThenClears('stock-low:', low.id, () => change('products_catalog', low, { inventory_on_hand: 9 }), 'Back in stock');
     expect(opened).toMatchObject({ title: 'Inventory — Fixture Product Low is running low', body: '1 gal left' });
+    expect(await bell(`stock-low:${off.id}`)).toBeUndefined();
     const unit = await insert('products_catalog', { name: 'Fixture Product Unit', inventory_on_hand: 3, inventory_unit: null });
     await opensThenClears('stock-unit:', unit.id, () => change('products_catalog', unit, { inventory_unit: 'gal' }), 'Unit was set');
   });
@@ -281,6 +326,41 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     await change('payment_methods', card, { autopay_enabled: false });
     await run('card-expiring:');
     expect(await bell(`card-expiring:${card.id}`)).toMatchObject({ resolution: 'Card was updated or is no longer used' });
+  });
+
+  test('a withdrawn bank approval that stopped Auto Pay: rings by name until Auto Pay is on again, and again if it stops again', async () => {
+    const payer = await insert('customers', { first_name: 'Bea', last_name: 'Fixture', phone: '+15555557311', active: true, pipeline_stage: 'active_customer', autopay_enabled: false });
+    const key = `bank-approval-ended:${payer.id}`;
+    const at = (minutesAgo) => new Date(Date.now() - minutesAgo * 60 * 1000);
+    const revoked = { event_type: 'autopay_disabled', details: JSON.stringify({ source: 'ach_mandate_revoked' }) };
+    const turnedOn = { event_type: 'autopay_enabled', details: JSON.stringify({}) };
+    const record = (event, minutesAgo) => insert('autopay_log', { customer_id: payer.id, ...event, created_at: at(minutesAgo) });
+
+    await record(revoked, 50);
+    const opened = await opensThenClears('bank-approval-ended:', payer.id, async () => {
+      await record(turnedOn, 40);
+      await change('customers', payer, { autopay_enabled: true });
+    }, 'Auto Pay was switched on or off since, or they are no longer a customer');
+    expect(opened).toMatchObject({ category: 'billing', title: "Billing — Bea Fixture's Auto Pay stopped" });
+    expect(opened.metadata).toMatchObject({ customerId: payer.id, severity: 'needs-you' });
+
+    await record(revoked, 30);
+    await change('customers', payer, { autopay_enabled: false });
+    await run('bank-approval-ended:');
+    expect(await bell(key)).toMatchObject({ done_at: null, read_at: null });
+  });
+
+  test.each([
+    ['a person turned it off after that', [['ach_mandate_revoked', 50], [null, 10]], {}],
+    ['a removed card turned it off', [['payment_method_removed', 10]], {}],
+    ['the customer is no longer active', [['ach_mandate_revoked', 10]], { active: false }],
+  ])('Auto Pay that is off because %s does not ring', async (_name, offs, patch) => {
+    const payer = await insert('customers', { first_name: 'Bea', last_name: 'Fixture', phone: '+15555557312', active: true, pipeline_stage: 'active_customer', autopay_enabled: false, ...patch });
+    for (const [source, minutesAgo] of offs) {
+      await insert('autopay_log', { customer_id: payer.id, event_type: 'autopay_disabled', details: JSON.stringify(source ? { source } : {}), created_at: new Date(Date.now() - minutesAgo * 60 * 1000) });
+    }
+    await run('bank-approval-ended:');
+    expect(await bell(`bank-approval-ended:${payer.id}`)).toBeUndefined();
   });
 
   test('stock the forecast is short of rings however many other products are short', async () => {

@@ -3,7 +3,7 @@ import React from "react";
 import {
   ActionFeedback,
   Badge,
-  Button,
+  Button, CloseButton,
   buttonStyles,
   Sheet,
   SheetBody,
@@ -31,7 +31,6 @@ function resolveConnectAction(signin, part, oauth) {
 
 function ConnectionRow({ part, signin, oauth }) {
   const action = resolveConnectAction(signin, part, oauth);
-  const buttonLabel = action?.loading ? "Opening..." : part.connected ? "Reconnect" : "Connect";
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-hairline border-zinc-200 py-3 first:border-t-0">
@@ -43,7 +42,7 @@ function ConnectionRow({ part, signin, oauth }) {
       </div>
       {action ? (
         <Button variant="primary" loading={action.loading} onClick={action.onClick}>
-          {buttonLabel}
+          {part.connected ? "Reconnect" : "Connect"}
         </Button>
       ) : (
         <Badge tone={part.tone} dot className="shrink-0">
@@ -56,7 +55,6 @@ function ConnectionRow({ part, signin, oauth }) {
 
 function ConnectionSection({ item, oauth }) {
   const parts = item.parts || [];
-  const hasSignin = Boolean(item.signin);
   const externalRoute = item.externalRoute || null;
 
   return (
@@ -84,10 +82,7 @@ function ConnectionSection({ item, oauth }) {
         </div>
       )}
       {externalRoute && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-hairline border-zinc-200 pt-3">
-          <p className="min-w-0 flex-1 text-ui-caption text-ink-tertiary">
-            {item.connectionHint || "Manage this connection on its dedicated screen."}
-          </p>
+        <div className="mt-3 flex justify-end border-t border-hairline border-zinc-200 pt-3">
           <a
             href={externalRoute.to}
             className={buttonStyles({ variant: "primary", density: "comfortable" })}
@@ -95,11 +90,6 @@ function ConnectionSection({ item, oauth }) {
             {externalRoute.label}
           </a>
         </div>
-      )}
-      {!hasSignin && !externalRoute && (
-        <p className="mt-1 text-ui-caption text-ink-tertiary">
-          This service uses a key stored on the server. There is no sign-in to redo.
-        </p>
       )}
     </section>
   );
@@ -120,7 +110,7 @@ function UsedByAndFeatures({ item }) {
       {item.usedBy.length > 0 && (
         <section>
           <h3 className="mb-1 text-14 font-medium text-ink-primary">Used by</h3>
-          <p className="text-ui-body text-[var(--waves-ocean)]">{item.usedBy.join(" · ")}</p>
+          <p className="text-ui-body text-ink-secondary">{item.usedBy.join(" · ")}</p>
         </section>
       )}
       {!gateText && item.tags.length > 0 && (
@@ -133,9 +123,6 @@ function UsedByAndFeatures({ item }) {
         <section>
           <h3 className="mb-1 text-14 font-medium text-ink-primary">What is on</h3>
           <p className="text-ui-body text-ink-secondary">{gateText}</p>
-          <p className="mt-1 text-ui-caption text-ink-tertiary">
-            Change switches under Advanced &gt; Features.
-          </p>
         </section>
       )}
     </>
@@ -174,13 +161,10 @@ function HealthCheckSection({ item, checking, checkError, healthLoadError, onRet
   const statusLine = item.lastCheckedAt
     ? formatRelativeCheck(item.lastCheckedAt, item.checkMode)
     : isSync ? "No sync yet" : "No check yet";
-  const helpLine = item.syncOnly
-    ? (item.id === "google_lsa"
-      ? "Last sync status only. Google LSA has no live key check."
-      : "Last run status only. No live ping runs on check.")
-    : isSync
-      ? "Status reflects the latest scheduled sync."
-      : "Checks also run on their own during the day.";
+  // Only a status that no check can refresh carries a line saying so.
+  const staleNote = item.syncOnly && (item.id === "google_lsa"
+    ? "Last sync status only. Google LSA has no live key check."
+    : "Last run status only. No live ping runs on check.");
 
   return (
     <section className="space-y-3 border-t border-hairline border-zinc-200 pt-4">
@@ -195,14 +179,10 @@ function HealthCheckSection({ item, checking, checkError, healthLoadError, onRet
           <div className="font-medium text-ink-primary u-nums">
             {statusLine}
           </div>
-          <p className="text-ui-caption text-ink-tertiary">
-            {helpLine}
-          </p>
+          {staleNote && <p className="text-ui-caption text-ink-tertiary">{staleNote}</p>}
         </div>
         {!item.syncOnly && (
-          <Button variant="primary" loading={checking} onClick={onCheckAll}>
-            {checking ? "Checking..." : "Check now"}
-          </Button>
+          <Button variant="primary" loading={checking} onClick={onCheckAll}>Check</Button>
         )}
       </div>
     </section>
@@ -232,14 +212,17 @@ export default function IntegrationDetailSheet({
                 <p className="truncate text-ui-caption text-ink-tertiary">{item.categoryLabel}</p>
               </div>
             </div>
-            <Button variant="ghost" onClick={onClose}>Close</Button>
+            <CloseButton onClick={onClose} />
           </SheetHeader>
 
           <SheetBody className="space-y-5">
             <div className="space-y-2">
               <Badge tone={item.badgeTone} dot>{item.badgeLabel}</Badge>
               {item.description && <p className="text-ui-body text-ink-secondary">{item.description}</p>}
-              {item.problemMessage && <ActionFeedback error>{item.problemMessage}</ActionFeedback>}
+              {/* A problem that a connection row below already names is not said twice. */}
+              {item.problemMessage && !(item.parts || []).some((part) => part.detail === item.problemMessage) && (
+                <ActionFeedback error>{item.problemMessage}</ActionFeedback>
+              )}
               {connectError && <ActionFeedback error>{connectError}</ActionFeedback>}
               {item.loadError && <ActionFeedback error onRetry={retryHandler}>{item.loadError}</ActionFeedback>}
             </div>

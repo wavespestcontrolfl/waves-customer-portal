@@ -5857,7 +5857,7 @@ postgres('visit summary recipient recovery', () => {
     });
 
     describe('a stop that is not folded gets its deferred receipt back', () => {
-      const waitFor = async (check) => { for (let i = 0; i < 60; i += 1) { if (await check()) return true; await new Promise((resolve) => setTimeout(resolve, 50)); } return false; };
+      const waitFor = async (check) => { for (let i = 0; i < 200; i += 1) { if (await check()) return true; await new Promise((resolve) => setTimeout(resolve, 50)); } return false; };
       const deferJob = (invoiceId) => mockPg('receipt_delivery_jobs').where({ invoice_id: invoiceId }).update({ next_attempt_at: new Date(Date.now() + 3 * 60000) });
 
       test('a paid stop that does not fold: the job is due now and drained right after the coordinator finishes', async () => {

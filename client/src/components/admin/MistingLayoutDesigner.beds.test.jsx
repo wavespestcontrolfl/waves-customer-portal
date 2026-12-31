@@ -281,7 +281,7 @@ describe('the pump', () => {
     tap(frame, 200, 160);
     expect(screen.getByTestId('layout-save-status')).toHaveTextContent('Confirm the pump checklist');
     expect(screen.getByRole('button', { name: 'Save layout' })).toBeDisabled();
-    within(screen.getByTestId('layout-pump-checklist')).getAllByRole('checkbox').forEach((box) => fireEvent.click(box));
+    within(screen.getByTestId('layout-pump-checklist')).getAllByRole('switch').forEach((box) => fireEvent.click(box));
     expect(screen.getByRole('button', { name: 'Save layout' })).toBeEnabled();
     adminFetch.mockResolvedValueOnce({ layout: { savedAt: '2026-10-26T15:30:00Z' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save layout' }));
@@ -308,7 +308,7 @@ describe('a saved bed reopens', () => {
     tap(frame, 400, 400); // and add a manual one
     tool('Pump');
     tap(frame, 200, 160);
-    within(screen.getByTestId('layout-pump-checklist')).getAllByRole('checkbox').forEach((box) => fireEvent.click(box));
+    within(screen.getByTestId('layout-pump-checklist')).getAllByRole('switch').forEach((box) => fireEvent.click(box));
     const finals = risers().map(riserXY).map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).sort();
     adminFetch.mockResolvedValueOnce({ layout: { savedAt: '2026-10-26T15:30:00Z' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save layout' }));

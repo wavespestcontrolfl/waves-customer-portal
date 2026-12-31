@@ -150,7 +150,8 @@ export function CredentialList({ rows, busyId, actions }) {
   const [filter, setFilter] = useState("all");
   const [opened, setOpened] = useState(null);
   const [, , inFilter, emptyWords] = FILTERS.find(([key]) => key === filter);
-  const shown = rows.filter((row) => inFilter(row) && matchesEquipmentSearch(searchRow(row), search, ["text"]));
+  const shown = rows.filter((row) => inFilter(row) && matchesEquipmentSearch(searchRow(row), search, ["text"]))
+    .sort((a, b) => String(a.displayName || "").localeCompare(String(b.displayName || "")));
   return (
     <div className="inv-compact min-w-0">
       <div className="inv-search-sticky">

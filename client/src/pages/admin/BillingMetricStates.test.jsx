@@ -28,16 +28,16 @@ it("keeps pending and failed recovery totals unknown while preserving successful
   await act(async () => release(response({ error: "Recovery unavailable" }, 503)));
   await screen.findByText("Visits couldn't be loaded.");
   expect(tab("Visits")).toHaveTextContent(/^Visits$/);
-  // The other reads stand on their own: a true zero still shows.
-  expect(tab("Unpaid")).toHaveTextContent("Unpaid 0");
+  // The other reads stand on their own: a true zero shows inside its tab, never as a count on the tab.
+  expect(tab("Unpaid")).toHaveTextContent(/^Unpaid$/);
   fireEvent.click(tab("Unpaid"));
   expect(screen.getByText("0 invoices · $0.00")).toBeInTheDocument();
   expect(screen.getByText("No outstanding balances.")).toBeInTheDocument();
   fail = false;
   fireEvent.click(tab("Visits"));
-  fireEvent.click(screen.getByRole("button", { name: "Show older visits" }));
+  fireEvent.click(screen.getByRole("button", { name: "Load older visits" }));
   await screen.findByText("No uninvoiced visits in the last 365 days.");
-  expect(tab("Visits")).toHaveTextContent("Visits 0");
+  expect(tab("Visits")).toHaveTextContent(/^Visits$/);
   expect(screen.queryByText(/0 visits/)).not.toBeInTheDocument();
   expect(fetch.mock.calls.every(([, options]) => !options?.method)).toBe(true);
 });

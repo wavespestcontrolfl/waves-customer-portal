@@ -34,14 +34,11 @@ const CARE = {
 // Not on the label for that grass, though the finish screen calls it a caution.
 const ALSO_NOT_ON = { torocity: ['bahia'] };
 
-const ruleFor = (name) => PRODUCT_GRASS_RULES.find(({ pattern }) => new RegExp(pattern, 'i').test(name || ''));
-const keepsOff = ({ key, restrictOn }) => [...restrictOn, ...(ALSO_NOT_ON[key] || [])];
+// A Waves rule its label does not have: the lawn protocol keeps Anuew EZ on Bermuda.
+const PLAN_RULES = [{ key: 'anuew', pattern: '\\banuew\\b', restrictOn: ['st_augustine', 'zoysia', 'bahia'] }];
 
-// Bahia has no lawn program, so its visit shows no products: what to use and what to leave on the truck.
-const BAHIA_GUIDE = {
-  use: [{ problem: 'Broadleaf weeds', name: 'Three-Way' }, { problem: 'Sedge and kyllinga', name: 'Certainty' }],
-  avoid: ['Celsius', 'Blindside', 'Drive', 'Recognition', 'Fusilade II', 'Torocity'],
-};
+const ruleFor = (name) => [...PRODUCT_GRASS_RULES, ...PLAN_RULES].find(({ pattern }) => new RegExp(pattern, 'i').test(name || ''));
+const keepsOff = ({ key, restrictOn }) => [...restrictOn, ...(ALSO_NOT_ON[key] || [])];
 
 /** Every grass a product has something to say about: { bahia: { stop: true, text } }, or null. */
 function grassNotes(name) {
@@ -75,4 +72,11 @@ const withGrassNotes = (products, lawnGrass) => (lawnGrass ? products.map((produ
   return grassNote ? { ...product, grassNote } : product;
 }) : products);
 
-module.exports = { BAHIA_GUIDE, lawnHold, grassNotes, lawnGrassNote, withGrassNotes };
+/** The shared lawn program for a lawn of this grass. Every grass reads it as it is but Bahia, whose copy is headed Bahia, with what stays off it as the first safety rule. */
+const programForGrass = (grass, program) => (grass !== 'bahia' ? program : {
+  ...program,
+  name: program.name.replace(/\([^)]*\)$/, '(Bahia)'),
+  safety_rules: [`Celsius WG and Blindside: ${grassNotes('Celsius WG').bahia.text}`, ...(program.safety_rules || [])],
+});
+
+module.exports = { programForGrass, lawnHold, grassNotes, lawnGrassNote, withGrassNotes };

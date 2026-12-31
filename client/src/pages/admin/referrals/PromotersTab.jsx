@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { MobileCreateAction } from "../../../components/admin/AdminMobileActionSlot";
 import { ActionFeedback, Button, Card, SearchInput, cn } from "../../../components/ui";
+import { HoldUntilFresh } from "../../../hooks/usePhoneListReturn";
 import { Empty, ErrorRow, MilestoneTag, Phone, ROW, fc, opening } from "./parts";
 
 function PromoterRow({ promoter: p }) {
@@ -37,21 +38,22 @@ function PromoterRow({ promoter: p }) {
   </div>;
 }
 
+// held: the rows are the last copy, and the server has not answered yet.
 // children: the payout requests, drawn between the Enroll button and the search.
-export function PromotersTab({ rows, search, onSearch, busy, error, firstPageError, hasMore, onReload, onRetry, onMore, onEnroll, children }) {
+export function PromotersTab({ rows, held, search, onSearch, busy, error, firstPageError, hasMore, onReload, onRetry, onMore, onEnroll, children }) {
   // The one line under the rows: still loading, or a search that found nobody. With no rows and no line, the list is left out.
   const noMatch = !rows.length && !error && search.trim();
   const line = busy ? "Loading promoters..." : noMatch && "No promoters match this search";
   return <div className="space-y-4">
     <MobileCreateAction onClick={opening(onEnroll)}>Enroll customer</MobileCreateAction>
-    {children}
+    <HoldUntilFresh noted held={held}>{children}</HoldUntilFresh>
     <SearchInput aria-label="Search promoters" className="md:max-w-md" value={search} onChange={(e) => onSearch(e.target.value)} />
     {firstPageError && <ErrorRow what="promoters" onRetry={onReload} />}
     {!firstPageError && error && <ErrorRow what="promoters" onRetry={onRetry} />}
-    {!firstPageError && (rows.length > 0 || line) && <Card className="overflow-hidden">
+    {!firstPageError && (rows.length > 0 || line) && <HoldUntilFresh held={held}><Card className="overflow-hidden">
       {rows.map((p) => <PromoterRow key={p.id} promoter={p} />)}
       {line && <Empty>{line}</Empty>}
       {!busy && !error && hasMore && <div className="p-3"><Button className="w-full" onClick={onMore}>Load</Button></div>}
-    </Card>}
+    </Card></HoldUntilFresh>}
   </div>;
 }

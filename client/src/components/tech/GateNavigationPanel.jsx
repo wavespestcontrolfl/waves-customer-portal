@@ -1,11 +1,12 @@
 // admin-ui-standard: v1
 import { useEffect, useRef, useState } from 'react';
-import { Navigation, Volume2 } from 'lucide-react';
+import { Navigation, Volume2, X } from 'lucide-react';
 import { adminFetch } from '../../lib/adminFetch';
 import { directionsHref, gateFirstDirectionsHref, plainAddressDirectionsHref } from '../../lib/directionsHref';
 import { accessLinesOf } from '../../lib/schedule-access';
 import { Button, Input, Select, buttonStyles } from '../ui';
 import InsideTrackSvg from './InsideTrackSvg';
+import { requestReason } from '../../lib/requestReason';
 
 const ACCESS_LABELS = {
   guardhouse: 'Guardhouse',
@@ -102,7 +103,7 @@ export function ReportGateSheet({ visitId, gateId, onClose, onSaved }) {
         method: 'POST', body: JSON.stringify(payload),
       });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(body.error, res.status, 'POST'));
       onSaved(outcome === 'verified_here' ? 'Saved gate location for office review.' : 'Reported gate issue. Office notified and gate paused.');
       onClose();
     } catch (err) {
@@ -183,7 +184,7 @@ function useActiveTrackRecorder(visitId, entryGateId, exitGateId, onNotice) {
         body: JSON.stringify({ entryGateId, exitGateId: exitGateId || null, points: downsamplePoints(pointsRef.current) }),
       });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(body.error, res.status, 'POST'));
       pointsRef.current = []; setCount(0);
       onNotice(`Saved inside path (${body.pointCount || 0} points).`);
     } catch (err) {
@@ -223,8 +224,8 @@ function ExitBriefRow({ exitGate, hasRestrictedExit }) {
   if (!exitGate && !hasRestrictedExit) return null;
   const exitHref = gateFirstDirectionsHref(exitGate);
   const label = exitGate
-    ? `Exit: ${exitGate.label}${exitGate.laneNote ? ` — ${exitGate.laneNote}` : ''}`
-    : 'Restricted exit warning — use verified visitor exit.';
+    ? `Exit: ${exitGate.label}${exitGate.laneNote ? `, ${exitGate.laneNote}` : ''}`
+    : 'Restricted exit warning: use verified visitor exit.';
   return (
     <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-zinc-200 pt-2 text-ink-secondary">
       <span>{label}</span>
@@ -271,7 +272,7 @@ function GateFooterRow({ visitId, entryGateId, hasTrack, showReport, onToggleRep
     <div className={`mt-2 border-0 border-t border-solid border-zinc-200 pt-2 ${ACTION_PAIR}`}>
       {onToggleReport && (
         <Button density="touch" variant={showReport ? 'ghost' : 'primary'} onClick={onToggleReport}>
-          {showReport ? 'Close' : 'Report gate issue'}
+          {showReport ? <X size={20} role="img" aria-label="Close" /> : 'Report gate issue'}
         </Button>
       )}
       {showRecorder && (

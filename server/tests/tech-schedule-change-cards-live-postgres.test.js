@@ -10,6 +10,9 @@
  * it skips without one. Fixtures are fictitious. Every row it makes is removed
  * in afterAll.
  */
+// These are the alerts as a technician gets them; tech-alerts-off*.test.js covers the switch off.
+process.env.GATE_TECH_ALERTS = 'true';
+
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 

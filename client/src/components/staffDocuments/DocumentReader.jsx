@@ -4,10 +4,12 @@ import { useEffect, useRef, useState } from 'react';
 import { FieldDocumentBody, FieldFooter, FieldMasthead, FieldTitle } from '../FieldDocument';
 import { etDatetimeLocalValue } from '../../lib/timezone';
 import SheetRows, { OpenRow, RowCard } from '../protocols/SheetRows';
-import { ActionFeedback, Button, Checkbox, Field, Input, Select, Switch, cn } from '../ui';
+import { ActionFeedback, Button, Field, Input, Select, Switch, SwitchRow, cn } from '../ui';
 import DocumentRecord from './DocumentRecord';
 import { FormCard, SignatureName } from './FormParts';
-import { dateLabel, downloadPdfBlob, request, reviewLabel, signedNameValid } from './common';
+import { savePdfBlob } from '../../lib/savePdfBlob';
+import PdfActions from '../PdfActions';
+import { dateLabel, request, reviewLabel, signedNameValid } from './common';
 import './document-reader.css';
 
 const inFiveMinutes = () => etDatetimeLocalValue(new Date(Date.now() + 5 * 60000));
@@ -67,15 +69,6 @@ function useAct() {
   return { busy, failed, act };
 }
 
-function TopActions({ manage, busy, unready, onDownload, onEdit }) {
-  return (
-    <div className="flex gap-2 md:justify-end">
-      <Button className="flex-1 md:flex-none" disabled={busy || unready} onClick={onDownload}>PDF</Button>
-      {manage && <Button className="flex-1 md:flex-none" disabled={busy} onClick={onEdit}>Revise</Button>}
-    </div>
-  );
-}
-
 function ReadOnly({ inForce, onVersion }) {
   return (
     <div className="flex items-center justify-between gap-3">
@@ -129,8 +122,8 @@ function IssueForm({ version, issue, blocked, busy, onIssue }) {
       <Field label="Effective date and time (Eastern)"><Input type="datetime-local" required disabled={busy} value={effective} onChange={(event) => change(event.target.value)} /></Field>
       {error && <ActionFeedback error onRetry={refresh}>{error}</ActionFeedback>}
       {!error && !preview && <ActionFeedback>Loading the wording for this date</ActionFeedback>}
-      <Checkbox id="issue-approved" label="I reviewed the wording, authority, owner, citations and next-review date." required disabled={!ready}
-        checked={ready && approved === preview} onChange={(event) => setApproved(event.target.checked ? preview : null)} />
+      <SwitchRow label="I reviewed the wording, authority, owner, citations and next-review date." disabled={!ready}
+        checked={ready && approved === preview} onChange={(on) => setApproved(on ? preview : null)} />
       <div className="flex flex-wrap gap-2">
         <Button type="submit" aria-label={`Issue version ${version.version_number}`} disabled={!ready || approved !== preview || blocked}>Issue</Button>
         <Button disabled={busy} onClick={refresh}>Refresh</Button>
@@ -146,7 +139,7 @@ function SignForm({ version, statement, busy, onSign }) {
     <FormCard title="Sign" onSubmit={() => onSign(name.trim(), accepted)}>
       <p className="m-0">{statement}</p>
       <SignatureName label="Full name" required maxLength={180} value={name} onChange={setName} />
-      <Checkbox id="sign-accepted" label={`I acknowledge version ${version.version_number} shown above.`} required checked={accepted} onChange={(event) => setAccepted(event.target.checked)} />
+      <SwitchRow label={`I acknowledge version ${version.version_number} shown above.`} checked={accepted} onChange={setAccepted} />
       <div><Button type="submit" disabled={busy || !accepted || !signedNameValid(name)}>Sign</Button></div>
     </FormCard>
   );
@@ -191,13 +184,13 @@ function Paper({ document, version, rendered }) {
     <FieldDocumentBody className="staff-document-reader-body">
       <FieldMasthead variant="staff" />
       <FieldTitle
-        eyebrow={`${document.staff_kind} · v${version.version_number} · ${hash ? 'Issued' : 'Draft — not issued'}`}
+        eyebrow={`${document.staff_kind} · v${version.version_number} · ${hash ? 'Issued' : 'Draft, not issued'}`}
         title={rendered.title}
         subtitle={`Owner role: ${rendered.metadata.owner_role || 'Unassigned'} · Next review: ${reviewLabel(rendered.metadata.review_on)}`}
         reference={`Effective: ${dateLabel(version.effective_at)} (Eastern)`}
       />
       <RenderedSections document={document} rendered={rendered} />
-      <FieldFooter label={hash ? `SHA-256: ${hash}` : 'Draft — no issued hash'} />
+      <FieldFooter label={hash ? `SHA-256: ${hash}` : 'Draft, no issued hash'} />
     </FieldDocumentBody>
   );
 }
@@ -222,7 +215,7 @@ function IssuedActions({ detail, open, people, selfId, manage, busy, act, downlo
 export default function DocumentReader({ detail, people, selfId, manage, onVersion, onEdit, onSaved }) {
   const { document, version, versions, current_version_id: inForce } = detail;
   const issued = Boolean(version.content_hash);
-  const open = issued && inForce === version.id;
+  const open = inForce === version.id;
   const { busy, failed, act } = useAct();
   const draft = manage && !issued;
   const issue = useIssuePreview(document.id, version.id, draft);
@@ -232,20 +225,22 @@ export default function DocumentReader({ detail, people, selfId, manage, onVersi
 
   const actBelow = (fn) => act('below', fn);
   const setRequired = (required) => act('above', async () => { await request(`/${document.id}/onboarding-required`, { required }); onSaved(required ? 'Required at onboarding.' : 'No longer required at onboarding.'); });
-  async function download(signature) {
+  async function pdfOf(signature) {
     const query = new URLSearchParams({ version: version.id });
     if (signature) query.set('acknowledgment', signature.id);
     if (draft) { query.set('effective_at', issue.effective); query.set('preview_hash', issue.preview.preview_hash); }
     const blob = await request(`/${document.id}/pdf?${query}`);
     const signed = signature ? `-acknowledged-${String(signature.id).replace(/[^a-z0-9-]+/gi, '').slice(0, 8)}` : '';
-    await downloadPdfBlob(blob, `${document.template_key}-v${version.version_number}${signed}.pdf`);
+    return { blob, filename: `${document.template_key}-v${version.version_number}${signed}.pdf` };
   }
+  const download = async (signature) => { const { blob, filename } = await pdfOf(signature); await savePdfBlob(blob, filename); };
   const publish = (preview) => actBelow(async () => { await request(`/${document.id}/issue`, { version_id: version.id, effective_at: issue.effective, preview_hash: preview.preview_hash }); onSaved('Document issued.'); });
 
   return (
     <article className="staff-document-reader">
       <div className="waves-field-no-print space-y-5">
-        <TopActions {...{ manage, busy, onEdit }} unready={draft && !issue.preview} onDownload={() => act('above', () => download())} />
+        <PdfActions key={issue.effective} title={rendered.title} disabled={busy || (draft && !issue.preview)} getPdf={() => pdfOf()}
+          more={manage ? [{ key: 'revise', label: 'Revise', disabled: busy, onClick: onEdit }] : []} />
         {failed.above && <ActionFeedback error>{failed.above}</ActionFeedback>}
         {issued && !open && <ReadOnly {...{ inForce, onVersion }} />}
         <DocumentRows {...{ document, version, versions, manage, busy, onVersion }} sections={rendered.sections} onRequired={setRequired} />

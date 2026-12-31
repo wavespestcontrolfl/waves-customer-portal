@@ -11,12 +11,13 @@
  * Anything unknown is held.
  */
 
-const { lawnProtocols, lawnV13AnyGrassTrack } = require('../lawn-program');
+const { lawnProtocols, lawnV13AnyGrassTrack, plannedLawnTrack } = require('../lawn-program');
 const { sodHolds } = require('../lawn-sod-holds');
 const { FIXES, fixIdsFor } = require('./fixes');
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const TRACKS = new Set(['st_augustine', 'bermuda', 'zoysia']);
+// The grasses we know: each runs the lawn program, weed work included.
+const TRACKS = new Set(['st_augustine', 'bermuda', 'zoysia', 'bahia']);
 const GRASS_NAMES = Object.freeze({ st_augustine: 'St. Augustine', bermuda: 'bermudagrass', zoysia: 'zoysia', bahia: 'bahiagrass', mixed: 'a mix of grasses' });
 
 // What staff may say when they create an assessment. Fixed choices, so nothing typed can ride along.
@@ -42,10 +43,10 @@ const STEP = Object.freeze({
 });
 
 function programMonths(grass, today) {
-  // null for bahia (no program) and while the v13 program is off: every treatment stays held.
-  const anyGrass = lawnV13AnyGrassTrack(grass);
+  // null while the v13 program is off: every treatment stays held.
+  const anyGrass = lawnV13AnyGrassTrack();
   if (!anyGrass) return [];
-  const track = lawnProtocols()?.[TRACKS.has(grass) ? grass : anyGrass];
+  const track = lawnProtocols()?.[TRACKS.has(grass) ? plannedLawnTrack(grass) : anyGrass];
   const month = Number(today.slice(5, 7)) - 1;
   return [month, (month + 1) % 12].map((m) => (track?.visits || []).find((visit) => visit.month === MONTHS[m]));
 }
@@ -163,7 +164,7 @@ function allowedFor({ grass, staff = {}, sod, ordinances = [], today }) {
     watch_sprinklers: sprinklers,
     clear_leaves: true,
   };
-  const treats = grass === 'bahia' ? [] : Object.keys(offered).filter((id) => offered[id] && /^treat_|^feed$/.test(id));
+  const treats = Object.keys(offered).filter((id) => offered[id] && /^treat_|^feed$/.test(id));
   return {
     actionIds: Object.keys(offered).filter((id) => offered[id] && !held.has(id)),
     fixIds: fixIdsFor({ grass, holds, has: (step) => inProgram(visits, step), treats, sprinklers, month: Number(today.slice(5, 7)) }).filter((id) => !held.has(FIXES[id].action)),

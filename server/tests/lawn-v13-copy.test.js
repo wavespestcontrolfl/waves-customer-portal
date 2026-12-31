@@ -70,8 +70,7 @@ describe('v13 monthly program line', () => {
     insect_spot: /arena|talak|acelepryn|dylox/i,
     insect_treatment: /tetrino/i,
     dry_spots: /dispatch/i,
-    scouting_visit: /scout visit/i,
-    potassium: /k-acetate|0-0-20|potassium|k2o/i,
+    potassium: /0-0-50|potassium|k2o/i,
   };
   const CONDITION_WORDS = /\bno\b|\bonly\b|\bhold\b|\bif\b|\bskip/i;
   const clausesOf = (text) => String(text).split(/[\n,;:]|\.\s|\s—\s/).map((c) => c.trim()).filter(Boolean);

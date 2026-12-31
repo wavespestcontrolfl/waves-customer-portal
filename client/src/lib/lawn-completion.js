@@ -14,6 +14,9 @@ export function knownLawnArea(area) {
   return area.reviewedAt || Number(area.sqft) > 0 ? area.sqft : undefined;
 }
 
+/** Whether that size is the satellite's or a county average, not one staff reviewed or the property records. */
+export const lawnEstimated = (area) => Number(area?.sqft) > 0 && !area.reviewedAt && area.source !== 'recorded';
+
 const PLAN_FIELDS = ['rate', 'rateUnit', 'amountUnit', 'areaValue', 'areaUnit', 'totalAmount', 'applicationMethod'];
 // A chosen amount unit is not a calculation input: the derived total is
 // withdrawn while that unit differs from the plan's (below), but an untouched

@@ -96,7 +96,7 @@ describe('the two rules (pure)', () => {
     });
     expect(instruction.state).toBe('hold_then_water_in');
     expect(shortWateringText(instruction)).toBe(
-      'Let the treatment dry first. Then water about 1/4 inch by Tue 12 PM, even on an off day. Get about 1/2 inch total by Mon, Nov 9 at 11 AM. Rain and regular watering count.',
+      'Skip lawn watering until Tue 4 AM. Then water about 1/4 inch by Tue 12 PM, even on an off day. Get about 1/2 inch total by Mon, Nov 9 at 11 AM. Rain and regular watering count.',
     );
   });
 

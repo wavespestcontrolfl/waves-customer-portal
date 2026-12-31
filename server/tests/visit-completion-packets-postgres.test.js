@@ -305,6 +305,7 @@ postgres('visit completion packet records on PostgreSQL', () => {
   beforeAll(async () => {
     process.env.DATA_HYGIENE_VAULT_KEY = 'synthetic-visit-summary-test-key';
     process.env.GATE_VISIT_CLOSEOUT = 'true';
+    process.env.GATE_TECH_ALERTS = 'true'; // the alerts here go to the fixture technician
     const url = new URL(connection);
     const privateQa = /^\/waves_qa_[a-f0-9]{32}$/.test(url.pathname);
     const ciTest = process.env.CI === 'true' && ['localhost', '127.0.0.1'].includes(url.hostname)
@@ -1342,7 +1343,14 @@ postgres('visit completion packet records on PostgreSQL', () => {
     expect(day.body.services).toEqual(expect.arrayContaining(fixture.serviceIds.map((id) => (
       expect.objectContaining({ id, visitId: fixture.visitId, visitCloseoutEnabled: true })
     ))));
-    const result = await request(path, { method: 'POST', auth, body: { items: submission().items } });
+    let result = await request(path, { method: 'POST', auth, body: { items: submission().items } });
+    // A write left over from completing the visit can still hold one of its rows. The charge never waits for a row lock
+    // (55P03, retryable), so the closeout answers payment_pending and is resumed, as the recovery sweep does (CI 2026-12-29).
+    let attempts = 1;
+    for (; attempts < 5 && result.status === 202 && result.body.payment?.state === 'payment_pending'; attempts += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100 * attempts));
+      result = await request(`${path}/resume`, { method: 'POST', auth, body: {} });
+    }
     expect(result.status).toBe(200);
     expect(result.body).toMatchObject({ state: 'done', payment: { state: fullBehavior ? 'paid' : 'payment_needed' } });
     expect(result.headers['cache-control']).toContain('no-store');
@@ -1366,7 +1374,7 @@ postgres('visit completion packet records on PostgreSQL', () => {
     expect(require('../services/email-template-library').sendTemplate).toHaveBeenCalledTimes(1);
     expect(await mockPg('service_records').where({ customer_id: fixture.customerId })).toHaveLength(2);
     expect(await mockPg('invoices').where({ customer_id: fixture.customerId })).toHaveLength(1);
-    expect(chargeInvoiceWithSavedCard).toHaveBeenCalledTimes(fullBehavior ? 1 : 0);
+    expect(chargeInvoiceWithSavedCard).toHaveBeenCalledTimes(fullBehavior ? attempts : 0);
     const summaryPath = result.body.summaryUrl.replace('/visit/', '/api/visit-summary/');
     const summary = await request(summaryPath);
     expect(summary.status).toBe(200);
@@ -1933,8 +1941,10 @@ postgres('visit completion packet records on PostgreSQL', () => {
   test('a bermuda removal Recognition spray that brings the year past its label-rate warning still completes: the response carries the warning in completionAdvisories, never a block', async () => {
     const recognition = await mockPg('products_catalog').where({ name: 'Recognition Post Emergent Herbicide' }).first('id');
     expect(recognition).toBeTruthy(); // the migrations seed it (20261006190400)
-    const priorDate = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
-    await mockPg('property_application_history').insert({ customer_id: fixture.customerId, product_id: recognition.id, application_date: priorDate, application_rate: 0.12, rate_unit: 'oz' });
+    // 60 days ago, or 60 days ahead when that was last year: the total is for one calendar year and reads both sides.
+    const [today, before, after] = [0, -60, 60].map((days) => etDateString(addETDays(new Date(), days)));
+    const otherSpray = before.slice(0, 4) === today.slice(0, 4) ? before : after;
+    await mockPg('property_application_history').insert({ customer_id: fixture.customerId, product_id: recognition.id, application_date: otherSpray, application_rate: 0.12, rate_unit: 'oz' });
     const childId = randomUUID();
     const savedGate = process.env.GATE_LAWN_BERMUDA_REMOVAL;
     process.env.GATE_LAWN_BERMUDA_REMOVAL = 'true';
@@ -1948,6 +1958,8 @@ postgres('visit completion packet records on PostgreSQL', () => {
       const result = await completeScheduledService({ serviceId: childId, idempotencyKey: randomUUID(), actor: submission().actor, body });
       expect(result.status).toBe(200);
       expect(result.body.completionAdvisories).toEqual([expect.stringMatching(/Recognition Post Emergent Herbicide: cumulative 0\.150 oz\/1000sf\/year.*approaching\/exceeding max 0\.1437/)]);
+      // The office hears of it once (owner 2026-12-26: an admin notification, nothing on the technician's screen).
+      expect(await mockPg('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'scheduledServiceId' = ? AND metadata->>'limitType' = 'bermuda_yearly_rate'", [childId])).toHaveLength(1);
       expect(await mockPg('scheduled_services').where({ id: childId }).first('status')).toMatchObject({ status: 'completed' });
     } finally {
       if (savedGate === undefined) delete process.env.GATE_LAWN_BERMUDA_REMOVAL; else process.env.GATE_LAWN_BERMUDA_REMOVAL = savedGate;
@@ -1989,7 +2001,7 @@ postgres('visit completion packet records on PostgreSQL', () => {
         { customer_id: fixture.customerId, address_line1: '2 Fixture Way', city: 'Fixture City', zip: '34201', is_primary: false },
       ]).returning('*');
       const [priorVisit] = await mockPg('scheduled_services').insert({ customer_id: fixture.customerId, property_id: propertyA.id,
-        service_id: fixture.catalogId, service_type: 'Fixture General Pest Control', scheduled_date: etDateString(addETDays(new Date(), -3)),
+        service_id: fixture.catalogId, service_type: 'Fixture General Pest Control', scheduled_date: etDateString(), // the cap is for one calendar year
         window_start: '09:00', window_end: '10:00', status: 'completed', estimated_price: 60 }).returning('*');
       extra.push(priorVisit.id);
       const [priorRecord] = await mockPg('service_records').insert({ customer_id: fixture.customerId, scheduled_service_id: priorVisit.id,
@@ -2460,6 +2472,26 @@ postgres('visit completion packet records on PostgreSQL', () => {
     expect(await mockPg('visit_effects').where({ visit_id: fixture.visitId, effect_type: 'visit_payment' }).first())
       .toMatchObject({ status: planStatus === 'active' ? 'suppressed' : 'sent' });
     expect(sendCustomerMessage).not.toHaveBeenCalled();
+  });
+
+  test('a closeout whose promo code could not be applied rings one office bell across its retries and texts nobody', async () => {
+    await enableFixtureAutopay('promo_blocked');
+    const saved = await saveVisitCompletionPacket(submission());
+    const invoiceId = saved.body.billing.invoiceId;
+    await mockPg('visit_completion_packet_items').where({ packet_id: saved.body.packetId }).update({ status: 'done' });
+    chargeInvoiceWithSavedCard.mockRejectedValue(Object.assign(new Error('Promo code could not be applied'), { code: 'PENDING_PROMO_REQUIRES_SETUP' }));
+    const bells = () => mockPg('notifications').whereRaw("metadata->>'dedupeKey' = ?", [`promo-charge-blocked:${invoiceId}`]);
+    try {
+      expect(await collectVisitCompletionInvoice(saved.body.packetId)).toMatchObject({ state: 'payment_pending', invoiceId });
+      expect(await collectVisitCompletionInvoice(saved.body.packetId)).toMatchObject({ state: 'payment_pending', invoiceId });
+      expect(chargeInvoiceWithSavedCard).toHaveBeenCalledTimes(2);
+      const rows = await bells();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ recipient_type: 'admin', category: 'billing', done_at: null, link: `/admin/invoices?invoice=${invoiceId}` });
+      expect(sendCustomerMessage).not.toHaveBeenCalled();
+    } finally {
+      await bells().del();
+    }
   });
 
   test('an interrupted accepted ACH payment recovers without a second collection', async () => {

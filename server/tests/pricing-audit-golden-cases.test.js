@@ -2,7 +2,7 @@
  * pricing-audit-golden-cases.test.js
  *
  * Golden and boundary cases from the 2026-09-02 estimator pricing audit
- * (docs/estimator-pricing-audit.md). Every expected number below is
+ * (docs/archive/estimator-pricing-audit.md). Every expected number below is
  * reconstructed INDEPENDENTLY of the engine by scripts/audit-estimator-pricing.js
  * (constants + documented formula), so a test failure means the engine and the
  * documented formula have diverged — not that a baseline JSON was regenerated.
@@ -120,12 +120,12 @@ describe('pricing audit — lawn care golden + boundary cases', () => {
     }
   });
 
-  test('Lawn V13 cost basis: at the 2026-12-25 visit times the 4,500 sq ft reference lawn reports under 35% on 9 visits and over it on 12, landscaping and route density leave it alone, and Zoysia costs more', () => {
+  test('Lawn reported cost: the 4,500 sq ft reference lawn reports over 35% on 9 and 12 visits, and landscaping, route density and grass leave it alone', () => {
     const ref = line(generateEstimate({ ...BASE, services: { lawn: { track: 'st_augustine', tier: 'enhanced' } } }), 'lawn_care');
-    expect(ref.margin).toBe(0.325);
-    expect(ref.marginFloorOk).toBe(false);
+    expect(ref.margin).toBe(0.414);
+    expect(ref.marginFloorOk).toBe(true);
     const twelve = line(generateEstimate({ ...BASE, services: { lawn: { track: 'st_augustine', tier: 'premium' } } }), 'lawn_care');
-    expect(twelve.margin).toBe(0.368);
+    expect(twelve.margin).toBe(0.452);
     expect(twelve.marginFloorOk).toBe(true);
 
     const complexSparse = line(generateEstimate({
@@ -136,8 +136,7 @@ describe('pricing audit — lawn care golden + boundary cases', () => {
     expect(complexSparse.margin).toBe(ref.margin);
 
     const zoysia = line(generateEstimate({ ...BASE, measuredTurfSf: 4500, services: { lawn: { track: 'zoysia', tier: 'enhanced' } } }), 'lawn_care');
-    expect(zoysia.marginFloorOk).toBe(false);
-    expect(zoysia.margin).toBeLessThan(ref.margin);
+    expect(zoysia.margin).toBe(ref.margin);
   });
 });
 
@@ -320,9 +319,9 @@ describe('pricing audit — specialty flat / cost-plus services', () => {
   });
   test.each(['light', 'moderate', 'heavy', 'severe', undefined])('German roach cleanout is one price whatever the severity word (%s)', (severity) => {
     const exp = audit.expectGermanRoach();
-    const li = line(generateEstimate({ ...BASE, services: { germanRoach: { severity } } }), 'german_roach');
+    const li = line(generateEstimate({ ...BASE, services: { germanRoach: { severity } } }), 'pest_initial_roach');
     expect(li.price).toBe(exp.price);
-    expect(li.visits).toBe(exp.visits);
+    expect(li.treatments).toBe(exp.visits);
   });
   test.each([1, 5, 6, 10, 11, 15, 16, 20])('foam drill %s points: cost ÷ 0.45 (55%% target margin), no floor', (points) => {
     const exp = audit.expectFoamDrill(points);
@@ -438,8 +437,8 @@ describe("pricing audit — FROZEN golden prices (in-code constants, reviewed 20
     // Owner 2026-12-01 label-aligned palm pricing: insecticide = 1 app/yr; treeAge = full per-visit charge (no 24-month halving).
     ["palm injection insecticide, 4 medium palms", { ...BASE, services: { palmInjection: { treatmentType: "insecticide", palmCount: 4, palmSize: "medium" } } }, "palm_injection", { pricePerPalm: 55, perVisit: 220, annual: 220, monthly: 18.33 }],
     ["palm injection Tree-Age, 1 palm at 12 in DBH", { ...BASE, services: { palmInjection: { treatmentType: "treeAge", palmCount: 1, dbhInches: 12 } } }, "palm_injection", { pricePerPalm: 85, perVisit: 85, annual: 85, monthly: 7.08 }],
-    ["German roach moderate", { ...BASE, services: { germanRoach: { severity: "moderate" } } }, "german_roach", { price: 350, priceAfterDiscount: 350 }],
-    ["German roach severe", { ...BASE, services: { germanRoach: { severity: "severe" } } }, "german_roach", { price: 350, priceAfterDiscount: 350 }],
+    ["German roach moderate", { ...BASE, services: { germanRoach: { severity: "moderate" } } }, "pest_initial_roach", { price: 350, priceAfterDiscount: 350 }],
+    ["German roach severe", { ...BASE, services: { germanRoach: { severity: "severe" } } }, "pest_initial_roach", { price: 350, priceAfterDiscount: 350 }],
     // New quotes (2026-11-26): the size + construction table; no construction known = the block column. A quote saved before it keeps $250.
     ["WDO inspection 2,000 sf", { ...BASE, services: { wdo: {} } }, "wdo_inspection", { price: 150, priceAfterDiscount: 150 }],
     ["WDO inspection 2,000 sf, saved before the size rule", { ...BASE, legacyWdoFlat: true, services: { wdo: {} } }, "wdo_inspection", { price: 250, priceAfterDiscount: 250 }],

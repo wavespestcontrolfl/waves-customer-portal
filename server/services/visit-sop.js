@@ -6,7 +6,10 @@ const db = require('../models/db');
 const logger = require('./logger');
 const protocols = require('../config/protocols.json');
 const { GENERAL_LAWN_KEYS } = require('../config/one-time-lawn-names');
+const { ROACH_KEYS } = require('./roach-kind');
+const { CARD_KEYS } = require('./mosquito-rotation');
 const { etDateString } = require('../utils/datetime-et');
+const { withStepCard, withoutStepCard } = require('./step-cards');
 // Loaded at call time: this file is reached from every completion (track-transitions.js), and a resolver that fails to load
 // must cost the saved revision, never the finished visit.
 const library = () => require('./protocol-service-library');
@@ -49,15 +52,19 @@ async function lawnSelection(conn, visit, facts, ownMonth) {
   const stepMonth = windowMonth || planEngine().roundRouting(visit, trackKey)?.month || ownMonth;
   const { track, visit: recipe } = stepFor(stepMonth);
   const { visit: step } = await planEngine().visitForPlan(conn, recipe, visit, null, { track, trackKey });
-  return { grass: trackKey, month: String(stepMonth), planned: { program: track, step } };
+  // The visit's own lawn as the visit card reads it: Bahia itself, never a patch of it in another lawn.
+  const ownGrass = await require('./job-card-lawn-grass').visitGrassType(visit.id, conn);
+  return { grass: trackKey, month: String(stepMonth), planned: { program: require('../config/grass-notes').programForGrass(ownGrass, track), step } };
 }
 
-// The booked name states the stage ("Flea Treatment 2"), as on the job card. The catalog name gives only the first one.
+// The picked roach decides a cockroach visit's card (roach-kind.js), and what went down at the home before a mosquito plan visit's
+// (mosquito-rotation.js). Else the booked name states the stage ("Flea Treatment 2"), as on the job card. The catalog name gives only the first one.
 function otherSelection(service, facts, ownMonth) {
   const month = String(ownMonth);
-  const match = (name) => matcher().matchServiceProtocol(protocols, name, { serviceKey: service.service_key, month });
+  const match = (name, serviceKey = service.service_key) => matcher().matchServiceProtocol(protocols, name, { serviceKey, month });
   const first = match(service.name);
-  const booked = match(facts.serviceType || service.name);
+  const ownCard = ROACH_KEYS.has(service.service_key) || Object.values(CARD_KEYS).includes(facts.cardKey);
+  const booked = match(facts.serviceType || service.name, ownCard ? facts.cardKey : undefined);
   // A general booked name ("Pest Control Service") can read as another program. The catalog service decides the program.
   const visit = matcher().followupVisitMatch(booked.programKey === first.programKey ? booked : first, facts.isFollowup).matchedVisit?.visit;
   return visit && visit !== first.matchedVisit?.visit ? { month, visit: String(visit) } : { month };
@@ -91,12 +98,26 @@ async function savedSop(visitId, conn) {
 
 /**
  * { available: true, revision, ... } as the library returns it, or { available: false, unavailableReason }. Null: no such visit.
+ * A visit still to do comes with its service's step card, if it has one (step-cards.js), which is never saved: a finished visit keeps the words of its day.
  * `labelCheck` adds the quoted label directions, which wait on EPA: only for the screen and the PDF.
  */
-const loadVisitSop = async (visitId, conn = db, { labelCheck = false } = {}) => await savedSop(visitId, conn) || currentSop(visitId, conn, labelCheck);
+const loadVisitSop = async (visitId, conn = db, { labelCheck = false } = {}) => await savedSop(visitId, conn)
+  || withPriceList(await withStepCard(await currentSop(visitId, conn, labelCheck), conn, visitId), conn);
 
-// The wording once per revision. generatedDate is the day it was opened, not part of the SOP.
-async function keepRevision(conn, { generatedDate: _opened, ...content }) {
+// Today's customer prices for the service (owner 2026-12-28), beside the SOP: prices change without a new revision, so none is saved with it.
+async function withPriceList(sop, conn = db) {
+  if (!sop?.available) return sop;
+  const priceList = await require('./visit-price').priceListFor(sop.service.serviceKey, conn).catch((err) => {
+    logger.warn(`[visit-sop] price list not read for ${sop.service.serviceKey}: ${err.message}`);
+    return [];
+  });
+  return priceList.length ? { ...sop, priceList } : sop;
+}
+
+// The wording once per revision. generatedDate is the day it was opened, the price list that day's, and a step card one job's:
+// none is part of the SOP.
+async function keepRevision(conn, { generatedDate: _opened, priceList: _prices, ...sop }) {
+  const content = withoutStepCard(sop);
   await conn('sop_revisions').insert({ revision: content.revision, service_name: content.service.name, content: JSON.stringify(content) })
     .onConflict('revision').ignore();
   return content.revision;
@@ -120,4 +141,4 @@ async function saveVisitSop(visitId, conn = db) {
   }
 }
 
-module.exports = { loadVisitSop, saveVisitSop, keepRevision };
+module.exports = { loadVisitSop, withPriceList, saveVisitSop, keepRevision };

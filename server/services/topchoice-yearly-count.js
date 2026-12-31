@@ -1,7 +1,7 @@
 /**
  * topchoice-yearly-count
  *
- * TopChoice Granular Insecticide (EPA 432-1217, fipronil 0.0143%): the fire ant
+ * TopChoice Granular Insecticide (EPA 101563-36, before December 2022 432-1217; fipronil 0.0143%): the fire ant
  * label allows at most 1 application per 12 months (trailing 1 year) per home.
  * Mirrors server/services/taurus-yearly-count.js: read-only over the compliance
  * ledger (property_application_history) inside savepointRead, no row locks.
@@ -16,8 +16,7 @@ const { savepointRead } = require('../utils/savepoint-read');
 const { etDateString, dateOnlyString } = require('../utils/datetime-et');
 
 const TOPCHOICE_NAME_PATTERN = '\\ytop\\s*choice\\y';
-const TOPCHOICE_EPA_REG = '432-1217';
-const TOPCHOICE_EPA_PATTERN = '(^|[^0-9])432-1217([^0-9]|$)';
+const TOPCHOICE_EPA_PATTERN = '(^|[^0-9])(432-1217|101563-36)([^0-9]|$)';
 
 const LEDGER_SQL = `
   SELECT pah.id,
@@ -140,6 +139,5 @@ module.exports = {
   topchoiceYearlyCount,
   autofillContextFields,
   TOPCHOICE_NAME_PATTERN,
-  TOPCHOICE_EPA_REG,
   TOPCHOICE_EPA_PATTERN,
 };

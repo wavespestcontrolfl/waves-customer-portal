@@ -14,7 +14,7 @@ import { useAdminTableViews } from "../../hooks/useAdminTableViews";
 import { useAdminTableScroll } from "../../hooks/useAdminTableScroll";
 import { lazyPanel } from "../../components/LazyPanel";
 import {
-  UserPlus,
+  Plus,
   Users,
 } from "lucide-react";
 import Customer360Workspace from "../../components/admin/Customer360Workspace";
@@ -128,7 +128,7 @@ function CustomersCommandHeader({ onAddCustomer, compact }) {
       variant={density === 'legacy' ? 'framed' : 'workspace'}
       title="Customers"
       icon={Users}
-      action={{ label: "New customer", icon: UserPlus, onClick: onAddCustomer }}
+      action={{ label: "Customer", "aria-label": "New customer", icon: Plus, onClick: onAddCustomer }}
     />
   );
 }
@@ -139,7 +139,7 @@ function PhoneDirectoryControls({
   return (
     <section aria-label="Customers controls" className="directory-phone-controls">
       <div className={isAdmin ? "grid grid-cols-2 gap-2" : "grid"}>
-        <Button onClick={onAdd} aria-label="New customer">New</Button>
+        <Button onClick={onAdd} aria-label="New customer"><Plus size={15} strokeWidth={1.9} aria-hidden />Customer</Button>
         {isAdmin && <DuplicatesLink variant="primary" />}
       </div>
       <SearchInput value={search} onChange={(event) => onSearchChange(event.target.value)} />
@@ -351,6 +351,7 @@ function customerListPath({ search, section, sortBy, sortDir, page, pageSize }, 
   return `/admin/customers?${params.toString()}`;
 }
 
+const ANY_WIDTH = { anyWidth: true };
 const lastListKey = (query) => `customers:${query}`;
 const customerQueryOf = ({ search, section, sortBy, sortDir, pageSize, page }, view) =>
   JSON.stringify([search, section, sortBy, sortDir, pageSize, page, view]);
@@ -418,14 +419,7 @@ function CustomerDirectoryView({
         ) : filteredSorted.length === 0 ? (
           <Card>
             <CardBody className="p-12 text-center">
-              <div className="text-14 text-ink-primary mb-1">
-                No customers found
-              </div>{" "}
-              <div className="text-ui-body text-ink-tertiary">
-                {isAdmin
-                  ? "Try another search or list, or add a new customer"
-                  : "Try another search"}
-              </div>{" "}
+              <div className="text-14 text-ink-primary">No customers found</div>
             </CardBody>{" "}
           </Card>
         ) : (
@@ -445,7 +439,7 @@ function CustomerDirectoryView({
           /></HoldUntilFresh>
         )}
         {/* Pagination */}
-          <TablePagination
+          {(totalCustomers > 0 || filteredSorted.length > 0) && <TablePagination
             label="Customers"
             page={page}
             totalPages={totalPages}
@@ -455,7 +449,7 @@ function CustomerDirectoryView({
             itemLabel={searchActive ? "exact matches" : "customers"}
             onPageChange={setPage}
             onPageSizeChange={setPageSize}
-          />
+          />}
         </>}
       </>
     )
@@ -543,19 +537,21 @@ function useDirectoryState(options, {
     };
   }, [query]);
 
-  const pending = isMobile && options.active && settledQuery !== query;
-  const ready = !pending && options.ready;
+  // Until the server answers, the rows on screen belong to the query before: never keep them as this one's.
+  const waiting = options.active && settledQuery !== query;
+  const ready = !waiting && options.ready;
+  const answered = options.active && ready;
+  useKeepLastList(lastListKey(query), list, answered, ANY_WIDTH);
+  const last = waiting ? readLastList(lastListKey(query), ANY_WIDTH) : null;
+  const held = Boolean(last);
   useTabReady("customers", options.active, ready);
-  useAdminTableScroll({ ...options, ready });
+  useAdminTableScroll({ ...options, ready: ready || held });
   const place = savedList?.options.query === query ? savedList : null;
-  useKeepLastList(lastListKey(query), list, options.active && ready);
-  const last = pending ? readLastList(lastListKey(query)) : null;
-  usePhoneListPosition(outlet, "customers", place, options.active && (ready || Boolean(last)), { query, tableState });
+  usePhoneListPosition(outlet, "customers", place, answered || held, { query, tableState });
   return {
-    initialLoad: !pending && loading,
-    held: Boolean(last),
+    held,
     list: last || list,
-    preview: pending && !last && <DirectoryPreview onOpen={onOpen}
+    preview: !held && (loading || (isMobile && waiting)) && <DirectoryPreview onOpen={onOpen}
       customers={sameDirectory(settledQuery, query) ? list.customers : []} search={tableState.search} />,
   };
 }
@@ -847,14 +843,6 @@ export default function CustomersPageV2() {
         return 0;
       });
   const sorted = [...sortedExact, ...approximateCustomers];
-
-  if (directory.initialLoad) {
-    return (
-      <div className="p-16 text-center text-ui-body text-ink-secondary">
-        Loading customers…
-      </div>
-    );
-  }
 
   const directoryOptions = {
     sortDir,

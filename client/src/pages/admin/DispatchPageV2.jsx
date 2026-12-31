@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import { showScheduleSaveNotice } from '../../components/schedule/ScheduleSaveNotice';
-import { useKeepLastList, usePhoneListReturn, PhoneListLoading } from "../../hooks/usePhoneListReturn";
+import { HoldUntilFresh, useKeepLastList, usePhoneListReturn, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { readLastList, warmLastList } from "../../lib/adminReadCache";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBarPageData';
@@ -52,6 +52,8 @@ import { lazyPanel } from "../../components/LazyPanel";
 import { buildOnSiteMessageTarget } from "../../components/schedule/OnSiteContactRow";
 import { createPortal } from "react-dom";
 import { VisitDetailsContext } from "../../components/schedule/VisitDetailsButton";
+import { CustomerRecordContext } from "../../components/tech/FastCompleteHeaderParts";
+import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import {
   DispatchOfflineBanner,
@@ -82,13 +84,12 @@ import {
 import TimeGridDay from "../../components/schedule/TimeGridDay";
 import RouteListDay, { DayLayoutToggle, useDayLayout } from "../../components/schedule/RouteListDay";
 import TimeGridDays from "../../components/schedule/TimeGridDays";
-import PhoneScheduleDay, { PendingDayControls } from "../../components/schedule/PhoneScheduleDay";
+import PhoneScheduleDay from "../../components/schedule/PhoneScheduleDay";
 import ScheduleTotals from "../../components/schedule/ScheduleTotals";
 import DaySwipe from "../../components/schedule/DaySwipe";
-import { dayWeatherOf, finishTimeOf } from "../../components/schedule/dayFacts";
+import { dayWeatherOf } from "../../components/schedule/dayFacts";
 import { plannedMinutes, rangeTotals } from "../../components/schedule/rangeTotals";
 import MobileDispatchList from "../../components/schedule/MobileDispatchList";
-import StopBriefSheet from "../../components/schedule/StopBrief";
 import StopScope, { stopScopeOf } from "../../components/schedule/StopScope";
 import { TapPaidReviewCode } from "../../components/tech/VisitReviewCode";
 import StopMenu from "../../components/schedule/StopMenu";
@@ -101,9 +102,11 @@ import { wrapUpSheetFields } from "../../lib/completion-billing-facts";
 import { accessSheetFields } from "../../lib/schedule-access";
 import RecurringAlertsBannerV2 from "../../components/schedule/RecurringAlertsBannerV2";
 import SavedCloseouts from "./SavedCloseouts";
+import fastCompleteOperatorOf from "../../lib/fastCompleteOperator";
 import useSpokenCloseStop from "../../components/schedule/useSpokenCloseStop";
 import useLiveRoute from "../../components/schedule/useLiveRoute";
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
+import useDayStrips, { useSettledDay, warmStrips } from "./useDayStrips";
 import DispatchStagedHoldStrip, {
   confirmEnRoute,
   shouldMarkCompletionStatusDone,
@@ -118,7 +121,6 @@ import { getAdminUser } from "../../lib/adminAuth";
 import { formatPhone } from "../../lib/formatPhone";
 import { acquireVisitStepReloadHold } from "../../components/tech/TechNavigationLock";
 import useIsMobile from "../../hooks/useIsMobile";
-import useReadAgain from "../../hooks/useReadAgain";
 import { useOfflineStatus } from "../../lib/adminOfflineCore";
 import { ActionFeedback, Button, cn, useConfirmDialog } from "../../components/ui";
 import {
@@ -134,7 +136,6 @@ import { offersInspectionCredit, reportFlowFields, stationMapKnownOff, stationMa
 import {
   mergePostPaymentService,
   fastCompleteSheetFor,
-  invoicedSheetResponse,
   isProjectBackedCompletion,
   shortFormKindOf,
   shouldReopenCompletionAfterPayment,
@@ -428,12 +429,6 @@ function lawnReserviceSheetService(row) {
   };
 }
 
-function fastCompleteOperatorOf(outlet) {
-  const verified = outlet?.user;
-  const user = verified?.id ? verified : getAdminUser();
-  return String(user?.id || "");
-}
-
 // The customer shape CreateAppointmentModal's defaultCustomer takes, from a
 // GET /admin/customers/:id record.
 function modalCustomerFrom(record) {
@@ -689,27 +684,26 @@ function buildDispatchReminderProps({ remindersState, safeData, date, isMobile, 
 
 // Opening Schedule shows today, so today's visits load before the tab is tapped.
 export function warmTab() {
+  warmStrips(etDateString(), { isAdmin: getAdminUser()?.role === "admin", all: true });
   return warmDay(etDateString());
 }
 
-function warmDay(day) {
-  return warmLastList(`day:${day}`, () => adminFetch(`/admin/schedule?date=${day}`));
+function warmDayBeside(day) {
+  warmStrips(day, { isAdmin: getAdminUser()?.role === "admin" });
+  return warmDay(day);
 }
 
-function PendingSchedule({ date, outlet, day, onToday }) {
-  return (
-    <>
-      {outlet?.phoneLists && day && <PendingDayControls date={date} onToday={onToday} />}
-      <PhoneListLoading>Loading schedule…</PhoneListLoading>
-    </>
-  );
+function warmDay(day) {
+  return warmLastList(`day:${day}`, () => adminFetch(`/admin/schedule?date=${day}`, { dedup: true }));
 }
 
 const PAGE = "min-h-full bg-surface-page font-sans text-zinc-900 [&_button]:appearance-none";
 
-// Why a day did not load, under its date controls: one that did load is a tap away. With no signal the line above them says it.
-function DayNotLoaded({ error, onRetry }) {
-  if (useOfflineStatus()) return null;
+// In place of the day, under its date controls: it is still being read, or why it did not load: one that did load is a tap away. With no signal the line above them says it.
+function DayNotThere({ error, onRetry }) {
+  const offline = useOfflineStatus();
+  if (!error) return <PhoneListLoading>Loading schedule…</PhoneListLoading>;
+  if (offline) return null;
   if (isRateLimitError(error)) {
     return (
       <div className="py-16 text-center text-14 text-alert-fg">
@@ -728,11 +722,12 @@ function DayNotLoaded({ error, onRetry }) {
   );
 }
 
-// `fresh`: the day on screen came from the server. `held`: a phone shows the last
-// copy of that day, with its actions locked, until the server answers.
-function dayStateOf({ data, date, loading, error, offlineSnapshotAt, isMobile }) {
+// `fresh`: the day on screen came from the server. `held`: the day stays on screen, with its
+// actions locked, while it is read again; a phone also opens on its last copy.
+function dayStateOf({ data, date, loading, error, offlineSnapshotAt, onDayBoard }) {
   const shown = data?.date === date && !error;
-  return { shown, fresh: shown && !loading && !offlineSnapshotAt, ready: shown && !loading, held: Boolean(isMobile && loading && shown) };
+  const held = Boolean(onDayBoard && loading && shown);
+  return { shown, fresh: shown && !loading && !offlineSnapshotAt, ready: shown && !loading, held, reading: loading && !held };
 }
 
 // Remember the calendar while the parent renders another tab. An
@@ -743,7 +738,7 @@ function useScheduleCalendar(params, calendarRef, place, isMobile) {
   const validDate = /^\d{4}-\d{2}-\d{2}$/.test(linkedDate || "");
   const [saved] = useState(() => {
     const prior = calendarRef?.current;
-    if (prior?.linkedDate !== linkedDate || params.has("appointment") || params.has("completeService") || parseBookingLinkQuery(params)) return null;
+    if (prior?.linkedDate !== linkedDate || params.has("appointment") || params.has("completeService") || params.has("savedCloseout") || parseBookingLinkQuery(params)) return null;
     return prior;
   });
   const [date, setDate] = useState(() => saved?.date ?? (validDate ? linkedDate : place?.options.date ?? formatDateISO(new Date())));
@@ -756,6 +751,28 @@ function useScheduleCalendar(params, calendarRef, place, isMobile) {
     if (calendarRef) calendarRef.current = { date, mode, linkedDate };
   }, [calendarRef, date, mode, linkedDate]);
   return { date, setDate, viewMode: isMobile ? "day" : mode, setViewMode };
+}
+
+// What waits behind an open sheet and comes back when it closes: the Brief behind Details, and a Complete form behind
+// Details or the customer's record. `brief` is cleared by an action that changes the visit or leaves for another screen.
+function useWayBack({ detailService, setDetailService, setProtocolService }) {
+  const brief = useRef(null);
+  const [record, setRecord] = useState(null);
+  useEffect(() => { if (!detailService) brief.current = null; }, [detailService]);
+  useUnsavedLeaveGuard(Boolean(record?.overForm), "Leave the open Complete form?");
+  return {
+    brief,
+    openRecord: (customerId) => setRecord({ customerId, overForm: true }),
+    openAudit: (svc) => setRecord({ customerId: svc.customerId || svc.customer_id, tab: "services", visitId: svc.id }),
+    waiting: Boolean(detailService || record),
+    closeDetails: () => {
+      if (brief.current) setProtocolService(brief.current);
+      setDetailService(null);
+    },
+    record: record?.customerId && (
+      <Customer360ProfileV2 customerId={record.customerId} initialTab={record.tab} initialScheduledServiceId={record.visitId} onClose={() => setRecord(null)} />
+    ),
+  };
 }
 
 function useScheduleCustomer(isAdminRole) {
@@ -784,6 +801,16 @@ function useReportToday(data, onToday) {
   }, [data, onToday]);
 }
 
+// Tells the page a closeout form was put away, so its Follow-ups count is read again.
+function useCloseoutPutAway(forms, onPutAway) {
+  const open = forms.some(Boolean);
+  const was = useRef(open);
+  useEffect(() => {
+    if (was.current && !open) onPutAway?.();
+    was.current = open;
+  }, [open, onPutAway]);
+}
+
 // Who is signed in, and a ref to it for requests that settle after a render.
 function useDispatchStaff(outlet) {
   const staff = resolveDispatchStaff(outlet);
@@ -792,7 +819,7 @@ function useDispatchStaff(outlet) {
   return [staff, ref];
 }
 
-export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onToday } = {}) {
+export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onToday, onCloseoutPutAway } = {}) {
   const isMobile = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
   const outlet = useOutletContext();
@@ -938,7 +965,6 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   const [detailService, setDetailService] = useState(null);
   // The phone stop menu (owner 2026-12-03): one at a time, held here so a list refresh cannot drop it mid-tap.
   const [stopMenuService, setStopMenuService] = useState(null);
-  const [brief, setBrief] = useState(null);
   // A Quick link from the stop menu opens the message sheet with the link in the draft (useStopQuickLinks).
   const openLinkedMessage = useCallback((target) => {
     setStopMenuService(null);
@@ -1056,7 +1082,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
     setProtocolSection("lawn_plan");
     setProtocolService(svc);
   };
-  const [auditContext, setAuditContext] = useState(null);
+  const wayBack = useWayBack({ detailService, setDetailService, setProtocolService });
   const { selectedScheduleService, setSelectedScheduleService, openScheduleCustomer, openListCustomer } = useScheduleCustomer(isAdminRole);
   const ibSelectedService = [detailService, selectedScheduleService, editingService, rescheduleService, completingService, treeShrubFastService, lawnReserviceFastService, shortFormService, lawnFastService, pestFastService, continueProjectService].find(Boolean);
   usePublishIntelligenceBarPageData({
@@ -1070,7 +1096,6 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   const [newApptDefaults, setNewApptDefaults] = useState(null);
   const bookLinkSeqRef = useRef(0);
   const [bookingLinkFailed, setBookingLinkFailed] = useState(false);
-  const [heldVisits, setHeldVisits] = useState([]);
   // Only the newest Book it click opens the form, and only while its day is still on
   // screen: a slower customer lookup from an earlier click, or from a day the operator
   // has left, must not open it.
@@ -1093,11 +1118,11 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   // The search result is a preview, not the record used for edits.
   const handleClientSearchSelect = useCallback((svc) => {
     if (!svc?.scheduledDate || !svc.id) return;
-    const next = new URLSearchParams(searchParams);
-    next.set("date", svc.scheduledDate);
-    next.set("appointment", svc.id);
+    // No day shows a cancelled visit: its customer opens.
+    if (svc.status === "cancelled") { openScheduleCustomer(svc); return; }
+    const next = { ...Object.fromEntries(searchParams), date: svc.scheduledDate, appointment: svc.id };
     setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams, openScheduleCustomer]);
 
   // Reuse the date-scoped lookup for partial records from week and month views.
   const visitDetails = useMemo(() => ({ isAdminRole, date, onOpen: handleClientSearchSelect }),
@@ -1128,7 +1153,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
 
   const fetchSchedule = useCallback(async (
     d,
-    { silent = false, updateState = true } = {},
+    { silent = false, updateState = true, opening } = {},
   ) => {
     // silent: refresh data without tripping the page-level loading/error
     // gates — both render ABOVE the overlays, so a loud refresh (or a
@@ -1153,7 +1178,8 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
         date: d,
         staffId: dispatchStaffRef.current.staffId,
         role: dispatchStaffRef.current.role,
-        loadLive: async (options) => [await adminFetch(`/admin/schedule?date=${d}`, options)],
+        // A day being opened joins a read of it that is already on its way (warmDay, useUnfinishedVisits). Every refresh asks again.
+        loadLive: async (options) => [await adminFetch(`/admin/schedule?date=${d}`, opening ? { dedup: true } : options)],
       });
       if (sessionEnded) return null;
       if (isCurrent()) {
@@ -1175,7 +1201,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   }, []);
 
   useLayoutEffect(() => {
-    fetchSchedule(date);
+    fetchSchedule(date, { opening: true });
   }, [date, fetchSchedule]);
 
   // The saved copy is one day; the multi-day views ask the server themselves. Only when it comes on: a view picked after that stays.
@@ -1183,9 +1209,10 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
 
   useReportToday(loading ? null : data, onToday);
 
-  const refreshScheduleSilently = useCallback(() => {
-    void fetchSchedule(displayedDateRef.current, { silent: true });
-  }, [fetchSchedule]);
+  // Settles with the read: a page back on screen gets several events at once, and this makes them one read.
+  const rereadDay = useCallback(() => fetchSchedule(displayedDateRef.current, { silent: true }), [fetchSchedule]);
+  // For a tap that must not wait for the day.
+  const refreshScheduleSilently = useCallback(() => { void rereadDay(); }, [rereadDay]);
 
   useDispatchOnlineReplay({
     staffId: dispatchStaff.staffId,
@@ -1193,29 +1220,14 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
     onReplayed: refreshScheduleSilently,
   });
 
-  // "From calls, not on the calendar" strip (GATE_CALL_HELD_VISIT). Fail-soft:
-  // any error or an off gate leaves the list empty and the page unchanged.
-  // A new date or view drops any pending Book it lookup with the old rows
-  // (a plain refresh of the same day does not).
-  const [heldRound, heldFailed] = useReadAgain();
+  // What stands above the day (useDayStrips.js). A new date or view drops any pending Book it lookup with
+  // the old rows (a plain refresh of the same day does not).
   useEffect(() => { bookHeldSeq.current += 1; }, [date, viewMode]);
-  useEffect(() => {
-    // Rows belong to the date that produced them: drop the last list before the
-    // new request, so a slow response never shows one day's rows under another.
-    setHeldVisits([]);
-    // The strip is office-only: a technician login would only get a 403.
-    if (viewMode !== "day" || verifiedRole !== "admin") return undefined;
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await adminFetch(`/admin/schedule/held-visits?date=${date}`);
-        if (!cancelled) setHeldVisits(Array.isArray(res?.heldVisits) ? res.heldVisits : []);
-      } catch (err) {
-        if (!cancelled) heldFailed(err);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [date, viewMode, scheduleRefreshKey, verifiedRole, heldRound, heldFailed]);
+  const strips = useDayStrips({
+    date, onDayBoard: viewMode === "day",
+    page: { isMobile, isAdminRole: verifiedRole === "admin", offlineSnapshotAt, data, refreshKey: scheduleRefreshKey, onAssigned: refreshScheduleSilently },
+  });
+  const { dropCaller } = strips;
 
   const hasScheduleError = Boolean(error);
   // Auto-Dispatch audit links open the existing appointment detail sheet.
@@ -1291,8 +1303,8 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   // failure throws to the strip, which says so on the row.
   const dismissHeldVisit = useCallback(async (row) => {
     await adminFetch(`/admin/schedule/held-visits/${encodeURIComponent(row.call_log_id)}/dismiss`, { method: "POST" });
-    setHeldVisits((rows) => rows.filter((r) => r.call_log_id !== row.call_log_id)); setScheduleRefreshKey((k) => k + 1);
-  }, []);
+    dropCaller((rows) => rows.filter((r) => r.call_log_id !== row.call_log_id)); setScheduleRefreshKey((k) => k + 1);
+  }, [dropCaller]);
 
   const handleStatusChange = useCallback((serviceId, newStatus) => {
     setData((prev) => {
@@ -1344,6 +1356,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
     lawn: setLawnFastService, lawn_visit: setLawnFastService, pest: setPestFastService, report: setPestFastService });
   const openSavedCloseout = (service, kind) => fastSheetOpeners.current[kind]({ ...service, savedCompletionKind: kind, fastCompletionRecoveryReportFlow: kind === "report" });
   const fastSheetOpen = Boolean(pestFastService || treeShrubFastService || lawnReserviceFastService || shortFormService || lawnFastService || assessmentFastService);
+  useCloseoutPutAway([fastSheetOpen, completingService, closingVisit], onCloseoutPutAway);
   const detailsOf = (service) => (service?.fastCompletionRecoveryOnly ? undefined : () => setDetailService(service));
 
   // `fullForm` skips the Tree & Shrub sheet: the sheet's own "Full form" button
@@ -1355,6 +1368,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   // visit or leaves for another screen (move, cancel, billing, edit, checkout,
   // treatment plan, book next) closes it too, so it never completes a stale row.
   const closeFastSheetsBehindDetails = () => {
+    wayBack.brief.current = null;
     [setPestFastService, setTreeShrubFastService, setLawnReserviceFastService, setShortFormService, setLawnFastService, setAssessmentFastService].forEach((set) => set(null));
   };
   // Close the body-level details portal before opening the next panel.
@@ -1381,7 +1395,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
     request: adminFetch,
     operatorId: fastCompleteOperatorId,
     onFullForm: (service) => handleComplete(service, { fullForm: true }),
-    suspended: !!detailService,
+    suspended: wayBack.waiting,
   };
   // The props a Fast Complete sheet is opened with, for a schedule row: one builder per sheet
   // (the lawn sheet's, lawnSheetService, has its own module).
@@ -1472,7 +1486,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   };
 
   const holds = useScheduleHolds({ services: data?.services, operatorId: fastCompleteOperatorId, request: adminFetch, onOpenService: handleComplete, closeSheets: closeFastSheetsBehindDetails, onRefresh: refreshScheduleSilently });
-  useLiveRoute({ data, services: holds.day, loading, error, saved: Boolean(offlineSnapshotAt), staffId: fastCompleteOperatorId, onChange: refreshScheduleSilently });
+  useLiveRoute({ data, services: holds.day, loading, error, saved: Boolean(offlineSnapshotAt), staffId: fastCompleteOperatorId, onChange: rereadDay });
   const handleEnRoute = useCallback(
     async (service) => {
       if (blockOfflineEnRoute(confirm)) return;
@@ -1492,9 +1506,6 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
     (serviceId, r, body, fallbackService = null) => {
       if (shouldMarkCompletionStatusDone(r)) handleStatusChange(serviceId, "completed");
       setScheduleRefreshKey((k) => k + 1);
-      const invoiceWasAlreadyBundled =
-        ["service_complete_with_invoice", "service_report_v1_with_invoice"].includes(r?.completionSmsType) &&
-        r?.completionSmsStatus === "sent";
       const invoiceWasAlreadyPaid = r?.invoiceStatus === "paid";
       // A Fast Complete sheet passes the visit it completed as fallbackService
       // (and no body): its invoice was already sent on the same terms.
@@ -1503,11 +1514,9 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
         !!completingService?.completionInvoiceAlreadySent ||
         !!fallbackService?.completionInvoiceAlreadySent;
       if (
-        isMobile &&
         r?.invoiceId &&
         Number(r?.invoiceTotal || 0) > 0 &&
         r?.invoicePaymentActionRequired !== false &&
-        !invoiceWasAlreadyBundled &&
         !invoiceWasAlreadyPaid &&
         !invoiceWasAlreadySent
       ) {
@@ -1535,7 +1544,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
       }
       return r;
     },
-    [completingService, handleStatusChange, isMobile, data, deliverPaymentHandoff],
+    [completingService, handleStatusChange, data, deliverPaymentHandoff],
   );
 
   // After any payment: the visit still open goes on to its completion; one already finished offers its review code.
@@ -1611,18 +1620,17 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
 
   const onDayBoard = viewMode === "day";
   const phoneDay = isMobile && Boolean(verifiedRole) && onDayBoard;
-  const { shown, fresh, ready, held } = dayStateOf({ data, date, loading, error, offlineSnapshotAt, isMobile });
+  const { shown, fresh, ready, held, reading } = dayStateOf({ data, date, loading, error, offlineSnapshotAt, onDayBoard });
+  const settled = useSettledDay(date, { here: shown, ready: held || strips.answered, reading });
   const dayReady = onDayBoard && ready;
   useTabReady("schedule", dayReady, !offlineSnapshotAt);
   const [lawnSaves, rereadChecks] = useReducer((n) => n + 1, 0);
   const [stopScope, setStopScope] = useState("mine");
-  const readiness = useDispatchReadiness({ services: data?.services, date, active: dayReady, refreshKey: lawnSaves });
+  const readiness = useDispatchReadiness({ services: data?.services, date, active: dayReady, held, refreshKey: lawnSaves });
   const dayServices = useMemo(() => holds.day.map(service => ({
     ...service, readiness: readiness?.[service.id],
   })), [holds.day, readiness]);
   useKeepLastList(`day:${date}`, data, fresh);
-  if (loading && !held)
-    return <PendingSchedule date={date} outlet={outlet} day={onDayBoard} onToday={() => setDate(formatDateISO(new Date()))} />;
   const safeData = data || {};
   const live = !error && !offlineSnapshotAt;
   const canBook = isAdminRole && live;
@@ -1640,13 +1648,14 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
       )}
     </DispatchDateControls>
   );
-  if (error) return (
+  if (error || !settled) return (
     <VisitDetailsContext.Provider value={visitDetails}>
     <StockOrdersProvider isAdmin={isAdminRole} onStale={rereadChecks}>
     <div className={PAGE}>
-      <DispatchOfflineBanner notLoaded />
+      {error && <DispatchOfflineBanner notLoaded />}
+      {/* A direct child here as on the loaded page, so a tap or typed words survive the day's arrival. */}
       {dates}
-      <DayNotLoaded error={error} onRetry={() => fetchSchedule(date)} />
+      <DayNotThere error={error} onRetry={() => fetchSchedule(date)} />
     </div>
     </StockOrdersProvider>
     </VisitDetailsContext.Provider>
@@ -1657,11 +1666,9 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   const compactDay = phoneDay && shown;
   const scoped = stopScopeOf({ scope: stopScope, compactDay, isAdminRole, services, staffId: fastCompleteOperatorId });
   const messageLate = (svc, line) => openLateMessage(svc, line, () => fetchSchedule(displayedDateRef.current, { silent: true }));
-  const techSummary = safeData.techSummary || [];
   const technicians = safeData.technicians || [];
   const reminderCtx = buildDispatchReminderProps({ remindersState, safeData, date, isMobile, dayLayout, technicians, services, isAdminRole, verifiedRole, adminFetch, setScheduleRefreshKey, fetchSchedule, setEditingReminder, setShowBlockModal });
   const { inlineReminderIds } = reminderCtx;
-  const zoneColors = safeData.zoneColors || {};
 
   // Stats source by viewMode:
   //   - Day:           single-day `services` from /admin/schedule?date=X.
@@ -1696,19 +1703,14 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   // Totals reflect the actual planned figures on the visible services: one
   // without a price or duration contributes 0 on Day.
   const range = useGridStats ? gridStats : rangeTotals({ services: scoped.services, minutesOf: plannedMinutes });
-  // ETA is "now + remaining time" — only meaningful when looking at a
-  // single day; on multi-day views it's suppressed since the implied
-  // finish time spans days. Hide it when no remaining time is known so
-  // we don't render "ETA now".
-  const estFinishTime = isDayView ? finishTimeOf(range.remainingMin) : null;
   const dayWeather = dayWeatherOf(safeData);
 
   // Day uses the single-day fetch; Week and 5-Day use the visible range's own
   // totals, and show nothing while those load or after a failed load
-  // (statsAvailable). Month has its own summary; the phone shows its day's
-  // totals in the status strip (dayPlan).
-  const totals = !isMobile && statsAvailable && (
-    <ScheduleTotals range={range} finishTime={estFinishTime} showRevenue={isAdminRole} />
+  // (statsAvailable): an empty line then keeps the grid where it will be. Month
+  // has its own summary; the phone shows its day's totals in the status strip (dayPlan).
+  const totals = !isMobile && (
+    <ScheduleTotals known={statsAvailable} keepRoom={isMultiDayView} range={range} today={isDayView && isToday(date)} showRevenue={isAdminRole} />
   );
 
   return (
@@ -1724,20 +1726,20 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
         </div>
       </div>
       <DispatchStagedHoldStrip {...holds.strip} />
-      <StopScope offered={scoped.offered} scope={stopScope} onChange={setStopScope} />
       {dates}
+      <StopScope offered={scoped.offered} scope={stopScope} onChange={setStopScope} />
       {totals}
       {showNewAppt && (
         <Suspense fallback={null}>
           <CreateAppointmentModal
-            key={newApptDefaults?.openKey || "default"}
+            key={newApptDefaults?.openKey}
             defaultDate={newApptDefaults?.date || date}
             defaultWindowStart={newApptDefaults?.windowStart}
             defaultPropertyId={newApptDefaults?.propertyId}
             defaultDurationMinutes={newApptDefaults?.durationMinutes}
             defaultTechId={newApptDefaults?.techId}
             defaultCustomer={newApptDefaults?.customer || null}
-            defaultInternalNotes={newApptDefaults?.internalNotes || ""}
+            defaultInternalNotes={newApptDefaults?.internalNotes} defaultServiceName={newApptDefaults?.serviceName} defaultPayer={newApptDefaults?.payer}
             // GATE_CALL_PREPAY_CHOICE: Book it on a call where the caller chose annual prepay.
             defaultAnnualPrepay={newApptDefaults?.annualPrepay === true}
             // GATE_NEW_CALLER_BOOKING: Book saves a new caller's visit by address, no customer yet.
@@ -1876,18 +1878,20 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
         />
       )}
 
-      {onDayBoard && verifiedRole === "admin" && <RecurringAlertsBannerV2 />}
+      {onDayBoard && verifiedRole === "admin" && <RecurringAlertsBannerV2 feed={strips.alerts} />}
 
       {/* Board tab content */}
       {onDayBoard && (
         <div className="flex flex-col">
           <ScheduleStatusBar hidden={isMobile} weather={dayWeather} />
-          <SavedCloseouts operatorId={fastCompleteOperatorId} services={services} sheetOpen={fastSheetOpen} onOpen={openSavedCloseout} />
-          <HeldVisitsStrip heldVisits={heldVisits} onBook={bookHeldVisit} onDismiss={dismissHeldVisit} />
+          <SavedCloseouts operatorId={fastCompleteOperatorId} services={services} sheetOpen={fastSheetOpen} onOpen={openSavedCloseout} listed={!isAdminRole} loading={loading} />
+          <HoldUntilFresh held={strips.locked} noted>
+            <HeldVisitsStrip heldVisits={strips.callers} onBook={bookHeldVisit} onDismiss={dismissHeldVisit} unassigned={strips.unassigned} onAssign={strips.onAssign} />
+          </HoldUntilFresh>
           {!offlineSnapshotAt && (
             <CalendarRemindersStrip
               date={date} isAdmin={isAdminRole} currentUserId={fastCompleteOperatorId} request={adminFetch}
-              refreshKey={scheduleRefreshKey} allowCreate={false} hideWhenEmpty
+              allowCreate={false} hideWhenEmpty read={strips.reminders}
               inlineIds={inlineReminderIds} onRemindersChange={setRemindersState} onMutate={reminderCtx.refreshAll} onEdit={setEditingReminder}
             />
           )}
@@ -1899,7 +1903,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
               meaningful across multiple days. Visual styling on TimeGridDay
               already mirrors TimeGridDays. */}
           {!isMobile ? (
-          <div>
+          <HoldUntilFresh held={held}>
             {/* Grid (the time grid) or Route (a stop list per technician):
                 the same day payload, the choice remembered in this browser. */}
             <div className="flex justify-end px-3 py-2">
@@ -1918,13 +1922,8 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
               onProtocol={(svc) => setProtocolService(svc)}
               onTreatmentPlan={openTreatmentPlan}
               onViewCustomer={openScheduleCustomer}
-              onViewAudit={(svc) =>
-                setAuditContext({
-                  customerId: svc.customerId || svc.customer_id,
-                  scheduledServiceId: svc.id,
-                })
-              }
-              onChange={() => fetchSchedule(date)}
+              onViewAudit={wayBack.openAudit}
+              onChange={() => fetchSchedule(date)} refreshing={held}
               onDateChange={setDate}
               showOpenHours={canBook}
               allowBulkActions={canBook}
@@ -1935,12 +1934,12 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
               } : undefined}
             />
             )}{" "}
-          </div>
+          </HoldUntilFresh>
           ) : (
-          <DaySwipe date={date} fresh={fresh} onSelect={setDate} warmDay={warmDay} stopScope={stopScope} verifiedRole={verifiedRole} staffId={fastCompleteOperatorId}>
+          <DaySwipe date={date} fresh={fresh} onSelect={setDate} warmDay={warmDayBeside} stopScope={stopScope} verifiedRole={verifiedRole} staffId={fastCompleteOperatorId}>
           <MobileDispatchList
             date={date} compactDay={compactDay} onlyTechId={scoped.onlyTechId} bookingHours={safeData.bookingHours || null}
-            dayPlan={{ range, finishTime: isToday(date) && estFinishTime, strip: canBook }}
+            dayPlan={{ range, today: isToday(date), strip: canBook }}
             dayWeather={dayWeather}
             outlet={outlet} place={place} dayReady={dayReady} held={held} offlineSnapshotAt={offlineSnapshotAt}
             onReschedule={setRescheduleService} onBlockTime={isAdminRole ? (stop) => setShowBlockModal({ stop }) : undefined}
@@ -1953,15 +1952,10 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
             services={services} technicians={technicians} owesCompletion={completionResumeMarked} {...reminderCtx.viewProps}
             onRefresh={() => fetchSchedule(date)}
             onEdit={reviewMobileStop}
-            onEnRoute={handleEnRoute} onBrief={setBrief} onMessage={openCustomerMessages} onMessageLate={messageLate}
+            onEnRoute={handleEnRoute} onMessage={openCustomerMessages} onMessageLate={messageLate}
             onOpenStopMenu={setStopMenuService}
             onProtocol={(svc) => setProtocolService(svc)}
-            onViewAudit={(svc) =>
-              setAuditContext({
-                customerId: svc.customerId || svc.customer_id,
-                scheduledServiceId: svc.id,
-              })
-            }
+            onViewAudit={wayBack.openAudit}
           />
           </DaySwipe>
           )}
@@ -1969,9 +1963,10 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
       )}
 
       {/* Modals — V1 components, unchanged */}
+      <CustomerRecordContext.Provider value={wayBack.openRecord}>
       <Suspense fallback={null}>
       {closingVisit && <VisitCloseoutSheet
-        key={closingVisit.visitId} visitId={closingVisit.visitId} openedFrom={closingVisit} operatorId={fastCompleteOperatorId}
+        suspended={wayBack.waiting} key={closingVisit.visitId} visitId={closingVisit.visitId} openedFrom={closingVisit} operatorId={fastCompleteOperatorId}
         onClose={() => setClosingVisit(null)}
         onSaved={() => {
           setScheduleRefreshKey((value) => value + 1);
@@ -1980,6 +1975,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
       />}
       {completingService && (
         <CompletionPanel
+          suspended={wayBack.waiting}
           service={completingService}
           onClose={closeCompletionPanel}
           onSubmit={handleCompleteSubmit}
@@ -2070,7 +2066,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
           // sheet stays mounted (suspended) so its entries survive, and comes back
           // when Details closes (owner 2026-10-09).
           onViewDetails={detailsOf(treeShrubFastService)}
-          suspended={!!detailService}
+          suspended={wayBack.waiting}
         />
       )}
       <RoutedFastSheet
@@ -2079,7 +2075,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
         setRow={setLawnReserviceFastService}
         onClose={closeFastSheet(setLawnReserviceFastService)}
         onViewDetails={detailsOf(lawnReserviceFastService)}
-        onCompleted={(service, response) => finishRoutedSheet(service, invoicedSheetResponse(service, response))}
+        onCompleted={finishRoutedSheet}
         {...routedSheetProps}
       />
       {/* An unpaid invoice opens the payment step, as on tree & shrub. */}
@@ -2148,7 +2144,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
           // sheet stays mounted (suspended) so its entries survive, and comes back
           // when Details closes (owner 2026-10-09).
           onViewDetails={detailsOf(assessmentFastService)}
-          suspended={!!detailService}
+          suspended={wayBack.waiting}
         />
       )}
       {pestFastService && (
@@ -2161,12 +2157,12 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
           onClose={closeFastSheet(setPestFastService)}
           onCompleted={(response) => {
             // Same bookkeeping a CompletionPanel completion runs: flip the row
-            // to completed, refresh the calendar, stage the payment
-            // handoff for an unpaid invoice (the lane and typed flows too),
-            // refetch.
+            // to completed, refresh the calendar, refetch. The report flow
+            // takes its bill on the sheet itself, so only the older flow
+            // hands one over.
             const service = pestFastService;
             setPestFastService(null);
-            applyCompletionResult(service.id, invoicedSheetResponse(service, response), null, service);
+            applyCompletionResult(service.id, pestSheetService(service).reportFlow ? null : response, null, service);
             void fetchSchedule(date, { silent: true });
           }}
           // The sheet's "Full form" button: the long form for this visit.
@@ -2179,11 +2175,12 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
           // sheet stays mounted (suspended) so its entries survive, and comes back
           // when Details closes (owner 2026-10-09).
           onViewDetails={detailsOf(pestFastService)}
-          suspended={!!detailService}
+          suspended={wayBack.waiting}
         />
       )}
       {projectService && (
         <CreateProjectModal
+          suspended={wayBack.waiting}
           theme="light"
           presentation="sheet"
           defaultCustomerId={projectService.customerId}
@@ -2407,7 +2404,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
       )}
       {protocolService && (
         <ProtocolPanel
-          service={protocolService} onBrief={setBrief}
+          service={protocolService} dayServices={services} onOpenDetails={(visit) => { wayBack.brief.current = protocolService; setDetailService(visit); }}
           initialSection={protocolSection}
           onLawnSaved={rereadChecks}
           onClose={() => { setProtocolService(null); setProtocolSection(null); }}
@@ -2421,7 +2418,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
           // lands here too) sees no office-only controls the server refuses.
           adminActions={verifiedRole === "admin"} canEditPrice={safeData.techPriceChanges} canCancel={safeData.techCancelVisits}
           openCancelPanel={cancelPanelFor === detailService}
-          onClose={() => setDetailService(null)}
+          onClose={wayBack.closeDetails}
           onMessage={(svc) => { closeFastSheetsBehindDetails(); openCustomerMessages(svc); }}
           onMessageOnSite={(svc, contact) => { closeFastSheetsBehindDetails(); openOnSiteMessages(svc, contact); }}
           // GATE_TECH_PRICE_CHANGES: a technician's Edit is the visit's price; the office's is the whole appointment.
@@ -2716,7 +2713,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
                 // (house review; mirrors the r9 line-edit alert).
                 setEditingService(null);
                 showScheduleSaveNotice(
-                  "Prepayment recorded, but the schedule refresh didn't return this visit — reopen it to see the updated state.",
+                  "Prepayment recorded, but the schedule refresh didn't return this visit. Reopen it to see the updated state.",
                 );
               }
               // Prepaid resolves project closeout billing — refresh the
@@ -2732,14 +2729,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
           }}
         />
       )}
-      {auditContext?.customerId && (
-        <Customer360ProfileV2
-          customerId={auditContext.customerId}
-          initialTab="services"
-          initialScheduledServiceId={auditContext.scheduledServiceId}
-          onClose={() => setAuditContext(null)}
-        />
-      )}
+      {wayBack.record}
       {selectedScheduleService && (
         <ScheduleCustomerSidebar service={selectedScheduleService} canCancel={safeData.techCancelVisits} onClose={() => setSelectedScheduleService(null)} onMessageOnSite={openOnSiteMessages}
           onEdit={(svc) => {
@@ -2778,12 +2768,12 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
         />
       )}
       </Suspense>
+      </CustomerRecordContext.Provider>
       <ScheduleMessageSheet
         target={messageTarget}
         isAdmin={isAdminRole}
         onClose={closeCustomerMessages}
       />
-      <StopBriefSheet dayServices={services} visit={brief} onOpenDetails={setDetailService} onClose={() => setBrief(null)} />
       <StopMenu staffId={fastCompleteOperatorId}
         service={stopMenuService}
         dayActions={phoneStopActions({ compactDay: compactDay && !offlineSnapshotAt, services, date, stopMenuService, technicians, office: isAdminRole,

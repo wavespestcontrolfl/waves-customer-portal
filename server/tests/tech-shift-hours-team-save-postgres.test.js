@@ -33,6 +33,7 @@ jest.mock('@aws-sdk/client-s3', () => ({
 jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: jest.fn() }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 jest.setTimeout(60000);
 
@@ -89,7 +90,7 @@ postgres('a Team save of the shift hours lists the visits the new hours do not h
     ({ updateTechnician } = require('../routes/admin-timetracking')._handlers);
     await db('customers').insert({
       id: made.customerId, first_name: 'Synthetic', last_name: 'Hours', active: true,
-      email: `synthetic-hours-${made.customerId}@example.invalid`, phone: `+1941555${String(1000 + Math.floor(Math.random() * 9000))}`,
+      email: `synthetic-hours-${made.customerId}@example.invalid`, phone: testPhone(),
     });
   });
 

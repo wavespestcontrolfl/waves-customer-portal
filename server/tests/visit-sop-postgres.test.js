@@ -21,7 +21,7 @@ const knex = require('knex');
 const logger = require('../services/logger');
 const { checkReviewedRateSources } = require('../services/product-label-rates');
 const migration = require('../models/migrations/20261222050000_visit_sops');
-const { loadVisitSop, saveVisitSop } = require('../services/visit-sop');
+const { keepRevision, loadVisitSop, saveVisitSop } = require('../services/visit-sop');
 const { reportStep, openReports, closeReport } = require('../services/sop-step-reports');
 const { markComplete } = require('../services/track-transitions');
 
@@ -82,6 +82,122 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     expect((await savedFor(id)).saved_at).toEqual(first);
   });
 
+  test('a tree & shrub visit still to do has its card: the plan, the next visit and the amounts for the home, none of it saved', async () => {
+    const id = await visit('tree_shrub_program', { recurring_pattern: 'bimonthly', scheduled_date: '2026-06-10' });
+    const { customer_id: customerId, service_id: serviceId } = await mockPg('scheduled_services').where({ id }).first();
+    const [{ id: propertyId }] = await mockPg('customer_properties').insert({ customer_id: customerId, address_line1: '1 Fixture Way', city: 'Bradenton',
+      zip: '34205', address_key: `fixture-${id}`, active: true, is_primary: true, bed_sqft: 2000 }).returning('id');
+    await mockPg('scheduled_services').where({ id }).update({ property_id: propertyId });
+    const booked = (day, status) => mockPg('scheduled_services').insert({ customer_id: customerId, property_id: propertyId, service_id: serviceId, service_type: 'Tree & Shrub', scheduled_date: day, status });
+    await booked('2026-07-01', 'cancelled');
+    await booked('2026-08-10', 'pending');
+    // Production's row was added by hand, so no migration has it.
+    if (!await mockPg('products_catalog').whereILike('name', 'Snapshot 2.5TG%').first()) await mockPg('products_catalog').insert({ name: 'Snapshot 2.5TG', category: 'herbicide', active: true });
+    const { treeShrub: card } = await loadVisitSop(id);
+    expect(card).toMatchObject({ month: 'Jun', perYear: 6, nextDay: '2026-08-10' });
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('[tree-shrub'));
+    expect(card.home.beds.sqft).toBe(2000);
+    expect(card.spread.find(({ key }) => key === 'snapshot')).toMatchObject({ lb: 6.8, scoops: 6.5, skip: null });
+    // The office is told about a step of the card; a written line the card took the place of is refused.
+    const { revision, primaryLines: [written] } = await loadVisitSop(id);
+    const report = (step) => reportStep({ visitId: id, technicianId: null, revision, step, note: 'Fixture note' });
+    expect(await report('Spread: Snapshot 2.5TG')).toMatchObject({ statusCode: 201 });
+    expect(await report(written)).toMatchObject({ statusCode: 400 });
+    await saveVisitSop(id);
+    expect((await savedFor(id)).revision).toBe(revision);
+    expect((await mockPg('sop_revisions').where({ revision }).first()).content.treeShrub).toBeUndefined();
+  });
+
+  describe('a bait station visit has its card for the home', () => {
+    const bait = async (fields = {}) => {
+      const id = await visit('termite_bait', fields);
+      const { customer_id: customerId } = await mockPg('scheduled_services').where({ id }).first('customer_id');
+      return { id, customerId, card: async () => (await loadVisitSop(id)).baitStations };
+    };
+    const station = async (customerId, number, checks, fields = {}) => {
+      const [row] = await mockPg('termite_stations').insert({ customer_id: customerId, station_number: number, geometry_image: '{}', ...fields }).returning('id');
+      for (const [day, status] of checks) {
+        const [record] = await mockPg('service_records').insert({ customer_id: customerId, service_date: day, service_type: 'Termite Bait Station' }).returning('id');
+        await mockPg('termite_station_checks').insert({ station_id: row.id, service_record_id: record.id, status });
+      }
+    };
+    const property = async (customerId, name, primary = false) => (await mockPg('customer_properties').insert({
+      customer_id: customerId, address_line1: name, city: 'Bradenton', zip: '34205', address_key: `fixture-${randomUUID()}`, active: true, is_primary: primary,
+    }).returning('id'))[0].id;
+
+    test('a home with nothing on file: no station, no bond, no quote, and none of the card is saved', async () => {
+      const { id, card } = await bait();
+      const { quoted, ...rest } = await card();
+      expect(rest).toMatchObject({ stations: 0, lastDay: null, dueDay: null, coverage: null });
+      expect(quoted).toBeNull();
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('[termite-bait-card]'));
+      const { revision } = await loadVisitSop(id);
+      const report = await reportStep({ visitId: id, technicianId: null, revision, step: 'Check: Open', note: 'Fixture note' });
+      expect(report).toMatchObject({ statusCode: 201 });
+      expect((await mockPg('sop_revisions').where({ revision }).first()).content.baitStations).toBeUndefined();
+    });
+
+    test('the next check is due 15 months after the station checked longest ago', async () => {
+      const { customerId, card } = await bait();
+      await station(customerId, 1, [['2025-01-31', 'ok'], ['2026-02-10', 'serviced']]);
+      await station(customerId, 2, [['2025-08-31', 'ok'], ['2026-02-10', 'inaccessible']]);
+      await station(customerId, 3, [], { is_active: false });
+      await station(customerId, 4, [['2026-05-01', 'ok']], { program: 'rodent' });
+      expect(await card()).toMatchObject({ stations: 2, lastDay: '2026-02-10', dueDay: '2026-11-30' });
+      // One never opened: the day it went in is not known, so no due day is said.
+      await station(customerId, 5, [['2026-02-10', 'inaccessible']]);
+      expect(await card()).toMatchObject({ stations: 3, lastDay: '2026-02-10', dueDay: null });
+    });
+
+    test('a bond counts at its own home and until its last day', async () => {
+      const { id, customerId, card } = await bait();
+      const [home, other] = [await property(customerId, '1 Fixture Way'), await property(customerId, '2 Fixture Way')];
+      await mockPg('scheduled_services').where({ id }).update({ property_id: home });
+      const [anchor] = await mockPg('scheduled_services').insert({ customer_id: customerId, property_id: other, scheduled_date: '2024-03-03', service_type: 'Termite Bond', status: 'completed' }).returning('id');
+      const [bond] = await mockPg('termite_bonds').insert({ customer_id: customerId, scheduled_service_id: anchor.id, service_type: 'Termite Bond Service (5-Year Term)', term_years: 5, started_at: '2024-03-03', renews_at: '2029-03-03' }).returning('id');
+      expect((await card()).coverage).toBeNull();
+      await mockPg('scheduled_services').where({ id: anchor.id }).update({ property_id: home });
+      expect((await card()).coverage).toEqual({ kind: 'bond', years: 5, ends: '2029-03-03' });
+      await mockPg('termite_bonds').where({ id: bond.id }).update({ renews_at: '2026-06-10' });
+      expect((await card()).coverage).toMatchObject({ kind: 'bond', ends: '2026-06-10' });
+      await mockPg('termite_bonds').where({ id: bond.id }).update({ renews_at: '2026-06-09' });
+      expect((await card()).coverage).toBeNull();
+    });
+
+    test('a bond, an agreement or a visit with no home on it is the customer\'s own home, never another one', async () => {
+      const { id, customerId, card } = await bait();
+      const [own, other] = [await property(customerId, '1 Fixture Way', true), await property(customerId, '2 Fixture Way')];
+      const at = (table, row, home) => mockPg(table).where({ id: row }).update({ property_id: home });
+      const covered = async (home) => { await at('scheduled_services', id, home); return (await card()).coverage?.kind || null; };
+      const [estimate] = await mockPg('estimates').insert({ customer_id: customerId, property_id: other, status: 'accepted' }).returning('id');
+      const [term] = await mockPg('annual_prepay_terms').insert({ customer_id: customerId, source_estimate_id: estimate.id, term_start: '2026-01-01', term_end: '2026-12-31', status: 'active', annual_plan_version: 'v3' }).returning('id');
+      expect([await covered(null), await covered(own), await covered(other)]).toEqual([null, null, 'agreement']);
+      await at('estimates', estimate.id, null);
+      expect([await covered(null), await covered(own), await covered(other)]).toEqual(['agreement', 'agreement', null]);
+      await mockPg('annual_prepay_terms').where({ id: term.id }).del();
+      const [anchor] = await mockPg('scheduled_services').insert({ customer_id: customerId, property_id: other, scheduled_date: '2024-03-03', service_type: 'Termite Bond', status: 'completed' }).returning('id');
+      await mockPg('termite_bonds').insert({ customer_id: customerId, scheduled_service_id: anchor.id, service_type: 'Termite Bond Service (5-Year Term)', term_years: 5, started_at: '2024-03-03', renews_at: '2029-03-03' });
+      expect([await covered(null), await covered(own), await covered(other)]).toEqual([null, null, 'bond']);
+      await at('scheduled_services', anchor.id, null);
+      expect([await covered(null), await covered(own), await covered(other)]).toEqual(['bond', 'bond', null]);
+    });
+
+    test('a yearly agreement covers its own home while it is paid, and the quote is counted', async () => {
+      const { id, customerId, card } = await bait();
+      const [home, other] = [await property(customerId, '1 Fixture Way'), await property(customerId, '2 Fixture Way')];
+      const [estimate] = await mockPg('estimates').insert({ customer_id: customerId, property_id: home, status: 'accepted', estimate_data: JSON.stringify({ engineResult: { lineItems: [{ service: 'termite_bait', stations: 14 }] } }) }).returning('id');
+      await mockPg('scheduled_services').where({ id }).update({ property_id: home, source_estimate_id: estimate.id });
+      const [term] = await mockPg('annual_prepay_terms').insert({ customer_id: customerId, source_estimate_id: estimate.id, term_start: '2026-01-01', term_end: '2026-12-31', status: 'active', annual_plan_version: 'v3' }).returning('id');
+      expect(await card()).toMatchObject({ quoted: 14, coverage: { kind: 'agreement', ends: '2026-12-31' } });
+      await mockPg('estimates').where({ id: estimate.id }).update({ property_id: other });
+      expect((await card()).coverage).toBeNull();
+      await mockPg('estimates').where({ id: estimate.id }).update({ property_id: home });
+      // Another prepaid year is not the termite agreement.
+      await mockPg('annual_prepay_terms').where({ id: term.id }).update({ annual_plan_version: null });
+      expect((await card()).coverage).toBeNull();
+    });
+  });
+
   test('a lawn visit gets the SOP of its own grass and month, and no grass on file is said, not guessed', async () => {
     const bermuda = await loadVisitSop(await visit('lawn_care_6week', { grass: 'bermuda' }));
     const augustine = await loadVisitSop(await visit('lawn_care_6week', { grass: 'st_augustine' }));
@@ -109,6 +225,18 @@ describeDb('SOP on the job (PostgreSQL)', () => {
       expect(rounds.primaryLines.join(' ')).toContain('Dimension 0.21% 18-0-10');
       expect((await lawn({ recurring_pattern: 'monthly' })).service.month).toBe('Feb');
       expect((await lawn({ recurring_pattern: 'monthly', grass: 'bermuda' })).grass).toContain('Bermuda');
+      // A Bahia lawn has the same steps, under its own name, with what stays off it first among the safety rules.
+      const [plain, bahia] = [await lawn({ recurring_pattern: 'monthly' }), await lawn({ recurring_pattern: 'monthly', grass: 'bahia' })];
+      expect(bahia.primaryLines).toEqual(plain.primaryLines);
+      expect(bahia.grass).toMatch(/Bahia/);
+      expect(bahia.safetyRules).toEqual(['Celsius WG and Blindside: Not on Bahia. Use Three-Way for broadleaf weeds, Certainty for sedge.', ...plain.safetyRules]);
+      expect(plain.safetyRules.join(' ')).not.toMatch(/Not on Bahia/);
+      expect(bahia.revision).not.toBe(plain.revision);
+      // A patch of Bahia in another lawn is not a Bahia lawn: Three-Way is not for St. Augustine.
+      const patchy = await visit('lawn_care_recurring', { scheduled_date: '2027-02-10', recurring_pattern: 'monthly' });
+      const { customer_id: patchyCustomer } = await mockPg('scheduled_services').where({ id: patchy }).first('customer_id');
+      await mockPg('customers').where({ id: patchyCustomer }).update({ lawn_type: 'St. Augustine with Bahia patches' });
+      expect((await loadVisitSop(patchy)).safetyRules).toEqual(plain.safetyRules);
       expect(await lawn({ grass: 'mixed' })).toEqual({ available: false, unavailableReason: 'The grass on file is mixed or unknown. Check the grass first, then use the job card.' });
       expect(await lawn({ lawn_protocol_key: 'fixture_older_program', lawn_protocol_version: '2020.01', lawn_protocol_window_key: 'feb' }))
         .toEqual({ available: false, unavailableReason: 'This visit is booked on another lawn program. Use the job card.' });
@@ -176,6 +304,152 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     expect(await loadVisitSop(none)).toEqual({ available: false, unavailableReason: 'No grass type with a lawn program is on file.' });
   });
 
+  test('a pre-treat still to do has its card; the card is never saved with the words, so a finished one has none', async () => {
+    const id = await visit('termite_slab_pretreat');
+    const sop = await loadVisitSop(id);
+    expect(sop.pretreat.products.length).toBeGreaterThan(0);
+    await keepRevision(mockPg, sop);
+    const { content } = await mockPg('sop_revisions').where({ revision: sop.revision }).first('content');
+    expect(content.primaryLines).toEqual(sop.primaryLines);
+    expect(content.pretreat).toBeUndefined();
+    await saveVisitSop(id);
+    expect((await loadVisitSop(id)).pretreat).toBeUndefined();
+  });
+
+  test('a general pest visit has its card with this customer\'s stations, and the card is never saved with the words', async () => {
+    const id = await visit('pest_general_quarterly');
+    const { customer_id: customerId } = await mockPg('scheduled_services').where({ id }).first('customer_id');
+    const sop = await loadVisitSop(id);
+    expect(sop.pestCard).toMatchObject({ visitId: id, stations: false, sizing: { taurusYearly: { count: 0 } } });
+    await mockPg('termite_stations').insert({ customer_id: customerId, station_number: 1, program: 'termite', is_active: true, geometry_image: '{}' });
+    expect((await loadVisitSop(id)).pestCard.stations).toBe(true);
+    await keepRevision(mockPg, sop);
+    const { content } = await mockPg('sop_revisions').where({ revision: sop.revision }).first('content');
+    expect(content.pestCard).toBeUndefined();
+  });
+
+  test('a flea visit still to do has its card with the day of its follow-up; the card is never saved with the words', async () => {
+    const id = await visit('flea_tick');
+    const { customer_id: customerId, service_id: serviceId } = await mockPg('scheduled_services').where({ id }).first();
+    const followUp = (day, link, status = 'pending') => mockPg('scheduled_services').insert({ customer_id: customerId, service_id: serviceId, service_type: 'Flea Follow-Up', scheduled_date: day, status, ...link });
+    await followUp('2026-06-20', { parent_service_id: id }, 'cancelled');
+    await followUp('2026-06-22', {});
+    await followUp('2026-06-24', { followup_source_service_id: id });
+    const sop = await loadVisitSop(id);
+    expect(sop.flea).toMatchObject({ visit: 1, nextDay: '2026-06-24' });
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('[flea-card'));
+    await keepRevision(mockPg, sop);
+    const { content } = await mockPg('sop_revisions').where({ revision: sop.revision }).first('content');
+    expect(content.primaryLines).toEqual(sop.primaryLines);
+    expect(content.flea).toBeUndefined();
+  });
+
+  test.each([['flea_tick', 'flea'], ['bed_bug_treatment', 'bedBug']])('a %s package booked up front has the day of its next visit on each card, never an open-ended series', async (serviceKey, key) => {
+    const first = await visit(serviceKey);
+    const { customer_id: customerId, service_id: serviceId, service_type: serviceType } = await mockPg('scheduled_services').where({ id: first }).first();
+    await mockPg('scheduled_services').where({ id: first }).update({ recurring_ongoing: false });
+    const later = async (day, fields) => (await mockPg('scheduled_services').insert({ customer_id: customerId, service_id: serviceId, service_type: serviceType, scheduled_date: day, status: 'pending', recurring_parent_id: first, recurring_ongoing: false, ...fields }).returning('id'))[0].id;
+    await later('2026-06-17', { status: 'cancelled' });
+    await later('2026-06-18', { recurring_ongoing: true });
+    const second = await later('2026-06-24');
+    const third = await later('2026-07-08');
+    const nextDay = async (id) => (await loadVisitSop(id))[key].nextDay;
+    expect(await nextDay(first)).toBe('2026-06-24');
+    expect(await nextDay(second)).toBe('2026-07-08');
+    expect(await nextDay(third)).toBeNull();
+    await mockPg('scheduled_services').where({ id: first }).update({ recurring_ongoing: true });
+    expect(await nextDay(first)).toBeNull();
+  });
+
+  test('a Bora-Care visit still to do has its card and its own safety rules; the card is never saved with the words', async () => {
+    const sop = await loadVisitSop(await visit('bora_care'));
+    expect(sop.boraCare.parts).toEqual(['Bring', 'Check', 'Mix', 'Spray', 'Finish']);
+    expect(sop.boraCare.noticeWarning).toMatch(/^No signed Florida consumer notice on file/);
+    expect(sop.safetyRules.join(' ')).toMatch(/respirator/);
+    expect(sop.safetyRules.join(' ')).not.toMatch(/trench|Termidor/i);
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('[bora-care-card'));
+    await keepRevision(mockPg, sop);
+    const { content } = await mockPg('sop_revisions').where({ revision: sop.revision }).first('content');
+    expect(content.boraCare).toBeUndefined();
+  });
+
+  test('a mosquito plan visit gets the SOP of the spray whose turn it is, as on the stop, with what went down there too recently', async () => {
+    const id = await visit('mosquito_monthly');
+    expect((await loadVisitSop(id)).mosquito).toMatchObject({ visit: 1, note: null });
+    const { customer_id: customerId } = await mockPg('scheduled_services').where({ id }).first('customer_id');
+    const [{ id: productId }] = await mockPg('products_catalog').insert({ name: 'Fixture PolyZone', category: 'insecticide', active: true }).returning('id');
+    const [{ id: recordId }] = await mockPg('service_records').insert({ customer_id: customerId, service_date: '2026-05-25', service_type: 'Mosquito Barrier Treatment' }).returning('id');
+    await mockPg('property_application_history').insert({ customer_id: customerId, product_id: productId, service_record_id: recordId, application_date: '2026-05-25' });
+    const sop = await loadVisitSop(id);
+    expect(sop).toMatchObject({ service: { visitNumber: 6 }, mosquito: { visit: 6, note: expect.stringMatching(/^PolyZone went down here on May 25/) } });
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('[mosquito'));
+    await keepRevision(mockPg, sop);
+    const { content } = await mockPg('sop_revisions').where({ revision: sop.revision }).first('content');
+    expect(content.primaryLines).toEqual(sop.primaryLines);
+    expect(content.mosquito).toBeUndefined();
+  });
+
+  test('a termite foam visit still to do has its card with the holes its estimate sold; the card is never saved with the words', async () => {
+    const id = await visit('termite_spot_treatment');
+    const { customer_id: customerId } = await mockPg('scheduled_services').where({ id }).first();
+    const [estimate] = await mockPg('estimates').insert({ customer_id: customerId, status: 'accepted', estimate_data: JSON.stringify({ result: { oneTime: { items: [{ service: 'foam_drill', points: 8, price: 100 }] } } }) }).returning('id');
+    await mockPg('scheduled_services').where({ id }).update({ source_estimate_id: estimate.id });
+    const sop = await loadVisitSop(id);
+    expect(sop.foam).toMatchObject({ holes: 8, cans: 2 });
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('[termite-foam-card'));
+    await keepRevision(mockPg, sop);
+    const { content } = await mockPg('sop_revisions').where({ revision: sop.revision }).first('content');
+    expect(content.primaryLines).toEqual(sop.primaryLines);
+    expect(content.foam).toBeUndefined();
+  });
+
+  test('a bed bug visit still to do has its card with the day of its follow-up; the card is never saved with the words', async () => {
+    const id = await visit('bed_bug_treatment');
+    const { customer_id: customerId, service_id: serviceId } = await mockPg('scheduled_services').where({ id }).first();
+    await mockPg('scheduled_services').insert({ customer_id: customerId, service_id: serviceId, service_type: 'Bed Bug Follow-Up', scheduled_date: '2026-06-24', status: 'pending', followup_source_service_id: id });
+    const sop = await loadVisitSop(id);
+    expect(sop.bedBug).toMatchObject({ visit: 2, nextDay: '2026-06-24' });
+    await keepRevision(mockPg, sop);
+    const { content } = await mockPg('sop_revisions').where({ revision: sop.revision }).first('content');
+    expect(content.primaryLines).toEqual(sop.primaryLines);
+    expect(content.bedBug).toBeUndefined();
+  });
+
+  test('a palm injection visit still to do has its card with the labels on file; the card is never saved with the words', async () => {
+    const id = await visit('palm_injection');
+    const sop = await loadVisitSop(id);
+    expect(sop.palm.parts).toContain('Mix');
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('[palm-injection-card'));
+    await keepRevision(mockPg, sop);
+    const { content } = await mockPg('sop_revisions').where({ revision: sop.revision }).first('content');
+    expect(content.primaryLines).toEqual(sop.primaryLines);
+    expect(content.palm).toBeUndefined();
+  });
+
+  test('a lawn visit still to do has its card with what is on file, the last visit and the next one; the card is never saved with the words', async () => {
+    const gate = process.env.GATE_LAWN_V13;
+    process.env.GATE_LAWN_V13 = 'true';
+    try {
+    const id = await visit('lawn_care_6week', { grass: 'st_augustine' });
+    const { customer_id: customerId, service_id: serviceId } = await mockPg('scheduled_services').where({ id }).first();
+    const [{ id: propertyId }] = await mockPg('customer_properties').insert({ customer_id: customerId, address_line1: '1 Fixture Way', city: 'Bradenton',
+      zip: '34205', address_key: `fixture-${id}`, active: true, is_primary: true }).returning('id');
+    await mockPg('scheduled_services').where({ id }).update({ property_id: propertyId });
+    await mockPg('scheduled_services').insert({ customer_id: customerId, property_id: propertyId, service_id: serviceId, service_type: 'Lawn Care', scheduled_date: '2026-07-22', status: 'pending' });
+    // One on hold is off the route, so it is not the next visit.
+    process.env.GATE_VISIT_HOLD = 'true';
+    await mockPg('scheduled_services').insert({ customer_id: customerId, property_id: propertyId, service_id: serviceId, service_type: 'Lawn Care', scheduled_date: '2026-07-10', status: 'pending', held_at: new Date() });
+    await mockPg('property_application_history').insert({ customer_id: customerId, property_id: propertyId, application_date: '2026-05-01', target_pest: 'Chinch bugs' });
+    const sop = await loadVisitSop(id);
+    expect(sop.lawn).toMatchObject({ month: 'Jun', ways: ['Spray'], nextDay: '2026-07-22', seen: { 'Chinch bugs': 'Last visit' } });
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('[lawn-card'));
+    await keepRevision(mockPg, sop);
+    const { content } = await mockPg('sop_revisions').where({ revision: sop.revision }).first('content');
+    expect(content.primaryLines).toEqual(sop.primaryLines);
+    expect(content.lawn).toBeUndefined();
+    } finally { delete process.env.GATE_VISIT_HOLD; if (gate === undefined) delete process.env.GATE_LAWN_V13; else process.env.GATE_LAWN_V13 = gate; }
+  });
+
   test('a visit with no SOP saves why; a failed save never stops the visit from finishing', async () => {
     const id = await visit('pest_general_quarterly', { service_id: null });
     expect(await markComplete(id)).toMatchObject({ ok: true });
@@ -191,7 +465,7 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     const [{ id: technicianId }] = await mockPg('technicians').insert({ name: 'Fixture technician', role: 'technician' }).returning('id');
     const visitId = await visit('pest_general_quarterly');
     const sop = await loadVisitSop(visitId);
-    const report = (extra = {}) => reportStep({ visitId, technicianId, revision: sop.revision, step: sop.primaryLines[0], note: 'The order is wrong', ...extra });
+    const report = (extra = {}) => reportStep({ visitId, technicianId, revision: sop.revision, step: 'Outside: band', note: 'The order is wrong', ...extra });
     expect(await report({ note: ' ' })).toMatchObject({ statusCode: 400 });
     expect(await report({ step: 'Not a step' })).toMatchObject({ statusCode: 400 });
     expect(await report({ revision: '0000000000' })).toMatchObject({ statusCode: 409 });
@@ -207,7 +481,7 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     const { statusCode, id } = await report();
     expect(statusCode).toBe(201);
     expect(await mockPg('sop_step_reports').where({ id }).first()).toMatchObject({
-      technician_id: technicianId, scheduled_service_id: visitId, revision: sop.revision, step: sop.primaryLines[0], note: 'The order is wrong', closed_at: null,
+      technician_id: technicianId, scheduled_service_id: visitId, revision: sop.revision, step: 'Outside: band', note: 'The order is wrong', closed_at: null,
     });
     expect(await report()).toEqual({ statusCode: 200, id }); // sent again after a lost reply
     expect(await openReports()).toEqual([expect.objectContaining({ id, technician_name: 'Fixture technician', service_name: sop.service.name, visit_date: '2026-06-10' })]);
@@ -253,7 +527,10 @@ describeDb('SOP on the job (PostgreSQL)', () => {
       const pdf = await fetch(`http://127.0.0.1:${server.address().port}${sop.body.service.pdfUrl}`, { headers: { Authorization: `Bearer ${token}` } });
       expect(pdf.headers.get('content-type')).toBe('application/pdf');
       expect(pdf.headers.get('content-disposition')).toContain(sop.body.revision);
-      const report = { revision: sop.body.revision, step: sop.body.primaryLines[0], note: 'The order is wrong' };
+      const trapping = await visit('rodent_trapping', { technician_id: technicianId, scheduled_date: etDateString() });
+      const { rows } = (await call(`visit-sop/${trapping}`)).body.priceList[0];
+      expect(rows).toContainEqual({ label: 'Each extra check', price: '$95' });
+      const report = { revision: sop.body.revision, step: sop.body.pestCard.parts[3], note: 'The order is wrong' };
       expect((await call(`visit-sop/${other}`)).status).toBe(404);
       expect((await call(`visit-sop/${other}/reports`, report)).status).toBe(404);
       const sent = await call(`visit-sop/${own}/reports`, report);

@@ -1,4 +1,4 @@
-const { BAHIA_GUIDE, lawnHold, grassNotes, lawnGrassNote, withGrassNotes } = require('../config/grass-notes');
+const { lawnHold, grassNotes, lawnGrassNote, withGrassNotes } = require('../config/grass-notes');
 const { PRODUCT_GRASS_RULES, activeGrassProductRules } = require('../services/lawn-product-grass-warnings');
 const targets = require('../config/target-rates');
 
@@ -10,6 +10,13 @@ test('a product the grass cannot take says so, and what to use', () => {
   expect(on('st_augustine')('LESCO Three-Way Selective Herbicide')).toBe('Not on St. Augustine. Use the Celsius mix.');
   expect(on('bahia')('Drive XLR8 Herbicide Crabgrass Killer')).toBe('Not on Bahia. No crabgrass spray is safe on Bahia.');
   expect(on('bahia')('Torocity Herbicide')).toMatch(/^Not on Bahia\./);
+});
+
+test('Anuew EZ stays on Bermuda, as the lawn protocol and the catalog have it', () => {
+  const anuew = 'Anuew EZ Plant Growth Regulator';
+  expect(['st_augustine', 'zoysia', 'bahia'].map((grass) => on(grass)(anuew))).toEqual(['Not on St. Augustine.', 'Not on Zoysia.', 'Not on Bahia.']);
+  expect(on('bermuda')(anuew)).toBeNull();
+  expect(targets[anuew].map(({ siteLabel }) => siteLabel)).toEqual(['Bermuda lawn only']);
 });
 
 test('nothing it suggests is a product that same grass cannot take', () => {
@@ -42,11 +49,6 @@ test('patches of another grass are named; a product with nothing to say stays ba
 
 test('the calculator says a grass limit once: its rates no longer carry their own', () => {
   for (const uses of Object.values(targets)) for (const { warn } of uses) expect(warn || '').not.toMatch(/Bermuda|Zoysia|Bahia|Floratam/);
-});
-
-test('Bahia\'s own list agrees with the warnings', () => {
-  for (const { name } of BAHIA_GUIDE.use) expect(grassNotes(name)?.bahia?.stop).not.toBe(true);
-  for (const name of BAHIA_GUIDE.avoid) expect(grassNotes(name === 'Drive' ? 'Drive XLR8' : name).bahia.stop).toBe(true);
 });
 
 describe('SpeedZone Southern on St. Augustine goes by the variety on file', () => {

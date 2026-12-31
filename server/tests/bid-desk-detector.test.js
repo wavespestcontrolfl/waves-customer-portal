@@ -26,6 +26,24 @@ const bcInvite = (over = {}) => email({
   subject: 'Fixture Build Co has invited you to bid on Sample Ridge Residences', body_text: BC_BODY, ...over,
 });
 
+// The delivered text part, line for line: hard-wrapped sentence, project above a rule, labels above their values.
+const BC_WRAPPED_BODY = [
+  'BuildingConnected', '', '', '',
+  'Pat Sample from', 'Fixture &amp; Sons Build Co has invited', 'you to', 'bid on', '',
+  'Sample Grill - Sampleville, FL : General', 'Conditions', '----------------------------------------------------------', '', '',
+  'View this RFP (', 'https://example.test/rfp )', '',
+  'Already know if', 'Waves Pest Control will', 'bid on this', 'RFP? Let Pat', 'Sample at Fixture &amp; Sons Build Co know:', '-----------------------------------------------------------------', '',
+  'Project Details', '---------------', '',
+  'Location:', '100 Fixture Way, Sampleville, FL 34000, United States of America', '',
+  'Bid Due:', 'October 5, 2026', '',
+  'Client Details', '--------------', '', '', 'user', '',
+  'Lead:', 'Pat Sample', '', 'President \u2022', '+1 555-010-0100', '\u2022', 'pat.sample@fixture-gc.example', '',
+  'company', '', 'Fixture &amp; Sons Build Co',
+].join('\r\n');
+const BC_WRAPPED_MESSAGE = BC_WRAPPED_BODY
+  .replace(/Pat Sample from\r\n.*?bid on\r\n/s, 'Pat Sample of Fixture &amp; Sons Build Co\r\nsent your company a message\r\nabout\r\n')
+  .replace('Client Details', 'Sender Details').replace('Lead:\r\n', '');
+
 const PROCORE_BODY = [
   'You have been invited to bid.',
   'Project Name Sample Tower Phase 2',
@@ -36,6 +54,29 @@ const PROCORE_BODY = [
 const procoreInvite = (over = {}) => email({
   from_address: 'noreply@procoretech.com', from_name: 'Sample Developers via Procore',
   subject: 'Invitation to Bid: Sample Tower Phase 2', body_text: PROCORE_BODY, ...over,
+});
+
+describe('BuildingConnected mail as it is delivered (hard-wrapped)', () => {
+  const FIELDS = {
+    gc_or_agency: 'Fixture & Sons Build Co', project_title: 'Sample Grill - Sampleville, FL', package_name: 'General Conditions',
+    location: '100 Fixture Way, Sampleville, FL 34000, United States of America', due_source_line: 'Bid Due: October 5, 2026',
+    due_day_only: true, buyer_name: 'Pat Sample', buyer_email: 'pat.sample@fixture-gc.example',
+  };
+
+  test('an invite and a message about it carry every field and share one key', () => {
+    const invite = parseBidEmail(bcInvite({ subject: 'Bid Invite: Sample Grill', body_text: BC_WRAPPED_BODY }));
+    const message = parseBidEmail(bcInvite({ subject: 'Site question - Sample Grill', body_text: BC_WRAPPED_MESSAGE }));
+    expect(invite).toMatchObject(FIELDS);
+    expect(message).toMatchObject(FIELDS);
+    expect(invite.due_at.toISOString()).toBe('2026-10-06T03:59:00.000Z');
+    expect(message.group_key).toBe(invite.group_key);
+    expect(invite.group_key).not.toBeNull();
+  });
+
+  test('a wrapped message with no date and no bid words in its subject is still a bid', () => {
+    const body = BC_WRAPPED_MESSAGE.replace('Bid Due:\r\nOctober 5, 2026\r\n', '');
+    expect(detectBidEmail(bcInvite({ subject: 'Site question', body_text: body }))).toMatchObject({ bid: true, source: 'buildingconnected' });
+  });
 });
 
 describe('detectBidEmail', () => {
@@ -57,6 +98,37 @@ describe('detectBidEmail', () => {
     expect(detectBidEmail(email({ from_address: 'noreply@bonfirehub.com', subject: 'Request for Proposal: Pest services' })).source).toBe('gov_email');
     expect(detectBidEmail(email({ from_address: 'purchasing@samplecity.gov', subject: 'Parking permit renewal' })).bid).toBe(false);
     expect(detectBidEmail(email({ from_address: 'noreply@opengov.com', subject: 'Your weekly digest' })).bid).toBe(false);
+  });
+
+  test('a portal that names only the work files the bid when the work is our trade', () => {
+    for (const from of ['info@demandstar.com', 'support@eunasolutions.com', 'noreply@sample.bonfirehub.com', 'noreply@ionwave.net', 'noreply@bidnetdirect.com']) {
+      expect(detectBidEmail(email({ from_address: from, subject: 'New Opportunity: Pest Control Services' })))
+        .toMatchObject({ bid: true, source: 'gov_email', kind: 'invite' });
+      expect(detectBidEmail(email({ from_address: from, subject: 'New Opportunity: Road Paving' })).bid).toBe(false);
+    }
+    // The portals' own account and sales mail (real subjects, 2026-10 to 2026-12), and the same words from anyone else.
+    expect(detectBidEmail(email({ from_address: 'info@demandstar.com', subject: 'Finish your DemandStar registration' })).bid).toBe(false);
+    expect(detectBidEmail(email({ from_address: 'support@internationaleprocurement.com', subject: 'The bid you miss goes to someone else' })).bid).toBe(false);
+    expect(detectBidEmail(email({ from_address: 'ads@sample.example', subject: 'New Opportunity: Pest Control Services' })).bid).toBe(false);
+    expect(detectBidEmail(email({ from_address: 'ads@notdemandstar.com', subject: 'New Opportunity: Pest Control Services' })).bid).toBe(false);
+  });
+
+  test('"bid request" and "request for bid" count from any sender, but OpenGov is still judged by trade', () => {
+    for (const subject of ['Bid Request - Sample Diner Remodel - Termite / Pest Control', 'Request for Bids 27-10', 'request for bid: lawn treatment']) {
+      expect(detectBidEmail(email({ from_address: 'bids@sample-builder.example', subject }))).toMatchObject({ bid: true, source: 'email_subject' });
+      expect(detectBidEmail(email({ from_address: 'noreply@opengov.com', provider_verified_strict: true, subject })).bid).toBe(false);
+    }
+    expect(detectBidEmail(email({ from_address: 'ads@sample.example', subject: 'Maximize conversions bidding: your request' })).bid).toBe(false);
+  });
+
+  test('"solicitation" and "new bid:" count only from a government or bid-portal sender', () => {
+    for (const subject of ['Notice of Solicitation: Pest Control Services', 'New bid: Pest Control Services']) {
+      expect(detectBidEmail(email({ from_address: 'purchasing@samplecity.gov', subject }))).toMatchObject({ bid: true, source: 'gov_email' });
+      expect(detectBidEmail(email({ from_address: 'noreply@demandstar.com', subject })).bid).toBe(true);
+      expect(detectBidEmail(email({ from_address: 'manager@sample-hoa.example', subject })).bid).toBe(false);
+    }
+    // OpenGov still decides by the trade in the notice.
+    expect(detectBidEmail(email({ from_address: 'noreply@opengov.com', provider_verified_strict: true, subject: 'New solicitation: Road Paving' })).bid).toBe(false);
   });
 
   test('bid words in the subject make a bid from any sender', () => {
@@ -455,9 +527,18 @@ describe('Charlotte County Purchasing notices', () => {
 
   test('two addenda of one bid in different threads share a key; another number does not', () => {
     const first = parseBidEmail(ccNotice());
-    expect(first.group_key).toBe('charlotte county purchasing division|sample park grounds maintenance|26 601');
+    expect(first.group_key).toBe('charlotte county purchasing division|26 601');
     expect(parseBidEmail(ccNotice({ gmail_thread_id: 't-2' })).group_key).toBe(first.group_key);
     expect(parseBidEmail(ccNotice({ body_html: CC_BODY('26-602').split('\n').join('<br>') })).group_key).not.toBe(first.group_key);
+  });
+
+  test('a new bid notice is filed from its subject and shares the key of its later addendum', () => {
+    const request = ccNotice({ subject: 'Charlotte County Purchasing Request for Bid 26-601', body_html: '<p>Unread wording</p>' });
+    expect(detectBidEmail(request)).toMatchObject({ bid: true, source: 'gov_email', kind: 'invite' });
+    expect(parseBidEmail(request)).toMatchObject({
+      gc_or_agency: 'Charlotte County Purchasing Division', solicitation_number: '26-601', project_title: null, due_at: null,
+      group_key: parseBidEmail(ccNotice()).group_key,
+    });
   });
 
   test('registration mail is not a bid; a notice without the strict sender check files on its subject alone with no key', () => {

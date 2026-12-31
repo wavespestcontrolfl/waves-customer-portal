@@ -313,8 +313,10 @@ HTTP mode exercises the full stack (route → engine → DB) but requires a runn
 
 ### Architecture
 
-- **v1 suite** — `pricing-engine.regression.test.js`: HTTP mode posts to `/api/admin/pricing/calculate`. LOCAL mode calls `generateEstimate()` from `server/services/pricing-engine/estimate-engine.js` directly, with the same fixtures.
+- **v1 suite** — `pricing-engine.regression.test.js`: HTTP mode posts to `/api/admin/pricing-config/estimate`. LOCAL mode calls `generateEstimate()` from `server/services/pricing-engine/estimate-engine.js` directly, with the same fixtures.
 - **v2 suite** — `pricing-engine-v2.regression.test.js`: HTTP mode posts to `/api/lookup/property/calculate-estimate-v2`. LOCAL mode calls `calculateEstimate()` from `server/services/pricing-engine-v2.js` and pipes the result through `mapV2ToLegacyShape()` from `server/services/pricing-engine/v2-legacy-mapper.js`. The mapper was extracted verbatim from `property-lookup-v2.js` during Session 6 to give both modes a shared remap surface.
+
+Removed 2026-04-18 (`96565321c`): the v2 engine, its mapper and this v2 suite. Only the v1 suite can still be run.
 
 ### v2 legacy mapper extraction — Gate 1 proof
 
@@ -762,3 +764,13 @@ A new Trelona quote counts `ceil((perimeter + 12) / 20)` instead of `ceil(perime
 
 The two DB baselines still hold the 15 ft figures (and an older station cost). Recapture them against live prices
 after the deploy; CI never reads them.
+
+## 2026-12-30: bahia lawns on the one lawn price (owner ruling, new quotes)
+
+A new bahia plan reads the St. Augustine rows, like bermuda and zoysia since 2026-11-26. LOCAL baselines only:
+
+- `zone_d_quarterly_pest_bahia_basic`: lawn $43 → $47 a month.
+- `v1adapter_zone_d_quarterly_pest_bahia`: 9 visits $47 → $50 a month, 12 visits $62 → $66.
+
+The reported lawn cost changed in the same PR and moves no baseline: neither file holds a cost or a margin. Recapture
+the two DB baselines after the deploy; CI never reads them.

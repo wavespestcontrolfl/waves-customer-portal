@@ -6,10 +6,10 @@ import {
   fmtMoney,
 } from "../../../../components/dashboard/charts";
 import DashboardSection from "../DashboardSection";
-import FoldCard from "../FoldCard";
 import RouteCalculators from "../RouteCalculators";
-import { KpiStrip, KpiTile } from "../KpiTile";
-import EbitdaBridgeCard from "../EbitdaBridgeCard";
+import { KnownTile, KpiStrip, KpiTile } from "../KpiTile";
+import BookEbitda, { hasBooks } from "../BookEbitda";
+import { ebitdaHead, techHead } from "../section-headlines";
 
 // Hidden until the time clock has shifts.
 function PaidHourTile({ data }) {
@@ -32,35 +32,40 @@ function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory, opsMetrics }) {
   const f = kpis.financial || {};
   return (
     <>
-      <KpiTile
+      <KnownTile
+        known={f.grossMarginWeighted}
         label="Job Margin"
         metricKey="gross_margin"
         targets={kpiTargets}
         history={kpiHistory}
-        value={f.grossMarginWeighted != null ? `${Math.round(f.grossMarginWeighted)}%` : "—"}
+        value={`${Math.round(f.grossMarginWeighted)}%`}
         sub={`${f.jobsDone} completed`}
         chart={{ kind: "gauge", value: f.grossMarginWeighted, max: 100 }}
       />
-      <KpiTile
+      <KnownTile
+        known={f.rpmh}
         label="Revenue / Man-Hour"
         metricKey="revenue_per_man_hour"
         historyKey="revenue_per_labor_hour"
         targets={kpiTargets}
         history={kpiHistory}
-        value={f.rpmh != null ? fmtMoney(f.rpmh) : "—"}
+        value={fmtMoney(f.rpmh)}
         sub={`target $${kpiTargets?.revenue_per_man_hour?.target ?? 120}`}
         chart={{ kind: "bullet", value: f.rpmh }}
       />
-      <KpiTile
+      <KnownTile
+        known={f.revPerJob}
         label="Revenue / Job"
         metricKey="revenue_per_job"
         metricValue={f.revPerJob}
         targets={kpiTargets}
         history={kpiHistory}
-        value={f.revPerJob != null ? fmtMoney(f.revPerJob) : "—"}
+        value={fmtMoney(f.revPerJob)}
         sub={`${f.jobsDone} completed`}
       />
-      <KpiTile
+      {/* With hours logged and no share, the technicians could not be counted: a dash. */}
+      <KnownTile
+        known={f.laborHours || null}
         label="Tech Utilization"
         metricKey="tech_utilization"
         historyKey="field_utilization"
@@ -70,13 +75,14 @@ function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory, opsMetrics }) {
         sub={f.laborHours != null ? `${f.laborHours}h logged${f.activeTechs ? ` · ${f.activeTechs} tech${f.activeTechs === 1 ? "" : "s"}` : ""}` : "field hours vs capacity"}
         chart={{ kind: "gauge", value: f.utilization, max: 100 }}
       />
-      <KpiTile
+      <KnownTile
+        known={f.stopsPerHour}
         label="Stops / Hour"
         metricKey="stops_per_hour"
         metricValue={f.stopsPerHour}
         targets={kpiTargets}
         history={kpiHistory}
-        value={f.stopsPerHour != null ? String(f.stopsPerHour) : "—"}
+        value={String(f.stopsPerHour)}
         sub={f.laborHours != null ? `${f.jobsDone} stops · ${f.laborHours}h` : "completed stops per hour"}
       />
       <PaidHourTile data={opsMetrics} />
@@ -88,8 +94,8 @@ function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory, opsMetrics }) {
 // financial.activeTechs counts active staff who can be sent on visits.
 const LEADERBOARD_MIN_TECHS = 3;
 
-// PROFIT: are the jobs profitable (job margin, productivity), and is the company profitable after marketing and
-// overhead (the bridge)? The two stand side by side and never mix.
+// PROFIT: are the jobs profitable (job margin, productivity), and is the company profitable after every
+// booked cost (EBITDA)? The two stand side by side and never mix.
 export default function ProfitSection({
   kpis,
   kpisLoading,
@@ -101,39 +107,36 @@ export default function ProfitSection({
   onRetry,
 }) {
   const feed = (key, value, label) => ({ value, label, onRetry, pending: pending[key] });
-  const month = ebitda?.period;
   return (
     <DashboardSection id="profit" title="Profit">
       <div className="mb-4 md:mb-5">
-        <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis}>
+        <KpiStrip section="profit" loading={kpisLoading} error={kpisError} ready={!!kpis}>
           <ProfitKpiTiles kpis={kpis} kpiTargets={kpiTargets} kpiHistory={kpiHistory} opsMetrics={opsMetrics} />
         </KpiStrip>
       </div>
 
-      <ChartCard
-        title="Adjusted EBITDA bridge"
-        sub={month ? `this month · ${month.elapsedDays} of ${month.daysInMonth} days` : "this month"}
-        className="mb-4 md:mb-5"
-      >
-        <DashboardFeed {...feed("ebitda", ebitda, "profitability")}>
-          <EbitdaBridgeCard bridge={ebitda} />
-        </DashboardFeed>
-      </ChartCard>
+      {(!ebitda || hasBooks(ebitda)) && (
+        <ChartCard {...ebitdaHead(ebitda)} className="mb-4 md:mb-5">
+          <DashboardFeed {...feed("ebitda", ebitda, "profitability")}>
+            <BookEbitda books={ebitda} />
+          </DashboardFeed>
+        </ChartCard>
+      )}
 
-      <FoldCard title="Route and hire calculators">
+      <ChartCard title="Route and hire calculators" className="mb-4 md:mb-5">
         <DashboardFeed {...feed("opsMetrics", opsMetrics, "calculator numbers")}>
           <RouteCalculators data={opsMetrics} />
         </DashboardFeed>
-      </FoldCard>
+      </ChartCard>
 
       {/* Hidden until the 3rd technician is hired (owner 2026-12-21; the owner is tech 1). An empty list = no
           completed visits yet, so no card. A missing or null list = the read failed, and the card says so. */}
       {kpis?.financial?.activeTechs >= LEADERBOARD_MIN_TECHS && kpis.leaderboard?.length !== 0 && (
-        <FoldCard title="Tech leaderboard" sub={kpis.periodLabel}>
+        <ChartCard {...techHead(kpis.leaderboard, kpis.periodLabel)} className="mb-4 md:mb-5">
           <DashboardFeed value={kpis.leaderboard} label="tech leaderboard" onRetry={onRetry}>
             <TechLeaderboardBars leaderboard={kpis.leaderboard} />
           </DashboardFeed>
-        </FoldCard>
+        </ChartCard>
       )}
     </DashboardSection>
   );

@@ -119,7 +119,8 @@ describe('Billing for a technician', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'Billing' }));
     expect(await screen.findByText('Payments')).toBeInTheDocument();
     expect(screen.queryByText('Lifetime revenue')).not.toBeInTheDocument();
-    expect(requests.filter((path) => /autopay|credits|collection-hold/.test(path))).toEqual([]);
+    // Auto Pay and credit are read for a technician too (owner 2026-12-30); a collections hold never is.
+    expect(requests.filter((path) => /autopay|credits|collection-hold/.test(path)).map((path) => path.split('/').at(-1)).sort()).toEqual(['autopay-state', 'credits']);
     fireEvent.click(screen.getByRole('button', { name: 'Refund' }));
     expect(await screen.findByLabelText('Refund amount')).toHaveValue(120);
   });
@@ -133,7 +134,8 @@ describe('Billing for a technician', () => {
     }
     expect(within(panel).queryAllByRole('button')).toEqual([]);
     expect(within(panel).queryAllByRole('link')).toEqual([]);
-    expect(requests.filter((path) => /autopay|credits|collection-hold/.test(path))).toEqual([]);
+    // Auto Pay and credit are read for a technician too (owner 2026-12-30); a collections hold never is.
+    expect(requests.filter((path) => /autopay|credits|collection-hold/.test(path)).map((path) => path.split('/').at(-1)).sort()).toEqual(['autopay-state', 'credits']);
   });
 });
 

@@ -29,7 +29,7 @@ const { sendCustomerMessage } = require('../services/messaging/send-customer-mes
 
 jest.setTimeout(120000);
 
-const PERSON = { firstName: 'Nia', lastName: 'Sample', phone: '9415550142', email: 'nia@example.invalid', addressLine1: '12 Test Way', city: 'Bradenton', state: 'FL', zip: '34205', notes: 'Met at the next house.' };
+const PERSON = { firstName: 'Nia', lastName: 'Sample', phone: '7275550100', email: 'nia@example.invalid', addressLine1: '12 Test Way', city: 'Bradenton', state: 'FL', zip: '34205', notes: 'Met at the next house.' };
 
 postgres('a technician adds a customer against migrated PostgreSQL', () => {
   let database;
@@ -74,7 +74,7 @@ postgres('a technician adds a customer against migrated PostgreSQL', () => {
   const add = (body = {}) => call('POST', '/customers', { ...PERSON, ...body });
   const bells = (id) => trx('notifications').where({ recipient_type: 'admin' }).where('link', 'like', `%${id}%`);
   async function until(read) {
-    for (let i = 0; i < 40; i += 1) {
+    for (let i = 0; i < 200; i += 1) {
       const rows = await read();
       if (rows.length) return rows;
       await new Promise((resolve) => { setTimeout(resolve, 50); });

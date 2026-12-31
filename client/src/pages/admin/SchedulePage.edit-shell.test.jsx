@@ -134,6 +134,7 @@ it('keeps a failed cancellation open for retry and blocks duplicate cancellation
   fireEvent.click(screen.getByRole('button', { name: 'Cancel appointment' }));
   const confirmation = screen.getByRole('dialog', { name: 'Cancel appointment' });
   const cancel = within(confirmation).getByRole('button', { name: 'Cancel appointment' });
+  await waitFor(() => expect(cancel).toBeEnabled());
   fireEvent.click(cancel);
   fireEvent.click(cancel);
   await waitFor(() => expect(attempts).toBe(1));
@@ -635,7 +636,9 @@ it('keeps the failed text notice after a successful cancellation closes the edit
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
   fireEvent.click(screen.getByRole('button', { name: 'Cancel appointment' }));
   const confirmation = screen.getByRole('dialog', { name: 'Cancel appointment' });
-  fireEvent.click(within(confirmation).getByRole('button', { name: 'Cancel appointment' }));
+  const cancel = within(confirmation).getByRole('button', { name: 'Cancel appointment' });
+  await waitFor(() => expect(cancel).toBeEnabled());
+  fireEvent.click(cancel);
   await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
   expect(saveNotice.shown).toEqual(['Appointment cancelled, but the text failed: Synthetic failure']);
 });

@@ -60,6 +60,7 @@ const { reportProductCopyGateOn, allowsReportProductCopy, reportProductCopyForAp
 const { validatePhotoChainRows } = require('./photo-chain');
 const { buildSatelliteTreatmentMapContext } = require('./satellite-treatment-map');
 const { computeLinearFt, computeOnSiteMin } = require('./metrics-band');
+const { withoutEstimatedAreas, withoutLateLines } = require('../lawn-weed-mix');
 const { loadActivityCustomerView, buildTypedVisitTimeline } = require('./activity-scores-store');
 const {
   loadServiceCoverageConfig,
@@ -76,6 +77,7 @@ const {
 } = require('../visual-service-notes');
 const { resolveTechPhotoUrl } = require('../tech-photo');
 const { minutesFromElapsed } = require('../../utils/duration-minutes');
+const { isBedBugServiceKey } = require('../../utils/bed-bug-heat-service');
 const {
   formatTechnicianForCustomer,
   isGenericTechnicianLabel,
@@ -88,6 +90,7 @@ const { buildReserviceReport, reserviceReportCopyGateOn } = require('./reservice
 const { buildReserviceReportCard } = require('./reservice-report-card');
 const { buildReserviceAsksReport } = require('./reservice-asks-report');
 const { renderWeekPlanReport, renderWeekPlanAfterTreatment, renderWeekPlanNotBefore, HOLD_UNTIL_TOKEN, loadCurrentWeekPlan, planBindsToService, visitInPlanWeek, PinnedWeekPlanUnavailable } = require('../irrigation-week-plan');
+const { planCountsVisit } = require('../irrigation-treatment-watering');
 const { stampedDivergesSql, stampedLine2Sql } = require('../stamped-address');
 const { applyReportIdentitySnapshot, readReportIdentitySnapshot, canonicalProductId } = require('./report-identity-snapshot');
 const { scheduleUnconfirmedAfterMove } = require('../irrigation-schedule-confirmation');
@@ -682,7 +685,8 @@ function buildReportWeekPlan(snapshot, assessmentServiceDate) {
   // treatment watering-in to cover — the card keeps treatment-first but
   // must not claim a nonexistent run was covered (codex gh-r16).
   // afterTreatment: the plan reduced by a credited watering-in (the card
-  // shows it INSTEAD of the unreduced plan under the credit note).
+  // shows it INSTEAD of the unreduced plan under the credit note); the plan
+  // itself when Monday's decision already took this visit's run out.
   // afterHold (GATE_LAWN_WATERING_RULE): the same plan with a "not before
   // {holdUntil}" sentence, used while a product watering hold is in
   // force. The literal token is filled (or the key dropped) by
@@ -690,7 +694,7 @@ function buildReportWeekPlan(snapshot, assessmentServiceDate) {
   const afterHold = featureGates.lawnWateringRuleLive()
     ? renderWeekPlanNotBefore(snapshot.plan, { runMinutes: snapshot.decisionInputs?.runMinutes ?? null, restriction: snapshot.restriction || null, rateTable })
     : null;
-  return rendered ? { ...rendered, visitInPlanWeek: visitInPlanWeek(snapshot, assessmentServiceDate), prescribesRun: snapshot.plan.action !== 'hold' && (snapshot.plan.events ?? 1) >= 1, afterTreatment: renderWeekPlanAfterTreatment(snapshot.plan, { restriction: snapshot.restriction || null }), ...(afterHold ? { afterHold } : {}), ...(featureGates.lawnWateringRuleLive() ? { depthInches: snapshot.plan.depthInches ?? null } : {}) } : null;
+  return rendered ? { ...rendered, visitInPlanWeek: visitInPlanWeek(snapshot, assessmentServiceDate), prescribesRun: snapshot.plan.action !== 'hold' && (snapshot.plan.events ?? 1) >= 1, afterTreatment: planCountsVisit(snapshot.plan, assessmentServiceDate) ? rendered : renderWeekPlanAfterTreatment(snapshot.plan, { restriction: snapshot.restriction }), ...(afterHold ? { afterHold } : {}), ...(featureGates.lawnWateringRuleLive() ? { depthInches: snapshot.plan.depthInches ?? null } : {}) } : null;
 }
 
 function buildLawnWaterContext({ assessment = {}, turfProfile = null, propertyPrefs = null, fawnSnapshot = {}, serviceDate = null, completionRainfallInchesToday = null, completionRainfall7dInches = null, completionEt0Inches = null, completionDailyRain = null, completionRainConfidence = null, completionRainSource = null, scheduleUnconfirmed = false } = {}) {
@@ -1207,7 +1211,7 @@ async function resolveTracedExteriorZone(record, knex = db, { precomputedTraceVe
         if (/\bbed\s*bugs?\b/i.test(String(scheduledRow.service_type || ''))) return false;
         const { resolveCompletionProfileForScheduledService } = require('../service-completion-profiles');
         const laneProfile = await resolveCompletionProfileForScheduledService(scheduledRow, knex);
-        if (laneProfile?.serviceKey === 'bed_bug_treatment') return false;
+        if (isBedBugServiceKey(laneProfile?.serviceKey)) return false;
       }
     } catch { /* label fallback above already ran; proceed to the lookup */ }
   }
@@ -2840,7 +2844,7 @@ class PinnedAssessmentUnavailable extends Error {
 // findings print on 70-84 healthy cards, and seasonal filler strips from todaysResult.
 const LAWN_RENDER_STRATEGY = 'p15-no-lawn-scores-20261223';
 
-// ':wr=1' for a frozen visit; otherwise ':wr=1:<hash>' of the (product, rule)
+// ':wr=1' for a frozen visit; otherwise ':wr=2:<hash>' (2 = holds print 4 AM, owner 2026-12-30) of the (product, rule)
 // pairs the render would use. Reads the record itself, so a partial row from a
 // cache-lookup caller stamps the same as the full one. A failed read stamps
 // random (fail-open to a re-render, like the prefs read above).
@@ -2848,10 +2852,11 @@ async function lawnWateringRuleStamp(service, knex) {
   if (!service?.id) return ':wr=1';
   try {
     const row = await knex('service_records').where({ id: service.id }).first('structured_notes', 'service_data');
+    const notes = row?.structured_notes;
     // A frozen visit's payload never changes by the clock (owner ruling
     // 2026-09-30: the report is a record), so its stamp is constant.
-    if (readFrozenWateringInstruction(parseJsonObject(row?.structured_notes))) return ':wr=1';
-    const rawProducts = await knex('service_products').where({ service_record_id: service.id }).orderBy('created_at');
+    if (readFrozenWateringInstruction(parseJsonObject(notes))) return ':wr=1';
+    const rawProducts = withoutLateLines(await knex('service_products').where({ service_record_id: service.id }).orderBy('created_at'), notes);
     const products = await attachApprovedReportProductFacts(knex, rawProducts, {
       frozenFacts: readReportIdentitySnapshot(row || {})?.productFacts || null,
     });
@@ -2878,7 +2883,7 @@ async function lawnWateringRuleStamp(service, knex) {
       const targets = everyVisit ? `|t=${JSON.stringify(parseJsonArray(p.targets).map(String).sort())}` : '';
       return `${id || p.product_name || ''}=${JSON.stringify(p.approved_report_product_facts?.wateringRule ?? null)}${mow != null ? `|mow=${mow}` : ''}${targets}@${id ? (revisionOf.get(String(id)) || '') : ''}`;
     }).sort();
-    return `:wr=1${everyVisit ? 'e' : ''}:${crypto.createHash('sha1').update(pairs.join('|')).digest('hex').slice(0, 8)}`;
+    return `:wr=2${everyVisit ? 'e' : ''}:${crypto.createHash('sha1').update(pairs.join('|')).digest('hex').slice(0, 8)}`;
   } catch {
     return `:wr=err${crypto.randomBytes(4).toString('hex')}`;
   }
@@ -3884,6 +3889,8 @@ async function buildReportWateringInstruction({ products, service, completionTim
         wateringDays: prefs.watering_days,
         headTypes: prefs.irrigation_system_type,
         explicitInchesPerWeek: numberOrNull(prefs.irrigation_inches_per_week),
+        // The move check above does not cover the zone count, so a former home's count is never used.
+        zones: prefs.irrigation_home_changed_at ? null : numberOrNull(prefs.irrigation_zones),
       };
     }
   }
@@ -3995,7 +4002,7 @@ async function lawnWaterInRainStamp(service, knex) {
       );
     const instruction = readFrozenWateringInstruction(parseJsonObject(row?.structured_notes));
     if (!lawnWaterInRain.appliesTo(instruction)) return '';
-    const rawProducts = await knex('service_products').where({ service_record_id: service.id }).orderBy('created_at');
+    const rawProducts = withoutLateLines(await knex('service_products').where({ service_record_id: service.id }).orderBy('created_at'), row?.structured_notes);
     const products = await attachApprovedReportProductFacts(knex, rawProducts, {
       frozenFacts: readReportIdentitySnapshot(row || {})?.productFacts || null,
     });
@@ -4694,7 +4701,8 @@ async function loadUpcomingVisitsCardContext({ service, serviceLine, knex, previ
     const planReschedule = reportPlanRescheduleLive();
     const buildRescheduleLink = planReschedule ? require('../reschedule-link').buildRescheduleLink : null;
     const hiddenIds = new Set(await dayOnlyIds(knex, matched));
-    const visits = await Promise.all(matched.map((row) => formatUpcomingCardVisit(row, {
+    const known = await require('../scheduling/told-window').atToldStart(knex, matched);
+    const visits = await Promise.all(known.map((row) => formatUpcomingCardVisit(row, {
       service, isDayOnly: hiddenIds.has(String(row.id)), planReschedule, buildRescheduleLink, preview,
     })));
     return planReschedule ? { visits, merged: true } : { visits };
@@ -4823,7 +4831,8 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   // render never reads it.
   let coverageReadFailed = false;
   const coreReadsPromise = startSafe(() => Promise.all([
-    knex('service_products').where(joined.productRows).orderBy('created_at').catch(() => { productsLoadFailed = true; return []; }),
+    // Square feet the sheet worked out are left out: a customer reads only an area somebody measured.
+    knex('service_products').where(joined.productRows).orderBy('created_at').then(joined.withoutLateLines).then((rows) => withoutEstimatedAreas(rows, service.structured_notes)).catch(() => { productsLoadFailed = true; return []; }),
     knex('property_geometries').where({ customer_id: service.customer_id }).orderBy('version', 'desc').first().catch(() => { coverageReadFailed = true; return null; }),
     knex('property_zones').where({ customer_id: service.customer_id, is_active: true }).orderBy('letter').catch(() => { coverageReadFailed = true; return []; }),
     knex('service_findings').where({ service_record_id: service.id }).orderBy('created_at').catch(() => []),
@@ -4874,7 +4883,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
         };
       }),
   ));
-  const linearFtPromise = startSafe(() => computeLinearFt(service.id, knex).catch(() => null));
+  const linearFtPromise = startSafe(() => computeLinearFt(service.id, knex, service.structured_notes).catch(() => null));
   const photoMarksByKeyPromise = startSafe(() => loadMarksByS3Key({
     scheduledServiceId: service.scheduled_service_id,
     knex,
@@ -4979,7 +4988,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     try {
       const { resolveCompletionProfileForScheduledService } = require('../service-completion-profiles');
       laneProfile = await resolveCompletionProfileForScheduledService(scheduledServiceRow, knex);
-      interiorOnlyLane = laneProfile?.serviceKey === 'bed_bug_treatment';
+      interiorOnlyLane = isBedBugServiceKey(laneProfile?.serviceKey);
       trapLaneNoSprayMap = trapLaneNoSprayMap || laneProfile?.findingsType === 'rodent_trapping';
     } catch { laneProfileLookupFailed = true; /* label fallback stands for the legacy belts */ }
   }
@@ -7390,6 +7399,7 @@ module.exports = {
   loadServicePremise,
   reportScheduleUnconfirmed,
   buildReportWeekPlan,
+  lawnWaterInRainStamp,
   freezeLawnWeekWeather,
   frozenWeekMatches,
   storedWeekFor,

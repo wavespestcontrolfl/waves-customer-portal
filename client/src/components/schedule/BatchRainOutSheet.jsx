@@ -4,7 +4,7 @@
 // outdoor stops, kept indoor/dry stops, pre-split reminders-off Office Call
 // List, and per-stop Pick-Link eligibility for today or tomorrow ($0 Maps).
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Select } from '../ui';
+import { Button, CloseButton, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Select, SwitchRow } from '../ui';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -158,7 +158,7 @@ function StopSlotBadge({ stop, usePick, notifyCustomer, todayDate = '', tomorrow
         {dayLabel} {formatClock(target?.window?.start)}{rainSuffix}
       </span>
       {crossTechLabel && (
-        <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200 font-medium">
+        <span className="px-2 py-0.5 rounded bg-zinc-50 text-zinc-700 border border-zinc-200 font-medium">
           {crossTechLabel}
         </span>
       )}
@@ -172,38 +172,32 @@ function MovableStopRow({ stop, checked, usePick, notifyCustomer, todayDate = ''
   const pickTitle = pickTooltip(stop, notifyCustomer);
   return (
     <div className="p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-      <label className="flex items-center gap-2 min-w-0 min-h-11 [overflow-wrap:anywhere]">
-        <input type="checkbox" disabled={disabled} checked={checked} onChange={(e) => onToggleSelect(stop.serviceId, e.target.checked)} />
-        <span>
-          <strong>{formatClock(stop.currentWindow?.start)}</strong> · {stop.customerName}
-          <span className="block text-zinc-500">{stop.serviceType}</span>
-        </span>
-      </label>
+      <div className="w-full [overflow-wrap:anywhere]">
+        <SwitchRow
+          label={<><strong>{formatClock(stop.currentWindow?.start)}</strong> · {stop.customerName}</>}
+          name={`Move ${stop.customerName}, ${stop.serviceType}`}
+          detail={stop.serviceType}
+          checked={checked}
+          disabled={disabled}
+          onChange={(on) => onToggleSelect(stop.serviceId, on)}
+        />
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <StopSlotBadge stop={stop} usePick={usePick} notifyCustomer={notifyCustomer} todayDate={todayDate} tomorrowDate={tomorrowDate} commitOutcome={commitOutcome} />
         <span className="px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-600">
           {stop.planMoves === 'whole_plan' ? 'Whole plan' : 'This visit'}
         </span>
-        <label
-          className={`flex min-h-11 items-center gap-1 ${!pickDisabled ? 'text-zinc-700' : 'text-zinc-400'}`}
-          title={pickTitle}
-        >
-          <input
-            type="checkbox"
-            disabled={pickDisabled}
-            checked={Boolean(usePick && notifyCustomer)}
-            onChange={(e) => onTogglePick(stop.serviceId, e.target.checked)}
-          />
-          Pick Link
-        </label>
+      </div>
+      <div className="w-full" title={pickTitle}>
+        <SwitchRow label="Pick Link" name={`Pick Link for ${stop.customerName}`} checked={usePick && notifyCustomer} disabled={pickDisabled} onChange={(on) => onTogglePick(stop.serviceId, on)} />
       </div>
     </div>
   );
 }
 
 function callListReasonLabel(reason) {
-  if (reason === 'reminders_off') return 'Reminders OFF — call manually';
-  if (reason === 'forecast_unknown') return 'Forecast unavailable — verify before moving';
+  if (reason === 'reminders_off') return 'Reminders OFF. Call manually';
+  if (reason === 'forecast_unknown') return 'Forecast unavailable. Verify before moving';
   if (reason === 'no_dry_slot') return 'No dry open slot found';
   return reason;
 }
@@ -211,17 +205,17 @@ function callListReasonLabel(reason) {
 function CallListBox({ callList }) {
   if (!callList?.length) return null;
   return (
-    <div className="p-3 rounded bg-amber-50 border border-amber-200">
-      <h3 className="text-sm font-semibold text-amber-900 mb-1.5">
-        Office Call List — Not Auto-Moved ({callList.length})
+    <div>
+      <h3 className="text-sm font-semibold text-alert-fg mb-1.5">
+        Office Call List: Not Auto-Moved ({callList.length})
       </h3>
-      <ul className="space-y-1 text-xs text-amber-900">
+      <ul className="space-y-1 text-14 text-ink-primary">
         {callList.map((item) => (
           <li key={item.serviceId} className="flex justify-between gap-2">
             <span>
               <strong>{formatClock(item.currentWindow?.start)}</strong> · {item.customerName} ({item.serviceType})
             </span>
-            <span className="text-amber-800">
+            <span className="text-ink-secondary">
               {callListReasonLabel(item.reason)}
               {item.customerPhone ? ` · ${item.customerPhone}` : ''}
             </span>
@@ -238,8 +232,8 @@ function SafetyBanners({ preview, notifyCustomer }) {
   return (
     <>
       {unknownCount > 0 && (
-        <div className="p-2.5 rounded bg-amber-50 border border-amber-300 text-xs text-amber-950">
-          Forecast unavailable for <strong>{unknownCount}</strong> stop{unknownCount === 1 ? '' : 's'} — held in the Office Call List instead of assuming dry weather.
+        <div className="text-14 text-alert-fg">
+          Forecast unavailable for <strong>{unknownCount}</strong> stop{unknownCount === 1 ? '' : 's'}, held in the Office Call List instead of assuming dry weather.
         </div>
       )}
       {notifyCustomer && preview.textWindow && !preview.textWindow.immediate && (
@@ -273,7 +267,7 @@ function FailedStopsBox({ failedStops, stopById }) {
   return (
     <div className="p-3 rounded bg-red-50 border border-red-200 text-xs text-red-900 space-y-1">
       <div className="font-semibold">
-        Not Moved — Still on Original Route ({failedStops.length} stop{failedStops.length === 1 ? '' : 's'} — reschedule manually):
+        Not Moved, Still on Original Route ({failedStops.length} stop{failedStops.length === 1 ? '' : 's'}, reschedule manually):
       </div>
       {failedStops.map((item) => {
         const stop = stopById.get(String(item.id));
@@ -311,18 +305,18 @@ function CommitResultBox({ result, preview }) {
       </div>
       <FailedStopsBox failedStops={failedStops} stopById={stopById} />
       {warnings.length > 0 && (
-        <div className="p-3 rounded bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-1">
-          <div className="font-semibold">Schedule Warnings ({warnings.length} — review moved stops):</div>
+        <div className="text-14 text-alert-fg space-y-1">
+          <div className="font-semibold">Schedule Warnings ({warnings.length}, review moved stops):</div>
           {warnings.map((msg, idx) => (
             <div key={`${idx}-${msg}`}>{msg}</div>
           ))}
         </div>
       )}
       {attention.length > 0 && (
-        <div className="p-3 rounded bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-1">
-          <div className="font-semibold">Needs Office Review ({attention.length} stop{attention.length === 1 ? '' : 's'} — follow up manually):</div>
+        <div className="text-14 text-alert-fg space-y-1">
+          <div className="font-semibold">Needs Office Review ({attention.length} stop{attention.length === 1 ? '' : 's'}, follow up manually):</div>
           {attention.map((item) => (
-            <div key={item.id}>{item.needsAttention?.message || 'Stop needs manual office review — check Dispatch.'}</div>
+            <div key={item.id}>{item.needsAttention?.message || 'Stop needs manual office review. Check Dispatch.'}</div>
           ))}
         </div>
       )}
@@ -373,24 +367,14 @@ function PreviewBody({ preview, todayDate = '', tomorrowDate = '', notifyCustome
           <strong>{outsideCount}</strong> stop(s) outside selected block.
         </div>
       )}
-      <div className="flex flex-wrap gap-4 pt-2 border-t border-zinc-200 text-xs">
-        <label className="flex min-h-11 items-center gap-1.5">
-          <input
-            type="checkbox"
-            disabled={submitting}
-            checked={notifyCustomer}
-            onChange={(e) => {
-              const checked = e.target.checked;
-              setNotifyCustomer(checked);
-              if (!checked) setPickLinkIds({});
-            }}
-          />
-          Send rain-out texts (held until 7:30 AM ET if early)
-        </label>
-        <label className="flex min-h-11 items-center gap-1.5">
-          <input type="checkbox" disabled={submitting} checked={pauseOutdoorSelfBook} onChange={(e) => setPauseOutdoorSelfBook(e.target.checked)} />
-          Pause online outdoor self-booking for these hours (indoor stays open)
-        </label>
+      <div className="pt-2 border-t border-zinc-200">
+        <SwitchRow
+          label="Send rain-out texts (held until 7:30 AM ET if early)"
+          checked={notifyCustomer}
+          disabled={submitting}
+          onChange={(on) => { setNotifyCustomer(on); if (!on) setPickLinkIds({}); }}
+        />
+        <SwitchRow label="Pause online outdoor self-booking for these hours (indoor stays open)" checked={pauseOutdoorSelfBook} disabled={submitting} onChange={setPauseOutdoorSelfBook} />
       </div>
       <CommitResultBox result={result} preview={preview} />
     </div>
@@ -401,8 +385,8 @@ function summarizeCommitToast(data) {
   const moved = data.movedCount || 0;
   const pickPart = data.pickHandoffCount ? `, ${data.pickHandoffCount} Pick-Link` : '';
   const deferPart = data.deferredSmsCount ? ` (${data.deferredSmsCount} texts held until 7:30 AM ET)` : '';
-  const reviewPart = data.needsAttentionCount ? ` — ${data.needsAttentionCount} need office follow-up` : '';
-  const warnPart = data.warningCount ? ` — ${data.warningCount} schedule warning${data.warningCount === 1 ? '' : 's'}` : '';
+  const reviewPart = data.needsAttentionCount ? `. ${data.needsAttentionCount} need office follow-up` : '';
+  const warnPart = data.warningCount ? `. ${data.warningCount} schedule warning${data.warningCount === 1 ? '' : 's'}` : '';
   return `Rain-out moved ${moved} stop${moved === 1 ? '' : 's'}${pickPart}${deferPart}${reviewPart}${warnPart}`;
 }
 
@@ -510,7 +494,7 @@ export default function BatchRainOutSheet({ initialDate, todayDate, technicians 
       if (mountedRef.current && onDone) onDone(data);
     } catch {
       if (isCurrentRoute()) {
-        setError('Network error while moving stops. Retry safely — already-moved stops will not double-move.');
+        setError('Network error while moving stops. Retry safely. Already-moved stops will not double-move.');
       }
     } finally {
       if (mountedRef.current) setSubmitting(false);
@@ -521,14 +505,7 @@ export default function BatchRainOutSheet({ initialDate, todayDate, technicians 
     <Dialog open onClose={submitting ? undefined : onClose} size="lg">
       <DialogHeader className="flex items-start justify-between gap-3">
         <DialogTitle>Rain-Out Route Mover</DialogTitle>
-        <Button
-          density="comfortable"
-          disabled={submitting}
-          onClick={onClose}
-          variant="ghost"
-        >
-          Close
-        </Button>
+        <CloseButton disabled={submitting} onClick={onClose} />
       </DialogHeader>
       <DialogBody className="text-zinc-900">
         <p className="text-14 text-ink-secondary">Indoor stops stay put.</p>

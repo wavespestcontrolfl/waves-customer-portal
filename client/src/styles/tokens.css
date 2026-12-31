@@ -51,15 +51,14 @@
   font-weight: 500;
 }
 
-/* 44px effective touch target for the compact toggle primitives
-   (ui/Switch, ui/Checkbox, ui/Radio — 16px visual boxes). The visuals stay
-   identical everywhere; on coarse pointers only, a transparent ::before
+/* 44px effective touch target for the compact switch
+   (ui/Switch, 28 x 16). It looks the
+   same everywhere; on coarse pointers only, a transparent ::before
    overlay centered on the control extends the hit area to 44x44
    (pseudo-elements hit-test as part of their originating element, so taps
    on the overlay activate the control/label as normal). Requires
-   position: relative on the host — all three primitives already set it —
-   and ::before is free on all three (their check/thumb glyphs use ::after
-   or a child span). Desktop/fine pointers keep the compact hit box per the
+   position: relative on the host — the switch already sets it —
+   and ::before is free on it (its thumb is a child span). Desktop/fine pointers keep the compact hit box per the
    touch-target contract. */
 @media (pointer: coarse) {
   .u-touch-hit::before {
@@ -145,7 +144,9 @@
 
 /* Fade the side that still has buttons, so a cut-off one reads as "swipe", not
    as a broken screen (owner 2026-12-22). A row that fits has no scroll range,
-   so its fade stays off; a browser without scroll timelines shows no fade. */
+   so its fade stays off; a browser without scroll timelines shows no fade.
+   Every sliding row of tabs, buttons, boxes or chart cards in the admin app has it (owner 2026-12-30). A row with
+   none of these classes takes `u-edge-fade`. */
 @property --slider-fade-start { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --slider-fade-end { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @keyframes slider-fade {
@@ -155,11 +156,16 @@
 }
 @media (max-width: 767px) {
   @supports (animation-timeline: scroll(self inline)) {
-    .u-mobile-slider {
+    .u-mobile-slider, .money-stats-slide,
+    html.admin-app :is(.u-edge-fade, .u-scroll-strip, .ui-workspace-nav, .ui-tab-strip, .money-nav, .money-subnav,
+      .ui-command-actions:has(> :nth-child(3)), .admin-bell-actions, .phone-stop-actions, .phone-caller-techs, .phone-stock,
+      .c360-billing-actions, .c360-summary-actions, .tech-estimate-controls .tech-estimate-options, .tech-product-tabs [role="tablist"]) {
       -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--slider-fade-start), #000 calc(100% - var(--slider-fade-end)), transparent);
       mask-image: linear-gradient(to right, transparent, #000 var(--slider-fade-start), #000 calc(100% - var(--slider-fade-end)), transparent);
       animation: slider-fade linear both;
       animation-timeline: scroll(self inline);
     }
+    /* The mask would also cut off the keyboard focus ring. */
+    html.admin-app .u-edge-fade:focus-visible { -webkit-mask-image: none; mask-image: none; }
   }
 }

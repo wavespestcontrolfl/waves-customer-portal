@@ -41,6 +41,24 @@ const say = (text) => { globalThis.spoken = text; fireEvent.click(screen.getByRo
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe('EstimateTalkPanel', () => {
+  it('finding a customer: shows every match, exact leads before sound-alikes, and New customer above the list', () => {
+    const customers = Array.from({ length: 12 }, (_, n) => ({ id: `c-${n}`, firstName: 'Richard', lastName: `Sample${n}`, address: '1 Example Way', phone: '+19415550100' }));
+    const who = {
+      search: 'Richard', setSearch: vi.fn(), status: 'done', leadStatus: 'done', pickCustomer: vi.fn(), pickLead: vi.fn(),
+      customers: [...customers, { id: 'near', firstName: 'Ricardo', lastName: 'Alike', approximate: true }],
+      leads: [{ id: 'l-1', first_name: 'Richard', last_name: 'Lead' }], paging: { shown: 13, total: 40, more: 'idle', onMore: vi.fn() },
+    };
+    render(<Screen form={{ address: '', customerName: '' }} over={{ who }} />);
+    const names = screen.getAllByRole('button').map((button) => button.textContent);
+    expect(names.filter((name) => name.startsWith('Richard Sample'))).toHaveLength(12);
+    expect(names.findIndex((name) => name.startsWith('Richard Lead'))).toBeLessThan(names.findIndex((name) => name.startsWith('Ricardo')));
+    expect(names.indexOf('New customer')).toBeLessThan(names.findIndex((name) => name.startsWith('Richard')));
+    fireEvent.click(screen.getByRole('button', { name: 'Load' }));
+    expect(who.paging.onMore).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: /Richard Sample11.*\(941\) 555-0100/ }));
+    expect(who.pickCustomer).toHaveBeenCalledWith(customers[11]);
+  });
+
   it('prices what was said, with the discount, and saves before it sends', async () => {
     render(<Screen />);
     say('Pest control, add the senior discount.');
@@ -80,12 +98,14 @@ describe('EstimateTalkPanel', () => {
     open.mockRestore();
   });
 
-  it('lists every service as soon as it opens, and picking one adds it', async () => {
+  it('lists the services as soon as it opens, and a tap on one adds it, then takes it off', async () => {
     render(<Screen />);
-    expect(screen.getByText('Rodent exclusion')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Pest control' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Recurring pest control' }));
     expect(await screen.findByText('$100.00')).toBeInTheDocument();
-    expect(screen.queryByText('Rodent exclusion')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
+    fireEvent.focus(screen.getByLabelText('Search services'));
+    fireEvent.click(screen.getByRole('switch', { name: 'Recurring pest control', checked: true }));
+    expect(screen.getByText('Recurring pest control removed')).toBeInTheDocument();
   });
 
   it('puts each microphone inside its box, and does not repeat what was said', async () => {
@@ -108,16 +128,92 @@ describe('EstimateTalkPanel', () => {
   });
 
   it.each([
-    ['pest control', 'svcPest', {}, false],
-    ['lawn care', 'svcLawn', {}, false],
+    ['recurring pest control', 'svcPest', {}, false],
+    ['recurring lawn care', 'svcLawn', {}, false],
     ['tree and shrub care', 'svcTs', {}, false],
-    ['pest control', 'svcPest', { form: { commercialRiskType: 'office_low' }, over: { commercial: true } }, true],
+    ['recurring pest control', 'svcPest', { form: { commercialRiskType: 'office_low' }, over: { commercial: true } }, true],
   ])('an opened %s row asks how many a year only when the customer does not pick it (%s, %o)', async (words, key, props, asks) => {
     render(<Screen {...props} form={{ ...props.form, [key]: true }} />);
     const row = (await screen.findAllByRole('button', { expanded: false })).find((button) => button.textContent.toLowerCase().startsWith(words));
     fireEvent.click(row);
     expect(row).toHaveAttribute('aria-expanded', 'true');
     expect(screen.queryAllByText('How many a year?')).toHaveLength(asks ? 1 : 0);
+  });
+
+  it('shows the property above the services, and prices a changed size once it is entered', async () => {
+    render(<Screen form={{ svcPest: true, bedArea: '1500', hasPool: 'YES', hasPoolCage: 'YES', poolCageSize: 'MEDIUM', shrubDensity: 'MODERATE', nearWater: 'NO' }} />);
+    await screen.findByText('$100.00');
+    const row = (name) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
+    expect(row('Size')).toHaveTextContent('2,000 home, 9,000 lot sq ft');
+    expect(row('Yard')).toHaveTextContent('4,000 lawn, 1,500 beds sq ft');
+    expect(row('Pool')).toHaveTextContent('Yes, medium cage');
+    expect(row('Landscape')).toHaveTextContent('Moderate shrubs, no water');
+    fireEvent.click(row('Size'));
+    const home = screen.getByLabelText('Home sq ft');
+    fireEvent.change(home, { target: { value: '2,600' } });
+    expect(calls.generate).toHaveBeenCalledTimes(1);
+    fireEvent.blur(home);
+    await waitFor(() => expect(calls.generate).toHaveBeenCalledTimes(2));
+    expect(calls.generate.mock.calls[1][0].homeSqFt).toBe('2600');
+  });
+
+  it('shows the satellite pictures and how the home is built, and nothing for what the lookup did not find', async () => {
+    const { rerender } = render(<Screen over={{ satellite: { closeUrl: 'https://maps.example/a', superCloseUrl: 'https://maps.example/b' }, profile: { constructionMaterial: 'WOOD_FRAME', foundationType: 'SLAB' } }} />);
+    expect(screen.getAllByRole('img', { name: /^The home from above/ })).toHaveLength(2);
+    expect(screen.getByText('Wood frame, slab foundation')).toBeInTheDocument();
+    expect(screen.getByText('Higher termite risk')).toBeInTheDocument();
+    rerender(<Screen over={{ satellite: null, profile: { constructionMaterial: 'UNKNOWN', foundationType: 'UNKNOWN' } }} />);
+    expect(screen.queryByRole('img', { name: /^The home from above/ })).toBeNull();
+    expect(screen.queryByText('Built')).toBeNull();
+  });
+
+  it('puts the county photos first with when they were taken, and drops one that does not load', () => {
+    render(<Screen over={{ satellite: { closeUrl: 'https://maps.example/a', countyPhotos: [{ url: 'https://county.example/lot', flown: 'Dec 2025 to Jan 2026' }] } }} />);
+    const pictures = screen.getAllByRole('img', { name: /^The home from above/ });
+    expect(pictures.map((img) => img.getAttribute('src'))).toEqual(['https://county.example/lot', 'https://maps.example/a']);
+    expect(screen.getByText('Dec 2025 to Jan 2026')).toBeInTheDocument();
+    fireEvent.error(pictures[0]);
+    expect(screen.getAllByRole('img', { name: /^The home from above/ })).toHaveLength(1);
+    expect(screen.queryByText('Dec 2025 to Jan 2026')).toBeNull();
+  });
+
+  it.each([
+    ['little lawn read from the photos', { lawnSource: 'estimate' }, { estimatedTurfSf: 800 }, true],
+    ['a size someone typed', { lawnSource: '' }, { estimatedTurfSf: 800 }, false],
+    ['a normal lawn', { lawnSource: 'estimate' }, { estimatedTurfSf: 4000 }, false],
+    ['no county records to judge by', { lawnSource: 'estimate' }, { estimatedTurfSf: 800, countyTurfCeilingSf: null }, false],
+  ])('questions the lawn size: %s', (_name, over, profile, asks) => {
+    render(<Screen over={{ ...over, profile: { turfSource: 'vision', countyTurfCeilingSf: 7000, ...profile } }} />);
+    expect(screen.queryAllByText('Photos show little lawn. Check the yard')).toHaveLength(asks ? 1 : 0);
+  });
+
+  it('shows no property fact before the lookup, which starts on a tap', () => {
+    render(<Screen over={{ hasProfile: false, lookupStatus: { type: '' } }} />);
+    expect(screen.queryByText('Landscape')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Look up' }));
+    expect(calls.lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives a discount from its own section, and shows a visit count only when it is not the usual one', async () => {
+    render(<Screen form={{ svcPest: true }} />);
+    await screen.findByText('$100.00');
+    expect(screen.queryByText('4 a year')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Senior Discount/ }));
+    expect(await screen.findByText('5% off for the year')).toBeInTheDocument();
+  });
+
+  it('asks a technician why before it gives a discount, and gives none without a reason', async () => {
+    const ask = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce('Showed ID');
+    const applyDiscount = vi.fn();
+    render(<Screen form={{ svcPest: true }} over={{ everyDiscountNeedsReason: true, ask, applyDiscount }} />);
+    await screen.findByText('$100.00');
+    const give = () => { fireEvent.click(screen.getByRole('button', { name: 'Add' })); fireEvent.click(screen.getByRole('button', { name: /^Senior Discount/ })); };
+    give();
+    await waitFor(() => expect(ask).toHaveBeenCalledWith('Why give Senior Discount?', { input: 'Reason', confirmLabel: 'Add' }));
+    expect(applyDiscount).not.toHaveBeenCalled();
+    give();
+    await waitFor(() => expect(applyDiscount).toHaveBeenCalledWith('senior', 'Showed ID'));
   });
 
   it('asks about words it did not understand instead of dropping them', () => {
@@ -131,9 +227,9 @@ describe('EstimateTalkPanel', () => {
 
   it('removes a service and puts it back with Undo', async () => {
     render(<Screen form={{ svcPest: true }} />);
-    fireEvent.click(await screen.findByRole('button', { name: /^Pest control/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Recurring pest control/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
-    expect(screen.getByText('Pest control removed')).toBeInTheDocument();
+    expect(screen.getByText('Recurring pest control removed')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
     expect(await screen.findByText('$100.00')).toBeInTheDocument();
   });
@@ -223,9 +319,49 @@ describe('EstimateTalkPanel', () => {
     expect(calls.generate.mock.calls[0][0].lotSqFt).toBe('9000');
   });
 
+  it('takes 0 as the answer when a sanitation job has no debris', async () => {
+    render(<Screen form={{ svcRodentSanitation: true, sanitationArea: '400', sanitationDebris: '' }} />);
+    const box = await screen.findByRole('textbox', { name: /debris to haul away/ });
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.change(box, { target: { value: '0' } });
+    expect(calls.generate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls.generate).toHaveBeenCalled());
+    expect(calls.generate.mock.calls[0][0].sanitationDebris).toBe('0');
+  });
+
   it('needs no lot for a service priced from its own size', async () => {
     render(<Screen form={{ homeSqFt: '', lotSqFt: '', svcPreslab: true, preslabSqft: '2000' }} over={{ lookupStatus: { type: 'err' }, hasProfile: false, lawnSqFt: 0 }} />);
     await waitFor(() => expect(calls.generate).toHaveBeenCalled());
+  });
+
+  it('asks no size for a vehicle cockroach treatment, and still asks for a home', async () => {
+    const unknown = { lookupStatus: { type: 'err' }, hasProfile: false, lawnSqFt: 0 };
+    const { unmount } = render(<Screen form={{ homeSqFt: '', lotSqFt: '', svcRoach: true, roachPlace: 'VEHICLE' }} over={unknown} />);
+    await waitFor(() => expect(calls.generate).toHaveBeenCalledTimes(1));
+    unmount();
+    render(<Screen form={{ homeSqFt: '', lotSqFt: '', svcRoach: true, roachPlace: 'HOME' }} over={unknown} />);
+    expect(await screen.findByRole('textbox', { name: 'How many sq ft is the home?' })).toBeInTheDocument();
+    expect(calls.generate).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the lawn size with the plugging question, and says where it came from', async () => {
+    const plug = { svcPlugging: true };
+    const { rerender } = render(<Screen form={plug} over={{ lawnSqFt: 4321, lawnSource: 'on file' }} />);
+    expect(await screen.findByText('Lawn: 4,321 sq ft, on file')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'How many sq ft to plug?' })).toHaveValue('');
+    rerender(<Screen form={plug} over={{ lawnSqFt: 4321, lawnSource: 'estimate' }} />);
+    expect(screen.getByText('Lawn: 4,321 sq ft, estimate')).toBeInTheDocument();
+    rerender(<Screen form={plug} over={{ lawnSqFt: 0 }} />);
+    expect(screen.queryByText(/^Lawn:/)).toBeNull();
+  });
+
+  it('prices plugging alone with no lot, and says that the lookup failed', async () => {
+    render(<Screen form={{ homeSqFt: '', lotSqFt: '', svcPlugging: true, plugArea: '200' }} over={{ lookupStatus: { type: 'err' }, hasProfile: false, lawnSqFt: 0 }} />);
+    await waitFor(() => expect(calls.generate).toHaveBeenCalled());
+    expect(screen.getByRole('alert')).toHaveTextContent('Property lookup failed');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(calls.lookup).toHaveBeenCalledTimes(1);
   });
 
   it('drops a Send that an edit overtook, so a later save cannot open it', async () => {

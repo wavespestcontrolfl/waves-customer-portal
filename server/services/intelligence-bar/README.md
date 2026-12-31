@@ -62,6 +62,10 @@ value, else the result is `outcome_unknown` (`edit_not_verified`). The handlers 
 expected version, so the one remaining window is the milliseconds between the
 Confirm's re-read and the handler's own write.
 
+The owner login also opens the screens in `claude-open-reads.json` (owner "Yes." 2026-12-30): plain reads the scan
+passed, not reviewed by a person, with card, bank and Social Security numbers taken out (`money-number-redaction.js`).
+The office login never does. What follows is about the reviewed list.
+
 Reads have one exception (owner ruling 2026-10-12: "The Intelligence Bar may read
 what any admin screen reads, on the owner login, behind a gate"). `find_admin_reads`
 and `read_admin_data` (`admin-read-tools.js`, `GATE_IB_GENERAL_READ`, which needs `GATE_IB_PLATFORM`; owner login
@@ -214,7 +218,6 @@ anywhere in this list):
   `services/ai-assistant/assistant.js` (the live texting and portal-chat
   assistant), only when the escalate tool sets its optional
   `not_supported: true`. The keyword classifier plays no part.
-  (`managed-assistant.js` is not loaded at runtime and records nothing.)
 - `phone-agent` — `recordGap()` called from Sandy's human handoff
   (`voice-agent/relay-transfer.js`, right after a confirmed
   `transfer_to_office`) that Sandy marks `not_supported: true` (an optional
@@ -270,7 +273,7 @@ recorded.
 
 ## Retained context modules
 
-How to add a new context-specific tool module. One file per context, six lines of wiring in the route, optional UI hookup.
+How to add a new context-specific tool module. One file per context, five lines of wiring in the route, optional UI hookup.
 
 ## Step 1: Create the tool module
 
@@ -318,7 +321,7 @@ module.exports = { MY_TOOLS, executeMyTool };
 
 **Test your SQL.** Wrap uncertain tables or columns in try/catch — don't let one bad query crash the whole tool module.
 
-## Step 2: Wire into the route (6 changes in `server/routes/admin-intelligence-bar.js`)
+## Step 2: Wire into the route (5 changes in `server/routes/admin-intelligence-bar.js`)
 
 ```js
 // 1. Import (top of file, with other imports)
@@ -342,13 +345,6 @@ if (context === 'mycontext') {
 if (MY_TOOL_NAMES.has(toolName)) {
   return executeMyTool(toolName, input);
 }
-
-// 6. Quick actions (in GET /quick-actions handler)
-} else if (context === 'mycontext') {
-  res.json({ actions: [
-    { id: 'action1', label: 'Label', prompt: 'What to ask Claude', icon: '📊' },
-    // ...
-  ] });
 ```
 
 ## Step 3: Add to GlobalCommandPalette route mapping

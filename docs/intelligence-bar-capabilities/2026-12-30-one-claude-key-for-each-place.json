@@ -1,0 +1,74 @@
+[
+  {
+    "id": "0ede3d271a1c842ef3545349",
+    "module": "AccessCard.jsx",
+    "ui": {
+      "file": "client/src/components/admin/AccessCard.jsx",
+      "line": 107,
+      "handler": "addKey"
+    },
+    "operation": {
+      "method": "POST",
+      "endpoint": "/admin/claude-access/keys",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "SAPBX-ThcC19OLxoaOouPcbYkEQt2fCZv3Jj-bPRkvA",
+    "evidence": [
+      "client/src/components/admin/AccessCard.test.jsx",
+      "server/tests/claude-access-postgres.test.js"
+    ],
+    "exception": {
+      "review": "Settings > Account > Access, the owner's login only: source review plus AccessCard.test.jsx; the routes in claude-access-postgres.test.js and glasses-pass-db.test.js.",
+      "reason": "Makes or renews a key Claude uses and shows it once. A key must never pass through a model."
+    }
+  },
+  {
+    "id": "b66d4fc07d2f61b54559a876",
+    "module": "AccessCard.jsx",
+    "ui": {
+      "file": "client/src/components/admin/AccessCard.jsx",
+      "line": 110,
+      "handler": "renewKey"
+    },
+    "operation": {
+      "method": "POST",
+      "endpoint": "/admin/claude-access/keys/:param/renew",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "ju4Q0R9ZbOvErQ-n9VzoEbBSJlBxXzTv840je43yRbM",
+    "evidence": [
+      "client/src/components/admin/AccessCard.test.jsx",
+      "server/tests/claude-access-postgres.test.js"
+    ],
+    "exception": {
+      "review": "Settings > Account > Access, the owner's login only: source review plus AccessCard.test.jsx; the routes in claude-access-postgres.test.js and glasses-pass-db.test.js.",
+      "reason": "Makes or renews a key Claude uses and shows it once. A key must never pass through a model."
+    }
+  },
+  {
+    "id": "d0e031cc2c8b1f8d726fc385",
+    "module": "AccessCard.jsx",
+    "ui": {
+      "file": "client/src/components/admin/AccessCard.jsx",
+      "line": 114,
+      "handler": "deleteKey"
+    },
+    "operation": {
+      "method": "DELETE",
+      "endpoint": "/admin/claude-access/keys/:param",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "e_Ftxzc6uNDf4VYdNME5pJAxV5-TwhMdkoEGnF0InSQ",
+    "evidence": [
+      "client/src/components/admin/AccessCard.test.jsx",
+      "server/tests/claude-access-postgres.test.js"
+    ],
+    "exception": {
+      "review": "Settings > Account > Access, the owner's login only: source review plus AccessCard.test.jsx; the routes in claude-access-postgres.test.js and glasses-pass-db.test.js.",
+      "reason": "Ends one of the keys Claude uses. A login's own access is not an Intelligence Bar action."
+    }
+  }
+]

@@ -26,7 +26,7 @@ function findCheckboxByLabel(container, re) {
   const label = Array.from(container.querySelectorAll("label")).find((el) =>
     re.test(el.textContent || ""),
   );
-  return label ? label.querySelector('input[type="checkbox"]') : null;
+  return label ? label.querySelector('[role="switch"]') : null;
 }
 
 async function openExclusion(waveguardRow) {
@@ -102,15 +102,15 @@ describe("Roof style choice", () => {
     const { container } = await openExclusion({ data: {}, exclusionRoofStyle: true });
     await waitFor(() => expect(container.querySelector("#estimate-exclRoofStyle")).toBeTruthy());
     const label = () => container.querySelector('label[for="estimate-exclAdvancedWireMesh"]').textContent;
-    expect(label()).toBe("Roof/High — $150/pt");
+    expect(label()).toBe("Roof/High: $150/pt");
     const select = container.querySelector("#estimate-exclRoofStyle");
     for (const value of ["flat_tile", "barrel_tile"]) {
       fireEvent.change(select, { target: { value } });
-      expect(label()).toBe("Roof/High — tile rate applies");
+      expect(label()).toBe("Roof/High: tile rate applies");
     }
     for (const value of ["shingle", "metal", "other", ""]) {
       fireEvent.change(select, { target: { value } });
-      expect(label()).toBe("Roof/High — $150/pt");
+      expect(label()).toBe("Roof/High: $150/pt");
     }
   });
 
@@ -119,11 +119,11 @@ describe("Roof style choice", () => {
     await waitFor(() => expect(container.querySelector("#estimate-exclRoofStyle")).toBeTruthy());
     const label = () => container.querySelector('label[for="estimate-exclAdvancedWireMesh"]').textContent;
     fireEvent.change(container.querySelector("#estimate-stories"), { target: { value: "2" } });
-    expect(label()).toBe("Roof/High — $150/pt, +30% two-story");
+    expect(label()).toBe("Roof/High: $150/pt, +30% two-story");
     fireEvent.change(container.querySelector("#estimate-exclRoofStyle"), { target: { value: "flat_tile" } });
-    expect(label()).toBe("Roof/High — tile rate applies, +30% two-story");
+    expect(label()).toBe("Roof/High: tile rate applies, +30% two-story");
     fireEvent.change(container.querySelector("#estimate-stories"), { target: { value: "1" } });
-    expect(label()).toBe("Roof/High — tile rate applies");
+    expect(label()).toBe("Roof/High: tile rate applies");
   });
 
   it("changing the service address clears the roof style", async () => {

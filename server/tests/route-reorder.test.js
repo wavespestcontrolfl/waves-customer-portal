@@ -39,7 +39,7 @@ const RouteOptimizer = require('../services/route-optimizer');
 const routeTiers = require('../services/auto-dispatch/route-tiers');
 const { refreshScheduleQualityAlerts } = require('../services/scheduling/quality-alerts');
 const {
-  runRouteReorder, runRouteRepairAfterChange, runRouteReorderIfEnabled, recordSkippedTick,
+  runRouteReorder, runRouteRepairAfterChange,
   runScheduleQualityAlertsOnly, writeTechDayOrder, classifyWriteError,
 } = require('../services/route-reorder');
 
@@ -584,6 +584,17 @@ test('feasibility guard: a same-customer same-slot pair merges into one stop (ph
   expect(violatesWindowFeasibility(RO, [a, bOtherCustomer, c], [a, bOtherCustomer, c])).toBe(true);
 });
 
+test('feasibility guard: a co-visit pair reached after either row\'s told window ends is late in both orders', () => {
+  const { violatesWindowFeasibility } = require('../services/route-reorder')._internals;
+  const RO = require('../services/route-optimizer');
+  const booked = stop('booked', { customer_id: 'cust_b', window_start: '13:00', window_end: '14:00', lat: 1, lng: 1 });
+  const toldNoon = { ...booked, id: 'told', arrivalRange: { startMin: 780, endMin: 840 } }; // told noon to 2 PM
+  for (const rows of [[booked, toldNoon], [toldNoon, booked]]) {
+    expect(violatesWindowFeasibility(RO, rows, rows, null, 14 * 60 + 30)).toBe(true);
+    expect(violatesWindowFeasibility(RO, rows, rows, null, 13 * 60)).toBe(false);
+  }
+});
+
 test('the day load selects customer_id — required for the co-visit collapse (phantom-hour fix)', async () => {
   stopsByDate['2026-08-18'] = backtrackDay();
   await runRouteReorder({ now: NOW });
@@ -744,20 +755,6 @@ test('a cron run from a PREVIOUS day is not paired (date guard)', async () => {
   expect(ledger.auto_dispatch.run).toBeNull();
 });
 
-test('recordSkippedTick ledgers a lease-held tick as skipped, never successful', async () => {
-  const id = await recordSkippedTick('lease_held', NOW);
-  expect(id).toBe('ledger-1');
-  expect(ledgerInserts).toHaveLength(1);
-  expect(ledgerInserts[0]).toMatchObject({
-    run_type: 'route_tiers_nightly',
-    status: 'skipped',
-    start_date: '2026-08-14',
-    end_date: '2026-08-19',
-    applied_count: 0,
-  });
-  expect(JSON.parse(ledgerInserts[0].result)).toMatchObject({ skip_reason: 'lease_held' });
-});
-
 test('a tech-day containing a coordless stop is skipped whole (no guessed placement)', async () => {
   stopsByDate['2026-08-18'] = [...backtrackDay(), stop('D', { lat: null, lng: null, route_order: 4 })];
   const res = await runRouteReorder({ now: NOW });
@@ -872,19 +869,6 @@ test('a failed ledger insert degrades the run status (audit record is part of th
   expect(res.applied).toBe(1); // the reorder itself committed
   expect(res.ledgerId).toBeNull();
   expect(res.status).toBe('completed_with_errors'); // but the run is not green
-});
-
-test('GATE_ROUTE_REORDER off ⇒ hard no-op (no queries, no ledger)', async () => {
-  const orig = process.env.GATE_ROUTE_REORDER;
-  delete process.env.GATE_ROUTE_REORDER;
-  try {
-    const res = await runRouteReorderIfEnabled();
-    expect(res).toEqual({ status: 'gate_off' });
-    expect(dayStopsQuery).not.toHaveBeenCalled();
-    expect(ledgerInserts).toHaveLength(0);
-  } finally {
-    if (orig !== undefined) process.env.GATE_ROUTE_REORDER = orig;
-  }
 });
 
 // With GATE_ROUTE_REORDER off, runRouteReorder (and the nightly alert

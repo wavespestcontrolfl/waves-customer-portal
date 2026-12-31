@@ -1,11 +1,11 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Utensils } from "lucide-react";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
-  ActionFeedback, Badge, Button, Card, CardBody, Table, THead, TBody, TR, TH, TD, UiSurface, cn,
+  ActionFeedback, Badge, Card, CardBody, Table, THead, TBody, TR, TH, TD, UiSurface, cn,
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
 import { etDateString, formatETDate, formatETDateOnly } from "../../lib/timezone";
+import { requestReason } from "../../lib/requestReason";
 
 // Restaurants (admin only, read only). New restaurants, new owners and inspections that found pests, from the state's
 // public restaurant files, so the owner can choose who to pitch. Nothing here is sent to anyone and no AI is used.
@@ -22,7 +22,7 @@ async function readRestaurants(days) {
   const res = await adminFetch(`/admin/prospects/restaurants?days=${days}`);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || `HTTP ${res.status}`);
+    throw new Error(requestReason(body.error, res.status));
   }
   return res.json().catch(() => { throw new Error("The answer could not be read."); });
 }
@@ -46,7 +46,7 @@ const readDay = (value) => formatETDate(value, { month: "short", day: "numeric",
 // are read.
 export function summaryText(data) {
   const { counts, from, through, readAt } = data;
-  return `The weekly reads through ${readDay(readAt)} have collected ${plural(counts.new_restaurant, "new restaurant")} and ${plural(counts.new_owner, "new owner")} dated ${shortDay(from)} to ${shortDay(through)}.`;
+  return `${plural(counts.new_restaurant, "new restaurant")} and ${plural(counts.new_owner, "new owner")} found from ${shortDay(from)} to ${shortDay(through)}. Last checked ${readDay(readAt)}.`;
 }
 
 // The area note's last sentence. Until any inspection report has been read (reportsRead), the list can show no pest
@@ -106,9 +106,9 @@ function RestaurantTable({ rows }) {
         <Table aria-label="Restaurants" layout="records" className="min-[1101px]:min-w-[760px]">
           <THead>
             <TR>
-              <TH>Date</TH>
               <TH>Restaurant</TH>
               <TH>Why</TH>
+              <TH>Date</TH>
               <TH>Address</TH>
               <TH>Phone</TH>
               <TH align="right">Seats</TH>
@@ -117,8 +117,7 @@ function RestaurantTable({ rows }) {
           <TBody>
             {rows.map((row) => (
               <TR key={row.id}>
-                <TD data-label="Date" nums className="whitespace-nowrap align-top">{dayText(row.eventDate)}</TD>
-                <TD data-label="Restaurant" className="align-top">
+                <TD className="align-top">
                   <span className="text-ui-body font-medium text-zinc-900">{row.name || "No name"}</span>
                   {row.isNew && <span className="ml-2 inline-flex align-middle"><Badge tone="neutral">New</Badge></span>}
                 </TD>
@@ -130,9 +129,10 @@ function RestaurantTable({ rows }) {
                     </ul>
                   )}
                 </TD>
+                <TD data-label="Date" nums className="whitespace-nowrap align-top">{dayText(row.eventDate)}</TD>
                 <TD data-label="Address" className="align-top">{[row.address, row.city, row.zip].filter(Boolean).join(", ") || "Not listed"}</TD>
                 <TD data-label="Phone" nums className="whitespace-nowrap align-top">{phoneText(row.phone)}</TD>
-                <TD data-label="Seats" nums align="right" className={COUNT_CELL}>{row.seats == null ? "Not listed" : countText(row.seats)}</TD>
+                <TD data-label="Seats" nums align="right" className={`max-md:!hidden ${COUNT_CELL}`}>{row.seats == null ? "Not listed" : countText(row.seats)}</TD>
               </TR>
             ))}
           </TBody>
@@ -142,23 +142,13 @@ function RestaurantTable({ rows }) {
   );
 }
 
-export default function RestaurantProspectsPage({ embedded = false }) {
-  const [days, setDays] = useState(PERIODS[0].days);
+export default function RestaurantProspectsPage({ view }) {
+  const days = Number(view);
   const period = PERIODS.find((entry) => entry.days === days);
   const { loading, error, data, load } = useRestaurants(days);
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
-      {!embedded && <AdminCommandHeader variant="workspace" title="Restaurants" icon={Utensils} />}
-
-      <div className="mb-3 flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="Period">
-        {PERIODS.map((entry) => (
-          <Button key={entry.days} size="sm" aria-pressed={days === entry.days} onClick={() => setDays(entry.days)}>
-            {entry.label}
-          </Button>
-        ))}
-      </div>
-
       {loading && <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">Loading restaurants…</div>}
       {error && <ActionFeedback error onRetry={load} className="mb-3">{error}</ActionFeedback>}
       {/* The line says what the job's state lets the page claim (statusText). The empty message shows only when the

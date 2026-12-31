@@ -122,6 +122,14 @@ describe('the shared snapshot', () => {
     await at(4, async () => { throw new Error('down'); });
     expect(build).toHaveBeenCalledTimes(3);
   });
+  test('a job that can wait gets the first snapshot, and an error when there is none, never an empty one', async () => {
+    jest.resetModules();
+    const { stockOutlookOnceRead } = require('../services/procurement/stock-outlook');
+    const readMark = async () => 'same';
+    await expect(stockOutlookOnceRead({ build: async () => { throw new Error('down'); }, readMark })).rejects.toThrow('could not be read');
+    const first = new Map();
+    expect(await stockOutlookOnceRead({ build: async () => first, readMark })).toBe(first);
+  });
   test('a first build that failed is tried again at the next read', async () => {
     const outlook = new Map();
     const build = jest.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValueOnce(outlook);

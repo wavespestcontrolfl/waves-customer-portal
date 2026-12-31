@@ -143,7 +143,6 @@
     "server/services/sms-prompt-autopromote.js": 1,
     "server/services/sms-prompt-patch.js": 1,
     "server/services/sms-template-renderer.js": 1,
-    "server/services/social-content-studio.js": 3,
     "server/services/staff-google-signin.js": 1,
     "server/services/staff-mfa.js": 2,
     "server/services/staff-sender-phones.js": 1,

@@ -1,0 +1,3 @@
+[
+  {"id":"6d7bc6d020868bb1c7a770e4","module":"shared admin","ui":{"file":"client/src/lib/adminAuth.js","line":405,"handler":"finishPendingSignOut"},"operation":{"method":"POST","endpoint":"/admin/auth/logout","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"mjHU8Y2ZgJq7FWO8RKISrGlx1AJRL_jB-FZnEmXU2Zk","exception":{"review":"client/src/lib/adminAuth.refresh.test.js; client/src/pages/AdminLoginPage.test.jsx; server/tests/staff-session-revocation-refresh.test.js","reason":"The sign-in page finishes a sign-out that never reached the server. Nobody is signed in, so there is no assistant to ask."}}
+]

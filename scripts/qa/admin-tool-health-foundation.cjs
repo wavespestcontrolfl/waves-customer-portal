@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { previewServer, launchBrowser, waitForFonts, evidence } = require('./browser');
+const { PHONE_TAB_PRELOADS, previewServer, launchBrowser, waitForFonts, evidence } = require('./browser');
 
 const root = path.resolve(__dirname, '../..');
 const output = path.join(root, '.tmp/admin-tool-health-foundation');
@@ -41,7 +41,7 @@ const runtime = {
       errorMessage: 'Synthetic short failure.' },
   ],
   alerts: [
-    { severity: 'critical', title: 'Circuit breaker open', detail: 'Primary calls require attention.' },
+    { severity: 'critical', title: 'A tool is shut off', detail: 'Shut off now: create_followup.' },
     { severity: 'warning', title: 'Latency elevated', detail: 'Fast calls remain available.' },
   ],
 };
@@ -105,6 +105,8 @@ async function main() {
       else if (api === '/admin/notifications/unread-count') body = { count: 0 };
       else if (api === '/admin/communications/unread-count') body = { conversations: 0, messages: 0 };
       else if (api === '/admin/usage/track') body = { ok: true };
+      else if (api === '/tech/dictation/availability') body = { available: false };
+      else if (PHONE_TAB_PRELOADS[api]) body = PHONE_TAB_PRELOADS[api]; // the phone's bottom tabs warm their pages
       else {
         status = 404;
         body = { error: 'Unmatched synthetic fixture' };
@@ -164,9 +166,8 @@ async function main() {
     await scenario('desktop runtime, request parity and expandable details', async () => {
       await desktop.goto(`${server.baseUrl}/admin/tool-health`);
       await desktop.getByRole('heading', { name: 'Tool health', level: 1 }).waitFor();
-      await desktop.getByText('Circuit breaker open', { exact: true }).waitFor();
+      await desktop.getByText('A tool is shut off', { exact: true }).waitFor();
       assert.ok(report.requests.some((request) => request.path === '/admin/tool-health' && request.search === '?hours=24'));
-      assert.equal(await desktop.getByRole('link', { name: 'Settings → Integrations' }).count(), 1);
       await assertFoundation(desktop);
       await shot(desktop, 'tool-health-desktop-1440');
       const failingContext = desktop.locator('[aria-controls="tool-context-0"]');
@@ -183,7 +184,7 @@ async function main() {
       assert.equal(await errorRow.getAttribute('aria-expanded'), 'true');
       await Promise.all([
         desktop.waitForResponse((response) => response.url().endsWith('/api/admin/tool-health?hours=1')),
-        desktop.getByRole('button', { name: '1h' }).click(),
+        desktop.getByRole('button', { name: '1 hour', exact: true }).click(),
       ]);
     });
 
@@ -194,14 +195,18 @@ async function main() {
       await desktop.getByRole('button', { name: 'Retry', exact: true }).waitFor();
       failHealth = false;
       await desktop.getByRole('button', { name: 'Retry', exact: true }).click();
-      await desktop.getByText('Circuit breaker open', { exact: true }).waitFor();
+      await desktop.getByText('A tool is shut off', { exact: true }).waitFor();
     });
 
     const mobile = await openPage('admin', 390);
     await scenario('mobile layout preserves the full runtime without overflow', async () => {
       await mobile.goto(`${server.baseUrl}/admin/tool-health`);
-      await mobile.getByText('Circuit breaker open', { exact: true }).waitFor();
+      await mobile.getByText('A tool is shut off', { exact: true }).waitFor();
       await assertFoundation(mobile);
+      // A figure with nothing to say is left out: no dash, and an idle agent is its name and status alone.
+      const surfaceText = await mobile.locator('[data-ui-density="comfortable"]').first().innerText();
+      assert.equal(surfaceText.includes('—'), false, 'no dash stands in for a missing figure');
+      assert.match(surfaceText, /Background agent\s+Idle\s+Tools by context/);
       assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       await shot(mobile, 'tool-health-mobile-390');
     });

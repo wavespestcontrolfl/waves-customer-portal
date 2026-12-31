@@ -612,6 +612,8 @@ async function sendCustomerMessage(input) {
 const REPORT_HOLD_SMS_HANDOFFS = [
   { purpose: 'support_resolution', entryPoint: 'project_report_hold_release', messageType: 'project_report', heldMark: false },
   { purpose: 'payment_link', entryPoint: 'admin_project_report_with_invoice', messageType: 'invoice', heldMark: true },
+  // "Email and text payer": the visit, the customer and the payer are held while the payer's number is re-read.
+  { purpose: 'payer_visit_notice', entryPoint: 'payer_visit_notice', messageType: 'payer_visit_notice', heldMark: false },
 ];
 function reportHoldSmsHandoffAllowed(input) {
   return input.audience === 'customer' && REPORT_HOLD_SMS_HANDOFFS.some((row) => row.purpose === input.purpose
@@ -997,7 +999,8 @@ async function sendCustomerMessageCore(input) {
   }
 
   // 4. Load contact state once (consent + suppression share the lookup)
-  let contactState = await loadContactState(sendInput);
+  // changeNoticeAfterContact is read once per send; every later send-window check of this attempt uses this answer.
+  let contactState = { ...await loadContactState(sendInput), changeNoticeAfterContact: await require('./recent-engagement').changeNoticeAfterContact(sendInput) };
   const suppressionInput = !sendInput.to && sendInput.metadata?.billingDeliveryLeg
     && String(contactState.customer?.id) === String(sendInput.customerId)
     ? { ...sendInput, to: contactState.customer.phone || null }
@@ -1553,7 +1556,7 @@ async function sendCustomerMessageCore(input) {
       // Acquiring the handoff's locks can straddle the send-window cutoff:
       // re-judge the window on the fresh state immediately before the
       // provider request so a wait across it returns the ordinary hold.
-      const windowVerdict = checkSendWindow(sendInput, policy, currentState);
+      const windowVerdict = checkSendWindow(sendInput, policy, { ...currentState, changeNoticeAfterContact: contactState.changeNoticeAfterContact });
       if (!windowVerdict || windowVerdict.ok !== true) return windowVerdict;
       // Awaited: the caller's durable pre-provider transition must commit
       // before the SDK request.

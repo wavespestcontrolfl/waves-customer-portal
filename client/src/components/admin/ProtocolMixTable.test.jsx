@@ -3,7 +3,8 @@ import React from "react";
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import ProtocolMixTable from "./ProtocolMixTable";
-import { formatGenericTag, splitProtocolStepProduct } from "../../lib/approved-product-generics";
+import { genericFirst } from "@generic-first";
+import { splitProtocolStepProduct } from "../../lib/approved-product-generics";
 
 describe("ProtocolMixTable approved generic display", () => {
   it("renders approved generic name beside the brand name without altering product label", () => {
@@ -40,8 +41,8 @@ describe("ProtocolMixTable approved generic display", () => {
       />,
     );
 
-    expect(screen.getByText("Taurus SC")).toBeTruthy();
-    expect(screen.getByText(/\(or Navigator SC\)/)).toBeTruthy();
+    expect(screen.getByText("Navigator SC")).toBeTruthy();
+    expect(screen.getByText(/\(or Taurus SC\)/)).toBeTruthy();
     expect(screen.getByText("Atticus Antapex WSG")).toBeTruthy();
     expect(screen.getByText(/\(formerly Alpine WSG\)/)).toBeTruthy();
     expect(screen.queryByText(/or formerly/i)).toBeNull();
@@ -67,24 +68,32 @@ describe("ProtocolMixTable approved generic display", () => {
   });
 
   it("splits lawn protocol steps cleanly for generic display", () => {
-    expect(formatGenericTag("Navigator SC")).toBe(" (or Navigator SC)");
-    expect(formatGenericTag("formerly Alpine WSG")).toBe(" (formerly Alpine WSG)");
+    expect(genericFirst("Taurus SC", "Navigator SC")).toEqual({ name: "Navigator SC", tag: " (or Taurus SC)", swapped: true });
+    expect(genericFirst("Atticus Antapex WSG", "formerly Alpine WSG")).toEqual({ name: "Atticus Antapex WSG", tag: " (formerly Alpine WSG)", swapped: false });
+    expect(genericFirst("Velista", null)).toEqual({ name: "Velista", tag: "", swapped: false });
+    // Azoxy 2SC Select's label allows less per gallon than our mix (owner 2026-12-30), so Artavia stands alone.
+    expect(splitProtocolStepProduct("Artavia 2 SC (Azoxy) — active large patch, mapped areas")).toBeNull();
+    // Same strength, rates and sites on both labels (EPA 91234-365, 100-1489): Asenra first, special order or not.
     expect(splitProtocolStepProduct("Acelepryn Insecticide — caterpillars, recheck in 7 days")).toEqual({
-      product: "Acelepryn Insecticide",
-      genericTag: " (or Atticus Asenra SC)",
+      name: "Atticus Asenra SC",
+      swapped: true,
+      tag: " (or Acelepryn Insecticide)",
       rest: " — caterpillars, recheck in 7 days",
     });
     expect(splitProtocolStepProduct("Walk the lawn and scout for insects")).toBeNull();
+    // Headway stays first: the line prints Headway's rate, and Strobe Pro's is not the same.
     // Apr/Oct Headway backpack Take-All steps render approved generic "(or Quali-Pro Strobe Pro SC)" (EPA 53883-418)
     // and never "(or AzProp Select)" (EPA 89442-41 handheld cap).
     expect(splitProtocolStepProduct("Headway Fungicide — mapped take-all areas, second spring application, 3 fl oz per 1,000 sq ft in 5 gal of water, 30 days after the first application (UF FAWN / GreenCast 2-inch soil temp 80 to 86 F)")).toEqual({
-      product: "Headway Fungicide",
-      genericTag: " (or Quali-Pro Strobe Pro SC)",
+      name: "Headway Fungicide",
+      swapped: false,
+      tag: " (or Quali-Pro Strobe Pro SC)",
       rest: " — mapped take-all areas, second spring application, 3 fl oz per 1,000 sq ft in 5 gal of water, 30 days after the first application (UF FAWN / GreenCast 2-inch soil temp 80 to 86 F)",
     });
     expect(splitProtocolStepProduct("Headway Fungicide — mapped take-all areas, second fall application, 3 fl oz per 1,000 sq ft in 5 gal of water, 30 days after the first application (UF FAWN / GreenCast 2-inch soil temp 80 to 86 F)")).toEqual({
-      product: "Headway Fungicide",
-      genericTag: " (or Quali-Pro Strobe Pro SC)",
+      name: "Headway Fungicide",
+      swapped: false,
+      tag: " (or Quali-Pro Strobe Pro SC)",
       rest: " — mapped take-all areas, second fall application, 3 fl oz per 1,000 sq ft in 5 gal of water, 30 days after the first application (UF FAWN / GreenCast 2-inch soil temp 80 to 86 F)",
     });
   });

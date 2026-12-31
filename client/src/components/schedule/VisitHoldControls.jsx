@@ -1,7 +1,10 @@
+// admin-ui-standard: v1
 // "Customer will call - put on hold" (GATE_VISIT_HOLD, owner 2026-11-27). Shown on the visit sheet in both apps (the
 // office's Dispatch and the technician's Today). A held visit leaves the route and gets no reminders until the office
 // releases it. Hidden while the server's day feed says visitHold is off. Sends nothing to a customer.
 import { useEffect, useState } from 'react';
+import { Badge, Button, Textarea } from '../ui';
+import { requestReason } from '../../lib/requestReason';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const HOLDABLE = ['pending', 'confirmed'];
@@ -17,58 +20,34 @@ async function holdFetch(path, body) {
     body: JSON.stringify(body || {}),
   });
   const json = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(json?.error || `HTTP ${r.status}`);
+  if (!r.ok) throw new Error(requestReason(json?.error, r.status, 'POST'));
   return json;
 }
 
 export function OnHoldChip({ service }) {
   if (!service?.heldAt) return null;
-  return (
-    <span
-      data-testid="on-hold-chip"
-      className="inline-flex items-center rounded-full border border-hairline border-solid border-zinc-300 bg-zinc-100 px-3 py-1 text-zinc-900 font-medium"
-      style={{ fontSize: 14 }}
-    >
-      On hold
-    </span>
-  );
+  return <Badge data-testid="on-hold-chip" density="comfortable" tone="strong">On hold</Badge>;
 }
 
 function HoldConfirmPanel({ service, note, busy, error, onNoteChange, onConfirm, onCancel }) {
   return (
-    <div className="rounded-md border-hairline border-zinc-200 bg-zinc-50 px-4 py-4" data-testid="hold-confirm">
-      <div className="text-14 font-medium text-zinc-900">
+    <div data-testid="hold-confirm">
+      <div className="text-16 font-medium text-ink-primary">
         Put {service.customerName || 'this visit'} on hold? The visit leaves the route and no reminder texts go out until the office releases it.
       </div>
-      <label className="block mt-3 text-14 text-zinc-900" htmlFor={`hold-note-${service.id}`}>Note (optional)</label>
-      <textarea
+      <label className="mt-3 block text-14 text-ink-secondary" htmlFor={`hold-note-${service.id}`}>Note</label>
+      <Textarea
         id={`hold-note-${service.id}`}
+        density="comfortable"
         value={note}
         maxLength={NOTE_MAX}
         onChange={(e) => onNoteChange(e.target.value)}
         rows={2}
-        className="mt-1 w-full rounded-md border border-solid border-zinc-200 bg-white px-3 py-2 text-zinc-900"
-        style={{ fontSize: 16 }}
+        className="mt-1"
       />
       <div className="mt-4 flex flex-col gap-2">
-        <button
-          type="button"
-          onClick={onConfirm}
-          disabled={busy}
-          className="w-full rounded-full border-0 bg-zinc-900 text-white font-medium u-focus-ring disabled:opacity-50"
-          style={{ padding: '14px 20px', fontSize: 16 }}
-        >
-          {busy ? 'Saving…' : 'Confirm hold'}
-        </button>
-        <button
-          type="button"
-          onClick={onCancel}
-          disabled={busy}
-          className="w-full rounded-full bg-white border border-hairline border-solid border-zinc-200 text-zinc-900 font-medium u-focus-ring disabled:opacity-50"
-          style={{ padding: '14px 20px', fontSize: 16 }}
-        >
-          Keep on route
-        </button>
+        <Button density="comfortable" className="w-full" disabled={busy} onClick={onConfirm}>{busy ? 'Saving…' : 'Confirm hold'}</Button>
+        <Button density="comfortable" variant="ghost" className="w-full" disabled={busy} onClick={onCancel}>Keep on route</Button>
       </div>
       {error && <div role="alert" className="mt-2 text-14 text-alert-fg">{error}</div>}
     </div>
@@ -83,15 +62,7 @@ function useHoldActiveSync(active, onActiveChange) {
 function ReleaseHoldPanel({ busy, error, onRelease }) {
   return (
     <div className="flex flex-col gap-2">
-      <button
-        type="button"
-        onClick={onRelease}
-        disabled={busy}
-        className="w-full rounded-full bg-white border border-hairline border-solid border-zinc-200 text-zinc-900 font-medium u-focus-ring disabled:opacity-50"
-        style={{ padding: '14px 20px', fontSize: 16 }}
-      >
-        {busy ? 'Releasing…' : 'Release hold'}
-      </button>
+      <Button density="comfortable" className="w-full" disabled={busy} onClick={onRelease}>{busy ? 'Releasing…' : 'Release hold'}</Button>
       {error && <div role="alert" className="text-14 text-alert-fg">{error}</div>}
     </div>
   );
@@ -126,16 +97,7 @@ export default function VisitHoldControls({ service, enabled = false, adminActio
   }
   if (!holdable) return null;
   if (!confirming) {
-    return (
-      <button
-        type="button"
-        onClick={() => setConfirming(true)}
-        className="w-full rounded-full bg-white border border-hairline border-solid border-zinc-200 text-zinc-900 font-medium u-focus-ring"
-        style={{ padding: '14px 20px', fontSize: 16 }}
-      >
-        Customer will call - put on hold
-      </button>
-    );
+    return <Button density="comfortable" className="w-full" onClick={() => setConfirming(true)}>Customer will call - put on hold</Button>;
   }
   return (
     <HoldConfirmPanel

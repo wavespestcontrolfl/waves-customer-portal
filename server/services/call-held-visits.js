@@ -63,6 +63,8 @@
  *   - for a confirmed row, the booking-miss bell's own verdict says the visit is on another day or time, is done,
  *     or the agreed day is long past (classifyOpenBookingMiss), so the list and the bell agree;
  *   - the office closed the call's triage cards;
+ *   - the call's customer has left since the call (loadCustomerLeft, owner 2026-12-28): a cancelled plan takes its visits
+ *     off the calendar, which used to bring the call's old promise back;
  *   - the office pressed Dismiss on the row (owner 2026-11-01): dismissHeldVisit stamps
  *     call_log.metadata.held_visit_dismissed, and the call never shows again on any day.
  *   - for a day_only or needs_time row only (owner 2026-12-23): the call's linked customer has the quote to book from,
@@ -80,6 +82,7 @@
  */
 
 const db = require('../models/db');
+const { asClientCalls } = require('./call-referral-partner');
 const logger = require('./logger');
 const {
   extractConfirmedSlot,
@@ -90,6 +93,7 @@ const {
   NAMESAKE_LIVE_STATUSES: LIVE_STATUSES,
 } = require('./call-booking-miss-watchdog');
 const { etDateString } = require('../utils/datetime-et');
+const { loadCustomerLeft } = require('./customer-stages');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { callEndedWithNothingToDo } = require('./call-triage-flags');
 
@@ -313,8 +317,18 @@ function billingChoiceField(extraction) {
   return choice ? { billing_choice: choice } : {};
 }
 
+// The service as staff say it: the call's category is a stored code ("pest_general").
+const categoryName = (category) => require('../utils/lead-service-interest').v2PrimaryLabelForCategory(category)
+  || require('../utils/extraction-compat').mapServiceCategoryToLegacy(category);
+
+// The third party the caller said will pay, for Book to fill in under Who pays (owner 2026-12-29). Staff check it.
+function namedPayer(extraction, customer) {
+  const { first_name: firstName, last_name: lastName, email, phone_e164: phone } = extraction.caller || {};
+  return require('./call-billing-payer-guard').soleBillingParty({ customer, v2Extraction: extraction, caller: { firstName, lastName, phone, emails: [email] } });
+}
+
 // The display row for one held candidate.
-function heldRow({ call, extraction, kind, minutes, movedFrom, dateET, overdue }, { customerNames, customerPins, bookedRows }) {
+function heldRow({ call, extraction, kind, minutes, movedFrom, dateET, overdue }, { customerNames, customerPins, customersOnFile, bookedRows }) {
   const svc = extraction.property?.service_address || {};
   const request = extraction.service_request || {};
   const sched = extraction.scheduling || {};
@@ -329,7 +343,9 @@ function heldRow({ call, extraction, kind, minutes, movedFrom, dateET, overdue }
     caller_name: callerName(call, extraction.caller, customerNames),
     phone: externalPhone(call),
     address: { line1: orNull(svc.street_line_1), line2: orNull(svc.street_line_2), city: orNull(svc.city), zip: orNull(svc.postal_code) },
-    service: orNull(request.specific_service_name || request.primary_service_category),
+    service: orNull(request.specific_service_name || categoryName(request.primary_service_category)),
+    // Only the service the call itself named, for Book to fill in; a category alone names no service.
+    service_name: orNull(request.specific_service_name),
     call_at: new Date(call.created_at).toISOString(),
     customer_id: orNull(call.customer_id),
     // The customer's stored map location { lat, lng }. Without one there is no best time: looking it up costs money.
@@ -337,6 +353,7 @@ function heldRow({ call, extraction, kind, minutes, movedFrom, dateET, overdue }
     // The part of the day the caller asked for, when there is no agreed time.
     daypart: DAYPARTS.has(sched.preferred_time_of_day) ? sched.preferred_time_of_day : null,
     notes: orNull(notes),
+    payer: namedPayer(extraction, customersOnFile.get(call.customer_id)),
     // GATE_CALL_PREPAY_CHOICE: the plan the caller chose on the call ('annual_prepay' | 'per_application'). Absent with the gate off.
     ...billingChoiceField(extraction),
     // A day-only move: the old day and the visit that would move (display and link only).
@@ -360,16 +377,16 @@ function byTimeThenCall(a, b) {
 // triage_items ({ id, call_log_id, reason_code, status, resolution_source,
 // resolution_rule, created_at }). `namesakes` is
 // the watchdog's call id -> Set(customer id) map; `customerNames` maps a
-// customer id to "First Last".
+// customer id to "First Last"; `customersOnFile` to its row (name, phone, email).
 function computeHeldVisits(calls, bookedRows, triageRows, {
-  dateET, namesakes = new Map(), customerNames = new Map(), customerPins = new Map(), quotedCallIds = new Set(), promisedCallIds = new Set(), overdueDates = [], now = new Date(),
+  dateET, namesakes = new Map(), customerNames = new Map(), customerPins = new Map(), customersOnFile = new Map(), quotedCallIds = new Set(), promisedCallIds = new Set(), overdueDates = [], now = new Date(),
 } = {}) {
   return heldCandidates(calls, dateET, now, { promisedCallIds, overdueDates })
-    .filter(({ call }) => !call.held_visit_dismissed_at)
+    .filter(({ call }) => !call.held_visit_dismissed_at && !call.customer_left_at)
     .filter(({ call }) => !quotedCallIds.has(call.id))
     .filter((candidate) => !clearedByBooking(candidate, bookedRows, { now, namesakes }))
     .filter(({ call }) => !officeClosedCall(triageRows.filter((r) => r.call_log_id === call.id)))
-    .map((candidate) => heldRow(candidate, { customerNames, customerPins, bookedRows }))
+    .map((candidate) => heldRow(candidate, { customerNames, customerPins, customersOnFile, bookedRows }))
     .sort(byTimeThenCall);
 }
 
@@ -414,6 +431,7 @@ async function callsPromisedATime(since) {
       .where('cl.created_at', '>=', since)
       .whereRaw("cc.human_state IS DISTINCT FROM 'dismissed'")
       .whereRaw(`NOT ${staleAiRowSql('cc')}`)
+      .whereRaw(`NOT ${require('./promise-visit-done').visitBookedSql('cc')}`)
       .distinct('cc.call_log_id');
     return new Set(rows.map((row) => row.call_log_id));
   } catch (err) {
@@ -436,7 +454,8 @@ async function listHeldVisits(dateET, { now = new Date() } = {}) {
   const dateTexts = [dateET, neighbour(1), neighbour(-1 - overdueDates.length), ...overdueDates].map((d) => `%${d}%`);
   const since = new Date(now.getTime() - LOOKBACK_DAYS * 86400 * 1000);
   const promisedCallIds = isToday ? await callsPromisedATime(since) : new Set();
-  const calls = await db('call_log')
+  // A referral partner's call is read as the call of the client he named, or left out.
+  const calls = await asClientCalls(await db('call_log')
     .where('created_at', '>=', since)
     .where({ v2_extraction_status: 'valid' })
     .whereRaw("processing_status IS NOT NULL AND processing_status <> 'processing'")
@@ -448,10 +467,11 @@ async function listHeldVisits(dateET, { now = new Date() } = {}) {
       if (promisedCallIds.size) this.orWhereIn('id', [...promisedCallIds]);
     })
     .select('id', 'twilio_call_sid', 'customer_id', 'direction', 'created_at', 'from_phone', 'to_phone', 'answered_by',
-      'processing_status', 'v2_extraction_status', 'ai_extraction_enriched',
-      db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at"));
+      'processing_status', 'v2_extraction_status', 'ai_extraction_enriched', 'metadata',
+      db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at")), db);
   const candidates = heldCandidates(calls, dateET, now, { promisedCallIds, overdueDates });
   if (!candidates.length) return [];
+  await loadCustomerLeft(db, candidates.map((c) => c.call));
 
   const confirmed = candidates.filter((c) => c.kind === 'confirmed');
   const { namesakes } = confirmed.length ? await loadNamesakeAccounts(confirmed) : { namesakes: new Map() };
@@ -499,16 +519,21 @@ async function listHeldVisits(dateET, { now = new Date() } = {}) {
     );
   const triageRows = await db('triage_items').whereIn('call_log_id', callIds).select('id', 'call_log_id', 'reason_code', 'status', 'resolution_source', 'resolution_rule', 'created_at');
   const linkedIds = [...new Set(candidates.map((c) => c.call.customer_id).filter(Boolean))];
-  const people = linkedIds.length ? await db('customers').whereIn('id', linkedIds).select('id', 'first_name', 'last_name', 'latitude', 'longitude') : [];
+  const people = linkedIds.length ? await db('customers').whereIn('id', linkedIds).select('id', 'first_name', 'last_name', 'phone', 'email', 'latitude', 'longitude') : [];
   const customerNames = new Map(people
     .map((p) => [p.id, [p.first_name, p.last_name].map((v) => String(v || '').trim()).filter(Boolean).join(' ')])
     .filter(([, name]) => name));
+  const customersOnFile = new Map(people.map((p) => [p.id, p]));
   const customerPins = new Map(people
     .filter((p) => p.latitude && p.longitude)
     .map((p) => [p.id, { lat: Number(p.latitude), lng: Number(p.longitude) }]));
 
   const quotedCallIds = await callsWithAQuote(candidates, now);
-  return computeHeldVisits(calls, bookedRows, triageRows, { dateET, namesakes, customerNames, customerPins, quotedCallIds, promisedCallIds, overdueDates, now });
+  const rows = computeHeldVisits(calls, bookedRows, triageRows, { dateET, namesakes, customerNames, customerPins, customersOnFile, quotedCallIds, promisedCallIds, overdueDates, now });
+  // What the caller did since the call: a cancel, a text, a call or an email (owner 2026-12-28).
+  const callById = new Map(calls.map((call) => [call.id, call]));
+  const sinceCall = await require('./call-contact-since').contactSince(db, rows.map((row) => callById.get(row.call_log_id)));
+  return rows.map((row) => ({ ...row, since_call: sinceCall.get(row.call_log_id) || null }));
 }
 
 // Dismiss on the Dispatch strip (owner 2026-11-01): the office will not book this row. Stamps

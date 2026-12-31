@@ -1,5 +1,9 @@
 // admin-ui-standard: v1
+import MoreMatches from "../../components/admin/MoreMatches";
+import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
+import { byName } from "../../lib/by-name";
 import AdminLink from "../../components/admin/AdminLink";
+import KeptRoom from "../../components/KeptRoom";
 import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { OpenRecordForAsk } from "../../hooks/useIntelligenceBarPageData";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
@@ -18,12 +22,15 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { callViaBridge } from "../../components/admin/CallBridgeLink";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
-import LeadDetails, { formatLeadAddress } from "../../components/admin/LeadDetails";
+import LeadDetails, { LeadRequest, formatLeadAddress } from "../../components/admin/LeadDetails";
+import AppointmentTechnician, { appointmentTechnician, bookedNotice } from "../../components/admin/AppointmentTechnician";
 import { HeardAboutSelect } from "../../components/admin/LeadHeardAbout";
 import useIsMobile from "../../hooks/useIsMobile";
 import { isAdminLogin } from "../../lib/adminAuth";
+import { endingsFor, OwnerOnly, withPromiseEnding } from "../../components/follow-through/usePromiseEnding";
 import PersonRow from "./quotes/PersonRow";
 import { leadInPeriod, leadSearchWords } from "./quotes/estimateSearch";
+import { leadEstimateHref } from "./quotes/lead-estimate";
 import { draftHold, eventTime, groupPeople, isOutWithCustomer, orderPeople, stageWord } from "./quotes/quote-people";
 import {
   ActionFeedback,
@@ -49,7 +56,7 @@ import { LOST_REASONS } from "../../lib/leadLostReasons";
 import { etDateString } from "../../lib/timezone";
 import { isConsultationVisit } from "../../lib/consultationVisit";
 import { appointmentStartTimes, bookLeadAppointment, leadAppointmentDraft, withAppointmentService } from "../../lib/leadAppointmentDraft";
-import { leadServiceAddress } from "../../utils/format-address";
+import { requestReason } from "../../lib/requestReason";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
 const leadName = (lead) => [lead.first_name, lead.last_name].filter(Boolean).join(" ");
@@ -134,21 +141,23 @@ function leadServiceName(lead) {
 // LEAD_OWED_LIMIT rows and says when more are owed (the Owed tab is the
 // full queue) instead of silently truncating.
 const LEAD_OWED_LIMIT = 10;
-function LeadOwedPromises({ leadId }) {
-  const et = (v) =>
-    v
-      ? new Date(v).toLocaleString("en-US", {
-          timeZone: "America/New_York",
-          month: "short",
-          day: "numeric",
-          hour: "numeric",
-          minute: "2-digit",
-        })
-      : "";
+const owedTime = (v) =>
+  v
+    ? new Date(v).toLocaleString("en-US", {
+        timeZone: "America/New_York",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      })
+    : "";
+const LeadOwed = withPromiseEnding(LeadOwedPromises);
+function LeadOwedPromises({ leadId, end }) {
   const [rows, setRows] = useState([]);
   const [enabled, setEnabled] = useState(true);
   const [busyId, setBusyId] = useState(null);
   const [error, setError] = useState(null);
+  const [readFor, setReadFor] = useState(null);
   const load = useCallback(async () => {
     if (!leadId) return;
     try {
@@ -159,17 +168,18 @@ function LeadOwedPromises({ leadId }) {
     } catch (err) {
       setError(err.message || "Could not load what is owed on this lead.");
     }
+    setReadFor(leadId);
   }, [leadId]);
   useEffect(() => {
     setRows([]);
     setError(null);
     load();
   }, [load]);
-  const act = async (row, action) => {
+  const act = async (row, change) => {
     if (busyId) return;
     setBusyId(row.id);
     try {
-      await adminFetch(`/admin/call-recordings/commitments/${encodeURIComponent(row.id)}`, { method: "PATCH", body: JSON.stringify({ action, expected_at: row.updated_at }) });
+      await adminFetch(`/admin/call-recordings/commitments/${encodeURIComponent(row.id)}`, { method: "PATCH", body: JSON.stringify({ ...change, expected_at: row.updated_at }) });
       await load();
     } catch (err) {
       setError(err.message || "That change did not save.");
@@ -177,8 +187,10 @@ function LeadOwedPromises({ leadId }) {
       setBusyId(null);
     }
   };
-  if (!rows.length && !error) return null;
+  const waiting = readFor !== leadId;
+  if (!rows.length && !error) return <KeptRoom id={`lead-owed|${leadId}`} waiting={waiting} />;
   return (
+    <KeptRoom id={`lead-owed|${leadId}`} waiting={waiting}>
     <div data-testid="lead-owed" className="mt-[12px]">
       <h4 className="m-0 mb-[8px] text-zinc-900 text-ui-body">Owed on this lead</h4>
       {error && (
@@ -201,29 +213,30 @@ function LeadOwedPromises({ leadId }) {
             {row.overdue
               ? "Overdue"
               : row.effective_due_at || row.due_at
-                ? `Due ${et(row.effective_due_at || row.due_at)} ET`
+                ? `Due ${owedTime(row.effective_due_at || row.due_at)} ET`
                 : "No due time"}
             {" · call "}
-            {et(row.call_started_at)} ET
+            {owedTime(row.call_started_at)} ET
           </div>
-          {enabled && (
+          <OwnerOnly row={row} />{endingsFor(row, enabled).includes("fulfill") && (
             <div className="grid grid-cols-2 gap-2 md:flex">
-              <Button disabled={busyId === row.id} onClick={() => act(row, "fulfill")}>Done</Button>
-              <Button variant="ghost" disabled={busyId === row.id} onClick={() => act(row, "dismiss")}>Dismiss</Button>
+              <Button disabled={busyId === row.id} onClick={() => end(row, "fulfill", act)}>Done</Button>
+              <Button variant="ghost" disabled={busyId === row.id} onClick={() => end(row, "dismiss", act)}>Dismiss</Button>
             </div>
           )}
         </Card>
       ))}
       {rows.length > LEAD_OWED_LIMIT && (
         <div className="text-ink-secondary text-ui-body">
-          More promises are owed on this lead —{" "}
+          More promises are owed on this lead. Open the{" "}
           <AdminLink href="/admin/communications#tab=owed" className="text-zinc-900">
-            open the Owed tab
+            Owed tab
           </AdminLink>{" "}
           for the full queue.
         </div>
       )}
     </div>
+    </KeptRoom>
   );
 }
 function adminFetch(path, opts = {}) {
@@ -249,7 +262,7 @@ function adminFetch(path, opts = {}) {
       } catch {
         body = null;
       }
-      const err = new Error(body?.error || `HTTP ${r.status}`);
+      const err = new Error(requestReason(body?.error, r.status, opts.method));
       err.status = r.status;
       err.code = body?.code || null;
       err.match = body?.match || null;
@@ -299,24 +312,6 @@ function isPageVisible() {
     typeof document === "undefined" || document.visibilityState !== "hidden"
   );
 }
-function leadEstimateParams(lead) {
-  const params = new URLSearchParams({
-    tab: "new",
-  });
-  const customerName = [lead.first_name, lead.last_name]
-    .filter(Boolean)
-    .join(" ")
-    .trim();
-  if (lead.id) params.set("leadId", lead.id);
-  if (customerName) params.set("customerName", customerName);
-  if (lead.phone) params.set("customerPhone", lead.phone);
-  if (lead.email) params.set("customerEmail", lead.email);
-  const address = leadServiceAddress(lead);
-  if (address) params.set("address", address);
-  if (lead.service_interest)
-    params.set("serviceInterest", lead.service_interest);
-  return params;
-}
 
 function fmtCallDuration(seconds) {
   const s = Math.max(0, Math.round(seconds));
@@ -337,17 +332,15 @@ const RECONCILIATION_EVIDENCE_LABELS = {
   assessment_booked: "Assessment booked",
   assessment_completed: "Assessment completed",
 };
-function LeadStatusReviewPanel({ reconciliation }) {
+function LeadStatusReviewPanel({ reconciliation, onRetry }) {
   if (!reconciliation) return null;
+  if (reconciliation.status === "unavailable") return <ActionFeedback error onRetry={onRetry} className="mb-[14px]">The status review could not be loaded.</ActionFeedback>;
   const isReview = reconciliation.status === "review";
-  const isUnavailable = reconciliation.status === "unavailable";
   const label = isReview
     ? "Review needed"
-    : isUnavailable
-      ? "Unavailable"
-      : reconciliation.status === "not_evaluated"
-        ? "Not evaluated"
-        : "No conflict";
+    : reconciliation.status === "not_evaluated"
+      ? "Not evaluated"
+      : "No conflict";
   return (
     <Card
       className={`mb-[14px] p-[14px] ${isReview ? "border-alert-fg" : "border-zinc-200"}`}
@@ -465,29 +458,12 @@ const CUSTOMER_MATCH_NOTE = {
 // usually one tap away.
 function LeadCustomerPicker({ lead, selectedId, onPick }) {
   const [query, setQuery] = useState(lead?.phone || (lead && leadName(lead)) || "");
-  const [customers, setCustomers] = useState([]);
-  const [note, setNote] = useState(null);
+  const { results: customers, status, paging } = useCustomerSuggestions(query);
   const linkedId = lead?.customer_id;
   useEffect(() => {
-    const term = query.trim();
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      const data = term.length < 2
-        ? { customers: [], short: true }
-        : await adminFetch(`/admin/customers?search=${encodeURIComponent(term)}&limit=8&suggest=1&view=compact`)
-          .catch(() => null);
-      if (cancelled) return;
-      const rows = data?.customers || [];
-      setCustomers(rows);
-      setNote(data?.short || rows.length ? null : data ? "none" : "error");
-      const linked = rows.find((row) => row.id === linkedId);
-      if (linked) onPick((current) => current || linked.id);
-    }, 250);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [query, linkedId, onPick]);
+    if (customers.some((row) => row.id === linkedId)) onPick((current) => current || linkedId);
+  }, [customers, linkedId, onPick]);
+  const note = status === "done" && !customers.length ? "none" : status;
   return (
     <div className="mb-3 grid gap-2">
       <Field label="Customer" required>
@@ -496,13 +472,12 @@ function LeadCustomerPicker({ lead, selectedId, onPick }) {
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
-            // Never convert to a customer that is not on screen: the pick goes, and so do the rows of the old search.
-            setCustomers([]);
+            // Never convert to a customer that is not on screen: the pick goes with the rows of the old search.
             onPick(null);
           }}
         />
       </Field>
-      <div role="group" aria-label="Matching customers" className="grid gap-2">
+      <div role="group" aria-label="Matching customers" className="grid max-h-60 gap-2 overflow-y-auto">
         {renderWithDidYouMean(customers, (customer) => {
           const picked = customer.id === selectedId;
           return (
@@ -524,8 +499,9 @@ function LeadCustomerPicker({ lead, selectedId, onPick }) {
             </button>
           );
         }, { style: { padding: 0, border: 0, background: "none", color: "var(--text-secondary)" } })}
+        <MoreMatches {...paging} className="px-0" />
       </div>
-      {note && <p role="status" className="m-0 text-ui-body text-ink-secondary">{CUSTOMER_MATCH_NOTE[note]}</p>}
+      {CUSTOMER_MATCH_NOTE[note] && <p role="status" className="m-0 text-ui-body text-ink-secondary">{CUSTOMER_MATCH_NOTE[note]}</p>}
     </div>
   );
 }
@@ -609,11 +585,10 @@ function leadListPath(filters, id, search) {
 // Every page of the leads asked for, newest first, so a person is on the list wherever their estimate puts them.
 const OPEN_LEADS = leadListPath({ status: "open" }, "", "");
 const LEADS_PER_READ = 200;
-const MOST_READS = 5;
 async function readLeads(path) {
   const read = (page) => adminFetch(`${path}${path.endsWith("?") ? "" : "&"}limit=${LEADS_PER_READ}&page=${page}`);
   const first = await read(1);
-  const pages = Math.min(MOST_READS, Math.ceil((first.total || 0) / LEADS_PER_READ));
+  const pages = Math.ceil((first.total || 0) / LEADS_PER_READ);
   const rest = await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => read(i + 2)));
   return { ...first, leads: [first, ...rest].flatMap((list) => list.leads || []) };
 }
@@ -698,8 +673,7 @@ function LeadHistoryLine({ activity, evidence }) {
     </li>
   );
 }
-function LeadHistory({ activities, loading, error, evidence }) {
-  if (loading) return <div className="text-ui-body text-ink-secondary">Loading…</div>;
+function LeadHistoryLines({ activities, error, evidence }) {
   if (error) return <div className="text-ui-body text-alert-fg">History failed to load: {error.message || String(error)}</div>;
   return (
     <>
@@ -708,6 +682,46 @@ function LeadHistory({ activities, loading, error, evidence }) {
         {activities.map((activity) => <LeadHistoryLine key={activity.id} activity={activity} evidence={evidence} />)}
       </ul>
     </>
+  );
+}
+
+// The calls and the history of a lead are read when it opens, so each keeps the room it had last time on this device.
+function LeadCallsRoom({ leadId, waiting, calls }) {
+  return <KeptRoom id={`lead-calls|${leadId}`} waiting={waiting}><LeadCalls calls={calls} /></KeptRoom>;
+}
+function LeadHistory({ leadId, waiting, ...lines }) {
+  return (
+    <KeptRoom id={`lead-history|${leadId}`} waiting={waiting}>
+      {waiting ? <div role="status" className="text-ui-body text-ink-secondary">Loading…</div> : <div><LeadHistoryLines {...lines} /></div>}
+    </KeptRoom>
+  );
+}
+
+// `seen_status`: the status this page SHOWED when staff acted, so the server never
+// lets a stale view reopen a request the customer's booking closed meanwhile.
+// `seen_updated_at`: the lead's updated_at as shown, so a close that landed again
+// after a reopen is told apart from the one this page showed.
+const seenOf = (lead) => ({ seen_status: lead.status, seen_updated_at: lead.updated_at });
+
+// Another open request from the same person, with what they asked for, its calls and its history.
+function OtherRequest({ lead, main, evidence }) {
+  const address = formatLeadAddress(lead);
+  const name = leadName(lead) !== leadName(main) && leadName(lead);
+  const [read, setRead] = useState({ loading: true });
+  useEffect(() => {
+    let on = true;
+    adminFetch(`/admin/leads/${lead.id}`).then((data) => on && setRead(data), (error) => on && setRead({ error }));
+    return () => { on = false; };
+  }, [lead.id]);
+  return (
+    <section className="mb-4 space-y-2 text-ui-body text-ink-secondary">
+      <h4 className="m-0 mb-1 text-zinc-900 text-ui-body">{[name, leadServiceName(lead) || "Request"].filter(Boolean).join(", ")}</h4>
+      {address !== formatLeadAddress(main) && <div>{address}</div>}
+      <LeadRequest lead={lead} />
+      <LeadOwed leadId={lead.id} />
+      <LeadCallsRoom leadId={lead.id} waiting={Boolean(read.loading)} calls={read.calls || NONE} />
+      <LeadHistory leadId={lead.id} waiting={Boolean(read.loading)} activities={read.activities || NONE} error={read.error} evidence={evidence} />
+    </section>
   );
 }
 
@@ -720,6 +734,28 @@ function SuggestedReply({ lead, activities, onReview }) {
       <p className="m-0 mb-2 text-ui-body text-zinc-900">{suggestedReply}</p>
       {lead.phone && <Button variant="row" onClick={() => onReview(lead, suggestedReply)}>Review</Button>}
     </div>
+  );
+}
+
+// The box holds what is typed. The address follows at the router's own pace, and a box that waited for it lost letters.
+function LeadSearch({ value, onSearch }) {
+  const [text, setText] = useState(value);
+  const sent = useRef(new Set()); // typed, and still on its way into the address
+  useEffect(() => {
+    if (sent.current.has(value) && value !== text) return;
+    // It arrived, or something else changed the search: a link, All leads.
+    sent.current.clear();
+    setText(value);
+  }, [value]); // not on text: only a new address may change the box
+  return (
+    <SearchInput
+      value={text}
+      onChange={(event) => {
+        sent.current.add(event.target.value);
+        setText(event.target.value);
+        onSearch(event.target.value);
+      }}
+    />
   );
 }
 
@@ -769,7 +805,7 @@ function LinkedLeadHistory({ linkedHistory, onReview }) {
 export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
   const navigate = useNavigate();
   // Only this lead can seed the builder. Back restores the previous queue filters.
-  const startEstimate = (lead) => navigate(`/admin/pipeline?${leadEstimateParams(lead)}`);
+  const startEstimate = (lead) => navigate(leadEstimateHref(lead));
   const [searchParams, setSearchParams] = useSearchParams();
   const phone = useIsMobile();
   const openMessages = useCustomerSms();
@@ -812,7 +848,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
   const [leadActivities, setLeadActivities] = useState([]);
   const [linkedHistory, setLinkedHistory] = useState(null);
   const leadReviewEnabled = searchParams.get("leadReview") === "1";
-  const [leadActivitiesLoading, setLeadActivitiesLoading] = useState(false);
+  const [leadReadFor, setLeadReadFor] = useState(null); // the open lead these came for
   const [leadActivitiesError, setLeadActivitiesError] = useState(null);
   const [leadCalls, setLeadCalls] = useState([]);
   const [leadStatusReview, setLeadStatusReview] = useState(null);
@@ -1102,40 +1138,26 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
     async (leadId, { silent = false } = {}) => {
       if (!leadId) return;
       const requestedLeadId = String(leadId);
-      if (!silent) {
-        setLeadActivities([]);
-        setLinkedHistory(null);
-        setLeadCalls([]);
-        setLeadStatusReview(null);
-        setLeadActivitiesError(null);
-        setLeadActivitiesLoading(true);
-      }
-      try {
-        const data = await adminFetch(`/admin/leads/${leadId}${leadReviewEnabled ? "?leadReview=1" : ""}`);
-        if (String(expandedLeadRef.current || "") !== requestedLeadId) return;
+      const show = (data) => {
         setLeadActivities(data.activities || []);
         setLinkedHistory(data.linkedHistory || null);
         setLeadCalls(data.calls || []);
         setLeadStatusReview(data.reconciliation || null);
-        if (!silent) setLeadActivitiesError(null);
-      } catch (e) {
-        console.error("loadLeadActivities", e);
-        if (String(expandedLeadRef.current || "") !== requestedLeadId) return;
-        if (!silent) {
-          setLeadActivities([]);
-          setLinkedHistory(null);
-          setLeadCalls([]);
-          setLeadStatusReview(null);
-          setLeadActivitiesError(e);
-        }
-      } finally {
-        if (
-          !silent &&
-          String(expandedLeadRef.current || "") === requestedLeadId
-        ) {
-          setLeadActivitiesLoading(false);
-        }
+      };
+      if (!silent) {
+        show({});
+        setLeadActivitiesError(null);
+        setLeadReadFor(null);
       }
+      const { data, error } = await adminFetch(`/admin/leads/${leadId}${leadReviewEnabled ? "?leadReview=1" : ""}`)
+        .then((answer) => ({ data: answer }), (e) => ({ error: e }));
+      if (error) console.error("loadLeadActivities", error);
+      if (String(expandedLeadRef.current || "") !== requestedLeadId) return;
+      if (data) show(data);
+      if (silent) return;
+      // Only the read that opened the lead says it failed: a later one keeps what is shown.
+      setLeadActivitiesError(error || null);
+      setLeadReadFor(requestedLeadId);
     },
     [leadReviewEnabled],
   );
@@ -1204,34 +1226,25 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
     loadLeadActivities(lead.id);
     if (consultationGate === true && !consultationLinks[lead.id]) loadConsultationLink(lead.id);
   };
-  // `seenStatus`: the status this page SHOWED when staff acted, so the server never
-  // lets a stale view reopen a request the customer's booking closed meanwhile.
-  const openLostModal = useCallback((leadId, seenStatus, seenUpdatedAt) => {
-    setFormData({ leadId, seen_status: seenStatus, seen_updated_at: seenUpdatedAt });
-    setShowModal("lost");
-  }, []);
-  // `seenUpdatedAt`: the lead's updated_at as shown, so a close that landed again
-  // after a reopen is told apart from the one this page showed.
-  const updateLeadStatus = async (lead, status) => {
-    const { id: leadId, status: seenStatus, updated_at: seenUpdatedAt } = lead;
+  // A stage is the person's, so it goes on every open lead in their row. A win is one lead's sale.
+  const updateLeadStatus = async (personLeads, status) => {
+    const [lead] = personLeads;
     if (status === "lost") {
-      openLostModal(leadId, seenStatus, seenUpdatedAt);
+      setFormData({ personLeads });
+      setShowModal("lost");
       return;
     }
     if (status === "won") {
       // The list refreshes behind the popup. Booking from the newer row would hide that someone else just booked it.
       setWonLead(lead);
-      setFormData({ leadId, seen_status: seenStatus, seen_updated_at: seenUpdatedAt });
+      setFormData({ leadId: lead.id, ...seenOf(lead) });
       setShowModal("convert");
       return;
     }
     try {
-      await adminFetch(`/admin/leads/${leadId}`, {
-        method: "PUT",
-        body: { status, seen_status: seenStatus, seen_updated_at: seenUpdatedAt },
-      });
+      await Promise.all(personLeads.map((each) => adminFetch(`/admin/leads/${each.id}`, { method: "PUT", body: { status, ...seenOf(each) } })));
       setNotice(null);
-      refreshOpenLead(leadId);
+      refreshOpenLead(lead.id);
     } catch (e) {
       setNotice({ error: true, text: `Stage not changed: ${e.message}` });
     }
@@ -1253,7 +1266,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
           time: apptForm.time,
           serviceType: apptForm.serviceType,
           serviceId: apptForm.serviceId || null,
-          technicianId: apptForm.technicianId || null,
+          ...appointmentTechnician(apptForm.technicianId),
           notes: apptForm.notes,
           // The card already shows a CONVERTED lead, so this is a repeat booking. converted_at ALONE: the public quote
           // flow links customer_id without converting, and that lead's first submit must not send this.
@@ -1262,7 +1275,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
       }), confirm);
       if (booked) {
         // A won lead leaves the open list, so say it is booked, with the schedule overlap notes (conflicts never block staff saves).
-        setNotice({ text: [`Appointment booked for ${leadName(lead) || "this lead"}.`, ...(booked.warnings || [])].join("\n") });
+        setNotice({ text: bookedNotice(leadName(lead), booked) });
         setApptForm(null);
         refreshOpenLead(lead.id);
       } else {
@@ -1273,16 +1286,18 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
     }
     setApptSaving(false);
   };
-  const deleteLead = async (lead) => {
+  const deleteLead = async (personLeads) => {
+    const [lead] = personLeads;
+    const ids = personLeads.map((each) => each.id);
     const who = leadName(lead) || lead.phone || lead.email || "this lead";
     if (!(await confirm(
       `This removes ${who} from Leads (an admin can recover it). Their history and estimates are kept.`,
       { title: "Delete lead", confirmLabel: "Delete lead" },
     ))) return;
     try {
-      await adminFetch(`/admin/leads/${lead.id}`, { method: "DELETE" });
-      [setLeads, setOpenLeads].forEach((set) => set((rows) => rows.filter((row) => row.id !== lead.id)));
-      if (expandedLead === lead.id) {
+      await Promise.all(ids.map((id) => adminFetch(`/admin/leads/${id}`, { method: "DELETE" })));
+      [setLeads, setOpenLeads].forEach((set) => set((rows) => rows.filter((row) => !ids.includes(row.id))));
+      if (ids.includes(expandedLead)) {
         setActiveLead(null);
         setLeadActivities([]);
       }
@@ -1316,11 +1331,9 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
         });
         refreshOpenLead(formData.leadId);
       } else if (showModal === "lost") {
-        await adminFetch(`/admin/leads/${formData.leadId}/lost`, {
-          method: "POST",
-          body: formData,
-        });
-        refreshOpenLead(formData.leadId);
+        const { personLeads, ...form } = formData;
+        await Promise.all(personLeads.map((each) => adminFetch(`/admin/leads/${each.id}/lost`, { method: "POST", body: { ...form, ...seenOf(each) } })));
+        refreshOpenLead(personLeads[0].id);
       } else if (showModal === "builderWarranty") {
         await adminFetch(`/admin/leads/${formData.leadId}`, {
           method: "PUT",
@@ -1357,19 +1370,21 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
   const lastPage = Math.max(1, Math.ceil(people.length / PEOPLE_PER_PAGE));
   const page = Math.min(filters.page, lastPage);
 
-  // The estimate and its lead close together, unless the person has another estimate out.
-  const leadToClose = ({ lead, estimates }, estimate) => (
-    estimates.some((e) => e !== estimate && isOutWithCustomer(e)) ? null : lead
+  // The estimate and its person's leads close together, unless the person has another estimate out.
+  const leadsToClose = ({ leads: theirs, estimates }, estimate) => (
+    estimates.some((e) => e !== estimate && isOutWithCustomer(e)) ? null : theirs
   );
   const changeStage = (person, stage) => {
     const { lead, estimate } = person;
     if (stage === "won" && desk.canWin(estimate)) desk.on.won(estimate);
-    else if (stage === "lost" && desk.canLose(estimate)) desk.on.lost(estimate, leadToClose(person, estimate));
-    else if (lead) updateLeadStatus(lead, stage);
+    else if (stage === "lost" && desk.canLose(estimate)) desk.on.lost(estimate, leadsToClose(person, estimate));
+    else if (lead) updateLeadStatus(person.leads, stage);
   };
-  const isOpenRow = ({ key, lead }) => (lead ? expandedLead === lead.id : openEstimates === key);
+  // A link can open any of a person's leads.
+  const openedLead = ({ lead, leads: theirs }) => theirs.find((each) => each.id === expandedLead) || lead;
+  const isOpenRow = (person) => (person.lead ? expandedLead === openedLead(person).id : openEstimates === person.key);
   const toggle = (person) => {
-    if (person.lead) { expandLead(person.lead); return; }
+    if (person.lead) { expandLead(openedLead(person)); return; }
     setActiveLead(null);
     setOpenEstimates((open) => (open === person.key ? null : person.key));
   };
@@ -1426,17 +1441,16 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
     setSearchParams({ tab: "leads", leadReview: "1", lead: to });
   };
 
-  const renderOpenLead = (lead) => (
+  const unread = leadReadFor !== String(expandedLead);
+  const renderOpenLead = (lead, person) => (
     <div>
       <OpenRecordForAsk lead_id={lead.id} />
       {renderConsultation(lead)}
-        {leadReviewEnabled && linkedHistory && !leadActivitiesLoading && (
+        {leadReviewEnabled && linkedHistory && !unread && (
           <LinkedLeadHistory linkedHistory={linkedHistory} onReview={(id) => reviewLinkedLead(lead.id, id)} />
         )}
         <div className="flex gap-[16px] flex-wrap mb-[16px]">
-          {" "}
           <div className="flex-[1_1_300px]">
-            {" "}
             <LeadDetails lead={lead} read={adminFetch}
               saveHeardAbout={(answer) => saveHeardAbout(lead.id, answer)}
               onWarranty={() => {
@@ -1447,21 +1461,21 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
                 });
                 setShowModal("builderWarranty");
               }} />
-            <LeadOwedPromises leadId={lead.id} />
-            <LeadCalls calls={leadCalls} />
+            <LeadOwed leadId={lead.id} />
+            <LeadCallsRoom leadId={lead.id} waiting={unread} calls={leadCalls} />
           </div>{" "}
           <div className="flex-[1_1_300px]">
-            <LeadHistory activities={leadActivities} loading={leadActivitiesLoading} error={leadActivitiesError} evidence={leadReviewEnabled} />
+            <LeadHistory leadId={lead.id} waiting={unread} activities={leadActivities} error={leadActivitiesError} evidence={leadReviewEnabled} />
           </div>
         </div>
         {leadReviewEnabled && (
-          <LeadStatusReviewPanel
-            reconciliation={leadStatusReview}
-          />
+          <LeadStatusReviewPanel reconciliation={leadStatusReview}
+            onRetry={() => loadLeadActivities(lead.id, { silent: true })} />
         )}
-        <SuggestedReply lead={lead} activities={leadActivities} onReview={messageLead} />
+        <KeptRoom id={`lead-reply|${lead.id}`} waiting={unread}><SuggestedReply lead={lead} activities={leadActivities} onReview={messageLead} /></KeptRoom>
+        {person.leads.filter((each) => each !== lead).map((each) => <OtherRequest key={each.id} lead={each} main={lead} evidence={leadReviewEnabled} />)}
         {/* Last and quiet: no other screen removes a lead. It opens its own confirm step. */}
-        <Button variant="ghost" className="-ml-4" onClick={() => deleteLead(lead)}>Delete lead</Button>
+        <Button variant="ghost" className="-ml-4" onClick={() => deleteLead(person.leads)}>Delete lead</Button>
     </div>
   );
 
@@ -1471,14 +1485,14 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
     return (
       <PersonRow
         key={key} person={person} desk={desk} buttons={buttonsFor(person)}
-        service={(lead && leadServiceName(lead)) || estimate?.serviceInterest}
+        service={estimate?.serviceInterest || (lead && leadServiceName(lead))}
         contact={contactOf(person)}
         open={isOpenRow(person)} onToggle={() => toggle(person)} onStage={changeStage}
-        outcomes={desk.outcomes(estimate, leadToClose(person, estimate))}
+        outcomes={desk.outcomes(estimate, leadsToClose(person, estimate))}
       >
-        {estimates.length > 0 && <div className="mb-3">{estimates.map((e) => desk.renderEstimate(e, leadToClose(person, e)))}</div>}
-        {customerId && <Button variant="ghost" className="-ml-4" onClick={() => desk.openHistory(customerId)}>Customer</Button>}
-        {lead && renderOpenLead(lead)}
+        {estimates.length > 0 && <div className="mb-3">{estimates.map((e) => desk.renderEstimate(e, leadsToClose(person, e)))}</div>}
+        {customerId && <AdminLink href={`/admin/customers?customerId=${encodeURIComponent(customerId)}`} className="inline-flex min-h-11 items-center font-medium text-[var(--waves-ocean)] no-underline u-focus-ring">Customer</AdminLink>}
+        {lead && renderOpenLead(openedLead(person), person)}
       </PersonRow>
     );
   };
@@ -1496,10 +1510,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
   const renderPipeline = () => (
     <>
       <div className="mb-3 grid gap-3">
-        <SearchInput
-          value={filters.search}
-          onChange={(event) => setFilters((current) => ({ ...current, search: event.target.value, page: 1 }))}
-        />
+        <LeadSearch value={filters.search} onSearch={(search) => setFilters((current) => ({ ...current, search, page: 1 }))} />
         <LeadFilterSummary
           filters={filters}
           sourcePeriodLabel={sourcePeriodLabel}
@@ -1573,16 +1584,11 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
             <Select value={apptForm.serviceId}
               onChange={(e) => setApptForm((prev) => withAppointmentService(prev, e.target.value, services, lead))}>
               <option value="">{lead.service_interest ? `${lead.service_interest} (from lead)` : "Choose"}</option>
-              {services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              {[...services].sort(byName).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </Select>
           </Field>
-          <Field label="Technician" className="col-span-2">
-            <Select value={apptForm.technicianId}
-              onChange={(e) => setApptForm((prev) => ({ ...prev, technicianId: e.target.value }))}>
-              <option value="">Unassigned</option>
-              {techs.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </Select>
-          </Field>
+          <AppointmentTechnician form={apptForm} techs={techs} onChange={(change) => setApptForm((prev) => ({ ...prev, ...change }))}
+            check={(body) => adminFetch(`/admin/leads/${lead.id}/appointment-drive`, { method: "POST", body })} />
           <Field label="Notes" className="col-span-2">
             <Textarea value={apptForm.notes || ""} className="w-full resize-y"
               onChange={(e) => setApptForm((prev) => ({ ...prev, notes: e.target.value }))} />

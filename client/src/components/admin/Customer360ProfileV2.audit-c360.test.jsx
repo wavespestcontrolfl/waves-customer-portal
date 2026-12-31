@@ -286,7 +286,7 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
         return JSON.parse(calls.find((c) => c.method === 'PUT').body);
       };
     };
-    const ask = () => screen.queryByRole('checkbox', { name: /This is their number/ });
+    const ask = () => screen.queryByRole('switch', { name: /This is their number/ });
 
     it('sends a typed number, and never sends one nobody touched', async () => {
       const save = await editWith({ secondaryPhone: '+19415550188', secondaryPhoneSavedByStaff: true });

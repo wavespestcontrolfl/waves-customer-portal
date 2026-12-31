@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import useReadAgain from '../../hooks/useReadAgain';
 import { getAdminAuthToken } from '../../lib/adminAuth';
+import { requestReason } from '../../lib/requestReason';
 
 const API = import.meta.env.VITE_API_URL || '';
-export const TRUCK_KIT_ERROR = { truck: null, kit: [], lastCheck: null, due: false, intervalDays: 7, gaps: [] };
+export const TRUCK_KIT_ERROR = { truck: null, truckParts: [], kit: [], lastCheck: null, due: false, photosDue: false, intervalDays: 7, gaps: [] };
 
 // GET /api/tech/truck-check: the signed-in technician's truck, its kit, the
 // last check and whether one is due. A failure throws so a page can offer a
@@ -15,7 +16,7 @@ export async function fetchTruckKit(signal) {
     cache: 'no-store',
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data?.error || `HTTP ${res.status}`), { code: data?.code || null, status: res.status });
+  if (!res.ok) throw Object.assign(new Error(requestReason(data?.error, res.status)), { code: data?.code || null, status: res.status });
   return data;
 }
 

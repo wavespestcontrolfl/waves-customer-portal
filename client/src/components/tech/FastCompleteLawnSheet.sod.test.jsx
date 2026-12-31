@@ -7,7 +7,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { amountBox, amountIn, isOnVisit, openLine, tapProduct } from './productLinesTestKit';
+import { cardAmount, lawnNotes, onLawnVisit, productCard, tapCard, typeAmount } from './productLinesTestKit';
 import FastCompleteLawnSheet from './FastCompleteLawnSheet';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" aria-label="Tracer" /> }));
@@ -157,7 +157,7 @@ afterEach(() => {
 async function openSheet(first, ...rest) {
   contexts = [first, ...rest];
   render(<FastCompleteLawnSheet service={SERVICE} request={makeRequest()} catalog={CATALOG} onClose={() => {}} onCompleted={() => {}} onFullForm={() => {}} />);
-  await screen.findByRole('heading', { name: 'Lawn assessment' });
+  await screen.findByRole('heading', { name: 'Lawn photos' });
 }
 
 const completeButton = () => document.querySelector('.tech-visit-footer .tech-visit-complete');
@@ -194,10 +194,10 @@ describe('with no newSod (older server, no hold today)', () => {
     await openSheet(context(null));
     expect(banner()).toBeNull();
     expect(heldGroup()).toBeNull();
-    expect(screen.getByRole('group', { name: 'Test 24-0-11 Bag' })).toBeTruthy();
-    expect(screen.getByRole('group', { name: 'Test Nutra Mix' })).toBeTruthy();
-    const addons = screen.getByRole('group', { name: 'Also in October’s protocol' });
-    expect(within(addons).getByRole('button', { name: 'Add Test Celsius' }).textContent).toBe('Add');
+    expect(onLawnVisit('Test 24-0-11 Bag')).toBe(true);
+    expect(onLawnVisit('Test Nutra Mix')).toBe(true);
+    tapCard('Test Celsius');
+    expect(lawnNotes('Test Celsius')).toEqual([]);
   });
 });
 
@@ -209,27 +209,26 @@ describe('whole lawn, day 5', () => {
     expect(region.textContent).toContain('Held: fertilizer, weed killer, pre-emergent, Tetrino, Dylox, Gravex.');
     expect(region.textContent).toContain('Watch for large patch.');
     // Day 5: no rooted tick yet.
-    expect(within(region).queryByRole('checkbox')).toBeNull();
+    expect(within(region).queryByRole('switch')).toBeNull();
   });
 
   test('a held planned line is not a row: it is greyed under "Held for new sod" with its reason; others stay on', async () => {
     await openSheet(context(WHOLE_DAY5));
-    expect(screen.queryByRole('group', { name: 'Test 24-0-11 Bag' })).toBeNull();
-    expect(screen.getByRole('group', { name: 'Test Nutra Mix' })).toBeTruthy();
+    expect(onLawnVisit('Test 24-0-11 Bag')).toBe(false);
+    expect(onLawnVisit('Test Nutra Mix')).toBe(true);
     const held = heldGroup();
     expect(within(held).getByText('Test 24-0-11 Bag')).toBeTruthy();
     expect(within(held).getByText(HELD_FERT)).toBeTruthy();
-    // Held add-ons say so on their own line.
-    const addons = screen.getByRole('group', { name: 'Also in October’s protocol' });
-    expect(within(addons).getByText(`${HELD_WEED} · Spot treatment`)).toBeTruthy();
-    expect(within(addons).getByRole('button', { name: 'Add Test Celsius anyway' }).textContent).toBe('Add anyway');
+    // Any other held product still takes a tap, and the sheet says so.
+    tapCard('Test Celsius');
+    expect(lawnNotes('Test Celsius').join()).toContain(HELD_WEED);
   });
 
   test('the technician can still add a held line by hand: it becomes a row with a warning, never a block', async () => {
     await openSheet(context(WHOLE_DAY5));
     fireEvent.click(within(heldGroup()).getByRole('button', { name: 'Add Test 24-0-11 Bag anyway' }));
-    const row = screen.getByRole('group', { name: 'Test 24-0-11 Bag' });
-    expect(row.textContent).toContain(`${HELD_FERT} You added it by hand.`);
+    expect(onLawnVisit('Test 24-0-11 Bag')).toBe(true);
+    expect(lawnNotes('Test 24-0-11 Bag')).toEqual([`${HELD_FERT} You added it by hand.`]);
     expect(within(heldGroup()).getByText('On the sheet')).toBeTruthy();
   });
 
@@ -251,16 +250,14 @@ describe('part of the lawn', () => {
     lines: { [P_CELSIUS]: { held: false, kinds: [], note: 'Skip the new sod: Back left corner' }, [P_NUTRA]: { held: false, kinds: [], note: 'Skip the new sod: Back left corner' } },
   };
 
-  test('lines stay on; the skip note rides the weed add-on and a pre-selected line', async () => {
+  test('lines stay on; the skip note rides a tapped product and a pre-selected line', async () => {
     await openSheet(context(PART));
     expect(banner().textContent).toContain('Part of the lawn: Back left corner.');
     expect(heldGroup()).toBeNull();
-    expect(screen.getByRole('group', { name: 'Test 24-0-11 Bag' })).toBeTruthy();
-    expect(screen.getByRole('group', { name: 'Test Nutra Mix' }).textContent).toContain('Skip the new sod: Back left corner');
-    const addons = screen.getByRole('group', { name: 'Also in October’s protocol' });
-    expect(within(addons).getByText(/Skip the new sod: Back left corner/)).toBeTruthy();
-    // A skip note is not a hold: the plain Add button.
-    expect(within(addons).getByRole('button', { name: 'Add Test Celsius' }).textContent).toBe('Add');
+    expect(onLawnVisit('Test 24-0-11 Bag')).toBe(true);
+    expect(lawnNotes('Test Nutra Mix')).toEqual(['Skip the new sod: Back left corner']);
+    tapCard('Test Celsius');
+    expect(lawnNotes('Test Celsius')).toEqual(['Skip the new sod: Back left corner']);
   });
 });
 
@@ -274,31 +271,31 @@ describe('the rooted tick', () => {
 
   test('day 31: the banner offers the tick; ticking sends the sod date, reads the holds again and un-holds the weed lines', async () => {
     await openSheet(context(DAY31), context(AFTER));
-    const addons = () => screen.getByRole('group', { name: 'Also in October’s protocol' });
-    expect(within(addons()).getByText(/Weed killer waits until the sod has been mowed twice/)).toBeTruthy();
-    fireEvent.click(within(banner()).getByRole('checkbox', { name: 'Sod mowed twice and does not lift' }));
-    await waitFor(() => expect(within(banner()).queryByRole('checkbox')).toBeNull());
+    const celsius = () => lawnNotes('Test Celsius').join();
+    tapCard('Test Celsius');
+    expect(celsius()).toMatch(/Weed killer waits until the sod has been mowed twice/);
+    fireEvent.click(within(banner()).getByRole('switch', { name: 'Sod mowed twice and does not lift' }));
+    await waitFor(() => expect(within(banner()).queryByRole('switch')).toBeNull());
     const post = requests.find((r) => r.path.split('?')[0].endsWith('/lawn-fast/sod-rooted'));
     expect(post.options.method).toBe('POST');
     expect(post.body).toEqual({ sodLaidOn: '2026-09-05' });
-    // The server's re-read decides: the weed add-on is a plain Add again.
-    expect(within(addons()).queryByText(/Weed killer waits/)).toBeNull();
-    expect(within(addons()).getByRole('button', { name: 'Add Test Celsius' }).textContent).toBe('Add');
+    // The server's re-read decides: the line has no hold any more.
+    expect(celsius()).not.toMatch(/Weed killer waits/);
     expect(banner().textContent).toContain('Held: pre-emergent.');
   });
 
   test('a refused tick says why in plain words and leaves the box to tick again', async () => {
     rootedAnswer = Object.assign(new Error('The sod record changed. Close this sheet and open the visit again.'), { status: 409, code: 'sod_record_changed' });
     await openSheet(context(DAY31));
-    fireEvent.click(within(banner()).getByRole('checkbox'));
+    fireEvent.click(within(banner()).getByRole('switch'));
     await screen.findByText('The sod record changed. Close this sheet and open the visit again.');
-    expect(within(banner()).getByRole('checkbox').checked).toBe(false);
+    expect(within(banner()).getByRole('switch').getAttribute('aria-checked')).toBe('false');
   });
 
   test('the sod-aware signal rides the opening read, the tick and the re-read (and nothing else is asked for)', async () => {
     await openSheet(context(DAY31), context(AFTER));
-    fireEvent.click(within(banner()).getByRole('checkbox'));
-    await waitFor(() => expect(within(banner()).queryByRole('checkbox')).toBeNull());
+    fireEvent.click(within(banner()).getByRole('switch'));
+    await waitFor(() => expect(within(banner()).queryByRole('switch')).toBeNull());
     const reads = contextRequests();
     expect(reads.length).toBeGreaterThanOrEqual(2);
     for (const read of reads.filter((r) => !r.path.includes('productIds='))) expect(read.path).toMatch(/\/lawn-fast\/context\?sodAware=1$/);
@@ -313,16 +310,16 @@ describe('the rooted tick', () => {
   ])('%s: the server\'s own sentence is shown, and the box stays to tick again', async (code, status, message) => {
     rootedAnswer = Object.assign(new Error(message), { status, code });
     await openSheet(context(DAY31));
-    fireEvent.click(within(banner()).getByRole('checkbox'));
+    fireEvent.click(within(banner()).getByRole('switch'));
     await screen.findByText(message);
-    expect(within(banner()).getByRole('checkbox').checked).toBe(false);
+    expect(within(banner()).getByRole('switch').getAttribute('aria-checked')).toBe('false');
   });
 
   test('404 from the tick (the server does not know this sheet): the tick is hidden, no error, no retry loop', async () => {
     rootedAnswer = Object.assign(new Error('Not found'), { status: 404 });
     await openSheet(context(DAY31));
-    fireEvent.click(within(banner()).getByRole('checkbox'));
-    await waitFor(() => expect(within(banner()).queryByRole('checkbox')).toBeNull());
+    fireEvent.click(within(banner()).getByRole('switch'));
+    await waitFor(() => expect(within(banner()).queryByRole('switch')).toBeNull());
     expect(within(banner()).queryByText('Not found')).toBeNull();
     expect(requests.filter((r) => r.path.includes('/lawn-fast/sod-rooted'))).toHaveLength(1);
     // The rest of the banner stays.
@@ -332,56 +329,48 @@ describe('the rooted tick', () => {
   describe('a planned line the hold kept off the sheet comes back when the tick releases it', () => {
     const HELD_BAG = { held: true, kinds: ['weedKiller'], reason: 'Held: new sod. Weed killer waits until the sod has been mowed twice and does not lift.' };
     const BAG_DAY31 = { ...DAY31, lines: { [P_BAG24]: HELD_BAG, [P_CELSIUS]: HELD_BAG } };
-    const bagRow = () => screen.queryAllByRole('group', { name: 'Test 24-0-11 Bag' }).filter((el) => !el.classList.contains('tech-sod-held'));
     const tickIt = async () => {
-      fireEvent.click(within(banner()).getByRole('checkbox'));
-      await waitFor(() => expect(within(banner()).queryByRole('checkbox')).toBeNull());
+      fireEvent.click(within(banner()).getByRole('switch'));
+      await waitFor(() => expect(within(banner()).queryByRole('switch')).toBeNull());
     };
 
     test('a planned default released by the tick becomes a selected row with its planned amount, and the held group is gone', async () => {
       await openSheet(context(BAG_DAY31), context(AFTER));
-      expect(bagRow()).toHaveLength(0);
+      expect(onLawnVisit('Test 24-0-11 Bag')).toBe(false);
       expect(within(heldGroup()).getByText('Test 24-0-11 Bag')).toBeTruthy();
       await tickIt();
       expect(heldGroup()).toBeNull();
-      expect(bagRow()).toHaveLength(1);
-      expect(amountIn(openLine('Test 24-0-11 Bag')).value).toBe('12.5');
+      expect(cardAmount('Test 24-0-11 Bag')).toBe('12.5 lb');
       await analyzeAndComplete();
       expect(completeCalls()[0].body.products.map((p) => p.productId)).toEqual([P_NUTRA, P_BAG24]);
-    });
-
-    test('an add-on released by the tick is a plain Add again', async () => {
-      await openSheet(context(BAG_DAY31), context(AFTER));
-      const addons = () => screen.getByRole('group', { name: 'Also in October’s protocol' });
-      expect(within(addons()).getByRole('button', { name: 'Add Test Celsius anyway' })).toBeTruthy();
-      await tickIt();
-      expect(within(addons()).getByRole('button', { name: 'Add Test Celsius' }).textContent).toBe('Add');
     });
 
     test('a line the technician added with "Add anyway" before the tick stays exactly one row', async () => {
       await openSheet(context(BAG_DAY31), context(AFTER));
       fireEvent.click(within(heldGroup()).getByRole('button', { name: 'Add Test 24-0-11 Bag anyway' }));
-      expect(bagRow()).toHaveLength(1);
+      expect(onLawnVisit('Test 24-0-11 Bag')).toBe(true);
       await tickIt();
-      expect(bagRow()).toHaveLength(1);
+      expect(onLawnVisit('Test 24-0-11 Bag')).toBe(true);
       expect(heldGroup()).toBeNull();
+      await analyzeAndComplete();
+      expect(completeCalls()[0].body.products.filter((p) => p.productId === P_BAG24)).toHaveLength(1);
     });
 
     test('a line the technician added and then removed stays removed (and is not offered again)', async () => {
       await openSheet(context(BAG_DAY31), context(AFTER));
       fireEvent.click(within(heldGroup()).getByRole('button', { name: 'Add Test 24-0-11 Bag anyway' }));
-      tapProduct('Test 24-0-11 Bag');
-      expect(isOnVisit('Test 24-0-11 Bag')).toBe(false);
+      tapCard('Test 24-0-11 Bag');
+      expect(onLawnVisit('Test 24-0-11 Bag')).toBe(false);
       await tickIt();
-      expect(isOnVisit('Test 24-0-11 Bag')).toBe(false);
+      expect(onLawnVisit('Test 24-0-11 Bag')).toBe(false);
     });
 
     test('a re-read that could not check the sod record releases nothing: the line stays in the held group', async () => {
       const UNAVAILABLE = { v: 1, unavailable: true, message: 'Could not check this lawn for new sod. Ask the office before you spread fertilizer or spray weed killer.' };
       await openSheet(context(BAG_DAY31), context(UNAVAILABLE));
-      fireEvent.click(within(banner()).getByRole('checkbox'));
+      fireEvent.click(within(banner()).getByRole('switch'));
       await screen.findByText('Saved. The sheet could not reload the holds. Tap the box again.');
-      expect(bagRow()).toHaveLength(0);
+      expect(onLawnVisit('Test 24-0-11 Bag')).toBe(false);
       expect(within(heldGroup()).getByText('Test 24-0-11 Bag')).toBeTruthy();
     });
   });
@@ -394,7 +383,7 @@ describe('the rooted tick', () => {
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     let release;
     rootedAnswer = new Promise((resolve) => { release = () => resolve({ enabled: true, sodRootedOn: '2026-10-05', changed: true }); });
-    fireEvent.click(within(banner()).getByRole('checkbox'));
+    fireEvent.click(within(banner()).getByRole('switch'));
     await waitFor(() => expect(completeButton().disabled).toBe(true));
     expect(screen.getByText('Checking the new sod holds. Wait a moment.')).toBeTruthy();
     fireEvent.click(completeButton());
@@ -409,17 +398,17 @@ describe('the rooted tick', () => {
   test('a tick that saved but whose re-read failed says so, and ticking again is safe', async () => {
     failContextAfter = 1;
     await openSheet(context(DAY31));
-    fireEvent.click(within(banner()).getByRole('checkbox'));
+    fireEvent.click(within(banner()).getByRole('switch'));
     await screen.findByText('Saved. The sheet could not reload the holds. Tap the box again.');
-    expect(within(banner()).getByRole('checkbox').checked).toBe(false);
+    expect(within(banner()).getByRole('switch').getAttribute('aria-checked')).toBe('false');
   });
   // Codex round 3 on #6240: the re-read's plan and holds decide the rows, not the opening ones.
   describe('the plan or the holds changed while the sheet was open', () => {
     const HELD_BAG = { held: true, kinds: ['weedKiller'], reason: 'Held: new sod. Weed killer waits until the sod has been mowed twice and does not lift.' };
     const rowNames = () => completeCalls()[0].body.products.map((p) => p.productId);
     const tickIt = async () => {
-      fireEvent.click(within(banner()).getByRole('checkbox'));
-      await waitFor(() => expect(within(banner()).queryByRole('checkbox')).toBeNull());
+      fireEvent.click(within(banner()).getByRole('switch'));
+      await waitFor(() => expect(within(banner()).queryByRole('switch')).toBeNull());
     };
 
     test('a held line the refreshed plan dropped does not come back, and is not a skipped default', async () => {
@@ -435,7 +424,7 @@ describe('the rooted tick', () => {
       await openSheet(context({ ...DAY31, lines: { [P_BAG24]: HELD_BAG } }), context(NOW_HELD, { items: [item(P_BAG24, 'Test 24-0-11 Bag', { amount: 9 }), item(P_NUTRA, 'Test Nutra Mix', { applicationMethod: 'broadcast_spray', amountUnit: 'fl_oz', amount: 30 })] }));
       await tickIt();
       expect(within(heldGroup()).getByText('Test Nutra Mix')).toBeTruthy();
-      expect(amountBox('Test 24-0-11 Bag').value).toBe('9');
+      expect(cardAmount('Test 24-0-11 Bag')).toBe('9 lb');
       await analyzeAndComplete();
       expect(rowNames()).toEqual([P_BAG24]);
     });
@@ -443,20 +432,20 @@ describe('the rooted tick', () => {
     // Codex round 4 on #6240.
     test('the add-ons follow the re-read too: one the refreshed plan dropped is gone, a new one is offered', async () => {
       await openSheet(context(DAY31), context(AFTER, { addOns: [addOn(P_DYLOX, 'Test Dylox'), addOn(P_DIM, 'Test Dimension Bag')] }));
-      const addons = () => screen.getByRole('group', { name: 'Also in October’s protocol' });
-      expect(within(addons()).queryByText('Test Celsius')).toBeTruthy();
+      // Every lawn product is in its section, so what follows the plan is the month's own list.
+      const inMonth = (name) => productCard(name)?.closest('section')?.getAttribute('aria-label') === 'This month';
+      expect([inMonth('Test Celsius'), inMonth('Test Dimension Bag')]).toEqual([true, false]);
       await tickIt();
-      expect(within(addons()).queryByText('Test Celsius')).toBeNull();
-      expect(within(addons()).getByRole('button', { name: 'Add Test Dimension Bag' })).toBeTruthy();
+      expect([inMonth('Test Celsius'), inMonth('Test Dimension Bag')]).toEqual([false, true]);
     });
 
     test('a re-read that could not read the plan changes nothing and keeps Complete off', async () => {
       await openSheet(context({ ...DAY31, lines: { [P_BAG24]: HELD_BAG } }), { ...context(AFTER, { items: [] }), plannedProductsUnavailable: 'planned_products', readFailures: ['planned_products'] });
       await confirmAssessment();
       await waitFor(() => expect(completeButton().disabled).toBe(false));
-      fireEvent.click(within(banner()).getByRole('checkbox'));
+      fireEvent.click(within(banner()).getByRole('switch'));
       await waitFor(() => expect(screen.getAllByText('Saved. The sheet could not reload the holds. Tap the box again.').length).toBeGreaterThan(0));
-      expect(screen.getAllByRole('group', { name: 'Test Nutra Mix' }).length).toBeGreaterThan(0);
+      expect(onLawnVisit('Test Nutra Mix')).toBe(true);
       expect(within(heldGroup()).getByText('Test 24-0-11 Bag')).toBeTruthy();
       expect(completeButton().disabled).toBe(true);
     });
@@ -464,12 +453,12 @@ describe('the rooted tick', () => {
     test('the retry after a failed re-read gets 404: the sheet says to close and open the visit, and the box stays', async () => {
       await openSheet(context(DAY31), context(AFTER));
       failContextAfter = contextReads;
-      fireEvent.click(within(banner()).getByRole('checkbox'));
+      fireEvent.click(within(banner()).getByRole('switch'));
       await screen.findByText('Saved. The sheet could not reload the holds. Tap the box again.');
       rootedAnswer = Object.assign(new Error('Not found'), { status: 404 });
-      fireEvent.click(within(banner()).getByRole('checkbox'));
+      fireEvent.click(within(banner()).getByRole('switch'));
       await waitFor(() => expect(screen.getAllByText('Saved. The sheet could not reload the holds. Close this visit and open it again.').length).toBeGreaterThan(0));
-      expect(within(banner()).getByRole('checkbox')).toBeTruthy();
+      expect(within(banner()).getByRole('switch')).toBeTruthy();
     });
 
     // Codex round 5 on #6240.
@@ -478,11 +467,11 @@ describe('the rooted tick', () => {
       await confirmAssessment();
       await waitFor(() => expect(completeButton().disabled).toBe(false));
       rootedAnswer = new TypeError('Failed to fetch');
-      fireEvent.click(within(banner()).getByRole('checkbox'));
+      fireEvent.click(within(banner()).getByRole('switch'));
       await waitFor(() => expect(screen.getAllByText('The sheet could not confirm the save. Tap the box again.').length).toBeGreaterThan(0));
       expect(completeButton().disabled).toBe(true);
       rootedAnswer = { enabled: true, sodRootedOn: '2026-10-05', changed: false };
-      fireEvent.click(within(banner()).getByRole('checkbox'));
+      fireEvent.click(within(banner()).getByRole('switch'));
       await waitFor(() => expect(completeButton().disabled).toBe(false));
     });
 
@@ -491,7 +480,7 @@ describe('the rooted tick', () => {
       await confirmAssessment();
       await waitFor(() => expect(completeButton().disabled).toBe(false));
       rootedAnswer = Object.assign(new Error('The sod record changed. Reopen the visit.'), { status: 409, code: 'sod_record_changed' });
-      fireEvent.click(within(banner()).getByRole('checkbox'));
+      fireEvent.click(within(banner()).getByRole('switch'));
       await waitFor(() => expect(screen.getAllByText('The sod record changed. Reopen the visit.').length).toBeGreaterThan(0));
       expect(completeButton().disabled).toBe(true);
     });
@@ -501,7 +490,7 @@ describe('the rooted tick', () => {
       await confirmAssessment();
       await waitFor(() => expect(completeButton().disabled).toBe(false));
       rootedAnswer = Object.assign(new Error('The weed killer hold has not ended yet.'), { status: 409, code: 'sod_rooted_too_early' });
-      fireEvent.click(within(banner()).getByRole('checkbox'));
+      fireEvent.click(within(banner()).getByRole('switch'));
       await screen.findByText('The weed killer hold has not ended yet.');
       expect(completeButton().disabled).toBe(false);
     });
@@ -529,10 +518,9 @@ describe('the rooted tick', () => {
 
     test('a row the technician changed himself stays as he left it', async () => {
       await openSheet(context({ ...DAY31, lines: { [P_BAG24]: HELD_BAG } }), context(AFTER, { items: [item(P_BAG24, 'Test 24-0-11 Bag')] }));
-      const nutra = () => openLine('Test Nutra Mix');
-      fireEvent.change(amountIn(nutra()), { target: { value: '22' } });
+      typeAmount('Test Nutra Mix', '22');
       await tickIt();
-      expect(amountIn(nutra()).value).toBe('22');
+      expect(cardAmount('Test Nutra Mix')).toBe('22 fl oz');
     });
   });
 
@@ -543,13 +531,13 @@ describe('the rooted tick', () => {
     await confirmAssessment();
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     failContextAfter = contextReads;
-    fireEvent.click(within(banner()).getByRole('checkbox'));
+    fireEvent.click(within(banner()).getByRole('switch'));
     await waitFor(() => expect(screen.getAllByText('Saved. The sheet could not reload the holds. Tap the box again.').length).toBeGreaterThan(0));
     expect(completeButton().disabled).toBe(true);
     fireEvent.click(completeButton());
     expect(completeCalls()).toHaveLength(0);
     failContextAfter = Infinity;
-    fireEvent.click(within(banner()).getByRole('checkbox'));
+    fireEvent.click(within(banner()).getByRole('switch'));
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     fireEvent.click(completeButton());
     await waitFor(() => expect(completeCalls().length).toBe(1));
@@ -570,9 +558,9 @@ describe('the October bag swap and the all-held message', () => {
 
   test('the swap bag is the row, with its reason and the server\'s amount; the Dimension bag is held', async () => {
     await openSheet(context(SWAP, { items: swapItems, addOns: [] }));
-    const row = screen.getByRole('group', { name: 'Test 24-0-11 Bag' });
-    expect(row.textContent).toContain('New sod: no pre-emergent yet.');
-    expect(screen.queryByRole('group', { name: 'Test Dimension Bag' })).toBeNull();
+    expect(cardAmount('Test 24-0-11 Bag')).toBe('12.5 lb');
+    expect(lawnNotes('Test 24-0-11 Bag')).toEqual(['New sod: no pre-emergent yet.']);
+    expect(onLawnVisit('Test Dimension Bag')).toBe(false);
     expect(within(heldGroup()).getByText('Held: new sod. Pre-emergent starts Oct 1, 2027. Use Test 24-0-11 Bag instead.')).toBeTruthy();
     await analyzeAndComplete();
     const sent = completeCalls()[0].body.products;
@@ -593,7 +581,7 @@ describe('the October bag swap and the all-held message', () => {
     const ALL_HELD = { ...WHOLE_DAY5, noWholeLawn: 'No whole-lawn product today. Spot work only.' };
     await openSheet(context(ALL_HELD, { items: [item(P_BAG24, 'Test 24-0-11 Bag')] }));
     expect(screen.getByText('No whole-lawn product today. Spot work only.')).toBeTruthy();
-    expect(screen.queryByRole('group', { name: 'Test 24-0-11 Bag' })).toBeNull();
+    expect(onLawnVisit('Test 24-0-11 Bag')).toBe(false);
   });
 
   describe('completing with no product (the server flags it: every planned product is held)', () => {
@@ -609,7 +597,7 @@ describe('the October bag swap and the all-held message', () => {
 
     test('Complete is enabled with zero rows, and the record carries the server\'s sentence after the technician\'s own note', async () => {
       await openSheet(context(FLAGGED, onlyBag));
-      fireEvent.change(screen.getByPlaceholderText('What you treated and saw'), { target: { value: 'Gate was locked.' } });
+      fireEvent.change(screen.getByPlaceholderText('What did you do?'), { target: { value: 'Gate was locked.' } });
       await analyzeAndComplete();
       const body = completeCalls()[0].body;
       expect(body.products).toEqual([]);
@@ -638,7 +626,7 @@ describe('the October bag swap and the all-held message', () => {
       const onCompleted = vi.fn();
       contexts = [context(FLAGGED, onlyBag)];
       render(<FastCompleteLawnSheet service={SERVICE} request={makeRequest()} catalog={CATALOG} onClose={() => {}} onCompleted={onCompleted} onFullForm={() => {}} />);
-      await screen.findByRole('heading', { name: 'Lawn assessment' });
+      await screen.findByRole('heading', { name: 'Lawn photos' });
       await analyzeAndComplete();
       await screen.findByText('The new sod record changed. Reopen the visit.');
       expect(onCompleted).not.toHaveBeenCalled();
@@ -667,7 +655,7 @@ describe('a sod record that could not be read', () => {
   test('the banner says so instead of showing no holds', async () => {
     await openSheet(context({ v: 1, unavailable: true, message: 'Could not check this lawn for new sod. Ask the office before you spread fertilizer or spray weed killer.' }));
     expect(screen.getByText(/Could not check this lawn for new sod/)).toBeTruthy();
-    expect(screen.getByRole('group', { name: 'Test 24-0-11 Bag' })).toBeTruthy();
+    expect(onLawnVisit('Test 24-0-11 Bag')).toBe(true);
   });
 });
 

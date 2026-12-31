@@ -148,3 +148,47 @@ it('a technician\'s bell has no filters, no Later and reads no inbox', async () 
   expect(screen.queryByRole('button', { name: 'Later' })).toBeNull();
   expect(did('GET', '/inbox')).toEqual([]);
 });
+
+it('an alert shows what the owner already decided about that customer', async () => {
+  feed.all[0].ownerSaid = ['Dec 24, owner said about invoice A-1: "hold these for now" (do not charge)'];
+  await show();
+  expect(screen.getAllByText(/hold these for now/)).toHaveLength(1);
+});
+
+it('an SOS that says where the phone was has a Map button, and no other alert has', async () => {
+  feed.all = [
+    row('a', 'Alert one', { metadata: { place: { lat: 27.3364, lng: -82.5307, accuracy: 8 } } }),
+    row('b', 'Alert two', { metadata: { place: { lat: 'javascript:x', lng: 1 } } }),
+  ];
+  await show();
+  const map = screen.getByRole('link', { name: 'Map' });
+  expect(map).toHaveAttribute('href', 'https://www.google.com/maps/search/?api=1&query=27.3364,-82.5307');
+  expect(map).toHaveAttribute('target', '_blank');
+});
+
+it('opens again on the alerts it had, locked until they are read again', async () => {
+  await show();
+  fireEvent.click(screen.getByRole('button', { name: 'Close notifications' }));
+  let settle;
+  const quick = global.fetch;
+  global.fetch = vi.fn((url, options) => (/notifications\?limit=30$/.test(String(url)) ? new Promise((resolve) => { settle = resolve; }) : quick(url, options)));
+  fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+  const old = screen.getByText('Alert one');
+  expect(old.closest('fieldset')).toBeDisabled();
+  expect(screen.queryByText(/^Loading/)).toBeNull();
+  await act(async () => settle(answer({ notifications: [row('a', 'Alert one'), row('n', 'Alert new')], next: null })));
+  expect(screen.getByText('Alert one')).toBe(old);
+  expect(old.closest('fieldset')).toBeEnabled();
+  expect(screen.getByText('Alert new')).toBeInTheDocument();
+  expect(screen.queryByText('Alert two')).toBeNull();
+});
+
+it('does not show the alerts it had when they cannot be read again', async () => {
+  await show();
+  fireEvent.click(screen.getByRole('button', { name: 'Close notifications' }));
+  const quick = global.fetch;
+  global.fetch = vi.fn((url, options) => (/notifications\?limit=30$/.test(String(url)) ? Promise.resolve(answer({ error: 'x' }, 500)) : quick(url, options)));
+  fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+  expect(await screen.findByText("Notifications couldn't be loaded.")).toBeInTheDocument();
+  expect(screen.queryByText('Alert one')).toBeNull();
+});

@@ -4,13 +4,13 @@ const guide = require('../config/tree-shrub-field-guide.json').products;
 const historical = 'https://www3.epa.gov/pesticides/chem_search/ppls/000432-01217-20180320.pdf';
 const topchoice = 'Topchoice Granular Insecticide';
 const references = [
-  { product: 'PT Wasp-Freeze II', epa: '499-550', sections: [{ title: 'Applications', page: 5 }],
+  { id: 'document-499-550', product: 'PT Wasp-Freeze II', epa: '499-550', sections: [{ title: 'Applications', page: 5 }],
     labelUrl: 'https://www3.epa.gov/pesticides/chem_search/ppls/000499-00550-20260226.pdf',
     sdsUrl: 'https://download.basf.com/p1/000000000030599963_SDS_CPA_US/en_US/PT_Wasp-Freeze_II_Wasp_%2526_Hornet_Insect._30599963_SDS_CPA_US_en_5-0.pdf' },
-  { product: 'CimeXa Insecticide Dust', epa: '73079-12',
+  { id: 'document-73079-12', product: 'CimeXa Insecticide Dust', epa: '73079-12',
     labelUrl: 'https://rockwelllabs.com/wp-content/uploads/2021/04/CimeXa-Product-Label.pdf',
     sdsUrl: 'https://rockwelllabs.com/wp-content/uploads/2025/05/CimeXa-Insecticide-Dust-SDS-Version-1.2.pdf' },
-  { product: topchoice, epa: '432-1217', archived: true, labelUrl: historical, sdsUrl: null,
+  { id: 'document-432-1217', product: topchoice, epa: '432-1217', archived: true, labelUrl: historical, sdsUrl: null,
     documentNote: 'Archived registration. Check the container. Current registration is 101563-36.' },
 ];
 
@@ -122,7 +122,7 @@ function archivedReference(p) {
 
 function referenceList(products) {
   return references.filter(ref => !products.some(p => p.product === ref.product && p.epa === ref.epa))
-    .map(ref => ({ ...ref, id: 'document-' + ref.epa, documentOnly: true }));
+    .map(ref => ({ ...ref, documentOnly: true }));
 }
 
 function referenceFor(row, catalog, isTree) {
@@ -141,4 +141,19 @@ function catalogLabel(p) {
   return p?.label_url;
 }
 
-module.exports = { archivedReference, labelSections, searchAliases, referenceList, referenceFor, catalogLabel };
+const safeLink = url => typeof url === 'string' && /^https?:\/\/[^\s]+$/i.test(url) ? url : null;
+const documentLink = url => typeof url === 'string' && /^\/labels\/[a-z0-9_-]+\.pdf$/i.test(url)
+  ? 'https://portal.wavespestcontrol.com' + url : safeLink(url);
+
+// The columns heldDocuments reads a catalog row by.
+const heldColumns = ['name', 'epa_reg_number', 'formulation', 'label_url', 'sds_url'];
+
+/** The addresses the portal holds for one document (`type`: label | sds) of a catalog row, or of a reference by its id. First the one
+ *  the SOPs show. */
+function heldDocuments(id, type, row) {
+  const reference = references.find(r => r.id === id);
+  if (reference) return [type === 'label' ? reference.labelUrl : reference.sdsUrl].filter(Boolean);
+  return (type === 'label' ? [catalogLabel(row), row?.label_url] : [row?.sds_url]).filter(Boolean);
+}
+
+module.exports = { heldDocuments, heldColumns, safeLink, documentLink, archivedReference, labelSections, searchAliases, referenceList, referenceFor, catalogLabel };

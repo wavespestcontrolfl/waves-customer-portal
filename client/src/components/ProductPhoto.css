@@ -1,0 +1,4 @@
+/* What is behind a product is the page's own color, never a white box (owner 2026-12-30). The stock pictures are cut out; multiply takes
+   away white that is left in one. On dark, multiply would darken the product, so a thin light edge keeps a black tool visible instead. */
+.product-photo { mix-blend-mode: multiply; }
+html[data-admin-theme="dark"] .product-photo { mix-blend-mode: normal; filter: drop-shadow(0 0 1px rgb(255 255 255 / 0.7)); }

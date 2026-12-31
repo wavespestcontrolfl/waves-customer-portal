@@ -123,6 +123,8 @@ function buildSimVerdictInput(result, current, planned, minSavingMin, opts) {
     currentOverlaps: result.currentOverlaps || 0,
     plannedOverlaps: result.plannedOverlaps || 0,
     movedHouseholds: result.movedHouseholds ?? (result.changes ? result.changes.length : 0),
+    currentSplits: result.currentSplits,
+    plannedSplits: result.plannedSplits,
   };
 }
 
@@ -140,7 +142,7 @@ function finalVerdict(result, check, minSavingMin, opts = {}) {
   const promisesOk = planned && (planned.promisesOk !== undefined ? planned.promisesOk : Boolean(planned.kept));
   if (!promisesOk) return { accepted: false, reason: 'app_sim_rejects', savedMin };
   const simVerdict = evaluateVerdict(buildSimVerdictInput(result, current, planned, minSavingMin, opts));
-  if (!simVerdict.accepted || (simVerdict.reason === 'accepted' && planned.kept === false)) {
+  if (!simVerdict.accepted || (simVerdict.reason !== 'overlap_cleared' && planned.kept === false)) {
     return { accepted: false, reason: 'app_sim_rejects', savedMin };
   }
   return { accepted: true, reason: simVerdict.reason, savedMin };

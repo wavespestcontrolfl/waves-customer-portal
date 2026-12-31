@@ -256,9 +256,9 @@ copy rule 9).
   below), and `planned_slugs` (empty — see "Cross-worker slugs" below).
 - `entries/<group>.json` — one JSON array per **group** (not per subgroup),
   e.g. `entries/ants.json` holds every ant entry regardless of which ant
-  subgroup it's in. The catalog ships 392 entries (253 pest + 78 plant + 61
-  condition): 373 owner-approved, and 19 drafts of 2026-09-30 no engine or
-  staff list can name. The loader merges every file in the directory, so **adding a
+  subgroup it's in. The catalog ships 393 entries (253 pest + 78 plant + 62
+  condition), all owner-approved (the last 17 on 2026-12-28). A new draft stays
+  unnamed by every engine and staff list until he approves it. The loader merges every file in the directory, so **adding a
   species never requires touching the loader**.
 
 ## How to add a species
@@ -287,7 +287,19 @@ when it is not the entry's own), `author`, `license` (a key of `LICENSES` in
 `services/species-library-photos.js`), `source` page, `width`, `height`. Each has two
 files: `<id>.webp` (at most 900 px) and `<id>-sm.webp` (168 px square). The
 first record for a slug is the list picture. Confirm the license on the source
-page. `pest-id-photos.test.js` fails a picture without full credit.
+page. `pest-id-photos.test.js` fails a picture without full credit. A `slug`
+with no entry is allowed only for a name on the lawn sheet's products
+(`ENTRIES` in `services/lawn-target-photos.js`); the Pest ID list never shows it.
+
+An AI picture (owner 2026-12-26) is only for an entry with no free photo, one
+whose only free photo shows another plant (owner 2026-12-28), or one whose free
+photos miss the damage a tech looks for; there it goes after the real ones. Its
+record has `aiMade: true` in place of `author`, `license` and `source`; both
+files carry a stamp, and the screen says it is not a real case. Take it out when
+a real photo of the same thing is added. This repo is public, so a customer's
+photo never goes in without the owner's yes. A photo from a yard we service has
+`ourPhoto: true` in place of the credit fields, says so in its caption, and is
+cropped so no name, house number, face or plate shows.
 
 ### Staff field checks
 
@@ -297,7 +309,9 @@ The owner's "What to check in the field" lines live in
 the pictures, they sit outside the entries, so a change never voids an approval,
 and only staff readers see them: the Pest ID list, the problems a stop's screen
 opens, and the staff assistant's `search_knowledge_base`. A stop lists the entries
-with a line here first. A line on a draft entry shows once the entry is
+with a line here first, after the owner's scouting list for its service
+(`server/data/stop-look-for.json`: no `months` means all year, and `months` adds
+to the entry's own peak). A line on a draft entry shows once the entry is
 approved. `pest-id-field-checks.test.js` holds the list to real entries and
 those readers.
 

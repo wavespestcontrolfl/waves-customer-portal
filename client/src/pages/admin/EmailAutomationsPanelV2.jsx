@@ -30,11 +30,14 @@
 //   from a JSON payload. Watch for any unescaped HTML rendering on
 //   the preview side that could XSS the operator from a malformed
 //   template body.
+import MoreMatches from "../../components/admin/MoreMatches";
+import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { SearchInput } from "../../components/ui/SearchInput";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import { useState, useEffect, useCallback, useRef } from "react";
-import { ActionFeedback, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Button, Card, Checkbox, Field, Input, Select, Switch, Textarea, UiSurface, cn } from "../../components/ui";
+import { ActionFeedback, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Button, Card, SwitchRow, Field, Input, Select, Switch, Textarea, UiSurface, cn } from "../../components/ui";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -47,7 +50,7 @@ function adminFetch(path, options = {}) {
     ...options,
   }).then(async (r) => {
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+    if (!r.ok) throw new Error(requestReason(data?.error, r.status, options.method));
     return data;
   });
 }
@@ -194,17 +197,11 @@ const SEGMENT_LOCATION_OPTIONS = [
 // ── Manual send modal — one customer (search by name) or a whole segment
 //    (preview count → explicit confirm; built for announcement automations
 //    like Pricing Update). The server responds with exactly what happened.
-function CustomerSearchNote({ results }) {
-  if (!results) return <div role="alert" className="text-14 text-alert-fg">Customers could not be searched. Change the text to try again.</div>;
-  return results.length === 0 && <div className="text-14 text-ink-secondary">No customers found.</div>;
-}
-
 function SendAutomationModal({ template, onClose, onSent }) {
   const [mode, setMode] = useState("single");
   const [search, setSearch] = useState("");
-  const [results, setResults] = useState([]);
-  const [searching, setSearching] = useState(false);
   const [selected, setSelected] = useState(null);
+  const { results, loading: searching, status, failed: searchFailed, paging } = useCustomerSuggestions(search, !selected);
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState(null);
   // Segment mode
@@ -286,39 +283,6 @@ function SendAutomationModal({ template, onClose, onSent }) {
     }
   };
 
-  useEffect(() => {
-    if (selected) return undefined;
-    const q = search.trim();
-    if (q.length < 2) {
-      // Clearing back below 2 chars cancels any in-flight debounce; reset the
-      // spinner too, or it stays stuck on "Searching…" with an empty input.
-      setResults([]);
-      setSearching(false);
-      return undefined;
-    }
-    let cancelled = false;
-    // Drop results from the previous query so a stale row can't be clicked
-    // and enrolled under the new search text during the debounce window.
-    setResults([]);
-    setSearching(true);
-    const t = setTimeout(async () => {
-      try {
-        const data = await adminFetch(
-          `/admin/customers?search=${encodeURIComponent(q)}&limit=8&suggest=1`,
-        );
-        if (!cancelled) setResults(data?.customers || []);
-      } catch {
-        if (!cancelled) setResults(null); // null = the search failed
-      } finally {
-        if (!cancelled) setSearching(false);
-      }
-    }, 250);
-    return () => {
-      cancelled = true;
-      clearTimeout(t);
-    };
-  }, [search, selected]);
-
   // GET /admin/customers maps rows to camelCase (firstName/lastName); accept
   // snake_case too so a mapper change can't blank every result row.
   const customerName = (c) =>
@@ -354,7 +318,7 @@ function SendAutomationModal({ template, onClose, onSent }) {
 
   return (
     <Dialog open onClose={onClose}>
-      <DialogHeader>
+      <DialogHeader onClose={onClose}>
         <DialogTitle>Send "{template.name}"</DialogTitle>
       </DialogHeader>
       <DialogBody className="space-y-3">
@@ -392,13 +356,13 @@ function SendAutomationModal({ template, onClose, onSent }) {
               )}
               {preview && !preview.overCap && preview.count === 0 && (
                 <div className="text-14 text-ink-secondary">
-                  No customers match this segment — nothing to send.
+                  No customers match this segment. Nothing to send.
                 </div>
               )}
               {preview && preview.overCap && (
                 <div className="text-14 text-alert-fg">
                   {preview.count} customers exceeds the {preview.cap}-customer
-                  cap for one send — narrow the segment.
+                  cap for one send. Narrow the segment.
                 </div>
               )}
             </>
@@ -432,10 +396,9 @@ function SendAutomationModal({ template, onClose, onSent }) {
               {searching && (
                 <div className="text-14 text-ink-secondary">Searching…</div>
               )}
-              {!searching && search.trim().length >= 2 && (
-                <CustomerSearchNote results={results} />
-              )}
-              {results?.length > 0 && (
+              {searchFailed && <div role="alert" className="text-14 text-alert-fg">Customers could not be searched. Change the text to try again.</div>}
+              {status === "done" && results.length === 0 && <div className="text-14 text-ink-secondary">No customers found.</div>}
+              {results.length > 0 && (
                 <div className="border-hairline border-zinc-200 rounded-sm divide-y divide-zinc-100 max-h-60 overflow-y-auto">
                   {renderWithDidYouMean(results, (c) => (
                     <button
@@ -443,7 +406,6 @@ function SendAutomationModal({ template, onClose, onSent }) {
                       type="button"
                       onClick={() => {
                         setSelected(c);
-                        setResults([]);
                       }}
                       className="w-full text-left px-3 py-2 hover:bg-zinc-50"
                     >
@@ -455,6 +417,7 @@ function SendAutomationModal({ template, onClose, onSent }) {
                       </div>
                     </button>
                   ))}
+                  <MoreMatches {...paging} />
                 </div>
               )}
             </>
@@ -462,9 +425,6 @@ function SendAutomationModal({ template, onClose, onSent }) {
           {result && <ActionFeedback error={!result.ok}>{result.text}</ActionFeedback>}
       </DialogBody>
       <DialogFooter>
-            <Button variant="ghost" onClick={onClose}>
-              Close
-            </Button>
             {mode === "single" ? (
               <Button
                 onClick={send}
@@ -576,7 +536,7 @@ function TemplateEditorModal({ templateKey, onClose, onSaved }) {
   // the primitive fills the phone viewport.
   return (
     <Dialog open onClose={onClose} size="lg" className="max-w-4xl">
-      <DialogHeader>
+      <DialogHeader onClose={onClose}>
         <DialogTitle>{template ? template.name : "Automation steps"}</DialogTitle>
       </DialogHeader>
       <DialogBody className="space-y-4">
@@ -606,10 +566,9 @@ function TemplateEditorModal({ templateKey, onClose, onSaved }) {
           </>
         )}
       </DialogBody>
-      <DialogFooter>
-        <Button variant="ghost" onClick={onClose}>Close</Button>
-        {!loading && template && <Button onClick={addStep} disabled={adding}>Add step</Button>}
-      </DialogFooter>
+      {!loading && template && (
+        <DialogFooter><Button onClick={addStep} disabled={adding}>Add step</Button></DialogFooter>
+      )}
     </Dialog>
   );
 }
@@ -680,7 +639,7 @@ function StepEditor({ step, stepIndex, totalSteps, templateKey, onSaved, onDelet
   };
 
   const remove = async () => {
-    if (!(await ask("Delete this step?", { confirmLabel: "Delete step" }))) return;
+    if (!(await ask("Anyone who has not been sent this step will not get it. This cannot be undone.", { title: "Delete this step?", confirmLabel: "Delete step" }))) return;
     try {
       await adminFetch(`/admin/automations/steps/${step.id}`, {
         method: "DELETE",
@@ -725,12 +684,10 @@ function StepEditor({ step, stepIndex, totalSteps, templateKey, onSaved, onDelet
         <Button onClick={() => setAiOpen(true)}>Draft</Button>
         <Button variant="ghost" onClick={remove}>Delete</Button>
       </div>
-      <div className="flex flex-wrap items-end gap-3">
-        <Field label="Delay in hours" className="w-32">
-          <Input type="text" inputMode="numeric" value={delayText} onChange={(e) => setDelayText(e.target.value)} />
-        </Field>
-        {!step.gate_controlled && <Checkbox label="Send this step" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />}
-      </div>
+      {!step.gate_controlled && <SwitchRow label="Send this step" checked={enabled} onChange={setEnabled} />}
+      <Field label="Delay in hours" className="w-32">
+        <Input type="text" inputMode="numeric" value={delayText} onChange={(e) => setDelayText(e.target.value)} />
+      </Field>
       {step.gate_controlled && <p className="text-14 text-warn-fg">Sent only while new-lead follow-ups are switched on.</p>}
       <Field label="Subject">
         <Input type="text" value={subject} onChange={(e) => setSubject(e.target.value)} />
@@ -792,7 +749,7 @@ function StepPreviewModal({ subject, previewText, htmlBody, onClose }) {
   // topmost dialog the keyboard, so Escape closes only this preview.
   return (
     <Dialog open onClose={onClose} size="lg" layer={130} aria-label="Step preview">
-      <DialogHeader>
+      <DialogHeader onClose={onClose}>
         <DialogTitle>{fill(subject) || "No subject"}</DialogTitle>
         {previewText && <div className="text-14 text-ink-secondary [overflow-wrap:anywhere]">{fill(previewText)}</div>}
       </DialogHeader>
@@ -802,9 +759,6 @@ function StepPreviewModal({ subject, previewText, htmlBody, onClose }) {
         title="step preview"
         className="w-full h-[60vh] border-0 bg-white"
       />
-      <DialogFooter>
-        <Button variant="ghost" onClick={onClose}>Close</Button>
-      </DialogFooter>
     </Dialog>
   );
 }
@@ -833,8 +787,12 @@ function AiDraftModal({ onClose, onDraft }) {
     }
   };
 
+  // Nothing closes the box while a draft is on its way. The draft fills the step's boxes when
+  // it lands, and that must not happen behind the box, on top of what was typed since.
+  const close = () => { if (!loading) onClose(); };
+
   return (
-    <Dialog open onClose={onClose} layer={140}>
+    <Dialog open onClose={close} layer={140}>
       <DialogHeader>
         <DialogTitle>Draft with AI</DialogTitle>
       </DialogHeader>
@@ -845,11 +803,11 @@ function AiDraftModal({ onClose, onDraft }) {
         <Field label="Tone">
           <Input type="text" value={tone} onChange={(e) => setTone(e.target.value)} />
         </Field>
-        <Checkbox label="End with a call to action" checked={includeCTA} onChange={(e) => setIncludeCTA(e.target.checked)} />
+        <SwitchRow label="End with a call to action" checked={includeCTA} onChange={setIncludeCTA} />
         {err && <ActionFeedback error>{err}</ActionFeedback>}
       </DialogBody>
       <DialogFooter>
-        <Button onClick={onClose} variant="ghost" disabled={loading}>Cancel</Button>
+        <Button onClick={close} variant="ghost" disabled={loading}>Cancel</Button>
         <Button onClick={run} disabled={loading}>{loading ? "Drafting…" : "Draft"}</Button>
       </DialogFooter>
     </Dialog>

@@ -1,4 +1,5 @@
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
@@ -75,6 +76,7 @@ postgres('automatic truck GPS clock-out on PostgreSQL (GATE_TRUCK_CLOCK_OUT)', (
         .whereRaw("COALESCE(metadata->>'dedupeKey', '') LIKE 'truck-end-%'")
         .del();
       await db('tech_notifications').whereIn('technician_id', techIds).del();
+    await db('notifications').whereRaw("metadata->>'technicianId' = ANY(?::text[])", [techIds]).del();
       await db('audit_log').whereIn('action', [apply.SHADOW_AUDIT_ACTION, apply.SKIP_AUDIT_ACTION, apply.LIVE_AUDIT_ACTION]).del();
       await db('scheduled_services').whereIn('technician_id', techIds).del();
       await db('time_weekly_summary').whereIn('technician_id', techIds).del();
@@ -114,7 +116,7 @@ postgres('automatic truck GPS clock-out on PostgreSQL (GATE_TRUCK_CLOCK_OUT)', (
 
   async function seedTechAndShift({ clockIn = et('08:00') } = {}) {
     const id = randomUUID();
-    const imei = `999${String(Date.now()).slice(-7)}${Math.floor(Math.random() * 10000)}`;
+    const imei = `${testPhone().slice(1)}000`;
     techIds.push(id);
     imeis.push(imei);
     mockAgreementCompletedAt.set(id, new Date('2026-12-01T12:05:00Z'));
@@ -200,6 +202,17 @@ postgres('automatic truck GPS clock-out on PostgreSQL (GATE_TRUCK_CLOCK_OUT)', (
     expect(daily).toBeTruthy();
     const cards = await db('tech_notifications').where({ technician_id: techId, type: apply.AUTO_CLOSE_CARD_TYPE });
     expect(cards).toHaveLength(1);
+    // Technician alerts are off (tech-alerts.js): the office is told, once.
+    const told = await db('notifications').whereRaw("metadata->>'technicianId' = ?", [techId]);
+    expect(told.map((row) => row.title)).toEqual([expect.stringMatching(/^Schedule — the truck clocked \S+ out$/)]);
+    expect(told[0].body).toBe('Clocked out at 5:09 PM, after the last stop');
+    // One that could not be saved with the clock-out is written by the next tick, once.
+    await db('notifications').where({ id: told[0].id }).del();
+    for (const [at, rung] of [['17:32', 1], ['17:34', 0]]) {
+      expect((await apply.applyTruckClockOuts({ now: et(at), technicianIds: [techId], raise })).bells).toBe(rung);
+    }
+    const again = await db('notifications').whereRaw("metadata->>'technicianId' = ?", [techId]);
+    expect(again.map((row) => [row.title, row.body])).toEqual([[told[0].title, told[0].body]]);
   });
 
   test('live Case C trims to departure, sets payroll review hold, and retries failed review bell on next tick', async () => {

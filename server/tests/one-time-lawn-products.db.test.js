@@ -68,6 +68,33 @@ run('the job card of a one-time lawn visit', () => {
     expect(names(built, true)).toEqual([]);
   });
 
+  // The mix goes over the whole lawn from the truck or on spots (LawnMixSheet): the card once had only its Celsius, with no surfactant and no amount.
+  test('the step card is for what was sold, never the month\'s program', async () => {
+    const steps = async (...visit) => (await card(...visit)).protocol.procedure;
+    const seen = ({ lawn }) => lawn.spots.map(({ see }) => see);
+    const weed = await steps('weed');
+    expect(weed.lawn).toMatchObject({ ways: ['Spray'], whole: [], spots: [], weeds: { onLawn: true } });
+    expect(weed.lawn.weeds.mix.map(({ name, addOn }) => [name, addOn])).toEqual([['Celsius WG', undefined], ['Certainty Turf Herbicide', true], ['LESCO 90/10 Nonionic Surfactant', undefined]]);
+    expect(Object.keys(weed.lawn.gear)).toEqual(expect.arrayContaining(['lawn_rig', 'weed_backpack']));
+    expect(weed.lawn.gear).not.toHaveProperty('bg_sprayer');
+    expect([weed.visitNotes, weed.notes]).toEqual([[], []]);
+    const june = await steps('weed', '2027-06-14');
+    expect(june.lawn).toMatchObject({ ways: ['Spray'], whole: [], weeds: { alone: true, onLawn: true } });
+    expect(seen(june)).toEqual(['Sedge and kyllinga']);
+    // February's weeds are light spots only, while the lawn greens up.
+    expect((await steps('weed', '2027-02-14')).lawn).toMatchObject({ ways: [], weeds: { alone: true } });
+    const feeding = await steps('fert', '2027-06-14');
+    expect(feeding.lawn).toMatchObject({ ways: ['Spray'], weeds: null, spots: [] });
+    expect(feeding.lawn.gear).not.toHaveProperty('weed_backpack');
+    expect(feeding.visitNotes.join()).toMatch(/No N or P/);
+    const insects = await steps('pest', '2027-06-14');
+    expect(insects.lawn).toMatchObject({ ways: [], weeds: null });
+    expect(seen(insects)).toEqual(['Chinch bugs', 'Mole crickets', 'Red, sticky blades']);
+    const fungus = await steps('fungicide');
+    expect(fungus.lawn).toMatchObject({ ways: [], weeds: null });
+    expect(seen(fungus)).toEqual(['Large patch']);
+  });
+
   test('insects and fungus list only their own products, each picked on site', async () => {
     const insects = await card('pest', '2027-06-14');
     expect(names(insects, false)).toEqual([]);
@@ -82,6 +109,7 @@ run('the job card of a one-time lawn visit', () => {
     const built = await card(null);
     expect(built.products).toEqual([]);
     expect(built.lineNote).toBe('No treatment picked');
+    expect(built.protocol.procedure).toBeNull();
     const strip = await card(null, '2026-12-28', { readinessOnly: true });
     expect(strip.issues.map((issue) => issue.label)).toEqual(['No treatment picked']);
   });
@@ -93,6 +121,16 @@ run('the job card of a one-time lawn visit', () => {
     const { loadLawnGrass } = require('../services/job-card-lawn-grass');
     const [{ id }] = await trx('scheduled_services').insert({ customer_id: customerId, property_id: primary.id, scheduled_date: '2026-12-28', service_type: 'One-Time Lawn Care Service' }).returning('id');
     expect(await loadLawnGrass({ customerId, serviceId: id, lawnSqft: 4800 }, trx)).toMatchObject({ cultivar: 'Palmetto', otherGrasses: ['bahiagrass'] });
+  });
+
+  test('a home whose Bahia is only on its own property row is named Bahia, whatever the older customer text says', async () => {
+    const [home] = await trx('customer_properties').insert({ customer_id: customerId, active: true, is_primary: true, address_line1: '1 Test St', city: 'Bradenton', state: 'FL', zip: '34202', lawn_type: 'Bahia' }).returning('id');
+    await trx('customers').where({ id: customerId }).update({ lawn_type: 'St. Augustine' });
+    await trx('customer_turf_profiles').where({ customer_id: customerId }).update({ grass_type: null, track_key: null });
+    const { loadLawnGrass, visitGrassType } = require('../services/job-card-lawn-grass');
+    const [{ id }] = await trx('scheduled_services').insert({ customer_id: customerId, property_id: home.id, scheduled_date: '2026-12-28', service_type: 'One-Time Lawn Care Service' }).returning('id');
+    expect(await visitGrassType(id, trx)).toBe('bahia');
+    expect(await loadLawnGrass({ customerId, serviceId: id, lawnSqft: 4800 }, trx)).toMatchObject({ grassType: 'bahia', grassLabel: 'Bahia' });
   });
 
   test('the weed mix still carries this lawn\'s yearly use, like any spot product', async () => {

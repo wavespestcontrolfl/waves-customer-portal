@@ -53,7 +53,7 @@ import HandoffPrepayQr from '../components/estimate/HandoffPrepayQr';
 import { askHandoffCapabilities, isHandoffMode, requestTapSave, SAVE_CARD_CAPABILITY, TERMS_CHANGED_MESSAGE } from '../lib/wavesCustomerHandoff';
 import { fmtMoney } from '../lib/money';
 import { loadStripeSdk } from '../lib/stripeLoader';
-import { CONSENT_VERSION, consentAttestation, CONSENT_VERSION_STALE_CODE, CONSENT_VERSION_STALE_MESSAGE } from '../lib/paymentMethodConsentText';
+import { CONSENT_VERSION, SAVE_ONLY_CONSENT_VERSION, consentAttestation, CONSENT_VERSION_STALE_CODE, CONSENT_VERSION_STALE_MESSAGE } from '../lib/paymentMethodConsentText';
 import {
   WAVES_SUPPORT_PHONE_TEL,
   WAVES_SUPPORT_SMS_TEL,
@@ -65,7 +65,29 @@ const secureCardUrl = (tok, suffix = '') => `${API_BASE}/public/secure-card/${en
 // attests the saved-payment-method consent text version this bundle renders
 // beside the capture checkbox (codex #5434 r1 P1); the server stamps it on
 // the intent and refuses a stale one with 409 CONSENT_VERSION_STALE.
-const PAGE_URL = (token) => `${secureCardUrl(token)}?consentTextVersion=${encodeURIComponent(CONSENT_VERSION)}`;
+const PAGE_URL = (token) => `${secureCardUrl(token)}?consentTextVersion=${encodeURIComponent(CONSENT_VERSION)}&saveOnlyConsentTextVersion=${encodeURIComponent(SAVE_ONLY_CONSENT_VERSION)}`;
+
+// A customer's own link (no visit): Auto Pay, or the save-only page (owner 2026-12-29).
+const AUTO_PAY_COPY = {
+  title: (name) => (name ? `${name}, set up Auto Pay` : 'Set up Auto Pay'),
+  intro: (bankOffered) => `Save a ${bankOffered ? 'card or bank account' : 'card'} and each completed service is paid automatically. Nothing is charged today.`,
+  save: (bank) => (bank ? 'Save bank account & turn on Auto Pay' : 'Save card & turn on Auto Pay'),
+  savedFor: 'Auto Pay',
+  saving: 'Your payment method was received and Auto Pay is being turned on. Refresh this page in a moment to confirm.',
+  saved: 'Auto Pay is set up. Nothing was charged today — after each completed service, that service’s amount is charged to your saved payment method automatically. You can change or remove it anytime in the Waves app.',
+  closed: 'This Auto Pay setup link has expired or Auto Pay is already set up. Text or call us for a fresh link — we’re happy to help.',
+};
+const SAVE_ONLY_COPY = {
+  // Card only: there is no other payment method to switch to.
+  capture: { saveOnly: true, onReplace: undefined },
+  title: (name) => (name ? `${name}, save a card` : 'Save a card'),
+  intro: () => 'Save a card for future services. Nothing is charged today.',
+  save: () => 'Save card',
+  savedFor: 'future services',
+  saving: 'Your card is being saved. Refresh this page in a moment to confirm.',
+  saved: 'Your card is saved. Nothing was charged today. You can remove it anytime in the Waves app.',
+  closed: 'This link has expired. Text or call us for a fresh link — we’re happy to help.',
+};
 
 const FONT_BODY = "'Inter', system-ui, sans-serif";
 const S = {
@@ -678,6 +700,7 @@ function SecureAppointmentPageInner({ token }) {
   // Standalone Auto Pay setup link (GATE_AUTOPAY_SETUP_LINK): no visit,
   // no fee disclosure, no plan choice — the same capture with its own copy.
   const standalone = data?.kind === 'customer';
+  const copy = data?.saveOnly ? SAVE_ONLY_COPY : AUTO_PAY_COPY;
   const bankOffered = Array.isArray(data?.paymentMethodTypes) && data.paymentMethodTypes.includes('us_bank_account');
   // The customer's own link (hand-off prepay QR): absolute, so a phone camera opens it.
   const secureLinkUrl = `${window.location.origin}/secure/${token}`;
@@ -734,7 +757,7 @@ function SecureAppointmentPageInner({ token }) {
           title={standalone ? 'This link is no longer active' : 'Nothing needed here'}
         >
           {standalone
-            ? 'This Auto Pay setup link has expired or Auto Pay is already set up. Text or call us for a fresh link — we’re happy to help.'
+            ? copy.closed
             : <>This appointment doesn&rsquo;t need a card on file anymore. If anything changed, text or call us — we&rsquo;re happy to help.</>}
         </PublicStateCard>
         <BackToAccountButton />
@@ -751,7 +774,7 @@ function SecureAppointmentPageInner({ token }) {
           </h1>
           <p style={{ fontSize: 16, color: S.body, lineHeight: 1.55, marginTop: 10 }}>
             {standalone
-              ? 'Auto Pay is set up. Nothing was charged today — after each completed service, that service’s amount is charged to your saved payment method automatically. You can change or remove it anytime in the Waves app.'
+              ? copy.saved
               : 'Your card is on file and your appointment is secured. Nothing was charged today — your card is only charged after your service is completed.'}
           </p>
           {/* Frozen fee terms ride the secured payload for page-consented
@@ -787,8 +810,7 @@ function SecureAppointmentPageInner({ token }) {
         <Card>
           <h1 style={{ fontFamily: FONTS.heading, fontSize: 22, margin: 0, color: S.text }}>Finishing up&hellip;</h1>
           <p style={{ fontSize: 16, color: S.body, lineHeight: 1.55, marginTop: 10 }}>
-            Your payment method was received and Auto Pay is being turned on. Refresh
-            this page in a moment to confirm.
+            {copy.saving}
           </p>
           {handoffMode ? null : <ContactRow />}
         </Card>
@@ -873,7 +895,7 @@ function SecureAppointmentPageInner({ token }) {
                   opacity: planBusy ? 0.55 : 1,
                 }}
               >
-                {planBusy ? 'Switching…' : 'Save a card and pay per visit instead'}
+                {planBusy ? 'Switching…' : 'Save a card and pay per application instead'}
               </button>
             </>
           )}
@@ -921,14 +943,14 @@ function SecureAppointmentPageInner({ token }) {
       <Card>
         <h1 style={{ fontFamily: FONTS.heading, fontSize: 22, margin: 0, color: S.text }}>
           {standalone
-            ? (data?.firstName ? `${data.firstName}, set up Auto Pay` : 'Set up Auto Pay')
+            ? copy.title(data.firstName)
             : planRecurring
               ? (data?.firstName ? `${data.firstName}, choose how you’d like to pay` : 'Choose how you’d like to pay')
               : <>{greeting}&rsquo;re one step from all set</>}
         </h1>
         <p style={{ fontSize: 16, color: S.body, lineHeight: 1.55, marginTop: 10 }}>
           {standalone
-            ? `Save a ${bankOffered ? 'card or bank account' : 'card'} and each completed service is paid automatically. Nothing is charged today.`
+            ? copy.intro(bankOffered)
             : planRecurring
               ? 'Your appointment is booked. Pick a plan below, add a card, and you’re all set.'
               : 'Add a card on file to secure your visit. Nothing is charged today — your card is only charged after your service is completed.'}
@@ -996,10 +1018,10 @@ function SecureAppointmentPageInner({ token }) {
               loadStripeSdk={loadStripeSdk}
               busy={busy}
               onStateChange={setCaptureState}
-              onReplace={handleReplace}
+              onReplace={handleReplace} {...copy.capture}
               // Replay copy matches the surface (GH Codex #4163 r2 P2): a
               // one-time visit has no plan.
-              savedFor={standalone ? 'Auto Pay' : (planRecurring ? 'this plan' : 'this visit')}
+              savedFor={standalone ? copy.savedFor : (planRecurring ? 'this plan' : 'this visit')}
               // Hand-off mode: the owner's own Apple Pay / Google Pay is never offered.
               hideWallets={handoffMode} walletBlocked={termsPending}
               onBeforeWalletConfirm={recordTerms} onWalletSaved={(si) => handleSave(si.id)} onWalletBusyChange={setBusy}
@@ -1023,7 +1045,7 @@ function SecureAppointmentPageInner({ token }) {
               {busy
                 ? 'Saving…'
                 : standalone
-                  ? (captureState.methodType === 'us_bank_account' ? 'Save bank account & turn on Auto Pay' : 'Save card & turn on Auto Pay')
+                  ? copy.save(captureState.methodType === 'us_bank_account')
                   : (planRecurring ? 'Save card & confirm my plan' : 'Save card & secure my visit')}
             </button>
             {tapOffered ? (

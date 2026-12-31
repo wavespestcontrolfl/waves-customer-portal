@@ -55,7 +55,7 @@ describe('pricePestInitialRoach priceOverride', () => {
     expect(overridden.margin).toBeGreaterThan(bracket.margin);
   });
 
-  test('standalone native scale honors the override', () => {
+  test('the standalone treatment honors the override', () => {
     const line = pricePestInitialRoach(PROPERTY, {
       roachType: 'regular',
       standalone: true,
@@ -63,7 +63,7 @@ describe('pricePestInitialRoach priceOverride', () => {
     });
     expect(line.scaleKey).toBe('regular_standalone');
     expect(line.price).toBe(300);
-    expect(line.bracketPrice).toBe(239);
+    expect(line.bracketPrice).toBe(350);
     expect(line.priceOverridden).toBe(true);
   });
 
@@ -122,7 +122,7 @@ describe('generateEstimate override plumbing', () => {
     expect(line).toBeTruthy();
     expect(line.standalone).toBe(true);
     expect(line.price).toBe(260);
-    expect(line.bracketPrice).toBe(239);
+    expect(line.bracketPrice).toBe(350);
     expect(line.priceOverridden).toBe(true);
   });
 
@@ -144,7 +144,7 @@ describe('generateEstimate override plumbing', () => {
     expect(auto.price).toBe(275);
     expect(auto.bracketPrice).toBe(199);
     expect(standalone.price).toBe(300);
-    expect(standalone.bracketPrice).toBe(239);
+    expect(standalone.bracketPrice).toBe(350);
   });
 
   test('legacy mapper carries the override flags onto the persisted one-time item', () => {

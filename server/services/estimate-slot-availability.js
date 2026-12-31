@@ -64,6 +64,7 @@ const { getDailyRainOutlookBounded } = require('./weather-forecast');
 const {
   pricingBundleMatchesEstimateTotals,
 } = require('./estimate-pricing-bundle-utils');
+const { namedProgram } = require('./tree-shrub-visit-choice');
 
 const BLOCKED_STATES_FOR_SLOTS = new Set(['accepted', 'declined', 'expired']);
 
@@ -504,7 +505,8 @@ function recurringRowsForEstimate(estimate = {}, estData = {}, selectedFrequency
   const { recurringServiceKey } = require('./estimate-converter');
   const selectedKeys = new Set(selected.map(recurringServiceKey));
   const rows = [...selected, ...stored.filter((row) => !selectedKeys.has(recurringServiceKey(row)))];
-  const cadences = bundleServiceCadences(serviceCadences);
+  const cadences = bundleServiceCadences(serviceCadences)
+    || namedProgram(estData, selectedFrequencyValue(estData, selectedFrequency));
   if (!cadences) return rows;
 
   // Bundle selectedFrequency owns pest; the other axes must be restamped
@@ -1071,7 +1073,8 @@ function resolveSingleFirstVisitChoice(serviceMode, reservationServiceMix, servi
   for (const svc of services) {
     if (!svc?.service || seen.has(svc.service)) continue;
     seen.add(svc.service);
-    choices.push({ service: svc.service, label: svc.label || svc.service });
+    // The service's name alone: without pest, a 9 or 12 visit lawn came out as "Lawn Care (Quarterly)".
+    choices.push({ service: svc.service, label: compactServiceLabel(svc.label || svc.service) });
   }
   const normalized = typeof requestedFirst === 'string' ? requestedFirst.trim().toLowerCase() : '';
   const chosen = (normalized && services.find((svc) => svc.service === normalized))
@@ -2573,6 +2576,29 @@ function makeRoomPlacement({ estimateZone, coords, serviceMix, candidateExpected
   };
 }
 
+// The offer cache key's part for the list below: a flip of either gate it reads must not serve the other list.
+function routeOfferDimensions(userOpts) {
+  if (userOpts.offer !== true || featureGates.bookingRouteOffersLive?.() !== true) return [];
+  return [`route_offers:${featureGates.sharedArrivalWindowsMode?.()}`];
+}
+
+// GATE_BOOKING_ROUTE_OFFERS (scheduling/booking-route-offers.js): the final free list, sorted, with the hours the driven
+// route allows. Each of them still passes this page's own placement rules, with only the technician's own booked stops of
+// that day left out: other holds, unassigned visits, interviews, zone limits, capability, shift and the service line.
+async function routeOfferPool(pool, userOpts, args) {
+  if (userOpts.offer !== true || featureGates.bookingRouteOffersLive?.() !== true) return pool;
+  const { estimateId, estimateZone, coords, serviceMix, candidateExpectedMinutes, lineRanking } = args;
+  const pageRules = async (slots, ownStopIds) => {
+    const day = { dateFrom: slots[0].date, dateTo: slots[0].date, ownEstimateId: estimateId };
+    const kept = await filterCollidingSlots(slots, { ...day, estimateZone, coords, serviceMix, candidateExpectedMinutes, excludeServiceIds: ownStopIds });
+    return applyLineOfferRule(await dropLiveMakeRoomDestinations(kept, { ...day, conn: db }), lineRanking);
+  };
+  const list = await require('./scheduling/booking-route-offers').withRouteOffers(pool, {
+    ...args, conn: db, pageRules, onePerHour: onePerHourOn(), nearMinutes: DEFAULT_OPTS.proximityDriveMinutes,
+  });
+  return list === pool ? pool : [...list].sort(compareCustomerFacingSlots);
+}
+
 // Mode on, hour mode only: the page offers one make-room hour (booking-make-room findMakeRoomOffers). Capacity mode
 // offers nothing and keeps the shadow-style background check.
 function makeRoomOffersOn(mode) {
@@ -2704,7 +2730,7 @@ function buildCalendarSlots(pool, makeRoomSlot = null) {
 
 // Gate/policy dimensions included in the offer cache key so live flips never
 // serve stale offers built under different capacity/ranking/hold/make-room rules.
-function cachePolicyDimensions(makeRoomOffer) {
+function cachePolicyDimensions(makeRoomOffer, userOpts) {
   const mode = capacityEnabled()
     ? 'capacity_v2'
     : (featureGates.schedulingPlanMinutesOnly?.() ? 'plan_minutes' : 'legacy_capacity');
@@ -2725,7 +2751,7 @@ function cachePolicyDimensions(makeRoomOffer) {
       featureGates.makeRoomLaterDaysLive?.() ? 'mr_later:on' : 'mr_later:off',
     );
   }
-  return dims;
+  return [...dims, ...routeOfferDimensions(userOpts)];
 }
 
 function canStoreInWrapperCache({ funnelDays, skipResultCache, bypassCache, routeDayPolicyKey, cacheGenerationAtStart }) {
@@ -2753,14 +2779,10 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     throw Object.assign(new Error('estimate not found'), { code: 'ESTIMATE_NOT_FOUND' });
   }
   if (BLOCKED_STATES_FOR_SLOTS.has(estimate.status)) {
-    const err = new Error(`cannot load slots for estimate in state '${estimate.status}'`);
-    err.code = 'ESTIMATE_TERMINAL';
-    throw err;
+    throw Object.assign(new Error(`cannot load slots for estimate in state '${estimate.status}'`), { code: 'ESTIMATE_TERMINAL' });
   }
   if (estimate.expires_at && new Date(estimate.expires_at) < new Date()) {
-    const err = new Error('estimate has expired');
-    err.code = 'ESTIMATE_EXPIRED';
-    throw err;
+    throw Object.assign(new Error('estimate has expired'), { code: 'ESTIMATE_EXPIRED' });
   }
   Object.assign(opts, require('./same-day-fee').sameDayFeeDates(estimate, userOpts.serviceMode, opts));
   const serviceProfile = await resolveCatalogSlotProfile(estimate, userOpts);
@@ -2802,7 +2824,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     estimateId,
     `move-in:${moveInDate || 'none'}`,
     `route-days:${routeDayPolicyKey}`,
-    ...cachePolicyDimensions(makeRoomOffer),
+    ...cachePolicyDimensions(makeRoomOffer, userOpts),
     // A flip of GATE_CUSTOMER_LAST_START_16 must not serve cached 17:00 offers.
     customerLastStart16Enabled() ? 'last_start_16' : 'last_start_17',
     // A flip of GATE_ESTIMATE_SLOT_ONE_PER_HOUR must not serve the other list shape.
@@ -3177,17 +3199,23 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   // GATE_CUSTOMER_ROUTE_CHECK: drop only a start that would make another customer late,
   // over the final eligible pool (every filter above has run). Inside this uncached
   // builder, so a wrapper cache hit neither recomputes nor logs.
-  const { routeChecked, funneledEligible, funnel } = await routeCheckWithFunnelFallback({ allBookable, funnelDays, preferredSeedDates, funneledEligible: initialFunneled, funnel: initialFunnel, checkOpts: { coords, estimateId, durationMinutes: serviceProfile.durationMinutes, mode: routeCheckMode, serviceProfile } });
-  // GATE_BOOKING_MAKE_ROOM: the taken hours this customer could have, measured against this same final pool.
-  const makeRoomArgs = {
-    estimateId, pool: routeChecked, coords, durationMinutes: serviceProfile.durationMinutes, candidateExpectedMinutes,
+  const { routeChecked: clockChecked, funneledEligible, funnel } = await routeCheckWithFunnelFallback({ allBookable, funnelDays, preferredSeedDates, funneledEligible: initialFunneled, funnel: initialFunnel, checkOpts: { coords, estimateId, durationMinutes: serviceProfile.durationMinutes, mode: routeCheckMode, serviceProfile } });
+  const requestArgs = {
+    estimateId, coords, durationMinutes: serviceProfile.durationMinutes, candidateExpectedMinutes,
     prospectiveService: prospectiveServiceFields(serviceProfile),
     dateFrom, dateTo,
-    // The page's capability rule (filterCollidingSlots) for the technician whose stop would move.
+    // The page's capability rule (filterCollidingSlots) for the technician whose stop would move or share its hour.
     capabilityRows: serviceProfile.reservationServiceMix ? capabilityRowsFor(serviceProfile.reservationServiceMix) : null,
     // The zone the page passes find-time, for the self-serve drive cap's route-day lift.
     zoneSlug: routeDaySlug,
     admit: makeRoomAdmit({ opts, serviceProfile, dateFrom, dateTo, funnelDays, funnelTechDays, funnel, outdoorHolds: outdoorHoldState.applicableHolds }),
+  };
+  // GATE_BOOKING_ROUTE_OFFERS (offer lists only): the hours the driven route allows join the pool and the far-costlier
+  // hours of a day leave it. The very same array comes back when nothing changes.
+  const routeChecked = await routeOfferPool(clockChecked, userOpts, { ...requestArgs, estimateZone, serviceMix: serviceProfile.reservationServiceMix, lineRanking });
+  // GATE_BOOKING_MAKE_ROOM: the taken hours this customer could have, measured against this same final pool.
+  const makeRoomArgs = {
+    ...requestArgs, pool: routeChecked,
     placement: makeRoomPlacement({ estimateZone, coords, serviceMix: serviceProfile.reservationServiceMix, candidateExpectedMinutes, estimateId, lineRanking }),
   };
   // Mode on: the earliest passing make-room hour joins the list below (the free list when none does). Shadow, and
@@ -3198,9 +3226,8 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   // The scarcity count below reads `bookable` when no funnel is active: leave out what the check removed.
   let countedBookable = bookable;
   if (routeChecked !== funneledEligible) {
-    const kept = new Set(routeChecked);
-    const removed = new Set(funneledEligible.filter((slot) => !kept.has(slot)));
-    countedBookable = bookable.filter((slot) => !removed.has(slot));
+    const checked = new Set([...funneledEligible, ...routeChecked]);
+    countedBookable = [...bookable.filter((slot) => !checked.has(slot)), ...routeChecked].sort(compareCustomerFacingSlots);
   }
   // LIVE line map or graced candidates: run the one-per-hour collapse AFTER
   // routeCheckedPool so an uncertified graced tech never hides a valid alternate tech.

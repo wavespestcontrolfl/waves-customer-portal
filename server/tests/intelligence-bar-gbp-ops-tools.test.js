@@ -17,7 +17,7 @@ jest.mock('../config/locations', () => ({
 const mockGbp = {
   configured: false,
   isLocationConfigured: jest.fn(),
-  getLocationDetails: jest.fn(),
+  getListingState: jest.fn(),
   listLocalPosts: jest.fn(),
 };
 jest.mock('../services/google-business', () => mockGbp);
@@ -47,8 +47,8 @@ describe('intelligence bar GBP ops tool', () => {
   test('maps listing state and recent posts per location; one failure stays isolated', async () => {
     mockGbp.configured = true;
     mockGbp.isLocationConfigured.mockImplementation(async (id) => id === 'bradenton');
-    mockGbp.getLocationDetails.mockResolvedValueOnce({
-      locationState: { isVerified: true, isPublished: true, isSuspended: false },
+    mockGbp.getListingState.mockResolvedValueOnce({
+      live: true,
     });
     mockGbp.listLocalPosts.mockRejectedValueOnce(new Error('quota exceeded'));
 
@@ -59,22 +59,20 @@ describe('intelligence bar GBP ops tool', () => {
 
     const bradenton = result.locations.find(l => l.location_id === 'bradenton');
     expect(bradenton.connected).toBe(true);
-    expect(bradenton.listing_state).toEqual({
-      is_verified: true, is_published: true, is_suspended: false, is_disconnected: null,
-    });
+    expect(bradenton.listing_state).toEqual({ live: true });
     // Posts call failed — isolated to its own field, listing state intact
     expect(bradenton.posts_error).toMatch(/quota exceeded/);
 
     const venice = result.locations.find(l => l.location_id === 'venice');
     expect(venice.connected).toBe(false);
     expect(venice.note).toMatch(/reconnect/i);
-    expect(mockGbp.getLocationDetails).toHaveBeenCalledTimes(1);
+    expect(mockGbp.getListingState).toHaveBeenCalledTimes(1);
   });
 
   test('post summaries are truncated', async () => {
     mockGbp.configured = true;
     mockGbp.isLocationConfigured.mockResolvedValue(true);
-    mockGbp.getLocationDetails.mockResolvedValue({ locationState: {} });
+    mockGbp.getListingState.mockResolvedValue({ live: true });
     mockGbp.listLocalPosts.mockResolvedValue([
       { createTime: '2026-07-15T12:00:00Z', state: 'LIVE', summary: 'z'.repeat(500) },
     ]);
@@ -85,5 +83,21 @@ describe('intelligence bar GBP ops tool', () => {
       expect(loc.recent_posts[0].summary).toHaveLength(140);
       expect(loc.recent_posts[0].state).toBe('LIVE');
     }
+  });
+
+  test.each([
+    [{ complyWithGuidelines: { recommendationReason: 'BUSINESS_LOCATION_SUSPENDED' } }, 'suspended'],
+    [{ complyWithGuidelines: { recommendationReason: 'BUSINESS_LOCATION_DISABLED' } }, 'disabled'],
+    [{ resolveOwnershipConflict: {} }, 'another profile owns this location'],
+    [{ waitForVoiceOfMerchant: {} }, 'waiting for Google to review it'],
+    [{ verify: { hasPendingVerification: false } }, 'not verified'],
+    [{}, 'Google gave no reason'],
+  ])('a listing that is not live says why: %j', async (why, reason) => {
+    mockGbp.configured = true;
+    mockGbp.isLocationConfigured.mockResolvedValue(true);
+    mockGbp.getListingState.mockResolvedValue({ live: false, why });
+    mockGbp.listLocalPosts.mockResolvedValue([]);
+    const result = await executeGbpOpsTool('get_gbp_status');
+    expect(result.locations[0].listing_state).toEqual({ live: false, reason });
   });
 });

@@ -110,7 +110,7 @@ function MenuDirectory({ role }) {
 
       {menu.systemLinks.length > 0 && (
         <UiSurface className={office ? "mt-3" : "admin-waves-panel mt-3 space-y-1 p-2.5"} density="comfortable">
-          <section aria-label="System" className={office ? "office-menu-system grid grid-cols-2 gap-2" : undefined}>
+          <section aria-label="System" className={office ? "office-menu-system grid grid-cols-2 gap-2 [&>:first-child:nth-last-child(odd)]:col-span-2" : undefined}>
             {menu.systemLinks.map((item) => <MenuItemRow key={item.id} item={item} />)}
           </section>
         </UiSurface>

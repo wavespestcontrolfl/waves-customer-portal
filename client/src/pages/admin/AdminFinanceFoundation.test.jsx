@@ -12,6 +12,7 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 import BankingPage from "./BankingPage";
 import TaxPage from "./TaxPage";
 const response = (data, status = 200) =>
@@ -84,6 +85,7 @@ const defaults = {
   "/api/client-errors": {},
 };
 beforeEach(() => {
+  _resetAdminReadCacheForTests();
   requests = [];
   overrides = new Map();
   localStorage.clear();
@@ -495,13 +497,13 @@ describe("Finance workflow preservation", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Payout 7\/19\/2026/ }));
     expect(screen.getByRole("group", { name: "Match the payout arriving 7/21/2026" })).toBeInTheDocument();
   });
-  it("says the Dashboard charts are unavailable when they cannot be read, never $0, and reads them again on Retry", async () => {
+  it("says once that the Dashboard charts could not be read, never $0, and reads them again on Retry", async () => {
     const key = "GET /api/admin/banking/charts";
     overrides.set(key, () => response({ error: "no" }, 500));
     open(BankingPage);
     fireEvent.click(within(screen.getByRole("navigation", { name: "Banking section" })).getByRole("button", { name: "Dashboard" }));
     await screen.findByText("The charts could not be loaded.");
-    expect(screen.getAllByText("Unavailable")).toHaveLength(2);
+    expect(screen.queryByText("Unavailable")).toBeNull();
     expect(screen.queryByText(/came in/)).toBeNull();
     overrides.delete(key);
     fireEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
@@ -512,7 +514,7 @@ describe("Finance workflow preservation", () => {
     open(TaxPage);
     await taxSection("Setup", "Taxability");
     const control = await screen.findByRole("button", {
-      name: /Example pest control/,
+      name: "Change Example pest control",
     });
     fireEvent.click(control);
     const question = await screen.findByRole("dialog");
@@ -526,7 +528,7 @@ describe("Finance workflow preservation", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Change tax status" }));
     await screen.findByRole("alert");
     await waitFor(() => expect(control).toBeEnabled());
-    expect(control).toHaveTextContent("Taxable");
+    expect(control.closest(".money-card")).toHaveTextContent("Taxable");
     expect(requests.find((r) => r.key === key).body).toEqual({
       isTaxable: false,
     });
@@ -535,7 +537,7 @@ describe("Finance workflow preservation", () => {
     open(TaxPage);
     await taxSection("Expenses");
     fireEvent.click(
-      await screen.findByRole("button", { name: "+ Add expense", exact: true }),
+      await screen.findByRole("button", { name: "Add expense", exact: true }),
     );
     edit("Description *", "Synthetic expense");
     edit("Amount *", "85.50");
@@ -575,19 +577,21 @@ describe("Finance workflow preservation", () => {
       "Could not load expenses",
     );
     expect(
-      screen.queryByText("Total expenses", { exact: true }),
+      screen.queryByText("Deductible", { exact: true }),
     ).not.toBeInTheDocument();
-    overrides.delete("GET /api/admin/tax/expenses");
+    overrides.set("GET /api/admin/tax/expenses", () =>
+      response({ total: 1, expenses: [], summary: [{ category: "Example", total: 40, deductible: 25 }] }),
+    );
     fireEvent.click(
       screen.getByRole("button", { name: "Retry", exact: true }),
     );
-    await screen.findByText("Total expenses", { exact: true });
+    await screen.findByText("Deductible", { exact: true });
   });
   it.each([
-    [{}, "0"],
+    [{}, null],
     [{ matched_expense: 2, matched_payout: 3 }, "5"],
   ])(
-    "keeps unavailable matched counts distinct from a loaded total (%j)",
+    "shows no matched count while counts are unavailable, or when there are none (%j)",
     async (counts, expected) => {
       const key = "GET /api/admin/tax/bank-import/status";
       overrides.set(key, () => response({ enabled: true, counts: {} }));
@@ -602,25 +606,20 @@ describe("Finance workflow preservation", () => {
       await screen.findByRole("button", { name: "Import", exact: true });
       const release = hold(key);
       await taxSection("Expenses", "Import");
-      const matched = within(
-        (await screen.findByText("Matched", { exact: true })).parentElement,
-      );
-      expect(matched.getByText("—", { exact: true })).toBeInTheDocument();
+      expect(screen.queryByText("Matched", { exact: true })).not.toBeInTheDocument();
       await act(async () =>
         release(response({ error: "Counts unavailable" }, 503)),
       );
       const error = await screen.findByRole("alert");
       expect(error).toHaveTextContent("Counts unavailable");
-      expect(matched.getByText("—", { exact: true })).toBeInTheDocument();
+      expect(screen.queryByText("Matched", { exact: true })).not.toBeInTheDocument();
       overrides.set(key, () => response({ enabled: true, counts }));
       fireEvent.click(
         within(error).getByRole("button", { name: "Retry", exact: true }),
       );
-      await waitFor(() =>
-        expect(
-          matched.getByText(expected, { exact: true }),
-        ).toBeInTheDocument(),
-      );
+      await waitFor(() => expect(screen.queryByText("Counts unavailable", { exact: false })).not.toBeInTheDocument());
+      if (expected === null) expect(screen.queryByText("Matched", { exact: true })).not.toBeInTheDocument();
+      else expect(within((await screen.findByText("Matched", { exact: true })).parentElement).getByText(expected, { exact: true })).toBeInTheDocument();
     },
   );
   it("does not append an old page while a new bank-import filter is loading", async () => {
@@ -706,9 +705,9 @@ describe("Finance workflow preservation", () => {
     overrides.set("POST /api/admin/tax/bank-import/plaid/rows/row-open/bank-change", () => response({ success: true }));
     open(TaxPage);
     await taxSection("Expenses", "Import");
-    expect(await screen.findByText(/The bank changed this to \$12\.34 debit on 2026-09-06 — unlink to apply it\./)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Changed by bank 2" })).toBeInTheDocument();
-    expect(screen.getByText(/\$8\.00 debit on 2026-09-04 — edit the expense created from this row to match, then dismiss\./)).toBeInTheDocument();
+    expect(await screen.findByText(/The bank changed this to \$12\.34 debit on 2026-09-06\. Unlink to apply it\./)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Changed by bank (2)" })).toBeInTheDocument();
+    expect(screen.getByText(/\$8\.00 debit on 2026-09-04\. Edit the expense created from this row to match, then dismiss\./)).toBeInTheDocument();
     const apply = screen.getAllByRole("button", { name: "Apply bank's change" });
     expect(apply).toHaveLength(1); // only the unlinked row
     // the unlinked row still holds the pre-correction values: the server
@@ -825,6 +824,18 @@ describe("Finance workflow preservation", () => {
       }],
     }));
   };
+  it("holds a swipe while an account's Import switch is changed and not saved", async () => {
+    activePlaidItem();
+    open(TaxPage);
+    await taxSection("Expenses", "Import");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit accounts" }));
+    const turn = await screen.findByRole("switch", { name: "Import Checking" });
+    expect(document.querySelector("[data-swipe-hold]")).toBeNull();
+    fireEvent.click(turn);
+    expect(turn.closest("[data-swipe-hold]")).not.toBeNull();
+    fireEvent.click(turn);
+    expect(document.querySelector("[data-swipe-hold]")).toBeNull();
+  });
   it("adds accounts to a connection: Link opens with account selection, then a new account waits for confirmation", async () => {
     activePlaidItem();
     overrides.set("POST /api/admin/tax/bank-import/plaid/link-token", () => response({ linkToken: "link-sandbox-2" }));
@@ -842,7 +853,7 @@ describe("Finance workflow preservation", () => {
     open(TaxPage);
     await taxSection("Expenses", "Import");
     fireEvent.click(await screen.findByRole("button", { name: "Add accounts" }));
-    await screen.findByText(/^Confirm the accounts below: tick Import for each account to sync/);
+    await screen.findByText(/^Confirm the accounts below: turn on Import for each account to sync/);
     expect(requests.find((r) => r.key === "POST /api/admin/tax/bank-import/plaid/link-token").body)
       .toEqual({ itemId: "item-1", addAccounts: true });
     // a bank's OAuth redirect resumes this session as Add accounts, not as a re-login
@@ -865,7 +876,7 @@ describe("Finance workflow preservation", () => {
     try {
       open(TaxPage);
       expect(await screen.findByText(/The bank no longer shares Checking ••0001/)).toHaveTextContent(
-        "No new account was shared. Synced: 0 new. The bank no longer shares Checking ••0001, so no new transactions arrive for it — click Add accounts again and tick it.",
+        "No new account was shared. Synced: 0 new. The bank no longer shares Checking ••0001, so no new transactions arrive for it. Click Add accounts again and tick it.",
       );
       expect(create.mock.calls[0][0].token).toBe("link-sandbox-3");
       expect(requests.some((r) => r.key.endsWith("/reconnected"))).toBe(false);
@@ -880,7 +891,7 @@ describe("Finance workflow preservation", () => {
     );
     open(TaxPage);
     await taxSection("Expenses");
-    await screen.findByRole("button", { name: "+ Add expense" });
+    await screen.findByRole("button", { name: "Add expense" });
     expect(
       screen.queryByRole("button", { name: "Import", exact: true }),
     ).not.toBeInTheDocument();
@@ -1364,7 +1375,7 @@ describe("Banking: phone-first layout", () => {
       response({ total_available: 1500, total_pending: 100, total_instant_available: 0 }),
     );
     const dialog = await bankDialog();
-    expect(dialog.getByRole("button", { name: /Instant.*Unavailable/ })).toBeDisabled();
+    expect(dialog.getByRole("button", { name: /Instant.*\$0\.00 to send/ })).toBeDisabled();
     expect(dialog.getByRole("button", { name: /Standard.*No instant fee/ })).toHaveAttribute("aria-pressed", "true");
   });
 

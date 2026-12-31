@@ -112,7 +112,8 @@ function makeCapabilityFn(map) {
     if (row.active === false) return 'deactivated';
     return row.level || 'qualified';
   };
-  // `categories`: the visit's category, or [category, clearance]. Off for either is off; the category sets the score.
+  // `categories`: [job, category] or [category, clearance] (technician-skills.js skillNeeds). Off for either is off; the
+  // first one sets the score.
   return (techId, categories) => {
     const levels = [categories].flat().map((category) => levelOf(techId, category));
     return levels.includes('deactivated') ? 'deactivated' : levels[0];

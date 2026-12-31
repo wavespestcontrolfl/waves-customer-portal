@@ -11,7 +11,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
-import ReviewVelocityEngine, { decisionLine } from "./ReviewVelocityEngine";
+import ReviewVelocityEngine, { batchSaid, decisionLine } from "./ReviewVelocityEngine";
 
 const render = (ui) => mount(ui, { wrapper: MemoryRouter });
 const response = (body, status = 200) =>
@@ -145,7 +145,7 @@ describe("the Requests page", () => {
     render(<ReviewVelocityEngine />);
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Scans could not be loaded: Synthetic outage");
-    expect(await screen.findByText("4 new reviews in December, the most of these 2 months")).toBeInTheDocument();
+    expect(await screen.findByText("December brought the most new reviews, 4 of 6")).toBeInTheDocument();
     expect(screen.getByText("25% of asks go to Google")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText("To ask").parentElement).toHaveTextContent("1"));
     scansDown = false;
@@ -208,7 +208,7 @@ describe("Review outreach interactions", () => {
       target: { value: "resolution_check" },
     });
     fireEvent.change(
-      within(sheet).getByPlaceholderText("Compose review request..."),
+      within(sheet).getByRole("textbox", { name: "Message" }),
       {
         target: { value: "Hi Taylor, checking that everything is resolved." },
       },
@@ -277,6 +277,15 @@ describe("review-ask hold decisions (GATE_REVIEW_ASK_TECH_VOICE)", () => {
   });
 });
 
+describe("batchSaid", () => {
+  const sent = { ok: true };
+  it("counts only a text that went out as sent", () => {
+    expect(batchSaid([sent, sent])).toBe("2 review requests sent");
+    expect(batchSaid([sent, { ok: true, deferred: true }, { ok: true, queued: true }])).toBe("Review requests: 1 sent · 2 queued");
+    expect(batchSaid([{ ok: false, error: "refused" }, { ok: true, deferred: true }])).toBe("Review requests: 0 sent · 1 queued · 1 failed");
+  });
+});
+
 describe("ReviewVelocityEngine safety and UX fixes", () => {
   const customer2 = {
     ...customer,
@@ -292,17 +301,17 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
   const customerIneligible = {
     ...customer,
     id: "customer-33",
-    name: "Alex Cooldown",
+    name: "Alex Blocked",
     firstName: "Alex",
     phone: "+19415550133",
     city: "Sarasota",
     locationId: "sarasota",
     sendable: false,
     cadenceable: false,
-    eligibilityReasons: ["cooldown"],
+    eligibilityReasons: ["in_sequence"],
   };
 
-  it("Pipeline Send requires confirmation, blocks double-click, sets sendable=false after delivery, and guards Cadence double-click", async () => {
+  it("Pipeline Send requires confirmation, blocks double-click, allows the next ask after delivery, and guards Cadence double-click", async () => {
     let resolveSend;
     let resolveCadence;
     const sendPosts = [];
@@ -340,17 +349,18 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     expect(dialog).toHaveTextContent("Taylor Example");
 
     // Confirming fires one POST; double-clicking confirm is blocked.
-    const sendSmsBtn = within(dialog).getByRole("button", { name: "Send Text" });
+    const sendSmsBtn = within(dialog).getByRole("button", { name: "Send text" });
     fireEvent.click(sendSmsBtn);
     fireEvent.click(sendSmsBtn);
     await waitFor(() => expect(sendPosts).toHaveLength(1));
     resolveSend();
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    // After delivery, Send stays disabled because sendable became false.
+    // After delivery the next ask needs no wait (owner 2026-12-26); it still asks for confirmation first.
     await waitFor(() =>
-      expect(within(row).getByRole("button", { name: "Send" })).toBeDisabled(),
+      expect(within(row).getByRole("button", { name: "Send" })).toBeEnabled(),
     );
+    expect(sendPosts).toHaveLength(1);
 
     // Cadence double-click only fires one POST while in flight.
     const cadenceBtn = within(row).getByRole("button", { name: "Cadence" });
@@ -387,14 +397,12 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     expect(sheet).not.toHaveTextContent(/is what sends|private recovery inbox|Never|unknown|Stage|google\.com/);
     expect(within(sheet).queryByText("Asked")).toBeNull();
 
-    // Sending a review ask updates the still-open drawer live.
+    // Sending a review ask updates the still-open drawer live, and the next ask needs no wait.
     const sendBtn = within(sheet).getByRole("button", { name: "Send" });
     fireEvent.click(sendBtn);
-    await waitFor(() =>
-      expect(within(sheet).getByRole("button", { name: "Send" })).toBeDisabled(),
-    );
-    expect(sheet).toHaveTextContent(/Asked within the last 30 days/);
-    expect(sheet).toHaveTextContent(/Asked\s*1×, last /);
+    await waitFor(() => expect(sheet).toHaveTextContent(/Asked\s*1×, last /));
+    await waitFor(() => expect(within(sheet).getByRole("button", { name: "Send" })).toBeEnabled());
+    expect(sheet).not.toHaveTextContent(/last 30 days/);
   });
 
   it("the sheet warns before a review ask to a customer whose last rating was low, not before a private check-in", async () => {
@@ -424,9 +432,9 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
           ] },
     ))));
     const { rerender } = render(<ReviewVelocityEngine view="pipeline" />);
-    const cooled = (await screen.findByText("Alex Cooldown")).closest("tr");
-    expect(within(cooled).getByRole("button", { name: "Send" })).toBeDisabled();
-    expect(cooled).toHaveTextContent("Asked within the last 30 days");
+    const blocked = (await screen.findByText("Alex Blocked")).closest("tr");
+    expect(within(blocked).getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(blocked).toHaveTextContent("Already in an active cadence");
     expect(screen.getByText("Sam Optedout").closest("tr")).toHaveTextContent("Opted out of review texts");
     rerender(<ReviewVelocityEngine view="log" />);
     expect(await screen.findByText("Review request sent to Sam Feed (text, by staff)")).toBeInTheDocument();
@@ -469,19 +477,19 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     // Clear location filter back to All Locations.
     fireEvent.change(screen.getByLabelText("Filter by location"), { target: { value: "all" } });
     expect(await screen.findByText("Taylor Example")).toBeInTheDocument();
-    expect(screen.getByText("Alex Cooldown")).toBeInTheDocument();
+    expect(screen.getByText("Alex Blocked")).toBeInTheDocument();
 
-    // Select All checks header checkbox; clicking Clear unchecks it.
+    // Select All checks header switch; clicking Clear unchecks it.
     const selectAll = screen.getByLabelText("Select all customers");
     fireEvent.click(selectAll);
     expect(selectAll).toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(selectAll).not.toBeChecked();
 
-    // Toggling or double-clicking a row checkbox never opens the customer drawer.
+    // Toggling or double-clicking a row switch never opens the customer drawer.
     const firstRow = screen.getByText("Taylor Example").closest("tr");
-    const rowCheckbox = within(firstRow).getByRole("checkbox");
-    fireEvent.doubleClick(rowCheckbox);
+    const rowSwitch = within(firstRow).getByRole("switch");
+    fireEvent.doubleClick(rowSwitch);
     expect(screen.queryByRole("dialog")).toBeNull();
 
     // Select all 3 (2 sendable + 1 ineligible with phone) and run Batch Send.
@@ -496,7 +504,7 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     fireEvent.click(within(modal).getByRole("button", { name: "Send to 2" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    // Only the 2 sendable customers received POSTs (Alex Cooldown was skipped).
+    // Only the 2 sendable customers received POSTs (Alex Blocked was skipped).
     const sentIds = fetchSpy.mock.calls
       .filter(([u, o]) => String(u).endsWith("/admin/reviews/send-request") && o?.method === "POST")
       .map(([, o]) => JSON.parse(o.body).customerId);
@@ -509,10 +517,42 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     expect(activityAfter - activityBefore).toBe(1);
   });
 
+  it("a batch says what really went out, and keeps the customers it could not text ticked", async () => {
+    const customer3 = { ...customer, id: "customer-44", name: "Casey Third", firstName: "Casey", phone: "+19415550144" };
+    vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
+      const path = String(url);
+      if (options.method === "POST" && path.endsWith("/admin/reviews/send-request")) {
+        const { customerId } = JSON.parse(options.body);
+        // One goes out, one is held for the morning, one is refused.
+        if (customerId === "customer-17") return response({ success: true });
+        if (customerId === "customer-22") return response({ success: false, deferred: true, message: "Send deferred." }, 202);
+        return response({ error: "Customer is archived" }, 409);
+      }
+      if (path.includes("outreach-candidates")) return response({ customers: [customer, customer2, customer3], reviewSequencesEnabled: true });
+      if (path.includes("outreach-analytics")) return response({});
+      return response({ items: [] });
+    }));
+    render(<ReviewVelocityEngine view="pipeline" />);
+    const ticked = (name) => within(screen.getByText(name).closest("tr")).getByRole("switch");
+    await screen.findByText("Casey Third");
+
+    fireEvent.click(screen.getByLabelText("Select all customers"));
+    fireEvent.click(screen.getByRole("button", { name: "Batch Send" }));
+    const modal = await screen.findByRole("dialog", { name: "Batch send review requests" });
+    fireEvent.click(within(modal).getByRole("button", { name: "Send to 3" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // Before: the held text counted as sent ("2 sent · 1 failed") and every tick was cleared.
+    expect(screen.getByText("Review requests: 1 sent · 1 queued · 1 failed")).toBeInTheDocument();
+    expect(ticked("Casey Third")).toBeChecked();
+    expect(ticked("Taylor Example")).not.toBeChecked();
+    expect(ticked("Jordan Venice")).not.toBeChecked();
+  });
+
   it("handles non-JSON server error responses gracefully instead of crashing with SyntaxError", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>Bad Gateway</html>", { status: 502 })));
     render(<ReviewVelocityEngine />);
-    expect(await screen.findByText(/Couldn't load candidates: HTTP 502/)).toBeInTheDocument();
+    expect(await screen.findByText(/Couldn't load candidates: The server had a problem. Try again./)).toBeInTheDocument();
   });
 
   it("Pipeline search finds a customer the page did not load, who can be opened and stays out of the unsearched list", async () => {

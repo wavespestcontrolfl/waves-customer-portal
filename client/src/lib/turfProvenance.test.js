@@ -1,5 +1,5 @@
 import { describe, test, expect } from "vitest";
-import { describeTurfProvenance } from "./turfProvenance";
+import { countyPhotoSuggestion, describeTurfProvenance, turfPreviewSf } from "./turfProvenance";
 
 describe("describeTurfProvenance", () => {
   test("labels Manatee pixel turf with imagery date, in-lot + curb strip breakdown, and large AI disagreement warning", () => {
@@ -148,5 +148,31 @@ describe("describeTurfProvenance", () => {
     });
     expect(zeroAi.disagreementWarning).toContain("AI guess (0 sf)");
     expect(zeroAi.disagreementWarning).toContain("4,500 sf");
+  });
+
+  test("names the county photo as the source of a suggested size, until a person confirms it", () => {
+    const home = {
+      enrichedProfile: { turfObservation: "unobservable", estimatedTurfSf: 0 },
+      aiTurfSqFt: 0,
+      confirmedTurfSqFt: null,
+      lotEstimateTurfSqFt: 3200,
+      countyPhoto: { turfSf: 3200, flown: "Dec 2025 to Feb 2026" },
+    };
+    expect(describeTurfProvenance(home)).toMatchObject({
+      badgeLabel: "County photo 3,200 sf", displaySource: "County photo", sourceDetail: "County photo, Dec 2025 to Feb 2026",
+    });
+    expect(describeTurfProvenance({ ...home, confirmedTurfSqFt: 3000 }).displaySource).toBe("Confirmed");
+  });
+
+  test("shows the county photo size only for the home it was read for", () => {
+    const profile = { turfObservation: "unobservable", turfFallbackPreviewSf: 2368, countyPhotoLawn: { turfSf: 3200 } };
+    const same = { lot: false, building: false };
+    const preview = (over) => turfPreviewSf({ profile, dimsChanged: same, enginePreviewSf: 2400, lotSqFt: 6275, ...over });
+    expect(preview()).toBe(3200);
+    expect(preview({ dimsChanged: { lot: true, building: false } })).toBe(2400);
+    expect(preview({ profile: { ...profile, countyPhotoLawn: undefined } })).toBe(2400);
+    expect(preview({ profile: { ...profile, countyPhotoLawn: undefined }, enginePreviewSf: null })).toBe(2368);
+    expect(preview({ dimsChanged: { lot: true, building: false }, enginePreviewSf: null })).toBeNull();
+    expect(countyPhotoSuggestion({ ...profile, turfObservation: undefined }, same)).toBeUndefined();
   });
 });

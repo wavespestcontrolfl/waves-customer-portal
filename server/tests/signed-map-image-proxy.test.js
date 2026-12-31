@@ -138,7 +138,9 @@ describe('signedMapImagePathFromStaticUrl (lookup URLs)', () => {
     const withExtras = `${KEYED}&markers=color:red|1,2&path=weight:5|3,4&signature=abc`;
     const abs = signed.signedMapImagePathFromStaticUrl(withExtras, { absolute: true });
     expect(abs.startsWith('https://portal.wavespestcontrol.com/api/public/map-image/v1.')).toBe(true);
-    expect(abs).not.toMatch(/AIza|key=|markers|maps\.googleapis|test-maps-key/);
+    // The signed part, decoded: the signature after it is random letters, which can spell "AIza" by chance.
+    const signedText = Buffer.from(abs.split('.').at(-2), 'base64url').toString();
+    expect(signedText).toMatch(/^27\.3000000\|-82\.5000000\|19\|640x640\|1\|satellite\|\d+$/);
     const params = signed.verifyMapImageToken(abs.split('/').pop());
     expect(params).toEqual({ lat: '27.3000000', lng: '-82.5000000', zoom: 19, width: 640, height: 640, scale: 1, maptype: 'satellite' });
   });

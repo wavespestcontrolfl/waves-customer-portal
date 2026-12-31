@@ -2,15 +2,19 @@
 import { useRef, useState } from "react";
 import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, UiSurface, cn } from "../../../components/ui";
 import { API_BASE, adminFetch, errMessage } from "./staffShared";
+import { requestReason } from "../../../lib/requestReason";
 
 // The categories a document can carry. The list's filter puts "All documents" in front.
 export const DOC_CATEGORIES = [
-  { value: "sop", label: "SOPs" },
+  { value: "hr", label: "Employee records" },
+  { value: "insurance", label: "Insurance" },
+  { value: "license", label: "Licenses" },
   { value: "onboarding", label: "New hire onboarding" },
   { value: "offer_letter", label: "Offer letters" },
   { value: "policy", label: "Policies" },
-  { value: "training", label: "Training" },
   { value: "safety", label: "Safety" },
+  { value: "sop", label: "SOPs" },
+  { value: "training", label: "Training" },
   { value: "general", label: "General" },
 ];
 
@@ -82,7 +86,7 @@ export function UploadDocumentDialog({ techs, onClose, onUploaded, showToast }) 
       if (!r.ok) {
         // The server's own words when it sent JSON, else the status.
         const body = await r.json().catch(() => null);
-        throw new Error(body?.error || `HTTP ${r.status}`);
+        throw new Error(requestReason(body?.error, r.status, "POST"));
       }
       showToast("Document uploaded");
       onUploaded();

@@ -2,6 +2,9 @@
  * When the evening "visits still open" reminder may go out (owner 2026-12-23), on real PostgreSQL. DB-gated: skips
  * without DATABASE_URL, runs in CI. Every row is synthetic and removed afterwards; nothing is sent.
  */
+// These are the alerts as a technician gets them; tech-alerts-off*.test.js covers the switch off.
+process.env.GATE_TECH_ALERTS = 'true';
+
 const SKIP = !process.env.DATABASE_URL;
 const describeDb = SKIP ? describe.skip : describe;
 
@@ -10,6 +13,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/push-notifications', () => ({ staffMfaPushFilter: (q) => q, sendToAdminUser: jest.fn(async () => ({ sent: 1 })) }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const db = require('../models/db');
 const PushService = require('../services/push-notifications');
 const { eveningTiming } = require('../services/evening-nudge-timing');
@@ -46,7 +50,7 @@ describeDb('when the evening reminder may go out', () => {
     const customerId = randomUUID();
     customerIds.push(customerId);
     await db('customers').insert({
-      id: customerId, first_name: 'Dana', last_name: 'Placeholder', phone: `+1941${String(Math.random()).slice(2, 9)}`, latitude: STOP.lat, longitude: STOP.lng,
+      id: customerId, first_name: 'Dana', last_name: 'Placeholder', phone: testPhone(), latitude: STOP.lat, longitude: STOP.lng,
     });
     const id = randomUUID();
     await db('scheduled_services').insert({

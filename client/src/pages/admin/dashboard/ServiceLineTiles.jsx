@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { EmptyState, fmtInt } from "../../../components/dashboard/chartPrimitives";
+import { fmtInt } from "../../../components/dashboard/chartPrimitives";
 import { Table, TBody, TD, TH, THead, TR, UiSurface } from "../../../components/ui";
 import DashboardFeed from "./DashboardFeed";
 import SampleBadge from "./SampleBadge";
@@ -38,7 +38,7 @@ function LineRow({ line }) {
         label="Close rate"
         value={fmtPct(line.close_rate)}
         notes={[
-          decided && `${fmtInt(line.accepted)}/${fmtInt(line.resolved)} resolved`,
+          line.resolved > 0 && `${fmtInt(line.accepted)}/${fmtInt(line.resolved)} resolved`,
           // Wins that came in another way (an expired offer the customer booked later).
           line.booked_other_way > 0 && `incl. ${fmtInt(line.booked_other_way)} booked another way`,
         ]}
@@ -57,10 +57,9 @@ function LineRow({ line }) {
 
 function Lines({ data }) {
   const lines = data?.lines || [];
-  if (!lines.length) return <EmptyState>No service-line activity this period.</EmptyState>;
   return (
     <UiSurface>
-      <Table layout="records" aria-label="By service line">
+      {lines.length > 0 && <Table layout="records" aria-label="By service line">
         <THead>
           <TR>
             <TH>Line</TH>
@@ -68,7 +67,7 @@ function Lines({ data }) {
           </TR>
         </THead>
         <TBody>{lines.map((line) => <LineRow key={line.key} line={line} />)}</TBody>
-      </Table>
+      </Table>}
       {(data.caveats || []).map((c) => <p key={c} className="m-0 mt-3 text-14 text-ink-secondary">{c}</p>)}
     </UiSurface>
   );

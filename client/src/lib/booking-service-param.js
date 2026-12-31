@@ -18,14 +18,14 @@ export const SERVICE_PARAM_ALIASES = Object.freeze({
   'termite-inspection': 'termite',
   'rodent-control': 'rodent',
   'bora-care': 'bora_care',
-  'cockroach-treatment': 'cockroach_control', 'german-roach-cleanout': 'german_roach', 'flea-and-tick': 'flea_tick',
+  'cockroach-treatment': 'cockroach_control', 'german-roach-cleanout': 'cockroach_control', 'flea-and-tick': 'flea_tick',
   'wdo': 'wdo_inspection', 'dead-rodent-removal': 'rodent_dead_animal_removal', 'fire-ant-yard': 'area_addon_fire_ant_yard',
   'web-sweep': 'area_addon_web_sweep', 'mud-dauber': 'mud_dauber_removal',
 });
 // Mirrors server/services/scheduling/service-booking-policy.js UNLOCKED_SHORT_FUNNEL_SPECS.
 export const UNLOCKED_SPECIALTY_SERVICES = Object.freeze([
   ['cockroach_control', 'Cockroach Treatment Service', 45, 'bug', 'Targeted 2-visit cockroach treatment package'], ['german_roach', 'German Roach Cleanout Service', 45, 'bug', 'Targeted German cockroach cleanout treatment'],
-  ['vehicle_german_roach', 'Vehicle German Roach Treatment', 30, 'bug', '2-visit vehicle German cockroach treatment'], ['flea_tick', 'Flea & Tick Treatment Service', 45, 'bug', '2-visit flea and tick treatment package'],
+  ['vehicle_german_roach', 'Cockroach Treatment Service (Vehicle)', 30, 'bug', '2-visit vehicle cockroach treatment'], ['flea_tick', 'Flea & Tick Treatment Service', 45, 'bug', '2-visit flea and tick treatment package'],
   ['tick_control', 'Tick Control Service', 45, 'bug', 'Targeted yard tick control treatment'], ['wdo_inspection', 'WDO Inspection Service', 90, 'shield', 'Wood-destroying organism inspection and report'],
   ['mud_dauber_removal', 'Mud Dauber Nest Removal', 30, 'bug', 'Targeted mud dauber nest removal'], ['rodent_dead_animal_removal', 'Dead Rodent Removal', 90, 'mouse', 'Carcass location, removal, and odor control'],
   ['area_addon_web_sweep', 'Web Sweep Service', 30, 'bug', 'Exterior eaves and spider web sweep'], ['area_addon_fire_ant_yard', 'Fire Ant Yard Treatment', 60, 'sprout', 'Targeted fire ant mound and yard treatment'],
@@ -34,10 +34,10 @@ export const UNLOCKED_SPECIALTY_SERVICES = Object.freeze([
   ['lawn_fungus_one_time', 'One-Time Lawn Fungus Control Service', 60, 'sprout', 'One lawn fungus treatment'], ['rodent_inspection', 'Rodent Inspection Service', 45, 'mouse', 'Thorough interior, attic, and exterior rodent inspection'],
   ['mosquito_misting_service', 'Mosquito Misting Service Plan', 45, 'bug', 'Mosquito misting system maintenance and service'], ['mosquito_misting_refill', 'Mosquito Misting Refill', 30, 'bug', 'Mosquito misting tank refill and check'],
 ].map(([id, label, duration, icon, desc]) => Object.freeze({ id, label, duration, icon, desc })));
-export const PACKAGE_SERVICE_IDS = new Set(['cockroach_control', 'german_roach', 'flea_tick', 'vehicle_german_roach']);
-const SINGLE_SELECT_SERVICE_IDS = new Set([...PACKAGE_SERVICE_IDS, 'area_addon_fire_ant_yard']);
-export const isSingleSelectBooking = ({ tokenEntry, quotedServiceLabel, multiServiceEnabled, selectedServiceIds }) => Boolean(tokenEntry || quotedServiceLabel || !multiServiceEnabled || (Array.isArray(selectedServiceIds) && selectedServiceIds.some((id) => SINGLE_SELECT_SERVICE_IDS.has(id))));
-export const visibleChipServices = (selected, core) => [...selected.filter((s) => !core.some((c) => c.id === s.id)), ...core];
+// Bookable only from a quote already sent (owner 2026-12-27).
+const NO_LONGER_SOLD = new Set(['tick_control', 'area_addon_fire_ant_yard', 'area_addon_web_sweep']);
+// The office books or quotes these (owner 2026-12-28): a plain link never opens their times.
+const OFFICE_BOOKS = new Set(['termite', 'rodent', 'bora_care']);
 
 export const MAX_BOOKING_SERVICES = 3;
 
@@ -72,3 +72,7 @@ export function parseServiceParam(param, validIds) {
     .filter(Boolean);
   return [...new Set(ids)].slice(0, MAX_BOOKING_SERVICES);
 }
+
+// The services a /book link may open. `quoted`: the link comes from an estimate.
+export const bookableServiceIds = (param, validIds, { tokenEntry, quoted }) => parseServiceParam(param, validIds)
+  .filter((id) => (tokenEntry || !NO_LONGER_SOLD.has(id)) && (quoted || !OFFICE_BOOKS.has(id)));

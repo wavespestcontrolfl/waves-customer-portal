@@ -137,7 +137,7 @@ async function applyEdit(trx, row, { actorId, description, due_at, note, patch }
   return event;
 }
 
-async function actOnCallback(conn, id, { action, actorId, expectedAt, snooze, description, due_at, note, now = new Date() } = {}) {
+async function actOnCallback(conn, id, { action, actorId, expectedAt, snooze, description, due_at, note, ending = null, now = new Date() } = {}) {
   if (!enabled()) throw error('Callback cards are disabled');
   if (!['claim', 'release', 'snooze', 'fulfill', 'dismiss', 'reopen', 'confirm', 'edit'].includes(action)) throw error('Unknown callback action', 400);
   if (!expectedAt || !Number.isFinite(new Date(expectedAt).getTime())) throw error('Refresh this callback before changing it', 400);
@@ -187,7 +187,7 @@ async function actOnCallback(conn, id, { action, actorId, expectedAt, snooze, de
     // that is the only edit boundary on record.
     const editEvent = action === 'edit' ? await applyEdit(trx, row, { actorId, description, due_at, note, patch }) : {};
     if (['fulfill', 'dismiss', 'reopen', 'confirm'].includes(action)) {
-      await require('./call-commitments').applyHumanUpdate(trx, id, { action, reviewedBy: actorId, note, renewalAudit: false });
+      await require('./call-commitments').applyHumanUpdate(trx, id, { action, reviewedBy: actorId, note, ending, renewalAudit: false });
       patch.snoozed_until = null;
     }
     await trx('call_commitments').where({ id }).update(patch);

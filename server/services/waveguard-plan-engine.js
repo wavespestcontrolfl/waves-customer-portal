@@ -1,13 +1,14 @@
 const db = require('../models/db');
 const { savepointRead } = require('../utils/savepoint-read');
-const { lawnProtocols, LAWN_V13_VERSION, lawnV13AnyGrassTrack, lawnV13NoBahiaProgram, visitForCadence, unknownCadenceWarning, roundStepForPlan, visitForRound, visitWithSpotLines } = require('./lawn-program');
+const { onceFor } = require('../utils/read-once');
+const { lawnProtocols, LAWN_V13_VERSION, lawnV13AnyGrassTrack, plannedLawnTrack, visitForCadence, unknownCadenceWarning, roundStepForPlan, visitForRound, visitWithSpotLines } = require('./lawn-program');
 const { lawnProhibitedProductBlock, treatedPropertyType } = require('./lawn-prohibited-products');
 const featureGates = require('../config/feature-gates');
 const logger = require('./logger');
 const { V13_TROUBLE_N_TARGETS, FUNGUS_NITROGEN_NOTE_KEY, RECLAIMED_N_FRACTION, RECLAIMED_NITROGEN_NOTE_KEY } = require('../config/lawn-v13-nitrogen-targets');
 const { V13_TROUBLE_PRODUCT_SWAPS, PRODUCT_SWAP_NOTE_KEY, swapOnlyRule } = require('../config/lawn-v13-trouble-product-swaps');
-const { V13_CHINCH_TETRINO, CHINCH_TETRINO_NOTE_KEY, CHINCH_TETRINO_NOTE } = require('../config/lawn-v13-chinch-rate');
-const { normalizeGrassType, resolveTrackKey, recordedGrassNamesBahia } = require('./lawn-grass-context');
+const { TETRINO_BACKUP_TRIGGER, V13_CHINCH_TETRINO, CHINCH_TETRINO_NOTE_KEY, CHINCH_TETRINO_NOTE } = require('../config/lawn-v13-chinch-rate');
+const { normalizeGrassType, profileTrackKey, plannedGrassType, resolveTrackKey } = require('./lawn-grass-context');
 const { etDateString, etParts, parseETDateTime } = require('../utils/datetime-et');
 const { summarizeLedgerRows } = require('./nutrient-ledger');
 const { LAWN_ROUNDS_9, roundSpotMonth } = require('./lawn-rounds');
@@ -152,10 +153,9 @@ function parseProtocolLines(text, role, { exactName = false } = {}) {
 // full name it spells: a missing product leaves the line unmatched, never a partial-name stand-in (Acelepryn for
 // Tetrino because both say "Insecticide"). A product whose configured alias IS the spelled name also matches (a row
 // the catalog holds under another name), but only when no row has the exact name (matchCatalogProduct ranks it last).
-function nameRelation(product, name, normalizedLine, spelledName) {
-  const nameMatch = normalizedLine.includes(name);
-  const aliasMatch = !nameMatch && Boolean(spelledName) && (product.aliases || []).map(normalizeText).includes(spelledName);
-  return { nameMatch, aliasMatch };
+function nameRelation({ name, configured }, { text, spelledName }) {
+  const nameMatch = text.includes(name);
+  return { nameMatch, aliasMatch: !nameMatch && Boolean(spelledName) && configured.includes(spelledName) };
 }
 
 // Words that say what KIND of product a name is, or who sells it, not WHICH product it is. A fuzzy match that rests
@@ -180,38 +180,56 @@ function distinctiveWords(name) {
   return name.split(' ').filter((token) => token.length > 2 && /[a-z]/.test(token) && !GENERIC_NAME_WORDS.has(token) && !SELLER_NAME_WORDS.has(token));
 }
 
+const isNumberToken = (token) => /^\d+$/.test(token);
+
+// What the match reads off a product's name and aliases, worked out once a catalog row: one catalog is matched against
+// thousands of protocol lines, and doing this for each pair held the whole server for seconds. A row whose name or
+// aliases changed is worked out again. `telling` and `firstTwo` start with a space: a name counts from the start of a word.
+const nameFactsHeld = new WeakMap();
+function nameFacts(product) {
+  const held = nameFactsHeld.get(product);
+  if (held && held.from === product.name && held.aliasesFrom === product.aliases && held.configured.length === (product.aliases || []).length) return held;
+  const name = normalizeText(product.name);
+  const tokens = name.split(' ');
+  const firstTwo = tokens.slice(0, 2).join(' ');
+  const aliases = productAliases(product);
+  const facts = {
+    from: product.name, aliasesFrom: product.aliases, name, aliases, configured: (product.aliases || []).map(normalizeText),
+    telling: aliases.filter(hasDistinctiveWord).map((alias) => ` ${alias}`),
+    firstTwo: firstTwo.length > 5 && hasDistinctiveWord(firstTwo) ? ` ${firstTwo}` : null,
+    words: distinctiveWords(name), tokens: new Set(tokens), numbers: tokens.filter(isNumberToken),
+    npk: parseNpkFromText(product.name),
+  };
+  nameFactsHeld.set(product, facts);
+  return facts;
+}
+
 // The legacy fuzzy match: any alias of the product inside the line (direct), the line inside an alias (reverse), or
 // the product's first two words inside the line. Each needs a distinctive word. The fourth route, allWords, is a
 // fallback: every distinctive word of the product inside the line, in any order. It is not a direct hit, it ranks
 // below every other route (see matchCatalogProduct), and it refuses a number the name lacks or the line contradicts.
-function fuzzyNameMatch(product, name, normalizedLine) {
-  const aliases = productAliases(product);
-  const direct = aliases.some((alias) => normalizedLine.includes(alias) && hasDistinctiveWord(alias));
-  const reverse = hasDistinctiveWord(normalizedLine) && aliases.some((alias) => alias.includes(normalizedLine));
-  const firstTwo = name.split(' ').slice(0, 2).join(' ');
-  const tokenMatch = firstTwo.length > 5 && normalizedLine.includes(firstTwo) && hasDistinctiveWord(firstTwo);
-  const allWords = allWordsMatch(name, normalizedLine);
+// A name counts only from the start of a word: "T-Zone" is not in "pour at the root zone".
+function fuzzyNameMatch(facts, line) {
+  const direct = facts.telling.some((alias) => line.padded.includes(alias));
+  const reverse = line.distinctive && facts.aliases.some((alias) => alias.includes(line.text));
+  const tokenMatch = facts.firstTwo != null && line.padded.includes(facts.firstTwo);
+  const allWords = allWordsMatch(facts, line.tokens);
   return { direct, tokenMatch, allWords, matched: direct || reverse || tokenMatch || allWords, allWordsOnly: allWords && !direct && !reverse && !tokenMatch };
 }
 
 // Every distinctive word of the name is in the line, at least two of them, and the numbers agree: each number in the
 // name is in the line, and a number right after a matched word in the line ("Ima-Jet 10") is in the name. So
 // "Arborjet Ima-Jet 10" never reaches "Arborjet Ima-Jet Systemic Insecticide", a different product and rate.
-function allWordsMatch(name, normalizedLine) {
-  const words = distinctiveWords(name);
+function allWordsMatch({ words, tokens, numbers }, lineTokens) {
   if (words.length < 2) return false;
-  const lineTokens = normalizedLine.split(' ');
-  const nameTokens = new Set(name.split(' '));
   if (!words.every((word) => lineTokens.includes(word))) return false;
-  const isNumber = (token) => /^\d+$/.test(token);
-  if (name.split(' ').filter(isNumber).some((token) => !lineTokens.includes(token))) return false;
-  return !lineTokens.some((token, i) => i > 0 && isNumber(token) && words.includes(lineTokens[i - 1]) && !nameTokens.has(token));
+  if (numbers.some((token) => !lineTokens.includes(token))) return false;
+  return !lineTokens.some((token, i) => i > 0 && isNumberToken(token) && words.includes(lineTokens[i - 1]) && !tokens.has(token));
 }
 
 // Ranking: a longer name, a direct alias hit, a priced product and a matching NPK analysis rank higher; a product
 // still needing pricing, or a different NPK analysis, ranks lower.
-function candidateScore(product, name, { direct, tokenMatch }, lineNpk) {
-  const productNpk = parseNpkFromText(product.name);
+function candidateScore(product, { name, npk: productNpk }, { direct, tokenMatch }, lineNpk) {
   const hasInventoryPrice = Number(product.cost_per_unit || 0) > 0 || Number(product.best_price || 0) > 0;
   const needsPricingPenalty = product.needs_pricing === true ? -75 : 0;
   const npkScore = lineNpk && productNpk
@@ -221,14 +239,14 @@ function candidateScore(product, name, { direct, tokenMatch }, lineNpk) {
 }
 
 // One product against one line: { product, aliasOnly, score }, or null when it is not a candidate.
-function scoreCatalogCandidate(product, { line, normalizedLine, lineNpk, spelledName }) {
-  const name = normalizeText(product.name);
-  if (!name) return null;
-  const { nameMatch, aliasMatch } = nameRelation(product, name, normalizedLine, spelledName);
+function scoreCatalogCandidate(product, { line, spelled, lineNpk }) {
+  const facts = nameFacts(product);
+  if (!facts.name) return null;
+  const { nameMatch, aliasMatch } = nameRelation(facts, spelled);
   if (line.exactName && !nameMatch && !aliasMatch) return null;
-  const fuzzy = fuzzyNameMatch(product, name, normalizedLine);
+  const fuzzy = fuzzyNameMatch(facts, spelled);
   if (!fuzzy.matched) return null;
-  return { product, aliasOnly: aliasMatch, allWordsOnly: fuzzy.allWordsOnly, score: candidateScore(product, name, fuzzy, lineNpk) };
+  return { product, aliasOnly: aliasMatch, allWordsOnly: fuzzy.allWordsOnly, score: candidateScore(product, facts, fuzzy, lineNpk) };
 }
 
 function matchCatalogProduct(line, products) {
@@ -245,8 +263,10 @@ function matchCatalogProduct(line, products) {
   // way: the exact catalog name, else an exact alias).
   const spelledName = normalizeProtocolProductText(String(matchText || '').split(' \u2014 ')[0]);
 
+  const spelled = { text: normalizedLine, padded: ` ${normalizedLine}`, tokens: normalizedLine.split(' '), distinctive: hasDistinctiveWord(normalizedLine), spelledName };
+
   const candidates = products
-    .map((product) => scoreCatalogCandidate(product, { line, normalizedLine, lineNpk, spelledName }))
+    .map((product) => scoreCatalogCandidate(product, { line, spelled, lineNpk }))
     .filter(Boolean)
     .sort((a, b) => b.score - a.score);
 
@@ -668,6 +688,7 @@ const V13_GATE_NOTES = [
   // another season (round 2 reads April's Dimension row in Feb and Mar), so it judges the ban by the REAL date (`realMonthNumber`).
   { key: 'northPortBlocked', required: true, when: (ctx) => isNorthPort(ctx.municipality) && (ctx.realMonthNumber == null || northPortNpBanMonth(ctx.realMonthNumber)), text: () => 'Not allowed in North Port this month; skip this product.' },
   { key: 'northPortProductWindow', required: true, when: (ctx) => isNorthPort(ctx.municipality), text: () => 'North Port holds this product from June to September until the city confirms. Do not apply it at this visit.' },
+  { key: 'flowZone', text: (packs) => `Spray it from FlowZone ${packs}, never the hose.` },
   { key: 'applyAlone', text: () => 'Apply alone: no other product in the tank.' },
   { key: 'ownPass', text: () => 'Apply as its own spreader pass: do not blend with the month\'s granular or any other product.' },
   { key: 'delayWateringOrMowingHours', text: (hours) => `Delay watering (irrigation) or mowing for ${hours} hours after application (label).` },
@@ -1036,11 +1057,13 @@ const TURF_SPECIES_HERBICIDE_REASON = 'turf_species_herbicide_hold';
 // Selecting the optional product is not itself evidence. Keep it unselected
 // until the same request records a qualifying scouting decision. This leaves
 // May as a genuine scout-only visit by default and keeps completion defaults
-// from silently prefilling Tetrino.
+// from silently prefilling Tetrino. Another month's row is only the chinch bug
+// product after Arena (its trigger says so), chosen like any spot product.
 function holdTetrinoWithoutScoutEvidence(items, v13Rows, options = {}) {
   const decision = tetrinoScoutDecision(options);
   return items.map((item) => {
-    if (!item.product || !isChinchTetrinoRow(bermudaRemoval.rowFor(v13Rows, item.product.id, item.bermudaStep === true))) return item;
+    const row = item.product && bermudaRemoval.rowFor(v13Rows, item.product.id, item.bermudaStep === true);
+    if (!isChinchTetrinoRow(row) || row.gates?.trigger === TETRINO_BACKUP_TRIGGER) return item;
     const withDecision = {
       ...item,
       tetrinoDecision: decision,
@@ -1198,9 +1221,12 @@ function nitrogenCutNotes(mix, product, found) {
   return found.fungusAlso && reclaimed.length ? [...reclaimed, { key: FUNGUS_NITROGEN_NOTE_KEY, severity: 'note', text: `Active large patch mapped. ${FUNGUS_EXCLUSION}` }] : reclaimed;
 }
 
-// The line note for a Tetrino line planned at the raised chinch rate. [] for any line the raise did not size.
+// The line note for a Tetrino line planned at the raised chinch rate. [] for any line the raise did not size. A spot row has no amount:
+// its own stated rate is the raised one.
 function chinchTetrinoNotes(row, mix, chinchRate) {
-  if (chinchRate == null || !isChinchTetrinoRow(row) || mix?.rateSource !== 'protocol_rate' || mix.ratePer1000 !== chinchRate) return [];
+  if (chinchRate == null || !isChinchTetrinoRow(row)) return [];
+  const raised = mix ? mix.rateSource === 'protocol_rate' && mix.ratePer1000 === chinchRate : row.applicationMode === 'spot' && Number(row.ratePer1000) === chinchRate;
+  if (!raised) return [];
   return [{ key: CHINCH_TETRINO_NOTE_KEY, severity: 'note', text: CHINCH_TETRINO_NOTE }];
 }
 
@@ -1708,32 +1734,24 @@ async function lawnVisitsPerYear(knex, service) {
 }
 
 // What a visit's lawn record says about its grass, read once: whether a profile records a grass or
-// track, whether anything does (the legacy free text counts when no profile is recorded), and
-// whether the record names bahia (the grass type, the track key, or that legacy text), which GATE_LAWN_V13
-// has no program for. Bahia in ANY recorded field wins over another field's track.
+// track, and whether anything does (the legacy free text counts when no profile is recorded).
 function recordedGrassFacts(profile, legacyGrass) {
   const profileRecorded = [profile?.track_key, profile?.grass_type].some((value) => String(value || '').trim());
   return {
     profileRecorded,
     recorded: profileRecorded || String(legacyGrass || '').trim(),
-    noProgram: lawnV13NoBahiaProgram() && recordedGrassNamesBahia(profile, legacyGrass),
   };
 }
 
 function selectProtocolVisit(profile, serviceDate, legacyGrass = null, { month: assignedMonth, requireKnownGrass } = {}) {
-  const { profileRecorded, recorded, noProgram } = recordedGrassFacts(profile, legacyGrass);
+  const { profileRecorded, recorded } = recordedGrassFacts(profile, legacyGrass);
   const month = MONTH_ABBR[(assignedMonth || etParts(serviceDate).month) - 1];
-  // GATE_LAWN_V13: any recorded field that says bahia ends the lookup here, before another
-  // recorded value (a conflicting track key or grass type) can pick a track. Only this
-  // result carries the flag; every other keeps its old shape.
-  if (noProgram) return { trackKey: null, track: null, month, visit: null, v13NoProgram: true };
-  const recordedTrack = resolveTrackKey(profile?.track_key, normalizeGrassType(profile?.grass_type))
-    || (!profileRecorded && resolveTrackKey(null, normalizeGrassType(legacyGrass)));
+  const recordedTrack = plannedLawnTrack(resolveTrackKey(profileTrackKey(profile), normalizeGrassType(profile?.grass_type))
+    || (!profileRecorded && resolveTrackKey(null, plannedGrassType(legacyGrass))));
   const anyGrassTrack = !recordedTrack && recorded ? lawnV13AnyGrassTrack() : null;
   const trackKey = recordedTrack
     // GATE_LAWN_V13: a recorded grass with no track of its own (mixed, unknown,
-    // free text) runs the one v13 program instead of blocking the visit (bahia never
-    // reaches this: it returned above).
+    // free text, Bahia named with another grass) runs the one v13 program instead of blocking the visit.
     || anyGrassTrack
     || (recorded || requireKnownGrass ? null : 'st_augustine');
   const track = trackKey ? lawnProtocols()?.[trackKey] : null;
@@ -1948,6 +1966,7 @@ async function calculateNutrientLedger(knex, customerId, products, lawnSqft, ser
     .join('service_records as sr', 'sp.service_record_id', 'sr.id')
     .where('sr.customer_id', customerId)
     .where('sr.service_date', '>=', `${year}-01-01`)
+    .where('sr.service_date', '<', `${year + 1}-01-01`)
     .select('sp.id', 'sp.product_name', 'sp.total_amount', 'sp.amount_unit');
 
   const ledgerServiceProductIds = (ledgerRows || [])
@@ -2558,6 +2577,9 @@ async function planLawnArea(knex, { service, profile, options, completionContext
   return { lawnSqft: unproven ? 0 : propertyLawnSqft, propertyLawnSqft };
 }
 
+// Visits that ask for the same protocol window share its read.
+const protocolWindowOnce = (options, knex, asked) => onceFor(options)(`window:${JSON.stringify(asked)}`, () => getProtocolWindowContext(knex, asked));
+
 async function buildPlanForService(serviceId, options = {}) {
   const knex = options.db || db;
   const now = options.now || new Date();
@@ -2565,7 +2587,7 @@ async function buildPlanForService(serviceId, options = {}) {
   const lawnV13On = featureGates.lawnV13Live?.() === true;
   const billingModeColumnExists = typeof options.billingModeColumnExists === 'boolean'
     ? options.billingModeColumnExists
-    : await customerBillingModeColumnExists(knex);
+    : await onceFor(options)('billing-mode', () => customerBillingModeColumnExists(knex));
 
   const service = await knex('scheduled_services as ss')
     .leftJoin('customers as c', 'ss.customer_id', 'c.id')
@@ -2598,7 +2620,7 @@ async function buildPlanForService(serviceId, options = {}) {
     .where({ customer_id: service.customer_id, active: true })
     .first();
   const profileCompleteness = summarizeTurfProfileCompleteness(profile);
-  const products = await getProducts(knex, { strict });
+  const products = await onceFor(options)(`products:${strict}`, () => getProducts(knex, { strict }));
   const substitutions = await getAppointmentSubstitutions(knex, service.id, products, { strict });
   const latestAssessment = completionContext ? completionContext.latestAssessment : await getLatestAssessment(knex, service.customer_id, { strict });
   const stressFlags = latestAssessment?.stress_flags || {};
@@ -2626,9 +2648,7 @@ async function buildPlanForService(serviceId, options = {}) {
   // GATE_LAWN_V13 resolves the visit's pinned assignment whatever the completion-
   // default gates say: a pinned older visit must be seen as pinned, never as
   // unpinned (which would resolve the staged v13 version for it).
-  // GATE_LAWN_V13: a bahia lawn has no program, so no protocol window (a pinned assignment included)
-  // is read for it; the plan blocks on lawn_v13_bahia_no_program instead.
-  const structuredProtocolContext = !calendarProtocol.v13NoProgram && (calendarProtocol.trackKey || !completionDefaultsEnabled) ? await getProtocolWindowContext(knex, {
+  const structuredProtocolContext = calendarProtocol.trackKey || !completionDefaultsEnabled ? await protocolWindowOnce(options, knex, {
     serviceDate,
     grassTrack: calendarProtocol.trackKey || TRACK_BY_GRASS[profile?.grass_type] || 'st_augustine',
     region: 'swfl',
@@ -2750,7 +2770,7 @@ async function buildPlanForService(serviceId, options = {}) {
     const mix = plannedProduct && !item.fieldHold && (!line || line.state === 'calculate') && !(applyAloneBlocks.length && item.selected) ? calculateProductAmount({
       product: plannedProduct,
       lawnSqft,
-      // The catch-up is a hose pass at its own row's carrier (1 gal per 1,000 sq ft), whatever rig the round's spreader visit names.
+      // The catch-up, and a product whose row sets its own water, go out at their own row's carrier (2 gal per 1,000 sq ft), whatever the rig.
       carrierGalPer1000: roundsCatchUp.carrierFor(item, line?.row, carrier),
       areaFactor: effectiveAreaFactor(line?.row?.gates?.sunnyTurfOnly ? { ...item, sunnyTurfOnly: true } : item, areaContext),
       ...nutrientTargets,
@@ -2842,13 +2862,6 @@ async function buildPlanForService(serviceId, options = {}) {
       code: 'missing_lawn_area',
       severity: 'block',
       message: 'No lawn size is on file and none could be estimated, so mix amounts cannot be calculated.',
-    });
-  }
-  if (selection.v13NoProgram) {
-    blocks.push({
-      code: 'lawn_v13_bahia_no_program',
-      severity: 'block',
-      message: 'Bahiagrass has no v13 lawn program: Celsius and Blindside are not labeled for bahiagrass, so no suggested amounts are planned. Enter the actual work.',
     });
   }
   if (!track || !visit) {
@@ -3108,6 +3121,7 @@ module.exports = {
   v13ProtocolRows,
   v13RateOptions,
   loadV13RowsForMonth,
+  getProducts,
   lawnV13PlanBlock,
   v13GateNotes,
   v13ItemFields,

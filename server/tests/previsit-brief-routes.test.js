@@ -83,6 +83,9 @@ jest.mock('../services/away-watch', () => ({
   awayWatchCardLines: (...args) => mockAwayWatchCardLines(...args),
 }));
 
+const mockVisitPrice = jest.fn();
+jest.mock('../services/visit-price', () => ({ visitPrice: (...args) => mockVisitPrice(...args) }));
+
 const express = require('express');
 const db = require('../models/db');
 const router = require('../routes/admin-schedule');
@@ -152,6 +155,32 @@ beforeEach(() => {
     last_visit: { date: '2026-08-01', type: 'Pest Control Service', products: [{ name: 'Talstar P' }] },
   });
   mockGenerateVisitBrief.mockResolvedValue({ generated: true });
+});
+
+describe('GET /:id/visit-brief?price=1', () => {
+  const read = async (path = '?price=1', headers = {}) => {
+    let body;
+    await withServer(async (base) => { body = await (await fetch(`${base}/admin/schedule/svc-1/visit-brief${path}`, { headers })).json(); });
+    return body;
+  };
+  const PRICE = { name: 'Pest Control Service', amount: '$117', rows: [], groups: [] };
+  beforeEach(() => { mockVisitPrice.mockReset().mockResolvedValue(PRICE); stubTables({ scheduled_services: VISIT_BRIEF_ROW }); });
+
+  test('carries the price for the office and the assigned technician, and only when asked', async () => {
+    expect((await read()).price).toEqual(PRICE);
+    expect((await read('?price=1', { 'x-test-role': 'technician' })).price).toEqual(PRICE);
+    expect(await read('')).not.toHaveProperty('price');
+  });
+
+  test('a visit that went to another technician meanwhile answers with no price', async () => {
+    stubTables({ scheduled_services: VISIT_BRIEF_ROW }, { recheckOwns: false });
+    expect(await read('?price=1', { 'x-test-role': 'technician' })).not.toHaveProperty('price');
+  });
+
+  test('a price that cannot be read never breaks the Brief', async () => {
+    mockVisitPrice.mockRejectedValue(new Error('down'));
+    expect(await read()).toMatchObject({ brief: null });
+  });
 });
 
 describe('GET /:id/visit-brief (+ /wdo-brief alias)', () => {
@@ -318,7 +347,7 @@ describe('GET /:id/visit-brief (+ /wdo-brief alias)', () => {
       await withServer(async (base) => {
         const res = await fetch(`${base}/admin/schedule/svc-1/visit-brief`);
         expect(res.status).toBe(200);
-        expect(await res.json()).toEqual({ brief: null });
+        expect(await res.json()).toEqual({ brief: null, incomplete: true });
       });
     } finally { delete process.env.GATE_AWAY_WATCH; mockAwayWatchCardLines.mockReset(); mockAwayWatchCardLines.mockResolvedValue(null); }
   });
@@ -555,14 +584,26 @@ describe('GET /:id/visit-brief (+ /wdo-brief alias)', () => {
     });
   });
 
-  test('a facts computation failure still answers { brief: null } — never a 500, key omitted', async () => {
+  test('a facts computation failure still answers — never a 500, no facts key, and it says something is missing', async () => {
     mockFactsGateEnabled.mockReturnValue(true);
     mockDeterministicVisitFacts.mockRejectedValue(new Error('property_preferences outage'));
     stubTables({ scheduled_services: { ...VISIT_BRIEF_ROW, pre_service_brief: null, pre_service_brief_type: null } });
     await withServer(async (base) => {
       const res = await fetch(`${base}/admin/schedule/svc-1/visit-brief`);
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ brief: null });
+      expect(await res.json()).toEqual({ brief: null, incomplete: true });
+    });
+  });
+
+  test('facts that came without one of their reads say so, and complete facts do not', async () => {
+    mockFactsGateEnabled.mockReturnValue(true);
+    stubTables({ scheduled_services: { ...VISIT_BRIEF_ROW, pre_service_brief: null, pre_service_brief_type: null } });
+    await withServer(async (base) => {
+      const read = async () => (await fetch(`${base}/admin/schedule/svc-1/visit-brief`)).json();
+      mockDeterministicVisitFacts.mockImplementationOnce(async () => { require('../services/read-misses').noteMiss(); return { access: null, last_visit: null }; });
+      expect(await read()).toMatchObject({ facts: { access: null }, incomplete: true });
+      // The next answer has its own count.
+      expect(await read()).not.toHaveProperty('incomplete');
     });
   });
 

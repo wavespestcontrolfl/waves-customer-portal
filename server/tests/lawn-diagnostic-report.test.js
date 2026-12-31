@@ -1,3 +1,4 @@
+const { expectCpuUnder } = require('./helpers/cpu-cost');
 const {
   buildDiagnosticReportContract,
   buildWateringPlan,
@@ -543,6 +544,11 @@ describe('lawn diagnostic auto-release ladder', () => {
     expect(scrubCustomerText(text)).toBe(expected);
   });
 
+  test('safeCustomerSummary falls back to the general wording when its only sentence names an unlisted product', () => {
+    expect(safeCustomerSummary('Atrazine was applied to the front lawn.', 'high')).toMatch(/^Your lawn shows an area worth keeping an eye on/);
+    expect(safeCustomerSummary('', 'high')).toBeNull();
+  });
+
   test('safeCustomerSummary never publishes a residual definitive cause claim at any confidence', () => {
     for (const confidence of ['moderate', 'high']) {
       const out = safeCustomerSummary('Chinch bug colonies are confirmed along the edge.', confidence);
@@ -730,9 +736,9 @@ describe('lawn diagnostic auto-release ladder', () => {
       `Free of ${'a'.repeat(40)} present`,
       `Free of ${Array(60).fill('word').join(' ')} present`,
     ];
-    const started = Date.now();
-    for (const input of inputs) safeConditionLabel(input, 'high');
-    expect(Date.now() - started).toBeLessThan(200);
+    expectCpuUnder(200, () => {
+      for (const input of inputs) safeConditionLabel(input, 'high');
+    });
   });
 
   test.each([

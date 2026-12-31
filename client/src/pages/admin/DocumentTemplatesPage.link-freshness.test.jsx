@@ -7,6 +7,15 @@ import { buildSendValuesPayload, getSendFieldsForTemplate } from "./contractSend
 import { adminFetch } from "../../lib/adminFetch";
 
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
+// The customer search reads parsed answers through the shared helper.
+vi.mock("../../utils/admin-fetch", async (original) => ({
+  ...(await original()),
+  adminFetch: async (...args) => {
+    const reply = await adminFetch(...args);
+    if (!reply.ok) throw new Error("refused");
+    return reply.json();
+  },
+}));
 const ok = (data) => ({ ok: true, status: 200, json: async () => data });
 
 const BORA_TEMPLATE = {
@@ -317,9 +326,9 @@ describe("Contracts Templates search-only list & direct send flow", () => {
   it("uses blank search inputs with accessible labels, shared primary actions, ghost toggles, and preserved channel selection", async () => {
     const templateSearch = screen.getByLabelText("Search templates");
     expect(templateSearch).toHaveAttribute("type", "search");
-    expect(templateSearch).not.toHaveAttribute("placeholder");
+    expect(templateSearch).toHaveAttribute("placeholder", "Search");
 
-    const newButton = screen.getByRole("button", { name: "New template" });
+    const newButton = screen.getByRole("button", { name: "New Contract" });
     expect(newButton).toHaveClass("ui-btn-primary");
     expect(newButton).not.toHaveClass("ui-btn-secondary");
 
@@ -328,7 +337,7 @@ describe("Contracts Templates search-only list & direct send flow", () => {
 
     const customerSearch = screen.getByLabelText("Customer");
     expect(customerSearch).toHaveAttribute("type", "search");
-    expect(customerSearch).not.toHaveAttribute("placeholder");
+    expect(customerSearch).toHaveAttribute("placeholder", "Search");
 
     expect(screen.getByRole("button", { name: "Edit" })).toHaveClass("ui-btn-primary");
     expect(screen.getByRole("button", { name: "Today" })).toHaveClass("ui-btn-primary");

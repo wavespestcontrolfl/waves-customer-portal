@@ -504,6 +504,15 @@ async function uploadStagedServicePhotoBuffer({
 
 const visitConflict = (message, code) => Object.assign(new Error(message), { statusCode: 409, code, isOperational: true });
 
+// Under the visit's lock, so two photos at once cannot both take the last place. A photo it already has needs none.
+async function assertRoomForStagedPhoto(trx, { scheduledServiceId, buffer, maxStaged }) {
+  const held = await trx('scheduled_service_photo_staging').where({ scheduled_service_id: scheduledServiceId }).select('image_sha256');
+  const hash = hashBuffer(buffer);
+  if (held.length >= maxStaged && !held.some((row) => row.image_sha256 === hash)) {
+    throw visitConflict('The visit has no room for another photo.', 'visit_photos_full');
+  }
+}
+
 // One commit boundary for field-photo uploads. Locking scheduled_services
 // before deciding between staging and service_photos closes both races that
 // matter here: completion cannot pass the upload while it is staging, and a
@@ -515,6 +524,7 @@ async function uploadServicePhotoForVisit({
   expectedVisit,
   expectedServiceRecordId,
   openVisitOnly = false,
+  maxStaged = null,
   buffer,
   originalName,
   mimeType,
@@ -593,16 +603,16 @@ async function uploadServicePhotoForVisit({
         newlyUploadedObjects,
         knex: trx,
       });
-      const lockedVisit = servicePhotoVisitSnapshot(visit);
       return {
         photo,
         staged: false,
         reconcileRequired: true,
         serviceRecordId: serviceRecord.id,
-        visit: lockedVisit,
+        visit: servicePhotoVisitSnapshot(visit),
       };
     }
 
+    if (maxStaged) await assertRoomForStagedPhoto(trx, { scheduledServiceId, buffer, maxStaged });
     const photo = await uploadStagedServicePhotoBuffer({
       scheduledServiceId,
       technicianId: actor?.technicianId,
@@ -618,13 +628,12 @@ async function uploadServicePhotoForVisit({
       newlyUploadedObjects,
       knex: trx,
     });
-    const lockedVisit = servicePhotoVisitSnapshot(visit);
     return {
       photo,
       staged: true,
       reconcileRequired: false,
       serviceRecordId: null,
-      visit: lockedVisit,
+      visit: servicePhotoVisitSnapshot(visit),
     };
   });
 }
@@ -771,7 +780,8 @@ async function stagedReportPhotoCaptions(knex, scheduledServiceId) {
   return reportPhotoCaptionsOf(staged);
 }
 
-async function updateStagedServicePhotoCaption({ scheduledServiceId, photoId, caption, ifEmpty = false, actor, knex = db }) {
+// `photoType` sets the kind too. `expected` = { caption, photoType } the caller saw: something else now answers { changed }.
+async function updateStagedServicePhotoCaption({ scheduledServiceId, photoId, caption, photoType, expected, ifEmpty = false, actor, knex = db }) {
   const clean = sanitizeCustomerFacingPhotoCaption(caption);
   return withPhotoDbTransaction(knex, async (trx) => {
     const locked = await lockStagedPhotoForChange(trx, { scheduledServiceId, photoId, actor });
@@ -779,9 +789,10 @@ async function updateStagedServicePhotoCaption({ scheduledServiceId, photoId, ca
     if (ifEmpty && String(locked.photo?.caption || '').trim()) {
       return { photo: locked.photo, skipped: true };
     }
+    if (expected && ((locked.photo.caption || null) !== expected.caption || locked.photo.photo_type !== expected.photoType)) return { changed: true };
     const [photo] = await trx('scheduled_service_photo_staging')
       .where({ id: photoId })
-      .update({ caption: clean, updated_at: new Date() })
+      .update({ caption: clean, ...(photoType ? { photo_type: photoType } : {}), updated_at: new Date() })
       .returning('*');
     return { photo };
   });

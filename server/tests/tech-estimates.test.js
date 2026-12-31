@@ -98,6 +98,7 @@ jest.mock('../services/technician-capabilities', () => ({
 }));
 
 const express = require('express');
+const { jobsOf } = require('../services/technician-skills');
 const lookupRoutes = require('../routes/property-lookup-v2');
 const persistence = require('../services/admin-estimate-persistence');
 const soldBy = require('../services/estimate-sold-by');
@@ -109,6 +110,9 @@ const { PEST_SERVICES, _private: { ENGINE_SERVICES } } = require('../services/te
 const router = require('../routes/tech-estimates');
 
 const sharedCap = require('../middleware/public-llm-shared-cap');
+
+// Qualified in each group and in every job of it (technician-skills.js).
+const qualifiedIn = (...groups) => groups.flatMap((group) => [group, ...jobsOf(group)]).map((skill) => ({ service_category: skill, state: 'qualified' }));
 const CUSTOMER_ID = '00000000-0000-4000-8000-0000000000c1';
 const VISIT_ID = '00000000-0000-4000-8000-0000000000a1';
 const UNIT_VISIT_ID = '00000000-0000-4000-8000-0000000000a3';
@@ -208,7 +212,7 @@ beforeEach(() => {
     updates: [],
     fresh: null,
     caps: [
-      { service_category: 'general', state: 'qualified' }, { service_category: 'mosquito', state: 'qualified' },
+      ...qualifiedIn('general', 'mosquito'),
       { service_category: 'rodent', state: 'review_required' }, { service_category: 'termite', state: 'off' },
       { service_category: 'lawn', state: 'qualified' },
     ],
@@ -378,7 +382,7 @@ describe('POST /price: who, which services, and the county-confirmed home', () =
   });
 
   test('only a termite bait quote asks the lookup for the county wall drawing', async () => {
-    mockState.caps = ['general', 'rodent', 'termite'].map((c) => ({ service_category: c, state: 'qualified' }));
+    mockState.caps = qualifiedIn('general', 'rodent', 'termite');
     lookupSpy.mockResolvedValue(null);
     await price({ visitId: VISIT_ID, services: ['PEST', 'TERMITE_BAIT'] });
     expect(lookupSpy.mock.calls.map((call) => call[1])).toEqual(Array(2).fill(expect.objectContaining({ termiteBaitWalls: true, termiteBaitBackfill: true })));
@@ -540,7 +544,7 @@ describe('POST /price: measured facts', () => {
   });
 
   test('a termite perimeter rides services.termite.measurements, only with the termite line', async () => {
-    mockState.caps = ['general', 'termite'].map((c) => ({ service_category: c, state: 'qualified' }));
+    mockState.caps = qualifiedIn('general', 'termite');
     const res = await price({ visitId: VISIT_ID, services: ['TERMITE_BAIT'], facts: { perimeterLF: 220 } });
     expect(savedInputs().services.termite).toEqual(expect.objectContaining({ measurements: { perimeterLF: 220 } }));
     expect(reasons(res)).toEqual(['changed_fact:perimeterLF']);
@@ -1330,13 +1334,11 @@ describe('POST /api/tech/estimates/:id/send', () => {
       expect(senderSpy).not.toHaveBeenCalled();
     });
 
-    test('outside 8 AM to 8 PM ET: 409 outside_hours, nothing claimed, nothing sent, the office not bothered', async () => {
+    test('the text goes at any hour: a technician sends it by hand (owner 2026-12-26)', async () => {
       sendTool._private.clock.now = () => OUTSIDE;
-      const calls = script(sendRow());
-      expect(await send()).toEqual({ status: 409, body: { error: 'Texts go out between 8 AM and 8 PM. Send it then, or ask the office.', code: 'outside_hours' } });
-      expect(senderSpy).not.toHaveBeenCalled();
-      expect(claimWrites(calls)).toEqual([]);
-      expect(bellSpy).not.toHaveBeenCalled();
+      script(sendRow());
+      expect((await send()).status).toBe(200);
+      expect(senderSpy).toHaveBeenCalledTimes(1);
     });
 
     test('a second tap that loses the claim to the first answers already_sent and never reaches the sender', async () => {
@@ -1421,17 +1423,6 @@ describe('POST /api/tech/estimates/:id/send', () => {
       expect(JSON.stringify(fields)).not.toMatch(/9415550142|\(941\)|\$|secret-token/);
       expect(bellSpy).not.toHaveBeenCalled();
       expect(mockState.updates).toEqual([]);
-    });
-
-    test('held by the window at its edge: 409 outside_hours, the draft goes back, the office is not told', async () => {
-      script(sendRow());
-      senderSpy.mockResolvedValue({ sent: false, channels: { sms: { ok: false, code: 'QUIET_HOURS_HOLD', error: 'x' } }, sentChannels: [], failedChannels: ['sms'] });
-      const res = await send();
-      expect(res).toEqual({ status: 409, body: { error: 'Texts go out between 8 AM and 8 PM. Send it then, or ask the office.', code: 'outside_hours' } });
-      expect(mockState.updates).toEqual([{ table: 'estimates', where: { id: ESTIMATE_ID, status: 'sending' }, patch: expect.objectContaining({ status: 'draft', send_method: null }) }]);
-      expect(bellSpy).not.toHaveBeenCalled();
-      expect(auditSpy).not.toHaveBeenCalled();
-      expect(ownerSpy).not.toHaveBeenCalled();
     });
 
     test.each([

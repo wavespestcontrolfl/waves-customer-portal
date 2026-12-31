@@ -383,6 +383,18 @@ function reminderSendWindowHold(channel, { smsEnabled = true } = {}) {
   return !isWithinSendWindowET();
 }
 
+// The confirmation's hold: someone it is addressed to who was just in touch gets it at any hour (owner 2026-12-26).
+// The shared sender judges each number again, and safeSendAppointment queues the others for the window's open.
+async function confirmationHeldForMorning(customerId, channel, prefs) {
+  if (!reminderSendWindowHold(channel, { smsEnabled: prefs.smsEnabled })) return false;
+  const customer = await db('customers').where({ id: customerId }).first();
+  if (!customer) return true;
+  const { customerJustEngaged } = require('./messaging/recent-engagement');
+  const { allowedContacts } = await resolveNoticeContacts(customer, prefs.raw, 'confirmation', 'appointment_confirmation');
+  const inTouch = await Promise.all(allowedContacts.map((contact) => customerJustEngaged({ customerId, phone: contact.phone })));
+  return !inTouch.includes(true);
+}
+
 // Office-lane hand-off with a VERIFIED result (codex on-merge round):
 // notification-service catches persistence errors and resolves null, so a
 // bare call can log a successful hand-off while no notification exists —
@@ -783,6 +795,12 @@ function bouncedNoticeTime(kind, meta, row) {
   return kind === 'cancelled' && row?.appointment_time ? new Date(row.appointment_time) : null;
 }
 
+// The visit's service, or every job of a combined cancellation that is still cancelled.
+async function bouncedServiceLabel(meta, row) {
+  const together = meta.cancel_visit_ids && await require('./linked-visits-cancel').linkedServices(meta.cancel_visit_ids, visitServiceNames);
+  return together ? `visit for ${together}` : smsServiceLabelStored(row.service_type);
+}
+
 async function deliverBouncedMoveNoticeEmail({ kind, audit, customerId, scheduledServiceId }) {
   const meta = audit.metadata || {};
   const row = scheduledServiceId
@@ -810,7 +828,7 @@ async function deliverBouncedMoveNoticeEmail({ kind, audit, customerId, schedule
   const windowUnknown = meta.window_unknown === true && !dayText;
   await deliverMoveNoticeEmail({
     kind, customerId, scheduledServiceId, apptTime,
-    serviceLabel: smsServiceLabelStored(row.service_type),
+    serviceLabel: await bouncedServiceLabel(meta, row),
     arrivalWindow: windowUnknown ? require('../utils/sms-time-format').UNKNOWN_ARRIVAL_WINDOW : formatArrivalWindow(apptTime),
     windowUnknown,
     notificationEventKey: meta.notificationEventKey,
@@ -837,6 +855,56 @@ function rescheduleEmailWindow(resolved, apptTime) {
 
 // The operator's line for a cancellation text (handleCancellation's outcome):
 // [notified, message]. An email that went out in its place counts as notified.
+// `ids` whose cancellation text still goes to the same people as `id`'s. Contacts can change between the cancel and a later
+// send: a job that no longer matches is left out of this text rather than named to somebody else.
+async function sameRecipients(ids, id) {
+  const keyOf = (one) => AppointmentReminders.cancellationRecipientKey(one);
+  const key = await keyOf(id);
+  const kept = [];
+  for (const one of ids) if (String(one) === String(id) || await keyOf(one) === key) kept.push(one);
+  if (kept.length < ids.length) logger.error(`[appt-remind] cancelled with ${id} but its contacts changed since, not in the text: ${ids.filter((one) => !kept.includes(one)).join(', ')}`);
+  return kept;
+}
+
+// A stale claim held by jobs cancelled together: those whose text goes to other people by now get a claim of their own, already
+// due, so the next sweep sends them theirs. Returns the rest. A plan's visits stay one group.
+async function splitByRecipient(group, token) {
+  const ids = group.map((g) => g.scheduled_service_id);
+  if (ids.length < 2 || !(await require('./linked-visits-cancel').cancelledWith(ids)).length) return group;
+  const kept = await sameRecipients(ids, ids[0]);
+  const apart = group.filter((g) => !kept.includes(g.scheduled_service_id)).map((g) => g.reminder_id);
+  if (apart.length) {
+    await db('appointment_reminders').whereIn('id', apart).where('cancellation_notice_at', token)
+      .update({ cancellation_notice_at: new Date(token.getTime() - 16 * 60000), updated_at: new Date() });
+  }
+  return group.filter((g) => kept.includes(g.scheduled_service_id));
+}
+
+// What one text about several cancelled visits says. Jobs cancelled together (linked-visits-cancel.js), also when the sweep
+// recovers their text, are named with their day and fall back to email as a single cancel does (sendCancellationNotice).
+// A plan's visits are named by the plan and have no email version.
+async function combinedCancelNotice(targetIds, record, options, noticeToken) {
+  const { cancelledWith, linkedServices } = require('./linked-visits-cancel');
+  const ids = await sameRecipients(await cancelledWith(targetIds), record.scheduled_service_id);
+  const services = ids.length ? await linkedServices(ids, visitServiceNames) : null;
+  if (!services) {
+    const scope = options.scope === 'series' ? 'recurring series' : 'future recurring appointments';
+    const key = 'appointment_series_cancelled';
+    return { templateKey: key, messageType: key, stamp: {}, email: async () => false, words: { service_type: smsServiceLabelStored(options.serviceType || record.service_type), scope } };
+  }
+  const apptTime = new Date(record.appointment_time);
+  // `cancel_visit_ids`: a text that bounces later still names them in its email (bouncedServiceLabel).
+  const stamp = { ...await cancellationNoticeStamp(record.scheduled_service_id, noticeToken), cancel_visit_ids: ids };
+  return {
+    templateKey: 'appointment_linked_cancelled', messageType: 'appointment_cancelled', stamp,
+    words: { services, day: formatDay(apptTime), date: formatDate(apptTime) },
+    email: (sendOutcome) => deliverMoveNoticeEmail({
+      kind: 'cancelled', customerId: record.customer_id, scheduledServiceId: record.scheduled_service_id, apptTime,
+      serviceLabel: `visit for ${services}`, cancellation: cancellationBinding(stamp), sendOutcome,
+    }),
+  };
+}
+
 function cancellationNoticeReport(noticeSent, emailed) {
   if (noticeSent) return [true, null];
   if (emailed) return [true, 'The text could not be delivered, so the customer got the cancellation notice by email.'];
@@ -3514,7 +3582,7 @@ async function deliverConfirmation(record, { scheduledServiceId, customerId, app
       // request, owner rulings 2026-08-29 and 2026-11-02): the customer chose
       // the moment, so the account holder's text goes now. The sweep's later
       // re-calls never pass it and stay inside the window.
-      if (!customerInitiated && reminderSendWindowHold(confirmationChannel, { smsEnabled: prefs.smsEnabled })) {
+      if (!customerInitiated && await confirmationHeldForMorning(customerId, confirmationChannel, prefs)) {
         // 'both': the customer's requested EMAIL is not subject to the SMS
         // window — send it NOW and defer only the SMS leg via the unmarked
         // row. Idempotent per occurrence, so the sweep's replay (which
@@ -5453,7 +5521,7 @@ const AppointmentReminders = {
             // The visit owner texts on behalf of every sibling — the label
             // lists them all (spec §4: "appointment page lists both
             // services"); non-owners keep the exact-slot label.
-            const serviceLabel = await liveReminderServiceLabel(r, { visitId: ownsVisit72 ? svcVisitId : null, phrase: true });
+            const serviceLabel = day72.label(await liveReminderServiceLabel(r, { visitId: ownsVisit72 ? svcVisitId : null, phrase: true }));
             // Self-serve reschedule deep link — one mint shared by the SMS
             // clause and the email CTA. Best-effort: null renders clean copy.
             const reschedule = await buildRescheduleLink(r.scheduled_service_id, { customerId: r.customer_id });
@@ -5516,7 +5584,7 @@ const AppointmentReminders = {
                 const firstName = firstNameFrom(contact.name) || customer?.first_name || 'there';
                 const rendered72 = await render72hReminder({
                   noPick: bookedAfterNoPick,
-                  vars: { first_name: firstName, service_type: serviceLabel, day, date, time, window: formatArrivalWindow(apptCopy72), reschedule_line: reschedule.line, card_hold_policy_line: cardHoldPolicyLine72 },
+                  vars: { first_name: firstName, service_type: serviceLabel, day, date, time, window: day72.window(formatArrivalWindow(apptCopy72)), reschedule_line: reschedule.line, card_hold_policy_line: cardHoldPolicyLine72 },
                   rescheduleUrl: reschedule.url,
                   context: { workflow: 'appointment_reminder_72h', entity_type: 'scheduled_service', entity_id: r.scheduled_service_id },
                   dayOnly: day72State.dayOnly,
@@ -5764,9 +5832,9 @@ const AppointmentReminders = {
               logger.info(`[appt-remind] 24h reminder for ${r.scheduled_service_id} — grouped slot moved off tomorrow during the scan; claim released, row left unmarked`);
               continue;
             }
-            const time = formatTime(apptCopy24);
+            const [time, window] = [formatTime(apptCopy24), day24.window(formatArrivalWindow(apptCopy24))];
 
-            const serviceLabel = await liveReminderServiceLabel(r, { visitId: ownsVisit24 ? svcVisitId : null, phrase: true });
+            const serviceLabel = day24.label(await liveReminderServiceLabel(r, { visitId: ownsVisit24 ? svcVisitId : null, phrase: true }));
             // Self-serve reschedule deep link — one mint shared by the SMS
             // clause and the email CTA. Best-effort: null renders clean copy.
             const reschedule = await buildRescheduleLink(r.scheduled_service_id, { customerId: r.customer_id });
@@ -5813,7 +5881,7 @@ const AppointmentReminders = {
                   if (lawnLine24 === undefined) {
                     lawnLine24 = await lawnLineForDay(r, day24, apptCopy24);
                   }
-                  const lawnBody24 = lawnLine24 ? await renderLawn24hReminder({ lawnLine: lawnLine24, firstName, serviceLabel, time, window: formatArrivalWindow(apptCopy24), appointmentLink: () => appointmentLinkFor(r, day24), rescheduleLine: reschedule.line, cardHoldPolicyLine: cardHoldPolicyLine24, scheduledServiceId: r.scheduled_service_id, ladder }) : null;
+                  const lawnBody24 = lawnLine24 ? await renderLawn24hReminder({ lawnLine: lawnLine24, firstName, serviceLabel, time, window, appointmentLink: () => appointmentLinkFor(r, day24), rescheduleLine: reschedule.line, cardHoldPolicyLine: cardHoldPolicyLine24, scheduledServiceId: r.scheduled_service_id, ladder }) : null;
                   if (lawnBody24) {
                     reminder24Meta.templateKey = ladder.templateKey;
                     day24.stamp(reminder24Meta, lawnBody24);
@@ -5829,9 +5897,9 @@ const AppointmentReminders = {
                     // legacy) plus an admin edit that reintroduces {time}.
                     async () => {
                       const appointment24 = await appointmentLinkFor(r, day24);
-                      return { first_name: firstName, service_type: serviceLabel, time, window: formatArrivalWindow(apptCopy24), appointment_line: appointment24.line, card_hold_policy_line: cardHoldPolicyLine24 };
+                      return { first_name: firstName, service_type: serviceLabel, time, window, appointment_line: appointment24.line, card_hold_policy_line: cardHoldPolicyLine24 };
                     },
-                    { first_name: firstName, service_type: serviceLabel, time, window: formatArrivalWindow(apptCopy24), reschedule_line: reschedule.line, card_hold_policy_line: cardHoldPolicyLine24 },
+                    { first_name: firstName, service_type: serviceLabel, time, window, reschedule_line: reschedule.line, card_hold_policy_line: cardHoldPolicyLine24 },
                     { workflow: 'appointment_reminder_24h', entity_type: 'scheduled_service', entity_id: r.scheduled_service_id },
                     ladder,
                   );
@@ -6576,6 +6644,17 @@ const AppointmentReminders = {
     return { would_send: true, body: recipients[0].body, template_body: templateBody, recipients, reason: null };
   },
 
+  // Read-only: who a visit's cancellation text goes to, as one key, so jobs cancelled together can share a text. Read from the
+  // visit, whether or not it has a reminder row. Unreadable preferences match no other visit.
+  async cancellationRecipientKey(scheduledServiceId) {
+    const visit = await db('scheduled_services').where({ id: scheduledServiceId }).first('customer_id');
+    const { customer } = await getCustomerAndTech(visit?.customer_id, scheduledServiceId);
+    const prefs = await visitPrefsRow(visit?.customer_id, scheduledServiceId);
+    if (!customer || prefs === PREFS_UNAVAILABLE || prefs?.__prefsUnavailable === true) return `visit:${scheduledServiceId}`;
+    const { allowedContacts } = await resolveNoticeContacts(customer, prefs || {}, 'appointment_cancelled', 'appointment_cancellation');
+    return allowedContacts.map((contact) => noticeRecipientKey(contact.phone)).sort().join();
+  },
+
   // Read-only: where the card-approved cancellation text of a visit stands (approvedNoticeStatus, above).
   // Exposed for the real-PostgreSQL race test of the recovery claim.
   claimApprovedNoticeForGeneration,
@@ -7098,7 +7177,7 @@ const AppointmentReminders = {
         // the row-level LIMIT above can split a >20-visit series across
         // ticks, and a partial group loses the representative linkage the
         // accepted-send check needs (codex r7). Groups are settled whole.
-        const group = await db('appointment_reminders as ar')
+        let group = await db('appointment_reminders as ar')
           .join('scheduled_services as ss', 'ss.id', 'ar.scheduled_service_id')
           .whereIn('ar.cancellation_notice_state', ['pending', 'pending_notify'])
           .where('ar.cancellation_notice_at', seed.claim_at)
@@ -7218,12 +7297,12 @@ const AppointmentReminders = {
             )`)
             .first('id'));
         }
+        group = await splitByRecipient(group, token);
         if (group.length > 1) {
           // Multi-visit group = a series obligation: recovery must send the
           // COMBINED series template, not a single-visit "your visit on X
           // was cancelled" text (codex r8). handleSeriesCancellation adopts
-          // the pending claims, sends the series copy, and finalizes
-          // retryable-aware.
+          // the pending claims, sends the series copy, finalizes retryable-aware.
           await this.handleSeriesCancellation(
             group.map((g) => g.scheduled_service_id),
             group[0].scheduled_service_id,
@@ -7234,16 +7313,7 @@ const AppointmentReminders = {
           settled += group.length;
           continue;
         }
-        const [representative, ...siblings] = group;
-        if (siblings.length) {
-          // Fenced: consolidate the group onto the representative — the
-          // one message (or silent close) below covers all of them.
-          await db('appointment_reminders')
-            .whereIn('id', siblings.map((g) => g.reminder_id))
-            .whereIn('cancellation_notice_state', ['pending', 'pending_notify'])
-            .where('cancellation_notice_at', token)
-            .update({ cancellation_notice_state: 'suppressed', updated_at: new Date() });
-        }
+        const [representative] = group;
         await this.handleCancellation(representative.scheduled_service_id, {
           sendNotification: delivered || callerNotify,
           claimToken: token,
@@ -7417,24 +7487,23 @@ const AppointmentReminders = {
       const { customer } = await getCustomerAndTech(record.customer_id, representativeScheduledServiceId || record.scheduled_service_id);
       if (customer) {
         const prefs = await visitPrefsRow(record.customer_id, representativeScheduledServiceId || record.scheduled_service_id);
-        const scopeText = options.scope === 'series' ? 'recurring series' : 'future recurring appointments';
-        const serviceLabel = smsServiceLabelStored(options.serviceType || record.service_type);
+        const notice = await combinedCancelNotice(ids, record, options, seriesToken);
         Object.assign(seriesSendOutcome, {});
         const sendOutcome = seriesSendOutcome;
         const noticeSent = await safeSendAppointment(customer, prefs || {}, async (contact) => {
           const firstName = firstNameFrom(contact.name) || customer?.first_name || 'there';
           return renderTemplate(
-            'appointment_series_cancelled',
-            { first_name: firstName, service_type: serviceLabel, scope: scopeText },
-            { workflow: 'appointment_series_cancelled', entity_type: 'scheduled_service', entity_id: representativeScheduledServiceId || record.scheduled_service_id },
+            notice.templateKey,
+            { first_name: firstName, ...notice.words },
+            { workflow: notice.templateKey, entity_type: 'scheduled_service', entity_id: representativeScheduledServiceId || record.scheduled_service_id },
           );
-        }, 'appointment_series_cancelled', 'appointment_cancellation',
+        }, notice.messageType, 'appointment_cancellation',
         // Representative-visit linkage: the sweep's accepted-cancellation
         // check recognizes the combined send through this audit row.
         // Row-backed linkage (codex r13): record always has a reminder
         // row, so acceptance reconciliation can find the group through it
         // even when the preferred representative lacks one.
-        { scheduled_service_id: record.scheduled_service_id, templateKey: 'appointment_series_cancelled' }, {
+        { scheduled_service_id: record.scheduled_service_id, templateKey: notice.templateKey, ...notice.stamp }, {
           sendOutcome,
           // Ownership fence at the provider handoff (codex r7): if the
           // sweep reclaimed this series while we rendered, stand down —
@@ -7522,10 +7591,9 @@ const AppointmentReminders = {
         if (noticeSent) {
           logger.info(`[appt-remind] Series cancellation notice sent for customer ${record.customer_id} - ${ids.length} appointment(s)`);
         }
+        const emailed = !noticeSent && await notice.email(sendOutcome);
         await finalizeSeriesClaims(Boolean(noticeSent), { retryable: sendOutcome.retryable === true });
-        reportOutcome(noticeSent, noticeSent
-          ? null
-          : 'customer was not notified (no eligible recipient, opted out, or the text was blocked)');
+        reportOutcome(...cancellationNoticeReport(noticeSent, emailed));
       } else {
         await finalizeSeriesClaims(false);
         reportOutcome(false, 'Customer not found');

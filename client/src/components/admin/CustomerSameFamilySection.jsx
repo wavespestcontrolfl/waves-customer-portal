@@ -3,6 +3,9 @@ import { useEffect, useState } from "react";
 import AdminLink from "./AdminLink";
 import { ActionFeedback, Button, SearchInput, useConfirmDialog } from "../ui";
 import { adminFetch } from "../../utils/admin-fetch";
+import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
+import { renderWithDidYouMean } from "./DidYouMean";
+import MoreMatches from "./MoreMatches";
 import { swipeHold } from "./PageSwipe";
 
 // "Same family" link between customer profiles (owner 2026-11-04). Staff group
@@ -24,31 +27,31 @@ function pickerBadges(c) {
   return notes.length ? ` [${notes.join(" · ")}]` : "";
 }
 
-function LinkPicker({ query, onQuery, searchFailed, results, picked, onPick, busy, onCancel, onLink }) {
+function LinkPicker({ query, onQuery, search, results, picked, onPick, busy, onCancel, onLink }) {
   return (
     <div {...swipeHold(true)} className="mt-2 flex flex-col gap-2">
       <div className="text-14 text-ink-secondary">
         Profiles linked here count as one family for the 10% Multi-Home Discount. Linking sends nothing and changes no price.
       </div>
       <SearchInput aria-label="Search customers" value={query} onChange={(e) => onQuery(e.target.value)} />
-      {searchFailed && <div className="text-14 text-alert-fg">The search did not load. Type again to retry.</div>}
-      {Array.isArray(results) && results.length === 0 && (
+      {search.failed && <div className="text-14 text-alert-fg">The search did not load. Type again to retry.</div>}
+      {search.status === "done" && results.length === 0 && (
         <div className="text-14 text-ink-secondary">No customer matches.</div>
       )}
-      {Array.isArray(results) && results.length > 0 && (
-        <ul className="flex flex-col gap-1 list-none m-0 p-0">
-          {results.map((c) => (
-            <li key={c.id}>
-              <Button
-                aria-pressed={picked?.id === c.id}
-                onClick={() => onPick(c)}
-                className="w-full !justify-start text-left"
-              >
-                {customerName(c)}{c.address ? ` · ${c.address}` : ""}{pickerBadges(c)}
-              </Button>
-            </li>
+      {results.length > 0 && (
+        <div className="flex max-h-60 flex-col gap-1 overflow-y-auto">
+          {renderWithDidYouMean(results, (c) => (
+            <Button
+              key={c.id}
+              aria-pressed={picked?.id === c.id}
+              onClick={() => onPick(c)}
+              className="w-full shrink-0 !justify-start text-left"
+            >
+              {customerName(c)}{c.address ? ` · ${c.address}` : ""}{pickerBadges(c)}
+            </Button>
           ))}
-        </ul>
+          <MoreMatches {...search.paging} />
+        </div>
       )}
       <div className="grid grid-cols-2 gap-2">
         <Button type="button" variant="ghost" className="w-full" disabled={busy} onClick={onCancel}>Cancel</Button>
@@ -105,8 +108,6 @@ export default function CustomerSameFamilySection({ customerId, refreshToken = "
   const [confirm, confirmDialog] = useConfirmDialog();
   const [linking, setLinking] = useState(false);
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState(null);
-  const [searchFailed, setSearchFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [picked, setPicked] = useState(null);
 
@@ -133,36 +134,15 @@ export default function CustomerSameFamilySection({ customerId, refreshToken = "
     return () => { cancelled = true; };
   }, [customerId, refreshToken, attempt]);
 
-  useEffect(() => {
-    const term = query.trim();
-    if (!linking || term.length < 2) {
-      setResults(null);
-      setSearchFailed(false);
-      return undefined;
-    }
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      adminFetch(`/admin/customers?search=${encodeURIComponent(term)}&limit=10&view=compact`)
-        .then((data) => {
-          if (cancelled) return;
-          setResults(Array.isArray(data?.customers) ? data.customers.filter((c) => c.id !== customerId) : []);
-          setSearchFailed(false);
-        })
-        .catch(() => {
-          if (cancelled) return;
-          setResults(null);
-          setSearchFailed(true);
-        });
-    }, 300);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [linking, query, customerId]);
+  // The profile that is open is not a match for itself.
+  const search = useCustomerSuggestions(query, linking);
+  const results = search.results.filter((c) => c.id !== customerId);
 
   const others = members.filter((m) => !m.isSelf);
 
   const closeLink = () => {
     setLinking(false);
     setQuery("");
-    setResults(null);
     setPicked(null);
   };
 
@@ -186,7 +166,7 @@ export default function CustomerSameFamilySection({ customerId, refreshToken = "
   };
 
   const unlink = async () => {
-    if (busy || !(await confirm("Remove this profile from the family?", { title: "Unlink profile", confirmLabel: "Unlink profile" }))) return;
+    if (busy || !(await confirm("This profile stops counting toward the family's Multi-Home Discount. Prices on booked visits do not change.", { title: "Remove this profile from the family?", confirmLabel: "Unlink profile" }))) return;
     setBusy(true);
     setActionErr("");
     try {
@@ -227,7 +207,7 @@ export default function CustomerSameFamilySection({ customerId, refreshToken = "
         <LinkPicker
           query={query}
           onQuery={(value) => { setQuery(value); setPicked(null); }}
-          searchFailed={searchFailed}
+          search={search}
           results={results}
           picked={picked}
           onPick={setPicked}

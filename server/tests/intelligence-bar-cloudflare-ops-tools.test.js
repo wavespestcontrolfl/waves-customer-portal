@@ -102,6 +102,26 @@ describe('intelligence bar Cloudflare ops tools', () => {
     expect(result.projects[2].latest_status).toBe('NONE');
   });
 
+  test('get_cloudflare_pages_builds never asks for more than 10 at once and reads every page', async () => {
+    process.env.CF_API_TOKEN = 'cf-token';
+    process.env.CF_ACCOUNT_ID = 'acct-1';
+    const all = Array.from({ length: 17 }, (_, i) => ({ name: `site-${i + 1}`, latest_deployment: null }));
+    global.fetch.mockImplementation(async (url) => {
+      const query = new URL(url).searchParams;
+      const size = Number(query.get('per_page'));
+      if (size > 10) return jsonResponse({ success: false }, 400);
+      const start = (Number(query.get('page') || 1) - 1) * size;
+      return jsonResponse({ success: true, result: all.slice(start, start + size) });
+    });
+
+    const result = await executeCloudflareOpsTool('get_cloudflare_pages_builds', {});
+    expect(result.error).toBeUndefined();
+    expect(result.projects.map((p) => p.project)).toEqual(all.map((p) => p.name));
+
+    const preview = await executeCloudflareOpsTool('retry_cloudflare_pages_build', { project_name: 'site-17' });
+    expect(preview.error).toMatch(/"site-17" has no deployment/);
+  });
+
   test('get_cloudflare_edge_errors resolves the zone then computes the rate', async () => {
     process.env.CF_API_TOKEN = 'cf-token';
     global.fetch

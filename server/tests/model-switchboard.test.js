@@ -207,17 +207,17 @@ describe('model-switchboard', () => {
     }
   });
 
-  it('keeps OPENAI_SMS_DRAFT pinned to Luna off OPENAI_FAST and tracks derived selectors like OPENAI_EVENTS_INGEST', () => {
+  it('keeps OPENAI_SMS_DRAFT pinned to Luna off OPENAI_FAST and tracks derived selectors like OPENAI_CSR_COACH', () => {
     const { selectors } = sb.getSwitchboard();
     const smsDraft = selectors.find((s) => s.key === 'OPENAI_SMS_DRAFT');
     expect(smsDraft.derivesFrom).toBeNull();
     expect(smsDraft.derived).toBe(false);
     expect(MODELS.OPENAI_SMS_DRAFT).toBe(process.env.MODEL_OPENAI_SMS_DRAFT || 'gpt-5.6-luna');
 
-    const ingest = selectors.find((s) => s.key === 'OPENAI_EVENTS_INGEST');
-    expect(ingest.derivesFrom).toBe('OPENAI_BALANCED');
-    expect(ingest.derived).toBe(!process.env.MODEL_EVENTS_INGEST);
-    expect(MODELS.OPENAI_EVENTS_INGEST).toBe(process.env.MODEL_EVENTS_INGEST || MODELS.OPENAI_BALANCED);
+    const coach = selectors.find((s) => s.key === 'OPENAI_CSR_COACH');
+    expect(coach.derivesFrom).toBe('OPENAI_BALANCED');
+    expect(coach.derived).toBe(!process.env.MODEL_CSR_COACH);
+    expect(MODELS.OPENAI_CSR_COACH).toBe(process.env.MODEL_CSR_COACH || MODELS.OPENAI_BALANCED);
   });
 
   it('call extraction follows CALL_EXTRACTION_PROVIDER like the processor does (fallback flips)', () => {
@@ -263,11 +263,11 @@ describe('model-switchboard', () => {
       expect(lane.also).toEqual([]);
     }
     expect(lanes.find((l) => l.id === 'property_trio').also[0].pinEnv).toBe('OPENAI_PROPERTY_MODEL');
-    // tech_caption_vision and treatment_zone remain sequential ladders in
+    // treatment_zone remains a sequential ladder in
     // execution order (Gemini → the prior Gemini model → Claude, with the
-    // Gemini retry skipped since it resolves to the same model), not fan-outs.
+    // Gemini retry skipped since it resolves to the same model), not a fan-out.
     // tree_shrub moved onto the guarded Neon -> Flash -> Sol chain (2026-12-18).
-    for (const id of ['tech_caption_vision', 'treatment_zone']) {
+    for (const id of ['treatment_zone']) {
       const ladder = lanes.find((l) => l.id === id);
       expect({ id, fanout: ladder.fanout, primary: ladder.primary.provider, fallback: ladder.fallback.selector, fallbackSkipped: ladder.fallback.skipped, retry: ladder.retry.selector })
         .toEqual({ id, fanout: false, primary: 'gemini', fallback: 'GEMINI_VISION_FALLBACK', fallbackSkipped: true, retry: 'VISION' });
@@ -304,32 +304,15 @@ describe('model-switchboard', () => {
     }
   });
 
-  it('an unguarded ladder keeps a fallback that resolves to the same model (video_gen calls every leg)', () => {
-    const prev = { MODEL_GEMINI_VIDEO: process.env.MODEL_GEMINI_VIDEO, MODEL_GEMINI_VIDEO_QUALITY: process.env.MODEL_GEMINI_VIDEO_QUALITY };
-    try {
-      process.env.MODEL_GEMINI_VIDEO = 'veo-9.9-same';
-      process.env.MODEL_GEMINI_VIDEO_QUALITY = 'veo-9.9-same';
-      jest.resetModules();
-      const { lanes } = require('../services/model-switchboard').getSwitchboard();
-      const video = lanes.find((l) => l.id === 'video_gen');
-      expect(video.primary.model).toBe('veo-9.9-same');
-      expect(video.fallback.model).toBe('veo-9.9-same');
-      expect(video.fallback.skipped).toBeUndefined();
-    } finally {
-      for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-      jest.resetModules();
-    }
-  });
-
   it('a split GEMINI_VISION_FALLBACK_MODEL re-arms the retry leg on every photo ladder', () => {
     const prev = process.env.GEMINI_VISION_FALLBACK_MODEL;
     try {
       process.env.GEMINI_VISION_FALLBACK_MODEL = 'gemini-9.9-prior';
       jest.resetModules();
       const { lanes } = require('../services/model-switchboard').getSwitchboard();
-      // pest_id, tech_caption_vision, and treatment_zone share the legacy
+      // pest_id and treatment_zone share the legacy
       // Gemini→prior-Gemini→fallback ladder shape (the Gemini retry lives in `fallback`).
-      for (const id of ['pest_id', 'tech_caption_vision', 'treatment_zone']) {
+      for (const id of ['pest_id', 'treatment_zone']) {
         const ladder = lanes.find((l) => l.id === id);
         expect({ id, fallback: ladder.fallback.model, fallbackSelector: ladder.fallback.selector, fallbackSkipped: ladder.fallback.skipped, retry: ladder.retry.selector })
           .toEqual({ id, fallback: 'gemini-9.9-prior', fallbackSelector: 'GEMINI_VISION_FALLBACK', fallbackSkipped: undefined, retry: id === 'pest_id' ? 'OPENAI_FRONTIER' : 'VISION' });
@@ -398,36 +381,6 @@ describe('model-switchboard', () => {
     expect(lane.note).toMatch(/Images 2\.6 leads since 2026-11-20/);
   });
 
-  it('the social image lane runs the blog chain\'s legs (Images 2.6 first, owner 2026-11-20), env SOCIAL_IMAGE_PROVIDER', () => {
-    const { SOCIAL_DEFAULT_CHAIN } = require('../services/social-creative-engine');
-    const { parseChain, MODEL_MAP } = require('../services/content/image-generator')._internals;
-    const chainModels = parseChain(SOCIAL_DEFAULT_CHAIN).map((slug) => MODEL_MAP[slug].model);
-    expect(SOCIAL_DEFAULT_CHAIN).toBe('gpt-image-2.6-sunburst,gpt-image-2.5-sunburst,gpt-image-2,gpt-image-1.5,gpt-image-1');
-    const prev = process.env.SOCIAL_IMAGE_PROVIDER;
-    try {
-      delete process.env.SOCIAL_IMAGE_PROVIDER;
-      jest.resetModules();
-      let lane = require('../services/model-switchboard').getSwitchboard().lanes.find((l) => l.id === 'social_image_gen');
-      expect(lane.file).toBe('social-creative-engine.js');
-      expect(lane.lock).toBeTruthy();
-      expect(lane.primary.model).toBe(chainModels[0]);
-      expect(lane.primary.model).toBe('gpt-image-2.6-sunburst');
-      expect(lane.fallback.model).toBe(chainModels[1]);
-      expect(lane.fallback.model).toBe('gpt-image-2.5-sunburst');
-
-      process.env.SOCIAL_IMAGE_PROVIDER = 'gemini-image-best, gpt-image-1';
-      jest.resetModules();
-      lane = require('../services/model-switchboard').getSwitchboard().lanes.find((l) => l.id === 'social_image_gen');
-      // Same SynthID filter as the blog chain drops the Gemini slug.
-      expect(lane.primary.model).toBe('gpt-image-1');
-      expect(lane.primary.provider).toBe('openai');
-      expect(lane.primary.setEnv).toBe('SOCIAL_IMAGE_PROVIDER');
-    } finally {
-      if (prev === undefined) delete process.env.SOCIAL_IMAGE_PROVIDER; else process.env.SOCIAL_IMAGE_PROVIDER = prev;
-      jest.resetModules();
-    }
-  });
-
   it('with ALLOW_PIXEL_WATERMARKED_IMAGE_PROVIDERS=true the blog image lane still leads on Images 2.6 (the Gemini legs sit past the card\'s first two legs, Codex r3 P2 on #4717 predates the sunburst reorder)', () => {
     const prev = process.env.ALLOW_PIXEL_WATERMARKED_IMAGE_PROVIDERS;
     const prevChain = process.env.BLOG_IMAGE_PROVIDER;
@@ -468,9 +421,22 @@ describe('model-switchboard', () => {
     expect(heroAlt.primary.model).toBe(MODELS.TEXT_POLICIES.visionAnalysis.primary.model);
   });
 
+  it('a lane lists every model it runs, not only its first two (#3810 item 1)', () => {
+    const { TEXT_POLICIES: policies } = MODELS;
+    const { lanes } = sb.getSwitchboard();
+    const also = (id) => lanes.find((l) => l.id === id).also.map((leg) => leg.model);
+    const { EXAM_LEG_ROUTES } = require('../services/sms-sealed-eval');
+    const exam = lanes.find((l) => l.id === 'sealed_eval');
+    expect([exam.primary, exam.fallback, ...exam.also].map((leg) => leg.model).sort())
+      .toEqual(Object.values(EXAM_LEG_ROUTES).map((leg) => leg.model).sort());
+    expect(also('mentions_prober')).toEqual(['gpt-5-search-api', 'gemini-3.5-flash-lite', 'sonar']);
+    expect(also('sms_pathology')).toEqual([policies.deepAnalysis.primary.model, policies.deepAnalysis.fallback.model]);
+    expect(also('wdo_project_brief')).toEqual([policies.contentDraft.primary.model, policies.contentDraft.fallback.model]);
+  });
+
   it('locks the lanes a generic picker must not move', () => {
     const { lanes, selectors } = sb.getSwitchboard();
-    for (const id of ['call_extraction', 'transcription', 'embeddings', 'image_gen', 'social_image_gen', 'mentions_prober']) {
+    for (const id of ['call_extraction', 'transcription', 'embeddings', 'image_gen', 'mentions_prober']) {
       expect(lanes.find((l) => l.id === id).lock).toBeTruthy();
     }
     expect(selectors.find((s) => s.key === 'OPENAI_EMBEDDING').lock.kind).toBe('migration');
@@ -518,22 +484,20 @@ describe('model-switchboard', () => {
     expect(lawnReferee.fallback).toBeNull();
     expect(lawnReferee.inbound).toBe(true);
     const deepSafe = selectors.filter((s) => s.accepts.deep).map((s) => s.key).sort();
-    // NEWSLETTER is reached only through the newsletterWriter policy in
-    // llm/call.js, whose wire cap gives always-thinking models their floor;
-    // its default (Opus 5.5) is itself a requires:'deep' model.
     // SMS_SCHEDULING_DECIDE: dispatched through llm/call.js like the
     // referees; its default (Sonnet 5.5) is a requires:'deep' model.
     // ROUTINE: its default (Sonnet 5.5) is a requires:'deep' model; the
     // routineAnswer policy goes through llm/call.js and the two direct sites
     // (invoice PDFs, lead synopsis) floor max_tokens and read the first text block.
     // CONTENT: its default (Opus 5.5) is a requires:'deep' model; the
-    // websiteContent policy and the codex remediation fix go through
+    // codex remediation fix goes through
     // llm/call.js, and the content agents take the model only at registration.
     // SMS_OPERATIONAL_ACTIONS: its default (Sonnet 5.5) is a requires:'deep' model; its one site goes through llm/call.js.
     // EMAIL_CLASSIFY: its default (Opus 5.5) is a requires:'deep' model; its one site goes through llm/call.js.
     // REVIEW_ASK_COMMS: its default (Sonnet 5.5) is a requires:'deep' model; its site goes through llm/call.js.
+    // DASHBOARD_READER: its default (Opus 5.6) is a requires:'deep' model; its one site goes through llm/call.js.
     // SMS_TONE_REWRITE: its default (Opus 5.6) is a requires:'deep' model; its one site goes through llm/call.js.
-    expect(deepSafe).toEqual(['ADS_ADVISOR', 'AUTO_DISPATCH_PROOFREADER', 'CONTENT', 'DEEP', 'EMAIL_CLASSIFY', 'EXTREME', 'FAST', 'FLAGSHIP', 'LAWN_ASSESSMENT_REFEREE', 'LAWN_CARDS_EXPERT', 'LAWN_CHALLENGE', 'NEWSLETTER', 'REPORT_ASK', 'REVIEW_ASK_COMMS', 'ROUTINE', 'SMS_OPERATIONAL_ACTIONS', 'SMS_SCHEDULING_DECIDE', 'SMS_SONNET', 'SMS_TONE_REWRITE', 'VISION', 'WORKHORSE']);
+    expect(deepSafe).toEqual(['ADS_ADVISOR', 'AUTO_DISPATCH_PROOFREADER', 'CONTENT', 'DASHBOARD_READER', 'DEEP', 'EMAIL_CLASSIFY', 'EXTREME', 'FAST', 'FLAGSHIP', 'LAWN_ASSESSMENT_REFEREE', 'LAWN_CARDS_EXPERT', 'LAWN_CHALLENGE', 'REPORT_ASK', 'REVIEW_ASK_COMMS', 'ROUTINE', 'SMS_OPERATIONAL_ACTIONS', 'SMS_SCHEDULING_DECIDE', 'SMS_SONNET', 'SMS_TONE_REWRITE', 'SOCIAL_VIDEO_COPY', 'VISION', 'WORKHORSE']);
     for (const tierKey of ['FLAGSHIP', 'WORKHORSE', 'FAST', 'VISION', 'LAWN_CHALLENGE', 'SMS_SONNET']) {
       const sel = selectors.find((s) => s.key === tierKey);
       expect(sel.accepts.catalogOnly).toBe(true);
@@ -550,8 +514,6 @@ describe('model-switchboard', () => {
     // Path 1 overflow rebalance (owner 2026-12-01): OpenAI primary + Claude fallback.
     expect(sb.MODEL_CATALOG['gpt-6.2-sol']).toMatchObject({ provider: 'openai', caps: ['text', 'vision'], status: 'current' });
     for (const [id, primarySel, fallbackSel] of [
-      ['events', 'OPENAI_EVENTS_INGEST', 'WORKHORSE'],
-      ['events_editorial', 'OPENAI_EVENTS_EDITORIAL', 'WORKHORSE'],
       ['csr_coach', 'OPENAI_CSR_COACH', 'FLAGSHIP'],
       ['sms_verifier', 'OPENAI_SMS_VERIFIER', 'DEEP'],
       ['intent_composer', 'OPENAI_INTENT_COMPOSER', 'DEEP'],
@@ -601,9 +563,7 @@ describe('model-switchboard', () => {
     expect(lanes.find((l) => l.id === 'hero_alt').primary.selector).toBe('VISION');
     // Customer-facing wiki answers stay on the flagship policy.
     expect(lanes.find((l) => l.id === 'wiki_qa').primary.selector).toBe('FLAGSHIP');
-    expect(sb.MODEL_CATALOG[MODELS.NEWSLETTER].requires).toBe('deep');
-    expect(lanes.find((l) => l.id === 'newsletter').primary.accepts.deep).toBe(true);
-    expect(lanes.find((l) => l.id === 'events_curation').primary.accepts.deep).toBe(true);
+    expect(sb.MODEL_CATALOG[MODELS.CONTENT].requires).toBe('deep');
     for (const id of Object.keys(sb.MODEL_CATALOG).filter((k) => /fable|mythos/.test(k))) {
       expect(sb.MODEL_CATALOG[id].requires).toBe('deep');
     }

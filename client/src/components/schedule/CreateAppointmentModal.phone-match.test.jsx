@@ -20,6 +20,7 @@ vi.mock('../../hooks/useDiscountStacking', () => ({
   useDiscountStackingState: vi.fn(() => ({ enabled: false, known: true, retry: vi.fn() })),
   ensureStackingFresh: vi.fn(async () => ({ enabled: true, known: true })),
 }));
+vi.mock('../../lib/adminAuth', async (actual) => ({ ...(await actual()), isAdminLogin: () => true }));
 import { pickDiscount } from './pickDiscount.testutil';
 import CreateAppointmentModal, { quickAddPhoneDigits } from './CreateAppointmentModal.jsx';
 
@@ -35,7 +36,9 @@ function futureDate(days = 30) {
 
 const PEST = { id: 'svc-q', service_key: 'pest_control_quarterly', name: 'Quarterly Pest Control', billing_type: 'recurring', frequency: 'quarterly', base_price: 100, default_duration_minutes: 30 };
 
-function installFetch({ search = {}, quickAdd = () => json({ customer: CREATED }), catalog = [PEST], discounts = [] } = {}) {
+const PAYER = { id: 7, display_name: 'Sample Managers', ap_email: 'ap@example.invalid', ap_phone: '9415550177' };
+
+function installFetch({ cardAnswer = () => ({ enabled: false }), search = {}, quickAdd = () => json({ customer: CREATED }), catalog = [PEST], discounts = [] } = {}) {
   const fetcher = vi.fn((input, options = {}) => {
     const url = String(input);
     if (url.includes('/admin/customers?search=')) {
@@ -55,7 +58,8 @@ function installFetch({ search = {}, quickAdd = () => json({ customer: CREATED }
     if (url.endsWith('/admin/discounts')) return Promise.resolve(json(discounts));
     if (url.includes('/admin/schedule/mosquito-onetime-quote')) return Promise.resolve(json({ price: 129 }));
     if (url.endsWith('/annual-prepay-availability')) return Promise.resolve(json({ enabled: false }));
-    if (url.endsWith('/card-request-availability')) return Promise.resolve(json({ enabled: false }));
+    if (url.includes('/card-request-availability')) return Promise.resolve(json(cardAnswer(url)));
+    if (url.includes('/admin/payers')) return Promise.resolve(json({ payers: [PAYER] }));
     if (url.endsWith('/admin/dispatch/slot-check')) return Promise.resolve(json({ ok: true, results: [{ conflicts: [] }] }));
     if (url.includes('/admin/schedule/find-time')) return Promise.resolve(json({ gated: true }));
     if (url.endsWith('/admin/schedule/preview') && options.method === 'POST') {
@@ -192,6 +196,31 @@ describe('New customer phone match', () => {
     const previewAt = order.findIndex((u) => /\/preview$/.test(u));
     expect(previewAt).toBeGreaterThan(0);
     expect(previewAt).toBeLessThan(order.findIndex((u) => /\/admin\/schedule$/.test(u)));
+  });
+
+  it.each([
+    ['was not on screen at Save: the booking waits for a second press', false, 0],
+    ['was on screen at Save: one press books it and tells the payer', true, 1],
+  ])('a payer notice switch that %s', async (_name, offeredAtSave, booked) => {
+    // The first read is for nobody yet; the second is for the customer Save just added.
+    const fetcher = installFetch({ cardAnswer: (url) => ({ enabled: false, payerNotice: offeredAtSave || url.includes('cust-new') }) });
+    mount();
+    await fillCaller();
+    await addService();
+    await screen.findByRole('option', { name: 'Sample Managers' });
+    fireEvent.change(screen.getByLabelText('Bill to'), { target: { value: '7' } });
+    if (offeredAtSave) await screen.findByRole('switch', { name: 'Email and text payer' });
+    else expect(screen.queryByRole('switch', { name: 'Email and text payer' })).toBeNull();
+    const save = screen.getByRole('button', { name: 'Schedule appointment' });
+    await waitFor(() => expect(save.disabled).toBe(false));
+    fireEvent.click(save);
+    if (!booked) {
+      expect(await screen.findByText(/Customer added\. Check who the bill goes to/)).toBeTruthy();
+      expect(posts(fetcher, '/admin/schedule')).toEqual([]);
+      fireEvent.click(save);
+    }
+    await waitFor(() => expect(posts(fetcher, '/admin/schedule')).toHaveLength(1));
+    expect(JSON.parse(posts(fetcher, '/admin/schedule')[0][1].body)).toMatchObject({ notifyPayerId: 7, notifyPayerBy: ['email', 'text'] });
   });
 
   it('a known phone stops at the Attach / Separate account choice and books nothing', async () => {

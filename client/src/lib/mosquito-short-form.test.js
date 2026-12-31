@@ -37,7 +37,7 @@ test('a callback starts with no spray, and a plan’s single product takes a gal
 
 test('amounts from the yard; none without a size', () => {
   expect([POLY.active, TEKKO.active, DUNK.active]).toEqual([true, true, false]);
-  expect([tankGallons(6500), tankGallons(40), tankGallons(null), tankGallons(0)]).toEqual([4.3, 0.1, null, null]);
+  expect([tankGallons(6500), tankGallons(40), tankGallons(null), tankGallons(0)]).toEqual([4.3, null, null, null]);
   expect([POLY, TEKKO].map((row) => [row.plannedGallons, rowAmount(row)])).toEqual([[4.3, { totalAmount: 4.73, amountUnit: 'fl_oz' }], [4.3, { totalAmount: 4.3, amountUnit: 'fl_oz' }]]);
   expect(rowAmount({ ...DUNK, totalAmount: '2' })).toEqual({ totalAmount: 2, amountUnit: 'each' });
   // The PolyZone visit is 0.75 fl oz a gallon: the recorded ounces match the recorded rate.
@@ -46,6 +46,18 @@ test('amounts from the yard; none without a size', () => {
   for (const totalAmount of ['', '0', '-2']) for (const row of [POLY, DUNK]) expect(rowAmount({ ...row, totalAmount })).toBeNull();
   expect(protocolRows([{ id: 'x', name: 'Other' }])).toEqual([]);
   expect([isCounted({ name: 'In2Care Mosquito Station' }), isCounted({ name: 'Altosid 30 Day Briquets' }), isCounted({ name: 'LESCO Crosscheck Plus' })]).toEqual([true, true, false]);
+});
+
+test('the planned tank never puts down more than the mix allows for the yard', () => {
+  for (const mix of ['start', 'bifenthrin', 'polyzone']) {
+    const { products, sqftPerGallon } = shortForm.mixes[mix];
+    const catalog = products.map(({ name }, i) => ({ id: `m${i}`, name }));
+    for (let sqft = 150; sqft <= 12000; sqft += 10) {
+      for (const row of protocolRows(catalog, mix, sqft).filter((item) => item.kind === 'tank')) {
+        expect(Number(row.totalAmount)).toBeLessThanOrEqual((sqft / sqftPerGallon) * Number(row.mixRate) + 1e-9);
+      }
+    }
+  }
 });
 
 test('another yard size moves the plan, never what was tapped or typed', () => {

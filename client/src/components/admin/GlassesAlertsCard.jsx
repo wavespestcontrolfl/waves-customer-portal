@@ -25,8 +25,7 @@ export default function GlassesAlertsCard() {
 
   if (!alerts) return null;
   return (
-    <section aria-label="Waves Vision" className="text-14">
-      <h3 className="text-16 font-semibold text-ink-primary">Waves Vision</h3>
+    <section aria-label="Glasses alerts" className="text-14">
       {error && <p role="alert" className="mt-2 text-14 text-alert-fg">{error}</p>}
       {ALERTS.map(([id, name]) => (
         <div key={id} className="flex min-h-11 items-center justify-between gap-3 text-ink-primary">

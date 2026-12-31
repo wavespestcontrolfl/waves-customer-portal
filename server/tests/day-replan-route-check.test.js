@@ -46,6 +46,7 @@ jest.mock('../services/rain-out', () => ({
 const db = require('../models/db');
 const { _internals: replan } = require('../services/day-replan/index');
 const { _internals: { availabilityForPin } } = require('../routes/booking');
+const logger = require('../services/logger');
 const { findAvailableSlots } = require('../services/scheduling/find-time');
 const { inactiveCapabilitiesForServices } = require('../services/technician-capabilities');
 const { loadOccupancy } = require('../services/rain-out');
@@ -732,6 +733,7 @@ describe('runRouteCheck', () => {
       });
       const none = fakeConn();
       expect((await runRouteCheck({ now: NOW })).status).toBe('completed_with_errors');
+      expect(logger.warn).toHaveBeenCalledWith(`[route-check] North: next days' ask failed (${error})`);
       expect(JSON.parse(none.writes[0][1].ad_shadow).decision).toEqual({
         // Today's answer (the office's finder) stands beside /book's failure; the next days have no answer.
         ...FLOOR,

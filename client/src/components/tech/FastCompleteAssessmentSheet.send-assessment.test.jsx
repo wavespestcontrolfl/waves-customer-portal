@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
-// The photo assessment on the Complete assessment sheet: an admin builds a lawn
-// or pest one from the visit's own photos and gets a link to its review, before
-// Complete while the visit is on site, or on the saved view. Nothing is built
-// before the button, one build runs at a time, one already built is offered for
-// review instead of a second paid build, and the section is absent for a
-// technician and with the switch off.
+// The lawn assessment on the Complete assessment sheet: an admin builds one from
+// the visit's own photos and gets a link to its review, before Complete while the
+// visit is on site, or on the saved view. Nothing is built before the button, one
+// build runs at a time, one already built is offered for review instead of a
+// second paid build, and the section is absent with the switch off.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -49,7 +48,6 @@ function makeRequest({ offer = offerOf(THREE), offerError = null, build = async 
   const request = vi.fn(async (path, options = {}) => {
     const body = options.body ? JSON.parse(options.body) : null;
     calls.push({ path, method: options.method || 'GET', body });
-    if (path === '/admin/consultations/svc-a/outcome') throw Object.assign(new Error('No outcome recorded for that visit'), { status: 404 });
     if (path === '/tech/services/svc-a/photos') return { photos: [] };
     if (path === OFFER_PATH) {
       if (offerError) throw offerError;
@@ -67,13 +65,12 @@ const asked = (request) => request.calls.filter((call) => call.path === OFFER_PA
 
 async function openSheet(request) {
   render(<MemoryRouter><FastCompleteAssessmentSheet service={SERVICE} request={request} onClose={() => {}} /></MemoryRouter>);
-  await screen.findByRole('button', { name: 'Warm' });
+  await screen.findByLabelText('Tell me about the visit');
 }
 // Completes the visit; the saved view is then on screen.
 async function saveVisit(request = makeRequest()) {
   await openSheet(request);
   fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Chinch bugs in the front, wants a quote.' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Warm' }));
   fireEvent.click(screen.getByRole('button', { name: 'Complete assessment' }));
   await screen.findByRole('button', { name: 'Next stop' });
   return request;
@@ -81,116 +78,58 @@ async function saveVisit(request = makeRequest()) {
 // The saved view with the section loaded.
 async function openSection(request = makeRequest()) {
   await saveVisit(request);
-  await screen.findByRole('heading', { name: 'Send assessment' });
+  await screen.findByRole('region', { name: 'Send assessment' });
   return request;
 }
 const section = () => within(screen.getByRole('region', { name: 'Send assessment' }));
-const photoTiles = () => within(screen.getByRole('list', { name: 'Photos to use' })).getAllByRole('button');
-const pressed = () => photoTiles().filter((tile) => tile.getAttribute('aria-pressed') === 'true').map((tile) => tile.getAttribute('aria-label'));
-const buildButton = () => section().getByRole('button', { name: 'Build assessment' });
+const buildButton = () => section().getByRole('button', { name: 'Build lawn assessment' });
 // The saved view is still whole and offers no Send assessment.
 const expectNoSection = () => {
   expect(screen.getByRole('button', { name: 'Next stop' })).toBeTruthy();
-  expect(screen.queryByRole('heading', { name: 'Send assessment' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Build assessment' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Send assessment' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Build lawn assessment' })).toBeNull();
 };
 
 describe('Send assessment on the Complete assessment sheet', () => {
-  test('the saved view offers the visit\'s photos, all picked, and holds the build until lawn or pest is picked', async () => {
+  test('one button, no lawn or pest choice and no second set of photos', async () => {
     const request = await openSection();
-    expect(photoTiles().map((tile) => tile.getAttribute('aria-label'))).toEqual(['Photo 1', 'Thin turf by the driveway', 'Photo 3']);
-    expect(pressed()).toEqual(['Photo 1', 'Thin turf by the driveway', 'Photo 3']);
-    expect(section().getByText('Pick lawn or pest.')).toBeTruthy();
-    expect(buildButton().disabled).toBe(true);
-    fireEvent.click(buildButton());
+    expect(section().queryByRole('button', { name: 'Pest' })).toBeNull();
+    expect(section().queryByRole('img')).toBeNull();
+    expect(section().queryByRole('textbox')).toBeNull();
+    expect(buildButton().disabled).toBe(false);
     expect(builds(request)).toHaveLength(0);
   });
 
-  test('a lawn build carries what staff typed; pest offers no box', async () => {
+  test('the build sends this visit and its photos, then links to the review of what was built', async () => {
     const request = await openSection();
-    const box = () => section().queryByLabelText('What should we know? (optional)');
-    fireEvent.click(section().getByRole('button', { name: 'Pest' }));
-    expect(box()).toBeNull();
-    fireEvent.click(section().getByRole('button', { name: 'Lawn' }));
-    fireEvent.change(box(), { target: { value: ' New sod by the pool. ' } });
     fireEvent.click(buildButton());
-    await waitFor(() => expect(builds(request)).toHaveLength(1));
-    expect(builds(request)[0].body.note).toBe('New sod by the pool.');
-  });
-
-  test('the build sends this visit and the picked photos, then links to the review of what was built', async () => {
-    const request = await openSection();
-    fireEvent.click(section().getByRole('button', { name: 'Lawn' }));
-    expect(section().getByText('3 of 3 photos picked.')).toBeTruthy();
-    fireEvent.click(section().getByRole('button', { name: 'Thin turf by the driveway' }));
-    expect(section().getByText('2 of 3 photos picked.')).toBeTruthy();
-    fireEvent.click(buildButton());
-
     const link = await section().findByRole('link', { name: 'Review and send' });
     expect(link.getAttribute('href')).toBe('/admin/lawn-assessments?open=lawn:assess-1');
     expect(section().getByText('Assessment ready.')).toBeTruthy();
     expect(builds(request)).toEqual([{
       path: '/admin/photo-assessments/lawn',
       method: 'POST',
-      body: { visit_photos: { scheduled_service_id: 'svc-a', photo_ids: ['ph-1', 'ph-3'] } },
+      body: { visit_photos: { scheduled_service_id: 'svc-a', photo_ids: ['ph-1', 'ph-2', 'ph-3'] } },
     }]);
-    // Built once: the build controls are gone.
-    expect(section().queryByRole('button', { name: 'Build assessment' })).toBeNull();
+    // Built once: the build control is gone.
+    expect(section().queryByRole('button', { name: 'Build lawn assessment' })).toBeNull();
   });
 
-  test('a pest pick builds a pest report', async () => {
-    const request = await openSection(makeRequest({ build: async () => ({ success: true, id: 'pest-9', type: 'pest' }) }));
-    fireEvent.click(section().getByRole('button', { name: 'Pest' }));
-    fireEvent.click(buildButton());
-    const link = await section().findByRole('link', { name: 'Review and send' });
-    expect(link.getAttribute('href')).toBe('/admin/lawn-assessments?open=pest:pest-9');
-    expect(builds(request)[0].path).toBe('/admin/photo-assessments/pest');
-  });
-
-  test('at most five photos: the first five start picked, the screen says why the rest wait, and another can be picked once one is dropped', async () => {
-    const limit = 'Up to 5 photos per assessment: drop one to pick another.';
+  test('more photos than one assessment takes: the first five go, and the sheet says so', async () => {
     const request = await openSection(makeRequest({ offer: offerOf(SEVEN) }));
-    expect(pressed()).toEqual(['Photo 1', 'Photo 2', 'Photo 3', 'Photo 4', 'Photo 5']);
-    const [first, , , , , sixth, seventh] = photoTiles();
-    expect(sixth.disabled).toBe(true);
-    expect(seventh.disabled).toBe(true);
-    expect(section().getByText(`Pick lawn or pest. ${limit}`)).toBeTruthy();
-    fireEvent.click(sixth);
-    expect(pressed()).toHaveLength(5);
-
-    fireEvent.click(first);
-    expect(sixth.disabled).toBe(false);
-    expect(section().getByText('Pick lawn or pest.')).toBeTruthy();
-    fireEvent.click(sixth);
-    expect(seventh.disabled).toBe(true);
-    fireEvent.click(section().getByRole('button', { name: 'Lawn' }));
-    expect(section().getByText(`5 of 7 photos picked. ${limit}`)).toBeTruthy();
+    expect(section().getByText('Uses the first 5 of 7 photos.')).toBeTruthy();
     fireEvent.click(buildButton());
     await section().findByRole('link', { name: 'Review and send' });
-    expect(builds(request)[0].body.visit_photos.photo_ids).toEqual(['ph-2', 'ph-3', 'ph-4', 'ph-5', 'ph-6']);
-  });
-
-  test('with every photo dropped the build is held', async () => {
-    const request = await openSection();
-    fireEvent.click(section().getByRole('button', { name: 'Lawn' }));
-    for (const tile of photoTiles()) fireEvent.click(tile);
-    expect(section().getByText('Pick at least one photo.')).toBeTruthy();
-    expect(buildButton().disabled).toBe(true);
-    fireEvent.click(buildButton());
-    expect(builds(request)).toHaveLength(0);
+    expect(builds(request)[0].body.visit_photos.photo_ids).toEqual(['ph-1', 'ph-2', 'ph-3', 'ph-4', 'ph-5']);
   });
 
   test('while the analysis runs nothing can start a second one', async () => {
     let finish;
     const request = await openSection(makeRequest({ build: () => new Promise((resolve) => { finish = resolve; }) }));
-    fireEvent.click(section().getByRole('button', { name: 'Lawn' }));
     fireEvent.click(buildButton());
     expect(await section().findByText('Reading the photos. This can take a minute.')).toBeTruthy();
     expect(buildButton().disabled).toBe(true);
-    expect(section().getByRole('button', { name: 'Pest' }).disabled).toBe(true);
-    expect(photoTiles().every((tile) => tile.disabled)).toBe(true);
     fireEvent.click(buildButton());
-    fireEvent.click(section().getByRole('button', { name: 'Pest' }));
     expect(builds(request)).toHaveLength(1);
 
     finish({ success: true, id: 'assess-1', type: 'lawn' });
@@ -208,11 +147,9 @@ describe('Send assessment on the Complete assessment sheet', () => {
         return { success: true, id: 'assess-2', type: 'lawn' };
       },
     }));
-    fireEvent.click(section().getByRole('button', { name: 'Lawn' }));
     fireEvent.click(buildButton());
     expect((await section().findByRole('alert')).textContent).toBe(refusal.message);
     expect(buildButton().disabled).toBe(false);
-    expect(pressed()).toHaveLength(3);
 
     fireEvent.click(buildButton());
     const link = await section().findByRole('link', { name: 'Review and send' });
@@ -223,7 +160,6 @@ describe('Send assessment on the Complete assessment sheet', () => {
   test("the server's own 503 with a reason is shown as a refusal too", async () => {
     const reason = 'Could not fetch the photo from storage — try again in a moment.';
     await openSection(makeRequest({ build: async () => { throw Object.assign(new Error(reason), { status: 503, details: { error: reason } }); } }));
-    fireEvent.click(section().getByRole('button', { name: 'Lawn' }));
     fireEvent.click(buildButton());
     expect((await section().findByRole('alert')).textContent).toBe(reason);
   });
@@ -236,7 +172,6 @@ describe('Send assessment on the Complete assessment sheet', () => {
     ['a server error', Object.assign(new Error('Internal server error'), { status: 500, details: { error: 'Internal server error' } })],
   ])('%s warns that the assessment may have been built anyway', async (_name, failure) => {
     await openSection(makeRequest({ build: async () => { throw failure; } }));
-    fireEvent.click(section().getByRole('button', { name: 'Lawn' }));
     fireEvent.click(buildButton());
     expect((await section().findByRole('alert')).textContent)
       .toBe('Could not confirm the build. The assessment may still have been built: check Assessments before building again.');
@@ -245,8 +180,7 @@ describe('Send assessment on the Complete assessment sheet', () => {
   test('a visit with no photos says so and offers no build', async () => {
     await openSection(makeRequest({ offer: offerOf([]) }));
     expect(section().getByText('No photos on this visit.')).toBeTruthy();
-    expect(section().queryByRole('button', { name: 'Build assessment' })).toBeNull();
-    expect(section().queryByRole('button', { name: 'Lawn' })).toBeNull();
+    expect(section().queryByRole('button', { name: 'Build lawn assessment' })).toBeNull();
   });
 
   test.each([
@@ -263,12 +197,12 @@ describe('Send assessment on the Complete assessment sheet', () => {
     expectNoSection();
   });
 
-  test('a technician login gets no section and never asks for the photos', async () => {
+  test('a technician builds it as the office does: one tap, one build', async () => {
     mockRole = 'technician';
     const request = await saveVisit();
-    await Promise.resolve();
-    expectNoSection();
-    expect(asked(request)).toHaveLength(0);
+    fireEvent.click(await screen.findByRole('button', { name: 'Build lawn assessment' }));
+    expect((await screen.findByRole('link', { name: 'Review and send' })).getAttribute('href')).toBe('/admin/lawn-assessments?open=lawn:assess-1');
+    expect(builds(request)).toHaveLength(1);
   });
 
   test('a visit that is not on site offers no build before it is saved', async () => {
@@ -276,7 +210,7 @@ describe('Send assessment on the Complete assessment sheet', () => {
     await openSheet(request);
     await waitFor(() => expect(asked(request)).toHaveLength(1));
     await Promise.resolve();
-    expect(screen.queryByRole('button', { name: 'Build assessment' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Build lawn assessment' })).toBeNull();
     expect(builds(request)).toHaveLength(0);
   });
 });
@@ -285,7 +219,6 @@ describe('Photo assessment before Complete, while the visit is on site', () => {
   const onSite = (over = {}) => ({ ...offerOf(THREE), on_site: true, built: [], ...over });
   const early = async () => within(await screen.findByRole('region', { name: 'Photo assessment' }));
   const complete = async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Warm' }));
     fireEvent.click(screen.getByRole('button', { name: 'Complete assessment' }));
     await screen.findByRole('button', { name: 'Next stop' });
   };
@@ -297,8 +230,7 @@ describe('Photo assessment before Complete, while the visit is on site', () => {
     await openSheet(request);
     typeNote();
     const area = await early();
-    fireEvent.click(area.getByRole('button', { name: 'Lawn' }));
-    fireEvent.click(area.getByRole('button', { name: 'Build assessment' }));
+    fireEvent.click(area.getByRole('button', { name: 'Build lawn assessment' }));
     const link = await area.findByRole('link', { name: 'Review assessment' });
     expect(link.getAttribute('href')).toBe('/admin/lawn-assessments?open=lawn:assess-1');
     expect(link.getAttribute('target')).toBe('_blank');
@@ -306,7 +238,7 @@ describe('Photo assessment before Complete, while the visit is on site', () => {
 
     await complete();
     expect(await section().findByRole('link', { name: 'Review and send' })).toBeTruthy();
-    expect(section().queryByRole('button', { name: 'Build assessment' })).toBeNull();
+    expect(section().queryByRole('button', { name: 'Build lawn assessment' })).toBeNull();
     expect(builds(request)).toHaveLength(1);
   });
 
@@ -316,14 +248,21 @@ describe('Photo assessment before Complete, while the visit is on site', () => {
     await openSheet(request);
     typeNote();
     const area = await early();
-    fireEvent.click(area.getByRole('button', { name: 'Pest' }));
-    fireEvent.click(area.getByRole('button', { name: 'Build assessment' }));
+    fireEvent.click(area.getByRole('button', { name: 'Build lawn assessment' }));
     await complete();
     expect(await section().findByText('Reading the photos. This can take a minute.')).toBeTruthy();
     expect(buildButton().disabled).toBe(true);
-    finish({ success: true, id: 'pest-9', type: 'pest' });
-    expect((await section().findByRole('link', { name: 'Review and send' })).getAttribute('href')).toBe('/admin/lawn-assessments?open=pest:pest-9');
+    finish({ success: true, id: 'late-9', type: 'lawn' });
+    expect((await section().findByRole('link', { name: 'Review and send' })).getAttribute('href')).toBe('/admin/lawn-assessments?open=lawn:late-9');
     expect(builds(request)).toHaveLength(1);
+  });
+
+  test('with no photos on the visit yet there is nothing to build, so nothing shows', async () => {
+    const request = makeRequest({ offer: onSite({ photos: [] }) });
+    await openSheet(request);
+    await waitFor(() => expect(asked(request)).toHaveLength(1));
+    await Promise.resolve();
+    expect(screen.queryByRole('region', { name: 'Photo assessment' })).toBeNull();
   });
 
   test('a sheet opened again offers the review of what the visit already has, not another paid build', async () => {
@@ -331,6 +270,6 @@ describe('Photo assessment before Complete, while the visit is on site', () => {
     await openSheet(request);
     const area = await early();
     expect(area.getByRole('link', { name: 'Review assessment' }).getAttribute('href')).toBe('/admin/lawn-assessments?open=lawn:assess-0');
-    expect(area.queryByRole('button', { name: 'Build assessment' })).toBeNull();
+    expect(area.queryByRole('button', { name: 'Build lawn assessment' })).toBeNull();
   });
 });

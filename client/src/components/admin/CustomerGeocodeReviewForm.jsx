@@ -3,10 +3,10 @@ import { useState } from "react";
 import { GoogleMap, Marker, useJsApiLoader } from "@react-google-maps/api";
 import {
   Button,
-  Checkbox,
   Input,
   Select,
   Textarea,
+  SwitchRow,
 } from "../ui";
 
 const MAPS_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || "";
@@ -52,7 +52,7 @@ function addressText(customer) {
 }
 
 // `prefill` is the pin check's suggestion (GATE_PIN_PARKED_CHECK): the truck's spot, source "site_visit" and the
-// evidence wording. The confirmation box stays unticked: a person still confirms.
+// evidence wording. The confirmation stays off: a person still confirms.
 function initialDraft(record, prefill = null) {
   const customer = record?.customer || {};
   return {
@@ -187,7 +187,7 @@ export default function CustomerGeocodeReviewForm({
       <label className="block text-14 text-zinc-900">Evidence
         <Textarea aria-label="Evidence" rows={2} value={draft.evidence} disabled={saving} onChange={(event) => set("evidence", event.target.value)} placeholder="What confirms this primary service location?" />
       </label>
-      <Checkbox id={`geocode-confirm-${record.customer.id}`} checked={draft.confirmed} disabled={saving} onChange={(event) => set("confirmed", event.target.checked)} label="I confirmed this is the primary service location" />
+      <SwitchRow checked={draft.confirmed} disabled={saving} onChange={(on) => set("confirmed", on)} label="I confirmed this is the primary service location" />
       {error && <div role="alert" className="text-14 text-alert-fg">{error}</div>}
       {conflicted && !unavailable && (
         <div className="rounded-sm border-hairline border-zinc-300 bg-zinc-50 p-3 text-14 text-zinc-900">

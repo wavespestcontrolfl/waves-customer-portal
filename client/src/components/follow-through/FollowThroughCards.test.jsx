@@ -99,7 +99,7 @@ describe('callback cards', () => {
       fulfillment: { kind: 'outbound_call', strength: 'association', basis: 'completed_outbound_call_to_caller_within_14_days', matched_at: '2026-09-03T14:00:00Z' } }] });
     render(<FollowThroughCards ui={ui} />);
     await screen.findByText('Note: Ask for Pat');
-    expect(screen.getByText(/^Possibly kept: outbound call on .* · completed outbound call to caller within 14 days — confirm with Done$/)).toBeInTheDocument();
+    expect(screen.getByText(/^Possibly kept: outbound call on .* · completed outbound call to caller within 14 days, confirm with Done$/)).toBeInTheDocument();
   });
   it('warns when the assigned owner is no longer active', async () => {
     adminFetch.mockResolvedValue({ ...feed, commitments: [
@@ -108,7 +108,7 @@ describe('callback cards', () => {
     ] });
     render(<FollowThroughCards ui={ui} />);
     await screen.findByText('Covered callback');
-    expect(screen.getByText('Assigned to Former Tech, who is no longer active — take this over')).toBeInTheDocument();
+    expect(screen.getByText('Assigned to Former Tech, who is no longer active. Take this over')).toBeInTheDocument();
     expect(screen.getAllByText(/no longer active/)).toHaveLength(1);
   });
   it('marks a card the ledger judged overdue and lists a snoozed card separately', async () => {
@@ -184,31 +184,34 @@ describe('callback cards', () => {
   });
 });
 describe('callback actions', () => {
+  const end = vi.fn();
+  beforeEach(() => { end.mockReset().mockImplementation((r, action, save) => save(r, { action, ending: 'call' })); });
   it.each(['fulfill', 'dismiss', 'two_hours', 'tomorrow'])('sends a versioned canonical PATCH for %s', async (action) => {
-    render(<FollowThroughCards ui={ui} />);
+    render(<FollowThroughCards ui={ui} end={end} />);
     await screen.findByText(row.description);
     const snooze = { two_hours: 'Snooze 2 hours', tomorrow: 'Snooze to next working morning' }[action];
     fireEvent.click(screen.getByText(snooze || { fulfill: 'Done', dismiss: 'Dismiss' }[action]));
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/call-recordings/commitments/callback-1', {
-      method: 'PATCH', body: JSON.stringify({ ...(snooze ? { action: 'snooze', snooze: action } : { action }), expected_at: row.updated_at }),
+      method: 'PATCH', body: JSON.stringify({ ...(snooze ? { action: 'snooze', snooze: action } : { action, ending: 'call' }), expected_at: row.updated_at }),
     }));
     await waitFor(() => expect(adminFetch).toHaveBeenCalledTimes(3));
   });
-  it('dismisses only after the page asked', async () => {
-    const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
-    render(<FollowThroughCards ui={ui} confirm={confirm} />);
+  it('changes nothing when staff back out of the question', async () => {
+    end.mockResolvedValueOnce(null);
+    render(<FollowThroughCards ui={ui} end={end} />);
     fireEvent.click(await screen.findByText('Dismiss'));
-    await waitFor(() => expect(confirm).toHaveBeenCalledWith('Dismiss the callback to Synthetic Caller?', { confirmLabel: 'Dismiss' }));
+    await waitFor(() => expect(end).toHaveBeenCalledWith(row, 'dismiss', expect.any(Function)));
     expect(adminFetch.mock.calls.every(([, options]) => !options)).toBe(true);
-    fireEvent.click(screen.getByText('Dismiss'));
+    fireEvent.click(screen.getByText('Move'));
     await waitFor(() => expect(adminFetch.mock.calls.filter(([, options]) => options)).toHaveLength(1));
+    expect(end).toHaveBeenLastCalledWith(row, 'move', expect.any(Function));
   });
   it('refreshes a stale callback after a rejected update and displays the conflict', async () => {
     adminFetch.mockImplementation(async (url, options) => {
       if (options) throw new Error('This callback changed. Refresh to see the latest action.');
       return feed;
     });
-    render(<FollowThroughCards ui={ui} />);
+    render(<FollowThroughCards ui={ui} end={end} />);
     fireEvent.click(await screen.findByText('Done'));
     await screen.findByText('This callback changed. Refresh to see the latest action.');
     expect(adminFetch).toHaveBeenCalledTimes(3);

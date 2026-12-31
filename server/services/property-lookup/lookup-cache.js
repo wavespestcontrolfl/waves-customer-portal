@@ -426,16 +426,17 @@ async function getStoredGroundSizes(conn, addressHashes) {
 // whatever is current, and the guard makes replays no-ops. Deliberately
 // does NOT touch data_saved_at/expires_at: this is additive evidence, not
 // fresh data, so override-invalidation and expiry stay anchored to the
-// original lookup. (jsonb ? / || operators verified read-only against prod
-// 2026-06-12.)
+// original lookup. The `?` operator is written `\\?` here: knex reads a bare
+// `?` as a binding slot, and `\?` in a JS string IS a bare `?`. The real
+// database is asked in property-lookup-evidence-saves.db.test.js.
 // Whitelisted evidence keys -> precomposed key-absence guards. Literal key
 // strings keep the raw fragment exactly the prod-verified shape; the
 // whitelist means no caller-supplied text ever reaches SQL.
 const EVIDENCE_BACKFILL_KEYS = {
-  _floodZone: "NOT (property_record \? '_floodZone')",
-  _waterGis: "NOT (property_record \? '_waterGis')",
-  _poolPermits: "NOT (property_record \? '_poolPermits')",
-  _addressAudit: "NOT (property_record \? '_addressAudit')",
+  _floodZone: "NOT (property_record \\? '_floodZone')",
+  _waterGis: "NOT (property_record \\? '_waterGis')",
+  _poolPermits: "NOT (property_record \\? '_poolPermits')",
+  _addressAudit: "NOT (property_record \\? '_addressAudit')",
   // A suite stamp REPLACES an absent or aged-out one — freshness is
   // enforced by the reader (commercialSuiteSizeStampIsFresh), and the
   // newest sourced resolution is always the one to keep.
@@ -449,6 +450,8 @@ const EVIDENCE_BACKFILL_KEYS = {
   // an existing resolved permit is never overwritten by a later null.
   _permitBuildingFacts: "(NOT (property_record \\? '_permitBuildingFacts') OR property_record->'_permitBuildingFacts' = 'null'::jsonb OR COALESCE((property_record->'_permitBuildingFacts'->>'conditionedSqft')::int, 0) <= 0)",
   _permitLiveStatus: 'TRUE',
+  // The lawn read off the county's newer photo (county-photo-lawn.js). A read of a newer photo set replaces an older one.
+  _countyPhotoLawn: 'TRUE',
   // County wall lengths (termite-bait-walls.js). A drawing of this row's parcel is never replaced, only completed with
   // its photo (`replaces`), so one that finishes late cannot overwrite a newer one.
   _countyWalls: "(property_record->'_countyWalls' IS NULL OR property_record->'_countyWalls'->>'parcelId' IS DISTINCT FROM property_record->'_parcel'->>'paoParcelId')",
@@ -546,6 +549,10 @@ async function attachCommercialSuiteSizeToCachedLookup(address, stamp) {
   return attachEvidenceToCachedLookup(address, '_commercialSuiteSize', stamp);
 }
 
+async function attachCountyPhotoLawnToCachedLookup(address, reading, { attemptId, dataSavedAt }) {
+  return attachEvidenceToCachedLookup(address, '_countyPhotoLawn', reading, { attemptId, dataSavedAt, requireRowVersionGuard: true });
+}
+
 async function attachPixelTurfShadowToCachedLookup(address, shadow, attemptId) {
   return attachEvidenceToCachedLookup(address, '_pixelTurfShadow', shadow, { attemptId });
 }
@@ -594,6 +601,15 @@ async function attachPixelTurfToCachedLookup(
     logger.warn('[lookup-cache] pixel turf backfill failed', { code: err?.code || 'none' });
     return false;
   }
+}
+
+// The county photo reading on this parcel's saved lookup, expired or not. Throws when it cannot be read, so the caller
+// does not pay for a reading it may already have.
+async function getStoredCountyPhotoLawn(address, parcel) {
+  if (isCacheDisabled()) return undefined;
+  const row = await db('property_lookups').where({ address_hash: addressKey(address).hash }).first('property_record');
+  const saved = row?.property_record;
+  return saved?._parcel?.parcelId === parcel?.parcelId ? saved?._countyPhotoLawn : undefined;
 }
 
 async function getStoredLivePermitEvidence(address) {
@@ -968,6 +984,8 @@ module.exports = {
   attachFloodZoneToCachedLookup,
   attachCountyWallsToCachedLookup,
   attachWaterGisToCachedLookup,
+  attachCountyPhotoLawnToCachedLookup,
+  getStoredCountyPhotoLawn,
   attachPoolPermitsToCachedLookup,
   attachAddressAuditToCachedLookup,
   attachCommercialSuiteSizeToCachedLookup,

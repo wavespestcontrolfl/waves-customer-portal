@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { statusBlockClasses, statusBlockFill } from './visitBlockColors';
 import VisitDetailsButton from './VisitDetailsButton';
+import NoCardMark from '../admin/NoCardMark';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 // Day-view time grid for Dispatch.
 // Tech columns × 30-min time rows from 6 AM → 8 PM. Drag a block to a new (tech, time)
@@ -302,8 +303,8 @@ function clockWithAp(min) {
 //  - source 'told': the promise the customer was told (feed `told`, hour
 //    level, for this day); a planned arrival outside it is the alert;
 //  - a day-only promise has no hour: null (no chip, no alert);
-//  - source 'booked': no recorded promise (none, unreadable, another day, a
-//    technician's feed): the booked start plus 2 hours as a chip only, never
+//  - source 'booked': no recorded promise (none, unreadable, another day,
+//    not on this feed): the booked start plus 2 hours as a chip only, never
 //    the red edge.
 function plannedWindow(svc, plannedStart) {
   const told = svc.told;
@@ -328,8 +329,8 @@ function plannedWindow(svc, plannedStart) {
     outside: false,
     at: plannedStart,
     source: 'booked',
-    // Why no promise is held against: nothing on this feed (no `told`: the
-    // technician's feed, a day past the 14-day read, a gate off), none made,
+    // Why no promise is held against: nothing on this feed (no `told`: a
+    // day past the 14-day read, a gate off, a failed read), none made,
     // a promise whose time cannot be read, or one made for another date.
     reason: !told ? 'not-shown' : told.level !== 'hour' ? 'none' : !recorded ? 'unreadable' : 'other-date',
   };
@@ -553,7 +554,7 @@ function plannedTitleLine(planned, promise) {
   // The alert is judged at the stop arrival: quote that time, not a later
   // service's own start.
   const outside = promise?.outside
-    ? ` — outside the ${promise.label} (stop reached ${plannedClock(promise.at)})`
+    ? `, outside the ${promise.label} (stop reached ${plannedClock(promise.at)})`
     : '';
   return `\nPlanned arrival ${plannedClock(planned.start)} · ${planned.minutes} min${outside}`;
 }
@@ -703,11 +704,11 @@ function AppointmentBlock({ service, top, height, planned = null, durationMin, l
       >
         {service.customerName || 'Unassigned'}
       </button>
-      <VisitDetailsButton service={service} />
+      <VisitDetailsButton service={service} /> <NoCardMark service={service} size={18} onFill />
       {owesCompletion?.(service) && <CloseoutOwedChip />}
       {service.prepaidAmount != null && Number(service.prepaidAmount) > 0 && effectiveHeight >= SLOT_HEIGHT * 2 && (
         <span
-          className="inline-flex items-center shrink-0 rounded-full uppercase tracking-label font-medium"
+          className="inline-flex items-center shrink-0 rounded-full font-medium"
           style={{ height: 18, padding: '0 6px', background: 'var(--waves-tint-success-bg)', color: 'var(--waves-tint-success-ink)', fontSize: 14 }}
           title="Prepaid"
         >$</span>
@@ -718,7 +719,7 @@ function AppointmentBlock({ service, top, height, planned = null, durationMin, l
           attaches `visit` only to grouped rows. */}
       {service.visit && Number(service.visit.serviceCount) > 1 && (
         <span
-          className="inline-flex items-center shrink-0 rounded-full uppercase tracking-label font-medium bg-zinc-200 text-zinc-800"
+          className="inline-flex items-center shrink-0 rounded-full font-medium bg-zinc-200 text-zinc-800"
           // A one-slot (30 min) block carries the chip on its first row
           // (the time shares it), which leaves room for the 18px pill.
           style={{ height: 18, padding: '0 6px', fontSize: 14 }}
@@ -1237,7 +1238,7 @@ function AllDayStrip({ services, onEdit, onProtocol, onTreatmentPlan, onViewAudi
       className="bg-zinc-50/50 px-2 py-2 flex flex-wrap gap-1"
       style={{ borderBottom: '1px solid var(--border-default, #e4e4e7)' }}
     >
-      <span className="text-14 uppercase tracking-label text-ink-tertiary self-center mr-2">All-day</span>
+      <span className="text-14 text-ink-tertiary self-center mr-2">All-day</span>
       {services.map((svc) => (
         <span key={svc.id} className="inline-flex items-center gap-1">
           <button
@@ -1353,7 +1354,7 @@ function RailItem({ service, onEdit, onProtocol, onTreatmentPlan, onViewAudit, o
       >
         {service.customerName || 'Unassigned'}
       </button>
-      {owesCompletion?.(service) && <div className="mt-0.5"><CloseoutOwedChip /></div>}
+      <NoCardMark service={service} size={18} onFill /> {owesCompletion?.(service) && <div className="mt-0.5"><CloseoutOwedChip /></div>}
       <DispatchReadinessStrip readiness={service.readiness} onOpen={onProtocol ? () => onProtocol(service) : null} compact className="my-1" />
       {serviceDisplayName(service) && (
         <div className="truncate">{serviceDisplayName(service)}</div>
@@ -1437,7 +1438,7 @@ function UnassignedRail({ services, onEdit, onProtocol, onTreatmentPlan, onViewA
       >
         {open ? (
           <>
-            <span className="text-14 uppercase tracking-label text-ink-tertiary font-medium">Unassigned</span>
+            <span className="text-14 text-ink-tertiary font-medium">Unassigned</span>
             <span className="flex items-center gap-1.5">
               <span className="u-nums text-14 text-zinc-700">{sorted.length}</span>
               <span className="text-14 text-zinc-500" aria-hidden>‹</span>
@@ -1506,18 +1507,18 @@ function BulkActionBar({ count, defaultDate, selectedServices, onMove, onUnassig
         />
       </label>
       <div className="u-scroll-strip flex min-w-0 flex-1 gap-2 [&>button]:shrink-0 [&>button]:min-h-11">
-        <Button density="comfortable" onClick={() => onMove(targetDate)} disabled={busy || !targetDate || targetDate === defaultDate}>Apply</Button>
+        <Button density="comfortable" onClick={() => onMove(targetDate)} disabled={busy || !targetDate || targetDate === defaultDate}>Move</Button>
         <Button density="comfortable" onClick={onUnassign} disabled={busy}>Unassign all</Button>
         {separate && (
           <Button density="comfortable" onClick={onSeparate} disabled={busy} title="Split this service out of its visit">Separate</Button>
         )}
-        <Button variant="ghost" density="comfortable" onClick={onClear} disabled={busy}>Clear</Button>
+        <Button variant="ghost" density="comfortable" onClick={onClear} disabled={busy}>Deselect</Button>
       </div>
       {(bulkConflicts.conflictCount > 0 || bulkConflicts.truncated) && (
         <span className="basis-full text-14 text-alert-fg">
           {bulkConflicts.conflictCount > 0
-            ? `⚠️ ${bulkConflicts.conflictCount} of the selected visits overlap existing appointments on ${targetDate}.`
-            : '⚠️ Overlap check covered only the first 25 selected visits.'}
+            ? `${bulkConflicts.conflictCount} of the selected visits overlap existing appointments on ${targetDate}.`
+            : 'Overlap check covered only the first 25 selected visits.'}
           {bulkConflicts.conflictCount > 0 && bulkConflicts.truncated ? ' (checked first 25)' : ''}
         </span>
       )}
@@ -1535,7 +1536,7 @@ export default function TimeGridDay({
   onViewAudit,
   owesCompletion,
   onViewCustomer,
-  onChange,
+  onChange, refreshing,
   onCreateSlot,
   onDateChange,
   hideUnassignedRail = false,
@@ -1564,6 +1565,9 @@ export default function TimeGridDay({
     setPending(null);
     setDragging(null);
   }, [date]);
+
+  // A saved change stands where it was dropped until the day is read again (`refreshing`): the visit never goes back first.
+  useEffect(() => { if (!refreshing) setOptimistic(null); }, [refreshing]);
 
   const allServices = optimistic || services;
 
@@ -1737,7 +1741,6 @@ export default function TimeGridDay({
           return result;
         });
       }
-      setOptimistic(null);
       setPending(null);
       onChange?.();
     } catch (err) {
@@ -1790,7 +1793,6 @@ export default function TimeGridDay({
       if (Array.isArray(resizeResult?.warnings) && resizeResult.warnings.length) {
         showScheduleSaveNotice(`Resized.\n\n${resizeResult.warnings.join('\n\n')}`);
       }
-      setOptimistic(null);
       onChange?.();
     } catch (err) {
       showScheduleSaveNotice('Resize failed: ' + err.message);
@@ -1822,7 +1824,7 @@ export default function TimeGridDay({
       );
       const unreadable = previews.filter((p) => p.status !== 'fulfilled').length;
       if (unreadable > 0) {
-        showScheduleSaveNotice(`Couldn't read the recurring plan for ${unreadable} selected visit${unreadable === 1 ? '' : 's'} — nothing was moved. Try again.`);
+        showScheduleSaveNotice(`Couldn't read the recurring plan for ${unreadable} selected visit${unreadable === 1 ? '' : 's'}. Nothing was moved. Try again.`);
         setBusy(false);
         return;
       }
@@ -1830,7 +1832,7 @@ export default function TimeGridDay({
       previews.forEach((p, i) => {
         if (!isCollectivePreview(p.value)) return;
         seriesAcks.set(recurring[i].id, seriesAckPayload(p.value));
-        lines.push(`${recurring[i].customerName || 'Unassigned'} — ${seriesMoveSummary(p.value)}`);
+        lines.push(`${recurring[i].customerName || 'Unassigned'}: ${seriesMoveSummary(p.value)}`);
       });
       const question = `Recurring plans in this selection move with their later visits:\n\n${lines.join('\n')}\n\nMove all ${toMove.length} selected visit${toMove.length === 1 ? '' : 's'} to ${newDate}?`;
       if (lines.length && !(await confirm(question, { confirmLabel: 'Move visits' }))) {

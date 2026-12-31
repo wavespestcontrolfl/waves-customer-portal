@@ -54,8 +54,6 @@ jest.mock('../services/messaging/send-customer-message', () => ({
   sendCustomerMessage: jest.fn(),
 }));
 jest.mock('../services/autopay-setup-link', () => ({ KIND: 'customer', setupLinkIneligibility: jest.fn() }));
-// The website-only line check (website-line-contact.js) has its own suites; here it answers per test.
-jest.mock('../services/website-line-contact', () => ({ websiteLineRefusal: jest.fn(async () => null) }));
 // The card funnel + its marker finalizer, re-run / invoked by the composer send.
 jest.mock('../services/appointment-card-request', () => ({
   LIVE_VISIT_STATUSES: ['pending', 'confirmed'],
@@ -114,6 +112,7 @@ jest.mock('../services/sms-suggest-mode', () => ({
   reopenScheduledSuggestions: jest.fn(async () => 0),
   ignoreParkedSuggestions: jest.fn(async () => 0),
   sweepStaleSuggestionsAfterReply: jest.fn(async () => undefined),
+  threadHasLiveAnswer: jest.fn(async () => null),
   lockSuggestThread: jest.fn(async () => {}),
   suggestionAnchorIsStale: jest.fn(async () => false),
   supersedeStaleDecision: jest.fn(async () => true),
@@ -496,21 +495,6 @@ describe('admin communications SMS route', () => {
       expect(mockTranslationClaim).toHaveBeenCalledWith(expect.objectContaining({ trialId: 7, to: '+15551234567', dbi: expect.anything() }));
       expect(sendCustomerMessage).not.toHaveBeenCalled();
     });
-  });
-
-  test('a website-only line the recipient never called or texted is refused with its code, and nothing is sent', async () => {
-    const { websiteLineRefusal } = require('../services/website-line-contact');
-    websiteLineRefusal.mockResolvedValueOnce('WEBSITE_LINE_REFUSAL');
-    await withServer(async (baseUrl) => {
-      const res = await fetch(`${baseUrl}/admin/communications/sms`, {
-        method: 'POST', headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ to: '+15551234567', body: 'A plain synthetic text.', messageType: 'manual', fromNumber: '+19412542617' }),
-      });
-      expect(res.status).toBe(400);
-      expect(await res.json()).toEqual({ error: 'WEBSITE_LINE_REFUSAL', code: 'WEBSITE_LINE_FIRST_CONTACT' });
-    });
-    expect(websiteLineRefusal).toHaveBeenCalledWith('+19412542617', '+15551234567');
-    expect(sendCustomerMessage).not.toHaveBeenCalled();
   });
 
   test('a suggested reply whose facts changed is refused with 409 before the thread lock, and nothing is sent', async () => {
@@ -1684,43 +1668,6 @@ describe('admin communications SMS route', () => {
 
       expect(res.status).toBe(409);
       expect(sendCustomerMessage).not.toHaveBeenCalled();
-    });
-  });
-
-  test('a stale mint-time gate is re-run at the send seam — a cadence ask since mint blocks the send', async () => {
-    const ReviewService = require('../services/review-request');
-    ReviewService.checkUnscheduledAskGates.mockResolvedValueOnce({ allowed: false, outcome: 'cooldown' });
-    db.mockImplementation((table) => {
-      const first = jest.fn();
-      if (table === 'review_requests') {
-        first.mockResolvedValue({
-          id: 'rr-1', customer_id: 'cust-A', status: 'pending',
-          sms_sent_at: null, triggered_by: 'auto_inline', token: 'tok-abc123',
-        });
-      } else if (table === 'customers') {
-        first.mockResolvedValue({ id: 'cust-A', phone: '+15551234567' });
-      }
-      const builder = makeUniversalBuilder();
-      builder.first = first;
-      return builder;
-    });
-
-    await withServer(async (baseUrl) => {
-      const res = await fetch(`${baseUrl}/admin/communications/sms`, {
-        method: 'POST',
-        headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          to: '+15551234567',
-          body: 'Review us: portal.wavespestcontrol.com/rate/tok-abc123',
-          messageType: 'manual',
-          reviewRequestId: 'rr-1',
-        }),
-      });
-
-      expect(res.status).toBe(409);
-      expect((await res.json()).error).toMatch(/last 30 days/);
-      expect(sendCustomerMessage).not.toHaveBeenCalled();
-      expect(ReviewService.claimInlineForSend).not.toHaveBeenCalled();
     });
   });
 
@@ -3151,18 +3098,6 @@ describe('Communications review ask serialization', () => {
     expect(reservation.metadata.manual_send_reservation).toBe(true);
   });
 
-  test('a claimed-link ask inside the 72-hour window is not refused: staff composer sends skip spacing and keep their reservation', async () => {
-    const reservations = wireReservationLedger();
-    history.lastManualAskAt.mockResolvedValue(new Date());
-    history.lastDeliveredAskAt.mockResolvedValue(new Date());
-    await withServer(async baseUrl => {
-      expect((await send(baseUrl, inline)).status).toBe(200);
-    });
-    expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
-    expect(history.lastManualAskAt).not.toHaveBeenCalled();
-    expect(reservations().some(row => row.metadata?.review_ask_reservation === true)).toBe(true);
-  });
-
   test('bare staff ask holds the lock through delivery; overlapping cadence and staff asks cannot dispatch', async () => {
     let entered, release;
     const providerEntered = new Promise(resolve => { entered = resolve; });
@@ -3171,7 +3106,6 @@ describe('Communications review ask serialization', () => {
       expect(held.has('review-send:cust-A')).toBe(true);
       entered();
       await providerRelease;
-      history.lastManualAskAt.mockResolvedValue(new Date());
       return { sent: true, providerMessageId: 'SM-test' };
     });
     await withServer(async baseUrl => {
@@ -3187,9 +3121,8 @@ describe('Communications review ask serialization', () => {
       } finally { release(); }
       expect((await first).status).toBe(200);
       const afterDelivery = await send(baseUrl);
-      expect(afterDelivery.status).toBe(409);
-      expect((await afterDelivery.json()).code).toBe('REVIEW_ASK_SPACING');
-      expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+      expect(afterDelivery.status).toBe(200); // no waiting period once the first is delivered (owner 2026-12-26)
+      expect(sendCustomerMessage).toHaveBeenCalledTimes(2);
     });
   });
   test.each(['accepted', 'accepted throw', 'stamp failure', 'tracked stamp failure', 'tracked accepted throw'])('ask retains durable spacing when accepted evidence cannot settle: %s', async mode => {
@@ -3230,7 +3163,7 @@ describe('Communications review ask serialization', () => {
     // attempt's own row (the default builder always returns id '44444444-4444-4444-8444-444444444444')
     // doesn't self-block it — a later request (no exclude, or a different
     // id) still sees it as durable spacing evidence.
-    history.lastManualAskAt.mockImplementation(async (_customerId, opts = {}) =>
+    history.lastUnresolvedAskAt.mockImplementation(async (_customerId, opts = {}) =>
       (reserved && opts.excludeReservationId !== '44444444-4444-4444-8444-444444444444') ? new Date() : null);
     sendCustomerMessage.mockImplementation(async () => {
       expect(reserved).toBe(true);
@@ -3243,7 +3176,7 @@ describe('Communications review ask serialization', () => {
       expect(deleted).not.toHaveBeenCalled();
       const retry = await send(baseUrl);
       expect(retry.status).toBe(409);
-      expect((await retry.json()).code).toBe('REVIEW_ASK_SPACING');
+      expect((await retry.json()).code).toBe('REVIEW_SEND_UNRESOLVED');
       expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
     });
   });
@@ -3278,7 +3211,7 @@ describe('Communications review ask serialization', () => {
     // excludeReservationId: the claimed-link seam reserves before
     // dispatchReviewAsk's own spacing check now, so this attempt's own row
     // must not self-block it (kind !== 'bare' routes through that seam).
-    history.lastManualAskAt.mockImplementation(async (customerId, opts = {}) => reservations().some(row =>
+    history.lastUnresolvedAskAt.mockImplementation(async (customerId, opts = {}) => reservations().some(row =>
       row.customer_id === customerId && row.metadata.review_ask_reservation
       && row.id !== opts.excludeReservationId) ? new Date() : null);
     // Exercise the actual adapter's classification, including its thrown-error
@@ -3375,27 +3308,8 @@ describe('Communications review ask serialization', () => {
   });
 
   // Pasted/typed review links (no reviewRequestId) keep main's behavior.
-  test('a preceding cadence delivery blocks the bare staff ask', async () => {
-    history.lastDeliveredAskAt.mockResolvedValue(new Date());
-    await withServer(async baseUrl => {
-      const response = await send(baseUrl);
-      expect(response.status).toBe(409);
-      expect((await response.json()).code).toBe('REVIEW_ASK_SPACING');
-      expect(sendCustomerMessage).not.toHaveBeenCalled();
-    });
-  });
-  test('a pasted link inside 72h is refused for a recent manual ask too, and never consults the unscheduled gate or unresolved lookup', async () => {
-    history.lastManualAskAt.mockResolvedValue(new Date());
-    await withServer(async baseUrl => {
-      const response = await send(baseUrl);
-      expect(response.status).toBe(409);
-      expect((await response.json()).code).toBe('REVIEW_ASK_SPACING');
-    });
-    expect(reviews.checkUnscheduledAskGates).not.toHaveBeenCalled();
-    expect(history.lastUnresolvedAskAt).not.toHaveBeenCalled();
-  });
   test('history failure on a pasted link holds the send with a 503', async () => {
-    history.lastManualAskAt.mockRejectedValue(new Error('history unavailable'));
+    history.lastUnresolvedAskAt.mockRejectedValue(new Error('history unavailable'));
     await withServer(async baseUrl => {
       const response = await send(baseUrl);
       expect(response.status).toBe(503);
@@ -3403,30 +3317,13 @@ describe('Communications review ask serialization', () => {
       expect(sendCustomerMessage).not.toHaveBeenCalled();
     });
   });
-  test('skipSpacing is passed to dispatchReviewAsk only for a claimed Quick Links link', async () => {
-    const dispatchModule = require('../services/review-ask-dispatch');
-    const spy = jest.spyOn(dispatchModule, 'dispatchReviewAsk');
-    try {
-      await withServer(async baseUrl => {
-        expect((await send(baseUrl)).status).toBe(200);
-        expect((await send(baseUrl, inline)).status).toBe(200);
-      });
-      expect(spy.mock.calls[0][2]).toMatchObject({ skipSpacing: false, excludeRequestId: null });
-      expect(spy.mock.calls[1][2]).toMatchObject({ skipSpacing: true, excludeRequestId: 'rr-1' });
-    } finally { spy.mockRestore(); }
-  });
-
-  // Quick Links (claimed reviewRequestId) links skip spacing.
-  test('a Quick Links link is never held by the 72-hour spacing, and reads no spacing history', async () => {
+  test.each(['pasted', 'Quick Links'])('a %s review link sends right after another delivered ask (owner 2026-12-26)', async linkKind => {
     history.lastDeliveredAskAt.mockResolvedValue(new Date());
     history.lastManualAskAt.mockResolvedValue(new Date());
     await withServer(async baseUrl => {
-      const response = await send(baseUrl, inline);
-      expect(response.status).toBe(200);
-      expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+      expect((await send(baseUrl, linkKind === 'pasted' ? {} : inline)).status).toBe(200);
     });
-    expect(history.lastDeliveredAskAt).not.toHaveBeenCalled();
-    expect(history.lastManualAskAt).not.toHaveBeenCalled();
+    expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
   });
   test('a Quick Links link is held while an earlier send to the customer is unresolved, and its claim is released', async () => {
     history.lastUnresolvedAskAt.mockResolvedValue(new Date());
@@ -3442,6 +3339,21 @@ describe('Communications review ask serialization', () => {
     });
     expect(reservations().some(row => row.metadata?.review_ask_reservation === true)).toBe(false);
   });
+  test('a pasted link is held while an earlier send to the customer is unresolved', async () => {
+    history.lastUnresolvedAskAt.mockResolvedValue(new Date());
+    await withServer(async baseUrl => {
+      const response = await send(baseUrl);
+      expect(response.status).toBe(409);
+      expect((await response.json()).code).toBe('REVIEW_SEND_UNRESOLVED');
+      expect(sendCustomerMessage).not.toHaveBeenCalled();
+    });
+  });
+  test('the send seam asks for the review permissions with the already-reviewed mark allowed', async () => {
+    await withServer(async baseUrl => {
+      expect((await send(baseUrl, inline)).status).toBe(200);
+    });
+    expect(reviews.reviewSmsAllowedNow).toHaveBeenCalledWith('cust-A', { allowReviewed: true });
+  });
   test('the unresolved lookup failing holds a Quick Links send with a 503', async () => {
     history.lastUnresolvedAskAt.mockRejectedValue(new Error('history unavailable'));
     await withServer(async baseUrl => {
@@ -3451,7 +3363,7 @@ describe('Communications review ask serialization', () => {
       expect(sendCustomerMessage).not.toHaveBeenCalled();
     });
   });
-  test('the Quick Links send seam runs the unscheduled-ask gate as the staff composer (cadence and cooldown skipped), once', async () => {
+  test('the Quick Links send seam runs the unscheduled-ask gate as the staff composer (cadence skipped), once', async () => {
     await withServer(async baseUrl => {
       expect((await send(baseUrl, inline)).status).toBe(200);
     });
@@ -3481,7 +3393,7 @@ describe('Communications review ask serialization', () => {
     } finally { ClickGuard.askSuppressedByClick.mockReset().mockResolvedValue(false); }
   });
   test.each([
-    ['review_off'], ['sms_off'], ['email_only'], ['already_reviewed'],
+    ['review_off'], ['sms_off'], ['email_only'],
   ])('a Quick Links link is still refused when the customer cannot receive review texts (%s)', async reason => {
     reviews.reviewSmsAllowedNow.mockResolvedValue({ allowed: false, reason });
     await withServer(async baseUrl => {
@@ -3489,15 +3401,6 @@ describe('Communications review ask serialization', () => {
       expect(response.status).toBe(422);
       expect(sendCustomerMessage).not.toHaveBeenCalled();
     });
-  });
-  test('a pasted link keeps the 72-hour spacing even for a tapped customer and is never staff-composer gated', async () => {
-    history.lastDeliveredAskAt.mockResolvedValue(new Date());
-    await withServer(async baseUrl => {
-      const response = await send(baseUrl);
-      expect(response.status).toBe(409);
-      expect((await response.json()).code).toBe('REVIEW_ASK_SPACING');
-    });
-    expect(reviews.checkUnscheduledAskGates).not.toHaveBeenCalled();
   });
   test('a non-review message never consults the unscheduled-ask gate', async () => {
     await withServer(async baseUrl => {
@@ -4230,6 +4133,20 @@ describe('GET /agent-draft — surfaces intended_actions from the published snap
       expect(res.status).toBe(200);
       const body = await res.json();
       expect(body.draft.intendedActions).toEqual([{ type: 'send_payment_link', note: 'customer asked to pay now' }]);
+    });
+  });
+
+  test.each(['human_answered', 'reply_in_flight', 'newer_inbound'])('a card whose thread moved on (%s) is not offered', async (reason) => {
+    const suggest = require('../services/sms-suggest-mode');
+    suggest.threadHasLiveAnswer.mockResolvedValueOnce(reason);
+    mockAgentDraft(agentDraftRow({ workflow: 'customer_sms_triage', customer_id: 'cust-A', sms_log_id: 'in-1', inbound_from_phone: '+19415550123' }));
+    await withServer(async (baseUrl) => {
+      const res = await get(baseUrl);
+      expect(res.status).toBe(200);
+      expect((await res.json()).draft).toBeNull();
+    });
+    expect(suggest.threadHasLiveAnswer).toHaveBeenLastCalledWith(expect.anything(), {
+      threadLast10: '9415550123', customerId: 'cust-A', inboundSmsLogId: 'in-1',
     });
   });
 

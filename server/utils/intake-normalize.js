@@ -1,6 +1,6 @@
 const { normalizeEmail, collapseWhitespace } = require('./contact-normalize');
 const { toE164, isValidNanpNumber, nanpPhoneProblem } = require('./phone');
-const { normalizeStreetLine, titleCaseWords, normalizeState, normalizeLeadAddress } = require('./address-normalizer');
+const { normalizeStreetLine, titleCaseWords, normalizeState, normalizeLeadAddress, isUnitDirections } = require('./address-normalizer');
 const { properCase } = require('./name-case');
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -366,6 +366,9 @@ function normalizeSecondaryContact(value) {
   return contact;
 }
 
+// "End unit upstairs" is directions, not a unit (normalizeProperty in normalize-extraction-v2.js keeps the words).
+const callUnitLine = (home) => (isUnitDirections(home.address_line2) ? { address_line2: null } : {});
+
 function normalizeCallExtraction(extracted = {}, { callerPhone = null } = {}) {
   const source = extracted && typeof extracted === 'object' && !Array.isArray(extracted)
     ? extracted
@@ -390,6 +393,7 @@ function normalizeCallExtraction(extracted = {}, { callerPhone = null } = {}) {
     email_raw: usableEmail ? null : (cleanNullableText(source.email) || null),
     phone: normalizedPhone || null,
     address_line1: normalizeNullableStreetLine(source.address_line1),
+    ...callUnitLine(source),
     city: cleanNullableText(source.city),
     state: normalizeCallState(source.state),
     zip: normalizeZip(source.zip),
@@ -406,7 +410,7 @@ function normalizeCallExtraction(extracted = {}, { callerPhone = null } = {}) {
     follow_up_date_time: cleanNullableText(source.follow_up_date_time),
     is_lead: normalizeIsLead(source.is_lead),
     call_type: normalizeCallType(source.call_type),
-    additional_properties: normalizeAdditionalProperties(source.additional_properties),
+    additional_properties: normalizeAdditionalProperties(source.additional_properties).map((home) => ({ ...home, ...callUnitLine(home) })),
     service_address_occupancy: normalizeCallOccupancy(source.service_address_occupancy),
     service_address_is_primary_residence: normalizeNullableBoolean(source.service_address_is_primary_residence),
     quote_requested: normalizeStrictBoolean(source.quote_requested),

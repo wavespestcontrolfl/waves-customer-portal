@@ -30,6 +30,33 @@ const COURTESY_ONLY_RE = /^(thanks?|thank you|ty|ok(?:ay)?|sounds good|great|per
 const CUSTOMER_NUDGE_RE = /\b(hey|hello|hi|checking in|follow(?:ing)? up|any thoughts|when you would|when can|where are we|update)\b/i;
 const BILLING_RE = /\b(invoice|payment|paid|pay|card|zelle|venmo|receipt|charge|autopay|auto-pay|refund)\b/i;
 const COMPLAINT_RE = /\b(problem|issue|not working|still seeing|came back|upset|frustrated|disappointed|missed|no show|never showed|late|cancel)\b/i;
+// Checked before the scheduling and estimate lanes (reportsServiceIssue below). Whole phrases, not loose words:
+// COMPLAINT_RE's "problem", "late" and "missed" also appear in "No problem, late morning works".
+const PEST_SOURCE = 'ants?|roach(?:es)?|cockroach(?:es)?|bugs?|spiders?|webs?|fleas?|ticks?|mosquitoe?s|mice|mouse|rats?|rodents?|termites?|wasps?|silverfish|weeds?|pests?';
+const PEST_RETURN_RES = [
+  new RegExp(String.raw`\bstill\b.{0,30}\b(?:${PEST_SOURCE})\b`, 'i'),
+  new RegExp(String.raw`\b(?:${PEST_SOURCE})\b.{0,40}\b(?:are|is|came|come|coming)\s+back\b(?!\s*(?:yard|door|porch|patio))`, 'i'),
+];
+// These always go to a person (needsPerson below). A pest that came back does not: the drafter offers the free re-service.
+const PERSON_ONLY_RES = [
+  // promised or expected work that did not happen
+  /\bnever\s+(?:\w+\s+)?(?:came|come|showed|shows?|confirmed|called|got back|went back|returned|responded|replied|heard|followed|finished|sprayed|treated)\b/i,
+  /\b(?:nobody|no one|no-one)\s+(?:ever\s+)?(?:came|has come|showed|called|has called|responded|got back|followed|told)\b/i,
+  /\b(?:didn'?t|did not|hasn'?t|has not|haven'?t|have not)\s+(?:\w+\s+)?(?:show(?:ed)?(?: up)?|come (?:back|out|by)|came back|heard(?: back)?|finish(?:ed)?|work(?:ed)?|follow(?:ed)? up)\b/i,
+  /\bno[ -]?show(?:ed)?\b/i,
+  // harm or damage
+  /\b(?:dogs?|cats?|pets?|puppy|kids?|child(?:ren)?|son|daughter|baby|wife|husband)\b.{0,40}\b(?:sick|vomit\w*|throwing up|rash|died|got out|escaped)\b/i,
+  /\b(?:ate|eaten|swallowed|licked|drank|chewed)\b.{0,40}\b(?:bait|poison|pellets?|granules?|chemicals?|spray|stations?|traps?)\b/i,
+  /\b(?:rash|hives|vomit\w*|throwing up|seizures?|dizzy|nause\w*|trouble breathing|can'?t breathe|emergency room|poison control)\b/i,
+  /\b(?:you|tech|technician|guy|he|she|they)\s+(?:broke|damaged|killed|ruined|missed)\b/i,
+  /\bleft\b.{0,30}\b(?:open|unlocked)\b/i,
+  // money disputes and plain unhappiness
+  /\b(?:charged (?:me )?(?:twice|again)|double[- ]charged|overcharged|refund)\b/i,
+  /\b(?:unhappy|not happy|frustrat(?:ed|ing)|disappoint(?:ed|ing)|upset|unacceptable|not working|complain(?:t|ing)?)\b/i,
+];
+const SERVICE_ISSUE_RES = [...PERSON_ONLY_RES, ...PEST_RETURN_RES];
+const CANCEL_REQUEST_RE = /\b(?:please|want(?:ed)? to|like to|need to|have to|going to|gonna|go ahead and|decided to)\s+cancel\b/i;
+const REBOOK_RE = /\b(?:reschedule|move|push|change|adjust|instead|can (?:we|you) do)\b/i;
 const PHOTO_RE = /\b(photo|picture|image|pic|photos|pictures|attached|screenshot)\b/i;
 
 function normalizePhoneLast10(phone) {
@@ -254,11 +281,6 @@ function classifyCustomerSmsTriageIntent(body, context = {}) {
   }
 
   const hasKnownContext = !!context.customer || !!context.estimate || !!context.lead;
-  const firstName = firstNameFrom(
-    context.customer?.first_name
-      || greetingFirstToken({ customerName: context.estimate?.customer_name, customer: context.customer })
-      || context.lead?.first_name
-  );
   const blockedActions = ['send_without_human_review', 'create_subscription', 'charge_card'];
   const safetyFlags = ['human_review_required', 'never_create_subscription', 'never_charge_card'];
 
@@ -294,7 +316,6 @@ function classifyCustomerSmsTriageIntent(body, context = {}) {
   const autoActionsAllowed = [];
   let intent = 'general_customer_sms_needs_review';
   let confidence = 0.62;
-  let suggestedMessage = null;
   let scenarioLabel = 'general_customer_reply';
   const extraSafetyFlags = [];
 
@@ -305,29 +326,25 @@ function classifyCustomerSmsTriageIntent(body, context = {}) {
     autoActionsAllowed.push('draft_billing_reply_after_review');
     extraSafetyFlags.push('billing_invoice_only');
     scenarioLabel = 'billing_question';
-    suggestedMessage = `Hello ${firstName}! I can take a look at the billing details and follow up with the right answer.`;
-  } else if (COMPLAINT_RE.test(text)) {
+  } else if (COMPLAINT_RE.test(text) || reportsServiceIssue(text)) {
     intent = 'customer_issue_needs_review';
     confidence = 0.74;
     recommendedActions.push('review_customer_issue', 'draft_customer_issue_reply');
     autoActionsAllowed.push('draft_customer_issue_reply');
     extraSafetyFlags.push('customer_issue');
     scenarioLabel = 'customer_issue';
-    suggestedMessage = `Hello ${firstName}! I am sorry about that. Let me look into it and I will follow up with the best next step.`;
   } else if (PHOTO_RE.test(text)) {
     intent = 'photo_or_attachment_needs_review';
     confidence = 0.68;
     recommendedActions.push('review_photo_or_attachment', 'draft_photo_acknowledgement');
     autoActionsAllowed.push('draft_photo_acknowledgement');
     scenarioLabel = 'photo_received';
-    suggestedMessage = `Hello ${firstName}! Thanks for sending that over. I will take a look and follow up with the best next step.`;
   } else if (CUSTOMER_NUDGE_RE.test(text) || /\?$/.test(text)) {
     intent = 'customer_nudge_needs_reply';
     confidence = 0.7;
     recommendedActions.push('review_thread_context', 'draft_customer_reply');
     autoActionsAllowed.push('draft_customer_reply');
     scenarioLabel = 'customer_nudge';
-    suggestedMessage = `Hello ${firstName}! I see your message. Let me check on this and I will follow up with you shortly.`;
   } else {
     recommendedActions.push('review_thread_context', 'decide_if_reply_needed');
   }
@@ -339,11 +356,79 @@ function classifyCustomerSmsTriageIntent(body, context = {}) {
     autoActionsAllowed: [...new Set(autoActionsAllowed)],
     blockedActions,
     safetyFlags: [...new Set([...safetyFlags, ...extraSafetyFlags])],
-    suggestedMessage,
+    // No template draft for this lane either: "I see your message, let me
+    // check" answered nothing and hid that the grounded LLM draft had failed.
+    suggestedMessage: null,
     reasoningSummary: 'inbound SMS did not match estimate conversion or service scheduling; queued for general customer SMS triage.',
     metadata: { scenarioLabel },
   };
 }
+
+// A complaint, a missed promise, harm or a cancellation outranks every sales and scheduling signal: "lanai" in
+// "Adam never confirmed he went back to spray the lanai" is not a question about what a visit includes.
+function matchesIssue(body, patterns) {
+  const text = String(body || '').replace(/[\u2018\u2019]/g, "'");
+  return patterns.some((re) => re.test(text))
+    || (CANCEL_REQUEST_RE.test(text) && !REBOOK_RE.test(text));
+}
+const reportsServiceIssue = (body) => matchesIssue(body, SERVICE_ISSUE_RES);
+
+// A complaint, harm, a dispute, a legal threat or a cancellation gets no AI draft, in code: the prompt says so too, but a model can
+// miss it. These are wider than PERSON_ONLY_RES and never change routing: a wrong match only costs staff a suggestion.
+const LIVING = "dogs?|cats?|pets?|pupp(?:y|ies)|kittens?|fish|koi|birds?|chickens?|horses?|bees|kids?|child(?:ren)?|toddler|son|daughter|baby|wife|husband|mom|mother|dad|father|grand\\w+|he|she|we|i|i'?m|me|us";
+const HARM = "sick|ill|vomit\\w*|throw(?:ing|s)? up|threw up|rash|itch\\w*|cough\\w*|wheez\\w*|headaches?|migraine|dizz\\w*|burn(?:s|ed|ing|t)?|swollen|swelling|bitten|stung|hurt|injur\\w*|letharg\\w*|limp\\w*|shak(?:ing|y)|drool\\w*|(?:acting|being) (?:weird|strange|funny|off|sluggish)|died|dead|dying|hospital|vet|er|poison\\w*|allergic reaction|asthma";
+const EXPOSED = "touch\\w*|got (?:in|into|on)|gotten into|play(?:ed|ing) (?:in|with)|walked (?:in|on|through)|step\\w* (?:in|on)|roll\\w* in|inhal\\w*|breath\\w*|ate|eat\\w*|chew\\w*|lick\\w*|drank|swallow\\w*";
+const PRODUCT = "bait|poison|pellets?|granules?|chemicals?|spray\\w*|stations?|traps?|fumes|treatment|product|powder|gel|residue";
+const HOLD_RES = [
+  `\\b(?:${LIVING})\\b.{0,50}\\b(?:${HARM})\\b`,
+  `\\b(?:${LIVING})\\b.{0,40}\\b(?:${EXPOSED})\\b.{0,40}\\b(?:${PRODUCT})\\b`,
+  // property
+  '\\b(?:lawn|grass|yard|plants?|flowers?|garden|trees?|shrubs?|hedges?|bushes|everything)\\b.{0,30}\\b(?:dead|dying|died|burn(?:ed|t)|brown|yellow|ruined|wilt\\w*)\\b',
+  '\\b(?:you|your|tech|technician|guy|truck|he|she|they)\\b.{0,30}\\b(?:hit|broke|damag\\w*|scratch\\w*|crack\\w*|stain\\w*|ruin\\w*|ran over|spill\\w*|flood\\w*|let (?:my|our|the) \\w+ out)\\b',
+  '\\b(?:stain|damage|crack|scratch|dent)(?:s|ed)?\\b.{0,30}\\b(?:from|on|to|in)\\s+(?:my|our|your|the)\\b',
+  // leaving
+  '\\bcancel(?:l?ing|l?ed)?[\\s!.]*$|\\bcancel\\w*\\b.{0,30}\\b(?:service|plan|account|membership|subscription|contract|everything|all)\\b',
+  "\\b(?:end|stop|discontinue|terminate|drop|pause|quit)\\b.{0,20}\\b(?:service|plan|account|membership|subscription|contract|coming|treatments|visits)\\b|\\baccount on hold\\b",
+  "\\b(?:switch(?:ing|ed)?|going|went|found|hired|signed)\\b.{0,20}\\b(?:another|different|other|new|someone else|competitor)\\b",
+  "\\b(?:no longer|don'?t|do not|won'?t|not)\\s+(?:\\w+\\s+)?(?:need|want|renew\\w*|come|continu\\w*)\\b.{0,20}\\b(?:service|you|back|anymore|again|plan|renew\\w*|continu\\w*)\\b|\\b(?:don'?t|do not|not)\\s+renew\\w*|\\b(?:i'?m|we'?re|i am|we are) done with\\b|\\bi walk\\b",
+  // money
+  "\\b(?:money back|reimburs\\w*|chargeback|dispute|owe me|scam\\w*|rip+[- ]?off|ripped off|waste of money|paying for (?:nothing|this)|never (?:agreed|authorized|approved|signed)|didn'?t (?:agree|authorize|approve))\\b",
+  "\\b(?:not|won'?t|refuse to|never)\\s+(?:be\\s+)?pay(?:ing)?\\b|\\b(?:billed|charged|charge|bill|invoice)\\b.{0,30}\\b(?:wrong|incorrect|never|again|mistake|too much)\\b|\\bstop charging\\b|\\bwhy (?:was|am|were|did|is)\\b.{0,20}\\b(?:charged?|billed)\\b|\\b(?:pay|paid|compensat\\w*)\\s+(?:me\\s+)?for (?:the|my|our)\\s+(?:gate|damage|repairs?|fence|plants?|vet)\\b",
+  // law, regulators, public complaint
+  "\\b(?:small claims|attorney|lawyer|lawsuit|suing|sue|legal action|bbb|better business|department of agriculture|health department|epa|police|harass\\w*|report(?:ing)? (?:you|this|your)|(?:bad|negative|1[- ]star|one[- ]star) review|leav(?:e|ing) a review)\\b",
+  // anger, or asking for someone in charge
+  "\\b(?:manager|supervisor|someone in charge|owner call|terrible|horrible|awful|pathetic|worst|useless|joke|ridiculous|suck\\w*|wtf|f\\W*ck\\w*|bullsh\\w*|furious|angry|fed up|sick of|tired of|rude|disrespect\\w*|unprofessional|scared|not (?:satisfied|good enough|acceptable)|nothing has changed|did nothing|(?:third|3rd|fourth|4th|second|2nd) time)\\b",
+  // no one came, or no one answered
+  "\\b(?:nobody|no one|stood me up|stood us up|supposed to (?:be|come|call)|waiting (?:all|since|for hours)|took (?:the|a) day off|when will someone|does anyone work|what are you going to do)\\b",
+].map((source) => new RegExp(source, 'i'));
+const ALL_HOLD_RES = [...PERSON_ONLY_RES, ...HOLD_RES];
+const HOLD_LOOKBACK_MS = 3 * 24 * 60 * 60 * 1000;
+// A reply does not settle a complaint, and a household can write from two phones: any held text holds the customer for 3 days.
+// Read in full: the drafter's context keeps only the latest 20 texts, and a busy thread pushes the complaint out of it.
+async function recentCustomerTexts(customer) {
+  return db('sms_log').where({ customer_id: customer.id, direction: 'inbound' })
+    .where('created_at', '>=', new Date(Date.now() - HOLD_LOOKBACK_MS))
+    .orderBy('created_at', 'desc').select('id', 'message_body', 'person_check');
+}
+// "Cancel Tuesday, can we do Friday instead?" moves one visit; it does not leave.
+const withoutMovedVisit = (text) => (REBOOK_RE.test(text)
+  ? String(text).replace(/\bcancel\w*(?=\s+(?:on\s+|my\s+|the\s+)?(?:visit|appointment|today|tomorrow|mon|tue|wed|thu|fri|sat|sun))/gi, '') : text);
+const wordsHold = (text) => matchesIssue(withoutMovedVisit(text), ALL_HOLD_RES);
+// The drafter's own hand-off words. They also catch "No thanks" and "What chemicals do you use?", so an earlier text the model cleared no longer holds.
+const handOffWords = (text) => require('./sms-shadow-drafter').reserviceOfferSuppressed(withoutMovedVisit(text));
+const needsPerson = (body) => wordsHold(body) || handOffWords(body);
+const heldByEarlier = (rows) => rows.some((row) => row.person_check === 'yes' || wordsHold(row.message_body)
+  || (row.person_check !== 'no' && handOffWords(row.message_body)));
+
+// "Thanks" needs no reply. "Yes" does when it answers something we asked.
+function noReplyNeeded(decision, recentSmsThread = []) {
+  if (decision.intent !== 'no_reply_needed') return false;
+  const lastFromUs = [...recentSmsThread].reverse().find((m) => m.direction === 'outbound');
+  return !require('./sms-intent').outboundAsksForReply(lastFromUs?.body);
+}
+
+// Whether the drafter owns this text's reply. When it does, a miss shows nothing rather than a canned template.
+const drafterOwnsReply = (customer) => process.env.AGENT_REVIEW_LLM_DRAFTS !== 'false' && Boolean(customer);
 
 function classifyServiceSchedulingScenario(text, { activeSchedulingThread = false, rainReschedule = false } = {}) {
   if (rainReschedule) return 'rain_reschedule';
@@ -363,6 +448,14 @@ function hasActiveServiceSchedulingThread(thread = []) {
 }
 
 function routeEstimateOrCustomerReply(body, context = {}) {
+  if (reportsServiceIssue(body)) {
+    return {
+      workflow: CUSTOMER_SMS_TRIAGE_WORKFLOW,
+      agentName: CUSTOMER_SMS_TRIAGE_AGENT_NAME,
+      decision: classifyCustomerSmsTriageIntent(body, context),
+    };
+  }
+
   const serviceScheduling = classifyServiceSchedulingSmsIntent(body, context);
   if (serviceScheduling.intent) {
     return {
@@ -556,6 +649,73 @@ function buildInputSnapshot({ body, customer, estimate, lead, from, to, shortCod
   };
 }
 
+/** Asks the model once about this text and saves the verdict on it. It is marked 'unknown' first, so no other server pays to ask, and a check cut off by a restart holds the text. */
+async function askPersonCheck(smsLogId, body, earlier) {
+  if (!(await require('./sms-draft-spend').takeCheck())) return 'unknown';
+  if (await db('sms_log').where({ id: smsLogId }).whereNull('person_check').update({ person_check: 'unknown' })) {
+    const verdict = await require('./sms-person-check').personCheck(body, earlier);
+    await db('sms_log').where({ id: smsLogId }).update({ person_check: verdict });
+    return verdict;
+  }
+  return (await db('sms_log').where({ id: smsLogId }).first('person_check'))?.person_check || 'unknown';
+}
+
+const asking = new Map(); // both lanes run at once on a new text: the second waits for the first one's answer
+/**
+ * Whether only a person may answer this text: the word list, a "yes" on any of the customer's texts in the last 3 days, or no
+ * clear "no" for this one. Every lane that can show or send a draft asks here, so they cannot disagree. Throws when unread.
+ */
+async function heldForPerson({ customer, smsLogId, body: given }) {
+  const recent = await recentCustomerTexts(customer);
+  const body = given || recent.find((row) => row.id === smsLogId)?.message_body;
+  const others = (rows) => rows.filter((row) => row.id !== smsLogId);
+  if (!smsLogId || !body || wordsHold(body) || heldByEarlier(others(recent))) return true; // with no record there is nothing to read, or nowhere to keep the verdict
+  let verdict = recent.find((row) => row.id === smsLogId)?.person_check;
+  if (!verdict || asking.has(smsLogId)) { // while it is being asked, the saved word is only a placeholder
+    if (!asking.has(smsLogId)) asking.set(smsLogId, askPersonCheck(smsLogId, body, others(recent).map((row) => row.message_body)).finally(() => asking.delete(smsLogId)));
+    verdict = await asking.get(smsLogId);
+    // Another text can turn out to be a complaint while this one was being read.
+    if (verdict === 'no' && heldByEarlier(others(await recentCustomerTexts(customer)))) return true;
+  }
+  return verdict !== 'no' || handOffWords(body);
+}
+
+/** Whether a draft may be written at all: nobody has to answer it in person, and today's limit has room. */
+async function admitDraft({ customer, smsLogId, body }) {
+  if (!(await heldForPerson({ customer, smsLogId, body }))) return require('./sms-draft-spend').takeDraft();
+  logger.info(`[estimate-conversion-agent] no LLM review draft: held for a person (customer=${customer.id})`);
+  return false;
+}
+
+/**
+ * The same hold for the shadow drafter, which can also put a reply in front of staff or send it: a text held here stays a
+ * silent shadow row there. Only while these drafts are on. A check that cannot run holds the text.
+ */
+async function deliveryModeUnlessHeld(mode, { customer, smsLogId, body }) {
+  if (mode === 'shadow' || !drafterOwnsReply(customer)) return mode;
+  try {
+    if (!(await heldForPerson({ customer, smsLogId, body }))) return mode;
+    logger.info(`[estimate-conversion-agent] shadow draft kept silent: held for a person (customer=${customer.id})`);
+  } catch (err) {
+    logger.warn(`[estimate-conversion-agent] shadow draft kept silent: the hold could not be checked (${err.message})`);
+  }
+  return 'shadow';
+}
+
+/** Why a finished draft can't be shown, or null. */
+function draftProblem({ parsed, converged, passes, context, body }) {
+  // Unconverged means the reply still asserts facts the context doesn't support after the revision budget.
+  if (!parsed || !converged) return `failed its checks after ${passes} passes, parsed=${Boolean(parsed)}`;
+  if (!parsed.reply) return null;
+  const { hasRedactionPlaceholder, hasPriceQuote } = require('./sms-suggest-mode');
+  if (hasRedactionPlaceholder(parsed.reply)) return 'leaked a redaction placeholder';
+  // House rule: no UNGROUNDED prices in customer SMS; this draft lands behind the composer's Use Draft button. With
+  // GATE_SMS_REAL_ANSWERS on, the prompt answers billing questions with exact grounded amounts, so only a fabricated or
+  // unverifiable amount is refused (Codex r3). Off, any price is.
+  if (!gateEnvValue('GATE_SMS_REAL_ANSWERS')) return hasPriceQuote(parsed.reply) ? 'quoted a price' : null;
+  return require('./sms-shadow-drafter').replyQuotesUngroundedAmount(parsed.reply, context, { inboundMessage: body }) ? 'quoted an ungrounded amount' : null;
+}
+
 /**
  * Grounded LLM pass for the human-review draft (the "Agent Review Draft" card
  * in the comms composer). The deterministic classifiers above stay the router
@@ -572,18 +732,25 @@ function buildInputSnapshot({ body, customer, estimate, lead, from, to, shortCod
  * drafter judges no reply warranted (courtesy ack), which the caller stores as
  * NULL so the composer shows no card. Returns null when the draft is
  * unavailable (LLM error, verify loop never converged, redaction placeholder
- * leaked, kill switch AGENT_REVIEW_LLM_DRAFTS=false, or no matched customer)
- * — the caller then falls back to the deterministic template, so an LLM miss
- * never blocks the decision row.
+ * leaked, kill switch AGENT_REVIEW_LLM_DRAFTS=false, no matched customer, a
+ * text only a person should answer, no reply needed, or the daily spend limit).
+ * With drafts on, a matched customer's text then shows no card: a canned
+ * template looks just like a checked draft. The template is left for texts the
+ * drafter never tries (drafts off, or no matched customer).
  *
  * Customer-scoped on purpose: without the webhook's matched customer row, a
  * phone re-lookup could aggregate a DIFFERENT account's facts into the prompt
  * (shared numbers) — lead-only estimate threads keep the template.
  */
-async function generateLlmReviewDraft({ customer, body, decision, estimate, estimateLinked = true, inboundPhone = null }) {
-  if (process.env.AGENT_REVIEW_LLM_DRAFTS === 'false') return null;
-  if (!customer) return null;
+async function generateLlmReviewDraft({ customer, body, decision, estimate, estimateLinked = true, inboundPhone = null, recentSmsThread = [], smsLogId = null }) {
+  if (!drafterOwnsReply(customer)) {
+    logger.info('[estimate-conversion-agent] no LLM review draft: AGENT_REVIEW_LLM_DRAFTS=false or no matched customer');
+    return null;
+  }
+  if (noReplyNeeded(decision, recentSmsThread)) return null;
   try {
+    // First: reading the context can look up a live drive time, which is paid for too.
+    if (!(await admitDraft({ customer, smsLogId, body }))) return null;
     const drafter = require('./sms-shadow-drafter');
     const ContextAggregator = require('./context-aggregator');
     const { hasSchedulingIntent } = require('./sms-intent');
@@ -611,7 +778,7 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
       // customer with a known city, and GATE_SMS_REAL_ANSWERS's rewritten
       // prompt would tell the model to offer times it was never given.
       // Same customer row + convention draftShadowReply uses.
-      city: customer?.city || null,
+      city: customer.city || null,
       // Live, sendable draft: an offer whose picker locates the job itself (a
       // visit, an estimate page, the customer's booking pin) may run with no
       // city (GATE_SMS_OFFERS_SCHEDULER; replay/backfill callers never pass this).
@@ -629,34 +796,10 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
       estimateId: estimate?.id && estimateLinked ? estimate.id : null,
       openEstimate: estimate?.id && !estimateLinked ? { id: estimate.id, service: estimate.service_interest || null } : null,
     });
-    // Only a verified-clean draft may replace the template: unconverged means
-    // the reply still asserts facts the context doesn't support after the
-    // revision budget — exactly the fabrication class this lane exists to stop.
-    if (!parsed || !converged) return null;
-    if (parsed.reply && require('./sms-suggest-mode').hasRedactionPlaceholder(parsed.reply)) {
-      logger.warn(`[estimate-conversion-agent] LLM review draft leaked a redaction placeholder (customer=${customer.id}); using template`);
+    const problem = draftProblem({ parsed, converged, passes, context, body });
+    if (problem) {
+      logger.warn(`[estimate-conversion-agent] no LLM review draft: ${problem} (customer=${customer.id})`);
       return null;
-    }
-    // House rule: no UNGROUNDED prices in customer SMS. This lane's draft
-    // lands in the composer's Use Draft button — same delivery boundary as
-    // suggest-mode. With GATE_SMS_REAL_ANSWERS off, this stays the old
-    // blanket hasPriceQuote reject (byte-identical). With the gate on, the
-    // house-voice prompt is instructed to answer billing questions with
-    // exact grounded amounts (Codex r3: rejecting every hasPriceQuote match
-    // here discarded every verified v12 answer in favor of the template) —
-    // reuse the shared authoritative-amount guard so only a FABRICATED or
-    // unverifiable amount falls back; a real balance/invoice/dues figure
-    // passes.
-    if (parsed.reply) {
-      if (gateEnvValue('GATE_SMS_REAL_ANSWERS')) {
-        if (drafter.replyQuotesUngroundedAmount(parsed.reply, context, { inboundMessage: body })) {
-          logger.warn(`[estimate-conversion-agent] LLM review draft quoted an ungrounded amount (customer=${customer.id}); using template`);
-          return null;
-        }
-      } else if (require('./sms-suggest-mode').hasPriceQuote(parsed.reply)) {
-        logger.warn(`[estimate-conversion-agent] LLM review draft quoted a price (customer=${customer.id}); using template`);
-        return null;
-      }
     }
     // The version THIS draft actually used (pre-push audit P1) — resolved
     // per call inside generateGroundedDraft off the ACTUAL gate state, not
@@ -681,14 +824,14 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
       context,
     }).promisedLanes || null;
     return {
-      reply: parsed.reply, model, promptVersion, passes, openTimesSnapshot: openTimesSnapshot ?? null, paymentStatusSnapshot: paymentStatusSnapshot ?? null, labelFactsSnapshot: labelFactsSnapshot ?? null,
+      reply: parsed.reply, model, promptVersion, passes, openTimesSnapshot, paymentStatusSnapshot, labelFactsSnapshot,
       intendedActions: Array.isArray(parsed.intended_actions) ? parsed.intended_actions : [],
-      factsGeneratedAt: factsGeneratedAt ?? null,
+      factsGeneratedAt,
       // Pre-push audit P1 (finding 2) — see draftShadowReply's identical
       // field (sms-shadow-drafter.js): the invoice this draft's Zelle fact
       // was built for, persisted onto the decision so the same send-time
       // recheck applies here.
-      zelleInvoiceId: zelleInvoiceId ?? null,
+      zelleInvoiceId,
       // Independent review finding (PR #5334): same send-time freshness
       // snapshot draftShadowReply persists — this lane shares the same
       // agentDecisionSendBlockReason choke point at send time.
@@ -702,7 +845,7 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
       reserviceBookedSnapshot: drafter.reserviceBookedSnapshot(reserviceBooked),
     };
   } catch (err) {
-    logger.warn(`[estimate-conversion-agent] LLM review draft failed (${err.message}); using template`);
+    logger.warn(`[estimate-conversion-agent] LLM review draft failed (${err.message})`);
     return null;
   }
 }
@@ -748,13 +891,13 @@ async function processInboundSms({ customer, from, to, body, smsLogId, sourceMes
     // reply may be about, and the drafter's service identity step weighs it
     // against the customer's visits and the service they name.
     const estimateLinked = Boolean(shortCode);
-    const llmDraft = await generateLlmReviewDraft({ customer, body, decision, estimate: workflow === WORKFLOW ? estimate : null, estimateLinked, inboundPhone: from });
+    const llmDraft = await generateLlmReviewDraft({ customer, body, decision, estimate: workflow === WORKFLOW ? estimate : null, estimateLinked, inboundPhone: from, recentSmsThread, smsLogId });
     // The house no-price rule applies to WHATEVER text lands in the composer
     // card when the LLM path is rejected or unavailable. The scheduling lane
     // offers no template at all (it used to echo raw inbound text); the
     // remaining templates are fixed copy, but the guard stays as a backstop.
     // NULL = the agent offers no draft; the human writes the reply.
-    const reviewDraftText = llmDraft ? (llmDraft.reply || null) : decision.suggestedMessage;
+    const fallback = drafterOwnsReply(customer) ? { source: 'none', text: null } : { source: 'template', text: decision.suggestedMessage };
     // llmDraft is only ever returned once its own reply already cleared the
     // gate-aware amount guard above (grounded amount allowed on, blanket
     // hasPriceQuote reject off) — re-running hasPriceQuote here would throw
@@ -763,10 +906,10 @@ async function processInboundSms({ customer, from, to, body, smsLogId, sourceMes
     // any guard, so it keeps the unconditional hasPriceQuote reject
     // regardless of gate state.
     const reviewSuggestedMessage = llmDraft
-      ? reviewDraftText
-      : (reviewDraftText && require('./sms-suggest-mode').hasPriceQuote(reviewDraftText)
+      ? (llmDraft.reply || null)
+      : (fallback.text && require('./sms-suggest-mode').hasPriceQuote(fallback.text)
         ? null
-        : reviewDraftText);
+        : fallback.text);
 
     const entityType = estimate ? 'estimate' : lead ? 'lead' : customer ? 'customer' : 'sms';
     const entityId = estimate?.id || lead?.id || customer?.id || null;
@@ -799,7 +942,7 @@ async function processInboundSms({ customer, from, to, body, smsLogId, sourceMes
         // not a drafting failure.
         review_draft: llmDraft
           ? { source: 'llm', passes: llmDraft.passes, no_reply: !llmDraft.reply }
-          : { source: 'template' },
+          : { source: fallback.source },
         // Codex P2 (open-times send-time recheck): the minimum needed to
         // revalidate quoted OPEN TIMES windows before this decision is ever
         // sent — read back by verifyAgentDecisionForSend (admin-communications.js)
@@ -876,6 +1019,7 @@ module.exports = {
   classifyServiceSchedulingSmsIntent,
   extractShortCode,
   normalizePhoneLast10,
+  deliveryModeUnlessHeld,
   processInboundSms,
   routeEstimateOrCustomerReply,
   _test: {
@@ -886,5 +1030,8 @@ module.exports = {
     hasActiveServiceSchedulingThread,
     resolveRecentSmsThread,
     generateLlmReviewDraft,
+    needsPerson,
+    admitDraft,
+    noReplyNeeded,
   },
 };

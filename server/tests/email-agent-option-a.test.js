@@ -43,7 +43,7 @@ const { executeAutoAction } = require('../services/email/email-actions');
 
 const CHAIN_METHODS = [
   'where', 'orWhere', 'whereRaw', 'orWhereRaw', 'whereNot', 'whereNotIn',
-  'whereIn', 'whereNull', 'whereNotNull', 'orderBy', 'limit', 'offset',
+  'whereIn', 'whereNull', 'whereNotNull', 'orderBy', 'orderByRaw', 'limit', 'offset',
   'select', 'count', 'whereILike', 'orWhereILike',
 ];
 
@@ -266,7 +266,7 @@ describe('Option A — Spam Hold inbox route, stats, and vendor matching', () =>
       const res = await getJson(port, '/api/admin/email/inbox?category=quarantine&is_archived=false');
       expect(res.status).toBe(200);
       expect(res.body.total).toBe(1);
-      expect(res.body.emails).toEqual([{ id: 'q-1', subject: 'Cold pitch', auto_action: 'spam_quarantined', is_archived: true }]);
+      expect(res.body.emails).toEqual([{ id: 'q-1', subject: 'Cold pitch', auto_action: 'spam_quarantined', is_archived: true, attachment_names: [] }]);
       expect(state.wheres.find((w) => w.args[0] === 'auto_action').args[1]).toEqual(['spam_quarantined', 'spam_quarantine_ambiguous', 'spam_reclass_retry']);
       expect(state.wheres.some((w) => w.args[0] === 'is_archived')).toBe(false);
     } finally {
@@ -285,6 +285,7 @@ describe('Option A — Spam Hold inbox route, stats, and vendor matching', () =>
           [{ count: '2' }], // starred
           [{ count: '6' }], // today
           [{ count: '3' }], // quarantined
+          [{ ms: 60000 }], // next snoozed email back
         ],
       },
     });
@@ -292,7 +293,7 @@ describe('Option A — Spam Hold inbox route, stats, and vendor matching', () =>
     try {
       const res = await getJson(port, '/api/admin/email/stats');
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ unread: 4, total: 20, vendor: 5, business: 6, starred: 2, today: 6, quarantined: 3 });
+      expect(res.body).toEqual({ unread: 4, total: 20, vendor: 5, business: 6, starred: 2, today: 6, quarantined: 3, snooze_back_in_ms: 60000 });
     } finally {
       server.close();
     }

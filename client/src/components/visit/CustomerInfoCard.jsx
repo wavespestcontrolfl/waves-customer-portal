@@ -5,8 +5,9 @@
 // with the field tokens and their light fallbacks, because it also sits on screens with their own button sizes.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CONTROLLER_BRANDS, CONTROLLER_MODELS, DAY_KEYS } from '@waves/irrigation-runtime';
+import { Button, SwitchRow } from '../ui';
 import SecondContactSection from './SecondContactSection';
-import { C, FactRows, SectionButton, Labeled, btnRow as rowStyle, frameStyle, headingStyle, inputStyle, isBlank, mutedStyle, primaryBtn, quietBtn } from './visitCardParts';
+import { C, FactRows, SectionButton, SectionHead, Labeled, btnRow as rowStyle, frameStyle, headingStyle, inputStyle, isBlank, mutedStyle, onFile, primaryBtn, quietBtn } from './visitCardParts';
 
 const PET_KINDS = [
   ['Dog', 'Dog'], ['Cat', 'Cat'], ['Birds', 'Chickens or other birds'], ['Grass eater', 'Grass eater (rabbit, tortoise)'],
@@ -65,17 +66,11 @@ function DayPicker({ value, disabled, onChange }) {
     <div role="group" aria-label="Watering days">
       <span style={{ display: 'block', fontSize: 14, color: C.text, marginBottom: 4 }}>Watering days</span>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 4 }}>
-        {DAY_KEYS.map((day) => {
-          const on = value.includes(day);
-          return (
-            <button
-              key={day} type="button" aria-pressed={on} disabled={disabled} onClick={() => toggle(day)}
-              style={{ minHeight: 48, padding: 0, borderRadius: 6, border: `1px solid ${on ? C.accent : C.border}`, background: on ? C.accent : C.card, color: on ? C.onAccent : C.text, fontSize: 14, fontWeight: on ? 600 : 400, cursor: 'pointer' }}
-            >
-              {day}
-            </button>
-          );
-        })}
+        {DAY_KEYS.map((day) => (
+          <Button key={day} density="touch" className="min-w-0 !px-0" aria-pressed={value.includes(day)} disabled={disabled} onClick={() => toggle(day)}>
+            {day}
+          </Button>
+        ))}
       </div>
     </div>
   );
@@ -108,10 +103,9 @@ function SprinklerEditor({ draft, setDraft, disabled, facts }) {
         <DayPicker value={draft.wateringDays} disabled={disabled} onChange={(days) => set('wateringDays', days)} />
       </div>
       {facts.fromLastHome && facts.canConfirm && (
-        <label style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 10, minHeight: 48, fontSize: 14, color: C.text }}>
-          <input type="checkbox" checked={Boolean(draft.checkedHere)} disabled={disabled} onChange={(e) => set('checkedHere', e.target.checked)} style={{ width: 22, height: 22, flexShrink: 0 }} />
-          I checked the timer here. The numbers I did not change are right.
-        </label>
+        <div style={{ gridColumn: '1 / -1' }}>
+          <SwitchRow label="I checked the timer here. The numbers I did not change are right." checked={draft.checkedHere} disabled={disabled} onChange={(on) => set('checkedHere', on)} />
+        </div>
       )}
     </div>
   );
@@ -192,10 +186,7 @@ function PetEditor({ draft, setDraft, disabled, facts }) {
       <button type="button" disabled={disabled || draft.pets.length >= 20} onClick={() => setDraft({ ...draft, pets: [...draft.pets, { from: null, added: Date.now(), name: '', type: '' }] })} style={{ ...primaryBtn, marginBottom: 10 }}>Add a pet</button>
       {/* A note with no pets listed has no row to remove. */}
       {!facts.pets.length && !draft.pets.length && facts.petDetails && (
-        <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 48, fontSize: 14, color: C.text }}>
-          <input type="checkbox" checked={Boolean(draft.noPets)} disabled={disabled} onChange={(e) => setDraft({ ...draft, noPets: e.target.checked })} style={{ width: 22, height: 22, flexShrink: 0 }} />
-          No pets here
-        </label>
+        <SwitchRow label="No pets here" checked={draft.noPets} disabled={disabled} onChange={(noPets) => setDraft({ ...draft, noPets })} />
       )}
       <Labeled label="Where are the pets on visit day?">
         <textarea rows={2} maxLength={2000} value={draft.petsSecuredPlan} disabled={disabled} placeholder="e.g. Dogs stay inside until we leave" onChange={(e) => setDraft({ ...draft, petsSecuredPlan: e.target.value })} style={{ ...inputStyle, resize: 'vertical' }} />
@@ -214,7 +205,7 @@ const IDLE = { busy: false, error: '', confirming: null };
 
 function RemoveCheck({ removes, disabled, onYes, onNo }) {
   return (
-    <div role="alert" style={{ marginTop: 10, padding: 10, borderRadius: 4, border: `1px solid ${C.border}`, background: C.card }}>
+    <div role="alert" style={{ marginTop: 10, padding: 10, borderRadius: 'var(--corner-control, 4px)', border: `1px solid ${C.border}`, background: C.card }}>
       <p style={{ ...mutedStyle, margin: 0, color: C.text }}>This removes {removes.join(' and ')} from the file.</p>
       <div style={rowStyle}>
         <button type="button" disabled={disabled} onClick={onYes} style={{ ...primaryBtn, opacity: disabled ? 0.6 : 1 }}>Remove and save</button>
@@ -262,18 +253,21 @@ function SectionEditor({ name, info, locked, save, onClose }) {
 
 function InfoSection({ name, info, locked, save }) {
   const { title, rows } = SECTIONS[name];
+  const facts = rows(info[name]);
+  const act = onFile(facts).length ? 'Edit' : 'Add';
   const [editing, setEditing] = useState(false);
   const [notice, setNotice] = useState(null);
   const canEdit = info.editable && !locked && !editing;
   return (
-    <section aria-label={title} style={{ marginTop: 20 }}>
-      <div style={headingStyle}>{title}</div>
+    <section aria-label={title}>
+      <SectionHead title={title}>
+        {canEdit && <SectionButton aria-label={`${act} ${title.toLowerCase()}`} onClick={() => { setNotice(null); setEditing(true); }}>{act}</SectionButton>}
+      </SectionHead>
       {notice && <p role={notice.warn ? 'alert' : 'status'} style={{ ...mutedStyle, color: notice.warn ? C.amber : C.muted }}>{notice.text}</p>}
       {info[name].fromLastHome && <p style={{ ...mutedStyle, color: C.amber }}>These are from the customer&apos;s old home. Check the timer here and update them.</p>}
       {editing
         ? <SectionEditor name={name} info={info} locked={locked} save={save} onClose={(text, warn) => { setEditing(false); setNotice(text ? { text, warn } : null); }} />
-        : <FactRows rows={rows(info[name])} />}
-      {canEdit && <SectionButton aria-label={`Edit ${title.toLowerCase()}`} onClick={() => { setNotice(null); setEditing(true); }}>Edit</SectionButton>}
+        : <FactRows rows={facts} />}
     </section>
   );
 }
@@ -285,10 +279,10 @@ function viewOf(status, info, customerId) {
   return status === 'ready' && moved ? 'moved' : status;
 }
 
-// `bare`: no box or title, under a row that already names it.
-const Frame = ({ bare, style, children }) => (
+// `bare`: no box or title, under a row that already names it. One section alone needs no title over its own name.
+const Frame = ({ bare, titled, style, children }) => (
   <div data-testid="customer-info-card" style={{ ...(!bare && frameStyle), ...style }}>
-    {!bare && <div style={{ ...headingStyle, fontSize: 16, fontWeight: 600 }}>Customer info</div>}
+    {!bare && titled && <div style={{ ...headingStyle, fontWeight: 600 }}>Customer info</div>}
     {children}
   </div>
 );
@@ -340,14 +334,14 @@ export default function CustomerInfoCard({ request, serviceId, customerId, secti
   if (!request || !serviceId || status === 'none') return null;
   const view = viewOf(status, info, customerId);
   return (
-    <Frame bare={bare} style={style}>
+    <Frame bare={bare} titled={sections.length > 1} style={style}>
       {view === 'loading' && <p style={mutedStyle}>Loading…</p>}
       {view === 'error' && (
-        <p style={{ ...mutedStyle, color: C.amber }}>
+        <p style={{ ...mutedStyle, color: C.red }}>
           Couldn&apos;t load this. <button type="button" onClick={load} style={{ ...primaryBtn, marginLeft: 8 }}>Load again</button>
         </p>
       )}
-      {view === 'moved' && <p role="alert" style={{ ...mutedStyle, color: C.amber }}>This visit now belongs to another customer. Reload the page and open it again.</p>}
+      {view === 'moved' && <p role="alert" style={{ ...mutedStyle, color: C.red }}>This visit now belongs to another customer. Reload the page and open it again.</p>}
       {view === 'ready' && (
         <>
           {info.reason && <p style={mutedStyle}>{info.reason}</p>}

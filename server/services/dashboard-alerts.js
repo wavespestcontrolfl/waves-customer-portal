@@ -815,6 +815,7 @@ async function collectEstimatesExpiringAlert(alerts, failures) {
       .whereNull('e.archived_at')
       .whereIn('e.status', ['sent', 'viewed'])
       .whereRaw("e.expires_at >= NOW() AND e.expires_at <= NOW() + INTERVAL '3 days'")
+      .whereRaw(`NOT ${require('./customer-stages').quoteCustomerLeftSql('e')}`)
       // Self-serve quotes (plan_restart, plan_start, the report card's
       // service_report_cta) publish 'sent' with NOTHING delivered and carry a
       // zero-follow-up contract (C4, codex GH #3671 r28 P1) — prompting
@@ -864,7 +865,8 @@ async function unsentEstimateDrafts() {
     .whereNull('d.archived_at')
     .where('d.status', 'draft')
     .where('d.source', 'estimator_engine')
-    .whereRaw('(d.expires_at IS NULL OR d.expires_at > NOW())');
+    .whereRaw('(d.expires_at IS NULL OR d.expires_at > NOW())')
+    .whereRaw(`NOT ${require('./customer-stages').quoteCustomerLeftSql('d')}`);
   if (INTERNAL_TEST_CUSTOMERS.length) {
     draftQuery
       .whereNotIn(db.raw("LOWER(COALESCE(d.customer_name, ''))"), INTERNAL_TEST_CUSTOMERS)

@@ -5,6 +5,8 @@
 const db = require('../models/db');
 const { recordAuditEvent } = require('./audit-log');
 const { recordChanged } = require('../utils/record-version');
+const { labelFacts } = require('../config/product-label-facts');
+const { labelEntries } = require('./label-mix');
 
 const VERDICTS = ['ok', 'caution', 'never'];
 const REASON_MAX = 200;
@@ -90,7 +92,7 @@ const GROUP_BY_KEY = new Map(GROUPS.map((g) => [g.key, g]));
 // The one precedence for a pair's headline, whatever the source: never > caution > unknown > ok.
 const SEVERITY = { never: 4, caution: 3, unknown: 2, ok: 1 };
 
-const PRODUCT_COLUMNS = ['id', 'name', 'category', 'subcategory', 'active_ingredient', 'moa_group', 'irac_group', 'formulation', 'application_method', 'mixing_order_category', 'requires_surfactant', 'allows_surfactant', 'do_not_tank_mix_with', 'compatibility_notes', 'updated_at', 'analysis_n', 'analysis_p', 'analysis_k'];
+const PRODUCT_COLUMNS = ['id', 'name', 'category', 'subcategory', 'active_ingredient', 'moa_group', 'irac_group', 'formulation', 'application_method', 'mixing_order_category', 'requires_surfactant', 'allows_surfactant', 'do_not_tank_mix_with', 'compatibility_notes', 'updated_at', 'analysis_n', 'analysis_p', 'analysis_k', 'epa_reg_number', 'post_application_watering'];
 
 function validationError(message) {
   const err = new Error(message);
@@ -157,6 +159,11 @@ function surfactantRestriction(product, other) {
   };
 }
 
+// A product that goes in a spray tank. A bait, a station and a spreader granule do not.
+const NOT_SPRAYED = /\bbait\b|mosquito|rodent|supplies|monitoring/;
+const isSprayed = (product) => !isSpreaderGranule(product) && !NOT_SPRAYED.test(words(product.category)) && !/\bbaits?\b/.test(lower(product.name))
+  && !/bait|station/.test(lower(product.application_method)) && labelFacts(product.epa_reg_number)?.sprayed !== false;
+
 function orderedPair(a, b) {
   return String(a) < String(b) ? [String(a), String(b)] : [String(b), String(a)];
 }
@@ -221,9 +228,9 @@ async function listRules({ includeInactive = false } = {}) {
   return (await query).map(presentRule);
 }
 
-// The picker list for the screen: active catalog products, name order.
-async function listProducts() {
-  const rows = await db('products_catalog').where({ active: true }).select('id', 'name', 'category').orderBy('name', 'asc');
+// The picker list for the screen: active catalog products, name order. A technician's leaves out the ones hidden from them.
+async function listProducts({ isAdmin }) {
+  const rows = await db('products_catalog').where({ active: true, ...(!isAdmin && { tech_selectable: true }) }).select('id', 'name', 'category').orderBy('name', 'asc');
   return rows.map((row) => ({ id: row.id, name: row.name, category: row.category || null }));
 }
 
@@ -371,9 +378,16 @@ function olderThan(product, rule) {
   return Number.isFinite(productAt) && Number.isFinite(ruleAt) && productAt <= ruleAt;
 }
 
+// A row with no active ingredient on file goes by its label's, so a bifenthrin still meets the rules for pyrethroids.
+const withActive = (product) => ({ ...product, active_ingredient: product.active_ingredient || labelFacts(product.epa_reg_number)?.active || null });
+
+// The groups the label facts ask about (services/label-mix.js).
+const withGroups = (product) => ({ ...product, is: { pyrethroid: inGroup(product, 'pyrethroid'), neonic: inGroup(product, 'neonic'), surfactant: inGroup(product, 'surfactant'), spray_fertilizer: inGroup(product, 'spray_fertilizer') } });
+
 // One pair's answer: every matching entry (the pair's own rule, group rules with apply-alone, label restrictions,
 // catalog do-not-mix items and notes), then headline() picks the verdict.
-function evaluatePair(x, y, rules, notesById) {
+function evaluatePair(first, second, rules, notesById) {
+  const [x, y] = [first, second].map(withActive);
   const xid = String(x.id).toLowerCase();
   const yid = String(y.id).toLowerCase();
   const [lo, hi] = orderedPair(xid, yid);
@@ -386,10 +400,14 @@ function evaluatePair(x, y, rules, notesById) {
   // background only: listed as an older note with no verdict. A note on a row changed after the rule (or with no date
   // to compare) keeps its Caution, and so does a do-not-mix item (do_not_tank_mix_with).
   const rowOf = (pid) => (String(pid).toLowerCase() === xid ? x : y);
-  const catalog = [...notesById.get(xid), ...notesById.get(yid)].map((note) => (pairRule && note.field === 'compatibility_notes' && olderThan(rowOf(note.productId), pairRule)
+  // A note its label facts already carry (config/product-label-facts.js) is not said again. Any other note keeps its Caution.
+  const carried = ({ epa_reg_number: epa, compatibility_notes: text }) => String(text).trim() === labelFacts(epa)?.noted;
+  const aside = (note) => !pairRule && note.field === 'compatibility_notes' && carried(rowOf(note.productId));
+  const catalog = [...notesById.get(xid), ...notesById.get(yid)].filter((note) => !aside(note)).map((note) => (pairRule && note.field === 'compatibility_notes' && olderThan(rowOf(note.productId), pairRule)
     ? { ...note, kind: 'catalog_note', ruleId: null, jarTestRequired: false, verdict: null, reason: `Catalog note (older): ${note.reason}` }
     : { kind: 'catalog', ruleId: null, jarTestRequired: false, ...note }));
-  return headline([...(pairRule ? [ruleEntry(pairRule, 'pair')] : []), ...groupRules.map((r) => ruleEntry(r, 'group')), ...restrictions, ...catalog]);
+  const fromLabels = labelEntries(withGroups(x), withGroups(y), Boolean(pairRule));
+  return headline([...(pairRule ? [ruleEntry(pairRule, 'pair')] : []), ...groupRules.map((r) => ruleEntry(r, 'group')), ...restrictions, ...fromLabels, ...catalog]);
 }
 
 // The only place a headline is picked: the strictest verdict among the entries wins (SEVERITY: never > caution >
@@ -454,6 +472,9 @@ module.exports = {
   MAX_CHECK,
   UNKNOWN,
   inGroup,
+  isSprayed,
+  withGroups,
+  PRODUCT_COLUMNS,
   normalizeRuleInput,
   listRules,
   listProducts,

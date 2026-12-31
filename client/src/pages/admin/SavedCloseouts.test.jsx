@@ -7,6 +7,7 @@ const saved = vi.hoisted(() => ({ value: null }));
 vi.mock('../../hooks/useSavedFastCompletions', async (original) => ({ ...(await original()), default: () => saved.value }));
 const adminFetch = vi.hoisted(() => vi.fn(async () => ({ services: [] })));
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch }));
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import SavedCloseouts from './SavedCloseouts';
 
 const STORED = Date.parse('2026-12-25T20:10:00Z');
@@ -14,7 +15,14 @@ const day = [{ id: 'v1', customerName: 'Dana Sample', serviceType: 'Pest Control
 const hold = (attempts, more = {}) => {
   saved.value = { attempts: new Map(attempts.map((a) => [a.serviceId, a])), readNotice: '', rescanIfUnread: vi.fn(), resolveTap: vi.fn(async () => ({ kind: 'report' })), ...more };
 };
-const show = (props = {}) => { const onOpen = vi.fn(); render(<SavedCloseouts operatorId="t1" services={day} sheetOpen={false} onOpen={onOpen} {...props} />); return onOpen; };
+const Where = () => <output data-testid="where">{useLocation().search}</output>;
+const show = (props = {}, entry = '/') => {
+  const onOpen = vi.fn();
+  const page = (more) => <MemoryRouter initialEntries={[entry]}><SavedCloseouts operatorId="t1" services={day} sheetOpen={false} onOpen={onOpen} {...props} {...more} /><Where /></MemoryRouter>;
+  onOpen.again = render(page()).rerender;
+  onOpen.page = page;
+  return onOpen;
+};
 afterEach(() => { cleanup(); adminFetch.mockClear(); });
 
 it('shows nothing when nothing waits, or while a closeout is open', () => {
@@ -59,5 +67,31 @@ it('opens nothing when the phone cannot read it, and says so', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Open Dana Sample' }));
   await waitFor(() => expect(saved.value.resolveTap).toHaveBeenCalled());
   expect(onOpen).not.toHaveBeenCalled();
+  expect(screen.getByText('Could not read it.')).toBeInTheDocument();
+});
+
+it('lists none for the office, whose Open on Follow-ups opens one here once the day has loaded', async () => {
+  hold([{ serviceId: 'v1', storedAt: STORED }]);
+  const onOpen = show({ listed: false, loading: true }, '/?date=2026-12-25&savedCloseout=v1');
+  expect(screen.queryByText('Closeouts not sent')).toBeNull();
+  expect(onOpen).not.toHaveBeenCalled();
+  onOpen.again(onOpen.page({ loading: false }));
+  await waitFor(() => expect(onOpen).toHaveBeenCalledWith(day[0], 'report'));
+  expect(onOpen).toHaveBeenCalledTimes(1);
+  expect(screen.getByTestId('where')).toHaveTextContent('?date=2026-12-25');
+  expect(screen.getByTestId('where')).not.toHaveTextContent('savedCloseout');
+});
+
+it('opens nothing from a link to a closeout that was sent since', async () => {
+  hold([]);
+  const onOpen = show({ listed: false }, '/?savedCloseout=v1');
+  await waitFor(() => expect(screen.getByTestId('where')).toBeEmptyDOMElement());
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
+it('gives the office the row to tap again when the phone cannot read it', () => {
+  hold([{ serviceId: 'v1', storedAt: STORED }], { readNotice: 'Could not read it.' });
+  show({ listed: false });
+  expect(screen.getByRole('button', { name: 'Open Dana Sample' })).toBeInTheDocument();
   expect(screen.getByText('Could not read it.')).toBeInTheDocument();
 });

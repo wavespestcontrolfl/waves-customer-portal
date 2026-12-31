@@ -10,6 +10,7 @@ import { deleteCompletionDraft, deleteVisitCompletionDraft, getVisitCompletionDr
 import { completionDraftKey } from './completion-drafts';
 import { getAdminUser } from './adminAuth';
 import { completionPromiseMarksPrompt, completionReconcilePrompt, completionReportRulesPrompt, createCompletionIdempotencyKey } from '../pages/admin/SchedulePage';
+import { RECONCILE_LABELS, SEND_AS_IS_LABELS } from './completionQuestionLabels';
 
 // The server classifies retained history from canonical service records.
 export const liveMembers = (detail) => detail.members.filter((member) => member.requiresForm === true);
@@ -88,9 +89,9 @@ export async function postVisitPacket({ visitId, packet, draft, services, scope 
 // The confirm flag each refusal asks for, and the prompt text that goes with it.
 // (Read when needed, never at import: pages that mock the schedule page keep importing this module.)
 const confirms = () => [
-  { flag: 'reportReconcileConfirmed', prompt: completionReconcilePrompt },
-  { flag: 'reportRulesConfirmed', prompt: completionReportRulesPrompt },
-  { flag: 'promiseMarksConfirmed', prompt: completionPromiseMarksPrompt },
+  { flag: 'reportReconcileConfirmed', prompt: completionReconcilePrompt, labels: RECONCILE_LABELS },
+  { flag: 'reportRulesConfirmed', prompt: completionReportRulesPrompt, labels: SEND_AS_IS_LABELS },
+  { flag: 'promiseMarksConfirmed', prompt: completionPromiseMarksPrompt, labels: SEND_AS_IS_LABELS },
 ];
 
 /**
@@ -101,16 +102,16 @@ const confirms = () => [
  *   null                  not a prompt (or already confirmed): the caller shows the error.
  * `ask` is injectable for tests.
  */
-export async function packetConfirm({ err, candidate, packet, visitId, scope, ask = (text) => showAdminDialog(text, { confirmLabel: 'Resubmit' }) }) {
+export async function packetConfirm({ err, candidate, packet, visitId, scope, ask = showAdminDialog }) {
   const form = candidate.forms[err.details?.serviceId];
   if (packet || !form) return null;
   const withFlag = (flag) => ({ ...candidate, forms: { ...candidate.forms, [err.details.serviceId]: {
     ...form, body: { ...form.body, [flag]: true },
   } } });
-  for (const { flag, prompt } of confirms()) {
+  for (const { flag, prompt, labels } of confirms()) {
     const text = !form.body[flag] ? prompt(err) : null;
     if (!text) continue;
-    if (await ask(text)) return { resend: withFlag(flag) };
+    if (await ask(text, labels)) return { resend: withFlag(flag) };
     // A promise changed after the report was written: declining puts that form back to be marked again.
     if (flag !== 'promiseMarksConfirmed') return { declined: true };
     const reopened = { ...candidate, forms: { ...candidate.forms, [err.details.serviceId]: { ...form, body: null } } };
@@ -150,6 +151,10 @@ const PAYMENT_LABELS = {
   processing: 'Awaiting confirmation', office_required: 'Office review', payer_billed: 'Invoice sent to the payer',
 };
 export const paymentLine = (result) => (result?.payment ? `Payment: ${PAYMENT_LABELS[result.payment.state] || 'Recorded'}.` : null);
+
+// Money that is settled needs nobody's eye; anything else stays on the screen.
+const SETTLED = ['paid', 'prepaid', 'no_charge', 'payer_billed'];
+export const paymentSettled = (result) => !result?.payment || SETTLED.includes(result.payment.state);
 
 // What the stop is doing, from the last send's answer and the server's packet. One rule for the long form and the
 // one-screen container. Precedence: a send's own answer, else the packet the server reports (a rediscovered finished

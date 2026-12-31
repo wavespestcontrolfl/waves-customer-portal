@@ -7,7 +7,7 @@ import { GmailMark, MapsMark, PhoneMark } from "../../../components/admin/brandM
 import { Button, Select, cn } from "../../../components/ui";
 import { formatPhone } from "../../../lib/formatPhone";
 import { formatETDate } from "../../../lib/timezone";
-import { buttonOrder, draftHold, estimateStage, isUrgent, stageWord } from "./quote-people";
+import { buttonOrder, draftHold, estimateStage, followUpOwed, isUrgent, stageWord } from "./quote-people";
 
 export const personName = ({ lead, estimate }) => {
   const named = [lead?.first_name, lead?.last_name].filter(Boolean).join(" ") || estimate?.customerName;
@@ -89,6 +89,7 @@ export default function PersonRow({ person, desk, buttons, service, contact, ope
   const name = personName(person);
   const urgent = isUrgent(person);
   const hold = draftHold(lead, estimate);
+  const followUp = followUpOwed(person);
   const stage = <Stage person={person} desk={desk} onStage={onStage} />;
   const actions = rowButtons(person, { ...buttons, history: { label: "History", onClick: onToggle, "aria-expanded": open } });
   return (
@@ -105,7 +106,7 @@ export default function PersonRow({ person, desk, buttons, service, contact, ope
         <What service={service} price={desk.price(estimate)} problem={hold ? { label: hold } : desk.problem(estimate)} />
         <div className="text-14 text-ink-secondary u-nums">
           {person.last.text}
-          {lead?.next_follow_up_at && <div>Follow up {formatETDate(new Date(lead.next_follow_up_at), { month: "short", day: "numeric" })}</div>}
+          {followUp && <div>Follow up {formatETDate(new Date(followUp), { month: "short", day: "numeric" })}</div>}
         </div>
         <div className="flex min-w-0 items-center justify-between gap-2 text-14 text-ink-secondary xl:contents">
           <span className="min-w-0"><Source person={person} desk={desk} /></span>

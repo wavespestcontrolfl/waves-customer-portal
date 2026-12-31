@@ -16,6 +16,30 @@ not re-flag it. Rebuttals and owner rulings go into this file in the same
 session. A weekly ops check rings when a sweep issue is missing or an open one
 has no "Triage done" comment.
 
+## Findings expire after 14 days
+
+This covers every finding: a sweep issue, an audit file, an old report or a note
+from another session. A finding you made yourself today gets the same checks before
+it goes to Adam.
+
+- A finding is good for 14 days from the day it was last checked. After that,
+  check it again before anyone builds it or asks Adam about it.
+- Check four things: the current code on fresh `origin/main`, the current docs
+  (start with `docs/whats-true-now.md`, then `docs/design/decisions/`), and the
+  gate. The repo does not show if a gate is on: look at production or say it was
+  not looked up. The fourth is who it affects now: count the live records with a
+  look-only check. If you could not count them, say so first.
+- A question to Adam says how it was checked, in one line: "Checked today: still
+  in `file:line`, nothing retired it, switch X is on in production, 3 customers
+  affected." With no such line, the question is not ready.
+- Retired and nobody affected: drop it, or give it one line. Never ask Adam to
+  approve a fix for it.
+- Fixed or retired: say so on the issue with the PR or the ruling, and drop it.
+  Do not close the issue without Adam's yes.
+
+Why: on 2026-12-28 Adam was asked about refunds of estimate deposits, which he
+had retired on 2026-08-10. The code said so in its first lines.
+
 ## Rebutted findings (do not re-flag)
 
 - A bell-policy silence of an owner-phone `internal_alert` send is audited:
@@ -59,7 +83,7 @@ has no "Triage done" comment.
   that loses calls passes with its old baseline, so parallel conversion PRs
   never conflict on the fixture (test header). CLAUDE.md rule 21 now says so.
   (sweep #7246 B3, triaged 2026-10-31)
-- AGENTS.md sits just under its 30 KiB budget on purpose: `check:domain-rules`
+- AGENTS.md sits just under its budget (26 KiB now) on purpose: `check:domain-rules`
   fails the PR that adds a line, and that PR trims. (sweep #7246 B4, triaged
   2026-10-31)
 - 64 gates read `isProd ? strict : on unless 'false'`, so local development
@@ -67,9 +91,8 @@ has no "Triage done" comment.
   and no Railway environment outside production holds Plaid credentials
   (checked 2026-10-31), so `GATE_ZELLE_BANK_RECONCILE` cannot settle an
   invoice outside production. (sweep #7246 A5, triaged 2026-10-31)
-- The four blog-automation switches read unset as ON
-  (`GATE_NAMED_COMPETITOR_AUTOPUBLISH`, `AUTONOMOUS_BLOG_AUTO_MERGE`,
-  `AUTONOMOUS_CODEX_REMEDIATION`, `AUTO_PUBLISH_NEW_SUPPORTING_BLOG`); `=false`
+- Two blog-automation switches read unset as ON for new supporting blogs
+  (`AUTONOMOUS_BLOG_AUTO_MERGE`, `AUTONOMOUS_CODEX_REMEDIATION`); `=false`
   kills each one. Owner directive 2026-09-05, rulings 2026-09-27 D2 and
   2026-09-28; #5146 limits named-competitor autopublish to the owner's approved
   list. (sweep #3960 A1, triaged 2026-10-31)
@@ -100,13 +123,11 @@ has no "Triage done" comment.
 
 ## Already-catalogued open findings (reference, don't re-report as new)
 
-- Sweep #7765 B4, owner decision pending: newsletter proof replies ("APPROVED",
-  "HOLD") are matched on the From header and the subject token only. Proposed
-  fix: also require `hasAlignedAuth(..., { strict: true })`, as the estimate
-  follow-up reply pause does. Effect: an approver reply without aligned
-  DKIM/SPF from Gmail's own Authentication-Results line is ignored. The
-  company domain publishes DMARC `p=reject`, so a spoofed From on it is
-  already refused upstream. (triaged 2026-11-08)
+- Sweep #7765 B4 residual (owner 2026-12-28: "Yes, check the sender on
+  newsletter approvals"): an APPROVED reply now needs a verified sender
+  (`isVerifiedSender`, `newsletter-proof.js`). A HOLD on an issue the auto-send
+  switch queued is still matched on the From header and the subject token: a
+  faked one can only stop that week's issue, never send one.
 - Sweep #7765 B5 residual, parked (P3): the B5 fix (#7778) keeps an opted-out
   row opted out until the emailed link is clicked. A second SendGrid
   unsubscribe event for a delivery that already has `unsubscribed_at` is
@@ -127,7 +148,9 @@ has no "Triage done" comment.
 - Merges are gated by the local merge guard (a clean Codex verdict and green
   `tests` on the head), not by GitHub: `main` has no branch protection or
   ruleset, and owner stopping-rule merges use a logged override. A required
-  GitHub check is the owner's call. (sweep #6273 A1, triaged 2026-10-31)
+  GitHub check is the owner's call. (sweep #6273 A1, triaged 2026-10-31) No longer
+  true since 2026-12-23: `main` is protected and `ready to merge` is a required
+  check (`docs/merge-lock.md`).
 - Test-suite false-confidence audit 2026-07-12: the missing CI test-run and
   DB-suite-wiring subclaims are resolved by
   [`.github/workflows/tests.yml`](../.github/workflows/tests.yml), which

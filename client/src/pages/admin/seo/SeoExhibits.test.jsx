@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
 vi.mock("../../../utils/admin-fetch", () => ({ adminFetch }));
-import { AiAnswersExhibit, GoogleCharts, RankingsExhibit, VisitsExhibit, useVisits, visitWindows } from "./SeoExhibits";
+import { AiAnswersExhibit, GoogleCharts, RankingsExhibit, VisitsExhibit, readVisits, visitWindows } from "./SeoExhibits";
 
 afterEach(() => {
   cleanup();
@@ -77,17 +77,9 @@ it("counts an AI answer nobody read as an answer, and a search nobody checked as
   expect(rows()).toEqual(["Names Waves4", "Leaves us out8", "No AI answer6"]);
 });
 
-it("drops visits that arrive for a period no longer picked", async () => {
-  const answers = [];
-  adminFetch.mockImplementation(() => new Promise((resolve, reject) => { answers.push({ resolve, reject }); }));
+it("reads the visits of the picked days, and says a failed read failed", async () => {
   const recent = Array.from({ length: 16 }, (_, i) => ({ date: new Date(Date.now() - (i + 1) * 86_400_000).toISOString().slice(0, 10), sessions: 5 }));
-  const { result, rerender } = renderHook(({ days }) => useVisits(days), { initialProps: { days: 30 } });
-  const old = result.current[1]();
-  const failing = result.current[1]();
-  rerender({ days: 7 });
-  const latest = result.current[1]();
-  await act(async () => { answers[2].resolve({ daily: recent }); await latest; });
-  expect(result.current[0]).toMatchObject({ now: 35 });
-  await act(async () => { answers[0].resolve({ daily: [] }); answers[1].reject(new Error("late")); await Promise.all([old, failing]); });
-  expect(result.current[0]).toMatchObject({ now: 35 });
+  adminFetch.mockResolvedValueOnce({ daily: recent }).mockRejectedValueOnce(new Error("late"));
+  expect(await readVisits(7)).toMatchObject({ now: 35 });
+  expect(await readVisits(7)).toEqual({ failed: true });
 });

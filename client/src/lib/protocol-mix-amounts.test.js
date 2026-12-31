@@ -47,7 +47,7 @@ describe("protocol mix amounts", () => {
     expect(amounts("pest", 1, "LESCO Crosscheck Plus").flowzone_4_gal).toBe("2.5 fl oz");
     expect(amounts("pest", 1, "Taurus SC").flowzone_4_gal).toBe("1.6 fl oz");
     expect(amounts("pest", 1, "Atticus Antapex WSG").bg_1_gal).toBe("10 g");
-    expect(amounts("cockroach", 1, "Gentrol Complete EC3")).toEqual({ bg_1_gal: "1.3 to 5.2 fl oz" });
+    expect(amounts("cockroach", 1, "Gentrol IGR")).toEqual({ bg_1_gal: "1 fl oz" });
     expect(amounts("cockroach", 1, "Tekko Pro IGR")).toEqual({ bg_1_gal: "2 fl oz" });
     expect(amounts("mosquito", 1, "Suspend Polyzone")).toEqual({ mist_blower_3_7_gal: "4.07 fl oz" });
     expect(amounts("mosquito", 1, "Tekko Pro IGR").mist_blower_3_7_gal).toBe("3.7 fl oz");
@@ -57,6 +57,10 @@ describe("protocol mix amounts", () => {
     expect(amounts("flea", 1, "Tekko Pro IGR").bg_1_gal).toBe("0.66 fl oz (19.5 mL)");
     // The Termidor label prints its own 100-gallon batch (78 fl oz), so the termite rows carry no computed rig column.
     expect(amounts("termite", 3, "Termidor SC").rig_100_gal).toBeUndefined();
-    expect(amounts("termite", 3, "Termidor SC").bg_1_gal).toBe("0.8 fl oz (23.7 mL)");
+    // Trenching takes tens of gallons: the backpack for a small stretch, else Tank #2.
+    expect(amounts("termite", 3, "Termidor SC")).toEqual({ flowzone_4_gal: "3.2 fl oz", tank_110_2: "88 fl oz" });
+    // A pre-treat goes out of Tank #2 only: a full 110 gallons.
+    expect(amounts("termite", 7, "Termidor SC")).toEqual({ tank_110_2: "88 fl oz" });
+    expect(amounts("termite", 7, "Taurus SC")).toEqual({ tank_110_2: "88 fl oz" });
   });
 });

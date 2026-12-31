@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { X, Trash2 } from "lucide-react";
-import { Button, Dialog, DialogBody, DialogHeader, DialogTitle, Input, Select, UiSurface } from "../ui";
+import { Button, Dialog, DialogBody, DialogHeader, DialogTitle, Input, Select, UiSurface, useConfirmDialog } from "../ui";
 import { getAdminAuthToken } from "../../lib/adminAuth";
 import { parseHHMMToMin } from "../../lib/arrivalWindowDisplay";
 import { etNowMinutes, isETToday } from "../../lib/timezone";
@@ -37,7 +37,7 @@ function blockAlertSummary(block) {
   return block.reminder_sent_at ? "Alert sent" : `Alert ${block.reminder_minutes_before}m before`;
 }
 
-function UpcomingBlocksSection({ loading, blocks, deletingId, onDelete }) {
+function UpcomingBlocksSection({ loading, blocks, busy, onEdit, onDelete }) {
   if (!loading && blocks.length === 0) return null;
   return (
     <div className="border-t border-[var(--border-default)] pt-4">
@@ -60,16 +60,22 @@ function UpcomingBlocksSection({ loading, blocks, deletingId, onDelete }) {
                   <p className="text-14 text-ink-secondary [overflow-wrap:anywhere]">{b.notes}</p>
                 )}
               </div>
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => onDelete(b.id)}
-                disabled={deletingId === b.id}
-                aria-label={`Remove ${b.title}`}
-                className="ui-icon-action shrink-0"
-              >
-                <Trash2 className="w-4 h-4" />
-              </Button>
+              <div className="flex shrink-0">
+                {/* A booked callback's row follows the callback. */}
+                {b.block_type !== "reminder" && (
+                  <Button type="button" variant="ghost" onClick={() => onEdit(b)} disabled={busy} aria-label={`Edit ${b.title}`}>Edit</Button>
+                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => onDelete(b)}
+                  disabled={busy}
+                  aria-label={`Remove ${b.title}`}
+                  className="ui-icon-action shrink-0"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </Button>
+              </div>
             </li>
           ))}
         </ul>
@@ -91,6 +97,27 @@ function firstWindow(stop, technicianId, visits, date) {
     for (const [from, to] of held) if (from < start + 30 && to > start) start = to;
   }
   return [start, start + 30].map((at) => minsToHHMM(Math.min(at, 23 * 60 + 59)));
+}
+
+async function sendBlocks(apiUrl, path, failed, options = {}) {
+  const res = await fetch(`${apiUrl}/admin/schedule/blocks${path}`, {
+    ...options,
+    headers: { ...(options.body && { "Content-Type": "application/json" }), Authorization: `Bearer ${getAdminAuthToken()}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || failed);
+  return data;
+}
+
+function BlockFormButtons({ editing, saving, ready, onCancel }) {
+  return (
+    <div className="pt-1 flex flex-wrap items-center justify-end gap-2">
+      {editing && <Button variant="ghost" className="flex-1 sm:flex-none" disabled={saving} onClick={onCancel}>Cancel</Button>}
+      <Button type="submit" className="flex-1 !px-2 sm:flex-none sm:!px-4" disabled={saving || !ready}>
+        {saving ? "Saving..." : editing ? "Save" : "Block"}
+      </Button>
+    </div>
+  );
 }
 
 // `stop`: the visit whose Block button opened this, `{ openHour, technicianId }` for a tapped hour, or none. `visits`: that day's.
@@ -118,21 +145,29 @@ export default function ScheduleBlockModal({
   const [startTime, endTime] = typed || free;
   const [reminderMinutes, setReminderMinutes] = useState("15");
   const [notes, setNotes] = useState("");
+  const [editing, setEditing] = useState(null); // the saved block in the form, or none for a new one
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const formRef = useRef(null);
+  const fillForm = (block) => {
+    setEditing(block);
+    setTitle(block?.title || "");
+    setNotes(block?.notes || "");
+    setDate(block?.date || defaultDate || "");
+    setTyped(block && [block.start_time.slice(0, 5), block.end_time.slice(0, 5)]);
+    setReminderMinutes(block ? String(block.reminder_minutes_before ?? "") : "15");
+    if (block) setTechnicianId(block.technician_id);
+    setError("");
+  };
 
   useEffect(() => {
     if (!open) return;
-    setDate(defaultDate || "");
+    fillForm(null);
     if (!technicianId && activeStaff.length > 0) setTechnicianId(activeStaff[0].id);
-    setError("");
     let cancelled = false;
     async function load() {
       setLoading(true);
       try {
-        const res = await fetch(`${apiUrl}/admin/schedule/blocks`, {
-          headers: { Authorization: `Bearer ${getAdminAuthToken()}` },
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || "Could not load schedule blocks.");
+        const data = await sendBlocks(apiUrl, "", "Could not load schedule blocks.");
         if (!cancelled) {
           setBlocks(Array.isArray(data.blocks) ? data.blocks : []);
           if (Array.isArray(data.staff) && data.staff.length > 0) {
@@ -158,12 +193,8 @@ export default function ScheduleBlockModal({
     setSaving(true);
     setError("");
     try {
-      const res = await fetch(`${apiUrl}/admin/schedule/blocks`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${getAdminAuthToken()}`,
-        },
+      await sendBlocks(apiUrl, editing ? `/${editing.id}` : "", "Could not save schedule block.", {
+        method: editing ? "PUT" : "POST",
         body: JSON.stringify({
           technician_id: technicianId,
           title: title.trim(),
@@ -174,14 +205,9 @@ export default function ScheduleBlockModal({
           notes: notes.trim() || null,
         }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Could not save schedule block.");
-      setBlocks((prev) =>
-        [...prev, data.block].sort((a, b) => `${a.date} ${a.start_time}`.localeCompare(`${b.date} ${b.start_time}`)),
-      );
-      setTitle("");
-      setNotes("");
       onChanged?.();
+      fillForm(null);
+      onClose?.();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -189,18 +215,19 @@ export default function ScheduleBlockModal({
     }
   }
 
-  async function handleDelete(id) {
-    if (deletingId) return;
+  function handleEdit(block) {
+    fillForm(block);
+    formRef.current?.scrollIntoView?.({ block: "start" });
+  }
+
+  async function handleDelete({ id, title: name }) {
+    if (deletingId || !(await confirm(`Delete “${name}”?`, { confirmLabel: "Delete" }))) return;
     setDeletingId(id);
     setError("");
     try {
-      const res = await fetch(`${apiUrl}/admin/schedule/blocks/${id}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${getAdminAuthToken()}` },
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Could not remove schedule block.");
+      await sendBlocks(apiUrl, `/${id}`, "Could not remove schedule block.", { method: "DELETE" });
       setBlocks((prev) => prev.filter((b) => b.id !== id));
+      if (editing?.id === id) fillForm(null);
       onChanged?.();
     } catch (err) {
       setError(err.message);
@@ -219,7 +246,7 @@ export default function ScheduleBlockModal({
       >
         <DialogHeader className="flex items-center justify-between gap-2 px-4 py-3 border-[var(--border-default)]">
           <DialogTitle id="schedule-block-modal-title" className="font-semibold">
-            Block time
+            {editing ? "Edit block" : "Block time"}
           </DialogTitle>
           <Button
             type="button"
@@ -239,7 +266,7 @@ export default function ScheduleBlockModal({
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-3">
+          <form ref={formRef} onSubmit={handleSubmit} className="space-y-3">
             <div>
               <label htmlFor="block-staff" className="block text-14 font-medium text-ink-primary mb-1">
                 Who
@@ -343,24 +370,19 @@ export default function ScheduleBlockModal({
               />
             </div>
 
-            <div className="pt-1 flex flex-wrap items-center justify-end gap-2">
-              <Button type="button" variant="ghost" onClick={onClose}>
-                Close
-              </Button>
-              <Button type="submit" className="flex-1 !px-2 sm:flex-none sm:!px-4" disabled={saving || !technicianId}>
-                {saving ? "Saving..." : "Block"}
-              </Button>
-            </div>
+            <BlockFormButtons editing={editing} saving={saving} ready={Boolean(technicianId)} onCancel={() => fillForm(null)} />
           </form>
 
           <UpcomingBlocksSection
             loading={loading}
             blocks={blocks}
-            deletingId={deletingId}
+            busy={saving || Boolean(deletingId)}
+            onEdit={handleEdit}
             onDelete={handleDelete}
           />
         </DialogBody>
       </Dialog>
+      {confirmDialog}
     </UiSurface>
   );
 }

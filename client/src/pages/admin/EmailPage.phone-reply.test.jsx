@@ -7,6 +7,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import EmailPage from "./EmailPage";
 import { clearEmailDrafts } from "../../lib/emailDrafts";
 import { setDictationPending } from "../../hooks/dictationPending";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+afterEach(_resetAdminReadCacheForTests);
 
 // Leaving the page sends a held email at once, as at the end of the undo wait.
 const skipUndo = () => fireEvent(window, new Event("pagehide"));

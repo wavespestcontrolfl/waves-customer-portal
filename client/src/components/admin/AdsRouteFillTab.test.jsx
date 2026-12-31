@@ -3,7 +3,10 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 import AdsRouteFillTab from "./AdsRouteFillTab";
+
+beforeEach(_resetAdminReadCacheForTests);
 
 const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
 
@@ -208,6 +211,17 @@ describe("AdsRouteFillTab", () => {
     expect(screen.getByText("Warning ($525 · 0 wins)")).toBeInTheDocument();
   });
 
+  it("never says Unavailable: a campaign outside the last check and a spend that could not be read say so", async () => {
+    const payload = healthyPayload();
+    payload.portfolio = { ...payload.portfolio, status: "unavailable", monthSpend: null, error: null };
+    payload.campaigns[0].cpaGuard = { status: "unavailable", spend: null, ceilingDollars: 400 };
+    routes["GET /admin/ads/route-fill"] = () => json(payload);
+    render(<AdsRouteFillTab />);
+    expect(await screen.findByText("Not in the last check")).toBeInTheDocument();
+    expect(screen.getByText("Could not be read")).toBeInTheDocument();
+    expect(screen.queryByText("Unavailable")).not.toBeInTheDocument();
+  });
+
   it("shows a real error with Try again when the status read fails", async () => {
     let fail = true;
     routes["GET /admin/ads/route-fill"] = () => (fail ? json({ error: "db offline" }, 503) : json(healthyPayload()));
@@ -310,7 +324,7 @@ describe("AdsRouteFillTab", () => {
         }],
       }));
     render(<AdsRouteFillTab />);
-    expect(await screen.findByText(/Recovery skipped — manual Google budget edit detected; keeping current budget/)).toBeInTheDocument();
+    expect(await screen.findByText(/Recovery skipped: manual Google budget edit detected; keeping current budget/)).toBeInTheDocument();
     expect(screen.queryByText(/restoring base/)).not.toBeInTheDocument();
   });
 });

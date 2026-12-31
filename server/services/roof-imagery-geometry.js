@@ -13,18 +13,16 @@ const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const EARTH_RADIUS_M = 6378137;
 const METERS_PER_FOOT = 0.3048;
 
-// City of Sarasota Aerials_COS_2025 covers downtown Sarasota only; south Sarasota returns blank white tiles.
-const CITY_OF_SARASOTA_BOUNDS = Object.freeze({ minLat: 27.27, maxLat: 27.41, minLng: -82.61, maxLng: -82.46 });
-
 const COUNTY_IMAGERY = Object.freeze({
-  manatee: Object.freeze({ source: 'manatee_2026_rgb', year: 2026, resolutionM: 0.0762, label: 'Manatee County 2026 (3-inch)', exportUrl: 'https://www.mymanatee.org/gisimg/rest/services/2026/AERIAL_2026_RGB/ImageServer/exportImage' }),
-  sarasota: Object.freeze({ source: 'sarasota_2025_3in', year: 2025, resolutionM: 0.0762, label: 'City of Sarasota 2025 (3-inch)', exportUrl: 'https://srqgis.sarasotafl.gov/server/rest/services/Aerials_COS_2025/ImageServer/exportImage', bounds: CITY_OF_SARASOTA_BOUNDS }),
+  manatee: Object.freeze({ source: 'manatee_2026_rgb', year: 2026, flown: 'Dec 2025 to Feb 2026', resolutionM: 0.0762, label: 'Manatee County 2026 (3-inch)', exportUrl: 'https://www.mymanatee.org/gisimg/rest/services/2026/AERIAL_2026_RGB/ImageServer/exportImage' }),
+  sarasota: Object.freeze({ source: 'sarasota_county_2026_3in', year: 2026, flown: 'Dec 2025 to Jan 2026', resolutionM: 0.0762, label: 'Sarasota County 2026 (3-inch)', exportUrl: 'https://ags3.scgov.net/agsimg/rest/services/Imagery2020s/SC2026/ImageServer/exportImage' }),
   charlotte: Object.freeze({ source: 'charlotte_2026', year: 2026, resolutionM: 0.13, label: 'Charlotte County 2026 (5-inch)', exportUrl: 'https://agis.charlottecountyfl.gov/arcgis/rest/services/Aerials/Aerials2026/MapServer/export' }),
   hillsborough: Object.freeze({ source: 'hillsborough_2023_3in', year: 2023, resolutionM: 0.0762, label: 'Hillsborough County 2023 (3-inch)', exportUrl: 'https://maps.hillsboroughcounty.org/arcgis/rest/services/Aerials/HC_Aerials_2023_WGS/ImageServer/exportImage' }),
 });
 const USGS_NAIP_FALLBACK = Object.freeze({ source: 'usgs_naip_fl', year: 2024, resolutionM: 0.30, label: 'USGS National Map Aerial (1-ft public domain)', exportUrl: 'https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer/exportImage', fallback: true });
 const LEGACY_IMAGERY = Object.freeze({
   manatee_2025_rgb: Object.freeze({ source: 'manatee_2025_rgb', year: 2025, resolutionM: 0.076, label: 'Manatee County 2025 (3-inch)', exportUrl: 'https://www.mymanatee.org/gisimg/rest/services/2025/AERIAL_2025_RGB/ImageServer/exportImage' }),
+  sarasota_2025_3in: Object.freeze({ source: 'sarasota_2025_3in', year: 2025, resolutionM: 0.0762, label: 'City of Sarasota 2025 (3-inch)', exportUrl: 'https://srqgis.sarasotafl.gov/server/rest/services/Aerials_COS_2025/ImageServer/exportImage' }),
 });
 const ALL_SOURCES_BY_ID = Object.freeze({
   ...Object.fromEntries(Object.values(COUNTY_IMAGERY).map((s) => [s.source, s])),
@@ -39,13 +37,10 @@ const countyKey = (county) => {
 const findSourceById = (id) => (Object.hasOwn(ALL_SOURCES_BY_ID, id) ? ALL_SOURCES_BY_ID[id] : null);
 const roundCentre = (n) => Number(Number(n).toFixed(5));
 const clampCropMeters = (m) => (Number.isFinite(Number(m)) ? Math.min(MAX_CROP_METERS, Math.max(MIN_CROP_METERS, Math.round(Number(m)))) : DEFAULT_CROP_METERS);
-const pointInBounds = (lat, lng, b) => !b || (lat >= b.minLat && lat <= b.maxLat && lng >= b.minLng && lng <= b.maxLng);
 
 function resolveImageryCandidates(lat, lng, county) {
   const key = countyKey(county);
-  if (!key) return [];
-  const primary = COUNTY_IMAGERY[key];
-  return pointInBounds(lat, lng, primary.bounds) ? [primary, USGS_NAIP_FALLBACK] : [USGS_NAIP_FALLBACK];
+  return key ? [COUNTY_IMAGERY[key], USGS_NAIP_FALLBACK] : [];
 }
 const resolvePrimarySource = (lat, lng, county) => resolveImageryCandidates(lat, lng, county)[0] || null;
 
@@ -76,6 +71,13 @@ function exportRequestUrl(src, rawLat, rawLng, { format = 'image', cropMeters = 
   const px = exportPixelSize(src, cropMeters);
   const [xmin, ymin, xmax, ymax] = cropBounds(lat, lng, cropMeters);
   return exportRequestUrlForExtent(src, { xmin, ymin, xmax, ymax }, px, px, format);
+}
+
+// The county's newest photos of a home for a quote: the whole lot, then the house. Addresses only, nothing is fetched.
+function countyPhotos(lat, lng, county) {
+  const source = COUNTY_IMAGERY[countyKey(county)];
+  if (!source || !Number.isFinite(lat) || !Number.isFinite(lng)) return [];
+  return [75, 40].map((cropMeters) => ({ url: exportRequestUrl(source, lat, lng, { cropMeters }), flown: source.flown || String(source.year) }));
 }
 
 // Building-local East/North metric frame: ground meters = Mercator span * cos(centerLat); 1 ft = 0.3048 m.
@@ -235,8 +237,8 @@ function buildReferenceLinks(lat, lng) {
 }
 
 module.exports = {
-  DEFAULT_CROP_METERS, CITY_OF_SARASOTA_BOUNDS, COUNTY_IMAGERY, USGS_NAIP_FALLBACK, LEGACY_IMAGERY,
-  countyKey, findSourceById, roundCentre, clampCropMeters, pointInBounds,
+  DEFAULT_CROP_METERS, COUNTY_IMAGERY, USGS_NAIP_FALLBACK, LEGACY_IMAGERY,
+  countyKey, findSourceById, roundCentre, clampCropMeters, countyPhotos,
   resolveImageryCandidates, resolvePrimarySource, latLngToMercator, cropBounds,
   exportRequestUrl, exportRequestUrlForExtent, buildMetricFrame, normToLocalMeters, mercatorToNorm,
   measureRunFeet, slopeAdjustedFeet, inspectAerialBuffer, isSafeMetaHref, fetchGeoreferencedAerial, buildReferenceLinks,

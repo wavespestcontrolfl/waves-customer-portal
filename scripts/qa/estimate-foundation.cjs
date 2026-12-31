@@ -86,7 +86,7 @@ async function main() {
         await page.getByRole('textbox', { name: 'Service address', exact: true }).fill(source.address);
         await page.getByRole('spinbutton', { name: 'Home Sq Ft', exact: true }).fill('2000');
         await page.getByRole('spinbutton', { name: 'Lot Sq Ft', exact: true }).fill('6000');
-        await page.getByRole('checkbox', { name: 'Pest Control', exact: true }).check();
+        await page.getByRole('switch', { name: 'Pest Control', exact: true }).check();
         await page.getByRole('textbox', { name: 'Customer-visible notes', exact: true }).fill('Retain this unsaved note.');
         const sections = page.getByRole('navigation', { name: 'Estimate sections', exact: true });
         // Below 640 px the section buttons show their short names.
@@ -162,7 +162,7 @@ async function main() {
         await send.click();
         const dialog = page.getByRole('dialog', { name: 'Review and send', exact: true });
         await dialog.getByText('Avery Updated', { exact: true }).waitFor();
-        await dialog.getByRole('radio', { name: 'Text message', exact: true }).check();
+        await dialog.getByRole('switch', { name: 'Email', exact: true }).uncheck();
         await screenshot('send-review');
         await screenshot('send-actions', dialog.getByRole('button', { name: 'Confirm send', exact: true }));
         state.sendReview = await dialog.evaluate((node) => ({
@@ -191,7 +191,7 @@ async function main() {
         await page.getByRole('button', { name: 'Next estimate (keep services)', exact: true }).click();
         assert.equal(await page.getByRole('textbox', { name: 'Customer-visible notes', exact: true }).inputValue(), '');
         assert.equal(await (await contactName()).inputValue(), '');
-        assert.equal(await page.getByRole('checkbox', { name: 'Pest Control', exact: true }).isChecked(), true);
+        assert.equal(await page.getByRole('switch', { name: 'Pest Control', exact: true }).isChecked(), true);
         assert.equal(await page.getByLabel('Type', { exact: true }).inputValue(), 'NONE');
         for (const label of ['Amount', 'Label (shown on estimate)', 'Internal reason']) {
           assert.equal(await page.getByLabel(label, { exact: true }).inputValue(), '');
@@ -211,7 +211,7 @@ async function main() {
           assert.equal(nextSaved.estimateData.inputs[key], '');
         }
         assert.deepEqual(nextSaved.estimateData.inputs.serviceSpecificDiscountKeys, []);
-        await page.getByRole('checkbox', { name: 'Lawn Care', exact: true }).check();
+        await page.getByRole('switch', { name: 'Lawn Care', exact: true }).check();
         for (const [width, height] of [[390, 844], [700, 900], [820, 1180], [1024, 768], [1440, 1000], [844, 390]]) {
           await page.setViewportSize({ width, height });
           // The admin shell swaps its sidebar for the phone bar in a render after
@@ -224,7 +224,8 @@ async function main() {
           }, null, { timeout: 3000 }).catch(() => {});
           const geometry = await page.locator('.estimate-builder').evaluate((builder) => {
             const visible = (node) => node.getBoundingClientRect().height > 0 && !node.closest('details:not([open])');
-            const buttons = [...builder.querySelectorAll('button')].filter(visible);
+            const buttons = [...builder.querySelectorAll('button:not([role="switch"])')].filter(visible);
+            const switches = [...builder.querySelectorAll('[role="switch"]')].filter(visible);
             const controls = [...builder.querySelectorAll('input,select,textarea')].filter(visible);
             const measurements = (node) => ({
               name: (node.getAttribute('aria-labelledby') || '').split(/\s+/).map((id) => document.getElementById(id)?.textContent || '').join(' ').trim()
@@ -239,7 +240,7 @@ async function main() {
               shortControls: controls.filter((node) => !['checkbox', 'radio'].includes(node.type)).map(measurements).filter((node) => node.height < 44),
               smallFields: controls.filter((node) => !['checkbox', 'radio', 'range'].includes(node.type)).map(measurements).filter((node) => node.size < 16),
               unlabelled: controls.map(measurements).filter((node) => !node.name),
-              shortChoices: controls.filter((node) => ['checkbox', 'radio'].includes(node.type)).filter((node) => !node.labels?.[0] || node.labels[0].getBoundingClientRect().height < 44).map(measurements),
+              shortChoices: switches.filter((node) => !node.labels?.[0] || node.labels[0].getBoundingClientRect().height < 44).map(measurements),
             };
           });
           state.geometry.push(geometry);
@@ -256,7 +257,7 @@ async function main() {
         await page.getByRole('heading', { name: 'Create estimate', exact: true }).waitFor();
         assert.equal(await (await contactName()).inputValue(), 'Lead Example');
         await page.getByRole('spinbutton', { name: 'Home Sq Ft', exact: true }).fill('2000');
-        await page.getByRole('checkbox', { name: 'Pest Control', exact: true }).check();
+        await page.getByRole('switch', { name: 'Pest Control', exact: true }).check();
         await page.getByRole('button', { name: 'Generate Estimate', exact: true }).click();
         await save.click();
         await page.getByText('Draft saved. It has not been sent.', { exact: true }).waitFor();
@@ -267,7 +268,7 @@ async function main() {
         assert.equal(new URL(page.url()).searchParams.has('leadId'), false);
         await (await contactName()).fill('After Lead Example');
         await page.getByRole('spinbutton', { name: 'Home Sq Ft', exact: true }).fill('2000');
-        assert.equal(await page.getByRole('checkbox', { name: 'Pest Control', exact: true }).isChecked(), true);
+        assert.equal(await page.getByRole('switch', { name: 'Pest Control', exact: true }).isChecked(), true);
         await page.getByRole('button', { name: 'Generate Estimate', exact: true }).click();
         await save.click();
         await page.getByText('Draft saved. It has not been sent.', { exact: true }).waitFor();

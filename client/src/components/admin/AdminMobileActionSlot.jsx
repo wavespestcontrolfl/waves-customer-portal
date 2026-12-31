@@ -22,12 +22,12 @@ export function MobileActionScope({ children, className }) {
 
 // Keep the action in the owning tab's React tree so its guards and dialog state
 // follow tab switches, even when the button appears above the navigation.
-export function AdminMobileAction({ target, label, icon: Icon = Plus, onClick, disabled, children = null }) {
+export function AdminMobileAction({ target, label, icon: Icon = Plus, onClick, disabled, children = null, "aria-label": ariaLabel }) {
   const mobile = useIsMobile();
   if (!mobile || !target) return children;
   return createPortal(
     <Button type="button" variant="primary" density="comfortable" className="w-full gap-2"
-      onClick={onClick} disabled={disabled}>
+      onClick={onClick} disabled={disabled} aria-label={ariaLabel}>
       <Icon size={17} strokeWidth={2} aria-hidden />
       {label}
     </Button>,
@@ -42,7 +42,7 @@ export function MobileCreateAction({ children, hideOnMobile, ...props }) {
   if (mobile && target && hideOnMobile) return null;
   return (
     <AdminMobileAction target={target} label={children.replace(/^\+\s*/, "")}
-      onClick={props.onClick} disabled={props.disabled}>
+      onClick={props.onClick} disabled={props.disabled} aria-label={props["aria-label"]}>
       <Button {...props}>{children}</Button>
     </AdminMobileAction>
   );
@@ -61,7 +61,7 @@ export function MobileInlineFormReveal({ children }) {
 
 export function SectionCreateButton({ target, icon: Icon = Plus, onClick, children, ...props }) {
   return (
-    <AdminMobileAction target={target} label={children} icon={Icon} onClick={onClick}>
+    <AdminMobileAction target={target} label={children} icon={Icon} onClick={onClick} aria-label={props["aria-label"]}>
       <Button onClick={onClick} {...props}>
         <Icon size={14} strokeWidth={1.75} className="shrink-0" aria-hidden />
         {children}

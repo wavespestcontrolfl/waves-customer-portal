@@ -25,7 +25,7 @@ postgres('new-model check (PostgreSQL)', () => {
     db = require('../models/db');
     releases = require('../services/model-releases');
   });
-  const bells = () => db('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'dedupeKey' = 'ai-model-releases:2026-12-24'");
+  const bells = () => db('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'dedupeKey' like 'ai-model-releases:2026-12-24:%'");
   const row = () => db('system_settings').where({ key: releases.STATE_KEY });
   afterAll(async () => {
     await bells().del();
@@ -35,10 +35,11 @@ postgres('new-model check (PostgreSQL)', () => {
   });
 
   test('the list is saved and read back, and a new model rings one unread bell', async () => {
-    const run = (...ids) => releases.runModelReleaseCheck({
+    // Only Google answers here, so each run ends by naming the dark sources.
+    const run = (...ids) => expect(releases.runModelReleaseCheck({
       now: NOW,
-      fetchImpl: async () => ({ status: 200, text: async () => JSON.stringify({ models: ids.map((id) => ({ name: `models/${id}`, displayName: id, supportedGenerationMethods: ['generateContent'] })) }) }),
-    });
+      fetchImpl: async (url) => (!url.includes('googleapis') ? { status: 503, text: async () => '' } : { status: 200, text: async () => JSON.stringify({ models: ids.map((id) => ({ name: `models/${id}`, displayName: id, supportedGenerationMethods: ['generateContent'] })) }) }),
+    })).rejects.toThrow('model lists not read');
     expect(await row()).toHaveLength(0);
     await run('gemini-test-1');
     expect(await bells()).toHaveLength(0);
@@ -47,6 +48,9 @@ postgres('new-model check (PostgreSQL)', () => {
     const [bell, ...others] = await bells();
     expect(others).toHaveLength(0);
     expect(bell).toMatchObject({ category: 'agents', title: 'System — look at gemini-test-2', link: '/admin/agents?tab=models', read_at: null });
-    expect(JSON.parse((await row().first('value')).value)).toEqual({ gemini: { 'gemini-test-1': '2026-12-24', 'gemini-test-2': '2026-12-24' } });
+    expect(JSON.parse((await row().first('value')).value)).toEqual({ 'gemini-all': { 'gemini-test-1': '2026-12-24', 'gemini-test-2': '2026-12-24' } });
+    // An hour later, another release on the same day is its own bell.
+    await run('gemini-test-1', 'gemini-test-2', 'gemini-test-3');
+    expect((await bells()).map((b) => b.title).sort()).toEqual(['System — look at gemini-test-2', 'System — look at gemini-test-3']);
   });
 });

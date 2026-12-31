@@ -47,7 +47,7 @@ function rowCopyForMode(line, entry, raiseMode) {
     priceMin: raiseMode ? String(Math.round((Number(line.enginePrice) + 0.01) * 100) / 100) : "0.01",
     pricePlaceholder: raiseMode ? `Above ${fmtInt(line.enginePrice)}` : "Engine price",
     reasonLabel: raiseMode ? "Internal reason" : "Reason (internal)",
-    reasonPlaceholder: raiseMode ? "Required — internal note" : "e.g. carpenter ant infestation",
+    reasonPlaceholder: raiseMode ? "Required, internal note" : "e.g. carpenter ant infestation",
   };
 }
 
@@ -142,7 +142,7 @@ export default function LinePriceOverridesCard({ estimate, appliedOverrides, gen
     return (
       <div>
         <h3 className="text-18 font-medium text-zinc-900 mt-0 mb-3">{title}</h3>
-        <Button variant="secondary" size="sm" onClick={() => setOpened(true)}>
+        <Button size="sm" onClick={() => setOpened(true)}>
           {raiseMode ? "Raise a line price" : "Override a line price"}
         </Button>
       </div>
@@ -167,11 +167,6 @@ export default function LinePriceOverridesCard({ estimate, appliedOverrides, gen
   return (
     <div>
       <h3 className="text-18 font-medium text-zinc-900 mt-0 mb-3">{title}</h3>
-      <div className="text-14 text-ink-secondary mb-3">
-        {raiseMode
-          ? "Raise any priced service line above list price for this estimate. Recurring raises apply across all cadences. Internal reasons are never shown to customers. To lower a price, use Discounts below."
-          : "Replace the engine price of a one-time or specialty line for this estimate only. The typed amount is the line price the customer sees; a manual estimate discount still applies on top."}
-      </div>
       {lines.map((line) => (
         <LinePriceOverrideRow
           key={line.service}
@@ -182,7 +177,7 @@ export default function LinePriceOverridesCard({ estimate, appliedOverrides, gen
         />
       ))}
       {hasPending && (
-        <Button variant="secondary" size="sm" className="mt-2" disabled={generating} onClick={apply}>
+        <Button size="sm" className="mt-2" disabled={generating} onClick={apply}>
           {raiseMode ? "Apply raises & regenerate" : "Apply overrides & regenerate"}
         </Button>
       )}

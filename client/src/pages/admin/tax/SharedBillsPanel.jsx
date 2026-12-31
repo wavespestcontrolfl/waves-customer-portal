@@ -7,7 +7,7 @@ import {
   Button,
   Card,
   CardBody,
-  Checkbox,
+  Switch,
   Field,
   Input,
   Select,
@@ -20,6 +20,7 @@ import {
 } from "../../../components/ui";
 import { useAdminDialogs } from "../../../hooks/useAdminDialogs";
 import { etParts } from "../../../lib/timezone";
+import { requestReason } from "../../../lib/requestReason";
 
 // Shared bills + home office. A shared bill is a
 // payee that is part business (a phone plan with business lines, home
@@ -46,7 +47,7 @@ function adminFetch(path, options = {}) {
       } catch {
         /* non-JSON error body */
       }
-      throw new Error(detail || `HTTP ${r.status}`);
+      throw new Error(requestReason(detail, r.status, options.method));
     }
     return r.json();
   });
@@ -156,8 +157,7 @@ function BillsTable({ bills, categories, busy, onChange, onDelete }) {
               </Select>
             </TD>
             <TD data-label="On">
-              <Checkbox
-                role="switch"
+              <Switch
                 aria-label={`Enable ${b.label}`}
                 checked={!!b.enabled}
                 disabled={busy}
@@ -234,11 +234,7 @@ function BillsBox({ categories, ask }) {
           <Field label="Bill name" className="min-w-0">
             <Input value={form.label} onChange={set("label")} />
           </Field>
-          <Field
-            label="Bank text"
-            className="min-w-0"
-            help={'Capital letters, spaces and symbols do not matter. The text must match whole words: VERIZON finds "VERIZON WIRELESS" but not "VERIZONWRLS". Use 3 to 60 letters or digits.'}
-          >
+          <Field label="Bank text (whole words)" className="min-w-0">
             <Input value={form.pattern} onChange={set("pattern")} />
           </Field>
           <div className="flex flex-wrap items-end gap-2">
@@ -334,14 +330,9 @@ function HomeOfficeBox({ ask }) {
     <Card>
       <CardBody className="flex flex-col gap-3 min-w-0">
         <strong>Home office</strong>
-        <div className="text-sm text-ink-secondary">
-          {form.method === "actual"
-            ? "Actual method (Form 8829): the year's rent, utilities, insurance and other home costs × office square feet ÷ home square feet. No square foot limit."
-            : `Simplified method: $${RATE} × square feet × months ÷ 12, up to ${MAX_SQ_FT} square feet ($1,500 a year at most).`}
-        </div>
-        <div className="text-sm text-ink-secondary">
-          The simplified method is only valid on a timely original return (Rev. Proc. 2013-13, section 4.03). A late return needs the actual method.
-        </div>
+        {form.method !== "actual" && (
+          <div className="text-sm text-ink-secondary">Only for an original return filed on time. A late return needs the actual method.</div>
+        )}
         <form data-swipe-free {...swipeHold(!loading && homeChanged(form, saved))} onSubmit={save} className="flex flex-col gap-2">
           <div className="flex flex-wrap items-end gap-2">
             <Field label="Tax year" className="flex-1 min-w-[120px]">

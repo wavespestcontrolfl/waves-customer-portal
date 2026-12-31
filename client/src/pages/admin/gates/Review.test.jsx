@@ -85,7 +85,7 @@ it('Review shows the two and what moves; Merge does it, and the pair goes', asyn
   render(page());
   await screen.findByText('Possible duplicates');
   const popUp = await samePlace();
-  expect(popUp.getAllByRole('listitem').map((row) => row.textContent)).toEqual(['Cove at Sample Lakes2 properties', 'Sample Lakes5 properties']);
+  expect(popUp.getAllByRole('listitem').map((row) => row.textContent)).toEqual(['Cove at Sample Lakes2 homes', 'Sample Lakes5 homes']);
   expect(popUp.getByText('2 homes and 1 entrance move to Sample Lakes. Cove at Sample Lakes stays as another name for it.')).toBeInTheDocument();
   fireEvent.click(popUp.getByRole('button', { name: 'Merge' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -153,8 +153,17 @@ it('Confirm keeps the code and its row goes; with nothing left it says so', asyn
   render(page());
   fireEvent.click(await screen.findByRole('button', { name: 'Confirm Sample Preserve, North gate' }));
   expect(await screen.findByText('Nothing to review.')).toBeInTheDocument();
-  expect(sent('confirm')).toEqual([['/admin/neighborhood-access/entries/e1', { action: 'confirm' }]]);
+  // With the code the row showed: the server confirms that one, and no other that came since.
+  expect(sent('confirm')).toEqual([['/admin/neighborhood-access/entries/e1', { action: 'confirm', shown: '#0000' }]]);
   expect(screen.queryByRole('region')).toBeNull();
+});
+
+it('Confirm of an entrance that has no code says that it showed none', async () => {
+  pairs = [];
+  hoods = [{ ...LAKES, entries: [entrance('e4', 'South gate', { accessType: 'guard', code: null, instructions: 'Say Waves', stale: true })] }];
+  render(page());
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm Sample Lakes, South gate' }));
+  await waitFor(() => expect(sent('confirm')).toEqual([['/admin/neighborhood-access/entries/e4', { action: 'confirm', shown: null }]]));
 });
 
 it('a search asks the server for the codes and keeps the pairs it names; older rows never stand under it', async () => {

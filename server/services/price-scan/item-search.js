@@ -11,7 +11,7 @@
 // - A guessed delivery cost is never a number: shippingUsd and deliveredUsd are null, shippingEstimated says so, and that offer
 //   is never `best`. Neither is one that cannot be bought now.
 const { rankCandidates, isUnavailable, shippingOfCandidate } = require('./compare');
-const { quantityToOz } = require('./extract');
+const { basisOf, quantityToOz } = require('./extract');
 const { runScan } = require('./scanner');
 
 const STATUS_OF_SKIP = { blocked: 'blocked', shape_changed: 'error', fetch_error: 'error' };
@@ -46,7 +46,7 @@ const canWin = (candidate) => !isUnavailable(candidate) && shippingOfCandidate(c
 
 async function searchStores(item, vendors, { scan = runScan } = {}) {
   const { verified, skipped } = await scan(item, vendors);
-  const [best] = rankCandidates(verified.filter(canWin));
+  const [best] = rankCandidates(verified.filter(canWin), { per: basisOf(item) });
   const stores = [
     ...verified.map((candidate) => ({ store: candidate.vendor, status: 'found', detail: null, offer: offerOf(candidate), url: candidate.source_url })),
     ...skipped.map((skip) => {

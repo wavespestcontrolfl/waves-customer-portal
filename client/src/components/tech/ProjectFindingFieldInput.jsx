@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import { renderWithDidYouMean } from '../admin/DidYouMean';
+import MoreMatches from '../admin/MoreMatches';
 import { useMemo, useState } from 'react';
 import AddressAutocomplete from '../AddressAutocomplete';
 import useCustomerSuggestions from '../../hooks/useCustomerSuggestions';
@@ -308,7 +309,7 @@ function MultiSelectInput({ id, name, value, onChange, options = [] }) {
                 onClick={() => toggleOption(option)}
                 className={cn(MENU_ROW, 'flex items-center gap-3', checked && 'font-medium')}
               >
-                <span aria-hidden="true" className={cn('flex h-5 w-5 shrink-0 items-center justify-center rounded-xs border border-solid', checked ? CHIP_ON : CHIP_OFF)}>
+                <span aria-hidden="true" className={cn('flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border border-solid', checked ? CHIP_ON : CHIP_OFF)}>
                   {checked && '✓'}
                 </span>
                 <span>{option}</span>
@@ -393,7 +394,7 @@ function noDictationInputProps(field = {}) {
 
 function CustomerSearchInput({ id, name, value, onChange, placeholder, field }) {
   const [focused, setFocused] = useState(false);
-  const { results, failed } = useCustomerSuggestions(value, focused);
+  const { results, failed, paging } = useCustomerSuggestions(value, focused);
 
   return (
     <div className="relative" data-own-mic="true">
@@ -413,7 +414,7 @@ function CustomerSearchInput({ id, name, value, onChange, placeholder, field }) 
         <div role="status" className="mt-1 text-14 text-zinc-500">Couldn't search customers. Try again.</div>
       )}
       {focused && results.length > 0 && (
-        <div className={MENU}>
+        <div className={MENU} onMouseDown={(event) => event.preventDefault()}>
           {renderWithDidYouMean(results, (customer) => {
             const label = customerDisplayName(customer) || 'Customer';
             return (
@@ -424,6 +425,7 @@ function CustomerSearchInput({ id, name, value, onChange, placeholder, field }) 
               />
             );
           })}
+          <MoreMatches {...paging} />
         </div>
       )}
     </div>
@@ -542,10 +544,10 @@ function ApplicationsRepeaterInput({ field, id, name, value, onChange, products 
         const note = (key) => {
           if (key === 'product_name') return chem.status === 'not_applicable' && chem.note;
           if (!['concentration_pct', 'gallons_applied'].includes(key)) return '';
-          if (chem.status === 'not_applicable') return 'Not applicable for this product — kept blank on the certificate.';
+          if (chem.status === 'not_applicable') return 'Not applicable for this product, kept blank on the certificate.';
           if (chem.status !== 'ok') return '';
           if (key === 'gallons_applied') return chem.needsDepth ? chem.note : chem.note && `Auto-calculated: ${chem.note}.`;
-          return "Auto-filled with the label's standard pre-construction dilution — overtype to record a different labeled rate.";
+          return "Auto-filled with the label's standard pre-construction dilution. Overtype to record a different labeled rate.";
         };
         return (
           <div key={index} className="grid gap-3 rounded-[14px] border border-solid border-zinc-200 p-3">

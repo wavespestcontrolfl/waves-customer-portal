@@ -3,13 +3,16 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Link, MemoryRouter, useLocation } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../components/admin/Customer360ProfileV2", () => ({
   default: ({ customerId }) => <div data-testid="call-log-c360-drawer">{customerId}</div>,
 }));
 
 import CallLogTabV2 from "./CallLogTabV2";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+beforeEach(_resetAdminReadCacheForTests);
 
 function RetainedCallsHarness() {
   const location = useLocation();
@@ -38,7 +41,7 @@ describe("CallLogTabV2 Customer 360 drawer deactivation and router hash sync", (
       vi.fn(async (url) => ({
         ok: true,
         json: async () =>
-          String(url).includes("/ai/admin/calls") && !String(url).includes("route-calibration")
+          String(url).includes("/ai/admin/calls")
             ? {
                 calls: [
                   {
@@ -63,7 +66,7 @@ describe("CallLogTabV2 Customer 360 drawer deactivation and router hash sync", (
       </MemoryRouter>,
     );
 
-    const callerBtn = await screen.findByRole("button", { name: "Elena Vance" });
+    const callerBtn = await screen.findByRole("button", { name: /^Elena Vance/ });
     fireEvent.click(callerBtn);
     fireEvent.click(screen.getByRole("button", { name: "Profile" }));
     expect(await screen.findByTestId("call-log-c360-drawer")).toHaveTextContent("cust-42");
@@ -100,7 +103,7 @@ describe("CallLogTabV2 Customer 360 drawer deactivation and router hash sync", (
             }),
           };
         }
-        if (u.includes("/ai/admin/calls") && !u.includes("route-calibration")) {
+        if (u.includes("/ai/admin/calls")) {
           return {
             ok: true,
             json: async () => ({
@@ -162,7 +165,7 @@ describe("CallLogTabV2 Customer 360 drawer deactivation and router hash sync", (
           return { ok: true, status: 200, blob: async () => new Blob(["mp3"], { type: "audio/mpeg" }) };
         }
         if (/waiting=1|promised=1/.test(u)) return { ok: true, json: async () => ({ calls: [] }) };
-        if (u.includes("/ai/admin/calls") && !u.includes("route-calibration")) {
+        if (u.includes("/ai/admin/calls")) {
           listCallsCount += 1;
           const rows = [
             {

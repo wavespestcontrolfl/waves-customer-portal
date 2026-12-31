@@ -65,7 +65,7 @@ describe('commitment obsolete guard (pre-churn scheduling asks)', () => {
 
   test('dismisses pre-churn inbound scheduling asks on currently inactive accounts with zero active/rescheduled visits', async () => {
     expect(TERMINAL_VISIT_STATUSES).not.toContain('rescheduled');
-    expect([...INACTIVE_OBSOLETE_KINDS]).toEqual(['schedule_visit', 'send_appointment_confirmation', 'send_reschedule_link']);
+    expect([...INACTIVE_OBSOLETE_KINDS]).toEqual(['schedule_visit', 'send_estimate', 'send_appointment_confirmation', 'send_reschedule_link']);
 
     const conn = makeConn({ upcomingVisits: false });
     const res = await evaluateObsoleteCommitment(conn, {
@@ -139,7 +139,7 @@ describe('commitment obsolete guard (pre-churn scheduling asks)', () => {
       [{ kind: 'schedule_visit', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'unknown' } }, 'inbound'],
       [{ kind: 'schedule_visit', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'request' } }, 'unknown'],
       [{ kind: 'schedule_visit', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'request' } }, undefined],
-      [{ kind: 'send_estimate', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'request' } }, 'inbound'],
+      [{ kind: 'send_estimate', sms_context: { source_at: '2026-12-01T15:00:00Z', basis: 'request' } }, 'inbound'],
       [{ kind: 'technician_follow_up', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'request' } }, 'inbound'],
       [{ kind: 'other', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'request' } }, 'inbound'],
       [{ kind: 'schedule_visit', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'promise' } }, 'inbound'],

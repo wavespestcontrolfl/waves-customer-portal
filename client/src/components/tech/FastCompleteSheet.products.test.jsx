@@ -449,6 +449,44 @@ describe('gallons sprayed from the two pest tanks', () => {
   });
 });
 
+describe('the rest of a regular visit in the same row (owner 2026-12-29)', () => {
+  const ANTAPEX = { id: 'antapex', name: 'Atticus Antapex WSG', category: 'insecticide', default_rate: '10-30', default_unit: 'g/gal', inventory_unit: 'g' };
+  const GENTROL = { ...CATALOG.find(({ id }) => id === 'gentrol'), default_rate: '1', default_unit: 'fl_oz/gal' };
+  const products = [{ id: 'ec3', name: 'Gentrol Complete EC3', category: 'igr' }, GENTROL, ANTAPEX, ...CATALOG.filter(({ id }) => id !== 'gentrol')];
+  const visit = async (service = QUARTERLY) => {
+    const base = makeRequest({ products, service: { ...CONTEXT_SERVICE, ...service } });
+    const request = vi.fn(async (path, options) => ({ ...await base(path, options), ...(path.includes('/pest-recap/context') && { materials: [{ label: 'Glue boards', productIds: ['boards'], step: 1 }] }) }));
+    await openSheet(request, { service: { ...SERVICE, ...service, reportFlow: true } });
+  };
+  const names = () => [...document.querySelectorAll('.tech-pest-lines .tech-visit-product-name')].map((el) => el.textContent);
+
+  test('Taurus, Crosscheck, surfactant, Antapex, Gentrol, then glue boards, with nothing put on the visit untapped', async () => {
+    await visit();
+    expect(names()).toEqual(['Taurus SC', 'LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant', 'Atticus Antapex WSG', 'Gentrol IGR', 'Glue boards']);
+    for (const name of ['Atticus Antapex WSG', 'Gentrol IGR', 'Glue boards']) expect(isOnVisit(name)).toBe(false);
+    expect(screen.queryByText('Materials used')).toBeNull();
+  });
+
+  test('one tap records what an average home takes, 1 g of Antapex or 0.1 fl oz of Gentrol, each on its own', async () => {
+    await visit();
+    fireEvent.click(screen.getByRole('button', { name: 'Atticus Antapex WSG — not used' }));
+    expect(screen.getByRole('button', { name: 'Atticus Antapex WSG — 0.1 gal · 1 g' })).toBeTruthy();
+    expect(isOnVisit('Gentrol IGR')).toBe(false);
+    dropProduct('Atticus Antapex WSG');
+    fireEvent.click(screen.getByRole('button', { name: 'Gentrol IGR — not used' }));
+    expect(screen.getByRole('button', { name: 'Gentrol IGR — 0.1 gal · 0.1 fl oz' })).toBeTruthy();
+    tapGallons('Gentrol IGR', '⅛');
+    expect(screen.getByRole('button', { name: 'Gentrol IGR — ⅛ gal · 0.13 fl oz' })).toBeTruthy();
+    expect(isOnVisit('Atticus Antapex WSG')).toBe(false);
+  });
+
+  test('a re-service has the glue boards in its row and no Gentrol', async () => {
+    await visit({});
+    expect(names()).not.toContain('Gentrol IGR');
+    expect(names().at(-1)).toBe('Glue boards');
+  });
+});
+
 describe('gallons sprayed on an added product', () => {
   const gallons = (editor) => within(editor).queryByRole('group', { name: 'Gallons sprayed' });
   const TAURUS_BY_THE_GALLON = { id: 'demand', name: 'Demand CS', category: 'insecticide', formulation: 'CS', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' };
@@ -623,11 +661,10 @@ describe('FastCompleteSheet added product method', () => {
     expect(productIn(body, 'alpine')).toMatchObject({ applicationMethod: 'perimeter_spray', areaValue: 150, areaUnit: 'linear_ft' });
   });
 
-  // Onslaught Fastcap at a 240 ft home: 1 fl oz. `hints` adds to the home's own facts, `saveFeet` answers the size saves.
-  const openAtHome = (hints = {}, saveFeet = async (feet) => ({ feet })) => {
+  // Onslaught Fastcap at a 240 ft home: 1 fl oz. `hints` adds to the home's own facts.
+  const openAtHome = (hints = {}) => {
     const base = makeRequest({ service: { ...CONTEXT_SERVICE, ...QUARTERLY }, products: CATALOG.map((product) => (product.id === 'onslaught' ? { ...product, epa_reg_number: '1021-2574' } : product)) });
     return openQuarterly(vi.fn(async (path, options) => {
-      if (path.endsWith('/home-feet')) return saveFeet(JSON.parse(options.body).feet);
       const data = await base(path, options);
       return path.split('?')[0].endsWith('/pest-recap/context') ? { ...data, dosageHints: { linearFtPerimeter: 240, ...hints }, propertySizedAutofill: true } : data;
     }));
@@ -636,7 +673,6 @@ describe('FastCompleteSheet added product method', () => {
   const onslaught = () => within(productLine('Onslaught Fastcap')).getAllByRole('button')[0].textContent;
   const goesDown = (label) => fireEvent.click(howChoice(productLine('Onslaught Fastcap'), label));
   const feetChoice = () => screen.queryByRole('group', { name: 'Feet around the home' });
-  const tapFeet = (label) => fireEvent.click(within(feetChoice()).getByRole('button', { name: label }));
 
   test('an outside spray gets its amount for the home when the tech picks Perimeter spray for it', async () => {
     await openAtHome();
@@ -651,36 +687,15 @@ describe('FastCompleteSheet added product method', () => {
     expect(feetChoice()).toBeNull();
   });
 
-  test('with no size on file the tech picks the feet once: it sizes the spray and is saved for the home', async () => {
-    const saved = [];
-    await openAtHome(NO_SIZE, async (feet) => { saved.push(feet); return { feet }; });
-    addProduct('Onslaught Fastcap');
+  test('with no size on file no feet are asked: the tech taps the gallons', async () => {
+    await openAtHome(NO_SIZE);
+    const editor = addProduct('Onslaught Fastcap');
     goesDown('Perimeter spray');
-    expect(onslaught()).toContain('How much?');
-    expect(screen.getByText('Linear feet missing')).toBeTruthy();
-    tapFeet('240 ft');
-    expect(onslaught()).toContain('1 fl oz');
-    expect(await screen.findByText('Size saved for this home.')).toBeTruthy();
+    expect(feetChoice()).toBeNull();
     expect(screen.queryByText('Linear feet missing')).toBeNull();
-    expect(saved).toEqual([240]);
-    goesDown('Spot treatment');
-    goesDown('Perimeter spray');
-    expect(onslaught()).toContain('1 fl oz');
-  });
-
-  test('two quick taps on the feet are saved in the order tapped, so the last one stays', async () => {
-    const waiting = [];
-    await openAtHome(NO_SIZE, (feet) => new Promise((resolve) => { waiting.push({ feet, finish: () => resolve({ feet }) }); }));
-    addProduct('Onslaught Fastcap');
-    goesDown('Perimeter spray');
-    tapFeet('400 ft');
-    tapFeet('240 ft');
-    await waitFor(() => expect(waiting.map((save) => save.feet)).toEqual([400]));
-    waiting[0].finish();
-    await waitFor(() => expect(waiting.map((save) => save.feet)).toEqual([400, 240]));
-    expect(screen.queryByText('Size saved for this home.')).toBeNull();
-    waiting[1].finish();
-    expect(await screen.findByText('Size saved for this home.')).toBeTruthy();
+    expect(onslaught()).toContain('How much?');
+    fireEvent.click(within(within(editor).getByRole('group', { name: 'Gallons sprayed' })).getByRole('button', { name: '1' }));
+    expect(onslaught()).toContain('1 gal · 0.5 fl oz');
   });
 
   test("a product's own How takes the worked-out amount back", async () => {

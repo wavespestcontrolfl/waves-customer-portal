@@ -7,9 +7,8 @@ import { isPaidByTap } from './tap-paid-visits';
 // 'prepaid'), so it is settled, never shown as due or collected.
 export const SETTLED_BILL = new Set(['paid', 'prepaid', 'processing']);
 
-// A bill the completion says still needs collecting on the spot: an unpaid
-// invoice whose pay link did not go out with the report (a blocked text, no
-// phone). Requires invoiceId (never invoiceToken — technicians do not receive
+// An unpaid invoice the completion left, for the payment screen to open on (owner 2026-12-30), its pay link texted or not.
+// `linkWent`: the customer has the link, so leaving the payment screen unpaid leaves nothing to do. Requires invoiceId (never invoiceToken — technicians do not receive
 // public bearer pay tokens, and MobilePaymentSheet collects cards via Tap to
 // Pay / Card on File using invoiceId alone).
 const INVOICE_TEXT_TYPES = new Set(['service_complete_with_invoice', 'service_report_v1_with_invoice']);
@@ -18,19 +17,11 @@ export function collectibleBill(result) {
   const linkWent = INVOICE_TEXT_TYPES.has(result?.completionSmsType) && result?.completionSmsStatus === 'sent';
   const owed = result?.invoiceId && amount > 0
     && result?.invoicePaymentActionRequired !== false && !SETTLED_BILL.has(result?.invoiceStatus);
-  return owed && !linkWent ? { invoiceId: result.invoiceId, invoiceToken: result.invoiceToken || null, amount } : null;
-}
-
-// The server's completion warnings (a flagged over-ceiling amount, a product
-// not allowed on this lawn, a stock shortfall): warned, never blocked (owner
-// 2026-11-26). The full form lists the same strings on its saved screen.
-export function completionAdvisoriesOf(response) {
-  const list = Array.isArray(response?.completionAdvisories) ? response.completionAdvisories : [];
-  return [...new Set(list.filter((text) => typeof text === 'string' && text.trim()))];
+  return owed ? { invoiceId: result.invoiceId, invoiceToken: result.invoiceToken || null, amount, linkWent } : null;
 }
 
 // Went out, was not asked for, or goes out by itself later: nothing for anyone to do.
-const REPORT_SETTLED = new Set(['sent', 'sending', 'not_requested', 'deferred', 'skipped_recap_sms_already_sent', 'suppressed_delivery_mode', 'waiting_linked_jobs']);
+const REPORT_SETTLED = new Set(['sent', 'sending', 'not_requested', 'deferred', 'skipped_recap_sms_already_sent', 'suppressed_delivery_mode', 'waiting_linked_jobs', 'waiting_stop_jobs']);
 function reportNotSent(result) {
   const status = result?.completionSmsStatus;
   if (status) return !REPORT_SETTLED.has(status);
@@ -40,12 +31,11 @@ function reportNotSent(result) {
 
 const followupToBook = (result) => Boolean(result?.followupSuggestion?.required && result.followupSuggestion.suggestedDate);
 
-// In the order the strip names them.
+// In the order the strip names them. Product warnings are never one: they are the office's (owner 2026-12-26, admin notification only).
 const NEEDS = [
   ['payment due', (result, at) => at.collects && collectibleBill(result)],
   ['report not sent', reportNotSent],
   ['follow-up to book', (result, at) => at.followupBooking && followupToBook(result)],
-  ['check products', (result) => completionAdvisoriesOf(result).length > 0],
   ['new lead', (result) => result?.fieldSpotFlag?.status === 'created' && getAdminUser()?.role === 'admin'],
   ['review code', (_result, at) => at.visitId && isPaidByTap(at.visitId)],
 ];

@@ -9,7 +9,8 @@ import { catalogSections, buildChecklist, summarize } from "@bid-kit-catalog";
 const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
 vi.mock("../../lib/adminFetch", () => ({ adminFetch }));
 
-import BidKitPage, { buildEntries } from "./BidKitPage";
+import BidsPage from "./BidsPage";
+import { buildEntries } from "./BidKitPage";
 
 const reply = (body, { ok = true, status = 200 } = {}) => Promise.resolve({ ok, status, json: async () => body });
 const TODAY = "2026-10-23";
@@ -44,7 +45,7 @@ function route(handlers) {
     return handler(options);
   });
 }
-const renderPage = (url = "/") => render(<MemoryRouter initialEntries={[url]}><BidKitPage /></MemoryRouter>);
+const renderPage = (url = "/") => render(<MemoryRouter initialEntries={[`/admin/bids?tab=kit${url.replace("/?", "&").replace("/", "")}`]}><BidsPage /></MemoryRouter>);
 const rowFor = (label) => screen.getByRole("heading", { level: 3, name: label }).closest("li");
 
 beforeEach(() => adminFetch.mockReset());
@@ -65,7 +66,7 @@ it("shows each item's status chip in catalog order, with the summary line and th
   expect(within(rowFor("Certified operator certificate and current renewal")).getByText("Expired")).toBeInTheDocument();
   expect(within(rowFor("Certificate of insurance")).getByText("Expiring soon")).toBeInTheDocument();
   expect(within(rowFor("Local business tax receipt")).getByText("Add expiry date")).toBeInTheDocument();
-  expect(within(rowFor("W-9")).getByText("Ready")).toBeInTheDocument();
+  expect(within(rowFor("W-9")).queryByText("Ready")).toBeNull(); // nothing left to do: no tag
   expect(within(rowFor("Customer reference")).getByText("Needs permission")).toBeInTheDocument();
   expect(within(rowFor("IPM plan")).getByText("Missing")).toBeInTheDocument();
   // An item with no row yet is listed as missing, with its reason.
@@ -73,28 +74,36 @@ it("shows each item's status chip in catalog order, with the summary line and th
 
   const headings = screen.getAllByRole("heading", { level: 2 }).map((node) => node.textContent);
   expect(headings.slice(0, 3).map((text) => text.replace(/\d+ of \d+ ready$/, ""))).toEqual(["Papers that sank bids", "Insurance", "Registration and tax"]);
-  expect(screen.getAllByText("New one for each bid")).toHaveLength(2); // the notarized statement and the insurance certificate
-  expect(screen.getByText("Notarized")).toBeInTheDocument();
+  expect(screen.getAllByText(/New for each bid/)).toHaveLength(2); // the notarized statement and the insurance certificate
+  expect(screen.getByText("Notarized · New for each bid")).toBeInTheDocument();
   expect(within(rowFor("FDACS business license copy")).getByText(/FDACS renewal letter/)).toBeInTheDocument();
   expect(within(rowFor("FDACS business license copy")).getByText(/checked Oct 1, 2026/)).toBeInTheDocument();
-  expect(screen.getAllByText(/\$1,000,000/).length).toBeGreaterThan(0);
 });
 
-it("the Sign off button works only for an item that is there, not expired and with an expiry date when it needs one", async () => {
+it("offers Sign off only where the server would take it, and makes the next step the one yellow button", async () => {
   route({ "GET /admin/bid-kit/": () => reply(payload()) });
   renderPage();
   await screen.findByText("FDACS business license copy");
-  const signOff = (label) => within(rowFor(label)).getByRole("button", { name: "Sign off" });
-  expect(signOff("FDACS business license copy")).toBeEnabled();
-  expect(signOff("Certificate of insurance")).toBeDisabled(); // signed off already, expiring soon
-  expect(signOff("Customer reference")).toBeEnabled();
-  expect(signOff("Certified operator certificate and current renewal")).toBeDisabled(); // expired
-  expect(signOff("Certified operator certificate and current renewal")).toHaveAttribute("title", "This item has expired. Replace it before you sign off.");
-  expect(signOff("Local business tax receipt")).toBeDisabled(); // no expiry date yet
-  expect(signOff("Local business tax receipt")).toHaveAttribute("title", "Add the expiry date first.");
-  expect(signOff("W-9")).toBeDisabled(); // already signed off
-  expect(signOff("IPM plan")).toBeDisabled(); // missing
-  expect(within(rowFor("Notarized statement: the certified operator in charge works full-time for us")).queryByRole("button", { name: "Sign off" })).toBeNull(); // no row yet
+  const actions = (label) => within(rowFor(label)).getAllByRole("button").map((button) => `${button.textContent}${button.classList.contains("ui-btn-primary") ? "*" : ""}`);
+  expect(actions("FDACS business license copy")).toEqual(["Sign off*", "Open", "Replace", "Edit"]);
+  expect(actions("Customer reference")).toEqual(["Edit*", "Sign off", "Upload"]); // needs a permission date first
+  expect(actions("Certified operator certificate and current renewal")).toEqual(["Replace*", "Open", "Edit"]); // expired
+  expect(actions("Certificate of insurance")).toEqual(["Replace*", "Open", "Edit"]); // signed off, expiring soon
+  expect(actions("Local business tax receipt")).toEqual(["Edit*", "Open", "Replace"]); // no expiry date yet
+  expect(actions("W-9")).toEqual(["Open", "Replace", "Edit"]); // signed off
+  expect(actions("IPM plan")).toEqual(["Upload*", "Edit"]); // missing
+  expect(actions("Legal name")).toEqual(["Sign off*", "Edit"]);
+  expect(actions("Notarized statement: the certified operator in charge works full-time for us")).toEqual(["Upload*", "Edit"]); // no row yet
+});
+
+it("shows the limits on an unsigned insurance paper before it is signed off", async () => {
+  route({ "GET /admin/bid-kit/": () => reply(payload(ITEMS.map((item) => (item.id === "i3" ? { ...item, attested_at: null, status: "unattested" } : item)))) });
+  renderPage();
+  await screen.findByText("Certificate of insurance");
+  const mine = within(rowFor("Certificate of insurance"));
+  expect(mine.getByRole("button", { name: "Sign off" })).toBeInTheDocument();
+  expect(mine.getByText(/\$1,000,000/)).toBeInTheDocument();
+  expect(mine.getByText("license.pdf")).toBeInTheDocument();
 });
 
 it("Sign off posts the version the owner looked at, then reads the kit again", async () => {
@@ -110,7 +119,7 @@ it("Sign off posts the version the owner looked at, then reads the kit again", a
   fireEvent.click(within(rowFor("FDACS business license copy")).getByRole("button", { name: "Sign off" }));
   await waitFor(() => expect(attest).toHaveBeenCalledTimes(1));
   expect(attest.mock.calls[0][0]).toMatchObject({ method: "POST", body: { expected_updated_at: "2026-10-02T12:00:00.000Z" } });
-  await waitFor(() => expect(within(rowFor("FDACS business license copy")).getByText("Ready")).toBeInTheDocument());
+  await waitFor(() => expect(within(rowFor("FDACS business license copy")).queryByRole("button", { name: "Sign off" })).toBeNull());
   expect(screen.getByTestId("bid-kit-summary")).toHaveTextContent(/3 of \d+ ready · 1 expiring soon/);
   expect(screen.getByText("Signed off")).toBeInTheDocument();
 });
@@ -140,7 +149,8 @@ it("a sign-off time is an instant shown in Eastern time with the zone named, whi
   renderPage();
   await screen.findByText("FDACS business license copy");
   const w9 = rowFor("W-9");
-  expect(within(w9).getByText("Signed off Oct 23, 2026 at 11:30 PM ET")).toBeInTheDocument();
+  fireEvent.click(within(w9).getByRole("button", { name: "Edit" }));
+  expect(within(w9).getByText(/^Signed off Oct 23, 2026 at 11:30 PM ET\./)).toBeInTheDocument();
   expect(within(w9).queryByText(/Oct 24/)).toBeNull();
   // A date column that arrives as a UTC-midnight instant stays the same calendar day: expires 2027-06-30, checked 2026-10-01.
   const license = rowFor("FDACS business license copy");
@@ -202,7 +212,7 @@ it("a 409 when adding a new item (it already exists) also closes the editor and 
   route({ "GET /admin/bid-kit/": () => reply(payload()), "POST /admin/bid-kit/": create });
   renderPage();
   await screen.findByText("FDACS business license copy");
-  fireEvent.click(within(rowFor("Notarized statement: the certified operator in charge works full-time for us")).getByRole("button", { name: "Details" }));
+  fireEvent.click(within(rowFor("Notarized statement: the certified operator in charge works full-time for us")).getByRole("button", { name: "Edit" }));
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
   expect(screen.queryAllByRole("button", { name: "Save" })).toHaveLength(0);
@@ -221,17 +231,17 @@ it("an editor never outlives the version it was opened on: a reload that moves t
   fireEvent.click(within(rowFor("FDACS business license copy")).getByRole("button", { name: "Edit" }));
   fireEvent.change(screen.getByLabelText("Source document"), { target: { value: "Typed but not saved" } });
   fireEvent.click(within(rowFor("FDACS business license copy")).getByRole("button", { name: "Sign off" }));
-  await waitFor(() => expect(within(rowFor("FDACS business license copy")).getByText("Ready")).toBeInTheDocument());
+  await waitFor(() => expect(within(rowFor("FDACS business license copy")).queryByRole("button", { name: "Sign off" })).toBeNull());
   expect(screen.getByLabelText("Source document")).toHaveValue("Newer letter"); // fresh row, not the typed text
 });
 
-it("Edit saves against the loaded version and warns that a change clears the sign-off", async () => {
+it("Edit saves against the loaded version", async () => {
   const patch = vi.fn(() => reply({ item: ITEMS[0] }));
   route({ "GET /admin/bid-kit/": () => reply(payload()), "PATCH /admin/bid-kit/i1": patch });
   renderPage();
   await screen.findByText("FDACS business license copy");
   fireEvent.click(within(rowFor("FDACS business license copy")).getByRole("button", { name: "Edit" }));
-  expect(screen.getByText(/clears the sign-off/)).toBeInTheDocument();
+  expect(screen.queryByText(/clears the sign-off/)).toBeNull(); // not signed off: nothing to clear
   fireEvent.change(screen.getByLabelText("Source document"), { target: { value: "FDACS renewal letter, Oct 2026" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
@@ -273,7 +283,7 @@ it("uploading a file on an item with no row creates the row first, then sends th
 
 const ARCHIVE_I1 = "DELETE /admin/bid-kit/i1?expected_updated_at=2026-10-02T12%3A00%3A00.000Z";
 
-it("Archive sends the version the page loaded, then reads the list again", async () => {
+it("Archive asks first, then sends the version the page loaded and reads the list again", async () => {
   let reads = 0;
   const archive = vi.fn(() => reply({ success: true }));
   route({ "GET /admin/bid-kit/": () => reply(payload(reads++ === 0 ? ITEMS : ITEMS.filter((item) => item.id !== "i1"))), [ARCHIVE_I1]: archive });
@@ -281,6 +291,11 @@ it("Archive sends the version the page loaded, then reads the list again", async
   await screen.findByText("FDACS business license copy");
   fireEvent.click(within(rowFor("FDACS business license copy")).getByRole("button", { name: "Edit" }));
   fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(archive).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Archive" }));
   await waitFor(() => expect(archive).toHaveBeenCalledTimes(1));
   expect(archive.mock.calls[0][0].method).toBe("DELETE");
   expect(await screen.findByText("Archived")).toBeInTheDocument();
@@ -297,6 +312,7 @@ it("a 409 on Archive (another admin changed the item) archives nothing, closes t
   await screen.findByText("FDACS business license copy");
   fireEvent.click(within(rowFor("FDACS business license copy")).getByRole("button", { name: "Edit" }));
   fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Archive" }));
   expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
   expect(archive).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("form", { name: "Edit FDACS business license copy" })).toBeNull();
@@ -381,7 +397,7 @@ it("a lost answer after a successful upload archives nothing: the reload shows t
   expect(await screen.findByText("Could not confirm the save. The list below shows what the server has now.")).toBeInTheDocument();
   expect(screen.queryByText(/Not saved/)).toBeNull();
   await waitFor(() => expect(within(rowFor("IPM plan")).getByText("ipm.pdf")).toBeInTheDocument());
-  expect(within(rowFor("IPM plan")).getByRole("button", { name: "Open file" })).toBeInTheDocument();
+  expect(within(rowFor("IPM plan")).getByRole("button", { name: "Open" })).toBeInTheDocument();
   expect(archive).not.toHaveBeenCalled();
 });
 
@@ -401,7 +417,7 @@ it("a failed upload on a row that already exists reads the list again and never 
 // A tab opened after an await is a pop-up the browser blocks, so the tab opens inside the click and the link goes in after.
 const fakeTab = () => ({ opener: "page", location: { href: "" }, close: vi.fn() });
 
-it("Open file opens the tab inside the click, then points it at the signed link", async () => {
+it("Open opens the tab inside the click, then points it at the signed link", async () => {
   const tab = fakeTab();
   const open = vi.spyOn(window, "open").mockReturnValue(tab);
   let release;
@@ -411,7 +427,7 @@ it("Open file opens the tab inside the click, then points it at the signed link"
   });
   renderPage();
   await screen.findByText("FDACS business license copy");
-  fireEvent.click(within(rowFor("FDACS business license copy")).getByRole("button", { name: "Open file" }));
+  fireEvent.click(within(rowFor("FDACS business license copy")).getByRole("button", { name: "Open" }));
   // The tab exists before the link has come back.
   expect(open).toHaveBeenCalledTimes(1);
   expect(open).toHaveBeenCalledWith("", "_blank");
@@ -424,26 +440,26 @@ it("Open file opens the tab inside the click, then points it at the signed link"
   open.mockRestore();
 });
 
-it("Open file closes the tab it opened and says why when the link cannot be fetched", async () => {
+it("Open closes the tab it opened and says why when the link cannot be fetched", async () => {
   const tab = fakeTab();
   const open = vi.spyOn(window, "open").mockReturnValue(tab);
   route({ "GET /admin/bid-kit/": () => reply(payload()), "GET /admin/bid-kit/i1/file": () => reply({ error: "Not found" }, { ok: false, status: 404 }) });
   renderPage();
   await screen.findByText("FDACS business license copy");
-  fireEvent.click(within(rowFor("FDACS business license copy")).getByRole("button", { name: "Open file" }));
+  fireEvent.click(within(rowFor("FDACS business license copy")).getByRole("button", { name: "Open" }));
   expect(await screen.findByText(/Could not open the file: Not found/)).toBeInTheDocument();
   expect(tab.close).toHaveBeenCalledTimes(1);
   expect(tab.location.href).toBe("");
   open.mockRestore();
 });
 
-it("Open file says so when the browser blocks the tab, and asks the server for nothing", async () => {
+it("Open says so when the browser blocks the tab, and asks the server for nothing", async () => {
   const open = vi.spyOn(window, "open").mockReturnValue(null);
   const link = vi.fn(() => reply({ url: "https://storage.example.test/signed" }));
   route({ "GET /admin/bid-kit/": () => reply(payload()), "GET /admin/bid-kit/i1/file": link });
   renderPage();
   await screen.findByText("FDACS business license copy");
-  fireEvent.click(within(rowFor("FDACS business license copy")).getByRole("button", { name: "Open file" }));
+  fireEvent.click(within(rowFor("FDACS business license copy")).getByRole("button", { name: "Open" }));
   expect(await screen.findByText(/blocked the new tab/)).toBeInTheDocument();
   expect(link).not.toHaveBeenCalled();
   open.mockRestore();
@@ -483,15 +499,49 @@ it("the facts sheet lists each value with a Copy button and copies it", async ()
   });
   renderPage();
   await screen.findByText("FDACS business license copy");
-  fireEvent.click(screen.getByRole("button", { name: "Facts sheet" }));
+  fireEvent.click(screen.getByRole("button", { name: "Facts" }));
   expect(await screen.findByText("Example Pest Services LLC")).toBeInTheDocument();
-  expect(screen.getByText("Not signed off")).toBeInTheDocument(); // only the unsigned fact carries it
-  expect(screen.getByText("Not filled in")).toBeInTheDocument();
+  const card = (title) => within(screen.getByRole("heading", { name: title }).parentElement);
+  expect(card("Not signed off").getByText("Example Pest Services LLC")).toBeInTheDocument();
+  expect(card("Company").getByText("941-555-0100")).toBeInTheDocument();
+  expect(card("Company").queryByText("Example Pest Services LLC")).toBeNull();
+  expect(screen.queryByText("SAM unique entity ID")).toBeNull(); // no value: nothing to copy
   expect(screen.getAllByRole("button", { name: /^Copy / })).toHaveLength(4); // two facts, the license number and its expiry date
   fireEvent.click(screen.getByRole("button", { name: "Copy Phone" }));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith("941-555-0100"));
   fireEvent.click(screen.getByRole("button", { name: "Copy FDACS business license copy expiry date" }));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith("2027-06-30"));
+});
+
+it("the Copied word's timer stops when the page goes away", async () => {
+  Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn(() => Promise.resolve()) }, configurable: true });
+  route({
+    "GET /admin/bid-kit/": () => reply(payload()),
+    "GET /admin/bid-kit/facts-sheet": () => reply({
+      today: TODAY,
+      facts: [{ key: "phone", label: "Phone", value: "941-555-0100", status: "ready", signedOff: true, checkedOn: "2026-10-01" }],
+      documents: [],
+    }),
+  });
+  // Under the development double mount, as the app runs: the button mounts, unmounts and mounts again before it is pressed.
+  render(<React.StrictMode><MemoryRouter initialEntries={["/admin/bids?tab=kit"]}><BidsPage /></MemoryRouter></React.StrictMode>);
+  await screen.findByText("FDACS business license copy");
+  fireEvent.click(screen.getByRole("button", { name: "Facts" }));
+  const set = vi.spyOn(globalThis, "setTimeout");
+  const clear = vi.spyOn(globalThis, "clearTimeout");
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: "Copy Phone" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Copy Phone" })).toHaveTextContent("Copied"));
+    const started = set.mock.calls.findIndex(([, wait]) => wait === 1500);
+    expect(started).toBeGreaterThanOrEqual(0);
+    const timer = set.mock.results[started].value;
+    expect(clear).not.toHaveBeenCalledWith(timer);
+    cleanup();
+    expect(clear).toHaveBeenCalledWith(timer);
+  } finally {
+    set.mockRestore();
+    clear.mockRestore();
+  }
 });
 
 it("opens at the item a bell linked to", async () => {
@@ -506,7 +556,7 @@ it("adding a custom item shows the fields for the type picked, and updates when 
   route({ "GET /admin/bid-kit/": () => reply(payload()), "POST /admin/bid-kit/": create });
   renderPage();
   await screen.findByText("FDACS business license copy");
-  fireEvent.click(screen.getByRole("button", { name: "Add another item" }));
+  fireEvent.click(screen.getByRole("button", { name: "+ Item" }));
   const has = (label) => screen.queryByLabelText(label) !== null;
 
   // Document (the default): number, source, checked, expiry, limits; no reference fields.
@@ -554,7 +604,7 @@ it("a custom reference is saved with its details and permission date, and no val
   route({ "GET /admin/bid-kit/": () => reply(payload()), "POST /admin/bid-kit/": create });
   renderPage();
   await screen.findByText("FDACS business license copy");
-  fireEvent.click(screen.getByRole("button", { name: "Add another item" }));
+  fireEvent.click(screen.getByRole("button", { name: "+ Item" }));
   fireEvent.change(screen.getByLabelText("Type"), { target: { value: "reference" } });
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Sample HOA" } });
   fireEvent.change(screen.getByLabelText("Entity"), { target: { value: "Sample HOA" } });
@@ -616,14 +666,14 @@ it("a custom document shows a saved expiry date and never the missing-expiry war
   route({ "GET /admin/bid-kit/": () => reply(payload([custom({})])) });
   renderPage();
   await screen.findByText("Vendor letter");
-  expect(within(rowFor("Vendor letter")).queryByText(/No expiry date saved/)).toBeNull();
+  expect(within(rowFor("Vendor letter")).queryByText("Add expiry date")).toBeNull();
   cleanup();
 
   route({ "GET /admin/bid-kit/": () => reply(payload([custom({ expires_on: "2027-03-15" })])) });
   renderPage();
   await screen.findByText("Vendor letter");
   expect(within(rowFor("Vendor letter")).getByText("Mar 15, 2027")).toBeInTheDocument();
-  expect(within(rowFor("Vendor letter")).queryByText(/No expiry date saved/)).toBeNull();
+  expect(within(rowFor("Vendor letter")).queryByText("Add expiry date")).toBeNull();
   cleanup();
 
   // A catalog paper that carries an expiry still warns when none is saved.
@@ -631,7 +681,7 @@ it("a custom document shows a saved expiry date and never the missing-expiry war
   route({ "GET /admin/bid-kit/": () => reply(payload([license])) });
   renderPage();
   await screen.findByText("FDACS business license copy");
-  expect(within(rowFor("FDACS business license copy")).getByText(/No expiry date saved/)).toBeInTheDocument();
+  expect(within(rowFor("FDACS business license copy")).getByText("Add expiry date")).toBeInTheDocument();
 });
 
 it("a save with no answer from the server says it could not confirm and reads the list again; only a refusal says Not saved", async () => {
@@ -674,7 +724,7 @@ it("a save with no answer from the server says it could not confirm and reads th
   await waitFor(() => expect(reads).toBe(5));
 });
 
-it("with no references yet, Add a reference opens the form and saving it creates the row", async () => {
+it("with no references yet, + Reference opens the form and saving it creates the row", async () => {
   const withoutReferences = ITEMS.filter((entry) => entry.kind !== "reference");
   const created = row({ id: "ref1", kind: "reference", item_key: "reference", label: "Customer reference", file: null, status: "needs_permission", details: { entity: "Sample District" }, expires_on: null, source_document: null, checked_on: null });
   let saved = false;
@@ -683,7 +733,7 @@ it("with no references yet, Add a reference opens the form and saving it creates
   renderPage();
   await screen.findByText("FDACS business license copy");
   expect(screen.queryByLabelText("Entity")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Add a reference" }));
+  fireEvent.click(screen.getByRole("button", { name: "+ Reference" }));
   const entity = await screen.findByLabelText("Entity");
   fireEvent.change(entity, { target: { value: "Sample District" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -723,8 +773,8 @@ it("the facts sheet reads its data again when the Eastern day turns", async () =
   try {
     renderPage();
     await screen.findByText("FDACS business license copy");
-    fireEvent.click(screen.getByRole("button", { name: /facts sheet/i }));
-    await screen.findByText("Company facts");
+    fireEvent.click(screen.getByRole("button", { name: "Facts" }));
+    await waitFor(() => expect(sheets).toBe(1));
     expect(sheets).toBe(1);
     await vi.advanceTimersByTimeAsync(61 * 1000);
     expect(sheets).toBe(1);
@@ -774,11 +824,12 @@ it("prompts before switching to Facts sheet or another item editor when an edito
   fireEvent.click(within(screen.getByRole("dialog", { name: "Confirmation" })).getByRole("button", { name: "Cancel" }));
   expect(screen.getByLabelText("Source document")).toHaveValue("Unsaved draft source");
 
-  fireEvent.click(screen.getByRole("button", { name: /facts sheet/i }));
+  fireEvent.click(screen.getByRole("button", { name: "Facts" }));
   fireEvent.click(within(screen.getByRole("dialog", { name: "Confirmation" })).getByRole("button", { name: "Cancel" }));
   expect(screen.getByLabelText("Source document")).toHaveValue("Unsaved draft source");
 
-  fireEvent.click(screen.getByRole("button", { name: /facts sheet/i }));
+  fireEvent.click(screen.getByRole("button", { name: "Facts" }));
   fireEvent.click(within(screen.getByRole("dialog", { name: "Confirmation" })).getByRole("button", { name: "Discard changes" }));
-  expect(await screen.findByText("Company facts")).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Facts" })).toHaveAttribute("aria-current", "page"));
+  expect(screen.queryByLabelText("Source document")).toBeNull();
 });

@@ -105,9 +105,8 @@ const PROMPT_VERSION = 'house_voice_v11';
 // "say you'll confirm and follow up" with answer-from-the-facts + real
 // offers (OPEN TIMES for booking/rescheduling from AvailabilityEngine, exact
 // amounts + send_payment_link, send_portal_link/send_estimate_link where
-// they fit), narrows the HELD-FOR-A-PERSON hand-off list by whichever
-// per-category gate (GATE_SMS_AGENT_COMPLAINTS / _BILLING_DISPUTES /
-// _CHEMICAL_MEDICAL / _LEGAL, each its own dark default-off gate) is on, and
+// they fit), always holds complaints, billing disputes, chemical/medical concerns and legal
+// threats for a person (their per-category gates were removed 2026-12-04), and
 // answers cancellations instead of escalating them (skip/reschedule from
 // OPEN TIMES only — never an invented discount/credit/refund — plus an
 // escalate/"cancel_request" action so a person still processes the actual
@@ -124,9 +123,8 @@ const PROMPT_VERSION = 'house_voice_v11';
 // v12 update (2026-09-29, owner ruling): a pest report ("still seeing bugs",
 // "they're back") is NOT a complaint for hand-off purposes — the PEST
 // REPORTS rule (realAnswersHandoffBullets) now answers it unconditionally,
-// offering the free re-service off the SAME FREE RE-SERVICE fact the
-// COMPLAINTS rule uses. That fact (reserviceFactLine / fetchReserviceFactState)
-// is no longer gated on GATE_SMS_AGENT_COMPLAINTS — it renders on EVERY
+// offering the free re-service off the FREE RE-SERVICE fact. That fact (reserviceFactLine / fetchReserviceFactState)
+// no longer depends on a complaints gate — it renders on EVERY
 // gate-on facts block now, same as FOLLOW-UP SLA RIGHT NOW. This is an
 // UNCONDITIONAL change to the bare v12 prompt (no gate protects it), so the
 // identity carries a numeric token ("2") to keep pre-PR bare-v12 judge/graduation/
@@ -364,20 +362,15 @@ function settleDraftKind(parsed, { inboundMessage = '', factsBlock = '', allowAc
 
 /**
  * The prompt version a draft generated RIGHT NOW would stamp — PROMPT_VERSION
- * with the gate off; with it on, REAL_ANSWERS_PROMPT_VERSION, PLUS a suffix
- * naming every per-category gate (GATE_SMS_AGENT_COMPLAINTS/
- * _BILLING_DISPUTES/_CHEMICAL_MEDICAL/_LEGAL) that is ALSO on — e.g.
- * 'house_voice_v12_real_answers+bc' for billing disputes + complaints
+ * with the gate off; with it on, the real-answers identity, PLUS any voice
+ * input tags (voiceInputTags). Until 2026-12-04 the suffix also named each
+ * per-category gate that was on; those gates are gone, but stored rows still
+ * carry e.g. 'house_voice_v12_real_answers+bc' for billing disputes + complaints
  * (single-char tags, sorted, so the flip order never changes the identity —
  * see the varchar(40) column-length note by REAL_ANSWERS_HANDOFF_CATEGORIES
- * below for why they're single characters). Pre-push audit P1 (round 2):
- * flipping a category gate changes the RENDERED prompt (realAnswersHandoffBullets
- * moves that category off the HELD-FOR-A-PERSON list and swaps in its own
- * instruction) without this suffix, every category-gate combination would
- * share the bare v12 identity — pooling graduation evidence across genuinely
- * different behaviors, and letting a sealed-eval run completed BEFORE a
- * category flip keep satisfying GRAD_REQUIRE_SEALED_EXAM for behavior it
- * never examined. This module's own generateGroundedDraft calls this same
+ * below for why they're single characters). Without a tag, two different
+ * behaviors would share one identity, pooling graduation evidence and letting
+ * an old sealed-eval run keep satisfying GRAD_REQUIRE_SEALED_EXAM. This module's own generateGroundedDraft calls this same
  * function to stamp each draft (never re-derives the ternary itself), so
  * draft rows, graduation cohorts, and exam checks all share one identity.
  * Exported so OTHER "what counts as current" readers — sms-graduation's
@@ -617,8 +610,7 @@ function realAnswersHandoffBullets() {
 }
 
 // Compact, real, bookable OPEN TIMES for the facts block — read-only
-// (AvailabilityEngine.getAvailableSlots, the SAME call the check_availability
-// tool makes; see server/services/ai-assistant/tools-expanded.js). Gated on
+// (AvailabilityEngine.getAvailableSlots). Gated on
 // GATE_SMS_REAL_ANSWERS + a scheduling-related inbound + a known city; fully
 // fail-safe otherwise: no city, no scheduling intent, an error, or a timeout
 // all resolve to null (section omitted) — this must NEVER block drafting.
@@ -1835,17 +1827,13 @@ function pronounOnlyReportLane(text, context, coveredLanes) {
 // (the facts then don't list it), and an independently established hand-off keeps it (a
 // complaint that also mentions pests is held for a human, never offered a link).
 // Codex round-20 P2: the owed offer is suppressed ONLY for a true hand-off the customer's OWN WORDS establish —
-// never the model's own escalate action, and never the classified intent (a COMPLAINT intent is exactly
-// where the COMPLAINTS rule offers the re-service, and "the ants came back" classifies as a customer
-// issue). Cancellation, refund, dispute/chargeback/wrong charge, legal, damage, chemical/medical
-// exposure. Plain frustration (upset, frustrated, angry, disappointed) does NOT suppress it.
+// never the model's own escalate action, and never the classified intent ("the ants came
+// back" classifies as a customer issue).
 // Codex round-23 P2: ONE list drives both the prompt's PEST REPORTS complaint tie-break wording (its labels,
 // rendered by pestComplaintTieBreakLabels below — byte-identical to the old prose, so the pinned system-prompt
 // hash does not move) and the owed-offer exception (its patterns). The tie-break says a pest report that is
-// ALSO one of these is a complaint. With GATE_SMS_AGENT_COMPLAINTS ON the COMPLAINTS rule answers complaints
-// (offering the re-service when eligible), so only the true hand-offs — cancel / refund / dispute / damage,
-// plus legal and chemical/medical exposure, which the prompt's held categories cover — suppress the offer and
-// plain anger stays owed. With it OFF the prompt HOLDS complaints for a person, so anger suppresses it too.
+// ALSO one of these is a complaint. The prompt always HOLDS complaints for a person (owner 2026-12-04), so anger
+// suppresses the owed offer too, along with cancel / refund / dispute / damage, legal and chemical/medical exposure.
 const BILLING_DISPUTE_SOURCE = "disput\\w*|chargeback|(?:didn['’]?t|did\\s+not|never)\\s+(?:authoriz(?:e|ed)|approv(?:e|ed))\\s+(?:(?:you|waves)\\s+to\\s+(?:charge|bill)|(?:(?:this|that|the|a|any|my|our)\\s+)?(?:(?:duplicate|double|extra|second|other|new)\\s+)?(?:charges?|billings?|payments?|debits?|transactions?))|(?:don['’]?t|do\\s+not)\\s+recognize\\s+(?:(?:this|that|the|a|my|our)\\s+)?(?:charges?|billings?|payments?|debits?|transactions?)|(?:charges?|billings?|payments?|debits?|transactions?)\\s+(?:(?:was|were|is|are)\\s+not|(?:wasn['’]t|weren['’]t|isn['’]t|aren['’]t))\\s+(?:authorized|approved|mine)|(?<!\\b(?:be|get|getting)\\s+)(?:charged|billed)\\s+(?:(?:me|us|my\\s+(?:(?:debit|credit)\\s+)?card|my\\s+account|the\\s+card|it)\\s+)?(?:\\$\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?\\s+)?(?:wrong\\w*|twice|2\\s+times|two\\s+times|again|incorrect\\w*|too\\s+much)|(?:charged|billed|charge|charging|bill|billing)\\s+(?:(?:me|us|my\\s+(?:(?:debit|credit)\\s+)?card|my\\s+account|the\\s+card|it)\\s+)?(?:\\$\\s*\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?\\s+)?(?:wrong\\w*|twice|2\\s+times|two\\s+times|incorrect\\w*|too\\s+much)|(?:duplicate|double|unauthorized|unrecognized|wrong|incorrect)\\s+(?:charges?|billings?|payments?|debits?|transactions?)|(?:two|2)\\s+(?:charges?|billings?|debits?|transactions?)|(?:double|over|wrongly|incorrectly)[- ]?(?:charg|bill)\\w*|(?:did\\s+not|didn['’]t|does\\s+not|doesn['’]t|will\\s+not|won['’]t|would\\s+not|wouldn['’]t|is\\s+not|isn['’]t|was\\s+not|wasn['’]t|has\\s+not|hasn['’]t)\\s+(?:my|our|the)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:go\\s+through|going\\s+through|gone\\s+through|process(?:ed|ing)?|work(?:ed|ing)?)|(?:was|were|is|are|did|has|have)\\s+(?:my|our|the)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:(?:just|get|getting|be|been|being)\\s+){0,2}(?:fail(?:ed|ing)?|declin(?:ed|ing)|reject(?:ed|ing)|bounc(?:ed|ing))|(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)(?:\\s+on\\s+file)?\\s+(?:(?:(?:was|were|got|getting|is|are|has(?:\\s+been)?|have(?:\\s+been)?|had(?:\\s+been)?|being|keeps?|kept|just|still)\\s+){0,2}(?:fail(?:ed|ing)?|declin(?:ed|ing)|reject(?:ed|ing)|bounc(?:ed|ing)|error|issue|problem|dropped|stopped)|(?:did\\s+not|didn['’]t|does\\s+not|doesn['’]t|will\\s+not|won['’]t|would\\s+not|wouldn['’]t|not)\\s+(?:go\\s+through|process|work)|(?:has\\s+not|hasn['’]t|have\\s+not|haven['’]t)\\s+(?:gone\\s+through|processed|worked)|(?:is\\s+not|isn['’]t|was\\s+not|wasn['’]t|not)\\s+(?:going\\s+through|processing|working))|(?:failed|declined|rejected|bounced)\\s+(?:(?:debit|credit|bank)\\s+)?(?:payment|charge|card|auto[- ]?pay)";
 const BILLING_DISPUTE_RE = new RegExp(`\\b(?:${BILLING_DISPUTE_SOURCE})\\b`, 'i');
 // Epistemic uncertainty ("I don't know why my card was declined"), incredulity ("I can't believe you charged me twice"),
@@ -5693,6 +5681,26 @@ function scheduleChangesSection(visitLoops) {
   return lines.length ? `${SCHEDULE_CHANGES_HEADER}\n${lines.join('\n')}\n` : '';
 }
 
+// The PROPERTY & PREFERENCES lines, shared with the email reply facts.
+function propertyPreferenceLines(prop) {
+  const propLine = (label, value) => {
+    const v = sanitizeSingleLine(value, 200);
+    return v && !EXEMPLAR_INJECTION_RE.test(v) && !hasBannedCustomerCopy(v) ? `- ${label}: ${v}` : null;
+  };
+  return prop ? [
+    propLine('Pets', prop.pets),
+    propLine('Pets secured plan', prop.petsSecuredPlan),
+    prop.irrigation ? propLine('Irrigation', `yes${prop.irrigationNotes ? ` — ${prop.irrigationNotes}` : ''}`) : null,
+    propLine('HOA', prop.hoaName ? `${prop.hoaName}${prop.hoaRestrictions ? ` — ${prop.hoaRestrictions}` : ''}` : null),
+    propLine('Access notes', prop.accessNotes),
+    propLine('Parking', prop.parkingNotes),
+    propLine('Special instructions', prop.specialInstructions),
+    (prop.gateCodeOnFile || prop.garageCodeOnFile || prop.lockboxOnFile)
+      ? `- Access codes on file: ${[prop.gateCodeOnFile && 'gate', prop.garageCodeOnFile && 'garage', prop.lockboxOnFile && 'lockbox'].filter(Boolean).join(', ')} (values are internal — never text them)`
+      : null,
+  ].filter(Boolean) : [];
+}
+
 /**
  * The fact block the drafter may draw from — and the EXACT same block the
  * verifier checks the draft against, so the two agree on what counts as
@@ -5729,8 +5737,7 @@ function buildFactsBlock(context, extras = {}) {
     : '';
   // Free re-service eligibility (Codex r6 P1; decoupled from the complaints
   // gate 2026-09-29 — see fetchReserviceFactState's comment) — renders whenever
-  // real-answers is on, for both the COMPLAINTS rule (when that gate is on)
-  // and the unconditional PEST REPORTS rule below; a caller that passes no
+  // real-answers is on, for the PEST REPORTS rule below; a caller that passes no
   // lanes renders "not eligible" (fail closed). Resolved upstream
   // (fetchReserviceFactState).
   const reserviceSection = gateEnvValue('GATE_SMS_REAL_ANSWERS')
@@ -5894,23 +5901,7 @@ function buildFactsBlock(context, extras = {}) {
   // admin/customer-authored text → single-line sanitized, injection-screened.
   // Access codes are PRESENCE ONLY by aggregator contract (values never enter
   // a prompt).
-  const prop = context.propertyProfile;
-  const propLine = (label, value) => {
-    const v = sanitizeSingleLine(value, 200);
-    return v && !EXEMPLAR_INJECTION_RE.test(v) && !hasBannedCopy(v) ? `- ${label}: ${v}` : null;
-  };
-  const propLines = prop ? [
-    propLine('Pets', prop.pets),
-    propLine('Pets secured plan', prop.petsSecuredPlan),
-    prop.irrigation ? propLine('Irrigation', `yes${prop.irrigationNotes ? ` — ${prop.irrigationNotes}` : ''}`) : null,
-    propLine('HOA', prop.hoaName ? `${prop.hoaName}${prop.hoaRestrictions ? ` — ${prop.hoaRestrictions}` : ''}` : null),
-    propLine('Access notes', prop.accessNotes),
-    propLine('Parking', prop.parkingNotes),
-    propLine('Special instructions', prop.specialInstructions),
-    (prop.gateCodeOnFile || prop.garageCodeOnFile || prop.lockboxOnFile)
-      ? `- Access codes on file: ${[prop.gateCodeOnFile && 'gate', prop.garageCodeOnFile && 'garage', prop.lockboxOnFile && 'lockbox'].filter(Boolean).join(', ')} (values are internal — never text them)`
-      : null,
-  ].filter(Boolean) : [];
+  const propLines = propertyPreferenceLines(context.propertyProfile);
 
   // v10: fuller service history (up to 3 visits, longer notes + areas) —
   // "what did you do last time" is a routine text and 150 chars of one
@@ -6527,8 +6518,8 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
   // you coming" scheduling messages — it does NOT fire for "cancel my
   // service" or a complaint ("I still have ants"). But the real-answers
   // rules ALSO need real OPEN TIMES for exactly those two categories
-  // (cancellation skip/reschedule offers, unconditionally; a complaint's
-  // free re-service offer, when GATE_SMS_AGENT_COMPLAINTS is on) — without
+  // (cancellation skip/reschedule offers; the free re-service offer on a
+  // pest report) — without
   // this, the model would be told to offer specific times it was never
   // given and would either invent one (a FACT DISCIPLINE violation) or defer
   // instead of answering. Reuses the SAME cancel/complaint detection this
@@ -7173,10 +7164,9 @@ async function draftShadowReply({
     // Only an ANSWER may leave the silent shadow lane (owner 2026-11-25). An ACK is the fixed acknowledgement and an ABSTAIN has no text:
     // routing sees an empty reply for both (deliverableReply), which is never eligible, so they stay shadow rows for the judge whatever the
     // suggest and auto-send gates say, and no card and no send can come from them.
-    const deliveryMode = await suggestMode.resolveDeliveryMode({
+    const routedMode = await suggestMode.resolveDeliveryMode({
       reply: parsed.deliverableReply,
-      customerId: customer?.id || null,
-      smsLogId: smsLogId || null,
+      customerId: customer?.id || null, smsLogId: smsLogId || null,
       intent: intentName,
       schedulingIntent,
       // GATE_SMS_SCHEDULING_SUGGEST: a scheduling draft whose times came from a
@@ -7187,6 +7177,8 @@ async function draftShadowReply({
       // demoted-gratitude case of the same rule).
       requireReview,
     });
+    // A text only a person should answer gets no card and no send from this lane either.
+    const deliveryMode = await require('./estimate-conversion-agent').deliveryModeUnlessHeld(routedMode, { customer, smsLogId, body: inboundMessage });
 
     // Deterministic comms-lint verdict for this draft, computed once and
     // used twice: recorded as flags on every row, and consulted before the
@@ -7403,9 +7395,8 @@ async function draftShadowReply({
         });
         if (result?.sent) {
           deliveredAs = 'auto_sent';
-        } else if (!result?.ambiguous
-            && result?.reason !== 'guarded_or_claimed'
-            && result?.reason !== 'ineligible_base') {
+        // held_for_person: a person writes this one, so no card either.
+        } else if (!result?.ambiguous && !['guarded_or_claimed', 'ineligible_base', 'held_for_person'].includes(result?.reason)) {
           // Fail closed to a HUMAN: a verified draft that couldn't auto-send —
           // needs a follow-up action, the intent is no longer eligible, the
           // readiness signal was unavailable, or the send was blocked/failed —
@@ -7535,7 +7526,7 @@ async function draftShadowReply({
     // (placeholder, unconverged) can't leave a stale card one click from
     // sending. Idempotent; fail-soft inside.
     if (row?.id && deliveredAs === SHADOW_STATUS && smsLogId
-        && (deliveryMode === 'suggest' || deliveryMode === suggestMode.AUTO_SEND_MODE)) {
+        && (routedMode === 'suggest' || routedMode === suggestMode.AUTO_SEND_MODE)) { // held for a person counts too
       await suggestMode.supersedeStaleSuggestions({ customerId: customer?.id || null, smsLogId });
     }
 
@@ -7563,6 +7554,7 @@ module.exports = {
   buildUserPromptFromFacts,
   buildFactsBlock,
   reportDeliverySentences,
+  propertyPreferenceLines,
   renderVisitLoopsSection,
   scheduleChangesSection,
   SCHEDULE_CHANGES_HEADER,
@@ -7651,6 +7643,7 @@ module.exports = {
   liveReserviceLaneState,
   reserviceFactLine,
   validateReserviceOffer,
+  reserviceOfferSuppressed,
   isReserviceOfferPromise,
   namedReserviceLanesInText,
   reservicePromiseStillEligible,

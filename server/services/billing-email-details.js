@@ -25,6 +25,7 @@ const { formatDateOnly } = require('../utils/date-only');
 const { parseRawAddress } = require('../utils/address-normalizer');
 const featureGates = require('../config/feature-gates');
 const { CARD_BRANDS } = require('./card-brands');
+const { invoiceServiceName } = require('./service-phrase');
 
 // The one reader every sender in the lane goes through. Read at CALL time; a
 // gates module without the reader (a partial test mock) reads as off, which is
@@ -341,7 +342,7 @@ const MONTH_TITLE_SUFFIX = /\s+[—–-]\s+(January|February|March|April|May|Jun
 // was closed out, so fall back to the visit and the completion record it hangs
 // off, the combined-visit packet's services, and last the invoice title.
 async function invoiceServiceDetails(invoice) {
-  const fromInvoice = clean(invoice?.service_type);
+  const fromInvoice = clean(invoiceServiceName(invoice));
   const invoiceDate = invoice?.service_date ? formatDateOnly(invoice.service_date) : '';
   const isPacket = !!invoice?.visit_completion_packet_id;
   // A packet invoice is always checked as a set, even when its own columns are

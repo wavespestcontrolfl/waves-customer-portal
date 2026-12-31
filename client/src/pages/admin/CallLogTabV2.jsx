@@ -22,12 +22,13 @@
 //   silent truncation that hides recent calls.
 // - Disposition gap: missed calls that lack an operator-set
 //   disposition should surface in a clear "needs review" state.
+import MoreMatches from "../../components/admin/MoreMatches";
+import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
 import { callFailureMessage } from "../../components/admin/CallBridgeLink";
 import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import {
   describeMatchedRecipient,
-  fetchRecipientMatches,
   isPhoneLikeRecipient,
   normalizeDirectPhoneInput,
   recipientSearchQuery,
@@ -105,8 +106,9 @@ function useScrollToLinkedCall(active, focusCallId) {
 }
 import { CallLogFilterBars, PhoneSectionDisclosure } from "./calls/CallLogPhoneControls";
 import CallRow, { CallContact, CallWords } from "./calls/CallRow";
+import KeptRoom from "../../components/KeptRoom";
 import CallSections from "./calls/CallSections";
-import { splitCalls, useWaitingCalls } from "./calls/useWaitingCalls";
+import { splitCalls, useShownCalls, useWaitingCalls } from "./calls/useWaitingCalls";
 import VoicemailQueue, { useCallDone } from "./calls/VoicemailQueue";
 import { DisclosureRow } from "./accounting/LedgerRows";
 import CallTranscriptSync, {
@@ -123,6 +125,7 @@ import { describeProcessResult } from "../../lib/callProcessResult";
 import { formatPhone } from "../../lib/formatPhone";
 import { formatETDateTime } from "../../lib/timezone";
 import { callStatus, isDeadAirVm, isReallyMissed, isVoicemailCall } from "./callClassification";
+import { requestReason } from "../../lib/requestReason";
 
 // A 409 from the process route is the documented blocked-claim conflict and
 // carries a classifiable body. Any other non-2xx — an expired session, a
@@ -139,8 +142,10 @@ const CALL_PAGE = 200;
 const recordingLength = (s) => (s ? ` ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "");
 const CALL_GONE = "The linked call is not in the call log.";
 
-function callListQuery(search, limit = CALL_PAGE) {
-  return search ? `?search=${encodeURIComponent(search)}&limit=1000` : `?days=365&limit=${limit}`;
+// A search reads five times as many at once; Load adds as many again.
+const callsRead = (search, limit) => (search ? limit * 5 : limit);
+function callListQuery(search, limit) {
+  return `?${search ? `search=${encodeURIComponent(search)}` : "days=365"}&limit=${callsRead(search, limit)}`;
 }
 
 function CallSortHeading({ field, label, sort, onChange }) {
@@ -174,8 +179,8 @@ function CallSource({ call, technician }) {
   );
 }
 
-// A caller nobody knows can become a lead, from an admin login.
-const canCreateLead = (call, technician) => !technician && !call.first_name && !call.customer_id && Boolean(getCallBackTarget(call));
+// A caller nobody knows can become a lead, from an admin login. A referral partner is known, and is not the client.
+const canCreateLead = (call, technician) => !technician && !call.first_name && !call.customer_id && !call.partner_name && Boolean(getCallBackTarget(call));
 
 // 'blocked' is amber, not alert red: nothing broke, but nothing ran either —
 // the operator has to hit Reprocess. alert-fg stays reserved for a genuine
@@ -260,16 +265,16 @@ async function adminFetch(path, options = {}) {
   });
 
   if (!response.ok) {
-    let message = `HTTP ${response.status}`;
+    let message = "";
     let payload = null;
     try {
       payload = await response.json();
-      message = payload?.error || payload?.message || message;
+      message = payload?.error || payload?.message;
     } catch {}
     // Carry the parsed body: a 409 from the process route is a blocked
     // claim, which is a classifiable OUTCOME rather than a bare failure —
     // describeProcessResult turns it into the actionable line.
-    const error = new Error(message);
+    const error = new Error(requestReason(message, response.status, options.method));
     error.status = response.status;
     error.body = payload;
     throw error;
@@ -383,6 +388,7 @@ function getCallDisplayName(call) {
     : "";
 
   if (linkedName) return linkedName;
+  if (call.partner_name) return call.partner_name; // the name on file, not the one heard on the call
   if (extractedName) return extractedName;
   return formatPhone(call.direction === "outbound"
     ? call.to_phone || call.from_phone || "Unknown"
@@ -460,11 +466,6 @@ function displayTranscript(call) {
 
 function routeActionLabel(value) {
   return String(value || "pending review").replace(/_/g, " ");
-}
-
-function routeFeedbackLabel(feedback) {
-  if (!feedback?.verdict) return "Not reviewed";
-  return feedback.verdict === "accept" ? "Accepted" : "Marked wrong";
 }
 
 // Notes and reminders staff spoke on a live call (server/services/live-call-spoken-notes.js, dark behind
@@ -628,10 +629,12 @@ function callPreview(call, promise) {
   const step = nextStepFor(call);
   const todo = step?.nextStep || promise || step?.promises[0];
   if (todo) return { text: todo, strong: true };
+  if (isDeadAirVm(call)) return { text: "" };
   if (isVoicemailCall(call) && call.transcription) return { text: displayTranscript(call) };
   const summary = callSummaryFor(call);
   if (summary) return { text: summary.text };
   if (FAILED_PASS.has(call.processing_status) && call.transcription) return { text: "Processing failed" };
+  if (awaitingSummary(call)) return { text: "Summary on the way" };
   return { text: call.recording_available && !call.transcription ? "No transcript yet" : "" };
 }
 
@@ -674,32 +677,17 @@ function RowResult({ severity, className, children }) {
   return <div className={cn("text-14", PROCESS_RESULT_CLASS[severity], className)}>{children}</div>;
 }
 
-function CallRouteReview({ call, result, saving, onFeedback }) {
-  const decision = call.routeDecision;
+function CallRoute({ decision }) {
   const reasons = Array.isArray(decision.blockedReasons) ? decision.blockedReasons.slice(0, 3).map(routeActionLabel) : [];
   return (
     <div>
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="min-w-0">
-          <div className="text-14 text-ink-primary font-medium capitalize">AI route: {routeActionLabel(decision.finalAction)}</div>
-          <div className="text-14 text-ink-tertiary">
-            {routeFeedbackLabel(call.routeFeedback)}{reasons.length > 0 ? ` · ${reasons.join(", ")}` : ""}
-          </div>
-        </div>
-        <div className="grid w-full grid-cols-2 gap-2 md:w-auto">
-          <Button variant="primary" onClick={() => onFeedback(call, "accept")} disabled={saving}
-            title="Save this routing decision as correct training feedback">Right</Button>
-          <Button variant="primary" onClick={() => onFeedback(call, "deny")} disabled={saving}
-            title="Save this routing decision as incorrect training feedback">Wrong</Button>
-        </div>
-      </div>
-      {result?.callId === call.id && <RowResult severity={result.ok ? "ok" : "failed"} className="mt-2">{result.text}</RowResult>}
+      <div className="text-14 text-ink-primary font-medium capitalize">AI route: {routeActionLabel(decision.finalAction)}</div>
+      {reasons.length > 0 && <div className="text-14 text-ink-tertiary">{reasons.join(", ")}</div>}
     </div>
   );
 }
 
-function callDialogIdentity(call, action) {
-  if (action === "feedback") return JSON.stringify([call.id, call.routeDecision?.id, call.routeDecision?.revision]);
+function callDialogIdentity(call) {
   const to = getCallBackTarget(call);
   return JSON.stringify([call.id, call.customer_id, to, getCallBackFromNumber(call), getCallbackCustomerId(call, to), getCallDisplayName(call)]);
 }
@@ -709,24 +697,20 @@ function callDialogIdentity(call, action) {
 function useCallDialogs(active, view, { shownCalls, historyRows, voicemailCalls, calls }) {
   const shown = active === false ? null : view === "voicemail" ? "voicemail" : "calls";
   // Sorted history and recent voicemails refresh independently, even for the same call.
-  const agreesWith = (other) => (call, action) => other.every((row) =>
-    row.id !== call.id || callDialogIdentity(row, action) === callDialogIdentity(call, action));
+  const agreesWith = (other) => (call) => other.every((row) =>
+    row.id !== call.id || callDialogIdentity(row) === callDialogIdentity(call));
   const { ask, dialog } = useRowDialogs(shown === "calls" ? shownCalls : [], callDialogIdentity, agreesWith(calls));
   const voicemail = useRowDialogs(shown === "voicemail" ? voicemailCalls : [], callDialogIdentity, agreesWith(historyRows));
   const confirmCall = (call, to, fromVoicemail) => (fromVoicemail ? voicemail.ask : ask)(call,
-    `Call ${getCallDisplayName(call)} at ${formatPhone(to)}?\n\nWaves will call your phone first — press 1 to connect.`,
+    `Call ${getCallDisplayName(call)} at ${formatPhone(to)}?\n\nWaves will call your phone first. Press 1 to connect.`,
     { confirmLabel: "Call" },
   );
-  const askFeedback = (call) => (shown === "voicemail" ? voicemail.ask : ask)(call,
-    "What was wrong with the call routing decision?",
-    { input: "Feedback", value: "routing", optional: true, confirmLabel: "Save feedback" }, "feedback",
-  );
-  return { confirmCall, askFeedback, dialog: <>{dialog}{voicemail.dialog}</> };
+  return { confirmCall, dialog: <>{dialog}{voicemail.dialog}</> };
 }
 
 // view "voicemail" is the Voicemail filter (its own list); anything else is the call list. `onView` changes it.
 // technician = a technician who may use office messages: the same calls, without the pipeline numbers. The server
-// leaves out the lead record, the routing review and the call id that Process needs (tech-messages.js).
+// leaves out the lead record, the AI route and the call id that Process needs (tech-messages.js).
 export default function CallLogTabV2({ active, mobileActionTarget, view, onView, technician }) {
   const navigate = useNavigate();
   const openMessages = useCustomerSms();
@@ -743,7 +727,10 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   const [callToSearch, setCallToSearch] = useState("");
   const [callToCustomerId, setCallToCustomerId] = useState(null);
   const [callToCustomerIdHint, setCallToCustomerIdHint] = useState(null);
-  const [callToResults, setCallToResults] = useState([]);
+  // The words the To box searches for: empty once a recipient is picked.
+  const [callToLookup, setCallToLookup] = useState("");
+  const callToFound = useCustomerSuggestions(callToLookup);
+  const callToResults = callToFound.results;
   const [callLimit, setCallLimit] = useState(CALL_PAGE);
   const [calling, setCalling] = useState(false);
   const [callResult, setCallResult] = useState(null);
@@ -752,12 +739,8 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   const [callLogSearch, setCallLogSearch] = useState("");
   const [processingCallSid, setProcessingCallSid] = useState(null);
   const [processResult, setProcessResult] = useState(null);
-  const [routeFeedbackSavingId, setRouteFeedbackSavingId] = useState(null);
-  const [routeFeedbackResult, setRouteFeedbackResult] = useState(null);
   const [selected360Id, setSelected360Id] = useState(null);
   const didMountSearchRef = useRef(false);
-  const callToSearchSeqRef = useRef(0);
-  const callToAbortRef = useRef(null);
   // Dead-air voicemails are hidden from the voicemail bucket by default;
   // the Dead air button under the list flips this to reveal them.
   const [showDeadAir, setShowDeadAir] = useState(false);
@@ -823,6 +806,9 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   // Deep link from the Owed tab (#tab=calls&call=<id>): open that call with
   // its Details and scroll to it once the list has rendered.
   const focusCallId = useFocusCallIdFromLocation();
+  // The Call back filter: only the calls to return. A linked call may not be one, so a link shows every call.
+  const [callBackOnly, setCallBackOnly] = useState(false);
+  useEffect(() => { if (focusCallId) setCallBackOnly(false); }, [focusCallId]);
   useScrollToLinkedCall(active, focusCallId);
   useEffect(() => { if (focusCallId) openAll(focusCallId, `${focusCallId}:details`); }, [focusCallId]);
   // A deep-linked call outside the loaded window (older than the default
@@ -878,7 +864,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   // Show older calls say now, not for what they said when its timer started.
   const listRef = useRef({});
   listRef.current = { search: callLogSearch.trim(), limit: callLimit };
-  const callDone = useCallDone({}, waiting.reload);
+  const callDone = useCallDone({}, waiting.settled);
   const loadCalls = () => {
     // The first list load comes with the waiting calls' own.
     if (loadSeqRef.current > 0) waiting.reload();
@@ -917,9 +903,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
 
   useEffect(() => {
     loadCalls();
-    return () => {
-      callToAbortRef.current?.abort();
-    };
   }, []);
   useRetainedCallsRefresh(active, loadCalls);
   useEffect(() => { if (callLimit > CALL_PAGE) loadCalls(); }, [callLimit]);
@@ -961,9 +944,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
       });
       assertCallInitiated(res, "Call could not be initiated.");
       setCallResult({ ok: true, text: "Call initiated. Your phone will ring shortly." });
-      callToAbortRef.current?.abort();
-      callToSearchSeqRef.current += 1;
-      setCallToResults([]);
+      setCallToLookup("");
       setCallTo("");
       setCallToSearch("");
       setCallToCustomerId(null);
@@ -1056,70 +1037,13 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
       const verdict = conflict ? describeProcessResult(conflict) : {
         didWork: false,
         severity: "failed",
-        text: `Process failed — ${err.message || "unknown error"}`,
+        text: `Process failed: ${err.message || "unknown error"}`,
       };
       setProcessResult({ ...verdict, callSid, forced: alreadyProcessed });
     } finally {
       setProcessingCallSid(null);
     }
   };
-
-  const handleRouteFeedback = async (call, verdict) => {
-    if (!call?.id || routeFeedbackSavingId) return;
-    let note = "";
-    const wrongFields = [];
-    if (verdict === "deny") {
-      const response = await askFeedback(call);
-      if (response === null) return;
-      note = response.trim();
-      wrongFields.push("routing");
-    }
-
-    setRouteFeedbackSavingId(call.id);
-    setRouteFeedbackResult(null);
-    try {
-      await adminFetch(`/ai/admin/calls/${call.id}/route-feedback`, {
-        method: "POST",
-        body: JSON.stringify({
-          verdict,
-          routeDecisionId: call.routeDecision?.id || null,
-          // the revision displayed (the row's xmin): any in-place update of the decision
-          // (a reprocess refresh, the outcome update) keeps the id and changes this
-          routeDecisionRevision: call.routeDecision?.revision || null,
-          wrongFields,
-          note,
-        }),
-      });
-      setRouteFeedbackResult({
-        ok: true,
-        callId: call.id,
-        text: verdict === "accept" ? "Decision accepted." : "Decision marked wrong.",
-      });
-      await loadCalls();
-    } catch (err) {
-      // (this tab's own adminFetch carries the parsed body on error.body)
-      if (err?.status === 409 && err?.body?.code === "STALE_ROUTE_DECISION") {
-        // The decision under this card was refreshed or superseded since the list
-        // loaded (a reprocess): reload so the next Right/Wrong judges the CURRENT
-        // decision instead of resubmitting the stale one (codex #5446 r1 P2).
-        setRouteFeedbackResult({
-          ok: false,
-          callId: call.id,
-          text: "This call was reprocessed since it loaded — review the refreshed decision before answering.",
-        });
-        await loadCalls();
-      } else {
-        setRouteFeedbackResult({
-          ok: false,
-          callId: call.id,
-          text: `Review failed: ${err.message || "unknown error"}`,
-        });
-      }
-    } finally {
-      setRouteFeedbackSavingId(null);
-    }
-  };
-
 
   const deadAirVoicemails = voicemailList.rows.filter(isDeadAirVm);
   const voicemailCalls = voicemailList.rows.filter(
@@ -1132,20 +1056,16 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   const historyRows = alternateSort ? sortedResult?.rows || [] : calls;
   const pinnedCall = alternateSort && focusCallId && !historyRows.some((c) => c.id === focusCallId)
     ? calls.find((c) => c.id === focusCallId) : null;
-  const { callBack, others } = splitCalls({
-    list: pinnedCall ? [pinnedCall, ...historyRows] : historyRows, recent: calls, waiting, searching: !!loadedSearch, isDone: callDone.doneAt,
+  const split = splitCalls({
+    list: pinnedCall ? [pinnedCall, ...historyRows] : historyRows, recent: calls, waiting, searching: !!loadedSearch, sorted: alternateSort, isDone: callDone.doneAt,
   });
-  const { confirmCall, askFeedback, dialog } = useCallDialogs(active, view, { shownCalls: [...callBack, ...others], historyRows, voicemailCalls, calls });
-  if (loading || (view !== "voicemail" && !waiting.loaded))
-    return (
-      <div className="p-10 text-center text-ink-tertiary text-14">
-        Loading calls…
-      </div>
-    );
+  const { confirmCall, dialog } = useCallDialogs(active, view, { shownCalls: [...split.callBack, ...split.all], historyRows, voicemailCalls, calls });
+  const shown = useShownCalls({ split, waiting, loading, not: [loadedSearch, alternateSort, callsError, focusCallId] });
+  const showCalls = (key) => { setCallBackOnly(key === "callback"); onView?.(key === "voicemail" ? key : "calls"); };
   // Call, then Done, then the rest (owner 2026-12-22).
   const contactActions = (c, vm, doneAction) => {
     const target = getCallBackTarget(c);
-    if (!target) return [doneAction];
+    if (!target) return [doneAction].filter(Boolean);
     const place = c.direction === "outbound" ? [] : [c.caller_city, c.caller_state];
     return [
       { key: "call", label: callbackCallingId === c.id ? "Calling…" : "Call", onClick: () => handleCallBack(c, vm),
@@ -1153,7 +1073,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
       doneAction,
       { key: "text", label: "Text", onClick: () => handleTextBack(c), title: "Open SMS composer for this caller" },
       !vm && canCreateLead(c, technician) && { key: "lead", label: "Lead", onClick: () => handleCreateLead(target, ...place) },
-    ];
+    ].filter(Boolean);
   };
   const renderDetails = (c, processNote) => (
     <div className="space-y-4 px-4 py-3 text-14 text-ink-primary">
@@ -1166,13 +1086,13 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
         onCallChanged={() => { waiting.retry(); return loadCalls(); }}
         refreshKey={[c.processing_status, c.processing_generation, c.updated_at].map((v) => v ?? "").join("|")}
       >
-        {c.routeDecision && <CallRouteReview call={c} result={routeFeedbackResult} saving={!!routeFeedbackSavingId} onFeedback={handleRouteFeedback} />}
+        {c.routeDecision && <CallRoute decision={c.routeDecision} />}
         {isFinishedCall(c) && <ActionSlider label="Processing" actions={[processButton(c, processingCallSid, handleProcessCall)]} />}
         {processNote && <RowResult severity={processNote.severity}>{processNote.text}</RowResult>}
       </CallIntelligencePanel>
     </div>
   );
-  const renderOpened = (c, promise, detailsNote) => (
+  const renderOpened = (c, promise) => opened.has(c.id) && (
     <div className="pb-2">
       <div className="space-y-4 px-4 pb-3 empty:hidden">
         <CallWords step={nextStepFor(c)} promise={promise} summary={callSummaryFor(c)} voicemail={isVoicemailCall(c) && displayTranscript(c)} />
@@ -1196,37 +1116,35 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
             onSeek={(ms) => playerRefs.current.get(c.id)?.seekTo(ms / 1000)} />
         </DisclosureRow>
       )}
-      <DisclosureRow title="Details" open={opened.has(`${c.id}:details`)} onToggle={() => toggleOpen(`${c.id}:details`)}>{renderDetails(c, detailsNote)}</DisclosureRow>
+      <DisclosureRow title="Details" open={opened.has(`${c.id}:details`)} onToggle={() => toggleOpen(`${c.id}:details`)}>{renderDetails(c, callNotes(c, processResult, callbackResult).details)}</DisclosureRow>
     </div>
   );
-  const renderCall = (c, { vm = false, quiet = false, promise, doneAction, returned }) => {
-    const open = opened.has(c.id);
-    const preview = callPreview(c, promise);
-    const notes = callNotes(c, processResult, callbackResult);
-    return (
-      <CallRow
-        key={c.id} id={c.id} name={getCallDisplayName(c)} at={c.created_at} preview={preview.text} strong={preview.strong}
-        status={returned ? { label: returned } : callStatus(c, { deadAir: isDeadAirVm(c), vm })}
-        quiet={quiet} open={open} onToggle={() => toggleOpen(c.id)} note={notes.row.length > 0 && notes.row}
-        actions={[
-          ...contactActions(c, vm, doneAction),
-          !isFinishedCall(c) && processButton(c, processingCallSid, handleProcessCall),
-          open && openableCustomer(c) && { key: "profile", label: "Profile", onClick: () => setSelected360Id(c.customer_id) },
-        ]}
-      >
-        {open && renderOpened(c, promise, notes.details)}
-      </CallRow>
-    );
+  // What a voicemail row and a row of the call list share.
+  const rowProps = (c, promise) => {
+    const { text, strong } = callPreview(c, promise);
+    const note = callNotes(c, processResult, callbackResult).row;
+    return { id: c.id, at: c.created_at, preview: text, strong, note: note.length > 0 && note, open: opened.has(c.id), onToggle: () => toggleOpen(c.id) };
   };
+  const moreActions = (c) => [
+    !isFinishedCall(c) && processButton(c, processingCallSid, handleProcessCall),
+    opened.has(c.id) && openableCustomer(c) && { key: "profile", label: "Profile", onClick: () => setSelected360Id(c.customer_id) },
+  ];
+  const renderVoicemail = (c, { quiet, doneAction, returned }) => (
+    <CallRow key={c.id} {...rowProps(c)} name={getCallDisplayName(c)} quiet={quiet} actions={[...contactActions(c, true, doneAction), ...moreActions(c)]}
+      status={returned ? { label: returned } : callStatus(c, { deadAir: isDeadAirVm(c), vm: true })}>
+      {renderOpened(c)}
+    </CallRow>
+  );
+  const parts = { rowProps, contactActions, moreActions, renderOpened, opened, toggleOpen, nameOf: getCallDisplayName, callerOf: (c) => phoneKey(getCallBackTarget(c)) };
   return (
     <div className="flex min-w-0 max-w-full flex-col gap-4 overflow-x-clip">
       {dialog}
       {pinnedError && (
         <ActionFeedback error onRetry={() => { pinnedFetchRef.current = null; setPinnedRetry((n) => n + 1); }}>{pinnedError}</ActionFeedback>
       )}
-      <CallLogFilterBars view={view} onView={onView} />
+      <CallLogFilterBars view={view} callBackOnly={callBackOnly} onShow={showCalls} callBacks={shown.callBack.length} />
       {view === "voicemail" && (
-        <VoicemailQueue
+        <KeptRoom id="calls|voicemail" waiting={!voicemailList.loaded}><VoicemailQueue
           voicemails={voicemailCalls}
           deadAirCount={deadAirVoicemails.length}
           showDeadAir={showDeadAir}
@@ -1234,8 +1152,8 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
           displayName={getCallDisplayName}
           loadState={voicemailList}
           refreshKey={voicemailList.version}
-          renderRow={(c, options) => renderCall(c, { vm: true, ...options })}
-        />
+          renderRow={renderVoicemail}
+        /></KeptRoom>
       )}
       <PhoneSectionDisclosure title="Call" meta="Dial" mobileActionTarget={mobileActionTarget}>
       <Card>
@@ -1256,39 +1174,18 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
                 type="text"
                 aria-label="Search by name or enter phone number"
                 value={callToSearch || callTo}
-                onChange={async (e) => {
+                onChange={(e) => {
                   const val = e.target.value;
-                  callToAbortRef.current?.abort();
-                  const seq = (callToSearchSeqRef.current += 1);
                   setCallToCustomerId(null);
                   setCallToCustomerIdHint(null);
-                  setCallToResults([]);
-                  const phoneLike = isPhoneLikeRecipient(val);
-                  if (phoneLike) {
+                  if (isPhoneLikeRecipient(val)) {
                     setCallTo(normalizeDirectPhoneInput(val));
                     setCallToSearch("");
                   } else {
                     setCallToSearch(val);
                     setCallTo("");
                   }
-                  const lookup = recipientSearchQuery(val);
-                  if (!lookup) return;
-                  const controller = new AbortController();
-                  callToAbortRef.current = controller;
-                  try {
-                    const customers = await fetchRecipientMatches({
-                      apiBase: API_BASE,
-                      query: lookup,
-                      signal: controller.signal,
-                    });
-                    if (seq === callToSearchSeqRef.current) {
-                      setCallToResults(customers || []);
-                    }
-                  } catch {
-                    if (seq === callToSearchSeqRef.current) {
-                      setCallToResults([]);
-                    }
-                  }
+                  setCallToLookup(recipientSearchQuery(val));
                 }}
                 className={cn(
                   callToSearch ? "" : "font-mono u-nums",
@@ -1309,15 +1206,13 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
                         disabled={!selectable}
                         onClick={() => {
                           if (!selectable) return;
-                          callToAbortRef.current?.abort();
-                          callToSearchSeqRef.current += 1;
                           setCallTo(selection.phone);
                           setCallToCustomerId(selection.customerId);
                           setCallToCustomerIdHint(selection.customerIdHint);
                           setCallToSearch(
-                            `${c.firstName} ${c.lastName} — ${selection.phone}`,
+                            `${c.firstName} ${c.lastName}, ${selection.phone}`,
                           );
-                          setCallToResults([]);
+                          setCallToLookup("");
                         }}
                         className="w-full text-left px-3 py-3 md:py-2 min-h-[44px] border-b border-zinc-200 last:border-0 hover:bg-zinc-50 disabled:opacity-60 disabled:cursor-not-allowed text-14"
                       >
@@ -1336,6 +1231,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
                       </button>
                     );
                   })}
+                  <MoreMatches {...callToFound.paging} />
                 </div>
               )}
             </div>{" "}
@@ -1365,10 +1261,9 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
           <SearchInput aria-label="Search calls by name or phone" value={callLogSearch} onChange={(e) => setCallLogSearch(e.target.value)} />
           {callDone.feedback}
           <CallSections
-            callBack={callBack} others={others} waiting={waiting} pending={historyPending} failed={historyError} onRetry={loadCalls}
-            renderCallBack={(c) => renderCall(c, { promise: waiting.promised.get(c.id), doneAction: waiting.rows.some((w) => w.id === c.id) && callDone.doneAction(c, getCallDisplayName(c)) })}
-            renderOther={(c) => renderCall(c, { quiet: true })}
-            onLoadMore={!loadedSearch && historyRows.length >= callLimit ? () => setCallLimit((n) => n + CALL_PAGE) : null}
+            shown={shown} waiting={waiting} pending={historyPending} failed={historyError} onRetry={loadCalls}
+            callBackOnly={callBackOnly} focusCallId={focusCallId} callDone={callDone} parts={parts}
+            onLoadMore={historyRows.length >= callsRead(loadedSearch, callLimit) ? () => setCallLimit((n) => n + CALL_PAGE) : null}
             sorting={<>
               <CallSortHeading field="received" label="Received" sort={historySort} onChange={setHistorySort} />
               <CallSortHeading field="source" label="Source" sort={historySort} onChange={setHistorySort} />

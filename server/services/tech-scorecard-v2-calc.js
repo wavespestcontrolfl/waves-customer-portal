@@ -35,6 +35,16 @@ const MONTHLY_DEFAULT_WEIGHTS = Object.freeze({
   reviews: 0,
 });
 
+// Owner 2026-12-28: truck care is 15% for a technician who signed the letter that says so (tech-truck-care.js).
+const MONTHLY_TRUCK_CARE_WEIGHTS = Object.freeze({
+  callbacks: 28,
+  arrival: 23,
+  productUse: 23,
+  truck: 15,
+  closeout: 11,
+  reviews: 0,
+});
+
 const MONTHLY_DEFAULT_CUT_LINES = Object.freeze({ gold: 90, silver: 80 });
 
 const MONTHLY_BONUS_CENTS = Object.freeze({
@@ -263,6 +273,7 @@ function monthlyWeightedScore(parts, weights = MONTHLY_DEFAULT_WEIGHTS, opts = {
 
   let activeWeightSum = 0n;
   let weightedSum = 0n;
+  let measured = false;
   const effectiveParts = {};
   for (const key of MONTHLY_PART_KEYS) {
     const entry = normalizePartEntry(key, parts[key]);
@@ -270,10 +281,12 @@ function monthlyWeightedScore(parts, weights = MONTHLY_DEFAULT_WEIGHTS, opts = {
     if (entry.status !== 'low_volume' && w[key] > 0n) {
       activeWeightSum += w[key];
       weightedSum += entry.hundredths * w[key];
+      measured ||= entry.status === 'scored';
     }
   }
 
-  if (activeWeightSum === 0n) {
+  // Full points for missing office data never make a score on their own (owner 2026-12-27).
+  if (!measured) {
     return {
       complete: false,
       score: null,
@@ -502,6 +515,7 @@ module.exports = {
   TechScorecardV2Error,
   MONTHLY_PART_KEYS,
   MONTHLY_DEFAULT_WEIGHTS,
+  MONTHLY_TRUCK_CARE_WEIGHTS,
   MONTHLY_DEFAULT_CUT_LINES,
   MONTHLY_BONUS_CENTS,
   GOLD_STREAK_PRIOR_REQUIRED,

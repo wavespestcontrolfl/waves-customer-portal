@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
 const logger = require('../services/logger');
+const { recordAuditEvent } = require('../services/audit-log');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { etParts, etDateString, validCalendarDate, addETDays } = require('../utils/datetime-et');
 const { loadAdvisorAlerts, formatAdvisorReport } = require('../services/tax-advisor-records');
@@ -12,12 +13,15 @@ const { taxPeriodFor } = require('../utils/tax-period');
 const featureGates = require('../config/feature-gates');
 const {
   buildPnlReport, getPeriodRange, paidRevenueForWindow, salesTaxCollectedForWindow,
-  rateAsOf, dateCellStr, prorateAssetDepreciation, annotateMidQuarter,
+  rateAsOf, dateCellStr, prorateAssetDepreciation,
   outflowTransactionsQuery, computeQuarterlyEstimate,
 } = require('../services/pnl-report');
 const { invoiceAmountDue } = require('../services/invoice-helpers');
 const TaxCalculator = require('../services/tax-calculator');
 const { sendCharts } = require('../services/chart-window');
+const { activeEquipment, assertSection179Room, checkedBusinessUse, updateTaxEquipment, withWrittenOff } = require('../services/tax-equipment');
+const { tripRow, updateTrip, deleteTrip } = require('../services/tax-trips');
+const { bankBacked, updateExpense, deleteExpense } = require('../services/tax-expense-edit');
 const { applyGenuineStripeGapFilter, gapRemainingDueSql } = require('../services/accounting/stripe-gap-guard');
 
 router.use(adminAuthenticate, requireAdmin);
@@ -66,24 +70,17 @@ router.get('/dashboard', async (req, res, next) => {
       ).first().catch(() => ({ total: 0, deductible: 0, count: 0 }));
 
     // Equipment
-    const equipStats = await db('equipment_register').where('active', true)
-      .select(
-        db.raw('COUNT(*) as count'),
-        db.raw('COALESCE(SUM(purchase_cost), 0) as total_cost'),
-        db.raw('COALESCE(SUM(current_book_value), 0) as book_value'),
-        db.raw('COALESCE(SUM(accumulated_depreciation), 0) as total_depreciation'),
-      ).first().catch(() => ({ count: 0, total_cost: 0, book_value: 0, total_depreciation: 0 }));
+    const equipStats = await activeEquipment(db)
+      .catch(() => ({ items: [], totalCost: 0, bookValue: 0, writtenOff: 0 }));
 
-    // Overdue AND upcoming deadlines, fetched SEPARATELY so a pile of old
-    // overdue rows can't crowd out (and hide) current/upcoming filings. Overdue
-    // leads the list most-recent-first (nearest actionable), then upcoming
-    // soonest-first — so the "Next Deadline" headline shows the most pressing
-    // item and both groups always have room.
+    // Every overdue filing, oldest first as on Filings (a cap hid the oldest
+    // ones), then the next five upcoming, fetched separately so overdue rows
+    // can't crowd them out.
     const [overdueDeadlines, upcomingDeadlines] = await Promise.all([
       db('tax_filing_calendar')
         .whereNotIn('status', CLOSED_FILING_STATUSES)
         .where('due_date', '<', db.fn.now())
-        .orderBy('due_date', 'desc').limit(3)
+        .orderBy('due_date', 'asc')
         .catch(() => []),
       db('tax_filing_calendar')
         .whereNotIn('status', CLOSED_FILING_STATUSES)
@@ -117,10 +114,10 @@ router.get('/dashboard', async (req, res, next) => {
         count: parseInt(expenseStats.count),
       },
       equipment: {
-        count: parseInt(equipStats.count),
-        totalCost: parseFloat(equipStats.total_cost),
-        bookValue: parseFloat(equipStats.book_value),
-        totalDepreciation: parseFloat(equipStats.total_depreciation),
+        count: equipStats.items.length,
+        totalCost: equipStats.totalCost,
+        bookValue: equipStats.bookValue,
+        totalDepreciation: equipStats.writtenOff,
       },
       nextDeadlines: nextDeadlines.map(d => ({
         id: d.id, type: d.filing_type, title: d.title,
@@ -439,7 +436,7 @@ router.put('/exemptions/:id', async (req, res, next) => {
 
 router.get('/equipment', async (req, res, next) => {
   try {
-    const equipment = await db('equipment_register').orderBy([{ column: 'active', order: 'desc' }, { column: 'name' }]);
+    const equipment = withWrittenOff(await db('equipment_register').orderBy([{ column: 'active', order: 'desc' }, { column: 'name' }]));
     res.json({
       equipment: equipment.map(e => ({
         id: e.id, name: e.name, description: e.description,
@@ -469,8 +466,6 @@ router.get('/equipment', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-const VALID_DEPRECIATION_METHODS = ['MACRS', 'SL', 'section_179', 'bonus_100'];
-const VALID_DEPRECIATION_CONVENTIONS = ['half_year', 'mid_quarter'];
 // MACRS recovery classes the P&L can compute a schedule for. The equipment
 // form collects usefulLifeYears, so derive the IRS class from it when the
 // caller didn't send one — otherwise a UI-created MACRS asset lands with a
@@ -481,8 +476,8 @@ function irsClassFromLife(irsClass, usefulLifeYears) {
   const n = parseInt(usefulLifeYears, 10);
   return SUPPORTED_MACRS_CLASSES[n] || null;
 }
-// IRS Section 179 annual election limits. Update each tax year.
-const SECTION_179_LIMITS = { 2024: 1160000, 2025: 1220000, 2026: 1250000 };
+// A refusal carries its own status and words; anything else is a fault.
+const refusedOr = (err, res, next) => (err.status ? res.status(err.status).json({ error: err.message }) : next(err));
 
 router.post('/equipment', async (req, res, next) => {
   try {
@@ -490,24 +485,9 @@ router.post('/equipment', async (req, res, next) => {
       salvageValue, depreciationMethod, usefulLifeYears, section179Elected,
       businessUsePct, luxuryAutoExempt, serialNumber, makeModel, location, notes } = req.body;
 
-    if (depreciationMethod && !VALID_DEPRECIATION_METHODS.includes(depreciationMethod)) {
-      return res.status(400).json({ error: `Invalid depreciation method. Must be one of: ${VALID_DEPRECIATION_METHODS.join(', ')}` });
-    }
-    // business_use_pct 0–100 (strict). Providing it for a vehicle CONFIRMS the
-    // business use; a vehicle created without it stays unconfirmed and its
+    // Business use given for a vehicle CONFIRMS it; a vehicle created without it stays unconfirmed and its
     // depreciation is flagged incomplete rather than deducting the 100% default.
-    let bizUsePct;
-    if (businessUsePct !== undefined) {
-      bizUsePct = Number(businessUsePct);
-      if (!Number.isFinite(bizUsePct) || bizUsePct < 0 || bizUsePct > 100) {
-        return res.status(400).json({ error: 'businessUsePct must be a number between 0 and 100' });
-      }
-    }
-    // §280F exemption is tax-sensitive — require a real boolean (a JSON string
-    // "false" must NOT enable exemption via truthiness).
-    if (luxuryAutoExempt !== undefined && typeof luxuryAutoExempt !== 'boolean') {
-      return res.status(400).json({ error: 'luxuryAutoExempt must be a boolean' });
-    }
+    const bizUsePct = checkedBusinessUse(req.body);
     const isVehicle = assetCategory === 'vehicle';
     const businessUseConfirmed = isVehicle ? businessUsePct !== undefined : true;
     if (!name || !purchaseDate || purchaseCost == null) {
@@ -515,22 +495,7 @@ router.post('/equipment', async (req, res, next) => {
     }
 
     const s179 = section179Elected && depreciationMethod === 'section_179';
-    if (s179) {
-      const purchaseYear = new Date(purchaseDate).getFullYear();
-      const limit = SECTION_179_LIMITS[purchaseYear];
-      if (limit) {
-        const existing = await db('equipment_register')
-          .where('section_179_elected', true)
-          .whereRaw("EXTRACT(YEAR FROM purchase_date) = ?", [purchaseYear])
-          .sum('section_179_amount as total').first();
-        const existingTotal = parseFloat(existing?.total || 0);
-        if (existingTotal + parseFloat(purchaseCost) > limit) {
-          return res.status(400).json({
-            error: `Section 179 election would exceed ${purchaseYear} IRS limit ($${limit.toLocaleString()}). Already elected: $${existingTotal.toLocaleString()}. Consider MACRS or bonus depreciation for the excess.`,
-          });
-        }
-      }
-    }
+    if (s179) await assertSection179Room(db, { purchaseDate, purchaseCost });
 
     await db('equipment_register').insert({
       name, description, asset_category: assetCategory,
@@ -550,36 +515,13 @@ router.post('/equipment', async (req, res, next) => {
       serial_number: serialNumber, make_model: makeModel, location, notes,
     });
     res.json({ success: true });
-  } catch (err) { next(err); }
+  } catch (err) { refusedOr(err, res, next); }
 });
 
 router.put('/equipment/:id', async (req, res, next) => {
   try {
     const fields = req.body;
-    if (fields.depreciationMethod && !VALID_DEPRECIATION_METHODS.includes(fields.depreciationMethod)) {
-      return res.status(400).json({ error: `Invalid depreciation method. Must be one of: ${VALID_DEPRECIATION_METHODS.join(', ')}` });
-    }
-    // business_use_pct must be 0–100; convention must be an allow-listed value.
-    // STRICT coercion (Number, not parseFloat) so "50junk" is rejected rather
-    // than validated-then-persisted as a string that Postgres 500s on.
-    let businessUsePctNormalized;
-    if (fields.businessUsePct !== undefined) {
-      const p = Number(fields.businessUsePct);
-      if (!Number.isFinite(p) || p < 0 || p > 100) {
-        return res.status(400).json({ error: 'businessUsePct must be a number between 0 and 100' });
-      }
-      businessUsePctNormalized = p;
-    }
-    if (fields.depreciationConvention !== undefined && !VALID_DEPRECIATION_CONVENTIONS.includes(fields.depreciationConvention)) {
-      return res.status(400).json({ error: `Invalid depreciation convention. Must be one of: ${VALID_DEPRECIATION_CONVENTIONS.join(', ')}` });
-    }
-    // Tax-sensitive booleans must be REAL booleans — a JSON string "false" must
-    // not enable exemption/confirmation via truthiness.
-    for (const b of ['luxuryAutoExempt', 'businessUseConfirmed']) {
-      if (fields[b] !== undefined && typeof fields[b] !== 'boolean') {
-        return res.status(400).json({ error: `${b} must be a boolean` });
-      }
-    }
+    const businessUsePctNormalized = checkedBusinessUse(fields);
     const update = { updated_at: new Date() };
     const map = {
       name: 'name', description: 'description', assetCategory: 'asset_category',
@@ -616,9 +558,9 @@ router.put('/equipment/:id', async (req, res, next) => {
     if (fields.usefulLifeYears !== undefined && fields.irsClass === undefined) {
       update.irs_class = irsClassFromLife(null, fields.usefulLifeYears);
     }
-    await db('equipment_register').where({ id: req.params.id }).update(update);
+    await updateTaxEquipment(db, req.params.id, update, fields.purchaseDate);
     res.json({ success: true });
-  } catch (err) { next(err); }
+  } catch (err) { refusedOr(err, res, next); }
 });
 
 // ═══════════════════════════════════════════════════════════════
@@ -627,7 +569,7 @@ router.put('/equipment/:id', async (req, res, next) => {
 
 router.get('/expense-categories', async (req, res, next) => {
   try {
-    const cats = await db('expense_categories').orderBy('sort_order');
+    const cats = await db('expense_categories').orderBy('name');
     res.json({ categories: cats.map(c => ({ id: c.id, name: c.name, irsLine: c.irs_line, irsDescription: c.irs_description, isDeductible: c.is_deductible, notes: c.notes })) });
   } catch (err) { next(err); }
 });
@@ -649,6 +591,7 @@ router.get('/expenses', async (req, res, next) => {
       .orderBy([{ column: 'expenses.expense_date', order: 'desc' }, { column: 'expenses.id', order: 'desc' }])
       .limit(limit).offset((page - 1) * limit);
     const [{ count: total }] = await db('expenses').where(filters).count('* as count');
+    const fromBank = await bankBacked(db, expenses.map((e) => e.id));
 
     // Summary
     const summary = await db('expenses')
@@ -669,7 +612,7 @@ router.get('/expenses', async (req, res, next) => {
         amount: parseFloat(e.amount), deductibleAmount: e.tax_deductible_amount ? parseFloat(e.tax_deductible_amount) : null,
         expenseDate: e.expense_date, vendorName: e.vendor_name,
         paymentMethod: e.payment_method, isRecurring: e.is_recurring,
-        taxYear: e.tax_year, quarter: e.quarter, notes: e.notes,
+        taxYear: e.tax_year, quarter: e.quarter, notes: e.notes, fromBank: fromBank.has(e.id),
       })),
       summary: summary.map(s => ({
         category: s.category, total: parseFloat(s.total || 0),
@@ -740,11 +683,36 @@ router.post('/expenses', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// A category alone moves the charge (services/expense-category-move.js); any other field is an edit (services/tax-expense-edit.js).
+router.patch('/expenses/:id', async (req, res, next) => {
+  try {
+    if (Object.keys(req.body || {}).some((key) => key !== 'categoryId')) {
+      await updateExpense(db, req.params.id, req.body, req.technicianId);
+      return res.json({ success: true });
+    }
+    const { moveExpense } = require('../services/expense-category-move');
+    const ids = [req.params.id, req.body?.categoryId];
+    if (!ids.every((id) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(id)))) return res.status(400).json({ error: 'Pick a category' });
+    const moved = await moveExpense(db, ...ids);
+    await recordAuditEvent({
+      actor_type: 'technician', actor_id: req.technicianId || null, action: 'finance.expense.move',
+      resource_type: 'expense', resource_id: req.params.id, metadata: moved, ip_address: req.ip, user_agent: req.get?.('user-agent') || null,
+    });
+    res.json({ success: true });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    next(err);
+  }
+});
+
 router.delete('/expenses/:id', async (req, res, next) => {
   try {
-    await db('expenses').where({ id: req.params.id }).del();
+    await deleteExpense(db, req.params.id, req.technicianId);
     res.json({ success: true });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    next(err);
+  }
 });
 
 // ═══════════════════════════════════════════════════════════════
@@ -976,57 +944,23 @@ router.get('/mileage', async (req, res, next) => {
 // POST /mileage — manual mileage entry
 router.post('/mileage', async (req, res, next) => {
   try {
-    const { vehicleName, tripDate, startAddress, endAddress, distanceMiles,
-      durationMinutes, purpose, notes } = req.body;
-
-    // A real calendar date and a positive, finite distance. A negative trip
-    // booked a negative deduction and lowered the YTD totals, summaries and
-    // mileage exports; a zero, blank or non-numeric one is no trip at all.
-    const tripDay = validCalendarDate(tripDate);
-    const miles = ['string', 'number'].includes(typeof distanceMiles) && String(distanceMiles).trim() !== ''
-      ? Number(distanceMiles) : NaN;
-    if (!tripDay || !Number.isFinite(miles) || miles <= 0) {
-      return res.status(400).json({ error: 'tripDate (YYYY-MM-DD) and a positive distanceMiles are required' });
-    }
-
-    // A hand-entered trip IS an operator classification — mark it as such so
-    // is_business/purpose/method agree (the schema defaults are is_business=
-    // true + classification_method='auto', which left manual entries looking
-    // auto-classified and mis-attributed). ONLY an explicit business purpose
-    // deducts: commuting (home ↔ regular workplace) and personal trips are
-    // nondeductible, so anything other than 'business' is $0.
-    const resolvedPurpose = purpose || 'business';
-    const isBusiness = resolvedPurpose === 'business';
-    // Date-effective (the IRS changes the rate mid-year).
-    const irsRate = isBusiness ? require('../services/bouncie-mileage').getIrsRate(tripDay) : 0;
-    // REFUSE a business trip with no verified rate (a date past the horizon →
-    // rate 0), same as classifyTrips: persisting $0 would look reviewed and
-    // never self-heal when the rate is added (reports sum persisted values).
-    if (isBusiness && !(irsRate > 0)) {
-      return res.status(422).json({
-        error: 'No verified IRS mileage rate for this trip’s date yet — add the published rate before recording a business trip for it.',
-      });
-    }
-    const deductionAmount = isBusiness ? parseFloat((miles * irsRate).toFixed(2)) : 0;
-
-    const [inserted] = await db('mileage_log').insert({
-      vehicle_name: vehicleName || 'Manual Entry',
-      trip_date: tripDay,
-      start_address: startAddress || null,
-      end_address: endAddress || null,
-      distance_miles: miles,
-      duration_minutes: durationMinutes || null,
-      purpose: resolvedPurpose,
-      is_business: isBusiness,
-      classification_method: 'manual',
-      irs_rate: irsRate,
-      deduction_amount: deductionAmount,
-      source: 'manual',
-      notes,
-    }).returning('*');
-
+    const [inserted] = await db('mileage_log').insert(tripRow(req.body)).returning('*');
     res.json({ success: true, entry: inserted });
-  } catch (err) { next(err); }
+  } catch (err) { refusedOr(err, res, next); }
+});
+
+// PATCH and DELETE /mileage/:id: fix or remove a trip typed in by hand (PUT below marks any trip's purpose)
+router.patch('/mileage/:id', async (req, res, next) => {
+  try {
+    await updateTrip(db, req.params.id, req.body || {}, req.technicianId);
+    res.json({ success: true });
+  } catch (err) { refusedOr(err, res, next); }
+});
+router.delete('/mileage/:id', async (req, res, next) => {
+  try {
+    await deleteTrip(db, req.params.id, req.technicianId);
+    res.json({ success: true });
+  } catch (err) { refusedOr(err, res, next); }
 });
 
 // POST /mileage/sync-bouncie — pull from Bouncie API. With no dates (the Tax
@@ -1593,6 +1527,22 @@ router.get('/export/mileage', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// The equipment for a depreciation export, active or sold, with each item's amount for the window. The same proration
+// and mid-quarter check as the P&L, over the whole list, so the period column adds up to pnl.csv's depreciation line.
+async function depreciationSchedule(sd, ed) {
+  try {
+    const equipment = await db('equipment_register')
+      .where(function activeOrDisposed() {
+        this.where('active', true).orWhere('disposed', true).orWhereNotNull('disposal_date');
+      })
+      .orderBy('name');
+    return withWrittenOff(equipment, ed).map(e => ({ ...e, period_depreciation: prorateAssetDepreciation(e, sd, ed) }));
+  } catch (e) {
+    if (e?.code !== '42P01') throw e; // missing table in dev only
+    return [];
+  }
+}
+
 router.get('/export/depreciation', async (req, res, next) => {
   try {
     // Same shape as the tax-package schedule: the export covers a tax YEAR
@@ -1603,21 +1553,7 @@ router.get('/export/depreciation', async (req, res, next) => {
     const year = /^\d{4}$/.test(String(req.query.year || '')) ? String(req.query.year) : String(etParts(new Date()).year);
     const sd = `${year}-01-01`;
     const ed = `${year}-12-31`;
-    let equipment = [];
-    try {
-      equipment = await db('equipment_register')
-        .where(function activeOrDisposed() {
-          this.where('active', true).orWhere('disposed', true).orWhereNotNull('disposal_date');
-        })
-        .orderBy('name');
-      // Annotate mid-quarter years across the WHOLE list first, so this export
-      // reconciles with pnl.csv (which goes through buildPnlReport → same
-      // annotation) instead of reporting half-year where the P&L reports $0.
-      equipment = annotateMidQuarter(equipment).map(e => ({
-        ...e,
-        period_depreciation: prorateAssetDepreciation(e, sd, ed),
-      }));
-    } catch (e) { if (e?.code !== '42P01') throw e; /* missing table in dev only */ }
+    const equipment = await depreciationSchedule(sd, ed);
 
     const csvStr = csv.depreciationToCSV(equipment);
     res.setHeader('Content-Type', 'text/csv');
@@ -1848,21 +1784,7 @@ router.get('/export/tax-package', async (req, res, next) => {
     // so depreciation.csv lists every asset whose prorated depreciation
     // appears in pnl.csv (a disposed-this-year asset previously showed in
     // the P&L but was missing from the supporting schedule).
-    let equipment = [];
-    try {
-      equipment = await db('equipment_register')
-        .where(function activeOrDisposed() {
-          this.where('active', true).orWhere('disposed', true).orWhereNotNull('disposal_date');
-        })
-        .orderBy('name');
-      // Per-asset depreciation for THIS package's year, same proration AND
-      // mid-quarter annotation the P&L uses — the schedule's period column sums
-      // to pnl.csv's depreciation line by construction.
-      equipment = annotateMidQuarter(equipment).map(e => ({
-        ...e,
-        period_depreciation: prorateAssetDepreciation(e, sd, ed),
-      }));
-    } catch (e) { if (e?.code !== '42P01') throw e; /* missing table in dev only */ }
+    const equipment = await depreciationSchedule(sd, ed);
 
     // Time-tracking detail (laborTimeRows, above /export/labor).
     // Guarded: a suite that mocks feature-gates without this reader keeps today's package.
@@ -1937,6 +1859,7 @@ const nodeCrypto = require('crypto');
 const bankImport = require('../services/bank-import');
 const taxLedgerRules = require('../services/tax-ledger-rules');
 const sharedBills = require('../services/tax-shared-bills');
+const bankExpenseBooking = require('../services/bank-expense-booking');
 const taxYears = require('../services/tax-years');
 const returnEngine = require('../services/tax-return-engine');
 const { hasYearConstants, YEARS: TAX_YEAR_CONSTANTS } = require('../services/tax-year-constants');
@@ -2578,82 +2501,19 @@ async function resolveCreateExpenseCategory(req, row) {
   const { visible, suggested, categoryId } = effectiveCreateExpenseCategory(req, row);
   // the verify note is for a model's category: not a deterministic rule's, and not one the ledger import carried (the owner's own books)
   const usedAi = !req.body?.categoryId && !!suggested && !['rule', 'ledger'].includes(visible?.categorySource);
-  // a shared bill fills in a category only when the
-  // operator and the suggestion left none, and cuts the deductible to its
-  // business share after the category's own partial rule
-  const bill = sharedBills.matchBill(row.description, await sharedBills.loadEnabledBills());
-  const finalCategoryId = categoryId || bill?.category_id || null;
-  let deductible = parseFloat(row.amount);
-  if (finalCategoryId) {
-    const cat = await db('expense_categories').where({ id: finalCategoryId }).first('name');
-    if (!cat) return { error: [400, 'unknown categoryId'] };
-    const partial = categoryDeductibleAmount(cat.name, deductible);
-    if (partial !== null) deductible = partial;
-  }
-  if (!bill) return { categoryId: finalCategoryId, usedAi, deductible };
-  return {
-    categoryId: finalCategoryId, usedAi, deductible: sharedBills.shareOf(deductible, bill.business_pct),
-    noteSuffix: sharedBills.sharedNote(bill),
-  };
-}
-
-// Insert + claim in ONE transaction with a CAS on status='unmatched'.
-async function insertExpenseAndClaim({ row, categoryId, usedAi, deductible, noteSuffix = '', txnPeriod, fromLedger, ownerRule, expectedCategoryId }) {
-  return db.transaction(async trx => {
-    const [inserted] = await trx('expenses').insert({
-      category_id: categoryId,
-      description: row.description.slice(0, 300),
-      amount: row.amount,
-      tax_deductible_amount: deductible,
-      expense_date: txnPeriod.date,
-      vendor_name: row.description.slice(0, 200),
-      // debit-card/ACH spend from checking books as 'ach'; card accounts as 'card'
-      payment_method: row.account_type === 'card' ? 'card' : 'ach',
-      tax_year: txnPeriod.tax_year,
-      quarter: txnPeriod.quarter,
-      notes: `[Bank import ${row.account_label}]${usedAi ? ' [AI-categorized — verify]' : ''}${noteSuffix}`,
-    }).returning('*');
-    let claim = trx('bank_transactions')
-      .where({ id: row.id, status: 'unmatched' })
-      .whereRaw(bankImport.BANK_CHANGE_UNRESOLVED_SQL_NOT)
-      // an Income decision is never an expense, from any tab
-      .whereRaw("coalesce(suggestion ->> 'decision', '') <> 'income'");
-    // the Inbox's Business action is two requests (decide = preflight, then
-    // this claim). Business is offered on the Later shelf too, so a Later
-    // decision is the one this action replaces (its shelf key goes with
-    // it); any other decision made in between is the newer owner action
-    // and wins, so the claim repeats the check
-    const patch = { status: 'created_expense', matched_expense_id: inserted.id, match_method: 'created', matched_at: new Date(), updated_at: new Date() };
-    if (fromLedger) {
-      claim = claim.whereRaw(taxLedgerRules.MATCHER_EXAMINED_SQL).whereRaw(taxLedgerRules.NO_LIVE_CANDIDATES_SQL).whereRaw(taxLedgerRules.NOT_DECIDED_OR_LATER_SQL);
-      // an untouched default books the category the Inbox showed, or nothing
-      if (expectedCategoryId !== undefined) claim = claim.whereRaw("coalesce(suggestion ->> 'categoryId', '') = ?", [expectedCategoryId || '']);
-      // the owner's decision supersedes the rule reading the row carried
-      // (and the Later keys): a row reopened later (its expense deleted)
-      // starts clean, so the next rule pass classifies it afresh instead
-      // of skipping a stale stamp. A transfer rule's flag and reason
-      // (ignore + reason, the keys the matcher's own flag uses) go with
-      // the rule, judged on the stored row: a reopened row must never read
-      // as a matcher-flagged transfer the seeds then defer to
-      patch.suggestion = bankImport.suggestionMerge({}, [...taxLedgerRules.LATER_KEYS, ...bankImport.LEDGER_RULE_KEYS, ...bankImport.LEDGER_RULE_CATEGORY_KEYS],
-        { alsoWhen: { sql: "coalesce(suggestion->'rule'->>'kind','') = 'transfer'", keys: ['ignore', 'reason'] } });
-    }
-    const claimed = await claim.update(patch);
-    if (!claimed) {
-      const e = new Error('row was matched by someone else mid-flight');
-      e.code = 'CLAIM_LOST';
-      throw e; // rolls the expense insert back with it
-    }
-    if (ownerRule) await taxLedgerRules.createRule({ ...ownerRule, conn: trx });
-    return inserted;
-  });
+  const booked = await bankExpenseBooking.categoryAndDeductible(row, categoryId);
+  return booked.error ? booked : { ...booked, usedAi };
 }
 
 // After the commit: the Always rule's payee pass; a failure is logged, never
 // reported as a failed creation.
 async function propagateOwnerRule(ownerRule) {
   if (!ownerRule) return true;
-  try { return (await taxLedgerRules.applyRulesForPattern(ownerRule.pattern)).complete; } catch (err) {
+  try {
+    const { complete } = await taxLedgerRules.applyRulesForPattern(ownerRule.pattern);
+    await bankExpenseBooking.bookAlwaysExpenses();
+    return complete;
+  } catch (err) {
     logger.warn(`[tax-ledger] payee pass after create-expense failed: ${err.message}`);
     return false;
   }
@@ -2675,7 +2535,7 @@ router.post('/bank-import/:id/create-expense', async (req, res, next) => {
     if (!txnPeriod) return res.status(400).json({ error: 'bank row has no usable txn_date' });
     let expense;
     try {
-      expense = await insertExpenseAndClaim({ row, ...category, txnPeriod, ...ledger });
+      expense = await bankExpenseBooking.insertExpenseAndClaim({ row, ...category, txnPeriod, ...ledger });
     } catch (err) {
       if (err.code === 'CLAIM_LOST') return res.status(409).json({ error: err.message });
       throw err;
@@ -3456,6 +3316,7 @@ router.post('/bank-import/ledger/rules/apply', async (req, res, next) => {
     // one request examines at most 1000 rows (one UPDATE per row); the
     // client follows the cursor for the rest
     const out = await taxLedgerRules.applyRules({ limit: Number.isFinite(rawLimit) ? Math.min(rawLimit, 1000) : 1000, force: req.body?.force === undefined ? true : !!req.body.force, after });
+    await bankExpenseBooking.bookAlwaysExpenses();
     res.json({ success: true, ...out });
   } catch (err) {
     // 429: another pass holds the process-wide slot and the queue is full
@@ -3472,6 +3333,13 @@ router.put('/bank-import/ledger/rules/:id', async (req, res, next) => {
     if (err.status) return res.status(err.status).json({ error: err.message });
     next(err);
   }
+});
+
+router.delete('/bank-import/ledger/rules/:id', async (req, res, next) => {
+  try {
+    await taxLedgerRules.deleteRule(req.params.id);
+    res.json({ success: true });
+  } catch (err) { refusedOr(err, res, next); }
 });
 
 // Shared bills + home office, tax years and return engine, and worksheets

@@ -4,6 +4,7 @@
  */
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
+const logger = require('../services/logger');
 const w = require('../services/scheduling/work-hour-rain');
 const { ZONE_COORDS } = require('../services/scheduling/forecast-zones');
 
@@ -169,6 +170,46 @@ describe('fetchHourlyObs', () => {
     await w.fetchHourlyObs('2026-11-21', { fetchFn, ...opts });
     expect(fetchFn).toHaveBeenCalledTimes(3);
     expect(sleeps).toHaveLength(2);
+  });
+});
+
+describe('fetchHourlyObs when the connection drops', () => {
+  const dropped = () => Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }) });
+  const good = { ok: true, text: async () => CSV };
+  // Each clock starts an hour after the last one, so an earlier test's request never makes the pacing wait.
+  let start = Date.now();
+  const clock = () => {
+    start += 3_600_000;
+    const t = { now: start };
+    const sleeps = [];
+    return { sleeps, now: () => t.now, sleep: async (ms) => { sleeps.push(ms); t.now += ms; } };
+  };
+
+  test('asks again, reads the day, and says why the first try failed', async () => {
+    const { sleeps, ...opts } = clock();
+    const fetchFn = jest.fn().mockRejectedValueOnce(dropped()).mockResolvedValue(good);
+    expect((await w.fetchHourlyObs('2026-11-25', { fetchFn, ...opts })).VNC[14]).toBe(0.03);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    expect(sleeps).toEqual([2000]);
+    expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('fetch failed (ECONNRESET: read ECONNRESET)'));
+  });
+
+  test('gives up after three tries as "not read", never as dry', async () => {
+    const { sleeps, ...opts } = clock();
+    const fetchFn = jest.fn().mockRejectedValue(dropped());
+    expect(await w.fetchHourlyObs('2026-11-25', { fetchFn, ...opts })).toBeNull();
+    expect(fetchFn).toHaveBeenCalledTimes(3);
+    expect(sleeps).toEqual([2000, 6000]);
+    expect(logger.warn).toHaveBeenCalledWith('[work-hour-rain] 2026-11-25 read failed: fetch failed (ECONNRESET: read ECONNRESET)');
+  });
+
+  test('a 429 or a timeout is asked once', async () => {
+    const { sleeps, ...opts } = clock();
+    const refused = jest.fn(async () => ({ ok: false, status: 429 }));
+    expect(await w.fetchHourlyObs('2026-11-25', { fetchFn: refused, ...opts, paceMs: 0 })).toBeNull();
+    const slow = jest.fn(async () => { throw Object.assign(new Error('This operation was aborted'), { name: 'AbortError' }); });
+    expect(await w.fetchHourlyObs('2026-11-25', { fetchFn: slow, ...opts, paceMs: 0 })).toBeNull();
+    expect([refused.mock.calls.length, slow.mock.calls.length, sleeps]).toEqual([1, 1, []]);
   });
 });
 

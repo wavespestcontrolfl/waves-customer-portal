@@ -1,0 +1,3 @@
+[
+  {"id":"a16f299734cda90c09c99e76","module":"agents","ui":{"file":"client/src/pages/admin/agents/AgentSubscriptions.jsx","line":188,"handler":"remove"},"operation":{"method":"DELETE","endpoint":"/admin/agents/subscriptions/:param","resolution":"literal_or_template"},"status":"reviewed_exception","tools":[],"reviewedFingerprint":"T8_3IINdAUn4FaEXKZLvYtdkuymkqLlxLbEcnWH2etI","exception":{"review":"server/tests/ai-subscriptions-postgres.test.js; docs/design/decisions/2026-12-30-remove-an-ai-subscription.md","reason":"The owner takes his own cancelled AI plan off his list. The charges stay in the books and no business record changes."}}
+]

@@ -417,7 +417,7 @@ async function surfaceEstimateRequestForCustomer(customerId, extracted = {}, opt
             zip: extracted.zip || null, requested_service: service, phone: opts.phone || null,
           }).some(([k, v]) => ((existingMeta || {})[k] ?? null) !== v)
           || JSON.stringify((existingMeta || {}).still_missing || []) !== JSON.stringify(stillMissing),
-        metadata: {
+        metadata: { area: 'Estimates', severity: 'needs-you', who: 'person',
           // Canonical promised-quote markers (call-recording-processor reads
           // callSid + quote_promised; no_lead = the no-lead lane).
           customerId,
@@ -586,6 +586,32 @@ async function stampCustomerPreferredLanguage(customerId, language) {
  *   channel: 'sms' for the text-thread reader (sms-lead-extraction.js), messageSid }
  * @returns {Promise<{ leadId: string|null, customerId: string|null, created: boolean }>}
  */
+// A referral partner on the phone is not the lead. The number he calls FROM says it is him (the callback number may be his
+// client's). Who and where stay off the lead, since the assistant cannot tell whose they are: they go in its note, and
+// the call's recording fills in the client he named (call-ai-caller.js).
+const WHO_AND_WHERE = ['first_name', 'last_name', 'email', 'address_line1', 'city', 'zip'];
+async function createLeadForCaller(extracted = {}, opts = {}) {
+  const callback = opts.phone || extracted.phone;
+  const { partnerForPhone, partnerLabel, withoutNumbers } = require('./call-referral-partner');
+  const partner = opts.channel === 'sms' ? null : await partnerForPhone(opts.aniPhone || callback, db);
+  if (!partner) {
+    // Someone else giving a partner's number to call back is reached on their own line.
+    const givesPartners = opts.aniPhone && callback !== opts.aniPhone && await partnerForPhone(callback, db);
+    return createLeadFromExtraction(extracted, givesPartners ? { ...opts, phone: opts.aniPhone } : opts);
+  }
+  const given = [...WHO_AND_WHERE.map((key) => extracted[key]), callback].filter(Boolean).join(', ');
+  const said = {
+    ...extracted, ...Object.fromEntries(WHO_AND_WHERE.map((key) => [key, null])), phone: null,
+    call_summary: [`Call from referral partner ${partnerLabel(partner)}.`, extracted.call_summary, `Details given: ${given}.`].filter(Boolean).join(' '),
+  };
+  // aniPhone is there for the per-call lock; "not verified" is what keeps his number from resolving an account.
+  return createLeadFromExtraction(said, { ...opts, phone: null, aniPhone: partner.phone_e164, aniVerified: false, identityCustomerId: null, partnerCall: true }).catch(withoutNumbers);
+}
+
+// A partner's call has no number to find its lead by, so a second capture on the call finds it by the call.
+const leadOfPartnerCall = async (q, { partnerCall, callSid }) => (partnerCall && callSid
+  ? q('leads').where('twilio_call_sid', callSid).whereNull('deleted_at').orderBy('created_at', 'desc').first() : null);
+
 async function createLeadFromExtraction(extracted = {}, opts = {}) {
   const phone = opts.phone || extracted.phone || null;
   // The text-thread reader (sms-lead-extraction.js) writes through this same
@@ -741,7 +767,7 @@ async function createLeadFromExtraction(extracted = {}, opts = {}) {
     } else {
       existingLead = phone
         ? await q('leads').where('phone', phone).whereNull('deleted_at').orderBy('created_at', 'desc').first()
-        : null;
+        : await leadOfPartnerCall(q, opts);
     }
   // ⭐ AN UNVERIFIED SESSION REUSES NOTHING. Nulling identity resolution above
   // is not enough: leads resolve BY PHONE, so an unverified relay caller
@@ -1026,14 +1052,14 @@ async function createLeadFromExtraction(extracted = {}, opts = {}) {
       // rails still stand). Legacy sessions (no sessionKey — nothing to prove
       // ownership against) keep the unserialized fallback.
       if (opts.sessionKey) {
-        logger.error(`[voice-agent-lead] capture serialization failed on a KEYED session callSid=${opts.callSid} — failing closed, no unserialized write: ${err.message}`);
+        logger.error(`[voice-agent-lead] capture serialization failed on a KEYED session callSid=${opts.callSid} — failing closed, no unserialized write: ${err.code}`);
         // ⭐ EXPLICITLY A FAILURE — never the shape of an intentional no-lead
         // (a lifecycle customer's capture). Callers must NOT latch "captured",
         // must not stand the floor down, and must not tell the caller
         // anything was recorded.
         return { leadId: null, customerId, created: false, failed: true };
       }
-      logger.warn(`[voice-agent-lead] capture serialization failed for callSid=${opts.callSid} (${err.message}) — proceeding unserialized`);
+      logger.warn(`[voice-agent-lead] capture serialization failed for callSid=${opts.callSid} (${err.code}) — proceeding unserialized`);
       leadId = undefined;
       created = false;
       existingLead = null;
@@ -1047,7 +1073,7 @@ async function createLeadFromExtraction(extracted = {}, opts = {}) {
   // must cost only the activity, never the lead.
   if (leadId && activityRow) {
     await db('lead_activities').insert(activityRow)
-      .catch((e) => logger.warn(`[voice-agent-lead] activity log failed (non-blocking): ${e.message}`));
+      .catch((e) => logger.warn(`[voice-agent-lead] activity log failed (non-blocking): ${e.code || e.name}`));
   }
 
   return { leadId, customerId, created, ...(notOwned ? { notOwned } : {}) };
@@ -1142,7 +1168,7 @@ async function sweepUnsurfacedContactInstructions({ limit = 10 } = {}) {
 }
 
 module.exports = {
-  createLeadFromExtraction, findCustomerByPhone, resolveLeadSourceId, contactPreferenceFields,
+  createLeadFromExtraction: createLeadForCaller, findCustomerByPhone, resolveLeadSourceId, contactPreferenceFields,
   sweepUnsurfacedContactInstructions, stampCustomerPreferredLanguage, surfaceEstimateRequestForCustomer,
   isLeadStage, nameConflicts,
 };

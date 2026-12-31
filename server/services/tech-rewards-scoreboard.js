@@ -75,7 +75,7 @@ function pickSeason(today) {
 }
 
 /**
- * A season that is over, read as of its last day: what the pay line asks (tech-rewards-pay-lines.js priceSeason), and what
+ * A season that is over, read as of its last day: what
  * pickSeason gives the board once the season has ended. Pure.
  */
 function closedSeason(year) {
@@ -158,8 +158,6 @@ function stayBonusBlock(hireDate, today, priorPayCents, { settledKeys = [], paya
 
 /**
  * A season's bonus from figures that are already read (readSeasonFigures): { rateBps, score, multiplier, seasonBonus }. Pure.
- * The board (composeScoreboard) and the pay line (tech-rewards-pay-lines.js priceSeason) both take it from here, so the line
- * payroll writes is the figure the board shows for the closed season.
  */
 function seasonBonusOf(hireDate, season, figures) {
   const rateBps = reviewRateBps(figures.reviews, figures.asks);
@@ -617,12 +615,14 @@ const seasonLastPayWeek = (year) => addStaffWorkDays(staffWeekStartForWorkDate(c
 
 // Commission pay lines earned from Jan 1 to today: 'paid' on a finalized check, 'open' on a run not finalized yet,
 // dated by LINE_EARNED_ON_SQL.
-async function readCommission(conn, technicianId, today) {
-  const rows = await conn('payroll_pay_lines as l')
+const yearCommissionLines = (conn, technicianId, today) => conn('payroll_pay_lines as l')
     .where({ 'l.technician_id': technicianId, 'l.kind': 'commission' })
     .whereIn('l.status', ['open', 'paid'])
     .whereRaw(`${LINE_EARNED_ON_SQL} >= ?::date AND ${LINE_EARNED_ON_SQL} <= ?::date`,
-      [...lineEarnedOnBindings(), `${today.slice(0, 4)}-01-01`, ...lineEarnedOnBindings(), today])
+      [...lineEarnedOnBindings(), `${today.slice(0, 4)}-01-01`, ...lineEarnedOnBindings(), today]);
+
+async function readCommission(conn, technicianId, today) {
+  const rows = await yearCommissionLines(conn, technicianId, today)
     .groupBy('l.status')
     .select('l.status', conn.raw('SUM(l.amount_cents) AS cents'));
   const by = Object.fromEntries(rows.map((row) => [row.status, toCents(row.cents)]));
@@ -660,9 +660,7 @@ const readSeasonPay = (conn, technicianId, season) => readBonusPay(conn, technic
 
 /**
  * Every figure a season's bonus is worked out from, on one connection: the score figures and the pay (seasonPay).
- * seasonBonusOf turns them into the bonus. The board reads them here, inside its own snapshot (getScoreboard). The pay line
- * reads the same two parts for a closed season (closedSeason): readSeasonScoreFigures in a snapshot taken before the pay
- * run's transaction opens (tech-rewards-pay-lines.js readSeasonScores), and readSeasonPay in that transaction.
+ * seasonBonusOf turns them into the bonus. The board reads them here, inside its own snapshot (getScoreboard).
  */
 async function readSeasonFigures(conn, technicianId, season) {
   const scored = await readSeasonScoreFigures(conn, technicianId, season);
@@ -693,7 +691,7 @@ async function readAll(conn, technicianId, today) {
   const figures = await readSeasonFigures(conn, technicianId, season);
   // the stay bonus the board shows (stayBonusBlock) is worked out from the 12 months before ITS anniversary, up to the day
   // before it or today, whichever comes first: the pay recorded so far in that window
-  const stay = technician.hireDate ? await stayBonusStatus(conn, technicianId, technician.hireDate, today) : undefined;
+  const stay = technician.hireDate ? await stayBonusStatus(conn, technicianId) : undefined;
   const due = stayBonusBlock(technician.hireDate, today, 0, stay);
   const stayEnd = due ? (due.dueDate <= today ? dayBefore(due.dueDate) : today) : null;
   return {
@@ -738,6 +736,6 @@ async function listTechnicians(conn = db) {
 
 module.exports = {
   ScoreboardError, getScoreboard, listTechnicians, composeScoreboard, pickSeason, reviewRateBps, earnedGrossCents, checkComponents,
-  ordinaryPremium, stayWindow, readBonusPay, closedSeason, seasonLastPayWeek, seasonBonusOf, readSeasonFigures, readSeasonScoreFigures,
-  readSeasonPay, readCommission, readCommissionRecordedThrough, LINE_DAY_SQL, lineEarnedOnBindings,
+  ordinaryPremium, stayWindow, readBonusPay, closedSeason, seasonLastPayWeek, seasonBonusOf, readSeasonFigures,
+  readCommission, yearCommissionLines, readCommissionRecordedThrough, LINE_DAY_SQL, lineEarnedOnBindings,
 };

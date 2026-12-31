@@ -32,7 +32,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const slotReservation = require('./slot-reservation');
 const { getAvailableSlots } = require('./estimate-slot-availability');
-const { buildPortalPurchaseBasis, cacheOnlyPropertyLookup, PURCHASE_FAMILIES } = require('./service-report/cross-sell');
+const { buildPortalPurchaseBasis, cacheOnlyPropertyLookup, PURCHASE_FAMILIES, PURCHASE_CHOICES = {} } = require('./service-report/cross-sell');
 const { acquireOccupancyLock } = require('./scheduling/occupancy');
 const { lockCustomerComms } = require('../utils/customer-comms-lock');
 const { customerPreservesMonthlyMembership, parseEstimateData, roundMoney } = require('./billing-cadence');
@@ -293,6 +293,21 @@ async function oneTapShownTo(customerId, conn = db) {
   return accountCanOneTap(customerId, conn);
 }
 
+// Tree and shrub is sold at 6 or 4 visits a year and the customer picks (owner
+// 2026-12-30). `choices` lists each one with its own price and fingerprint, so
+// a tap on either is drift-checked like any other offer. Both must be priced,
+// or the row keeps the one plan it can sell.
+async function withVisitChoices(customerId, payload, sharedContext) {
+  const others = (PURCHASE_CHOICES[payload.serviceKey] || []).filter((id) => id !== payload.option.id);
+  const choices = [payload];
+  for (const optionId of others) {
+    const basis = await buildPortalPurchaseBasis(customerId, db, { targetKey: payload.serviceKey, optionId, sharedContext });
+    if (basis) choices.push(basis.payload);
+  }
+  if (choices.length < 2) return payload;
+  return { ...payload, choices: choices.map(({ option, fingerprint }) => ({ option, fingerprint })) };
+}
+
 // My Plan "Add a service" (owner 2026-11-11): one priced offer for each
 // service the customer does not have. Each is the payload the Home card
 // carries for that family, so init's drift check treats a tap here exactly
@@ -308,7 +323,7 @@ async function listOffers({ customerId }) {
   const offers = [];
   for (const targetKey of PURCHASE_FAMILIES) {
     const basis = await buildPortalPurchaseBasis(customerId, db, { targetKey, sharedContext });
-    if (basis) offers.push(basis.payload);
+    if (basis) offers.push(await withVisitChoices(customerId, basis.payload, sharedContext));
     if (sharedContext.premises === null) break;
   }
   return { offers };
@@ -326,7 +341,7 @@ async function initPurchase({ customerId, clicked }) {
   // unprovable or unpriced. A family outside the purchase list (termite) is
   // never sold here.
   const targetKey = PURCHASE_FAMILIES.find((key) => key === clicked?.serviceKey);
-  const basis = targetKey ? await buildPortalPurchaseBasis(customerId, db, { targetKey }) : null;
+  const basis = targetKey ? await buildPortalPurchaseBasis(customerId, db, { targetKey, optionId: clicked.optionId }) : null;
   if (!basis) throw httpError(409, OFFER_CHANGED);
   const offer = basis.payload;
   assertNoDrift(offer, clicked);

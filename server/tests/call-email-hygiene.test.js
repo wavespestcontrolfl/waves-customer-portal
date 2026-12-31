@@ -303,6 +303,17 @@ describe('alertBouncedContactAddress', () => {
     expect(activity.insert.description).toContain('hard-bounced');
   });
 
+  test('a domain with no mail server, which nothing suppresses, is not called suppressed', async () => {
+    mockTables({ customers: { first: { id: 'cust-1', first_name: 'Karen', last_name: 'Allen' } } });
+    await alertBouncedContactAddress('karen@no-mail.example', {
+      event: 'bounce', type: 'blocked', reason: 'unable to get mx info: failed to get IPs from PTR record',
+    });
+
+    const [, , body] = NotificationService.notifyAdmin.mock.calls[0];
+    expect(body).toContain('bounced (unable to get mx info');
+    expect(body).not.toContain('suppressed');
+  });
+
   test('a lead-only match still gets a callback phone from the lead row', async () => {
     mockTables({
       customers: { first: null },

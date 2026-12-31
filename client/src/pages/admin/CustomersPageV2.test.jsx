@@ -41,7 +41,7 @@ vi.mock('../../components/admin/CustomerGeocodeReviewPanel', () => ({
       <button type="button" onClick={() => { setDraftOpen(true); onDraftActiveChange?.(true); }}>Open queue draft</button>
     </>;
   },
-  DISCARD_DRAFT_MESSAGE: 'This will discard the unsaved address review draft. Continue?',
+  DISCARD_DRAFT_MESSAGE: 'Discard the unsaved address review draft?',
 }));
 vi.mock('../../components/AddressAutocomplete', () => ({
   default: ({ id, value, onChange, onSelect }) => (
@@ -135,11 +135,11 @@ describe('CustomersPageV2 workflow state', () => {
     const controls = within(screen.getByRole('region', { name: 'Customers controls' }));
     const newCustomer = controls.getByRole('button', { name: 'New customer' });
     const field = controls.getByRole('searchbox', { name: 'Search' });
-    expect(field).not.toHaveAttribute('placeholder');
+    expect(field).toHaveAttribute('placeholder', 'Search');
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(screen.getAllByRole('button', { name: 'New customer' })).toHaveLength(1);
     expect(newCustomer).toHaveClass('ui-btn-primary');
-    expect(newCustomer).toHaveTextContent(/^New$/);
+    expect(newCustomer).toHaveTextContent(/^Customer$/);
     expect(controls.getByRole('link', { name: 'Duplicates' })).toHaveClass('ui-btn-primary');
     expect(newCustomer.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(controls.queryByRole('button', { name: 'List options' })).toBeNull();
@@ -186,7 +186,7 @@ describe('CustomersPageV2 workflow state', () => {
     fireEvent.change(await screen.findByLabelText('Customers sort'), { target: { value: 'desc' } });
     await waitFor(() => expect(last()).toContain('order=desc'));
     fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Property' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Property' }));
     await waitFor(() => expect(document.querySelector('[data-column="property"]')).toBeNull());
     // Turning the phone upright, then opening the page again.
     vi.stubGlobal('innerWidth', 390);
@@ -396,7 +396,7 @@ describe('CustomersPageV2 workflow state', () => {
     render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(screen.queryByRole('button', { name: 'Opportunities', exact: true })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'New customer', exact: true })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New customer', exact: true })).toHaveTextContent(/^Customer$/);
   });
 
   it('counts exact results and suggestions apart when the server returns sound-alike rows', async () => {
@@ -780,8 +780,8 @@ describe('CustomersPageV2 workflow state', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Customers columns' }));
-    fireEvent.click(dialog.getByRole('checkbox', { name: 'Property' }));
-    fireEvent.click(dialog.getByRole('checkbox', { name: 'Next service' }));
+    fireEvent.click(dialog.getByRole('switch', { name: 'Property' }));
+    fireEvent.click(dialog.getByRole('switch', { name: 'Next service' }));
     fireEvent.click(dialog.getByRole('button', { name: 'Done' }));
 
     expect(screen.queryByRole('columnheader', { name: 'Property' })).not.toBeInTheDocument();

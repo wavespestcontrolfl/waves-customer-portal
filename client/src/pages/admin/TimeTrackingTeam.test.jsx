@@ -3,6 +3,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
 
 import { addStaffCalendarDays } from '../../lib/staffTimeDate';
 import { etDateString } from '../../lib/timezone';
@@ -20,6 +21,7 @@ function apiResponse(body) {
 
 describe('TimeTrackingPage team account actions', () => {
   beforeEach(() => {
+    _resetAdminReadCacheForTests();
     localStorage.clear();
     localStorage.setItem('waves_admin_token', 'admin-token');
     localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'admin-1', role: 'admin' }));
@@ -237,6 +239,15 @@ describe('TimeTrackingPage payroll deep-link resolution', () => {
     expect(resolveStaffTab('payroll', 'admin', false)).toBe('team');
   });
 
+  it('gives each page of Payroll its own link, for an admin with payroll on only', () => {
+    for (const key of ['payroll-employees', 'payroll-leave', 'payroll-share', 'payroll-forms']) {
+      expect(resolveStaffTab(key, 'admin', null)).toBeNull();
+      expect(resolveStaffTab(key, 'admin', true)).toBe(key);
+      expect(resolveStaffTab(key, 'admin', false)).toBe('team');
+      expect(resolveStaffTab(key, 'technician', true)).toBe('team');
+    }
+  });
+
   it('falls back to Team for non-admins and when the status is unknown to the caller', () => {
     expect(resolveStaffTab('payroll', 'technician', true)).toBe('team');
     expect(resolveStaffTab('payroll', null, true)).toBe('team');
@@ -303,7 +314,7 @@ describe('TimeTrackingPage team edit form names', () => {
     render(<TeamTab showToast={showToast} />);
     fireEvent.click(await personButton('Edit'));
     const field = screen.getByRole('textbox', { name: 'Google sign-in' });
-    expect(screen.getByText('Optional. A company Google account for Sign in with Google.')).toBeInTheDocument();
+    expect(field).not.toHaveAccessibleDescription();
     fireEvent.change(field, { target: { value: ' River@WavesPestControl.com ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 

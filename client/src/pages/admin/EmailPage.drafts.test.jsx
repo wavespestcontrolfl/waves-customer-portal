@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import EmailPage from "./EmailPage";
 import { clearEmailDrafts } from "../../lib/emailDrafts";
 import useEmailEditor from "./email/useEmailEditor";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+afterEach(_resetAdminReadCacheForTests);
 
 // Leaving the page sends a held email at once, as at the end of the undo wait.
 const skipUndo = () => fireEvent(window, new Event("pagehide"));
@@ -201,7 +204,8 @@ describe("Email draft and navigation preservation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Quick Links", exact: true }));
     fireEvent.click(screen.getByRole("button", { name: /^Lawn treatment/ }));
     expect(screen.getByRole("searchbox", { name: "Search customer" })).toHaveValue("recipient@example.invalid");
-    expect(screen.getByRole("radio", { name: "Email only" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Email" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Text message" })).not.toBeChecked();
     fireEvent.click(await screen.findByRole("button", { name: /Guide Fixture/ }));
     fireEvent.click(screen.getByRole("button", { name: "Send by email" }));
     await screen.findByText("Fixture guide emailed.");
@@ -276,20 +280,17 @@ describe("Email draft and navigation preservation", () => {
     for (const options of sends) expect(options).toMatchObject({ method: "POST", headers: { Authorization: "Bearer fixture-token", "Content-Type": "application/json" } });
   });
 
-  it("keeps filter, pagination, search and archive parameters on the inbox contract", async () => {
+  it("narrows with search alone: one box, page 1 again, and a count only for a search", async () => {
     loadResponses.inbox = () => response({ emails: inbox, total: 101 });
     mount();
     fireEvent.click(await screen.findByRole("button", { name: "Next", exact: true }));
-    const latestInbox = () => new URL(fetch.mock.calls.filter(([url]) => url.includes("/email/inbox?")).at(-1)[0], "https://fixture.invalid").searchParams;
-    await waitFor(() => expect(latestInbox().get("page")).toBe("2"));
-    for (const [label, category] of [["Unread", "unread"], ["Starred", "starred"], ["Leads", "leads"], ["Invoices", "invoices"], ["Customer", "customer"], ["Complaints", "complaints"], ["Vendor", "vendor"], ["All", null]]) {
-      fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${label}( \\(\\d+\\))?$`) }));
-      await waitFor(() => expect(latestInbox().get("category")).toBe(category));
-      expect(latestInbox().get("page")).toBe("1");
-    }
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search emails" }), { target: { value: "fixture & notes" } });
-    fireEvent.click(screen.getByRole("button", { name: "Archived", exact: true }));
-    await waitFor(() => expect(Object.fromEntries(latestInbox())).toEqual({ page: "1", limit: "50", is_archived: "true", search: "fixture & notes" }));
+    const latestInbox = () => Object.fromEntries(new URL(fetch.mock.calls.filter(([url]) => url.includes("/email/inbox?")).at(-1)[0], "https://fixture.invalid").searchParams);
+    await waitFor(() => expect(latestInbox()).toEqual({ page: "2", limit: "50" }));
+    for (const name of [/^Filters/, /^Unread/, /^Starred/, /^Archived/, /^Business/]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    expect(screen.queryByText(/ found$/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search emails" }), { target: { value: "unread & notes" } });
+    await waitFor(() => expect(latestInbox()).toEqual({ page: "1", limit: "50", search: "unread & notes" }));
+    expect(await screen.findByText("101 found")).toBeInTheDocument();
   });
 
   it.each(["object", "json", "malformed"])("renders %s classification data without losing the message or reply", async (format) => {
@@ -399,7 +400,6 @@ describe("Email draft and navigation preservation", () => {
     mount();
     expect(await screen.findByText(a.body_text)).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Reply" })).toBeInTheDocument();
-    expect(screen.getByText("0 matching messages")).toBeInTheDocument();
   });
 
   it("opens a newly linked message from Blocked senders without losing its prior reply", async () => {
@@ -633,6 +633,19 @@ describe("Email draft and navigation preservation", () => {
     fireEvent.click(screen.getByRole("button", { name: "AI draft" }));
     await waitFor(() => expect(reply).toHaveValue("Please see the attached."));
     expect(screen.getByRole("alert")).toHaveTextContent("Only in the Gmail draft, not in this reply: Quote.pdf.");
+  });
+
+  it("shows what the email agent could not answer, before and after its draft is loaded", async () => {
+    Object.assign(a, { draft_ready: true, draft_office_note: "refund date" });
+    draftResponse = async () => response({ reply_draft: "We still need to confirm the refund.", office_note: "refund date" });
+    try {
+      mount(); const reply = await open(a);
+      expect(screen.getByText(/^Draft ready\. Tap/)).toHaveTextContent("Not answered: refund date");
+      tapBox();
+      fireEvent.click(screen.getByRole("button", { name: "AI draft" }));
+      await waitFor(() => expect(reply).toHaveValue("We still need to confirm the refund."));
+      expect(screen.getByText("Not answered: refund date")).toBeInTheDocument();
+    } finally { delete a.draft_ready; delete a.draft_office_note; }
   });
 
   it("an email with a waiting draft says so, and AI draft brings that one until there are words in the box", async () => {

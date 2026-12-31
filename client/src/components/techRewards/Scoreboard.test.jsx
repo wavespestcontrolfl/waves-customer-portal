@@ -6,7 +6,7 @@ import { ScoreboardPreview } from './Scoreboard';
 import { adminFetch } from '../../lib/adminFetch';
 
 vi.mock('../../lib/adminFetch', () => ({ adminFetch: vi.fn() }));
-vi.mock('./YearStatement', () => ({ default: ({ path }) => <div data-testid="year-statement">{path}</div> }));
+vi.mock('./YearStatement', async (original) => ({ ...await original(), default: ({ path }) => <div data-testid="year-statement">{path}</div> }));
 
 const reply = (body, ok = true, status = ok ? 200 : 400) => Promise.resolve({ ok, status, json: async () => body });
 
@@ -107,6 +107,67 @@ afterEach(cleanup);
 
 const press = name => fireEvent.click(screen.getByRole('button', { name }));
 
+describe('the picked technician, as the owner sees them', () => {
+  const GAME = {
+    points: 420, level: 1, intoLevel: 420, levelPoints: 1000, minMeasured: 5, weekEnd: '2027-07-25', suggested: 'arrival', lastWeek: null, perks: [],
+    pointValues: { goal: 100, stretch: 150, review: 50, plan: 100 }, challenge: null,
+    options: [{ key: 'arrival', label: 'Arrive on time', unit: 'percent', goal: 90, stretch: 95 }],
+  };
+  const LEAN = {
+    ...BOARD_V2.leanV3,
+    salesLadder: {
+      gateEnabled: false, hasLadderEvents: true, effectivePlans90d: 7, earlyCancels90d: 0, plansToNextTier: 5, nextTierLabel: 'Closer',
+      effectiveRateBps: 1000, asOfDate: '2027-07-20', rateExamples: [], prepayAwaitingVisit2Cents: 6000, pendingRefundOffsetCents: 1500,
+    },
+    fridayPay: {
+      latestCheck: {
+        weekStart: '2027-07-05', payDate: '2027-07-16', grossCents: 145000, regularPayCents: 96000, regularMinutes: 2400, hourlyRateCents: 2400,
+        overtimePayCents: 0, overtimeMinutes: 0, commissionCents: 21000, reviewBonusCents: 6000, productionShareCents: 22000, techRewardsCents: 0, netCents: 118500,
+        payLines: [{ id: 'l1', kind: 'commission', customerName: 'Sample Customer', planLabel: 'Pest plan', rateBps: 1000, date: '2027-07-06', cents: 21000 }],
+      },
+      ownSoldPlanLines: [{ id: 's1', paymentOn: '2027-07-14', planLabel: 'Lawn plan', rateBps: 750, mixedRate: true, countedCents: 15000, commissionCents: 1125, status: 'paid' }],
+    },
+  };
+  const open = async (board) => {
+    adminFetch.mockImplementation(path => {
+      if (path === '/admin/tech-rewards-scoreboard') return reply({ technicians: [{ id: 'tech-1', name: 'Sample Alpha' }] });
+      if (path.endsWith('/waiting-on-you')) return reply({ waitingOnYou: EMPTY_WAITING });
+      return reply({ scoreboard: { ...BOARD_V2, leanV3: LEAN, game: GAME, ...board } });
+    });
+    render(<ScoreboardPreview />);
+    await screen.findByRole('option', { name: 'Sample Alpha' });
+    fireEvent.change(screen.getByLabelText('Technician'), { target: { value: 'tech-1' } });
+    return screen.findByLabelText('Scoreboard for Sample Alpha');
+  };
+  const part = name => within(screen.getByRole('region', { name }));
+
+  it('uses the technician\'s own names, and a paycheck amount opens the sale it came from', async () => {
+    const view = await open();
+    expect(within(view).getAllByRole('heading', { level: 2 }).map(h => h.textContent)).toEqual(['Overview', 'Earnings', 'Sales', 'Reviews', 'Owner only']);
+    expect(view.textContent).not.toMatch(/route share/i);
+    expect(part('Latest paycheck').getByText('Production share and rewards').closest('li')).toHaveTextContent('$220.00');
+    fireEvent.click(part('Latest paycheck').getByRole('button', { name: /^Commission/ }));
+    expect(within(screen.getByRole('dialog')).getByText('Sample Customer').closest('li')).toHaveTextContent('$210.00');
+  });
+  it('keeps what only the owner sees', async () => {
+    await open();
+    expect(part('Sold plans').getByText('Lawn plan').closest('li')).toHaveTextContent('7.5% and 5% of $150.00 · Paid');
+    expect(part('Sold plans').getByText('Lawn plan').closest('li')).toHaveTextContent('$11.25');
+    expect(part('Commission to come').getByText('Waiting for the first two visits').closest('li')).toHaveTextContent('$60.00');
+    expect(part('Commission to come').getByText('Refunds off future commission').closest('li')).toHaveTextContent('-$15.00');
+    expect(part('Bonuses').getByText('1-year stay bonus').closest('li')).toHaveTextContent('$1,500.00');
+  });
+  it('reads the weekly challenge and never picks it', async () => {
+    await open();
+    expect(part('Weekly challenge').getByText('Not picked yet')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Pick/ })).toBeNull();
+  });
+  it('leaves the owner part out when it is empty', async () => {
+    await open({ leanV3: BOARD_V2.leanV3, stayBonus: { reason: 'retired' } });
+    expect(screen.queryByRole('heading', { name: 'Owner only' })).toBeNull();
+  });
+});
+
 describe('Admin Scoreboard v2 preview and Waiting-on-you panel', () => {
   it('renders Waiting-on-you truck photo checks, prize choices, and missing hire dates and resolves actions', async () => {
     let resolved = false;
@@ -167,7 +228,7 @@ describe('Admin Scoreboard v2 preview and Waiting-on-you panel', () => {
     expect(screen.queryByText(/Owner ratings/i)).not.toBeInTheDocument();
   });
 
-  it('shows calm empty Waiting-on-you state and lists former technician', async () => {
+  it('leaves Waiting on you out when nothing is waiting, and lists a former technician', async () => {
     adminFetch.mockImplementation(path => {
       if (path === '/admin/tech-rewards-scoreboard') {
         return reply({ technicians: [{ id: 'tech-1', name: 'Sample Alpha' }, { id: 'tech-9', name: 'Sample Former', active: false }] });
@@ -176,8 +237,9 @@ describe('Admin Scoreboard v2 preview and Waiting-on-you panel', () => {
       return reply({ scoreboard: { ...BOARD_V2, technician: { id: 'tech-9', name: 'Sample Former' } } });
     });
     render(<ScoreboardPreview />);
-    expect(await screen.findByText('Nothing waiting on you right now.')).toBeInTheDocument();
     const select = screen.getByLabelText('Technician');
+    await within(select).findByRole('option', { name: 'Sample Alpha' });
+    expect(screen.queryByText('Waiting on you')).toBeNull();
     expect(within(select).getAllByRole('option').map(o => o.textContent)).toEqual([
       'Choose a technician', 'Sample Alpha', 'Sample Former (no longer active)',
     ]);

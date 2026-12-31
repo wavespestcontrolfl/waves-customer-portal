@@ -2,8 +2,7 @@
 // by id), yet every pass needs ONE writable row for its decision and its later
 // outcome (codex #5377 r4 / r7 / r8 P1). A decision's family is its base row plus
 // a '+r1' revision; the pass always writes the family's UNREVIEWED member,
-// whatever its verdict; a verdict attaches only to the row it points at (one
-// shared join, no sibling inheritance — codex #5377 r9 P1). Gate-agnostic: it lives in the write chokepoint. The
+// whatever its verdict; a verdict attaches only to the row it points at. Gate-agnostic: it lives in the write chokepoint. The
 // PostgreSQL behavior is in route-decision-upsert-postgres.test.js; this file pins
 // the statement shapes and the wiring without a database.
 const fs = require('fs');
@@ -12,7 +11,6 @@ const knex = require('knex')({ client: 'pg' });
 const {
   buildRouteDecision, upsertRouteDecision, V2_DECISION_VERSION, V2_DECISION_VERSIONS,
   V2_DECISION_VERSIONS_WITH_REVISIONS, ROUTE_DECISION_MAX_REVISIONS, routeDecisionRevisionVersion, routeDecisionFamilyVersions,
-  routeFeedbackJoinCondition, leftJoinRouteFeedback, innerJoinRouteFeedback,
 } = require('../services/call-routing-gates');
 
 const extraction = { scheduling: { status: 'confirmed' }, confidence: { overall: 0.9 }, meta: {} };
@@ -183,37 +181,5 @@ describe('wiring', () => {
     expect(sqls[0].sql).toMatch(/from "call_log"/i);
     expect(sqls[1].sql).toMatch(/"decision_version" in \(\?, \?\)/i);
     expect(sqls[1].bindings).toEqual(['c1', 'v2-1.50.0', 'v2-1.50.0+r1', 'enforce']);
-  });
-
-  test('the auto-routed queue lists every revision version and joins a verdict through the ONE shared join', () => {
-    const src = read('../routes/admin-triage.js');
-    expect(src).toMatch(/routeDecisionsListedScope\(db\('route_decisions'\)/); // the listed scope spans base + revision versions
-    expect(src).toMatch(/leftJoinRouteFeedback\(db\('route_decisions'\)/);
-    expect(src).not.toMatch(/route_feedback\.route_decision_id', 'route_decisions\.id'/);
-  });
-
-  test('the calls list (ai-assistant) uses the same join for the verdict beside the chosen decision', () => {
-    const src = read('../routes/ai-assistant.js');
-    expect(src).toMatch(/innerJoinRouteFeedback\(db\('route_decisions'\)\.whereIn\('route_decisions\.id', chosenIds\)\)/);
-  });
-
-  test('no reader joins route_feedback to route_decisions by hand: calibration keys on the pointed-at row, everything else uses the shared join', () => {
-    const glob = (dir) => fs.readdirSync(path.join(__dirname, dir)).filter((f) => f.endsWith('.js')).map((f) => path.join(__dirname, dir, f));
-    const offenders = [...glob('../routes'), ...glob('../services'), ...glob('../scripts')]
-      .filter((f) => !/call-routing-gates\.js$/.test(f))
-      .filter((f) => /route_feedback/.test(fs.readFileSync(f, 'utf8')) && /route_decisions/.test(fs.readFileSync(f, 'utf8')))
-      .map((f) => path.basename(f));
-    // admin-triage (auto-routed queue: shared join; upsertFeedback: writer),
-    // ai-assistant (calls list: shared join; route-calibration: by pointed-at id; writer)
-    expect(offenders.sort()).toEqual(['admin-triage.js', 'ai-assistant.js']);
-  });
-
-  test('the shared join attaches a verdict ONLY to the row it points at (or a legacy unlinked verdict): no sibling inheritance (codex #5377 r9 P1)', () => {
-    const sql = routeFeedbackJoinCondition();
-    expect(sql).toBe('route_feedback.call_log_id = route_decisions.call_log_id AND (route_feedback.route_decision_id IS NULL OR route_feedback.route_decision_id = route_decisions.id)');
-    for (const word of ['EXISTS', 'reviewed_rd', 'split_part', 'validator_recommendation', 'blocked_reasons', 'decision_version']) expect(sql).not.toContain(word);
-    const q = leftJoinRouteFeedback(knex('route_decisions').leftJoin('call_log', 'route_decisions.call_log_id', 'call_log.id')).toSQL().sql;
-    expect(q).toMatch(/left join "call_log".* LEFT JOIN route_feedback ON route_feedback\.call_log_id = route_decisions\.call_log_id/s);
-    expect(innerJoinRouteFeedback(knex('route_decisions')).toSQL().sql).toMatch(/ JOIN route_feedback ON /);
   });
 });

@@ -32,15 +32,16 @@ Tracks every end-to-end journey run by `npm run qa:e2e` (`scripts/qa/e2e.js` + `
 | tech-two-browser-schedule-and-closeout | Tech #2 & Field Closeout | yes | yes (403, 409, role redirect) | no | yes (duplicate complete refusal) | UI (`390px`: `/admin/today`) + API | yes |
 | public-book-checkout-and-slot-collision | Booking & Schedule | yes | yes (403, 400, 409) | no | yes (`SLOT_TAKEN` collision) | UI (`390px`: `/book`) + API | yes |
 | customer-self-service-cancel-and-reschedule | Self-Service Cancel & Reschedule | yes | yes (409 `SELF_SERVE_NOTICE`) | yes (24h lock + plan cancel) | no | UI (`390px`: `/`, `/reschedule/:token`) + API | yes |
+| inbound-customer-text-reaches-staff-and-closes | Comms & SMS | yes | yes (403) | no | yes (duplicate delivery) | UI (1440px: `/admin/communications`) + API | no |
+| office-plan-downgrade-tier-change-and-cancel | Plans & Billing | yes | yes (401, 403, 409) | yes (one service + whole plan) | yes (double click, repeat + retry) | API | no |
 | prepay-at-booking-matches-quoted-total | Booking & Stripe | yes | yes (402 unacknowledged/stale) | no | yes (repeat accept + webhook idempotency) | API | no |
 
 ## Tracked Blind Spots (Not Yet Covered by `qa:e2e`)
 
 | Blind Spot | What Is Missing | Current Partial Coverage | Priority |
 | --- | --- | --- | --- |
-| Public `/book` in-route out-of-area ZIP refusal | `server/routes/booking.js` currently relies on `GATE_BOOKING_CUSTOMERS_ONLY` and unresolvable-city `400`; explicit `isInServiceAreaBox` / ZIP check lives on `/api/property-lookup-v2` & `/inspection`, not `/book` | `server/tests/address-validation.test.js` | Low |
-| Recurring plan cancel/downgrade, WaveGuard tier change, & returning setup-fee gap | Not exercised end-to-end across UI -> DB -> Stripe/invoice in `qa:e2e` | `server/tests/waveguard-and-returning-setup-fee.property.test.js` | Medium |
-| Inbound customer SMS reply -> Admin Communications thread & closeout | Current SMS journeys cover outbound reminders, completion texts, and manual admin SMS, not inbound Twilio webhook -> unread thread -> staff reply/closeout | `server/tests/sms-inbound-consumers-postgres.test.js` | Medium |
+| Public `/book` in-route out-of-area ZIP refusal | `server/routes/booking.js` currently relies on `GATE_BOOKING_CUSTOMERS_ONLY` and unresolvable-city `400`; explicit `isInServiceAreaBox` / ZIP check lives in `server/routes/property-lookup-v2.js` & `/inspection`, not `/book` | `server/tests/address-validation.test.js` | Low |
+| Returning setup-fee gap | A returning customer's setup fee is not exercised end-to-end across UI -> DB -> Stripe/invoice in `qa:e2e` | `server/tests/waveguard-and-returning-setup-fee.property.test.js` | Medium |
 
 ## Maintenance Rule
 

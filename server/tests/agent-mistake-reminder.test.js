@@ -1,0 +1,36 @@
+const { spawnSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.resolve(__dirname, '../..');
+const SCRIPT = path.join(ROOT, 'scripts/agent-mistake-reminder.js');
+const { KINDS, reminderFor } = require(SCRIPT);
+const run = (input) => spawnSync('node', [SCRIPT], { encoding: 'utf8', input });
+
+test('a message Adam typed gets the reminder, through the hook in the settings', () => {
+  const { hooks } = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude/settings.json'), 'utf8'));
+  expect(hooks.UserPromptSubmit[0].hooks[0].command).toContain('agent-mistake-reminder.js');
+  const { status, stdout } = run(JSON.stringify({ prompt: 'We stopped doing that. Did you check?' }));
+  expect(status).toBe(0);
+  expect(stdout).toContain('Mistake: <kind>');
+  expect(stdout).toContain('no quote, name, amount, link');
+  expect(stdout).toContain('do we still do this');
+  expect(stdout).toContain('count live records');
+});
+
+test.each([
+  ['a notice', '<system-reminder>\n[SYSTEM NOTIFICATION - NOT USER INPUT]'],
+  ['a notice without a tag', '[SYSTEM NOTIFICATION - NOT USER INPUT]'],
+  ['a message from another chat', '<cross-session-message from-session="x">You are wrong'],
+  ['a command', '/clear'],
+  ['nothing', '  '],
+])('%s gets no reminder', (_, prompt) => expect(reminderFor(prompt)).toBe(''));
+
+test('input it cannot read never holds up a message', () => {
+  expect(run('not json')).toMatchObject({ status: 0, stdout: '' });
+});
+
+test('the Monday score lists the same kinds', () => {
+  const page = fs.readFileSync(path.join(ROOT, 'docs/doc-upkeep.md'), 'utf8');
+  KINDS.forEach((kind) => expect(page).toContain(kind));
+});

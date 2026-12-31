@@ -15,6 +15,9 @@ const SHORT_FOLLOW_UP_WORDS = 12;
 
 // Most specific first: the first MAX_LIKELY tools win.
 const INTENTS = [
+  [/\b(?:finish(?:ed)?|complete|close out)\b.*\b(?:visit|stop|job|service|re-?service)\b/, ['complete_visit']],
+  [/\b(?:customer|they|homeowner)\b.*\b(?:declined (?:the )?(?:service|treatment|visit)|(?:turned|sent) (?:me|us) away)\b/, ['complete_visit']],
+  [/\badd\b.*\bto\b.*\b(?:visit|stop|appointment|service)\b/, ['add_visit_service']],
   [/\b(?:payers?|bill[- ]?to)\b|\bbills?\b.*\b(?:to|instead)\b/, ['set_customer_bill_to']],
   [/\b(?:stop|pause|cancel|hold)\b.*\b(?:texts?|messages?|reminders?)\b/, ['list_queued_messages', 'cancel_queued_message', 'search_messages']],
   [/\b(?:truck|van|mileage|driven)\b/, ['get_truck_status', 'get_truck_trips']],
@@ -23,10 +26,16 @@ const INTENTS = [
   [/\b(?:ach|stripe|declined|payment (?:error|failed|attempt)|bank account)\b/, ['get_stripe_payment_intents', 'get_customer_invoices']],
   [/\b(?:call|ring|dial)\b (?:me|him|her|them|the|my)\b/, ['place_call']],
   [/\b(?:history|last (?:time|visit|call|text|talk|talked|spoke)|ever|did (?:they|he|she|we)|(?:they|he|she|customer) (?:said|told|asked|want(?:ed)?)|(?:which|what|right|correct) (?:email|phone|number))\b/, ['get_customer_history']],
+  [/\b(?:where (?:do )?(?:things|we) stand|what did i decide)\b/, ['get_customer_history']],
+  [/\b(?:remember|forget) (?:that|this|to|we|not|the|her|his|their|decision)\b/, ['remember_customer_decision', 'get_customer_history']],
   [/\bfamily\b/, ['link_customer_family']],
   [/\b(?:add|create|new)\b.*\b(?:customer|client|directory)\b/, ['create_customer']],
   [/\b(?:primary|secondary|extra|second|another) contact\b/, ['set_customer_service_contact']],
   [/\b(?:accept(?:ed|s)?|per application|annual prepay|said yes)\b/, ['accept_estimate', 'get_closeout_bill_preview']],
+  [/\b(?:polic(?:y|ies)|handbook|sops?|procedures?|staff documents?|pto|paid time off|time off|holidays?|dress code|uniforms?)\b/, ['search_staff_documents']],
+  [/\bdraft\b.*\b(?:polic(?:y|ies)|handbook|sops?|procedures?|staff documents?)\b/, ['read_staff_document', 'draft_staff_document']],
+  [/\b(?:issue|publish)\b.*\b(?:polic(?:y|ies)|handbook|sops?|procedures?|staff documents?)\b/, ['read_staff_document', 'issue_staff_document']],
+  [/\b(?:label|mix(?:es|ed|ing)?|fl oz|ounces?|grams?|gallons?|per (?:1,?000|thousand|gallon)|flow ?zone|backpack|sprayer|rates?)\b/, ['get_product_info']],
   [/\b(?:texts?|texted|sms|messages?|messaged)\b/, ['send_sms', 'search_messages']],
   [/\bemails?\b|\binbox\b|\S@\S/, ['search_emails', 'get_email_thread']],
   [/\b(?:prices?|charged?|charges|setup fee|invoices?|billing|billed|owes?|paid)\b/, ['get_customer_invoices', 'get_closeout_bill_preview']],

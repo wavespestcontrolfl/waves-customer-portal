@@ -139,12 +139,14 @@ function resolveInvalidReasonFromRow(row) {
  * latest pass wins, null included: a reprocess that turns a bad call into a
  * real lead clears the old reason. Fail soft: returns the written reason, or
  * null, and never throws (a failed write leaves the stored value as it was).
+ * A saved spam or wrong number label also takes the call off the office's call bar.
  */
 async function stampInvalidReason(database, callId, signals) {
   try {
     if (!callId) return null;
     const reason = resolveInvalidReason(signals);
     await database('call_log').where({ id: callId }).update({ invalid_reason: reason });
+    await require('./call-screen-pop').clearLabeledCall({ callId, invalidReason: reason });
     return reason;
   } catch (err) {
     logger.warn(`[call-invalid-reason] stamp failed for call ${callId}: ${err.message}`);

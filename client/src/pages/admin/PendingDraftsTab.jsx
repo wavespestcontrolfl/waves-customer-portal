@@ -373,7 +373,7 @@ export default function PendingDraftsTab() {
     setNotice(null);
     try {
       await fn();
-      setNotice({ tone: "ok", text: `${label} — ${draft.customerName || "draft"}` });
+      setNotice({ tone: "ok", text: `${label}: ${draft.customerName || "draft"}` });
       setDrafts((current) => current.filter((d) => d.id !== draft.id));
       setPendingCount((n) => Math.max(0, n - 1));
     } catch (err) {

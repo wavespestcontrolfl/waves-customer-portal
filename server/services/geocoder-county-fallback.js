@@ -277,4 +277,14 @@ async function sweepCountyFallback() {
   return results;
 }
 
-module.exports = { sweepCountyFallback, sweepUnpinnedProperties, sweepPropertyVisitPins, _unresolvedProperties: unresolvedProperties };
+/**
+ * The hourly job's county work: the pins, then the free home facts (property-county-facts.js, its own switch
+ * GATE_COUNTY_HOME_FACTS), so a home pinned here is read in the same run. Never throws.
+ */
+async function runCountyPasses() {
+  await sweepCountyFallback();
+  const facts = await runPass('home facts', 'county_facts_error', () => require('./property-county-facts').sweepCountyFacts());
+  if (facts?.checked) logger.info(`[county-facts] checked=${facts.checked} matched=${facts.matched} partial=${facts.partial} no_match=${facts.no_match} no_answer=${facts.outages}`);
+}
+
+module.exports = { sweepCountyFallback, runCountyPasses, sweepUnpinnedProperties, sweepPropertyVisitPins, _unresolvedProperties: unresolvedProperties };

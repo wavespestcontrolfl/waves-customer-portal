@@ -1,9 +1,8 @@
 // admin-ui-standard: v1
 /**
- * "Waiting for you" in the Intelligence Bar: today's spoken requests nobody
- * confirmed or cancelled (GET /waiting; 404 while the switch is off, and then
- * nothing shows). A confirmation card ends after 10 minutes, so a tap asks the
- * server for a new one, made from the records as they are now, and it opens
+ * "Waiting for you" in the Intelligence Bar: today's spoken requests that nobody
+ * confirmed or cancelled (GET /waiting). What Claude asked for is on the Approvals page.
+ * A confirmation card ends after 10 minutes, so a tap asks the server for a new one, made from the records as they are now, and it opens
  * right here. Nothing runs until Confirm on that card.
  */
 import { useCallback, useEffect, useRef, useState } from "react";

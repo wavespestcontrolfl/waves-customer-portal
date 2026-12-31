@@ -3,7 +3,7 @@
    stronger text keep route and safety details legible in the field. */
 .tech-field,
 .tech-field-portal.tech-treatment-zone,
-.tech-field-portal.tech-service-photos:not(.tech-visit-surface--dark),
+.tech-field-portal.tech-service-photos,
 .tech-field-portal.tech-estimate-sheet,
 .tech-field-portal.tech-sales-sheet {
   --tf-ink: var(--waves-navy, #1b2c5b);
@@ -60,7 +60,7 @@
     --tf-ice-border: rgba(125, 211, 252, 0.35);
   }
   html.admin-app[data-admin-theme="dark"] .tech-field-portal.tech-sales-sheet { color-scheme: dark; }
-  html.admin-app[data-admin-theme="dark"] :is(.tech-field, .tech-field-portal.tech-treatment-zone, .tech-field-portal.tech-service-photos:not(.tech-visit-surface--dark), .tech-field-portal.tech-estimate-sheet, .tech-field-portal.tech-sales-sheet) {
+  html.admin-app[data-admin-theme="dark"] :is(.tech-field, .tech-field-portal.tech-treatment-zone, .tech-field-portal.tech-service-photos, .tech-field-portal.tech-estimate-sheet, .tech-field-portal.tech-sales-sheet) {
     --tf-ink: var(--waves-navy, #e2ecf8);
     --tf-body: #f4f5f6;
     --tf-muted: #cbd5e1;
@@ -234,7 +234,6 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 .tf-pill-sos { border: 1.5px solid var(--tf-ink); background: var(--tf-surface); color: var(--tf-ink); font-weight: 700; }
 .tf-qr-card { display: flex; justify-content: center; padding: 16px; background: #ffffff; border: 1px solid var(--tf-line); border-radius: 10px; }
 .tf-qr-error { margin: 0; font-size: 14px; color: #1b2c5b; }
-.tf-qr-img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 @media (max-width: 450px) {
   .tf-top-strip { gap: 4px; }
   .tf-tabs { gap: 2px; }
@@ -325,9 +324,9 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 @media not print { html.admin-app[data-admin-theme="dark"] .tech-field { --tf-ok-bg: rgba(16, 185, 129, 0.2); --tf-ok-border: rgba(52, 211, 153, 0.45); --tf-ok-ink: #a7f3d0; } }
 
 /* Only the field versions of these tools inherit the field palette. The
-   office and inspection-mode dialogs keep their own theme. */
+   office dialogs keep their own theme. */
 .tech-field-portal.tech-treatment-zone,
-.tech-field-portal.tech-service-photos:not(.tech-visit-surface--dark) {
+.tech-field-portal.tech-service-photos {
   --tech-page: var(--tfx-bg);
   --tech-bg: var(--tf-surface);
   --tech-card: var(--tf-surface);
@@ -381,12 +380,12 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 /* Keep selected photo types and the upload action distinct over the
    legacy dark dialog button rules. */
 @media not print {
-  html.admin-app[data-admin-theme="dark"] .tech-field-portal.tech-service-photos:not(.tech-visit-surface--dark) .tech-visit-photo-types .ui-action.tech-visit-action[aria-pressed="true"] {
+  html.admin-app[data-admin-theme="dark"] .tech-visit-surface.tech-field-portal.tech-service-photos .tech-visit-photo-types .ui-action.tech-visit-action[aria-pressed="true"] {
     background: var(--tech-selected-bg);
     border-color: var(--tech-selected-border);
     color: var(--tech-selected-fg);
   }
-  html.admin-app[data-admin-theme="dark"] .tech-field-portal.tech-service-photos:not(.tech-visit-surface--dark) .ui-action.tech-visit-primary:not(:disabled) {
+  html.admin-app[data-admin-theme="dark"] .tech-visit-surface.tech-field-portal.tech-service-photos .ui-action.tech-visit-primary:not(:disabled) {
     background: var(--tech-cta-bg);
     border-color: var(--tech-cta-border);
     color: var(--tech-cta-fg);
@@ -413,14 +412,6 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 
 /* The technician estimate opens in a portal, outside the field workspace. */
 .tech-estimate-sheet { overflow-wrap: anywhere; }
-.tf-estimate-service {
-  display: flex; align-items: center; gap: 10px; min-height: 48px; box-sizing: border-box; padding: 8px 12px;
-  margin-bottom: 8px; border-radius: 10px; font-size: 16px; font-weight: 500; cursor: pointer;
-  color: var(--tf-ink); border: 1px solid var(--tf-line-strong);
-}
-.tf-estimate-service:has(:checked) { background: var(--tf-ice); color: var(--tf-ocean); border-color: currentColor; font-weight: 700; }
-.tech-estimate-sheet input[type="checkbox"] { flex-shrink: 0; accent-color: var(--tf-ocean); }
-.tech-estimate-sheet label:has(input[type="checkbox"]) { min-height: 48px !important; }
 .tech-estimate-sheet .tf-chip[aria-pressed="true"] { background: var(--tf-ocean); color: var(--tf-on-ocean); border-color: var(--tf-ocean); }
 
 /* Social Post */

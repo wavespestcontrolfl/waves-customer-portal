@@ -6,10 +6,11 @@ import AdminLink from './AdminLink';
 import '../../styles/admin-bell.css';
 import useBellInbox from '../../hooks/useBellInbox';
 import { Tab, TabList, Tabs } from '../ui';
+import { HoldUntilFresh } from '../../hooks/usePhoneListReturn';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { isBellTextOpen } from '../../lib/adminBellText';
 import { bellTime, cornerDateFor, openLabelFor, titleWithoutArea } from '../../lib/adminAlertRow';
-import AdminBellActions, { AdminVoicemailListen, MoreToggleButton } from './AdminBellActions';
+import AdminBellActions, { AdminVoicemailListen } from './AdminBellActions';
 
 const PushSettingsV2 = lazyPanel(() => import('./PushSettingsV2'));
 
@@ -37,7 +38,7 @@ function AdminBellCustomer({ n, customerName }) {
   return <div className="admin-bell-meta-row"><span className="admin-bell-customer">{customer}</span></div>;
 }
 
-function AdminBellRowHeader({ unread, title, chip, corner, more }) {
+function AdminBellRowHeader({ unread, title, chip, corner }) {
   return (
     <div className="admin-bell-card-head">
       {unread && <span className="admin-bell-unread-dot" aria-hidden="true" />}
@@ -48,19 +49,23 @@ function AdminBellRowHeader({ unread, title, chip, corner, more }) {
         </span>
       )}
       <span className="admin-bell-corner">{corner}</span>
-      {more}
     </div>
   );
 }
 
 function AdminBellRowContent({ n, isMobile, helpers, handlers }) {
   const voicemail = helpers.voicemailRecordingFor(n, 'admin');
+  // A long body is stored cut short, with the whole of it in `detail`: the card shows the whole one, once.
+  const detail = helpers.fullTextFor(n, 'admin');
+  const cut = detail && n.body && detail.replace(/\s+/g, ' ').startsWith(n.body.replace(/(?:\u2026|\.\.\.)\s*$/, '').trim().replace(/\s+/g, ' '));
   const sourceText = typeof n?.source_text === 'string' && n.source_text.trim() ? n.source_text : null;
 
   return (
     <>
       {sourceText && <div title={sourceText} className="admin-bell-source"><span>&ldquo;{sourceText}&rdquo;</span></div>}
-      {n.body && <div title={n.body} className="admin-bell-body">{n.body}</div>}
+      {n.body && !cut && <div className="admin-bell-body">{n.body}</div>}
+      {detail && <div className="admin-bell-full-detail">{detail}</div>}
+      {(n.ownerSaid || []).map((line) => <div key={line} className="admin-bell-source"><span>{line}</span></div>)}
       {voicemail && (
         <AdminVoicemailListen
           recordingId={voicemail}
@@ -73,9 +78,6 @@ function AdminBellRowContent({ n, isMobile, helpers, handlers }) {
 }
 
 function AdminBellRow({ n, isMobile, helpers, handlers, onClose }) {
-  const [moreOpen, setMoreOpen] = useState(false);
-  // Show full text unclamps the whole card (title, quote, body) and shows the stored detail.
-  const [expanded, setExpanded] = useState(false);
   const href = helpers.linkFor(n);
   const unread = !n.read_at;
   const title = titleWithoutArea(helpers.displayTitle(n), helpers.areaChipLabel(n));
@@ -92,7 +94,7 @@ function AdminBellRow({ n, isMobile, helpers, handlers, onClose }) {
   };
 
   const openLabel = openLabelFor(n);
-  const cardClass = `admin-bell-card${unread ? ' admin-bell-card--unread' : ''}${expanded ? ' admin-bell-card--expanded' : ''}${href ? ' admin-bell-card--clickable waves-focus-ring' : ''}`;
+  const cardClass = `admin-bell-card${unread ? ' admin-bell-card--unread' : ''}${href ? ' admin-bell-card--clickable waves-focus-ring' : ''}`;
 
   return (
     <div
@@ -107,7 +109,6 @@ function AdminBellRow({ n, isMobile, helpers, handlers, onClose }) {
         title={title}
         chip={helpers.digestKindChip(n)}
         corner={cornerDateFor(n)}
-        more={<MoreToggleButton moreOpen={moreOpen} setMoreOpen={setMoreOpen} />}
       />
       <AdminBellCustomer n={n} customerName={helpers.customerNameFor(n, 'admin')} />
       <AdminBellRowContent n={n} isMobile={isMobile} helpers={helpers} handlers={handlers} />
@@ -119,13 +120,8 @@ function AdminBellRow({ n, isMobile, helpers, handlers, onClose }) {
         openHref={href}
         openLabel={openLabel || (/^review\b/i.test(title) ? 'Review' : 'Open')}
         keepOpen={Boolean(openLabel)}
-        fullText={helpers.fullTextFor(n, 'admin')}
-        detailOpen={expanded}
-        setDetailOpen={setExpanded}
         reportLink={helpers.reportLinkFor(n)}
         allowDone={helpers.canMarkDone(n, 'admin')}
-        moreOpen={moreOpen}
-        setMoreOpen={setMoreOpen}
         onOpen={activateRow}
         onReply={(e, target) => handlers.openReply(e, n, target)}
         onRunAction={(e, a) => handlers.runAction(e, n, a)}
@@ -189,7 +185,6 @@ function AdminBellBody({
   isMobile, loading, loadFailed, notifications, groups, hasMore, loadingMore, moreFailed,
   loadNotifications, loadMore, helpers, handlers, doneProps, onClose,
 }) {
-  if (loading) return <div className="admin-bell-empty">Loading{'\u2026'}</div>;
   if (loadFailed) {
     return (
       <div className="admin-bell-empty">
@@ -200,8 +195,10 @@ function AdminBellBody({
       </div>
     );
   }
-  return (
+  // Rows from the last time stay in place, locked, until the bell has read them again.
+  return loading && notifications.length === 0 ? <div className="admin-bell-empty">Loading{'\u2026'}</div> : (
     <>
+      <HoldUntilFresh held={loading} noted>
       {notifications.length === 0 ? (
         <div className="admin-bell-empty">No notifications yet</div>
       ) : groups.map(([group, items]) => (
@@ -222,6 +219,7 @@ function AdminBellBody({
           </button>
         </div>
       )}
+      </HoldUntilFresh>
       <RecentlyDoneSection {...doneProps} />
       {doneProps?.isAdminRole && (
         <div className="admin-bell-footer-block admin-bell-footer-links">

@@ -89,15 +89,14 @@ const saysToday = (sentence) => !OTHER_DAY.test(sentence) && clausesOf(sentence)
 });
 
 /** What the note plainly says: the rodents, signs, trap work, and the lines the report quotes. `off` holds what the tech tapped off. */
-export function readTrappingNote(note, off = new Set()) {
+export function readTrappingNote(note) {
   const statementsIn = (sentences) => sentences.flatMap(clausesOf).flatMap(statementsOf);
   const sentences = sentencesOf(note);
   const statements = statementsIn(sentences);
   const onTraps = namesStated(statementsIn(sentences.filter((sentence) => ABOUT_TRAPS.test(sentence))), TRAP_WORK);
   const work = namesStated(statements, TRAP_WORK).filter((name) => !NEEDS_TRAPS.includes(name) || onTraps.includes(name));
-  const kept = (names) => names.filter((name) => !off.has(name));
   const { found, advice, refused } = reportLines(note, saysToday);
-  return { rodents: kept(namesStated(statements, RODENTS)), evidence: kept(namesStated(statements, EVIDENCE)), work: kept(work), found: kept(found), advice: kept(advice), refused };
+  return { rodents: namesStated(statements, RODENTS), evidence: namesStated(statements, EVIDENCE), work, found, advice, refused };
 }
 
 /** The trap work this visit can record: traps going out today cannot have been reset or moved. */

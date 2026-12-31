@@ -1,7 +1,8 @@
 // client/src/components/tech/GallonsPicker.jsx
 //
 // "How many gallons did you spray?": the one gallons question on the Complete sheets (the lawn weed mix and a sprayed product on the
-// pest sheet). The gallons start empty and are never carried over from another visit. `onChange` gets `{ sprayedGallons, gallonsOther }`.
+// pest sheet). The gallons start empty, or at the whole lawn's on the lawn
+// sheet, and are never carried over from another visit. `named` is what a screen reader hears where one screen has several. `onChange` gets `{ sprayedGallons, gallonsOther }`.
 import React, { useId } from 'react';
 import { Input } from '../ui';
 import { Chip } from './FastCompleteParts';
@@ -9,13 +10,16 @@ import SlideRow from './SlideRow';
 import { GALLON_CHOICES, MAX_GALLONS, gallonsOf } from '../../lib/lawn-weed-gallons';
 import { gallonsText } from '../../lib/pest-tanks';
 
-// The gallons offered, with the planned ones and any kept from before as buttons too.
+// The gallons offered, with the planned ones and any kept from before as buttons too. More than the list goes to (a whole lawn's) comes
+// first: the row opens on what is picked, and at the end it would slide ¼ to 1 off a phone.
 function choicesWith(options, values) {
   const missing = [...new Set(values)].filter((value) => value && !options.some(([listed]) => listed === value));
-  return [...options, ...missing.map((value) => [value, gallonsText(value).replace(' gal', '')])].sort((a, b) => a[0] - b[0]);
+  const most = Math.max(...options.map(([listed]) => listed));
+  const place = ([value]) => (value > most ? value - Number.MAX_SAFE_INTEGER : value);
+  return [...options, ...missing.map((value) => [value, gallonsText(value).replace(' gal', '')])].sort((a, b) => place(a) - place(b));
 }
 
-export default function GallonsPicker({ row, ask = 'How many gallons did you spray?', hint, quiet, planned, options = GALLON_CHOICES, showPlan, most = MAX_GALLONS, locked, onChange, children }) {
+export default function GallonsPicker({ row, ask = 'How many gallons did you spray?', hint, named, planned, options = GALLON_CHOICES, showPlan, most = MAX_GALLONS, locked, onChange, children }) {
   const askId = useId();
   const { sprayedGallons, gallonsOther = false } = row;
   const tapped = !gallonsOther && gallonsOf(row, most);
@@ -23,11 +27,9 @@ export default function GallonsPicker({ row, ask = 'How many gallons did you spr
   const choices = choicesWith(options, [planned, tapped]);
   const outlined = showPlan && !gallonsOther && !tapped ? planned : null;
   return (
-    <div role="group" aria-labelledby={askId} className="tech-spot-area">
-      <div className={quiet ? 'sr-only' : undefined}>
-        <p id={askId} className="tech-product-editor-label tech-weed-ask">{ask}</p>
-        {hint && <p className="tech-visit-muted">{hint}</p>}
-      </div>
+    <div role="group" {...(named ? { 'aria-label': named } : { 'aria-labelledby': askId })} className="tech-spot-area">
+      <p id={askId} className="tech-product-editor-label tech-weed-ask">{ask}</p>
+      {hint && <p className="tech-visit-muted">{hint}</p>}
       <SlideRow>
         {choices.map(([value, label]) => (
           <Chip key={value} className={value === outlined ? 'tech-gallons-planned' : undefined} label={label} disabled={locked} pressed={tapped === value} onClick={() => onChange({ sprayedGallons: value, gallonsOther: false })} />

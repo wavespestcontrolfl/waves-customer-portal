@@ -1,7 +1,7 @@
 import { TECHNICIAN_HOME } from '../lib/fieldView';
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
-import QRCode from 'qrcode';
+import WavesQr, { makeWavesQr } from '../components/WavesQr';
 import {
   clearStaffDeviceData,
   getAdminAuthToken,
@@ -14,6 +14,7 @@ import {
   startGoogleSignIn,
 } from '../native/wavesAdminGoogleSignIn';
 import { refetchFlags } from '../hooks/useFeatureFlag';
+import { Switch } from '../components/ui/Switch';
 import { UiSurface } from '../components/ui/UiSurface';
 import { useAdminDialogs } from '../hooks/useAdminDialogs';
 
@@ -26,6 +27,7 @@ function clearStoredSession() {
     try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
   }
 }
+import { PasswordBox } from '../components/admin/PasswordBox';
 import {
   ADMIN_FONT,
   AUTH,
@@ -104,14 +106,14 @@ function PasswordField({ id, value, onChange }) {
   return (
     <>
       <label htmlFor={id} style={labelStyle}>Current password</label>
-      <input
+      <PasswordBox
         id={id}
-        type="password"
         autoComplete="current-password"
         value={value}
         onChange={(event) => onChange(event.target.value)}
         required
-        style={{ ...inputStyle, marginBottom: 16 }}
+        style={inputStyle}
+        gap={16}
       />
     </>
   );
@@ -158,9 +160,10 @@ function RecoveryCodesCard({ codes, onDone }) {
         <button type="button" onClick={download} style={outlineButton}>Download</button>
       </div>
       {notice && <p role="status" style={{ color: AUTH.muted, fontSize: 14, margin: '10px 0 0' }}>{notice}</p>}
-      <label style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 16, color: AUTH.text, fontSize: 14, minHeight: 44 }}>
-        <input type="checkbox" checked={saved} onChange={(event) => setSaved(event.target.checked)} style={{ width: 20, height: 20 }} />
+      <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, marginTop: 16, color: AUTH.text, fontSize: 14, minHeight: 48, cursor: 'pointer' }}>
         I saved these codes
+        {/* This page has its own dark colours, which the shared switch does not follow. */}
+        <Switch aria-label="I saved these codes" checked={saved} onChange={setSaved} style={{ backgroundColor: saved ? '#0a7ebd' : '#71717a' }} />
       </label>
       <button type="button" disabled={!saved} onClick={onDone} style={{ ...primaryButton(false), opacity: saved ? 1 : 0.5, cursor: saved ? 'pointer' : 'not-allowed' }}>
         Done
@@ -173,7 +176,7 @@ function ScanCard({ setup, code, setCode, error, busy, onSubmit, onCancel }) {
   const [qr, setQr] = useState('');
   useEffect(() => {
     let cancelled = false;
-    QRCode.toDataURL(setup.otpauthUrl, { errorCorrectionLevel: 'M', margin: 1, width: 220 })
+    makeWavesQr(setup.otpauthUrl)
       .then((url) => { if (!cancelled) setQr(url); })
       .catch(() => { if (!cancelled) setQr(''); });
     return () => { cancelled = true; };
@@ -186,8 +189,8 @@ function ScanCard({ setup, code, setCode, error, busy, onSubmit, onCancel }) {
       </p>
       <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 16 }}>
         {qr
-          ? <img src={qr} alt="QR code for your authenticator app" width={220} height={220} style={{ borderRadius: 8, background: '#fff' }} />
-          : <div style={{ width: 220, height: 220, borderRadius: 8, background: AUTH.sunken }} />}
+          ? <WavesQr src={qr} label="Your authenticator app" />
+          : <div style={{ width: 280, height: 280, borderRadius: 14, background: AUTH.sunken }} />}
       </div>
       <p style={{ fontSize: 14, color: AUTH.muted, margin: '0 0 6px' }}>Can't scan? Enter this key in the app instead:</p>
       <div style={{ ...monoBox, padding: '12px 14px', letterSpacing: 1, wordBreak: 'normal', overflowWrap: 'anywhere', marginBottom: 16, userSelect: 'all' }}>
@@ -369,7 +372,7 @@ export default function AdminTwoStepPage() {
     }
     adoptSession(data, authToken);
     if (!response.ok) {
-      throw Object.assign(new Error(data.error || 'Something went wrong. Try again.'), { status: response.status, code: data.code });
+      throw Object.assign(new Error(data.error || 'Two-step sign-in did not answer. Try again.'), { status: response.status, code: data.code });
     }
     return data;
   };

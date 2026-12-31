@@ -274,10 +274,10 @@ function labeledControl(text) {
   return screen.getByText(text, { selector: 'label' }).parentElement.querySelector('select, input, textarea');
 }
 const apptDiscountSelect = () => labeledControl('Discount');
-// The "Create invoice on completion" checkbox IS wrapped by its <label>
+// The "Create invoice on completion" switch IS wrapped by its <label>
 // (unlike the visual-only siblings above), so its text sits inside a
 // <span> next to the <input> — walk up to the label, then back down.
-const invoiceCheckbox = () => screen.getByText('Create invoice on completion').closest('label').querySelector('input[type="checkbox"]');
+const invoiceCheckbox = () => screen.getByText('Create invoice on completion').closest('label').querySelector('[role="switch"]');
 
 beforeEach(() => {
   __resetDiscountStackingCache();

@@ -1,22 +1,31 @@
 // admin-ui-standard: v1
 import React from "react";
 import { EPA_REG_PATTERN, productLabelLink } from "../../lib/product-label";
-import { ProductPicture, Section, gearPicture } from "../schedule/SlideParts";
+import EquipmentSection from "../schedule/EquipmentSection";
+import { ProductPicture, Section } from "../schedule/SlideParts";
 import { Slide } from "../schedule/SlideRow";
+import PdfActions from "../PdfActions";
+import ProductDocumentLink from "../ProductDocumentLink";
 import { Button } from "../ui";
-import SheetRows, { InfoSheet } from "./SheetRows";
+import SheetRows, { InfoSheet, OpenRow, RowCard } from "./SheetRows";
+import StepCard, { stepCardKey } from "./StepCard";
 
-export function DocLink({ href, children }) {
-  return <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center text-16 font-medium text-[var(--waves-ocean)] no-underline u-focus-ring">{children}</a>;
+/** A link's look. `document` is what ProductDocumentLink opens inside the portal; without one it is a link to `href`. */
+export function DocLink({ href, document = { product: {} }, children }) {
+  return <ProductDocumentLink {...document} url={href} className="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-left text-16 font-medium text-[var(--waves-ocean)] no-underline u-focus-ring">{children}</ProductDocumentLink>;
 }
+
+/** What an SOP's product is to the viewer, for one of its documents. */
+export const documentsOf = ({ id, product, name, sections }) => (type, page) => ({ product: { id, name: product || name, labelSections: sections }, type, page });
 
 export function ProductLinks({ product }) {
   const label = productLabelLink({ labelUrl: product.labelUrl, epaRegNumber: product.epa });
+  const document = documentsOf(product);
   return <>
     {product.documentNote && <p className="m-0 mb-1">{product.documentNote}</p>}
     <span className="flex flex-wrap items-center gap-x-5">
-      {label ? <DocLink href={label.href}>{product.archived ? "Archived label" : label.text}</DocLink> : <span>No label on file</span>}
-      {product.sdsUrl ? <DocLink href={product.sdsUrl}>SDS</DocLink> : <span>No SDS on file</span>}
+      {label ? <DocLink href={label.href} document={document(product.labelUrl && "label")}>{product.archived ? "Archived label" : label.text}</DocLink> : <span>No label on file</span>}
+      {product.sdsUrl ? <DocLink href={product.sdsUrl} document={document("sds")}>SDS</DocLink> : <span>No SDS on file</span>}
     </span>
   </>;
 }
@@ -31,14 +40,23 @@ const ProductSlide = ({ product, onOpen }) => (
 export const mainSteps = ({ service, primaryLines }) => primaryLines.filter((line) => ![service.name, service.visitTitle].includes(line));
 
 // Section titles and the notice come from the server, which prints the same ones on the PDF.
-function SopContent({ sop, download, onProduct }) {
+function SopContent({ sop, pdf, layer, onProduct }) {
   const [safety, steps, ifNeeded, notes] = sop.labels.sections;
-  // An SOP saved with a visit before 2026-12-25 names no equipment.
-  const gear = sop.gear || [];
+  const products = (title) => sop.products.length > 0 && <Section title={title}>{sop.products.map((product, i) => <ProductSlide key={i} product={product} onOpen={onProduct && (() => onProduct(product))} />)}</Section>;
+  const card = sop[stepCardKey(sop)];
+  if (card) return <>
+    <StepCard of={sop} note={card.note} labels={products("Labels")} grass={sop.grass} layer={layer} />
+    {sop.lawn && <><SheetRows title={safety} lines={[sop.labels.notice, ...sop.safetyRules]} /><SheetRows title={notes} lines={sop.notes} /></>}
+    {/* Its products' labels and safety sheets. The general pest card has them in its Bring step. */}
+    {!sop.pestCard && products("Labels")}
+    {pdf}
+  </>;
   return <>
-    {download}
-    {sop.products.length > 0 && <Section title="Products">{sop.products.map((product, i) => <ProductSlide key={i} product={product} onOpen={onProduct && (() => onProduct(product))} />)}</Section>}
-    {gear.length > 0 && <Section title="Equipment">{gear.map((item) => <Slide key={item.key} picture={gearPicture(item)} name={item.name} />)}</Section>}
+    {pdf}
+    {products("Products")}
+    {/* An SOP saved with a visit before 2026-12-25 names no equipment. */}
+    <EquipmentSection gear={sop.gear} layer={layer} />
+    {(sop.priceList || []).map(({ title, rows }) => <RowCard key={title} title={title}>{rows.map(({ label, price }) => <OpenRow key={label} name={label} value={price} />)}</RowCard>)}
     <SheetRows title={safety} lines={[sop.labels.notice, ...sop.safetyRules]} />
     <SheetRows title={steps} lines={mainSteps(sop)} ordered />
     <SheetRows title={ifNeeded} lines={sop.secondaryLines} />
@@ -65,15 +83,14 @@ function SopBody({ detail, retry, ...content }) {
 
 // `choice` is what the SOP is picked by, its grass and month. Until it says one, `detail` is null. `onProduct` opens a product's own
 // pop-up, in the library only.
-export default function ServiceSopSheet({ service, choice, detail, retry, onClose, onDownload, onProduct, saving, message, after = null }) {
+export default function ServiceSopSheet({ service, choice, detail, retry, layer, onClose, getPdf, onProduct, onMessage, after = null }) {
   const sop = detail?.data?.available ? detail.data : null;
-  const visit = sop && [!choice && sop.grass, !choice && sop.service.month, sop.service.visitTitle !== service.name && sop.service.visitTitle].filter(Boolean).join(" · ");
+  const perYear = sop?.treeShrub?.perYear;
+  const visit = sop && [perYear && `${perYear} a year`, !choice && sop.grass, !choice && sop.service.month, sop.service.visitTitle !== service.name && sop.service.visitTitle].filter(Boolean).join(" · ");
   return (
-    <InfoSheet title={service.name} note={visit} ariaLabel={service.name + (service.checklist ? " checklist" : " SOP")} swipeToClose={!after} onClose={onClose}>
-      {message && <p role="alert" className="m-0">{message}</p>}
+    <InfoSheet title={service.name} note={visit} ariaLabel={service.name + (service.checklist ? " checklist" : " SOP")} swipeToClose={!after} layer={layer} onClose={onClose}>
       {choice}
-      {detail && <SopBody detail={detail} retry={retry} onProduct={onProduct} download={
-        <Button variant="primary" disabled={saving} onClick={onDownload} className="min-h-12 w-full sm:w-auto">{saving ? "Saving…" : "Download"}</Button>} />}
+      {detail && <SopBody detail={detail} retry={retry} layer={layer} onProduct={onProduct} pdf={<PdfActions title={service.name} getPdf={getPdf} onMessage={onMessage} />} />}
       {after}
     </InfoSheet>
   );

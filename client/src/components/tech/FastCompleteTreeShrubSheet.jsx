@@ -44,15 +44,19 @@
 // gate is off: this visit then needs the full form).
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import useIsMobile from '../../hooks/useIsMobile';
-import { bedFeedCountyLimitLine, bedFeedRatePer1000 } from '../../lib/bed-feed-rate';
+import { bedFeedCountyLimitLine } from '../../lib/bed-feed-rate';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { CustomerContact } from './FastCompleteLawnSheet';
+import useVisitPicks from './useVisitPicks';
+import { ProductWarning, useProductWarnings, useWarned } from '../ProductWarnings';
+import { CaptureButtons } from './VisitCapture';
+import useVisitCapture from '../../hooks/useVisitCapture';
 import VisitPhotoReview from './VisitPhotoReview';
-import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
+import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, slotsToShow, usePhotoSlotState } from './FastCompletePhotoSlots';
 import { defaultApplicationMethodForLine } from '../../lib/product-rate-prefill';
 import {
   UNIT_CHOICES, amountText, hasAmount, measureUnit, productUnits, stockHolds,
@@ -68,23 +72,33 @@ import {
   SEND_LABEL,
 } from './FastCompleteParts';
 import VisitTipAndPost, { useTipAndPost } from './VisitTipAndPost';
-import ProductList, { useOpenProduct } from './ProductList';
+import ProductList, { ProductNote, useOpenProduct } from './ProductList';
 import ProductsHead from './ProductsHead';
-import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
+import { CollectPayment, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
+import { VisitCustomer } from './TalkVisitLines';
 import { PestCheckSection, usePestCheck } from './FastCompleteTreeShrubPestCheck';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
 import CloseoutExtras from './CloseoutExtras';
-import { ClockHeader, CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, HotspotMemoryStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
+import { CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, HotspotMemoryStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { withPestCheck } from '../../lib/tree-shrub-pest-check';
 import { evaluateNeonicCap } from '../../lib/tree-shrub-neonic-cap';
 import { isGranularPalmFertilizer, suggestedTreeShrubDose } from '../../lib/fast-complete-dosage';
+import { inUsageUnit, spotAmountText } from '../../lib/lawn-sheet-rows';
+import { atSprayedGallons, sprayAsk, tankRateOf } from '../../lib/spray-gallons';
+import SprayGallons from './SprayGallons';
+import { gallonsRecord, gallonsShown } from '../../lib/amount-gallons';
+import { OwnMix, SqftTreated } from './LawnProductTabs';
+import { bedRate, bedSqftBox, bedStrength, stampedBed, workedBed } from '../../lib/bed-feed-entry';
+import { entryRecord, mixOff, mixOn } from '../../lib/lawn-spray-entry';
 import FERTILIZER_EVIDENCE from '../../../../shared/tree-shrub-fertilizer-evidence.json';
 import { Button, Input, ActionFeedback, cn } from '../ui';
 import '../../styles/tech-workflow.css';
+import { useDraftRows, useDraftState } from '../../hooks/useSheetDraft';
+import { reentryProductsOf } from '../../lib/fast-complete-wrap-up';
 
-const NP_BLACKOUT_TEXT = 'N/P blackout warning (Jun 1–Sep 30) — recorded on visit';
+const NP_BLACKOUT_TEXT = 'N/P blackout warning (Jun 1–Sep 30), recorded on visit';
 // The server's jointMosquitoAccount flag: this account also has mosquito service
 // (the T&S protocol asks for a scale / sooty mold / mite check at every visit).
 const JOINT_MOSQUITO_NOTICE = 'This account also has mosquito service. Check for scale, sooty mold and mites; photo any find.';
@@ -211,9 +225,7 @@ const heldLine = (row, holds) => {
 
 // The non-blocking county-limit line for an applied 13-0-13 row: the higher of the entered rate (none on this sheet) and the
 // amount over the treated square feet, the same reading the full form and the server use. null when it cannot be read or is fine.
-const bedFeedLine = (row) => (row.needsArea && row.active
-  ? bedFeedCountyLimitLine(row.name, bedFeedRatePer1000({ totalAmount: row.totalAmount, amountUnit: row.amountUnit, areaValue: row.areaValue, areaUnit: 'sqft' }))
-  : null);
+const bedFeedLine = (row) => (row.needsArea && row.active ? bedFeedCountyLimitLine(row.name, bedRate(row, row.bedSqft)) : null);
 
 // A catalog product's method on this line: foliar spray unless it is a
 // granule or a drench.
@@ -263,11 +275,15 @@ function warningText(warning) {
   return '';
 }
 
-// The suggestion rows: this month's products the catalog still has (never an
-// injection), each starting off, with last time's amount when the server has one.
+// The month's rows: this month's products the catalog still has (never an injection). One with last time's amount
+// starts on (owner 2026-12-27). One with no amount, a warning, an N/P blackout or no room under the yearly cap starts
+// off, for the tech to tap; so does every one when the history behind those warnings could not be read.
 function monthRows(data, products, lastVisit) {
   const byId = new Map(products.map((product) => [String(product.id), product]));
   const lastAmounts = lastAmountsOf(lastVisit);
+  const warned = new Set(normalizedContextWarnings(data).map((warning) => String(warning.productId)));
+  const startsOn = (row) => row.fromLast && !row.npBlackout && !warned.has(String(row.productId)) && data.warningsUnavailable !== true && data.neonicCap?.available !== false
+    && evaluateNeonicCap(data.neonicCap, [...rows, { ...row, active: true }]).holds.length === 0;
   const seen = new Set();
   const rows = [];
   for (const month of Array.isArray(data?.monthProducts) ? data.monthProducts : []) {
@@ -275,7 +291,8 @@ function monthRows(data, products, lastVisit) {
     const product = byId.get(id);
     if (!product || seen.has(id)) continue;
     seen.add(id);
-    rows.push(productRow(product, { method: monthMethod(month.method, product), last: month.lastAmount || lastAmounts[id] || null, bedSqft: data?.bedSqft, bedSqftEstimated: data?.bedSqftEstimated }));
+    const row = productRow(product, { method: monthMethod(month.method, product), last: month.lastAmount || lastAmounts[id] || null, bedSqft: data?.bedSqft, bedSqftEstimated: data?.bedSqftEstimated });
+    rows.push({ ...row, active: startsOn(row) });
   }
   return rows;
 }
@@ -371,26 +388,40 @@ function useTreeShrubContext({ base, request, service }) {
   return { ...ctx, retry, refreshStock };
 }
 
+const gallonRateOf = (row, visitId) => (row.method === 'granular_broadcast' || row.needsArea ? null
+  : tankRateOf(row.product, { visitId, serviceLine: 'tree_shrub', method: row.method, dimension: row.dimension }));
+
+// Snapshot and palm feed open on this home's amount and follow its palms until the tech types one. 13-0-13's is the county's most, so
+// it stays a tap.
+function atHomeDose(row, dose) {
+  if (!dose || row.needsArea || row.amountTyped || row.dimension !== 'weight') return { ...row, dose };
+  return { ...row, dose, totalAmount: dose.amount, amountUnit: dose.unit, fromLast: false, homeSized: true };
+}
+
+// The row a product the tech adds starts as.
+const addedRow = (product, ctx, lastAmounts) => productRow(product, {
+  method: catalogMethod(product), last: lastAmounts[String(product.id)] || null, added: true, bedSqft: ctx.bedSqft, bedSqftEstimated: ctx.bedSqftEstimated,
+  heldReason: ctx.monthProductHolds.find((item) => item.name === product.name)?.reason || flagsOf(product).nutriRootHoldReason || '',
+});
+
 // The tech's own taps on the sheet's products. One product, one row.
-function useProductRows(ctx) {
-  const [rows, setRows] = useState(ctx.rows);
+function useProductRows(ctx, form) {
   const lastAmounts = useMemo(() => lastAmountsOf(ctx.lastVisit), [ctx.lastVisit]);
+  const [rows, setRows] = useDraftRows('rows', ctx.rows, { products: ctx.products, build: (product) => addedRow(product, ctx, lastAmounts) });
   const updateRow = useCallback((productId, patch) => {
-    setRows((prev) => prev.map((row) => (row.productId === productId
-      // An amount the tech changed is no longer last time's.
-      ? { ...row, ...patch, ...('totalAmount' in patch || 'amountUnit' in patch ? { fromLast: false } : {}) }
-      : row)));
+    setRows((prev) => prev.map((row) => {
+      if (row.productId !== productId) return row;
+      // An amount the tech changed is no longer last time's, nor this home's.
+      const next = { ...row, ...('totalAmount' in patch || 'amountUnit' in patch ? { fromLast: false, amountTyped: true } : {}), ...patch };
+      return row.needsArea ? stampedBed(row, { ...next, ...('totalAmount' in patch && { amountEntered: patch.totalAmount !== '', amountCarried: !!patch.amountCarried }) }) : next;
+    }));
   }, []);
   const addProduct = useCallback((product) => {
     const flags = flagsOf(product);
-    const monthHoldReason = ctx.monthProductHolds.find((item) => item.name === product.name)?.reason || '';
-    const heldReason = monthHoldReason || flags.nutriRootHoldReason || '';
-    setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [
+    setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev.map((row) => (row.productId === product.id ? { ...row, active: row.active || !flags.nutriRootHoldReason } : row)) : [
       ...prev,
       {
-        ...productRow(product, {
-          method: catalogMethod(product), last: lastAmounts[String(product.id)] || null, added: true, bedSqft: ctx.bedSqft, bedSqftEstimated: ctx.bedSqftEstimated, heldReason,
-        }),
+        ...addedRow(product, ctx, lastAmounts),
         // An interval/history or N/P blackout warning is advisory for an
         // application the tech is already recording, so selecting the catalog
         // result opens its editor. NutriRoot's ordinance/evidence notice still
@@ -398,8 +429,9 @@ function useProductRows(ctx) {
         active: !flags.nutriRootHoldReason,
       },
     ]));
-  }, [lastAmounts, ctx.bedSqft, ctx.bedSqftEstimated, ctx.monthProductHolds]);
+  }, [lastAmounts, ctx]);
   const removeRow = useCallback((productId) => setRows((prev) => prev.filter((row) => row.productId !== productId)), []);
+  useVisitPicks(ctx.visit?.id, 'tree_shrub', ctx.products, rows, addProduct, removeRow);
   // A fresh stock read changes each row's stock on hand, nothing the tech set.
   const applyStock = useCallback((fresh) => {
     setRows((prev) => prev.map((row) => {
@@ -407,7 +439,15 @@ function useProductRows(ctx) {
       return latest ? { ...row, product: { ...row.product, inventory_on_hand: latest.inventory_on_hand, inventory_unit: latest.inventory_unit } } : row;
     }));
   }, []);
-  return { rows, updateRow, addProduct, removeRow, applyStock };
+  // A spray kept by the gallon is entered in gallons (owner 2026-12-26); any other keeps its amount box.
+  const visitId = ctx.visit?.id;
+  const { palmCount, palmLarge } = form;
+  const { bedSqft, bedSqftEstimated, lastPalms, palmSizes } = ctx;
+  const shown = useMemo(() => rows.map((row) => (row.needsArea ? { ...workedBed(row, bedSqft), bedSqft } : row)).map((row) => atHomeDose(
+    atSprayedGallons({ ...row, gallonRate: gallonRateOf(row, visitId) }),
+    suggestedTreeShrubDose(row, { bedSqft, bedSqftEstimated, palmCount, palmLarge, lastPalms, palmSizes }),
+  )), [rows, visitId, bedSqft, bedSqftEstimated, palmCount, palmLarge, lastPalms, palmSizes]);
+  return { rows: shown, updateRow, addProduct, removeRow, applyStock };
 }
 
 const sameSet = (analyzed, photos) => analyzed.length === photos.length && analyzed.every((data, index) => data === photos[index].data);
@@ -451,17 +491,18 @@ function missingRequirement({ rows, photos, photoBusy, ctx, dictationPending }) 
     [photoBusy, 'Wait for the photo to finish loading.'],
     [awayWatchMissing, awayWatchMissing],
     [outOfStock, outOfStock && `${outOfStock.name} shows 0 in stock. Update inventory, then tap Check stock.`],
-    [missingAmount, missingAmount && `Enter the amount for ${missingAmount.name}.`],
+    [missingAmount, missingAmount && sprayAsk(missingAmount)],
     [missingArea, missingArea && `Enter the treated square feet for ${missingArea.name}.`],
   ].find(([missing]) => missing) || [];
   return reason;
 }
 
-function closeoutWarnings({ rows, ctx, pestCheck, neonicCap }) {
+// `warned`: the product warnings to show (ProductWarnings.jsx). The live-insect answer still to give is not one of them.
+function closeoutWarnings({ rows, pestCheck, neonicCap, warned }) {
   const warnings = [];
-  if (rows.some((row) => row.active && row.npBlackout)) warnings.push(NP_BLACKOUT_TEXT);
+  if (rows.some((row) => row.active && row.npBlackout)) warnings.push(...warned([NP_BLACKOUT_TEXT]));
   if (pestCheck.evaluation.blockMessage) warnings.push(pestCheck.evaluation.blockMessage);
-  warnings.push(...(neonicCap.holds || []).filter(Boolean));
+  warnings.push(...warned((neonicCap.holds || []).filter(Boolean)));
   return [...new Set(warnings)];
 }
 
@@ -488,6 +529,12 @@ function structuredFindingsValues({ form, active, ctx }) {
   };
 }
 
+function bedAreaSent(row) {
+  if (!row.needsArea) return {};
+  const entry = entryRecord(row);
+  return { areaValue: Number(row.areaValue), areaUnit: 'sqft', ...(entry ? { sprayEntry: entry } : {}) };
+}
+
 function completionBody({ form, rows, photos, preview, previewCurrent, ctx, tipFields, customerText }) {
   const active = rows.filter((row) => row.active);
   const result = previewCurrent ? preview.result : null;
@@ -497,7 +544,7 @@ function completionBody({ form, rows, photos, preview, previewCurrent, ctx, tipF
     products: active.map((row) => {
       const { totalAmount, amountUnit } = submittedAmount(row.totalAmount, row.amountUnit);
       // The treated square feet (numeric, in sq ft) let the server hold a 13-0-13 row to the county cap.
-      return { productId: row.productId, applicationMethod: row.method, totalAmount, amountUnit, applicationArea: '', targets: [], ...(row.needsArea ? { areaValue: Number(row.areaValue), areaUnit: 'sqft' } : {}) };
+      return { productId: row.productId, applicationMethod: row.method, totalAmount, amountUnit, applicationArea: '', targets: [], ...(row.gallonRate ? gallonsRecord(row, row.gallonRate) : {}), ...bedAreaSent(row) };
     }),
     structuredFindings: {
       type: 'tree_shrub',
@@ -584,8 +631,8 @@ export default function FastCompleteTreeShrubSheet({ service, request, operatorI
   const locked = submissionHolds(submission) || wrapChecking;
 
   return (
-    <FastCompleteFrame isMobile={isMobile} details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: locked || dictationPending }} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={sheetSuspended} dialogClassName="tech-lawn-sheet" {...frameProps}>
-      <SheetHeader titleId={titleId} title={done ? 'Tree & shrub complete' : 'Complete tree & shrub'} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} fullFormOffered={offersFullForm(ctx)} onClose={close} bodyContact />
+    <FastCompleteFrame isMobile={isMobile} details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: locked || dictationPending }} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={sheetSuspended} dialogClassName="tech-lawn-sheet" {...frameProps} draft={{ service, operatorId, submission }}>
+      <SheetHeader titleId={titleId} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} fullFormOffered={offersFullForm(ctx)} onClose={close} bodyContact />
       <SheetBody service={service} operatorId={operatorId} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onCompleted={onCompleted} onFullForm={onFullForm} isMobile={isMobile} onWrapChecking={setWrapChecking} collectOnSheet={collectOnSheet} onPaymentOpen={setPaymentOpen} />
     </FastCompleteFrame>
   );
@@ -612,7 +659,7 @@ function SheetBody({ service, operatorId, request, ctx, submission, locked, dict
       <div className="tech-visit-body">
         <ActionFeedback error className="tech-visit-feedback tech-visit-loading">{ctx.loadError}</ActionFeedback>
         <div className="tech-visit-actions">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={ctx.retry}>Retry</Button>
+          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" onClick={ctx.retry}>Retry</Button>
         </div>
       </div>
     );
@@ -631,15 +678,15 @@ function SheetBody({ service, operatorId, request, ctx, submission, locked, dict
 function TreeShrubForm({ service, request, ctx, submission, locked, dictationPending, onDictationPending, onFullForm, isMobile, onWrapChecking }) {
   const base = `/admin/dispatch/${service?.id}`;
   const phase1 = ctx.fastCompletePhase1 === true;
-  const products = useProductRows(ctx);
-  const { rows } = products;
-  const [form, setForm] = useState(() => ({
+  const [form, setForm] = useDraftState('form', () => ({
     note: '',
     tipId: '', customTip: '', blogPost: null,
     // Typed only for a palm fertilizer's dose.
     palmCount: '', palmLarge: '',
     customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME,
   }));
+  const products = useProductRows(ctx, form);
+  const { rows } = products;
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
   // Each dictated chunk joins what is already in the box.
   const dictating = useDictationSources(onDictationPending);
@@ -669,7 +716,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   const insect = rows.some((row) => row.active && flagsOf(row.product).insectFamily);
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
   const missingReason = addonCheck.holdReason(previewGuard.missingReason(missingRequirement({ rows, photos: photoList, photoBusy: photos.busy, ctx, dictationPending })));
-  const advisoryWarnings = closeoutWarnings({ rows, ctx, pestCheck, neonicCap });
+  const advisoryWarnings = closeoutWarnings({ rows, pestCheck, neonicCap, warned: useWarned() });
   // "Update inventory, then tap Check stock": the tech re-reads the stock here
   // instead of closing the sheet and losing the photos and note.
   const { hold: stockRow } = stockState(rows, ctx);
@@ -684,7 +731,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
     setCheckingStock(false);
   };
   // The Wrap-up: the full form's bottom section (the clock above the note, the options below the tips).
-  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: rowsShowSpray(rows.filter((row) => row.active), (row) => row.method), spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
+  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: rowsShowSpray(rows.filter((row) => row.active), (row) => row.method), reentryProducts: reentryProductsOf(rows.filter((row) => row.active)), spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
   const submit = async () => {
     if (missingReason && !submission.hasPendingBody()) return;
     // The Wrap-up's review checks (the full form's); a stored attempt replays its body unchanged, so they skip it.
@@ -700,9 +747,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
     <div className="tech-visit-form-area">
       <VisitBody service={service} ctx={ctx} {...picker.coverProps} contact={<CustomerContact service={service} visit={ctx.visit} request={request} />}>
         {wrapUp.enabled && (
-          <ClockHeader enabled={phase1} service={service} standardMinutes={25}>
-            <TimeOnSite since={service?.onSiteAt} />
-          </ClockHeader>
+          <TimeOnSite since={service?.onSiteAt} />
         )}
         <fieldset className="tech-visit-form" disabled={locked}>
           <HandoffAndMessages enabled={phase1} ctx={ctx} />
@@ -711,12 +756,12 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
           {ctx.reminders.map((text) => <p key={text} className="tech-visit-muted" role="status">{text}</p>)}
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside />
           <VisitPhotoReview visit={service} locked={locked} />
-          <PhotosSection photos={photos} lastPhotos={ctx.lastVisitPhotos} previewCurrent={previewCurrent} locked={locked || dictationPending} />
+          <PhotosSection photos={photos} lastPhotos={ctx.lastVisitPhotos} previewCurrent={previewCurrent} locked={locked || dictationPending} service={service} request={request} onNote={appendNote} />
           <ProductsSection ctx={ctx} products={products} form={form} setField={setField} neonicLines={neonicCap.lines} locked={locked} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} />
           {insect && <PestCheckSection state={pestCheck} locked={locked} onRemoveBlocked={removeBlocked} />}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
-          <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
-          <CloseoutExtras wrapUp={wrapUp} optional={tipAndPost.optional} clip={{ service, request, locked }}>
+          <VisitCustomer value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
+          <CloseoutExtras wrapUp={wrapUp} optional={tipAndPost.optional}>
             <VisitTipAndPost offer={tipAndPost} serviceId={service?.id} locked={locked} onDictationPending={dictating.tip} />
           </CloseoutExtras>
         </fieldset>
@@ -733,13 +778,13 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
       <CompleteFooter
         submission={wrapUp.lock(submission)}
         missingReason={missingReason}
-        warn={!!stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} undoSend={ctx.undoSend} waiting={missingReason} />}
+        warn={!!stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
         label={SEND_LABEL}
         onSubmit={submit}
         coverProps={picker.coverProps}
       >
         {stockRow && !locked && (
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
+          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
         )}
       </CompleteFooter>
       {picker.sheet}
@@ -797,20 +842,31 @@ function usePhotoRead({ base, request, list }) {
 function usePhotoSlots({ base, request }) {
   const photos = usePhotoSlotState({ base, slots: PHOTO_SLOTS });
   const read = usePhotoRead({ base, request, list: photos.list });
-  return { ...photos, ...read };
+  // An empty named photo takes a picture found in the video or photos.
+  const takeSlot = (key, file) => {
+    if (photos.slots[key] || !SLOT_KEYS.has(key)) return false;
+    photos.addPhoto(key, file);
+    return true;
+  };
+  return { ...photos, ...read, takeSlot };
 }
 
-function PhotosSection({ photos, lastPhotos, previewCurrent, locked }) {
+function PhotosSection({ photos, lastPhotos, previewCurrent, locked, service, request, onNote }) {
+  const capture = useVisitCapture({ serviceId: service?.id, request, work: 'tree_shrub', onNote, onSlot: photos.takeSlot });
+  const shown = slotsToShow(PHOTO_SLOTS, photos, capture.enabled);
   const count = photos.list.length;
   const result = previewCurrent ? photos.preview.result : null;
   return (
     <section className="tech-visit-choice-section">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Photos</h3>
-        <span className="tech-visit-muted">{`${count} added`}</span>
-      </div>
-      <div className="tech-ts-slots">
-        {PHOTO_SLOTS.filter((slot) => !slot.retired || photos.slots[slot.key]).map((slot) => (
+      {shown.length > 0 && (
+        <div className="tech-visit-section-head">
+          <h3 className="tech-visit-section-title">Photos</h3>
+          {count > 0 && <span className="tech-visit-muted">{`${count} added`}</span>}
+        </div>
+      )}
+      <CaptureButtons capture={capture} locked={locked} />
+      <div className="tech-ts-slots u-scroll-strip" role="group" aria-label="Photos">
+        {shown.map((slot) => (
           <PhotoSlot
             key={slot.key}
             slot={slot}
@@ -826,7 +882,7 @@ function PhotosSection({ photos, lastPhotos, previewCurrent, locked }) {
       </div>
       {photos.analysis.error && <p className="tech-visit-muted" role="status">{photos.analysis.error}</p>}
       {!result && hasRequiredPhotos(photos.list) && (
-        <Button aria-label="Analyze photos" type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={photos.analysis.busy} disabled={locked || photos.busy} onClick={photos.analyze}>Analyze</Button>
+        <Button aria-label="Analyze photos" type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={photos.analysis.busy} disabled={locked || photos.busy} onClick={photos.analyze}>Analyze</Button>
       )}
       {result && (
         <div className="tech-ts-findings">
@@ -877,7 +933,8 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
   const { rows, updateRow, removeRow } = products;
   const [openId, setOpenId] = useOpenProduct(rows);
   const phase1 = ctx.fastCompletePhase1 === true;
-  const sectionWarnings = ctx.warnings.filter((warning) => warning.productId == null);
+  const shown = useProductWarnings();
+  const sectionWarnings = shown ? ctx.warnings.filter((warning) => warning.productId == null) : [];
   const eligibleMonthRows = phase1 ? rows.filter((row) => !row.added && !row.active && !row.npBlackout && !row.heldReason) : [];
   const applyMonthMix = () => {
     eligibleMonthRows.forEach((row) => updateRow(row.productId, { active: true }));
@@ -891,7 +948,7 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
       {eligibleMonthRows.length > 0 && (
         <Button
           type="button"
-          variant="secondary"
+          variant="primary"
           className="tech-visit-action tech-visit-wide"
           disabled={locked}
           onClick={applyMonthMix}
@@ -911,9 +968,6 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
         editor={(row) => (
           <ProductEditor
             row={row}
-            suggestedDose={suggestedTreeShrubDose(row, {
-              bedSqft: ctx.bedSqft, palmCount: form?.palmCount, palmLarge: form?.palmLarge, lastPalms: ctx.lastPalms, palmSizes: ctx.palmSizes,
-            })}
             form={form} setField={setField} locked={locked} quickAmounts={phase1}
             onChange={(patch) => updateRow(row.productId, patch)} onRemove={() => removeRow(row.productId)}
           />
@@ -925,23 +979,26 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
 }
 
 // A product tile names what goes on the record. A suggestion starts off; a
-// product in the N/P summer blackout displays its warning and can still be
-// selected so the technician is never blocked from recording what was applied.
+// product in the N/P summer blackout has its warning under the products
+// (ProductNotices) and can still be selected, so the technician is never
+// blocked from recording what was applied.
 function tileDetail(row) {
+  if (row.active && row.gallonRate) return spotAmountText(inUsageUnit(row), gallonsShown(row, row.gallonRate));
   if (row.active) return hasAmount(row) ? amountText(row.totalAmount, row.amountUnit) : 'How much?';
-  if (row.npBlackout) return NP_BLACKOUT_TEXT;
-  return row.heldReason ? `Held: ${String(row.heldReason).replace(/\.\s*$/, '')}` : 'Tap if applied';
+  return 'Tap if applied';
 }
 
-// The label, county and held lines for a product on the visit: in sight whether or not its line is open.
+// The label, county and held lines for a product, in sight whether or not it is open. They stand under the row of products, so each
+// names its own. One not used yet says only what to know before using it.
 function ProductNotices({ row, neonicLine, heldLine: held, warnings }) {
+  const notes = useWarned()(row.active ? [neonicLine, held] : [held]).filter(Boolean);
+  const shown = useProductWarnings();
   return (
     <>
-      {neonicLine && <p className="tech-visit-muted" role="status">{neonicLine}</p>}
-      {held && <p className="tech-visit-muted" role="status">{held}</p>}
-      {row.npBlackout && <p className="tech-visit-warning" role="status"><WarningIcon /> {NP_BLACKOUT_TEXT}</p>}
-      {warnings.map((warning) => (
-        <p key={`${warning.type}-${warning.productId}-${warning.message}`} className="tech-visit-warning" role="status"><WarningIcon /> {warning.message}</p>
+      {notes.map((note) => <ProductNote key={note} name={row.name}>{note}</ProductNote>)}
+      {shown && row.npBlackout && <ProductNote name={row.name} warning>N/P blackout, Jun 1 to Sep 30</ProductNote>}
+      {shown && row.active && warnings.map((warning) => (
+        <ProductNote key={`${warning.type}-${warning.productId}-${warning.message}`} name={row.name} warning>{warning.message}</ProductNote>
       ))}
     </>
   );
@@ -986,36 +1043,42 @@ function PalmDoseHelper({ row, form, setField, locked }) {
   );
 }
 
+// The bed feed's square feet: the pounds work them out, and they the pounds.
+function BedArea({ row, locked, onChange }) {
+  const sqft = bedSqftBox(row, row.bedSqft);
+  const ownRate = row.tankEntry === 'mix';
+  const line = bedFeedLine(row);
+  return (
+    <div>
+      <SqftTreated
+        label={row.areaEstimated ? 'Treated square feet (estimate)' : 'Treated square feet'} place="beds are" sqft={sqft} lawnSqft={row.bedSqft} locked={locked}
+        onChange={(treatedSqft) => onChange({ treatedSqft, areaCarried: false, amountPicked: true, entering: 'sqft' })}
+      />
+      <OwnMix label="Different rate" checked={ownRate} locked={locked} onChange={() => onChange((ownRate ? mixOff : mixOn)({ row, shown: row, sqft, strong: !!bedStrength(row) }))} />
+      <p className="tech-visit-muted">County limit: 0.75 lb per 100 sq ft of bed.</p>
+      {line && <ProductWarning><p className="tech-visit-muted" role="status">{line}</p></ProductWarning>}
+    </div>
+  );
+}
+
+// Another unit for an amount the square feet worked out is not an amount entered: the square feet stand.
+const bedAmountPatch = (row, patch) => (row.tankEntry === 'sqft' && !('totalAmount' in patch) ? patch
+  : { amountUnit: row.amountUnit, totalAmount: row.totalAmount, amountPicked: true, entering: 'amount', ...patch });
+
 // An applied product: how much (blank until the tech enters it, or last
 // time's amount, labeled), how it went down, and the server's warnings for it.
-function ProductEditor({ row, suggestedDose = null, form = null, setField = null, locked, quickAmounts = false, onChange, onRemove }) {
+function ProductEditor({ row, form = null, setField = null, locked, quickAmounts = false, onChange, onRemove }) {
   const amountId = useId();
-  const areaId = useId();
   const methodId = useId();
   const choices = fittingChoices(METHOD_CHOICES, row.product, 'tree_shrub', [row.method]);
   return (
     <div className="tech-product-editor">
       <PalmDoseHelper row={row} form={form} setField={setField} locked={locked} />
-      <AmountEntry id={amountId} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={suggestedDose} onChange={onChange} />
-      {row.needsArea && (
-        <div>
-          <label className="tech-product-editor-label" htmlFor={areaId}>{row.areaEstimated ? 'Treated square feet (estimate)' : 'Treated square feet'}</label>
-          <input
-            id={areaId}
-            className="ui-control tech-visit-control"
-            type="number"
-            inputMode="decimal"
-            min="0"
-            step="1"
-            value={row.areaValue}
-            disabled={locked}
-            placeholder="Enter bed square feet"
-            onChange={(e) => onChange({ areaValue: e.target.value, areaEstimated: false })}
-          />
-          <p className="tech-visit-muted">County limit: 0.75 lb per 100 sq ft of bed.</p>
-          {bedFeedLine(row) && <p className="tech-visit-muted" role="status">{bedFeedLine(row)}</p>}
-        </div>
-      )}
+      {row.gallonRate
+        ? <SprayGallons row={row} locked={locked} onChange={onChange} />
+        : <AmountEntry id={amountId} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={row.homeSized ? null : row.dose} onChange={row.needsArea ? (patch) => onChange(bedAmountPatch(row, patch)) : onChange} />}
+      {row.homeSized && <p className="tech-visit-muted">{row.dose.label}</p>}
+      {row.needsArea && <BedArea row={row} locked={locked} onChange={onChange} />}
       {row.added ? (
         <div>
           <span id={methodId} className="tech-product-editor-label">How</span>
@@ -1030,7 +1093,7 @@ function ProductEditor({ row, suggestedDose = null, form = null, setField = null
       )}
       {row.added && (
         <div className="tech-product-editor-actions">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>
+          <Button type="button" variant="ghost" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>
         </div>
       )}
     </div>

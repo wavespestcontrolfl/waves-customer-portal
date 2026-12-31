@@ -2313,7 +2313,8 @@ async function handlePaymentIntentSucceeded(paymentIntent, eventCreated = null) 
         processor: 'stripe',
         stripe_payment_intent_id: piId,
         stripe_charge_id: paymentIntent.latest_charge || null,
-        payment_date: etDateString(),
+        // The day Stripe took the money: a retry days later must not move it to another month.
+        payment_date: etDateString(eventCreated ? new Date(eventCreated * 1000) : undefined),
         amount: chargedTotal ?? centsToDollars(paymentIntent.amount),
         base_amount_cents: Math.round(Number(paymentIntent.metadata?.base_amount || invoiceAmountDue(invoice)) * 100),
         surcharge_amount_cents: Math.round(Number(paymentIntent.metadata?.card_surcharge || 0) * 100),
@@ -2616,30 +2617,26 @@ async function resetAchFailureStateForSucceededIntent(paymentIntent) {
   // reset-after ordering left the debit cleared but the method
   // saved-only with no second enrollment attempt (Codex #2507 round-6).
   const pmType = paymentIntent.payment_method_types?.[0] || paymentIntent.last_payment_error?.payment_method?.type;
-  if (pmType === 'us_bank_account') {
-    try {
-      const payment = await db('payments').where({ stripe_payment_intent_id: piId }).first();
-      if (payment?.customer_id) {
-        // Third-party Bill-To: a payer/AP bank transfer clearing must not
-        // reactivate the homeowner's suspended/needs-verification ACH state —
-        // the payer's payment row sits under the service customer's id but is
-        // not the homeowner's bank account. (Symmetric to the handleAchFailure
-        // guard.)
-        const { skipHomeownerAchReason } = await resolveAchInvoice(paymentIntent, payment);
-        if (skipHomeownerAchReason) {
-          logger.info(`[stripe-webhook] ACH success (PI ${piId}, ${skipHomeownerAchReason}) — not resetting homeowner ACH state`);
-        } else {
-          await db('ach_failure_log')
-            .where({ customer_id: payment.customer_id, resolved: false })
-            .update({ resolved: true, resolution: 'retry_success' })
-            .catch(() => {});
-          await db('customers').where({ id: payment.customer_id })
-            .update({ ach_status: 'active', ach_failure_count: 0 })
-            .catch(() => {});
-          logger.info(`[stripe-webhook] ACH success — reset failure state for customer ${payment.customer_id}`);
-        }
-      }
-    } catch { /* non-critical */ }
+  if (pmType !== 'us_bank_account') return;
+  // Uncaught on purpose: a lost reset leaves the bank blocked and never enrolled, so Stripe must send the event again.
+  const payment = await db('payments').where({ stripe_payment_intent_id: piId }).first();
+  if (payment?.customer_id) {
+    // Third-party Bill-To: a payer/AP bank transfer clearing must not
+    // reactivate the homeowner's suspended/needs-verification ACH state —
+    // the payer's payment row sits under the service customer's id but is
+    // not the homeowner's bank account. (Symmetric to the handleAchFailure
+    // guard.)
+    const { skipHomeownerAchReason } = await resolveAchInvoice(paymentIntent, payment);
+    if (skipHomeownerAchReason) {
+      logger.info(`[stripe-webhook] ACH success (PI ${piId}, ${skipHomeownerAchReason}) — not resetting homeowner ACH state`);
+    } else {
+      await db('ach_failure_log')
+        .where({ customer_id: payment.customer_id, resolved: false })
+        .update({ resolved: true, resolution: 'retry_success' });
+      await db('customers').where({ id: payment.customer_id })
+        .update({ ach_status: 'active', ach_failure_count: 0 });
+      logger.info(`[stripe-webhook] ACH success — reset failure state for customer ${payment.customer_id}`);
+    }
   }
 }
 
@@ -3127,6 +3124,35 @@ async function armMonthlyAutopayRetryForAsyncFailure(paymentIntent, processingRo
 }
 
 /**
+ * Is this payment_failed event about an attempt the customer has since replaced?
+ *
+ * The pay page reuses one PaymentIntent across attempts, and a failure event can
+ * land late (out of order, or redelivered after this handler threw). By then a
+ * newer bank debit may be in flight on the same PI. The row-status terminal
+ * guard cannot see that ('processing' isn't terminal), so the old failure would
+ * mark the live debit failed, reopen the invoice for a second payment and tell
+ * the customer it failed. Ask Stripe for the LIVE status, as the processing
+ * handler does. A newer attempt waiting on microdeposit verification is live too
+ * (codex r31 P2).
+ *
+ * Fails CLOSED (codex r20/r35 P1): no Stripe client or an unreadable PI throws,
+ * so the dispatcher answers 500 and Stripe delivers the event again.
+ */
+async function failedIntentHasNewerLiveAttempt(piId) {
+  const stripe = getStripe();
+  if (!stripe) {
+    throw new Error(`payment_failed for PI ${piId} cannot be freshness-checked (Stripe client unavailable); retry`);
+  }
+  const current = await stripe.paymentIntents.retrieve(piId);
+  const live = ['processing', 'succeeded', 'requires_capture'].includes(current.status)
+    || (current.status === 'requires_action' && current.next_action?.type === 'verify_with_microdeposits');
+  if (live) {
+    logger.warn(`[stripe-webhook] stale payment_failed for PI ${piId} — current status is ${current.status}; skipping the ledger revert and the failure notices`);
+  }
+  return live;
+}
+
+/**
  * payment_intent.payment_failed — Update to failed, log failure reason
  */
 async function handlePaymentIntentFailed(paymentIntent, eventId, eventCreated = null) {
@@ -3151,6 +3177,10 @@ async function handlePaymentIntentFailed(paymentIntent, eventId, eventCreated = 
 
   logger.warn(`[stripe-webhook] PaymentIntent failed: ${piId} — ${failureMessage}`);
 
+  // Runs before every write below, the retry arming included: a debit that is
+  // still in flight must not be armed for a second collection either.
+  if (await failedIntentHasNewerLiveAttempt(piId)) return;
+
   // Captured BEFORE the failed flip below: the async-bounce arming path
   // must distinguish a success-at-initiation row (ACH records
   // 'processing' at initiation, so the monthly cron saw success) from a
@@ -3166,38 +3196,6 @@ async function handlePaymentIntentFailed(paymentIntent, eventId, eventCreated = 
   // redelivery the row is still 'processing' and this re-runs; once
   // armed, the whereNull guards make it a no-op.
   await armMonthlyAutopayRetryForAsyncFailure(paymentIntent, processingRowBeforeFailure);
-
-  // Stale-failure guard for COMBINED PIs (codex r20 P1): the reusable PI
-  // is retried after an ACH bounce, and a newer processing delivery can
-  // have already moved every row/invoice back to 'processing' before an
-  // OLDER failure delivery lands — the row-status terminal guard below
-  // can't see that ('processing' isn't terminal). Verify against the LIVE
-  // intent, exactly like the processing handler's freshness check; a
-  // still-moving replacement debit makes this failure event a no-op.
-  // Fail CLOSED: an unreadable PI throws so Stripe redelivers.
-  if (require('../services/pay-combined').isCombinedPiMetadata(paymentIntent.metadata)) {
-    const freshFailStripe = getStripe();
-    // Fail CLOSED on a missing Stripe client (codex r35 P1): skipping the
-    // freshness check would apply an UNVERIFIED stale failure — marking
-    // rows failed and reopening invoices while a newer attempt on the
-    // reusable PI may be live. Throw so Stripe retries the event.
-    if (!freshFailStripe) {
-      throw new Error(`Combined payment_failed for PI ${piId} cannot be freshness-checked (Stripe client unavailable); retry`);
-    }
-    {
-      const currentFailIntent = await freshFailStripe.paymentIntents.retrieve(piId);
-      if (['processing', 'succeeded', 'requires_capture'].includes(currentFailIntent.status)
-        // A NEWER attempt awaiting microdeposit verification is also live
-        // (codex r31 P2): the customer switched to ACH after the old
-        // failure — running the stale failure would ledger-fail rows and
-        // notify the customer while their bank verification stands.
-        || (currentFailIntent.status === 'requires_action'
-          && currentFailIntent.next_action?.type === 'verify_with_microdeposits')) {
-        logger.warn(`[stripe-webhook] stale combined payment_failed for PI ${piId} — current status is ${currentFailIntent.status}${currentFailIntent.next_action?.type ? ` (${currentFailIntent.next_action.type})` : ''}; skipping ledger revert`);
-        return;
-      }
-    }
-  }
 
   // Terminal-status guard: Stripe doesn't guarantee event ordering, and
   // pay-page PIs are reused across attempts — a late-delivered
@@ -7940,6 +7938,26 @@ async function reinstateCardSurchargeOnWonInvoice(trx, { invoice, payment }) {
   return false;
 }
 
+// A dispute has an evidence deadline, so its alert may not be lost. notifyAdmin returns null when it could not save the
+// alert: throw, and Stripe sends the event again. One alert per dispute, so a repeat of an event that did alert is quiet.
+async function raiseDisputeOpenedAlert(dispute, { detail, link }, { trx } = {}) {
+  const dueBy = dispute.evidence_details?.due_by;
+  const deadline = dueBy ? `by ${new Date(dueBy * 1000).toLocaleDateString('en-US', { timeZone: 'America/New_York' })}` : 'soon';
+  const { raiseAdminAlert } = require('../services/admin-alert-compose');
+  const alert = await raiseAdminAlert('dispute', {
+    area: 'Billing',
+    action: `Answer a $${(dispute.amount / 100).toFixed(2)} payment dispute`,
+    why: `Reason: ${String(dispute.reason || 'unknown').replace(/_/g, ' ')}; send evidence in the Stripe dashboard ${deadline}.`,
+    severity: 'needs-you',
+    link,
+    subject: { type: 'check', id: dispute.id },
+    // Nothing closes this automatically: a person answers it in Stripe, then marks it done.
+    doneWhen: 'dispute_answered_and_marked_done',
+    who: 'person',
+  }, { bannerKind: 'dispute_opened', dedupeKey: `dispute-opened:${dispute.id}`, detail, trx });
+  if (!alert) throw new Error(`dispute alert failed to save (${dispute.id})`);
+}
+
 /**
  * charge.dispute.created — ACH return or chargeback. ~60 days to respond.
  * Flip invoice back to overdue, log dispute, alert admin.
@@ -8159,14 +8177,10 @@ async function handleDisputeCreated(dispute) {
       // The standard dispute notification still fires (Codex #3153 r19
       // P1): the early return must not reduce a live dispute to a log
       // line — the office needs to submit evidence in time.
-      try {
-        await NotificationService.notifyAdmin(
-          'dispute',
-          `Dispute created: $${amount}`,
-          `Dispute ${dispute.id} on charge ${chargeId} (${reason}) — a ${feeOutcome === 'pre_settlement' ? 'no-show fee was disputed before settlement' : 'settled no-show fee was disputed'}. Respond with evidence in the Stripe dashboard.`,
-          { icon: '⚠️', link: '/admin/invoices', bannerKind: 'dispute_opened' },
-        );
-      } catch { /* non-critical */ }
+      await raiseDisputeOpenedAlert(dispute, {
+        detail: `Dispute ${dispute.id} on charge ${chargeId} (${reason}): a ${feeOutcome === 'pre_settlement' ? 'no-show fee was disputed before settlement' : 'settled no-show fee was disputed'}.`,
+        link: '/admin/invoices',
+      });
       return;
     }
   }
@@ -8218,14 +8232,10 @@ async function handleDisputeCreated(dispute) {
           });
         }
       });
-      try {
-        await NotificationService.notifyAdmin(
-          'dispute',
-          `Statement dispute opened: $${amount}`,
-          `Statement S-${disputedStmt.id} chargeback (${reason}). PI ${dispute.payment_intent}. Charge ${chargeId}.`,
-          { icon: '⚠️', link: '/admin/payers', bannerKind: 'dispute_opened' },
-        );
-      } catch (err) { logger.error(`[stripe-webhook] Statement dispute notification failed: ${err.message}`); }
+      await raiseDisputeOpenedAlert(dispute, {
+        detail: `Statement S-${disputedStmt.id} chargeback (${reason}). PI ${dispute.payment_intent}. Charge ${chargeId}.`,
+        link: '/admin/payers',
+      });
       return;
     }
   }
@@ -8290,14 +8300,10 @@ async function handleDisputeCreated(dispute) {
           })
           .onConflict('stripe_payment_intent_id')
           .ignore();
-        try {
-          await NotificationService.notifyAdmin(
-            'dispute',
-            `PARTIAL dispute on combined payment: $${amount}`,
-            `Dispute ${dispute.id} withdrew $${amount} of a $${(combinedFullCents / 100).toFixed(2)} combined charge ${chargeId} (${reason}). Shares can't be auto-attributed — reconcile manually AND respond with evidence in the Stripe dashboard.`,
-            { icon: '⚠️', link: '/admin/revenue', bannerKind: 'dispute_opened' },
-          );
-        } catch (err) { logger.error(`[stripe-webhook] Combined partial-dispute notification failed: ${err.message}`); }
+        await raiseDisputeOpenedAlert(dispute, {
+          detail: `Dispute ${dispute.id} withdrew $${amount} of a $${(combinedFullCents / 100).toFixed(2)} combined charge ${chargeId} (${reason}). Shares can't be auto-attributed, so reconcile it by hand as well.`,
+          link: '/admin/revenue',
+        });
         return;
       }
       // Row stamps run under the shared per-PI serialization lock with a
@@ -8400,14 +8406,10 @@ async function handleDisputeCreated(dispute) {
         });
       }
       await reconcileSetupFeeAlertsForInvoices(reopenedCombinedInvoiceIds);
-      try {
-        await NotificationService.notifyAdmin(
-          'dispute',
-          `Combined payment dispute: $${amount}`,
-          `Dispute ${dispute.id} on a combined balance charge (${reason}) — ${combinedRows.length} invoices reopened. Respond with evidence in the Stripe dashboard.`,
-          { icon: '⚠️', link: '/admin/invoices', bannerKind: 'dispute_opened' },
-        );
-      } catch (err) { logger.error(`[stripe-webhook] Combined dispute notification failed: ${err.message}`); }
+      await raiseDisputeOpenedAlert(dispute, {
+        detail: `Dispute ${dispute.id} on a combined balance charge (${reason}): ${combinedRows.length} invoices reopened.`,
+        link: '/admin/invoices',
+      });
       return;
     }
   }
@@ -8461,14 +8463,10 @@ async function handleDisputeCreated(dispute) {
             })
             .onConflict('stripe_payment_intent_id')
             .ignore();
-          try {
-            await NotificationService.notifyAdmin(
-              'dispute',
-              `PARTIAL dispute on unsettled combined payment: $${amount}`,
-              `Dispute ${dispute.id} withdrew $${amount} of unsettled combined PI ${dispute.payment_intent} (${reason}). Reconcile manually AND respond with evidence in the Stripe dashboard.`,
-              { icon: '⚠️', link: '/admin/revenue', bannerKind: 'dispute_opened' },
-            );
-          } catch (err) { logger.error(`[stripe-webhook] pre-settlement partial-dispute notification failed: ${err.message}`); }
+          await raiseDisputeOpenedAlert(dispute, {
+            detail: `Dispute ${dispute.id} withdrew $${amount} of unsettled combined PI ${dispute.payment_intent} (${reason}). Reconcile it by hand as well.`,
+            link: '/admin/revenue',
+          });
           return;
         }
         // Marker insert serialized on the SETTLEMENT lock (codex r10 P1):
@@ -8502,15 +8500,12 @@ async function handleDisputeCreated(dispute) {
               waves_customer_id: disputedPi.metadata?.waves_customer_id || null,
             }),
           });
+          // On this transaction: with the marker committed alone, the retry would take the settled-rows path.
+          await raiseDisputeOpenedAlert(dispute, {
+            detail: `Dispute ${dispute.id} on combined PI ${dispute.payment_intent} arrived before settlement (${reason}). Settlement is fenced.`,
+            link: '/admin/invoices',
+          }, { trx });
         });
-        try {
-          await NotificationService.notifyAdmin(
-            'dispute',
-            `Combined payment disputed pre-settlement: $${amount}`,
-            `Dispute ${dispute.id} on combined PI ${dispute.payment_intent} arrived before settlement (${reason}) — settlement is fenced. Respond with evidence in the Stripe dashboard.`,
-            { icon: '⚠️', link: '/admin/invoices', bannerKind: 'dispute_opened' },
-          );
-        } catch (err) { logger.error(`[stripe-webhook] Combined pre-settlement dispute notification failed: ${err.message}`); }
         return;
       }
     }
@@ -8630,22 +8625,12 @@ async function handleDisputeCreated(dispute) {
     }
   }
 
-  // Admin notification
-  try {
-    await NotificationService.notifyAdmin(
-      'dispute',
-      `Dispute opened: $${amount}`,
-      `Reason: ${reason}. Respond by ${dispute.evidence_details?.due_by ? new Date(dispute.evidence_details.due_by * 1000).toLocaleDateString('en-US', { timeZone: 'America/New_York' }) : 'soon'}. Charge: ${chargeId}`,
-      {
-        icon: '\u26A0\uFE0F', bannerKind: 'dispute_opened',
-        link: disputedInvoiceId
-          ? `/admin/invoices?invoice=${disputedInvoiceId}`
-          : payment?.customer_id ? `/admin/invoices?customer=${payment.customer_id}` : '/admin/invoices',
-      },
-    );
-  } catch (err) {
-    logger.error(`[stripe-webhook] Dispute notification failed: ${err.message}`);
-  }
+  await raiseDisputeOpenedAlert(dispute, {
+    detail: `Dispute ${dispute.id} (${reason}). Charge: ${chargeId}`,
+    link: disputedInvoiceId
+      ? `/admin/invoices?invoice=${disputedInvoiceId}`
+      : payment?.customer_id ? `/admin/invoices?customer=${payment.customer_id}` : '/admin/invoices',
+  });
 }
 
 // How a dispute ended, with nothing left to do: kept in the Feed, never rings (owner 2026-12-24).
@@ -9727,28 +9712,61 @@ async function handleDisputeFunds(dispute, eventType) {
 }
 
 /**
- * mandate.updated — Customer revoked ACH authorization, or status changed.
- * If revoked/inactive, suspend autopay and flag the customer.
+ * mandate.updated — a bank authorization was revoked or rejected ('inactive').
+ *
+ * It ends ONE bank account's authorization, so it turns Auto Pay off only for a
+ * customer whose Auto Pay is using that bank. A customer who pays by card, or by
+ * another bank, keeps Auto Pay: turning it off here skipped their next charge.
+ * The revoked bank row itself is always blocked for charging and re-selection.
+ *
+ * Nothing is caught: a failed write escapes to the dispatcher, which answers 500
+ * so Stripe delivers the event again. Every write is safe to repeat.
  */
 async function handleMandateUpdated(mandate) {
-  const status = mandate.status;
-  const pmId = mandate.payment_method;
-  logger.info(`[stripe-webhook] Mandate updated: ${mandate.id} status=${status} pm=${pmId}`);
+  const pmId = typeof mandate.payment_method === 'string' ? mandate.payment_method : mandate.payment_method?.id;
+  logger.info(`[stripe-webhook] Mandate updated: ${mandate.id} status=${mandate.status} pm=${pmId}`);
+  // Stripe also reports a one-payment mandate 'inactive' once it has been used.
+  // That is not a revocation.
+  if (mandate.status !== 'inactive' || mandate.type === 'single_use' || !pmId) return;
 
-  if (status === 'inactive') {
-    try {
-      const pm = await db('payment_methods').where({ stripe_payment_method_id: pmId }).first();
-      if (pm?.customer_id) {
-        await db('customers').where({ id: pm.customer_id }).update({
-          ach_status: 'revoked',
-          autopay_enabled: false,
-        }).catch(() => {});
-        logger.warn(`[stripe-webhook] ACH mandate revoked for customer ${pm.customer_id} — autopay disabled`);
-      }
-    } catch (err) {
-      logger.error(`[stripe-webhook] Mandate update handler failed: ${err.message}`);
+  const disabled = [];
+  await db.transaction(async (trx) => {
+    // CUSTOMER rows first, then the method rows: the order every Auto Pay
+    // mutation takes (see handlePaymentMethodDetached).
+    const owners = await trx('payment_methods').where({ stripe_payment_method_id: pmId }).select('customer_id');
+    const customerIds = [...new Set(owners.map((r) => r.customer_id))].sort();
+    for (const customerId of customerIds) {
+      await trx('customers').where({ id: customerId }).forUpdate().first('id');
     }
+    const rows = await trx('payment_methods')
+      .where({ stripe_payment_method_id: pmId })
+      .forUpdate()
+      .select('id', 'customer_id');
+    for (const row of rows) {
+      if (await revokeBankRow(trx, row, { mandateId: mandate.id, pmId })) disabled.push(row.customer_id);
+    }
+  });
+  for (const customerId of disabled) {
+    logger.warn(`[stripe-webhook] ACH mandate revoked for customer ${customerId} — autopay disabled`);
   }
+}
+
+// Returns true when the revoked bank was the one Auto Pay was using.
+async function revokeBankRow(trx, row, { mandateId, pmId }) {
+  // Read before the row below is blocked: a blocked row is no longer selectable.
+  const inCharge = (await require('../services/autopay-eligibility')
+    .getAutopaySelectedMethodIds({ id: row.customer_id }, trx, { rethrow: true })).includes(String(row.id));
+  await trx('payment_methods').where({ id: row.id }).update({ ach_status: 'verification_failed', autopay_enabled: false });
+  if (!inCharge) return false;
+  await trx('customers').where({ id: row.customer_id }).update({ ach_status: 'revoked', autopay_enabled: false });
+  // The event commits with the state, as in handlePaymentMethodDetached.
+  await require('../services/autopay-log').logAutopay(row.customer_id, 'autopay_disabled', {
+    paymentMethodId: row.id,
+    details: { source: 'ach_mandate_revoked', stripe_payment_method_id: pmId, stripe_mandate_id: mandateId },
+    db: trx,
+    required: true,
+  });
+  return true;
 }
 
 /**
@@ -9896,6 +9914,7 @@ module.exports = router;
 module.exports._resolveMirrorInvoiceScope = resolveMirrorInvoiceScope;
 module.exports._webhookInvoiceRefusesEnrollment = webhookInvoiceRefusesEnrollment;
 module.exports._handleRefundFailed = handleRefundFailed;
+module.exports._handleMandateUpdated = handleMandateUpdated;
 module.exports._handlePaymentMethodAutomaticallyUpdated = handlePaymentMethodAutomaticallyUpdated;
 module.exports._withDisputeRenewalGate = withDisputeRenewalGate;
 module.exports._handleDisputeCreated = handleDisputeCreated;

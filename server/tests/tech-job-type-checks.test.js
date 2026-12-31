@@ -134,7 +134,7 @@ describe('the catalog category table (one table, shared with the service-line ma
 });
 
 // The category alone; the clearance beside it is in technician-clearances.test.js.
-const categoriesOf = async (conn, rows) => (await capabilities.capabilitiesForServices(conn, rows)).map(([category]) => category);
+const categoriesOf = async (conn, rows) => (await capabilities.capabilitiesForServices(conn, rows)).map((needs) => needs.find((need) => !need.includes('.')));
 
 describe('capabilitiesForServices', () => {
   test('gate off: the name only, and the catalog is never read even when ids are passed', async () => {
@@ -235,10 +235,10 @@ describe('the capability fences read the same category', () => {
       return b;
     });
     await capabilities.inactiveCapabilitiesForServices(spy, ['t-1'], [PALM]);
-    expect(asked.pop()).toEqual(['general']);
+    expect(asked.pop()).toEqual(['general']); // the name says no pest job
     process.env.GATE_TECH_JOB_TYPE_CHECKS = 'true';
     await capabilities.inactiveCapabilitiesForServices(spy, ['t-1'], [PALM]);
-    expect(asked.pop()).toEqual(['lawn']);
+    expect(asked.pop()).toEqual(['lawn.tree_shrub', 'lawn']);
   });
 
   test('assertCapabilitiesActive: gate on refuses a palm visit for a Lawn = Off technician and names lawn; gate off lets it through', async () => {
@@ -263,7 +263,7 @@ describe('the capability fences read the same category', () => {
 
     process.env.GATE_TECH_JOB_TYPE_CHECKS = 'true';
     await expect(capabilities.assertCapabilitiesActive(trx, 't-1', [row], refuse))
-      .rejects.toMatchObject({ code: 'REFUSED', rowId: 'visit-1', message: 'cannot be assigned to a technician deactivated for lawn' });
+      .rejects.toMatchObject({ code: 'REFUSED', rowId: 'visit-1', message: 'cannot be assigned to a technician deactivated for Lawn, tree & shrub' });
   });
 });
 

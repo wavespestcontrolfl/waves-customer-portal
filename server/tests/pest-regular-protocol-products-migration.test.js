@@ -537,9 +537,9 @@ describe('pest regular protocol products: the protocol hints', () => {
   test('the roach settings name the live gel (the old gel row is inactive) and the house bifenthrin', () => {
     const roach1 = protocols.cockroach.visits.find((v) => v.visit === 1);
     const roach2 = protocols.cockroach.visits.find((v) => v.visit === 2);
-    // Gentrol Complete EC3 is the growth regulator of the home cockroach card, Tekko Pro its backup (owner 2026-12-24).
+    // Gentrol IGR is the growth regulator of the home cockroach card (owner 2026-12-27), Tekko Pro its backup.
     // Gel is always optional (owner 2026-12-24): an "if needed" line, never a default.
-    expect(roach1.completionDefaultProducts).toEqual(['Atticus Antapex WSG', 'Gentrol Complete EC3']);
+    expect(roach1.completionDefaultProducts).toEqual(['Atticus Antapex WSG', 'Gentrol IGR']);
     expect(roach1.secondary).toContain('Optional: apply cockroach gel bait');
     expect(roach1.lineMeta['Optional: apply cockroach gel bait in targeted placements, away from the spray']).toMatchObject({ catalogProductHints: ['Advion Evolution Cockroach Gel Bait'], completionApplicationMethod: 'bait_placement' });
     expect(roach2.lineMeta['Treat exterior perimeter, cracks, crevices, and harborage zones where label allows'].catalogProductHints).toEqual(['LESCO Crosscheck Plus', 'Atticus Antapex WSG']);
@@ -555,7 +555,10 @@ describe('pest regular protocol products: the protocol hints', () => {
       [['LESCO Crosscheck Plus'], ['Tekko Pro IGR']],
       [['Topchoice Granular Insecticide']],
       [['Onslaught Fastcap', 'Demand CS', 'LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant']],
-      [['Atticus Antapex WSG'], ['Taurus SC']],
+      [['Atticus Antapex WSG'], ['Taurus SC'], ['LESCO Crosscheck Plus']],
     ]);
+    // A step that says "fire ant" with no product of its own is read as Advion Fire Ant Bait (job-card.js).
+    const ants = protocols.pest.visits.at(-1);
+    expect(`${ants.primary}\n${ants.secondary}`.split('\n').filter((line) => /fire ant/i.test(line) && !ants.lineMeta[line])).toEqual([]);
   });
 });

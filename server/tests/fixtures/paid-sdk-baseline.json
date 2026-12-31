@@ -38,9 +38,6 @@
     "server/services/content/image-generator.js": {
       "raw-provider-url": 4
     },
-    "server/services/content/video-generator.js": {
-      "raw-provider-url": 3
-    },
     "server/services/dictation-cleanup.js": {
       "raw-provider-url": 1
     },
@@ -75,9 +72,6 @@
       "paid-sdk-import": 1
     },
     "server/services/knowledge-bridge.js": {
-      "paid-sdk-import": 1
-    },
-    "server/services/knowledge/wiki-compiler.js": {
       "paid-sdk-import": 1
     },
     "server/services/lawn-assessment.js": {

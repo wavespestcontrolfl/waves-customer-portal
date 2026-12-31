@@ -14,8 +14,8 @@ vi.mock('./MobileCustomerDetailSheet', () => ({ default: () => null }));
 vi.mock('./RainOutSheet', () => ({ default: ({ onClose, onDone }) => (
   <div>
     Quick Move sheet
-    <button type="button" onClick={() => onDone({ movedCount: 1, failedCount: 0, notTexted: true, overlapCount: 0 })}>Move, not texted</button>
-    <button type="button" onClick={() => onDone({ movedCount: 1, failedCount: 0, notTexted: false, overlapCount: 0 })}>Move, clean</button>
+    <button type="button" onClick={() => onDone({ movedCount: 1, needsAttention: true })}>Move, not texted</button>
+    <button type="button" onClick={() => onDone({ movedCount: 1, needsAttention: false })}>Move, clean</button>
     <button type="button" onClick={onClose}>Dismiss Quick Move</button>
   </div>
 ) }));
@@ -51,7 +51,12 @@ function statusCall() {
 }
 
 const cancelWindow = () => screen.getByRole('dialog', { name: 'Cancel appointment' });
-const confirmCancel = (name = 'Cancel appointment') => fireEvent.click(within(cancelWindow()).getByRole('button', { name }));
+// Enabled once the window knows whether another job is linked.
+const confirmCancel = async (name = 'Cancel appointment') => {
+  const button = within(cancelWindow()).getByRole('button', { name });
+  await waitFor(() => expect(button.disabled).toBe(false));
+  fireEvent.click(button);
+};
 const scopeButton = (name) => within(cancelWindow()).getByRole('button', { name });
 
 beforeEach(() => {
@@ -65,7 +70,7 @@ describe('MobileAppointmentDetailSheet cancel scope', () => {
     render(<MobileAppointmentDetailSheet service={{ ...baseService, isRecurring: false }} onClose={() => {}} />);
     fireEvent.click(screen.getByText('Cancel appointment'));
     expect(screen.queryByRole('button', { name: 'Whole series' })).toBeNull();
-    confirmCancel();
+    await confirmCancel();
     await waitFor(() => expect(statusCall()).not.toBeNull());
     expect(statusCall().scope).toBe('this_only');
     expect(confirmCardHoldFeeChoice).toHaveBeenCalledWith(55, { scope: 'this_only' });
@@ -84,7 +89,7 @@ describe('MobileAppointmentDetailSheet cancel scope', () => {
     render(<MobileAppointmentDetailSheet service={{ ...baseService, isRecurring: true }} adminActions={false} canCancel onClose={() => {}} />);
     fireEvent.click(screen.getByText('Cancel appointment'));
     fireEvent.click(scopeButton('Whole series'));
-    confirmCancel('Cancel appointments');
+    await confirmCancel('Cancel appointments');
     await waitFor(() => expect(statusCall()).toMatchObject({ status: 'cancelled', scope: 'series', notifyCustomer: true }));
   });
 
@@ -147,7 +152,7 @@ describe('MobileAppointmentDetailSheet cancel scope', () => {
     fireEvent.click(screen.getByText('Cancel appointment'));
     expect(scopeButton('Whole series')).toBeTruthy();
     expect(scopeButton('This visit').getAttribute('aria-pressed')).toBe('true');
-    confirmCancel();
+    await confirmCancel();
     await waitFor(() => expect(statusCall()).not.toBeNull());
     expect(statusCall().scope).toBe('this_only');
   });
@@ -157,7 +162,7 @@ describe('MobileAppointmentDetailSheet cancel scope', () => {
     fireEvent.click(screen.getByText('Cancel appointment'));
     expect(scopeButton('Whole series')).toBeTruthy();
     fireEvent.click(scopeButton('Whole series'));
-    confirmCancel('Cancel appointments');
+    await confirmCancel('Cancel appointments');
     await waitFor(() => expect(statusCall()).not.toBeNull());
     expect(statusCall().scope).toBe('series');
   });
@@ -170,7 +175,7 @@ describe('MobileAppointmentDetailSheet cancel scope', () => {
     render(<MobileAppointmentDetailSheet service={{ ...baseService, isRecurring: true }} onClose={() => {}} onCancelled={onCancelled} />);
     fireEvent.click(screen.getByText('Cancel appointment'));
     fireEvent.click(scopeButton(label));
-    confirmCancel('Cancel appointments');
+    await confirmCancel('Cancel appointments');
     await waitFor(() => expect(onCancelled).toHaveBeenCalledTimes(1));
     expect(confirmCardHoldFeeChoice).toHaveBeenCalledWith(55, { scope });
     expect(statusCall()).toMatchObject({ status: 'cancelled', scope, notifyCustomer: true });
@@ -191,7 +196,7 @@ describe('MobileAppointmentDetailSheet cancel scope', () => {
     render(<MobileAppointmentDetailSheet service={{ ...baseService, isRecurring: true }} onClose={() => {}} />);
     fireEvent.click(screen.getByText('Cancel appointment'));
     fireEvent.click(scopeButton('Whole series'));
-    confirmCancel('Cancel appointments');
+    await confirmCancel('Cancel appointments');
     await waitFor(() => expect(confirmCardHoldFeeChoice).toHaveBeenCalledTimes(1));
     expect(statusCall()).toBeNull();
   });
@@ -208,13 +213,13 @@ it('sends no text when Don\u2019t text is pressed, and a failed text is reported
   };
   open();
   fireEvent.click(scopeButton('Don\u2019t text'));
-  confirmCancel();
+  await confirmCancel();
   await waitFor(() => expect(statusCall()).toMatchObject({ status: 'cancelled', notifyCustomer: false }));
   cleanup();
   global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ notificationSent: false, notificationError: 'Synthetic failure' }) }));
   render(<ScheduleSaveNotice />);
   open();
-  confirmCancel();
+  await confirmCancel();
   expect(await screen.findByText('Appointment cancelled, but the text failed: Synthetic failure')).toBeTruthy();
   clearScheduleSaveNotices();
 });
@@ -267,7 +272,7 @@ describe('MobileAppointmentDetailSheet skip this visit', () => {
     fireEvent.click(screen.getByText('Cancel appointment'));
     expect(await screen.findByText(message)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Skip this visit' })).toBeNull();
-    confirmCancel();
+    await confirmCancel();
     await waitFor(() => expect(statusCall()).not.toBeNull());
     expect(statusCall()).toMatchObject({ status: 'cancelled', scope: 'this_only' });
     expect(confirmCardHoldFeeChoice).toHaveBeenCalledWith(55, { scope: 'this_only' });

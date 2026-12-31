@@ -31,8 +31,10 @@ export function pauseLine(reason) {
 
 // A card in the two columns of a wide screen.
 export const CARD = 'mb-5 break-inside-avoid';
+export const TASK_WORDS = { done: 'Done', missed: 'Missed', open: 'Not yet', excused: 'Excused', not_asked: 'Not counted' };
 export const TIERS = { gold: 'Gold', silver: 'Silver' };
-export const scoreText = (score) => String(Number.isInteger(score) ? score : Number(score).toFixed(1));
+// One decimal, cut and not rounded: 89.96 is Silver, so it must not read as 90.
+export const scoreText = (score) => String(Math.floor(Math.round(score * 100) / 10) / 10);
 
 function towardsNextTier(score) {
   const [name, goal] = score >= 80 ? ['Gold', 90] : ['Silver', 80];

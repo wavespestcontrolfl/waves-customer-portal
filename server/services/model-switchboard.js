@@ -85,14 +85,9 @@ const SELECTORS = [
   // deep: true — its only call site (email/email-classifier.js, TEXT_POLICIES.emailClassify) goes through llm/call.js.
   { key: 'EMAIL_CLASSIFY', env: 'MODEL_EMAIL_CLASSIFY', description: 'Inbound email classification (owner 2026-11-27: Opus 5.5 after a replay on 286 real emails)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   { key: 'VOICE_JUDGE', env: 'MODEL_VOICE_JUDGE', description: 'Voice relay eval judge (pinned: moving it re-baselines the voice agent scorecard)', accepts: { providers: ['anthropic'], cap: 'text' } },
-  // deep: true — its only call sites are the newsletterWriter policy through
-  // llm/call.js, whose wire cap gives always-thinking models (Opus 5.5, Fable)
-  // the same thinking floor deep.js does and reads past thinking blocks and
-  // refusals, so the Opus 5.5 default and the models like it are pickable.
-  { key: 'NEWSLETTER', env: 'MODEL_NEWSLETTER', description: 'Newsletter writer + event curation scoring (owner ruling 2026-09-27: Opus 5.5, effort max)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
-  // deep: true — same rationale as NEWSLETTER above: the websiteContent policy
-  // and the codex remediation fix both go through llm/call.js, and the
-  // content Managed Agents take the model only at registration.
+  // deep: true — its only direct call site, the codex remediation fix
+  // goes through llm/call.js, and the content Managed Agents take the model
+  // only at registration.
   { key: 'CONTENT', env: 'MODEL_CONTENT', description: 'Website content writers: blog drafts, Codex content fixes, content agents (owner 2026-10-24: Opus 5.5)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   // lock: the picker's discovery/probing (model-discovery.js) speaks only
   // Anthropic / OpenAI / Gemini text+vision, and Jev is a decision-only model
@@ -104,7 +99,7 @@ const SELECTORS = [
   { key: 'SMS_SCHEDULING_DECIDE', env: 'MODEL_SMS_SCHEDULING_DECIDE', description: 'SMS scheduling decide step (owner ruling 2026-10-02: one model, Sonnet 5.5; shadow behind GATE_SMS_SCHEDULING_DECIDE)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   { key: 'AUTO_DISPATCH_PROOFREADER', env: 'MODEL_AUTO_DISPATCH_PROOFREADER', description: 'Auto-dispatch move proofreader (owner 2026-10-09: reads the customer record before an automatic move; the nightly run asks it behind GATE_AUTO_DISPATCH_PROOFREADER, and only an allow moves the visit; also the replay script)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   // deep: true — its only call site (report-ask-ai.js, TEXT_POLICIES.reportAsk)
-  // goes through llm/call.js, same as NEWSLETTER above.
+  // goes through llm/call.js.
   { key: 'REPORT_ASK', env: 'MODEL_REPORT_ASK', description: 'Service report Ask Waves answers (owner 2026-10-05: Sonnet 5.5; dark behind GATE_REPORT_ASK_AI)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   { key: 'REVIEW_ASK_COMMS', env: 'MODEL_REVIEW_ASK_COMMS', description: 'Customer-comms personalized review text drafting (owner 2026-11-29: Sonnet 5.5; dark behind GATE_REVIEW_ASK_DAY0_COMMS)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   // deep: true — its only call site (sms-operational-extractor.js, TEXT_POLICIES.smsOperationalActions)
@@ -121,6 +116,7 @@ const SELECTORS = [
   { key: 'ADS_ADVISOR', env: 'MODEL_ADS_ADVISOR', description: 'Google Ads advisor, runs only from its button (owner 2026-10-01; 2026-11-27: Fable 5.1, effort high)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   { key: 'SMS_SONNET', env: 'MODEL_SMS_SONNET', description: 'Every SMS draft route', accepts: { providers: ['anthropic'], cap: 'text', deep: true, catalogOnly: true, allowedIds: ROUTINE_ALLOWED_IDS } },
   { key: 'SMS_TONE_REWRITE', env: 'MODEL_SMS_TONE_REWRITE', description: 'The message box\'s star: rewrite and dictation cleanup (owner 2026-12-24: Opus 5.6)', accepts: { providers: ['anthropic'], cap: 'text', deep: true, catalogOnly: true, allowedIds: ROUTINE_ALLOWED_IDS } },
+  { key: 'SOCIAL_VIDEO_COPY', env: 'MODEL_SOCIAL_VIDEO_COPY', description: 'Visit videos: headline, caption and word check (owner 2026-12-28: Opus 5.6)', accepts: { providers: ['anthropic'], cap: 'text', deep: true, catalogOnly: true, allowedIds: ROUTINE_ALLOWED_IDS } },
   { key: 'CALL_EXTRACTION_ANTHROPIC', env: 'MODEL_CALL_EXTRACTION_ANTHROPIC', description: 'Call extraction Claude fallback leg', accepts: { providers: ['anthropic'], cap: 'text' }, lock: { kind: 'benchmark', label: 'Bake-off pinned', detail: 'fallback leg of the 25-call bake-off route; run a new bake-off to move it' } },
   { key: 'OPENAI_REPORT_WRITER', env: 'MODEL_OPENAI_REPORT_WRITER', description: 'Reports + high-stakes backup (Sol)', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'OPENAI_BALANCED', env: 'MODEL_OPENAI_BALANCED', description: 'Q&A + customer-copy backup; OpenAI leg of the vision route (Terra)', accepts: { providers: ['openai'], cap: 'vision' } },
@@ -132,8 +128,6 @@ const SELECTORS = [
   { key: 'OPENAI_FAST', env: 'MODEL_OPENAI_FAST', description: 'Cheap structured classification (Luna)', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'OPENAI_FAST_INTERACTIVE', env: 'MODEL_OPENAI_FAST_INTERACTIVE', description: 'Fast Complete fact readers a technician waits on (Luna; does not follow OPENAI_FAST)', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'OPENAI_SMS_DRAFT', env: 'MODEL_OPENAI_SMS_DRAFT', description: 'Sealed-eval Luna leg (pinned to Luna off OPENAI_FAST unless MODEL_OPENAI_SMS_DRAFT is set)', accepts: { providers: ['openai'], cap: 'text' }, lock: { kind: 'measurement', label: 'Measurement probe', detail: 'frozen exam leg; changing it invalidates the sealed-eval ranking' } },
-  { key: 'OPENAI_EVENTS_INGEST', env: 'MODEL_EVENTS_INGEST', description: 'Community events ingestion primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
-  { key: 'OPENAI_EVENTS_EDITORIAL', env: 'MODEL_EVENTS_EDITORIAL', description: 'Community events normalizing primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'OPENAI_CSR_COACH', env: 'MODEL_CSR_COACH', description: 'CSR call coaching primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'OPENAI_SMS_VERIFIER', env: 'MODEL_SMS_VERIFIER', description: 'SMS draft cross-family fact-check verifier primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'OPENAI_INTENT_COMPOSER', env: 'MODEL_INTENT_COMPOSER', description: 'Estimator intent composer primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
@@ -143,10 +137,12 @@ const SELECTORS = [
   { key: 'GEMINI_LAWN_ASSESSMENT', env: 'MODEL_GEMINI_LAWN_ASSESSMENT', description: 'Lawn visit assessment + paired recheck Gemini leg (owner 2026-10-24: Flash, off the shared photo-lane model)', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'GEMINI_REPORT_PHOTOS', env: 'MODEL_GEMINI_REPORT_PHOTOS', description: 'Service-report photo analysis (captions + Tree & Shrub assessments) across all non-lawn service lines (owners 2026-12-16 & 2026-12-18: Gemini 4 Neon, off the shared photo-lane model)', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'GEMINI_CALL_SOUND_CHECK', env: 'MODEL_GEMINI_CALL_SOUND_CHECK', description: 'Call sound check: the model that listens to a call recording (owner 2026-11-25; dark behind GATE_CALL_SOUND_CHECK)', accepts: { providers: ['gemini'], cap: 'audio' }, lock: { kind: 'provider', label: 'Provider-specific', detail: 'audio input: only the Gemini leg takes a recording, and the daily cap needs the model\'s price row' } },
+  { key: 'GEMINI_VISIT_CAPTURE', env: 'MODEL_GEMINI_VISIT_CAPTURE', description: 'A visit\'s video or photos read for Complete service (owner 2026-12-27, off the shared photo-lane model; dark behind GATE_VISIT_CAPTURE)', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'GEMINI_TRUCK_PHOTO_CHECK', env: 'MODEL_GEMINI_TRUCK_PHOTO_CHECK', description: 'Payday 7-photo truck cleanliness & safety check (owner 2026-11-27: Gemini 4 Carbon, off shared photo-lane model; dark behind GATE_TECH_TRUCK_PHOTO_CHECK)', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'GEMINI_STATION_PLACEMENT', env: 'MODEL_GEMINI_STATION_PLACEMENT', description: 'Bait station placement from a county aerial photo, batch API (owner 2026-12-24; dark behind GATE_STATION_AI_PLACEMENT)', accepts: { providers: ['gemini'], cap: 'vision' }, lock: { kind: 'provider', label: 'Provider-specific', detail: 'batch photo reading' } },
   { key: 'GEMINI_LAWN_CARDS', env: 'MODEL_GEMINI_LAWN_CARDS', description: 'Lawn assessment cards: reads the photos (dark: GATE_LAWN_ASSESSMENT_CARDS)', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'LAWN_CARDS_EXPERT', env: 'MODEL_LAWN_CARDS_EXPERT', description: 'Lawn assessment cards: says what is wrong with the lawn and words it (dark: GATE_LAWN_ASSESSMENT_CARDS)', accepts: { providers: ['anthropic'], cap: 'vision', deep: true } },
+  { key: 'DASHBOARD_READER', env: 'MODEL_DASHBOARD_READER', description: 'Dashboard chart headlines and the morning number check (owner 2026-12-28: Opus 5.6; dark: GATE_DASHBOARD_READER)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   { key: 'GEMINI_WALKTHROUGH_PHOTOS', env: 'MODEL_GEMINI_WALKTHROUGH_PHOTOS', description: 'Estimate walkthrough photo AI caption drafts (allowlisted Gemini vision only; dark behind GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI)', accepts: { providers: ['gemini'], cap: 'vision', catalogOnly: true, allowedIds: MODELS.WALKTHROUGH_PHOTO_AI_ALLOWED_MODELS } },
   { key: 'GEMINI_PHOTO_ID_PLANT', env: 'MODEL_GEMINI_PHOTO_ID_PLANT', description: 'App lawn + tree/shrub/palm Photo ID (Gemini-only, owner 2026-10-02)', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'GEMINI_VISION_FALLBACK', env: 'GEMINI_VISION_FALLBACK_MODEL', description: 'Gemini photo retry model', accepts: { providers: ['gemini'], cap: 'vision' } },
@@ -155,8 +151,6 @@ const SELECTORS = [
   { key: 'GEMINI_IMAGE_PRO', env: 'MODEL_GEMINI_IMAGE_PRO', description: 'Image generation — Nano Banana Pro leg (SynthID-watermarked; unreachable unless ALLOW_PIXEL_WATERMARKED_IMAGE_PROVIDERS=true)', accepts: { providers: ['gemini'], cap: 'image' }, lock: { kind: 'provider', label: 'Provider-specific', detail: 'image chain, not a text model' } },
   { key: 'GEMINI_IMAGE_BEST', env: 'MODEL_GEMINI_IMAGE', description: 'Image generation', accepts: { providers: ['gemini'], cap: 'image' }, lock: { kind: 'provider', label: 'Provider-specific', detail: 'image chain, not a text model' } },
   { key: 'GEMINI_IMAGE_STABLE', env: 'MODEL_GEMINI_IMAGE_STABLE', description: 'Image generation fallback', accepts: { providers: ['gemini'], cap: 'image' }, lock: { kind: 'provider', label: 'Provider-specific', detail: 'image chain, not a text model' } },
-  { key: 'GEMINI_VIDEO_FAST', env: 'MODEL_GEMINI_VIDEO', description: 'Reels video generation', accepts: { providers: ['gemini'], cap: 'video' }, lock: { kind: 'provider', label: 'Provider-specific', detail: 'video chain, not a text model' } },
-  { key: 'GEMINI_VIDEO_QUALITY', env: 'MODEL_GEMINI_VIDEO_QUALITY', description: 'Reels video step-up', accepts: { providers: ['gemini'], cap: 'video' }, lock: { kind: 'provider', label: 'Provider-specific', detail: 'video chain, not a text model' } },
 ];
 // Aliases the registry also honours — reported as the override source when set.
 const SELECTOR_ENV_ALIASES = {
@@ -183,15 +177,19 @@ const ROUTE_SELECTOR = {
   typedDecisionClef: 'CLOUDFLARE_CLEF',
   geminiDecision: 'GEMINI_DECISION',
   callSoundCheck: 'GEMINI_CALL_SOUND_CHECK',
+  callMoveReader: 'FLAGSHIP',
+  callMoveSecondReader: 'OPENAI_BALANCED',
   truckPhotoCheck: 'GEMINI_TRUCK_PHOTO_CHECK',
   estimateWalkthroughPhotos: 'GEMINI_WALKTHROUGH_PHOTOS',
   lawnCardsLook: 'GEMINI_LAWN_CARDS',
   lawnCardsExpert: 'LAWN_CARDS_EXPERT',
   lawnCardsWriter: 'LAWN_CARDS_EXPERT',
+  dashboardReader: 'DASHBOARD_READER',
 };
 const POLICY_SELECTOR = {
   report: { primary: 'OPENAI_REPORT_WRITER', fallback: 'FLAGSHIP' },
   customerCopy: { primary: 'FLAGSHIP', fallback: 'OPENAI_BALANCED' },
+  socialVideoCopy: { primary: 'SOCIAL_VIDEO_COPY', fallback: 'OPENAI_BALANCED' },
   smsRichDraft: { primary: 'SMS_SONNET', fallback: 'OPENAI_BALANCED' },
   contentDraft: { primary: 'WORKHORSE', fallback: 'OPENAI_BALANCED' },
   highStakes: { primary: 'FLAGSHIP', fallback: 'OPENAI_REPORT_WRITER' },
@@ -213,6 +211,7 @@ const POLICY_SELECTOR = {
   treeShrubAssessment: { primary: 'GEMINI_REPORT_PHOTOS', fallback: 'OPENAI_LAWN_ASSESSMENT' },
   techSnapId: { primary: 'GEMINI_VISION_BEST', fallback: 'VISION' },
   truckPhotoCheck: { primary: 'GEMINI_TRUCK_PHOTO_CHECK', fallback: 'VISION' },
+  visitCapture: { primary: 'GEMINI_VISIT_CAPTURE', fallback: 'OPENAI_LAWN_ASSESSMENT' },
   lawnVisitAssessment: { primary: 'GEMINI_LAWN_ASSESSMENT', fallback: 'OPENAI_LAWN_ASSESSMENT' },
   lawnPairedRecheck: { primary: 'GEMINI_LAWN_ASSESSMENT', fallback: 'OPENAI_LAWN_ASSESSMENT' },
   photoIdVision: { primary: 'GEMINI_VISION_BEST', fallback: 'OPENAI_FRONTIER' },
@@ -223,10 +222,6 @@ const POLICY_SELECTOR = {
   deepAnalysis: { primary: 'DEEP', fallback: 'OPENAI_REPORT_WRITER' },
   imageScreen: { primary: 'OPENAI_IMAGE_SCREEN', fallback: 'VISION' },
   voiceJudge: { primary: 'VOICE_JUDGE', fallback: 'OPENAI_REPORT_WRITER' },
-  newsletterWriter: { primary: 'NEWSLETTER', fallback: 'OPENAI_BALANCED' },
-  websiteContent: { primary: 'CONTENT', fallback: 'OPENAI_BALANCED' },
-  eventsIngest: { primary: 'OPENAI_EVENTS_INGEST', fallback: 'WORKHORSE' },
-  eventsEditorial: { primary: 'OPENAI_EVENTS_EDITORIAL', fallback: 'WORKHORSE' },
   csrCoach: { primary: 'OPENAI_CSR_COACH', fallback: 'FLAGSHIP' },
   smsVerifier: { primary: 'OPENAI_SMS_VERIFIER', fallback: 'DEEP' },
   intentComposer: { primary: 'OPENAI_INTENT_COMPOSER', fallback: 'DEEP' },
@@ -262,7 +257,7 @@ const R = (route) => ({ kind: 'route', key: route });
 const P = (policy, leg) => ({ kind: 'policy', key: policy, leg });
 const E = (env, ref, opts = {}) => ({ kind: 'env', env, ref, live: !!opts.live, parse: opts.parse || null, catalogOnly: !!opts.catalogOnly, allowed: opts.allowed || null });
 // D(env | [env, ...aliases], literal): the call site reads the first set var
-// in order (property records: OPENAI_PROPERTY_MODEL || OPENAI_MODEL || 'gpt-5-mini').
+// in order (property records: OPENAI_PROPERTY_MODEL || OPENAI_MODEL || 'gpt-6.1-terra').
 // The composer writes the FIRST (specific) name; aliases only report.
 //   opts.parse(value)  when the env value is not a bare model id (the image
 //                      chain "gpt-image-2,gemini-image-best"): returns the
@@ -325,31 +320,11 @@ function nthImageChainModel(n) {
 const firstImageChainModel = nthImageChainModel(0);
 const secondImageChainModel = nthImageChainModel(1);
 
-// Social keeps its OWN default chain constant (SOCIAL_DEFAULT_CHAIN in
-// social-creative-engine.js; since 2026-11-20 it names the same legs as the
-// blog chain, 2.6-sunburst first). image-generator's parseChain/MODEL_MAP do the parsing (same slugs,
-// same pixel-watermark filter) but its OWN no-env default is the BLOG chain,
-// so a bare `parseChain(value)` call here would silently report the blog
-// lane's default whenever SOCIAL_IMAGE_PROVIDER is unset. Falling back to the
-// social engine's own default (watermark-allowed variant included, mirroring
-// CREATIVE_FLAGS.chain's own env-override logic) keeps the no-env case honest.
-function nthSocialImageChainModel(n) {
-  return (value) => {
-    const { parseChain, MODEL_MAP } = require('./content/image-generator')._internals;
-    const { SOCIAL_DEFAULT_CHAIN, SOCIAL_WATERMARK_ALLOWED_DEFAULT_CHAIN } = require('./social-creative-engine');
-    const allowWatermark = process.env.ALLOW_PIXEL_WATERMARKED_IMAGE_PROVIDERS === 'true';
-    const noEnvChain = allowWatermark ? SOCIAL_WATERMARK_ALLOWED_DEFAULT_CHAIN : SOCIAL_DEFAULT_CHAIN;
-    const slug = parseChain(value || noEnvChain)[n];
-    return slug ? MODEL_MAP[slug].model : null;
-  };
-}
-const firstSocialImageChainModel = nthSocialImageChainModel(0);
-const secondSocialImageChainModel = nthSocialImageChainModel(1);
-
 // Lane extras: `retry` = the leg tried after the fallback leg (the fan-out
 // photo lanes re-run Gemini on GEMINI_VISION_FALLBACK; the sequential caption
 // ladder reaches Claude only after both Gemini rungs); `also` = further legs
-// that run IN PARALLEL with the primary (the fan-outs' OpenAI arm). Both
+// the lane also runs: a parallel arm (the fan-outs' OpenAI arm) or another
+// pass or branch of the same lane (the WDO brief with no photo). Both
 // resolve like any ref and count in the Models-in-use view and the change
 // preview. Without `fanout`, primary → fallback → retry IS the execution order.
 // `skipsEqualLeg` = the implementation guards FALLBACK !== MODEL, so a leg that
@@ -407,6 +382,8 @@ const LANES = [
   L('sms-commitment-fulfillment', 'SMS completion verification', 'sms-commitment-fulfillment.js', 'deep', P('highStakes', 'primary'), P('highStakes', 'fallback'), { inbound: true }),
   L('sms-commitment-thread-close', 'SMS follow-up closed by a later text', 'sms-commitment-thread-close.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true }),
   L('call-commitment-contact-check', 'Call promise kept-by-contact check', 'call-commitment-contact-check.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true }),
+  L('call_move_reader', 'Call move agent, first reader', 'call-move-agent.js', 'deep', R('callMoveReader'), null, { inbound: true, note: 'GATE_CALL_MOVE_AGENT off|shadow|live; no fallback, a miss goes to a person' }),
+  L('call_move_second_reader', 'Call move agent, second reader', 'call-move-agent.js', 'deep', R('callMoveSecondReader'), null, { inbound: true, note: 'asked only when the first reader proposes a move; never told what it said' }),
   L('call-promise-later-text-check', 'Call promise later-text check', 'call-promise-later-text-check.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true }),
   L('sms-operational-actions', 'SMS operational extraction', 'sms-operational-extractor.js', 'fastText', P('smsOperationalActions', 'primary'), P('smsOperationalActions', 'fallback'), { inbound: true }),
   L('access-code-capture', 'Access code capture (texts, calls, emails)', 'access-code-capture.js', 'fastText', P('highStakes', 'primary'), P('highStakes', 'fallback'), { inbound: true }),
@@ -417,7 +394,7 @@ const LANES = [
   L('visit_typed_facts', 'Typed voice fill (a typed visit\'s findings)', 'visit-typed-facts.js', 'fastText', P('fastStructuredInteractive', 'primary'), P('fastStructuredInteractive', 'fallback'), { inbound: true, note: 'GATE_TYPED_VOICE_FILL, dark' }),
   L('review_ask_fact_check', 'Tech-voice review text fact check', 'review-ask-drafter.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true }),
   L('review_ask_repeat_check', 'Tech-voice review text repeat check', 'review-ask-drafter.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true }),
-  L('lawn_draft_timing_check', 'Lawn report draft result-timing check', 'service-report/lawn-draft-timing-check.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { note: 'lawn v6 copy (GATE_LAWN_REPORT_LEAD); kill LAWN_DRAFT_TIMING_CHECK=off' }),
+  L('lawn_draft_timing_check', 'Lawn report draft result-timing check', 'service-report/lawn-draft-timing-check.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { note: 'lawn v6 copy; kill LAWN_DRAFT_TIMING_CHECK=off' }),
   L('sms_service_identity', 'SMS draft · which job the open times are for', 'sms-shadow-drafter.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true, note: 'GATE_SMS_REAL_ANSWERS only' }),
   L('ask_waves_emergency_check', 'Ask Waves · emergency second opinion', 'ask-waves-intake.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true }),
   L('parse_when', 'Scheduling "when" parse', 'scheduling/parse-when.js', 'fastText', P('fastStructuredInteractive', 'primary'), P('fastStructuredInteractive', 'fallback'), { inbound: true }),
@@ -425,28 +402,20 @@ const LANES = [
   L('job_screen', 'Job application screening', 'job-application-screen.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true }),
   L('fast_complete_voice_fill', 'Fast Complete voice fill', 'fast-complete-voice-fill.js', 'fastText', T('FAST'), null, { inbound: true, note: 'GATE_FAST_COMPLETE_VOICE_FILL; technician speech mapped onto sheet choices, validated in code' }),
   L('siteone_deal_end_date', 'SiteOne deals bell · offer end date', 'procurement/siteone-deal-end-date.js', 'fastText', T('DEAL_END_DATE'), null, { inbound: true, note: 'GATE_SITEONE_DEAL_AI_END_DATE; the quoted words must be in the email, checked in code' }),
+  L('dashboard_reader', 'Dashboard headlines and morning number check', 'dashboard-reader.js, dashboard-facts.js', 'deep', R('dashboardReader'), null, { note: 'GATE_DASHBOARD_READER, dark; once a day, at most $0.50; no answer = the fixed-rule headlines and no notes in the email' }),
   L('footprint_claim', 'Service-footprint claim classifier', 'content/footprint-claim-classifier.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback')),
   L('business_name_confirm', 'Competitor business-name confirmation', 'content/business-name-confirmer.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback')),
   L('photo_subject_confirm', 'Blog brief single-subject photo confirmation', 'content/photo-subject-confirmer.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback')),
   L('estimator_sms_signal', 'Estimator SMS thread quote signal', 'estimator-engine/sms-thread.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true }),
   L('sms_solicitation', 'SMS solicitation screen', 'sms-solicitation-classifier.js', 'fastText', P('fastStructuredInteractive', 'primary'), P('fastStructuredInteractive', 'fallback'), { inbound: true, note: 'GATE_SMS_SPAM_CLASSIFIER shadow/true' }),
   L('sms_lead_extraction', 'Text-thread lead reader', 'sms-lead-extraction.js', 'qa', P('routineAnswer', 'primary'), P('routineAnswer', 'fallback'), { inbound: true }),
-  L('sms_pathology', 'SMS pathology clustering', 'sms-pathology-ledger.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true, note: 'summary pass rides DEEP' }),
+  L('sms_pathology', 'SMS pathology clustering', 'sms-pathology-ledger.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true, also: [P('deepAnalysis', 'primary'), P('deepAnalysis', 'fallback')], note: 'the weekly prompt proposer is the deep pass' }),
   L('contact_correction', 'SMS contact-correction extraction', 'contact-correction.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true }),
   L('bounce_rescue', 'Email bounce address decode', 'email-bounce-rescue.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true }),
   L('seo_intent', 'SEO query-intent classification', 'seo/seo-diagnosis-tools.js', 'fastText', T('FAST')),
   L('prospect_score', 'Backlink prospect scoring', 'seo/prospect-scorer.js', 'fastText', T('FAST')),
   L('signup_classifier', 'Backlink signup classifier', 'seo/signup-classifier.js', 'fastText', E('MODEL_SIGNUP_CLASSIFIER', T('FAST'))),
   L('mentions_sentiment', 'LLM-mention sentiment classification', 'seo/llm-mention-prober.js', 'fastText', T('FAST')),
-  L('events', 'Community events ingestion', 'event-ingestion.js', 'fastText', P('eventsIngest', 'primary'), P('eventsIngest', 'fallback')),
-  // Split from the old combined 'events_editorial' lane (2026-09-27):
-  // curation now runs its own laneId ('events_curation') on the newsletter
-  // writer policy (owner ruling — Opus 5.5 max, stop starving the weekly
-  // issue at 0 approved events); normalizing moved to eventsEditorial (Path 1). Two
-  // laneIds means two lane rows, matching hero_alt/image_screen's precedent
-  // for one file's two policies.
-  L('events_curation', 'Community events curation (scoring)', 'event-curation.js', 'fastText', P('newsletterWriter', 'primary'), P('newsletterWriter', 'fallback'), { note: "newsletterWriter's model at effort 'high' (owner 2026-10-05; the newsletter writer stays at 'max')" }),
-  L('events_editorial', 'Community events normalizing (venue/type cleanup)', 'event-normalizer.js', 'fastText', P('eventsEditorial', 'primary'), P('eventsEditorial', 'fallback')),
   L('expense_categorize', 'Expense categorization', 'expense-categorizer.js', 'fastText', P('highStakes', 'primary'), P('highStakes', 'fallback'), { note: 'flagship: Sonnet 5.5 filed equipment as Depreciation in the 2026-10-04 bake-off (owner kept it on Opus)' }),
 
   // ── Multimodal ──
@@ -474,7 +443,7 @@ const LANES = [
   L('sms_scheduling_decide', 'SMS scheduling decide (reply to an offer → slot accepted?)', 'sms-scheduling-decide.js', 'reason', R('smsSchedulingDecide'), null, { inbound: true, note: 'GATE_SMS_SCHEDULING_DECIDE: records what it would do (owner ruling 2026-10-02: one model, Sonnet 5.5); a would-move is carried out by code only when GATE_SMS_SCHEDULING_ACT_MOVE is on' }),
   L('auto_dispatch_proofreader', 'Auto-dispatch move proofreader (may a move break a time promise?)', 'auto-dispatch/proofreader/index.js', 'reason', R('autoDispatchProofreader'), null, { note: 'Owner 2026-10-09: allow / hold / unknown on one planned move, from the full customer record. Called by the 04:10 auto-dispatch run behind GATE_AUTO_DISPATCH_PROOFREADER (auto-dispatch/proofreader/nightly.js: only an allow moves the visit; an unknown raises an admin notice) and by the replay (scripts/auto-dispatch-proofreader-replay.js)' }),
   // Gemini-only scoring (owner ruling 2026-09-24: no more Claude+Gemini
-  // averaging) — a sequential ladder like treatment_zone/tech_caption_vision,
+  // averaging) — a sequential ladder like treatment_zone,
   // not a fan-out: Gemini live, then the prior Gemini model, then Claude
   // VISION only when both Gemini rungs miss.
   L('typed_decisions', 'Typed yes/no/choice decisions (shadow)', 'typed-decisions/jev.js', 'fastText', R('typedDecision'), null, { inbound: true, note: 'GATE_TYPED_DECISIONS dark' }),
@@ -493,18 +462,16 @@ const LANES = [
   // Gemini 4 Neon primary (30s cap -> Gemini 3.8 Flash retry) -> GPT-6.2 Sol
   // backup through dispatchWithFallback, matching Lawn and photo_scoring.
   L('tree_shrub', 'Tree & shrub assessment', 'tree-shrub-assessment.js, config/models.js', 'multimodal', P('treeShrubAssessment', 'primary'), P('treeShrubAssessment', 'fallback'), { inbound: true, geminiFoldsSystem: true, note: 'Owner 2026-12-18: Gemini 4 Neon (30s cap -> 3.8 Flash retry) -> GPT-6.2 Sol backup; shares MODEL_GEMINI_REPORT_PHOTOS with all non-lawn report photos' }),
-  // Sequential ladder like the caption read: Gemini, then the prior Gemini,
+  // Sequential ladder: Gemini, then the prior Gemini,
   // then Claude VISION only when both miss (treatment-zone-suggest.js attempts).
   L('treatment_zone', 'Treatment-zone suggestion (map)', 'treatment-zone-suggest.js', 'multimodal', E('GEMINI_VISION_MODEL', T('GEMINI_VISION_BEST')), T('GEMINI_VISION_FALLBACK'), { skipsEqualLeg: true, inbound: true, geminiFoldsSystem: true, retry: T('VISION'), note: SHARED_GEMINI_PIN }),
-  // Sequential ladder, not a fan-out: analyzePhoto tries Gemini, then the
-  // prior Gemini, and reaches Claude VISION only when both miss.
+  L('visit_capture', 'Visit video and photo read for Complete service', 'visit-capture/read.js', 'multimodal', P('visitCapture', 'primary'), P('visitCapture', 'fallback')),
   L('social_video_pictures', 'Social video picture check (faces, house numbers, plates, codes)', 'social-videos/check.js', 'multimodal', P('photoCaptions', 'primary'), P('photoCaptions', 'fallback')),
-  L('tech_caption_vision', 'Tech social caption · photo read', 'tech-social-caption.js', 'multimodal', E('GEMINI_VISION_MODEL', T('GEMINI_VISION_BEST')), T('GEMINI_VISION_FALLBACK'), { skipsEqualLeg: true, retry: T('VISION'), note: SHARED_GEMINI_PIN }),
   // Estimate imagery uses Gemini, then Sol only on a failed/invalid read.
   // Satellite confidence stays 'single_model'; V2 retains one source's
   // measurement provenance rather than claiming multi-provider agreement.
   L('satellite', 'Satellite / aerial property analysis', 'roof-entry-read.js, config/models.js', 'multimodal', E('GEMINI_VISION_MODEL', T('GEMINI_VISION_BEST')), P('estimateVision', 'fallback'), { inbound: true, geminiFoldsSystem: true, note: 'Gemini → Sol fallback, stopping at the first schema-valid result' }),
-  L('property_trio', 'Property lookup trio (stories, roof)', 'property-lookup/ai-property-lookup.js', 'multimodal', T('WORKHORSE'), E('GEMINI_PROPERTY_MODEL', T('GEMINI_VISION_BEST')), { fanout: true, inbound: true, geminiFoldsSystem: true, also: [D(['OPENAI_PROPERTY_MODEL', 'OPENAI_MODEL'], 'gpt-5-mini', { accepts: { providers: ['openai'], cap: 'vision' } })], note: 'consensus of the three legs' }),
+  L('property_trio', 'Property lookup trio (stories, roof)', 'property-lookup/ai-property-lookup.js', 'multimodal', T('WORKHORSE'), E('GEMINI_PROPERTY_MODEL', T('GEMINI_VISION_BEST')), { fanout: true, inbound: true, geminiFoldsSystem: true, also: [D(['OPENAI_PROPERTY_MODEL', 'OPENAI_MODEL'], 'gpt-6.1-terra', { accepts: { providers: ['openai'], cap: 'vision' } })], note: 'consensus of the three legs' }),
   L('property_v2_vision', 'Property lookup v2 · vision legs', 'routes/property-lookup-v2.js, config/models.js', 'multimodal', E('GEMINI_VISION_MODEL', T('GEMINI_VISION_BEST')), P('estimateVision', 'fallback'), { inbound: true, geminiFoldsSystem: true, note: 'Gemini → Sol fallback, stopping at the first schema-valid result' }),
   L('turf_ocr', 'Turf-height gauge OCR', 'turf-height-ocr.js', 'multimodal', E('GEMINI_TURF_OCR_MODEL', T('GEMINI_VISION_BEST')), null, { fanout: true, inbound: true, geminiFoldsSystem: true, also: [T('VISION')], note: 'Claude + Gemini in parallel; consensus of both readings' }),
   L('photo_scoring', 'Completion photo scoring', 'routes/admin-dispatch.js, config/models.js', 'multimodal', P('photoCaptions', 'primary'), P('photoCaptions', 'fallback'), { inbound: true, geminiFoldsSystem: true, note: 'All non-lawn service report photos (owner 2026-12-16): Gemini 4 Neon (30s cap -> 3.8 Flash retry) -> GPT-6.2 Sol backup; own selector MODEL_GEMINI_REPORT_PHOTOS' }),
@@ -521,10 +488,11 @@ const LANES = [
   // backup) — the blog image text/logo/uniform/van check, a separate call
   // from the hero_alt alt-text pass above (which stays on visionAnalysis).
   L('image_screen', 'Generated image screen', 'content/hero-alt-vision.js', 'multimodal', P('imageScreen', 'primary'), P('imageScreen', 'fallback'), { note: 'blog image text/logo/uniform/van check; Sol first, Claude VISION backs it up' }),
-  L('wdo_project_brief', 'WDO project brief + treatment-photo read', 'routes/admin-projects.js', 'multimodal', P('visionAnalysis', 'primary'), P('visionAnalysis', 'fallback'), { note: 'text-only briefs ride contentDraft' }),
+  L('wdo_project_brief', 'WDO project brief + treatment-photo read', 'routes/admin-projects.js', 'multimodal', P('visionAnalysis', 'primary'), P('visionAnalysis', 'fallback'), { also: [P('contentDraft', 'primary'), P('contentDraft', 'fallback')], note: 'a brief with no treatment photo runs on contentDraft' }),
   L('invoice_pdf', 'Vendor invoice PDF processing', 'email/invoice-processor.js', 'multimodal', T('ROUTINE'), null, { inbound: true }),
-  L('contact_dictation', 'Contact dictation decoder', 'contact-dictation.js', 'multimodal', D('GEMINI_CONTACT_DECODER_MODEL', 'gemini-2.5-pro', { live: true, accepts: { providers: ['gemini'], cap: 'text' } }), null, { inbound: true, geminiFoldsSystem: true }),
-  L('address_recovery', 'Address street recovery', 'address-validation/recovery.js', 'multimodal', D('GEMINI_RECOVERY_MODEL', 'gemini-2.5-pro', { live: true, accepts: { providers: ['gemini'], cap: 'text' } }), null, { inbound: true, geminiFoldsSystem: true }),
+  L('bid_draft_read', 'Bid document reading', 'bid-desk/draft-reader.js', 'multimodal', P('highStakes', 'primary'), P('highStakes', 'fallback'), { inbound: true, note: 'GATE_BID_DRAFT, one read per tap; GATE_BID_AUTO_READ, dark, one read per new bid under a monthly limit' }),
+  L('contact_dictation', 'Contact dictation decoder', 'contact-dictation.js', 'multimodal', D('GEMINI_CONTACT_DECODER_MODEL', 'gemini-3.8-flash', { live: true, accepts: { providers: ['gemini'], cap: 'text' } }), null, { inbound: true, geminiFoldsSystem: true }),
+  L('address_recovery', 'Address street recovery', 'address-validation/recovery.js', 'multimodal', D('GEMINI_RECOVERY_MODEL', 'gemini-3.8-flash', { live: true, accepts: { providers: ['gemini'], cap: 'text' } }), null, { inbound: true, geminiFoldsSystem: true }),
 
   // ── Customer voice ──
   L('sms_draft', 'SMS auto-reply draft (routine)', 'sms-shadow-drafter.js', 'voice', R('smsDraftDefault'), P('highStakes', 'fallback'), { inbound: true }),
@@ -545,17 +513,16 @@ const LANES = [
   L('report_own_note', 'Service report · the technician\'s own note, tidied', 'service-report/report-own-note-writer.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback'), { inbound: true, note: 'no caller yet (the own-note report, owner 2026-11-19); an answer that fails a screen gets the fixed sentence' }),
   L('lawn_visit_narratives', 'Lawn + visit-summary narratives', 'service-report/visit-summary-narrative.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
   L('social_copy', 'Social post copy', 'social-media.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
-  L('social_video_copy', 'Social video headline, caption and word check', 'social-videos/check.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
-  L('tech_caption_copy', 'Tech social caption · copy', 'tech-social-caption.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
+  L('social_video_copy', 'Social video headline, caption and word check', 'social-videos/check.js', 'voice', P('socialVideoCopy', 'primary'), P('socialVideoCopy', 'fallback')),
   L('review_ask', 'Review-ask drafting', 'review-ask-drafter.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
   L('review_ask_comms', 'Review-ask drafting (customer-comms Day 0 & follow-up)', 'review-ask-drafter.js', 'voice', P('reviewAskComms', 'primary'), P('reviewAskComms', 'fallback'), { note: 'GATE_REVIEW_ASK_DAY0_COMMS, dark; Sonnet 5.5 default' }),
   L('review_wrapup_ai', 'Wrap-up 5-option review note rewrite', 'review-wrapup-ai.js', 'fastText', P('visitFollowupAiRewrite', 'primary'), P('visitFollowupAiRewrite', 'fallback'), { note: 'GATE_VISIT_FOLLOWUP_AI_REWRITE, dark; Haiku 5.5 default, 50/day cap' }),
+  L('sms_person_check', 'SMS draft · should a person answer', 'sms-person-check.js', 'fastText', P('reviewPraiseClassifier', 'primary'), P('reviewPraiseClassifier', 'fallback'), { inbound: true, note: 'Only while AGENT_REVIEW_LLM_DRAFTS is not false' }),
   L('review_praise_classifier', 'Inbound praise classifier (1-tap review card)', 'review-praise-card.js', 'fastText', P('reviewPraiseClassifier', 'primary'), P('reviewPraiseClassifier', 'fallback'), { inbound: true, note: 'GATE_REVIEW_PRAISE_CARD, dark; Haiku 5.5 default, 50/day cap' }),
   L('review_reply', 'GBP review replies', 'review-reply/drafter.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback'), { inbound: true }),
   L('email_reply', 'Email reply drafting', 'email/email-actions.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback'), { inbound: true }),
   L('invoice_summary', 'Invoice AI summary', 'invoice-ai-summary.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
-  L('blog_draft', 'Blog post drafts', 'content/blog-writer.js', 'voice', P('websiteContent', 'primary'), P('websiteContent', 'fallback')),
-  L('newsletter', 'Newsletter drafts + autopilot rerank', 'newsletter-draft.js, newsletter-autopilot.js', 'voice', P('newsletterWriter', 'primary'), P('newsletterWriter', 'fallback'), { note: 'owner ruling 2026-09-27: Opus 5.5 effort max' }),
+  L('blog_draft', 'Blog post drafts', 'content/autonomous-runner.js, content/agents/writer-agent-config.js', 'voice', T('CONTENT')),
   L('content_misc', 'Content ideas, scheduler copy, automation emails', 'content-scheduler.js, routes/admin-automations.js', 'voice', P('contentDraft', 'primary'), P('contentDraft', 'fallback')),
   // Inbound Sandy calls resolve their own env chain — VOICE_RELAY_INBOUND_MODEL
   // (pinned once per session at conversation construction), else the shared
@@ -583,7 +550,7 @@ const LANES = [
   L('ts_tech_paragraph', 'Tree & shrub report · "From your technician" paragraph', 'service-report/tree-shrub-tech-paragraph.js, service-report/tech-paragraph-engine.js', 'report', P('report', 'primary'), P('report', 'fallback'), { note: 'GATE_TS_TECH_PARAGRAPH, dark; one extraction call at completion (closed-list ids from the note); code writes every sentence from fixed templates; frozen' }),
   L('rodent_narrative', 'Rodent / typed report narrative', 'service-report/rodent-report-narrative.js', 'report', P('report', 'primary'), P('report', 'fallback')),
   L('project_report', 'Project report draft', 'routes/admin-projects.js', 'report', P('report', 'primary'), P('report', 'fallback')),
-  L('lawn_diag_writer', 'Lawn diagnostic · customer narrative', 'lawn-diagnostic-prompt.js', 'report', D('LAWN_WRITER_MODEL', 'gpt-5.5', { accepts: { providers: ['openai'], cap: 'text' } }), T('FLAGSHIP')),
+  L('lawn_diag_writer', 'Lawn diagnostic · customer narrative', 'lawn-diagnostic-prompt.js', 'report', D('LAWN_WRITER_MODEL', 'gpt-6.2-sol', { accepts: { providers: ['openai'], cap: 'text' } }), T('FLAGSHIP')),
 
   // ── Balanced Q&A ──
   L('estimate_assistant', 'Estimate assistant Q&A', 'estimate-assistant.js', 'qa', R('estimateAssistant'), E('ESTIMATE_ASSISTANT_MODEL', T('WORKHORSE'), { live: true }), { inbound: true }),
@@ -627,9 +594,7 @@ const LANES = [
   L('editorial_plan_review', 'Editorial answer plan review', 'content/editorial-review.js, llm/deep.js', 'deep', P('deepAnalysis', 'primary'), P('deepAnalysis', 'fallback')),
   L('fact_check_gate', 'Blog fact-check gate', 'content/fact-check-gate.js', 'deep', E('MODEL_FACTCHECK', P('deepAnalysis', 'primary')), P('deepAnalysis', 'fallback')),
   L('compliance_gate', 'Content compliance gate', 'content/compliance-gate.js', 'deep', E('MODEL_COMPLIANCE', P('deepAnalysis', 'primary')), P('deepAnalysis', 'fallback'), { note: 'GATE_COMPLIANCE ships dark' }),
-  L('blog_optimize', 'Blog optimization pass', 'content/blog-writer.js', 'deep', P('deepAnalysis', 'primary'), P('deepAnalysis', 'fallback')),
   L('kb_audit', 'Knowledge-base nightly audit', 'knowledge-base.js', 'deep', T('ROUTINE'), P('deepAnalysis', 'fallback')),
-  L('wiki_compiler', 'Wiki compiler + agronomic wiki', 'knowledge/wiki-compiler.js, agronomic-wiki.js', 'deep', T('ROUTINE'), P('deepAnalysis', 'fallback')),
   L('quarantine_arbiter', 'Contact quarantine arbiter', 'contact-quarantine-arbiter.js', 'deep', T('DEEP'), P('deepAnalysis', 'fallback'), { inbound: true }),
   L('live_call_early_summary', 'Live call · summary from the live text', 'live-call-early-summary.js', 'fastText', T('LIVE_CALL'), null, { inbound: true }),
   L('call_self_audit', 'Call self-audit', 'call-self-audit.js', 'deep', T('DEEP'), P('deepAnalysis', 'fallback'), { inbound: true }),
@@ -648,11 +613,11 @@ const LANES = [
 
   // ── Specialized / locked ──
   L('call_extraction', 'Call extraction V2', 'call-recording-processor.js', 'locked',
-    S('CALL_EXTRACTION_PROVIDER', { openai: D('CALL_EXTRACTION_MODEL', 'gpt-5.6-sol'), anthropic: T('CALL_EXTRACTION_ANTHROPIC'), gemini: D('GEMINI_EXTRACTION_MODEL', 'gemini-2.5-pro') }),
+    S('CALL_EXTRACTION_PROVIDER', { openai: D('CALL_EXTRACTION_MODEL', 'gpt-5.6-sol'), anthropic: T('CALL_EXTRACTION_ANTHROPIC'), gemini: D('GEMINI_EXTRACTION_MODEL', 'gemini-3.8-flash') }),
     null, { inbound: true, geminiFoldsSystem: () => require('../config/feature-gates').callExtractionSystemPromptLive() !== true, lock: LOCK.benchmark('25-call bake-off 2026-07-18 · run a new bake-off to move it'), note: 'CALL_EXTRACTION_PROVIDER=openai|anthropic|gemini picks the primary; kill = gemini' }),
-  L('call_extraction_v1', 'Call extraction V1 (runs first; V2 above is the gated shadow)', 'call-recording-processor.js', 'locked', D('GEMINI_EXTRACTION_V1_MODEL', 'gemini-3.5-flash', { accepts: { providers: ['gemini'], cap: 'text' } }), T('CALL_EXTRACTION_ANTHROPIC'), { inbound: true, geminiFoldsSystem: true, lock: LOCK.benchmark('authoritative extractor until V2 is promoted'), note: 'A Gemini provider failure retries the same prompt on Claude (this fallback), then OpenAI (CALL_EXTRACTION_MODEL)' }),
-  L('transcription', 'Call transcription (primary + long-call verifier)', 'call-recording-processor.js', 'locked', D('OPENAI_TRANSCRIPTION_MODEL', 'gpt-transcribe'), D('GEMINI_TRANSCRIPTION_MODEL', 'gemini-3.5-flash'), { inbound: true, geminiFoldsSystem: true, lock: LOCK.provider('audio pipeline with its own validation') }),
-  L('transcript_label', 'Transcript speaker relabeling', 'call-recording-processor.js', 'locked', D(['OPENAI_TRANSCRIPT_LABEL_MODEL', 'OPENAI_MODEL'], 'gpt-5-mini'), null, { lock: LOCK.provider('audio pipeline') }),
+  L('call_extraction_v1', 'Call extraction V1 (runs first; V2 above is the gated shadow)', 'call-recording-processor.js', 'locked', D('GEMINI_EXTRACTION_V1_MODEL', 'gemini-3.6-flash', { accepts: { providers: ['gemini'], cap: 'text' } }), T('CALL_EXTRACTION_ANTHROPIC'), { inbound: true, geminiFoldsSystem: true, lock: LOCK.benchmark('authoritative extractor until V2 is promoted'), note: 'A Gemini provider failure retries the same prompt on Claude (this fallback), then OpenAI (CALL_EXTRACTION_MODEL)' }),
+  L('transcription', 'Call transcription (primary + long-call verifier)', 'call-recording-processor.js', 'locked', D('OPENAI_TRANSCRIPTION_MODEL', 'gpt-transcribe'), D('GEMINI_TRANSCRIPTION_MODEL', 'gemini-3.6-flash'), { inbound: true, geminiFoldsSystem: true, lock: LOCK.provider('audio pipeline with its own validation') }),
+  L('transcript_label', 'Transcript speaker relabeling', 'call-recording-processor.js', 'locked', D(['OPENAI_TRANSCRIPT_LABEL_MODEL', 'OPENAI_MODEL'], 'gpt-6.1-terra'), null, { lock: LOCK.provider('audio pipeline') }),
   L('contact_pass', 'Second contact-pass STT (spelled emails, addresses)', 'call-contact-pass.js', 'locked', D('OPENAI_CONTACT_PASS_MODEL', 'gemini-transcribe-1', { live: true }), LIT('gpt-transcribe'), { inbound: true, lock: LOCK.benchmark('30-call replay 2026-12-22: Google corrected 4 details the first listen got wrong, gpt-4o-transcribe 3, gpt-transcribe 0'), note: 'OPENAI_CONTACT_PASS_MODEL=gpt-transcribe moves it off Google without a deploy' }),
   L('call_sound_check', 'Call sound check (listens to the recording)', 'call-sound-check.js', 'locked', R('callSoundCheck'), null, { inbound: true, geminiFoldsSystem: true, lock: LOCK.provider('audio input'), note: 'GATE_CALL_SOUND_CHECK; notes only, saved on the call; no second provider hears audio' }),
   L('station_placement', 'Bait stations planned from a county photo', 'station-placement.js', 'locked', T('GEMINI_STATION_PLACEMENT'), null, { lock: LOCK.provider('batch photo reading'), note: 'GATE_STATION_AI_PLACEMENT; batch API at half price, $1 a month cap; no answer = blank map and an office alert' }),
@@ -667,13 +632,8 @@ const LANES = [
   // path uses, not a hand-typed slug, so a chain reorder (Images 2.5 leading
   // since 2026-09-25) can't drift the card out of sync with image-generator.js.
   L('image_gen', 'Blog image generation', 'content/image-generator.js', 'locked', D('BLOG_IMAGE_PROVIDER', firstImageChainModel(undefined) || 'gpt-image-2.6-sunburst', { accepts: { providers: ['openai'], cap: 'image' }, parse: firstImageChainModel }), D('BLOG_IMAGE_PROVIDER', secondImageChainModel(undefined) || 'gpt-image-2.5-sunburst', { accepts: { providers: ['openai', 'gemini'], cap: 'image' }, parse: secondImageChainModel }), { lock: LOCK.provider('image chain, env BLOG_IMAGE_PROVIDER'), note: 'effective chain, OpenAI only by default: gpt-image-2.6-sunburst → gpt-image-2.5-sunburst → gpt-image-2 → gpt-image-1.5 → gpt-image-1 (Images 2.6 leads since 2026-11-20, owner: latest model for all ChatGPT image areas; owner 2026-09-24: no pixel watermarks — every Gemini image model is SynthID-marked and is dropped from any chain). ALLOW_PIXEL_WATERMARKED_IMAGE_PROVIDERS=true restores the old interleaved Gemini legs further down the chain (out of this card\'s first two legs) during a deliberate run.' }),
-  // Social image generation (social-creative-engine.js, env SOCIAL_IMAGE_PROVIDER)
-  // runs the same legs as the blog chain since 2026-11-20 (owner: latest model
-  // for all ChatGPT image areas), Images 2.6 first.
-  L('social_image_gen', 'Social image generation', 'social-creative-engine.js', 'locked', D('SOCIAL_IMAGE_PROVIDER', firstSocialImageChainModel(undefined) || 'gpt-image-2.6-sunburst', { accepts: { providers: ['openai'], cap: 'image' }, parse: firstSocialImageChainModel }), D('SOCIAL_IMAGE_PROVIDER', secondSocialImageChainModel(undefined) || 'gpt-image-2.5-sunburst', { accepts: { providers: ['openai', 'gemini'], cap: 'image' }, parse: secondSocialImageChainModel }), { lock: LOCK.provider('image chain, env SOCIAL_IMAGE_PROVIDER'), note: 'same legs as the blog chain since 2026-11-20: gpt-image-2.6-sunburst → gpt-image-2.5-sunburst → gpt-image-2 → gpt-image-1.5 → gpt-image-1. ALLOW_PIXEL_WATERMARKED_IMAGE_PROVIDERS=true restores the old interleaved Gemini legs further down the chain during a deliberate run.' }),
-  L('video_gen', 'Reels video generation', 'content/video-generator.js', 'locked', T('GEMINI_VIDEO_FAST'), T('GEMINI_VIDEO_QUALITY'), { lock: LOCK.provider('video chain') }),
-  L('mentions_prober', 'LLM mentions prober (Claude, OpenAI, Gemini, Perplexity arms)', 'seo/llm-mention-prober.js', 'locked', E('MODEL_MENTIONS', T('WORKHORSE'), { live: true }), null, { lock: LOCK.measurement('each engine is probed directly; a fallback would falsify the measurement'), note: 'OPENAI_MENTIONS_MODEL gpt-4o-search-preview · GEMINI_MENTIONS_MODEL gemini-2.5-flash · PERPLEXITY_MENTIONS_MODEL sonar' }),
-  L('sealed_eval', 'SMS sealed-eval exam legs', 'sms-sealed-eval.js', 'locked', T('SMS_SONNET'), T('OPENAI_REPORT_WRITER'), { lock: LOCK.measurement('frozen exam; Gemini / Luna / Opus / Fable measurement legs too') }),
+  L('mentions_prober', 'LLM mentions prober (Claude, OpenAI, Gemini, Perplexity arms)', 'seo/llm-mention-prober.js', 'locked', E('MODEL_MENTIONS', T('WORKHORSE'), { live: true }), null, { lock: LOCK.measurement('each engine is probed directly; a fallback would falsify the measurement'), also: [D('OPENAI_MENTIONS_MODEL', 'gpt-5-search-api', { live: true }), D('GEMINI_MENTIONS_MODEL', 'gemini-3.5-flash-lite', { live: true }), D('PERPLEXITY_MENTIONS_MODEL', 'sonar', { live: true })] }),
+  L('sealed_eval', 'SMS sealed-eval exam legs', 'sms-sealed-eval.js', 'locked', T('SMS_SONNET'), T('OPENAI_REPORT_WRITER'), { lock: LOCK.measurement('frozen exam'), also: [T('GEMINI_TEXT_BEST'), T('OPENAI_SMS_DRAFT'), T('FLAGSHIP'), T('EXTREME')] }),
 ];
 
 
@@ -705,11 +665,14 @@ const LANE_AREA = {
   'sms-commitment-fulfillment': 'sms',
   'sms-commitment-thread-close': 'sms',
   'call-commitment-contact-check': 'calls',
+  call_move_reader: 'calls',
+  call_move_second_reader: 'calls',
   'call-promise-later-text-check': 'calls',
   'sms-operational-actions': 'sms',
   'email-operational-actions': 'email',
   sms_intent: 'sms',
   sms_service_identity: 'sms',
+  sms_person_check: 'sms',
   sms_translation: 'sms',
   contact_correction: 'sms',
   sms_pathology: 'sms',
@@ -757,7 +720,7 @@ const LANE_AREA = {
   ts_watch_signals: 'photos',
   tree_shrub: 'photos',
   treatment_zone: 'photos',
-  tech_caption_vision: 'photos',
+  visit_capture: 'photos',
   social_video_pictures: 'photos',
   satellite: 'photos',
   property_trio: 'photos',
@@ -802,13 +765,11 @@ const LANE_AREA = {
   email_reply: 'email',
   bounce_rescue: 'email',
   invoice_pdf: 'email',
+  bid_draft_read: 'office',
   blog_draft: 'content',
-  blog_optimize: 'content',
-  newsletter: 'content',
   content_misc: 'content',
   social_copy: 'content',
   social_judge: 'content',
-  tech_caption_copy: 'content',
   social_video_copy: 'content',
   review_ask: 'content',
   review_ask_comms: 'content',
@@ -840,11 +801,6 @@ const LANE_AREA = {
   mentions_prober: 'content',
   mentions_sentiment: 'content',
   image_gen: 'content',
-  social_image_gen: 'content',
-  video_gen: 'content',
-  events: 'content',
-  events_editorial: 'content',
-  events_curation: 'content',
   ads_advisor: 'content',
   ib_admin: 'ib',
   ib_voice_fast: 'ib',
@@ -856,7 +812,6 @@ const LANE_AREA = {
   wiki_qa: 'ib',
   wiki_qa_staff: 'ib',
   kb_audit: 'ib',
-  wiki_compiler: 'ib',
   embeddings: 'ib',
   extreme_tier: 'ib',
   ask_waves: 'portal',
@@ -872,6 +827,7 @@ const LANE_AREA = {
   job_screen: 'office',
   fast_complete_voice_fill: 'office',
   siteone_deal_end_date: 'office',
+  dashboard_reader: 'office',
 };
 // One line a person reads to know what the lane does.
 const LANE_DESCRIBE = {
@@ -885,11 +841,14 @@ const LANE_DESCRIBE = {
   'sms-commitment-fulfillment': 'Checks whether recorded SMS requests were completed',
   'sms-commitment-thread-close': 'Closes an open SMS follow-up when a later text in the same thread says it was done',
   'call-commitment-contact-check': 'Judges whether a person\'s later text or call back delivered what Waves promised on a call (PROMISE_CONTACT_CHECK)',
+  call_move_reader: 'Reads a finished call beside the calendar and says whether both sides agreed to move a visit, which one and to when',
+  call_move_second_reader: 'Answers the same question alone; the visit moves only when both readers name the same move',
   'call-promise-later-text-check': 'Decides whether a later text says a call promise the AI found kept was not kept',
   'sms-operational-actions': 'Captures operational facts from customer texts for the profile',
   'access-code-capture': 'Captures gate, door and lockbox codes from customer texts, calls and emails for the profile',
   'email-operational-actions': 'Captures customer asks and staff promises from email',
   sms_intent: 'Works out what an inbound text is asking for',
+  sms_person_check: 'Decides whether a customer text goes to a person instead of getting a drafted reply',
   sms_service_identity: 'Picks which visit or service a reply\'s open times are for',
   sms_translation: 'Translates a foreign-language text and a test answer to it (never sent)',
   contact_correction: 'Pulls corrected names, emails and addresses out of texts',
@@ -936,7 +895,7 @@ const LANE_DESCRIBE = {
   ts_watch_signals: 'Flags which of this month\'s tree and shrub watch-list items a photo may show, for the technician (dark)',
   tree_shrub: 'Assesses trees and shrubs from a photo',
   treatment_zone: 'Suggests treatment zones on the property map',
-  tech_caption_vision: 'Reads a job photo for a caption',
+  visit_capture: 'Reads a visit\'s video or photos to fill in Complete service (dark: GATE_VISIT_CAPTURE)',
   social_video_pictures: 'Looks for faces, house numbers, plates and codes in a social video',
   estimate_walkthrough_photos: 'Drafts plain-English photo observations and protocol notes for admin review on an estimate (dark: GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI)',
   satellite: 'Measures the property from aerial imagery',
@@ -981,13 +940,11 @@ const LANE_DESCRIBE = {
   email_reply: 'Drafts email replies',
   bounce_rescue: 'Fixes a bounced address',
   invoice_pdf: 'Reads vendor invoice PDFs',
+  bid_draft_read: 'Reads bid documents',
   blog_draft: 'Writes blog posts',
-  blog_optimize: 'Improves a draft post',
-  newsletter: 'Writes and ranks the newsletter',
   content_misc: 'Content ideas, scheduler copy, automation emails',
   social_copy: 'Writes social posts',
   social_judge: 'Checks social posts for compliance',
-  tech_caption_copy: 'Writes the caption for a tech photo',
   social_video_copy: 'Writes a social video headline and caption, and checks what was said',
   review_ask: 'Writes the review request',
   review_ask_comms: 'Writes personalized review texts from customer communications (GATE_REVIEW_ASK_DAY0_COMMS)',
@@ -1019,11 +976,6 @@ const LANE_DESCRIBE = {
   mentions_prober: 'Asks each AI engine whether it mentions Waves',
   mentions_sentiment: 'Scores those mentions',
   image_gen: 'Generates blog images',
-  social_image_gen: 'Generates social post images',
-  video_gen: 'Generates Reels clips',
-  events: 'Finds community events',
-  events_editorial: 'Cleans up event venue/type details',
-  events_curation: 'Scores and auto-approves community events for the newsletter',
   ads_advisor: 'Daily Google Ads advice',
   ib_admin: 'The admin command bar',
   ib_voice_fast: 'Reads one spoken command for the admin command bar; code checks it and makes the card (dark: GATE_IB_VOICE_FAST)',
@@ -1035,7 +987,6 @@ const LANE_DESCRIBE = {
   wiki_qa: 'Answers from the wiki for customer-facing assistants',
   wiki_qa_staff: 'Answers staff questions from the wiki',
   kb_audit: 'Audits the knowledge base nightly',
-  wiki_compiler: 'Compiles sources into wiki entries',
   embeddings: 'Indexes knowledge for search',
   extreme_tier: 'Explicit deep audits you trigger by hand',
   ask_waves: 'Public chat on the website',
@@ -1051,6 +1002,7 @@ const LANE_DESCRIBE = {
   job_screen: 'Screens job applications',
   fast_complete_voice_fill: 'Maps what a tech said onto the Fast Complete sheet',
   siteone_deal_end_date: 'Reads each SiteOne deal email\'s end date for the Monday deals bell (dark: GATE_SITEONE_DEAL_AI_END_DATE)',
+  dashboard_reader: 'Writes the Dashboard\'s chart headlines each morning and says which numbers look wrong (dark: GATE_DASHBOARD_READER)',
 };
 // Continuity = what catches a regression after a model switch.
 //   judged    an LLM judge / replay eval scores output against human truth
@@ -1099,7 +1051,7 @@ function resolveSelectors() {
       codeDefault: MODELS.DEFAULTS[sel.key] || null,
       unpinnedModel: overrideEnv ? afterUnpin || MODELS.DEFAULTS[sel.key] || null : null,
       // `derivesFrom`: config/models.js defaults this selector to another one
-      // (OPENAI_EVENTS_INGEST = MODEL_EVENTS_INGEST || OPENAI_BALANCED), so while
+      // (OPENAI_CSR_COACH = MODEL_CSR_COACH || OPENAI_BALANCED), so while
       // it is not set in env, a change to the parent moves it too.
       derivesFrom: sel.derivesFrom || null,
       derived: !!sel.derivesFrom && !overrideEnv,

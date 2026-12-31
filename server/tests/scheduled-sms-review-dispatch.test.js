@@ -2,8 +2,7 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/review-ask-history', () => ({
   ...jest.requireActual('../services/review-ask-history'),
-  lastDeliveredAskAt: jest.fn(),
-  lastManualAskAt: jest.fn(),
+  lastUnresolvedAskAt: jest.fn(),
 }));
 const mockHeld = new Set();
 jest.mock('../utils/cron-lock', () => ({
@@ -32,8 +31,7 @@ let row, reviewRequest, providerRow, updates, reviewUpdates;
 beforeEach(() => {
   jest.useFakeTimers().setSystemTime(new Date('2026-09-09T15:00:00Z'));
   mockHeld.clear();
-  history.lastDeliveredAskAt.mockReset().mockResolvedValue(null);
-  history.lastManualAskAt.mockReset().mockResolvedValue(null);
+  history.lastUnresolvedAskAt.mockReset().mockResolvedValue(null);
   providerRow = null;
   updates = [];
   reviewUpdates = [];
@@ -116,16 +114,16 @@ test('a queued staff ask holds the customer lock through provider and durable se
   expect(mockHeld.size).toBe(0);
 });
 
-test.each(['recent', 'history', 'busy'])('%s holds refund the final claimed attempt and retain the queue', async kind => {
-  if (kind === 'recent') history.lastManualAskAt.mockResolvedValue(new Date(Date.now() - 3600000));
-  if (kind === 'history') history.lastManualAskAt.mockRejectedValue(new Error('history unavailable'));
+test.each(['unresolved', 'history', 'busy'])('%s holds refund the final claimed attempt and retain the queue', async kind => {
+  if (kind === 'unresolved') history.lastUnresolvedAskAt.mockResolvedValue(new Date(Date.now() - 3600000));
+  if (kind === 'history') history.lastUnresolvedAskAt.mockRejectedValue(new Error('history unavailable'));
   if (kind === 'busy') mockHeld.add('review-send:customer-1');
   const send = jest.fn();
   expect(await dispatchScheduledSms(row, row.metadata, send)).toMatchObject({ sent: false, scheduledHold: true });
   expect(send).not.toHaveBeenCalled();
   expect(row.status).toBe('scheduled');
   expect(row.metadata).toMatchObject({ scheduled_sms_attempts: 2, parked_decision_ids: ['parked-1'] });
-  expect(row.scheduled_for.getTime()).toBe(Date.now() + (kind === 'recent' ? 71 * 3600000 : 15 * 60000));
+  expect(row.scheduled_for.getTime()).toBe(Date.now() + 15 * 60000);
 });
 
 test.each(['outcome', 'provider-log'])('accepted errors settle under lock using %s evidence', async source => {
@@ -141,20 +139,20 @@ test.each(['outcome', 'provider-log'])('accepted errors settle under lock using 
 
 test('a non-review scheduled message keeps its provider and finalization behavior', async () => {
   row.message_body = 'Please review and sign your agreement: https://portal.test/contract/abc';
-  history.lastManualAskAt.mockRejectedValue(new Error('must not consult review history'));
+  history.lastUnresolvedAskAt.mockRejectedValue(new Error('must not consult review history'));
   const send = jest.fn().mockResolvedValue({ sent: true, deliveryOutcome: 'accepted', providerMessageId: 'SM-ordinary' });
   expect(await dispatchScheduledSms(row, row.metadata, send)).toMatchObject({ sent: true });
-  expect(history.lastManualAskAt).not.toHaveBeenCalled();
+  expect(history.lastUnresolvedAskAt).not.toHaveBeenCalled();
   expect(row.status).toBe('sent');
 });
 
 test.each(['bundled', 'policy'])('%s guards a short-link-only review message', async kind => {
   row.message_body = 'Here you go: https://portal.test/l/abc123';
   if (kind === 'bundled') row.metadata.bundled_review_request_id = 'review-1';
-  history.lastDeliveredAskAt.mockResolvedValue(new Date());
+  history.lastUnresolvedAskAt.mockResolvedValue(new Date());
   const send = jest.fn();
   expect(await dispatchScheduledSms(row, row.metadata, send, kind === 'policy' ? 'review_request' : undefined))
-    .toMatchObject({ code: 'REVIEW_ASK_SPACING', scheduledHold: true });
+    .toMatchObject({ code: 'REVIEW_SEND_UNRESOLVED', scheduledHold: true });
   expect(send).not.toHaveBeenCalled();
 });
 
@@ -278,13 +276,13 @@ test('legacy wrapper also saves old Email time beside a fresh Text leg', async (
   expect(updates[0].patch.metadata.bindings).toEqual([null, false, null, true, true, emailAt, true, false, null]);
 });
 
-test.each(['recent', 'history', 'busy'])('completion durably arms its stripped review fallback through finalization: %s', async kind => {
+test.each(['unresolved', 'history', 'busy'])('completion durably arms its stripped review fallback through finalization: %s', async kind => {
   const completion = 'Your service is complete: https://portal.test/report/abc\nReceipt: https://portal.test/receipt/xyz';
   row.message_body = completion + '\n\nEnjoyed the service? A quick review means the world: https://portal.test/rate/review1';
   row.metadata.entry_point = 'dispatch_completion_deferred';
   row.metadata.bundled_review_request_id = 'review-1';
-  if (kind === 'recent') history.lastDeliveredAskAt.mockResolvedValue(new Date());
-  if (kind === 'history') history.lastManualAskAt.mockRejectedValue(new Error('unavailable'));
+  if (kind === 'unresolved') history.lastUnresolvedAskAt.mockResolvedValue(new Date());
+  if (kind === 'history') history.lastUnresolvedAskAt.mockRejectedValue(new Error('unavailable'));
   if (kind === 'busy') mockHeld.add('review-send:customer-1');
   const meta = row.metadata;
   const send = jest.fn(async () => {
@@ -296,7 +294,7 @@ test.each(['recent', 'history', 'busy'])('completion durably arms its stripped r
   expect(await dispatchScheduledSms(row, meta, send, 'service_complete')).toMatchObject({ sent: true });
   expect(send).toHaveBeenCalledTimes(1);
   expect(row.status).toBe('sent');
-  const expectedRetryMs = Date.now() + (kind === 'recent' ? 72 * 3600000 : 15 * 60000);
+  const expectedRetryMs = Date.now() + 15 * 60000;
   expect(reviewUpdates).toEqual([{ scheduled_for: new Date(expectedRetryMs) }]);
   expect(reviewRequest).toMatchObject({
     id: 'review-1',
@@ -326,7 +324,7 @@ test('a tracked click since the visit drops ONLY the bundled review suffix: the 
   expect(send).toHaveBeenCalledTimes(1);
   expect(reviewUpdates).toEqual([{ status: 'suppressed', scheduled_for: null }]);
   expect(reviewRequest).toMatchObject({ id: 'review-1', status: 'suppressed', scheduled_for: null });
-  expect(history.lastDeliveredAskAt).not.toHaveBeenCalled(); // no review-ask spacing dispatch: it is not an ask anymore
+  expect(history.lastUnresolvedAskAt).not.toHaveBeenCalled(); // no review-ask spacing dispatch: it is not an ask anymore
   // judged by the bundled request id while the review-send lock was held
   expect(require('../services/review-click-guard').askIdSuppressedByClick).toHaveBeenCalledWith('review-1');
 });
@@ -367,7 +365,7 @@ test('a tapped customer whose review line was edited still gets the completion o
   row.metadata.bundled_review_request_id = 'review-1';
   providerRow = { id: 'review-1', customer_id: 'customer-1', service_record_id: 'rec-1', created_at: new Date() };
   require('../services/review-click-guard').askIdSuppressedByClick.mockResolvedValueOnce(true);
-  history.lastDeliveredAskAt.mockResolvedValue(new Date()); // the ask path would hold this row
+  history.lastUnresolvedAskAt.mockResolvedValue(new Date()); // the ask path would hold this row
   const send = jest.fn(async () => ({ sent: true, deliveryOutcome: 'accepted', providerMessageId: 'SM-completion' }));
   expect(await dispatchScheduledSms(row, row.metadata, send, 'service_complete')).toMatchObject({ sent: true });
   expect(send).toHaveBeenCalledTimes(1);
@@ -376,7 +374,7 @@ test('a tapped customer whose review line was edited still gets the completion o
   expect(row.metadata.review_hold_reason).toBeUndefined();
   expect(reviewUpdates).toEqual([{ status: 'suppressed', scheduled_for: null }]);
   expect(reviewRequest).toMatchObject({ status: 'suppressed', scheduled_for: null });
-  expect(history.lastDeliveredAskAt).not.toHaveBeenCalled();
+  expect(history.lastUnresolvedAskAt).not.toHaveBeenCalled();
   expect(updates.at(-1).patch.metadata.sql).not.toContain('review_ask_delivered_at');
   expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('review paragraphs and links removed, bundled ask suppressed'));
 });
@@ -396,7 +394,7 @@ test('an unreadable click lookup fails closed: the review line is stripped and r
   });
   expect(await dispatchScheduledSms(row, row.metadata, send, 'service_complete')).toMatchObject({ sent: true });
   expect(send).toHaveBeenCalledTimes(1);
-  expect(history.lastDeliveredAskAt).not.toHaveBeenCalled(); // no blind review-ask dispatch
+  expect(history.lastUnresolvedAskAt).not.toHaveBeenCalled(); // no blind review-ask dispatch
   // re-armed (not suppressed) for the standalone sender, which re-checks the click
   expect(reviewUpdates).toEqual([{ scheduled_for: new Date(Date.now() + 15 * 60000) }]);
   expect(reviewRequest).toMatchObject({ status: 'pending', sms_sent_at: null });
@@ -422,7 +420,7 @@ test('an unpersisted completion rewrite never dispatches a stale bundled ask', a
   row.message_body = 'Receipt: https://portal.test/receipt/xyz\n\nEnjoyed the service? A quick review means the world: https://portal.test/rate/review1';
   row.metadata.entry_point = 'dispatch_completion_deferred';
   row.metadata.bundled_review_request_id = 'review-1';
-  history.lastDeliveredAskAt.mockResolvedValue(new Date());
+  history.lastUnresolvedAskAt.mockResolvedValue(new Date());
   const original = db.getMockImplementation();
   db.mockImplementation((table) => {
     const q = original(table);
@@ -482,7 +480,7 @@ test.each([false, true])('a definite unsent retry does not trip its own reservat
   // The scheduler requeues, then reclaims this same row on its next attempt.
   row.status = 'scheduled';
   row.status = 'sending';
-  history.lastManualAskAt.mockImplementation(jest.requireActual('../services/review-ask-history').lastManualAskAt);
+  history.lastUnresolvedAskAt.mockImplementation(jest.requireActual('../services/review-ask-history').lastManualAskAt);
   send.mockResolvedValue({ sent: true, deliveryOutcome: 'accepted', providerMessageId: 'SM-retried' });
   expect(await dispatchScheduledSms(row, row.metadata, send)).toMatchObject({ sent: true });
   expect(send).toHaveBeenCalledTimes(2);
@@ -590,7 +588,7 @@ test('an exhausted uncertain review returns to the terminal rail without a fourt
   });
   expect(result.scheduledHold).toBeUndefined();
   expect(send).not.toHaveBeenCalled();
-  expect(history.lastDeliveredAskAt).not.toHaveBeenCalled();
+  expect(history.lastUnresolvedAskAt).not.toHaveBeenCalled();
 });
 
 // Codex P1 on PR #4334: a transient failure on the reservation write itself

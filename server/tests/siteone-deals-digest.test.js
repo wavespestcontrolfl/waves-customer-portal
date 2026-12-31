@@ -11,6 +11,7 @@ const mockReadEndDates = jest.fn();
 jest.mock('../services/procurement/siteone-deal-end-date', () => ({ readDealEndDates: (...args) => mockReadEndDates(...args) }));
 
 const logger = require('../services/logger');
+const { expectCpuUnder } = require('./helpers/cpu-cost');
 const { composeAdminAlert } = require('../services/admin-alert-compose');
 const {
   runSiteOneDealsDigest, isDealEmail, extractDeadline, matchProducts, isDealSenderDomain, isStoreDeal, dealsForProduct,
@@ -114,9 +115,7 @@ describe('isDealEmail', () => {
 
   test('a long run of spaces after "Case Number" is checked in linear time, and is no case ID', () => {
     // Overlapping \s* runs made this take about 3 s at 1,200 spaces; one way to match takes under 1 ms.
-    const started = Date.now();
-    expect(isDealEmail(email({ subject: `Case Number${' '.repeat(1200)}x: 10% off` }))).toBe(true);
-    expect(Date.now() - started).toBeLessThan(200);
+    expectCpuUnder(200, () => { expect(isDealEmail(email({ subject: `Case Number${' '.repeat(1200)}x: 10% off` }))).toBe(true); });
   });
 
   test('reads body_html when body_text is empty', () => {
@@ -196,6 +195,15 @@ describe('matchProducts', () => {
     expect(matchProducts('Taurus SC, Taurus SC 1 gal', names)).toEqual(['Taurus SC 1 gal']);
     expect(matchProducts('', names)).toEqual([]);
     expect(matchProducts('Taurus SC', null)).toEqual([]);
+  });
+
+  test('with the whole catalog, two first words that another product shares name neither; the full name still does', () => {
+    const catalog = ['LESCO T-Storm 2G Fungicide', 'LESCO T-Storm Flowable', 'Talstar P', 'Talstar XTRA Granular Insecticide', 'Taurus SC 1 gal'];
+    const named = (text) => matchProducts(text, catalog, { catalog });
+    expect(named('10% off LESCO T-Storm Flowable')).toEqual(['LESCO T-Storm Flowable']);
+    expect(named('10% off LESCO T-Storm')).toEqual([]);
+    expect(named('10% off Talstar P Professional')).toEqual(['Talstar P']);
+    expect(named('10% off Taurus SC and Talstar XTRA')).toEqual(['Talstar XTRA Granular Insecticide', 'Taurus SC 1 gal']);
   });
 
   test('at most six', () => {

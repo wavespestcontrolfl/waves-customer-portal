@@ -11,6 +11,15 @@ import PhotoAssessmentsPage from "./PhotoAssessmentsPage";
 
 const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
 vi.mock("../../lib/adminFetch", () => ({ adminFetch }));
+// The customer search reads parsed answers through the shared helper.
+vi.mock("../../utils/admin-fetch", async (original) => ({
+  ...(await original()),
+  adminFetch: async (...args) => {
+    const reply = await adminFetch(...args);
+    if (!reply.ok) throw new Error("refused");
+    return reply.json();
+  },
+}));
 vi.mock("../../components/dashboard/ChartsTab", () => ({ default: () => null }));
 
 const CUSTOMER = {
@@ -68,7 +77,7 @@ it("a picked customer is sent by id with no typed contact, and the dialog shows 
   route();
   await openDialogWithPhoto();
   await pickCustomer();
-  expect(adminFetch).toHaveBeenCalledWith("/admin/customers?search=Synth&limit=8&suggest=1");
+  expect(adminFetch).toHaveBeenCalledWith("/admin/customers?search=Synth&suggest=1&view=compact&limit=100&page=1", expect.anything());
 
   // The pick replaces the search and the typed-contact fields.
   expect(screen.getByText("Synthetic Customer")).toBeInTheDocument();

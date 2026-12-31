@@ -1,19 +1,22 @@
 // admin-ui-standard: v1
 import { useEffect, useRef, useState } from 'react';
+import { ActionFeedback } from '../ui/ActionFeedback';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { Field } from '../ui/Field';
 import { Select } from '../ui/Select';
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table';
+import { Tab, TabList, Tabs } from '../ui/Tabs';
 import { etDateString } from '../../lib/timezone';
 import { centsToDollars } from './payrollFormat';
+import './payroll-records.css';
 
-// Payroll tab, "Tax forms" (owner 2026-10-25, basic payroll layer 3a, dark behind
+// Staff page, Pay > Forms (owner 2026-10-25, basic payroll layer 3a, dark behind
 // GATE_PAYROLL_FORM_FIGURES). The line-by-line figures to type onto Form 941, the
 // Florida RT-6, Form 940 and each W-2 with the W-3 totals. The portal fills in no
 // form and files nothing. No SSN, EIN or bank number is held: those fields say
-// "Enter from your records". With the gate off the server answers 404 and this
-// section renders nothing.
+// "Enter from your records". With the gate off the server answers 404 and the page
+// says so.
 
 const FIRST_YEAR = 2026;
 const FROM_RECORDS = 'Enter from your records';
@@ -50,59 +53,51 @@ function Amount({ label, kind, value }) {
       setState('selected');
     }
   }
-  return <span className="inline-flex flex-wrap items-center gap-2 min-[1101px]:justify-end">
+  return <span className="payroll-form-amount">
     <span ref={textRef} className="tabular-nums">{shown(kind, value)}</span>
-    <Button size="sm" aria-label={`Copy ${label}`} onClick={copy}>
+    {value !== 0 && <Button size="sm" aria-label={`Copy ${label}`} onClick={copy}>
       {state === 'copied' ? 'Copied' : state === 'selected' ? 'Selected' : 'Copy'}
-    </Button>
+    </Button>}
     {state === 'selected' && <span role="status" className="text-ui-caption text-ink-secondary">Selected. Press Ctrl+C or Cmd+C.</span>}
   </span>;
 }
 
-function LineTable({ name, rows }) {
-  const twoColumns = rows.some(row => row.value2 !== undefined);
-  return <Table layout="records" aria-label={name}>
-    <THead><TR>
-      <TH>Line</TH><TH>Description</TH><TH align="right">{twoColumns ? 'Amount or wages' : 'Amount'}</TH>
-      {twoColumns && <TH align="right">Tax</TH>}
-    </TR></THead>
+// One row for each line of a form: its number, its name and its amounts. A line with two amounts names each.
+function LineTable({ name, rows, pair = ['Wages', 'Tax'] }) {
+  return <Table aria-label={name} className="payroll-form-lines">
+    <THead className="sr-only"><TR><TH>Line</TH><TH>Description</TH><TH>Amount</TH></TR></THead>
     <TBody>
-      {rows.map((row, index) => <TR key={`${row.line}-${index}`}>
-        <TD data-label="Line" nums>{row.line}</TD>
-        <TD data-label="Description">
-          {row.label}
-          {row.rate && <span className="block text-ui-caption text-ink-secondary">Rate {row.rate}</span>}
-          {row.note && <span className="block text-ui-caption text-ink-secondary">{row.note}</span>}
-        </TD>
-        <TD data-label={twoColumns ? 'Amount or wages' : 'Amount'} align="right" nums>
-          {row.kind === 'text'
-            ? row.value
-            : <Amount label={`${name} line ${row.line} ${row.kind === 'count' ? 'count' : 'amount'}`} kind={row.kind} value={row.value} />}
-        </TD>
-        {twoColumns && row.value2 === undefined && <TD align="right" className="max-[1100px]:!hidden" />}
-        {twoColumns && row.value2 !== undefined && <TD data-label="Tax" align="right" nums>
-          <Amount label={`${name} line ${row.line} tax`} kind="cents" value={row.value2} />
-        </TD>}
-      </TR>)}
+      {rows.map((row, index) => {
+        const amountName = `${name} line ${row.line}`;
+        return <TR key={row.key || `${row.line}-${index}`}>
+          <TD nums className="payroll-form-line text-ink-secondary">{row.line}</TD>
+          <TD>
+            {row.label}
+            {row.kind === 'text' && <strong className="block font-medium">{row.value}</strong>}
+            {row.rate && <span className="block text-ui-caption text-ink-secondary">Rate {row.rate}</span>}
+            {row.note && <span className="block text-ui-caption text-ink-secondary">{row.note}</span>}
+          </TD>
+          <TD nums align="right">
+            {row.kind !== 'text' && <>
+              {row.value2 !== undefined && <span className="block text-ui-caption text-ink-secondary">{pair[0]}</span>}
+              <Amount label={`${amountName} ${row.kind === 'count' ? 'count' : 'amount'}`} kind={row.kind} value={row.value} />
+            </>}
+            {row.value2 !== undefined && <>
+              <span className="mt-2 block text-ui-caption text-ink-secondary">{pair[1]}</span>
+              <Amount label={`${amountName} ${pair[1].toLowerCase()}`} kind="cents" value={row.value2} />
+            </>}
+          </TD>
+        </TR>;
+      })}
     </TBody>
   </Table>;
 }
 
 function Notes({ notes }) {
   if (!notes || notes.length === 0) return null;
-  return <ul className="m-0 grid gap-1 pl-5 text-ui-caption text-ink-secondary">
+  return <ul className="m-0 grid list-none gap-1 p-0 text-ui-caption text-ink-secondary">
     {notes.map(note => <li key={note}>{note}</li>)}
   </ul>;
-}
-
-function FormCard({ title, subtitle, children }) {
-  return <Card className="grid gap-3 p-4" aria-label={title}>
-    <div>
-      <h3 className="m-0 text-ui-body font-medium">{title}</h3>
-      {subtitle && <p className="m-0 text-ui-caption text-ink-secondary">{subtitle}</p>}
-    </div>
-    {children}
-  </Card>;
 }
 
 const w2Rows = form => [
@@ -130,32 +125,68 @@ const w3Rows = totals => [
   { line: 'Box 6', label: 'Medicare tax withheld (with Additional Medicare Tax)', kind: 'cents', value: totals.box6 },
 ];
 
-function Rt6Employees({ employees }) {
-  if (!employees || employees.length === 0) return null;
-  return <Table aria-label="RT-6 employee list">
-    <THead><TR>
-      <TH>Employee</TH><TH>Social Security number</TH><TH align="right">Gross wages</TH><TH align="right">Taxable wages</TH>
-    </TR></THead>
-    <TBody>
-      {employees.map(employee => <TR key={employee.technicianId || employee.name}>
-        <TD>{employee.name}</TD>
-        <TD>{employee.ssn || FROM_RECORDS}</TD>
-        <TD align="right" nums><Amount label={`${employee.name} gross wages`} kind="cents" value={employee.grossCents} /></TD>
-        <TD align="right" nums><Amount label={`${employee.name} taxable wages`} kind="cents" value={employee.taxableCents} /></TD>
-      </TR>)}
-    </TBody>
-  </Table>;
+const rt6EmployeeRows = employees => employees.map(employee => ({
+  line: '', key: employee.technicianId || employee.name, label: employee.name, note: `Social Security number: ${employee.ssn || FROM_RECORDS}`,
+  kind: 'cents', value: employee.grossCents, value2: employee.taxableCents,
+}));
+
+function Rt6({ form, name }) {
+  return <>
+    <LineTable name={name} rows={form.rows} />
+    {form.employees?.length > 0 && <LineTable name="RT-6 employee list" rows={rt6EmployeeRows(form.employees)} pair={['Gross wages', 'Taxable wages']} />}
+    <Notes notes={form.notes} />
+  </>;
+}
+
+function W2s({ data, year }) {
+  if (data.w2.length === 0) return <p className="m-0">No final pay checks in {year}.</p>;
+  const notes = [...new Set(data.w2.map(form => form.state).filter(Boolean)),
+    `Employer: ${data.employer?.name || ''}, ${data.employer?.address || ''}. EIN: ${FROM_RECORDS}.`];
+  return <>
+    {data.w2.map(form => <div key={form.technicianId} className="grid gap-2">
+      <h3 className="m-0 text-ui-body font-medium">{form.name}</h3>
+      <p className="m-0 text-ui-caption text-ink-secondary">
+        Social Security number: {form.ssn || FROM_RECORDS}. Address: {form.address || FROM_RECORDS}.
+      </p>
+      <LineTable name={`W-2 for ${form.name}`} rows={w2Rows(form)} />
+    </div>)}
+    <div className="grid gap-2">
+      <h3 className="m-0 text-ui-body font-medium">W-3 totals</h3>
+      <LineTable name="W-3 totals" rows={w3Rows(data.w3)} />
+    </div>
+    <Notes notes={notes} />
+  </>;
+}
+
+// The four forms. 941 and RT-6 are for a quarter; 940 and the W-2s are for the whole year, so those show no quarter.
+const FORMS = [
+  { key: '941', label: '941', quarterly: true },
+  { key: 'rt6', label: 'RT-6', quarterly: true },
+  { key: '940', label: '940' },
+  { key: 'w2', label: 'W-2' },
+];
+
+function FormFigures({ form, data, year, quarter }) {
+  if (form === 'w2') return <W2s data={data} year={year} />;
+  if (form === 'rt6') return <Rt6 form={data.rt6} name={`RT-6 Q${quarter} ${year}`} />;
+  const figures = form === '940' ? data.f940 : data.f941;
+  return <>
+    <LineTable name={form === '940' ? `Form 940 ${year}` : `Form 941 Q${quarter} ${year}`} rows={figures.rows} />
+    <Notes notes={figures.notes} />
+  </>;
 }
 
 export default function PayrollForms({ call, refreshKey = 0 }) {
   const thisYear = Number(etDateString(new Date()).slice(0, 4));
   const thisQuarter = Math.ceil(Number(etDateString(new Date()).slice(5, 7)) / 3);
+  const [form, setForm] = useState('941');
   const [year, setYear] = useState(Math.max(thisYear, FIRST_YEAR));
   const [quarter, setQuarter] = useState(thisQuarter);
   const [data, setData] = useState(null);
   const [off, setOff] = useState(false);
   const [answered, setAnswered] = useState(false);
   const [error, setError] = useState('');
+  const [tries, setTries] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -169,63 +200,35 @@ export default function PayrollForms({ call, refreshKey = 0 }) {
       });
     return () => { live = false; };
     // refreshKey: PayrollSettings bumps it when a pay run is finalized or voided.
-  }, [call, year, quarter, refreshKey]);
+  }, [call, year, quarter, refreshKey, tries]);
 
-  // Nothing shows until the server answers, so a dark gate never flashes the section.
-  if (off || !answered) return null;
+  if (off) return <p className="m-0">Tax forms are turned off.</p>;
+  if (!answered) return <p role="status" className="m-0">Loading tax form figures…</p>;
 
   const years = [];
   for (let y = Math.max(thisYear, FIRST_YEAR); y >= FIRST_YEAR; y -= 1) years.push(y);
-  const quarterLabel = `Q${quarter} ${year}`;
+  const { quarterly } = FORMS.find(item => item.key === form);
 
-  return <section aria-labelledby="payroll-tax-forms" className="grid grid-cols-[minmax(0,1fr)] gap-4">
-    <h2 id="payroll-tax-forms" className="m-0 text-ui-body font-medium">Tax forms</h2>
-    <div className="grid gap-3 sm:grid-cols-2">
+  return <section aria-label="Tax forms" className="grid grid-cols-[minmax(0,1fr)] gap-4">
+    <Tabs value={form} onValueChange={setForm} variant="section">
+      <TabList aria-label="Tax form">{FORMS.map(item => <Tab key={item.key} value={item.key}>{item.label}</Tab>)}</TabList>
+    </Tabs>
+    <div data-swipe-free className={quarterly ? 'grid grid-cols-2 gap-3' : 'grid gap-3'}>
       <Field label="Year">
         <Select value={year} onChange={event => setYear(Number(event.target.value))}>
           {years.map(y => <option key={y} value={y}>{y}</option>)}
         </Select>
       </Field>
-      <Field label="Quarter" help="Form 941 and RT-6 use the quarter. Form 940 and W-2 use the whole year.">
+      {quarterly && <Field label="Quarter">
         <Select value={quarter} onChange={event => setQuarter(Number(event.target.value))}>
           {[1, 2, 3, 4].map(q => <option key={q} value={q}>Q{q}</option>)}
         </Select>
-      </Field>
+      </Field>}
     </div>
-    {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
-    {!data && !error && <p role="status">Loading tax form figures…</p>}
-    {data && <>
-      <FormCard title={`Form 941, ${quarterLabel}`} subtitle="Employer's Quarterly Federal Tax Return">
-        <LineTable name={`Form 941 ${quarterLabel}`} rows={data.f941.rows} />
-        <Notes notes={data.f941.notes} />
-      </FormCard>
-      <FormCard title={`Florida RT-6, ${quarterLabel}`} subtitle="Employer's Quarterly Report (reemployment tax)">
-        <LineTable name={`RT-6 ${quarterLabel}`} rows={data.rt6.rows} />
-        <Rt6Employees employees={data.rt6.employees} />
-        <Notes notes={data.rt6.notes} />
-      </FormCard>
-      <FormCard title={`Form 940, ${year}`} subtitle="Employer's Annual Federal Unemployment (FUTA) Tax Return">
-        <LineTable name={`Form 940 ${year}`} rows={data.f940.rows} />
-        <Notes notes={data.f940.notes} />
-      </FormCard>
-      <FormCard title={`W-2 and W-3, ${year}`} subtitle="One W-2 for each employee, then the W-3 totals">
-        {data.w2.length === 0 && <p className="m-0">No final pay checks in {year}.</p>}
-        {data.w2.map(form => <div key={form.technicianId} className="grid gap-2">
-          <div>
-            <h4 className="m-0 text-ui-body font-medium">{form.name}</h4>
-            <p className="m-0 text-ui-caption text-ink-secondary">
-              Social Security number: {form.ssn || FROM_RECORDS}. Address: {form.address || FROM_RECORDS}.
-            </p>
-          </div>
-          <LineTable name={`W-2 for ${form.name}`} rows={w2Rows(form)} />
-          <p className="m-0 text-ui-caption text-ink-secondary">{form.state}</p>
-        </div>)}
-        {data.w2.length > 0 && <div className="grid gap-2">
-          <h4 className="m-0 text-ui-body font-medium">W-3 totals</h4>
-          <LineTable name="W-3 totals" rows={w3Rows(data.w3)} />
-        </div>}
-        <Notes notes={[`Employer: ${data.employer?.name || ''}, ${data.employer?.address || ''}. EIN: ${FROM_RECORDS}.`]} />
-      </FormCard>
-    </>}
+    {error && <ActionFeedback error onRetry={() => setTries(n => n + 1)}>{error}</ActionFeedback>}
+    {!data && !error && <p role="status" className="m-0">Loading tax form figures…</p>}
+    {data && <Card className="grid grid-cols-[minmax(0,1fr)] gap-4 p-4">
+      <FormFigures form={form} data={data} year={year} quarter={quarter} />
+    </Card>}
   </section>;
 }

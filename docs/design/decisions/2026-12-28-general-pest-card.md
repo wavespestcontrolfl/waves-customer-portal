@@ -1,0 +1,7 @@
+# 2026-12-28: A general pest visit has its own card
+
+**Decision** A general pest visit shows Bring, Check, Outside, Inside and Finish in place of the plain steps, on the Brief, in the SOP on the visit and in the SOP library. The office and technicians see the same card (`PestCard.jsx`, `server/services/pest-card.js`). Every visit on the general pest protocol gets it: quarterly, bi-monthly, monthly, semi-annual, one-time, first cleanout and re-service. Amounts come from the mix sheet's own math and follow the feet and strength picked there. The library has no home, so it shows rates. When Taurus is used up for the year, or the count cannot be read, its step says to skip it. Safety glasses are on the list, glue boards are optional, and with nobody home the outside is done and logged. Roaches and Spiders open our cockroach and spider steps.
+**Why** The owner approved the drawing: "Okay, go."
+**Changed from the drawing** No 14 mil gloves row for Taurus or Navigator, because `server/config/label-gloves.js` gives them none (owner 2026-12-28). The card replaces the visit's safety list, so it also names storm drains, the 7 and 3 day waits, and the 15 ft and 60 ft Taurus water limits. In the SOP the products' labels and safety sheets are at the end of Bring.
+**Superseded** The sprayers and gloves under Equipment on these visits, which Bring now lists.
+**Revisit if** The mix sheet above the card feels like the same amounts twice.

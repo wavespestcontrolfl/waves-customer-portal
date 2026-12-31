@@ -163,6 +163,14 @@ async function runCreditCoveragePostSettlement(invoiceId, { label = 'credit cove
   }
 }
 
+// The pay session a saved-card charge replaces, when there is one. A combined PI is stamped on its siblings too: unbind
+// them from the canceled intent (codex #3427 r19 P2), since the charge replaces only THIS invoice's session.
+async function cancelReplacedPaymentIntent(stripe, trx, staleIntent, invoiceId) {
+  if (!staleIntent) return;
+  await stripe.paymentIntents.cancel(staleIntent.id);
+  await require('./pay-combined').clearPaymentIntentStamps(trx, staleIntent.id, { keepInvoiceIds: [String(invoiceId)] });
+}
+
 // requireAutopayForCustomerId's deleted-account check on the LOCKED customer
 // row (see its call site).
 function assertLockedCustomerNotDeleted(lockedCustomer) {
@@ -2495,11 +2503,11 @@ const StripeService = {
    * the invoice. The charge path recomputes this under its invoice lock and
    * compares the caller's expected total before Stripe sees a request.
    */
-  async quoteInvoiceSavedCardCharge(invoiceId, paymentMethodId) {
+  async quoteInvoiceSavedCardCharge(invoiceId, paymentMethodId, conn = db) {
     const stripe = getStripe();
     if (!stripe) throw new Error('Stripe not configured');
 
-    const invoice = await db('invoices').where({ id: invoiceId }).first();
+    const invoice = await conn('invoices').where({ id: invoiceId }).first();
     if (!invoice) throw new Error('Invoice not found');
     assertInvoiceCollectible(invoice);
     if (invoice.payer_id) {
@@ -2516,7 +2524,7 @@ const StripeService = {
       throw payerBilledGuardError('Invoice is billed to a third-party payer — collect from the payer, not a saved card on the service account');
     }
 
-    const card = await db('payment_methods').where({ id: paymentMethodId }).first();
+    const card = await conn('payment_methods').where({ id: paymentMethodId }).first();
     if (!card) throw new Error('Payment method not found');
     if (card.customer_id !== invoice.customer_id) {
       throw new Error('Payment method does not belong to invoice customer');
@@ -2529,20 +2537,22 @@ const StripeService = {
       funding = stripeMethod.card?.funding || funding;
     }
 
-    let projectedCreditApplied = Number(invoice.credit_applied) || 0;
+    // A waiting promo code comes off before the charge, so it comes off the quote.
+    const promo = await require('./invoice-promo-code').projectedPromoRedemption(invoice, conn);
+    let projectedCreditApplied = (Number(invoice.credit_applied) || 0) + promo.applied;
     // Same eligibility as the charge path's apply (gate AND the customer's
     // opt-in, owner ruling 2026-08-28) — an opted-out customer's quote must
     // be the gross total, or the confirmed quote and the charge disagree
     // and the charge rejects it as stale.
     const { getBalance, computeApplication, customerAutoApplyEnabled } = require('./customer-credit');
     if (require('../config/feature-gates').gates.autoApplyAccountCredit
-      && await customerAutoApplyEnabled(invoice.customer_id)) {
-      const balance = await getBalance(invoice.customer_id);
+      && await customerAutoApplyEnabled(invoice.customer_id, conn)) {
+      const balance = await getBalance(invoice.customer_id, conn);
       const projection = computeApplication({
         total: invoice.total,
         creditApplied: projectedCreditApplied,
         amountPaid: invoice.amount_paid,
-        balance: balance || 0,
+        balance: balance + promo.leftover,
       });
       projectedCreditApplied = projection.newCreditApplied;
     }
@@ -2709,8 +2719,12 @@ const StripeService = {
     let chargeAppliedCreditDelta = 0;
     let chargeOriginalCreditApplied = Number(invoice.credit_applied) || 0;
     let chargeCreditAppliedTotal = chargeOriginalCreditApplied;
+    const Promo = require('./invoice-promo-code');
+    let promoStep = null;
     try {
-      await db.transaction(async (trx) => {
+      // Runs again after a waiting code is settled, until a pass finds none left and charges.
+      do await db.transaction(async (trx) => {
+        await Promo.prelockForSavedCardCharge(trx, invoice);
         const lockedInvoice = await trx('invoices')
           .where({ id: invoiceId })
           .forUpdate()
@@ -3128,6 +3142,11 @@ const StripeService = {
             });
           }
         }
+        // A promo code waiting on this invoice comes off now that every check above passed. The step commits on its
+        // own (return), so no later decline or uncertain charge can roll it back; the next pass charges what is left.
+        promoStep = await Promo.redeemPromoUnderChargeLock(trx, lockedInvoice, { paymentMethodId, expectedTotal, assertBeforeMoneyMoves });
+        coveredByCredit = promoStep === 'covered';
+        if (promoStep) return;
         chargeOriginalCreditApplied = Number(lockedInvoice.credit_applied) || 0;
         chargeCreditAppliedTotal = chargeOriginalCreditApplied;
         let stalePaymentIntentToCancel = null;
@@ -3192,12 +3211,7 @@ const StripeService = {
             if (expectedTotal != null && Math.round(Number(expectedTotal) * 100) !== 0) {
               throw new Error('Invoice amount changed after the payment quote. Review the updated total before charging.');
             }
-            if (stalePaymentIntentToCancel) {
-              await stripe.paymentIntents.cancel(stalePaymentIntentToCancel.id);
-              // A combined PI is stamped on its siblings — unbind them from
-              // the canceled intent (codex #3427 r19 P2).
-              await require('./pay-combined').clearPaymentIntentStamps(trx, stalePaymentIntentToCancel.id, { keepInvoiceIds: [String(lockedInvoice.id)] });
-            }
+            await cancelReplacedPaymentIntent(stripe, trx, stalePaymentIntentToCancel, lockedInvoice.id);
             // Fully covered by account credit. COMMIT the credit draw-down +
             // prepaid transition (return, don't throw — a throw would roll back
             // the apply AND the PI clearing, stranding the invoice) and skip the
@@ -3242,14 +3256,7 @@ const StripeService = {
         if (maxAuthorizedTotalCents != null && invTotalCents > Math.round(Number(maxAuthorizedTotalCents))) {
           throw new Error('Charge total exceeds the quoted total the customer authorized. Review before charging.');
         }
-        if (stalePaymentIntentToCancel) {
-          await stripe.paymentIntents.cancel(stalePaymentIntentToCancel.id);
-          // Unbind combined siblings from the canceled intent (codex #3427
-          // r19 P2) — the saved-card charge replaces only THIS invoice's
-          // session; the other allocation rows must not stay bound to a
-          // dead PI.
-          await require('./pay-combined').clearPaymentIntentStamps(trx, stalePaymentIntentToCancel.id, { keepInvoiceIds: [String(lockedInvoice.id)] });
-        }
+        await cancelReplacedPaymentIntent(stripe, trx, stalePaymentIntentToCancel, lockedInvoice.id);
 
         const invSurchargeDetails = buildSurchargeAmountDetails(invSurchargeCents);
 
@@ -3400,33 +3407,15 @@ const StripeService = {
               ? { settled_event_at: new Date(Number(paymentIntent.created) * 1000).toISOString() } : {}),
           }),
         }).returning('*');
-      });
+      }); while (promoStep === 'lowered');
     } catch (err) {
       if (!paymentIntent) {
-        if ([
-          'Invoice not found',
-          'Invoice already paid',
-          'Bank payment is already processing',
-          'Invoice is void and cannot be paid',
-          'Invoice has been refunded and cannot be paid',
-          'Invoice is canceled and cannot be paid',
-          'Invoice has a different active payment',
-        ].includes(err.message)) {
-          await resolveNoFundsSavedCardChargeAttempt({
-            attemptId: chargeAttempt.id,
-            invoiceId,
-            failureMessage: err.message,
-          }).catch((attemptErr) => {
-            // The original committed claim remains active when this update
-            // fails, so collection stays fail-closed.
-            logger.error(`[stripe] charge-attempt release failed for deterministic error ${chargeAttempt.id}; claim remains blocking: ${attemptErr.message}`);
-          });
-          throw err;
-        }
         if (!stripeChargeSubmitted) {
-          // A stale-PI retrieve/cancel or other setup lookup failed before the
-          // new PaymentIntent create request was sent. No new saved-card charge
-          // can exist, so release the claim and preserve normal collection.
+          // A guard refused, or a stale-PI retrieve/cancel or other setup lookup
+          // failed, before the new PaymentIntent create request was sent. No new
+          // saved-card charge can exist, so release the claim and preserve normal
+          // collection. If this update fails, the committed claim stays active
+          // and collection stays fail-closed.
           await resolveNoFundsSavedCardChargeAttempt({
             attemptId: chargeAttempt.id,
             invoiceId,

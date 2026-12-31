@@ -47,10 +47,11 @@ describe('the herbicide 24-hour hold rules', () => {
     const r = buildWateringInstruction({ rules: [celsius, stonewall, arena], completedAt: '2026-10-09T13:33:00Z', plainWhenNoSetup: true });
     expect(r.state).toBe('hold_then_water_in');
     expect(r.lines).toEqual([
-      'Skip your turf watering until Sat 10 AM.',
+      'Skip your turf watering until Sun 4 AM.', // the first 4 AM after the 24 hours end (owner 2026-12-30)
       'After that, water in today’s treatment with about ½ inch by Sun 10 AM.',
       'Run it even if it is not your usual day.',
     ]);
+    expect(r.holdEndsAt).toBe('2026-10-10T14:00:00.000Z');
     // With rotors on file the same visit gets minutes from the customer's setup.
     const minutes = buildWateringInstruction({ rules: [celsius, stonewall, arena], completedAt: '2026-10-09T13:33:00Z', runtime: { headTypes: ['rotor'] }, plainWhenNoSetup: true });
     expect(minutes.lines[1]).toBe('After that, water in today’s treatment by Sun 10 AM: run each zone about 80 minutes.');

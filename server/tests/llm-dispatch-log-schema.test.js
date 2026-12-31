@@ -15,7 +15,7 @@ const CALL_COLUMNS = [
   'row_kind', 'chain_id', 'lane_id', 'workflow_id', 'agent_version_id', 'workload', 'requested_model', 'served_model',
   'input_tokens', 'cached_input_tokens', 'cache_write_tokens', 'output_tokens', 'reasoning_tokens', 'latency_ms',
   'error_class', 'error_code', 'prompt_version', 'provider_ref', 'work_item_id', 'run_id', 'attempt_id', 'step_id',
-  'trace_id', 'span_id', 'parent_span_id',
+  'trace_id', 'span_id', 'parent_span_id', 'billed_key',
 ];
 const INDEXES = ['llm_dispatch_log_lane_created_idx', 'llm_dispatch_log_run_idx', 'llm_dispatch_log_chain_idx', 'llm_dispatch_log_row_kind_created_idx', 'llm_dispatch_log_session_ref_uidx'];
 

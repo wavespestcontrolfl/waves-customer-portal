@@ -21,7 +21,7 @@ const { answerQuotes } = require('./helpers/cart-two-taps');
 
 jest.setTimeout(60000);
 const GATES = {
-  AUTO_ORDER_MAX_PER_ORDER_CENTS: '70000', AUTO_ORDER_MAX_MONTHLY_CENTS: '200000', GATE_OFFICE_CART_ORDERS: 'true', GATE_TECH_CART_ORDERS: 'true',
+  AUTO_ORDER_MAX_PER_ORDER_CENTS: '70000', AUTO_ORDER_MAX_WEEKLY_CENTS: '200000', GATE_OFFICE_CART_ORDERS: 'true', GATE_TECH_CART_ORDERS: 'true',
   GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac', GATE_IB_PLATFORM: 'true', GATE_IB_STORE_ORDERS: 'true',
 };
 const BRANCHES = { SITEONE_BRANCHES: '901|Northside|#901;902|Southside|#902', SITEONE_APPROVED_STORE_ID: '901' };
@@ -114,11 +114,17 @@ const BRANCHES = { SITEONE_BRANCHES: '901|Northside|#901;902|Southside|#902', SI
     const line = await put();
     expect(await priced(70001)).toMatchObject({ code: 'over_limit', error: expect.stringContaining('Over the limit for one order') });
     await mockTrx('product_restock_requests').where({ id: line.id }).update({ metadata: '{}' });
-    const stops = { packagedQuantity: true, quoteOrder: async () => { throw Object.assign(new Error('x'), { refuse: 'not_available' }); } };
+    const stops = { quoteOrder: async () => { throw Object.assign(new Error('x'), { refuse: 'not_available' }); } };
     expect(await priced(1, { adapter: stops })).toMatchObject({ code: 'price_stopped', error: expect.stringContaining('Not in stock') });
     const { vendor_sku: sku } = await mockTrx('vendor_pricing').where({ product_id: (await row(line.id)).product_id }).first();
-    const short = await priced(1, { adapter: { packagedQuantity: true, quoteOrder: async () => ({ totalCents: 21400, inStock: 0, short: [sku] }) } });
+    const short = await priced(1, { adapter: { quoteOrder: async () => ({ totalCents: 21400, inStock: 0, short: [sku] }) } });
     expect(words(short)).toContain(`The store does not show enough of: ${line.name}. It is still ordered`);
+    expect(words(short)).not.toContain('Charged online');
+    await mockTrx('product_restock_requests').where({ id: line.id }).update({ metadata: '{}' });
+    const card = await priced(1, { adapter: { quoteOrder: async () => ({ totalCents: 21400, inStock: 1, payCard: 'Spark-4321' }) } });
+    expect(words(card)).toContain('Charged online to the card saved at the store, Spark-4321');
+    expect(await confirm('buy_store_order', card)).toMatchObject({ success: true });
+    expect((await row(line.id)).metadata.cart).toMatchObject({ payCard: 'Spark-4321' });
   });
 
   test('a store or a branch is asked for, never picked', async () => {

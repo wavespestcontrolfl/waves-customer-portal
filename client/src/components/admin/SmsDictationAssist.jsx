@@ -313,7 +313,7 @@ export function MoneyWarningBanner({ money, busy, onDismiss, onApply, testId = "
       ))}
       {ambiguous.map((a, idx) => (
         <div key={`amb-${idx}`} className="mt-2">
-          Heard &ldquo;{a.heard}&rdquo; — confirm whether you meant {a.candidates.join(" or ")}.
+          Heard &ldquo;{a.heard}&rdquo;. Confirm whether you meant {a.candidates.join(" or ")}.
         </div>
       ))}
     </div>
@@ -411,7 +411,7 @@ export function inOwnDialog(box, target) {
 }
 
 /**
- * The message box, the same as Waves AI and the search bar: only the Waves face
+ * The message box, the same shape as Waves AI: only the Waves face
  * at rest; the gray words and the round yellow buttons inside it once tapped,
  * and for as long as it holds words or one of them is working (`busy`).
  * `children(inUse)` draws the text area. `extra` goes before the plus and mic.
@@ -473,7 +473,7 @@ export function SmsTalkBarOverlay({ dict, hasDraft = false, onFinish }) {
 export function DictationRetryBar({ failedClip, busy, onRetry, onDiscard, testId = "dictation-retry-bar" }) {
   if (!failedClip) return null;
   const isNotice = failedClip.kind === "empty" || failedClip.kind === "mic";
-  const text = isNotice ? failedClip.message : `Not transcribed — ${failedClip.message}`;
+  const text = isNotice ? failedClip.message : `Not transcribed: ${failedClip.message}`;
   const closeLabel = isNotice ? "Dismiss" : "Discard";
   return (
     <div

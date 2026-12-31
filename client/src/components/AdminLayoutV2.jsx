@@ -5,12 +5,11 @@ import { clearStaffDeviceData, getStaffDeviceDataEpoch, isSameStaffSessionRenewa
 import { IntelligenceBarPageDataProvider } from '../hooks/useIntelligenceBarPageData';
 import ScheduleSaveNotice, { clearScheduleSaveNotices } from './schedule/ScheduleSaveNotice';
 /*
- * AdminLayoutV2 — Square Dashboard-inspired light admin shell.
+ * AdminLayoutV2 — the Waves admin shell (light and dark).
  *
  * The default admin shell for all users (V1 AdminLayout + AdminLayoutGate
- * were deleted in the V1→V2 migration). See DECISIONS.md entry dated
- * 2026-04-18 for the palette/typography rationale (warm stone, not
- * clinical zinc). The `admin-shell-v2` className below is kept as a
+ * were deleted in the V1→V2 migration). Colors come from admin-waves.css and
+ * admin-dark.css. The `admin-shell-v2` className below is kept as a
  * stable selector for the shared admin theme and layout rules.
  */
 import { Fragment, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from "react";
@@ -193,7 +192,7 @@ function WorkspaceStatus({ status }) {
 }
 
 // Pages with no menu entry still name themselves in the phone top bar.
-const UNLISTED_PAGE_TITLES = { "/admin/agent-estimate": "Agent estimate", "/admin/tool-health": "Tool health", "/admin/mic-test": "Mic test" };
+const UNLISTED_PAGE_TITLES = { "/admin/accounting": "Ledger", "/admin/agent-estimate": "Agent estimate", "/admin/tool-health": "Tool health", "/admin/mic-test": "Mic test" };
 
 function useWorkspaceViewport(location) {
   const isMobile = useIsMobile();
@@ -307,9 +306,9 @@ function PendingAlertBanner({ path, onOpen, onDismiss }) {
     <div
       role="status"
       data-testid="pending-arrival-alert-banner"
-      className="waves-tint-warn mx-3 my-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline border-solid px-3 py-2 text-14"
+      className="mx-3 my-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline border-solid border-zinc-200 bg-white px-3 py-2 text-14"
     >
-      <span className="font-medium">{isArrival ? "Arrival alert waiting — open when ready" : "Notification waiting — open when ready"}</span>
+      <span className="font-medium">{isArrival ? "Arrival alert waiting, open when ready" : "Notification waiting, open when ready"}</span>
       <div className="grid w-full grid-cols-2 gap-2 md:w-auto">
         <Button density="touch" onClick={onOpen}>Open</Button>
         <Button density="touch" variant="ghost" onClick={onDismiss}>Dismiss</Button>
@@ -372,7 +371,7 @@ export default function AdminLayoutV2({ pageBoundary }) {
   // Staff-session state machine (verify, offline pass, cross-tab sign-in,
   // 401 handling): see useStaffSession.
   const { user, userId, authStatus, sessionReady } = useStaffSession();
-  // Per verified account, like the field-workspace read below: an account
+  // Per verified account: an account
   // switch in another tab refetches flags (Codex #5573 r8).
   const agentEstimateEnabled = useFeatureFlag("agent_estimate", false, userId);
   const paletteRef = useRef(null);
@@ -406,12 +405,12 @@ export default function AdminLayoutV2({ pageBoundary }) {
     if (!sessionReady || !["admin", "technician"].includes(user?.role)) return undefined;
     const stopReader = prepareInAppReader();
     const stopPush = registerInAppPush({ subscribeAdminTokenRefresh, isSameStaffSessionRenewal });
-    // The tap-to-save mint and the glasses pass are admin-only on the server.
-    const adminStops = user.role === "admin" ? [registerSaveCardRelay(), keepGlassesPass()] : [];
+    // The tap-to-save mint is admin-only on the server.
+    const stops = [keepGlassesPass(), ...(user.role === "admin" ? [registerSaveCardRelay()] : [])];
     return () => {
       stopReader();
       stopPush();
-      adminStops.forEach((stop) => stop());
+      stops.forEach((stop) => stop());
     };
   }, [sessionReady, user?.role]);
   const pendingAlert = usePendingAlertBanner({ sessionReady, fieldBusy, location, navigate });

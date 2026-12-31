@@ -1087,6 +1087,14 @@
     "approval": null,
     "scope": "none"
   },
+  "quote_margin": {
+    "module": "procurement-tools.js",
+    "domain": "procurement",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "none"
+  },
   "get_product_info": {
     "module": "tech-tools.js",
     "domain": "tech",
@@ -1424,6 +1432,14 @@
     "scope": "none"
   },
   "get_tool_issues": {
+    "module": "truck-kit-tools.js",
+    "domain": "procurement",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "none"
+  },
+  "get_equipment": {
     "module": "truck-kit-tools.js",
     "domain": "procurement",
     "kind": "read",
@@ -2090,6 +2106,14 @@
     "approval": null,
     "scope": "broad"
   },
+  "search_staff_documents": {
+    "module": "tech-tools.js",
+    "domain": "tech",
+    "kind": "read",
+    "role": "technician_or_admin",
+    "approval": null,
+    "scope": "broad"
+  },
   "search_messages": {
     "module": "comms-tools.js",
     "domain": "comms",
@@ -2354,6 +2378,22 @@
     "approval": "ui_confirm",
     "scope": "record"
   },
+  "remember_customer_decision": {
+    "module": "customer-decision-tools.js",
+    "domain": "customers",
+    "kind": "internal_write",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "set_learned_price": {
+    "module": "learned-price-tools.js",
+    "domain": "estimate",
+    "kind": "internal_write",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
   "add_house_note": {
     "module": "house-note-tools.js",
     "domain": "customers",
@@ -2432,6 +2472,15 @@
     "kind": "external_action",
     "role": "admin",
     "approval": "ui_confirm",
+    "scope": "record",
+    "press_with_own_gate": true
+  },
+  "add_visit_service": {
+    "module": "add-visit-service-tools.js",
+    "domain": "schedule",
+    "kind": "internal_write",
+    "role": "admin",
+    "approval": "ui_confirm",
     "scope": "record"
   },
   "split_visit": {
@@ -2442,12 +2491,22 @@
     "approval": "ui_confirm",
     "scope": "record"
   },
+  "label_visit_photo": {
+    "module": "photo-label-tools.js",
+    "domain": "schedule",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "asks_aloud": true,
+    "scope": "record"
+  },
   "complete_visit": {
     "module": "complete-visit-tools.js",
     "domain": "schedule",
     "kind": "external_action",
     "role": "admin",
     "approval": "ui_confirm",
+    "asks_aloud": true,
     "scope": "record"
   },
   "switch_visit_to_annual_prepay": {
@@ -2562,6 +2621,14 @@
     "approval": "ui_confirm",
     "scope": "none"
   },
+  "unschedule_social_post": {
+    "module": "social-unschedule-tools.js",
+    "domain": "content",
+    "kind": "internal_write",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
   "void_invoice": {
     "module": "void-invoice-tools.js",
     "domain": "customers",
@@ -2602,6 +2669,30 @@
     "approval": "ui_confirm",
     "scope": "record"
   },
+  "read_staff_document": {
+    "module": "staff-document-draft-tools.js",
+    "domain": "staff",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "broad"
+  },
+  "draft_staff_document": {
+    "module": "staff-document-draft-tools.js",
+    "domain": "staff",
+    "kind": "internal_write",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
+  "issue_staff_document": {
+    "module": "staff-document-draft-tools.js",
+    "domain": "staff",
+    "kind": "internal_write",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
   "save_field_dev_note": {
     "module": "field-dev-notes-tools.js",
     "domain": "ops",
@@ -2617,5 +2708,157 @@
     "role": "admin",
     "approval": null,
     "scope": "broad"
+  },
+  "get_visit_prices": {
+    "module": "tech-tools.js",
+    "domain": "tech",
+    "kind": "read",
+    "role": "technician_or_admin",
+    "approval": null,
+    "scope": "record"
+  },
+  "get_customer_billing": {
+    "module": "tech-tools.js",
+    "domain": "tech",
+    "kind": "read",
+    "role": "technician_or_admin",
+    "approval": null,
+    "scope": "record"
+  },
+  "get_customer_texts": {
+    "module": "tech-tools.js",
+    "domain": "tech",
+    "kind": "read",
+    "role": "technician_or_admin",
+    "approval": null,
+    "scope": "record"
+  },
+  "message_office": {
+    "module": "tech-action-tools.js",
+    "domain": "tech",
+    "kind": "internal_write",
+    "role": "technician",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "add_customer": {
+    "module": "tech-action-tools.js",
+    "domain": "tech",
+    "kind": "internal_write",
+    "role": "technician",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "book_visit": {
+    "module": "tech-action-tools.js",
+    "domain": "tech",
+    "kind": "external_action",
+    "role": "technician",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "change_my_cart": {
+    "module": "tech-action-tools.js",
+    "domain": "tech",
+    "kind": "internal_write",
+    "role": "technician",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
+  "order_my_cart": {
+    "module": "tech-action-tools.js",
+    "domain": "tech",
+    "kind": "external_action",
+    "role": "technician",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
+  "cancel_my_visit": {
+    "module": "tech-action-tools.js",
+    "domain": "tech",
+    "kind": "external_action",
+    "role": "technician",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "change_visit_price": {
+    "module": "tech-action-tools.js",
+    "domain": "tech",
+    "kind": "internal_write",
+    "role": "technician",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "take_visit_payment": {
+    "module": "tech-action-tools.js",
+    "domain": "tech",
+    "kind": "external_action",
+    "role": "technician",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "get_my_cart": {
+    "module": "tech-tools.js",
+    "domain": "tech",
+    "kind": "read",
+    "role": "technician_or_admin",
+    "approval": null,
+    "scope": "none"
+  },
+  "get_bank_accounts": {
+    "module": "outside-account-tools.js",
+    "domain": "outside-accounts",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "broad"
+  },
+  "get_mercury_account": {
+    "module": "outside-account-tools.js",
+    "domain": "outside-accounts",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "broad"
+  },
+  "get_youtube_stats": {
+    "module": "outside-account-tools.js",
+    "domain": "outside-accounts",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "broad"
+  },
+  "get_local_services_ads_results": {
+    "module": "outside-account-tools.js",
+    "domain": "outside-accounts",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "none"
+  },
+  "get_gmail_reputation": {
+    "module": "outside-account-tools.js",
+    "domain": "outside-accounts",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "none"
+  },
+  "get_indexnow_status": {
+    "module": "outside-account-tools.js",
+    "domain": "outside-accounts",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "broad"
+  },
+  "get_sticker_mule_orders": {
+    "module": "outside-account-tools.js",
+    "domain": "outside-accounts",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "none"
   }
 }

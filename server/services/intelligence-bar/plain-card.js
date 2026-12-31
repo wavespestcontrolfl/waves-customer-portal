@@ -6,7 +6,8 @@
  * plainCard() turns a proposal the server already built into what the operator reads first: a question, the few facts
  * that matter, what the button does, and what to say after. Code makes it from the same preview and contract as the
  * full card, never a model. It adds nothing to what is approved: the contract, its hash and the commit checks do not
- * change, and the full contract stays under "Show details".
+ * change, and the full contract stays under "Show details". `who` drops that fold: set it only where these words
+ * already say everything in the contract. It names the person again once the card shows a result.
  *
  * WARNINGS NEVER FOLD. A customer message, money, something that cannot be undone and a double booking always show
  * above the button. A tool's own words list in `says` what this card really said; whatever is not there is added here
@@ -14,6 +15,8 @@
  * says this tool's words already carry them. Two rules for anyone adding words: promise "no text" only
  * when the contract contacts nobody, and claim 'undo' unsaid only where the button plainly sends or books something.
  */
+
+const { bookingWords } = require('./booking-technician');
 
 const DAY = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
 const DAY_YEAR = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
@@ -66,15 +69,29 @@ const COVERED = {
   reschedule_appointment: /^(Move |Visit \d{4}|No customer text|Recurring plan:|Ends the active)/,
   move_stops_to_day: /^Ends the active/,
   quick_move: /^Visit \d{4}|^Technician: .*\(unchanged\)|: .+ → /,
-  create_appointment: /^(When:|Booked for:|Service:)/,
+  create_appointment: /^(When:|Booked for:|Service:|Technician:|Driving:|Closer:)/,
   update_customer: /^Customer:/,
+  update_lead_status: /^(Lead .*: status |If the lead has a linked)/,
   cancel_appointment: /^(Cancel .* on |Runs the Dispatch cancel|Also cancels the linked)/,
   create_invoice: /^(It is not linked|Creates? a draft invoice|Line: |Subtotal |Due: |No card is charged|The Invoices page)/i,
   send_invoice: /^(Invoice |No |Not |Amount due: |Line \d|All \d+ invoice lines)/,
   schedule_sms: /^(It stays in|Queued for)/,
   enter_expense: /^Records |^(For|Category|Paid with): |^Counts in |This adds another$/,
+  label_visit_photo: /^(Labels the photo|Replaces the label|The customer reads this label)/,
   complete_visit: /^Completes |\. Comes out of stock$/,
+  remember_customer_decision: /^(Remembers for|Forgets for|About: |Replaces: |Holds through|Only saves)/,
+  draft_staff_document: /^(Saves a draft of|Now: |Draft: |Takes the place of the draft|Nobody works from it)/,
+  issue_staff_document: /^(Issues version|Old title: |Taken out of |New in |It has never been|Its sections are|Only the spacing|Its review date|Anyone who signed|It is in force)/,
+  set_learned_price: /^(New AI drafts, |Now: |Your edits: |Drafts with a learned)/,
   add_house_note: /^(Adds to the house note|Technicians read it)/,
+  message_office: /^(Sends the office|About the stop|Only the office)/,
+  add_customer: /^(Adds |Phone |Email |Address |Note: |The office is told)/,
+  book_visit: /^(Books |At |Starts |Repeats |Price per visit|Visit note|The customer gets|Check: )/,
+  change_my_cart: /^(Puts |Changes |Takes |Nothing is ordered yet)/,
+  cancel_my_visit: /^(Cancels |Skips |On |A late-cancel|The late-cancel|\$[\d,.]+ late-cancel|Next visit|Note: |No text goes|The customer|The admins)/,
+  change_visit_price: /^(Changes |On |Price: |Reason: |Only this visit|The admins)/,
+  take_visit_payment: /^(Charges |Records |Paid with|Bill: |Card fee|Account credit used|The customer gets|No receipt|The admins)/,
+  order_my_cart: /^(Orders |Asks for |Product: |Pick up at |It is ordered without|The office is asked)/,
 };
 const RECORD_KEEPING = /\baudit (entry|row)\b|activity history|^Clears stale tracker|^Closes any open running-late/;
 const LIVE = ['en_route', 'on_site'];
@@ -133,14 +150,15 @@ const WORDS = {
     const price = contract.effects.find((e) => e.kind === 'billing' && /^price/i.test(e.label));
     const busy = preview.slot_overlap?.already_overlaps;
     const other = preview.slot_overlap?.with?.[0];
+    const drive = bookingWords(preview);
     const silent = contract.notifies_customer ? null : 'No time is set yet, so no confirmation goes out.';
     const notice = params.time_window ? `${first(name)} gets a booking confirmation by text or email, if they take them.` : silent;
     return {
       title: `Book ${name ? `a visit for ${name}` : 'this visit'}?`,
       place: preview.pinned_property?.address,
-      rows: [{ label: 'When', value: slot(params.scheduled_date, params.time_window) }, { label: 'Service', value: params.service_type }],
-      lines: [price && sentence(price.label), notice],
-      warnings: [busy && (other ? `${[other.customer, other.service, other.window].filter(Boolean).join(', ')} is already booked at this time. Both stay on the calendar.` : 'Another visit is already booked at this time. Both stay on the calendar.')],
+      rows: [{ label: 'When', value: slot(params.scheduled_date, params.time_window) }, { label: 'Service', value: params.service_type }, ...drive.rows],
+      lines: [...drive.lines, price && sentence(price.label), notice],
+      warnings: [drive.warning, busy && (other ? `${[other.customer, other.service, other.window].filter(Boolean).join(', ')} is already booked at this time. Both stay on the calendar.` : 'Another visit is already booked at this time. Both stay on the calendar.')],
       button: busy ? 'Book anyway' : 'Book visit',
       done: 'The visit is booked.', not_done: 'Not booked.', says: ['undo', busy && 'overlap', notice && 'contact', 'price'],
     };
@@ -189,13 +207,32 @@ const WORDS = {
   },
   complete_visit({ preview, contract }) {
     if (preview.preview !== true || !Array.isArray(preview.products)) return null;
+    const visit = `${whose(preview.customer_name)} ${visitName(preview.service)}`;
     return {
-      title: `Complete ${whose(preview.customer_name)} ${visitName(preview.service)}?`,
+      title: preview.closed ? `Close ${visit} as ${preview.closed}?` : `Complete ${visit}?`,
       // Every product: never cut to a readable length.
       rows: preview.products.map((product) => ({ label: product.name, value: `${product.amount}, ${product.method}` })),
       quote: preview.report,
-      lines: ['The customer reads this report.', ...contract.effects.filter((e) => e.kind === 'comms' && !CONTACTED.test(e.label) && !e.label.startsWith('Report the customer reads')).map((e) => e.label)],
-      button: 'Complete visit', done: 'The visit is completed.', not_done: 'Not completed.', says: ['contact'],
+      lines: [preview.report && 'The customer reads this report.', ...contract.effects.filter((e) => e.kind === 'comms' && !CONTACTED.test(e.label) && !e.label.startsWith('Report the customer reads')).map((e) => e.label)],
+      ...(preview.closed ? { button: 'Close visit', done: 'The visit is closed.', not_done: 'Not closed.' } : { button: 'Complete visit', done: 'The visit is completed.', not_done: 'Not completed.' }),
+      ...(preview.held ? { done: 'It goes out in one minute. Open the visit to stop it.' } : {}),
+      says: ['contact'],
+      // Only a card with these words may be confirmed by pressing twice on the glasses (glasses-commands.js). So have mark_en_route and label_visit_photo below.
+      aloud: require('./complete-visit-tools').cardAloud(preview),
+    };
+  },
+  // The common words, and the ones for the glasses.
+  mark_en_route(about) {
+    return about.preview.preview === true ? { ...commonWords(about), aloud: require('./en-route-tools').cardAloud(about.preview) } : null;
+  },
+  label_visit_photo({ preview }) {
+    if (preview.preview !== true || !preview.label) return null;
+    return {
+      title: `Label the ${preview.taken_at} photo for ${preview.customer_name}?`,
+      quote: preview.label,
+      lines: [preview.replaces && `Replaces: ${preview.replaces}`, 'The customer reads this on the visit report. Nothing is sent now.'],
+      button: 'Save label', done: 'The label is saved.', not_done: 'Not saved.', says: ['contact'],
+      aloud: require('./photo-label-tools').cardAloud(preview),
     };
   },
   charge_saved_card({ preview }) {
@@ -248,6 +285,7 @@ const WORDS = {
         // What the send also does: closes a visit, asks for a review, uses credit.
         ...(preview.effects || []).filter((e) => !COVERED.send_invoice.test(e.text)).map((e) => sentence(e.text))],
       button: 'Send bill', done: 'The bill is sent.', not_done: 'Not sent.', says: ['contact', 'undo'],
+      more: contract.effects.some((e) => /^(Line \d|All \d+ invoice lines)/.test(e.label)),
     };
   },
 };
@@ -256,7 +294,7 @@ WORDS.send_sms = ({ params, preview }) => {
   const words = params.message ?? params.body;
   return to && words && {
     title: `Text ${to.name}?`, quote: words, lines: [`Goes to the number ending ${to.phone_last4 || 'unknown'}.`],
-    button: 'Send text', done: 'The text is on its way.', not_done: 'Not sent.', says: ['contact', 'undo'],
+    button: 'Send text', done: 'The text is on its way.', not_done: 'Not sent.', who: `${to.name}, number ending ${to.phone_last4 || 'unknown'}`, says: ['contact', 'undo'],
   };
 };
 WORDS.reply_via_sms = WORDS.send_sms;
@@ -293,6 +331,106 @@ WORDS.add_house_note = ({ preview }) => preview.preview === true && {
   lines: ['Technicians read it at the top of every visit to this customer, at every address. What is in the note stays.'],
   button: 'Add to note', done: 'It is in the house note.', not_done: 'Not saved.', says: [],
 };
+WORDS.message_office = ({ preview }) => preview.preview === true && {
+  title: 'Send this to the office?', quote: preview.message, rows: [{ label: 'About', value: preview.about }],
+  button: 'Send', done: 'The office has it.', not_done: 'Not sent.', says: [],
+};
+WORDS.add_customer = ({ preview }) => {
+  if (preview.preview !== true) return false;
+  const { nameOf, addressOf } = require('./tech-action-tools');
+  const { customer } = preview;
+  return {
+    title: `Add ${nameOf(customer)}?`,
+    rows: [{ label: 'Phone', value: customer.phone }, { label: 'Email', value: customer.email }, { label: 'Address', value: addressOf(customer) }, { label: 'Note', value: customer.notes }],
+    button: 'Add', done: `${nameOf(customer)} is added.`, not_done: 'Nobody was added.', says: [],
+  };
+};
+WORDS.book_visit = ({ preview: card }) => {
+  if (card.preview !== true) return false;
+  const { booking } = require('./tech-book-action');
+  return {
+    title: `Book ${first(card.name)}'s ${visitName(card.service)}?`,
+    rows: [{ label: 'When', value: slot(card.date, card.start) }, { label: 'Where', value: card.address }, { label: 'Repeats', value: card.repeat }, { label: 'Price', value: booking.priceOf(card) }, { label: 'Note', value: card.visit_note }],
+    lines: [`${booking.messageOf(card)}.`], warnings: card.warnings,
+    button: 'Book', done: `Booked for ${slot(card.date, card.start)}.`, not_done: 'Nothing was booked.', says: ['contact', 'price', 'overlap', 'undo'],
+  };
+};
+WORDS.change_my_cart = ({ preview: card }) => card.preview === true && {
+  title: `${require('./tech-cart-action').cartActions.changeWords(card)}?`, lines: ['Nothing is ordered yet.'],
+  button: card.count ? 'Save' : 'Remove', done: 'Your cart is changed.', not_done: 'Your cart did not change.', says: [],
+};
+WORDS.order_my_cart = ({ preview: card }) => card.preview === true && {
+  title: card.buys ? `Order from ${card.store}?` : `Ask the office to buy from ${card.store}?`,
+  rows: [...card.products.map((product, i) => ({ label: `Product ${i + 1}`, value: product })), { label: 'Pick up at', value: card.branch }],
+  lines: [`${require('./tech-cart-action').cartActions.whoBuys(card)}.`],
+  button: card.buys ? 'Order' : 'Ask', done: card.buys ? 'It is on its way to the store.' : 'The office has it.', not_done: 'Nothing was sent.', says: card.buys ? ['undo'] : [],
+};
+WORDS.cancel_my_visit = ({ preview: card }) => card.preview === true && {
+  title: `${card.skip ? 'Skip' : 'Cancel'} ${first(card.name)}'s ${visitName(card.service)}?`,
+  rows: [{ label: 'When', value: slot(card.date, card.start) }, { label: 'Fee', value: card.fee }, { label: 'Next visit', value: card.next_visit && plainDay(card.next_visit) }, { label: 'Note', value: card.visit_note }],
+  lines: [`${require('./tech-visit-actions').visitActions.contactOf(card)}.`],
+  button: card.skip ? 'Skip visit' : 'Cancel visit', done: card.skip ? 'The visit is skipped.' : 'The visit is canceled.', not_done: 'The visit is still on.', says: ['contact', 'price'],
+};
+WORDS.change_visit_price = ({ preview: card }) => {
+  if (card.preview !== true) return false;
+  const { money } = require('./tech-visit-actions').visitActions;
+  return {
+    title: `Change ${first(card.name)}'s ${visitName(card.service)} to ${money(card.price)}?`,
+    rows: [{ label: 'When', value: slot(card.date, card.start) }, { label: 'Now', value: card.was == null ? 'No price' : money(card.was) }, { label: 'New', value: money(card.price) }, { label: 'Reason', value: card.reason }],
+    lines: [card.plan && 'Only this visit changes, not the rest of the plan.'],
+    button: 'Change', done: `The price is now ${money(card.price)}.`, not_done: 'The price did not change.', says: ['price'],
+  };
+};
+WORDS.take_visit_payment = ({ preview: card }) => {
+  if (card.preview !== true) return false;
+  const { money, paidWith, receiptOf, byCredit } = require('./tech-visit-actions').visitActions;
+  const charge = card.how === 'saved_card';
+  return {
+    title: byCredit(card) ? `Use account credit for ${first(card.name)}'s bill?` : `${charge ? 'Charge' : 'Record'} ${money(card.total)} from ${first(card.name)}?`,
+    rows: [{ label: 'Paid with', value: byCredit(card) ? 'Account credit' : paidWith(card) }, { label: 'Bill', value: card.number }, { label: 'Owed', value: money(card.owed) },
+      { label: 'Card fee', value: card.card_fee > 0 ? money(card.card_fee) : null }, { label: 'Credit used', value: card.credit > 0 ? money(card.credit) : null }],
+    lines: [`${receiptOf(card)}.`],
+    button: charge && !byCredit(card) ? 'Charge' : 'Record', done: byCredit(card) ? 'Account credit paid the bill.' : `${money(card.total)} is ${charge ? 'charged' : 'recorded'}.`,
+    not_done: 'No payment was taken.', says: ['contact', 'price'],
+  };
+};
+WORDS.remember_customer_decision = ({ preview }) => preview.preview === true && {
+  title: preview.prior_words ? `Forget this decision for ${preview.customer_name}?` : `Remember this for ${preview.customer_name}?`, quote: preview.prior_words || preview.words,
+  rows: [{ label: 'Decision', value: preview.means || null }, { label: 'About', value: preview.about.join('; ') }, { label: 'Replaces', value: preview.replaced_words?.length ? preview.replaced_words.map((words) => `"${words}"`).join('; ') : null }, { label: 'Holds through', value: preview.ends_on ? plainDay(preview.ends_on) : null }],
+  lines: ['Agents read it before they tell you what to do. No charge, reminder, text or visit changes.'],
+  button: preview.prior_words ? 'Forget it' : 'Remember it', done: preview.prior_words ? 'Forgotten.' : 'Remembered.', not_done: 'Nothing was saved.', says: [],
+};
+WORDS.set_learned_price = ({ preview }) => preview.preview === true && {
+  title: preview.raise_new > 0 ? `Start ${preview.service_name} ${require('../learned-prices').dollars(preview.raise_new)} higher on AI drafts?` : `Stop raising ${preview.service_name} on AI drafts?`,
+  rows: [{ label: 'Your edits', value: preview.edits }, { label: 'Now', value: preview.now }, { label: 'New', value: preview.new }],
+  lines: ['Drafts with a learned price wait for you. Estimates already made stay the same.'],
+  button: preview.raise_new > 0 ? 'Start there' : 'Stop', done: 'New AI drafts use this.', not_done: 'Nothing changed.', says: ['price'],
+};
+WORDS.draft_staff_document = ({ preview }) => preview.preview === true && {
+  title: `Save a draft of ${preview.document}?`, document_id: preview._version?.document || null,
+  rows: preview.edits.flatMap(({ old_text: before, new_text: after }) => [{ label: 'Now', value: before }, { label: 'Draft', value: after || 'Takes those words out' }]),
+  lines: [preview.replaces_draft && 'Takes the place of the draft that is waiting.', 'Nobody works from it until you issue it.'],
+  button: 'Save draft', done: 'Draft saved.', not_done: 'No draft was saved.', says: [],
+};
+// One row for each changed line, as someone reads it: the label once, no list or heading marks.
+const lineRows = ({ label, lines }) => lines.map((line, i) => ({ label: i ? '' : label, value: line.replace(/^(?:[-*]|#+)\s+/, '') }));
+WORDS.issue_staff_document = ({ preview }) => preview.preview === true && {
+  title: `Issue ${preview.document}?`,
+  rows: [{ label: 'Old title', value: preview.old_title }, ...require('./staff-document-draft-tools').changeRows(preview).flatMap(lineRows)],
+  lines: require('./staff-document-draft-tools').issueNotes(preview),
+  button: 'Issue', done: 'It is in force now.', not_done: 'Nothing was issued.', says: [],
+};
+// The stages in the words the Quotes page uses.
+const LEAD_STAGE = { new: 'New', contacted: 'Contacted', estimate_sent: 'Quote sent', estimate_viewed: 'Quote opened', won: 'Won', lost: 'Lost',
+  unresponsive: 'No response', disqualified: 'Not a fit', duplicate: 'Duplicate', handled: 'Handled' };
+WORDS.update_lead_status = ({ params, preview: { pinned_lead: lead } }) => {
+  const [from, to] = [LEAD_STAGE[lead?.current_status], LEAD_STAGE[params.new_status]];
+  return from && to && {
+    title: `Change ${lead.name || 'this lead'}'s lead status?`, from, to,
+    rows: [{ label: 'Reason', value: params.lost_reason || null }, { label: 'Note', value: params.notes || null }],
+    button: 'Change', done: `The status is now ${to}.`, not_done: 'The status did not change.', says: [],
+  };
+};
 WORDS.schedule_sms = ({ preview }) => preview.preview === true && {
   title: `Text ${preview.customer_name} later?`, quote: preview.message,
   lines: [`Goes ${preview.send_time_et} to the number ending ${preview.to_last4}.`, 'You can cancel it before it goes.'],
@@ -308,6 +446,7 @@ function label(key) {
 const isSentence = (text) => /^[A-Z\d$“"]/.test(text);
 const PLUMBING = /\b(hash|version|ids?|fingerprint)$|^(would (create|update|merge)|sends to customer|notif(y|ies) customers?|will text customers|status|lines|eligible)$/i;
 const WRITTEN = /\b(body|message|subject|text|reply)$|^notes?$/i; // words someone will read: shown exactly as they are
+const SENT = /\b(body|message|subject|reply|post)$/i; // these go to someone: "No" is then a message, not a missing value
 const EMPTY = /^(none|no|nothing|false|unset|—|)( (→|->) (none|unset|—))?$/i;
 const MANY = 12;
 
@@ -324,9 +463,9 @@ function factsOf(contract, alreadySaid, off = new Map()) {
     .map((e) => ({ kind: e.kind, key: e.label.slice(0, e.label.indexOf(': ')), value: e.label.slice(e.label.indexOf(': ') + 2).trim() }))
     .map((fact) => (WRITTEN.test(fact.key) ? fact : { ...fact, value: noIds(fact.value).trim() }))
     .map((fact) => (off.has(label(fact.key)) ? { ...fact, value: off.get(label(fact.key)), off: true } : fact))
-    .filter(({ key, value, off: changed }) => !PLUMBING.test(key) && (changed || (!EMPTY.test(value) && !/[{}]/.test(value) && !(value.length > 3 && (spoken.includes(value) || spoken.includes(sentence(value)))))))
-    // The same words twice (a cut copy ends in an ellipsis) are said once.
-    .filter((fact, n, all) => fact.value.length < 8 || !all.some((other, m) => m !== n && other.value.includes(fact.value.replace(/…$/, '')) && (other.value.length > fact.value.length || m < n)));
+    .filter(({ key, value, off: changed }) => !PLUMBING.test(key) && (changed || ((!EMPTY.test(value) || (SENT.test(key) && value)) && !/[{}]/.test(value) && !(value.length > 3 && !SENT.test(key) && (spoken.includes(value) || spoken.includes(sentence(value)))))))
+    // The same words twice (a cut copy ends in an ellipsis) are said once. A message whose words its subject has too is not that.
+    .filter((fact, n, all) => fact.value.length < 8 || !all.some((other, m) => m !== n && (!SENT.test(fact.key) || other.key === fact.key || fact.value.endsWith('…')) && other.value.includes(fact.value.replace(/…$/, '')) && (other.value.length > fact.value.length || m < n)));
 }
 /** Which visits the card changes: a list, or a list for each technician. Never cut, so two approvals never read the same. */
 function stopRows(preview) {
@@ -366,10 +505,46 @@ function commonWords({ params, preview, contract }) {
   return {
     title: `${title}?`, place,
     rows: [...always.map(asRow), ...stops, ...others.map(asRow)],
-    lines: [...kept, more && 'There is more under Show details.'],
+    lines: [...kept, more && MORE],
     button: title.length <= 28 ? title : 'Confirm', done: 'The change went through.', not_done: 'That did not go through.', says: [],
   };
 }
+
+// Cards whose common words left out who or what: those words with a real question, its button and what to say after.
+const named = (words) => (about) => {
+  const own = words(about);
+  return own && { ...commonWords(about), ...own };
+};
+const reminderWords = (question, over) => named(({ preview }) => preview.preview === true && {
+  title: `${question(preview.customer_name || 'this bill')}?`, place: preview.invoice_number ? `Bill ${preview.invoice_number}` : null, ...over,
+});
+WORDS.pause_invoice_reminders = reminderWords((who) => `Pause reminders for ${who}`, { button: 'Pause', done: 'The reminders are paused.', not_done: 'The reminders did not change.' });
+// A resume can also land on an Auto Pay hold or at the end of the reminders: the common words say what happens then.
+const turnOn = reminderWords((who) => `Turn reminders back on for ${who}`, { button: 'Turn on', done: 'The reminders are on.', not_done: 'The reminders did not change.' });
+WORDS.resume_invoice_reminders = (about) => about.preview.resumes_to === 'active' && turnOn(about);
+WORDS.stop_invoice_reminders = reminderWords((who) => `Stop reminders for ${who} for good`, { button: 'Stop', done: 'The reminders are stopped.', not_done: 'The reminders were not stopped.' });
+WORDS.unschedule_social_post = named(({ preview }) => preview.preview === true && {
+  title: `Stop the post “${preview.post}”?`, due: preview._version?.at || null, post_id: preview._version?.post || null, lines: (preview.lines || []).filter((line) => !line.startsWith('The post: ')),
+  button: 'Stop post', done: 'The post does not go out.', not_done: 'The post was not stopped.',
+});
+WORDS.create_customer = named(({ preview: { would_create: person } }) => person && {
+  title: `Add ${[person.first_name, person.last_name].filter(Boolean).join(' ')} as a customer?`, place: [person.address_line1, person.city].filter(Boolean).join(', ') || null,
+  button: 'Add customer', done: 'The customer is added.', not_done: 'Nobody was added.',
+});
+const STOCK = {
+  correction: { ask: (amount, product) => `Set ${product} to ${amount}`, button: 'Save count' },
+  restock: { ask: (amount, product) => `Add ${amount} of ${product}`, button: 'Add stock' },
+  damaged_lost: { ask: (amount, product) => `Take ${amount} of ${product} off the count`, button: 'Take off' },
+};
+WORDS.adjust_stock = named(({ params, preview }) => {
+  // A signed correction changes the count by an amount: only a count sets it.
+  if (!preview.product?.name || !STOCK[preview.movement_type] || (preview.movement_type === 'correction' && params.set_total == null)) return null;
+  const { ask, button } = STOCK[preview.movement_type];
+  return { title: `${ask(`${preview.entered_quantity} ${preview.entered_unit}`, preview.product.name)}?`, button, done: 'The count is saved.', not_done: 'The count did not change.' };
+});
+WORDS.compose_email = named(({ preview }) => preview.preview === true && {
+  title: `Email ${preview.pinned_recipient?.name || preview.pinned_recipient?.email}?`, button: 'Send email', done: 'The email is sent.', not_done: 'Not sent.',
+});
 
 /** A message line with its record numbers cut, but never inside the quoted message itself. */
 const messageLine = (text) => text.replace(/^[^"“]*/, noIds);
@@ -400,6 +575,22 @@ function unsaid(contract, says, toolName) {
 const tidy = (list) => [...new Set((list || []).filter(Boolean).map(String))];
 
 /** The plain words for one proposal: always an object, because a card with no words of its own gets the common layout. */
+const MORE = 'There is more under Show details.';
+/** Does the contract say something these words do not: text kept in full, such as a whole email, or a message its words
+ * leave out or do not show letter for letter? A card with no fold then shows the contract as well. */
+function saysMore(contract, card, toolName) {
+  if (contract.more_effects?.length || card.lines.includes(MORE)) return true;
+  const shown = JSON.stringify(card);
+  // Words that go to someone, long text and links are on the card letter for letter, or the contract shows them.
+  const cut = ({ label: line }) => {
+    const value = line.slice(line.indexOf(': ') + 2).trim();
+    const exact = SENT.test(line.split(': ')[0]) || line.includes('://') || (!isSentence(line) && value.length >= 30 && /\s/.test(value));
+    return exact && !shown.includes(JSON.stringify(value).slice(1, -1));
+  };
+  return contract.effects.some(cut) || contract.effects.some((e) => e.kind === 'comms' && isSentence(e.label) && !CONTACTED.test(e.label) && !NO_ONE.test(e.label)
+    && !COVERED[toolName]?.test(e.label) && !shown.includes(JSON.stringify(e.label).slice(1, -1)));
+}
+
 function plainCard({ toolName, params, preview, contract, place = null }) {
   const about = { params: params || {}, preview: preview || {}, contract, place };
   let words = null;
@@ -414,7 +605,8 @@ function plainCard({ toolName, params, preview, contract, place = null }) {
     lines: tidy([...(said.lines || []), ...rest.lines, ...(words ? uncovered(contract, toolName) : [])]),
     warnings: tidy([...(said.warnings || []), ...rest.warnings]),
   };
+  if (!said.who && saysMore(contract, card, toolName)) card.more = true;
   return Object.fromEntries(Object.entries(card).filter(([, value]) => value != null && value !== false && !(Array.isArray(value) && !value.length)));
 }
 
-module.exports = { plainCard };
+module.exports = { plainCard, LEAD_STAGE };

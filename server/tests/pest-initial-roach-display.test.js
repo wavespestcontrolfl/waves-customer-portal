@@ -71,7 +71,7 @@ describe('pest_initial_roach display config', () => {
     const line = pricePestInitialRoach(PROPERTY, { roachType: 'regular', standalone: true });
     expect(line.label).toBe('One-Time Cockroach Service');
     expect(line.treatments).toBe(2);
-    expect(line.price).toBe(239);
+    expect(line.price).toBe(350);
   });
 
   test('v1 legacy mapper carries treatments onto the persisted one-time item', () => {

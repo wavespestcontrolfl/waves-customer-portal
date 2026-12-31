@@ -339,6 +339,74 @@ describe('previewBatchRainOut (today/tomorrow, $0 packer, pre-split reminders-of
   });
 });
 
+describe('visits on hold (GATE_VISIT_HOLD)', () => {
+  const held = { ...makeStop({ id: 'svc-held', window_start: '08:00:00', window_end: '09:00:00' }), held_at: '2026-11-30T15:00:00Z' };
+  const open = makeStop({ id: 'svc-open', window_start: '09:00:00', window_end: '10:00:00' });
+  const before = process.env.GATE_VISIT_HOLD;
+  afterEach(() => {
+    if (before === undefined) delete process.env.GATE_VISIT_HOLD;
+    else process.env.GATE_VISIT_HOLD = before;
+  });
+
+  test.each([
+    ['true', ['svc-open']],
+    ['false', ['svc-held', 'svc-open']],
+  ])('gate %s: the preview lists %j', async (gate, listed) => {
+    process.env.GATE_VISIT_HOLD = gate;
+    const preview = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-01',
+      now: EARLY_MORNING_ET,
+      conn: makeFakeConn(),
+      deps: {
+        rainOut: {
+          loadOccupancy: async () => ({ byDate: {} }),
+          conflictsForTarget: () => [],
+          customerPickOffer: async () => ({ available: true, unavailableReason: null }),
+        },
+        loadDayStops: async () => [held, open],
+        loadStopAddons: async () => [],
+        loadReminderOffIds: async () => new Set(),
+        withCatalogKeys: async (items) => items,
+        hourlyRain: async () => makeHourly({}),
+        blackoutDates: async () => new Set(),
+        loadSeries: async () => new Map(),
+        loadActiveOutdoorHolds: async () => [],
+      },
+    });
+    const { movable, needsAttention = [], keptIndoor, keptOutsideBlock, callList } = preview;
+    const ids = [movable, needsAttention, keptIndoor, keptOutsideBlock, callList].flat().map((s) => s.serviceId);
+    expect([...new Set(ids)].sort()).toEqual(listed);
+  });
+
+  test('a visit put on hold after the preview is refused at commit, not reported as already moved, and gets no text', async () => {
+    process.env.GATE_VISIT_HOLD = 'true';
+    const reschedule = jest.fn(async () => {
+      throw Object.assign(new Error('That visit is on hold'), { statusCode: 409, code: 'VISIT_ON_HOLD' });
+    });
+    const sendSms = jest.fn();
+    const oneTime = { ...held, is_recurring: false, recurring_parent_id: null };
+    const committed = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      batchKey: 'batch-held',
+      now: EARLY_MORNING_ET,
+      conn: makeFakeConn(),
+      moves: [{ serviceId: 'svc-held', target: { date: '2026-12-02', window: { start: '13:00', end: '14:00' }, technicianId: 'tech-1' } }],
+      deps: {
+        rainOut: { loadOccupancy: async () => ({ byDate: {} }), conflictsForTarget: () => [] },
+        rebooker: { reschedule, rescheduleSeries: reschedule },
+        loadDayStops: async () => [oneTime],
+        loadStopById: async () => oneTime,
+        loadReminderOffIds: async () => new Set(),
+        sendSms,
+      },
+    });
+    expect(committed.results).toEqual([expect.objectContaining({ id: 'svc-held', ok: false })]);
+    expect(committed.results[0].alreadyMoved).toBeUndefined();
+    expect(reschedule).toHaveBeenCalledTimes(1);
+    expect(sendSms).not.toHaveBeenCalled();
+  });
+});
+
 describe('commitBatchRainOut (all 6 safety guards + Codex P1 regressions)', () => {
   test('Guards #1-#6: 07:30 ET deferral, reminders-off split, strict non-overlap, day-before sourceDate, outdoor hold, atomic per-stop idempotency, and block check', async () => {
     const conn = makeFakeConn();

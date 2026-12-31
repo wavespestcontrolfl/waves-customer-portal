@@ -7,6 +7,7 @@ export const SPRAYERS = [
   { key: "mist_blower_3_7_gal", label: "Mist Blower 3.7 gal", gallons: 3.7 },
   { key: "flowzone_4_gal", label: "FlowZone 4 gal", gallons: 4 },
   { key: "rig_100_gal", label: "Rig 100 gal", gallons: 100 },
+  { key: "tank_110_2", label: "Tank #2 110 gal", gallons: 110 },
 ];
 
 const ML_PER_FL_OZ = 29.5735;
@@ -39,7 +40,7 @@ export function formatMixAmount(amount, unit, amountMax, gallons = 1) {
   return text;
 }
 
-// `sprayers` defaults to the pest cards' three; a card with its own tanks (Tree & Shrub: its rig is 110 gal) passes them.
+// `sprayers` defaults to the pest cards' three; a card with its own tanks (Tree & Shrub: B&G and FlowZone) passes them.
 export function mixTable(mixRates, sprayers = SPRAYERS) {
   const rows = (Array.isArray(mixRates) ? mixRates : []).filter((row) => row && row.product);
   const used = new Set();

@@ -66,7 +66,7 @@ describe('seriesMoveSummary', () => {
 
   it('says so when this is the last visit in the plan', () => {
     expect(seriesMoveSummary({ ...PREVIEW, movableCount: 1, occurrenceIds: ['a'] }))
-      .toBe('Moves this visit — it is the last one in the recurring plan.');
+      .toBe('Moves this visit. It is the last one in the recurring plan.');
   });
 
   it('is empty for a non-collective preview', () => {

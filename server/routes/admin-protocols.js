@@ -3,6 +3,7 @@ const router = express.Router();
 const db = require('../models/db');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const { etParts } = require('../utils/datetime-et');
+const { readOnce } = require('../utils/read-once');
 const {
   buildMixOrder,
   calculateProductAmount,
@@ -46,12 +47,15 @@ const { isLaterPackageVisit } = require('../services/protocol-package-stage');
 const { activeProtocolProducts } = require('../services/lawn-protocol-retired');
 const { fertilizerSafetyRules } = require('../services/lawn-fertilizer-safety');
 const jobCard = require('../services/job-card');
-const { loadVisitSop } = require('../services/visit-sop');
+const { withStepCard } = require('../services/step-cards');
+const { loadVisitSop, withPriceList } = require('../services/visit-sop');
 const { withGearPhotos } = require('../services/visit-gear');
 const { programToRead, visitToRead } = require('../config/protocol-step-instructions');
 const stepReports = require('../services/sop-step-reports');
 const { currentStockOutlook } = require('../services/procurement/stock-outlook');
 const pestPhotos = require('../services/pest-id-photos');
+const diagnoseAnswers = require('../services/diagnose-answers');
+const diagnoseReads = require('../services/diagnose-reads');
 const { MAX_UPLOAD_BYTES } = require('../services/estimate-walkthrough-photos');
 const { ibFullAccess, requireFullAccess } = require('../services/intelligence-bar/ib-access');
 const multer = require('multer');
@@ -69,13 +73,17 @@ const {
   protocolReferenceSyncIssues,
   lockDraftProtocol,
 } = require('../services/lawn-protocol-operating-layer');
-const { lawnProtocols, lawnV13AnyGrassTrack, isBahiaGrass, bahiaHasNoProgram } = require('../services/lawn-program');
+const { lawnProtocols, lawnV13AnyGrassTrack, isBahiaGrass, plannedLawnTrack } = require('../services/lawn-program');
 const { stripPriceTokensFromText, deepStripPriceTokens, stripOwnerOnlyProtocolCostFields } = require('../services/protocol-reader');
 const bermudaRemoval = require('../services/lawn-bermuda-removal');
 const roundsCatchUp = require('../services/lawn-rounds-catchup');
 const { tankReferenceAcrossTanks, tanksDiffer, sprayerTestWarning } = require('../services/lawn-tank-reference');
+const { tankSheetPdf } = require('../services/pdf/tank-sheet-pdf');
+const TRACK_SAFETY_RULES = require('../../shared/lawn-track-safety-rules.json');
 const { spreaderForLine } = require('../services/spreader-settings');
 const { buildTruckCardsPayload } = require('../services/truck-cards-data');
+const { SHEETS } = require('../../shared/truck-cards.cjs');
+const { truckCardsPdf } = require('../services/pdf/truck-cards-pdf');
 const {
   listFieldProducts,
   loadFieldProduct,
@@ -86,7 +94,7 @@ const {
   renderServiceSopPdf,
 } = require('../services/protocol-service-library');
 
-// Only a spreader card (not a hand-shaker bait, a sprayed product or a SKIP line) gets a spreader number.
+// Only a spreader card (not a hand-spreader bait, a sprayed product or a SKIP line) gets a spreader number.
 const spreaderForTankLine = (product, line, amounts) => (amounts?.application === 'spreader' && amounts.applicator === 'spreader'
   ? spreaderForLine({ productName: product.name, raw: line.raw, rate: amounts.ratePer1000, rateUnit: amounts.rateUnit, substituted: Boolean(line.substitution) })
   : null);
@@ -751,6 +759,8 @@ async function getProtocolProducts() {
     .where(function () {
       this.where({ active: true }).orWhereNull('active');
     })
+    // As the closeout form's own list: it refuses a product hidden from technicians, so none is suggested.
+    .where(function selectableOrUnknown() { this.where('tech_selectable', true).orWhereNull('tech_selectable'); })
     .select(
       'id', 'name', 'category', 'active_ingredient', 'moa_group',
       'frac_group', 'irac_group', 'hrac_group',
@@ -945,6 +955,37 @@ router.post('/pest-photos', requireFullAccess, readPhoto, photoWrite(pestPhotos.
 router.post('/pest-photos/:id/approve', requireFullAccess, photoWrite(pestPhotos.approvePhoto));
 router.delete('/pest-photos/:id', requireFullAccess, photoWrite(pestPhotos.removePhoto));
 
+// What Diagnose tells a technician to do about each problem. Only the owner's login reads the list, approves a line or takes it back.
+router.get('/diagnose-answers', requireFullAccess, async (_req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ answers: await diagnoseAnswers.allAnswers() });
+  } catch (err) { next(err); }
+});
+const answerWrite = (write) => async (req, res, next) => {
+  try {
+    const { statusCode, ...body } = await write({ slug: req.params.slug, hash: req.body?.hash, by: req.technicianId });
+    res.status(statusCode).json(body);
+  } catch (err) { next(err); }
+};
+router.post('/diagnose-answers/:slug/approve', requireFullAccess, answerWrite(diagnoseAnswers.approveAnswer));
+router.delete('/diagnose-answers/:slug/approve', requireFullAccess, answerWrite(diagnoseAnswers.holdAnswer));
+
+// The photo reads Diagnose saved, and the owner's own name for each: how they are proven before a technician is alone with them.
+router.get('/diagnose-reads', requireFullAccess, async (_req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ sections: await diagnoseReads.readsForOwner() });
+  } catch (err) { next(err); }
+});
+router.post('/diagnose-reads/:id', requireFullAccess, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Invalid id' });
+    const { statusCode, ...body } = await diagnoseReads.nameRead({ id: req.params.id, answer: req.body?.answer });
+    return res.status(statusCode).json(body);
+  } catch (err) { return next(err); }
+});
+
 // GET /api/admin/protocols/seasonal-index
 router.get('/seasonal-index', async (req, res, next) => {
   try {
@@ -1090,7 +1131,8 @@ function protocolCatalogForViewer(req, payload) {
 // A SOP, with the stock picture of each piece of its equipment. Added for the screen only: a saved SOP never holds a picture.
 function sopForViewer(req, sop) {
   const shown = protocolCatalogForViewer(req, sop);
-  return shown.gear ? { ...shown, gear: withGearPhotos(shown.gear) } : shown;
+  // Customer prices are for every technician (owner 2026-12-23), so the list is put back whole after the cost words are taken out.
+  return { ...shown, ...(shown.gear && { gear: withGearPhotos(shown.gear) }), ...(sop.priceList && { priceList: sop.priceList }) };
 }
 
 function stripLawnMixItemPricing(item) {
@@ -1187,8 +1229,22 @@ function rigNeutralItems(items, equipment) {
 // The sheet's warnings: a missing rig, unmatched priced lines, the required v13 gate notes of the
 // selected items (as in the plan), the city hold (or, with no city resolved on the reference tab,
 // the restriction on every gated row), then the cadence and limit warnings.
-function lawnMixWarnings({ calibration, backpack, bigTanks = [], items, selectedItems, municipality, cadenceWarnings, limitCheck }) {
-  const warnings = [];
+// A Bahia lawn plans from the shared program, so its sheet keeps the lawn's own grass and says which products stay off it and what to use
+// instead. A warning, never a block (owner 2026-12-30).
+// A sheet opened from a visit goes by that visit's own lawn, and claims nothing when that lawn has no grass on file (the track asked for
+// can be the customer's other property). Only a sheet with no visit goes by the track asked for.
+async function sheetGrass(track, visit) {
+  const grass = visit ? await require('../services/job-card-lawn-grass').visitGrassType(visit.id, db) : track;
+  // Its main grass: "St. Augustine with Bahia patches" is a St. Augustine lawn.
+  return require('../services/lawn-grass-context').normalizeGrassType(grass) === 'bahia' ? 'bahia' : null;
+}
+const notOnBahiaWarnings = (lawnGrass, items) => (lawnGrass !== 'bahia' ? [] : items.flatMap(({ product }) => {
+  const note = product && require('../config/grass-notes').grassNotes(product.name)?.bahia;
+  return note?.stop ? [{ code: 'not_on_bahia', message: `${product.name}: ${note.text}` }] : [];
+}));
+
+function lawnMixWarnings({ lawnGrass, calibration, backpack, bigTanks = [], items, selectedItems, municipality, cadenceWarnings, limitCheck }) {
+  const warnings = notOnBahiaWarnings(lawnGrass, items);
   if (!calibration) {
     warnings.push({
       code: 'missing_calibration',
@@ -1263,10 +1319,10 @@ async function sheetMixCheck(items) {
   }
 }
 
-function lawnMixResponse({ seesPricing, trackKey, track, month, visit, equipment, areaSqft, materialCostSummary, items, selectedItems, products, warnings, blocks, limitCheck, mixable = () => true, mixInput = null, bermudaOrder = {}, extraBlocks = [], mixCheck = null }) {
+function lawnMixResponse({ seesPricing, lawnGrass, trackKey, track, month, visit, equipment, areaSqft, materialCostSummary, items, selectedItems, products, warnings, blocks, limitCheck, mixable = () => true, mixInput = null, bermudaOrder = {}, extraBlocks = [], mixCheck = null }) {
   const view = seesPricing ? (list) => list : (list) => list.map(stripLawnMixItemPricing);
   const payload = {
-    track: { key: trackKey, name: track.name },
+    track: { key: trackKey, name: track.name, ...(lawnGrass === 'bahia' ? { lawnGrass: 'Bahia' } : {}) },
     month,
     viewerRole: seesPricing ? 'admin' : 'technician',
     visit: {
@@ -1324,9 +1380,23 @@ async function settleSheetCatchUp(items, { v13Active, scheduled, v13Rows, nutrie
   return { items: items.filter((item) => !roundsCatchUp.isCatchUpItem(item)), warnings: [] };
 }
 
+function sendPdf(res, { buffer, filename }) {
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  return res.send(buffer);
+}
+
+// The sheet, with the address of its PDF: the same request with pdf=1, which answers that same sheet as a PDF. A track with no safety rules of its own has the ones the screen shows for it.
+async function sendLawnMix(req, res, plan) {
+  if (req.query.pdf !== '1') return res.json({ ...plan, pdfUrl: `/api/admin/protocols/lawn-mix?${new URLSearchParams({ ...req.query, pdf: '1' })}` });
+  const { key } = plan.track;
+  return sendPdf(res, await tankSheetPdf(plan, lawnProtocols()[key].safety_rules || TRACK_SAFETY_RULES[key] || []));
+}
+
 router.get('/lawn-mix', async (req, res, next) => {
   try {
-    const trackKey = TRACK_MAP[req.query.track] || req.query.track || 'st_augustine';
+    const trackKey = plannedLawnTrack(TRACK_MAP[req.query.track] || req.query.track || 'st_augustine');
     const track = lawnProtocols()?.[trackKey];
     if (!track) return res.status(404).json({ error: 'Lawn protocol track not found' });
 
@@ -1338,6 +1408,7 @@ router.get('/lawn-mix', async (req, res, next) => {
     // property and date decide the application limits. With no visit (the reference tab)
     // the sheet keeps the 12x step, warns, and checks no limits.
     const scheduled = await loadVisitForPlan(db, req.query.scheduledServiceId, (q) => technicianCurrentVisitFilter(req, q));
+    const lawnGrass = await sheetGrass(req.query.track, scheduled);
     // A visit on a 9x rounds series (scheduledServiceId) takes the step of its ROUND whatever month the client sent (the schedule page
     // sends the calendar month): the sheet reads the round's step and its rows, with the weed and spot rows of the real date.
     const rounds = roundRouting(scheduled, trackKey);
@@ -1518,11 +1589,10 @@ router.get('/lawn-mix', async (req, res, next) => {
       product: item.product,
       mix: item.jobMix,
     })));
-    const warnings = [...settled.warnings, ...catchUp.warnings, ...lawnMixWarnings({ calibration, backpack, bigTanks, items, selectedItems, municipality, cadenceWarnings, limitCheck })];
+    const warnings = [...settled.warnings, ...catchUp.warnings, ...lawnMixWarnings({ lawnGrass, calibration, backpack, bigTanks, items, selectedItems, municipality, cadenceWarnings, limitCheck })];
 
-    res.json(lawnMixResponse({
-      seesPricing: viewerSeesPricing(req),
-      trackKey, track, month, visit, equipment, areaSqft, materialCostSummary, items, selectedItems, products, warnings, blocks, limitCheck,
+    await sendLawnMix(req, res, lawnMixResponse({
+      seesPricing: viewerSeesPricing(req), lawnGrass, trackKey, track, month, visit, equipment, areaSqft, materialCostSummary, items, selectedItems, products, warnings, blocks, limitCheck,
       // The bermuda step: its lines stay out of the base mixing order, its own order and its blocks ride beside.
       mixable: (item) => bermuda.mixable(item) && !heldIds.has(String(item.product?.id)), mixInput, bermudaOrder: bermuda.mixOrderField(items.map(mixInput), blocks.length > 0), extraBlocks: settled.blocks,
       mixCheck: await sheetMixCheck(items),
@@ -1578,30 +1648,24 @@ router.get('/completion-actions', async (req, res, next) => {
 
     if (await takesLawnApplications(req, serviceType)) {
       programKey = 'lawn';
-      // Celsius and Blindside are not labeled for bahiagrass, so under v13 a bahia lawn (any of its
-      // spellings, in any of the three inputs) gets no chips, never another grass's: decided on the raw
-      // inputs, before lawnTrackFromInput defaults an unknown value to St. Augustine.
       const lawnInputs = [req.query.lawnType, req.query.grassType, req.query.track];
-      if (lawnInputs.some(bahiaHasNoProgram)) {
-        return res.status(404).json({ error: 'Bahiagrass has no lawn program under v13', code: 'lawn_v13_bahia_no_program' });
-      }
       // With a booked visit the active turf profile's grass sets the track, not the request's.
-      track = await bermudaRemoval.trackForVisit(db, visitOnce, lawnTrackFromInput(lawnInputs.find(Boolean)));
+      track = plannedLawnTrack(await bermudaRemoval.trackForVisit(db, visitOnce, lawnTrackFromInput(lawnInputs.find(Boolean))));
       program = lawnProtocols()?.[track];
       month = monthAbbr(req.query.month);
       appointmentMonth = month;
       visit = program?.visits?.find((v) => v.month === month) || program?.visits?.[0] || null;
       // A visit on a 9x rounds series (scheduledServiceId) takes the step of its ROUND, with the round's variant (April's 9x bag, February's
-      // 1.0 lb N bag) and the real date's weed and spot lines: the chips state what the plan and the tank sheet state. Every other visit
-      // keeps the calendar-month step it always had.
+      // 1.0 lb N bag) and the real date's weed and spot lines: the chips state what the plan and the tank sheet state. Any other booked
+      // visit keeps its calendar month's step, in its own plan's variant (July's potassium is the 12x plan's alone).
       const roundsVisit = req.query.scheduledServiceId ? await visitOnce() : null;
       const rounds = roundRouting(roundsVisit, track);
       if (rounds) {
         month = MONTH_ABBR[rounds.month - 1];
         appointmentMonth = MONTH_ABBR[rounds.realMonth - 1];
-        const stepVisit = program?.visits?.find((v) => v.month === month) || visit;
-        ({ visit } = stepVisit ? await visitForPlan(db, stepVisit, roundsVisit, null, { track: program, trackKey: track }) : { visit });
+        visit = program?.visits?.find((v) => v.month === month) || visit;
       }
+      if (visit) ({ visit } = await visitForPlan(db, visit, roundsVisit, null, { track: program, trackKey: track }));
     } else {
       // Raw month (see /match): an unusable value keeps the rule visit.
       // The lawn close-out sends its visit as scheduledServiceId: a booked assessment under a lawn name is matched by it too.
@@ -2178,7 +2242,7 @@ function selectedConditionalIds(raw) {
   return ids.length <= MAX_SELECTED_CONDITIONAL_IDS && ids.every((id) => UUID_RE.test(id)) ? ids : null;
 }
 
-// GET /api/admin/protocols/job-card/mix?serviceId=&productId=&gallons=110|1 —
+// GET /api/admin/protocols/job-card/mix?serviceId=&productId=&gallons=110|4|1 —
 // the Tank section's search helper: amount of one product for that much
 // water on the visit's rig (the appointment's assigned equipment), or with
 // `rig=<equipment system id>` in place of gallons, for a full tank of that
@@ -2214,7 +2278,7 @@ router.get('/job-card/mix', async (req, res, next) => {
     const rig = req.query.rig ? String(req.query.rig) : null;
     if (rig && !UUID_RE.test(rig)) return res.status(400).json({ error: 'rig must be an equipment system id' });
     const gallons = rig ? null : Number(req.query.gallons);
-    if (!rig && ![110, 1].includes(gallons)) return res.status(400).json({ error: 'gallons must be 110 or 1' });
+    if (!rig && ![110, 4, 1].includes(gallons)) return res.status(400).json({ error: 'gallons must be 110, 4 or 1' });
     // The Tank search reads the plan the card shows: the Use ticks ride along.
     const selectedConditionalProductIds = selectedConditionalIds(req.query.selectedConditionalProductIds);
     if (!selectedConditionalProductIds) return res.status(400).json({ error: 'Invalid selectedConditionalProductIds' });
@@ -2252,17 +2316,33 @@ router.get('/job-card/products', async (req, res, next) => {
   }
 });
 
+async function readOrders(ids, req) {
+  const ordersReadAt = new Date().toISOString();
+  const { orderStateFor } = require('../services/inventory-restock-queue');
+  const orders = await orderStateFor(ids, { isAdmin: req.techRole === 'admin', actorId: req.technicianId || null }).catch((err) => {
+    logger.warn(`[job-card] order list not read: ${err.message}`);
+    return new Map();
+  });
+  return { ordersReadAt, orders };
+}
+
+// Every product on the visit's card with its place on the order list (`order.cart`), low or not (owner 2026-12-26).
+async function withCart(products, req) {
+  const orderable = products.filter((product) => product.order);
+  if (!orderable.length) return products;
+  const { ordersReadAt, orders } = await readOrders([...new Set(orderable.map(({ id }) => String(id)))], req);
+  return products.map((product) => {
+    const order = product.order && orders.get(String(product.id));
+    return order ? { ...product, order: { ...product.order, cart: { productId: product.id, name: product.name, ordersReadAt, order } } } : product;
+  });
+}
+
 // Adds each low product's place on the order list. `ordersReadAt` lets the page keep a change it made after this read. A
 // failed read leaves the warnings without an Order button.
 async function withOrderState(visits, req) {
   const ids = [...new Set(visits.flatMap((visit) => (visit.stock || []).map((item) => item.productId)))];
   if (!ids.length) return visits;
-  const ordersReadAt = new Date().toISOString();
-  const { orderStateFor } = require('../services/inventory-restock-queue');
-  const orders = await orderStateFor(ids, { isAdmin: req.techRole === 'admin', actorId: req.technicianId || null }).catch((err) => {
-    logger.warn(`[job-card] order list not read for the schedule: ${err.message}`);
-    return new Map();
-  });
+  const { ordersReadAt, orders } = await readOrders(ids, req);
   return visits.map((visit) => ({ ...visit, ordersReadAt, stock: (visit.stock || []).map((item) => ({ ...item, order: orders.get(item.productId) || null })) }));
 }
 
@@ -2276,11 +2356,12 @@ router.get('/job-card/readiness', async (req, res, next) => {
     const ids = typeof raw === 'string' ? raw.split(',') : [];
     if (!ids.length || ids.length > 6 || ids.some(id => !UUID_RE.test(id))) return res.status(400).json({ error: 'Provide 1 to 6 serviceIds' });
     const stockOutlook = await currentStockOutlook();
+    const deps = { once: readOnce() };
     const visits = await Promise.all([...new Set(ids)].map(async serviceId => {
       const unavailable = { serviceId, checkedAt: null, issues: [{ kind: 'readiness', status: 'unknown', label: 'Check unavailable' }] };
       if (!(await techOwnsVisit(req, serviceId))) return unavailable;
       try {
-        const result = await jobCard.buildJobCard(serviceId, { readinessOnly: true, stockOutlook });
+        const result = await jobCard.buildJobCard(serviceId, { readinessOnly: true, stockOutlook, deps });
         return result && await techOwnsVisit(req, serviceId) ? result : unavailable;
       } catch {
         return unavailable;
@@ -2300,8 +2381,9 @@ router.get('/job-card/:serviceId', async (req, res, next) => {
     if (!(await techOwnsVisit(req, req.params.serviceId))) return res.status(404).json({ error: 'Service not found' });
     const card = await jobCard.buildJobCard(req.params.serviceId, { includePricing: viewerSeesPricing(req), selectedConditionalProductIds, stockOutlook: await currentStockOutlook() });
     if (!card) return res.status(404).json({ error: 'Service not found' });
+    const products = await withCart(card.products || [], req);
     if (!(await techOwnsVisit(req, req.params.serviceId))) return res.status(404).json({ error: 'Service not found' });
-    res.json(card);
+    res.json({ ...card, ...(card.products ? { products } : {}) });
   } catch (err) {
     // A safety-data outage (preferences, open requests, catalog) fails the
     // card instead of rendering it incomplete.
@@ -2353,12 +2435,16 @@ router.post('/step-reports/:id/close', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/protocols/truck-cards — Live printable truck cards from catalog + spreader + protocols (zero pricing)
+// GET /api/admin/protocols/truck-cards — live truck cards from catalog + spreader + protocols (zero pricing). pdf=1 answers them as a
+// PDF: one `sheet` or all, and with inStock=1 only what is on hand, as the screen shows them.
 router.get('/truck-cards', async (req, res, next) => {
   try {
-    const payload = await buildTruckCardsPayload();
-    res.json(payload);
-  } catch (err) { next(err); }
+    const { pdf, sheet = 'all', inStock } = req.query;
+    const viewer = { technicianId: isTechnicianRequest(req) ? req.technicianId : null };
+    if (pdf !== '1') return res.json(await buildTruckCardsPayload(viewer));
+    if (!SHEETS.some(({ key }) => key === sheet)) return res.status(400).json({ error: 'Unknown truck card.' });
+    return sendPdf(res, await truckCardsPdf(await buildTruckCardsPayload(viewer), { sheet, inStockOnly: inStock === '1' }));
+  } catch (err) { return next(err); }
 });
 
 function catalogLinksForRow(row) {
@@ -2445,7 +2531,7 @@ async function handleServiceLibraryQuery(req, res, protocols) {
       res.status(400).json({ error: 'Valid serviceId is required.' });
       return true;
     }
-    const detail = await loadFieldServiceDetail(db, protocols, serviceId, { month, visit, grass });
+    const detail = await withPriceList(await loadFieldServiceDetail(db, protocols, serviceId, { month, visit, grass }));
     if (detail.notFound) {
       res.status(404).json({ error: 'Service not found.' });
       return true;
@@ -2458,7 +2544,7 @@ async function handleServiceLibraryQuery(req, res, protocols) {
       await sendSopPdf(res, detail);
       return true;
     }
-    res.json(sopForViewer(req, detail));
+    res.json(sopForViewer(req, await withStepCard(detail, db)));
     return true;
   }
   const list = await listFieldServices(db, protocols, { month, grass });
@@ -2470,6 +2556,35 @@ async function handleServiceLibraryQuery(req, res, protocols) {
   }
   res.json(protocolCatalogForViewer(req, result));
   return true;
+}
+
+// GET /api/admin/protocols/by-month — what goes down, by service and month: the Program tab of Schedule. No home and no price.
+router.get('/by-month', (_req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(require('../services/program-by-month').programByMonth());
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/protocols/by-month/product?service=&visit=&name= — what that product works on, and what of its visit may share the tank.
+router.get('/by-month/product', async (req, res, next) => {
+  try {
+    const [service, visit, name] = [req.query.service, req.query.visit, req.query.name].map(String);
+    const product = await require('../services/program-by-month').programProduct({ service, visit, name });
+    if (!product) return res.status(404).json({ error: 'Not in the program.' });
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(product);
+  } catch (err) { return next(err); }
+});
+
+// A program opened from a visit (`scheduledServiceId`) goes by that visit's own lawn, as its tank sheet does.
+const requestGrass = async (req, track) => sheetGrass(track, await loadVisitForPlan(db, req.query.scheduledServiceId, (q) => technicianCurrentVisitFilter(req, q)));
+
+// The shared program as a Bahia lawn reads it: under its own name, with what stays off it first in the notes.
+function programWithNote(grass, program) {
+  if (grass !== 'bahia') return program;
+  const bahia = require('../config/grass-notes').programForGrass(grass, program);
+  return { ...bahia, notes: [bahia.safety_rules[0], ...bahia.notes] };
 }
 
 // GET /api/admin/protocols/programs — WaveGuard lawn + service-line protocols
@@ -2489,10 +2604,10 @@ router.get('/programs', async (req, res, next) => {
 
     // Backward compat: map old track letters to new keys
     const TRACK_MAP = { A_St_Aug_Sun: 'st_augustine', B_St_Aug_Shade: 'st_augustine', C1_Bermuda: 'bermuda', C2_Zoysia: 'zoysia', D_Bahia: 'bahia' };
-    const resolvedTrack = TRACK_MAP[track] || track;
+    const resolvedTrack = plannedLawnTrack(TRACK_MAP[track] || track);
     const lawn = lawnProtocols();
     if (resolvedTrack && lawn[resolvedTrack]) {
-      return res.json(protocolCatalogForViewer(req, { track: lawn[resolvedTrack] }));
+      return res.json(protocolCatalogForViewer(req, { track: programWithNote(resolvedTrack !== 'bahia' && await requestGrass(req, track), lawn[resolvedTrack]) }));
     }
 
     // Return summary of all tracks
@@ -2531,9 +2646,10 @@ router.get('/programs/:track/visit/:num', async (req, res, next) => {
     }
 
     const VISIT_TRACK_MAP = { A_St_Aug_Sun: 'st_augustine', B_St_Aug_Shade: 'st_augustine', C1_Bermuda: 'bermuda', C2_Zoysia: 'zoysia', D_Bahia: 'bahia' };
-    const resolvedVisitTrack = VISIT_TRACK_MAP[track] || track;
-    const trackData = lawnProtocols()[resolvedVisitTrack];
-    if (!trackData) return res.status(404).json({ error: 'Track not found' });
+    const resolvedVisitTrack = plannedLawnTrack(VISIT_TRACK_MAP[track] || track);
+    const shared = lawnProtocols()[resolvedVisitTrack];
+    if (!shared) return res.status(404).json({ error: 'Track not found' });
+    const trackData = programWithNote(resolvedVisitTrack !== 'bahia' && require('../services/lawn-grass-context').normalizeGrassType(track), shared);
 
     const visit = trackData.visits.find(v => v.visit === parseInt(num));
     res.json(protocolCatalogForViewer(req, { visit, trackName: trackData.name, notes: trackData.notes }));

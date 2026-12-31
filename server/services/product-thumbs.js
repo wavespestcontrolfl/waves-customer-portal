@@ -7,6 +7,9 @@
  * plain word or a size, so another formulation (Headway G, Acelepryn G) never borrows the wrong picture.
  * Later pictures come from other shops and the makers; the pull request that added each one lists its source page.
  *
+ * The Bora-Care attic sprayer is one we put together, so no shop shows it: its picture was made with ChatGPT until there is a photo of ours
+ * (owner 2026-12-30).
+ *
  * The van is plain white with no lettering (owner 2026-12-25). It is a photo by Elise240SX, "2023 Ford Transit 250 Medium Roof 130" WB AWD in Oxford
  * White", https://commons.wikimedia.org/wiki/File:2023_Ford_Transit_250_Medium_Roof_130%22_WB_AWD_in_Oxford_White,_front_right,_2025-05-02.jpg,
  * CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Changed here: lettering, plate and background taken out, brightened. Same license.
@@ -22,6 +25,8 @@ const PLAIN_WORDS = new Set(['omri', 'insecticide', 'herbicide', 'fungicide', 't
 // Catalog names that start another way than the file's own name.
 const ALSO = {
   'mosquito-dunks': ['summit mosquito dunk', 'mosquito dunks', 'mosquito dunk'],
+  // The van's row says RWD, which it is; the picture was filed under its first name.
+  'ford-transit-250-awd': ['ford transit 250 rwd'],
   in2care: ['in2care mosquito station'],
   'strobe-pro-sc': ['quali pro strobe pro sc'],
   'advance-termite-inspection-cartridge': ['advance termite inspection cartridge tic'],
@@ -94,6 +99,7 @@ const ALSO = {
   'dipel-pro-df': ['dipel pro df biological insecticide'],
   'turflon-ester-ultra': ['corteva turflon ester ultra'],
   sertay: ['atticus sertay'],
+  dynomyco: ['dynomyco mycorrhizae granular'],
   'surf-ac-910': ['surf ac 910 nonionic surfactant'],
   'southern-ag-surfactant-for-herbicides': ['southern ag surfactant for herbicides non ionic'],
   'vulcan-blue-nitrile-gloves': ['vulcan blue nitrile gloves box'],
@@ -127,6 +133,7 @@ const ALSO = {
   'flocked-nitrile-gloves': ['chemical resistant gloves flocked nitrile pair'],
   'evo-express': ['evo express rodent bait station'],
   'jt-eaton-double-jeopardy': ['jt eaton double jeopardy glue board 72 pack'],
+  // Its printed 2.5 gal label (#098213): SiteOne's only photo is the 30 gal drum.
   'lesco-20-0-0-crn-plus-micros': ['lesco 20 0 0 60 crn plus micros turfgrass liquid fertilizer'],
   'lesco-green-flo-6-0-0': ['lesco green flo 6 0 0 10 ca'],
   'lesco-8-0-10-opti45-palm-tropical': ['lesco 8 0 10 50 polyplus opti45 spar tech 1 fe 1 mg 1 mn 0 1 b kmag palm tropical ornamental granular fertilizer'],
@@ -158,13 +165,59 @@ const ALSO = {
   'lichtund-soil-probe-12-in': ['lichtund soil probe 12 in t handle stainless'],
   'loctite-pl-marine-fast-cure': ['loctite pl marine fast cure adhesive sealant tube'],
   'loctite-power-grab-ultimate': ['loctite power grab ultimate adhesive tube'],
-  'milwaukee-m18-high-output-battery-kit': ['milwaukee m18 high output battery kit two 6 0 ah charger'],
+  'milwaukee-m18-high-output-battery-kit': ['milwaukee m18 high output battery kit two 6 0 ah charger', 'milwaukee m18 high output battery kit one 6 0 ah charger'],
   'milwaukee-magnetic-nut-driver': ['milwaukee magnetic nut driver with bit holder'],
   'multi-tool-blade-set-milwaukee-case': ['multi tool blade set in milwaukee case'],
   'rivet-nut-tool-kit-1-4-20': ['rivet nut tool kit 1 4 20 hand tool'],
   'wd-40': ['wd 40 spray can'],
   'xerographic-copy-paper': ['xerographic copy paper ream'],
   'yeahome-4-in-1-staple-gun': ['yeahome 4 in 1 staple gun yellow'],
+  // The last blanks (owner 2026-12-26). The two LESCO jugs show their own printed label: SiteOne's photos are of another jug and a tote.
+  'lesco-chelated-am': ['lesco chelated am micros turf ornamental liquid micronutrient'],
+  'kobalt-trenching-spade': ['shovel blue handle orange blade'],
+  'sskzchh-trailer-ladder-rack': ['sskzchh trailer ladder rack steel side mount pair 400 lb'],
+  // Its Amazon listing in Inventory is this jug (owner 2026-12-26).
+  'southern-ag-chelated-liquid-iron': ['chelated liquid iron brand tbd'],
+  // A look-alike: no shop shows a LENOX pack.
+  'oscillating-multi-tool-blades': ['lenox oscillating multi tool blades pack'],
+};
+
+// The Buy list only (owner 2026-12-28: "they'll need to have pictures"), by the line's whole name. Where no model is picked, a product of
+// that kind stands in, so these never reach the catalog, where a picture is always the product itself. The truck is a public domain photo
+// of a white 2015-2017 regular cab by Bull-Doser on Wikimedia Commons. The WDO notice is drawn: none is printed yet.
+const TO_BUY = {
+  'Ford F-150 XL, 8 ft bed': 'ford-f-150-xl',
+  'B&G N124-S sprayer, 1 gal, 9 in': 'b-g-n124-s',
+  'Gregson-Clark V-100 ST spray rig, 100 gal': 'gregson-clark-v-100-st-spray-rig',
+  'LESCO 80 lb broadcast spreader': 'lesco-80-lb-broadcast-spreader-stainless',
+  'Romotech water tank, 50 gal': 'romotech-water-tank-50-gal',
+  'Kuat Pivot V2 swing away, passenger side': 'kuat-pivot-v2-swing-away',
+  'Low-pressure tip for the LESCO MAG1 gun': 'teejet-floodjet-tip',
+  'Locking, leakproof chemical box': 'buyers-products-locking-truck-box',
+  'Fire extinguisher, 2.5 lb': 'amerex-2-5-lb-fire-extinguisher',
+  'Eyewash': 'radians-personal-eyewash-station',
+  'Half-mask respirator with OV/P100 filters': '3m-half-face-respirator-pink-yellow-cartridges',
+  'Telescoping ladder, 12.5 ft': 'xtend-climb-12-5-ft-telescoping-ladder',
+  'First aid kit': 'first-aid-only-auto-first-aid-kit',
+  'Rain jacket': 'frogg-toggs-stormwatch-jacket',
+  'WDO inspection notice stickers, roll, 5.45 x 4 in': 'wdo-inspection-notice-sticker',
+  'Red Kap PT2L pants, charcoal, 36x34 and 38x34': 'red-kap-pt2l-pants',
+  'BRUNT Costello pants, charcoal, 36x34': 'brunt-costello-pants',
+  'Van 1 yard signs with stakes, first 1,000': 'waves-yard-sign',
+  'Barrier laminate gloves': 'silver-shield-barrier-laminate-gloves',
+  'Nitrile gloves, 14 mil': 'gemplers-15-mil-nitrile-gloves',
+  'Galvanized hardware cloth, 19 gauge, 1/4 in': 'salmut-hardware-cloth-1-4-in-mesh',
+  'Stainless screws for rodent exclusion': 'stainless-hex-head-self-drilling-screws',
+  'Stainless steel fill mesh': 'xcluder-stainless-fill-fabric',
+  'OSI Quad Max exterior sealant': 'osi-quad-max-sealant',
+  'Business cards, 500': 'waves-business-card',
+  'Door hangers, 500': 'printkeg-door-hangers',
+  'Technician badge': 'badge-holder-vertical',
+  'Termite notice stickers, 5.5 x 4 in': 'termite-protection-notice-sticker',
+  'Advance termite inspection cartridges': 'advance-termite-inspection-cartridge',
+  'Advion ant gel': 'advion-ant-bait-gel',
+  // Another model from the same maker.
+  'Assured Automation flow meter, 1/2 in (DM-P-050)': 'digiflow-8300t-flow-meter',
 };
 
 const wordsOf = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -192,12 +245,19 @@ const dataLink = (file) => `data:image/webp;base64,${fs.readFileSync(file).toStr
 
 // The picture as a data link (about 3 KB), so it needs no address a customer could open. null: no picture.
 // `#name` at its end says a large one exists; a screen asks for that one by name when someone enlarges the picture.
-function productThumb(name) {
-  const words = wordsOf(name);
-  const picture = load().find((entry) => entry.names.some((start) => fits(words, start)));
+function link(picture) {
   if (!picture) return null;
   picture.url ??= `${dataLink(picture.file)}${picture.hasLarge ? `#${picture.id}` : ''}`;
   return picture.url;
+}
+
+function productThumb(name) {
+  const words = wordsOf(name);
+  return link(load().find((entry) => entry.names.some((start) => fits(words, start))));
+}
+
+function buyListPicture(name) {
+  return productThumb(name) || link(load().find((entry) => entry.id === TO_BUY[name]));
 }
 
 // The large picture by that name, or null. Only a name on our own list reaches the disk.
@@ -206,4 +266,4 @@ function largeProductPicture(id) {
   return picture ? dataLink(path.join(LARGE_DIR, `${picture.id}.webp`)) : null;
 }
 
-module.exports = { largeProductPicture, productThumb };
+module.exports = { buyListPicture, largeProductPicture, productThumb };

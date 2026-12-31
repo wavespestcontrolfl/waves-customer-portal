@@ -2,14 +2,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
-import { Checkbox } from '../ui/Checkbox';
 import { Field } from '../ui/Field';
+import { SwitchRow } from '../ui/FormParts';
 import { Input } from '../ui/Input';
 import { Select } from '../ui/Select';
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table';
 import { etDateString } from '../../lib/timezone';
 import { addStaffCalendarDays } from '../../lib/staffTimeDate';
-import { dayLabel } from './payrollFormat';
+import { dayLabel, weekLabel } from './payrollFormat';
 
 // Pay runs section, "Time off" (owner ruling 2026-10-26, dark behind
 // GATE_PAYROLL_TIME_OFF). Paid time off and holidays are hours not worked, paid
@@ -83,10 +83,12 @@ function BankPayout({ name, payout, weekStart, busy, onSet }) {
   >Pay out the bank in the week of {dayLabel(weekStart)}</Button>;
 }
 
-function EntriesTable({ title, entries, onEdit, onRemove, busy }) {
-  if (!entries.length) return null;
+function EntriesTable({ heading, title, entries, onEdit, onRemove, busy }) {
   // A card for each day off up to 1100px (payroll-records.css), the same table on wider screens.
-  return <Table aria-label={title} layout="records" containerClassName="payroll-list-records">
+  if (entries.length === 0) return null;
+  return <div className="grid gap-1">
+    <h4 className="m-0 text-ui-body font-medium">{heading}</h4>
+    <Table aria-label={title} layout="records" containerClassName="payroll-list-records">
     <THead><TR>
       <TH>Date</TH><TH>Employee</TH><TH>Kind</TH><TH align="right">Hours</TH><TH>Note</TH><TH aria-label="Actions" />
     </TR></THead>
@@ -105,10 +107,11 @@ function EntriesTable({ title, entries, onEdit, onRemove, busy }) {
         </TD>
       </TR>)}
     </TBody>
-  </Table>;
+    </Table>
+  </div>;
 }
 
-export default function TimeOffPanel({ call, weekStart, refreshKey, onChanged }) {
+export default function TimeOffPanel({ call, weekStart, weeks, onWeek, refreshKey, onChanged }) {
   // null until the first answer; false when the server says the gate is off.
   const [enabled, setEnabled] = useState(null);
   const [technicians, setTechnicians] = useState([]);
@@ -169,7 +172,7 @@ export default function TimeOffPanel({ call, weekStart, refreshKey, onChanged })
   const latestLoad = useRef(load);
   useEffect(() => { latestLoad.current = load; }, [load]);
 
-  if (enabled === false) return null;
+  if (enabled === false) return <p className="m-0">Time off is turned off.</p>;
   if (enabled !== true) {
     if (!error) return null;
     return <div role="alert" className="flex flex-wrap items-center gap-2 text-ui-caption text-alert-fg">
@@ -244,7 +247,11 @@ export default function TimeOffPanel({ call, weekStart, refreshKey, onChanged })
   const ready = (editing || (form.technicianId && form.workDate)) && form.hours.trim();
 
   return <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label="Time off">
-    <h3 className="m-0 text-ui-body font-medium">Time off</h3>
+    <div data-swipe-free><Field label="Week">
+      <Select value={weekStart} onChange={event => onWeek(event.target.value)}>
+        {weeks.map(start => <option key={start} value={start}>{weekLabel(start)}</option>)}
+      </Select>
+    </Field></div>
     {message && <p role="status" className="m-0 text-ui-caption text-zinc-900">{message}</p>}
     {warning && <p role="status" className="m-0 text-ui-caption text-warn-fg">{warning}</p>}
     {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
@@ -265,15 +272,15 @@ export default function TimeOffPanel({ call, weekStart, refreshKey, onChanged })
             {KINDS.map(kind => <option key={kind.value} value={kind.value}>{kind.label}</option>)}
           </Select>
         </Field>
-        <Field label="Hours" required help="Up to 24, with at most 2 decimals.">
+        <Field label="Hours" required>
           <Input inputMode="decimal" autoComplete="off" placeholder="8" value={form.hours} onChange={set('hours')} />
         </Field>
         <Field label="Note">
           <Input maxLength={500} autoComplete="off" value={form.note} onChange={set('note')} />
         </Field>
-        {form.kind === 'pto' && <Checkbox
-          id="time-off-illness" label="Illness" checked={form.illness}
-          onChange={event => setForm(prev => ({ ...prev, illness: event.target.checked }))}
+        {form.kind === 'pto' && <SwitchRow
+          label="Illness" checked={form.illness}
+          onChange={illness => setForm(prev => ({ ...prev, illness }))}
         />}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={busy || !ready}>{editing ? 'Save changes' : 'Add time off'}</Button>
@@ -282,15 +289,8 @@ export default function TimeOffPanel({ call, weekStart, refreshKey, onChanged })
       </form>
     </Card>
 
-    {entries.length === 0 && <p className="m-0">No time off recorded for this week or later.</p>}
-    {inWeek.length > 0 && <div className="grid gap-1">
-      <h4 className="m-0 text-ui-body font-medium">This pay run&apos;s week</h4>
-      <EntriesTable title="Time off this week" entries={inWeek} busy={busy} onEdit={edit} onRemove={remove} />
-    </div>}
-    {later.length > 0 && <div className="grid gap-1">
-      <h4 className="m-0 text-ui-body font-medium">Upcoming</h4>
-      <EntriesTable title="Upcoming time off" entries={later} busy={busy} onEdit={edit} onRemove={remove} />
-    </div>}
+    <EntriesTable heading="This week" title="Time off this week" entries={inWeek} busy={busy} onEdit={edit} onRemove={remove} />
+    <EntriesTable heading="Upcoming" title="Upcoming time off" entries={later} busy={busy} onEdit={edit} onRemove={remove} />
 
     {balances.length > 0 && <ul className="m-0 grid list-none gap-1 p-0" aria-label={`Paid time off in ${year}`}>
       {balances.map(({ name, former, balance }) => <li key={balance.technicianId} className="text-ui-caption">
