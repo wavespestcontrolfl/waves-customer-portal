@@ -6049,7 +6049,7 @@ router.post('/waiting/edit', async (req, res, next) => {
     if (refusal) return res.status(refusal.status).json(refusal.body);
     const changed = CardEdits.withChanges(row.tool_name, shownAgainInput(row, task), changes);
     const invalid = changed.error ? changed : platformInputRefusal(req, row, changed.input);
-    if (invalid) return res.status(400).json({ error: invalid.error || 'That cannot be changed on this card.', code: invalid.code });
+    if (invalid) return res.status(400).json({ error: invalid.error, code: invalid.code });
     // Changed to what the records already show, the new card would clear itself while he looks at it.
     const evidence = (await alreadyTrue([{ id, tool: row.tool_name, input: changed.input }])).get(id);
     if (evidence) return res.status(409).json({ error: evidence, code: 'already_true' });
