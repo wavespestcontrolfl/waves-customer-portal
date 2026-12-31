@@ -11012,3 +11012,5 @@ function entranceAutoScanLive() {
 }
 // GATE_ENTRANCE_AUTO_SCAN reader, on its own line so gate PRs never conflict.
 module.exports.entranceAutoScanLive = entranceAutoScanLive;
+// 'dry' (owner 2026-12-31, "let's do the dry one first"): the nightly scan runs with its rules on, saves nothing, and logs what it would do.
+module.exports.entranceAutoScanDry = () => process.env.GATE_ENTRANCE_AUTO_SCAN === 'dry';
