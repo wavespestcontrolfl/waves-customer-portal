@@ -51,6 +51,16 @@ describe('the equipment on a SOP', () => {
     expect(tree.gear.find((item) => item.key === 'sample_tool').photo).toBeNull();
   });
 
+  test('every SOP opens its safety with the street cone, then the rules of its own program', async () => {
+    const { EVERY_VISIT_SAFETY } = require('../config/every-visit-safety');
+    for (const row of [ROACH, PEST, TREE]) {
+      const sop = await load(row);
+      expect(sop.safetyRules[0]).toBe('Parked on the street: put the traffic cone at the back left of the truck.');
+      expect(sop.safetyRules.length).toBeGreaterThan(1);
+      expect(sop.everyVisit).toEqual(EVERY_VISIT_SAFETY);
+    }
+  });
+
   test('a general pest SOP brings the tools of its checklist', async () => {
     expect(names(await load(PEST))).toEqual(['B&G sprayer', 'FlowZone backpack', 'Webster duster', 'Flashlight', 'Extension pole', 'FlowZone battery']);
   });

@@ -45,6 +45,8 @@ function SopContent({ sop, pdf, layer, onProduct }) {
   const products = (title) => sop.products.length > 0 && <Section title={title}>{sop.products.map((product, i) => <ProductSlide key={i} product={product} onOpen={onProduct && (() => onProduct(product))} />)}</Section>;
   const card = sop[stepCardKey(sop)];
   if (card) return <>
+    {/* A step card has its own safety, on its steps. What every visit starts with stands above it; the lawn's is in its list below. */}
+    {!sop.lawn && <SheetRows title={safety} lines={sop.everyVisit || []} />}
     <StepCard of={sop} note={card.note} labels={products("Labels")} grass={sop.grass} layer={layer} />
     {sop.lawn && <><SheetRows title={safety} lines={[sop.labels.notice, ...sop.safetyRules]} /><SheetRows title={notes} lines={sop.notes} /></>}
     {/* Its products' labels and safety sheets. The general pest card has them in its Bring step. */}
