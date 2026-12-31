@@ -14,6 +14,7 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 const db = require('../models/db');
 const documents = require('./staff-documents');
 const sweep = require('./lead-repeat-sweep');
+const { maybePay } = require('../utils/pay-words');
 const { applyLeadsAwaitingContactFilter } = require('./lead-waiting-queue');
 
 const MAX_AN_HOUR = 10;
@@ -56,8 +57,6 @@ async function leadProof(input) {
 }
 
 // Policies and forms, where pay terms are kept, always ask. In a procedure any number or word that can be about pay asks too.
-// Too many cards is the safe mistake.
-const MAYBE_PAY = /\d|[$%]|\b(?:\w*pa(?:y|id)\w*|stipends?|allowances?|per diem|gratuit\w*|spiffs?|severance|garnish\w*|retirement|401k?|insurance|wages?|salar\w*|commission\w*|bonus\w*|hour\w*|overtime|offer\w*|compensat\w*|rates?|tips?|reimburs\w*|mileage|pto|vacation|holidays?|leave|sick|benefits?|raises?|incentives?|rewards?|deduct\w*|earn\w*|money|dollars?|cash|split|share\w*|deposit\w*|half|double|percent\w*|receive\w*|sales?|sold|target\w*|quota\w*|loans?|advance\w*|fines?|charg\w*|cost\w*|fees?|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|triple|premium\w*|tax\w*|withh\w*|days? off|time off|comp|profit\w*|accru\w*|equity|stock options?|one|per|amounts?|differential\w*|flat|gets?|given|owed?|draws?|1099|w-?2)\b/i;
 const LEVEL = /^(#+) /;
 /** Every heading over a place in the document: they can say what its words do not. */
 function headingsOver(body, at) {
@@ -95,7 +94,7 @@ async function draftProof({ document, edits, version: read }) {
     body = body.slice(0, at) + to + body.slice(at + from.length);
     words.push(around(body, at, to.length));
   }
-  return words.some((text) => MAYBE_PAY.test(String(text).replace(/_/g, ' '))) ? null : { target: paper.id, version: paper.version_id, pins: { version: paper.version_number } };
+  return words.some((text) => maybePay(String(text).replace(/_/g, ' '))) ? null : { target: paper.id, version: paper.version_id, pins: { version: paper.version_number } };
 }
 
 const PROOFS = { update_lead_status: leadProof, draft_staff_document: draftProof };
@@ -169,4 +168,4 @@ async function undoIt(technicianId, id) {
   });
 }
 
-module.exports = { MAYBE_PAY, MAX_AN_HOUR, provenBy, reserve, release, during, version, keep, fileRepeat, undoIt };
+module.exports = { MAX_AN_HOUR, provenBy, reserve, release, during, version, keep, fileRepeat, undoIt };

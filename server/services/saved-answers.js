@@ -10,7 +10,7 @@
  */
 const crypto = require('crypto');
 const db = require('../models/db');
-const { MAYBE_PAY } = require('./claude-done');
+const { maybePay } = require('../utils/pay-words');
 
 const TOPIC = /^[a-z]+(?:-[a-z]+){1,6}$/;
 const MAX_TOPIC = 60;
@@ -38,7 +38,7 @@ const topicOf = (topic) => (typeof topic === 'string' && topic.length <= MAX_TOP
 /** Whether this question's answer may be kept: it is about looks, it has choices, it is no repeating job's (his own reply hands that on), and nothing in it is always his. */
 function canKeep({ job, topic, ask, what, answer, choices }) {
   if (job || !topicOf(topic) || !LOOKS.test(topic) || !choices?.length || choices.some((choice) => BARE.test(choice))) return false;
-  return ![topic.replace(/-/g, ' '), ask, what, answer, ...choices].some((words) => ALWAYS_HIS.test(String(words || '')) || MAYBE_PAY.test(String(words || '')));
+  return ![topic.replace(/-/g, ' '), ask, what, answer, ...choices].some((words) => ALWAYS_HIS.test(String(words || '')) || maybePay(String(words || '')));
 }
 
 /** Keeps the answer he picked. One for each topic: his newest counts. */
