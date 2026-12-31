@@ -38,7 +38,8 @@ async function visitRefusal(invoiceId) {
   return hold ? 'card_held' : null;
 }
 
-async function offerOrReason({ customerId, invoiceId }) {
+/** { available: true, recipient, invoiceNumber, amountDue } or { available: false, reason }. Throws when it cannot tell. */
+async function visitZelle({ customerId, invoiceId }) {
   const facts = await liveZelleFacts({ customerId, invoiceId });
   // After the slow Stripe reads above, so an enrollment or a cancellation during them counts.
   if (await onAutoPay(customerId)) return no('auto_pay');
@@ -53,18 +54,6 @@ async function offerOrReason({ customerId, invoiceId }) {
   }
   const now = await db('invoices').where({ id: invoiceId }).first('status');
   return no(now?.status === 'draft' ? 'not_sent' : 'unavailable');
-}
-
-/**
- * { available: true, recipient, invoiceNumber, amountDue } or { available: false, reason, amountDue }. Throws when it cannot tell.
- * What is owed comes back either way: a part payment takes Zelle away, and cash or check must not then collect the old total.
- */
-async function visitZelle({ customerId, invoiceId }) {
-  const answer = await offerOrReason({ customerId, invoiceId });
-  if (answer.available) return answer;
-  const invoice = await db('invoices').where({ id: invoiceId, customer_id: customerId }).first('total', 'credit_applied', 'amount_paid', 'status');
-  if (!invoice) throw new Error('the invoice is no longer this customer\'s');
-  return { ...answer, amountDue: ['paid', 'prepaid', 'void', 'refunded'].includes(invoice.status) ? 0 : invoiceAmountDue(invoice) };
 }
 
 module.exports = { visitZelle };

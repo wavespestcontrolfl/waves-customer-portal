@@ -64,7 +64,6 @@ describe('GET /admin/invoices/:id/zelle', () => {
     mockHold.status = null;
     delete mockInvoice.autopay_paused_until;
     delete mockInvoice.autopay_enabled;
-    delete mockInvoice.amount_paid;
   });
   afterAll(() => { if (saved === undefined) delete process.env.GATE_TECH_BILLING; else process.env.GATE_TECH_BILLING = saved; });
 
@@ -75,14 +74,14 @@ describe('GET /admin/invoices/:id/zelle', () => {
 
   test('an invoice the pay page would not offer Zelle on gets no number; an unchecked one is an error', async () => {
     liveZelleFacts.mockResolvedValueOnce({ state: 'invoice_unavailable', recipient: '+19415550100' });
-    expect((await read()).body).toEqual({ available: false, reason: 'unavailable', amountDue: 95 });
+    expect((await read()).body).toEqual({ available: false, reason: 'unavailable' });
     liveZelleFacts.mockResolvedValueOnce({ state: null, unverifiable: true, recipient: '+19415550100' });
     expect((await read()).status).toBe(503);
   });
 
   test('a customer on Auto Pay is never offered Zelle: the card could be charged for the same invoice', async () => {
     customerOnAutopay.mockResolvedValue(true);
-    expect((await read()).body).toEqual({ available: false, reason: 'auto_pay', amountDue: 95 });
+    expect((await read()).body).toEqual({ available: false, reason: 'auto_pay' });
     expect(customerOnAutopay).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ failClosed: true }));
     customerOnAutopay.mockRejectedValue(new Error('down'));
     expect((await read()).status).toBe(503);
@@ -90,16 +89,16 @@ describe('GET /admin/invoices/:id/zelle', () => {
 
   test('Auto Pay turned on, or the visit cancelled, while Stripe was being asked: no Zelle', async () => {
     liveZelleFacts.mockImplementation(async () => { customerOnAutopay.mockResolvedValue(true); return { state: 'offer', recipient: '+19415550100' }; });
-    expect((await read()).body).toEqual({ available: false, reason: 'auto_pay', amountDue: 95 });
+    expect((await read()).body).toEqual({ available: false, reason: 'auto_pay' });
     customerOnAutopay.mockResolvedValue(false);
     liveZelleFacts.mockImplementation(async () => { mockVisit.status = 'cancelled'; return { state: 'offer', recipient: '+19415550100' }; });
-    expect((await read()).body).toEqual({ available: false, reason: 'unavailable', amountDue: 95 });
+    expect((await read()).body).toEqual({ available: false, reason: 'unavailable' });
   });
 
   test('a card held for the visit rules Zelle out until its charge is settled', async () => {
     for (const status of ['held', 'charging', 'charge_review']) {
       mockHold.status = status;
-      expect((await read()).body).toEqual({ available: false, reason: 'card_held', amountDue: 95 });
+      expect((await read()).body).toEqual({ available: false, reason: 'card_held' });
     }
     mockHold.status = 'released';
     expect((await read()).body.available).toBe(true);
@@ -107,24 +106,16 @@ describe('GET /admin/invoices/:id/zelle', () => {
 
   test('Auto Pay paused: no Zelle, even with nothing charged yet; a pause left on a customer who turned it off is nothing', async () => {
     mockInvoice.autopay_paused_until = '2999-01-01';
-    expect((await read()).body).toEqual({ available: false, reason: 'auto_pay', amountDue: 95 });
+    expect((await read()).body).toEqual({ available: false, reason: 'auto_pay' });
     mockInvoice.autopay_enabled = false;
     expect((await read()).body.available).toBe(true);
   });
 
-  test('a part payment takes Zelle away and says what is still owed; a paid invoice owes nothing', async () => {
-    openSelfPayInvoicesByIds.mockResolvedValue([]);
-    mockInvoice.amount_paid = '40.00';
-    expect((await read()).body).toEqual({ available: false, reason: 'unavailable', amountDue: 55 });
-    mockInvoice.status = 'paid';
-    expect((await read()).body).toEqual({ available: false, reason: 'unavailable', amountDue: 0 });
-  });
-
   test('an invoice the bank match would not find is not offered, and an unsent one says so', async () => {
     openSelfPayInvoicesByIds.mockResolvedValue([]);
-    expect((await read()).body).toEqual({ available: false, reason: 'unavailable', amountDue: 95 });
+    expect((await read()).body).toEqual({ available: false, reason: 'unavailable' });
     mockInvoice.status = 'draft';
-    expect((await read()).body).toEqual({ available: false, reason: 'not_sent', amountDue: 95 });
+    expect((await read()).body).toEqual({ available: false, reason: 'not_sent' });
     openSelfPayInvoicesByIds.mockRejectedValue(new Error('payer lookup failed'));
     expect((await read()).status).toBe(503);
   });
