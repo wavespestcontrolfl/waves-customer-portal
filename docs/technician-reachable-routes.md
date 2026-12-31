@@ -81,6 +81,8 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/customers/:id/new-sod` | admin-customers |
 | PUT | `/api/admin/customers/:id/notification-prefs` | admin-customers |
 | GET | `/api/admin/customers/:id/properties` | admin-customers |
+| GET | `/api/admin/customers/:id/property-preferences` | admin-customers |
+| PUT | `/api/admin/customers/:id/property-preferences` | admin-customers |
 | POST | `/api/admin/customers/:id/refund` | admin-customers |
 | GET | `/api/admin/customers/:id/reminder-contacts` | admin-customers |
 | POST | `/api/admin/customers/:id/reminder-contacts/:reminderId/restart` | admin-customers |

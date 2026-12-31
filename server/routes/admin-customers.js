@@ -17,6 +17,9 @@ const { LIFETIME_REVENUE_SQL, lifetimeRevenueFor } = require('../services/custom
 const { technicianCurrentVisitFilter, technicianCustomerIdsSubquery, technicianServicesCustomer } = require('../services/technician-visit-scope');
 const { isTechnicianRequest, ownCustomerOnly } = require('../services/technician-visit-scope');
 const { lockOwnCustomer } = require('../services/technician-visit-scope');
+const {
+  TECH_360_STRIPPED_PREFERENCE_FIELDS, preferencesForTechnician, preferencesForCaller, technicianPreferenceInput, mayReadHome, lockOwnHome,
+} = require('../services/customers/tech-customer-preferences');
 const { readsAllMessages } = require('../services/tech-messages');
 const LeadScorer = require('../services/lead-scorer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
@@ -180,16 +183,6 @@ const TECH_360_STRIPPED_CUSTOMER_FIELDS = [
   'servicePausedAt', 'servicePausedOn', 'servicePauseReason',
 ];
 
-// Access codes, free-text access notes, and absence/blackout dates. The visit
-// card (schedule feed) is the only place a technician sees them (owner
-// 2026-10-05, 2026-11-04); Customer 360 reaches any customer with a visit from
-// 7 days back to any future date, so it never carries them to a technician.
-const TECH_360_STRIPPED_PREFERENCE_FIELDS = [
-  'property_gate_code', 'neighborhood_gate_code', 'garage_code', 'lockbox_code',
-  'side_gate_access', 'parking_notes', 'access_notes', 'special_instructions',
-  'away_mode_until', 'blackout_start', 'blackout_end',
-];
-
 // Technician Customer 360 is a field-context view, not a raw database-row
 // export. Keep the service-history fields its three live consumers render and
 // exclude report credentials plus the job-cost columns on service_records.
@@ -336,7 +329,7 @@ function techSafeProperty(property) {
 }
 
 function techSafe360Payload(payload, { technicianId = null } = {}) {
-  const { collectStoredAccessCodes, redactFreeTextAccessCodes } = require('../services/technician-visit-scope');
+  const { collectStoredAccessCodes } = require('../services/technician-visit-scope');
   const knownCodes = collectStoredAccessCodes(payload.preferences, payload.customer);
   const out = { ...payload };
   for (const key of TECH_360_STRIPPED_KEYS) delete out[key];
@@ -346,17 +339,9 @@ function techSafe360Payload(payload, { technicianId = null } = {}) {
   // carries what the tech needs ("member away until ..."), so the 360 view never shows the window to a technician.
   delete out.awayWatchEnabled;
   if (payload.preferences) {
-    out.preferences = AwayWatch.stripAwayWatchDates(payload.preferences);
-    for (const field of TECH_360_STRIPPED_PREFERENCE_FIELDS) delete out.preferences[field];
-    if (typeof out.preferences.pets_secured_plan === 'string') {
-      out.preferences.pets_secured_plan = redactFreeTextAccessCodes(out.preferences.pets_secured_plan, knownCodes);
-    }
-    if (typeof out.preferences.pet_details === 'string') {
-      out.preferences.pet_details = redactFreeTextAccessCodes(out.preferences.pet_details, knownCodes);
-    }
-    if (typeof out.preferences.chemical_sensitivity_details === 'string') {
-      out.preferences.chemical_sensitivity_details = redactFreeTextAccessCodes(out.preferences.chemical_sensitivity_details, knownCodes);
-    }
+    // Access codes and notes, and absence dates: the visit card is the only place a technician sees them (owner 2026-10-05,
+    // 2026-11-04). Customer 360 reaches any customer with a visit from 7 days back to any future date.
+    out.preferences = preferencesForTechnician(payload.preferences, knownCodes);
   }
   out.services = (payload.services || []).map((r) => techSafeServiceRecord(r, knownCodes));
   const ownOnly = (rows) => (technicianId
@@ -5601,7 +5586,7 @@ function blackoutPairError(updates) {
 // The sprinkler timer on file is settled here too (settleControllerTimer): it saves whole, only from a form rendered
 // against the current home, and only over the timer the form showed (`timerSeen`); its rejections come back in
 // `outcome.timerRejected`.
-async function writeAdminPreferences(customerId, updates, outcome = {}, { renderStamp = null, timerSeen = null, propertyId = null, adminUserId = null } = {}) {
+async function writeAdminPreferences(customerId, updates, outcome = {}, { renderStamp = null, timerSeen = null, propertyId = null, adminUserId = null, req = null } = {}) {
   const PropertyPrefsStore = require('../services/property-preferences-store');
   return db.transaction(async (trx) => {
     // Same advisory-lock key/order the portal PUT and the customer-edit
@@ -5612,12 +5597,7 @@ async function writeAdminPreferences(customerId, updates, outcome = {}, { render
       'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))',
       ['property-preferences', String(customerId)],
     );
-    const liveCustomer = await trx('customers')
-      .where({ id: customerId })
-      .whereNull('deleted_at')
-      .forShare()
-      .first('id');
-    if (!liveCustomer) return false;
+    if (!await lockOwnHome(trx, req, customerId, propertyId)) return false;
 
     const target = await PropertyPrefsStore.resolveTargetProperty(trx, customerId, propertyId);
     if (target.error) {
@@ -5705,18 +5685,18 @@ async function writeAdminPreferences(customerId, updates, outcome = {}, { render
   });
 }
 
-router.get('/:id/property-preferences', requireAdmin, async (req, res, next) => {
+router.get('/:id/property-preferences', ownCustomerOnly, async (req, res, next) => {
   try {
     const customerId = req.params.id;
     const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('id', 'waveguard_tier', 'monthly_rate');
-    if (!customer) return res.status(404).json({ error: 'Customer not found' });
-    const PropertyPrefsStore = require('../services/property-preferences-store');
     const requestedPropertyId = req.query?.propertyId ? String(req.query.propertyId).trim() : null;
+    if (!customer || !await mayReadHome(req, customerId, requestedPropertyId)) return res.status(404).json({ error: 'Customer not found' });
+    const PropertyPrefsStore = require('../services/property-preferences-store');
     const effective = await PropertyPrefsStore.readEffectivePreferences(db, customerId, requestedPropertyId);
     if (effective?.error) return res.status(effective.status || 400).json({ error: effective.error });
     const awayWatchCustomer = AwayWatch.awayWatchLive() ? customer : null;
     return res.json({
-      preferences: effective.prefs ? AwayWatch.awayWatchFieldsFor(awayWatchCustomer, effective.prefs) : null,
+      preferences: effective.prefs ? preferencesForCaller(req, AwayWatch.awayWatchFieldsFor(awayWatchCustomer, effective.prefs)) : null,
       propertyId: effective.propertyId,
       inherited: Boolean(effective.inherited),
       isSecondary: Boolean(effective.isSecondary),
@@ -5726,7 +5706,7 @@ router.get('/:id/property-preferences', requireAdmin, async (req, res, next) => 
   }
 });
 
-router.put('/:id/property-preferences', requireAdmin, async (req, res, next) => {
+router.put('/:id/property-preferences', ownCustomerOnly, technicianPreferenceInput, async (req, res, next) => {
   try {
     const customerId = req.params.id;
     // Away Watch is members-only (GATE_AWAY_WATCH): read the membership facts once while the gate is on, so a
@@ -5806,6 +5786,7 @@ router.put('/:id/property-preferences', requireAdmin, async (req, res, next) => 
       timerSeen: controllerTimerSeen(req.body),
       propertyId: requestedPropertyId,
       adminUserId: req.technicianId || null,
+      req,
     }))) {
       return res.status(404).json({ error: 'Customer not found' });
     }
@@ -5836,7 +5817,7 @@ router.put('/:id/property-preferences', requireAdmin, async (req, res, next) => 
     }).catch((err) => logger.warn(`[customers:${customerId}] property_preferences audit failed: ${err.message}`));
     logger.info(`[customers] property_preferences updated for ${customerId}: ${JSON.stringify({ fields: loggedFields })}`);
 
-    res.json({ success: true, preferences: AwayWatch.awayWatchFieldsFor(awayWatchCustomer, preferences), saved: true, ...(rejected.length ? { rejected } : {}) });
+    res.json({ success: true, preferences: preferencesForCaller(req, AwayWatch.awayWatchFieldsFor(awayWatchCustomer, preferences)), saved: true, ...(rejected.length ? { rejected } : {}) });
   } catch (err) {
     if (err?.code === 'ACCESS_CODE_REJECTED') {
       const camelField = err.field ? err.field.replace(/_([a-z])/g, (_, l) => l.toUpperCase()) : 'accessCode';

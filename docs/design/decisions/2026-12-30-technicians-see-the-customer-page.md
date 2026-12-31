@@ -16,6 +16,11 @@ with the office's own components, for a customer on their route. A colleague's c
   Maps and tools: treatment areas, bait stations and outlines. A technician marks and saves them as the office does; an outline
   is drawn on a visit of their own. A neighborhood's gate codes stay with the visit and the Gates tab, and linking a home to a
   neighborhood stays with the office.
+  A technician edits the home's preferences: pets, scheduling, lawn, sprinklers, new sod, HOA and sensitivities. Codes, access
+  notes, special instructions and the dates a home stands empty are not in the form or the answer, and a save leaves them as
+  they are. Text with a code blanked out is refused, not saved over the code.
+- Moving: where the move stands, and the link by email, copy or text, each on a tap. The new home's estimate and Apply move
+  stay with the office, since they stop plans and change what is billed.
 
 **What stays with the office:** what was said on a call, office notes, the account log, a declined estimate, card
 details in a text, and a third party's bills and payments. These rows never reach the page, a search or the count.

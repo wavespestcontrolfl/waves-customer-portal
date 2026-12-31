@@ -18,6 +18,8 @@ jest.mock('../middleware/admin-auth', () => ({
   requireAdmin: (req, res, next) => (req.techRole === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' })),
 }));
 
+jest.mock('../services/account-membership-email', () => ({ sendMovingLink: jest.fn(async () => ({ ok: true })) }));
+
 const { randomUUID } = require('node:crypto');
 const express = require('express');
 const { etDateString, addETDays } = require('../utils/datetime-et');
@@ -43,6 +45,7 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
     app.use('/b', require('../routes/admin-billing-health'));
     app.use('/d', require('../routes/admin-dispatch'));
     app.use('/n', require('../routes/admin-neighborhood-access'));
+    app.use('/m', require('../routes/admin-customer-moves'));
     app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
     server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}/c`;
@@ -496,6 +499,98 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       require('../models/db').beforeWrite = () => trx('scheduled_services').where({ customer_id: id }).update({ technician_id: other.id });
       expect((await call(`/../d/customers/${id}/${path}`, 'PUT', body)).status).toBe(404);
       expect(await marks(id)).toBe(0);
+    });
+
+    describe('home preferences', () => {
+      const HELD = { property_gate_code: '4821', access_notes: 'Key under the pot', special_instructions: 'Call first', blackout_start: '2027-01-10', blackout_end: '2027-01-12' };
+      const withPreferences = async (tech) => {
+        const id = await client(tech);
+        await trx('property_preferences').insert({ customer_id: id, ...HELD, pet_details: 'Two dogs, side gate 4821', mowing_notes: 'Mows Fridays' });
+        return id;
+      };
+      const row = (id) => trx('property_preferences').where({ customer_id: id }).first();
+      const save = (id, body) => call(`/${id}/property-preferences`, 'PUT', body);
+
+      test('reads and changes them for their own client only, and never a code, a note or an away date', async () => {
+        const id = await withPreferences(mockStaff);
+        const read = (await call(`/${id}/property-preferences`)).body.preferences;
+        expect(read.mowing_notes).toBe('Mows Fridays');
+        expect(JSON.stringify(read)).not.toMatch(/4821|under the pot|Call first|blackout|2027-01/);
+        const saved = await save(id, { mowingNotes: 'Mows Mondays', propertyGateCode: '9999', access_notes: 'x', specialInstructions: '', blackoutStart: null, blackoutEnd: null });
+        expect([saved.status, saved.body.error]).toEqual([200, undefined]);
+        expect(JSON.stringify(saved.body)).not.toMatch(/4821|9999|under the pot|Call first|blackout|2027-01/);
+        const stored = await row(id);
+        expect([stored.mowing_notes, stored.property_gate_code, stored.access_notes, stored.special_instructions]).toEqual(['Mows Mondays', '4821', 'Key under the pot', 'Call first']);
+        expect(stored.blackout_start).not.toBeNull();
+
+        const theirs = await withPreferences(await technician());
+        expect((await call(`/${theirs}/property-preferences`)).status).toBe(404);
+        expect((await save(theirs, { mowingNotes: 'Changed' })).status).toBe(404);
+        expect((await row(theirs)).mowing_notes).toBe('Mows Fridays');
+      });
+
+      test('a text shown with its code blanked out is not saved over the code', async () => {
+        const id = await withPreferences(mockStaff);
+        const { pet_details: shown } = (await call(`/${id}/property-preferences`)).body.preferences;
+        expect(shown).toMatch(/redacted/);
+        expect(await save(id, { petDetails: `${shown}, one cat` })).toMatchObject({ status: 400, body: { rejected: [{ field: 'petDetails' }] } });
+        expect((await row(id)).pet_details).toBe('Two dogs, side gate 4821');
+        expect((await save(id, { petDetails: 'Two dogs' })).status).toBe(200);
+      });
+
+      test('is refused when the visit is given away as it is saved', async () => {
+        const id = await withPreferences(mockStaff);
+        const other = await technician();
+        require('../models/db').beforeWrite = () => trx('scheduled_services').where({ customer_id: id }).update({ technician_id: other.id });
+        expect((await save(id, { mowingNotes: 'Changed' })).status).toBe(404);
+        expect((await row(id)).mowing_notes).toBe('Mows Fridays');
+      });
+
+      test("another home's preferences open only with a visit there", async () => {
+        const id = await withPreferences(mockStaff);
+        const home = async (address_line1, is_primary) => (await trx('customer_properties').insert({ customer_id: id, address_line1, is_primary, city: 'Bradenton', state: 'FL', zip: '34205', address_key: address_line1 }).returning('*'))[0];
+        await home('12 Sample Way', true);
+        const other = await home('16 Elsewhere Rd', false);
+        const path = `/${id}/property-preferences?propertyId=${other.id}`;
+        expect((await call(path)).status).toBe(404);
+        expect((await save(id, { propertyId: other.id, mowingNotes: 'Changed' })).status).toBe(404);
+        await trx('scheduled_services').insert({ customer_id: id, technician_id: mockStaff.id, property_id: other.id, scheduled_date: etDateString(new Date()), service_type: 'Lawn', status: 'confirmed' });
+        expect((await call(path)).body).toMatchObject({ isSecondary: true });
+        expect((await save(id, { propertyId: other.id, mowingNotes: 'Mows Sundays' })).status).toBe(200);
+        expect((await row(id)).mowing_notes).toBe('Mows Fridays');
+      });
+    });
+
+    describe('the moving card', () => {
+      const { sendMovingLink } = require('../services/account-membership-email');
+      const moves = async (id) => (await trx('customer_moves').where({ customer_id: id })).length;
+      beforeEach(() => sendMovingLink.mockClear());
+
+      test('makes and emails the link for their own client only, and reads the status without the office notes', async () => {
+        const [own, theirs] = [await client(mockStaff), await client(await technician())];
+        expect((await call(`/../m/${own}/moving-link`, 'POST', {})).body).toMatchObject({ status: 'open', url: expect.stringContaining('/') });
+        expect((await call(`/../m/${own}/moving-email`, 'POST', {})).body).toMatchObject({ sent: true });
+        await trx('customer_moves').where({ customer_id: own }).update({ pause_note: 'Office only note' });
+        const { moves: [move], estimateEnabled } = (await call(`/../m/${own}/moves`)).body;
+        expect([move.status, estimateEnabled, 'apply' in move, 'new_home' in move, 'estimate_id' in move]).toEqual(['open', false, false, false, false]);
+        expect(JSON.stringify(move)).not.toMatch(/Office only/);
+
+        sendMovingLink.mockClear();
+        for (const [path, method] of [['moves', 'GET'], ['moving-link', 'POST'], ['moving-email', 'POST']]) {
+          expect([path, (await call(`/../m/${theirs}/${path}`, method, method === 'POST' ? {} : undefined)).status]).toEqual([path, 404]);
+        }
+        expect([await moves(theirs), sendMovingLink.mock.calls.length]).toEqual([0, 0]);
+        expect((await call(`/../m/${own}/moves/${move.id}/apply`, 'POST', { version: 'x' })).status).toBe(403);
+        expect((await call(`/../m/${own}/moves/${move.id}/estimate-source`)).status).toBe(403);
+      });
+
+      test('sends nothing when the visit was given away since the page opened', async () => {
+        const id = await client(mockStaff);
+        const other = await technician();
+        require('../models/db').beforeWrite = () => trx('scheduled_services').where({ customer_id: id }).update({ technician_id: other.id });
+        expect((await call(`/../m/${id}/moving-email`, 'POST', {})).status).toBe(404);
+        expect([await moves(id), sendMovingLink.mock.calls.length]).toEqual([0, 0]);
+      });
     });
   });
 });

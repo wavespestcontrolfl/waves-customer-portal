@@ -206,7 +206,7 @@
     },
     {
       "endpoint": "/admin/customers/:id/autopay-state",
-      "reviewed": "Handler + isPaused (autopay-eligibility.js): customers explicit autopay columns (payment method is an internal uuid) and the last 20 autopay_log rows (details is JSON that passes through run-time key redaction); read end to end. Re-read 2026-12-30: ownCustomerOnly replaces requireAdmin, so a technician reads this for a customer on their route and gets fewer fields; scheduled_services is read only by that check, for a visit id. An admin's response is unchanged. The route guard also selects the customer, so an archived one is 404 for a technician; an admin passes it at once. A technician's answer is the state and, while paused, its end date.",
+      "reviewed": "Handler + isPaused (autopay-eligibility.js): customers explicit autopay columns (payment method is an internal uuid) and the last 20 autopay_log rows (details is JSON that passes through run-time key redaction); read end to end. Re-read 2026-12-30: ownCustomerOnly replaces requireAdmin, so a technician reads this for a customer on their route and gets fewer fields; scheduled_services is read only by that check, for a visit id. An admin's response is unchanged. The route guard also selects the customer, so an archived one is 404 for a technician; an admin passes it at once. A technician's answer is the state and, while paused, its end date. Re-read 2026-12-30: homesOnRoute takes the connection it reads on; still selects only.",
       "scope": "customer",
       "scopeParam": "id",
       "params": {
@@ -223,7 +223,7 @@
         "credential_table:scheduled_services"
       ],
       "unresolved": [],
-      "hash": "1aff84d708d945f88782da5915916217"
+      "hash": "fbbe8a406fec7ea78c4240e5f107ae3f"
     },
     {
       "endpoint": "/admin/customers/:id/cards",
@@ -344,7 +344,7 @@
     },
     {
       "endpoint": "/admin/customers/:id/credits",
-      "reviewed": "Handler + CustomerCredit.getBalance / getLedger (customer-credit.js): customers.account_credits and customer_credit_ledger select, limit 100; read end to end. Re-read 2026-12-30: ownCustomerOnly replaces requireAdmin, so a technician reads this for a customer on their route and gets fewer fields; scheduled_services is read only by that check, for a visit id. An admin's response is unchanged. The route guard also selects the customer, so an archived one is 404 for a technician; an admin passes it at once.",
+      "reviewed": "Handler + CustomerCredit.getBalance / getLedger (customer-credit.js): customers.account_credits and customer_credit_ledger select, limit 100; read end to end. Re-read 2026-12-30: ownCustomerOnly replaces requireAdmin, so a technician reads this for a customer on their route and gets fewer fields; scheduled_services is read only by that check, for a visit id. An admin's response is unchanged. The route guard also selects the customer, so an archived one is 404 for a technician; an admin passes it at once. Re-read 2026-12-30: homesOnRoute takes the connection it reads on; still selects only.",
       "scope": "customer",
       "scopeParam": "id",
       "params": {
@@ -360,7 +360,7 @@
         "credential_table:scheduled_services"
       ],
       "unresolved": [],
-      "hash": "b0a400c36218c251c05348d495bb2351"
+      "hash": "f4518d34dc8815a86cca00f5d3f03012"
     },
     {
       "endpoint": "/admin/customers/:id/deposit-credit",
@@ -483,7 +483,7 @@
     },
     {
       "endpoint": "/admin/customers/:id/timeline",
-      "reviewed": "Handler + customer-history.listCustomerTimeline: one select per event source (interaction, sms, voice, legacy call, service, invoice, estimate, payment, scheduled service, review, activity), each read-only, merged and cut to limit (default 50, max 100); the cursor is not offered because a query value is capped at 200 characters. credential_table call_log and customers are explicit-column selects here. Event descriptions are free text and are withheld by the key-name default; event titles (a fixed label, a service name, an interaction subject line or an activity action) are returned. Handler and every followed function read end to end. Keep mode (Codex #6366 round 3): the row lists the response keys it keeps and every other key is dropped, so a new column or an operator-entered text field never reaches the model; the older free-text declarations are retired on this row. Re-read 2026-12-24: an email source and a last-visit-day option were added for get_customer_history; both apply only when the caller names them, and this route names neither, so its response is unchanged. Re-read 2026-12-30: a technician now gets this route for their own customer (ownCustomerOnly) through customers/tech-customer-history.js. The Intelligence Bar calls it as an admin, whose response is unchanged. The new credential_link signals are the names of the scrubbers and link checks that hold card and sign-in texts back from a technician; nothing in the chain mints a link or writes. The route guard also selects the customer, so an archived one is 404 for a technician, and a technician's rows leave out estimates their estimate screen refuses (namedToTechnicians, a where on the same select).",
+      "reviewed": "Handler + customer-history.listCustomerTimeline: one select per event source (interaction, sms, voice, legacy call, service, invoice, estimate, payment, scheduled service, review, activity), each read-only, merged and cut to limit (default 50, max 100); the cursor is not offered because a query value is capped at 200 characters. credential_table call_log and customers are explicit-column selects here. Event descriptions are free text and are withheld by the key-name default; event titles (a fixed label, a service name, an interaction subject line or an activity action) are returned. Handler and every followed function read end to end. Keep mode (Codex #6366 round 3): the row lists the response keys it keeps and every other key is dropped, so a new column or an operator-entered text field never reaches the model; the older free-text declarations are retired on this row. Re-read 2026-12-24: an email source and a last-visit-day option were added for get_customer_history; both apply only when the caller names them, and this route names neither, so its response is unchanged. Re-read 2026-12-30: a technician now gets this route for their own customer (ownCustomerOnly) through customers/tech-customer-history.js. The Intelligence Bar calls it as an admin, whose response is unchanged. The new credential_link signals are the names of the scrubbers and link checks that hold card and sign-in texts back from a technician; nothing in the chain mints a link or writes. The route guard also selects the customer, so an archived one is 404 for a technician, and a technician's rows leave out estimates their estimate screen refuses (namedToTechnicians, a where on the same select). Re-read 2026-12-30: homesOnRoute takes the connection it reads on; still selects only.",
       "scope": "customer",
       "scopeParam": "id",
       "params": {
@@ -578,7 +578,7 @@
         "utils/secret-text-scrubber.js#proseOnly (depth limit)",
         "utils/secret-text-scrubber.js#scrub"
       ],
-      "hash": "2a314c8d264e49b8421dc61b3c82b16e"
+      "hash": "96583655a34d56017d43730d06501d8d"
     },
     {
       "endpoint": "/admin/discounts",
@@ -1895,7 +1895,7 @@
     },
     {
       "endpoint": "/admin/neighborhood-access/customers/:customerId/properties",
-      "reviewed": "Handler + propertyViews: customer_properties, neighborhoods and neighborhood_access reads mapped to label, address, gate label, access type, code, instructions, status. Gate and access codes are kept by owner decision (owner login); a home linked only from the customer's words (neighborhood_source 'caller') lists no entries until confirmed; read end to end. Re-signed 2026-11-07 (gate removal): the route no longer imports or checks the feature gates it once read; handler, propertyViews, signals and unresolved unchanged.",
+      "reviewed": "Handler + propertyViews: customer_properties, neighborhoods and neighborhood_access reads mapped to label, address, gate label, access type, code, instructions, status. Gate and access codes are kept by owner decision (owner login); a home linked only from the customer's words (neighborhood_source 'caller') lists no entries until confirmed; read end to end. Re-signed 2026-11-07 (gate removal): the route no longer imports or checks the feature gates it once read; handler, propertyViews, signals and unresolved unchanged. Re-read 2026-12-30: homesOnRoute takes the connection it reads on; still selects only.",
       "scope": "customer",
       "scopeParam": "customerId",
       "params": {
@@ -1904,9 +1904,18 @@
       "freeText": {
         "instructions": "note"
       },
-      "signals": [],
-      "unresolved": [],
-      "hash": "82846a9dae937d96dfed365bc794eb31"
+      "acceptSignals": [
+        "credential_table:scheduled_services"
+      ],
+      "signals": [
+        "credential_table:scheduled_services"
+      ],
+      "unresolved": [
+        "services/estimate-property-linkage.js#normalizeZip",
+        "services/estimate-property-linkage.js#stripUnitDesignators",
+        "services/service-report/visit-property-scope.js#onLookupFailure"
+      ],
+      "hash": "fd0906a6e0fa4dabdd9c64a51699165b"
     },
     {
       "endpoint": "/admin/payers",

@@ -6083,9 +6083,7 @@ function AccessPrefsReadView({ p, isAdmin, onEdit, sodInfo, awayWatchEnabled, hi
     <div>
       {" "}
       <div className="mb-2 flex items-center justify-between gap-3"><SectionTitle className="!mb-0">Access</SectionTitle>
-      {isAdmin && (
-        <Button onClick={onEdit} aria-label="Edit Access &amp; Preferences">Edit</Button>
-      )}</div>
+      <Button onClick={onEdit} aria-label="Edit Access &amp; Preferences">Edit</Button></div>
       {ACCESS_PREFS_SENSITIVE_ROWS.map(([label, key]) => (
         <AccessPrefRow key={key} label={label} value={code(p[key])} />
       ))}
@@ -6179,10 +6177,11 @@ function AccessPrefsPills({ label, field, options, d, set, fieldErrors }) {
 }
 
 function AccessPrefsSwitchRow({ label, checked, onChange }) {
+  const Toggle = useIsStaffAdmin() ? Switch : FieldSwitch;
   return (
     <div className="flex items-center justify-between py-1">
       <span className="text-14 text-ink-secondary">{label}</span>
-      <Switch aria-label={label} checked={!!checked} onChange={onChange} />
+      <Toggle aria-label={label} checked={!!checked} onChange={onChange} />
     </div>
   );
 }
@@ -6226,6 +6225,7 @@ function AccessPrefsNewSod({ d, set, setDraft, fieldErrors, sodInfo, hasSavedSod
   const clearRecord = () =>
     setDraft((prev) => ({ ...prev, sodLaidOn: "", sodCovers: "", sodArea: "" }));
   const part = d.sodCovers === "part";
+  const Row = useIsStaffAdmin() ? SwitchRow : FieldSwitchRow;
   return (
     <div className="space-y-3">
       <AccessPrefsSubheading>New sod</AccessPrefsSubheading>
@@ -6234,7 +6234,7 @@ function AccessPrefsNewSod({ d, set, setDraft, fieldErrors, sodInfo, hasSavedSod
         <div>
           {/* Sod always covers one of the two, so only turning one on does something. */}
           {[["whole", "Whole lawn"], ["part", "Part of lawn"]].map(([value, label]) => (
-            <SwitchRow key={value} label={label} checked={value === "part" ? part : !part} onChange={() => set("sodCovers")(value)} />
+            <Row key={value} label={label} checked={value === "part" ? part : !part} onChange={() => set("sodCovers")(value)} />
           ))}
         </div>
       </AccessPrefsField>
@@ -6299,6 +6299,8 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
     }));
   return (
     <div className="space-y-3">
+      {/* Codes, access notes and away dates stay with the visit: a technician has none of them here. */}
+      {isAdmin && (<>
       <AccessPrefsSubheading>Access</AccessPrefsSubheading>
       <AccessPrefsTextInput {...f} label="Property/Yard Gate" field="propertyGateCode" maxLength={100} />
       <AccessPrefsTextInput {...f} label="Neighborhood Gate" field="neighborhoodGateCode" maxLength={100} />
@@ -6307,6 +6309,7 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
       <AccessPrefsTextInput {...f} label="Side Gate" field="sideGateAccess" maxLength={200} />
       <AccessPrefsTextInput {...f} multiline label="Parking Notes" field="parkingNotes" />
       <AccessPrefsTextInput {...f} multiline label="Access Notes" field="accessNotes" />
+      </>)}
 
       <AccessPrefsSubheading>Pets</AccessPrefsSubheading>
       {/* The tech job card prefers the structured pet list over count and
@@ -6325,10 +6328,10 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
       <AccessPrefsSelect {...f} label="Preferred Day" field="preferredDay" options={ACCESS_PREFS_PREFERRED_DAY_OPTIONS} />
       <AccessPrefsSelect {...f} label="Preferred Time" field="preferredTime" options={ACCESS_PREFS_PREFERRED_TIME_OPTIONS} />
       <AccessPrefsSelect {...f} label="Contact Preference" field="contactPreference" options={ACCESS_PREFS_CONTACT_OPTIONS} />
-      <div className="grid grid-cols-2 gap-2">
+      {isAdmin && (<div className="grid grid-cols-2 gap-2">
         <AccessPrefsTextInput {...f} label="Blackout Start" field="blackoutStart" type="date" />
         <AccessPrefsTextInput {...f} label="Blackout End" field="blackoutEnd" type="date" />
-      </div>
+      </div>)}
       {awayWatchEnabled && (
         <>
           <div className="grid grid-cols-2 gap-2">
@@ -6358,7 +6361,7 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
       <AccessPrefsSelect {...f} label="Mowing Time" field="mowingTimeOfDay" options={ACCESS_PREFS_MOWING_TIME_OPTIONS} />
       <AccessPrefsTextInput {...f} multiline label="Mowing Notes" field="mowingNotes" />
 
-      {isAdmin && !hideNewSod && (
+      {!hideNewSod && (
         <AccessPrefsNewSod {...f} setDraft={setDraft} sodInfo={sodInfo} hasSavedSod={hasSavedSod} sodUnchanged={sodUnchanged} />
       )}
 
@@ -6385,7 +6388,7 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
           onChange={(e) => setSensitivityDetails(e.target.value)}
         />
       </AccessPrefsField>
-      <AccessPrefsTextInput {...f} multiline label="Special Instructions" field="specialInstructions" />
+      {isAdmin && <AccessPrefsTextInput {...f} multiline label="Special Instructions" field="specialInstructions" />}
     </div>
   );
 }
@@ -6741,13 +6744,13 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
   const [fieldErrors, setFieldErrors] = useState({});
-  // Multi-home selector (admin only, shown only when customer has >1 active home).
+  // Multi-home selector, shown only when customer has >1 active home (a technician's list holds the homes on their route).
   const activeHomes = useMemo(() => {
-    if (!isAdmin || !Array.isArray(properties)) return [];
+    if (!Array.isArray(properties)) return [];
     const rows = properties.filter((p) => p && p.active !== false);
     rows.sort((a, b) => Number(Boolean(b.is_primary)) - Number(Boolean(a.is_primary)));
     return rows;
-  }, [isAdmin, properties]);
+  }, [properties]);
   const [selectedPropertyId, setSelectedPropertyId] = useState(null);
   const [scopedPrefs, setScopedPrefs] = useState(null);
   const [scopedInherited, setScopedInherited] = useState(false);
@@ -6964,7 +6967,7 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
     setErr(`${failedCount} field${failedCount > 1 ? "s" : ""} could not be saved. Fix and try again. Everything else was saved.`);
   };
 
-  const homeSelectorBar = isAdmin && activeHomes.length > 1 ? (
+  const homeSelectorBar = activeHomes.length > 1 ? (
     <div className="mb-3" data-testid="admin-multihome-prefs-selector">
       <div className="flex flex-wrap gap-2 mb-2">
         {activeHomes.map((h) => {
@@ -7117,8 +7120,8 @@ function CustomerProfileProperty({
           <HomeNoteSection request={adminFetch} path={`/admin/customers/${customerId}/home-note`} />
         </div>{" "}
       </div>{" "}
-      {/* GET /admin/customers/:id/moves is requireAdmin: the card renders nothing until that read succeeds. */}
-      {isAdmin && <CustomerMovingCardV2 customerId={customerId} onChanged={reloadCustomer} />}
+      {/* A technician sends the link; the new home's estimate and Apply move stay with the office. */}
+      <CustomerMovingCardV2 customerId={customerId} onChanged={reloadCustomer} />
       <details className="c360-service-records c360-fold">
         <summary>Maps and tools<ChevronDown size={16} aria-hidden="true" /></summary>
         <PropertyTools customerId={customerId} isAdmin={isAdmin} />
