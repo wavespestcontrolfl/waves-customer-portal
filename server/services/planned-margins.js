@@ -34,6 +34,7 @@ const ARENA = [['Arena 50 WDG', 0.22, 'oz']];
 const ARENA_MONTHS = [4, 6, 8, 10]; // Celsius in every other month
 const spotSpray = (month) => (ARENA_MONTHS.includes(month) ? ARENA : CELSIUS);
 const SNAPSHOT = 'Snapshot 2.5TG';
+const NEST_SPRAY = [['LESCO Crosscheck Plus', 2, 'fl_oz'], ['LESCO 90/10 Nonionic Surfactant', 0.125, 'fl_oz']];
 const BORA_CARE = 'Bora-Care';
 const FOAM = 'Termidor Foam';
 const CARTRIDGE = 'Trelona Compressed Termite Bait Cartridges';
@@ -70,14 +71,14 @@ const SERVICES = [
     products: ({ catalog, line }) => named(catalog, [[BORA_CARE, line.gallons, 'gal']]), minutesOn: (line) => [line.estimatedOnSiteMinutes] },
   { key: 'exclusion', name: 'Exclusion, 1 hole, before materials', booked: 'Rodent Exclusion Service', services: { exclusion: { pricingVersion: 'v2', standardWireMeshPoints: 1, waiveInspection: true } },
     everyLine: true, products: () => [], minutesOn: () => [20] },
+  // Owner 2026-12-30: about 2 gallons of Crosscheck mix a nest, 4 at most. The protocol's strength: 1 fl oz a gallon, with surfactant.
+  { key: 'bee_wasp', name: 'Bee and wasp nest', booked: 'Bee / Wasp Nest Removal Service', services: { stinging: {} }, products: ({ catalog }) => named(catalog, NEST_SPRAY) },
   { key: 'wdo', name: 'WDO inspection', booked: 'WDO Inspection Service', services: { wdo: {} }, products: () => [] },
 ];
 
 /** Services with a fact only the owner has. Each says which one, never a guess. */
 const WAITING = [
-  ['bee_wasp', 'Bee and wasp', 'No product list'],
   ['trenching', 'Trenching', 'No jobs yet'],
-  ['palm_injection', 'Palm injection', 'No typical number of palms'],
 ].map(([key, name, waiting]) => ({ key, name, waiting }));
 
 const sum = (list, valueOf) => list.reduce((total, item) => total + valueOf(item), 0);
@@ -210,7 +211,7 @@ async function plannedService(service, context) {
 }
 
 async function readPlanned(db, now) {
-  const products = [SNAPSHOT, CARTRIDGE, FOAM, BORA_CARE, ...[...CELSIUS, ...ARENA].map(([name]) => name)];
+  const products = [SNAPSHOT, CARTRIDGE, FOAM, BORA_CARE, ...[...CELSIUS, ...ARENA, ...NEST_SPRAY].map(([name]) => name)];
   const rows = await db('products_catalog').where({ active: true }).whereIn('name', products).select('id', 'name', 'cost_per_unit', 'cost_unit', 'best_price', 'unit_size_oz', 'container_size', 'inventory_unit');
   const context = {
     db,

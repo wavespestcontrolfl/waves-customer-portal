@@ -182,6 +182,16 @@ postgres('planned margins (live Postgres)', () => {
     expect(seal.should).toMatchObject({ price: 195, minutes: 20, products: 0 }); // the job minimum, no inspection fee
   });
 
+  it('plans a wasp nest at 2 gallons of mix', async () => {
+    for (const [name, best_price] of [['LESCO Crosscheck Plus', 128], ['LESCO 90/10 Nonionic Surfactant', 256]]) {
+      await trx('products_catalog').where({ name }).update({ name: `Old ${name}` });
+      await trx('products_catalog').insert({ name, best_price, unit_size_oz: 128, active: true });
+    }
+    const nest = await plan('bee_wasp');
+    expect(nest.should).toMatchObject({ minutes: 30, products: 2.25 }); // 2 fl oz at $1 and 0.125 at $2
+    expect(nest.should.price).toBeGreaterThan(100);
+  });
+
   it('gives no figure where a price or a list is missing', async () => {
     await pestList();
     await trx('products_catalog').where({ name: MICROS }).update({ best_price: null });
@@ -189,7 +199,7 @@ postgres('planned margins (live Postgres)', () => {
     expect((await plan('pest_quarterly')).should).toBeUndefined();
     await trx('service_product_usage').where({ service_type: 'Quarterly Pest Control' }).del();
     expect((await plan('pest_quarterly')).waiting).toBe('No product list');
-    expect((await plan('bee_wasp')).waiting).toBe('No product list');
+    expect((await plan('trenching')).waiting).toBe('No jobs yet');
   });
 
   it('counts a visit booked under an older name of the same service', async () => {
