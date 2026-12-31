@@ -8,6 +8,7 @@
  */
 const db = require('../../models/db');
 const documents = require('../staff-documents');
+const ClaudeDone = require('../claude-done');
 const { hash, checkRelease, renderSource, parseListLine } = require('../staff-document-source');
 const { gateEnvValue } = require('../../config/feature-gates');
 const logger = require('../logger');
@@ -113,6 +114,8 @@ async function draft(input, actionContext) {
   const { row, ...none } = await findDocument(input.document);
   if (!row) return input.confirmed === true ? CHANGED : none;
   if (input.version && input.version !== row.version_number) return CHANGED;
+  // Saved with no tap (claude-done.js), it goes only to the very version that was looked at: a title can move to another document.
+  if (ClaudeDone.version() && ClaudeDone.version() !== row.version_id) return CHANGED;
   const made = applyEdits(row.body, input.edits);
   if (made.error) return input.confirmed === true ? CHANGED : made;
   const version = { document: row.id, version: row.version_id, body: hash(made.body) };
@@ -121,7 +124,7 @@ async function draft(input, actionContext) {
   if (input.confirmed !== true) return { preview: true, ...card, _version: version, note: 'PREVIEW ONLY: no draft was saved.' };
   if (hash(version) !== hash(input._verified_staff_document_version || null)) return CHANGED;
   const saved = await documents.saveDraft({ id: row.id, base_version_id: row.version_id, source: { title: row.title, body: made.body, metadata: row.staff_metadata } },
-    { ...OWNER, id: actionContext.technicianId });
+    { ...OWNER, id: actionContext.technicianId }, (trx, version) => ClaudeDone.keep(trx, actionContext.operationId, { version_id: version.id }));
   return { success: true, document: row.title, version_id: saved.version.id, note: 'The draft is saved. It is not issued: the owner reads it and issues it on the Staff documents page.' };
 }
 

@@ -133,18 +133,16 @@ async function notUnlinked(conn, primaryRow, rows) {
   return apart.includes(primaryRow.id) ? [] : rows.filter((row) => !apart.includes(row.id));
 }
 
-// The rows of `open` that are one visit with `primaryRow` (linked-visit.js). With linking switched off, its driveway bucket.
-async function sameVisit(conn, primaryRow, open, near) {
-  const LinkedDayJobs = require('./linked-day-jobs');
-  if (!LinkedDayJobs.linkedJobsLive()) return near();
-  const [day] = await LinkedDayJobs.loadDays(conn, [dateOnlyStr(primaryRow.scheduled_date)], primaryRow.customer_id);
+// The rows of `open` that are one visit with `primaryRow` (linked-visit.js).
+async function sameVisit(conn, primaryRow, open) {
+  const [day] = await require('./linked-day-jobs').loadDays(conn, [dateOnlyStr(primaryRow.scheduled_date)], primaryRow.customer_id);
   const visit = require('./linked-visit').visitWith(day, primaryRow.id);
   return open.filter((row) => visit?.has(String(row.id)));
 }
 
 // The open jobs that go with `primaryRow`: its visit, for a technician's own tap and for any arrival. `linkedOnly` is every
 // other signal: its En route marks only the jobs that share its invoice. When the links cannot be read, a tapped arrival
-// keeps to the jobs booked close by that nobody unlinked, and everything else marks nobody.
+// keeps to the jobs booked close by that nobody unlinked, and everything else marks nobody. Linking switched off: those jobs.
 async function openSiblings(conn, primaryRow, statuses, { linkedOnly = false, needsProof = false } = {}) {
   const rows = await loadSameHomeRows(conn, primaryRow, { excludeHeld: true });
   const enRoute = statuses === EN_ROUTE_OPEN_STATUSES;
@@ -152,7 +150,11 @@ async function openSiblings(conn, primaryRow, statuses, { linkedOnly = false, ne
   if (!open.length) return [];
   const near = () => notUnlinked(conn, primaryRow, bucketSiblingsOf(primaryRow, rows, statuses));
   try {
-    const together = linkedOnly && enRoute ? [] : await sameVisit(conn, primaryRow, open, near);
+    if (!require('./linked-day-jobs').linkedJobsLive()) {
+      if (!enRoute) return await near();
+      return linkedOnly ? [] : await quietEnRoute(conn, primaryRow, await near(), needsProof);
+    }
+    const together = linkedOnly && enRoute ? [] : await sameVisit(conn, primaryRow, open);
     if (!enRoute) return together;
     const linkedIds = await require('./linked-day-arrival').linkedIdsToWatch(conn, primaryRow.technician_id, primaryRow.id);
     const asked = open.filter((row) => linkedIds.includes(row.id) || together.includes(row));

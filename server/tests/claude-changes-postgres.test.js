@@ -848,6 +848,7 @@ suite('a change Claude asks for', () => {
 
       test.each([
         ['another status', () => db('leads').where({ id: lead }).update({ status: 'won' }), 'won'],
+        ['another quote on the lead', () => db('leads').where({ id: lead }).update({ estimate_id: null }), 'estimate_viewed'],
         ['the same status, set again by a person', () => db('lead_activities').insert({ lead_id: lead, activity_type: 'status_change', description: 'Status: contacted → estimate_viewed', performed_by: 'Office' }), 'estimate_viewed'],
       ])('Undo refuses after %s', async (_what, later, stays) => {
         await opened();
@@ -856,6 +857,42 @@ suite('a change Claude asks for', () => {
         expect(await undo(row.done.id)).toMatchObject({ status: 409, body: { error: 'It changed since, so it was not undone.' } });
         expect(await stage()).toBe(stays);
         expect((await done())[0].done.undone).toBe(false);
+      });
+
+      test('no change without its Undo: when that cannot be saved, nothing changes', async () => {
+        const ClaudeDone = require('../services/claude-done');
+        const spy = jest.spyOn(ClaudeDone, 'keep').mockRejectedValue(new Error('not saved'));
+        const said = await opened();
+        spy.mockRestore();
+        expect(said.data?.changed).not.toBe(true);
+        expect(await stage()).toBe('contacted');
+      });
+
+      test('undone while another chat was about to do the same: it stays undone', async () => {
+        const ClaudeDone = require('../services/claude-done');
+        const real = ClaudeDone.reserve;
+        await quoteIs({ sent_at: hourAgo, viewed_at: hourAgo });
+        // The other chat makes the change, and he undoes it, after this one took its place.
+        const spy = jest.spyOn(ClaudeDone, 'reserve').mockImplementationOnce(async (...args) => {
+          const place = await real(...args);
+          await move('estimate_viewed');
+          await undo((await done())[0].done.id);
+          return place;
+        });
+        const said = await move('estimate_viewed');
+        spy.mockRestore();
+        expect(said.data?.changed).not.toBe(true);
+        expect(await stage()).toBe('contacted');
+        expect((await move('estimate_viewed')).data).toMatchObject({ waiting_for_owner: true });
+      });
+
+      test('while he wants one of these different, the others ask', async () => {
+        await quoteIs({ sent_at: hourAgo, viewed_at: hourAgo });
+        await move('lost');
+        const [item] = await waiting();
+        await send('POST', `${IB}/waiting/different`, staff(), { pending_action_id: item.id, words: 'Not yet' });
+        expect((await move('estimate_viewed')).data).toMatchObject({ waiting_for_owner: true });
+        expect(await stage()).toBe('contacted');
       });
 
       test('ten an hour, counted one at a time, then it asks', async () => {
@@ -884,8 +921,35 @@ suite('a change Claude asks for', () => {
           expect(await stage()).toBe('duplicate');
           const [row] = await done();
           expect(row.fact).toBe('New → Duplicate. Undo does not change the ad reports.');
+          expect((await db('leads').where({ id: lead }).first('extracted_data')).extracted_data.duplicate_of_lead_id).toBe(first);
           expect((await undo(row.done.id)).status).toBe(200);
           expect(await stage()).toBe('new');
+          // The words other jobs look for to leave a reopened lead alone.
+          expect((await db('lead_activities').where({ lead_id: lead }).orderBy('id', 'desc').first()).description).toBe('Status: duplicate → new');
+          expect((await db('leads').where({ id: lead }).first('extracted_data')).extracted_data).not.toHaveProperty('duplicate_of_lead_id');
+          // The nightly sweep does not close it again.
+          const Sweep = require('../services/lead-repeat-sweep');
+          const both = await db('leads').whereIn('id', [lead, first]);
+          expect(await Sweep.fileRepeat(db, { lead: both.find(({ id }) => id === lead), root: both.find(({ id }) => id === first) })).toEqual({ filed: false, reason: 'reopened_by_staff' });
+        });
+
+        test('Undo refuses once it is tied to another lead', async () => {
+          await move('duplicate');
+          const [row] = await done();
+          await db('leads').where({ id: lead }).update({ extracted_data: JSON.stringify({ duplicate_of_lead_id: crypto.randomUUID() }) });
+          expect((await undo(row.done.id)).status).toBe(409);
+          expect(await stage()).toBe('duplicate');
+        });
+
+        test('asks when the earlier lead closes just after the look', async () => {
+          const Sweep = require('../services/lead-repeat-sweep');
+          const real = Sweep.fileRepeat;
+          const spy = jest.spyOn(Sweep, 'fileRepeat').mockImplementation(async (...args) => { await firstIs({ status: 'lost' }); return real(...args); });
+          const { data } = await move('duplicate');
+          spy.mockRestore();
+          expect(data).toMatchObject({ waiting_for_owner: true });
+          expect(await stage()).toBe('new');
+          expect(await done()).toEqual([]);
         });
 
         test.each([
@@ -896,6 +960,8 @@ suite('a change Claude asks for', () => {
           ['a later lead', () => firstIs({ first_contact_at: new Date() })],
           ['only a customer with that phone', async () => { await firstIs({ deleted_at: new Date() }); await db('customers').where({ id: customer }).update({ phone: '+12025550123' }); }],
           ['a lead with its own quote', () => db('leads').where({ id: lead }).update({ estimate_id: quote })],
+          ['a lead that came in just now', () => db('leads').where({ id: lead }).update({ first_contact_at: new Date() })],
+          ['a lead somebody answered', () => db('leads').where({ id: lead }).update({ response_time_minutes: 5 })],
           ['a duplicate a person opened again', () => db('lead_activities').insert({ lead_id: lead, activity_type: 'status_change', description: 'Status: duplicate → new', performed_by: 'Office' })],
         ])('%s asks', async (_what, but) => {
           await but();
@@ -1453,8 +1519,23 @@ suite('a change Claude asks for', () => {
         ['a pay word', 'Hands free only.', 'Hands free only. Your bonus depends on it.'],
         ['a heading about money', 'Ask the office first.', 'Ask Sam first.'],
         ['a shared pay value', 'See {{policy.pay_schedule}} there.', 'See the office.'],
-      ])('%s asks', async (_what, from, to) => {
+        ['a word in a sentence about pay', 'weekly', 'monthly', 'Employees are paid weekly.'],
+        ['a part under a heading about pay', 'Weekly.', 'Monthly.', '## Pay {#pay}\n\n### When {#when}\n\nWeekly.'],
+        ['a heading that says pay', '## Weekly', '## Monthly', '## Weekly pay {#when}\n\nAsk Sam.'],
+        ['a number put in a heading', '## Phones', '## Phones after 9'],
+        ['a deposit', 'Hands free only.', 'Hands free only. Direct deposit moves to Monday.'],
+        ['more for Sundays', 'Hands free only.', 'Hands free only. You get time and a half on Sundays.'],
+        ['a line after one about pay', 'Every week.', 'Every month.', 'When is payday?\n\nEvery week.'],
+      ])('%s asks', async (_what, from, to, more = '') => {
+        await db('document_template_versions').where({ template_id: paper }).update({ body: `${plainBody}\n\n## More {#more}\n\n${more}` });
         expect((await edit(from, to)).data).toMatchObject({ waiting_for_owner: true });
+        expect(await versions()).toHaveLength(1);
+      });
+
+      test('each edit is read where it lands, after the ones before it', async () => {
+        await db('document_template_versions').where({ template_id: paper }).update({ body: `${plainBody}\n\n## Office {#office}\n\nCall weekly.\n\n## Team {#team}\n\nPaid weekly.` });
+        expect((await suggest([{ old_text: 'Call weekly.', new_text: 'Call.' }, { old_text: 'weekly.', new_text: 'monthly.' }])).data).toMatchObject({ waiting_for_owner: true });
+        expect((await suggest([{ old_text: 'Hands free only.', new_text: 'Hands free only. There is a monthly stipend.' }])).data).toMatchObject({ waiting_for_owner: true });
         expect(await versions()).toHaveLength(1);
       });
 
@@ -1463,6 +1544,31 @@ suite('a change Claude asks for', () => {
         expect(JSON.stringify(said)).toContain('preview_changed');
         expect(await waiting()).toEqual([]);
         expect(await versions()).toHaveLength(1);
+      });
+
+      test('a title that moves to another document just after the look saves nothing there', async () => {
+        const bar = require('../routes/admin-intelligence-bar');
+        const propose = bar.proposeForClaude;
+        const second = crypto.randomUUID();
+        await db('document_templates').insert({ id: second, template_key: `staff.${second}`, name: title, category: 'staff', document_type: 'policy', audience: 'staff', staff_kind: 'policy', staff_access: 'admin', status: 'active' });
+        const spy = jest.spyOn(bar, 'proposeForClaude').mockImplementationOnce(async (...args) => {
+          const [first] = await db('document_template_versions').where({ template_id: paper });
+          await db('document_template_versions').where({ template_id: paper }).update({ title: `${title} old` });
+          await db('document_template_versions').insert({ template_id: second, version_number: 1, title, body: plainBody, staff_metadata: JSON.stringify(first.staff_metadata), published_at: new Date(), effective_at: new Date() });
+          return propose(...args);
+        });
+        try {
+          const { data } = await edit('Hands free only.', 'Hands free only. Park to type.');
+          expect(data).toMatchObject({ waiting_for_owner: true });
+          expect(await db('document_template_versions').where({ template_id: second })).toHaveLength(1);
+        } finally {
+          spy.mockRestore();
+          await db.transaction(async (trx) => {
+            await trx.raw("SET LOCAL session_replication_role = 'replica'");
+            await trx('document_template_versions').where({ template_id: second }).del();
+          });
+          await db('document_templates').where({ id: second }).del();
+        }
       });
 
       test('a draft saved just after the look is not replaced: it asks', async () => {

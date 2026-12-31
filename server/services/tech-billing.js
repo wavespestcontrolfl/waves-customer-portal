@@ -118,11 +118,13 @@ const staffName = async (req) => req.technician?.name
 //   paymentId: the payment or refund it is about, when there is one: a retry stays quiet, a second one always rings.
 //              Without one, the same action on the same invoice rings again only once its bell is closed.
 // About an invoice, or (a refund: the payment may have none) about `customerId`.
-async function alertTechBilling(req, { invoice, customerId = invoice?.customer_id, what, did, paymentId, office = false }) {
+// `eventId`: a payment or an estimate, so each one rings. Without it, one open alert stands for the customer or invoice.
+async function alertTechBilling(req, { invoice, customerId = invoice?.customer_id, what, did, paymentId, estimateId, office = false }) {
+  const eventId = paymentId || estimateId;
   if (!office && !isTechnicianRequest(req)) return;
   const about = invoice
     ? { on: ` on invoice ${invoice.invoice_number || 'with no number'}`, link: `/admin/invoices?invoice=${invoice.id}`, subject: { type: 'invoice', id: String(invoice.id) } }
-    : { on: '', link: `/admin/customers?customerId=${customerId}&tab=billing`, subject: { type: 'customer', id: String(customerId) } };
+    : { on: '', link: estimateId ? `/admin/estimates?estimateId=${estimateId}` : `/admin/customers?customerId=${customerId}&tab=billing`, subject: { type: 'customer', id: String(customerId) } };
   try {
     const { fitAction, lookupCustomerName } = require('./admin-alert-names');
     const customerName = await lookupCustomerName(db, customerId);
@@ -135,7 +137,7 @@ async function alertTechBilling(req, { invoice, customerId = invoice?.customer_i
       subject: about.subject,
       doneWhen: 'admin_reviewed',
       who: 'person',
-    }, { bell: true, dedupeKey: `tech-billing:${about.subject.id}:${paymentId || what}`, dedupeOpenOnly: !paymentId, metadata: { technicianId: req.technicianId, customerId } });
+    }, { bell: true, dedupeKey: `tech-billing:${about.subject.id}:${eventId || what}`, dedupeOpenOnly: !eventId, metadata: { technicianId: req.technicianId, customerId } });
   } catch (err) {
     logger.error(`[tech-billing] admin bell failed for ${about.subject.type} ${about.subject.id} (staff ${req.technicianId}): ${err.message}`);
   }
