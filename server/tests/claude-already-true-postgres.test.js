@@ -90,6 +90,22 @@ suite('already true', () => {
     await seq().update({ paused_until: null });
   });
 
+  test.each(['pause_invoice_reminders', 'stop_invoice_reminders'])('%s is done with once its bill is paid, with or without reminders, but not while the payment is on its way', async (tool) => {
+    const seq = () => db('invoice_followup_sequences').where({ invoice_id: bill });
+    const billIs = (status) => db('invoices').where({ id: bill }).update({ status });
+    await seq().update({ status: 'active', paused_reason: null });
+    expect(await proof(tool, { invoice_id: bill })).toBeNull();
+    await billIs('processing');
+    expect(await proof(tool, { invoice_id: bill })).toBeNull();
+    await billIs('paid');
+    expect(await proof(tool, { invoice_id: bill })).toMatch(/ is paid, so it gets no more reminders/);
+    expect(await proof('resume_invoice_reminders', { invoice_id: bill })).toBeNull();
+    await seq().del();
+    expect(await proof(tool, { invoice_id: bill })).toMatch(/ is paid/);
+    await db('invoice_followup_sequences').insert({ invoice_id: bill, customer_id: customer, status: 'paused', paused_reason: 'Owner said hold these', step_index: 0 });
+    await billIs('sent');
+  });
+
   test('only a stop somebody made by hand is a stop for good', async () => {
     const seq = () => db('invoice_followup_sequences').where({ invoice_id: bill });
     await seq().update({ status: 'stopped', stopped_reason: 'annual_prepay_covered' });
