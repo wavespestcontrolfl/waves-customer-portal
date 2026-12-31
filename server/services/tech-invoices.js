@@ -194,7 +194,7 @@ async function techInvoiceSend(req, res, next) {
 const receiptStanding = (tech, id) => db('invoices as i').join('customers as c', 'c.id', 'i.customer_id').where('i.id', id)
   .whereExists(technicianCurrentVisitFilter(tech, db('scheduled_services').whereRaw('scheduled_services.customer_id = i.customer_id').select(db.raw('1'))))
   .select('i.customer_id', 'i.scheduled_service_id', 'i.service_record_id', 'i.visit_completion_packet_id', 'i.payer_id', 'i.payer_statement_id', 'i.scheduled_send_error', 'c.payer_id as customer_payer',
-    'i.status', 'i.total', 'i.credit_applied', 'i.paid_at', 'c.email', 'c.phone',
+    'i.status', 'i.total', 'i.credit_applied', 'i.amount_paid', 'i.paid_at', 'c.email', 'c.phone',
     db.raw("(SELECT md5(string_agg(concat_ws(':', p.id, p.status, p.amount, p.refund_amount), ',' ORDER BY p.id)) FROM payments p WHERE p.customer_id = i.customer_id) AS paid"),
     db.raw('(SELECT md5(n::text) FROM notification_prefs n WHERE n.customer_id = i.customer_id) AS sent_to'),
     db.raw("(SELECT md5(string_agg(s.id::text || COALESCE(s.payer_id::text, '-') || s.self_pay_override::text, ',' ORDER BY s.id)) FROM scheduled_services s WHERE s.customer_id = i.customer_id) AS visit_payers"),

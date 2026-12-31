@@ -1917,8 +1917,11 @@ function InvoiceList({
     let cancelled = false;
     adminFetch(`/admin/invoices/${encodeURIComponent(invoiceId)}?full=1`)
       .then((row) => {
-        if (cancelled || !row?.id) return;
         if (elsewhere(row)) throw new Error("it is another customer's");
+        return row;
+      })
+      .then((row) => {
+        if (cancelled || !row?.id) return;
         // getById nests customer fields — flatten to the list-row shape
         // so the deep-linked row renders name/contact like every other
         // row (Codex PR r11 P2).
