@@ -156,11 +156,23 @@ async function cancelMoments(ids) {
   return new Map(rows.map((row) => [row.job_id, row.moment]));
 }
 
+async function reclaim(ids, tokens) {
+  const token = require('./job-status').nextClaimTs();
+  await db('appointment_reminders').whereIn('scheduled_service_id', ids).where({ cancellation_notice_at: tokens.get(ids[0]) }).update({ cancellation_notice_at: token });
+  for (const id of ids) tokens.set(id, token);
+}
+
 // One text per group, read again in case contacts changed meanwhile. The first problem is the one the window shows.
 async function tellCustomer(groups, tokens, sendNotification) {
   const reminders = require('./appointment-reminders');
   const outcomes = [];
-  const now = (await Promise.all(groups.map((ids) => textGroups(ids.map((id) => ({ id })))))).flat();
+  const now = [];
+  for (const group of groups) {
+    const [first, ...apart] = await textGroups(group.map((id) => ({ id })));
+    now.push(first, ...apart);
+    // Its own claim, or the first text would count as this one too.
+    for (const ids of apart) await reclaim(ids, tokens);
+  }
   for (const ids of now) {
     const outcome = {};
     if (ids.length > 1) await reminders.handleSeriesCancellation(ids, ids[0], { sendNotification, claimToken: tokens.get(ids[0]), outcome });

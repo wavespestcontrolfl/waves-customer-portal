@@ -369,6 +369,12 @@ postgres('cancelling linked jobs together', () => {
     const { stamp } = await offer();
     let reads = 0;
     const own = jest.spyOn(reminders, 'cancellationRecipientKey').mockImplementation(async (id) => { reads += 1; return reads > 2 && id === pest.id ? 'tenant' : 'owner'; });
+    // As the real sender records an accepted text: a shared claim would count the first one as both.
+    mockDelivery = async () => {
+      const providerMessageId = `SM${randomUUID()}`;
+      await trx('messaging_audit_log').insert({ appointment_id: /lawn care/i.test(mockTexts.at(-1).body) ? lawn.id : pest.id, to_hash: 'x', to_last4: '0000', audience: 'customer', purpose: 'appointment_cancellation', channel: 'sms', body_hash: 'x', provider_message_id: providerMessageId, sent_at: new Date() });
+      return { sent: true, providerMessageId };
+    };
     await sendBoth(lawn, stamp);
     own.mockRestore();
     expect(mockTexts).toHaveLength(2);
