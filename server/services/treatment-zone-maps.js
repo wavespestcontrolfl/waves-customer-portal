@@ -165,8 +165,7 @@ async function saveTreatmentZoneMap({
   expectedPropertyId,
   // The report flow's trace is judged with the report: also refused once the
   // visit is completed.
-  openVisitOnly = false,
-  mayTrace,
+  openVisitOnly = false, mayTrace,
   knex = db,
 }) {
   if (!scheduledServiceId) throw operationalError('scheduledServiceId is required');
