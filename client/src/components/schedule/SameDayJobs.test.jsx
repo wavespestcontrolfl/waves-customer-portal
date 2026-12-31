@@ -52,6 +52,14 @@ it('a prepaid pair has Unlink on each job and says how it bills; it tells the bi
   expect(onLinkedJobs.mock.calls.flat()).toEqual([0]);
 });
 
+it('when only some of the linked jobs share the invoice, the others say they are billed separately', async () => {
+  const jobs = [job({ sharesInvoice: true }), job({ ...b, sharesInvoice: true }), job({ ...c, linked: true, sharesInvoice: false })];
+  serve(reply({ box: { ...two, jobs, visit: { count: 3, bills: null } } }));
+  render(<SameDayJobs visitId="a" />);
+  expect(await screen.findByText('Quarterly Pest Control · $109.80 · Billed separately')).toBeInTheDocument();
+  expect(screen.getAllByText(/Billed separately/)).toHaveLength(1);
+});
+
 it('one job that day shows no box; a refused change says so and shows the list as it is now', async () => {
   serve(reply({ box: null }));
   const { container, unmount } = render(<SameDayJobs visitId="a" />);

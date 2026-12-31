@@ -81,6 +81,10 @@ describe('same-driveway-siblings (PR 1A)', () => {
   });
 
   describe('syncSameDrivewaySiblings — canonical writer delegation & zero-SMS guard', () => {
+    const linking = process.env.GATE_LINKED_JOBS_ONE_INVOICE;
+    beforeEach(() => { delete process.env.GATE_LINKED_JOBS_ONE_INVOICE; });
+    afterAll(() => { if (linking !== undefined) process.env.GATE_LINKED_JOBS_ONE_INVOICE = linking; });
+
     it('delegates En Route and On Site to canonical track-transitions with SMS suppressed, _visitSibling, and state fences', async () => {
       const primary = { ...base, status: 'on_site', track_state: 'on_property' };
       const sib = {
@@ -128,7 +132,16 @@ describe('same-driveway-siblings (PR 1A)', () => {
       });
     });
 
+    it('with linking switched off, an En route marks the jobs booked close by whether or not its text needs proof', async () => {
+      const markEnRoute = jest.fn(async () => ({ ok: true }));
+      const res = await syncSameDrivewaySiblings(base, 'en_route', {
+        needsProof: true, db: dbReturning([base, { ...base, id: 'near', status: 'confirmed' }]), transition: { markEnRoute },
+      });
+      expect(res.siblingIds).toEqual(['near']);
+    });
+
     it('with the links unreadable, an En route marks nobody and an arrival the jobs booked close by', async () => {
+      process.env.GATE_LINKED_JOBS_ONE_INVOICE = 'true';
       const advance = jest.fn(async () => ({ ok: true }));
       const spy = jest.spyOn(require('../services/linked-day-arrival'), 'linkedIdsToWatch').mockRejectedValue(new Error('down'));
       const sync = (kind) => syncSameDrivewaySiblings(base, kind, {
@@ -139,12 +152,14 @@ describe('same-driveway-siblings (PR 1A)', () => {
     });
 
     it('with the on-site contacts unreadable, leaves a linked job to its own En route', async () => {
+      process.env.GATE_LINKED_JOBS_ONE_INVOICE = 'true';
       const markEnRoute = jest.fn(async () => ({ ok: true }));
       const links = jest.spyOn(require('../services/linked-day-arrival'), 'linkedIdsToWatch').mockResolvedValue([base.id, 'near']);
       const contacts = jest.spyOn(require('../services/call-visit-recipient'), 'visitsWithOwnOnSite').mockRejectedValue(new Error('down'));
       const res = await syncSameDrivewaySiblings(base, 'en_route', {
-        db: dbReturning([base, { ...base, id: 'near', status: 'confirmed' }]), transition: { markEnRoute },
+        linkedOnly: true, db: dbReturning([base, { ...base, id: 'near', status: 'confirmed' }]), transition: { markEnRoute },
       });
+      expect(contacts).toHaveBeenCalledTimes(1);
       expect([res.siblingIds, markEnRoute.mock.calls]).toEqual([[], []]);
       links.mockRestore(); contacts.mockRestore();
     });
