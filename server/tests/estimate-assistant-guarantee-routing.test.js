@@ -67,7 +67,7 @@ describe('Ask Waves routes guarantee questions before the live models', () => {
   const WITH_BOND = [{ service: 'termite_bond', name: 'Termite Bond (5-Year Term)', annual: 216 }];
   const WITHOUT_BOND = [{ service: 'termite_bait', name: 'Termite Bait Stations', monthly: 35 }];
 
-  test.each(['Will you repair termite damage?', 'Do you fix wood they ate?', 'If there is damage, who repairs it?', 'Will you pay for the damage?', 'Are repairs included?', 'Do you cover termite damage?', 'How much will you pay for termite damage?', 'How much will you pay for repairs?', 'How much of the repair cost is covered?', 'How much will the bond pay for repairs?', 'Will you fix my house if termites eat it?', 'Will you replace wood eaten by termites?', 'How much is the repair deductible on the bond?', 'What is the repair cost limit on this bond?'])('repair is a term of the bond only: %s', async (question) => {
+  test.each(['Will you repair termite damage?', 'Do you fix wood they ate?', 'If there is damage, who repairs it?', 'Will you pay for the damage?', 'Are repairs included?', 'Do you cover termite damage?', 'How much will you pay for termite damage?', 'How much will you pay for repairs?', 'How much of the repair cost is covered?', 'How much will the bond pay for repairs?', 'Will you fix my house if termites eat it?', 'Will you replace wood eaten by termites?', 'How much is the repair deductible on the bond?', 'What is the repair cost limit on this bond?', 'Will you fix my floors if termites eat them?', 'How much is the deductible?'])('repair is a term of the bond only: %s', async (question) => {
     expect((await ask(WITH_BOND, question)).answer).toContain(`Termite Bond: ${BOND}`);
     const without = await ask(WITHOUT_BOND, question);
     expect(without.source).toBe('fallback');
@@ -78,6 +78,14 @@ describe('Ask Waves routes guarantee questions before the live models', () => {
   test.each(['How much does the repair bond cost?', 'What is the price of the repair warranty?'])('the price of the bond is still a price question: %s', async (question) => {
     await ask(WITH_BOND, question);
     expect(dispatch).toHaveBeenCalled();
+  });
+
+  test('a right price that calls the bond by its name is served; one that adds a repair promise is not', async () => {
+    const price = 'The 5-year repair bond costs $54 per application.';
+    dispatch.mockResolvedValue({ ok: true, text: price });
+    expect((await ask(WITH_BOND, 'How much does the repair bond cost?')).answer).toBe(price);
+    dispatch.mockResolvedValue({ ok: true, text: `${price} It repairs everything.` });
+    expect((await ask(WITH_BOND, 'How much does the repair bond cost?')).source).toBe('fallback');
   });
 
   test.each(['We repair all termite damage.', 'Yes, repairs are included up to $1,000,000.', 'Yes, we cover up to $1,000,000 in termite damage.', 'Yes, we replace the wood for free.'])('a model answer that promises repair is never served: %s', async (text) => {
@@ -103,7 +111,7 @@ describe('Ask Waves routes guarantee questions before the live models', () => {
     expect(result.answer).not.toMatch(/repair/i);
   });
 
-  test.each(['Is a damaged bait station safe around my dog?', 'Can a damaged station hurt my dog?', 'Is a damaged bait station toxic?', 'Can a damaged bait station poison my dog?', 'Will the chemicals damage my plants?'])('a damaged station is a safety question, not a warranty one: %s', async (question) => {
+  test.each(['Is a damaged bait station safe around my dog?', 'Can a damaged station hurt my dog?', 'Is a damaged bait station toxic?', 'Can a damaged bait station poison my dog?', 'Will the chemicals damage my plants?', 'What precautions should I take if a bait station is damaged?'])('a damaged station is a safety question, not a warranty one: %s', async (question) => {
     const { answer } = await ask(WITHOUT_BOND, question);
     expect(answer).not.toMatch(/no guarantee/i);
   });
