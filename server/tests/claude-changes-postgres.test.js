@@ -383,6 +383,16 @@ suite('a change Claude asks for', () => {
       expect((await drop(saved.toISOString())).status).toBe(200);
     });
 
+    test('Retry pressed on an old screen does not clear a newer failure', async () => {
+      const id = await due();
+      const failed = new Date(Date.now() - 60000);
+      await db('agent_checks').where({ id }).update({ answer: 'Nobody started it.', needs_you: true, answered_at: failed });
+      const press = (shown) => send('POST', `/api/admin/agents/checks/${id}/retry`, staff(), { answered_at: shown });
+      expect((await press(new Date(failed.getTime() - 60000).toISOString())).status).toBe(409);
+      expect((await press('not a time')).status).toBe(409);
+      expect((await press(failed.toISOString())).status).toBe(200);
+    });
+
     test('a run the owner dropped is never started', async () => {
       const id = await due();
       await db('agent_checks').where({ id }).update({ done_at: new Date() });

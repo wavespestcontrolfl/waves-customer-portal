@@ -74,7 +74,7 @@ router.post('/checks/:id/done', ownerOnly, async (req, res, next) => {
 // A repeating Claude job neither account started: the next sweep asks again (services/claude-jobs.js).
 router.post('/checks/:id/retry', ownerOnly, async (req, res, next) => {
   try {
-    if (!uuidOrNull(req.params.id) || !(await ClaudeJobs.retry(req.technicianId, req.params.id))) return res.status(409).json({ error: 'That one cannot be tried again now.' });
+    if (!uuidOrNull(req.params.id) || !(await ClaudeJobs.retry(req.technicianId, req.params.id, req.body?.answered_at))) return res.status(409).json({ error: 'That one cannot be tried again now.' });
     await ApprovalsBell.settle(req.technicianId);
     return res.json({ retrying: true });
   } catch (err) {

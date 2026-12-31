@@ -98,15 +98,17 @@ async function sweep(now = new Date()) {
   for (const job of JOBS) await planNext(owner.id, job, now);
 }
 
-/** The owner's Retry on a run nobody started. False when the jobs are off, when a session has it, or another run of the job is due already. The next planned run stays. */
-async function retry(technicianId, id, now = new Date()) {
-  if (!account(1)) return false;
+/** The owner's Retry on a run nobody started. False when the jobs are off, when a session has it, or another run of the job is due already. The next planned run stays.
+ * `shown` is the answered_at his screen had: a newer failure is retried only once he has seen it. */
+async function retry(technicianId, id, shown, now = new Date()) {
+  const seen = shown === undefined ? {} : { answered_at: new Date(shown) };
+  if (!account(1) || Number.isNaN(seen.answered_at?.getTime())) return false;
   const run = await unstarted().where({ id, technician_id: technicianId }).whereNotNull('answer').first();
   const job = run && JOBS.find((one) => one.id === run.job);
   if (!job) return false;
   return db.transaction(async (trx) => {
     if (await unstarted(trx).where({ job: job.id }).whereNull('answer').where('run_at', '<=', now).first('id')) return false;
-    return (await unstarted(trx).where({ id }).whereNotNull('answer').update({
+    return (await unstarted(trx).where({ id, ...seen }).whereNotNull('answer').update({
       answer: null, answered_at: null, needs_you: false, tries: 0, asked_at: null, run_at: now, due_at: new Date(now.getTime() + job.hours * HOUR_MS),
     })) > 0;
   });
@@ -130,7 +132,7 @@ async function startJob(actor, { run: id, start, chat_link: link }) {
     claimed_by: start, claimed_at: now, chat_link: link || null, due_at: new Date(now.getTime() + job.hours * HOUR_MS), answer: null, answered_at: null, needs_you: false,
   });
   if (!took && !(run.claimed_by === start && !run.answer)) return { go: false, next: 'Another session has this run, or the owner put it away or turned these jobs off. Stop now and do nothing else.' };
-  if (took && run.answer) await require('./intelligence-bar/approvals-bell').settle(actor.id);
+  if (took) await require('./intelligence-bar/approvals-bell').settle(actor.id);
   return { go: true, job: job.id, next: `Follow docs/claude-jobs/${job.id}.md. When you are done, save the report with answer_check, this run's id and your start.` };
 }
 
