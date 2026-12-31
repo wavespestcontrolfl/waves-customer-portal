@@ -404,24 +404,25 @@ const HOLD_RES = [
 const ALL_HOLD_RES = [...PERSON_ONLY_RES, ...HOLD_RES];
 const HOLD_LOOKBACK_MS = 3 * 24 * 60 * 60 * 1000;
 // A reply does not settle a complaint, and a household can write from two phones: any held text holds the customer for 3 days.
-function recentCustomerTexts(context, now = Date.now()) {
-  return (context?.smsHistory || [])
-    .filter((m) => m.direction === 'inbound' && now - new Date(m.date).getTime() <= HOLD_LOOKBACK_MS)
-    .map((m) => m.body);
+// Read in full: the drafter's context keeps only the latest 20 texts, and a busy thread pushes the complaint out of it.
+async function recentCustomerTexts(customer) {
+  const rows = await db('sms_log').where({ customer_id: customer.id, direction: 'inbound' })
+    .where('created_at', '>=', new Date(Date.now() - HOLD_LOOKBACK_MS))
+    .orderBy('created_at', 'desc').select('message_body');
+  return rows.map((row) => row.message_body);
 }
-function needsPerson(body, context) {
+function needsPerson(body, recentTexts = []) {
   // "Cancel Tuesday, can we do Friday instead?" moves one visit; it does not leave.
   const current = REBOOK_RE.test(body) ? String(body).replace(/\bcancel\w*(?=\s+(?:on\s+|my\s+|the\s+)?(?:visit|appointment|today|tomorrow|mon|tue|wed|thu|fri|sat|sun))/gi, '') : body;
-  return [current, ...recentCustomerTexts(context)].some((text) => matchesIssue(text, ALL_HOLD_RES))
+  return [current, ...recentTexts].some((text) => matchesIssue(text, ALL_HOLD_RES))
     || require('./sms-shadow-drafter').reserviceOfferSuppressed(current);
 }
 
 // "Thanks" needs no reply. "Yes" does when it answers something we asked.
-const ASKED_CUSTOMER_RE = /\?|\blet (?:me|us) know\b|\breply\b|\bconfirm\b|\b(?:can|could|would) you\b/i;
 function noReplyNeeded(decision, recentSmsThread = []) {
   if (decision.intent !== 'no_reply_needed') return false;
   const lastFromUs = [...recentSmsThread].reverse().find((m) => m.direction === 'outbound');
-  return !ASKED_CUSTOMER_RE.test(String(lastFromUs?.body || ''));
+  return !require('./sms-intent').outboundAsksForReply(lastFromUs?.body);
 }
 
 // Whether the drafter owns this text's reply. When it does, a miss shows nothing rather than a canned template.
@@ -647,17 +648,35 @@ function buildInputSnapshot({ body, customer, estimate, lead, from, to, shortCod
 }
 
 /** Whether a draft may be written at all. The day's spend is held until the function it returns is called; null means no draft. */
-async function admitDraft({ customer, body, context }) {
-  if (needsPerson(body, context)) {
+async function admitDraft({ customer, body }) {
+  const recentTexts = await recentCustomerTexts(customer);
+  if (needsPerson(body, recentTexts)) {
     logger.info(`[estimate-conversion-agent] no LLM review draft: held for a person (customer=${customer.id})`);
     return null;
   }
   const releaseSpend = await require('./sms-draft-spend').reserveDraft();
   if (!releaseSpend) return null;
-  if (!(await require('./sms-person-check').personShouldAnswer(body, recentCustomerTexts(context)))) return releaseSpend;
-  releaseSpend();
+  if (!(await require('./sms-person-check').personShouldAnswer(body, recentTexts))) return releaseSpend;
+  await releaseSpend();
   logger.info(`[estimate-conversion-agent] no LLM review draft: the person check held it (customer=${customer.id})`);
   return null;
+}
+
+/**
+ * The same hold for the shadow drafter, which can also put a reply in front of staff or send it: a text held here stays a
+ * silent shadow row there. Only while these drafts are on. A check that cannot run holds the text.
+ */
+async function deliveryModeUnlessHeld(mode, { customer, body }) {
+  if (mode === 'shadow' || !drafterOwnsReply(customer)) return mode;
+  try {
+    const recentTexts = await recentCustomerTexts(customer);
+    const held = needsPerson(body, recentTexts) || await require('./sms-person-check').personShouldAnswer(body, recentTexts);
+    if (!held) return mode;
+    logger.info(`[estimate-conversion-agent] shadow draft kept silent: held for a person (customer=${customer.id})`);
+  } catch (err) {
+    logger.warn(`[estimate-conversion-agent] shadow draft kept silent: the hold could not be checked (${err.message})`);
+  }
+  return 'shadow';
 }
 
 /** Why a finished draft can't be shown, or null. */
@@ -717,7 +736,7 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
     // actually surfaces the LIVE ETA fact — so it opts in explicitly rather
     // than relying on getContextForCustomer's default (no LIVE ETA lookup).
     const context = await ContextAggregator.getContextForCustomer(customer, { includeLiveEta: gateEnvValue('GATE_SMS_REAL_ANSWERS'), includeVisitLoops: true });
-    releaseSpend = await admitDraft({ customer, body, context });
+    releaseSpend = await admitDraft({ customer, body });
     if (!releaseSpend) return null;
 
     const Anthropic = require('@anthropic-ai/sdk');
@@ -807,7 +826,7 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
     logger.warn(`[estimate-conversion-agent] LLM review draft failed (${err.message})`);
     return null;
   } finally {
-    releaseSpend?.();
+    await releaseSpend?.();
   }
 }
 
@@ -980,6 +999,7 @@ module.exports = {
   classifyServiceSchedulingSmsIntent,
   extractShortCode,
   normalizePhoneLast10,
+  deliveryModeUnlessHeld,
   processInboundSms,
   routeEstimateOrCustomerReply,
   _test: {

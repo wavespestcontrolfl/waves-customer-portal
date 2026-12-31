@@ -7164,7 +7164,7 @@ async function draftShadowReply({
     // Only an ANSWER may leave the silent shadow lane (owner 2026-11-25). An ACK is the fixed acknowledgement and an ABSTAIN has no text:
     // routing sees an empty reply for both (deliverableReply), which is never eligible, so they stay shadow rows for the judge whatever the
     // suggest and auto-send gates say, and no card and no send can come from them.
-    const deliveryMode = await suggestMode.resolveDeliveryMode({
+    const routedMode = await suggestMode.resolveDeliveryMode({
       reply: parsed.deliverableReply,
       customerId: customer?.id || null,
       smsLogId: smsLogId || null,
@@ -7178,6 +7178,8 @@ async function draftShadowReply({
       // demoted-gratitude case of the same rule).
       requireReview,
     });
+    // A text only a person should answer gets no card and no send from this lane either.
+    const deliveryMode = await require('./estimate-conversion-agent').deliveryModeUnlessHeld(routedMode, { customer, body: inboundMessage });
 
     // Deterministic comms-lint verdict for this draft, computed once and
     // used twice: recorded as flags on every row, and consulted before the
