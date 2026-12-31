@@ -215,7 +215,8 @@ describeDb('photo assessments for a technician (PostgreSQL)', () => {
       const [{ id }] = await mockPg('scheduled_services').insert({
         customer_id: customerId, technician_id: technicianId, scheduled_date: etDateString(), service_type: 'Waves Assessment', status: 'on_site',
       }).returning('id');
-      await mockPg('scheduled_service_photo_staging').insert({ scheduled_service_id: id, technician_id: technicianId, photo_type: 'issue', s3_key: `service-photos/staged/${randomUUID()}.jpg` });
+      await mockPg('scheduled_service_photo_staging').insert({ scheduled_service_id: id, technician_id: technicianId, photo_type: 'issue', s3_key: `service-photos/staged/${randomUUID()}.jpg`,
+        image_sha256: randomUUID().replace(/-/g, '').repeat(2) });
       return id;
     }
     const build = (id, photo_ids, type = 'lawn') => call('POST', `/${type}`, { visit_photos: { scheduled_service_id: id, photo_ids } });
