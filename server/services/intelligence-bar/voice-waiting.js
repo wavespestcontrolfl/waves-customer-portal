@@ -16,6 +16,7 @@ const { gateEnvValue } = require('../../config/feature-gates');
 const { etParts, etDateString, startOfETDay, formatETDayDate, formatETTime } = require('../../utils/datetime-et');
 const PendingActions = require('./pending-actions');
 const { editable } = require('./card-edits');
+const ClaudeAnswers = require('../claude-answers');
 
 const WAITS_UNTIL_HOUR = 21;
 const MAX_ROWS = 100;
@@ -155,20 +156,27 @@ const MAX_NOTE = 600;
 async function noteDifferent(actorId, id, said) {
   const text = typeof said === 'string' ? said.trim() : '';
   if (!text || text.length > MAX_NOTE) return false;
-  return db.transaction(async (trx) => {
+  const noted = crypto.randomUUID();
+  const { ok, task } = await db.transaction(async (trx) => {
     // A product picker on his screen can have led to another card. One changed on another screen since is not the one he read.
     const card = await trx('ib_pending_actions').where({ requested_by: String(actorId), status: 'pending' })
       .whereIn('task_id', trx('ib_pending_actions').where({ id, requested_by: String(actorId) })
         .whereRaw("(status = 'pending' OR result->>'chosen_product_id' IS NOT NULL)").select('task_id')).forUpdate().first('task_id');
-    if (!card) return false;
-    return (await trx('ib_tasks').where({ id: card.task_id, actor_id: String(actorId) }).whereRaw("request->>'asked_by' = 'claude'")
-      .update({ request: trx.raw('request || ?::jsonb', [JSON.stringify({ note: { id: crypto.randomUUID(), words: text, at: new Date().toISOString() } })]) })) > 0;
+    if (!card) return { ok: false };
+    // The same words sent twice are one request, so they start one chat.
+    if (await trx('ib_tasks').where({ id: card.task_id }).whereRaw("request->'note'->>'words' = ?", [text]).first('id')) return { ok: true };
+    const kept = await trx('ib_tasks').where({ id: card.task_id, actor_id: String(actorId) }).whereRaw("request->>'asked_by' = 'claude'")
+      .update({ request: trx.raw('request || ?::jsonb', [JSON.stringify({ note: { id: noted, words: text, at: new Date().toISOString() } })]) });
+    return { ok: Boolean(kept), task: kept ? card.task_id : null };
   });
+  // A chat starts for his words only once they are saved.
+  if (task) void ClaudeAnswers.wake(actorId, { kind: 'card', about_id: task, said: noted });
+  return ok;
 }
 
 /** What he said to each card he wants different. `request` names the words too: words he wrote since are another request. */
-async function wantsDifferent(actorId) {
-  return (await list(actorId, { from: 'claude', limit: Infinity })).filter(({ note }) => note)
+async function wantsDifferent(actorId, conn = db) {
+  return (await list(actorId, { from: 'claude', limit: Infinity, conn })).filter(({ note }) => note)
     .map(({ id, taskId, title, tool, note, row }) => ({ request: note.id, card: { id }, taskId, title, change: tool, asked: row.request.edited || row.request.asked || null, his_words: note.words, said_at: note.at, due_at: new Date(row.request.due_at || 0) > new Date() ? row.request.due_at : undefined }));
 }
 
