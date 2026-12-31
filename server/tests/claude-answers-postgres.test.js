@@ -131,6 +131,40 @@ suite('his answer starts Claude', () => {
     });
   });
 
+  test('a version from before this refuses a cards-only key, renewed or not', async () => {
+    const { MCP_KEY_TYPE } = require('../services/mcp-admin-key');
+    const [{ id }] = (await send('GET', '/api/admin/claude-access', staff())).body.keys;
+    const renewed = (await send('POST', `/api/admin/claude-access/keys/${id}/renew`, staff())).body.key;
+    // That version takes only this type.
+    expect([full, only, renewed].map((key) => jwt.decode(key).type === MCP_KEY_TYPE)).toEqual([true, false, false]);
+    // Its type alone holds it to asking, whatever its row says.
+    await db('claude_access_keys').where({ id }).update({ cards_only: false });
+    expect(await names(renewed)).not.toContain('promise_check');
+  });
+
+  test.each([[{ on: false }], [{ changes: false }]])('nothing starts while Claude cannot ask: %j', async (off) => {
+    const id = await question();
+    await send('PUT', '/api/admin/claude-access', staff(), off);
+    expect(await says(id)).toBe(200);
+    await settled(0);
+    expect([sent, await starts()]).toEqual([[], []]);
+  });
+
+  test('an answer replaced while a chat takes its start is not handed over', async () => {
+    const id = await question();
+    await says(id);
+    await settled(1);
+    const [start] = await starts();
+    let taking;
+    await db.transaction(async (trx) => {
+      await trx('agent_checks').where({ id }).update({ owner_answered_at: new Date() });
+      taking = use(only, 'start_answer', { answer: start.id });
+      await new Promise((done) => { setTimeout(done, 300); });
+    });
+    expect((await taking).data.go).toBe(false);
+    expect((await starts())[0].claimed_at).toBeNull();
+  });
+
   test('his answer starts one chat, whose message holds only the id', async () => {
     const id = await question();
     expect(await says(id)).toBe(200);
@@ -152,9 +186,11 @@ suite('his answer starts Claude', () => {
   test('words on a card start one too, and it ends in a new card', async () => {
     await rename(full, 'Nokomis');
     const [item] = (await send('GET', `${IB}/waiting?from=claude`, staff())).body.waiting;
-    await send('POST', `${IB}/waiting/different`, staff(), { pending_action_id: item.id, words: 'Osprey' });
+    // Sent twice, as when the first reply is lost.
+    for (const _ of [1, 2]) expect((await send('POST', `${IB}/waiting/different`, staff(), { pending_action_id: item.id, words: 'Osprey' })).status).toBe(200);
     await settled(1);
-    const [start] = await starts();
+    const [start, ...more] = await starts();
+    expect(more).toEqual([]);
     const { data } = await use(only, 'start_answer', { answer: start.id });
     expect(data).toMatchObject({ go: true, card: { his_words: 'Osprey', change: 'update_customer' } });
     expect((await rename(only, 'Osprey', { answers: data.card.request })).data).toMatchObject({ waiting_for_owner: true });

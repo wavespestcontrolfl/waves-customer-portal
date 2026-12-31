@@ -16,7 +16,7 @@ const jwt = require('jsonwebtoken');
 const config = require('../config');
 const db = require('../models/db');
 const { gateEnvValue } = require('../config/feature-gates');
-const { MCP_KEY_TYPE, mcpKeyEligible } = require('./mcp-admin-key');
+const { MCP_KEY_TYPE, MCP_CARDS_KEY_TYPE, mcpKeyEligible } = require('./mcp-admin-key');
 const { sessionMfaBlock } = require('./staff-mfa');
 const { barAuthorization } = require('./glasses-pass');
 const { AREAS, CONNECTIONS } = require('./claude-access-areas');
@@ -55,9 +55,9 @@ function freshKey() {
 }
 
 /** The key is in this answer only. */
-async function handOver(tech, staffToken, keyId) {
+async function handOver(tech, staffToken, keyId, cardsOnly) {
   const key = jwt.sign({
-    type: MCP_KEY_TYPE, access: FULL, technicianId: tech.id, tokenVersion: Number(tech.auth_token_version), jti: keyId,
+    type: cardsOnly ? MCP_CARDS_KEY_TYPE : MCP_KEY_TYPE, access: FULL, technicianId: tech.id, tokenVersion: Number(tech.auth_token_version), jti: keyId,
     ...(staffToken?.mfa === true ? { mfa: true } : {}),
   }, config.jwt.secret, { algorithm: 'HS256', expiresIn: `${KEY_DAYS}d` });
   return { key, access: await read(tech.id) };
@@ -68,7 +68,7 @@ async function makeKey(tech, staffToken, name, cardsOnly = false) {
   const fresh = freshKey();
   await db('claude_access').insert({ technician_id: tech.id }).onConflict('technician_id').ignore();
   const made = await db('claude_access_keys').insert({ technician_id: tech.id, name, cards_only: cardsOnly, ...fresh }).onConflict(db.raw('(technician_id, lower(name))')).ignore().returning('id');
-  return made.length ? handOver(tech, staffToken, fresh.key_id) : null;
+  return made.length ? handOver(tech, staffToken, fresh.key_id, cardsOnly) : null;
 }
 
 // The one key from before keys had names. Cleared so that a server put back to the old version cannot revive it.
@@ -77,11 +77,11 @@ const forgetOldKey = (trx, technicianId) => trx('claude_access').where({ technic
 /** A new key under the same name; the one before it stops. Null when there is no such key. */
 async function renewKey(tech, staffToken, id) {
   const fresh = freshKey();
-  const renewed = await db.transaction(async (trx) => {
+  const [renewed] = await db.transaction(async (trx) => {
     await forgetOldKey(trx, tech.id);
-    return trx('claude_access_keys').where({ technician_id: tech.id, id }).update(fresh);
+    return trx('claude_access_keys').where({ technician_id: tech.id, id }).update(fresh).returning('cards_only');
   });
-  return renewed ? handOver(tech, staffToken, fresh.key_id) : null;
+  return renewed ? handOver(tech, staffToken, fresh.key_id, renewed.cards_only) : null;
 }
 
 async function save(technicianId, { on, changes, asksFirst, areasOff, connectionsOff }) {
@@ -111,12 +111,17 @@ async function holderOf(decoded, tech) {
   const row = await db('claude_access').where({ technician_id: tech.id, is_on: true }).first();
   const [used] = !row ? [] : await db('claude_access_keys').where({ technician_id: tech.id, key_id: decoded.jti })
     .where('key_expires_at', '>', db.fn.now()).update({ last_used_at: db.fn.now() }).returning('cards_only');
-  return used ? { id: tech.id, tech, full: true, areasOff: [...row.areas_off, ...row.connections_off], canChange: row.changes_on && gateEnvValue('GATE_IB_PLATFORM'), asksFirst: used.cards_only || row.asks_first !== false, only: used.cards_only ? CARDS_ONLY_TOOLS : null, authorization: () => barAuthorization({ tech, sid: decoded.jti, mfa: decoded.mfa === true }) } : null;
+  const cardsOnly = used?.cards_only || decoded.type === MCP_CARDS_KEY_TYPE;
+  return used ? { id: tech.id, tech, full: true, areasOff: [...row.areas_off, ...row.connections_off], canChange: row.changes_on && gateEnvValue('GATE_IB_PLATFORM'), asksFirst: cardsOnly || row.asks_first !== false, only: cardsOnly ? CARDS_ONLY_TOOLS : null, authorization: () => barAuthorization({ tech, sid: decoded.jti, mfa: decoded.mfa === true }) } : null;
 }
+
+/** Whether a chat could ask him for a change now: Claude and "Make changes" are on. */
+const mayAsk = async (technicianId) => gateEnvValue('GATE_IB_PLATFORM') && gateEnvValue('GATE_MCP_ADMIN_READ')
+  && Boolean(await db('claude_access').where({ technician_id: technicianId, is_on: true, changes_on: true }).first('technician_id'));
 
 /** What Claude may see of an answer: everything but passwords, keys, signed links, card, bank and Social Security numbers. */
 const clean = (result) => hideMoneyNumbers(redactSecrets(JSON.parse(JSON.stringify(result)), newState()));
 
 const isFullKey = (decoded) => decoded?.access === FULL;
 
-module.exports = { KEY_DAYS, CARDS_ONLY_TOOLS, read, makeKey, renewKey, save, deleteKey, holderOf, isFullKey, clean };
+module.exports = { KEY_DAYS, CARDS_ONLY_TOOLS, read, makeKey, renewKey, save, deleteKey, holderOf, mayAsk, isFullKey, clean };

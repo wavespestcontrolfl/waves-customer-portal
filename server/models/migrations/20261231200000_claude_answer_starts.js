@@ -23,5 +23,7 @@ exports.up = async function up(knex) {
 
 exports.down = async function down(knex) {
   await knex.schema.dropTableIfExists('claude_answer_starts');
+  // Without the mark they would be full keys.
+  await knex('claude_access_keys').where({ cards_only: true }).del();
   await knex.schema.alterTable('claude_access_keys', (t) => t.dropColumn('cards_only'));
 };

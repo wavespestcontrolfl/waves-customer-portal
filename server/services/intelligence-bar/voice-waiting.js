@@ -157,19 +157,21 @@ async function noteDifferent(actorId, id, said) {
   const text = typeof said === 'string' ? said.trim() : '';
   if (!text || text.length > MAX_NOTE) return false;
   const noted = crypto.randomUUID();
-  const task = await db.transaction(async (trx) => {
+  const { ok, task } = await db.transaction(async (trx) => {
     // A product picker on his screen can have led to another card. One changed on another screen since is not the one he read.
     const card = await trx('ib_pending_actions').where({ requested_by: String(actorId), status: 'pending' })
       .whereIn('task_id', trx('ib_pending_actions').where({ id, requested_by: String(actorId) })
         .whereRaw("(status = 'pending' OR result->>'chosen_product_id' IS NOT NULL)").select('task_id')).forUpdate().first('task_id');
-    if (!card) return null;
+    if (!card) return { ok: false };
+    // The same words sent twice are one request, so they start one chat.
+    if (await trx('ib_tasks').where({ id: card.task_id }).whereRaw("request->'note'->>'words' = ?", [text]).first('id')) return { ok: true };
     const kept = await trx('ib_tasks').where({ id: card.task_id, actor_id: String(actorId) }).whereRaw("request->>'asked_by' = 'claude'")
       .update({ request: trx.raw('request || ?::jsonb', [JSON.stringify({ note: { id: noted, words: text, at: new Date().toISOString() } })]) });
-    return kept ? card.task_id : null;
+    return { ok: Boolean(kept), task: kept ? card.task_id : null };
   });
   // A chat starts for his words only once they are saved.
   if (task) void ClaudeAnswers.wake(actorId, { kind: 'card', about_id: task, said: noted });
-  return Boolean(task);
+  return ok;
 }
 
 /** What he said to each card he wants different. `request` names the words too: words he wrote since are another request. */
