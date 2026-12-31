@@ -56,7 +56,7 @@ async function resolveServiceLocation(row, addressOverride, { cacheOnly = false 
 
 // Call before acquiring scheduling locks. One attempt per missing address
 // also bounds transient provider failures across a long recurring series.
-async function preloadServiceLocations(conn, serviceIds) {
+async function preloadServiceLocations(conn, serviceIds, { cacheOnly = false } = {}) {
   const { buildAddress } = require('../geocoder');
   const rows = await conn('scheduled_services')
     .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
@@ -66,7 +66,7 @@ async function preloadServiceLocations(conn, serviceIds) {
   for (const row of rows) {
     const address = buildAddress(row);
     if (attempted.has(address)) continue;
-    const location = await resolveServiceLocation(row);
+    const location = await resolveServiceLocation(row, undefined, { cacheOnly });
     if (location.source !== 'visit_stamp') attempted.add(address);
   }
 }

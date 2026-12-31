@@ -95,6 +95,7 @@ describe('Reschedule', () => {
   const moveCustom = async () => {
     fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2035-01-09' } });
     fireEvent.change(screen.getByLabelText('Start time'), { target: { value: '10:00' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Reschedule', exact: true })).toBeEnabled()); // the linked jobs are known
     fireEvent.click(screen.getByRole('button', { name: 'Reschedule', exact: true }));
     await waitFor(() => expect(fetch.mock.calls.some(([, o]) => o?.method === 'POST')).toBe(true));
     return fetch.mock.calls.find(([, o]) => o?.method === 'POST')[1].body;
