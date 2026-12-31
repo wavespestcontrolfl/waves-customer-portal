@@ -638,9 +638,13 @@ async function spokenNames(callIds) {
     db.raw("ai_extraction_enriched #>> '{caller,last_name}' AS last_name"),
     db.raw("ai_extraction_enriched #>> '{caller,organization_name}' AS organization_name"),
     db.raw("metadata #>> '{ai_caller_relay,detected}' AS ai_relay_detected"),
-    db.raw("metadata #>> '{ai_caller_relay,homeowner_name}' AS ai_relay_homeowner_name"));
+    db.raw("metadata #>> '{ai_caller_relay,homeowner_name}' AS ai_relay_homeowner_name"),
+    db.raw("metadata #>> '{ai_caller_relay,partner_name}' AS partner_name"));
   const names = new Map();
   for (const c of calls) {
+    // A promise to a referral partner is owed to him: he is the one to call back.
+    const partner = showableName(c.partner_name);
+    if (partner) { names.set(String(c.id), { name: partner, org: null }); continue; }
     if (c.ai_relay_detected === 'true') {
       const relayed = showableName(c.ai_relay_homeowner_name);
       names.set(String(c.id), relayed ? { name: relayed, org: null } : { name: null, org: null, suppressPhoneFallback: true });
