@@ -3,9 +3,9 @@
 const crypto = require('crypto');
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
-const suite = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
 
-suite('his answer starts Claude', () => {
+(SKIP ? describe.skip : describe)('his answer starts Claude', () => {
   const originalEnv = { ...process.env };
   const realFetch = global.fetch;
   const owner = crypto.randomUUID();
