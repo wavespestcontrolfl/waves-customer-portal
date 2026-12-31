@@ -53,7 +53,7 @@ async function leadProof(input) {
 }
 
 // Any number or word that can be about pay sends the draft to him. Too many cards is the safe mistake.
-const MAYBE_PAY = /\d|[$%]|\b(?:\w*pa(?:y|id)\w*|stipends?|allowances?|per diem|gratuit\w*|spiffs?|severance|garnish\w*|retirement|401k?|insurance|wages?|salar\w*|commission\w*|bonus\w*|hour\w*|overtime|offer\w*|compensat\w*|rates?|tips?|reimburs\w*|mileage|pto|vacation|holidays?|leave|sick|benefits?|raises?|incentives?|rewards?|deduct\w*|earn\w*|money|dollars?|cash|split|share\w*|half|double|triple|premium\w*|draws?|1099|w-?2)\b/i;
+const MAYBE_PAY = /\d|[$%]|\b(?:\w*pa(?:y|id)\w*|stipends?|allowances?|per diem|gratuit\w*|spiffs?|severance|garnish\w*|retirement|401k?|insurance|wages?|salar\w*|commission\w*|bonus\w*|hour\w*|overtime|offer\w*|compensat\w*|rates?|tips?|reimburs\w*|mileage|pto|vacation|holidays?|leave|sick|benefits?|raises?|incentives?|rewards?|deduct\w*|earn\w*|money|dollars?|cash|split|share\w*|deposit\w*|half|double|triple|premium\w*|draws?|1099|w-?2)\b/i;
 const LEVEL = /^(#+) /;
 /** Every heading over a place in the document: they can say what its words do not. */
 function headingsOver(body, at) {
@@ -87,7 +87,7 @@ async function draftProof({ document, edits, version: read }) {
   for (const { old_text: from, new_text: to } of edits) {
     const at = body.indexOf(from);
     if (at < 0) return null;
-    words.push(around(body, at, from.length));
+    words.push(from, to, around(body, at, from.length));
     body = body.slice(0, at) + to + body.slice(at + from.length);
     words.push(around(body, at, to.length));
   }
@@ -130,7 +130,7 @@ async function keep(trx, actionId, undo) {
 async function fileRepeat(leadId, actionId) {
   const repeat = await repeatOf(leadId);
   if (!repeat) return { filed: false };
-  const { filed } = await sweep.fileRepeat(db, { ...repeat, by: 'Intelligence Bar', also: (trx, move) => keep(trx, actionId, { was: 'new', now: 'duplicate', move, root: String(repeat.root.id) }) });
+  const { filed } = await sweep.fileRepeat(db, { ...repeat, by: 'Intelligence Bar', also: (trx, move) => keep(trx, actionId, { was: 'new', now: 'duplicate', move, quote: null, root: String(repeat.root.id) }) });
   return { filed, lead: repeat.lead };
 }
 
@@ -139,7 +139,8 @@ const lastMove = (conn, leadId) => conn('lead_activities').where({ lead_id: lead
 /** Each says whether the record still held what Claude wrote, and so was put back. */
 const UNDO = {
   update_lead_status: async (trx, { target, undo }) => {
-    const lead = await trx('leads').where({ id: target, status: undo.now }).whereNull('deleted_at').forUpdate().first('id', 'extracted_data');
+    // Another quote since is another story.
+    const lead = await trx('leads').where({ id: target, status: undo.now, estimate_id: undo.quote }).whereNull('deleted_at').forUpdate().first('id', 'extracted_data');
     if (!lead || (await lastMove(trx, target)).id !== undo.move) return false;
     // Tied to another lead since.
     if (undo.root && lead.extracted_data?.duplicate_of_lead_id !== undo.root) return false;

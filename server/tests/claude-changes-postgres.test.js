@@ -848,6 +848,7 @@ suite('a change Claude asks for', () => {
 
       test.each([
         ['another status', () => db('leads').where({ id: lead }).update({ status: 'won' }), 'won'],
+        ['another quote on the lead', () => db('leads').where({ id: lead }).update({ estimate_id: null }), 'estimate_viewed'],
         ['the same status, set again by a person', () => db('lead_activities').insert({ lead_id: lead, activity_type: 'status_change', description: 'Status: contacted → estimate_viewed', performed_by: 'Office' }), 'estimate_viewed'],
       ])('Undo refuses after %s', async (_what, later, stays) => {
         await opened();
@@ -1461,6 +1462,8 @@ suite('a change Claude asks for', () => {
         ['a word in a sentence about pay', 'weekly', 'monthly', 'Employees are paid weekly.'],
         ['a part under a heading about pay', 'Weekly.', 'Monthly.', '## Pay {#pay}\n\n### When {#when}\n\nWeekly.'],
         ['a heading that says pay', '## Weekly', '## Monthly', '## Weekly pay {#when}\n\nAsk Sam.'],
+        ['a number put in a heading', '## Phones', '## Phones after 9'],
+        ['a deposit', 'Hands free only.', 'Hands free only. Direct deposit moves to Monday.'],
         ['more for Sundays', 'Hands free only.', 'Hands free only. You get time and a half on Sundays.'],
         ['a line after one about pay', 'Every week.', 'Every month.', 'When is payday?\n\nEvery week.'],
       ])('%s asks', async (_what, from, to, more = '') => {

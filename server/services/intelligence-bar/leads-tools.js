@@ -560,7 +560,7 @@ async function updateLeadStatus(input, operationId) {
       description: `Status: ${oldStatus} → ${new_status}${lost_reason ? ` (${lost_reason})` : ''}`,
       performed_by: 'Intelligence Bar',
     }, ['id']);
-    await ClaudeDone.keep(trx, operationId, { was: oldStatus, now: new_status, move: move.id });
+    await ClaudeDone.keep(trx, operationId, { was: oldStatus, now: new_status, move: move.id, quote: lead.estimate_id });
     return rows;
   });
   if (!updatedRows || updatedRows.length === 0) {
