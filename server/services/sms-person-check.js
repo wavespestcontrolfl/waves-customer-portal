@@ -41,9 +41,10 @@ const SCHEMA = {
 /** 'yes', 'no' or 'unknown'. @param {string[]} earlier the customer's other recent texts, newest first */
 async function personCheck(body, earlier = []) {
   try {
-    // This question never needs a number, so none leaves: no card or gate code can slip through, split over texts or not. A lone digit ("1 star") stays.
+    // This question never needs a number, so none leaves, nor a word with a digit in it: no card or gate code can slip through, split over texts or not. A lone digit ("1 star") stays.
     const { redactAccessCodes } = require('./context-aggregator');
-    const clean = (text, max) => redactAccessCodes(String(text || '')).replace(/\d(?:[^a-z]*\d)+/gi, '#').slice(0, max);
+    const clean = (text, max) => redactAccessCodes(String(text || '').replace(/\s+/g, ' '))
+      .replace(/\b(?=\w*\d)\w{2,}\b/g, '#').replace(/\d(?:[^a-z]*\d)+/gi, '#').slice(0, max);
     const response = await require('./llm/call').dispatchWithFallback(TEXT_POLICIES.reviewPraiseClassifier, {
       laneId: 'sms_person_check',
       system: SYSTEM,

@@ -253,11 +253,13 @@ describe('the model check for a person', () => {
     ['My card is 4242-4242', ['4242.4242']],
     ['4821', ['The gate code is']],
     ['The gate code is\n4821', []],
+    ['A1B2C3', ['The gate code is']],
+    ['The gate code is\nbanana', []],
   ])('gate codes and card numbers never leave, in one text or split over two: %s', async (body, earlier) => {
     dispatchWithFallback.mockResolvedValue({ ok: true, json: { needs_person: false } });
     await personCheck(body, [...earlier, 'You get 1 star']);
     const sent = dispatchWithFallback.mock.calls.at(-1)[1].text;
-    expect(sent).not.toMatch(/4821|42/);
+    expect(sent).not.toMatch(/4821|42|A1B2|banana/);
     expect(sent).toContain('You get 1 star');
   });
 
