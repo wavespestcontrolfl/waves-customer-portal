@@ -56,7 +56,7 @@ import {
   unitText,
 } from "./inventoryCompactHelpers";
 import ProductPhoto, { BesideProductPhoto } from "../../components/ProductPhoto";
-import { TruckLines, trucksOf } from "./truckStock";
+import { limitFields, TruckLimits, TruckLines, trucksOf, withLimits } from "./truckStock";
 import ProductStockPanel from "./ProductStockPanel";
 import { blocksPerStockUnit, shownStock, storedStock } from "../../lib/bait-blocks";
 import { readStock } from "../../lib/dry-ounces";
@@ -97,7 +97,7 @@ import { moaText } from "../../lib/moa-text";
 // tabs in a sub-row. `tab` state still holds the LEAF key, so every
 // {tab === "..."} render block below is unchanged.
 // Vendors is one section with these screens under it.
-const VENDOR_TABS = ["vendors", "approvals", "mapping", "price-match"];
+const VENDOR_TABS = ["vendors", "approvals", "mapping", "price-match", "rebates"];
 const TAB_GROUPS = [
   {
     key: "products",
@@ -149,6 +149,10 @@ const LEAF_META = {
   },
   "price-match": {
     label: "Price match",
+    Icon: Store,
+  },
+  rebates: {
+    label: "Rebates",
     Icon: Store,
   },
   forecast: {
@@ -206,6 +210,7 @@ const OWNER_ONLY_INVENTORY_TABS = new Set([
   "vendors",
   // Emails to the SiteOne rep (admin-price-match.js is requireAdmin).
   "price-match",
+  "rebates",
   // Content authoring (product registry copy, lawn facts/content modules)
   // is owner-only too — its PATCH/PUT surface 403s the technician role.
   "registry",
@@ -246,6 +251,7 @@ function inventoryBookmarkGroup(tab) {
 }
 
 const PriceMatchPage = lazyPanel(() => import("./PriceMatchPage"));
+const RebatesPage = lazyPanel(() => import("./RebatesPage"));
 
 // Sections that take only the toast and the header-count refresh.
 const PLAIN_TABS = {
@@ -255,6 +261,7 @@ const PLAIN_TABS = {
   registry: RegistryTab,
   vendors: VendorsTab,
   "price-match": PriceMatchPage,
+  rebates: RebatesPage,
   approvals: ApprovalsSection,
   limits: ReorderLimitsTab,
   "missed-stock": MissedStockTab,
@@ -1632,7 +1639,7 @@ export function ProductsTab({
   };
   const startEdit = (p, e) => {
     e && e.stopPropagation();
-    const form = { inBlocks: !!blocksPerStockUnit(p), onTrucks: trucksOf(p).length > 0, ...Object.fromEntries(EDIT_FIELDS.map((field) => [field, STOCK_AMOUNTS.includes(field) ? shownStock(p, p[field] ?? "").amount : p[field] ?? ""])) };
+    const form = { inBlocks: !!blocksPerStockUnit(p), onTrucks: trucksOf(p).length > 0, ...limitFields(p), ...Object.fromEntries(EDIT_FIELDS.map((field) => [field, STOCK_AMOUNTS.includes(field) ? shownStock(p, p[field] ?? "").amount : p[field] ?? ""])) };
     editStart.current = { ...form, held: p.inventoryOnHand ?? "", product: p };
     setEditing(p.id);
     setEditForm(form);
@@ -1659,7 +1666,7 @@ export function ProductsTab({
     try {
       await adminFetch(`/admin/inventory/${p.id}`, {
         method: "PUT",
-        body: JSON.stringify(changes),
+        body: JSON.stringify(withLimits(start.product, changes)),
       });
       showToast("Product updated");
       setEditing(null);
@@ -1733,7 +1740,7 @@ export function ProductsTab({
                 <TR key={p.id} className="inv-expanded-row">
                   <TD colSpan={7}>
                     <ProductForm title={p.name} form={editForm} setForm={setEditForm} saving={saving}
-                      onCancel={() => setEditing(null)} onSave={() => saveEdit(p)} />
+                      onCancel={() => setEditing(null)} onSave={() => saveEdit(p)} limits={(parts) => <TruckLimits product={p} {...parts} />} />
                   </TD>
                 </TR>
               );
@@ -2451,9 +2458,6 @@ function ProductSettingsEditor({ product, vendors, showToast, onInventoryChanged
   );
 }
 function AutoReorderFields({ product, vendors, unit, form, change }) {
-  const navigate = useNavigate();
-  const picked = vendors.find((v) => String(v.id) === String(form.autoReorderVendorId));
-  const isStickerMule = Number(picked?.code) === 25 || /sticker\s*mule/i.test(String(picked?.name || ""));
   // Turning reorder on with no vendor picked starts on the best-price vendor still in use.
   const toggle = (on) => {
     const best = product.vendorPricing.find((vp) => vp.isBest && vendors.some((v) => v.active && v.id === vp.vendorId));
@@ -2472,7 +2476,6 @@ function AutoReorderFields({ product, vendors, unit, form, change }) {
           <Field label={`Reorder amount${unit}`}>
             <Input type="number" inputMode="decimal" step="0.0001" min="0" value={form.reorderQuantity} onChange={(e) => change({ reorderQuantity: e.target.value })} />
           </Field>
-          {isStickerMule && <Button variant="ghost" className="w-full md:w-auto" onClick={() => navigate({ search: "?tab=restock" })}>Open Sticker Mule limits</Button>}
         </>
       )}
     </DetailSection>

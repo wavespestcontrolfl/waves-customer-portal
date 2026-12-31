@@ -3,6 +3,7 @@
 jest.mock('../models/db', () => Object.assign(jest.fn(), { transaction: jest.fn() }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/waveguard-plan-engine', () => ({ buildPlanForService: jest.fn(), customerBillingModeColumnExists: jest.fn(async () => true) }));
+jest.mock('../services/truck-split', () => ({ ...jest.requireActual('../services/truck-split'), splitTrucks: async () => null })); // one truck: truck-limits.db.test.js has two
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: jest.fn(), requireTechOrAdmin: jest.fn(), requireAdmin: jest.fn(),
 }));

@@ -53,6 +53,7 @@ const { loadSharedHours, loadSplitDays, buildSharedHourIssues, pairsTextSection,
 const { loadSkipReasons, formatSkipLine, logSkipReasons } = require('./skip-reasons-audit');
 const { loadStayReasons, formatStayLine, logStayReasons, runPlannerPreview, formatPlannerLine } = require('./stay-reasons-audit');
 const { loadMovePayoff, formatPayoffLine, logMovePayoff } = require('./move-payoff-audit');
+const { pickLines, picksTextSection, picksHtmlSection } = require('./planner-picks');
 const { runPickerCheck, formatPickerLines, logPickerCheck } = require('./picker-audit');
 const {
   detectProtectedMoves,
@@ -985,7 +986,7 @@ const retimedHtmlSection = (lines) => (lines.length
 function renderAuditText({
   summaryLine, reasonLines, planLines, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
   unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines, retimedLines,
-  showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines, morningOpsNote, lightDayLines, sharedHours, splitDays,
+  showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines, morningOpsNote, lightDayLines, sharedHours, splitDays, plannerPicks,
 }) {
   const custWord = dayReplanCustomerCount === 1 ? 'customer' : 'customers';
   return [
@@ -1007,6 +1008,7 @@ function renderAuditText({
       ...(dayReplanLines.length ? dayReplanLines.map((l) => `- ${l}`) : [`- ${dayReplanEmptyText(dayReplan, dayReplanStatusLine)}`]),
     ] : []),
     ...(highWasteLines.length ? ['', `High-Drive Upcoming Days (${highWasteLines.length}):`, ...highWasteLines.map((l) => `- ${l}`)] : []),
+    ...picksTextSection(plannerPicks),
     ...lightDaysTextSection(lightDayLines),
     ...pairsTextSection({ sharedHours, splitDays }),
     ...(morningOpsNote ? ['', morningOpsNote] : []),
@@ -1018,7 +1020,7 @@ function renderAuditText({
 function renderAuditHtml({
   summaryLine, reasonLines, planLines, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
   unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines, retimedLines,
-  showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines, morningOpsNote, lightDayLines, sharedHours, splitDays,
+  showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines, morningOpsNote, lightDayLines, sharedHours, splitDays, plannerPicks,
 }) {
   const issueList = issues.length
     ? `<ul>${issues.map((i) => `<li style="${i.severity === 'high' ? 'color:#b91c1c;font-weight:600;' : ''}">[${esc(i.severity.toUpperCase())}] ${esc(i.text)}</li>`).join('')}</ul>`
@@ -1061,6 +1063,7 @@ function renderAuditHtml({
     ...retimedHtmlSection(retimedLines),
     ...replanSection,
     ...highWasteSection,
+    ...picksHtmlSection(plannerPicks, esc),
     ...lightDaysHtmlSection(lightDayLines, esc),
     ...pairsHtmlSection({ sharedHours, splitDays }, esc),
     ...(morningOpsNote ? [`<p style="font-size:13px;color:#475569;">${esc(morningOpsNote)}</p>`] : []),
@@ -1100,7 +1103,7 @@ function composeNightlyAuditEmail(data) {
     unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines, retimedLines,
     showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines,
     morningOpsNote: data.morningOpsNote, lightDayLines: data.lightDayLines,
-    sharedHours: data.sharedHours, splitDays: data.splitDays,
+    sharedHours: data.sharedHours, splitDays: data.splitDays, plannerPicks: pickLines(data.planner, { label: customerLabel, day: fmtShortDate }),
   };
   return {
     subject, text: renderAuditText(sections), html: renderAuditHtml(sections),

@@ -12,7 +12,7 @@ const MAKERS = [
   ["brandt.png", /^brandt\b/],
   ["carlisle.png", /^sparta\b/], // Carlisle's own brush line
   ["classen.jpg", /^classen\b/],
-  ["control-solutions.ico", /^control solutions\b/],
+  ["control-solutions.ico", /^(control solutions|csi)\b/],
   ["corteva.ico", /^corteva\b/],
   ["costco.svg", /^kirkland signature\b/], // Costco's own brand
   ["drexel.png", /^drexel\b/],

@@ -115,7 +115,7 @@ export function Swipe({ label, start = 0, onIndex, children }) {
     show(i);
   };
   return (
-    <div ref={ref} role="region" aria-label={label} tabIndex={0} onScroll={onScroll} className="waves-fig-swipe">
+    <div ref={ref} role="region" aria-label={label} tabIndex={0} onScroll={onScroll} className="waves-fig-swipe u-edge-fade">
       {slides.map((slide, i) => (
         <div key={slide.key ?? i} onClick={onIndex ? () => pick(i) : undefined}>{slide}</div>
       ))}

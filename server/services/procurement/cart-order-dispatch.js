@@ -234,7 +234,7 @@ async function settleUnknown(conn, order, err, { notify, env, cents }) {
   const results = [];
   for (const [i, ctx] of contexts(order, { notify }).entries()) {
     const own = Object.assign(new Error(err.message), { ...err, cents: shares[i] });
-    const args = { ctx, vendor: ctx.vendor, quoteCents: shares[i], historyCents: null, orderCaps: settleCaps(env), env };
+    const args = { ctx, vendor: ctx.vendor, quoteCents: shares[i], orderCaps: settleCaps(env), env };
     results.push(await dispatch.parkAmbiguousSubmit(conn, own, args).catch((parkErr) => dispatch.settleAfterError(conn, parkErr, { ...args, submitted: true, placed: null })));
   }
   return outcomeOf(order, results);

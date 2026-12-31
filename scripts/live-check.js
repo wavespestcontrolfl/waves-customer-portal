@@ -81,7 +81,7 @@ async function switchState(ask, name) {
     const found = (await ask('explain_switch', { about: name })).switches.find((entry) => entry.switch === name);
     if (!found) return { name, state: 'gone', text: `${name}: the running portal has no such switch` };
     const [state, words] = STATES.get(found.is_on) || PARTLY;
-    return { name, state, caution: found.caution, text: [`${name}: ${words}.`, found.what_it_does, found.caution].filter(Boolean).join(' ') };
+    return { name, state, setTo: found.set_to, caution: found.caution, text: [`${name}: ${found.set_to ? `SET TO "${found.set_to}" in production, not a plain on or off` : words}.`, found.what_it_does, found.caution].filter(Boolean).join(' ') };
   } catch (error) {
     return { name, state: 'unknown', text: `${name}: NOT KNOWN, the portal could not be read (${error.message.split('\n')[0]}). Do not guess from the code` };
   }
@@ -150,7 +150,7 @@ async function pullRequest(number, { gh, ask }) {
 async function oneSwitch(name, { ask }) {
   const found = await switchState(ask, name);
   const say = {
-    partly: 'the switch is not plainly on or off, so it may run in part',
+    partly: found.setTo ? `the switch is set to "${found.setTo}". Read its note before you call that on or off` : 'the switch is not plainly on or off, so it may run in part',
     on: 'the switch is on. That does not prove the feature works',
     off: 'the switch is off', gone: 'the running portal has no switch by that name', unknown: 'I could not see whether it is on',
   }[found.state];

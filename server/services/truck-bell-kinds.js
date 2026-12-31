@@ -9,6 +9,7 @@ const db = require('../models/db');
 const { fitAction } = require('./admin-alert-names');
 // Loaded when the bells run: payments load this file for their own bells and must not load the truck screens with it.
 const truckSplit = () => require('./truck-split');
+const truckLimits = () => require('./truck-limits');
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const amount = (n, unit) => `${Number(Number(n).toFixed(2))} ${String(unit || '').replace(/_/g, ' ')}`.trim();
@@ -41,6 +42,16 @@ function whyCount(product, split) {
   return wrong.raw == null ? `${wrong.name}'s truck was counted in another unit.` : `${wrong.name} used more than that truck held.`;
 }
 
+/** For the stock-low: kind (attention-bell-kinds.js): each truck that is low, unless the product is low for the company already. */
+async function loadLowTrucks(alreadyLow) {
+  if (!await truckSplit().splitTrucks(db)) return [];
+  await require('./procurement/stock-outlook').stockOutlookOnceRead(); // a bell must not close because the visits were not read yet
+  return (await truckLimits().lowTrucks()).filter(({ product }) => !alreadyLow.has(product.id)).map(({ product, truck }) => item({
+    id: `${product.id}:${truck.technicianId}`, productId: product.id, name: product.name, templates: [(name) => `${truck.name}'s truck is low on ${name}`],
+    why: `${amount(truck.amount, product.inventory_unit)} left, low at ${amount(truck.lowAt, product.inventory_unit)}.`, doneWhen: 'restocked',
+  }));
+}
+
 async function loadDifferences() {
   const products = await db('products_catalog').where('active', true).select('id', 'name', 'inventory_unit', 'inventory_on_hand');
   const splits = await truckSplit().splitOf(products);
@@ -58,4 +69,4 @@ const TRUCK_KINDS = [
     group: { area: 'Inventory', action: (n) => `count ${plural(n, 'more product', 'more products')} on the trucks`, link: '/admin/inventory?tab=products' } },
 ];
 
-module.exports = { TRUCK_KINDS };
+module.exports = { TRUCK_KINDS, loadLowTrucks };

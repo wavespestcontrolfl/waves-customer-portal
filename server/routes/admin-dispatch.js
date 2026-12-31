@@ -81,6 +81,7 @@ const techSeries = require('../services/tech-move-series');
 const smsTemplatesRouter = require('./admin-sms-templates');
 const logger = require('../services/logger');
 const { VISIT_NO_CUSTOMER_CODE, VISIT_NO_CUSTOMER_MESSAGE } = require('../services/invoice-helpers');
+const { closeoutStock } = require('../services/truck-limits');
 
 const { etDateString, addETDays, parseETDateTime, validScheduleDate, validCalendarDate, dateOnlyString } = require('../utils/datetime-et');
 const { arrivalWindowRange, formatSmsTimeRange } = require('../utils/sms-time-format');
@@ -4140,7 +4141,7 @@ router.get('/products/catalog', async (req, res, next) => {
       .orderBy('category')
       .orderBy('name');
     const isAdminRequest = req.techRole === 'admin';
-    const shown = isAdminRequest ? products : products.map(stripCatalogOwnerPricing);
+    const shown = isAdminRequest ? products : (await closeoutStock(req, { products })).products.map(stripCatalogOwnerPricing);
     res.json({ products: shown.map((product) => ({ ...product, dial_rates: dialRatesFor(product.name), spot_water: spotWater(product.name), treats: lawnTargets(product) })) });
   } catch (err) { next(err); }
 });
@@ -4226,9 +4227,10 @@ router.get('/:serviceId/customer-messages', async (req, res, next) => {
 router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
   try {
     if (!(await assertRecapOwnership(req, res))) return;
-    const ctx = await PestRecap.buildRecapContext(req.params.serviceId, undefined, {
+    // The stock is read here, never after the ownership check that lets the customer's messages through.
+    const ctx = await closeoutStock(req, await PestRecap.buildRecapContext(req.params.serviceId, undefined, {
       includeCommonProducts: req.query.include === 'common_products',
-    });
+    }));
     if (!ctx.ok) return res.status(recapStatusForReason(ctx.reason)).json({ error: ctx.reason });
     const gates = require('../config/feature-gates');
     // GATE_ONE_TAP_REPORT: the pest report sheet runs the one-tap flow. The key exists only while the gate is live, and
@@ -5323,7 +5325,7 @@ router.post('/slot-check', async (req, res, next) => {
 router.get('/:serviceId/tree-shrub/fast-context', async (req, res, next) => {
   try {
     if (!(await assertRecapOwnership(req, res))) return;
-    const ctx = await require('../services/tree-shrub-fast-context').buildTreeShrubFastContext(req.params.serviceId);
+    const ctx = await closeoutStock(req, await require('../services/tree-shrub-fast-context').buildTreeShrubFastContext(req.params.serviceId));
     if (!ctx.ok) return res.status(recapStatusForReason(ctx.reason)).json({ error: ctx.reason });
     const { ok, ...body } = ctx;
     // /complete takes a tree & shrub visit's stock below zero instead of refusing (the same rule), so the sheet lets a
@@ -5353,7 +5355,7 @@ router.get('/:serviceId/tree-shrub/fast-context', async (req, res, next) => {
 router.get('/:serviceId/lawn-reservice/fast-context', async (req, res, next) => {
   try {
     if (!(await assertRecapOwnership(req, res))) return;
-    const ctx = await require('../services/lawn-reservice-fast-context').buildLawnReserviceFastContext(req.params.serviceId);
+    const ctx = await closeoutStock(req, await require('../services/lawn-reservice-fast-context').buildLawnReserviceFastContext(req.params.serviceId));
     if (!ctx.ok) {
       const status = ctx.reason === 'not_lawn_re_service' ? 409 : recapStatusForReason(ctx.reason);
       return res.status(status).json({ error: ctx.reason, code: ctx.reason });
@@ -5377,7 +5379,7 @@ router.get('/:serviceId/lawn-reservice/fast-context', async (req, res, next) => 
 // Same refusals as the lawn re-service context above: 409 when the visit is another type.
 async function sendShortFormContext(req, res, builder, otherType, line = 'termite') {
   if (!(await assertRecapOwnership(req, res))) return;
-  const ctx = await require('../services/termite-treatment-fast-context')[builder](req.params.serviceId);
+  const ctx = await closeoutStock(req, await require('../services/termite-treatment-fast-context')[builder](req.params.serviceId));
   if (!ctx.ok) {
     const status = ctx.reason === otherType ? 409 : recapStatusForReason(ctx.reason);
     res.status(status).json({ error: ctx.reason, code: ctx.reason });

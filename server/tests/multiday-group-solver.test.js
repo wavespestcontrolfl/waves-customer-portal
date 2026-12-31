@@ -217,4 +217,41 @@ describe('Waves Pure-Node Multi-Day Group Route Solver (Phase 2a)', () => {
     expect(pingRes.moves).toEqual([]);
     expect(pingRes.iterations).toBe(1);
   });
+
+  describe('owner rules for the month planner (2026-12-30)', () => {
+    // One Sarasota stop alone on Tuesday; two more on Thursday. The planner wants it on Thursday.
+    const lone = { id: 'lone', serviceDate: '2026-12-22', technicianId: 'tech-1', customerId: 'c-1', ...SARASOTA_1, durationMin: 25, locked: false, minDate: '2026-12-22', maxDate: '2026-12-25' };
+    const near = (id, date, at, extra = {}) => ({ id, serviceDate: date, technicianId: 'tech-1', customerId: `c-${id}`, ...at, durationMin: 25, locked: true, ...extra });
+    const solve = (stops, dates = ['2026-12-22', '2026-12-24'], overrides = {}) => solveMultiDaySchedule({ stops, days: makeDays(dates, ['tech-1'], overrides), todayEt: '2026-12-15' });
+
+    test('two services at one home never land on the same day', () => {
+      const moved = solve([lone, near('a', '2026-12-24', SARASOTA_2), near('b', '2026-12-24', SARASOTA_3)]);
+      expect(moved.moves).toEqual([expect.objectContaining({ serviceId: 'lone', toDate: '2026-12-24' })]);
+      const sameHome = solve([lone, near('a', '2026-12-24', SARASOTA_2), near('b', '2026-12-24', SARASOTA_1, { customerId: 'c-1' })]);
+      expect(sameHome.moves).toEqual([]);
+      const sameKey = solve([{ ...lone, homeKey: 'p:c-1:1' }, near('a', '2026-12-24', SARASOTA_2), near('b', '2026-12-24', SARASOTA_3, { customerId: 'c-1', homeKey: 'p:c-1:1' })]);
+      expect(sameKey.moves).toEqual([]);
+      const secondHome = solve([lone, near('a', '2026-12-24', SARASOTA_2), near('b', '2026-12-24', SARASOTA_3, { customerId: 'c-1' })]);
+      expect(secondHome.moves).toHaveLength(1);
+      const nextDoor = (propertyId) => solve([{ ...lone, propertyId: 1 }, near('a', '2026-12-24', SARASOTA_2), near('b', '2026-12-24', { ...SARASOTA_1, lat: SARASOTA_1.lat + 0.0005 }, { customerId: 'c-1', propertyId })]);
+      expect(nextDoor(2).moves).toHaveLength(1);
+      expect(nextDoor(1).moves).toEqual([]);
+      expect(nextDoor(null).moves).toEqual([]);
+    });
+
+    test('Friday takes only south visits, and a south visit stays on its Friday', () => {
+      const FRI = '2026-12-25'; const south = { [FRI]: { routeZones: ['venice'] } };
+      const friday = [near('a', FRI, SARASOTA_2), near('b', FRI, SARASOTA_3)];
+      expect(solve([lone, ...friday], ['2026-12-22', FRI]).moves).toHaveLength(1);
+      expect(solve([lone, ...friday], ['2026-12-22', FRI], south).moves).toEqual([]);
+
+      const southStop = { ...lone, ...VENICE_1, routeZone: 'venice' };
+      expect(solve([southStop, near('v', FRI, VENICE_2)], ['2026-12-22', FRI], south).moves).toEqual([expect.objectContaining({ serviceId: 'lone', toDate: FRI })]);
+
+      const onFriday = { ...southStop, serviceDate: FRI };
+      const tuesday = [near('v', '2026-12-22', VENICE_2)];
+      expect(solve([onFriday, ...tuesday], ['2026-12-22', FRI]).moves).toHaveLength(1);
+      expect(solve([onFriday, ...tuesday], ['2026-12-22', FRI], south).moves).toEqual([]);
+    });
+  });
 });

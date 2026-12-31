@@ -62,7 +62,7 @@ const SKIP = !process.env.DATABASE_URL;
   const failure = (message, props) => Object.assign(new Error(message), props);
   const run = (place, { now = new Date(), using = env, onlyAdapters = ['siteone'] } = {}) => dispatchCartOrders({
     conn: mockTrx, env: using, notify, clock: typeof now === 'function' ? now : () => now, onlyAdapters,
-    registry: { siteone: place ? { key: 'siteone', configured: () => true, quotesAtPlace: true, packagedQuantity: true, preSubmitTotal: 'vendor', place } : { remoteRunner: 'mac' } },
+    registry: { siteone: place ? { key: 'siteone', configured: () => true, quotesAtPlace: true, place } : { remoteRunner: 'mac' } },
   });
   const three = async () => { const ids = [await put('A-1', 30), await put('B-2', 50), await put('C-3', 60)]; await tap(ids, 14000, 15120); return ids; };
   const expectBackInCart = async (ids, stop) => {
@@ -206,7 +206,7 @@ const SKIP = !process.env.DATABASE_URL;
   test('a line is never bought on its own, outside its order', async () => {
     const [id] = await three();
     const place = store(3000);
-    const adapters = { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, packagedQuantity: true, preSubmitTotal: 'vendor', place } };
+    const adapters = { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, place } };
     expect(await dispatchRestockOrder(id, { conn: mockTrx, adapters, env, notify })).toMatchObject({ skipped: 'cart_order' });
     expect(place).not.toHaveBeenCalled();
   });
@@ -358,7 +358,7 @@ const SKIP = !process.env.DATABASE_URL;
     const place = store(8600);
     const price = async (payCard) => {
       await techCart.orderOfficeCart({ requestIds: ids, shownCents: 8000 });
-      await answerQuotes(mockTrx, 8600, { adapter: { packagedQuantity: true, quoteOrder: async () => ({ totalCents: 8600, inStock: 2, payCard }) } });
+      await answerQuotes(mockTrx, 8600, { adapter: { quoteOrder: async () => ({ totalCents: 8600, inStock: 2, payCard }) } });
       return { quoteId: (await row(ids[0])).metadata.quote.id, totalCents: 8600, adminId: admin };
     };
     // Shown Pay at Branch, then the card was set; and the other way around.

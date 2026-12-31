@@ -2470,7 +2470,7 @@ function WavesLogoTile({ compact }) {
       background: B.wavesBlue, border: '1px solid rgba(4,57,94,0.22)', overflow: 'hidden',
       display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
     }}>
-      <img src="/waves-logo.png" alt="" style={{ width: '84%', height: '84%', objectFit: 'contain', display: 'block' }} />
+      <img src="/waves-logo-small.png" alt="" style={{ width: '84%', height: '84%', objectFit: 'contain', display: 'block' }} />
     </span>
   );
 }
@@ -2598,7 +2598,7 @@ function SavedHomeView({ customer, entry, identity, property }) {
           padding: '12px 16px', paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))',
           display: 'flex', alignItems: 'center', gap: 10,
         }}>
-          <img src="/waves-logo.png" alt="" style={{ height: 34, width: 'auto', display: 'block', flexShrink: 0 }} />
+          <img src="/waves-logo-small.png" alt="" style={{ height: 34, width: 'auto', display: 'block', flexShrink: 0 }} />
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 16, fontWeight: 700, color: PORTAL_SHELL.text, lineHeight: 1.2 }}>Waves</div>
             <div role="status" data-testid="portal-updating" style={{ fontSize: 14, color: PORTAL_SHELL.muted, lineHeight: 1.3 }}>Updating…</div>
@@ -16632,7 +16632,7 @@ function ChatWidget({ customer, onClose, initialQuestion, onNavigate }) {
           background: 'rgba(255,255,255,0.96)',
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <img src="/waves-logo.png" alt="Waves" style={{ height: 40, width: 'auto', display: 'block', flexShrink: 0 }} />
+            <img src="/waves-logo-small.png" alt="Waves" style={{ height: 40, width: 'auto', display: 'block', flexShrink: 0 }} />
             <div>
               <div style={{ fontSize: 15, fontWeight: 700, color: PORTAL_SHELL.text }}>Waves Assistant</div>
               <div style={{ fontSize: 14, color: PORTAL_SHELL.muted, marginTop: 2 }}>Usually replies instantly</div>
@@ -17289,7 +17289,7 @@ export default function PortalPage() {
         position: 'sticky', top: 0, zIndex: 100,
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 auto', minWidth: 0 }}>
-          <img src="/waves-logo.png" alt="" style={{ height: 34, width: 'auto', display: 'block', flexShrink: 0 }} />
+          <img src="/waves-logo-small.png" alt="" style={{ height: 34, width: 'auto', display: 'block', flexShrink: 0 }} />
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 16, fontWeight: 700, color: PORTAL_SHELL.text, lineHeight: 1.2, overflowWrap: 'anywhere' }}>Waves</div>
           </div>

@@ -48,7 +48,7 @@ const SKIP = !process.env.DATABASE_URL;
       if (!verdict.ok) throw Object.assign(new Error(verdict.message), { refuse: verdict.reason, clicked: false });
       return { externalOrderNumber: 'TEST-1', amountCents: total, evidence: {} };
     });
-    const registry = { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, packagedQuantity: true, preSubmitTotal: 'vendor', place: buy } };
+    const registry = { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, place: buy } };
     return dispatchCartOrders({ conn: mockTrx, registry, env: using, notify, onlyAdapters: ['siteone'] }).then((results) => ({ results, buy }));
   };
 

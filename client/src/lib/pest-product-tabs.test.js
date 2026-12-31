@@ -30,6 +30,13 @@ describe('pestCards', () => {
     expect(more.map((row) => row.name)).toEqual(['Adjourn SC', 'Tekko Pro', 'Demand CS']);
   });
 
+  it('offers only what is tagged for pest, and keeps what the visit brought', () => {
+    const crossfire = product('x', 'MGK Crossfire', { service_lines: null });
+    const shelf = [tekko, crossfire, product('v', 'Conserve SC', { service_lines: ['tree_shrub', 'palm'] })];
+    expect(pestCards({ rows: [], catalog: shelf, tab: 'Spray' }).more.map((row) => row.name)).toEqual(['Tekko Pro']);
+    expect(pestCards({ rows: [rowOf(crossfire)], catalog: shelf, tab: 'Spray' }).planned.map((row) => row.name)).toEqual(['MGK Crossfire']);
+  });
+
   it('leaves a product where it stands once it is added', () => {
     expect(names([rowOf(taurus), rowOf(tekko, { added: true })])).toEqual(['Adjourn SC', 'LESCO Crosscheck Plus', 'Tekko Pro', 'Demand CS']);
   });

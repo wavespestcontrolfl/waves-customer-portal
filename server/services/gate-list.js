@@ -51,13 +51,6 @@ const NON_FLIPPABLE_CORE_GATES = new Set([
   'CONTACT_LOGIN_HOLDER_ONLY',
   'CRON_JOBS',
 ].map((suffix) => `GATE_${suffix}`));
-// Features the owner retired whose code is still in place: a switch here could
-// pay money the offer letters no longer promise.
-const RETIRED_NON_FLIPPABLE_GATES = new Set([
-  'TECH_REWARDS_MONTHLY_BONUS',
-  'TECH_REWARDS_STAY_BONUS',
-].map((suffix) => `GATE_${suffix}`));
-const RETIRED_GATE_REASON = 'Retired under Offer Letter v11/v12 and must stay off.';
 const CORE_GATE_REASON = 'Core security and runtime switches must be changed directly in Railway.';
 
 // Production restart blackout windows (Eastern Time, owner 2026-10-26 / 11-02 / 11-03):
@@ -147,9 +140,6 @@ function coreGateRefusal(name) {
   }
   if (NON_FLIPPABLE_CORE_GATES.has(name)) {
     return { error: CORE_GATE_REASON, code: 'by_owner_rule', rule: 'core_gate' };
-  }
-  if (RETIRED_NON_FLIPPABLE_GATES.has(name)) {
-    return { error: RETIRED_GATE_REASON, code: 'by_owner_rule', rule: 'retired_gate' };
   }
   return null;
 }

@@ -747,7 +747,7 @@ export function ProtectedRoute({ children }) {
       <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'transparent', fontFamily: FONTS.body, padding: 24, boxSizing: 'border-box' }}>
         <div data-glass="card" style={{ width: 'min(360px, 100%)', background: '#fff', border: '1px solid #E7E2D7', borderRadius: 16, padding: 28, textAlign: 'center', color: COLORS.glassNavy, boxShadow: '0 1px 2px rgba(15,23,42,0.04)', position: 'relative' }}>
           <img
-            src="/waves-logo.png"
+            src="/waves-logo-small.png"
             alt="Waves"
             style={{ height: 64, display: 'block', margin: '0 auto 14px' }}
           />

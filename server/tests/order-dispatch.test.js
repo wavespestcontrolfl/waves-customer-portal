@@ -7,7 +7,6 @@
  *   - the ledger claim (status placing) is inserted BEFORE the adapter is
  *     called; a conflicting claim skips (already_claimed) with no call
  *   - no eligible price row (vendor SKU) → needs_review 'no_price', bell
- *   - no identical prior vendor order → needs_review 'no_binding_total'
  *   - caps: both env vars required; per-order and monthly (non-failed rows
  *     count) → needs_review, request stays open, bell; the monthly check is
  *     an advisory-locked reservation that writes amount_cents before the call
@@ -21,7 +20,7 @@
  *   - the claim re-checks the sweep's eligibility (active, enabled, still
  *     low) and CANCELS a request the catalog no longer authorizes
  *   - every adapter needs the eligible price row; the vendor quantity is
- *     packages (SiteOne, pack size from the row) or a count (Sticker Mule)
+ *     packages (pack size from the row)
  *   - a bell that fails to send is persisted (evidence.bell, bellAt null),
  *     reported, and re-rung by the next run
  */
@@ -41,7 +40,7 @@ jest.mock('../services/procurement/auto-reorder', () => ({
   ringRestockBell: jest.fn(async ({ notify, product, request }) => notify('system', `Restock: ${product.name} is low`, 'order manually', { bell: true, dedupeKey: `auto-reorder:${request.id}` })),
 }));
 
-const mockState = { request: null, vendor: null, product: null, pricing: null, ledgerRows: [], freshRequestStatus: 'open', monthly: 0, claimConflict: false, updates: [], deletes: [], sibling: null, stale: [], pendingBells: [], unsettledHolds: [], historyPolicy: null, ledgerSettled: false, liveAutoOrder: null, priorUnreconciled: null, dispatchedLedger: null };
+const mockState = { request: null, vendor: null, product: null, pricing: null, ledgerRows: [], freshRequestStatus: 'open', monthly: 0, claimConflict: false, updates: [], deletes: [], sibling: null, stale: [], pendingBells: [], ledgerSettled: false, liveAutoOrder: null, priorUnreconciled: null, dispatchedLedger: null };
 
 jest.mock('../models/db', () => {
   const mkChain = (table) => {
@@ -51,26 +50,15 @@ jest.mock('../models/db', () => {
     q.where = (w) => { q._where = w; return q; };
     q.whereRaw = (sql, bindings) => { (q._raws = q._raws || []).push([sql, bindings]); return q; };
     q.first = async (...cols) => {
-      if (table === 'system_settings') {
-        const val = typeof mockState.historyPolicy === 'function' ? mockState.historyPolicy() : mockState.historyPolicy;
-        return val == null ? null : { value: typeof val === 'string' ? val : JSON.stringify(val) };
-      }
       if (cols[0] === 'vo.status') return mockState.liveAutoOrderAfterBell && mockState.bellRung ? mockState.liveAutoOrderAfterBell : mockState.liveAutoOrder; // findLiveAutoOrder's aliased join (a claim landing after the hand-off bell: liveAutoOrderAfterBell)
-      if (table === 'vendor_orders' && cols[0] === 'id' && cols[1] === 'status' && q._where?.restock_request_id) return mockState.requestLedger || null; // settleRequestLedgerBells locked row
-      if (table === 'vendor_orders' && cols[0] === 'id' && cols[1] === 'status') return { id: 'ledger-1', status: mockState.ledgerSettled ? 'needs_review' : 'placing' }; // recordPlaced's / authorizeHistoryOrder's locked ledger read
+      if (table === 'vendor_orders' && cols[0] === 'id' && cols[1] === 'status') return { id: 'ledger-1', status: mockState.ledgerSettled ? 'needs_review' : 'placing' }; // recordPlaced's locked ledger read
       // deliverBell's locked version read: the row's CURRENT bell is the one being delivered (the park's / the pending row's), unless a test replaced it (bellStampMiss).
       if (table === 'vendor_orders' && cols[0] === 'id' && cols[1] === 'evidence') { const pending = mockState.pendingBells.find((r) => r.id === q._where?.id); return { id: q._where?.id, evidence: { bell: { v: mockState.bellStampMiss ? 'replaced' : (pending?.evidence?.bell?.v ?? mockState.currentBellV ?? null) } } }; }
-      if (table === 'vendor_orders' && cols.length === 1 && cols[0] === 'id') {
-        if (q._where?.external_order_number) return mockState.savedOrderMatch ? { id: q._where.id } : null;
-        return mockState.requestLedger || null;
-      }
-      if (cols[0] === 'vo.id' && (cols[1] === 'vo.restock_request_id' || q._where === 'vo.id')) return mockState.liveSkuOrder || null; // authorizeHistoryOrder / competingLedgerStillLive
+      if (table === 'vendor_orders' && cols.length === 1 && cols[0] === 'id') return mockState.requestLedger || null; // settleRequestLedgerBells' locked row
       if (cols[0] === 'vo.id') return mockState.priorUnreconciled; // the claim's prior-order belt
       if (cols[0] === 'request_payload') return mockState.dispatchedLedger; // orderedQuantityFor
       if (cols[0] === 'evidence' && table === 'vendor_orders') return { evidence: mockState.parkedEvidence || {} }; // attachLatePlacement
-      if (cols[0] === 'placed_at' && table === 'vendor_orders') return mockState.lockedHold || null; // settleHoldLocked / expireHoldLocked
       if (cols[0] === 'amount_cents' && table === 'vendor_orders') { const r = [...mockState.updates].reverse().find((u) => u.table === 'vendor_orders' && u.row.amount_cents != null); return { amount_cents: r ? r.row.amount_cents : null, created_at: mockState.reservedAt || null }; } // settledFinalCents: the reserved amount
-      if (table === 'notifications') return mockState.openBell ? { id: 'n-open' } : null; // bellStillOpen
       if (table === 'product_restock_requests') {
         if (cols[0] === 'status') return { status: mockState.freshRequestStatus, source: mockState.request?.source }; // the mid-flight re-reads (recordPlaced, bellUndispatchable's post-write re-check)
         if (cols[0] === 'id') return mockState.sibling; // the sibling live-request probe
@@ -82,7 +70,6 @@ jest.mock('../models/db', () => {
       return null;
     };
     q.sum = () => q;
-    q.pluck = async () => mockState.receivedOrders || [];
     // A vendor_orders update returns 0 rows when the ledger row already left 'placing' (mockState.ledgerSettled).
     // (a status transition, or the cap reservation's amount-only write — the green path's order-facts attach carries external_order_number and still lands).
     q.update = async (row) => { if (table === 'notifications' && mockState.bellRetireThrows) throw new Error('bell retire lost connection'); if (table === 'vendor_orders' && row.status && mockState.parkThrowsOnce) { mockState.parkThrowsOnce = false; throw new Error('park lost connection'); } if (table === 'vendor_orders' && typeof row.evidence === 'string') { try { const v = JSON.parse(row.evidence).bell?.v; if (v) mockState.currentBellV = v; } catch { /* not a bell write */ } } mockState.updates.push({ table, row, ...(q._raws ? { raws: q._raws } : {}) }); if (table === 'vendor_orders' && mockState.bellStampMiss && row.evidence && !row.status) return 0; return table === 'vendor_orders' && mockState.ledgerSettled && (row.status || (row.amount_cents != null && row.external_order_number === undefined)) ? 0 : 1; };
@@ -96,10 +83,9 @@ jest.mock('../models/db', () => {
     };
     q.insert = (r) => { row = r; return { onConflict: () => ({ ignore: () => ({ returning }), merge: () => ({ whereRaw: () => ({ returning }), returning }) }), returning }; };
     q.then = (ok, err) => {
-      const isHoldScan = table.startsWith('vendor_orders') && (q._raws || []).some(([sql]) => /totalSource/.test(String(sql)));
       const rows = table.startsWith('vendor_orders')
-        ? (q._pendingBells ? mockState.pendingBells : isHoldScan ? mockState.unsettledHolds : mockState.stale)
-        : (table.startsWith('product_restock_requests') ? (mockState.dispatchable || []) : table === 'product_inventory_movements' ? (mockState.countRows || []) : table === 'products_catalog' ? (mockState.otherVendorProducts || []) : []);
+        ? (q._pendingBells ? mockState.pendingBells : mockState.stale)
+        : (table.startsWith('product_restock_requests') ? (mockState.dispatchable || []) : []);
       return Promise.resolve(rows).then(ok, err);
     };
     return q;
@@ -113,19 +99,29 @@ jest.mock('../models/db', () => {
 const { auditVendorOrder } = require('../services/audit-log');
 const dispatch = require('../services/procurement/order-dispatch');
 
-const ENV = { GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_STICKERMULE: 'true', GATE_AUTO_ORDER_SITEONE: 'true', STICKERMULE_API_KEY: 'test-key', AUTO_ORDER_MAX_PER_ORDER_CENTS: '50000', AUTO_ORDER_MAX_MONTHLY_CENTS: '100000' };
-const baseRequest = () => ({ id: 'req-1', product_id: 'prod-sticker', status: 'open', source: 'auto_reorder', requested_quantity: '500', unit: 'each', metadata: { vendorId: 'vend-sm', vendorSku: '4242' } });
-const stickerMule = { id: 'vend-sm', name: 'Sticker Mule', code: 25, active: true };
-const sticker = { id: 'prod-sticker', name: 'Yard sign sticker', active: true, auto_reorder_enabled: true, inventory_on_hand: '40', low_stock_threshold: '100', auto_reorder_vendor_id: 'vend-sm', reorder_quantity: '500', inventory_unit: 'each' };
+const ENV = { GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', AUTO_ORDER_MAX_PER_ORDER_CENTS: '50000', AUTO_ORDER_MAX_MONTHLY_CENTS: '100000' };
+const baseRequest = () => ({ id: 'req-1', product_id: 'prod-sticker', status: 'open', source: 'auto_reorder', requested_quantity: '500', unit: 'each', metadata: { vendorId: 'vend-s1', vendorSku: '4242' } });
+const siteOne = { id: 'vend-s1', name: 'SiteOne', code: 1, active: true };
+const sticker = { id: 'prod-sticker', name: 'Yard sign sticker', active: true, auto_reorder_enabled: true, inventory_on_hand: '40', low_stock_threshold: '100', auto_reorder_vendor_id: 'vend-s1', reorder_quantity: '500', inventory_unit: 'each' };
 const talstar = { id: 'prod-chem', name: 'Talstar', active: true, auto_reorder_enabled: true, inventory_on_hand: '20', low_stock_threshold: '64', auto_reorder_vendor_id: 'vend-s1', reorder_quantity: '256', inventory_unit: 'fl_oz' };
 
-function mockAdapter(overrides = {}) {
-  return { key: 'stickermule', preSubmitTotal: 'vendor', bindingQuote: jest.fn(async () => ({ cents: 31400, source: 'order SM-0' })), place: jest.fn(async () => ({ externalOrderNumber: 'SM-1', amountCents: 31400, response: { ok: 1 }, evidence: { itemId: 4242 } })), ...overrides };
+// A store that reads its own total at checkout: like the real adapters, place() asks beforeSubmit (the
+// cap reservation) right before the click and refuses on its answer. `quotesAtPlace` hands `place` over
+// as is, for the tests that script the check themselves.
+const CHECKOUT_CENTS = 31400;
+function mockAdapter({ place = async () => ({ externalOrderNumber: 'SM-1', amountCents: CHECKOUT_CENTS, response: { ok: 1 }, evidence: { itemId: 4242 } }), quotesAtPlace = false, ...overrides } = {}) {
+  const buy = jest.fn(place);
+  const checkedPlace = jest.fn(async (args) => {
+    const verdict = await args.beforeSubmit(CHECKOUT_CENTS);
+    if (!verdict.ok) throw Object.assign(new Error(verdict.message), { refuse: verdict.reason, cents: CHECKOUT_CENTS });
+    return buy(args);
+  });
+  return { key: 'siteone', place: quotesAtPlace ? place : checkedPlace, buy, ...overrides };
 }
 
 let notify;
 beforeEach(() => {
-  Object.assign(mockState, { request: baseRequest(), vendor: stickerMule, product: sticker, pricing: { vendor_sku: '4242', price: '314.00', quantity: '500' }, ledgerRows: [], freshRequestStatus: 'open', monthly: 0, claimConflict: false, updates: [], deletes: [], sibling: null, stale: [], pendingBells: [], unsettledHolds: [], historyPolicy: null, lockedHold: null, openBell: false, savedOrderMatch: false, liveSkuOrder: null, otherVendorProducts: [], ledgerSettled: false, liveAutoOrder: null, priorUnreconciled: null, dispatchedLedger: null, currentBellV: null });
+  Object.assign(mockState, { request: baseRequest(), vendor: siteOne, product: sticker, pricing: { vendor_sku: '4242', price: '314.00', quantity: '500' }, ledgerRows: [], freshRequestStatus: 'open', monthly: 0, claimConflict: false, updates: [], deletes: [], sibling: null, stale: [], pendingBells: [], ledgerSettled: false, liveAutoOrder: null, priorUnreconciled: null, dispatchedLedger: null, currentBellV: null });
   for (const k of Object.keys(ENV)) process.env[k] = ENV[k];
   notify = jest.fn(async () => ({ id: 'n1' }));
   auditVendorOrder.mockClear();
@@ -133,8 +129,8 @@ beforeEach(() => {
 afterAll(() => { for (const k of Object.keys(ENV)) delete process.env[k]; });
 
 // The real SiteOne bot is never in the server's registry (SITEONE_ORDER_RUNNER mac / office only), so the login-driven path of canAutoOrder is exercised with an injected adapter.
-const loginAdapter = () => ({ key: 'siteone', quotesAtPlace: true, packagedQuantity: true, loginRequired: true, loginConfigured: (c) => !!(c && c.password && c.accountNumber), place: jest.fn() });
-const run = (adapter, opts = {}) => dispatch.dispatchRestockOrder('req-1', { notify, adapters: { stickermule: adapter, siteone: adapter }, ...opts });
+const loginAdapter = () => ({ key: 'siteone', loginRequired: true, loginConfigured: (c) => !!(c && c.password && c.accountNumber), place: jest.fn() });
+const run = (adapter, opts = {}) => dispatch.dispatchRestockOrder('req-1', { notify, adapters: { siteone: adapter }, ...opts });
 // The last ledger write with a status: the bellAt stamp that follows a bell is a separate evidence-only update.
 const lastLedgerPatch = () => mockState.updates.filter((u) => u.table === 'vendor_orders' && u.row.status).pop().row;
 const ledgerStatus = () => mockState.updates.filter((u) => u.table === 'vendor_orders').map((u) => u.row.status).filter(Boolean).pop();
@@ -155,7 +151,7 @@ test('master gate off → no claim; the request is handed off with the sweep\'s 
 });
 
 test('vendor gate off → skipped, no ledger row', async () => {
-  process.env.GATE_AUTO_ORDER_STICKERMULE = 'false';
+  process.env.GATE_AUTO_ORDER_SITEONE = 'false';
   expect((await run(mockAdapter())).skipped).toBe('vendor_gated');
   expect(mockState.ledgerRows).toHaveLength(0);
 });
@@ -181,60 +177,12 @@ test('placed: claim first, then ledger placed + request ordered + audit, no bell
   expect(mockState.advisoryLocks).toHaveLength(1); // pricing advisory lock taken by the claim (Codex r10 P1)
   expect(r.status).toBe('placed');
   expect(r.externalOrderNumber).toBe('SM-1');
-  expect(mockState.ledgerRows[0]).toMatchObject({ status: 'placing', adapter: 'stickermule', restock_request_id: 'req-1' });
-  expect(a.bindingQuote).toHaveBeenCalledWith({ vendorSku: '4242', quantity: 500, since: null, countedAt: null, receivedOrders: [] });
-  expect(a.place).toHaveBeenCalledWith(expect.objectContaining({ vendorSku: '4242', quantity: 500, quoteCents: 31400 }));
+  expect(mockState.ledgerRows[0]).toMatchObject({ status: 'placing', adapter: 'siteone', restock_request_id: 'req-1' });
+  expect(a.place).toHaveBeenCalledWith(expect.objectContaining({ vendorSku: '4242', quantity: 1 }));
   expect(ledgerStatus()).toBe('placed');
   expect(requestStatus()).toBe('ordered');
   expect(auditVendorOrder).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'placed', amount_cents: 31400, external_order_number: 'SM-1' }));
   expect(notify).not.toHaveBeenCalled();
-});
-
-test('bindingQuote returning an outstanding order parks vendor_order_outstanding before cap reservation', async () => {
-  mockState.countRows = [{ id: 'm1', movement_type: 'correction', metadata: { source: 'owner_count', countedAt: '2026-11-17T09:00:00Z' }, created_at: new Date('2026-11-18T12:00:00Z') }];
-  mockState.receivedOrders = ['SM-5'];
-  mockState.request = { ...baseRequest(), created_at: new Date('2026-11-20T15:00:00Z') };
-  const a = {
-    ...mockAdapter(),
-    preSubmitTotal: 'history',
-    bindingQuote: jest.fn(async () => ({ cents: 31400, source: 'order SM-7', outstanding: { number: 'SM-7', why: 'coming' } })),
-  };
-  try {
-    const r = await run(a);
-    expect(a.bindingQuote).toHaveBeenCalledWith({ vendorSku: '4242', quantity: 500, since: '2026-11-20T15:00:00.000Z', countedAt: '2026-11-17T09:00:00.000Z', receivedOrders: ['SM-5'] });
-    expect(r).toMatchObject({ status: 'needs_review', reason: 'vendor_order_outstanding' });
-    expect(a.place).not.toHaveBeenCalled();
-    const parked = mockState.updates.find((u) => u.table === 'vendor_orders' && u.row.status === 'needs_review')?.row;
-    expect(JSON.parse(parked.evidence)).toMatchObject({ outstandingOrder: { number: 'SM-7', why: 'coming' } });
-    expect(parked.error).toMatch(/^vendor_order_outstanding: Sticker Mule order SM-7 holds item 4242/);
-  } finally {
-    Object.assign(mockState, { countRows: null, receivedOrders: null });
-  }
-});
-
-test('failed history lookup persists unreadable outstandingOrder evidence and preserveOutstanding keeps it locked from sweep hand-off', async () => {
-  const a = {
-    ...mockAdapter(),
-    preSubmitTotal: 'history',
-    bindingQuote: jest.fn(async () => { throw new Error('HTTP 504 timeout'); }),
-  };
-  const r = await run(a);
-  expect(r).toMatchObject({ status: 'failed', reason: 'adapter_error' });
-  const parked = mockState.updates.find((u) => u.table === 'vendor_orders' && u.row.status === 'failed')?.row;
-  expect(JSON.parse(parked.evidence)).toMatchObject({ outstandingOrder: { number: null, why: 'unreadable' } });
-
-  const dbFn = require('../models/db');
-  mockState.requestLedger = { id: 'ledger-1', status: 'failed', placed_at: null, evidence: { outstandingOrder: { number: null, why: 'unreadable' } } };
-  mockState.updates = [];
-  try {
-    const out = await dbFn.transaction((trx) => dispatch.settleRequestLedgerBells(trx, 'req-1', { preserveOutstanding: true }));
-    expect(out).toEqual({ preserved: 'vendor_order_outstanding' });
-    expect(mockState.updates.filter((u) => u.table === 'notifications' || u.table === 'vendor_orders')).toHaveLength(0);
-    // Normal manual receive/cancel (preserveOutstanding false) still settles the parked bell.
-    const manual = await dbFn.transaction((trx) => dispatch.settleRequestLedgerBells(trx, 'req-1'));
-    expect(manual).toEqual({ settled: true });
-    expect(mockState.updates.some((u) => u.table === 'notifications')).toBe(true);
-  } finally { mockState.requestLedger = null; }
 });
 
 test('a conflicting claim skips without calling the adapter', async () => {
@@ -260,14 +208,14 @@ test('caps unconfigured → needs_review, no order', async () => {
   delete process.env.AUTO_ORDER_MAX_MONTHLY_CENTS;
   const a = mockAdapter();
   expect(await run(a)).toMatchObject({ status: 'needs_review', reason: 'caps_unconfigured' });
-  expect(a.place).not.toHaveBeenCalled();
+  expect(a.buy).not.toHaveBeenCalled();
 });
 
 test('over the per-order cap → needs_review, request stays open', async () => {
   process.env.AUTO_ORDER_MAX_PER_ORDER_CENTS = '10000';
   const a = mockAdapter();
   expect(await run(a)).toMatchObject({ status: 'needs_review', reason: 'over_per_order_cap' });
-  expect(a.place).not.toHaveBeenCalled();
+  expect(a.buy).not.toHaveBeenCalled();
   expect(requestStatus()).toBeUndefined();
 });
 
@@ -275,7 +223,7 @@ test('monthly cap counts non-failed rows already in the ledger', async () => {
   mockState.monthly = 80000;
   const a = mockAdapter();
   expect(await run(a)).toMatchObject({ status: 'needs_review', reason: 'over_monthly_cap' });
-  expect(a.place).not.toHaveBeenCalled();
+  expect(a.buy).not.toHaveBeenCalled();
 });
 
 test('the monthly cap buckets by the RESERVATION-stamped created_at (fixed accounting month) and the reservation re-stamps created_at (pre-push P0, Codex r14 P1)', async () => {
@@ -310,7 +258,7 @@ test('the claim retires the request\'s manual bell in its own transaction; a fai
 
 test('a claim another pod inserts while the hand-off bell is being written retires that bell after the write (Codex r29 P1)', async () => {
   process.env.GATE_AUTO_ORDER = 'false';
-  mockState.liveAutoOrderAfterBell = { status: 'placing', external_order_number: null, vendor_name: 'Sticker Mule' };
+  mockState.liveAutoOrderAfterBell = { status: 'placing', external_order_number: null, vendor_name: 'SiteOne' };
   notify = jest.fn(async () => { mockState.bellRung = true; return { id: 'n1' }; });
   try {
     const r = await run(mockAdapter());
@@ -321,7 +269,7 @@ test('a claim another pod inserts while the hand-off bell is being written retir
 });
 
 test('stale recovery of a claim whose request an older pod received meanwhile parks WITH landedAfterReceive (Codex r29 P1)', async () => {
-  mockState.stale = [{ id: 'ledger-old', adapter: 'stickermule', amount_cents: 31400, created_at: new Date(Date.now() - 3600e3), request_id: 'req-old', product_name: 'Sticker', vendor_id: 'vend-sm', vendor_name: 'Sticker Mule' }];
+  mockState.stale = [{ id: 'ledger-old', adapter: 'siteone', amount_cents: 31400, created_at: new Date(Date.now() - 3600e3), request_id: 'req-old', product_name: 'Sticker', vendor_id: 'vend-s1', vendor_name: 'SiteOne' }];
   mockState.freshRequestStatus = 'received'; // read under the park's locks, not from the scan (Codex r30 P1)
   const r = await dispatch.recoverStalePlacing({ notify });
   expect(r.recovered).toEqual(['ledger-old']);
@@ -332,7 +280,7 @@ test('stale recovery of a claim whose request an older pod received meanwhile pa
 
 test('master gate off with an automatic order already OUT for the product → no "order manually" hand-off bell (hook r27 P0/P1)', async () => {
   process.env.GATE_AUTO_ORDER = 'false';
-  mockState.liveAutoOrder = { status: 'needs_review', external_order_number: null, vendor_name: 'Sticker Mule' }; // an ambiguous-submit park left the request open
+  mockState.liveAutoOrder = { status: 'needs_review', external_order_number: null, vendor_name: 'SiteOne' }; // an ambiguous-submit park left the request open
   const r = await run(mockAdapter());
   expect(r).toEqual({ requestId: 'req-1', skipped: 'gated', autoOrderLive: true });
   expect(notify).not.toHaveBeenCalled();
@@ -347,17 +295,6 @@ test('a handback (gate off after the claim marked the bell read) reopens the ded
   expect(reopened).toBeTruthy();
 });
 
-test('an adapter without its credential does not own requests: canAutoOrder is false until STICKERMULE_API_KEY is set (Codex r20 P2)', async () => {
-  const key = process.env.STICKERMULE_API_KEY;
-  delete process.env.STICKERMULE_API_KEY;
-  try {
-    expect(await dispatch.canAutoOrder({ vendor: stickerMule })).toBe(false);
-  } finally { process.env.STICKERMULE_API_KEY = key; }
-  expect(await dispatch.canAutoOrder({ vendor: stickerMule })).toBe(true);
-  // Its total comes from a past order, so it cannot hold the amount approved for a technician's cart.
-  expect(await dispatch.canAutoOrder({ vendor: stickerMule, adapters: dispatch.cartAdapters() })).toBe(false);
-});
-
 test('re-arming a dry-run row retires its "nothing was submitted" bell inside the claim (pre-push P0)', async () => {
   const dry = mockAdapter({ place: jest.fn(async () => ({ dryRun: true, amountCents: 31400, evidence: { dryRun: true } })) });
   expect(await run(dry)).toMatchObject({ status: 'needs_review', reason: 'dry_run' });
@@ -369,7 +306,7 @@ test('re-arming a dry-run row retires its "nothing was submitted" bell inside th
 
 test('an adapter without its credential does not CLAIM either: handed back with the bell, no ledger row, manual bell untouched (Codex r21 P2)', async () => {
   const a = { ...mockAdapter(), configured: () => false };
-  const r = await dispatch.dispatchRestockOrder('req-1', { notify, adapters: { stickermule: a, siteone: a } });
+  const r = await dispatch.dispatchRestockOrder('req-1', { notify, adapters: { siteone: a } });
   expect(r).toMatchObject({ skipped: 'adapter_unconfigured', belled: true });
   expect(mockState.ledgerRows).toHaveLength(0);
   expect(a.place).not.toHaveBeenCalled();
@@ -377,21 +314,21 @@ test('an adapter without its credential does not CLAIM either: handed back with 
 });
 
 test('the claim stamps the SKU + link it actually authorized onto the request when the eligible price row changed since the sweep (Codex r21 P2)', async () => {
-  mockState.request = { ...baseRequest(), metadata: { vendorId: 'vend-sm', vendorSku: 'OLD-1', vendorProductUrl: 'https://old.example/1' } };
-  mockState.pricing = { vendor_sku: '4242', price: '314.00', quantity: '500', vendor_product_url: 'https://stickermule.com/4242' };
+  mockState.request = { ...baseRequest(), metadata: { vendorId: 'vend-s1', vendorSku: 'OLD-1', vendorProductUrl: 'https://old.example/1' } };
+  mockState.pricing = { vendor_sku: '4242', price: '314.00', quantity: '500', vendor_product_url: 'https://siteone.example/4242' };
   expect(await run(mockAdapter())).toMatchObject({ status: 'placed' });
   const stamped = mockState.updates.find((u) => u.table === 'product_restock_requests' && u.row.metadata);
-  expect(JSON.parse(stamped.row.metadata)).toMatchObject({ vendorId: 'vend-sm', vendorSku: '4242', vendorProductUrl: 'https://stickermule.com/4242' });
+  expect(JSON.parse(stamped.row.metadata)).toMatchObject({ vendorId: 'vend-s1', vendorSku: '4242', vendorProductUrl: 'https://siteone.example/4242' });
   // …a row whose new SKU has no URL clears the old link (Codex r22 P2)
   mockState.updates = []; mockState.ledgerRows = [];
-  mockState.request = { ...baseRequest(), metadata: { vendorId: 'vend-sm', vendorSku: 'OLD-1', vendorProductUrl: 'https://old.example/1' } };
+  mockState.request = { ...baseRequest(), metadata: { vendorId: 'vend-s1', vendorSku: 'OLD-1', vendorProductUrl: 'https://old.example/1' } };
   mockState.pricing = { vendor_sku: '4242', price: '314.00', quantity: '500', vendor_product_url: null };
   expect(await run(mockAdapter())).toMatchObject({ status: 'placed' });
   expect(JSON.parse(mockState.updates.find((u) => u.table === 'product_restock_requests' && u.row.metadata).row.metadata)).toMatchObject({ vendorSku: '4242', vendorProductUrl: null });
   // …and an unchanged row writes nothing
   mockState.updates = []; mockState.ledgerRows = [];
-  mockState.pricing = { vendor_sku: '4242', price: '314.00', quantity: '500', vendor_product_url: 'https://stickermule.com/4242' };
-  mockState.request = { ...baseRequest(), metadata: { vendorId: 'vend-sm', vendorSku: '4242', vendorProductUrl: 'https://stickermule.com/4242' } };
+  mockState.pricing = { vendor_sku: '4242', price: '314.00', quantity: '500', vendor_product_url: 'https://siteone.example/4242' };
+  mockState.request = { ...baseRequest(), metadata: { vendorId: 'vend-s1', vendorSku: '4242', vendorProductUrl: 'https://siteone.example/4242' } };
   expect(await run(mockAdapter())).toMatchObject({ status: 'placed' });
   expect(mockState.updates.find((u) => u.table === 'product_restock_requests' && u.row.metadata)).toBeUndefined();
 });
@@ -405,14 +342,14 @@ test('a request the claim finds undispatchable (vendor deactivated / gated after
 });
 
 test('a placed order with no confirmed total is recorded at the amount beforeSubmit reserved — never null over the reservation (pre-push P0)', async () => {
-  const a = mockAdapter({ quotesAtPlace: true, bindingQuote: undefined, place: jest.fn(async ({ beforeSubmit }) => { await beforeSubmit(10593); return { externalOrderNumber: 'S1-9', amountCents: null, evidence: {} }; }) });
+  const a = mockAdapter({ quotesAtPlace: true, place: jest.fn(async ({ beforeSubmit }) => { await beforeSubmit(10593); return { externalOrderNumber: 'S1-9', amountCents: null, evidence: {} }; }) });
   expect(await run(a)).toMatchObject({ status: 'placed' });
   const placedRow = mockState.updates.find((u) => u.table === 'vendor_orders' && u.row.status === 'placed');
   expect(placedRow.row.amount_cents).toBe(10593);
 });
 
 test('a placed order with no positive total anywhere parks post-submit as no_final_total, request ordered (pre-push P0)', async () => {
-  const a = mockAdapter({ quotesAtPlace: true, bindingQuote: undefined, place: jest.fn(async () => ({ externalOrderNumber: 'S1-9', amountCents: 0, evidence: {} })) });
+  const a = mockAdapter({ quotesAtPlace: true, place: jest.fn(async () => ({ externalOrderNumber: 'S1-9', amountCents: 0, evidence: {} })) });
   expect(await run(a)).toMatchObject({ status: 'needs_review', reason: 'no_final_total' });
   expect(mockState.updates.some((u) => u.table === 'product_restock_requests' && u.row.status === 'ordered')).toBe(true);
   const parked = mockState.updates.find((u) => u.table === 'vendor_orders' && u.row.status === 'needs_review');
@@ -435,7 +372,7 @@ test('adapter refusal → needs_review with the refuse code', async () => {
 
 test('an ambiguous submit that names the checkout total parks with THAT amount, not the (null) quote (pre-push P0)', async () => {
   const err = new Error('siteone submit outcome unknown'); err.ambiguous = true; err.cents = 10593;
-  const r = await run(mockAdapter({ quotesAtPlace: true, bindingQuote: undefined, place: jest.fn(async () => { throw err; }) }));
+  const r = await run(mockAdapter({ quotesAtPlace: true, place: jest.fn(async () => { throw err; }) }));
   expect(r).toMatchObject({ status: 'needs_review', reason: 'ambiguous_after_submit' });
   const parked = mockState.updates.filter((u) => u.table === 'vendor_orders' && u.row.status === 'needs_review').map((u) => u.row.amount_cents);
   expect(parked).toContain(10593);
@@ -460,7 +397,7 @@ test('an ambiguous submit whose claim was lost meanwhile (stale park + revoke) i
 
 test('an ambiguous submit with NO known total — no click figure, no quote, nothing reserved — parks at the per-order cap, never $0 (pre-push P1)', async () => {
   const err = new Error('siteone submit outcome unknown'); err.ambiguous = true;
-  const r = await run(mockAdapter({ quotesAtPlace: true, bindingQuote: undefined, place: jest.fn(async () => { throw err; }) }));
+  const r = await run(mockAdapter({ quotesAtPlace: true, place: jest.fn(async () => { throw err; }) }));
   expect(r).toMatchObject({ status: 'needs_review', reason: 'ambiguous_after_submit' });
   const parkedRow = mockState.updates.filter((u) => u.table === 'vendor_orders' && u.row.status === 'needs_review').pop().row;
   expect(parkedRow.amount_cents).toBe(50000); // ENV per-order cap
@@ -470,12 +407,12 @@ test('an ambiguous submit with NO known total — no click figure, no quote, not
 
 test('a placed order with no total whose claim was lost meanwhile lands as a late placement at the per-order cap (Codex r24 P1)', async () => {
   mockState.parkedEvidence = {};
-  const a = mockAdapter({ quotesAtPlace: true, bindingQuote: undefined, place: jest.fn(async () => { mockState.ledgerSettled = true; return { externalOrderNumber: 'S1-9', amountCents: 0, evidence: {} }; }) });
+  const a = mockAdapter({ quotesAtPlace: true, place: jest.fn(async () => { mockState.ledgerSettled = true; return { externalOrderNumber: 'S1-9', amountCents: 0, evidence: {} }; }) });
   expect(await run(a)).toMatchObject({ status: 'needs_review', reason: 'placed_after_stale_park', externalOrderNumber: 'S1-9', amountCents: 50000 });
 });
 
 test('an ambiguous submit whose vendor response carried no order number persists that response as response_payload (Codex r23 P2)', async () => {
-  const err = new Error('Sticker Mule accepted the order but returned no order number'); err.ambiguous = true; err.body = { status: 'queued', id: 'q-77' };
+  const err = new Error('SiteOne accepted the order but returned no order number'); err.ambiguous = true; err.body = { status: 'queued', id: 'q-77' };
   const r = await run(mockAdapter({ place: jest.fn(async () => { throw err; }) }));
   expect(r).toMatchObject({ status: 'needs_review', reason: 'ambiguous_after_submit' });
   const parkedRow = mockState.updates.filter((u) => u.table === 'vendor_orders' && u.row.status === 'needs_review').pop().row;
@@ -485,7 +422,7 @@ test('an ambiguous submit whose vendor response carried no order number persists
 
 test('a confirmed order whose total differed parks at the CONFIRMED amount with its order number on the ledger and the audit', async () => {
   const err = new Error('SiteOne order 7700123 was placed, but its confirmation total differs'); err.ambiguous = true; err.cents = 32080; err.externalOrderNumber = '7700123';
-  const r = await run(mockAdapter({ quotesAtPlace: true, bindingQuote: undefined, place: jest.fn(async () => { throw err; }) }));
+  const r = await run(mockAdapter({ quotesAtPlace: true, place: jest.fn(async () => { throw err; }) }));
   expect(r).toMatchObject({ status: 'needs_review', reason: 'ambiguous_after_submit' });
   const parkedRow = mockState.updates.filter((u) => u.table === 'vendor_orders' && u.row.status === 'needs_review').pop().row;
   expect(parkedRow.amount_cents).toBe(32080);
@@ -565,13 +502,13 @@ test('a run-level failure is scoped to its adapter: that adapter gets no more cl
   const err = new Error('siteone bot: DNS unavailable'); err.runLevel = true;
   const a = mockAdapter({ place: jest.fn(async () => { throw err; }) });
   mockState.dispatchable = [{ id: 'req-1' }, { id: 'req-2' }];
-  await expect(dispatch.runVendorOrderDispatch({ notify, adapters: { stickermule: a, siteone: a } })).rejects.toThrow('DNS unavailable');
-  expect(err.adapterKey).toBe('stickermule');
+  await expect(dispatch.runVendorOrderDispatch({ notify, adapters: { siteone: a } })).rejects.toThrow('DNS unavailable');
+  expect(err.adapterKey).toBe('siteone');
   expect(a.place).toHaveBeenCalledTimes(1); // the second request of the dead adapter was never claimed
   expect(mockState.deletes).toEqual(['vendor_orders']); // exactly one claim, released
   mockState.dispatchable = null;
   const ledgerRowsBefore = mockState.ledgerRows.length;
-  expect(await run(mockAdapter(), { deadAdapters: new Set(['stickermule']) })).toMatchObject({ skipped: 'adapter_down' });
+  expect(await run(mockAdapter(), { deadAdapters: new Set(['siteone']) })).toMatchObject({ skipped: 'adapter_down' });
   expect(mockState.ledgerRows).toHaveLength(ledgerRowsBefore); // no claim written for a dead adapter
 });
 
@@ -579,9 +516,9 @@ test('a rejected login parks its request with the bell AND takes the adapter out
   const rejected = new Error('SiteOne rejected the stored login'); rejected.refuse = 'login_rejected'; rejected.adapterDown = true;
   const a = mockAdapter({ place: jest.fn(async () => { throw rejected; }) });
   mockState.dispatchable = [{ id: 'req-1' }, { id: 'req-2' }];
-  const r = await dispatch.runVendorOrderDispatch({ notify, adapters: { stickermule: a, siteone: a } }); // not run-level: the run does not go red
+  const r = await dispatch.runVendorOrderDispatch({ notify, adapters: { siteone: a } }); // not run-level: the run does not go red
   expect(a.place).toHaveBeenCalledTimes(1); // the second request of the down adapter was never claimed
-  expect(r.results[0]).toMatchObject({ status: 'needs_review', reason: 'login_rejected', adapterDown: 'stickermule' });
+  expect(r.results[0]).toMatchObject({ status: 'needs_review', reason: 'login_rejected', adapterDown: 'siteone' });
   expect(notify).toHaveBeenCalledTimes(1); // one bell, for the parked request
   mockState.dispatchable = null;
 });
@@ -592,7 +529,7 @@ test('the adapter-down marker survives a park that THROWS: the second request is
   mockState.dispatchable = [{ id: 'req-1' }, { id: 'req-2' }];
   mockState.parkThrowsOnce = true; // the first park (the refusal) fails on a transient DB error; settleAfterError's fallback records dispatch_error
   try {
-    await expect(dispatch.runVendorOrderDispatch({ notify, adapters: { stickermule: a, siteone: a } })).rejects.toThrow(/dispatch_error/); // the failed park makes the run red, as any dispatch_error does
+    await expect(dispatch.runVendorOrderDispatch({ notify, adapters: { siteone: a } })).rejects.toThrow(/dispatch_error/); // the failed park makes the run red, as any dispatch_error does
     expect(a.place).toHaveBeenCalledTimes(1); // the second request of the down adapter was never claimed
   } finally { mockState.dispatchable = null; mockState.parkThrowsOnce = false; }
 });
@@ -607,7 +544,7 @@ test('an unscoped run-level error after an adapter-scoped one replaces it and ab
     const err = new Error('siteone bot: DNS unavailable'); err.runLevel = true;
     const a = mockAdapter({ place: jest.fn(async () => { scopedThrown = true; throw err; }) });
     mockState.dispatchable = [{ id: 'req-1' }, { id: 'req-2' }, { id: 'req-3' }];
-    await expect(dispatch.runVendorOrderDispatch({ notify, adapters: { stickermule: a, siteone: a } })).rejects.toThrow('pool exhausted');
+    await expect(dispatch.runVendorOrderDispatch({ notify, adapters: { siteone: a } })).rejects.toThrow('pool exhausted');
     expect(a.place).toHaveBeenCalledTimes(1);
   } finally {
     dbFn.transaction = origTransaction;
@@ -639,7 +576,7 @@ test('cap reservation refuses once the claim is no longer placing — the adapte
     expect(gate).toMatchObject({ ok: false, reason: 'claim_lost' });
     const err = new Error(gate.message); err.refuse = gate.reason; throw err;
   });
-  const r = await run({ key: 'siteone', quotesAtPlace: true, packagedQuantity: true, place });
+  const r = await run({ key: 'siteone', place });
   expect(r).toMatchObject({ skipped: 'already_settled' });
   expect(auditVendorOrder).not.toHaveBeenCalled();
   expect(notify).not.toHaveBeenCalled();
@@ -698,7 +635,7 @@ test('an adapter with no static quote (quotesAtPlace) gets the cap check as befo
     expect((await beforeSubmit(999900)).reason).toBe('over_per_order_cap');
     return { dryRun: true, amountCents: 9900, externalOrderNumber: null, evidence: {} };
   });
-  const r = await run({ key: 'siteone', quotesAtPlace: true, packagedQuantity: true, place });
+  const r = await run({ key: 'siteone', place });
   expect(r).toMatchObject({ status: 'needs_review', reason: 'dry_run' });
   expect(notify.mock.calls[0][3].detail).toMatch(/dry run/);
   expect(JSON.parse(mockState.ledgerRows[0].request_payload)).toMatchObject({ vendorSku: 'S1-77', quantity: 256, unit: 'fl_oz', vendorQuantity: 2, packSize: '1 gal', orderedQuantity: 256 });
@@ -710,7 +647,7 @@ test('SiteOne with no eligible price row parks no_price even when the catalog ca
   mockState.product = { ...talstar, siteone_sku: 'S1-77' };
   mockState.pricing = null;
   const place = jest.fn();
-  expect(await run({ key: 'siteone', quotesAtPlace: true, packagedQuantity: true, place })).toMatchObject({ status: 'needs_review', reason: 'no_price' });
+  expect(await run({ key: 'siteone', place })).toMatchObject({ status: 'needs_review', reason: 'no_price' });
   expect(place).not.toHaveBeenCalled();
 });
 
@@ -720,42 +657,38 @@ test('an unreadable pack size parks no_pack_size — never a raw inventory amoun
   mockState.product = { ...talstar, reorder_quantity: '128' };
   mockState.pricing = { vendor_sku: 'S1-77', quantity: null };
   const place = jest.fn();
-  const r = await run({ key: 'siteone', quotesAtPlace: true, packagedQuantity: true, place });
+  const r = await run({ key: 'siteone', place });
   expect(r).toMatchObject({ status: 'needs_review', reason: 'no_pack_size' });
   expect(place).not.toHaveBeenCalled();
   expect(notify.mock.calls[0][3].detail).toMatch(/pack size/);
 });
 
 test('vendorOrderQuantity: an amount rounded when it was saved is still the same number of packages', () => {
-  const packages = (requested_quantity, unit, quantity) => dispatch.vendorOrderQuantity({ adapter: { packagedQuantity: true }, request: { requested_quantity, unit }, pricing: { quantity } }).quantity;
+  const packages = (requested_quantity, unit, quantity) => dispatch.vendorOrderQuantity({ request: { requested_quantity, unit }, pricing: { quantity } }).quantity;
   // 78 fl oz is 0.609375 gal, saved as 0.6094
   expect([1, 2, 3, 12].map((count) => packages((count * 0.6094).toFixed(4), 'gal', '78 fl oz'))).toEqual([1, 2, 3, 12]);
   expect(packages('0.61', 'gal', '78 fl oz')).toBe(2); // really more than one
   expect(packages('0.01', 'gal', '1 ml')).toBe(38); // a pack too small for four decimals is counted exactly
 });
 
-test('vendorOrderQuantity: packages by pack size in the same dimension; counts for a count vendor', () => {
-  const s1 = { key: 'siteone', packagedQuantity: true };
-  const sm = { key: 'stickermule', packagedQuantity: false };
-  const q = (adapter, requested_quantity, unit, quantity) => dispatch.vendorOrderQuantity({ adapter, request: { requested_quantity, unit }, pricing: { quantity } });
-  expect(q(s1, '256', 'fl_oz', '1 gal')).toEqual({ quantity: 2, packSize: '1 gal', orderedQuantity: 256 });
-  expect(q(s1, '100', 'fl_oz', '1 gal')).toEqual({ quantity: 1, packSize: '1 gal', orderedQuantity: 128 }); // what actually arrives = the receive default (r2 P1)
-  expect(q(s1, '2.5', 'gal', '2.5 gal')).toEqual({ quantity: 1, packSize: '2.5 gal', orderedQuantity: 2.5 });
-  expect(q(s1, '40', 'lb', '16 lb')).toEqual({ quantity: 3, packSize: '16 lb', orderedQuantity: 48 });
-  expect(q(s1, '250', 'each', '100 each')).toEqual({ quantity: 3, packSize: '100 each', orderedQuantity: 300 });
-  expect(q(s1, '250', 'each', '100')).toEqual({ quantity: 3, packSize: '100 each', orderedQuantity: 300 });
+test('vendorOrderQuantity: packages by pack size in the same dimension', () => {
+  const q = (requested_quantity, unit, quantity) => dispatch.vendorOrderQuantity({ request: { requested_quantity, unit }, pricing: { quantity } });
+  expect(q('256', 'fl_oz', '1 gal')).toEqual({ quantity: 2, packSize: '1 gal', orderedQuantity: 256 });
+  expect(q('100', 'fl_oz', '1 gal')).toEqual({ quantity: 1, packSize: '1 gal', orderedQuantity: 128 }); // what actually arrives = the receive default (r2 P1)
+  expect(q('2.5', 'gal', '2.5 gal')).toEqual({ quantity: 1, packSize: '2.5 gal', orderedQuantity: 2.5 });
+  expect(q('40', 'lb', '16 lb')).toEqual({ quantity: 3, packSize: '16 lb', orderedQuantity: 48 });
+  expect(q('250', 'each', '100 each')).toEqual({ quantity: 3, packSize: '100 each', orderedQuantity: 300 });
+  expect(q('250', 'each', '100')).toEqual({ quantity: 3, packSize: '100 each', orderedQuantity: 300 });
   // noun-bearing count packs parse through the SHARED parsePackCount (Codex #3974 r6 P1); a container noun is not an item count
-  expect(q(s1, '25', 'each', '10 stations')).toEqual({ quantity: 3, packSize: '10 each', orderedQuantity: 30 });
-  expect(q(s1, '30', 'each', '20 tablets')).toEqual({ quantity: 2, packSize: '20 each', orderedQuantity: 40 });
-  expect(q(s1, '5', 'each', '1 case').error).toBe('no_pack_size');
-  expect(q(s1, '128', 'fl_oz', '16 lb').error).toBe('pack_unit_mismatch');
-  expect(q(s1, '128', 'fl_oz', '').error).toBe('no_pack_size');
-  expect(q(s1, '250', 'each', '1 gal').error).toBe('no_pack_size');
-  expect(q(sm, '500', 'each', '500')).toEqual({ quantity: 500, packSize: null, orderedQuantity: 500 });
-  expect(q(sm, '500', 'fl_oz', '500').error).toBe('count_unit_required');
-  expect(q(s1, '0', 'fl_oz', '1 gal').error).toBe('no_quantity');
-  expect(q(s1, '32', 'oz', '1 gal').error).toBe('ambiguous_unit'); // bare ounce: weight or volume is a human's call (r4 P1)
-  expect(q(s1, '128', 'fl_oz', '16 oz').error).toBe('ambiguous_unit');
+  expect(q('25', 'each', '10 stations')).toEqual({ quantity: 3, packSize: '10 each', orderedQuantity: 30 });
+  expect(q('30', 'each', '20 tablets')).toEqual({ quantity: 2, packSize: '20 each', orderedQuantity: 40 });
+  expect(q('5', 'each', '1 case').error).toBe('no_pack_size');
+  expect(q('128', 'fl_oz', '16 lb').error).toBe('pack_unit_mismatch');
+  expect(q('128', 'fl_oz', '').error).toBe('no_pack_size');
+  expect(q('250', 'each', '1 gal').error).toBe('no_pack_size');
+  expect(q('0', 'fl_oz', '1 gal').error).toBe('no_quantity');
+  expect(q('32', 'oz', '1 gal').error).toBe('ambiguous_unit'); // bare ounce: weight or volume is a human's call (r4 P1)
+  expect(q('128', 'fl_oz', '16 oz').error).toBe('ambiguous_unit');
 });
 
 test.each([
@@ -778,7 +711,7 @@ test.each([
   const cancel = mockState.updates.find((u) => u.table === 'product_restock_requests').row;
   expect(cancel.status).toBe('cancelled');
   expect(cancel.closed_at).toBeInstanceOf(Date);
-  expect(JSON.parse(cancel.metadata)).toMatchObject({ vendorId: 'vend-sm', autoOrderCancelled: reason });
+  expect(JSON.parse(cancel.metadata)).toMatchObject({ vendorId: 'vend-s1', autoOrderCancelled: reason });
   // The sweep's manual bell for the withdrawn need is retired with the cancel (Codex r24 P1).
   expect(mockState.updates.filter((u) => u.table === 'notifications' && closedDone(u))).toHaveLength(1);
 });
@@ -797,9 +730,9 @@ test('a claim-time cancel of a request with a re-claimable dry-run row retires t
 test('master gate off: the run still re-rings pending bells and recovers stale placing rows, places nothing (pre-push P0)', async () => {
   process.env.GATE_AUTO_ORDER = 'false';
   mockState.pendingBells = [{ id: 'ledger-p', evidence: { bell: { title: 'Auto-order needs review: x', body: 'y' } }, request_id: 'req-p', product_name: 'x', vendor_name: 'v' }];
-  mockState.stale = [{ id: 'ledger-old', adapter: 'stickermule', amount_cents: 31400, created_at: new Date(Date.now() - 3600e3), request_id: 'req-old', product_name: 'Sticker', vendor_id: 'vend-sm', vendor_name: 'Sticker Mule' }];
+  mockState.stale = [{ id: 'ledger-old', adapter: 'siteone', amount_cents: 31400, created_at: new Date(Date.now() - 3600e3), request_id: 'req-old', product_name: 'Sticker', vendor_id: 'vend-s1', vendor_name: 'SiteOne' }];
   const a = mockAdapter();
-  const r = await dispatch.runVendorOrderDispatch({ notify, adapters: { stickermule: a, siteone: a } });
+  const r = await dispatch.runVendorOrderDispatch({ notify, adapters: { siteone: a } });
   expect(r).toMatchObject({ skipped: 'gated', results: [], recovered: ['ledger-old'], bells: { rung: ['ledger-p'], pending: [] } });
   expect(a.place).not.toHaveBeenCalled();
   expect(mockState.ledgerRows).toHaveLength(0);
@@ -814,27 +747,27 @@ test('canAutoOrder PROPAGATES a throwing credential lookup — an infrastructure
 });
 
 test('canAutoOrder mirrors gates + adapter map + loaded module + vendor active', async () => {
-  expect(await dispatch.canAutoOrder({ vendor: stickerMule })).toBe(true);
   expect(await dispatch.canAutoOrder({ vendor: { id: 'g', name: 'Gemplers', code: 24 } })).toBe(false);
+  expect(await dispatch.canAutoOrder({ vendor: { id: 'sm', name: 'Sticker Mule', code: 25, active: true } })).toBe(false); // ordered by hand (owner 2026-12-30)
   // SiteOne: the server never runs its own bot. Only SITEONE_ORDER_RUNNER=mac (the Mac's marker) reads it as automatic;
   // unset, empty or a typo = the office orders it by hand (the sweep rings "order manually").
-  const siteoneRow = { id: 's1', name: 'SiteOne', code: 1, active: true };
   for (const runner of [undefined, '', 'server', 'macc']) {
     if (runner === undefined) delete process.env.SITEONE_ORDER_RUNNER; else process.env.SITEONE_ORDER_RUNNER = runner;
-    expect(await dispatch.canAutoOrder({ vendor: siteoneRow })).toBe(false);
+    expect(await dispatch.canAutoOrder({ vendor: siteOne })).toBe(false);
   }
   process.env.SITEONE_ORDER_RUNNER = 'mac';
-  expect(await dispatch.canAutoOrder({ vendor: siteoneRow })).toBe(true);
+  expect(await dispatch.canAutoOrder({ vendor: siteOne })).toBe(true);
   delete process.env.SITEONE_ORDER_RUNNER;
-  expect(await dispatch.canAutoOrder({ vendor: siteoneRow, adapters: { siteone: loginAdapter() } })).toBe(true); // a login-driven adapter with its stored login
-  expect(await dispatch.canAutoOrder({ vendor: { ...stickerMule, active: false } })).toBe(false);
-  mockState.vendor = { ...stickerMule, active: false };
-  expect(await dispatch.canAutoOrder({ vendorId: 'vend-sm' })).toBe(false);
-  process.env.GATE_AUTO_ORDER_STICKERMULE = 'false';
-  expect(await dispatch.canAutoOrder({ vendor: stickerMule })).toBe(false);
-  process.env.GATE_AUTO_ORDER_STICKERMULE = 'true';
+  const adapters = { siteone: loginAdapter() }; // a login-driven adapter with its stored login
+  expect(await dispatch.canAutoOrder({ vendor: siteOne, adapters })).toBe(true);
+  expect(await dispatch.canAutoOrder({ vendor: { ...siteOne, active: false }, adapters })).toBe(false);
+  mockState.vendor = { ...siteOne, active: false };
+  expect(await dispatch.canAutoOrder({ vendorId: 'vend-s1', adapters })).toBe(false);
+  process.env.GATE_AUTO_ORDER_SITEONE = 'false';
+  expect(await dispatch.canAutoOrder({ vendor: siteOne, adapters })).toBe(false);
+  process.env.GATE_AUTO_ORDER_SITEONE = 'true';
   process.env.GATE_AUTO_ORDER = 'false';
-  expect(await dispatch.canAutoOrder({ vendor: stickerMule })).toBe(false);
+  expect(await dispatch.canAutoOrder({ vendor: siteOne, adapters })).toBe(false);
 });
 
 test('caps parse: unset / blank / non-integer are absent, never a passing comparison', () => {
@@ -850,21 +783,6 @@ test('caps parse: unset / blank / non-integer are absent, never a passing compar
 // ---- pre-push audit P0s: caps must bind the amount actually charged, and
 // ---- nothing after the vendor call may read as "failed — order manually".
 
-test('no identical prior vendor order → needs_review no_binding_total, nothing sent', async () => {
-  const a = mockAdapter({ preSubmitTotal: 'history', bindingQuote: jest.fn(async () => null) });
-  const r = await run(a);
-  expect(r).toMatchObject({ status: 'needs_review', reason: 'no_binding_total' });
-  expect(a.place).not.toHaveBeenCalled();
-  // "None" is more than "never ordered": the latest identical order may be unpaid, canceled or unreadable.
-  expect(notify.mock.calls[0][3].detail).toMatch(/Sticker Mule has no usable prior order of item 4242 at 500: there is none among its newest orders, or the latest one is not paid yet, was canceled, or cannot be read\. So there is no binding total to cap\. The restock request stays open — check the Sticker Mule account first/);
-});
-
-test('a binding-total lookup error is a definite pre-submit failure', async () => {
-  const a = mockAdapter({ bindingQuote: jest.fn(async () => { throw new Error('HTTP 500'); }) });
-  expect(await run(a)).toMatchObject({ status: 'failed', reason: 'adapter_error' });
-  expect(a.place).not.toHaveBeenCalled();
-});
-
 test('the cap check is an advisory-locked reservation written before the vendor call', async () => {
   const dbFn = require('../models/db');
   const a = mockAdapter({ place: jest.fn(async () => {
@@ -879,7 +797,7 @@ test('the cap check is an advisory-locked reservation written before the vendor 
 });
 
 test('a quotesAtPlace vendor whose confirmed total exceeds the reserved checkout figure past a cap parks post-submit, request ordered (pre-push P0)', async () => {
-  const a = mockAdapter({ quotesAtPlace: true, bindingQuote: undefined, place: jest.fn(async ({ beforeSubmit }) => { expect(await beforeSubmit(9900)).toEqual({ ok: true }); return { externalOrderNumber: 'S1-11', amountCents: 60000, evidence: { totalSource: 'vendor' } }; }) });
+  const a = mockAdapter({ quotesAtPlace: true, place: jest.fn(async ({ beforeSubmit }) => { expect(await beforeSubmit(9900)).toEqual({ ok: true }); return { externalOrderNumber: 'S1-11', amountCents: 60000, evidence: { totalSource: 'vendor' } }; }) });
   const r = await run(a);
   expect(r).toMatchObject({ status: 'needs_review', reason: 'over_cap_after_placement' });
   expect(requestStatus()).toBe('ordered');
@@ -887,7 +805,7 @@ test('a quotesAtPlace vendor whose confirmed total exceeds the reserved checkout
 
 test('a higher confirmed total re-checked after placement keeps the reservation’s cap-accounting month — created_at is not re-stamped (Codex r19 P2)', async () => {
   mockState.reservedAt = new Date('2026-08-31T23:30:00Z');
-  const a = mockAdapter({ quotesAtPlace: true, bindingQuote: undefined, place: jest.fn(async ({ beforeSubmit }) => { await beforeSubmit(9900); return { externalOrderNumber: 'S1-14', amountCents: 12000, evidence: { totalSource: 'vendor' } }; }) });
+  const a = mockAdapter({ quotesAtPlace: true, place: jest.fn(async ({ beforeSubmit }) => { await beforeSubmit(9900); return { externalOrderNumber: 'S1-14', amountCents: 12000, evidence: { totalSource: 'vendor' } }; }) });
   try {
     expect(await run(a)).toMatchObject({ status: 'placed', amountCents: 12000 });
     const reservations = mockState.updates.filter((u) => u.table === 'vendor_orders' && u.row.amount_cents != null && !u.row.status);
@@ -899,7 +817,7 @@ test('a higher confirmed total re-checked after placement keeps the reservation�
 
 test('an adapter that gates more than once keeps the FIRST reservation\'s accounting month — later beforeSubmit calls pass it as accountingAt and never re-stamp created_at (Codex #3876 r3 P1)', async () => {
   mockState.reservedAt = new Date('2026-08-31T23:59:30Z');
-  const a = mockAdapter({ quotesAtPlace: true, bindingQuote: undefined, place: jest.fn(async ({ beforeSubmit }) => { await beforeSubmit(9900); await beforeSubmit(10593); await beforeSubmit(11240); return { externalOrderNumber: 'S1-15', amountCents: 11240, evidence: { totalSource: 'vendor' } }; }) });
+  const a = mockAdapter({ quotesAtPlace: true, place: jest.fn(async ({ beforeSubmit }) => { await beforeSubmit(9900); await beforeSubmit(10593); await beforeSubmit(11240); return { externalOrderNumber: 'S1-15', amountCents: 11240, evidence: { totalSource: 'vendor' } }; }) });
   try {
     expect(await run(a)).toMatchObject({ status: 'placed', amountCents: 11240 });
     const reservations = mockState.updates.filter((u) => u.table === 'vendor_orders' && u.row.amount_cents != null && !u.row.status);
@@ -911,12 +829,12 @@ test('an adapter that gates more than once keeps the FIRST reservation\'s accoun
 });
 
 test('a quotesAtPlace vendor whose confirmed total is at or under the reserved checkout figure is recorded placed', async () => {
-  const a = mockAdapter({ quotesAtPlace: true, bindingQuote: undefined, place: jest.fn(async ({ beforeSubmit }) => { await beforeSubmit(9900); return { externalOrderNumber: 'S1-12', amountCents: 9900, evidence: {} }; }) });
+  const a = mockAdapter({ quotesAtPlace: true, place: jest.fn(async ({ beforeSubmit }) => { await beforeSubmit(9900); return { externalOrderNumber: 'S1-12', amountCents: 9900, evidence: {} }; }) });
   expect(await run(a)).toMatchObject({ status: 'placed' });
 });
 
 test('an over-cap confirmed total that lands after stale recovery parked the claim is attached as a late placement — number and amount recorded, request ordered (pre-push P0)', async () => {
-  const a = mockAdapter({ quotesAtPlace: true, bindingQuote: undefined, place: jest.fn(async ({ beforeSubmit }) => { expect(await beforeSubmit(9900)).toEqual({ ok: true }); mockState.ledgerSettled = true; return { externalOrderNumber: 'S1-13', amountCents: 60000, evidence: { totalSource: 'vendor' } }; }) });
+  const a = mockAdapter({ quotesAtPlace: true, place: jest.fn(async ({ beforeSubmit }) => { expect(await beforeSubmit(9900)).toEqual({ ok: true }); mockState.ledgerSettled = true; return { externalOrderNumber: 'S1-13', amountCents: 60000, evidence: { totalSource: 'vendor' } }; }) });
   const r = await run(a);
   expect(r).toMatchObject({ status: 'needs_review', reason: 'placed_after_stale_park', externalOrderNumber: 'S1-13', amountCents: 60000 });
   const late = mockState.updates.find((u) => u.table === 'vendor_orders' && u.row.external_order_number === 'S1-13' && !u.row.status);
@@ -1015,7 +933,7 @@ test('a persist_after_placement park records the POSITIVE figure — the beforeS
   let n = 0;
   dbFn.transaction = async (fn) => { n += 1; if (n === 3) throw new Error('audit insert lost connection'); return fn(dbFn); };
   try {
-    const a = mockAdapter({ quotesAtPlace: true, bindingQuote: undefined, place: jest.fn(async ({ beforeSubmit }) => { await beforeSubmit(10593); return { externalOrderNumber: 'S1-9', amountCents: 0, evidence: {} }; }) });
+    const a = mockAdapter({ quotesAtPlace: true, place: jest.fn(async ({ beforeSubmit }) => { await beforeSubmit(10593); return { externalOrderNumber: 'S1-9', amountCents: 0, evidence: {} }; }) });
     const r = await run(a);
     expect(r).toMatchObject({ status: 'needs_review', reason: 'persist_after_placement' });
     expect(lastLedgerPatch().amount_cents).toBe(10593);
@@ -1084,101 +1002,15 @@ test('monthly sum counts only placing reservations and dispatched rows', async (
   } finally { dbFn.mockImplementation(orig); }
 });
 
-test('an adapter without a vendor-confirmed pre-submit total never auto-places: parks with the history figure', async () => {
-  const a = mockAdapter({ preSubmitTotal: 'history' });
-  const r = await run(a);
-  expect(r).toMatchObject({ status: 'needs_review', reason: 'no_vendor_confirmed_total' });
-  expect(a.place).not.toHaveBeenCalled();
-  expect(notify.mock.calls[0][3].detail).toMatch(/\$314\.00/);
-  expect(notify.mock.calls[0][3].detail).toMatch(/item 4242 × 500/);
-  const ledger = lastLedgerPatch();
-  expect(ledger.placed_at).toBeUndefined();
-});
-
-// A vendor that confirms no total before an order (Sticker Mule) is never auto-ordered: every order
-// of its items is placed by hand on the vendor's site, and the portal does not see those orders. One
-// may already be in when the alert rings (in production, or not paid yet). So the check leads the
-// alert the reader sees (headline and why), not only its detail, whatever the park's reason.
-describe('a pre-submit park for a vendor that is never auto-ordered sends staff to the vendor account first', () => {
-  const HEADLINE = 'Inventory — order Yard sign sticker if not yet on order';
-  const WHY = 'No order was sent; check the vendor account first, then order by hand only what is not already on order.';
-  // The request's own quantity is named: an order already in for fewer stickers does not cover it.
-  const NEXT = / The restock request stays open — check the Sticker Mule account first: if an order already in covers this request in full \(500 each\), mark the request ordered; if not, order what is missing by hand, then mark it ordered\.$/;
-  const history = (overrides = {}) => mockAdapter({ preSubmitTotal: 'history', ...overrides });
-  const alert = () => { const [, headline, why, opts] = notify.mock.calls[0]; return { headline, why, detail: opts.detail }; };
-  const expectAccountCheck = () => {
-    expect(alert()).toMatchObject({ headline: HEADLINE, why: WHY, detail: expect.stringMatching(NEXT) });
-    expect(alert().detail).not.toMatch(/stays open — order manually/);
-  };
-
-  test('the last identical order is known: it may be the one still in production', async () => {
-    const a = history();
-    expect(await run(a)).toMatchObject({ status: 'needs_review', reason: 'no_vendor_confirmed_total' });
-    expect(a.place).not.toHaveBeenCalled();
-    expectAccountCheck();
-    // The message names the order to place; it does not tell the reader to place it before the check.
-    expect(alert().detail).toMatch(/the last identical order \(order SM-0\) was \$314\.00, which fits the caps\. A reorder by hand is item 4242 × 500\. The restock request stays open/);
-    expect(alert().detail).not.toMatch(/Reorder item/);
+test('a park before the click says the robot stopped; buy it and press Mark Ordered, or press Cancel', async () => {
+  const refused = Object.assign(new Error('account has 0 payment methods; exactly one is required'), { refuse: 'no_payment' });
+  expect(await run(mockAdapter({ place: jest.fn(async () => { throw refused; }) }))).toMatchObject({ status: 'needs_review', reason: 'no_payment' });
+  const [, headline, why, { detail }] = notify.mock.calls[0];
+  expect({ headline, why, detail }).toMatchObject({
+    headline: expect.stringMatching(/^Inventory — Yard sign sticker auto-order stopped/),
+    why: 'No order was sent; buy it and press Mark Ordered, or press Cancel for a fresh check.',
+    detail: expect.stringMatching(/The robot stopped before buying: account has 0 payment methods; exactly one is required\. Buy it yourself and press Mark Ordered, or press Cancel and the next morning check opens a fresh request\.$/),
   });
-
-  test('no usable prior order: the latest one may be in and not paid yet', async () => {
-    expect(await run(history({ bindingQuote: jest.fn(async () => null) }))).toMatchObject({ status: 'needs_review', reason: 'no_binding_total' });
-    expectAccountCheck();
-  });
-
-  test('the lookup failed: what is in at the vendor is not known', async () => {
-    const a = history({ bindingQuote: jest.fn(async () => { throw new Error('Sticker Mule order history lookup did not finish in 90 s'); }) });
-    expect(await run(a)).toMatchObject({ status: 'failed', reason: 'adapter_error' });
-    expect(a.place).not.toHaveBeenCalled();
-    expectAccountCheck();
-    expect(alert().detail).toMatch(/^Auto-order failed: Yard sign sticker \(Sticker Mule\)\nbinding total lookup failed: Sticker Mule order history lookup did not finish in 90 s The restock request stays open/);
-  });
-
-  test('the last total is over a cap', async () => {
-    process.env.AUTO_ORDER_MAX_PER_ORDER_CENTS = '10000';
-    expect(await run(history())).toMatchObject({ status: 'needs_review', reason: 'over_per_order_cap' });
-    expectAccountCheck();
-  });
-
-  test('a park before the lookup (no price row for the item)', async () => {
-    mockState.pricing = null;
-    expect(await run(history())).toMatchObject({ status: 'needs_review', reason: 'no_price' });
-    expectAccountCheck();
-  });
-
-  test('a long product name is cut; the condition stays in the headline', async () => {
-    mockState.product = { ...sticker, name: 'Termite notice sticker pack of ten' };
-    await run(history());
-    expect(alert().headline).toBe('Inventory — order Termite notice… if not yet on order');
-    expect(alert().headline.length).toBeLessThanOrEqual(60);
-  });
-
-  test('the alert rung again later from its stored text leads with the check too', async () => {
-    notify.mockRejectedValueOnce(new Error('bell down'));
-    expect(await run(history())).toMatchObject({ reason: 'no_vendor_confirmed_total', bellPending: true });
-    const evidence = JSON.parse(lastLedgerPatch().evidence);
-    mockState.updates = [];
-    mockState.pendingBells = [{ id: 'ledger-1', evidence, request_id: 'req-1', product_name: 'Yard sign sticker', vendor_name: 'Sticker Mule' }];
-    const again = await dispatch.runVendorOrderDispatch({ notify, adapters: { stickermule: mockAdapter(), siteone: mockAdapter() } });
-    expect(again.bells).toMatchObject({ rung: ['ledger-1'], pending: [] });
-    expect(notify).toHaveBeenLastCalledWith('system', HEADLINE, WHY, expect.objectContaining({ detail: `${evidence.bell.title}\n${evidence.bell.body}` }));
-  });
-
-  test('a vendor the dispatcher does place for: a park before the click says the robot stopped; buy it and press Mark Ordered, or press Cancel', async () => {
-    const refused = Object.assign(new Error('account has 0 payment methods; exactly one is required'), { refuse: 'no_payment' });
-    expect(await run(mockAdapter({ place: jest.fn(async () => { throw refused; }) }))).toMatchObject({ status: 'needs_review', reason: 'no_payment' });
-    expect(alert()).toMatchObject({
-      headline: expect.stringMatching(/^Inventory — Yard sign sticker auto-order stopped/),
-      why: 'No order was sent; buy it and press Mark Ordered, or press Cancel for a fresh check.',
-      detail: expect.stringMatching(/The robot stopped before buying: account has 0 payment methods; exactly one is required\. Buy it yourself and press Mark Ordered, or press Cancel and the next morning check opens a fresh request\.$/),
-    });
-    expect(alert().detail).not.toMatch(/account first/);
-  });
-});
-
-test('the real Sticker Mule adapter is history-total + count quantity; the real SiteOne adapter is vendor-total + package quantity + login', () => {
-  expect(require('../services/procurement/adapters/stickermule')).toMatchObject({ preSubmitTotal: 'history', packagedQuantity: false });
-  expect(require('../services/procurement/adapters/siteone')).toMatchObject({ preSubmitTotal: 'vendor', packagedQuantity: true, loginRequired: true, loginConfigured: expect.any(Function) }); // a loginRequired adapter exports loginConfigured — the dispatcher calls it unconditionally
 });
 
 test('a bell that fails to send is persisted with the park, reported, and re-rung by the next run (r1 P1)', async () => {
@@ -1196,9 +1028,9 @@ test('a bell that fails to send is persisted with the park, reported, and re-run
 
   // Next run: the pending row is re-rung first and stamped.
   mockState.updates = [];
-  mockState.pendingBells = [{ id: 'ledger-1', evidence, request_id: 'req-1', product_name: 'Yard sign sticker', vendor_name: 'Sticker Mule' }];
+  mockState.pendingBells = [{ id: 'ledger-1', evidence, request_id: 'req-1', product_name: 'Yard sign sticker', vendor_name: 'SiteOne' }];
   mockState.request = { ...baseRequest(), status: 'ordered' };
-  const run2 = await dispatch.runVendorOrderDispatch({ notify, adapters: { stickermule: mockAdapter(), siteone: mockAdapter() } });
+  const run2 = await dispatch.runVendorOrderDispatch({ notify, adapters: { siteone: mockAdapter() } });
   expect(run2.bells).toEqual({ rung: ['ledger-1'], pending: [], held: [] });
   // The persisted title and body ride in detail; the headline and why are composed from them (alert step E2).
   expect(notify).toHaveBeenLastCalledWith('system', 'Inventory — reconcile the Yard sign sticker vendor order', expect.any(String), expect.objectContaining({
@@ -1211,7 +1043,7 @@ test('a delivered bell whose version stamp hits zero rows (the bell was replaced
   mockState.bellStampMiss = true;
   mockState.pendingBells = [{ id: 'ledger-9', evidence: { bell: { title: 'Auto-order needs review: x', body: 'y', v: 'v1' } }, request_id: 'req-9', product_name: 'x', vendor_name: 'v' }];
   mockState.request = { ...baseRequest(), status: 'ordered' };
-  await expect(dispatch.runVendorOrderDispatch({ notify, adapters: { stickermule: mockAdapter(), siteone: mockAdapter() } })).rejects.toThrow(/1 bell\(s\) not delivered.*ledger-9/);
+  await expect(dispatch.runVendorOrderDispatch({ notify, adapters: { siteone: mockAdapter() } })).rejects.toThrow(/1 bell\(s\) not delivered.*ledger-9/);
   mockState.bellStampMiss = false;
   // ONLY the just-inserted v1 notification is retired — staff never read v1's instructions beside v2 (Codex r23 P1) — and v2's own notification is untouched: a delayed
   // v1 delivery must never retire the current bell, whose row is already stamped and would never re-ring (hook r31 P1).
@@ -1224,7 +1056,7 @@ test('a bell delivery retires the row\'s earlier bell versions BEFORE its stamp;
   const evidence = { bell: { title: 'Auto-order needs review: x', body: 'v2 text', v: 'v2' } };
   mockState.pendingBells = [{ id: 'ledger-7', evidence, request_id: 'req-7', product_name: 'x', vendor_name: 'v' }];
   mockState.request = { ...baseRequest(), status: 'ordered' };
-  const r = await dispatch.runVendorOrderDispatch({ notify, adapters: { stickermule: mockAdapter(), siteone: mockAdapter() } });
+  const r = await dispatch.runVendorOrderDispatch({ notify, adapters: { siteone: mockAdapter() } });
   expect(r.bells).toEqual({ rung: ['ledger-7'], pending: [], held: [] });
   const order = mockState.updates.map((u) => u.table);
   expect(order.indexOf('notifications')).toBeGreaterThanOrEqual(0);
@@ -1234,7 +1066,7 @@ test('a bell delivery retires the row\'s earlier bell versions BEFORE its stamp;
   mockState.updates = [];
   mockState.bellRetireThrows = true;
   try {
-    await expect(dispatch.runVendorOrderDispatch({ notify, adapters: { stickermule: mockAdapter(), siteone: mockAdapter() } })).rejects.toThrow(/1 bell\(s\) not delivered.*ledger-7/);
+    await expect(dispatch.runVendorOrderDispatch({ notify, adapters: { siteone: mockAdapter() } })).rejects.toThrow(/1 bell\(s\) not delivered.*ledger-7/);
     expect(mockState.updates.some((u) => u.table === 'vendor_orders')).toBe(false); // no stamp: the next run re-rings v2 (a dedupe refresh) and retries the retire
   } finally { mockState.bellRetireThrows = false; }
 });
@@ -1243,7 +1075,7 @@ test('the run goes red while a bell is undelivered', async () => {
   notify.mockRejectedValue(new Error('bell down'));
   mockState.pendingBells = [{ id: 'ledger-9', evidence: { bell: { title: 'Auto-order needs review: x', body: 'y' } }, request_id: 'req-9', product_name: 'x', vendor_name: 'v' }];
   mockState.request = { ...baseRequest(), status: 'ordered' };
-  await expect(dispatch.runVendorOrderDispatch({ notify, adapters: { stickermule: mockAdapter(), siteone: mockAdapter() } })).rejects.toThrow(/1 bell\(s\) not delivered.*ledger-9/);
+  await expect(dispatch.runVendorOrderDispatch({ notify, adapters: { siteone: mockAdapter() } })).rejects.toThrow(/1 bell\(s\) not delivered.*ledger-9/);
 });
 
 test('a loginRequired adapter places with the vendor row\'s stored login on top of the generic place args', async () => {
@@ -1258,7 +1090,7 @@ test('a loginRequired adapter places with the vendor row\'s stored login on top 
     expect(await beforeSubmit(9900)).toEqual({ ok: true });
     return { dryRun: true, amountCents: 9900, externalOrderNumber: null, evidence: {} };
   });
-  const r = await run({ key: 'siteone', quotesAtPlace: true, packagedQuantity: true, loginRequired: true, loginConfigured: () => true, place });
+  const r = await run({ key: 'siteone', loginRequired: true, loginConfigured: () => true, place });
   expect(r).toMatchObject({ status: 'needs_review', reason: 'dry_run' });
   expect(place).toHaveBeenCalledTimes(1);
 });
@@ -1278,7 +1110,7 @@ test('a login-required vendor without its stored login is handed back before any
   const transaction = jest.fn(async (fn) => fn(trxSentinel));
   dbFn.transaction = transaction;
   let r;
-  try { r = await run({ key: 'siteone', quotesAtPlace: true, packagedQuantity: true, loginRequired: true, loginConfigured: (c) => !!(c && c.password && c.accountNumber), place }); }
+  try { r = await run({ key: 'siteone', loginRequired: true, loginConfigured: (c) => !!(c && c.password && c.accountNumber), place }); }
   finally { dbFn.transaction = origTransaction; }
   expect(r).toMatchObject({ skipped: 'adapter_unconfigured', belled: true });
   expect(getVendorLoginCredentials).toHaveBeenLastCalledWith(dbFn, 'vend-s1');
@@ -1302,14 +1134,14 @@ test('a vendor row that changed between the login prefetch and the locked claim 
   // The password is rotated while the prefetch is reading it: the row the claim locks is newer than the one the login came from.
   getVendorLoginCredentials.mockImplementationOnce(async () => { mockState.vendor = { ...mockState.vendor, updated_at: '2026-09-05T00:00:01.000Z' }; return { email: 'a@b.c', password: 'old', accountNumber: '123' }; });
   const place = jest.fn();
-  const r = await run({ key: 'siteone', quotesAtPlace: true, packagedQuantity: true, loginRequired: true, loginConfigured: () => true, place });
+  const r = await run({ key: 'siteone', loginRequired: true, loginConfigured: () => true, place });
   expect(r).toEqual({ requestId: 'req-1', skipped: 'vendor_changed_at_claim' });
   expect(place).not.toHaveBeenCalled();
   expect(mockState.ledgerRows).toHaveLength(0);
   expect(notify).not.toHaveBeenCalled();
   // Same row version → the claim proceeds on the prefetched login (dry run parks as before)
   const place2 = jest.fn(async () => ({ dryRun: true, amountCents: 9900, externalOrderNumber: null, evidence: {} }));
-  expect(await run({ key: 'siteone', quotesAtPlace: true, packagedQuantity: true, loginRequired: true, loginConfigured: () => true, place: place2 })).toMatchObject({ status: 'needs_review', reason: 'dry_run' });
+  expect(await run({ key: 'siteone', loginRequired: true, loginConfigured: () => true, place: place2 })).toMatchObject({ status: 'needs_review', reason: 'dry_run' });
 });
 
 test('a credential lookup that THROWS is run-level: nothing claimed, nothing parked failed, the adapter is dead for the run (pre-push P1)', async () => {
@@ -1320,7 +1152,7 @@ test('a credential lookup that THROWS is run-level: nothing claimed, nothing par
   mockState.product = talstar;
   mockState.pricing = { vendor_sku: 'S1-77', quantity: '1 gal' };
   const place = jest.fn();
-  await expect(run({ key: 'siteone', quotesAtPlace: true, packagedQuantity: true, loginRequired: true, loginConfigured: () => true, place })).rejects.toMatchObject({ runLevel: true, adapterKey: 'siteone', message: expect.stringMatching(/credential lookup failed/) });
+  await expect(run({ key: 'siteone', loginRequired: true, loginConfigured: () => true, place })).rejects.toMatchObject({ runLevel: true, adapterKey: 'siteone', message: expect.stringMatching(/credential lookup failed/) });
   expect(place).not.toHaveBeenCalled();
   expect(mockState.ledgerRows).toHaveLength(0); // the lookup precedes the claim: nothing to release
   expect(mockState.updates.filter((u) => u.table === 'vendor_orders' && u.row.status)).toHaveLength(0); // never parked
@@ -1335,7 +1167,7 @@ test('a login-driven adapter already dead this run is skipped adapter_down WITHO
   mockState.pricing = { vendor_sku: 'S1-77', quantity: '1 gal' };
   const calls = getVendorLoginCredentials.mock.calls.length;
   const place = jest.fn();
-  expect(await run({ key: 'siteone', quotesAtPlace: true, packagedQuantity: true, loginRequired: true, loginConfigured: () => true, place }, { deadAdapters: new Set(['siteone']) })).toMatchObject({ skipped: 'adapter_down' });
+  expect(await run({ key: 'siteone', loginRequired: true, loginConfigured: () => true, place }, { deadAdapters: new Set(['siteone']) })).toMatchObject({ skipped: 'adapter_down' });
   expect(getVendorLoginCredentials.mock.calls).toHaveLength(calls);
   expect(place).not.toHaveBeenCalled();
 });
@@ -1364,10 +1196,10 @@ test('a stale placing row whose park fails keeps the run red (r2 P1)', async () 
   const dbFn = require('../models/db');
   const realTx = dbFn.transaction;
   dbFn.transaction = async () => { throw new Error('ledger write failed'); };
-  mockState.stale = [{ id: 'ledger-old', adapter: 'stickermule', amount_cents: 31400, created_at: new Date(Date.now() - 3600e3), request_id: 'req-old', product_name: 'Sticker', vendor_id: 'vend-sm', vendor_name: 'Sticker Mule' }];
+  mockState.stale = [{ id: 'ledger-old', adapter: 'siteone', amount_cents: 31400, created_at: new Date(Date.now() - 3600e3), request_id: 'req-old', product_name: 'Sticker', vendor_id: 'vend-s1', vendor_name: 'SiteOne' }];
   try {
     const a = mockAdapter();
-    await expect(dispatch.runVendorOrderDispatch({ notify, adapters: { stickermule: a, siteone: a } })).rejects.toThrow(/1 stale placing row\(s\) could not be parked \(ledger ledger-old\)/);
+    await expect(dispatch.runVendorOrderDispatch({ notify, adapters: { siteone: a } })).rejects.toThrow(/1 stale placing row\(s\) could not be parked \(ledger ledger-old\)/);
   } finally { dbFn.transaction = realTx; }
 });
 
@@ -1376,10 +1208,10 @@ test('stale recovery parks only when the heartbeat observed at scan time is stil
   const seen = [];
   const orig = dbFn.getMockImplementation();
   dbFn.mockImplementation((table) => { const q = orig(table); if (table === 'vendor_orders') { const w = q.where; q.where = (...a) => { seen.push(a); return w.apply(q, a); }; } return q; });
-  mockState.stale = [{ id: 'ledger-old', adapter: 'stickermule', amount_cents: 31400, created_at: new Date(Date.now() - 3600e3), updated_at: new Date(Date.now() - 3600e3), request_id: 'req-old', product_name: 'Sticker', vendor_id: 'vend-sm', vendor_name: 'Sticker Mule' }];
+  mockState.stale = [{ id: 'ledger-old', adapter: 'siteone', amount_cents: 31400, created_at: new Date(Date.now() - 3600e3), updated_at: new Date(Date.now() - 3600e3), request_id: 'req-old', product_name: 'Sticker', vendor_id: 'vend-s1', vendor_name: 'SiteOne' }];
   try {
     const a = mockAdapter();
-    await dispatch.runVendorOrderDispatch({ notify, adapters: { stickermule: a, siteone: a } });
+    await dispatch.runVendorOrderDispatch({ notify, adapters: { siteone: a } });
     expect(seen.some((args) => args[0] === 'updated_at' && args[1] === '<' && args[2] instanceof Date)).toBe(true);
   } finally { dbFn.mockImplementation(orig); }
 });
@@ -1426,9 +1258,9 @@ test('the claim heartbeat touches only a row still placing, every 60 s, and stop
 });
 
 test('a placing row older than 30 minutes is parked needs_review with a do-not-re-order bell, never retried', async () => {
-  mockState.stale = [{ id: 'ledger-old', adapter: 'stickermule', amount_cents: 31400, created_at: new Date(Date.now() - 3600e3), request_id: 'req-old', product_name: 'Sticker', vendor_id: 'vend-sm', vendor_name: 'Sticker Mule' }];
+  mockState.stale = [{ id: 'ledger-old', adapter: 'siteone', amount_cents: 31400, created_at: new Date(Date.now() - 3600e3), request_id: 'req-old', product_name: 'Sticker', vendor_id: 'vend-s1', vendor_name: 'SiteOne' }];
   const a = mockAdapter();
-  const r = await dispatch.runVendorOrderDispatch({ notify, adapters: { stickermule: a, siteone: a } });
+  const r = await dispatch.runVendorOrderDispatch({ notify, adapters: { siteone: a } });
   expect(r.recovered).toEqual(['ledger-old']);
   const row = mockState.updates.find((u) => u.table === 'vendor_orders').row;
   expect(row).toMatchObject({ status: 'needs_review' });
@@ -1439,10 +1271,10 @@ test('a placing row older than 30 minutes is parked needs_review with a do-not-r
 });
 
 test('stale recovery of a claim whose request an older pod CANCELLED meanwhile restores the request to ordered — the possibly-placed order stays reconcilable (Codex r31 P1)', async () => {
-  mockState.stale = [{ id: 'ledger-old', adapter: 'stickermule', amount_cents: 31400, created_at: new Date(Date.now() - 3600e3), request_id: 'req-old', product_name: 'Sticker', vendor_id: 'vend-sm', vendor_name: 'Sticker Mule' }];
+  mockState.stale = [{ id: 'ledger-old', adapter: 'siteone', amount_cents: 31400, created_at: new Date(Date.now() - 3600e3), request_id: 'req-old', product_name: 'Sticker', vendor_id: 'vend-s1', vendor_name: 'SiteOne' }];
   mockState.freshRequestStatus = 'cancelled';
   const a = mockAdapter();
-  const r = await dispatch.runVendorOrderDispatch({ notify, adapters: { stickermule: a, siteone: a } });
+  const r = await dispatch.runVendorOrderDispatch({ notify, adapters: { siteone: a } });
   expect(r.recovered).toEqual(['ledger-old']);
   const reopen = mockState.updates.find((u) => u.table === 'product_restock_requests');
   expect(reopen.row).toMatchObject({ status: 'ordered', closed_at: null });
@@ -1451,24 +1283,24 @@ test('stale recovery of a claim whose request an older pod CANCELLED meanwhile r
   expect(row.status).toBe('needs_review');
   // An open request is left open, as before.
   mockState.updates = []; mockState.freshRequestStatus = 'open';
-  await dispatch.runVendorOrderDispatch({ notify, adapters: { stickermule: a, siteone: a } });
+  await dispatch.runVendorOrderDispatch({ notify, adapters: { siteone: a } });
   expect(mockState.updates.filter((u) => u.table === 'product_restock_requests')).toHaveLength(0);
 });
 
 test('assertNoLiveAutoOrder: a placing or dispatched auto claim refuses a staff request with a 409 that names the tab (pre-push P0)', async () => {
   const dbFn = require('../models/db');
   await expect(dispatch.assertNoLiveAutoOrder(dbFn, 'prod-sticker')).resolves.toBeUndefined();
-  mockState.liveAutoOrder = { status: 'placing', external_order_number: null, vendor_name: 'Sticker Mule' };
-  await expect(dispatch.assertNoLiveAutoOrder(dbFn, 'prod-sticker')).rejects.toMatchObject({ statusCode: 409, code: 'auto_order_live', message: expect.stringMatching(/Sticker Mule order.*being placed.*Restock tab/) });
-  mockState.liveAutoOrder = { status: 'placed', external_order_number: 'SM-1', vendor_name: 'Sticker Mule' };
+  mockState.liveAutoOrder = { status: 'placing', external_order_number: null, vendor_name: 'SiteOne' };
+  await expect(dispatch.assertNoLiveAutoOrder(dbFn, 'prod-sticker')).rejects.toMatchObject({ statusCode: 409, code: 'auto_order_live', message: expect.stringMatching(/SiteOne order.*being placed.*Restock tab/) });
+  mockState.liveAutoOrder = { status: 'placed', external_order_number: 'SM-1', vendor_name: 'SiteOne' };
   await expect(dispatch.assertNoLiveAutoOrder(dbFn, 'prod-sticker')).rejects.toMatchObject({ statusCode: 409, message: expect.stringMatching(/\(SM-1\).*already out.*receive it or revoke it/) });
 });
 
 test('stale recovery that loses the race to the live dispatcher leaves the settled row alone — no overwrite, no audit, no bell (pre-push P1)', async () => {
-  mockState.stale = [{ id: 'ledger-old', adapter: 'stickermule', amount_cents: 31400, created_at: new Date(Date.now() - 3600e3), request_id: 'req-old', product_name: 'Sticker', vendor_id: 'vend-sm', vendor_name: 'Sticker Mule' }];
+  mockState.stale = [{ id: 'ledger-old', adapter: 'siteone', amount_cents: 31400, created_at: new Date(Date.now() - 3600e3), request_id: 'req-old', product_name: 'Sticker', vendor_id: 'vend-s1', vendor_name: 'SiteOne' }];
   mockState.ledgerSettled = true; // the row went 'placed' between the scan and the park
   const a = mockAdapter();
-  const r = await dispatch.runVendorOrderDispatch({ notify, adapters: { stickermule: a, siteone: a } });
+  const r = await dispatch.runVendorOrderDispatch({ notify, adapters: { siteone: a } });
   expect(r.recovered).toEqual([]);
   expect(auditVendorOrder).not.toHaveBeenCalled();
   expect(notify).not.toHaveBeenCalled();
@@ -1556,477 +1388,5 @@ describe('open-request alert wiring (runVendorOrderDispatch)', () => {
   test('a failed alert write turns the run red but does not stop the dispatch', async () => {
     syncStaleRequestAlerts.mockRejectedValueOnce(new Error('alert not persisted'));
     await expect(dispatch.runVendorOrderDispatch({ notify, adapters: {}, env: ENV })).rejects.toThrow('open-request alerts failed: alert not persisted');
-  });
-});
-
-describe('DB-backed history-total auto-order policy (Sticker Mule)', () => {
-  const validPolicy = (overrides = {}) => ({
-    enabled: true,
-    approvedItems: ['stickermule:4242'],
-    maxPerOrderCents: 40000,
-    maxMonthlyCents: 80000,
-    revision: 3,
-    updatedAt: '2026-11-28T06:00:00.000Z',
-    updatedBy: '11111111-1111-4111-8111-111111111111',
-    ...overrides,
-  });
-  const historyAdapter = (overrides = {}) => mockAdapter({
-    preSubmitTotal: 'history',
-    place: jest.fn(async ({ beforeSubmit }) => {
-      const verdict = await beforeSubmit();
-      if (!verdict.ok) {
-        const err = new Error(verdict.message);
-        err.refuse = verdict.reason;
-        throw err;
-      }
-      return { externalOrderNumber: 'SM-77', amountCents: null, response: { number: 'SM-77' }, evidence: { itemId: 4242 } };
-    }),
-    readCharge: jest.fn(async () => 31400),
-    ...overrides,
-  });
-
-  test('approved DB policy places silently when readCharge matches history, holding the full DB per-order cap and ignoring Railway cap env vars', async () => {
-    delete process.env.AUTO_ORDER_MAX_PER_ORDER_CENTS;
-    delete process.env.AUTO_ORDER_MAX_MONTHLY_CENTS;
-    mockState.historyPolicy = validPolicy({ maxPerOrderCents: 40000, maxMonthlyCents: 80000 });
-    mockState.request = { ...baseRequest(), created_at: new Date('2026-11-27T12:00:00Z') };
-    const a = historyAdapter({ readCharge: jest.fn(async () => 31400) });
-    const r = await run(a);
-    expect(r).toMatchObject({ status: 'placed', externalOrderNumber: 'SM-77', amountCents: 31400 });
-    expect(notify).not.toHaveBeenCalled();
-    // Pre-POST reservation held the full DB per-order cap ($400.00), not the $314.00 quote.
-    expect(mockState.updates.some((u) => u.table === 'vendor_orders' && u.row.amount_cents === 40000)).toBe(true);
-    // Order number was saved onto the placing claim before readCharge ran.
-    expect(mockState.updates.some((u) => u.table === 'vendor_orders' && u.row.external_order_number === 'SM-77' && !u.row.status)).toBe(true);
-    expect(a.readCharge).toHaveBeenCalledWith('SM-77');
-    expect(a.place).toHaveBeenCalledWith(expect.objectContaining({
-      vendorSku: '4242',
-      quantity: 500,
-      quoteCents: 40000,
-      since: '2026-11-27T12:00:00.000Z',
-      beforeSubmit: expect.any(Function),
-    }));
-  });
-
-  test('enabled DB policy does not order an unlisted SKU; parks no_vendor_confirmed_total naming Inventory page', async () => {
-    mockState.historyPolicy = validPolicy({ approvedItems: ['stickermule:9999'] });
-    const a = historyAdapter();
-    const r = await run(a);
-    expect(r).toMatchObject({ status: 'needs_review', reason: 'no_vendor_confirmed_total' });
-    expect(a.place).not.toHaveBeenCalled();
-    expect(lastLedgerPatch().error).toMatch(/Item 4242 is not approved for automatic reorder on the Inventory page/);
-  });
-
-  test('corrupted DB policy fails closed and parks no_vendor_confirmed_total', async () => {
-    mockState.historyPolicy = '{not-json';
-    const a = historyAdapter();
-    const r = await run(a);
-    expect(r).toMatchObject({ status: 'needs_review', reason: 'no_vendor_confirmed_total' });
-    expect(a.place).not.toHaveBeenCalled();
-    expect(lastLedgerPatch().error).toMatch(/Saved Sticker Mule auto-reorder settings are invalid/);
-  });
-
-  test('monthly cap refusal on an approved history order checks the full DB per-order cap hold', async () => {
-    mockState.historyPolicy = validPolicy({ maxPerOrderCents: 40000, maxMonthlyCents: 70000 });
-    mockState.monthly = 35000; // $350 + $314 quote would fit $700, but $350 + $400 hold exceeds $700
-    const a = historyAdapter();
-    const r = await run(a);
-    expect(r).toMatchObject({ status: 'needs_review', reason: 'over_monthly_cap' });
-    expect(a.place).not.toHaveBeenCalled();
-    expect(lastLedgerPatch().amount_cents).toBe(31400);
-    expect(lastLedgerPatch().error).toMatch(/the amount held for a Sticker Mule order with no price shown first/);
-  });
-
-  test('authorizeHistoryOrder refuses approval_withdrawn when owner turns switch off between bindingQuote and POST', async () => {
-    let reads = 0;
-    mockState.historyPolicy = () => {
-      reads += 1;
-      return reads === 1 ? validPolicy() : validPolicy({ enabled: false, revision: 4 });
-    };
-    const a = historyAdapter();
-    const r = await run(a);
-    expect(r).toMatchObject({ status: 'needs_review', reason: 'approval_withdrawn' });
-    expect(lastLedgerPatch().amount_cents).toBe(31400); // unsent: shows history quote, not cap hold
-    expect(lastLedgerPatch().placed_at).toBeUndefined();
-    expect(a.readCharge).not.toHaveBeenCalled();
-  });
-
-  test('authorizeHistoryOrder releases unsent claim (approval_changed) when DB spend limits change mid-flight while still above quote', async () => {
-    let reads = 0;
-    mockState.historyPolicy = () => {
-      reads += 1;
-      return reads === 1 ? validPolicy({ maxPerOrderCents: 40000, maxMonthlyCents: 80000 }) : validPolicy({ maxPerOrderCents: 35000, maxMonthlyCents: 70000, revision: 4 });
-    };
-    const a = historyAdapter();
-    const r = await run(a);
-    expect(r).toEqual({ requestId: 'req-1', skipped: 'approval_changed' });
-    expect(mockState.deletes).toContain('vendor_orders');
-    expect(notify).not.toHaveBeenCalled();
-  });
-
-  test('authorizeHistoryOrder refuses approval_withdrawn when DB per-order cap is lowered below history quote mid-flight', async () => {
-    let reads = 0;
-    mockState.historyPolicy = () => {
-      reads += 1;
-      return reads === 1 ? validPolicy({ maxPerOrderCents: 40000, maxMonthlyCents: 80000 }) : validPolicy({ maxPerOrderCents: 25000, maxMonthlyCents: 80000, revision: 4 });
-    };
-    const a = historyAdapter();
-    const r = await run(a);
-    expect(r).toMatchObject({ status: 'needs_review', reason: 'approval_withdrawn' });
-    expect(lastLedgerPatch().error).toMatch(/per-order limit was lowered to \$250\.00/);
-  });
-
-  test('authorizeHistoryOrder cancels request and releases claim (need_ended) when stock is no longer low before POST', async () => {
-    mockState.historyPolicy = validPolicy();
-    const a = historyAdapter({
-      place: jest.fn(async ({ beforeSubmit }) => {
-        mockState.product = { ...sticker, inventory_on_hand: '200' };
-        const verdict = await beforeSubmit();
-        const err = new Error(verdict.message);
-        err.refuse = verdict.reason;
-        throw err;
-      }),
-    });
-    const r = await run(a);
-    expect(r).toEqual({ requestId: 'req-1', skipped: 'need_ended' });
-    expect(mockState.deletes).toContain('vendor_orders');
-    expect(requestStatus()).toBe('cancelled');
-    expect(notify).not.toHaveBeenCalled();
-  });
-
-  test('unconfirmed charge at placement records history_total_check holding full DB cap with totalSource none', async () => {
-    mockState.historyPolicy = validPolicy({ maxPerOrderCents: 40000, maxMonthlyCents: 80000 });
-    const a = historyAdapter({ readCharge: jest.fn(async () => null) });
-    const r = await run(a);
-    expect(r).toMatchObject({ status: 'needs_review', reason: 'history_total_check', externalOrderNumber: 'SM-77', amountCents: 40000 });
-    const patch = lastLedgerPatch();
-    expect(JSON.parse(patch.evidence)).toMatchObject({ historyCents: 31400, holdCents: 40000, totalSource: 'none' });
-    expect(patch.error).toMatch(/^history_total_check: Sticker Mule order SM-77 was placed, but the vendor has not confirmed a paid total/);
-    expect(requestStatus()).toBe('ordered');
-    expect(notify).toHaveBeenCalledTimes(1);
-  });
-
-  test('paid charge drifting >5% and >$2 from history flags history_total_check while keeping order placed', async () => {
-    mockState.historyPolicy = validPolicy({ maxPerOrderCents: 40000, maxMonthlyCents: 80000 });
-    const a = historyAdapter({ readCharge: jest.fn(async () => 35000) }); // +$36 (+11.5%)
-    const r = await run(a);
-    expect(r).toMatchObject({ status: 'needs_review', reason: 'history_total_check', amountCents: 35000 });
-    expect(lastLedgerPatch().error).toMatch(/was placed at \$350\.00; the last identical order was \$314\.00/);
-  });
-
-  test('paid charge above DB per-order cap stamps overHoldAt and records over_cap_after_placement', async () => {
-    mockState.historyPolicy = validPolicy({ maxPerOrderCents: 40000, maxMonthlyCents: 80000 });
-    const a = historyAdapter({ readCharge: jest.fn(async () => 45000) });
-    const r = await run(a);
-    expect(r).toMatchObject({ status: 'needs_review', reason: 'over_cap_after_placement', amountCents: 45000 });
-    const patch = lastLedgerPatch();
-    expect(JSON.parse(patch.evidence)).toMatchObject({ historyCents: 31400, holdCents: 40000, totalSource: 'vendor', overHoldAt: expect.any(String) });
-    expect(patch.error).toMatch(/over_cap_after_placement:.*\$450\.00.*exceeds the per-order cap \$400\.00/);
-  });
-
-  test('settleRequestLedgerBells preserves cap alerts on receipt and rewrites pre-receipt wording to charge-review copy', async () => {
-    const dbFn = require('../models/db');
-    mockState.freshRequestStatus = 'received';
-    mockState.openBell = true;
-    mockState.requestLedger = {
-      id: 'ledger-cap',
-      status: 'needs_review',
-      placed_at: new Date(),
-      vendor_id: 'vend-sm',
-      external_order_number: 'SM-88',
-      adapter: 'stickermule',
-      evidence: {
-        overHoldAt: '2026-11-28T06:05:00.000Z',
-        bellAt: '2026-11-28T06:06:00.000Z',
-        bell: {
-          v: 'v1',
-          title: 'Auto-order needs review: Yard sign sticker (Sticker Mule)',
-          body: 'Sticker Mule charged $450.00 for order SM-88. Do NOT re-order: check the Sticker Mule account (order SM-88) and reconcile by hand — receive the stock, or cancel with the vendor and then use Record vendor cancellation on the Restock tab.',
-        },
-      },
-    };
-    const out = await dbFn.transaction((trx) => dispatch.settleRequestLedgerBells(trx, 'req-1'));
-    expect(out).toEqual({ preserved: 'cap_alert' });
-    // Stale pre-receipt notification is closed immediately during receipt while the rewritten alert waits for delivery.
-    const notifUpdates = mockState.updates.filter((u) => u.table === 'notifications');
-    expect(notifUpdates).toHaveLength(1);
-    expect(closedDone(notifUpdates[0])).toBe(true);
-    const rawCall = dbFn.raw.mock.calls.find(([sql]) => String(sql).includes("- 'bellAt'"));
-    expect(rawCall).toBeTruthy();
-    const rewritten = JSON.parse(rawCall[1][0]).bell;
-    expect(rewritten.body).toMatch(/Do NOT re-order: the stock was received, so only the charge is left: check it on the Sticker Mule account \(order SM-88\), then mark this alert done\./);
-  });
-
-  test('recoverStalePlacing converts a stale claim carrying a saved external_order_number into a recoverable history_total_check park', async () => {
-    mockState.stale = [{
-      id: 'ledger-saved',
-      adapter: 'stickermule',
-      amount_cents: 40000,
-      created_at: new Date(Date.now() - 3600e3),
-      updated_at: new Date(Date.now() - 3600e3),
-      external_order_number: 'SM-91',
-      evidence: { historyCents: 31400, holdCents: 40000, totalSource: 'none' },
-      request_id: 'req-saved',
-      product_name: 'Yard sign sticker',
-      vendor_id: 'vend-sm',
-      vendor_name: 'Sticker Mule',
-    }];
-    const r = await dispatch.recoverStalePlacing({ notify });
-    expect(r.recovered).toEqual(['ledger-saved']);
-    const patch = lastLedgerPatch();
-    expect(patch).toMatchObject({ status: 'needs_review', external_order_number: 'SM-91', amount_cents: 40000 });
-    expect(patch.error).toMatch(/^history_total_check: Sticker Mule order SM-91 was placed, but the dispatcher stopped before it read the charge/);
-    expect(JSON.parse(patch.evidence)).toMatchObject({ historyCents: 31400, holdCents: 40000, totalSource: 'none' });
-    expect(requestStatus()).toBe('ordered');
-  });
-
-  test('settleHistoryHolds settles confirmed charges and expires holds past 35 ET days', async () => {
-    const now = new Date('2026-12-28T11:10:00Z');
-    mockState.unsettledHolds = [
-      { id: 'ledger-settle', adapter: 'stickermule', external_order_number: 'SM-101', placed_at: new Date('2026-12-20T11:10:00Z'), restock_request_id: 'req-1', vendor_id: 'vend-sm', product_name: 'Yard sign sticker', vendor_name: 'Sticker Mule' },
-      { id: 'ledger-expire', adapter: 'stickermule', external_order_number: 'SM-102', placed_at: new Date('2026-11-20T11:10:00Z'), restock_request_id: 'req-2', vendor_id: 'vend-sm', product_name: 'Yard sign sticker', vendor_name: 'Sticker Mule' },
-    ];
-    let lockIdx = 0;
-    const lockedRows = [
-      { placed_at: new Date('2026-12-20T11:10:00Z'), amount_cents: 40000, error: 'history_total_check: pending', evidence: { historyCents: 31400, holdCents: 40000, totalSource: 'none' } },
-      { placed_at: new Date('2026-11-20T11:10:00Z'), amount_cents: 40000, error: 'history_total_check: pending', evidence: { historyCents: 31400, holdCents: 40000, totalSource: 'none' } },
-    ];
-    const dbFn = require('../models/db');
-    const orig = dbFn.getMockImplementation();
-    dbFn.mockImplementation((table) => {
-      const q = orig(table);
-      const origFirst = q.first;
-      q.first = async (...cols) => {
-        if (table === 'vendor_orders' && cols[0] === 'placed_at') return lockedRows[lockIdx++];
-        return origFirst.apply(q, cols);
-      };
-      return q;
-    });
-    try {
-      const readCharge = jest.fn(async (num) => (num === 'SM-101' ? 31400 : null));
-      const settled = await dispatch.settleHistoryHolds({ registry: { stickermule: { readCharge } }, now });
-      expect(settled).toEqual(['ledger-settle', 'ledger-expire']);
-      expect(auditVendorOrder).toHaveBeenCalledWith(expect.objectContaining({ vendor_order_id: 'ledger-settle', outcome: 'charge_confirmed', amount_cents: 31400 }));
-      expect(auditVendorOrder).toHaveBeenCalledWith(expect.objectContaining({ vendor_order_id: 'ledger-expire', outcome: 'charge_unconfirmed', amount_cents: 40000 }));
-    } finally { dbFn.mockImplementation(orig); }
-  });
-
-  test('authorizeHistoryOrder refuses vendor_sku_order_live when another product already holds a live order for the same SKU', async () => {
-    mockState.historyPolicy = validPolicy();
-    mockState.liveSkuOrder = { id: 'ledger-other', restock_request_id: 'req-other', status: 'placing', external_order_number: 'SM-LIVE-1', product_name: 'Other Sticker' };
-    const a = historyAdapter({
-      place: jest.fn(async ({ beforeSubmit }) => {
-        const verdict = await beforeSubmit();
-        const err = new Error(verdict.message);
-        err.refuse = verdict.reason;
-        err.evidence = verdict.evidence;
-        throw err;
-      }),
-    });
-    const r = await run(a);
-    expect(r).toMatchObject({ status: 'needs_review', reason: 'vendor_sku_order_live' });
-    const patch = lastLedgerPatch();
-    const ev = JSON.parse(patch.evidence);
-    expect(ev).toMatchObject({
-      outstandingOrder: { number: 'SM-LIVE-1', why: 'coming' },
-      competingOrder: { ledgerId: 'ledger-other', requestId: 'req-other' },
-    });
-    expect(ev.bell.body).toContain('req-other');
-    expect(ev.bell.body).toMatch(/Do NOT order by hand/i);
-    // Notification headline and reason must explicitly say wait — never tell staff to buy by hand.
-    expect(notify).toHaveBeenCalledTimes(1);
-    const [, headline, reason] = notify.mock.calls[0];
-    expect(headline).toMatch(/wait on/i);
-    expect(headline).not.toMatch(/order .* by hand|buy/i);
-    expect(reason).toMatch(/wait for it to settle before buying/i);
-    expect(a.readCharge).not.toHaveBeenCalled();
-  });
-
-  test('authorizeHistoryOrder refuses duplicate_sku_mapping when two active auto-reorder products share the SKU with no live order', async () => {
-    mockState.historyPolicy = validPolicy();
-    mockState.otherVendorProducts = [{ id: 'prod-other', name: 'Duplicate Sticker' }];
-    const a = historyAdapter({
-      place: jest.fn(async ({ beforeSubmit }) => {
-        const verdict = await beforeSubmit();
-        const err = new Error(verdict.message);
-        err.refuse = verdict.reason;
-        err.evidence = verdict.evidence;
-        throw err;
-      }),
-    });
-    const r = await run(a);
-    expect(r).toMatchObject({ status: 'needs_review', reason: 'duplicate_sku_mapping' });
-    const patch = lastLedgerPatch();
-    const ev = JSON.parse(patch.evidence);
-    expect(ev).toMatchObject({ duplicateSkuProducts: [{ productId: 'prod-other', name: 'Duplicate Sticker' }] });
-    expect(ev.bell.body).toMatch(/Fix the duplicate SKU mapping before buying/i);
-    expect(notify).toHaveBeenCalledTimes(1);
-    const [, headline, reason] = notify.mock.calls[0];
-    expect(headline).toMatch(/fix duplicate/i);
-    expect(headline).not.toMatch(/order .* by hand/i);
-    expect(reason).toMatch(/nothing was sent.*fix the mapping before buying/i);
-    expect(a.readCharge).not.toHaveBeenCalled();
-  });
-
-  test('resolveBindingTotal refuses vendor_sku_order_live before monthly/per-order cap refusal when a competing SKU order is in flight', async () => {
-    mockState.historyPolicy = validPolicy({ maxPerOrderCents: 40000, maxMonthlyCents: 50000 });
-    mockState.monthly = 40000; // competing in-flight hold exhausts monthly budget
-    mockState.liveSkuOrder = { id: 'ledger-a', restock_request_id: 'req-a', status: 'placing', external_order_number: null, product_name: 'Product A' };
-    const a = historyAdapter();
-    const r = await run(a);
-    expect(r).toMatchObject({ status: 'needs_review', reason: 'vendor_sku_order_live' });
-    expect(a.place).not.toHaveBeenCalled();
-    const ev = JSON.parse(lastLedgerPatch().evidence);
-    expect(ev).toMatchObject({
-      outstandingOrder: { number: null, why: 'coming' },
-      competingOrder: { ledgerId: 'ledger-a', requestId: 'req-a' },
-    });
-    expect(ev.bell.body).toMatch(/Do NOT order by hand/i);
-    expect(notify).toHaveBeenCalledTimes(1);
-    const [, headline, reason] = notify.mock.calls[0];
-    expect(headline).toMatch(/wait on/i);
-    expect(reason).toMatch(/wait for it to settle before buying/i);
-  });
-
-  test('settleRequestLedgerBells preserves duplicate_sku_mapping warning during sweep handoff until the mapping is resolved', async () => {
-    const dbFn = require('../models/db');
-    mockState.requestLedger = {
-      id: 'ledger-dup',
-      status: 'needs_review',
-      placed_at: null,
-      vendor_id: 'vend-sm',
-      adapter: 'stickermule',
-      request_payload: { productId: 'prod-1', vendorSku: '4242' },
-      evidence: {
-        duplicateSkuProducts: [{ productId: 'prod-other', name: 'Duplicate Sticker' }],
-        bell: { v: 'v-dup', title: 'Auto-order needs review: Yard sign sticker (Sticker Mule)', body: 'Multiple active auto-reorder products share Sticker Mule SKU 4242. Fix the duplicate SKU mapping before buying.' },
-      },
-    };
-    mockState.otherVendorProducts = [{ id: 'prod-other', name: 'Duplicate Sticker' }];
-    const preserved = await dbFn.transaction((trx) => dispatch.settleRequestLedgerBells(trx, 'req-1', { preserveOutstanding: true }));
-    expect(preserved).toEqual({ preserved: 'duplicate_sku_mapping' });
-    expect(mockState.updates.filter((u) => u.table === 'notifications')).toHaveLength(0);
-
-    // Once the duplicate mapping is resolved, the sweep handoff retires the warning normally.
-    mockState.otherVendorProducts = [];
-    const settled = await dbFn.transaction((trx) => dispatch.settleRequestLedgerBells(trx, 'req-1', { preserveOutstanding: true }));
-    expect(settled).toEqual({ settled: true });
-    expect(mockState.updates.filter((u) => u.table === 'notifications' && closedDone(u))).toHaveLength(1);
-  });
-
-  test('resolveBindingTotal checks SKU conflicts before no_binding_total, adapter_error, and duplicate-mapping cap refusals', async () => {
-    mockState.historyPolicy = validPolicy({ maxPerOrderCents: 40000, maxMonthlyCents: 50000 });
-    mockState.liveSkuOrder = { id: 'ledger-a', restock_request_id: 'req-a', status: 'placing', external_order_number: null, product_name: 'Product A' };
-
-    // 1) No matching price in history while sibling order is in flight -> vendor_sku_order_live, not no_binding_total.
-    const noPrice = await run(historyAdapter({ bindingQuote: jest.fn(async () => null) }));
-    expect(noPrice).toMatchObject({ status: 'needs_review', reason: 'vendor_sku_order_live' });
-
-    // 2) History lookup fails while sibling order is in flight -> vendor_sku_order_live, not adapter_error.
-    const lookupFail = await run(historyAdapter({ bindingQuote: jest.fn(async () => { throw new Error('HTTP 502'); }) }));
-    expect(lookupFail).toMatchObject({ status: 'needs_review', reason: 'vendor_sku_order_live' });
-
-    // 2b) Vendor reports an outstanding order that belongs to competing Product A -> vendor_sku_order_live, not vendor_order_outstanding.
-    const vendorOut = await run(historyAdapter({ bindingQuote: jest.fn(async () => ({ cents: 31400, outstanding: { number: 'SM-A-1', why: 'coming' } })) }));
-    expect(vendorOut).toMatchObject({ status: 'needs_review', reason: 'vendor_sku_order_live' });
-
-    // 2c) Vendor reports an outstanding order AND duplicate SKU mapping exists (no live ledger) -> preserves BOTH blockers.
-    mockState.liveSkuOrder = null;
-    mockState.otherVendorProducts = [{ id: 'prod-other', name: 'Duplicate Sticker' }];
-    const vendorOutDup = await run(historyAdapter({ bindingQuote: jest.fn(async () => ({ cents: 31400, outstanding: { number: 'SM-VEND-9', why: 'coming' } })) }));
-    expect(vendorOutDup).toMatchObject({ status: 'needs_review', reason: 'duplicate_sku_mapping' });
-    expect(JSON.parse(lastLedgerPatch().evidence)).toMatchObject({
-      outstandingOrder: { number: 'SM-VEND-9', why: 'coming' },
-      duplicateSkuProducts: [{ productId: 'prod-other', name: 'Duplicate Sticker' }],
-    });
-
-    // 3) Duplicate mapping with monthly cap exceeded -> duplicate_sku_mapping, not over_monthly_cap.
-    mockState.liveSkuOrder = null;
-    mockState.monthly = 40000;
-    mockState.otherVendorProducts = [{ id: 'prod-other', name: 'Duplicate Sticker' }];
-    const dupOverCap = await run(historyAdapter());
-    expect(dupOverCap).toMatchObject({ status: 'needs_review', reason: 'duplicate_sku_mapping' });
-  });
-
-  test('settleRequestLedgerBells releases vendor_sku_order_live warning once competing order and duplicate mapping clear', async () => {
-    const dbFn = require('../models/db');
-    mockState.requestLedger = {
-      id: 'ledger-comp',
-      status: 'needs_review',
-      placed_at: null,
-      vendor_id: 'vend-sm',
-      adapter: 'stickermule',
-      request_payload: { productId: 'prod-1', vendorSku: '4242' },
-      evidence: {
-        outstandingOrder: { number: null, why: 'coming' },
-        competingOrder: { ledgerId: 'ledger-a', requestId: 'req-a' },
-        bell: { v: 'v-comp', title: 'Auto-order needs review: Yard sign sticker (Sticker Mule)', body: 'Do NOT order by hand — wait for that competing restock request to settle.' },
-      },
-    };
-    mockState.liveSkuOrder = { id: 'ledger-a' };
-    expect(await dbFn.transaction((trx) => dispatch.settleRequestLedgerBells(trx, 'req-1', { preserveOutstanding: true })))
-      .toEqual({ preserved: 'vendor_sku_order_live' });
-
-    // Competing order settled, but duplicate mapping still active -> preserved as duplicate_sku_mapping.
-    mockState.liveSkuOrder = null;
-    mockState.otherVendorProducts = [{ id: 'prod-other', name: 'Duplicate Sticker' }];
-    expect(await dbFn.transaction((trx) => dispatch.settleRequestLedgerBells(trx, 'req-1', { preserveOutstanding: true })))
-      .toEqual({ preserved: 'duplicate_sku_mapping' });
-
-    // Both competing order and duplicate mapping cleared -> warning retired for normal handoff.
-    mockState.otherVendorProducts = [];
-    expect(await dbFn.transaction((trx) => dispatch.settleRequestLedgerBells(trx, 'req-1', { preserveOutstanding: true })))
-      .toEqual({ settled: true });
-  });
-
-  test('unclaimed request handoff stands down in both sweep and dispatcher when another product holds a live order for the same SKU', async () => {
-    const dbFn = require('../models/db');
-    mockState.requestLedger = null;
-    mockState.liveSkuOrder = { id: 'ledger-a', restock_request_id: 'req-a', status: 'placing', external_order_number: null, product_name: 'Product A' };
-
-    // Sweep handoff (settleRequestLedgerBells with preserveOutstanding: true) preserves/withholds manual bell.
-    expect(await dbFn.transaction((trx) => dispatch.settleRequestLedgerBells(trx, 'req-1', { preserveOutstanding: true })))
-      .toEqual({ preserved: 'vendor_sku_order_live' });
-
-    // Dispatcher handoff (vendor gate closed) stands down with autoOrderLive and rings no manual bell.
-    process.env.GATE_AUTO_ORDER_STICKERMULE = 'false';
-    const r = await run(historyAdapter());
-    expect(r).toMatchObject({ skipped: 'vendor_gated', autoOrderLive: true });
-    expect(notify).not.toHaveBeenCalled();
-  });
-
-  test('settleRequestLedgerBells rewrites landedAfterReceive cap-alert wording after the second receipt clears landedAfterReceive', async () => {
-    const dbFn = require('../models/db');
-    mockState.freshRequestStatus = 'received';
-    mockState.openBell = true;
-    const lateBodies = [
-      'Sticker Mule order SM-88 ($450.00) landed after the restock request was received by hand — the stock counted was not this order. Receive the request once more when it arrives (the tab allows it for this order), or cancel with the vendor and then use Record vendor cancellation on the Restock tab; new requests for the product are blocked until then. Also: Sticker Mule order SM-88 was placed at $450.00. Do NOT re-order: check the Sticker Mule account (order SM-88) and reconcile by hand — receive the stock, or cancel with the vendor and then use Record vendor cancellation on the Restock tab.',
-      'Sticker Mule order SM-88 ($450.00) was confirmed after it was parked and the request marked received. The stock counted at that receipt was not this order: receive the request once more when it arrives (the tab allows it for this order), or cancel with the vendor and then use Record vendor cancellation on the Restock tab; new requests for the product are blocked until then.',
-      'Sticker Mule charged $450.00 for order SM-88, read back after placement: more than the $400.00 held against the caps. Do NOT re-order: the stock counted at the receipt was not this order: receive the request once more when it arrives (the tab allows it for this order), or cancel with the vendor and then use Record vendor cancellation on the Restock tab.',
-    ];
-    for (const body of lateBodies) {
-      dbFn.raw.mockClear();
-      mockState.requestLedger = {
-        id: 'ledger-late',
-        status: 'needs_review',
-        placed_at: new Date(),
-        vendor_id: 'vend-sm',
-        external_order_number: 'SM-88',
-        adapter: 'stickermule',
-        evidence: {
-          overHoldAt: '2026-11-28T06:05:00.000Z',
-          secondReceiveAt: '2026-11-29T10:00:00.000Z',
-          bellAt: '2026-11-28T06:06:00.000Z',
-          bell: { v: 'v1', title: 'Auto-order needs review: Yard sign sticker (Sticker Mule)', body },
-        },
-      };
-      const out = await dbFn.transaction((trx) => dispatch.settleRequestLedgerBells(trx, 'req-1'));
-      expect(out).toEqual({ preserved: 'cap_alert' });
-      const rawCall = dbFn.raw.mock.calls.find(([sql]) => String(sql).includes("- 'bellAt'"));
-      expect(rawCall).toBeTruthy();
-      const rewritten = JSON.parse(rawCall[1][0]).bell;
-      expect(rewritten.body).toMatch(/Do NOT re-order: the stock was received, so only the charge is left: check it on the Sticker Mule account \(order SM-88\), then mark this alert done\./);
-      expect(rewritten.body).not.toMatch(/receive the request once more|Record vendor cancellation/i);
-    }
   });
 });
