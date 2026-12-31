@@ -181,7 +181,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
         expect(await statuses(READS, invoice, attachment)).toEqual(READS.map(() => 200));
         // A receipt is refused for not being paid first.
         expect(await statuses(WRITES, invoice, attachment)).toEqual(WRITES.map((_, i) => (i === 2 ? 400 : 409)));
-        expect(await statuses(MONEY, invoice)).toEqual([409, invoice === held ? 400 : 409]);
+        expect(await statuses(MONEY, invoice)).toEqual([409, 409]);
         await untouched(invoice, attachment);
       }
       for (const invoice of [stamped, assignedLater]) {

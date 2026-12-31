@@ -62,7 +62,7 @@ async function post(path, body = {}) {
     await new Promise((r) => { server.close(r); });
   }
 }
-const recordCash = () => post('record-payment', { method: 'cash', sendReceipt: false, totalSeen: 120 });
+const recordCash = () => post('record-payment', { method: 'cash', sendReceipt: false, checkoutTender: true, totalSeen: 120 });
 
 beforeEach(() => {
   jest.clearAllMocks();
