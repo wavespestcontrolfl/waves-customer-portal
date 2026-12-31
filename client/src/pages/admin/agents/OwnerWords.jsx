@@ -28,7 +28,7 @@ export function AnswerForm({ choices, send, onSent, children }) {
   return (
     <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); say(words.trim()); }}>
       {choices?.map((choice) => (
-        <Button key={choice} type="button" variant="row" className="h-auto min-h-11 w-full justify-start whitespace-normal py-2 text-left" loading={busy === choice} disabled={Boolean(busy)} onClick={() => say(choice)}>{choice}</Button>
+        <Button key={choice} type="button" variant="row" className="h-auto min-h-11 w-full whitespace-normal py-2 text-center" loading={busy === choice} disabled={Boolean(busy)} onClick={() => say(choice)}>{choice}</Button>
       ))}
       <Field label={choices?.length ? "Or type your answer" : "Your answer"}>
         <Input maxLength={MAX} value={words} disabled={Boolean(busy)} onChange={(event) => setWords(event.target.value)} />
