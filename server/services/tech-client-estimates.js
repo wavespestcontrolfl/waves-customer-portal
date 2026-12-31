@@ -416,6 +416,7 @@ async function sendClientEstimate({ database = db, scopeId, technician, isAdmin 
 }
 
 module.exports = {
+  EARLIER_SEND,
   isClientScopeId,
   loadClientScope,
   dataOf,
