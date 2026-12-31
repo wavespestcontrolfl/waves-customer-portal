@@ -10,6 +10,7 @@ import useKeptRead from "../../../hooks/useKeptRead";
 import useVisiblePageRefresh from "../../../hooks/useVisiblePageRefresh";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { when } from "./AgentChecks";
+import { AnswerForm } from "./OwnerWords";
 
 export function useAgentBoard() {
   const read = useKeptRead("agents:board", () => adminFetch("/admin/agents/board"), { anyWidth: true });
@@ -44,23 +45,22 @@ function CardLink({ link }) {
 export function AnswerCard({ item, onAnswered }) {
   const [busy, setBusy] = useState("");
   const [failed, setFailed] = useState("");
-  const say = async (answer) => {
+  const say = async (answer, send) => {
     setBusy(answer);
     setFailed("");
     try {
-      await item.send(answer);
+      await send(answer);
       onAnswered(item);
     } catch (err) { setFailed(err.message || "That was not saved."); setBusy(""); }
   };
+  const buttons = item.answers.map(([answer, label, variant]) => (
+    <Button key={answer} type="button" variant={item.reply ? "ghost" : variant} loading={busy === answer} disabled={Boolean(busy)} onClick={() => say(answer, item.send)}>{label}</Button>
+  ));
   return (
     <>
       <PlainQuestion plain={item.plain} />
       {failed && <ActionFeedback error>{failed}</ActionFeedback>}
-      <div className="flex flex-wrap gap-2">
-        {item.answers.map(([answer, label, variant]) => (
-          <Button key={answer} variant={variant} loading={busy === answer} disabled={Boolean(busy)} onClick={() => say(answer)}>{label}</Button>
-        ))}
-      </div>
+      {item.reply ? <AnswerForm choices={item.choices} busy={busy} say={(words) => say(words, item.reply)}>{buttons}</AnswerForm> : <div className="flex flex-wrap gap-2">{buttons}</div>}
       {item.link && <CardLink link={item.link} />}
     </>
   );

@@ -25,8 +25,8 @@ const MAX_FOUND = 12;
 // Who may reach the portal, and with what.
 const OWN_ACCESS = new Set(['claude-access', 'glasses']);
 
-// The owner's own taps in Agents: only he says he read a check, starts a job again, or says that the AI was right.
-const OWN_TAPS = /^\/admin\/agents\/(board\/answer|checks\/[^/]+\/(done|retry))$/i;
+// The owner's own taps in Agents: only he says he read a check, starts a job again, answers a chat's question, or says that the AI was right.
+const OWN_TAPS = /^\/admin\/agents\/(board\/answer|checks\/[^/]+\/(done|retry|answer))$/i;
 
 // A staff member's Google sign-in, voice line PIN and hiring (which sets how they sign in).
 const STAFF_SIGN_IN = /^\/admin\/timetracking\/technicians\/[^/]+\/(google-signin|voice-pin|hire)(\/|$)/i;

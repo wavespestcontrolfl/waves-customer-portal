@@ -2939,8 +2939,9 @@ async function madeAgainRefusal(row, made, { actor, trx, changed }) {
   if (!CardEdits.sameRecord(row.tool_name, row.contract, made.contract)) return { error: 'The card no longer matches its record. Nothing was changed.', code: 'other_record' };
   if (!changed) return null;
   if (await PendingActions.alsoWaiting(made.id, actor, trx, PendingActions.paramsHash(row.tool_name, changed.edited))) return { error: 'Another card already waits for this same thing.', code: 'already_waiting' };
-  await trx('ib_tasks').where({ id: row.task_id }).update({ request: trx.raw('request || ?::jsonb', [JSON.stringify({ edited: changed.edited })]) });
-  return null;
+  const saved = await trx('ib_tasks').where({ id: row.task_id }).whereRaw("request->'note'->>'id' IS NOT DISTINCT FROM ?", [changed.note ? String(changed.note) : null])
+    .update({ request: trx.raw("(request - 'note') || ?::jsonb", [JSON.stringify({ edited: changed.edited })]) });
+  return saved ? null : { error: 'You asked for something different on this one. Close it and open it once more.', code: 'words_since' };
 }
 
 // Retires the expired card and stores its fresh proposal in ONE transaction:
@@ -6023,11 +6024,23 @@ router.post('/waiting/reopen', async (req, res, next) => {
   } catch (err) { return next(err); }
 });
 
+// "Ask for something different": his words wait on the request for a chat to read. They approve nothing.
+router.post('/waiting/different', async (req, res, next) => {
+  if (req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });
+  const id = String(req.body?.pending_action_id || '');
+  try {
+    if (!UUID_RE.test(id) || !(await VoiceWaiting.noteDifferent(getAdminActorId(req), id, req.body?.words))) return res.status(409).json({ error: 'That was not saved. This one may not be open anymore.' });
+    await ApprovalsBell.settle(getAdminActorId(req));
+    return res.json({ saved: true });
+  } catch (err) { return next(err); }
+});
+
 // The owner changed a detail on one of Claude's cards (card-edits.js says which can be). The change is asked for
 // again with his words in it, from the records as they are now, and the old card ends. What he confirms is what the new card shows.
 router.post('/waiting/edit', async (req, res, next) => {
   if (req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });
-  const { pending_action_id: id, changes } = req.body || {};
+  // `note` is the id of his words that the editor showed, so words he wrote since on another screen stay.
+  const { pending_action_id: id, changes, note } = req.body || {};
   const actorId = getAdminActorId(req);
   try {
     if (ibWritesDisabled()) return res.status(409).json({ error: IB_WRITES_DISABLED_MESSAGE });
@@ -6038,14 +6051,16 @@ router.post('/waiting/edit', async (req, res, next) => {
     if (refusal) return res.status(refusal.status).json(refusal.body);
     const changed = CardEdits.withChanges(row.tool_name, shownAgainInput(row, task), changes);
     const invalid = changed.error ? changed : platformInputRefusal(req, row, changed.input);
-    if (invalid) return res.status(400).json({ error: invalid.error || 'That cannot be changed on this card.', code: invalid.code });
+    if (invalid) return res.status(400).json({ error: invalid.error, code: invalid.code });
     // Changed to what the records already show, the new card would clear itself while he looks at it.
     const evidence = (await alreadyTrue([{ id, tool: row.tool_name, input: changed.input }])).get(id);
     if (evidence) return res.status(409).json({ error: evidence, code: 'already_true' });
     const edited = CardEdits.nowAsks(row.tool_name, task.request, changes, changed.input);
-    const shown = await showCardAgain(req, row, task, { input: changed.input, edited });
+    const shown = await showCardAgain(req, row, task, { input: changed.input, edited, note });
     // Another screen made its own new card from this one: that card does not have his change.
     if (shown.body.replayed) return res.status(409).json({ error: 'This card was already made again. Close it and open it once more.', code: 'opened_elsewhere' });
+    // It waited for a chat, with its bell closed. Now it needs him again.
+    if (task.request.note && shown.body.pendingAction) await ApprovalsBell.ring(actorId, shown.body.pendingAction.id);
     return res.status(shown.status).json({ ...shown.body, ...(await besideCard(shown.body.pendingAction, task, actorId)) });
   } catch (err) { return next(err); }
 });

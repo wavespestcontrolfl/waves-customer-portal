@@ -71,6 +71,16 @@ router.post('/checks/:id/done', ownerOnly, async (req, res, next) => {
     return next(err);
   }
 });
+// What he says to a chat's question. It approves nothing; chats read it with list_checks.
+router.post('/checks/:id/answer', ownerOnly, async (req, res, next) => {
+  try {
+    if (!(await AgentChecks.ownerAnswers(req.technicianId, req.params.id, req.body?.answered_at, req.body?.words))) return res.status(409).json({ error: 'That question changed or is already answered. Open it again.' });
+    await ApprovalsBell.settle(req.technicianId);
+    return res.json({ answered: true });
+  } catch (err) {
+    return next(err);
+  }
+});
 // A repeating Claude job neither account started: the next sweep asks again (services/claude-jobs.js).
 router.post('/checks/:id/retry', ownerOnly, async (req, res, next) => {
   try {

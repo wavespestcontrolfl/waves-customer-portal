@@ -21,7 +21,7 @@ async function settle(actorId) {
   try {
     await db.transaction(async (trx) => {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${keyFor(actorId)}`]);
-      if ((await VoiceWaiting.list(actorId, { from: 'claude', conn: trx })).length || await AgentChecks.anyWaitsOnOwner(actorId, trx) || await SuggestedFixes.anyWaits(trx)) return;
+      if ((await VoiceWaiting.list(actorId, { from: 'claude', limit: Infinity, conn: trx })).some(({ note }) => !note) || await AgentChecks.anyWaitsOnOwner(actorId, trx) || await SuggestedFixes.anyWaits(trx)) return;
       await closeAdminAlertKeys(trx, [keyFor(actorId)], 'decided', { resolution: 'Nothing is left for you' });
     });
   } catch (err) { failed('settle')(err); }
