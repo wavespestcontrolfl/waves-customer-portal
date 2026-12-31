@@ -64,6 +64,7 @@ const Renew = () => <>
     <OpenRow name="No" note="The office closes it. Coverage stops on the day it ends" />
     <OpenRow name="Unsure" note="The office calls them" />
   </RowCard>
+  <RowCard title="If the price goes up"><OpenRow name="The office tells them 30 days before" /></RowCard>
   <RowCard title="If it runs out">
     <OpenRow name="New inspection first" note="It may need a new treatment, at today’s price" />
   </RowCard>
@@ -74,7 +75,7 @@ const Terms = () => <>
   <SheetRows title="Can end the bond" lines={["A missed payment", "Leaks or water that are not fixed", "Wood, mulch or debris left against the house", "An addition or new construction", "Digging or landscaping where we treated", "Another company treating the house"]} />
   <Names title="The customer agrees to" names={["Let us in to inspect, treat and repair", "Fix leaks and problems we point out", "Call us soon if they see termites"]} />
   <RowCard title="Selling the home">
-    <OpenRow name="The bond can move to the new owner" note="We inspect again first. There may be a fee" />
+    <OpenRow name="The bond can move to the new owner" note="We inspect again first. No fee" />
   </RowCard>
   <RowCard title="Call the office"><OpenRow name="An older bond or a yearly agreement" note="It may not pay for repairs" /><OpenRow name="A question not on this card" /></RowCard>
 </>;

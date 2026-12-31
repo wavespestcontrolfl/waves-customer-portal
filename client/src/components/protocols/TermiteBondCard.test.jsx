@@ -54,6 +54,13 @@ it("says what the office does with Yes, No and Unsure", () => {
   for (const answer of ["Yes", "No", "Unsure"]) expect(answers.getByText(answer)).toBeInTheDocument();
 });
 
+it("gives 30 days' notice of a higher price and moves the bond to a new owner for free", () => {
+  show("Renew");
+  expect(part("If the price goes up").getByText("The office tells them 30 days before")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("tab", { name: "Terms" }));
+  expect(part("Selling the home").getByText("We inspect again first. No fee")).toBeInTheDocument();
+});
+
 it("says a missed payment can end the bond", () => {
   show("Terms");
   expect(part("Can end the bond").getByText("A missed payment")).toBeInTheDocument();
