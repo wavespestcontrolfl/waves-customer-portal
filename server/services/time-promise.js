@@ -46,8 +46,9 @@ const MOVE_NOTICE_STAMP = 'move_notice_at';
 /** The day-only fields present on a send's metadata (plus a move notice's stamp), or {} for a window send (and for anything
  *  that is not a day promise). */
 function promiseMetaOf(meta) {
-  if (!meta || meta.promise_level !== 'day') return {};
-  const out = {};
+  // A held text about several linked jobs (admin-schedule.js linkedNotice) keeps each job's own record, whatever it promised.
+  const out = meta?.linked_slots ? { digest_members: meta.digest_members, digest_service_ids: meta.digest_service_ids, linked_scheduled_service_ids: meta.linked_scheduled_service_ids } : {};
+  if (!meta || meta.promise_level !== 'day') return out;
   for (const key of [...PROMISE_META_KEYS, MOVE_NOTICE_STAMP]) if (meta[key] !== undefined && meta[key] !== null) out[key] = meta[key];
   return out;
 }
@@ -709,6 +710,7 @@ module.exports = {
   DAY_PROMISE_CUTOFF_HOURS,
   DAY_PROMISE_META,
   currentIntent,
+  memberIntentState,
   shouldPromiseDayOnly,
   showHourFor,
   // Re-exported so later parts read the visit's promise level from one place.

@@ -1969,11 +1969,11 @@ async function linkedNotice(together, dateStr, leadStart, leadId) {
       const labels = [together.own, ...jobs.map((job) => job.label)];
       const told = { digest_members: digestMembers.map((member, i) => ({ ...member, service_label: labels[i] })), digest_service_ids: ids };
       const slots = jobs.map((job) => ({ scheduled_service_id: job.id, slot_scheduled_date: dateStr, slot_window_start: job.start, guard_slot_ms: landsAt(job).getTime() }));
-      // `linked_replay`: what a text held overnight keeps, to check every job before it goes out.
-      return { ...told, linked_scheduled_service_ids: ids, linked_replay: { linked_scheduled_service_ids: ids, linked_slots: slots } };
+      // `linked_replay`: what a text held overnight keeps, to check every job before it goes out and to answer for each after.
+      return { ...told, linked_scheduled_service_ids: ids, linked_replay: { ...told, linked_scheduled_service_ids: ids, linked_slots: slots } };
     },
     stillThere: async () => {
-      if (!jobs.length) return true;
+      if (!together) return true;
       const all = [{ id: leadId, start: leadStart }, ...jobs];
       const rows = await db('scheduled_services').whereIn('id', all.map((job) => job.id)).whereIn('status', ['pending', 'confirmed']).select('id', 'scheduled_date', 'window_start');
       return all.every((job) => rows.some((row) => row.id === job.id && normalizeDateOnly(row.scheduled_date) === dateStr && normalizeHHMM(row.window_start) === job.start))

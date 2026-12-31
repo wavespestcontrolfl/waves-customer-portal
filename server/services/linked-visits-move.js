@@ -23,7 +23,7 @@ const minutes = (value) => Number(clock(value).slice(0, 2)) * 60 + Number(clock(
 const refuse = (code, message) => Object.assign(new Error(message), { code, statusCode: 409 });
 const changed = () => refuse('jobs_changed', 'These jobs changed. Check the list and try again.');
 const NO_FIT = 'That time does not fit all of these jobs. Nothing moved.';
-const stampOf = (jobs) => jobs.map((j) => [j.id, dateOnlyString(j.scheduled_date), clock(j.window_start), clock(j.window_end), j.technician_id, j.service_type, j.customer_asked_time === true, j.restorations].join('|')).join(';');
+const stampOf = (jobs) => jobs.map((j) => [j.id, dateOnlyString(j.scheduled_date), clock(j.window_start), clock(j.window_end), j.technician_id, j.service_type, j.customer_asked_time, j.restorations].join('|')).join(';');
 const dispatch = () => require('../routes/admin-dispatch');
 
 async function movableJobs(conn, req, id) {
@@ -35,7 +35,14 @@ async function movableJobs(conn, req, id) {
   if (!rows.every((row) => technicianVisitRowInScope(req, row))) return [];
   const { rowIsHeld } = require('./visit-hold');
   if (rows.some((row) => row.visit_id || !row.window_start || !row.window_end || rowIsHeld(row))) return [];
-  return linked.map((job) => ({ ...rows.find((row) => same(row.id, job.id)), restorations: job.restorations }));
+  // Whether the customer asked for the time it has now: a choice made for an older slot no longer holds.
+  const { memberIntentState } = require('./time-promise');
+  const jobs = [];
+  for (const { id: one, restorations } of linked) {
+    const row = rows.find((r) => same(r.id, one));
+    jobs.push({ ...row, customer_asked_time: (await memberIntentState(conn, row)).intent === true, restorations });
+  }
+  return jobs;
 }
 
 /** For the move windows: { stamp, day, jobs: [{ id, service, start, plan }] } in time order, or null when only this one can move. */
@@ -80,7 +87,7 @@ async function doneBefore(req, id, stamp, date, newWindow) {
 async function planEach(req, id, landings, date, { notifyCustomer, body }) {
   // The lock switch in the window is the opened job's own: the others keep theirs, one a customer asked for too.
   const { customerAskedTime: _asked, releaseStaffLock: _unlock, ...rest } = body;
-  const bodyFor = (job) => (same(job.id, id) ? body : { ...rest, ...(job.customer_asked_time === true ? { customerAskedTime: true } : {}) });
+  const bodyFor = (job) => (same(job.id, id) ? body : { ...rest, ...(job.customer_asked_time ? { customerAskedTime: true } : {}) });
   const plans = [];
   for (const { job, window } of landings) {
     const planned = await dispatch().planVisitMoveForStaff({

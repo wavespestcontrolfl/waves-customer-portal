@@ -413,6 +413,26 @@ postgres('moving linked jobs together', () => {
     expect(mockTexts).toHaveLength(0);
   });
 
+  test('a time the customer asked for before the job last moved is not locked again', async () => {
+    await trx('scheduled_services').where({ id: pest.id }).update({ customer_asked_time: true, customer_asked_time_at: new Date(Date.now() - 86400000) });
+    await trx('reschedule_log').insert({ scheduled_service_id: pest.id, customer_id: customerId, original_date: next, new_date: day, original_window: '09:00', new_window: '09:00', reason_code: 'admin', initiated_by: 'admin', created_at: new Date(Date.now() - 3600000) });
+    await moveBoth();
+    expect((await trx('scheduled_services').where({ id: pest.id }).first('customer_asked_time')).customer_asked_time).toBe(false);
+  });
+
+  test('one of two separate texts stops when its job was sent back for a new time', async () => {
+    const reminders = require('../services/appointment-reminders');
+    let asked = 0;
+    const key = jest.spyOn(reminders, 'cancellationRecipientKey').mockImplementation(async (id) => {
+      asked += 1;
+      if (asked === 3) await trx('scheduled_services').where({ id: lawn.id }).update({ status: 'rescheduled' });
+      return `own:${id}`;
+    });
+    await moveBoth({ newDate: day });
+    key.mockRestore();
+    expect(mockTexts.map((text) => text.metadata.scheduled_service_id)).toEqual([pest.id]);
+  });
+
   test('a reminder that already names both jobs does not name one twice', async () => {
     await trx('appointment_reminders').where({ scheduled_service_id: lawn.id }).update({ service_type: 'Lawn Care & Pest Control' });
     await moveBoth({ newDate: day });
@@ -443,6 +463,8 @@ postgres('moving linked jobs together', () => {
     const { recheckDeferredReplay } = require('../services/messaging/deferred-replay-registry');
     const held = { scheduled_service_id: lawn.id, slot_scheduled_date: day, slot_window_start: '13:00', customer_id: customerId, to_phone: '+19415550124', replay_purpose: 'appointment_confirmation', ...metadata.linked_replay };
     expect(held.linked_scheduled_service_ids).toEqual([lawn.id, pest.id]);
+    // What the morning send records, so a bounce emails each job its own time.
+    expect(require('../services/time-promise').promiseMetaOf(held).digest_members.map((one) => [one.scheduled_service_id, one.service_label])).toEqual([[lawn.id, expect.any(String)], [pest.id, expect.any(String)]]);
     expect((await recheckDeferredReplay('appointment_notice_contact_deferred', held)).reason).not.toBe('slot-moved');
     await trx('notification_prefs').insert({ customer_id: customerId, appointment_confirmation: false }).onConflict('customer_id').merge();
     expect(await recheckDeferredReplay('appointment_notice_contact_deferred', held)).toMatchObject({ eligible: false, reason: 'texts-off' });
