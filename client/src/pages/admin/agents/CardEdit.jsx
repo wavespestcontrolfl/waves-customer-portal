@@ -22,7 +22,7 @@ export default function CardEdit({ item, cardId, onSaved, onBack }) {
     setBusy(true);
     setFailed("");
     try {
-      onSaved(await adminFetch("/admin/intelligence-bar/waiting/edit", { method: "POST", body: JSON.stringify({ pending_action_id: cardId, changes }) }));
+      onSaved(await adminFetch("/admin/intelligence-bar/waiting/edit", { method: "POST", body: JSON.stringify({ pending_action_id: cardId, changes, note: item.note?.id }) }));
     } catch (err) { setFailed(err.message || "That was not saved."); setBusy(false); }
   };
   return (

@@ -28,7 +28,8 @@ function serve(items, refuse = {}, checks = [], board = { questions: [], audits:
     if (name === 'board') return answer(board);
     if (name === 'answer') return answer({ saved: true });
     if (name === 'done' || name === 'retry') { needsYou = []; return answer({ done: true }); }
-    const { pending_action_id: id } = JSON.parse(options.body);
+    const { pending_action_id: id, words } = JSON.parse(options.body);
+    if (name === 'different') { waiting = waiting.map((one) => (one.id === id ? { ...one, note: { words, at: '2026-12-31T02:00:00Z' } } : one)); return answer({ saved: true }); }
     if (name === 'edit') return answer({ pendingAction: card('edited'), by: null, edit: [{ key: 'message', label: 'Message', type: 'text', max: 1600, required: true, value: 'New words' }] });
     if (name === 'show-again') return answer({ pendingAction: card('fresh'), by: more.by ?? null });
     waiting = waiting.filter((one) => one.id !== id);
@@ -331,6 +332,19 @@ test('an edit sends only what he changed, then shows the new card to approve', a
   expect(sent()).toEqual([['edit', { pending_action_id: 'card-1', changes: { message: 'New words' } }], ['confirm-action', { pending_action_id: 'card-edited', contract_hash: 'hash-edited' }]]);
 });
 
+test('changing a card he wanted different says which words it answers, and the next change has none', async () => {
+  serve([{ ...editable(1), note: { id: 'words-1', words: 'Later', at: '2026-12-31T02:00:00Z' } }]);
+  page();
+  await press('Open: Sample change 1');
+  for (const text of ['New words', 'Newer words']) {
+    await press('Edit');
+    fireEvent.change(screen.getByLabelText(/Message/), { target: { value: text } });
+    await press('Save');
+    await screen.findByText('Sample change edited?');
+  }
+  expect(sent().map(([, body]) => body.note)).toEqual(['words-1', undefined]);
+});
+
 test('a refused edit keeps his words and says why, and Back returns to the card', async () => {
   serve([editable(1)], { edit: 'Check this one: Message.' });
   page();
@@ -368,4 +382,76 @@ test('an edit that answers after he closed the card opens nothing', async () => 
   await waitFor(() => expect(fetch.mock.calls.filter(([path]) => String(path).includes('waiting?from=claude')).length).toBeGreaterThan(2));
   expect(screen.getByText('Sample change 2?')).toBeInTheDocument();
   expect(screen.queryByText('Sample change edited?')).not.toBeInTheDocument();
+});
+
+const asking = (more = {}) => ({ id: 'check-1', what: 'Which grass is in the price?', chat: 'Lawn chat', chat_link: null, due_at: '2026-12-30T12:00:00Z', answer: 'The price is for Floratam.', needs_you: true,
+  answered_at: '2026-12-30T13:00:00Z', ask: 'Which grass for lawn plugging?', choices: ['Floratam', 'Match the lawn'], ...more });
+const answersSent = () => fetch.mock.calls.filter(([path, options]) => path.endsWith('/checks/check-1/answer') && options?.method === 'POST').map(([, options]) => JSON.parse(options.body));
+
+test('a question is asked in one line, and one tap on a choice answers it and opens the next card', async () => {
+  serve([item(1)], {}, [asking()]);
+  page();
+  await press('Decide: Which grass for lawn plugging?');
+  expect(screen.getAllByText('The price is for Floratam.').length).toBeGreaterThan(0);
+  await press('Match the lawn');
+  expect(await screen.findByText('Sample change 1?')).toBeInTheDocument();
+  expect(answersSent()).toEqual([{ answered_at: '2026-12-30T13:00:00Z', words: 'Match the lawn' }]);
+});
+
+test('he can write his own answer, and one that was not saved stays on the card', async () => {
+  serve([], { answer: 'That question changed or is already answered. Open it again.' }, [asking({ choices: null })]);
+  page();
+  await press('Decide: Which grass for lawn plugging?');
+  expect(screen.getByRole('button', { name: 'Save answer' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Your answer'), { target: { value: ' Ask Sam ' } });
+  await press('Save answer');
+  expect(await screen.findByText(/already answered/)).toBeInTheDocument();
+  expect(screen.getByLabelText('Your answer')).toHaveValue(' Ask Sam ');
+  expect(answersSent()).toEqual([{ answered_at: '2026-12-30T13:00:00Z', words: 'Ask Sam' }]);
+});
+
+test('a late check, and a job no session started, have nobody to answer', async () => {
+  serve([], {}, [asking({ answer: null, answered_at: null, needs_you: false }), asking({ id: 'run-1', ask: null, what: 'Weekly job', job: 'weekly', claimed_at: null }),
+    asking({ id: 'run-2', ask: null, choices: null, what: 'Stopped job', job: 'weekly', claimed_at: '2026-12-30T10:00:00Z' })]);
+  page();
+  await press('Read: Which grass for lawn plugging?');
+  expect(screen.queryByLabelText(/answer/i)).not.toBeInTheDocument();
+  await press('Close');
+  await press('Decide: Weekly job');
+  expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  expect(screen.queryByLabelText(/answer/i)).not.toBeInTheDocument();
+  await press('Close');
+  await press('Decide: Stopped job');
+  expect(await screen.findByRole('button', { name: 'Done' })).toBeInTheDocument();
+  expect(screen.queryByLabelText(/answer/i)).not.toBeInTheDocument();
+});
+
+test('asking for something different moves the card to what Claude is working on, where it still opens', async () => {
+  serve([item(1), item(2)]);
+  page();
+  await press('Decide: Sample change 1');
+  await press('Ask for something different');
+  fireEvent.change(screen.getByLabelText('What should it be?'), { target: { value: 'Only the first two' } });
+  await press('Tell Claude');
+  expect(await screen.findByText('Sample change 2?')).toBeInTheDocument();
+  await press('Close');
+  expect(await screen.findByRole('heading', { name: '1 needs you' })).toBeInTheDocument();
+  expect(await screen.findByText(/^Answered, waiting for Claude/)).toBeInTheDocument();
+  await press('Open: Sample change 1');
+  expect(await screen.findByRole('button', { name: 'Do it' })).toBeInTheDocument();
+  expect(sent()).toEqual([['different', { pending_action_id: 'card-1', words: 'Only the first two' }]]);
+});
+
+test('a card he wants different still says its deadline when he opens it', async () => {
+  serve([{ ...item(1), fact: 'Posts Thu, Dec 31, 12:05 PM', due: '2026-12-31T17:05:00Z', note: { words: 'Later', at: '2026-12-31T02:00:00Z' } }]);
+  page();
+  await press('Open: Sample change 1');
+  expect(await screen.findByText('Posts Thu, Dec 31, 12:05 PM')).toBeInTheDocument();
+});
+
+test('what he answered shows there too, with when', async () => {
+  serve([], {}, [], undefined, { ownerAnswered: [asking({ owner_answer: 'Floratam', owner_answered_at: '2026-12-31T02:00:00Z' })] });
+  page();
+  expect(await screen.findByText('Claude is working on (1)')).toBeInTheDocument();
+  expect(screen.getByText(/^Answered, waiting for Claude, Dec 30/)).toBeInTheDocument();
 });

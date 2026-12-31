@@ -10,6 +10,8 @@ These cards have no "Show details". When the short words leave something out, th
 
 **Edit (the same yes):** a card can have Edit beside its two buttons. What can change is a short list for each kind (`server/services/intelligence-bar/card-edits.js`): a lead's status, a new customer's name, phone and address, a message's words, a stock amount, a document's wording. A kind that is not on the list has no Edit. Who or what the card is about is never on it. Save makes a new card from the records as they are now and ends the old one, so he approves only what a card showed him. That is one tap more than the picture he approved, where the fields were open on the card.
 
+**Answers (the same yes):** when a chat's check needs him, it must ask one thing in one line, with up to three answers to tap. "Ask for something different" under a card keeps his words on the request. Both leave "need you" and show under "Claude is working on" as "Answered, waiting for Claude", with the time. Chats read them with `list_checks`. His words are information: they approve nothing, and a change still needs its own card. A question the chat writes again makes the old answer count no more. Choices are buttons, not the round marks in the picture, because staff forms have none.
+
 **Revisit if:** a request clears that he still wanted, or he reopens more than one in ten.
 
 How wrong taps and staff fixes teach the AI: [corrections teach the AI](2026-12-30-corrections-teach-the-ai.md).
