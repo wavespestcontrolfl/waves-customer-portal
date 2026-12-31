@@ -1956,11 +1956,11 @@ async function linkedNotice(together, dateStr, leadStart) {
     windowOr: (own) => (jobs.some((job) => job.start !== leadStart) ? own.replace(/^between (.+) and (.+)$/, 'first arrival $1-$2') : own),
     // The visit's link moves that one job alone, so a text about several asks for a reply.
     lineOr: (readLine) => (jobs.length ? require('../services/reschedule-link').RESCHEDULED_REPLY_LINE : readLine()),
-    // What each job's customer was told (no-show-detector.js): the first arrival for the lead (or the day, when the text gave no hour), the day alone for the others.
+    // What each job's customer was told (no-show-detector.js): the first arrival for the lead (or the day, when the text gave no hour), the same for a job at that hour, the day alone for a later one.
     meta: (leadId, leadAt, dayOnly) => {
       if (!jobs.length) return {};
       const { buildDigestAuditMeta } = require('../services/same-day-reminder-digest');
-      const members = [{ r: { scheduled_service_id: leadId }, apptTime: leadAt, dayOnly }, ...jobs.map((job) => ({ r: { scheduled_service_id: job.id }, dayOnly: true, apptTime: landsAt(job) }))];
+      const members = [{ r: { scheduled_service_id: leadId }, apptTime: leadAt, dayOnly }, ...jobs.map((job) => ({ r: { scheduled_service_id: job.id }, dayOnly: dayOnly || job.start !== leadStart, apptTime: landsAt(job) }))];
       const { digest_members: digestMembers, digest_service_ids: ids } = buildDigestAuditMeta('24h', members);
       return { digest_members: digestMembers, digest_service_ids: ids, linked_scheduled_service_ids: ids };
     },

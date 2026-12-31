@@ -14,6 +14,7 @@ const logger = require('./logger');
 const { linkedVisitsTogetherLive } = require('../config/feature-gates');
 const { dateOnlyString } = require('../utils/date-only');
 const { openLinkedJobs, ownsAll, textGroups } = require('./linked-visits-cancel');
+const { parseETDateTime, sameDayWindowElapsed } = require('../utils/datetime-et');
 
 const same = (a, b) => String(a) === String(b);
 const clock = (value) => String(value || '').slice(0, 5);
@@ -48,7 +49,6 @@ function landingsFor(jobs, id, date, newWindow) {
   const start = clock(newWindow?.start);
   const lands = /^\d\d:\d\d$/.test(start)
     && require('./customer-day-move').landingsOf({ service, stops: jobs, target: { date, window: { start, end: endOf(service, start) } } });
-  const { sameDayWindowElapsed } = require('../utils/datetime-et');
   if (!lands || jobs.some((job) => sameDayWindowElapsed(date, lands.get(String(job.id)).end))) throw refuse('no_fit', NO_FIT);
   const later = minutes(start) > minutes(service.window_start) ? -1 : 1;
   return [...jobs].sort((a, b) => later * (minutes(a.window_start) - minutes(b.window_start))).map((job) => ({ job, window: lands.get(String(job.id)) }));
@@ -101,7 +101,7 @@ async function moveInOneTransaction({ req, id, stamp, date, plans, reason }) {
     if (stampOf(now) !== stamp) throw changed();
     const results = [];
     for (const { job, window, options } of plans) {
-      results.push(await require('./rebooker').reschedule(job.id, date, window, reason, 'admin', { ...options, excludeServiceIds: ids, trx }));
+      results.push(await require('./rebooker').reschedule(job.id, date, window, reason, 'admin', { ...options, excludeServiceIds: ids, locationsReady: true, trx }));
     }
     return results;
   });
@@ -126,7 +126,10 @@ async function labelOf(ids) {
 async function tellCustomer(plans, date) {
   const { sendRescheduleNoticeForVisit } = require('../routes/admin-schedule');
   const untold = new Set(plans.map(({ job }) => job.id));
-  const guards = await dispatch().captureReminderGuards([...untold]);
+  const found = await dispatch().captureReminderGuards([...untold]);
+  // Only a reminder still at this move's landing: a newer move's is not ours to arm.
+  const guards = (Array.isArray(found) ? found : []).filter((guard) => plans.some(({ job, window }) => same(job.id, guard.scheduledServiceId)
+    && parseETDateTime(`${date}T${window.start}`).getTime() === new Date(guard.appointmentTime).getTime()));
   const outcomes = [];
   try {
     for (const ids of await textGroups(plans.map(({ job }) => job), ['appointment_rescheduled', 'appointment_confirmation'])) {
@@ -142,7 +145,7 @@ async function tellCustomer(plans, date) {
     logger.error(`[linked-visits-move] text failed for ${[...untold].join(', ')}: ${err.message}`);
     outcomes.push({ sent: false, error: 'The text could not be sent.' });
   } finally {
-    if (Array.isArray(guards)) await dispatch().rearmRescheduleReminderWindows(guards.filter((guard) => untold.has(guard.scheduledServiceId)));
+    await dispatch().rearmRescheduleReminderWindows(guards.filter((guard) => untold.has(guard.scheduledServiceId)));
   }
   return outcomes.find((o) => !o.sent) || outcomes[0];
 }
@@ -159,6 +162,8 @@ async function moveTogether(req, id, { stamp, newDate, newWindow, notifyCustomer
   const jobs = await movableJobs(db, req, id);
   if (!jobs.length || stampOf(jobs) !== stamp) throw changed();
   const plans = await planEach(req, landingsFor(jobs, id, newDate, newWindow), newDate, { notifyCustomer: notify, body });
+  // Addresses are looked up here, never while the days are locked.
+  if (require('./scheduling/arrival-route').arrivalWindowRoutingEnabled()) await require('./scheduling/day-stops').preloadServiceLocations(db, jobs.map((job) => job.id));
   const results = await twice(() => moveInOneTransaction({ req, id, stamp, date: newDate, plans, reason: reasonCode || 'admin' }));
   // Saved by now: nothing below may answer that the jobs did not move.
   const current = [];
@@ -176,4 +181,4 @@ async function moveTogether(req, id, { stamp, newDate, newWindow, notifyCustomer
   };
 }
 
-module.exports = { moveOffer, moveTogether };
+module.exports = { moveOffer, moveTogether, labelOf };

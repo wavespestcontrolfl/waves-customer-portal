@@ -42,6 +42,10 @@ const express = require('express');
 const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
 
 jest.setTimeout(90000);
+// The afternoon, so the reminder windows a text covers do not depend on when this runs.
+const REAL = ['nextTick', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'hrtime', 'queueMicrotask'];
+jest.useFakeTimers({ now: parseETDateTime(`${etDateString(new Date())}T16:00`), doNotFake: REAL });
+afterAll(() => jest.useRealTimers());
 
 postgres('moving linked jobs together', () => {
   const day = etDateString(addETDays(new Date(), 1));
@@ -227,6 +231,46 @@ postgres('moving linked jobs together', () => {
     expect([(await reminder(lawn)).reminder_24h_sent, (await reminder(pest)).reminder_24h_sent]).toEqual([true, false]);
   });
 
+  test('two jobs at one hour are both on record at that hour', async () => {
+    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '08:00', window_end: '09:00' });
+    await moveBoth({ newDate: day });
+    const at = parseETDateTime(`${day}T13:00`).getTime();
+    expect(mockTexts[0].metadata.digest_members.map((m) => m.rendered_slot_ms)).toEqual([at, at]);
+    expect(mockTexts[0].body).not.toMatch(/first arrival/);
+  });
+
+  test('a text that bounces later is followed by an email naming the jobs still there', async () => {
+    process.env.GATE_MOVE_NOTICE_EMAIL = 'true';
+    const email = jest.spyOn(require('../services/appointment-email'), 'sendAppointmentRescheduledEmail').mockResolvedValue({ ok: true });
+    const bounced = async () => {
+      const { purpose, metadata } = mockTexts[mockTexts.length - 1];
+      const sid = `SM${randomUUID()}`;
+      await trx('messaging_audit_log').insert({ provider_message_id: sid, customer_id: customerId, appointment_id: metadata.scheduled_service_id, purpose, channel: 'sms', audience: 'customer', to_hash: 'x', to_last4: '0124', body_hash: 'x', metadata: JSON.stringify({ ...metadata, original_message_type: 'appointment_rescheduled' }), created_at: new Date() });
+      await require('../services/appointment-reminders').handleUndeliveredSms({ sid, status: 'undelivered', errorCode: '30003', to: '+19415550124' });
+      return email.mock.calls[email.mock.calls.length - 1]?.[0];
+    };
+    await moveBoth({ newDate: day });
+    expect(await bounced()).toMatchObject({ serviceLabel: 'Lawn Care and Pest Control', arrivalWindow: 'first arrival 1:00 PM-3:00 PM' });
+    await trx('appointment_reminders').where({ scheduled_service_id: pest.id }).update({ appointment_time: parseETDateTime(`${next}T09:00`) });
+    expect(await bounced()).toMatchObject({ serviceLabel: 'Lawn Care', arrivalWindow: 'between 1:00 PM and 3:00 PM' });
+    email.mockRestore();
+    delete process.env.GATE_MOVE_NOTICE_EMAIL;
+  });
+
+  test('addresses are looked up before the days are locked, never after', async () => {
+    process.env.GATE_ADMIN_ARRIVAL_WINDOWS = 'true';
+    const seen = [];
+    const geocode = jest.spyOn(require('../services/geocoder'), 'geocodeAddress').mockImplementation(async (_address, { cacheOnly } = {}) => { seen.push(cacheOnly ? 'saved' : 'look-up'); return null; });
+    const lock = jest.spyOn(require('../services/scheduling/occupancy'), 'acquireOccupancyLocks');
+    lock.mockImplementationOnce(async (...args) => { seen.push('LOCK'); lock.mockRestore(); return require('../services/scheduling/occupancy').acquireOccupancyLocks(...args); });
+    expect((await moveBoth()).status).toBe(200);
+    const inside = seen.slice(seen.indexOf('LOCK') + 1);
+    expect(seen.slice(0, seen.indexOf('LOCK'))).toContain('look-up');
+    expect(inside.filter((kind) => kind === 'look-up')).toEqual([]);
+    geocode.mockRestore();
+    delete process.env.GATE_ADMIN_ARRIVAL_WINDOWS;
+  });
+
   test('a home with these texts switched off never shares one', async () => {
     const reminders = require('../services/appointment-reminders');
     const notice = ['appointment_rescheduled', 'appointment_confirmation'];
@@ -249,6 +293,19 @@ postgres('moving linked jobs together', () => {
     label.mockRestore();
     expect(mockTexts).toHaveLength(0);
     expect([(await reminder(lawn)).reminder_24h_sent, (await reminder(pest)).reminder_24h_sent]).toEqual([false, false]);
+  });
+
+  test('a text that could not be written leaves alone the reminder of a job moved again since', async () => {
+    const reminders = require('../services/appointment-reminders');
+    const route = require('../routes/admin-dispatch');
+    const board = jest.spyOn(route, 'broadcastVisitMove').mockImplementation(async ({ serviceId }) => {
+      if (serviceId === pest.id) await trx('appointment_reminders').where({ scheduled_service_id: pest.id }).update({ appointment_time: parseETDateTime(`${day}T15:30`), reminder_24h_sent: true });
+    });
+    const label = jest.spyOn(reminders, 'smsServiceLabelStored').mockImplementation(() => { throw new Error('label'); });
+    await moveBoth({ newDate: day });
+    label.mockRestore();
+    board.mockRestore();
+    expect([(await reminder(lawn)).reminder_24h_sent, (await reminder(pest)).reminder_24h_sent]).toEqual([false, true]);
   });
 
   test('a job someone moved again meanwhile keeps its newer time and reminder, and the text leaves it out', async () => {

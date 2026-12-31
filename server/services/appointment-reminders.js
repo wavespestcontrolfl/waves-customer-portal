@@ -801,6 +801,22 @@ async function bouncedServiceLabel(meta, row) {
   return together ? `visit for ${together}` : smsServiceLabelStored(row.service_type);
 }
 
+// A bounced moved text that stood for several linked jobs (linked-visits-move.js): the email names those still where it said, and
+// their first arrival. Null for a text about one job, or when only one is left there.
+async function bouncedMovedTogether(meta) {
+  const slot = (member) => Number(member.rendered_slot_ms ?? member.guard_slot_ms);
+  const members = meta.digest_members || [];
+  if (members.length < 2) return null;
+  const rows = await db('appointment_reminders').whereIn('scheduled_service_id', members.map((m) => m.scheduled_service_id)).where({ cancelled: false }).select('scheduled_service_id', 'appointment_time');
+  const still = members.filter((m) => rows.some((r) => r.scheduled_service_id === m.scheduled_service_id && new Date(r.appointment_time).getTime() === slot(m)));
+  if (still.length < 2) return null;
+  const several = still.some((m) => slot(m) !== slot(still[0]));
+  return {
+    serviceLabel: await require('./linked-visits-move').labelOf(still.map((m) => m.scheduled_service_id)),
+    windowOr: (own) => (several ? own.replace(/^between (.+) and (.+)$/, 'first arrival $1-$2') : own),
+  };
+}
+
 async function deliverBouncedMoveNoticeEmail({ kind, audit, customerId, scheduledServiceId }) {
   const meta = audit.metadata || {};
   const row = scheduledServiceId
@@ -826,10 +842,12 @@ async function deliverBouncedMoveNoticeEmail({ kind, audit, customerId, schedule
     dayOnly = verdict === 'day';
   }
   const windowUnknown = meta.window_unknown === true && !dayText;
+  const together = kind === 'rescheduled' ? await bouncedMovedTogether(meta) : null;
+  const arrivalWindow = windowUnknown ? require('../utils/sms-time-format').UNKNOWN_ARRIVAL_WINDOW : formatArrivalWindow(apptTime);
   await deliverMoveNoticeEmail({
     kind, customerId, scheduledServiceId, apptTime,
-    serviceLabel: await bouncedServiceLabel(meta, row),
-    arrivalWindow: windowUnknown ? require('../utils/sms-time-format').UNKNOWN_ARRIVAL_WINDOW : formatArrivalWindow(apptTime),
+    serviceLabel: together?.serviceLabel || await bouncedServiceLabel(meta, row),
+    arrivalWindow: together ? together.windowOr(arrivalWindow) : arrivalWindow,
     windowUnknown,
     notificationEventKey: meta.notificationEventKey,
     noticeAt: meta.move_notice_at || audit.created_at,
