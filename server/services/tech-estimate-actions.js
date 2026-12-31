@@ -70,7 +70,7 @@ async function countWalkupSend(trx, id, by = 1) {
 
 // In a write's own transaction, on the locked estimate (the estimate before the customer, as an accept locks them): every rule
 // above is asked again, and holds until the write commits.
-async function fenceOwnEstimate(trx, req, seen, { won = false, extend = false, sending = false } = {}) {
+async function fenceOwnEstimate(trx, req, seen, { won = false } = {}) {
   if (!scope.isTechnicianRequest(req)) return;
   const estimate = await namedToTechnicians(trx('estimates as e'), 'e').where('e.id', seen.id).forUpdate().first('e.*');
   const may = await mayUseEstimates(req, trx);
@@ -79,8 +79,15 @@ async function fenceOwnEstimate(trx, req, seen, { won = false, extend = false, s
   if (won && !may.wins) throw refusal(403, NOT_BILLING);
   // What goes out next is addressed from the row read before the lock, so that row must still be this one.
   if (SENT_TO.some((field) => estimate[field] !== seen[field])) throw refusal(409, 'This estimate just changed. Refresh and try again.');
-  if (extend && !require('./estimate-extension').isExtendEligibleRow(estimate)) throw refusal(409, 'This estimate is not out with the customer.');
-  if (sending) await countWalkupSend(trx, estimate.id);
+}
+
+// The same for an extension, asked at its write and again (`sending`) before its text and email.
+async function fenceExtension(trx, req, seen, { sending = false } = {}) {
+  if (!scope.isTechnicianRequest(req)) return;
+  await module.exports.fenceOwnEstimate(trx, req, seen);
+  const estimate = await trx('estimates').where({ id: seen.id }).first();
+  if (!require('./estimate-extension').isExtendEligibleRow(estimate)) throw refusal(409, 'This estimate is not out with the customer.');
+  if (sending) await countWalkupSend(trx, seen.id);
 }
 
 // A save of the office's that a technician may make too: theirs inside a transaction that asks every rule first, the office's as before.
@@ -99,8 +106,8 @@ async function assertOut(trx, id) {
 
 // One follow-up text a minute, whoever taps, so two taps never send two.
 const claimFollowUp = (req, estimate) => db.transaction(async (trx) => {
-  await fenceOwnEstimate(trx, req, estimate, { sending: true });
-  if (scope.isTechnicianRequest(req)) await assertOut(trx, estimate.id);
+  await fenceOwnEstimate(trx, req, estimate);
+  if (scope.isTechnicianRequest(req)) await assertOut(trx, estimate.id).then(() => countWalkupSend(trx, estimate.id));
   const claim = new Date();
   const claimed = await trx('estimates').where({ id: estimate.id })
     .whereRaw("(last_follow_up_at IS NULL OR last_follow_up_at < now() - interval '1 minute')").update({ last_follow_up_at: claim });
@@ -194,4 +201,4 @@ const bellForWin = (req, result) => (result.alreadyAccepted ? null
 // A technician's answer is that it worked, and what to know: never the converted customer, plan or invoice rows.
 const winForCaller = (req, result) => ({ success: true, ...(scope.isTechnicianRequest(req) ? pick(result, ['alreadyAccepted', 'warnings']) : result) });
 
-module.exports = { estimateAccess, fenceOwnEstimate, saveEdit, sendInTurn, releaseFollowUp, winOnRoute, bellForWin, winForCaller };
+module.exports = { estimateAccess, fenceOwnEstimate, fenceExtension, saveEdit, sendInTurn, releaseFollowUp, winOnRoute, bellForWin, winForCaller };

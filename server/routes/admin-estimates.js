@@ -7089,7 +7089,7 @@ router.post('/:id/extend', async (req, res, next) => {
       entryPoint: 'admin_estimate_extend',
       workflow: 'admin_estimate_extend',
       smsMetadata: { original_message_type: 'estimate_extended_manual' },
-      beforeWrite: (trx, at) => techActions.fenceOwnEstimate(trx, req, estimate, { extend: true, ...at }),
+      beforeWrite: (trx, at) => techActions.fenceExtension(trx, req, estimate, at),
     });
     res.json({
       success: true,
