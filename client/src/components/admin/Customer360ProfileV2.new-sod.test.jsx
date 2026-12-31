@@ -224,6 +224,20 @@ describe('Customer 360 → Access & Preferences → New sod', () => {
     expect(putCalls(fetchMock)[1]).toEqual({ sodCovers: 'part', sodArea: 'back lawn', confirmedAsOf: MOVED_AT });
   });
 
+  it('a refused whole-lawn change says why under Covers, where the area field was', async () => {
+    const message = 'This text has a gate code in it that you cannot see here. Ask the office to change it.';
+    stubFetch({
+      prefs: { sod_laid_on: '2026-09-20', sod_covers: 'part', sod_area: 'By gate [redacted]', access_notes: 'old' },
+      onPut: () => response({ success: true, saved: true, rejected: [{ field: 'sodArea', message }], preferences: BASE_PREFS }),
+    });
+    await openEditor();
+    fireEvent.change(screen.getByText('Access Notes').closest('label').querySelector('textarea'), { target: { value: 'new' } });
+    fireEvent.click(screen.getByLabelText('Whole lawn'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.queryByText('Where')).toBeNull();
+  });
+
   describe('partial payloads on a saved record: only the sod fields changed in this edit are sent', () => {
     const saved = (extra = {}) => ({ sod_laid_on: '2026-09-20', sod_covers: 'whole', sod_area: null, ...extra });
     const saveWith = async (prefs, edit) => {
@@ -508,17 +522,15 @@ describe('Customer 360 → Access & Preferences → New sod', () => {
     expect(screen.queryByTestId('sod-hold-lines')).not.toBeInTheDocument();
   });
 
-  it('a technician sees no new-sod fields and never calls the office-only endpoint', async () => {
+  it('a technician reads the saved sod with its hold dates, and may change it', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
-    // A saved record: the read view must not show it to a technician either.
-    const fetchMock = stubFetch({ prefs: { sod_laid_on: '2026-10-01', sod_covers: 'part', sod_area: 'Back yard strip' }, onPut: () => response({}) });
+    stubFetch({ prefs: { sod_laid_on: '2026-10-01', sod_covers: 'part', sod_area: 'Back yard strip' }, onPut: () => response({}) });
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
-    await screen.findAllByText('Avery Customer');
     fireEvent.click(await screen.findByRole('tab', { name: 'Property' }));
-    await screen.findByText('Access');
-    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/new-sod'))).toBe(false);
-    expect(screen.queryByText('New sod')).not.toBeInTheDocument();
-    expect(screen.queryByText('Sod Laid On')).not.toBeInTheDocument();
-    expect(screen.queryByText(/Back yard strip/)).not.toBeInTheDocument();
+    expect(await screen.findByText(/Back yard strip/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId('sod-loading')).not.toBeInTheDocument());
+    expect(screen.queryByTestId('sod-failed')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
+    expect(await screen.findByLabelText('Sod laid on')).toHaveValue('2026-10-01');
   });
 });

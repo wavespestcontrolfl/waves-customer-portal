@@ -133,7 +133,7 @@ function Details({ plain, asking, noFold, overflow, children }) {
 }
 
 /** One card: the question with its two buttons, or what happened. `details` is the full contract. */
-export function PlainCard({ plain, status, detail, receipt, remaining, number, total, titleId, details, overflow, why, noFold, cancelLabel, onConfirm, onCancel, onCheck }) {
+export function PlainCard({ plain, status, detail, receipt, remaining, number, total, titleId, details, overflow, why, noFold, cancelLabel, onConfirm, onCancel, onEdit, onCheck }) {
   const busy = status === "confirming" || status === "cancelling";
   const asking = busy || !status;
   // "Cancel visit" beside "Cancel" would be a trap.
@@ -152,6 +152,7 @@ export function PlainCard({ plain, status, detail, receipt, remaining, number, t
             <Button variant="ghost" density="comfortable" type="button" disabled={busy} aria-describedby={titleId} onClick={onCancel}>
               {status === "cancelling" ? "Canceling…" : goBack}
             </Button>
+            {onEdit && <Button variant="ghost" density="comfortable" type="button" disabled={busy} aria-describedby={titleId} onClick={onEdit}>Edit</Button>}
           </div>
           <Countdown remaining={remaining} />
         </>

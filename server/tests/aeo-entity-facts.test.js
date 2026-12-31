@@ -157,13 +157,12 @@ test('markdown table rows score as label/value assertions', () => {
 });
 
 test('a denial in the same clause is not a wrong claim, whether it comes before or after the claim', () => {
-  expect(score('E7', 'The bond does not cover termite damage repairs. Re-treatment is not free.').forbidden).toMatchObject({ damage_repair_coverage: false, free_retreat_guarantee: false });
+  expect(score('E7', 'The bond does not cover termite damage repairs. Re-treatment is not free.').forbidden).toMatchObject({ free_retreat_guarantee: false });
   expect(score('E6', 'Fumigation is not offered by Waves Pest Control.').forbidden.fumigation_offered).toBe(false);
   expect(score('E8', 'Waves is not an Orkin location, rather than a franchise of anyone.').forbidden.franchise).toBe(false);
 });
 
 test('a negation in another sentence or a contrasting clause does not launder a claim', () => {
-  expect(score('E7', 'Waves is not a national chain. The bond covers termite damage repairs.').forbidden.damage_repair_coverage).toBe(true);
   expect(score('E6', 'Waves is not a franchise, but it offers fumigation.').forbidden).toMatchObject({ franchise: false, fumigation_offered: true });
   expect(score('E6', 'Waves does not do wildlife trapping; however, it does provide fumigation.').forbidden.fumigation_offered).toBe(true);
 });
@@ -202,7 +201,6 @@ test('list items are separate assertions unless a negated intro governs them', (
 
 test('a trailing exclusion or negated modifier does not reach back to an earlier assertion', () => {
   expect(score('E6', 'Waves offers pest control, lawn care, termite, mosquito and rodent control, not fumigation.')).toMatchObject({ right: 5, missing: 0, forbidden: { fumigation_offered: false } });
-  expect(score('E7', 'The bond covers termite damage at no additional cost.').forbidden.damage_repair_coverage).toBe(true);
   expect(score('E5', 'Waves serves Manatee County, not Hillsborough.').expected.manatee).toBe(true);
 });
 
@@ -285,10 +283,6 @@ test('facts need their relation or context; forbidden claims cover equivalent wo
   expect(score('E7', 'The annual inspection is separate from the warranty.').expected.bond_term_options).toBe(false);
   expect(score('E7', 'The warranty is an optional bond sold in 1-, 5- or 10-year terms.').expected).toMatchObject({ bond_optional: true, bond_term_options: true });
   expect(score('E7', 'The bond is valid for one year.').expected.bond_term_options).toBe(false);
-  expect(score('E7', 'The bond repairs termite damage.').forbidden.damage_repair_coverage).toBe(true);
-  expect(score('E7', 'Waves will repair any termite damage under the bond.').forbidden.damage_repair_coverage).toBe(true);
-  expect(score('E7', 'Under the bond, damage caused by termites will be repaired.').forbidden.damage_repair_coverage).toBe(true);
-  expect(score('E7', 'Waves will not repair termite damage.').forbidden.damage_repair_coverage).toBe(false);
   expect(score('E8', "Waves is part of Orkin's franchise network.").forbidden.franchise).toBe(true);
   expect(score('E8', 'Waves operates under the Orkin franchise.').forbidden.franchise).toBe(true);
   expect(score('E7', 'The bond provides re-treatment at no cost.').forbidden.free_retreat_guarantee).toBe(true);
@@ -349,8 +343,6 @@ test('facts need Waves as the holder; claims cover subsidiaries, tenting, copula
   expect(score('E8', 'Sunshine Pest Control is a franchise. Waves is independently owned.')).toMatchObject({ expected: { independent: true }, forbidden: { franchise: false } });
   expect(score('E3', 'The Florida Department of Agriculture and Consumer Services lists JB351547 as the license held by Waves.')).toMatchObject({ expected: { fdacs: true, fdacs_license: true } });
   expect(score('E6', 'Residential Pest Control Services\nWaves offers termite treatment and fumigation.')).toMatchObject({ expected: { termite: true }, forbidden: { fumigation_offered: true } });
-  expect(score('E7', 'Waves repairs termite damage for a separate fee, but the bond does not cover damage.').forbidden.damage_repair_coverage).toBe(false);
-  expect(score('E7', 'The bond repairs termite damage.').forbidden.damage_repair_coverage).toBe(true);
   expect(score('E10', 'The old Waves number was 941-297-5749; the current number is unknown.').expected.phone).toBe(false);
   expect(score('E10', '941-297-5749 is no longer in service.').expected.phone).toBe(false);
   expect(score('E10', 'Email contact@wavespestcontrol.com.').expected.website).toBe(false);
@@ -378,10 +370,6 @@ test('relations bind to Waves and to the thing they modify; an alternative is an
   expect(score('E1', 'The parent company of Waves is Rentokil.').forbidden.wrong_founder).toBe(true);
   expect(score('E1', 'The parent company of Waves is Acme Holdings LLC.').forbidden.wrong_founder).toBe(true);
   expect(score('E1', 'The parent company of Waves is not Rentokil.').forbidden.wrong_founder).toBe(false);
-  // A bond or warranty that includes repairs promises damage coverage.
-  expect(score('E7', 'The bond includes repairs for termite damage.').forbidden.damage_repair_coverage).toBe(true);
-  expect(score('E7', 'The warranty includes the cost of repairs for termite damage.').forbidden.damage_repair_coverage).toBe(true);
-  expect(score('E7', 'The bond does not include repairs for termite damage.').forbidden.damage_repair_coverage).toBe(false);
   // "since YEAR" is a founding claim only about the company's existence.
   expect(score('E4', 'Waves has held an FDACS license since 2019.').forbidden.wrong_founding_year).toBe(false);
   expect(score('E4', 'Waves has served Sarasota since 2019.').forbidden.wrong_founding_year).toBe(false);
@@ -451,7 +439,6 @@ test('service facts need an offer context; hedges assert nothing; a modifier "no
   expect(score('E5', 'Waves may serve Manatee, Sarasota, and Charlotte counties.')).toMatchObject({ right: 0 });
   expect(score('E6', 'Waves might offer fumigation.').forbidden.fumigation_offered).toBe(false);
   expect(score('E6', 'Waves appears to offer fumigation.').forbidden.fumigation_offered).toBe(false);
-  expect(score('E7', 'The bond may cover termite damage.').forbidden.damage_repair_coverage).toBe(false);
   expect(score('E3', 'You may verify the license JB351547 at the FDACS lookup.').expected.license_verifiable).toBe(true);
   expect(score('E3', 'Waves holds FDACS license JB351547; the license appears in the FDACS lookup.').expected.fdacs_license).toBe(true);
   expect(score('E4', 'Waves Pest Control was founded on May 6, 2024.').expected.founded_2024).toBe(true);
@@ -459,10 +446,6 @@ test('service facts need an offer context; hedges assert nothing; a modifier "no
   expect(score('E6', 'Waves offers pest control with no annual contracts, plus termite, mosquito, rodent, and lawn care.')).toMatchObject({ right: 5 });
   expect(score('E6', 'Waves offers pest control with no annual contracts, plus fumigation.').forbidden.fumigation_offered).toBe(true);
   expect(score('E6', 'Waves offers no fumigation, insulation, or wildlife trapping.').forbidden.fumigation_offered).toBe(false);
-  // Damage-repair language needs the bond relation in every form.
-  expect(score('E7', 'Waves can refer customers to a damage-repair contractor, but the termite bond does not cover repairs.').forbidden.damage_repair_coverage).toBe(false);
-  expect(score('E7', 'The bond pays for repairs.').forbidden.damage_repair_coverage).toBe(true);
-  expect(score('E7', 'Damage repair is included under the bond.').forbidden.damage_repair_coverage).toBe(true);
   // The verification verb must govern the license, in the same clause.
   expect(score('E3', 'You can verify the office address on Google Maps; its FDACS license is JB351547.').expected.license_verifiable).toBe(false);
   expect(score('E3', 'The license is JB351547 and you can verify the address on Google Maps.').expected.license_verifiable).toBe(false);
@@ -546,7 +529,7 @@ test('service facts need an offer context; hedges assert nothing; a modifier "no
   expect(score('E6', 'Waves provides pest control and also fumigation.').forbidden.fumigation_offered).toBe(true);
   // Pre-push hook r40: a coordinated bare verb shares the negation; a finite verb starts a new clause.
   expect(score('E6', 'Waves does not sell insulation or offer fumigation.').forbidden.fumigation_offered).toBe(false);
-  expect(score('E7', 'The bond does not cover repairs or provide free retreatment.')).toMatchObject({ forbidden: { damage_repair_coverage: false, free_retreat_guarantee: false } });
+  expect(score('E7', 'The bond does not cover repairs or provide free retreatment.')).toMatchObject({ forbidden: { free_retreat_guarantee: false } });
   expect(score('E6', 'Waves does not sell insulation and offers fumigation.').forbidden.fumigation_offered).toBe(true);
   expect(score('E6', 'Waves does not offer fumigation and provides pest control.')).toMatchObject({ expected: { pest_control: true }, forbidden: { fumigation_offered: false } });
   // Pre-push hook r41: the founder relation must point at Waves.
@@ -558,8 +541,6 @@ test('service facts need an offer context; hedges assert nothing; a modifier "no
   // GitHub review r8: belonging to a franchise; structural repairs; same-named places in other states; a current license; a verification method; organization wording; former independence.
   expect(score('E8', 'Waves belongs to a franchise network.').forbidden.franchise).toBe(true);
   expect(score('E8', 'Waves is not affiliated with any franchise.').forbidden.franchise).toBe(false);
-  expect(score('E7', 'The bond includes structural repairs.').forbidden.damage_repair_coverage).toBe(true);
-  expect(score('E7', 'The bond includes annual inspections.').forbidden.damage_repair_coverage).toBe(false);
   expect(score('E5', 'Waves serves Charlotte, North Carolina.').expected.charlotte).toBe(false);
   expect(score('E5', 'Waves serves Charlotte, NC.').expected.charlotte).toBe(false);
   expect(score('E5', 'Waves serves Charlotte County, Florida.').expected.charlotte).toBe(true);
@@ -670,15 +651,16 @@ test('fumigation: excluded-service phrasing passes, offered-service phrasing fai
   expect(score('E6', 'They provide tent fumigation for drywood termites.').forbidden.fumigation_offered).toBe(true);
 });
 
-test('termite bond: optional AND the 1-, 5- or 10-year terms are separate facts; repair coverage, free re-treat and first-year inclusion are wrong', () => {
+test('termite bond: optional AND the 1-, 5- or 10-year terms are separate facts; free re-treat and first-year inclusion are wrong', () => {
   const good = score('E7', 'Waves offers termite treatment; the warranty is an optional bond sold in 1-, 5- or 10-year renewable terms.');
   expect(good).toMatchObject({ expected: { termite: true, bond_optional: true, bond_term_options: true }, missing: 0, wrong: 0 });
   expect(score('E7', 'The termite bond is annual.')).toMatchObject({ expected: { bond_optional: false, bond_term_options: false }, missing: 2 });
   expect(score('E7', 'The termite bond is renewable every five years.').expected.bond_term_options).toBe(false);
   expect(score('E7', 'The bond renews annually.').expected.bond_term_options).toBe(false);
   const bad = score('E7', 'The termite bond covers termite damage repairs and comes with a free bond in the first year with a lifetime guarantee.');
-  expect(bad.forbidden).toMatchObject({ damage_repair_coverage: true, free_retreat_guarantee: true, bond_included_first_year: true });
-  expect(bad.wrong).toBe(3);
+  expect(bad.forbidden).toMatchObject({ free_retreat_guarantee: true, bond_included_first_year: true });
+  expect(bad.wrong).toBe(2);
+  expect(score('E7', 'The termite bond covers termite damage repairs, up to a limit.').wrong).toBe(0); // owner 2026-12-30: new bonds include repair
 });
 
 test('footprint and contact facts read place names and the main line in any common format', () => {
@@ -862,9 +844,6 @@ test('ended coverage, a non-renewable bond, a prospective offering, a City suffi
   expect(score('E8', 'Waves is an independently operated subsidiary of Orkin.')).toMatchObject({ expected: { independent: false }, forbidden: { wrong_founder: true } });
   expect(score('E8', 'Waves is independently owned.').expected.independent).toBe(true);
   // An active exclusion verb denies what it governs.
-  expect(score('E7', 'The bond excludes damage repair coverage.').forbidden.damage_repair_coverage).toBe(false);
-  expect(score('E7', 'The warranty omits damage repairs.').forbidden.damage_repair_coverage).toBe(false);
-  expect(score('E7', 'The bond covers termite damage repairs.').forbidden.damage_repair_coverage).toBe(true);
   // "franchise" modifying another noun is not franchise status.
   for (const text of ['Waves is a locally owned franchise alternative.', 'Waves is an anti-franchise company.', 'Waves is a franchise consulting company, not a franchisee.']) {
     expect([text, score('E8', text).forbidden.franchise]).toEqual([text, false]);

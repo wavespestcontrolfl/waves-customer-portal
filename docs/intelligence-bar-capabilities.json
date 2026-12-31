@@ -16397,7 +16397,7 @@
       "permission": "requires_action_review",
       "approval": "requires_action_review",
       "inputsAndEffects": "requires_action_review",
-      "reviewedFingerprint": "BnOUaoaqpMi4aOiZHvVTr4Vce7HJj2NPaNPkHymLCYk",
+      "reviewedFingerprint": "-VcCVPyIjSjsLdVt443sFnsti9zHXw_8tNaIhaCwHFw",
       "exception": {
         "review": "docs/intelligence-bar-platform-implementation.md#transport-exceptions",
         "reason": "IB card transport: Show again re-proposes an expired, undecided card through the same server proposal path (fresh pins, new card) and never commits. Exposing it as a model tool would cross the confirmation boundary; the domain action stays its own census row."

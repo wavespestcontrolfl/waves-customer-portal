@@ -8,6 +8,8 @@
 
 These cards have no "Show details". When the short words leave something out, the card shows all of it, so a message, a cost or something that cannot be undone is never behind a tap.
 
+**Edit (the same yes):** a card can have Edit beside its two buttons. What can change is a short list for each kind (`server/services/intelligence-bar/card-edits.js`): a lead's status, a new customer's name, phone and address, a message's words, a stock amount, a document's wording. A kind that is not on the list has no Edit. Who or what the card is about is never on it. Save makes a new card from the records as they are now and ends the old one, so he approves only what a card showed him. That is one tap more than the picture he approved, where the fields were open on the card.
+
 **Revisit if:** a request clears that he still wanted, or he reopens more than one in ten.
 
 How wrong taps and staff fixes teach the AI: [corrections teach the AI](2026-12-30-corrections-teach-the-ai.md).

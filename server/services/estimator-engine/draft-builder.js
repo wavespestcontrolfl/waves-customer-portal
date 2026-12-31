@@ -39,12 +39,13 @@ const { FALLBACK_SQFT_SOURCES, SQFT_SOURCES, _private: { pricingSafePropertyType
 const { validateEstimateDeliveryOptions } = require('../estimate-delivery-options');
 const { callAutoSendShadowVerdict } = require('./call-auto-send-shadow');
 const { isNanpTollFreeNumber } = require('../../utils/phone');
-const { AI_CALLER_REVIEW_WARNING, cleanRelayedPhone } = require('../call-ai-caller');
+const { AI_CALLER_REVIEW_WARNING, PARTNER_REVIEW_WARNING, cleanRelayedPhone, isPartnerRelay } = require('../call-ai-caller');
 const AI_CALLER_DRAFT_FALLBACK_NAME = 'AI assistant call (see transcript)';
+const PARTNER_DRAFT_FALLBACK_NAME = 'Referral partner call (see transcript)';
 
 function pushContactPhoneLaneReason(reasons, intent, context) {
   if (context?.aiCallerRelay?.detected) {
-    reasons.push(AI_CALLER_REVIEW_WARNING);
+    reasons.push(isPartnerRelay(context.aiCallerRelay) ? PARTNER_REVIEW_WARNING : AI_CALLER_REVIEW_WARNING);
     return;
   }
   const composerLast10 = phoneLookupValues(intent.customer_phone).last10;
@@ -59,7 +60,8 @@ function resolveDraftCustomerName(intent, context) {
     const leadName = context.leadIsForThisCall
       ? [context?.lead?.first_name, context?.lead?.last_name].filter(Boolean).join(' ').trim()
       : '';
-    return context.aiCallerRelay.homeowner?.full_name || leadName || AI_CALLER_DRAFT_FALLBACK_NAME;
+    return context.aiCallerRelay.homeowner?.full_name || leadName
+      || (isPartnerRelay(context.aiCallerRelay) ? PARTNER_DRAFT_FALLBACK_NAME : AI_CALLER_DRAFT_FALLBACK_NAME);
   }
   return intent.customer_name || 'Unknown caller';
 }

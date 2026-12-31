@@ -238,6 +238,7 @@ async function doneBefore(req, id, stamp, waived) {
 async function cancelTogether(req, id, { stamp, notifyCustomer, notes, waiveFeeFor }) {
   if (!linkedVisitsTogetherLive() || typeof stamp !== 'string') throw refuse(LIST_CHANGED);
   const waived = Array.isArray(waiveFeeFor) ? waiveFeeFor : [];
+  if (req.body?.waiveCardHoldFee === true && !waived.length) throw refuse(LIST_CHANGED); // waived, without saying for which job
   const before = await doneBefore(req, id, stamp, waived);
   if (before) {
     await finishEach(req, before.ids, before, notes);

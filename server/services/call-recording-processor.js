@@ -29,7 +29,8 @@ const { sendConfirmationEmail } = require('./newsletter-confirm');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const staffSenderPhones = require('./staff-sender-phones');
 const { isLikelyE164, isImpossibleNanpPhone } = require('../utils/phone');
-const { prepareCallAiCallerState, buildFinalCallMetadataExpr, detectAiCallerRelay, resolveProjectedCallContact, isWorkableAiRelayLead } = require('./call-ai-caller');
+const { prepareCallAiCallerState, buildFinalCallMetadataExpr, detectAiCallerRelay, resolveProjectedCallContact, isWorkableAiRelayLead, partnerNamedClient, partnerNameOnCall } = require('./call-ai-caller');
+const { numberGiven, partnerForPhone, partnerOnPass, withoutPartner, notOnPartnersNumber } = require('./call-referral-partner');
 const { rejectImpossibleSpokenPhones } = require('./call-spoken-phone-guard');
 const { settledUnitAsks } = require('./address-ask-notice');
 const { runCallCrmAddressLink, effectiveLinkedCustomerId, shouldCheckFamilyCard, resolvePendingCrmLinkState, verifiedCustomerIdForCall } = require('./call-crm-address-link');
@@ -1824,7 +1825,9 @@ function cardAddCustomerInitiated(call = {}, now = Date.now(), { isReprocess = f
   return isFreshCallEnd(row, now);
 }
 
-async function collectSupplementalUnneededCards(unneededCards, v2Extraction, finalFlags, canonicalStreet, callbackSpam, { customer, addressValidation }) {
+async function collectSupplementalUnneededCards(unneededCards, v2Extraction, finalFlags, canonicalStreet, callbackSpam, { customer, addressValidation, callPartner }) {
+  // Filed later in the pass, from the contacts with the partner taken out.
+  if (callPartner) unneededCards.add('secondary_contact_captured');
   for (const code of noActionCallCards(v2Extraction, { canonicalStreet })) unneededCards.add(code);
   for (const code of thirdPartyCustomerOnlyCards(v2Extraction)) unneededCards.add(code);
   if (callbackSpam) for (const code of CALLBACK_SPAM_MOOT_CODES) unneededCards.add(code);
@@ -2507,8 +2510,9 @@ function legacyGeographicVeto({ addressValidation = null, v2Extraction = null, e
   return null;
 }
 
-function isLiveLeadConversation({ call, extracted, leadId, finalStatus, nonLeadCall, voicemailLeadPath, transcription }) {
-  return !!leadId && finalStatus === 'processed' && !nonLeadCall && !voicemailLeadPath
+function isLiveLeadConversation({ call, extracted, leadId, finalStatus, nonLeadCall, voicemailLeadPath, transcription, callPartner = null }) {
+  // Talking to a referral partner is not talking to the client he named: that client is still to be contacted.
+  return !!leadId && !callPartner && finalStatus === 'processed' && !nonLeadCall && !voicemailLeadPath
     && call?.status === 'completed' && call.call_outcome !== 'voicemail'
     && extracted?.is_voicemail === false && !extracted.is_spam
     && extracted.call_summary !== EXTRACTION_INVALID_JSON_SUMMARY
@@ -5648,6 +5652,9 @@ function voiceEligibleIdentityMatch(linked, verifiableAni, identityPhoneCols) {
 
 async function loadVoiceEligibleMatches(base, phone, opts = {}) {
   const rawMatches = await base().orderBy('updated_at', 'desc').limit(25);
+  // A referral partner's number names no customer: in a contact slot it marks a client he referred, not him.
+  const slotsOnly = rawMatches.length > 0 && !rawMatches.some((c) => samePhone(phone, c.phone));
+  if (slotsOnly && await partnerForPhone(phone, opts.db || db)) return { rawMatches: [], matches: [] };
   const matches = rawMatches.filter((c) => !isUnconfirmedSmsAutoLinkedOnly(c, phone));
   // If filtering dropped unconfirmed/cross-country rows from a full 25-row sample
   // leaving 0 or 1 eligible rows, check if more rows exist beyond the cap and
@@ -6370,8 +6377,11 @@ async function registerScheduleSideEffects({ scheduledServiceId, customerId, sch
 // and the guarded write rebuilt it ~400 lines away. One function means the
 // two can no longer drift, and a new predicate added here is automatically
 // enforced at both sites.
-function applySameCallLeadEligibility(query, { customerId, unclaimedOnly, workableUnnamedLead, phoneAuthorizedStamp = false }) {
+function applySameCallLeadEligibility(query, { customerId, unclaimedOnly, workableUnnamedLead, phoneAuthorizedStamp = false, partnerPhone = null }) {
   let out = query.whereNull('deleted_at');
+  // A referral partner's call belongs to the client he named: never to a lead on his own number.
+  // One an earlier pass made there is left as it is, and the client gets their own.
+  out = notOnPartnersNumber(out, partnerPhone);
   if (workableUnnamedLead) {
     out = out.whereNotIn('status', TERMINAL_LEAD_STATUSES).whereNull('converted_at');
   }
@@ -6532,7 +6542,7 @@ function leadFirstContactAt(call, { reprocessOfProcessed = false } = {}) {
   return (Date.now() - callAt.getTime()) <= 24 * 3600 * 1000 ? callAt : new Date();
 }
 
-async function findReusableCallLead(database, { phone, email = null, firstName = null, lastName = null, customerId, workableUnnamedLead, unclaimedOnly, callSid = null, stampedLeadId = null, stampedLeadVia = null, services }) {
+async function findReusableCallLead(database, { phone, email = null, firstName = null, lastName = null, customerId, workableUnnamedLead, unclaimedOnly, callSid = null, stampedLeadId = null, stampedLeadVia = null, partnerPhone, services }) {
   // Same-call retry FIRST, before any contact-based branch: a retry of this
   // call (extraction_failed reprocessing) must reuse the lead an earlier
   // attempt already inserted, and the call SID is the strongest identity
@@ -6567,7 +6577,7 @@ async function findReusableCallLead(database, { phone, email = null, firstName =
     // like any other rejected candidate.
     const own = await applySameCallLeadEligibility(
       database('leads').where('twilio_call_sid', callSid),
-      { customerId, unclaimedOnly, workableUnnamedLead },
+      { customerId, unclaimedOnly, workableUnnamedLead, partnerPhone },
     ).orderBy('created_at', 'desc').first();
     if (own) return { lead: own, matchedVia: 'same_call_sid' };
   }
@@ -6579,7 +6589,7 @@ async function findReusableCallLead(database, { phone, email = null, firstName =
     // minted a duplicate and settled the durable link (codex P2).
     const own = await applySameCallLeadEligibility(
       database('leads').where('id', stampedLeadId),
-      { customerId, unclaimedOnly, workableUnnamedLead, phoneAuthorizedStamp: stampedLeadVia === 'phone' },
+      { customerId, unclaimedOnly, workableUnnamedLead, phoneAuthorizedStamp: stampedLeadVia === 'phone', partnerPhone },
     ).orderBy('created_at', 'desc').first();
     if (own) return { lead: own, matchedVia: 'same_call_stamp' };
   }
@@ -6591,7 +6601,7 @@ async function findReusableCallLead(database, { phone, email = null, firstName =
   const emailLcRaw = String(email || '').trim().toLowerCase();
   const emailLc = EMAIL_RE.test(emailLcRaw) ? emailLcRaw : '';
   if (!phone && !emailLc) return { lead: null, matchedVia: null };
-  let query = database('leads').whereNull('deleted_at');
+  let query = notOnPartnersNumber(database('leads').whereNull('deleted_at'), partnerPhone);
   // Email matching engages ONLY when there is no phone: a phone match stays
   // the sole identity key for identified callers (an email-also match could
   // absorb a different household member's lead sharing one inbox). And an
@@ -7632,9 +7642,9 @@ async function reconcileFormerLeadLinkage({
 // try/catch, where a thrown notify error would be misread as a mint failure
 // and null out a lead that DID insert.
 async function notifyNewCallLead({ leadId, phone, extracted, leadSourceId, leadSourceRow, call }) {
-  const callerName = [capitalizeName(extracted.first_name), capitalizeName(extracted.last_name || '')]
+  const callerName = [capitalizeName(extracted.first_name), capitalizeName(extracted.last_name)]
     .filter(Boolean)
-    .join(' ');
+    .join(' ') || partnerNameOnCall(call);
   if (!leadSourceId) {
     try {
       await require('./notification-service').notifyAdmin(
@@ -13033,6 +13043,7 @@ const CallRecordingProcessor = {
     // null, but the customer it touched, the lead, and the timeline entry
     // would already carry the call.
     const explicitUnlink = !!customerLinkOverride && !customerLinkOverride.customer_id;
+    const { callPartner, referralPartner, partnerPhone } = await partnerOnPass(db, { call, procToken, customerLinkOverride });
     // GATE_TECH_STAFF_GUARDS (census M12): load the active technicians' phones so an inbound call
     // from a technician's own cell reads as staff below (no-op with the gate off).
     await staffSenderPhones.refresh();
@@ -14197,7 +14208,7 @@ const CallRecordingProcessor = {
     // `caller_id_reachback` is the processor's own stamp (stampCallerIdReachback, just before Step 4).
     // Model output can carry any key (normalizeCallExtraction keeps extra fields), so from here on it
     // reads false: an exit before the lead step stores false, never a model-written true.
-    extracted = { ...extracted, caller_id_reachback: false };
+    extracted = { ...extracted, caller_id_reachback: false }; extracted.phone = await numberGiven(extracted.phone, callPartner);
 
     // (Hold helpers live above the tech follow-up and voicemail returns: both arm the hold too; codex #6112 r10/r12 P2.)
     // Codex round 7 P1 (PR #4807): the NUMBER-keyed hold is persisted AT
@@ -14390,6 +14401,8 @@ const CallRecordingProcessor = {
     // transcription can never mint a partial-data customer. Existing-customer
     // voicemails keep today's behavior: terminal 'voicemail' status, no lead —
     // a normal missed call the office sees in the comms inbox.
+    // The extraction every canonical read below trusts: one that passed schema validation.
+    const v2CanonicalExtraction = v2Result?.status === 'valid' ? v2Result.extraction : null;
     // The content veto for voicemails keys on the content TYPE only. A stale
     // model output can keep the legacy `call_type='voicemail', is_lead=false`
     // shape even when it extracted a concrete requested service, and that
@@ -14398,7 +14411,7 @@ const CallRecordingProcessor = {
     // it). Real non-lead content — billing, complaint, existing-customer
     // scheduling/service, wrong number — still vetoes.
     const voicemailContentVeto = NON_LEAD_CALL_TYPES.has(
-      String(extracted?.call_type || '').trim().toLowerCase()
+      String(extracted.call_type || '').trim().toLowerCase()
     );
     let voicemailLeadPath = false;
     if (voicemailChannel && !extracted.is_spam && !isOutboundCall(call) && !voicemailContentVeto) {
@@ -14409,11 +14422,11 @@ const CallRecordingProcessor = {
       // back" voicemails with no reachback still terminal-skip. The
       // quote-link text-back downstream fails closed in the service
       // (missing_input) — a phone-less voicemail lead is email-reachback
-      // only (codex P1, PR #3275).
-      if (hasWorkableLeadSignal({ extracted, phone: vmPhone, voicemail: true })) {
+      // only (codex P1, PR #3275). A referral partner's that names a client is work, whatever service he left out.
+      if (hasWorkableLeadSignal({ extracted, phone: vmPhone, voicemail: true }) || partnerNamedClient(detectAiCallerRelay({ referralPartner, phone: vmPhone, call, extracted, v2Extraction: v2CanonicalExtraction, withoutAnsweringStaffName }), extracted)) {
         const vmCustomer = call.customer_id
           ? { id: call.customer_id }
-          : (vmPhone ? await findCustomerForCallContact(vmPhone, extracted).catch(() => null) : null);
+          : (vmPhone && !referralPartner ? await findCustomerForCallContact(vmPhone, extracted).catch(() => null) : null);
         voicemailLeadPath = !vmCustomer;
       }
     }
@@ -15440,7 +15453,7 @@ const CallRecordingProcessor = {
             callbackSpam,
           }).dropped);
           // No-action, applicant/vendor, callback-spam moot, duplicate not_confirmed and "No unit" card trimming.
-          await collectSupplementalUnneededCards(unneededCards, v2Extraction, finalFlags, extracted?.address_line1, callbackSpam, { customer: knownCaller, addressValidation });
+          await collectSupplementalUnneededCards(unneededCards, v2Extraction, finalFlags, extracted.address_line1, callbackSpam, { customer: knownCaller, addressValidation, callPartner });
           if (unneededCards.size) {
             logger.info(`[call-proc] No card for ${maskSid(callSid)}: ${[...unneededCards].join(', ')} (nothing for the office to do)`);
             // Only cards this pass would file are skipped. Cards an earlier
@@ -15539,7 +15552,7 @@ const CallRecordingProcessor = {
                 // extraction's — what backfillCustomerFromAppointmentContact
                 // writes onto the record (codex r18 P1).
                 ...(flag === 'missing_last_name'
-                  ? { extraPayload: { heard_name_v1: { first_name: extracted?.first_name ?? null, last_name: extracted?.last_name ?? null } } }
+                  ? { extraPayload: { heard_name_v1: { first_name: extracted.first_name ?? null, last_name: extracted.last_name ?? null } } }
                   : { extraPayload: addressRecoveryPayload(flag) }),
               }))
               .onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')'))
@@ -16357,7 +16370,6 @@ const CallRecordingProcessor = {
     // schema validation — a schema_failed payload is still stored raw for
     // audit (ai_extraction_enriched, triage payloads) but must not drive
     // customer/lead side effects.
-    const v2CanonicalExtraction = v2Result?.status === 'valid' ? v2Result.extraction : null;
     // ani_cannot_text (schema 1.28.0, owner ruling 2026-10-08, CARD-ONLY): the caller said the
     // line they called from cannot get texts. Automation never uses the number they dictated
     // for texts — no customer phone write, no send; texts to the ANI hold through
@@ -16368,7 +16380,7 @@ const CallRecordingProcessor = {
     const { quoteRequested: callQuoteRequested, quotePromised: callQuotePromised } =
       resolveCallQuoteSignals(extracted, v2CanonicalExtraction);
     const callAgreedPrice = resolveCallAgreedPrice(v2CanonicalExtraction);
-    let callSecondaryContacts = withoutAnsweringStaffName(resolveCallSecondaryContacts(extracted, v2CanonicalExtraction), call);
+    let callSecondaryContacts = withoutPartner(withoutAnsweringStaffName(resolveCallSecondaryContacts(extracted, v2CanonicalExtraction), call), callPartner);
     // The caller asked not to be contacted: no on-site opt-in ask for any
     // contact on this call (the slot may still be written).
     // Either extractor hearing a do-not-contact request blocks the on-site
@@ -16426,10 +16438,9 @@ const CallRecordingProcessor = {
     }
     if (!(await stillOwnsClaim())) return abandonToPeer('the customer write');
     // Step 3: Create or update customer
-    let customerId = call.customer_id;
     const phone = resolveCallContactPhone(call, extracted.phone);
-    const { aiCallerRelay, skipCustomerForAiOrTollFree, aiCallerRelayStamp, clearAutoCustomerLink, botRelayAni } = await prepareCallAiCallerState(db, { call, procToken, phone, transcription, extracted, v2CanonicalExtraction, callSecondaryContacts, withoutAnsweringStaffName, customerLinkOverride, callSid, maskSid, logger });
-    if (clearAutoCustomerLink) customerId = null;
+    const { aiCallerRelay, skipCustomerForAiOrTollFree, aiCallerRelayStamp, botRelayAni } = await prepareCallAiCallerState(db, { call, procToken, phone, transcription, extracted, v2CanonicalExtraction, callSecondaryContacts, withoutAnsweringStaffName, customerLinkOverride, referralPartner, callSid, maskSid, logger });
+    if (referralPartner && !isOutboundCall(call)) extracted = recurringRulePass(extracted); /* the step above can make it a lead */ let customerId = call.customer_id;
     if (botRelayAni) {
       noTextHoldArming = true;
       const botHoldExtraction = v2CanonicalExtraction || { caller: {} };
@@ -16486,7 +16497,7 @@ const CallRecordingProcessor = {
     if (promotedBuyer.claimLost) return abandonToPeer('promoted buyer creation');
     const buyerPromotedAsCustomer = promotedBuyer.promoted; if (buyerPromotedAsCustomer) { customerId = promotedBuyer.customerId; createdCustomerFromCall = promotedBuyer.createdCustomerFromCall; }
     const { contactExtracted: customerExtracted, contactPhone: customerPhone } = resolveProjectedCallContact(aiCallerRelay, projectBuyerContact(promotedBuyer, extracted, phone), extracted);
-    const { callSecondaryContacts: keptSecondaryContacts, excludedAccessContacts: excludedSellerAccessContacts } = finalizeCallSecondaryContacts({ buyerPromotedAsCustomer, promotedBuyer, callSecondaryContacts, extracted, v2Extraction: v2CanonicalExtraction, call, withoutAnsweringStaffName }); callSecondaryContacts = keptSecondaryContacts;
+    const { callSecondaryContacts: keptSecondaryContacts, excludedAccessContacts: excludedSellerAccessContacts } = finalizeCallSecondaryContacts({ buyerPromotedAsCustomer, promotedBuyer, callSecondaryContacts, extracted, v2Extraction: v2CanonicalExtraction, call, withoutAnsweringStaffName }); callSecondaryContacts = withoutPartner(keptSecondaryContacts, callPartner);
     if (promotedBuyer.conflict) v2RoutingBlocked = true;
     if (crmAddrLink.claimLost) return abandonToPeer('CRM address auto-link');
     customerId = effectiveLinkedCustomerId(crmAddrLink, customerId);
@@ -16499,7 +16510,7 @@ const CallRecordingProcessor = {
     let phoneMatchedThisPass = false;
     let familyCardHold = false;
     const familyCardCovers = !!familyCardReport.filed && familyCardReport.filed !== 'callback_spoken_number';
-    if (skipCustomerForAiOrTollFree) logger.info(`[call-proc] Skipping Step 3 customer match/create for ${maskSid(callSid)} (AI caller relay or toll-free caller)`);
+    if (skipCustomerForAiOrTollFree) logger.info(`[call-proc] Skipping Step 3 customer match/create for ${maskSid(callSid)} (AI caller relay, referral partner or toll-free caller)`);
     else if (!customerId && phone && !explicitUnlink) {
       // Try to find an existing customer by the external contact phone.
       // Name match wins; phone-only matching needs a second deterministic
@@ -17083,11 +17094,11 @@ const CallRecordingProcessor = {
       // must not clear a conflict V2 and Address Validation agree on
       // (codex r13 P1). Shadow / kill-switch mode keeps the legacy record.
       corroboratingStreet = CALL_EXTRACTION_V2_DRIVES_ROUTING && v2CanonicalExtraction
-        ? (v2CanonicalExtraction?.property?.service_address?.street_line_1 || extracted?.address_line1)
-        : extracted?.address_line1;
+        ? (v2CanonicalExtraction?.property?.service_address?.street_line_1 || extracted.address_line1)
+        : extracted.address_line1;
       const corroboratingZip = CALL_EXTRACTION_V2_DRIVES_ROUTING && v2CanonicalExtraction
-        ? (v2CanonicalExtraction?.property?.service_address?.postal_code || extracted?.zip)
-        : extracted?.zip;
+        ? (v2CanonicalExtraction?.property?.service_address?.postal_code || extracted.zip)
+        : extracted.zip;
       const canonicalZip = String(corroboratingZip || '').match(/\d{5}/)?.[0] || '';
       const avZip = String(avNormalized.postal_code || '').match(/\d{5}/)?.[0] || '';
       // The detector's own street identity (house token + aliased name:
@@ -17661,7 +17672,7 @@ const CallRecordingProcessor = {
         if (linked && !phoneOnFile && !callAniCannotText) {
           callerPhoneUnverified = true;
           // Not a second time when this call's new-number booking card asks it, or staff took the number off there.
-          if (!await numberCardAsks(db, call.id, customerId)) {
+          if (!callPartner && !await numberCardAsks(db, call.id, customerId)) {
             await db('triage_items')
               .insert(buildTriageItem({
                 callLogId: call.id,
@@ -18511,7 +18522,7 @@ const CallRecordingProcessor = {
       customer_id: db.raw(
         "CASE WHEN jsonb_exists(COALESCE(metadata, '{}'::jsonb), 'customer_link_override')"
         + " THEN NULLIF(metadata -> 'customer_link_override' ->> 'customer_id', '')::uuid ELSE ?::uuid END",
-        [customerId || (clearAutoCustomerLink ? null : call.customer_id) || null],
+        [customerId || call.customer_id || null],
       ),
       // Call-creation provenance rides the SAME durable write that links
       // the customer (Codex #3084 r24): customer_id persisted ⇒ marker
@@ -18673,9 +18684,9 @@ const CallRecordingProcessor = {
     // call that has no prior contact. A return call that clears
     // outboundReturnMessagesEligible still mints/reuses the lead below the
     // same as inbound, which is also what lets an existing lead record for
-    // this phone (itself evidence of prior contact) get found and reused.
+    // this phone (itself evidence of prior contact) get found and reused. A partner who named a client is not cold.
     const outboundColdCallBlocksLead = isOutboundCall(call)
-      && !outboundReturnMessagesEligible;
+      && !outboundReturnMessagesEligible && !partnerNamedClient(aiCallerRelay, extracted);
     const workableUnnamedLead = !customerId && !nonLeadCall && !explicitUnlink
       && !outboundColdCallBlocksLead
       && (hasWorkableLeadSignal({ extracted, phone, voicemail: extracted.is_voicemail === true })
@@ -18740,7 +18751,7 @@ const CallRecordingProcessor = {
         // Built ONCE and passed to both the lookup and the guarded same-call
         // write, so the two can never enforce different eligibility.
         const sameCallEligibility = {
-          customerId,
+          customerId, partnerPhone,
           workableUnnamedLead,
           unclaimedOnly: !!(sharedPhoneAmbiguity.candidates || spokenNumberSuggested || familyCardHold),
         };
@@ -19387,7 +19398,7 @@ const CallRecordingProcessor = {
             // concurrent claim between the lookup and this update leaves the
             // just-claimed lead untouched (0 rows) instead of overwriting the
             // other customer's lead with this caller's extraction.
-            let enrichmentWrite = db('leads').where({ id: leadId });
+            let enrichmentWrite = notOnPartnersNumber(db('leads').where({ id: leadId }), partnerPhone);
             if (customerId) {
               enrichmentWrite = enrichmentWrite.where((q) => q.whereNull('customer_id').orWhere('customer_id', customerId));
             }
@@ -20106,7 +20117,7 @@ const CallRecordingProcessor = {
                 // closed, so this lead otherwise landed with no bell or push).
                 // notifyNewCallLead never throws, so a notify failure cannot
                 // be mistaken for a mint failure by the catch below.
-                await notifyNewCallLead({ leadId, phone: null, extracted, leadSourceId, leadSourceRow, call });
+                await notifyNewCallLead({ leadId, phone: null, extracted: customerExtracted, leadSourceId, leadSourceRow, call });
                 // The dropped-call suppression above was judged against the
                 // REPLACED candidate's on-file address; the recovery row
                 // carries only this call's extraction, which the detector
@@ -20594,7 +20605,7 @@ const CallRecordingProcessor = {
         // recordCallPpcAttribution dedupes by lead + first-touch, so a
         // double fire is harmless.
         await runCallPpcAttribution();
-        logger.error(`[call-proc] Lead creation failed (non-blocking): ${leadErr.message}`);
+        logger.error(`[call-proc] Lead creation failed (non-blocking) for ${maskSid(callSid)}: ${leadErr.code || leadErr.name}`);
       }
     } else {
       // Lead creation skipped. THREE very different reasons live here
@@ -20619,7 +20630,7 @@ const CallRecordingProcessor = {
       //     booked/completed revenue are still perfectly valid.
       const definitiveContentRejection = nonLeadCall
         && (v2VetoDefinitiveRejection
-          || String(extracted?.call_type || '').trim().toLowerCase() === 'wrong_number');
+          || String(extracted.call_type || '').trim().toLowerCase() === 'wrong_number');
       if (definitiveContentRejection) deferredNonLeadAttributionRetire = true;
       // The stamp settle is gated the SAME way (pre-push P0 r15/r8): a
       // cleared stamp reads to the bridge's repoint reconciliation as a
@@ -21407,7 +21418,7 @@ const CallRecordingProcessor = {
       try {
         let customer = await db('customers').where({ id: customerId }).first();
         if (customer) {
-          if (!pendingCrmLink.pending) customer = await backfillCustomerFromAppointmentContact(customerId, customer, extracted, contactPhone, { suppressPhone: callerPhoneUnverified });
+          if (!pendingCrmLink.pending) customer = await backfillCustomerFromAppointmentContact(customerId, customer, extracted, contactPhone, { suppressPhone: callerPhoneUnverified || Boolean(callPartner) });
           const customerValidation = validatePhoneCallAppointmentCustomer(customer, extracted, contactPhone);
           // Email advisory (owner ruling 2026-07-31): file the "collect the
           // email" card whenever the email is missing — INDEPENDENT of the
@@ -26467,7 +26478,7 @@ const CallRecordingProcessor = {
       call, procToken, extracted, v2Result, appointmentResult, customerId, knownCaller, bookableCallServices, v2ThirdPartyCallNature,
     });
     const liveLeadConversation = isLiveLeadConversation({
-      call, extracted, leadId, finalStatus, nonLeadCall, voicemailLeadPath, transcription,
+      call, extracted, leadId, finalStatus, nonLeadCall, voicemailLeadPath, transcription, callPartner,
     });
     const finalized = await db.transaction(async (trx) => {
       // Advisory lock FIRST (same rule as every other triage_items writer —

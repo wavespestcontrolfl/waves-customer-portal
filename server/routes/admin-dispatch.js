@@ -41,6 +41,8 @@ const {
   redactFreeTextAccessCodes,
   stripAccessCodePrefs,
 } = require('../services/technician-visit-scope');
+const { lockOwnCustomer, ownCustomerOnly } = require('../services/technician-visit-scope');
+const { mapForCaller, savedMapNames } = require('../services/customers/tech-customer-map');
 
 const DISPATCH_PREF_ALERT_FIELDS = [
   ['neighborhood_gate_code', (v) => `Gate: ${v}`],
@@ -1426,7 +1428,7 @@ router.get('/:serviceId/property-map', async (req, res, next) => {
 // GET /api/admin/dispatch/customers/:customerId/property-map — same payload,
 // customer-scoped, for the office desk-backfill flow (Customer 360 / job
 // sheet), where there is no in-flight completion to hang a serviceId on.
-router.get('/customers/:customerId/property-map', requireAdmin, async (req, res, next) => {
+router.get('/customers/:customerId/property-map', ownCustomerOnly, async (req, res, next) => {
   try {
     const customer = await db('customers')
       .where({ id: req.params.customerId })
@@ -1435,20 +1437,28 @@ router.get('/customers/:customerId/property-map', requireAdmin, async (req, res,
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
     // Same Number(null)=0 trap as the service-scoped handler above.
     const payload = await buildPropertyMapPayload(customer.id, coordOrNaN(customer.latitude), coordOrNaN(customer.longitude));
-    return res.json(await require('../services/station-plan').withStationPhotos(payload));
+    return res.json(await mapForCaller(req, customer.id, await require('../services/station-plan').withStationPhotos(payload)));
   } catch (err) { next(err); }
 });
 
 // GET /api/admin/dispatch/customers/:customerId/property-outlines — optional
 // Customer 360 desktop view of a property's hand-saved Pest/Lawn/Mosquito
 // outlines plus the target visit for opening TechTreatmentZoneModal (0 migrations).
-router.get('/customers/:customerId/property-outlines', requireAdmin, async (req, res, next) => {
+router.get('/customers/:customerId/property-outlines', ownCustomerOnly, async (req, res, next) => {
   try {
     const payload = await require('../services/customer-property-outlines').loadCustomerPropertyOutlines(
       req.params.customerId,
-      { knex: db },
+      { knex: db, visitScope: (query) => technicianCurrentVisitFilter(req, query) },
     );
     if (!payload) return res.status(404).json({ error: 'Customer not found' });
+    // An outline drawn on a colleague's visit: a technician sees that it is saved, not the visit or its picture. A picture's
+    // address names the visit it was drawn on, also when the outline was copied to a later visit.
+    const outlines = payload.items.map((item) => item.outline).filter(Boolean);
+    const named = outlines.flatMap((outline) => [outline.scheduledServiceId, ...(outline.snapshotUrl?.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?=\/)/gi) || [])]);
+    const own = await technicianCurrentVisitFilter(req, db('scheduled_services').where({ customer_id: req.params.customerId }).whereIn('scheduled_services.id', named)).pluck('scheduled_services.id');
+    const theirs = isTechnicianRequest(req) ? outlines : [];
+    for (const outline of theirs) if (!own.some((id) => outline.snapshotUrl?.includes(`/${id}/`))) outline.snapshotUrl = null;
+    for (const outline of theirs) if (!own.includes(outline.scheduledServiceId)) { delete outline.scheduledServiceId; delete outline.serviceDate; }
     return res.json(payload);
   } catch (err) { next(err); }
 });
@@ -1459,11 +1469,9 @@ router.get('/customers/:customerId/property-outlines', requireAdmin, async (req,
 // existed). Reuses the completion upsert so there is exactly one write path
 // for zone shapes; unlike the completion's post-commit fail-soft sync, this
 // IS the primary action, so it runs in its own transaction and fails loudly.
-router.put('/customers/:customerId/property-zones', requireAdmin, async (req, res, next) => {
+router.put('/customers/:customerId/property-zones', ownCustomerOnly, savedMapNames, async (req, res, next) => {
   try {
-    const customer = await db('customers').where({ id: req.params.customerId }).select('id').first();
-    if (!customer) return res.status(404).json({ error: 'Customer not found' });
-
+    const { customerId } = req.params;
     const zoneShapes = req.body?.zoneShapes;
     if (!Array.isArray(zoneShapes) || !zoneShapes.length) {
       return res.status(400).json({ error: 'zoneShapes must be a non-empty array', code: 'zone_shapes_invalid' });
@@ -1499,7 +1507,7 @@ router.put('/customers/:customerId/property-zones', requireAdmin, async (req, re
     }
 
     const existingZones = await db('property_zones')
-      .where({ customer_id: customer.id, is_active: true })
+      .where({ customer_id: customerId, is_active: true })
       .select('label', 'geometry_image', 'service_lines');
 
     // A shape for a label with no existing row CREATES that row — without a
@@ -1531,12 +1539,14 @@ router.put('/customers/:customerId/property-zones', requireAdmin, async (req, re
       });
     }
 
-    const summary = await db.transaction((trx) => PropertyZones.upsertZonesForCompletion(trx, {
-      customerId: customer.id,
-      serviceLine,
-      areaLabels: [],
-      zoneShapes,
-    }));
+    const summary = await db.transaction(async (trx) => await lockOwnCustomer(trx, req, customerId)
+      && PropertyZones.upsertZonesForCompletion(trx, {
+        customerId,
+        serviceLine,
+        areaLabels: [],
+        zoneShapes,
+      }));
+    if (!summary) return res.status(404).json({ error: 'Customer not found' });
     return res.json({ ok: true, summary });
   } catch (err) { next(err); }
 });
@@ -1549,12 +1559,12 @@ router.put('/customers/:customerId/property-zones', requireAdmin, async (req, re
 // here (no visit to hang a check on); unlike the completion's post-commit
 // fail-soft sync this IS the primary action, so it runs in its own
 // transaction and fails loudly.
-router.put('/customers/:customerId/termite-stations', requireAdmin, async (req, res, next) => {
+router.put('/customers/:customerId/termite-stations', ownCustomerOnly, savedMapNames, async (req, res, next) => {
   try {
     const customer = await db('customers').where({ id: req.params.customerId }).select('id').first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
 
-    const summary = await saveStationMap(db, { customerId: customer.id, body: req.body });
+    const summary = await saveStationMap(db, { customerId: customer.id, body: req.body, mayWrite: (trx) => lockOwnCustomer(trx, req, customer.id) });
     return res.json({ ok: true, summary });
   } catch (err) {
     if (sendStationMapRefusal(res, err)) return undefined;

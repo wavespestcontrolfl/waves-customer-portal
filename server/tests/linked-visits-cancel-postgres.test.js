@@ -287,6 +287,12 @@ postgres('cancelling linked jobs together', () => {
     expect(await require('../services/linked-visits-cancel').cancelledWith([lawn.id])).toEqual([lawn.id]);
   });
 
+  test('a waiver that names no job is refused, never dropped', async () => {
+    await feeCard(lawn, 50);
+    expect((await cancelBoth({ waiveCardHoldFee: true })).status).toBe(409);
+    expect([await statuses(lawn, pest), charged()]).toEqual([['confirmed', 'confirmed'], []]);
+  });
+
   test('sent again with another answer about the fee: refused, and the first answer stands', async () => {
     await feeCard(lawn, 50);
     const { stamp } = await offer();
