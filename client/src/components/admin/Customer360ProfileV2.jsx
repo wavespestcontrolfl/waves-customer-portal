@@ -6076,17 +6076,15 @@ function AccessPrefsSodReadBlock({ p, sodInfo }) {
 }
 
 function AccessPrefsReadView({ p, isAdmin, onEdit, sodInfo, awayWatchEnabled, hideNewSod = false }) {
-  const code = (value) =>
-    isAdmin || !value ? value : "Shown in the tech app on service day";
   const dates = (from, to) => (from || to) && `${dateInputValue(from) || "?"} – ${dateInputValue(to) || "?"}`;
   return (
     <div>
       {" "}
       <div className="mb-2 flex items-center justify-between gap-3"><SectionTitle className="!mb-0">Access</SectionTitle>
       <Button onClick={onEdit} aria-label="Edit Access &amp; Preferences">Edit</Button></div>
-      {ACCESS_PREFS_SENSITIVE_ROWS.map(([label, key]) => (
-        <AccessPrefRow key={key} label={label} value={code(p[key])} />
-      ))}
+      {isAdmin
+        ? ACCESS_PREFS_SENSITIVE_ROWS.map(([label, key]) => <AccessPrefRow key={key} label={label} value={p[key]} />)
+        : <p className="text-14 text-ink-secondary">Gate and garage codes show on the visit card on service day.</p>}
 
       <AccessPrefRow label="Pet Count" value={p.pet_count ?? null} />
       <AccessPrefRow label="Pets" value={p.pet_details} />
@@ -7035,11 +7033,6 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
       <div className="flex items-center justify-between mb-2">
         <SectionTitle className="mb-0">Access &amp; Preferences</SectionTitle>
       </div>
-      {err && (
-        <div className="mb-3 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
-          {err}
-        </div>
-      )}
       {/* Locked while a save is in flight: edits typed then would miss the
           submitted snapshot and be dropped when the editor closes. */}
       <fieldset disabled={saving} className="contents">
@@ -7057,6 +7050,8 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
           hideNewSod={isSecondarySelected}
         />
       </fieldset>
+      {/* Beside Save, at the end of a long form: the top is off the screen when Save is tapped. */}
+      {err && <div role="alert" className="mt-3 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">{err}</div>}
       <div className="grid grid-cols-2 gap-2 mt-3 pt-3 border-t border-hairline border-zinc-200">
         <Button variant="ghost" className="w-full" onClick={closeEditor} disabled={saving}>
           Cancel
