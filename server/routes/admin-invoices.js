@@ -1049,7 +1049,8 @@ router.get('/:id', async (req, res, next) => {
 // services/visit-zelle.js.
 router.get('/:id/zelle', billingAccess(customerOfInvoice), async (req, res) => {
   try {
-    const customerId = await customerOfInvoice(req);
+    // The customer the guard checked: an invoice moved to someone else since is refused, not answered for its new owner.
+    const customerId = req.billingCustomerId || await customerOfInvoice(req);
     if (!customerId) return res.status(404).json({ error: 'Not found' });
     return res.json(await require('../services/visit-zelle').visitZelle({ customerId, invoiceId: req.params.id }));
   } catch (err) {
