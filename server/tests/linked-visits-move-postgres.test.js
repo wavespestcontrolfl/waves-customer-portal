@@ -388,10 +388,10 @@ postgres('moving linked jobs together', () => {
     expect([await asked(lawn), await asked(pest)]).toEqual([false, true]);
   });
 
-  test('a shared hour staff chose anyway is recorded for each job', async () => {
+  test('a shared hour staff chose anyway is recorded for the opened job, the one they were warned about', async () => {
     const audit = jest.spyOn(require('../routes/admin-dispatch'), 'recordBadPairOverrideIfNeeded').mockResolvedValue();
     await moveBoth();
-    expect(audit.mock.calls.map(([call]) => [call.serviceId, call.newWindow.start])).toEqual(expect.arrayContaining([[lawn.id, '13:00'], [pest.id, '14:00']]));
+    expect(audit.mock.calls.map(([call]) => [call.serviceId, call.newWindow.start])).toEqual([[lawn.id, '13:00']]);
     audit.mockRestore();
   });
 
@@ -448,6 +448,15 @@ postgres('moving linked jobs together', () => {
     expect(await hasDeliveredDigestReminder(trx, { serviceIds: [pest.id] })).toBe(false);
     await trx('messaging_audit_log').insert({ customer_id: customerId, appointment_id: lawn.id, channel: 'sms', audience: 'customer', to_hash: 'x', to_last4: '0124', body_hash: 'x', purpose: mockTexts[0].purpose, sent_at: new Date(), provider_message_id: `SM${randomUUID().replaceAll('-', '')}`, metadata: mockTexts[0].metadata });
     expect(await hasDeliveredDigestReminder(trx, { serviceIds: [pest.id] })).toBe(true);
+  });
+
+  test('the first request sent again after staff moved both back moves nothing', async () => {
+    const { stamp } = await offer();
+    await moveBoth({ stamp });
+    await moveBoth({ newDate: day, newWindow: { start: '08:00' } });
+    expect([await slot(lawn), await slot(pest)]).toEqual([`${day} 08:00-09:00`, `${day} 09:00-10:00`]);
+    expect(await moveBoth({ stamp })).toMatchObject({ status: 409, body: { code: 'jobs_changed' } });
+    expect(await slot(lawn)).toBe(`${day} 08:00-09:00`);
   });
 
   test('a job that joined a plan since the window opened asks staff to look again', async () => {
