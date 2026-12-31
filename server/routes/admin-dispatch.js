@@ -234,7 +234,7 @@ function timeOnSiteEditPlan({ minutes, service = {}, structuredNotes = {}, now =
 
 // Inside a correction, on the locked visit: it is still this technician's.
 function assertStillTheirVisit(req, row) {
-  if (row && technicianVisitRowInScope(req, row)) return row;
+  if (row && technicianVisitRowInScope(req, row)) return;
   throw Object.assign(new Error('Not assigned to this service'), { statusCode: 403, code: 'service_not_assigned', isOperational: true });
 }
 
@@ -2496,7 +2496,8 @@ router.patch('/:serviceId/reentry', async (req, res, next) => {
       // Row lock first: serializes with a completion finalization that is
       // creating this visit's service_records row inside its own
       // transaction, and with a concurrent re-entry correction.
-      const lockedSvc = assertStillTheirVisit(req, await trx('scheduled_services').where({ id: svc.id }).forUpdate().first());
+      const lockedSvc = await trx('scheduled_services').where({ id: svc.id }).forUpdate().first();
+      assertStillTheirVisit(req, lockedSvc);
       const { record, viaFk, ambiguous } = await require('../services/job-costing')
         .resolveServiceRecord(trx, lockedSvc || svc, serviceRecordCols);
       if (ambiguous) {

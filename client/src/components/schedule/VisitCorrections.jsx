@@ -59,7 +59,7 @@ export function useVisitCorrections(service, request) {
 
 const Minutes = ({ label, help, set, ...props }) => (
   <Field label={label} help={help}>
-    <Input type="number" inputMode="numeric" step="1" onChange={(e) => set(e.target.value)} {...props} />
+    <Input type="number" inputMode="numeric" step="1" className="min-h-11" onChange={(e) => set(e.target.value)} {...props} />
   </Field>
 );
 
@@ -72,7 +72,7 @@ export function VisitCorrectionFields({ corrections, office = false }) {
         help={<>
           {source && <span className="block">{source}</span>}
           {office
-            ? 'Saving updates the customer’s report and job costing. No customer messages are sent.'
+            ? 'Saving updates the customer’s report and job costing.'
             : 'Changes the customer’s report, not your timesheet.'}
         </>} />
       {report && (

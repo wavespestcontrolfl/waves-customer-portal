@@ -28256,7 +28256,7 @@ router.get('/:id/card-request', async (req, res, next) => {
       }
     }
     res.json({
-      enabled: await isSecureCardLaneReady(),
+      enabled: (!isTechnicianRequest(req) || require('../config/feature-gates').techQuickLinkTextsLive()) && await isSecureCardLaneReady(),
       autopayActive,
       cardLinkSentAt: visit.card_link_sent_at || null,
       // Non-null once the visit can no longer take a card link (tech en route
