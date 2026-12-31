@@ -1133,7 +1133,7 @@ machine open is marked; a click is not an open). Every hourly run counts the sam
 48 hours (the first run waits 2 more hours for SendGrid's last events), so the runs are one test and not 22. It raises one bell when Gmail's rate is under half of the other readers' rate
 and chance does not explain the gap (under 1 in 100 by Fisher's exact test, which takes neither rate as exact); with fewer than 20
 delivered copies in either group it gives no verdict.
-Category `newsletter` with `bell: true` (newsletter is silenced by default), headline "Content — check Gmail delivery of the
+Category `newsletter` with `bell: true` (newsletter is silenced by default), headline "Content — check Gmail delivery of
 Waves Pest Insider" (or "the Waves Newsletter"), why "Gmail readers opened 2 of 50 copies (4%); all other readers opened 20 of 40
 (50%).", link `/admin/newsletter?tab=history`, done-when `report_read`, who `person`. dedupeKey `newsletter-gmail-check:<send id>`
 with neither `dedupeOpenOnly` nor `refreshOnDedupe`: one bell per issue, and a person's Done stays done, so no `RERING` entry is

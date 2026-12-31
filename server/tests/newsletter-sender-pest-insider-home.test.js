@@ -1,5 +1,5 @@
 /**
- * The Waves Pest Insider "Your home" tokens in sendCampaign (services/newsletter-sender.js): a body that
+ * The Waves Insider "Your home" tokens in sendCampaign (services/newsletter-sender.js): a body that
  * carries them gives every reader BOTH keys. The block shows only on a send with a planned audience, for a
  * reader whose facts name its current link (as adopted at the per-chunk re-check) and whose mailbox holds that
  * customer and no one else, and only when the block passes the send check; every other reader, a refused
@@ -237,7 +237,7 @@ describe('sendCampaign: the "Your home" tokens', () => {
     expect(mockWarn).not.toHaveBeenCalled();
   });
 
-  // (A Waves Pest Insider issue with no plan never sends at all: audienceRefusal stops it first.)
+  // (A Waves Insider issue with no plan never sends at all: audienceRefusal stops it first.)
   test('a send with no planned audience gives every reader empty values and reads no facts, token or not', async () => {
     buildDb({ send: sendRow({ segment_filter: null, newsletter_type: 'free-form' }), subscribers: SUBS, deliveries: DELIVERIES });
     mockLoadHomeFacts.mockResolvedValue(new Map([[1, factsFor(C1)]]));

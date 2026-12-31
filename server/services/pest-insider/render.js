@@ -231,7 +231,7 @@ const readMinutes = (text) => Math.max(1, Math.round(String(text).split(/\s+/).f
 // send date (a real YYYY-MM-DD, else left out) and the read time.
 function datelineText(sendDate, minutes) {
   const date = validDateOnly(sendDate) ? formatDateOnly(sendDate, { month: 'short' }) : '';
-  return ['Waves Pest Insider', date, `${minutes}-min read`].filter(Boolean).join(' · ');
+  return ['Waves Insider', date, `${minutes}-min read`].filter(Boolean).join(' · ');
 }
 
 // The last poll's result under the greeting, in the intro's own style. The
@@ -374,7 +374,7 @@ function toolBlock(tool) {
  */
 function toolBlockErrors(block, tool) {
   const { errors } = validateNewsletterDraft({
-    subject: 'Waves Pest Insider',
+    subject: 'Waves Insider',
     preview_text: SECTIONS.tool,
     html_body: block.html,
     text_body: '',
@@ -469,7 +469,7 @@ function homeBlock(home, now = new Date()) {
 // the fixed one stands in for it.
 function homeBlockErrors(block) {
   return validateNewsletterDraft({
-    subject: 'Waves Pest Insider',
+    subject: 'Waves Insider',
     preview_text: 'Your home',
     html_body: block.html,
     text_body: block.text,

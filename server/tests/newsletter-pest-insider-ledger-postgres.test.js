@@ -1,5 +1,5 @@
 /**
- * A planned Waves Pest Insider issue's delivery ledger (newsletter-sender ledgerProgress) on real
+ * A planned Waves Insider issue's delivery ledger (newsletter-sender ledgerProgress) on real
  * PostgreSQL: which readers got the issue and which refused it, read from rows that the
  * SendGrid webhook's own event mapping (computeNewsletterEventUpdates) wrote. The fake query builder in
  * newsletter-pest-insider-settle.test.js checks the query's shape only; PostgreSQL shows how a NULL

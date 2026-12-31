@@ -8,34 +8,29 @@
       "states": "Colony estimates range from 8,000 to 3 million ants."
     },
     "A02": {
-      "path": "/termite/bugs-that-look-like-termites/",
-      "file": "src/content/blog/termite/bugs-that-look-like-termites.mdx",
-      "states": "UF/IFAS says Florida carpenter ants nest in existing voids or excavate only soft materials such as rotten or pithy wood and Styrofoam, and that they will not excavate nesting galleries in sound wood."
+      "path": "/pest-control/dangerous-ants-in-florida/",
+      "file": "src/content/blog/pest-control/dangerous-ants-in-florida.mdx",
+      "states": "They move into existing voids, like wall cavities, window frames, and attics, and dig only into soft material such as rotten wood or foam insulation"
     },
     "D01": {
-      "path": "/pest-control/get-rid-of-roof-rats-lakewood-ranch/",
-      "file": "src/content/blog/pest-control/get-rid-of-roof-rats-lakewood-ranch.md",
-      "states": "SSWEC120 says roof rats prefer to nest above ground, including in the skirts of old fronds on palm trees, and use tree branches and utility lines to reach food and enter buildings."
+      "path": "/pest-control/get-rid-of-rats-sarasota-fl/",
+      "file": "src/content/blog/pest-control/get-rid-of-rats-sarasota-fl.md",
+      "states": "UF/IFAS notes roof rats thrive in attics, palm trees and ornamental shrubbery and prefer to nest off the ground."
     },
     "D02": {
-      "path": "/pest-control/get-rid-of-mice/",
-      "file": "src/content/blog/pest-control/get-rid-of-mice.md",
-      "states": "The CDC says \"mice can fit through a hole the width of a pencil (1/4 inch or 6 millimeters in diameter)\" ([CDC](https://www.cdc.gov/healthy-pets/rodent-control/seal-up.html))."
+      "path": "/pest-control/mice-in-attic/",
+      "file": "src/content/blog/pest-control/mice-in-attic.mdx",
+      "states": "says a mouse can fit through a hole the width of a pencil, about 1/4 inch or 6 millimeters across."
     },
     "D03": {
-      "path": "/pest-control/get-rid-of-mice/",
-      "file": "src/content/blog/pest-control/get-rid-of-mice.md",
-      "states": "The CDC's rule is that you should not sweep or vacuum rodent urine, droppings or nesting material."
-    },
-    "L01": {
-      "path": "/lawn-care/salt-tolerant-grass-coastal-venice-fl/",
-      "file": "src/content/blog/lawn-care/salt-tolerant-grass-coastal-venice-fl.mdx",
-      "states": "The upside: SL385 says reclaimed water carries nitrogen, phosphorus and potassium, and it can supply part of the nitrogen and all of the phosphorus turfgrass needs."
+      "path": "/pest-control/get-rid-of-rats-sarasota-fl/",
+      "file": "src/content/blog/pest-control/get-rid-of-rats-sarasota-fl.md",
+      "states": "The CDC says not to sweep or vacuum rodent urine, droppings or nesting material, because the diseases spread mainly when people breathe contaminated air."
     },
     "L02": {
       "path": "/lawn-care/overwatering-lawn-vs-underwatering/",
       "file": "src/content/blog/lawn-care/overwatering-lawn-vs-underwatering.mdx",
-      "states": "Use the three signs: blades folded lengthwise, a blue-gray cast, and footprints that stay visible. That is the trigger."
+      "states": "Blades folded and blue-gray before browning. Footprints persist."
     },
     "L03": {
       "path": "/lawn-care/overwatering-lawn-vs-underwatering/",
@@ -43,9 +38,9 @@
       "states": "Dollarweed and sedges thrive where soil stays wet."
     },
     "L04": {
-      "path": "/lawn-care/rust-fungus-lawn-north-port-fl/",
-      "file": "src/content/blog/lawn-care/rust-fungus-lawn-north-port-fl.mdx",
-      "states": "LH051 says to water in the early morning, between 2 and 8 a.m., when dew is already on the grass, so the sprinklers don't stretch out the time the leaves stay wet."
+      "path": "/lawn-care/overwatering-lawn-vs-underwatering/",
+      "file": "src/content/blog/lawn-care/overwatering-lawn-vs-underwatering.mdx",
+      "states": "UF/IFAS notes that late-afternoon or late-morning watering may extend the natural dew period and \"can accelerate disease occurrence.\""
     },
     "L05": {
       "path": "/lawn-care/mowing-height-by-grass-type/",
@@ -75,22 +70,7 @@
     "O02": {
       "path": "/lawn-care/fertilizer-blackout-sarasota-county/",
       "file": "src/content/blog/lawn-care/fertilizer-blackout-sarasota-county.md",
-      "states": "Sarasota County's blackout is fixed at June 1 to September 30, and North Port's at April 1 to September 30, regardless of rainfall."
-    },
-    "O03": {
-      "path": "/lawn-care/rain-gauge-irrigation-schedule-venice-fl/",
-      "file": "src/content/blog/lawn-care/rain-gauge-irrigation-schedule-venice-fl.mdx",
-      "states": "UF/IFAS says Florida law has required a rain sensor or soil-moisture shut-off device on irrigation systems installed since 1991, and suggests setting a rain sensor to stop irrigation after 1/2 to 3/4 inch of rain."
-    },
-    "O04": {
-      "path": "/lawn-care/soil-moisture-meter-overwatering-lawn-lakewood-ranch-fl/",
-      "file": "src/content/blog/lawn-care/soil-moisture-meter-overwatering-lawn-lakewood-ranch-fl.mdx",
-      "states": "Lawn and landscape watering is limited to once a week, on a day set by the last digit of your address, and the district says to \"always refer to your city or county regulations first.\""
-    },
-    "P02": {
-      "path": "/pest-control/palm-fronds-touching-roof-rats/",
-      "file": "src/content/blog/pest-control/palm-fronds-touching-roof-rats.mdx",
-      "states": "Gardening Solutions calls hurricane pruning harmful and says hurricane-cut palms were more likely to have their crowns snapped off by the wind."
+      "states": "From **June 1 through September 30**, no one may apply fertilizer containing nitrogen or phosphorus to lawns or landscape plants in unincorporated Sarasota County."
     },
     "P04": {
       "path": "/tree-shrub/ganoderma-butt-rot-palms-lakewood-ranch-fl/",
@@ -103,29 +83,29 @@
       "states": "UF/IFAS says the larger roaches are generally found outdoors and become indoor problems when they migrate or are carried inside, and that outdoor cockroaches do not survive well indoors. Often, UF says, removing an outdoor roach from the house is all the control it needs."
     },
     "R02": {
-      "path": "/pest-control/can-cockroaches-bite/",
-      "file": "src/content/blog/pest-control/can-cockroaches-bite.mdx",
-      "states": "UF says German cockroaches survive only about 12 days with food but no water, and about 42 days with water and no food."
+      "path": "/pest-control/local-pest-control-tips/",
+      "file": "src/content/blog/pest-control/local-pest-control-tips.md",
+      "states": "German cockroaches survive only 12 days with food but no water, and about 42 days with water but no food. It adds that cockroaches often come indoors during droughts looking for moisture."
     },
     "R03": {
-      "path": "/pest-control/tiny-cockroach/",
-      "file": "src/content/blog/pest-control/tiny-cockroach.mdx",
-      "states": "ENY-214 says German cockroaches can first get into a home in infested grocery bags, and that children can carry roaches home from school in book bags and lunch containers."
+      "path": "/pest-control/local-pest-control-tips/",
+      "file": "src/content/blog/pest-control/local-pest-control-tips.md",
+      "states": "It also says infested grocery bags can bring German cockroaches inside, and advises inspecting groceries before storing them."
     },
     "S01": {
-      "path": "/pest-control/get-rid-of-brown-recluse-spiders/",
-      "file": "src/content/blog/pest-control/get-rid-of-brown-recluse-spiders.md",
-      "states": "UF/IFAS points out that many unconfirmed recluse bites are reported in Florida every year, yet \"not one specimen of brown recluse spider has ever been collected in Tampa.\""
+      "path": "/pest-control/brown-recluse-bite-stages/",
+      "file": "src/content/blog/pest-control/brown-recluse-bite-stages.mdx",
+      "states": "UF/IFAS says there is currently no scientific evidence that any recluse spider is established in Florida."
     },
     "S02": {
-      "path": "/pest-control/honeybee-vs-yellow-jacket/",
-      "file": "src/content/blog/pest-control/honeybee-vs-yellow-jacket.mdx",
-      "states": "Yellow jackets *feel* worse in practice because a single wasp can sting you several times in a row, and its alarm pheromone recruits nest-mates."
+      "path": "/pest-control/get-rid-of-wasps/",
+      "file": "src/content/blog/pest-control/get-rid-of-wasps.md",
+      "states": "When a yellowjacket is hurt it \"often releases an 'alarm pheromone' which quickly results in an aggressive, defensive behavior\" from the rest of the colony"
     },
     "T01": {
-      "path": "/termite/drywood-termites-bradenton-fl/",
-      "file": "src/content/blog/termite/drywood-termites-bradenton-fl.md",
-      "states": "[drywood termites](/termite/get-rid-of-drywood-termites/) live entirely within the wood they’re eating."
+      "path": "/termite/get-rid-of-drywood-termites/",
+      "file": "src/content/blog/termite/get-rid-of-drywood-termites.md",
+      "states": "Unlike subterranean termites, drywood termites live entirely **within the wood they consume**, making them harder to detect."
     },
     "T02": {
       "path": "/termite/termite-swarmers/",

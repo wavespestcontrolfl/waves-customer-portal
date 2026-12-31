@@ -1,5 +1,5 @@
 /**
- * Waves Pest Insider "A tool we'd use" at send time (services/pest-insider/tool-block.js): who gets the block
+ * Waves Insider "A tool we'd use" at send time (services/pest-insider/tool-block.js): who gets the block
  * for one batch of a send, from one read of the send's issue row, the batch's subscriber rows and the staff
  * logins. Owner 2026-11-22 "A": no live check of the Amazon page; the block goes only to readers with opt-in
  * evidence on record, never to a Waves address, in the HTML part only (the text part is tracked, so an Amazon

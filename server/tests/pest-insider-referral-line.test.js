@@ -1,5 +1,5 @@
 /**
- * The Waves Pest Insider's referral line (services/pest-insider/referral-line.js):
+ * The Waves Insider's referral line (services/pest-insider/referral-line.js):
  * an issue's stored body holds the line as one token in each part and never
  * an amount. A surface with no reader shows the first approved form. The
  * sender reads the referral program once per batch: an amount to state gives
@@ -188,7 +188,7 @@ describe('referralLineForBatch: one batch\'s keys and its touchpoint text', () =
 });
 
 describe('referralLineAsOfNow: the owner\'s copy and a test send', () => {
-  test('a Waves Pest Insider issue shows the same line a batch mailed now would get, in both parts', async () => {
+  test('a Waves Insider issue shows the same line a batch mailed now would get, in both parts', async () => {
     mockFriendCents.mockReturnValue(5000);
     const now = await referralLineAsOfNow(PEST_INSIDER, BODY);
     const batch = await referralLineForBatch(PEST_INSIDER, MAILED);
