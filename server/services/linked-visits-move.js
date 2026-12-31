@@ -1,0 +1,164 @@
+'use strict';
+
+/**
+ * Moves a customer's linked jobs together (owner 2026-12-30: linked jobs are one visit). GATE_LINKED_VISITS_TOGETHER.
+ *
+ * Who goes is linked-visits-cancel.js's answer. The opened job lands on the picked time and the others keep their distance to
+ * it. One transaction: every job lands or none moves, and only the jobs the person was shown (`stamp`).
+ *  - These visits only: a plan's later visits stay, also when the date changes. Moving one job alone keeps its own rules.
+ *  - One text names them all; a job that texts other people keeps its own.
+ *  - Not offered with a visit on hold, one without a time, or an old grouped stop: each has its own way to move.
+ */
+const db = require('../models/db');
+const logger = require('./logger');
+const { linkedVisitsTogetherLive } = require('../config/feature-gates');
+const { dateOnlyString } = require('../utils/date-only');
+const { openLinkedJobs, ownsAll, textGroups } = require('./linked-visits-cancel');
+
+const same = (a, b) => String(a) === String(b);
+const clock = (value) => String(value || '').slice(0, 5);
+const minutes = (value) => Number(clock(value).slice(0, 2)) * 60 + Number(clock(value).slice(3, 5));
+const refuse = (code, message) => Object.assign(new Error(message), { code, statusCode: 409 });
+const changed = () => refuse('jobs_changed', 'These jobs changed. Check the list and try again.');
+const NO_FIT = 'That time does not fit all of these jobs. Nothing moved.';
+const stampOf = (jobs) => jobs.map((j) => [j.id, dateOnlyString(j.scheduled_date), clock(j.window_start), clock(j.window_end), j.technician_id, j.service_type, j.restorations].join('|')).join(';');
+const dispatch = () => require('../routes/admin-dispatch');
+
+async function movableJobs(conn, req, id) {
+  const linked = await openLinkedJobs(conn, id);
+  if (!linked.length || !ownsAll(req, linked)) return [];
+  const rows = await conn('scheduled_services').whereIn('id', linked.map((j) => j.id));
+  const { rowIsHeld } = require('./visit-hold');
+  if (rows.some((row) => row.visit_id || !row.window_start || !row.window_end || rowIsHeld(row))) return [];
+  return linked.map((job) => ({ ...rows.find((row) => same(row.id, job.id)), restorations: job.restorations }));
+}
+
+/** For the move windows: { stamp, day, jobs: [{ id, service, start }] } in time order, or null when only this one can move. */
+async function moveOffer(req, id) {
+  if (!linkedVisitsTogetherLive()) return null;
+  const jobs = await movableJobs(db, req, id);
+  if (!jobs.length) return null;
+  const shown = jobs.map((j) => ({ id: j.id, service: j.service_type, start: j.window_start }));
+  return { stamp: stampOf(jobs), day: dateOnlyString(jobs[0].scheduled_date), jobs: shown.sort((a, b) => clock(a.start).localeCompare(clock(b.start))) };
+}
+
+// Where each job lands, latest first when they move later that day, so each one's new time is already clear.
+function landingsFor(jobs, id, date, newWindow) {
+  const service = jobs.find((job) => same(job.id, id));
+  const start = clock(newWindow?.start);
+  const lands = /^\d\d:\d\d$/.test(start)
+    && require('./customer-day-move').landingsOf({ service, stops: jobs, target: { date, window: { start, end: endOf(service, start) } } });
+  const { sameDayWindowElapsed } = require('../utils/datetime-et');
+  if (!lands || jobs.some((job) => sameDayWindowElapsed(date, lands.get(String(job.id)).end))) throw refuse('no_fit', NO_FIT);
+  const later = minutes(start) > minutes(service.window_start) ? -1 : 1;
+  return [...jobs].sort((a, b) => later * (minutes(a.window_start) - minutes(b.window_start))).map((job) => ({ job, window: lands.get(String(job.id)) }));
+}
+
+// The opened job keeps its saved length.
+function endOf(job, start) {
+  const end = minutes(start) + minutes(job.window_end) - minutes(job.window_start);
+  return `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
+}
+
+// The same request again after its answer was lost: every job already sits where it asked.
+async function doneBefore(req, id, stamp, date, newWindow) {
+  const jobs = stamp.split(';').map((part) => part.split('|')).map(([job, day, start, end]) => ({ id: job, scheduled_date: day, window_start: start, window_end: end }));
+  if (!jobs.some((job) => same(job.id, id)) || jobs.some((job) => !/^[0-9a-f-]{36}$/i.test(job.id))) return false;
+  const rows = await db('scheduled_services').whereIn('id', jobs.map((job) => job.id)).select('id', 'scheduled_date', 'window_start', 'technician_id');
+  if (rows.length !== jobs.length || !ownsAll(req, rows)) return false;
+  return landingsFor(jobs, id, date, newWindow).every(({ job, window }) => rows.some((row) => same(row.id, job.id)
+    && dateOnlyString(row.scheduled_date) === date && clock(row.window_start) === window.start));
+}
+
+// Each job's move as the board plans it for one visit, with no paid road look-up: that would run inside the transaction.
+async function planEach(req, landings, date, { notifyCustomer, body }) {
+  const plans = [];
+  for (const { job, window } of landings) {
+    const planned = await dispatch().planVisitMoveForStaff({
+      serviceId: job.id, newDate: date, newWindow: window, notifyCustomer, seriesPolicy: 'single',
+      body, actor: { techRole: req.techRole, technicianId: req.technicianId },
+      expect: { customer_id: job.customer_id, status: job.status },
+    });
+    if (!planned.plan) throw refuse(planned.body?.code || 'no_fit', planned.body?.error || NO_FIT);
+    const { roadSpender, ...options } = planned.plan.rescheduleOptions;
+    plans.push({ job, window, options, plan: planned.plan });
+  }
+  return plans;
+}
+
+async function moveInOneTransaction({ req, id, stamp, date, plans, reason }) {
+  const [{ job: first }] = plans;
+  const days = [...new Set([dateOnlyString(first.scheduled_date), date])].sort();
+  const ids = plans.map(({ job }) => job.id);
+  return db.transaction(async (trx) => {
+    // Everything both moves lock, once and in the house order: the customer, the days, the routes, then the visits.
+    await trx('customers').where({ id: first.customer_id }).forKeyShare().first('id');
+    await require('./scheduling/occupancy').acquireOccupancyLocks(trx, days);
+    for (const day of days) await require('./linked-day-jobs').lockDay(trx, first.customer_id, day);
+    await require('./scheduling/tech-day-lock').lockTechDays(trx, days.flatMap((day) => [null, ...plans.map(({ job }) => job.technician_id)].map((techId) => ({ techId, date: day }))));
+    await trx('scheduled_services').whereIn('id', ids).orderBy('id').forUpdate().select('id');
+    const now = await movableJobs(trx, req, id);
+    if (stampOf(now) !== stamp) throw changed();
+    const results = [];
+    for (const { job, window, options } of plans) {
+      results.push(await require('./rebooker').reschedule(job.id, date, window, reason, 'admin', { ...options, excludeServiceIds: ids, trx }));
+    }
+    return results;
+  });
+}
+
+const deadlock = (err) => err?.code === '40P01';
+const twice = (run) => run().catch((err) => { if (deadlock(err)) return run(); throw err; });
+const quietly = (what, id, run) => Promise.resolve().then(run).catch((err) => { logger.error(`[linked-visits-move] ${what} failed for ${id}: ${err.message}`); return null; });
+
+// What the one text calls these jobs, in the words their reminders use.
+async function labelOf(ids) {
+  const { smsServiceLabelStored } = require('./appointment-reminders');
+  const rows = await db('scheduled_services as s').leftJoin('appointment_reminders as r', 'r.scheduled_service_id', 's.id').whereIn('s.id', ids)
+    .orderBy(['s.window_start', 's.id']).select('s.id', db.raw('coalesce(r.service_type, s.service_type) as name'));
+  const names = [...new Set(rows.map((row) => smsServiceLabelStored(row.name)).filter(Boolean))];
+  if (names.length < 2) return `${ids.length} ${names[0] || 'service'} visits`;
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+// One moved text for each group of jobs that texts the same people, about its first arrival. The first problem is shown.
+async function tellCustomer(plans, date) {
+  const { sendRescheduleNoticeForVisit } = require('../routes/admin-schedule');
+  const outcomes = [];
+  for (const ids of await textGroups(plans.map(({ job }) => job))) {
+    const [lead, ...others] = plans.filter(({ job }) => ids.includes(job.id)).sort((a, b) => a.window.start.localeCompare(b.window.start));
+    const together = others.length ? { label: await labelOf(ids), others: others.map(({ job, window }) => ({ id: job.id, start: window.start })) } : undefined;
+    outcomes.push(await sendRescheduleNoticeForVisit(lead.job.id, date, lead.window.start, {
+      previousDate: dateOnlyString(lead.job.scheduled_date), customerAskedTime: lead.plan.customerAskedTime, together,
+    }));
+  }
+  return outcomes.find((o) => !o.sent) || outcomes[0];
+}
+
+/**
+ * POST /admin/dispatch/:serviceId/move-together. Throws (code jobs_changed, no_fit or the move's own) with nothing moved.
+ */
+async function moveTogether(req, id, { stamp, newDate, newWindow, notifyCustomer, reasonCode, body }) {
+  if (!linkedVisitsTogetherLive() || typeof stamp !== 'string') throw changed();
+  const notify = notifyCustomer !== false;
+  if (await doneBefore(req, id, stamp, newDate, newWindow)) {
+    return { ids: [], warnings: [], ...(notify ? { notificationSent: false, notificationError: 'These jobs had already moved. Check that the customer was texted.' } : {}) };
+  }
+  const jobs = await movableJobs(db, req, id);
+  if (!jobs.length || stampOf(jobs) !== stamp) throw changed();
+  const plans = await planEach(req, landingsFor(jobs, id, newDate, newWindow), newDate, { notifyCustomer: notify, body });
+  const results = await twice(() => moveInOneTransaction({ req, id, stamp, date: newDate, plans, reason: reasonCode || 'admin' }));
+  // Saved by now: nothing below may answer that the jobs did not move.
+  for (const [i, { job, window, plan }] of plans.entries()) {
+    await quietly('follow-through', job.id, results[i].postCommit);
+    await quietly('reminder', job.id, () => dispatch().syncRescheduleReminder(job.id, newDate, window, { willNotify: notify }));
+    await quietly('board', job.id, () => dispatch().broadcastVisitMove({ result: {}, serviceId: job.id, actor: req, qualityDates: plan.qualityDates }));
+  }
+  const notice = notify && (await quietly('text', id, () => tellCustomer(plans, newDate)) || { sent: false, error: 'The text could not be sent.' });
+  return {
+    ids: jobs.map((job) => job.id), warnings: [...new Set(results.flatMap((r) => r.warnings || []))],
+    ...(notice ? { notificationSent: notice.sent, notificationError: notice.error } : {}),
+  };
+}
+
+module.exports = { moveOffer, moveTogether };

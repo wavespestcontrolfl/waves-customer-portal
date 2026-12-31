@@ -304,4 +304,4 @@ async function linkedServices(ids, namesOf) {
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
-module.exports = { cancelOffer, cancelTogether, noFeeOn, cancelledWith, linkedServices };
+module.exports = { cancelOffer, cancelTogether, noFeeOn, cancelledWith, linkedServices, openLinkedJobs, ownsAll, textGroups };
