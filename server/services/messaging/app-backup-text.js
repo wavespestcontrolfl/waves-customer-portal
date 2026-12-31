@@ -98,20 +98,24 @@ async function recordArrival(token) {
     .onConflict('notification_id').merge({ arrived_at: db.raw(`COALESCE(${TABLE}.arrived_at, EXCLUDED.arrived_at)`) });
   // Nothing left to send. A text already being sent settles its own row.
   await db(TABLE).where({ notification_id: ids.notificationId }).whereNotNull('due_at').whereNull('claimed_at').whereNull('settled_at')
-    .update({ settled_at: now, outcome: 'arrived', message: null });
+    .update({ settled_at: now, outcome: 'arrived', message: null, visit_state: null });
   await db('push_subscriptions').where({ id: ids.subscriptionId, role: 'customer' }).whereNull('contact_phone_key').update({ alert_receipts_at: now });
   return true;
 }
 
-async function visitState(id) {
-  const visit = id && await db('scheduled_services').where({ id }).first('status', 'scheduled_date', 'window_start');
-  if (!visit) return null;
-  return {
+/** What the alert spoke of: the customer's number and each visit it names (one text can speak for a whole day). */
+async function subjectOf(input) {
+  const named = input.metadata?.linked_scheduled_service_ids;
+  const ids = [...new Set([input.appointmentId, ...(Array.isArray(named) ? named : [])].filter(Boolean).map(String))];
+  const customer = await db('customers').where({ id: input.customerId }).first('phone');
+  const visits = await db('scheduled_services').whereIn('id', ids).orderBy('id').select('id', 'status', 'scheduled_date', 'window_start');
+  return { phone: customer?.phone || null, visits: visits.map((visit) => ({
+    id: visit.id,
     // Confirming a visit changes nothing the alert said.
     status: visit.status === 'confirmed' ? 'pending' : visit.status,
     date: dateOnlyString(visit.scheduled_date),
     start: visit.window_start ? String(visit.window_start).slice(0, 5) : null,
-  };
+  })) };
 }
 
 /** Holds the text of an alert that a proven phone's provider took. A repeat of the same alert changes nothing. */
@@ -122,11 +126,10 @@ async function arm(input, providerMessageId) {
   try {
     const bell = await db('notifications').where({ id: notificationId }).first('metadata');
     if (bell?.metadata?.pushConfirms !== true) return;
-    // Functions do not survive this: what they would check again is the visit, compared below when the text is due.
+    // Functions do not survive this: noLongerDue checks again what they would.
     const message = JSON.stringify({ ...input, channel: 'sms',
       metadata: { ...input.metadata, scheduled_sms_log_id: undefined, requestedChannel: 'push', appFallbackReason: 'alert_not_confirmed' } });
-    const visit = await visitState(input.appointmentId);
-    const row = { scheduled_service_id: input.appointmentId || null, visit_state: visit, message, created_at: new Date(), due_at: new Date(Date.now() + wait * MINUTE) };
+    const row = { scheduled_service_id: input.appointmentId || null, visit_state: await subjectOf(input), message, created_at: new Date(), due_at: new Date(Date.now() + wait * MINUTE) };
     await db(TABLE).insert({ notification_id: notificationId, customer_id: input.customerId, ...row })
       .onConflict('notification_id').merge(row).whereNull(`${TABLE}.arrived_at`).whereNull(`${TABLE}.due_at`);
   } catch (err) {
@@ -134,27 +137,46 @@ async function arm(input, providerMessageId) {
   }
 }
 
-const settle = (row, outcome) => db(TABLE).where({ notification_id: row.notification_id }).update({ settled_at: new Date(), outcome, message: null });
+const settle = (row, outcome) => db(TABLE).where({ notification_id: row.notification_id }).update({ settled_at: new Date(), outcome, message: null, visit_state: null });
 const tryAgain = (row) => db(TABLE).where({ notification_id: row.notification_id }).update({ claimed_at: null, due_at: new Date(Date.now() + MINUTE) });
 
+function sameSubject(then, now, reported) {
+  return then.phone === now.phone && then.visits.length === now.visits.length && then.visits.every((was, i) => {
+    const is = now.visits[i];
+    return is.id === was.id && is.date === was.date && is.start === was.start && [was.status, reported].includes(is.status);
+  });
+}
+
+// The watering text's own rule (lawn-watering-sms.js), read from the steps frozen on the visit's record.
+async function wateringStillHolds(recordId) {
+  const { frozenVisitInstruction, wateringInstructionFresh } = require('../service-report/lawn-watering-sms');
+  const record = recordId && await db('service_records').where({ id: recordId }).first('structured_notes');
+  const steps = frozenVisitInstruction(record?.structured_notes);
+  return wateringInstructionFresh(steps, steps?.completedAt, Date.now());
+}
+
 /** Why the text no longer goes, or null. */
-async function noLongerDue(row) {
-  if (Date.now() > new Date(row.created_at).getTime() + LATEST_MS) return 'too_late';
+async function noLongerDue({ notification_id: id, created_at: createdAt, visit_state: then, message }) {
+  if (Date.now() > new Date(createdAt).getTime() + LATEST_MS) return 'too_late';
   if (!isWithinSendWindowET()) return 'after_hours';
-  if (!row.visit_state) return null;
-  const now = await visitState(row.scheduled_service_id);
-  const same = now?.date === row.visit_state.date && now.start === row.visit_state.start
-    && [row.visit_state.status, reports(row.message)].includes(now.status);
-  return same ? null : 'visit_changed';
+  if (typeOf(message) === 'lawn_watering_instruction' && !(await wateringStillHolds(message.metadata.service_record_id))) return 'too_late';
+  if (!sameSubject(then, await subjectOf(message), reports(message))) return 'visit_changed';
+  // Read last: the phone may answer while the text is being written.
+  return (await db(TABLE).where({ notification_id: id }).first('arrived_at'))?.arrived_at ? 'arrived' : null;
 }
 
 async function sendOne(row) {
-  let stale;
-  try { stale = await noLongerDue(row); } catch { return tryAgain(row); }
-  if (stale) return settle(row, stale);
+  let stale = null;
+  // Asked at the handoff to the phone company. A check that cannot be read is tried again.
+  const preSendCheck = async () => {
+    try { stale = await noLongerDue(row); } catch { return { ok: false, code: 'BACKUP_TEXT_UNCHECKED', retryable: true }; }
+    return stale ? { ok: false, code: 'BACKUP_TEXT_NOT_DUE', reason: stale, retryable: false } : { ok: true };
+  };
   try {
-    const result = await require('./send-customer-message').sendCustomerMessage(row.message);
+    if (!(await preSendCheck()).ok) return stale ? settle(row, stale) : tryAgain(row);
+    const result = await require('./send-customer-message').sendCustomerMessage({ ...row.message, preSendCheck });
     if (result.sent) return settle(row, 'texted');
+    if (stale) return settle(row, stale);
     if (result.retryable && result.deliveryOutcome === 'not_sent') return tryAgain(row);
     logger.warn(`[app-backup-text] alert ${row.notification_id}: its backup text was refused (${result.code || 'unknown'})`);
     return settle(row, 'refused');

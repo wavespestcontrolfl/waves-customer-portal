@@ -37,7 +37,9 @@ Android service checks that alerts and that kind of alert are on.
    appointment updates, reminders, finished-visit and watering notices. A receipt from any of the customer's phones
    ends the wait.
 4. No receipt: the same words go as a text, once, by the normal send path (consent and opt-outs are read again). Not
-   after 8 PM ET, not when the visit moved or went on to another step, and not later than 30 minutes after the alert.
+   after 8 PM ET, not later than 30 minutes after the alert, not when any visit it names moved or went on to another step, not when the
+   customer's number changed, and not past a watering deadline. All of it, and the receipt, is read again at the handoff
+   to the phone company.
 5. An alert so late in the day that its text could not follow by 8 PM keeps the 72 hour rule.
 
 Notices that carry a bill, a payment or a request never wait here.

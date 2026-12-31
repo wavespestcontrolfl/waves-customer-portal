@@ -10,7 +10,8 @@ jest.mock('../services/apns', () => ({ ...jest.requireActual('../services/apns')
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
-const postgres = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
 jest.setTimeout(60000);
 
 const MINUTE = 60000;
@@ -38,7 +39,7 @@ postgres('backup texts for app alerts', () => {
     ({ sendCustomerMessage } = require('../services/messaging/send-customer-message'));
     await db('customers').insert({ id: customerId, first_name: 'Sam', last_name: 'Sample', active: true, phone, email: `${customerId}@example.invalid`, pipeline_stage: 'active_customer' });
     await db('notification_prefs').insert({ customer_id: customerId, sms_enabled: true, push_enabled: true,
-      en_route_channel: 'push', appointment_confirmation_channel: 'push', service_reminder_24h_channel: 'push' });
+      en_route_channel: 'push', appointment_confirmation_channel: 'push', service_reminder_24h_channel: 'push', service_complete_channel: 'push', service_complete_channel_explicit: true });
     const app = express().use(express.json()).use('/api/alert-arrivals', require('../routes/alert-arrivals-public'));
     server = app.listen(0);
   });
@@ -47,7 +48,7 @@ postgres('backup texts for app alerts', () => {
     const threads = await db('conversations').where({ customer_id: customerId }).pluck('id');
     await db('messages').whereIn('conversation_id', threads).del();
     await db('conversations').whereIn('id', threads).del();
-    for (const table of ['app_alert_arrivals', 'sms_log', 'messaging_audit_log', 'customer_interactions', 'push_subscriptions', 'scheduled_services']) await db(table).where({ customer_id: customerId }).del();
+    for (const table of ['app_alert_arrivals', 'sms_log', 'messaging_audit_log', 'customer_interactions', 'push_subscriptions', 'service_records', 'scheduled_services']) await db(table).where({ customer_id: customerId }).del();
     await db('notifications').where({ recipient_id: customerId }).del();
   };
 
@@ -150,6 +151,68 @@ postgres('backup texts for app alerts', () => {
     await Backup.releaseDue();
     expect(mockText).not.toHaveBeenCalled();
     expect(await row()).toMatchObject({ outcome, message: null });
+  });
+
+  test('two texts due together: a phone that answers while the first is sent stops the second', async () => {
+    await send();
+    await send();
+    mockText.mockImplementationOnce(async () => {
+      const open = await db('app_alert_arrivals').where({ customer_id: customerId }).whereNotNull('claimed_at').orderBy('due_at');
+      expect(open).toHaveLength(2);
+      await Promise.all([0, 1].map((call) => Backup.recordArrival(token(call))));
+      return { sid: `SM${randomUUID().replaceAll('-', '')}` };
+    });
+    later(3);
+    await Backup.releaseDue();
+    expect(mockText).toHaveBeenCalledTimes(1);
+    expect((await db('app_alert_arrivals').where({ customer_id: customerId }).pluck('outcome')).sort()).toEqual(['arrived', 'texted']);
+  });
+
+  test('a phone that answers while its own text is being prepared stops it', async () => {
+    await send();
+    const Sender = require('../services/messaging/send-customer-message');
+    const real = Sender.sendCustomerMessage;
+    const spy = jest.spyOn(Sender, 'sendCustomerMessage').mockImplementation(async (input) => { await Backup.recordArrival(token()); return real(input); });
+    later(3);
+    await Backup.releaseDue();
+    spy.mockRestore();
+    expect(mockText).not.toHaveBeenCalled();
+    expect(await row()).toMatchObject({ outcome: 'arrived', message: null, visit_state: null });
+  });
+
+  test('a watering text past its deadline is not sent, and one before it is', async () => {
+    const water = async (minutes) => {
+      const [record] = await db('service_records').insert({ customer_id: customerId, service_date: DAY, service_type: 'Lawn Care', status: 'completed',
+        structured_notes: JSON.stringify({ lawnWateringFreeze: { wateringInstruction: { state: 'water_in', completedAt: new Date(NOON - HOUR).toISOString(), expiresAt: null, waterInBy: new Date(NOON + minutes * MINUTE).toISOString() } } }) }).returning('id');
+      return send({ purpose: 'lawn_watering_instruction', body: 'Water the lawn in this afternoon.',
+        metadata: { original_message_type: 'lawn_watering_instruction', notificationEventKey: randomUUID(), useCustomerChannel: true, service_record_id: record.id } });
+    };
+    await water(4);
+    await water(30);
+    expect(mockAlert).toHaveBeenCalledTimes(2);
+    later(6);
+    await Backup.releaseDue();
+    expect(mockText).toHaveBeenCalledTimes(1);
+    expect((await db('app_alert_arrivals').where({ customer_id: customerId }).pluck('outcome')).sort()).toEqual(['texted', 'too_late']);
+  });
+
+  test('no text when another visit it speaks for moved, or the customer’s number changed', async () => {
+    const otherId = randomUUID();
+    await db('scheduled_services').insert({ id: otherId, customer_id: customerId, scheduled_date: DAY, window_start: '14:00', service_type: 'Lawn Care', status: 'confirmed' });
+    await send({ metadata: { original_message_type: 'tech_en_route', notificationEventKey: randomUUID(), linked_scheduled_service_ids: [visitId, otherId] } });
+    await db('scheduled_services').where({ id: otherId }).update({ window_start: '16:00' });
+    later(3);
+    await Backup.releaseDue();
+    expect(await row()).toMatchObject({ outcome: 'visit_changed' });
+
+    await db('app_alert_arrivals').where({ customer_id: customerId }).del();
+    await send();
+    await db('customers').where({ id: customerId }).update({ phone: '+12395550178' });
+    later(6);
+    await Backup.releaseDue();
+    await db('customers').where({ id: customerId }).update({ phone });
+    expect(await row()).toMatchObject({ outcome: 'visit_changed' });
+    expect(mockText).not.toHaveBeenCalled();
   });
 
   test('no text after 8 PM, however it came to be late', async () => {
