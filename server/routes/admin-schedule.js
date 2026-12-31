@@ -1887,7 +1887,7 @@ async function attachPrepaidYearEnds(rows) {
 async function attachLinkedJobs(rows) {
   try {
     const linked = await require('../services/linked-day-jobs').linkedVisitIds(db, rows.map((row) => dateOnlyString(row.scheduledDate)));
-    for (const row of rows) if (linked.has(String(row.id))) row.linkedJobs = true;
+    for (const row of rows) if (linked.has(String(row.id))) Object.assign(row, { linkedJobs: true, linkedVisit: linked.get(String(row.id)) });
   } catch (err) { logger.warn(`[admin-schedule] linked jobs read failed (${err.code || err.name || 'error'})`); }
 }
 
@@ -1896,6 +1896,7 @@ async function attachLinkedJobs(rows) {
 async function orderFeedStops(rows, lists, rawRows) {
   await attachLinkedJobs(rows);
   lists.forEach((services) => require('../services/schedule-tie-proximity').stampTieProximityDisplayOrder(services, rawRows));
+  for (const row of rows) delete row.linkedVisit; // only for the order: it can name another technician's job
 }
 
 async function attachScheduleFeedExtras(req, rows) {
