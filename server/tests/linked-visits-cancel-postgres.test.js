@@ -194,18 +194,21 @@ postgres('cancelling linked jobs together', () => {
 
   test('one home written two ways is one home: one fee', async () => {
     await trx('scheduled_services').where({ id: pest.id }).update({ service_address_line1: '12 TEST PALM AVENUE' });
+    await trx('scheduled_services').where({ id: lawn.id }).update({ property_id: null, service_address_line1: '12 Test Palm Ave.' });
+    const group = randomUUID();
+    await trx('linked_day_choices').insert([lawn, pest].map((job) => ({ scheduled_service_id: job.id, service_date: day, visit_group: group })));
     await feeCard(lawn, 50); await feeCard(pest, 75);
     expect((await offer()).feeVisitIds).toEqual([pest.id]);
   });
 
-  test('the waived job is put back before its fee step runs: it is still not charged', async () => {
+  test('a job is put back while the text goes out: it stays booked and is not charged', async () => {
     await feeCard(lawn, 50); await feeCard(pest, 75);
     const reminders = require('../services/appointment-reminders');
     const { transitionJobStatus } = require('../services/job-status');
-    const restores = jest.spyOn(reminders, 'handleSeriesCancellation').mockImplementation(() => transitionJobStatus({ jobId: lawn.id, fromStatus: 'cancelled', toStatus: 'confirmed', transitionedBy: mockStaff.id }));
+    const restores = jest.spyOn(reminders, 'handleSeriesCancellation').mockImplementation(() => transitionJobStatus({ jobId: pest.id, fromStatus: 'cancelled', toStatus: 'confirmed', transitionedBy: mockStaff.id }));
     await cancelBoth();
     restores.mockRestore();
-    expect(charged()).toEqual([75]);
+    expect([await statuses(lawn, pest), charged()]).toEqual([['cancelled', 'confirmed'], []]);
   });
 
   test('a card still being saved never takes the place of a fee known to be due', async () => {
@@ -226,6 +229,15 @@ postgres('cancelling linked jobs together', () => {
     await trx('appointment_card_requests').where({ scheduled_service_id: lawn.id }).update({ no_show_fee_amount: 90 });
     expect((await sendBoth(lawn, stamp)).status).toBe(409);
     expect([await statuses(lawn, pest), charged()]).toEqual([['confirmed', 'confirmed'], []]);
+  });
+
+  test('put back by the office: the old request cannot cancel them again', async () => {
+    const { stamp } = await offer();
+    await sendBoth(lawn, stamp);
+    const { transitionJobStatus } = require('../services/job-status');
+    for (const job of [lawn, pest]) await transitionJobStatus({ jobId: job.id, fromStatus: 'cancelled', toStatus: 'confirmed', transitionedBy: mockStaff.id });
+    expect((await sendBoth(lawn, stamp)).status).toBe(409);
+    expect(await statuses(lawn, pest)).toEqual(['confirmed', 'confirmed']);
   });
 
   test('put back and cancelled again: the fee already paid is the one fee', async () => {
@@ -334,7 +346,9 @@ postgres('cancelling linked jobs together', () => {
 
   test('a technician with both jobs cancels both, and the office gets one bell that says so', async () => {
     mockStaff = { ...mockStaff, role: 'technician', id: lawn.technician_id };
-    expect((await cancelBoth({ waiveCardHoldFee: true, waiveFeeFor: [lawn.id] })).status).toBe(200);
+    const { stamp } = await offer();
+    // Sent twice, as after a lost answer.
+    for (let i = 0; i < 2; i += 1) expect((await sendBoth(lawn, stamp, { waiveCardHoldFee: true, waiveFeeFor: [lawn.id] })).status).toBe(200);
     expect(await statuses(lawn, pest)).toEqual(['cancelled', 'cancelled']);
     expect(mockBell.mock.calls.map(([, alert]) => alert.why)).toEqual([expect.stringMatching(/canceled 2 linked visits/)]);
   });

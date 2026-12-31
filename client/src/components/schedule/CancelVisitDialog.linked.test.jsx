@@ -15,7 +15,7 @@ import CancelVisitDialog from './CancelVisitDialog';
 const service = { id: 'v1', customerName: 'Dana Example', serviceType: 'Lawn Care', scheduledDate: '2027-01-13', windowStart: '09:00', windowEnd: '10:00' };
 const LAWN = { id: 'v1', service: 'Lawn Care', start: '09:00:00', price: 62 };
 const PEST = { id: 'v2', service: 'Quarterly Pest Control', start: '10:00:00', price: 110 };
-const offerOf = (...jobs) => ({ stamp: 's1', feeVisitIds: ['v1'], jobs });
+const offerOf = (...jobs) => ({ stamp: 's1', feeVisitIds: ['v1'], day: '2027-01-14', jobs });
 const answer = (body, ok = true, status = 200) => ({ ok, status, json: async () => body });
 let offer;
 let save;
@@ -39,6 +39,7 @@ it('names both jobs, and "Cancel both" sends what was shown', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Cancel both' }));
   await waitFor(() => expect(onDone).toHaveBeenCalledWith(service));
   expect(screen.getByText('9 AM · Lawn Care')).toBeTruthy();
+  expect(screen.getByText('Thu, Jan 14')).toBeTruthy(); // the list's own day, not the one the opener had
   expect(screen.getByText('10 AM · Quarterly Pest Control')).toBeTruthy();
   expect(sent()).toEqual([['/admin/dispatch/v1/cancel-together', { stamp: 's1', notifyCustomer: true, waiveCardHoldFee: false, waiveFeeFor: [], notes: 'Cancelled from test' }]]);
 });
@@ -125,6 +126,7 @@ it('the answer was lost: pressing again sends the same request', async () => {
   fireEvent.click(button('Cancel both'));
   await waitFor(() => expect(onDone).toHaveBeenCalled());
   expect(sent()[1]).toEqual(sent()[0]);
+  expect(confirmCardHoldFeeChoice).toHaveBeenCalledTimes(1);
 });
 
 it('a plan: "both" is for this visit only, never for later visits or the series', async () => {

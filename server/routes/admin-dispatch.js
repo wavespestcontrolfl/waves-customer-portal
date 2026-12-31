@@ -292,7 +292,8 @@ router.param('serviceId', async (req, res, next, serviceId) => {
       .where('scheduled_services.id', serviceId)
       .first('scheduled_services.id', 'scheduled_services.technician_id', 'scheduled_services.scheduled_date', 'scheduled_services.status');
     if (!row) return res.status(404).json({ error: 'Service not found' });
-    const statusRetry = req.method === 'PUT' && /^\/[^/]+\/status\/?$/.test(req.path);
+    // Sent again after its answer was lost, a cancel finds the visit already cancelled.
+    const statusRetry = /^(PUT \/[^/]+\/status|POST \/[^/]+\/cancel-together)\/?$/.test(`${req.method} ${req.path}`);
     const assigned = statusRetry
       ? String(row.technician_id || '') === String(req.technicianId || '') && dateOnly(row.scheduled_date) >= techAccessCutoff()
       : technicianVisitRowInScope(req, row);

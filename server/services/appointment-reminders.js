@@ -795,6 +795,12 @@ function bouncedNoticeTime(kind, meta, row) {
   return kind === 'cancelled' && row?.appointment_time ? new Date(row.appointment_time) : null;
 }
 
+// The visit's service, or every job of a combined cancellation that is still cancelled.
+async function bouncedServiceLabel(meta, row) {
+  const together = meta.cancel_visit_ids && await require('./linked-visits-cancel').linkedServices(meta.cancel_visit_ids, visitServiceNames);
+  return together ? `visit for ${together}` : smsServiceLabelStored(row.service_type);
+}
+
 async function deliverBouncedMoveNoticeEmail({ kind, audit, customerId, scheduledServiceId }) {
   const meta = audit.metadata || {};
   const row = scheduledServiceId
@@ -822,7 +828,7 @@ async function deliverBouncedMoveNoticeEmail({ kind, audit, customerId, schedule
   const windowUnknown = meta.window_unknown === true && !dayText;
   await deliverMoveNoticeEmail({
     kind, customerId, scheduledServiceId, apptTime,
-    serviceLabel: meta.cancel_services ? `visit for ${meta.cancel_services}` : smsServiceLabelStored(row.service_type),
+    serviceLabel: await bouncedServiceLabel(meta, row),
     arrivalWindow: windowUnknown ? require('../utils/sms-time-format').UNKNOWN_ARRIVAL_WINDOW : formatArrivalWindow(apptTime),
     windowUnknown,
     notificationEventKey: meta.notificationEventKey,
@@ -860,8 +866,8 @@ async function combinedCancelNotice(ids, record, options, noticeToken) {
     return { templateKey: key, messageType: key, stamp: {}, email: async () => false, words: { service_type: smsServiceLabelStored(options.serviceType || record.service_type), scope } };
   }
   const apptTime = new Date(record.appointment_time);
-  // `cancel_services`: a text that bounces later still names them all in its email (deliverBouncedMoveNoticeEmail).
-  const stamp = { ...await cancellationNoticeStamp(record.scheduled_service_id, noticeToken), cancel_services: services };
+  // `cancel_visit_ids`: a text that bounces later still names them in its email (bouncedServiceLabel).
+  const stamp = { ...await cancellationNoticeStamp(record.scheduled_service_id, noticeToken), cancel_visit_ids: ids };
   return {
     templateKey: 'appointment_linked_cancelled', messageType: 'appointment_cancelled', stamp,
     words: { services, day: formatDay(apptTime), date: formatDate(apptTime) },

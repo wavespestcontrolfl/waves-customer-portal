@@ -41,10 +41,12 @@ function whatHappened({ toStatus, planVisits, linkedVisits }, day) {
   return { did: `canceled the ${day} visit`, check: 'canceled visit' };
 }
 
-function detailOf(req, visit, toStatus, day) {
+const feeLine = (req) => (waivesFee(req) ? 'Late-cancel fee: waived.' : 'Late-cancel fee: not waived. It is charged only if one applied.');
+
+function detailOf(req, visit, { toStatus, partlyWaived }, day) {
   const lines = [`${visit.service_type || 'Visit'}, ${day}.`];
   if (toStatus === 'cancelled') {
-    lines.push(waivesFee(req) ? 'Late-cancel fee: waived.' : 'Late-cancel fee: not waived. It is charged only if one applied.');
+    lines.push(partlyWaived ? 'Late-cancel fee: waived for one home, not for the other.' : feeLine(req));
     lines.push(req.body?.notifyCustomer === false ? 'The technician chose not to text the customer.' : 'The customer gets the usual cancellation text.');
   }
   if (req.body?.notes) lines.push(`Note: ${req.body.notes}`);
@@ -66,7 +68,7 @@ async function ringAdmins(req, visit, change) {
     who: 'person',
   }, {
     bell: true,
-    detail: detailOf(req, visit, change.toStatus, day),
+    detail: detailOf(req, visit, change, day),
     dedupeKey: `tech-cancel:${visit.id}:${change.toStatus}:${change.planVisits ? 'plan' : 'visit'}`,
     dedupeOpenOnly: true,
     metadata: { technicianId: req.technicianId, customerId: visit.customer_id },

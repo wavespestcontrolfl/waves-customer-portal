@@ -53,12 +53,12 @@ function useLinkedJobs(serviceId) {
   return { ...found, recheck: () => setTurn((n) => n + 1) };
 }
 
-function LinkedLines({ service, jobs }) {
+function LinkedLines({ service, jobs, day }) {
   return (
     <div className="space-y-2 text-ink-primary">
       <div className="break-words">
         <p className="text-16 font-medium">{service.customerName}</p>
-        <p className="text-14 text-ink-secondary">{formatETDateOnly(String(service.scheduledDate).slice(0, 10), { weekday: 'short', month: 'short', day: 'numeric' })}</p>
+        <p className="text-14 text-ink-secondary">{formatETDateOnly(day, { weekday: 'short', month: 'short', day: 'numeric' })}</p>
       </div>
       <ul>
         {jobs.map((job) => (
@@ -170,6 +170,7 @@ export default function CancelVisitDialog({ service, series, offerSkip = false, 
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
+  const answered = useRef({});
   const armed = useArmed(waitToArm);
   const disabled = sending || !armed;
   const linked = useLinkedJobs(service.id);
@@ -184,13 +185,14 @@ export default function CancelVisitDialog({ service, series, offerSkip = false, 
     setSending(true);
     setError('');
     try {
-      const waiveFeeFor = await askFees(all ? all.feeVisitIds : [service.id], scope, all?.jobs);
+      // A lost answer keeps the list and the fee choice: pressing "both" again repeats the same request.
+      const waiveFeeFor = (all && answered.current[all.stamp]) || await askFees(all ? all.feeVisitIds : [service.id], scope, all?.jobs);
       if (!waiveFeeFor) return;
+      if (all) answered.current = { [all.stamp]: waiveFeeFor };
       await sendCancel(service.id, { scope, notifyCustomer, waiveCardHoldFee: waiveFeeFor.length > 0, waiveFeeFor, notes: `Cancelled from ${origin}`, stamp: all?.stamp });
       onDone(service);
     } catch (err) {
       setError(`Failed to cancel appointment: ${err.message}`);
-      // A lost answer keeps the list: pressing again repeats the same request.
       if (err.code === 'jobs_changed') linked.recheck();
     } finally {
       sendingRef.current = false;
@@ -204,7 +206,7 @@ export default function CancelVisitDialog({ service, series, offerSkip = false, 
       <Dialog open className="admin-shell-v2 staff-visit-move" onClose={sending ? undefined : onClose} layer={1100} aria-label="Cancel appointment">
         <DialogHeader><DialogTitle>Cancel appointment</DialogTitle></DialogHeader>
         <DialogBody className="space-y-4">
-          {together ? <LinkedLines service={service} jobs={together.jobs} /> : <VisitLines service={service} />}
+          {together ? <LinkedLines service={service} jobs={together.jobs} day={together.day} /> : <VisitLines service={service} />}
           {series && <ChoiceButtons label="Which visits to cancel" choices={SCOPES} value={scope} onChange={setScope} disabled={disabled} className="grid-cols-1" />}
           <ChoiceButtons label="Text the customer about this cancellation" choices={TEXT_CHOICES} value={notifyCustomer} onChange={setNotifyCustomer} disabled={disabled} className="grid-cols-2" />
           <FeeNotices service={service} scope={scope} together={together} />

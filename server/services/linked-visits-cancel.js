@@ -19,16 +19,23 @@ const { dateOnlyString } = require('../utils/date-only');
 
 const OPEN = ['pending', 'confirmed', 'rescheduled'];
 const UNDER_WAY = ['en_route', 'on_property', 'complete'];
+const NOTHING_DUE = 'false/false/';
 const NO_FEE = '00000000-0000-0000-0000-000000000000';
 const same = (a, b) => String(a) === String(b);
 const LIST_CHANGED = { code: 'jobs_changed', message: 'These jobs changed. Check the list and try again.' };
 const refuse = (body) => Object.assign(new Error(body.message), body);
-// What the window showed: the jobs, and the late fee it asked about at each home.
-const stampOf = (jobs, fees) => [...fees.map((f) => `${f.id}/${f.terms}`).sort(), ...jobs.map((j) => [j.id, dateOnlyString(j.scheduled_date), j.window_start, j.technician_id, j.service_type].join('|'))].join(';');
+// What the window showed: the jobs, and the late fee it asked about at each home. `restorations` (how often a job was put back
+// after a cancel) makes it good for one cancellation only.
+const stampOf = (jobs, fees) => [...fees.map((f) => `${f.id}/${f.terms}`).sort(), ...jobs.map((j) => [j.id, dateOnlyString(j.scheduled_date), j.window_start, j.technician_id, j.service_type, j.restorations].join('|'))].join(';');
 
 // The saved home a job is at; one without it counts at the saved home with the same address that day.
-const homeOf = (day, job, address) => job.property_id
-  || day.jobs.find((other) => other.property_id && address && other.address === address)?.property_id || address;
+function homeOf(day, job) {
+  if (job.property_id) return job.property_id;
+  const { normalizeStreetKey } = require('./customer-dedupe');
+  const streetOf = (address) => JSON.stringify(normalizeStreetKey(address));
+  const street = streetOf(job.address);
+  return day.jobs.find((other) => other.property_id && streetOf(other.address) === street)?.property_id || street;
+}
 
 /** The open jobs that go with visit `id`, itself included and in id order, or [] when it goes alone or is not open. */
 async function openLinkedJobs(conn, id) {
@@ -44,7 +51,13 @@ async function openLinkedJobs(conn, id) {
   // The tracker can say on the way or arrived before the status does.
   const jobs = rows.filter((j) => !UNDER_WAY.includes(j.track_state));
   if (jobs.length < 2 || !jobs.some((j) => same(j.id, id))) return [];
-  return jobs.map((j) => { const { price, address } = onDay.get(String(j.id)); return { ...j, price, address, home: homeOf(day, j, address) }; });
+  const { countRestorations } = require('./cancel-generation-fence');
+  const found = [];
+  for (const job of jobs) {
+    const full = { ...job, ...onDay.get(String(job.id)), restorations: await countRestorations(conn, job.id) };
+    found.push({ ...full, home: homeOf(day, full) });
+  }
+  return found;
 }
 
 // A technician cancels their own jobs only: one job of somebody else's and there is no "both".
@@ -81,7 +94,7 @@ async function feesByHome(jobs, openedId, now) {
   return fees;
 }
 
-/** For the cancel window: { stamp, feeVisitIds, jobs: [{ id, service, start, price, place }] } in time order, or null when only this one can be cancelled. */
+/** For the cancel window: { stamp, feeVisitIds, day, jobs: [{ id, service, start, price, place }] } in time order, or null when only this one can be cancelled. */
 async function cancelOffer(req, id) {
   if (!linkedVisitsTogetherLive()) return null;
   const jobs = await openLinkedJobs(db, id);
@@ -89,7 +102,7 @@ async function cancelOffer(req, id) {
   const fees = await feesByHome(jobs, id, new Date());
   // `place`: where, when they are not all at one home.
   const shown = jobs.map((j) => ({ id: j.id, service: j.service_type, start: j.window_start, price: j.price, place: fees.length > 1 ? j.address : null }));
-  return { stamp: stampOf(jobs, fees), feeVisitIds: fees.map((f) => f.id), jobs: shown.sort((a, b) => String(a.start).localeCompare(String(b.start))) };
+  return { stamp: stampOf(jobs, fees), feeVisitIds: fees.map((f) => f.id), day: dateOnlyString(jobs[0].scheduled_date), jobs: shown.sort((a, b) => String(a.start).localeCompare(String(b.start))) };
 }
 
 // The jobs one text can stand for: those whose cancellation text goes to the same people.
@@ -125,7 +138,12 @@ async function cancelInOneTransaction({ req, id, stamp, waived, groups, day, not
         notifyCustomer: notifyCustomer === false ? 'caller_suppress' : 'caller', cancelNoticeToken: tokens.get(job.id),
       });
     }
-    return { tokens, owing: fees.map((fee) => fee.id).filter((one) => !waived.includes(one)) };
+    const asked = fees.filter((fee) => fee.terms !== NOTHING_DUE);
+    const kept = asked.filter((fee) => !waived.includes(fee.id));
+    return {
+      tokens, owing: fees.map((fee) => fee.id).filter((one) => !waived.includes(one)), partlyWaived: kept.length > 0 && kept.length < asked.length,
+      restorations: new Map(jobs.map((j) => [j.id, j.restorations])),
+    };
   });
 }
 
@@ -143,13 +161,17 @@ async function tellCustomer(groups, tokens, sendNotification) {
 }
 
 // What each cancelled job still owes on its own. A failure is logged and the next job still runs. `owing`: the jobs whose fee
-// may be charged; the others are waived by name, so a visit put back meanwhile is not charged for a fee that was never its own.
-async function finishEach(req, ids, owing, notes) {
+// may be charged; the others are waived by name. `restorations`: a visit put back since this cancel is left alone.
+async function finishEach(req, ids, { owing, restorations }, notes) {
+  const { runVisitCancellationFollowThrough } = require('./visit-cancellation-followthrough');
   for (const id of ids) {
     try {
-      await require('./visit-cancellation-followthrough').runVisitCancellationFollowThrough({
-        targetIds: [id], actorId: req.technicianId, waiveFee: !owing.some((one) => same(one, id)), reason: notes || null, source: 'admin-dispatch-linked',
-      });
+      const step = { targetIds: [id], actorId: req.technicianId, waiveFee: !owing.some((one) => same(one, id)), reason: notes || null, source: 'admin-dispatch-linked' };
+      const cancelFence = { visitId: id, restorations: restorations.get(id), hits: [] };
+      await runVisitCancellationFollowThrough({ ...step, cancelFence });
+      if (cancelFence.hits.some((hit) => /^visit_(is_|restored|missing)/.test(hit))) continue;
+      // The fence keeps a failed step quiet for a sweep to retry. There is none here, so it runs once more the usual way, with its alerts.
+      if (cancelFence.hits.length) await runVisitCancellationFollowThrough(step);
       await require('./recurring-series-cancel-reseed').runPostCancelSeriesReseed({ db, serviceId: id, source: 'admin-dispatch-status-cancel' });
       await require('./post-visit-followup').cancelPendingFollowupsForVisit(id, 'visit_cancelled');
     } catch (err) {
@@ -159,10 +181,10 @@ async function finishEach(req, ids, owing, notes) {
 }
 
 // The office's bell for a technician's cancel, and the customer's activity line: one each. `status` is what the visit was.
-async function recordFor(req, { id, status }, count) {
+async function recordFor(req, { id, status }, count, partlyWaived) {
   const svc = await db('scheduled_services as s').leftJoin('customers as c', 'c.id', 's.customer_id').leftJoin('technicians as t', 't.id', 's.technician_id')
     .where('s.id', id).first('s.*', 'c.first_name', 't.name as tech_name');
-  await require('./tech-cancel-visit').tellOfficeOfCancel(req, { ...svc, status }, { toStatus: 'cancelled', linkedVisits: count });
+  await require('./tech-cancel-visit').tellOfficeOfCancel(req, { ...svc, status }, { toStatus: 'cancelled', linkedVisits: count, partlyWaived });
   await db('activity_log').insert({
     admin_user_id: req.technicianId, customer_id: svc.customer_id, action: 'status_changed', description: `${count} linked appointments cancelled for ${svc.first_name}`,
   });
@@ -171,11 +193,16 @@ async function recordFor(req, { id, status }, count) {
 // The same request again after its answer was lost: the jobs it names, already cancelled together. What they still owe runs
 // again (each step is safe to repeat; an unsent text is the sweep's). Null when this is a new cancel.
 async function doneBefore(req, id, stamp) {
-  const ids = stamp.split(';').filter((part) => part.includes('|')).map((part) => part.split('|')[0]).filter((one) => /^[0-9a-f-]{36}$/i.test(one));
+  const asked = new Map(stamp.split(';').map((part) => part.split('|')).filter(([one]) => /^[0-9a-f-]{36}$/i.test(one)).map((part) => [part[0], Number(part.at(-1))]));
+  const ids = [...asked.keys()];
   const rows = await db('scheduled_services').whereIn('id', ids).where({ status: 'cancelled' }).whereNotNull('cancel_fee_visit_id')
     .select('id', 'customer_id', 'technician_id', 'cancel_fee_visit_id');
   const whole = rows.length > 1 && rows.length === ids.length && rows.some((r) => same(r.id, id)) && rows.every((r) => same(r.customer_id, rows[0].customer_id));
-  return whole && ownsAll(req, rows) ? { ids: rows.map((r) => r.id), owing: rows.filter((r) => same(r.cancel_fee_visit_id, r.id)).map((r) => r.id) } : null;
+  if (!whole || !ownsAll(req, rows)) return null;
+  // Put back since, and cancelled again: that was another cancel.
+  const { countRestorations } = require('./cancel-generation-fence');
+  for (const one of ids) if (await countRestorations(db, one) !== asked.get(one)) return null;
+  return { ids, restorations: asked, owing: rows.filter((r) => same(r.cancel_fee_visit_id, r.id)).map((r) => r.id) };
 }
 
 /**
@@ -186,19 +213,19 @@ async function cancelTogether(req, id, { stamp, notifyCustomer, notes, waiveFeeF
   if (!linkedVisitsTogetherLive() || typeof stamp !== 'string') throw refuse(LIST_CHANGED);
   const before = await doneBefore(req, id, stamp);
   if (before) {
-    await finishEach(req, before.ids, before.owing, notes);
+    await finishEach(req, before.ids, before, notes);
     return { ids: before.ids, notice: null };
   }
   const jobs = await openLinkedJobs(db, id);
   if (!jobs.length) throw refuse(LIST_CHANGED);
   const groups = await textGroups(jobs);
-  const { tokens, owing } = await cancelInOneTransaction({
+  const done = await cancelInOneTransaction({
     req, id, stamp, waived: Array.isArray(waiveFeeFor) ? waiveFeeFor : [], groups, day: jobs[0], notifyCustomer, notes,
   });
-  const notice = await tellCustomer(groups, tokens, notifyCustomer !== false);
+  const notice = await tellCustomer(groups, done.tokens, notifyCustomer !== false);
   const ids = jobs.map((j) => j.id);
-  await finishEach(req, ids, owing, notes);
-  await recordFor(req, jobs.find((j) => same(j.id, id)), ids.length);
+  await finishEach(req, ids, done, notes);
+  await recordFor(req, jobs.find((j) => same(j.id, id)), ids.length, done.partlyWaived);
   return { ids, notice };
 }
 
@@ -210,10 +237,10 @@ async function noFeeOn(id, waived) {
   return Boolean(row?.cancel_fee_visit_id) && !same(row.cancel_fee_visit_id, id);
 }
 
-/** What the one text calls these jobs, or null when they were not cancelled together. `namesOf`: a visit's services as the customer reads them. */
+/** What the one text calls these jobs, without any put back since, or null when they were not cancelled together. `namesOf`: a visit's services as the customer reads them. */
 async function linkedServices(ids, namesOf) {
-  const rows = await db('scheduled_services').whereIn('id', ids).orderBy(['window_start', 'id']).select('id', 'service_type', 'cancel_fee_visit_id');
-  if (!rows.length || rows.some((r) => !r.cancel_fee_visit_id)) return null;
+  const rows = await db('scheduled_services').whereIn('id', ids).whereNotNull('cancel_fee_visit_id').orderBy(['window_start', 'id']).select('id', 'service_type');
+  if (!rows.length) return null;
   const all = [];
   for (const row of rows) all.push(...await namesOf(row.id, row.service_type));
   const names = [...new Set(all)];
