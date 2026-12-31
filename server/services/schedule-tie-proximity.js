@@ -150,7 +150,7 @@ function orderStopsByTieProximity(stops, { origin = HQ } = {}) {
   return [...picked, ...untimed].map((e, i) => ({ ...e.stop, displayOrder: i }));
 }
 
-// Linked jobs at one home show together, at the earliest one's place (owner 2026-12-30): `linkedBeside` on each later one
+// The linked jobs of one visit show together, at the earliest one's place (owner 2026-12-30): `linkedBeside` on each later one
 // is that first job's id. Display only, like the order itself: each keeps its own window. Returns { first job id: later ones }.
 // Only while one arrival marks them all (linked-day-arrival.js needs the same switch).
 function stampLinkedBeside(payloads) {
@@ -160,7 +160,7 @@ function stampLinkedBeside(payloads) {
   const timed = payloads.filter((p) => p.linkedJobs && p.propertyId && !p.visitId && parseWindowStartMinutes(p.windowStart) != null);
   timed.sort((a, b) => parseWindowStartMinutes(a.windowStart) - parseWindowStartMinutes(b.windowStart));
   for (const p of timed) {
-    const home = `${p.customerId}|${p.propertyId}`;
+    const home = `${p.customerId}|${p.propertyId}|${p.linkedVisit || ''}`;
     const first = firstAtHome.get(home);
     if (!first) { firstAtHome.set(home, p.id); continue; }
     p.linkedBeside = first;
