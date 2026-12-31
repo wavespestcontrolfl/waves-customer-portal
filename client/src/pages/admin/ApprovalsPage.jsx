@@ -68,11 +68,10 @@ function ReviewDialog({ open, left, next, onClose, onDecided, onAnswered, onNext
         <div className="pr-10">
           {left > 1 && <p className="m-0 mb-1 text-14 text-ink-secondary">{left} left</p>}
           {item.due && <p className="m-0 mb-1 text-14 font-medium text-alert-fg">{item.fact}</p>}
-          {item.note && <p className="m-0 mb-2 text-14 text-ink-secondary">You asked: {item.note.words}</p>}
           {item.answers && <AnswerCard item={item} onAnswered={said} />}
           {editing && <CardEdit item={item} cardId={card.id} onSaved={(made) => onReplaced({ ...made, note: null })} onBack={() => setEditing(false)} />}
           {card && !editing && <PendingActionsCard waiting why={item.why} cancelLabel={item.no} actions={[card]} onEdit={item.edit?.length ? () => setEditing(true) : undefined} onReplaced={onReplaced} onResolved={() => { setSettled(true); onDecided(item); }} />}
-          {card && !editing && !settled && <SomethingDifferent cardId={card.id} onSent={said} />}
+          {card && !editing && !settled && <SomethingDifferent cardId={card.id} note={item.note} onSent={said} />}
           {problem && <RefusedRequest item={item} problem={problem} onDropped={onClose} />}
         </div>
         {settled && next && <Button onClick={() => onNext(next)}>Next</Button>}
