@@ -4,7 +4,7 @@
     "module": "shared admin",
     "ui": {
       "file": "client/src/lib/checkPayment.js",
-      "line": 5,
+      "line": 6,
       "handler": "checkPhotoOffered"
     },
     "operation": {
@@ -30,7 +30,7 @@
     "module": "shared admin",
     "ui": {
       "file": "client/src/lib/checkPayment.js",
-      "line": 16,
+      "line": 18,
       "handler": "readCheck"
     },
     "operation": {
@@ -56,7 +56,7 @@
     "module": "shared admin",
     "ui": {
       "file": "client/src/lib/checkPayment.js",
-      "line": 27,
+      "line": 29,
       "handler": "undoCheck"
     },
     "operation": {
@@ -82,7 +82,7 @@
     "module": "shared admin",
     "ui": {
       "file": "client/src/lib/checkPayment.js",
-      "line": 9,
+      "line": 10,
       "handler": "recordCheck"
     },
     "operation": {
@@ -101,6 +101,32 @@
     "exception": {
       "review": "Check payment screen with a photo of the check (GATE_CHECK_PHOTO, owner 2026-12-30).",
       "reason": "The Check payment screen at the visit: whether a photo is offered, the photo read (paid AI, nothing recorded), the check recorded through the existing record-payment route with the amount the screen showed, and Undo of that payment through the existing undo-payment route. A person holding the check starts each one. Not an Intelligence Bar action; parity is unsupported and not claimed."
+    }
+  },
+  {
+    "id": "fb0b2e54718eac7cbfb8fa2b",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/lib/checkPayment.js",
+      "line": 32,
+      "handler": "stillPaid"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/invoices/:param",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "M74Y80mac75ON2LnH8_n_08l1ZEAxn9SXX94BF3gug8",
+    "tools": [],
+    "evidence": [
+      "client/src/components/schedule/MobileCheckPhoto.test.jsx",
+      "client/src/components/schedule/MobileTenderSheets.test.jsx",
+      "server/tests/check-photo.db.test.js"
+    ],
+    "exception": {
+      "review": "Check payment screen with a photo of the check (GATE_CHECK_PHOTO, owner 2026-12-30).",
+      "reason": "Reads the invoice again when the answer to an Undo on the Check payment screen never came, so the visit is not finished as paid by mistake. Part of that screen, not an Intelligence Bar action; parity is unsupported and not claimed."
     }
   }
 ]

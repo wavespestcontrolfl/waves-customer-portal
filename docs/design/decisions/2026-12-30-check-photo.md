@@ -4,6 +4,7 @@
 
 - **Undo** shows for one minute. The receipt waits that long. A technician can undo only a payment they just recorded; after that the office does it.
 - **Another amount** records nothing: "The check says $59.00. The invoice is $95.00." The number is filled in, and Record payment records the whole invoice. A check that really is smaller goes to the office.
+- **A payment that can't be undone** has no photo button: a yearly prepay, a payment plan, a held report, a paused customer, or a visit that is completed or would be closed by the payment. The number is typed, as before.
 - **Not clear** records nothing. The person retakes the photo or types the number.
 - **The photo is never kept.** Only the check number is saved, on the payment.
 - **Limit:** $1 a month, separate from Video and Photos. When it is used up, the number is typed. Google reads the check, with OpenAI as the backup.

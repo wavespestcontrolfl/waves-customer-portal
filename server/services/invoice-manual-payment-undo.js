@@ -253,6 +253,25 @@ async function manualPaymentUndoRefusal(conn, invoice) {
   return { refusal: null, marker, payment, isPart };
 }
 
+// What a payment on this still open invoice would set off that Undo refuses to take back: each row here is a refusal above, seen beforehand.
+const PERMANENT_ONCE_PAID_SQL = `
+  SELECT 1 FROM annual_prepay_terms WHERE prepay_invoice_id = :invoiceId
+  UNION ALL SELECT 1 FROM payment_plans WHERE invoice_id = :invoiceId AND status = 'active'
+  UNION ALL SELECT 1 FROM invoice_followup_sequences WHERE invoice_id = :invoiceId AND (paused_reason IS NOT NULL OR paused_by_admin_id IS NOT NULL)
+  UNION ALL SELECT 1 FROM projects WHERE invoice_id = :invoiceId AND report_hold_status IS NOT NULL
+  UNION ALL SELECT 1 FROM check_deposit_invoices l JOIN check_deposits cd ON cd.id = l.check_deposit_id WHERE l.invoice_id = :invoiceId AND cd.source <> 'invoice_payment'
+  UNION ALL SELECT 1 FROM customers WHERE id = :customerId AND service_paused_at IS NOT NULL
+  LIMIT 1`;
+
+// True when a payment on this invoice could not be undone: also when its visit is already completed (the payment may start the review ask)
+// or would be closed by the payment. A photo of a check never records such a payment by itself (admin-invoices.js).
+async function paymentWouldBePermanent(conn, invoice) {
+  if (invoice.service_record_id || invoice.visit_completion_packet_id) return true;
+  const { rows } = await conn.raw(PERMANENT_ONCE_PAID_SQL, { invoiceId: invoice.id, customerId: invoice.customer_id });
+  if (rows.length) return true;
+  return Boolean(await require('./invoice-issued-closeout').issuedCloseoutTarget({ ...invoice, status: 'paid', paid_at: new Date() }, { conn }));
+}
+
 // The Invoices page asks this before it offers the action: the same rules the writer re-runs under the lock.
 async function describeManualPaymentUndo(invoiceId) {
   const invoice = await db('invoices').where({ id: invoiceId }).first();
@@ -433,4 +452,4 @@ async function undoManualPayment(invoiceId, { reason, paymentId, undoneBy = 'adm
   };
 }
 
-module.exports = { UNDO_WINDOW_MS, undoManualPayment, describeManualPaymentUndo, manualPaymentUndoRefusal, reopenPaymentFailedBells };
+module.exports = { UNDO_WINDOW_MS, undoManualPayment, describeManualPaymentUndo, paymentWouldBePermanent, manualPaymentUndoRefusal, reopenPaymentFailedBells };

@@ -1,5 +1,6 @@
 // A check payment's requests: record it, read a photo of the check, and undo one a photo recorded (GATE_CHECK_PHOTO).
 import { adminFetch } from '../utils/admin-fetch';
+import { getAdminAuthToken, isStillSignedInWith } from './adminAuth';
 import { prepareCompletionPhoto } from './completion-photo';
 
 export const checkPhotoOffered = (invoiceId) => adminFetch(`/admin/invoices/${invoiceId}/check-photo`).then((answer) => answer.enabled === true, () => false);
@@ -12,8 +13,11 @@ export const recordCheck = (invoiceId, { number, amount, holdReceipt = false }) 
 
 /** What a photo of the check says, and why the payment can't record itself (`problem`, null when it can). */
 export async function readCheck(invoiceId, file, amount) {
+  const signedIn = getAdminAuthToken();
   const photo = await prepareCompletionPhoto(file).catch(() => { throw new Error('That photo could not be used. Take it again.'); });
   const { number, amountCents } = await adminFetch(`/admin/invoices/${invoiceId}/check-photo`, { method: 'POST', body: JSON.stringify({ photo: photo.data }) });
+  // Someone else signed in while the photo was read: this payment is not theirs to record by itself.
+  if (!isStillSignedInWith(signedIn)) throw new Error('The sign-in changed while the check was read. Nothing was recorded.');
   const owed = Math.round(Number(amount || 0) * 100);
   const dollars = (cents) => `$${(cents / 100).toFixed(2)}`;
   if (!number) return { number: '', problem: 'Couldn’t read the check number.' };
@@ -23,3 +27,7 @@ export async function readCheck(invoiceId, file, amount) {
 }
 
 export const undoCheck = (invoiceId, paymentId) => adminFetch(`/admin/invoices/${invoiceId}/undo-payment`, { method: 'POST', body: JSON.stringify({ paymentId, reason: 'Undone on the Check payment screen' }) });
+
+/** Whether the invoice is still paid, asked when an Undo's answer never came. */
+export const stillPaid = (invoiceId) => adminFetch(`/admin/invoices/${invoiceId}`).then((invoice) => invoice.status === 'paid',
+  () => { throw new Error('Could not check whether the payment was undone. Try again when you are back online.'); });

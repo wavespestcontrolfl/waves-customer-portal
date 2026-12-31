@@ -97,6 +97,36 @@ describe('a photo of the check', () => {
     expect(screen.getByText('Payment recorded')).toBeInTheDocument();
   });
 
+  it('an Undo whose answer never came is checked before the visit reads as paid', async () => {
+    answers['POST undo-payment'] = { error: 'Bad gateway', status: 502 };
+    await snap();
+    const paid = (status) => { fetch.mockImplementation(async (url, { method = 'GET' } = {}) => (method === 'POST'
+      ? new Response('{}', { status: 502 }) : new Response(JSON.stringify({ id: 'inv-1', status }), { status: 200, headers: { 'Content-Type': 'application/json' } }))); };
+    const undo = await screen.findByText('Undo');
+    paid('paid');
+    fireEvent.click(undo);
+    await screen.findByRole('alert');
+    expect(onRecorded).not.toHaveBeenCalled();
+    paid('viewed');
+    fireEvent.click(screen.getByText('Done'));
+    expect(await screen.findByText('Take photo of check')).toBeInTheDocument();
+    expect(onRecorded).not.toHaveBeenCalled();
+  });
+
+  it.each(['the sheet closed', 'someone else signed in'])('records nothing when %s while the photo was read', async (change) => {
+    let answer;
+    const usual = fetch.getMockImplementation();
+    fetch.mockImplementation((url, options) => (options?.method === 'POST' && url.endsWith('check-photo')
+      ? new Promise((done) => { answer = () => done(new Response(JSON.stringify(answers['POST check-photo']), { status: 200, headers: { 'Content-Type': 'application/json' } })); })
+      : usual(url, options)));
+    await snap();
+    await waitFor(() => expect(answer).toBeTypeOf('function'));
+    if (change === 'the sheet closed') cleanup();
+    else vi.stubGlobal('localStorage', { getItem: () => 'another-token', setItem: () => {}, removeItem: () => {} });
+    await act(async () => { answer(); await new Promise((next) => { setTimeout(next, 20); }); });
+    expect(bodyOf('POST record-payment')).toBeUndefined();
+  });
+
   it('switched off, the sheet has no photo button', async () => {
     answers['GET check-photo'] = { error: 'Not found', status: 404 };
     render(<MobileCheckTenderSheet desktopVisible invoiceId="inv-1" amount={95} onRecorded={onRecorded} onClose={onClose} />);

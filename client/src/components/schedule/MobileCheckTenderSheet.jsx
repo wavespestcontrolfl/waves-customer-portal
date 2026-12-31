@@ -10,7 +10,7 @@ import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import useModalFocus from '../../hooks/useModalFocus';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
-import { checkPhotoOffered, readCheck, recordCheck, undoCheck } from '../../lib/checkPayment';
+import { checkPhotoOffered, readCheck, recordCheck, stillPaid, undoCheck } from '../../lib/checkPayment';
 import { tenderProblem } from './tenderProblem';
 
 // The server keeps the receipt back this long.
@@ -104,8 +104,21 @@ export default function MobileCheckTenderSheet({
   // { payload, number, undoId, sentAt, noReceipt }: the sheet stays to say so when a photo recorded the payment, or when the server
   // sent no receipt ({ receipt: { manual: true } }: a part-paid invoice, whose receipt would name the whole bill).
   const [recorded, setRecorded] = useState(null);
+  // An Undo whose answer never came: the invoice is read again before the sheet says paid.
+  const [unsure, setUnsure] = useState(false);
+  const open = useRef(true);
+  useEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
   const finish = (payload) => { onRecorded?.(payload); onClose?.(); };
-  const back = recorded ? () => finish(recorded.payload) : onClose;
+  const startOver = () => {
+    setRecorded(null);
+    setUnsure(false);
+    setCheckNumber('');
+    setPhotographed(false);
+  };
+  const done = () => (unsure
+    ? run('check', async () => { if (await stillPaid(invoiceId)) finish(recorded.payload); else startOver(); })
+    : finish(recorded.payload));
+  const back = recorded ? done : onClose;
   const dialogRef = useModalFocus(true, () => { if (!busy) back?.(); });
   const amountText = `$${Number(amount || 0).toFixed(2)}`;
 
@@ -120,15 +133,20 @@ export default function MobileCheckTenderSheet({
   const readPhoto = (file) => run('photo', async () => {
     setPhotographed(true);
     const { number, problem } = await readCheck(invoiceId, file, amount);
+    if (!open.current) return; // the sheet is gone, and its Undo with it
     setCheckNumber(number);
     if (problem) setError(problem);
     else await record(number, true);
   });
   const undo = () => run('undo', async () => {
-    await undoCheck(invoiceId, recorded.undoId);
-    setRecorded(null);
-    setCheckNumber('');
-    setPhotographed(false);
+    try {
+      await undoCheck(invoiceId, recorded.undoId);
+    } catch (e) {
+      if (e.status >= 400 && e.status < 500) throw e;
+      setUnsure(true);
+      if (await stillPaid(invoiceId)) throw e;
+    }
+    startOver();
   });
   const problem = error && <div role="alert" className="text-center text-16 text-alert-fg">{error}</div>;
 

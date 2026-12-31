@@ -31,6 +31,7 @@ postgres('a photo of a check', () => {
   let server;
   let techs;
   let price;
+  let closes;
   const priceRow = () => db('llm_model_prices').where({ model_key: normalizeModelId(primary.model) });
   let customerId;
   let invoiceId;
@@ -76,6 +77,7 @@ postgres('a photo of a check', () => {
   });
 
   afterEach(async () => {
+    closes?.mockRestore();
     process.env = { ...saved };
     mockAsk.mockReset();
     await db('check_photo_reads').where({ invoice_id: invoiceId }).del();
@@ -87,7 +89,12 @@ postgres('a photo of a check', () => {
     await db('audit_log').whereIn('resource_id', [invoiceId, customerId]).del();
     await db('activity_log').where({ customer_id: customerId }).del();
     await db('payments').where({ customer_id: customerId }).del();
+    await db('annual_prepay_terms').where({ customer_id: customerId }).del();
+    await db('projects').where({ customer_id: customerId }).del();
+    await db('review_requests').where({ customer_id: customerId }).del();
+    await db('review_sequences').where({ customer_id: customerId }).del();
     await db('invoices').where({ id: invoiceId }).del();
+    await db('service_records').where({ customer_id: customerId }).del();
     await db('scheduled_services').where({ customer_id: customerId }).del();
     await db('customers').where({ id: customerId }).del();
   });
@@ -170,6 +177,30 @@ postgres('a photo of a check', () => {
     expect((await read()).status).toBe(404);
     expect((await undo(randomUUID())).status).toBe(404);
     expect(mockAsk).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an annual prepay', () => db('annual_prepay_terms').insert({ customer_id: customerId, prepay_invoice_id: invoiceId, term_start: etDateString(), term_end: etDateString(), status: 'payment_pending' })],
+    ['a customer whose billing is paused', () => db('customers').where({ id: customerId }).update({ service_paused_at: new Date() })],
+    ['a report held for payment', () => db('projects').insert({ customer_id: customerId, invoice_id: invoiceId, project_type: 'wdo_inspection', created_by_tech_id: techs[0], report_hold_status: 'held' })],
+    ['a visit the payment would close', () => { closes = jest.spyOn(require('../services/invoice-issued-closeout'), 'issuedCloseoutTarget').mockResolvedValue({ visitId: 'synthetic' }); }],
+    ['a visit already completed', async () => {
+      const [{ id }] = await db('service_records').insert({ customer_id: customerId, technician_id: techs[0], service_date: etDateString(), service_type: 'Synthetic' }).returning('id');
+      await db('invoices').where({ id: invoiceId }).update({ service_record_id: id });
+    }],
+  ])('%s: no photo, and a photo records nothing, because it could not be undone; a typed number still does', async (_name, setUp) => {
+    await setUp();
+    expect((await call('GET', 'check-photo')).body).toEqual({ enabled: false });
+    expect(await record({ holdReceipt: true })).toMatchObject({ status: 409, body: { error: expect.stringContaining('could not be undone') } });
+    expect(await status()).toBe('viewed');
+    expect((await record()).status).toBe(200);
+  });
+
+  it('a technician’s undo never answers with the office’s correction text', async () => {
+    const { body: { paymentId } } = await record({ holdReceipt: true });
+    const { body } = await undo(paymentId);
+    expect(body.ok).toBe(true);
+    expect(body).not.toHaveProperty('correction');
   });
 
   it('looking a payment up to undo stays with the office', async () => {

@@ -11,7 +11,7 @@ const { sendInvoiceReceipt } = require('../services/invoice-receipt-resend');
 const db = require('../models/db');
 const { VALID_PAYMENT_METHODS, recordManualPayment, retireOpenPaymentIntentBeforeSettlement } = require('../services/invoice-manual-payment');
 const { readCheckPhoto } = require('../services/check-photo');
-const { UNDO_WINDOW_MS, undoManualPayment, describeManualPaymentUndo } = require('../services/invoice-manual-payment-undo');
+const { UNDO_WINDOW_MS, undoManualPayment, describeManualPaymentUndo, paymentWouldBePermanent } = require('../services/invoice-manual-payment-undo');
 const { undoManualPaymentLive, partialPaymentsLive, techCardOnFileLive, checkoutTenderReceiptLive, checkPhotoLive } = require('../config/feature-gates');
 const logger = require('../services/logger');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
@@ -3169,6 +3169,21 @@ function seenCentsOf(body) {
 }
 // The payment came from a photo of the check: its receipt waits while the screen offers Undo.
 const fromPhoto = (req) => req.body?.holdReceipt === true;
+// A photo records a payment by itself only while Undo can take it back. The writer asks before it touches the customer's pay page and again
+// under the invoice lock.
+const photoFenceOf = (req) => (fromPhoto(req) ? {
+  settlementFence: async (conn, locked) => {
+    const invoice = locked || await conn('invoices').where({ id: req.params.id }).first();
+    if (!(await paymentWouldBePermanent(conn, invoice))) return true;
+    throw Object.assign(new Error('This payment could not be undone, so the photo did not record it. Check the number, then tap Record payment.'), { statusCode: 409, isOperational: true });
+  },
+} : {});
+// What the screen's Undo takes back: the payment just recorded, while the undo rules allow it. Not known = no Undo.
+async function photoUndoOf(req, settledPaymentId) {
+  if (!fromPhoto(req)) return {};
+  const undo = await describeManualPaymentUndo(req.params.id).catch(() => null);
+  return undo?.eligible && undo.payment.id === settledPaymentId ? { paymentId: settledPaymentId } : {};
+}
 function checkoutTenderOf(req) {
   const { checkoutTender, method } = req.body || {};
   const totalSeenCents = seenCentsOf(req.body);
@@ -3236,16 +3251,15 @@ const recordPaymentHandler = async (req, res, next) => {
     // effects and the receipt all live in services/invoice-manual-payment.js
     // — the one manual-settlement path (shared with the Zelle notice
     // reconciler). Refusals arrive as statusCode-shaped errors.
-    const { invoice, receipt, closeout, partial, settledPaymentId: paymentId } = await bellForCommitted(req, (tech) => recordManualPayment(id, {
+    const { invoice, receipt, closeout, partial, settledPaymentId } = await bellForCommitted(req, (tech) => recordManualPayment(id, {
       method, reference, note, recordedBy, sendReceipt: Boolean(checkout) || sendReceipt, via, recordedByTechnicianId: req.technicianId || null,
       // requireSelfPay: the checkout refuses in-person collection for a payer-billed visit when it opens, but a Bill-To change
       // while the sheet is open can keep the same balance. The existing self-pay fence (pre-lock and on the locked row) refuses it.
-      ...(checkout ? { checkoutTender: true, requireSelfPay: true, receiptHoldMs: checkout.receiptHoldMs } : {}),
+      ...(checkout ? { checkoutTender: true, requireSelfPay: true, receiptHoldMs: checkout.receiptHoldMs, ...photoFenceOf(req) } : {}),
       ...(amountCents != null ? { amountCents, owedCentsSeen } : {}),
       ...cardPinsOf(req, tech),
     }), ({ settledAmount, settledPaymentId }) => ({ what: `${money(settledAmount)} ${method} payment`, did: 'recorded it', paymentId: settledPaymentId }));
-    // paymentId: what the screen's Undo takes back, this payment and no other.
-    res.json({ ok: true, invoice: invoiceForCaller(req, invoice), receipt, paymentId, ...(partial ? { partial } : {}), ...cardResultOf(req, closeout) });
+    res.json({ ok: true, invoice: invoiceForCaller(req, invoice), receipt, ...(await photoUndoOf(req, settledPaymentId)), ...(partial ? { partial } : {}), ...cardResultOf(req, closeout) });
   } catch (err) {
     // 400 / 404 refusals and the 409-shaped conflicts (combined-session
     // reservation, PI in flight, lost race — the latter carries the
@@ -3264,9 +3278,18 @@ const recordPaymentHandler = async (req, res, next) => {
 };
 router.post('/:id/record-payment', billingAccess(customerOfInvoice), recordPaymentHandler);
 
-// GET /:id/check-photo — does the Check screen offer a photo? POST { photo } (a JPEG data URL) → { number, amountCents }, each null when it was
+// GET /:id/check-photo — does the Check screen offer a photo? Not when the payment could not be undone. POST { photo } (a JPEG data URL) → { number, amountCents }, each null when it was
 // not read clearly. Nothing is recorded or kept here (services/check-photo.js). 404 while GATE_CHECK_PHOTO is off.
-router.get('/:id/check-photo', billingAccess(customerOfInvoice), (req, res) => res.status(checkPhotoLive() ? 200 : 404).json({ enabled: checkPhotoLive() }));
+router.get('/:id/check-photo', billingAccess(customerOfInvoice), async (req, res, next) => {
+  if (!checkPhotoLive()) return res.status(404).json({ error: 'Not found' });
+  try {
+    const invoice = await db('invoices').where({ id: req.params.id }).first();
+    if (!invoice) return res.status(404).json({ error: 'Not found' });
+    return res.json({ enabled: !(await paymentWouldBePermanent(db, invoice)) });
+  } catch (err) {
+    return next(err);
+  }
+});
 router.post('/:id/check-photo', billingAccess(customerOfInvoice), async (req, res, next) => {
   if (!checkPhotoLive()) return res.status(404).json({ error: 'Not found' });
   try {
@@ -3305,7 +3328,8 @@ router.post('/:id/undo-payment', billingAccess(customerOfInvoice), async (req, r
       invoice: result.invoice, what: `undone $${result.payment.amount.toFixed(2)} payment`, did: `undid a ${result.payment.method} payment`,
       paymentId: `undo:${result.payment.id}`, office: true,
     });
-    res.json({ ok: true, ...result, invoice: invoiceForCaller(req, result.invoice) });
+    // The correction text (the customer's number and message) is the office's.
+    res.json({ ok: true, ...result, invoice: invoiceForCaller(req, result.invoice), ...(isTechnicianRequest(req) ? { correction: undefined } : {}) });
   } catch (err) {
     if ([400, 404, 409].includes(err.statusCode)) {
       return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
