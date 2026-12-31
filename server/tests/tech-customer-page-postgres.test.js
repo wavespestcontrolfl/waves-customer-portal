@@ -869,15 +869,19 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       const moving = await ask(id, { category: 'moving', subject: 'Moving', description: 'New address as typed: 77 Secret Ln.' });
       const call1 = await ask(id, { source: 'voice_agent', subject: 'From a call', description: 'What they said on the call' });
       const cancel = await ask(id, { metadata: { writer: undefined }, subject: 'Case 12', description: 'Office instructions' });
-      const quit = await ask(id, { category: 'other', subject: 'My plan', description: 'Please cancel my service' });
-      expect([(await done(call1.id)).status, (await done(cancel.id)).status, (await done(quit.id)).status]).toEqual([404, 404, 404]);
+      expect([(await done(call1.id)).status, (await done(cancel.id)).status]).toEqual([404, 404]);
+      for (const description of ['Please cancel all services', 'I want to stop my quarterly service', 'My payment failed', 'How do I pay my bill?', 'I am moving, my new address is 12 Example Street', 'We sold the house']) {
+        const other = await ask(id, { category: 'other', subject: 'Question', description });
+        expect([description, (await done(other.id)).status]).toEqual([description, 404]);
+        await trx('service_requests').where({ id: other.id }).del();
+      }
       const old = await ask(id, { status: 'resolved', subject: 'Finished before' });
       expect([(await call(`/../r/${moving.id}/photos`)).status, (await call(`/../r/${old.id}/photos`)).status]).toEqual([404, 404]);
       expect((await call(`/../r?customerId=${id}`)).body.requests.map((r) => r.id)).toEqual([shown.id]); // open ones, asked for or not
       await trx('service_requests').where({ id: shown.id }).update({ created_at: minutesAgo(60) });
       expect((await call(`/../r?customerId=${id}&limit=1`)).body.requests.map((r) => r.id)).toEqual([shown.id]); // older than the office's own
       await trx('service_requests').where({ id: shown.id }).update({ metadata: JSON.stringify({ writer: 'portal_form', property: { label: 'Lake house 4821' } }) });
-      expect((await trx('service_requests').where({ customer_id: id })).length).toBe(8);
+      expect((await trx('service_requests').where({ customer_id: id })).length).toBe(7);
       const { requests, total } = (await read(id)).body;
       expect([total, requests.map((r) => r.id)]).toEqual([1, [shown.id]]);
       expect(Object.keys(requests[0]).sort()).toEqual(['category', 'createdAt', 'customerId', 'description', 'id', 'locationOnProperty', 'property', 'status', 'subject', 'updatedAt', 'urgency'].filter((k) => k in requests[0]).sort());
@@ -919,7 +923,12 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       const now = (await read(id)).body.requests[0].updatedAt;
       expect((await done(request.id, { ...quietly, seenAt: now })).body).toEqual({ request: { id: request.id, status: 'resolved' }, statusChanged: true });
       expect([await status(request.id), sendRequestUpdated.mock.calls.length]).toEqual(['resolved', 0]);
-      mockStaff = { ...mockStaff, role: 'admin' };
+      // One who may use office messages closes any request, still only as their screen had it.
+      const theirs = mockStaff;
+      mockStaff = { ...theirs, can_use_office_messages: true };
+      const inbox = await ask(id);
+      expect([(await done(inbox.id, { ...quietly, seenAt: minutesAgo(9) })).status, (await done(inbox.id)).status]).toEqual([409, 200]);
+      mockStaff = { ...theirs, role: 'admin' };
       expect((await done((await ask(id)).id, { status: 'resolved' })).status).toBe(200);
       expect(sendRequestUpdated).toHaveBeenCalledTimes(1);
     });
@@ -931,15 +940,19 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       const main = await home('12 Sample Way', true);
       const other = await home('16 Elsewhere Rd', false);
       const request = await ask(id, { metadata: { property: { id: other.id, address: '16 Elsewhere Rd, Bradenton, FL 34205' } } });
-      const move = await ask(id, { category: 'schedule_change', source: 'customer_portal_reschedule', metadata: { propertyId: other.id } });
+      const [visit, lawnVisit] = [await trx('scheduled_services').where({ customer_id: id }).first(), randomUUID()];
+      const reschedule = (property, scheduledServiceId) => ask(id, { category: 'schedule_change', source: 'customer_portal_reschedule', metadata: { propertyId: property.id, scheduledServiceId } });
+      const move = await reschedule(other, lawnVisit);
       const noHome = await ask(id); // says no home, and there are two
-      const mainMove = await ask(id, { category: 'schedule_change', source: 'customer_portal_reschedule', metadata: { propertyId: main.id } });
+      const mainMove = await reschedule(main, visit.id);
+      const notTheirVisit = await reschedule(main, randomUUID()); // it holds no address, and the home's may have changed
+      expect((await done(notTheirVisit.id)).status).toBe(404);
       expect((await read(id)).body.requests.map((r) => r.id)).toEqual([mainMove.id]);
       expect([(await done(move.id)).status, (await done(noHome.id)).status]).toEqual([404, 404]);
       expect((await done(request.id)).status).toBe(404);
       // Theirs with a visit there, until that visit is given away under the tap.
       const colleague = await technician();
-      await trx('scheduled_services').insert({ id: randomUUID(), customer_id: id, technician_id: mockStaff.id, scheduled_date: etDateString(new Date()), service_type: 'Lawn Care', status: 'confirmed',
+      await trx('scheduled_services').insert({ id: lawnVisit, customer_id: id, technician_id: mockStaff.id, scheduled_date: etDateString(new Date()), service_type: 'Lawn Care', status: 'confirmed',
         service_address_line1: '16 Elsewhere Rd', service_address_city: 'Bradenton', service_address_state: 'FL', service_address_zip: '34205' });
       expect((await read(id)).body.requests.map((r) => r.id)).toEqual(expect.arrayContaining([request.id, move.id, mainMove.id]));
       expect((await done(noHome.id)).status).toBe(404);

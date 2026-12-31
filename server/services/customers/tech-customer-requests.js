@@ -15,6 +15,9 @@ const { OPEN_REQUEST_TERMINAL_STATUSES } = require('../estimate-add-service-requ
 const { officeOnlyReason } = require('../reservice-office-only');
 const { homesVisited, isAboutTheirs, lockVisitedHome } = require('./tech-customer-home');
 
+// Said in the customer's own words under any heading. A service request that only mentions one of these stays with the office too.
+const OFFICE_WORDS = /\bcancel|\b(?:stop|end|quit|pause)\w*\s+(?:\w+\s+){0,3}(?:services?|plan|treatments?|visits?|account|membership)\b|\b(?:moving|moved|relocat\w*|sold|selling)\b|\bnew\s+(?:address|owners?|home|house)\b|\b(?:pay|paid|paying|payments?|auto\s*-?pay|bill|bills|billed|billing|invoices?|charge[ds]?|refund\w*|credit|balance|owe[ds]?|receipts?)\b/i;
+
 // Photos are read one request at a time, never with the list.
 const LISTED = ['id', 'customer_id', 'category', 'urgency', 'status', 'created_at', 'subject', 'description', 'location_on_property', 'metadata', 'updated_at'];
 const open = (customerId) => db('service_requests').where({ customer_id: customerId }).whereNotIn('status', OPEN_REQUEST_TERMINAL_STATUSES)
@@ -39,8 +42,8 @@ async function theirs(req, customerId, rows) {
     homesVisited(req, customerId),
     Promise.all(rows.map(({ id }) => isOfficeOnly('request', id))),
   ]);
-  const billingOrCancelling = (row) => officeOnlyReason([row.subject, row.description].filter(Boolean).join('\n'));
-  return rows.filter((row, i) => !officeOnly[i] && !billingOrCancelling(row) && isAboutTheirs(homes, row.metadata));
+  const forOffice = (words) => OFFICE_WORDS.test(words) || officeOnlyReason(words);
+  return rows.filter((row, i) => !officeOnly[i] && !forOffice([row.subject, row.description].filter(Boolean).join('\n').normalize('NFKC')) && isAboutTheirs(homes, row.metadata));
 }
 
 // Open ones only. The page is cut after the office's own are taken out, so it is never empty while there is one to show.

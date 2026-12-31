@@ -90,10 +90,11 @@ async function officeRequest(req) {
   return db('service_requests').where({ id }).first();
 }
 
-// A technician's save, in the transaction that proves the customer, and the home it is about, are still on their route.
+// A technician's save, in the transaction that proves the customer, and the home it is about, are still on their route. One who may use
+// office messages closes any, still only as their screen had it.
 const onRoute = (req, request, seenAt, save) => db.transaction(async (trx) => {
   const refuse = (statusCode, message) => Object.assign(new Error(message), { statusCode, isOperational: true });
-  if (!await lockRequestHome(trx, req, request)) throw refuse(404, 'Service request not found');
+  if (ownRouteOnly(req) && !await lockRequestHome(trx, req, request)) throw refuse(404, 'Service request not found');
   // The customer can add to an open request (routes/schedule.js), so what is closed is what was read.
   const now = await trx('service_requests').where({ id: request.id }).forUpdate().first('updated_at');
   if (Number(now?.updated_at) !== Number(seenAt || request.updated_at)) throw refuse(409, 'This request just changed. Refresh and look again.');
@@ -244,7 +245,7 @@ router.patch('/:id', async (req, res, next) => {
       if (statusChanged) updateQuery.where({ status: existing.status });
       return (await updateQuery.update(patch).returning('*'))[0];
     };
-    const updated = ownRouteOnly(req) ? await onRoute(req, existing, value.seenAt, save) : await save(db);
+    const updated = ownRouteOnly(req) || value.seenAt ? await onRoute(req, existing, value.seenAt, save) : await save(db);
 
     if (statusChanged && !updated) {
       // Another writer transitioned this request first; surface the current

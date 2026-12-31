@@ -57,7 +57,7 @@ async function visitPlaces(req, customerId, conn, { lock = false } = {}) {
   const onRoute = scope.technicianCurrentVisitFilter(req, conn('scheduled_services').where({ customer_id: customerId })).select(VISIT_COLUMNS);
   if (lock) onRoute.forUpdate().noWait();
   const visits = await onRoute.catch(scope.visitBusy);
-  return Promise.all(visits.map((visit) => resolveVisitPropertyScope(visit, conn)));
+  return Promise.all(visits.map(async (visit) => ({ visitId: visit.id, ...await resolveVisitPropertyScope(visit, conn) })));
 }
 const isAt = (home, places) => {
   const key = linkage.normalizedStampedStreet(home.address_line1, home.address_line2, home.city, home.zip);
@@ -77,12 +77,13 @@ async function homesVisited(req, customerId, conn = db, options = {}) {
   const places = await visitPlaces(req, customerId, conn, options);
   const unnamed = places.some((place) => !place.hasEvidence);
   const single = await accountProvesSinglePremises(conn, customerId);
-  return { visited: homes.filter((home) => single || (home.is_primary && unnamed) || isAt(home, places)), single };
+  return { visited: homes.filter((home) => single || (home.is_primary && unnamed) || isAt(home, places)), single, visitIds: places.map(({ visitId }) => visitId) };
 }
 
 // Whether something is theirs: about a home they visit, still at the address it was filed for. One that names no home could be
-// about any of them, so it is theirs only when there is one.
-function isAboutTheirs({ visited, single }, metadata) {
+// about any of them, so it is theirs only when there is one. One about an appointment holds no address, so the appointment must be theirs.
+function isAboutTheirs({ visited, single, visitIds }, metadata) {
+  if (metadata?.scheduledServiceId) return visitIds.includes(metadata.scheduledServiceId);
   const id = requestPropertyId(metadata);
   if (!id) return single;
   const home = visited.find((row) => row.id === id);
