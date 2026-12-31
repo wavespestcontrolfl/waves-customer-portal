@@ -134,8 +134,8 @@ const QUIZZES = {
 // on the Pest Insider look page; "other than that looks good"), in his order.
 // Just for fun: no interest tags, no visit promise, and landingCtaSuppressed
 // keeps the thank-you page from pitching a booking. A vote takes the same two
-// taps as every quiz (the answer, then Confirm). The autopilot adds one poll
-// to at most every 3rd issue (chooseNewsletterPoll); nothing else adds one.
+// taps as every quiz (the answer, then Confirm). The weekly autopilot
+// added one to at most every 3rd issue; it is gone, so no new issue gets one.
 const NEWSLETTER_POLLS = [
   ['nl-poll-weekend-v1', 'Poll: weekend plans', 'Where will you be this weekend?',
     [['beach', 'Beach'], ['park', 'Park'], ['home', 'Home'], ['out-to-eat', 'Out to eat']]],
