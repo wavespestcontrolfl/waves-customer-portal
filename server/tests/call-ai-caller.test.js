@@ -526,6 +526,16 @@ describe('Triage flags and estimate auto-send guards', () => {
       expect(homeowner({ v2Extraction: { secondary_contact: { first_name: 'Dana' }, secondary_contacts: [whole] } })).toBeNull();
     });
 
+    test('a first name in one extraction and the whole contact in the other are one client', () => {
+      const bare = { first_name: 'Casey' };
+      const whole = { full_name: 'Casey Rivera', phone: client.phone };
+      expect(homeowner({ v2Extraction: { secondary_contacts: [bare] }, secondaryContacts: [client] })).toMatchObject(whole);
+      expect(homeowner({ v2Extraction: { secondary_contacts: [client] }, secondaryContacts: [bare] })).toMatchObject(whole);
+      expect(homeowner({ phone: client.phone, extracted: client, secondaryContacts: [bare] })).toMatchObject(whole);
+      expect(homeowner({ v2Extraction: { secondary_contacts: [bare] }, secondaryContacts: [client, { ...client, last_name: 'Stone', phone: '+12395550148' }] })).toBeNull();
+      expect(homeowner({ secondaryContacts: [bare] })).toMatchObject({ full_name: 'Casey' });
+    });
+
     test('a seller named to let us in is not the client, whichever extraction says so', () => {
       const seller = { ...client, role: 'home_seller' };
       expect(homeowner({ secondaryContacts: [seller] })).toBeNull();

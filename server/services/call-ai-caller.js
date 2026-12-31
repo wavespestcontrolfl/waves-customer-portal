@@ -220,10 +220,10 @@ function clientHeardAsCaller({ call, phone, extracted, v2Extraction }, isClient)
   return withFullName(contact);
 }
 
-// A first name alone, beside a fuller entry under the same first name, is that entry written down a second time.
-function withoutBareNames(list) {
+// A first name alone, when any reading has a fuller entry under it, is that same person written down a second time.
+function withoutBareNames(list, everyone) {
   const isBare = (contact) => !(contact.last_name || contact.phone || contact.email);
-  const fuller = new Set(list.filter((contact) => !isBare(contact)).map((contact) => normName(contact.first_name)));
+  const fuller = new Set(everyone.filter((contact) => !isBare(contact)).map((contact) => normName(contact.first_name)));
   return list.filter((contact) => !isBare(contact) || !fuller.has(normName(contact.first_name)));
 }
 
@@ -235,18 +235,20 @@ function partnerRelay(opts) {
   const isClient = (contact) => !isPartnerContact(contact, partner) && !isExcludedSellerSideProfileContact(contact, { rawSources });
   // The two places one extraction writes the same contact are read as one person first.
   const { v2Extraction: v2 } = opts;
-  const named = {
+  const clients = {
     ...opts, v2Extraction: v2 && { ...v2, secondary_contact: canonicalV2Secondary(v2) },
-    withoutAnsweringStaffName: (list, call) => withoutBareNames((typeof withoutStaff === 'function' ? withoutStaff(list, call) : list)
-      .filter(isClient)),
+    withoutAnsweringStaffName: (list, call) => (typeof withoutStaff === 'function' ? withoutStaff(list, call) : list)
+      .filter(isClient),
   };
+  const asCaller = clientHeardAsCaller(opts, isClient);
+  const everyone = [...collectSourceCandidateGroups(clients).flat(), asCaller].filter(Boolean);
+  const named = { ...clients, withoutAnsweringStaffName: (list, call) => withoutBareNames(clients.withoutAnsweringStaffName(list, call), everyone) };
   const { homeowner: heard, ambiguous } = extractRelayedHomeowner(named);
   // One reading can have the client's name and another their number: every reading of the same person counts.
-  const asCaller = clientHeardAsCaller(opts, isClient);
   // Two that disagree about that person (two numbers for one name) settle nothing: staff sort it out. A caller under
   // another name is most likely the partner, misheard, so the client he named stands.
   let homeowner = heard;
-  for (const reading of heard ? [...collectSourceCandidateGroups(named).flat(), asCaller].filter(Boolean) : []) {
+  for (const reading of heard ? everyone : []) {
     if (!homeowner || !sharesIdentityAnchor(homeowner, reading)) continue;
     const merged = mergeAnchoredGroup([homeowner, reading]);
     homeowner = merged && withFullName(merged);
