@@ -71,8 +71,22 @@ describe('What a technician can put right on a finished visit', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent("The time is saved, the rest is not: Exterior re-entry can't be below 240 minutes");
     fireEvent.change(box('Re-entry outside (minutes)'), { target: { value: '60' } });
     expect(save()).toBeDisabled();
+    // Putting the first time back is a change again.
+    fireEvent.change(box('Time on the report (minutes)'), { target: { value: '95' } });
+    fireEvent.click(save());
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(sent().filter(([path]) => path.endsWith('/time-on-site')).map(([, body]) => body.minutes)).toEqual([40, 95]);
+  });
+
+  it('closing after the time saved refreshes the visit', async () => {
+    fireEvent.change(box('Time on the report (minutes)'), { target: { value: '40' } });
+    fireEvent.change(box('Re-entry outside (minutes)'), { target: { value: '10' } });
+    adminFetch.mockImplementation(async (path) => { if (path.endsWith('/reentry')) throw new Error('No'); return { success: true }; });
+    fireEvent.click(save());
+    await screen.findByRole('alert');
+    fireEvent.change(box('Re-entry outside (minutes)'), { target: { value: '60' } });
     fireEvent.click(screen.getByRole('button', { name: /close/i }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
-    expect([onClose.mock.calls.length, sent().filter(([path]) => path.endsWith('/time-on-site')).length]).toEqual([0, 1]);
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

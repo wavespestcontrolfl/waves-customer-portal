@@ -10,11 +10,11 @@ import { useVisitCorrections, VisitCorrectionFields } from './VisitCorrections';
 
 // Edit on a technician's own finished visit (owner 2026-12-30): its time on site and re-entry times. Its price is the office's by then.
 export default function VisitCorrectionSheet({ service, onClose, onSaved }) {
-  const corrections = useVisitCorrections(service, adminFetch);
-  const { reentry, problem } = corrections;
-  // The time goes first, so it can be saved when the re-entry is refused.
+  // The time goes first, so it can be saved when the re-entry is refused. From then on it is the visit's time.
   const [savedTime, setSavedTime] = useState(undefined);
-  const onSite = corrections.onSite === savedTime ? undefined : corrections.onSite;
+  const saved = savedTime === undefined ? service : { ...service, timeOnSite: { minutes: savedTime, evidence: 'operator_corrected' } };
+  const corrections = useVisitCorrections(saved, adminFetch);
+  const { onSite, reentry, problem } = corrections;
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [error, setError] = useState(null);
@@ -35,10 +35,10 @@ export default function VisitCorrectionSheet({ service, onClose, onSaved }) {
     let timeSaved = savedTime !== undefined;
     try {
       if (onSite !== undefined) {
-        const saved = await adminFetch(`/admin/dispatch/${service.id}/time-on-site`, { method: 'PATCH', body: JSON.stringify({ minutes: onSite }) });
+        const answer = await adminFetch(`/admin/dispatch/${service.id}/time-on-site`, { method: 'PATCH', body: JSON.stringify({ minutes: onSite }) });
         timeSaved = true;
         setSavedTime(onSite);
-        if (saved?.recordUpdated === false) showScheduleSaveNotice('The time is saved on the appointment, but not on the customer report. Ask the office to correct the report.');
+        if (answer?.recordUpdated === false) showScheduleSaveNotice('The time is saved on the appointment, but not on the customer report. Ask the office to correct the report.');
       }
       if (reentry) await adminFetch(`/admin/dispatch/${service.id}/reentry`, { method: 'PATCH', body: JSON.stringify(reentry) });
       onSaved?.();
