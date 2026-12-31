@@ -10,7 +10,8 @@
  *   reachablePhones(query) the phones an alert may go to
  *   withToken(alert, sub)  adds the token the phone sends back
  *   recordArrival(token)   the phone's answer
- *   arm(input, messageId)  the alert was accepted: hold its text until it is due
+ *   subjectBefore(input)   what a visit alert is about to say, read before it goes
+ *   arm(input, subject, messageId)  the alert was accepted: hold its text until it is due
  *   releaseDue()           every few seconds (index.js): text what is due and unconfirmed
  */
 const crypto = require('crypto');
@@ -118,18 +119,28 @@ async function subjectOf(input) {
   })) };
 }
 
+/** What a visit alert is about to say, read before it goes: a visit that moves on while it is sent has changed. */
+async function subjectBefore(input) {
+  if (!appBackupTextsLive()) return null;
+  try {
+    return WAIT_MINUTES[typeOf(input)] && input.customerId ? await subjectOf(input) : null;
+  } catch (err) {
+    logger.error(`[app-backup-text] an alert gets no backup text: its visit was not read (${err.code || err.name || 'error'})`);
+    return null;
+  }
+}
+
 /** Holds the text of an alert that a proven phone's provider took. A repeat of the same alert changes nothing. */
-async function arm(input, providerMessageId) {
+async function arm(input, subject, providerMessageId) {
   const notificationId = /^push:([0-9a-f-]{36})$/.exec(String(providerMessageId || ''))?.[1];
-  const wait = notificationId && WAIT_MINUTES[typeOf(input)];
-  if (!wait || !appBackupTextsLive()) return;
+  if (!subject || !notificationId || !appBackupTextsLive()) return;
   try {
     const bell = await db('notifications').where({ id: notificationId }).first('metadata');
     if (bell?.metadata?.pushConfirms !== true) return;
     // Functions do not survive this: noLongerDue checks again what they would.
     const message = JSON.stringify({ ...input, channel: 'sms',
       metadata: { ...input.metadata, scheduled_sms_log_id: undefined, requestedChannel: 'push', appFallbackReason: 'alert_not_confirmed' } });
-    const row = { scheduled_service_id: input.appointmentId || null, visit_state: await subjectOf(input), message, created_at: new Date(), due_at: new Date(Date.now() + wait * MINUTE) };
+    const row = { scheduled_service_id: input.appointmentId || null, visit_state: subject, message, created_at: new Date(), due_at: new Date(Date.now() + WAIT_MINUTES[typeOf(input)] * MINUTE) };
     await db(TABLE).insert({ notification_id: notificationId, customer_id: input.customerId, ...row })
       .onConflict('notification_id').merge(row).whereNull(`${TABLE}.arrived_at`).whereNull(`${TABLE}.due_at`);
   } catch (err) {
@@ -206,4 +217,4 @@ async function promisesText(customerId) {
   return phones.some((phone) => isProven(phone, new Date(Date.now() - PROVEN_PHONE_DAYS * DAY)));
 }
 
-module.exports = { confirmingSince, reachablePhones, confirmsMark, withToken, recordArrival, arm, releaseDue, promisesText, WAIT_MINUTES };
+module.exports = { confirmingSince, reachablePhones, confirmsMark, withToken, recordArrival, subjectBefore, arm, releaseDue, promisesText, WAIT_MINUTES };

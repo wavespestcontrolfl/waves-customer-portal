@@ -7,9 +7,11 @@
 const router = require('express').Router();
 const rateLimit = require('express-rate-limit');
 const { unauthenticatedAuthLimitKey } = require('../middleware/rate-limit-key');
+const { appBackupTextsLive } = require('../config/feature-gates');
 const { recordArrival } = require('../services/messaging/app-backup-text');
 
-const limiter = rateLimit({ windowMs: 60 * 1000, max: 60, keyGenerator: unauthenticatedAuthLimitKey, standardHeaders: true, legacyHeaders: false });
+// Switched off, it answers the same empty 204 however often it is asked.
+const limiter = rateLimit({ windowMs: 60 * 1000, max: 60, skip: () => !appBackupTextsLive(), keyGenerator: unauthenticatedAuthLimitKey, standardHeaders: true, legacyHeaders: false });
 
 router.post('/', limiter, async (req, res, next) => {
   try {

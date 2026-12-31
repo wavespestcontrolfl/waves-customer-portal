@@ -598,11 +598,13 @@ async function sendCustomerMessage(input) {
   // The feature's canonical compound gate (this delivery gate AND
   // GATE_CALL_COMMITMENTS); live mode only — shadow observes, it never locks.
   const promises = require('../reschedule-link-promises');
+  // An accepted app alert that no phone confirms is texted a few minutes later (GATE_APP_BACKUP_TEXTS).
+  const backup = require('./app-backup-text');
+  const subject = await backup.subjectBefore(input);
   const result = await (promises.mode() === 'true'
     ? promises.withSendLock(input, (lockedInput) => sendCustomerMessageCore(lockedInput))
     : sendCustomerMessageCore(input));
-  // An accepted app alert that no phone confirms is texted a few minutes later (GATE_APP_BACKUP_TEXTS).
-  await require('./app-backup-text').arm(input, result?.providerMessageId);
+  await backup.arm(input, subject, result?.providerMessageId);
   return result;
 }
 

@@ -225,6 +225,23 @@ postgres('backup texts for app alerts', () => {
     expect(mockText).not.toHaveBeenCalled();
   });
 
+  test('no text when the technician arrived while the on-the-way alert was going out', async () => {
+    mockAlert.mockImplementation(async () => { await db('scheduled_services').where({ id: visitId }).update({ status: 'on_site' }); return { ok: true }; });
+    await send();
+    later(3);
+    await Backup.releaseDue();
+    expect(mockText).not.toHaveBeenCalled();
+    expect(await row()).toMatchObject({ outcome: 'visit_changed' });
+  });
+
+  test('switched off, the address answers the same however often it is asked; switched on, it is limited', async () => {
+    const statuses = async () => [...new Set(await Promise.all(Array.from({ length: 65 }, async () => (await receipt({ token: 'x' })).status)))].sort();
+    process.env.GATE_APP_BACKUP_TEXTS = 'false';
+    expect(await statuses()).toEqual([204]);
+    process.env.GATE_APP_BACKUP_TEXTS = 'true';
+    expect(await statuses()).toEqual([204, 429]);
+  });
+
   test('no text after 8 PM, however it came to be late', async () => {
     jest.setSystemTime(parseETDateTime(`${DAY}T19:50`));
     await send();

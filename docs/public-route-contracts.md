@@ -10942,7 +10942,8 @@ showed up. It is posted from outside the app, so it has no session: the
 bearer is the `arrivalToken` that came inside that alert, an HMAC-SHA256
 (`JWT_SECRET`) over the alert's notification id and the phone's
 subscription id, compared in constant time. It is in the body, so it never
-reaches the request log. 60/min per IP (shared /64-collapsing helper),
+reaches the request log. 60/min per IP (shared /64-collapsing helper; no
+limit with the gate off, so the answer never changes),
 `no-store`, and the same empty 204 for a good, malformed, forged, expired
 (2 days) or unknown token and with the gate off. It reads nothing back. It
 only writes when that alert arrived and when that phone last confirmed one;
