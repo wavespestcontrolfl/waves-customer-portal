@@ -1780,6 +1780,11 @@ const REGISTRY = {
         ? await visitStillInStatus(meta.scheduled_service_id, meta.required_visit_statuses, 'notice-contact')
         : await visitStillUpcoming(meta.scheduled_service_id, 'notice-contact', slotPinFor(meta));
       if (visit.eligible === false) return visit;
+      // Linked jobs moved together: every job the text names is still where it says.
+      for (const slot of meta.linked_slots || []) {
+        const linked = await visitStillUpcoming(slot.scheduled_service_id, 'notice-contact', slotPinFor({ ...slot, promise_level: meta.promise_level }));
+        if (linked.eligible === false) return linked;
+      }
       const contact = await contactSlotStillAuthorized(meta, 'notice-contact');
       if (contact.eligible === false || meta.promise_level !== 'day') return contact;
       return dayPromiseStillValid(meta);

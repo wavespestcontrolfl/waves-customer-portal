@@ -3015,6 +3015,7 @@ async function queueHeldNoticeContacts({ customer, heldContacts, messageType, pu
         ...require('./time-promise').promiseMetaOf(metaExtra),
         ...(requiredVisitStatuses ? { required_visit_statuses: requiredVisitStatuses } : {}),
         ...(slotStamp || {}),
+        ...(metaExtra.linked_slots ? { linked_slots: metaExtra.linked_slots } : {}), // the other linked jobs it names
         resolve_from_by_customer: true,
       }),
     };
@@ -6670,7 +6671,9 @@ const AppointmentReminders = {
     const { prefsColumn } = require('./messaging/policy').PURPOSE_POLICY[purpose] || {};
     if ([].concat(prefsColumn || []).some((column) => prefs?.[column] === false)) return `off:${scheduledServiceId}`;
     const { allowedContacts } = await resolveNoticeContacts(customer, prefs || {}, messageType, purpose);
-    return allowedContacts.map((contact) => noticeRecipientKey(contact.phone)).sort().join();
+    // A moved text may promise the hour "the day before": homes with that reminder off do not share one with homes that get it.
+    const dayBefore = purpose === 'appointment_confirmation' && prefs?.service_reminder_24h === false ? '|no-day-before' : '';
+    return allowedContacts.map((contact) => noticeRecipientKey(contact.phone)).sort().join() + dayBefore;
   },
 
   // Read-only: where the card-approved cancellation text of a visit stands (approvedNoticeStatus, above).

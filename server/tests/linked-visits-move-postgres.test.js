@@ -328,6 +328,34 @@ postgres('moving linked jobs together', () => {
     delete process.env.GATE_ADMIN_ARRIVAL_WINDOWS;
   });
 
+  test('a follow-up booked off one of them stays, and staff are told', async () => {
+    const later = etDateString(addETDays(new Date(), 15));
+    const follow = await visit('Pest Control Follow-Up', '09:00', { scheduled_date: later, status: 'pending', parent_service_id: pest.id, source_action: 'ai_call_pipeline_followup', customer_confirmed: false });
+    const done = await moveBoth();
+    expect(await slot(follow)).toBe(`${later} 09:00-10:00`);
+    expect(done.body.warnings).toEqual([expect.stringMatching(/^The follow-up on .* stayed where it is\. Check its date\.$/)]);
+  });
+
+  test('one phone reached by email never hides another nobody reached', async () => {
+    const schedule = require('../routes/admin-schedule');
+    const reminders = require('../services/appointment-reminders');
+    const key = jest.spyOn(reminders, 'cancellationRecipientKey').mockImplementation(async (id) => id);
+    const send = jest.spyOn(schedule, 'sendRescheduleNoticeForVisit').mockResolvedValueOnce({ sent: false, error: 'The text could not be delivered, so the customer got the reschedule notice by email.' }).mockResolvedValueOnce({ sent: false, error: 'customer was not notified' });
+    expect((await moveBoth({ newDate: day })).body.notificationError).toBe('customer was not notified');
+    send.mockRestore();
+    key.mockRestore();
+  });
+
+  test('a text held overnight is dropped when any job it names moved again', async () => {
+    await moveBoth({ newDate: day });
+    const { metadata } = mockTexts[0];
+    const { recheckDeferredReplay } = require('../services/messaging/deferred-replay-registry');
+    const held = { scheduled_service_id: lawn.id, slot_scheduled_date: day, slot_window_start: '13:00', linked_slots: metadata.linked_slots };
+    expect((await recheckDeferredReplay('appointment_notice_contact_deferred', held)).reason).not.toBe('slot-moved');
+    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '16:00', window_end: '17:00' });
+    expect(await recheckDeferredReplay('appointment_notice_contact_deferred', held)).toMatchObject({ eligible: false, reason: 'slot-moved' });
+  });
+
   test('a home with these texts switched off never shares one', async () => {
     const reminders = require('../services/appointment-reminders');
     const notice = ['appointment_rescheduled', 'appointment_confirmation'];
@@ -335,6 +363,8 @@ postgres('moving linked jobs together', () => {
     expect(on[0]).toBe(on[1]);
     await trx('notification_prefs').insert({ customer_id: customerId, appointment_confirmation: false }).onConflict('customer_id').merge();
     expect(await reminders.cancellationRecipientKey(pest.id, ...notice)).toBe(`off:${pest.id}`);
+    await trx('notification_prefs').where({ customer_id: customerId }).update({ appointment_confirmation: true, service_reminder_24h: false });
+    expect(await reminders.cancellationRecipientKey(pest.id, ...notice)).toBe(`${on[0]}|no-day-before`);
   });
 
   test('a text the sender gives up on puts the reminders of both back', async () => {

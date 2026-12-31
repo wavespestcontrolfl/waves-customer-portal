@@ -14,7 +14,7 @@ const logger = require('./logger');
 const { linkedVisitsTogetherLive } = require('../config/feature-gates');
 const { dateOnlyString } = require('../utils/date-only');
 const { openLinkedJobs, ownsAll, textGroups } = require('./linked-visits-cancel');
-const { parseETDateTime, sameDayWindowElapsed } = require('../utils/datetime-et');
+const { formatETDate, parseETDateTime, sameDayWindowElapsed } = require('../utils/datetime-et');
 
 const MOVED_TEXT = ['appointment_rescheduled', 'appointment_confirmation'];
 const same = (a, b) => String(a) === String(b);
@@ -102,7 +102,7 @@ async function moveInOneTransaction({ req, id, stamp, date, plans, reason }) {
     if (stampOf(now) !== stamp) throw changed();
     const results = [];
     for (const { job, window, options } of plans) {
-      results.push(await require('./rebooker').reschedule(job.id, date, window, reason, 'admin', { ...options, excludeServiceIds: ids, locationsReady: true, trx }));
+      results.push(await require('./rebooker').reschedule(job.id, date, window, reason, 'admin', { ...options, excludeServiceIds: ids, locationsReady: true, skipCallFollowUpShift: true, trx }));
     }
     return results;
   });
@@ -136,8 +136,11 @@ async function tellCustomer(plans, date) {
   try {
     for (const ids of await textGroups(plans.map(({ job }) => job), MOVED_TEXT)) {
       const [lead, ...others] = plans.filter(({ job }) => ids.includes(job.id)).sort((a, b) => a.window.start.localeCompare(b.window.start));
-      const together = others.length ? { label: await labelOf(ids), others: await Promise.all(others.map(async ({ job, window }) => ({ id: job.id, start: window.start, label: await labelOf([job.id]) }))),
-        sameRecipients: async () => (await textGroups(plans.map(({ job }) => job).filter((job) => ids.includes(job.id)), MOVED_TEXT)).length === 1 } : undefined;
+      const together = {
+        ...(others.length ? { label: await labelOf(ids) } : {}),
+        others: await Promise.all(others.map(async ({ job, window }) => ({ id: job.id, start: window.start, label: await labelOf([job.id]) }))),
+        sameRecipients: async () => (await textGroups(plans.map(({ job }) => job).filter((job) => ids.includes(job.id)), MOVED_TEXT)).length === 1,
+      };
       const outcome = await sendRescheduleNoticeForVisit(lead.job.id, date, lead.window.start, {
         previousDate: dateOnlyString(lead.job.scheduled_date), customerAskedTime: lead.plan.customerAskedTime, together,
       });
@@ -151,7 +154,17 @@ async function tellCustomer(plans, date) {
     const left = (list) => list.filter((one) => untold.has(one.scheduledServiceId));
     await dispatch().rearmRescheduleReminderWindows(Array.isArray(guards) ? left(guards).filter(ours) : guards, left(landings));
   }
-  return outcomes.find((o) => !o.sent) || outcomes[0];
+  // Somebody nobody reached comes before somebody reached by email.
+  const missed = outcomes.filter((o) => !o.sent);
+  return missed.find((o) => !/ by email\.$/.test(o.error)) || missed[0] || outcomes[0];
+}
+
+// A follow-up booked off one of these jobs stays: the person did not see it in the list, so they are told.
+async function followUpsLeft(jobs, date) {
+  const { planCallFollowUpShift } = require('./call-booking-catalog');
+  const left = [];
+  for (const job of jobs) left.push(...await planCallFollowUpShift({ conn: db, parentServiceId: job.id, fromDate: dateOnlyString(job.scheduled_date), toDate: date }));
+  return left.map((visit) => `The follow-up on ${formatETDate(parseETDateTime(`${visit.day}T12:00`))} stayed where it is. Check its date.`);
 }
 
 /**
@@ -179,8 +192,9 @@ async function moveTogether(req, id, { stamp, newDate, newWindow, notifyCustomer
     await quietly('board', job.id, () => dispatch().broadcastVisitMove({ result: {}, serviceId: job.id, actor: req, qualityDates: plan.qualityDates }));
   }
   const notice = notify && current.length > 0 && (await quietly('text', id, () => tellCustomer(current, newDate)) || { sent: false, error: 'The text could not be sent.' });
+  const left = await quietly('follow-ups', id, () => followUpsLeft(jobs, newDate)) || [];
   return {
-    ids: jobs.map((job) => job.id), warnings: [...new Set(results.flatMap((r) => r.warnings || []))],
+    ids: jobs.map((job) => job.id), warnings: [...new Set([...results.flatMap((r) => r.warnings || []), ...left])],
     ...(notice ? { notificationSent: notice.sent, notificationError: notice.error } : {}),
   };
 }

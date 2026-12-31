@@ -1953,7 +1953,7 @@ async function linkedNotice(together, dateStr, leadStart, leadId) {
   const guards = jobs.length ? atLanding(await captureReminderGuards(jobs.map((job) => job.id)), jobs) : [];
   const fallback = (list) => list.map((job) => ({ scheduledServiceId: job.id, appointmentTime: landsAt(job) }));
   return {
-    leadGuards: (list) => (jobs.length ? atLanding(list, [{ id: leadId, start: leadStart }]) : list),
+    leadGuards: (list) => (together ? atLanding(list, [{ id: leadId, start: leadStart }]) : list),
     labelOr: (own) => together?.label || own,
     // Several starts: the reminders' words for several visits (reminder-day.js), so nobody reads one window as all of them.
     windowOr: (own) => (jobs.some((job) => job.start !== leadStart) ? own.replace(/^between (.+) and (.+)$/, 'first arrival $1-$2') : own),
@@ -1965,7 +1965,7 @@ async function linkedNotice(together, dateStr, leadStart, leadId) {
       const { buildDigestAuditMeta } = require('../services/same-day-reminder-digest');
       const members = [{ r: { scheduled_service_id: leadId }, apptTime: leadAt, dayOnly }, ...jobs.map((job) => ({ r: { scheduled_service_id: job.id }, dayOnly: dayOnly || job.start !== leadStart, apptTime: landsAt(job) }))];
       const { digest_members: digestMembers, digest_service_ids: ids } = buildDigestAuditMeta('24h', members);
-      return { digest_members: digestMembers, digest_service_ids: ids, linked_scheduled_service_ids: ids };
+      return { digest_members: digestMembers, digest_service_ids: ids, linked_scheduled_service_ids: ids, linked_slots: jobs.map((job) => ({ scheduled_service_id: job.id, slot_scheduled_date: dateStr, slot_window_start: job.start })) };
     },
     stillThere: async () => {
       if (!jobs.length) return true;
