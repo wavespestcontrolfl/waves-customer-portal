@@ -352,7 +352,7 @@ async function refuseOthersPayment(trx, tech, locked, payment) {
   const own = await trx('audit_log')
     .where({ action: MANUAL_PAYMENT_RECORDED_ACTION, resource_type: 'invoices', resource_id: locked.id, actor_id: tech.technicianId })
     .whereRaw("metadata->>'paymentId' = ?", [String(payment.id)])
-    .whereRaw("created_at > now() - ? * interval '1 millisecond'", [UNDO_WINDOW_MS])
+    .whereRaw("created_at > clock_timestamp() - ? * interval '1 millisecond'", [UNDO_WINDOW_MS])
     .first('id');
   if (!own) throw refusal(409, 'It is too late to undo this here. Ask the office.', { code: 'office_only' });
   await require('./tech-billing').fenceTechRoute(trx, tech, locked.customer_id);

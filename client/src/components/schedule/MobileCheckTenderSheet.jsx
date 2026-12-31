@@ -106,7 +106,7 @@ export default function MobileCheckTenderSheet({
   // { payload, number, undoId, sentAt, noReceipt }: the sheet stays to say so when a photo recorded the payment, or when the server
   // sent no receipt ({ receipt: { manual: true } }: a part-paid invoice, whose receipt would name the whole bill).
   const [recorded, setRecorded] = useState(null);
-  // An Undo that failed or was never answered: the invoice is read again before the sheet says paid.
+  // An Undo that failed or was never answered, or a payment never answered on an invoice no longer open: the sheet does not say paid, nor collect again.
   const [unsure, setUnsure] = useState(false);
   const open = useRef(true);
   useEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
@@ -118,7 +118,8 @@ export default function MobileCheckTenderSheet({
     setPhotographed(false);
   };
   // Leaving while unsure reports no payment: the visit stays as it was and reads the invoice again.
-  const back = recorded && !unsure ? () => finish(recorded.payload) : (unsure && onUnconfirmed) || onClose;
+  const settled = recorded ? () => finish(recorded.payload) : onClose;
+  const back = unsure ? onUnconfirmed : settled;
   const dialogRef = useModalFocus(true, () => { if (!busy) back?.(); });
   const amountText = `$${Number(amount || 0).toFixed(2)}`;
 
@@ -127,7 +128,9 @@ export default function MobileCheckTenderSheet({
     const data = await recordCheck(invoiceId, { number, amount, holdReceipt: byPhoto }).catch(async (e) => {
       if (e.status >= 400 && e.status < 500) throw e;
       // The answer never came. Settled now does not prove it was this check, so nothing is confirmed here.
-      throw (await isSettled(invoiceId)) ? new Error('No answer came back, and this invoice is no longer open. Ask the office before you take another payment.') : e;
+      if (!(await isSettled(invoiceId))) throw e;
+      setUnsure(true);
+      throw new Error('No answer came back, and this invoice is no longer open. Ask the office before you take another payment.');
     });
     const payload = { amount: Number(amount || 0), method: 'check', invoice: data.invoice };
     const noReceipt = !!data.receipt?.manual;
@@ -172,7 +175,7 @@ export default function MobileCheckTenderSheet({
       ) : (
         <>
           <PaymentTotal amount={amountText} />
-          {offered && <PhotoButton again={photographed} busy={busy} onPhoto={readPhoto} />}
+          {offered && !unsure && <PhotoButton again={photographed} busy={busy} onPhoto={readPhoto} />}
           {problem}
           <label className="block text-14 font-medium">
             Check number
@@ -185,7 +188,7 @@ export default function MobileCheckTenderSheet({
               className="mt-2 w-full !min-h-12"
             />
           </label>
-          <Button density="touch" className="w-full !min-h-12" disabled={!!busy || (offered && !checkNumber.trim())}
+          <Button density="touch" className="w-full !min-h-12" disabled={!!busy || unsure || (offered && !checkNumber.trim())}
             onClick={() => run('record', () => record(checkNumber.trim(), false))}>
             {busy === 'record' ? 'Recording…' : 'Record payment'}
           </Button>

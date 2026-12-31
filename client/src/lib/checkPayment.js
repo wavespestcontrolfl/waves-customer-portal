@@ -14,10 +14,12 @@ export const recordCheck = (invoiceId, { number, amount, holdReceipt = false }) 
 /** What a photo of the check says, and why the payment can't record itself (`problem`, null when it can). */
 export async function readCheck(invoiceId, file, amount) {
   const signedIn = getAdminAuthToken();
+  // Someone else signed in meanwhile: the photo is not theirs to send, nor the payment theirs to record by itself.
+  const sameStaff = () => { if (!isStillSignedInWith(signedIn)) throw new Error('The sign-in changed while the check was read. Nothing was recorded.'); };
   const photo = await prepareCompletionPhoto(file).catch(() => { throw new Error('That photo could not be used. Take it again.'); });
+  sameStaff();
   const { number, amountCents } = await adminFetch(`/admin/invoices/${invoiceId}/check-photo`, { method: 'POST', body: JSON.stringify({ photo: photo.data }) });
-  // Someone else signed in while the photo was read: this payment is not theirs to record by itself.
-  if (!isStillSignedInWith(signedIn)) throw new Error('The sign-in changed while the check was read. Nothing was recorded.');
+  sameStaff();
   const owed = Math.round(Number(amount || 0) * 100);
   const dollars = (cents) => `$${(cents / 100).toFixed(2)}`;
   const problems = [

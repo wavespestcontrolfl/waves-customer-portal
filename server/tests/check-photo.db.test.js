@@ -31,6 +31,7 @@ postgres('a photo of a check', () => {
   let server;
   let techs;
   let price;
+  let priceRead = false; // a setup that failed earlier must not delete the price already there
   let closes;
   const priceRow = () => db('llm_model_prices').where({ model_key: normalizeModelId(primary.model) });
   let customerId;
@@ -62,6 +63,7 @@ postgres('a photo of a check', () => {
     techs = await db('technicians').insert(['One', 'Two'].map((name) => ({ name: `Synthetic check ${name}` }))).returning('id');
     techs = techs.map(({ id }) => id);
     price = await priceRow().first();
+    priceRead = true;
     await db('llm_model_prices').insert({ model_key: normalizeModelId(primary.model), provider: primary.provider, source: 'test', source_model_id: primary.model, input_per_mtok: 1, output_per_mtok: 5, fetched_at: new Date() }).onConflict('model_key').merge();
   });
 
@@ -103,7 +105,7 @@ postgres('a photo of a check', () => {
   });
 
   afterAll(async () => {
-    await priceRow().del();
+    if (priceRead) await priceRow().del();
     if (price) await db('llm_model_prices').insert(price);
     await db('technicians').whereIn('id', techs).del();
     await new Promise((done) => server.close(done));
@@ -203,6 +205,8 @@ postgres('a photo of a check', () => {
   ])('%s: no photo, and a photo records nothing, because it could not be undone; a typed number still does', async (_name, setUp) => {
     await setUp();
     expect((await call('GET', 'check-photo')).body).toEqual({ enabled: false });
+    expect((await call('POST', 'check-photo', { photo: PHOTO })).status).toBe(409);
+    expect(mockAsk).not.toHaveBeenCalled(); // and none is sent to be read
     expect(await record({ holdReceipt: true })).toMatchObject({ status: 409, body: { error: expect.stringContaining('could not be undone') } });
     if (closes) expect(closes).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ noHold: true })); // also one that would close once its report is sent
     expect(await status()).toBe('viewed');

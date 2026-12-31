@@ -3301,7 +3301,10 @@ router.get('/:id/check-photo', billingAccess(customerOfInvoice), async (req, res
 router.post('/:id/check-photo', billingAccess(customerOfInvoice), async (req, res, next) => {
   if (!checkPhotoLive()) return res.status(404).json({ error: 'Not found' });
   try {
-    if (!(await customerOfInvoice(req))) return res.status(404).json({ error: 'Not found' });
+    const invoice = await db('invoices').where({ id: req.params.id }).first();
+    if (!invoice) return res.status(404).json({ error: 'Not found' });
+    // The visit may have moved on since the button was offered: no photo is sent to be read for a payment it could not record.
+    if (await paymentWouldBePermanent(db, invoice)) return res.status(409).json({ error: 'This check can’t be recorded from a photo any more. Type the check number.' });
     return res.json(await readCheckPhoto({ invoiceId: req.params.id, technicianId: req.technicianId, photo: req.body?.photo }));
   } catch (err) {
     return err.statusCode ? res.status(err.statusCode).json({ error: err.message }) : next(err);
