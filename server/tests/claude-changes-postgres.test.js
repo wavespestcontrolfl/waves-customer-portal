@@ -835,7 +835,7 @@ suite('a change Claude asks for', () => {
       test('is listed, and Undo puts the status back once and is counted; the same request asks from then on', async () => {
         expect((await opened()).data).toMatchObject({ changed: true });
         const [row] = await done();
-        expect(row).toMatchObject({ fact: 'Contacted → Quote opened', done: { undone: false } });
+        expect(row).toMatchObject({ fact: 'Contacted → Quote opened. Undo does not change the ad reports.', done: { undone: false } });
         expect((await undo(row.done.id, key)).status).toBe(401);
         expect((await undo(row.done.id, staff(other))).status).toBe(403);
         expect(await stage()).toBe('estimate_viewed');
@@ -1548,6 +1548,8 @@ suite('a change Claude asks for', () => {
         ['a share of sales, in words', 'Hands free only.', 'Hands free only. Technicians receive ten percent of every sale.'],
         ['a part under 401(k)', 'Weekly.', 'Monthly.', '## 401(k) {#k}\n\nWeekly.'],
         ['a part under W-2', 'Weekly.', 'Monthly.', '## W-2 {#w}\n\nWeekly.'],
+        ['profit sharing', 'Hands free only.', 'Hands free only. Technicians qualify for profit sharing.'],
+        ['comp time', 'Hands free only.', 'Hands free only. Staff accrue comp time on weekends.'],
         ['a shift differential', 'Hands free only.', 'Hands free only. A shift differential applies on weekends.'],
         ['an amount for a job', 'Hands free only.', 'Hands free only. Technicians get a flat amount per completed job.'],
         ['taxes', 'Hands free only.', 'Hands free only. We withhold taxes from every check.'],

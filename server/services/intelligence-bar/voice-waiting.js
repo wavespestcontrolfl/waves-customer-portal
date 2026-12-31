@@ -119,7 +119,7 @@ function doneWords({ undone_at: undone, tool_name: tool, contract }) {
   const isLead = tool === 'update_lead_status';
   if (undone) return isLead ? 'You undid this. That does not change the ad reports.' : 'You undid this.';
   if (!isLead) return 'Draft saved';
-  return `${contract?.plain?.from} → ${contract?.plain?.to}${contract?.plain?.to === 'Duplicate' ? '. Undo does not change the ad reports.' : ''}`;
+  return `${contract?.plain?.from} → ${contract?.plain?.to}. Undo does not change the ad reports.`;
 }
 
 /** How one of Claude's requests ended, in the owner's words. */
