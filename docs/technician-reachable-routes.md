@@ -106,6 +106,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/dispatch/:lawnFastServiceId/lawn-fast/watering-preview` | admin-dispatch |
 | POST | `/api/admin/dispatch/:reportNoteServiceId/pest-recap/report-note` | admin-dispatch |
 | GET | `/api/admin/dispatch/:reserviceAsksServiceId/reservice-asks` | admin-dispatch |
+| POST | `/api/admin/dispatch/:serviceId/agreement-resend` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/agreement-status` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/blog-posts` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/cancel-together` | admin-dispatch |
@@ -147,6 +148,8 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/dispatch/:serviceId/recap-video/approve` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/recap-video/file` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/recap-video/generate` | admin-dispatch |
+| GET | `/api/admin/dispatch/:serviceId/reentry` | admin-dispatch |
+| PATCH | `/api/admin/dispatch/:serviceId/reentry` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/reentry-defaults` | admin-dispatch |
 | PUT | `/api/admin/dispatch/:serviceId/reorder` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/reschedule` | admin-dispatch |
@@ -162,6 +165,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/dispatch/:serviceId/tech-tips` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/termite-inspection/fast-context` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/termite-treatment/fast-context` | admin-dispatch |
+| PATCH | `/api/admin/dispatch/:serviceId/time-on-site` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/tree-shrub/assess-preview` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/tree-shrub/fast-context` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/typed-facts` | admin-dispatch |
@@ -350,11 +354,13 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/schedule` | admin-schedule |
 | POST | `/api/admin/schedule/:id/access-flags/:questionId` | admin-schedule |
 | GET | `/api/admin/schedule/:id/card-request` | admin-schedule |
+| POST | `/api/admin/schedule/:id/card-request` | admin-schedule |
 | POST | `/api/admin/schedule/:id/card-request/in-person` | admin-schedule |
 | POST | `/api/admin/schedule/:id/card-request/in-person/text` | admin-schedule |
 | GET | `/api/admin/schedule/:id/checkout-services` | admin-schedule |
 | GET | `/api/admin/schedule/:id/estimate-source` | admin-schedule |
 | POST | `/api/admin/schedule/:id/hold` | admin-schedule |
+| POST | `/api/admin/schedule/:id/hold/release` | admin-schedule |
 | GET | `/api/admin/schedule/:id/home-note` | admin-schedule |
 | PUT | `/api/admin/schedule/:id/home-note` | admin-schedule |
 | POST | `/api/admin/schedule/:id/home-note/photos` | admin-schedule |

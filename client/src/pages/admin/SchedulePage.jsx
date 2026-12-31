@@ -327,13 +327,8 @@ import { directionsHref } from "../../lib/directionsHref";
 import { remapRestoredActionLabels } from "../../lib/protocol-action-renames";
 import { tankCoverageLines, tankFillLines } from "./protocolTankOptions";
 import { midSentence, requestReason } from "../../lib/requestReason";
+import { useVisitCorrections, VisitCorrectionFields } from "../../components/schedule/VisitCorrections";
 import { onceDrySide, reentryMoved, reentryProductsOf, reentryShown } from "../../lib/fast-complete-wrap-up";
-// The marker under "Time on site" on a completed visit (server timeOnSite.evidence).
-const TIME_ON_SITE_SOURCE_LABEL = {
-  gps_measured: "Measured by truck GPS",
-  operator_corrected: "Corrected by hand",
-  not_gps: "Not measured by GPS (closeout time)",
-};
 // Round 14 P2 (:2494): sentinel <option> value for the row's own stored appointment discount.
 const STORED_APPOINTMENT_DISCOUNT_OPTION = "__stored_appointment_discount";
 const { TERMITE_PERIMETER_METHODS } = termiteTreatmentMethods;
@@ -2170,21 +2165,8 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     price: form.price,
     serviceType: form.serviceType,
   });
-  // Recorded time on-site for a COMPLETED visit (forgotten-closeout fix,
-  // after-the-fact leg): admin-only correction of an inflated recorded
-  // duration. Deliberately OUTSIDE `form` — it saves through the dedicated
-  // PATCH /admin/dispatch/:id/time-on-site endpoint, never update-details
-  // (whose allowlist stays timing-free). Seeded from whichever recorded
-  // field the payload carries (dispatch rows: serviceTimeMinutes; schedule
-  // rows: actualDuration); the seed doubles as the dirty check so an
-  // untouched field never PATCHes.
-  const timeOnSiteSeed = (() => {
-    const v = service.timeOnSite?.minutes ?? service.serviceTimeMinutes ?? service.actualDuration ?? null;
-    return v != null && Number(v) > 0 ? String(Math.round(Number(v))) : "";
-  })();
-  const [timeOnSiteMinutes, setTimeOnSiteMinutes] = useState(timeOnSiteSeed);
-  // Where the seeded number came from (server: hand correction, else truck GPS, else the closeout minutes).
-  const timeOnSiteSource = TIME_ON_SITE_SOURCE_LABEL[service.timeOnSite?.evidence] || "";
+  // The recorded time and re-entry times of a COMPLETED visit, outside `form`: each saves through its own route, never update-details.
+  const corrections = useVisitCorrections(service, adminFetch);
   const isCompletedVisit =
     String(service.status || "").toLowerCase() === "completed";
   // Terminal rows (completed / cancelled / skipped / no_show) are records,
@@ -2196,16 +2178,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     "skipped",
     "no_show",
   ].includes(String(service.status || "").toLowerCase());
-  // Re-entry windows for a COMPLETED visit (interior/exterior dry-down
-  // minutes on the customer report). Same posture as the time-on-site
-  // correction: OUTSIDE `form`, saved through the dedicated admin-only
-  // PATCH /admin/dispatch/:id/reentry endpoint, and seeded from the server
-  // (the values live in the report record's advisory, which the appointment
-  // payload doesn't carry) — the seed doubles as the dirty check so an
-  // untouched field never PATCHes.
-  const [reentryInfo, setReentryInfo] = useState(null);
-  const [reentryExterior, setReentryExterior] = useState("");
-  const [reentryInterior, setReentryInterior] = useState("");
   // Immediate reschedule text when this save moves the visit's date or
   // arrival time — admin chooses per save; default matches the drag-and-drop
   // reschedule modal (no text).
@@ -2463,28 +2435,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
       .catch(() => {});
     return () => { cancelled = true; };
   }, [service?.id]);
-  // Seed the re-entry fields from the report record's stored advisory.
-  // A fetch failure (or a visit with no report record) just leaves the
-  // fields hidden — nothing to edit.
-  useEffect(() => {
-    if (!service?.id || !isCompletedVisit) return undefined;
-    let cancelled = false;
-    adminFetch(`/admin/dispatch/${service.id}/reentry`)
-      .then((data) => {
-        if (cancelled) return;
-        setReentryInfo(data || null);
-        if (data?.hasRecord) {
-          setReentryExterior(
-            data.exteriorMinutes != null ? String(data.exteriorMinutes) : "",
-          );
-          setReentryInterior(
-            data.interiorMinutes != null ? String(data.interiorMinutes) : "",
-          );
-        }
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [service?.id, isCompletedVisit]);
   const [isRecurring, setIsRecurring] = useState(serviceIsRecurringTemplate);
   const [recurringFreq, setRecurringFreq] = useState(
     service.recurringPattern || service.recurring_pattern || "quarterly",
@@ -3575,7 +3525,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     isRecurring, recurringFreq, recurringCount, recurringOngoing, seriesSummary,
     recurringNth, recurringWeekday, recurringIntervalDays, skipWeekends, weekendShift,
     discountType, discountAmount, discountPresetId, storedDiscountCleared, createInvoice, assignmentScope,
-    priceServiceScope, timeOnSiteMinutes, reentryExterior, reentryInterior,
+    priceServiceScope, corrected: corrections.values.join(),
     // How a combo stop moves (together / separate) decides which write runs.
     comboMove,
   };
@@ -3647,61 +3597,13 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
         return;
       }
     }
-    // Time-on-site correction rides the same Save button but its own
-    // endpoint: validate before anything writes so a typo aborts the whole
-    // save rather than landing the update-details half only. The PATCH
-    // itself runs AFTER update-details succeeds (codex P2 #3152 round 2):
-    // its server-side job-costing recalculation must see the saved service
-    // type/price/assignment, and a rejected details save must not leave the
-    // correction half-committed behind a "Save failed" alert.
-    const timeOnSiteDirty =
-      isCompletedVisit &&
-      isAdminUser &&
-      String(timeOnSiteMinutes || "").trim() !== "" &&
-      String(timeOnSiteMinutes || "").trim() !== timeOnSiteSeed;
-    if (timeOnSiteDirty) {
-      const minutes = Math.round(Number(String(timeOnSiteMinutes).trim()));
-      if (!Number.isFinite(minutes) || minutes < 1 || minutes > 720) {
-        setSaveError("Time on site must be 1–720 minutes.");
-        savingRef.current = false;
-        setSaving(false);
-        return;
-      }
-    }
-    // Re-entry correction rides the same Save button through its own
-    // admin-only PATCH — same validate-first / PATCH-after-details posture
-    // as the time-on-site correction. A side is dirty only when it differs
-    // from the server seed; blank never submits (there is no "unset" edit —
-    // type 0 to clear a window).
-    const reentrySeeded = reentryInfo?.hasRecord === true;
-    const reentrySeedValue = (v) => (v != null ? String(v) : "");
-    const reentryDirtySide = (value, seed) =>
-      reentrySeeded &&
-      isAdminUser &&
-      String(value || "").trim() !== "" &&
-      String(value || "").trim() !== seed;
-    const reentryExteriorDirty = reentryDirtySide(
-      reentryExterior,
-      reentrySeedValue(reentryInfo?.exteriorMinutes),
-    );
-    const reentryInteriorDirty = reentryDirtySide(
-      reentryInterior,
-      reentrySeedValue(reentryInfo?.interiorMinutes),
-    );
-    if (reentryExteriorDirty || reentryInteriorDirty) {
-      for (const raw of [
-        reentryExteriorDirty ? reentryExterior : null,
-        reentryInteriorDirty ? reentryInterior : null,
-      ]) {
-        if (raw == null) continue;
-        const minutes = Math.round(Number(String(raw).trim()));
-        if (!Number.isFinite(minutes) || minutes < 0 || minutes > 1440) {
-          setSaveError("Re-entry must be 0–1440 minutes (0 removes the wait).");
-          savingRef.current = false;
-          setSaving(false);
-          return;
-        }
-      }
+    // The corrections ride the same Save button through their own routes, AFTER update-details succeeds: the job costing they
+    // refresh must see the saved service, price and technician. A typo stops the whole save before anything is written.
+    if (corrections.problem) {
+      setSaveError(corrections.problem);
+      savingRef.current = false;
+      setSaving(false);
+      return;
     }
     let saveRequestSent = false;
     try {
@@ -3934,11 +3836,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
       // job-costing recalc prices against the values just persisted. A
       // failure here is a PARTIAL save (details landed, correction didn't):
       // say exactly that, matching the notification partial-failure above.
-      if (timeOnSiteDirty) {
+      if (corrections.onSite !== undefined) {
         try {
-          const correctionMinutes = Math.round(
-            Number(String(timeOnSiteMinutes).trim()),
-          );
+          const correctionMinutes = corrections.onSite;
           const patchResult = await adminFetch(
             `/admin/dispatch/${service.id}/time-on-site`,
             {
@@ -4014,26 +3914,11 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
           );
         }
       }
-      if (reentryExteriorDirty || reentryInteriorDirty) {
+      if (corrections.reentry) {
         try {
           await adminFetch(`/admin/dispatch/${service.id}/reentry`, {
             method: "PATCH",
-            body: JSON.stringify({
-              ...(reentryExteriorDirty
-                ? {
-                    exteriorMinutes: Math.round(
-                      Number(String(reentryExterior).trim()),
-                    ),
-                  }
-                : {}),
-              ...(reentryInteriorDirty
-                ? {
-                    interiorMinutes: Math.round(
-                      Number(String(reentryInterior).trim()),
-                    ),
-                  }
-                : {}),
-            }),
+            body: JSON.stringify(corrections.reentry),
           });
         } catch (patchErr) {
           showScheduleSaveNotice(
@@ -6124,103 +6009,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   />
                 </>
               )}{" "}
-              {isCompletedVisit && isAdminUser && (
-                <div style={{ marginBottom: 14 }}>
-                  {" "}
-                  <label style={labelStyle}>Time on site (minutes)</label>{" "}
-                  {timeOnSiteSource && timeOnSiteSeed && (
-                    <div
-                      style={{
-                        fontSize: 14,
-                        color: D.muted,
-                        marginBottom: 6,
-                        fontWeight: service.timeOnSite.evidence === "not_gps" ? 400 : 600,
-                      }}
-                    >
-                      {timeOnSiteSource}
-                    </div>
-                  )}{" "}
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    min="1"
-                    max="720"
-                    step="1"
-                    value={timeOnSiteMinutes}
-                    onChange={(e) => setTimeOnSiteMinutes(e.target.value)}
-                    placeholder="Not recorded"
-                    className="font-medium"
-                    style={inputStyle}
-                  />{" "}
-                  <div style={{ fontSize: 14, color: D.muted, marginTop: 6 }}>
-                    Saving updates the customer&rsquo;s report and job costing. No customer
-                    messages are sent.
-                  </div>{" "}
-                </div>
-              )}{" "}
-              {isCompletedVisit && isAdminUser && reentryInfo?.hasRecord && (
-                <div style={{ marginBottom: 14 }}>
-                  {" "}
-                  <label style={labelStyle}>
-                    Re-entry after treatment (minutes)
-                  </label>{" "}
-                  <div
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-                      gap: 12,
-                    }}
-                  >
-                    {" "}
-                    <div>
-                      {" "}
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        min="0"
-                        max="1440"
-                        step="1"
-                        value={reentryExterior}
-                        onChange={(e) => setReentryExterior(e.target.value)}
-                        placeholder={`Exterior (default ${reentryInfo?.defaults?.exteriorMinutes ?? 30})`}
-                        className="font-medium"
-                        style={inputStyle}
-                      />{" "}
-                      <div
-                        style={{ fontSize: 14, color: D.muted, marginTop: 4 }}
-                      >
-                        Exterior
-                      </div>{" "}
-                    </div>{" "}
-                    <div>
-                      {" "}
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        min="0"
-                        max="1440"
-                        step="1"
-                        value={reentryInterior}
-                        onChange={(e) => setReentryInterior(e.target.value)}
-                        placeholder={`Interior (default ${reentryInfo?.defaults?.interiorMinutes ?? 30})`}
-                        className="font-medium"
-                        style={inputStyle}
-                      />{" "}
-                      <div
-                        style={{ fontSize: 14, color: D.muted, marginTop: 4 }}
-                      >
-                        Interior
-                      </div>{" "}
-                    </div>{" "}
-                  </div>{" "}
-                  <div style={{ fontSize: 14, color: D.muted, marginTop: 6 }}>
-                    How long the report tells the customer to stay off treated
-                    areas after this visit (0 removes the wait). Saving
-                    updates the report and regenerates its PDF; no customer
-                    messages are sent.
-                  </div>{" "}
-                </div>
-              )}{" "}
+              <VisitCorrectionFields corrections={corrections} office />
               {moveNotifyOffered ? (
                 <MoveNotificationSection
                   service={service}
