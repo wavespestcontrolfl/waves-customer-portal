@@ -366,6 +366,15 @@ suite('a change Claude asks for', () => {
       expect((await bells())[0].done_at).not.toBeNull();
     });
 
+    test('a change that was made is said to be made, also when older requests cannot be cleared', async () => {
+      await quoteIs({ sent_at: hourAgo, viewed_at: hourAgo });
+      const list = jest.spyOn(require('../services/intelligence-bar/voice-waiting'), 'list').mockRejectedValueOnce(new Error('no connection'));
+      const { data } = await move('estimate_viewed');
+      list.mockRestore();
+      expect(data).toMatchObject({ changed: true });
+      expect(await stage()).toBe('estimate_viewed');
+    });
+
     test.each([
       ['a quote nobody opened', { sent_at: hourAgo }, 'estimate_viewed', {}],
       ['a quote that never went out', {}, 'estimate_sent', {}],

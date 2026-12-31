@@ -264,3 +264,9 @@ test('a reply is shown also when its subject has the same words', () => {
   const contract = contractOf({ effects: [{ kind: 'comms', label: 'Subject line: Tuesday morning or Wednesday?' }, { kind: 'comms', label: 'subject: Tuesday morning or Wednesday?' }, { kind: 'operational', label: 'body: Tuesday morning' }] });
   expect(plainCard({ toolName: 'send_email_reply', preview: {}, contract }).rows).toContainEqual({ label: 'Body', value: 'Tuesday morning' });
 });
+
+test.each(['Hello\nDear {name}, see you Tuesday', 'See you Tuesday', 'No', '{name}'])('the exact words of a reply are on the card, or the contract shows: %j', (body) => {
+  const contract = contractOf({ effects: [{ kind: 'comms', label: 'email id: x' }, { kind: 'operational', label: `body: ${body}` }] });
+  const card = plainCard({ toolName: 'send_email_reply', preview: {}, contract });
+  expect(card.more === true || (card.rows || []).some(({ value }) => value === body)).toBe(true);
+});

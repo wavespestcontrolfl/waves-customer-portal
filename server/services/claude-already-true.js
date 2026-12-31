@@ -84,7 +84,9 @@ const PROOFS = {
     load: (requests, conn) => newestVersions(conn),
     proves: ({ document, edits }, versions) => {
       const found = versions.filter(({ title }) => sameText(title, document));
-      return found.length === 1 && edits?.length && edits.every((edit) => editMade(found[0].body, edit)) ? `${found[0].title} already has these words.` : null;
+      // The same words put in at two places, found once, would prove both.
+      const own = new Set(edits?.map((edit) => edit.new_text)).size === edits?.length;
+      return found.length === 1 && edits?.length && own && edits.every((edit) => editMade(found[0].body, edit)) ? `${found[0].title} already has these words.` : null;
     },
   },
   unschedule_social_post: {

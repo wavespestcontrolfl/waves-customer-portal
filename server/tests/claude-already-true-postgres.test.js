@@ -70,6 +70,7 @@ suite('already true', () => {
     ['stock added', 'adjust_stock', () => ({ product_id: product, movement_type: 'restock', quantity: 2, unit: 'lb' })],
     ['a change by an amount', 'adjust_stock', () => ({ product_id: product, movement_type: 'correction', delta: 2, unit: 'lb' })],
     ['one of two edits', 'draft_staff_document', () => ({ document: `Test paper ${mark}`, edits: [{ old_text: 'No filming.', new_text: NEW_WORDS }, { old_text: 'x', new_text: 'Words that are nowhere in it.' }] })],
+    ['the same words at two places', 'draft_staff_document', () => ({ document: `Test paper ${mark}`, edits: [{ old_text: 'No filming.', new_text: NEW_WORDS }, { old_text: 'Another passage.', new_text: NEW_WORDS }] })],
     ['old words still there', 'draft_staff_document', () => ({ document: `Test paper ${mark}`, edits: [{ old_text: 'Start here.', new_text: NEW_WORDS }] })],
     ['words only taken out', 'draft_staff_document', () => ({ document: `Test paper ${mark}`, edits: [{ old_text: 'No filming.', new_text: '' }] })],
     ['a post known only by its name', 'unschedule_social_post', () => ({ post: `Test post ${mark}` })],

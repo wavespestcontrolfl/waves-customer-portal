@@ -23,6 +23,7 @@ const ApprovalsBell = require('./intelligence-bar/approvals-bell');
 const { alreadyTrue, clearAlreadyTrue } = require('./claude-already-true');
 const SuggestedFixes = require('./ai-incidents/suggested-fixes');
 const db = require('../models/db');
+const logger = require('./logger');
 
 const SCOPE = Object.freeze({ role: 'admin', context: 'platform', fullAccess: true });
 const MAX_FOUND = 6;
@@ -133,7 +134,11 @@ async function suggestChange(actor, asked) {
   if (evidence) return { already_true: true, evidence, next: 'The records already show this, so the owner was not asked. Tell him if he asked for it.' };
   const proof = await quoteProves(asked);
   const made = proof && await commit(actor, asked, proof);
-  if (made?.changed === true && await clearAlreadyTrue(actor.id)) await ApprovalsBell.settle(actor.id);
+  if (made?.changed === true) {
+    // The change is made: an older request for it that cannot be cleared now leaves at the next look at the list.
+    await clearAlreadyTrue(actor.id).then((left) => left && ApprovalsBell.settle(actor.id))
+      .catch((err) => logger.warn(`[claude-changes] older requests not cleared: ${err?.code || err?.name || 'error'}`));
+  }
   // The lead moved, or changed quotes, since the proof was read: it asks after all.
   if (made && made.code !== 'lead_changed') return made;
   return askOnce(actor, asked);

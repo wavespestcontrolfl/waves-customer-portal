@@ -581,7 +581,9 @@ const MORE = 'There is more under Show details.';
 function saysMore(contract, card, toolName) {
   if (contract.more_effects?.length || card.lines.includes(MORE)) return true;
   const shown = JSON.stringify(card);
-  return contract.effects.some((e) => e.kind === 'comms' && isSentence(e.label) && !CONTACTED.test(e.label) && !NO_ONE.test(e.label)
+  // Words that go to someone are on the card letter for letter, or the contract shows them.
+  const cut = ({ label: line }) => SENT.test(line.split(': ')[0]) && !shown.includes(JSON.stringify(line.slice(line.indexOf(': ') + 2).trim()).slice(1, -1));
+  return contract.effects.some(cut) || contract.effects.some((e) => e.kind === 'comms' && isSentence(e.label) && !CONTACTED.test(e.label) && !NO_ONE.test(e.label)
     && !COVERED[toolName]?.test(e.label) && !shown.includes(JSON.stringify(e.label).slice(1, -1)));
 }
 
