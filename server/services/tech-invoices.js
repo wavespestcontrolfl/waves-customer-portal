@@ -5,6 +5,7 @@
  */
 const { randomUUID } = require('node:crypto');
 const db = require('../models/db');
+const logger = require('./logger');
 const { isTechnicianRequest, technicianServicesCustomer } = require('./technician-visit-scope');
 const { billingTech, techHandlesBilling, fenceTechRoute, payerOwnsNow, refusePayerInvoice, whileOnRoute, alertTechBilling } = require('./tech-billing');
 const { invoiceHeldForChemicalReview, isStaleClaimReviewHold, invoiceAmountDue } = require('./invoice-helpers');
@@ -109,8 +110,12 @@ async function onTheirInvoice(req, act, run) {
   });
 }
 
-// One bell for each thing they did.
-const ring = (req, what) => alertTechBilling(req, { ...what, eventId: randomUUID() });
+// One bell for each thing they did. It is already done, so a bell that fails is logged and never fails the request.
+async function ring(req, { invoiceId, ...what }) {
+  try {
+    await alertTechBilling(req, { ...what, ...(invoiceId ? { invoice: await invoiceRow(invoiceId) } : {}), eventId: randomUUID() });
+  } catch (err) { logger.error(`[tech-invoices] bell not rung for ${req.params.id}: ${err.message}`); }
+}
 
 const LEG_KEYS = ['ok', 'error', 'code', 'skipped', 'deduped', 'scheduled', 'deliveryOutcome', 'recipient', 'cc'];
 const ANSWER_KEYS = ['ok', 'code', 'error', 'delivery', 'already_delivered', 'queued_delivery', 'in_progress', 'settled_zero_due', 'covered_by_credit', 'voided'];
@@ -132,7 +137,8 @@ async function refuseSend(conn, tech, invoice) {
 }
 
 // In front of the office's send: only the page's own fields, the invoice as it is now, and the proof the sender runs again as it
-// claims the invoice and before each message. A dispute hold is not theirs to pass, and a send never closes a visit.
+// claims the invoice and before each message. A dispute hold is not theirs to pass, a send never closes a visit, and what cannot go
+// out now is not queued for later (refusalOnly).
 async function techInvoiceSend(req, res, next) {
   try {
     const tech = billingTech(req);
@@ -142,7 +148,7 @@ async function techInvoiceSend(req, res, next) {
     if (refusal) return res.status(409).json({ ok: false, error: refusal });
     req.body = pick(req.body, SEND_BODY);
     req.techSend = {
-      holdExempt: null,
+      holdExempt: null, refusalOnly: true,
       expectedVersion: {
         updatedAtMs: invoice.updated_at?.getTime(), closeoutTarget: 'none', everyLeg: true, neverSettles: true,
         verifyOwner: (row, conn) => refuseSend(conn, tech, { ...row, scheduled_send_error: row.claimed_send_error ?? row.scheduled_send_error }),
@@ -170,7 +176,7 @@ function techReceiptProof(req) {
 
 // What the technician is told of a receipt. The admins hear of one that went out by either way.
 async function techReceiptAnswer(req, answer) {
-  if (answer?.sms?.ok || answer?.email?.ok) await ring(req, { invoice: await invoiceRow(req.params.id), what: 'sent receipt', did: 'sent the customer the receipt' });
+  if (answer?.sms?.ok || answer?.email?.ok) await ring(req, { invoiceId: req.params.id, what: 'sent receipt', did: 'sent the customer the receipt' });
   return techSendAnswer(answer);
 }
 
@@ -198,7 +204,7 @@ const techReminders = (control) => async (req, res, next) => {
     if (out?.previewChanged) return res.status(409).json(changed);
     // Auto Pay still collects it, or every reminder has gone out.
     if (out.status !== to) return res.status(409).json({ error: 'The reminders stay off for this invoice. Ask the office.' });
-    await ring(req, { invoice: await invoiceRow(req.params.id), what: 'invoice reminders', did });
+    await ring(req, { invoiceId: req.params.id, what: 'invoice reminders', did });
     return res.json({ ok: true });
   } catch (err) { return next(err); }
 };

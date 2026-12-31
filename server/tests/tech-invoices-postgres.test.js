@@ -195,6 +195,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
       const pays = (...args) => db.transaction((trx) => require('../services/tech-billing').fenceTechPayment(trx, ...args));
       await expect(pays(me, unconfirmed, true)).resolves.toBeUndefined();
       await expect(pays(me, unconfirmed, false)).rejects.toMatchObject({ statusCode: 409 });
+      await expect(pays(me, assignedLater, true)).rejects.toMatchObject({ statusCode: 409 });
       // Held as they tap: nothing is recorded.
       const tapped = await bill(me.id);
       release.mockImplementationOnce((trx) => trx('invoices').where({ id: tapped.id }).update({ status: 'scheduled', scheduled_send_error: STALE_SEND_PARK_ERROR }));
@@ -282,6 +283,19 @@ postgres('the Invoices page of a technician who handles billing', () => {
         spy.mockRestore();
         await left(mine);
       }
+      // And after the invoice is claimed: the credit is left alone.
+      const last = await bill(me.id);
+      const Credit = require('../services/customer-credit');
+      const apply = Credit.autoApplyAccountCreditIfEnabled;
+      const spy = jest.spyOn(Credit, 'autoApplyAccountCreditIfEnabled').mockImplementationOnce(async (...args) => {
+        await db('customers').where({ id: last.customer_id }).update({ account_credits: 500, auto_apply_account_credit: true });
+        return apply(...args);
+      });
+      expect((await call('POST', `/invoices/${last.id}/send`, { resend: true })).body).toMatchObject({ ok: false });
+      expect(spy).toHaveBeenCalledTimes(1);
+      spy.mockRestore();
+      await left(last);
+      expect(Number((await row('customers', last.customer_id)).account_credits)).toBe(500);
     } finally { gates.autoApplyAccountCredit = gate; }
   });
 
@@ -308,6 +322,17 @@ postgres('the Invoices page of a technician who handles billing', () => {
     mockText.mockImplementationOnce(async (input) => { await giveAway(beforeText); return input.withProviderHandoff(async () => { sent.push('late text'); return { sent: true }; }); });
     expect((await call('POST', `/invoices/${beforeText.id}/send`, { resend: true })).body).toMatchObject({ ok: false });
     expect(sent).toEqual(['text']);
+  });
+
+  test('a text that cannot go out now is not queued to go later', async () => {
+    const mine = await bill(me.id);
+    mockText.mockImplementation(async () => ({ sent: false, blocked: true, code: 'QUIET_HOURS_HOLD', deferred: true, deliveryOutcome: 'not_sent', nextAllowedAt: new Date(Date.now() + 3600000).toISOString() }));
+    const queued = () => db('sms_log').where({ customer_id: mine.customer_id, status: 'scheduled' });
+    expect((await call('POST', `/invoices/${mine.id}/send`, { resend: true })).body).toMatchObject({ ok: true, sms: { ok: false }, email: { ok: true } });
+    expect(await queued()).toEqual([]);
+    mockStaff = await person('admin');
+    await call('POST', `/invoices/${mine.id}/send`, { resend: true });
+    expect(await queued()).toHaveLength(1);
   });
 
   test('a customer who disputes the bill is not sent it by a technician; the office still may', async () => {
