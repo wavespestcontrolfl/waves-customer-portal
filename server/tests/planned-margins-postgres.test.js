@@ -186,6 +186,12 @@ postgres('planned margins (live Postgres)', () => {
     expect((await row('pest_quarterly')).made.visits).toBe(11);
   });
 
+  it('counts the trap check of a trapping job as one of its visits', async () => {
+    await visits(3, 350, 'Rodent Trapping Service');
+    await visits(1, 0, 'Rodent Trapping Follow-Up Visit Service');
+    expect((await row('rodent_trapping')).made).toMatchObject({ visits: 4, unbilled: 1, price: 262.5, minutes: 60, driveMinutes: 24, products: 9 });
+  });
+
   it('counts the visits billed $0 in what was made', async () => {
     await pestList();
     await visits(9, 100);

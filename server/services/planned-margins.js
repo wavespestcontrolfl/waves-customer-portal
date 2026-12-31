@@ -198,7 +198,7 @@ function plannedJob(service, { line, price }, context) {
 
 async function plannedService(service, context) {
   const quote = quoted(service);
-  const row = { key: service.key, name: service.name, booked: service.booked };
+  const row = { key: service.key, name: service.name, booked: [service.booked, service.secondBooked].filter(Boolean) };
   if (!(quote.price > 0)) return { ...row, waiting: 'No price' };
   return { ...row, ...(service.lawnFreq ? await plannedLawn(service, quote.price, context) : plannedJob(service, quote, context)) };
 }
@@ -234,6 +234,9 @@ async function plannedServices(db, { now = new Date() } = {}) {
   return db.transaction((trx) => readPlanned(trx, now), { isolationLevel: 'repeatable read', readOnly: true });
 }
 
+/** The visits of a job booked under two names, as one. */
+const added = (one, two) => Object.fromEntries(Object.entries(one).map(([part, value]) => [part, part === 'buyer' ? added(value, two.buyer) : value + two[part]]));
+
 /** What the average visit made, those billed $0 included, at the buyer's rate as in the rest of the screen (real-margins.js `byName`). */
 function madeOf(own) {
   if (!own) return null;
@@ -245,7 +248,10 @@ function madeOf(own) {
   };
 }
 
+const partsOf = ({ visits, unbilled, noProducts, noTime, billed, products, other, onJobMinutes, driveMinutes, buyer: { labor, drive, kept } }) => (
+  { visits, unbilled, noProducts, noTime, billed, products, other, onJobMinutes, driveMinutes, buyer: { labor, drive, kept } });
+
 /** The services list of the screen: each goal beside its own visits. */
-const besideMade = (planned, byName) => planned.map(({ booked, ...service }) => ({ ...service, made: madeOf(byName[booked]) }));
+const besideMade = (planned, byName) => planned.map(({ booked, ...service }) => ({ ...service, made: madeOf(booked?.map((name) => byName[name]).filter(Boolean).map(partsOf).reduce((one, two) => (one ? added(one, two) : two), null)) }));
 
 module.exports = { besideMade, plannedServices, spotSpray };
