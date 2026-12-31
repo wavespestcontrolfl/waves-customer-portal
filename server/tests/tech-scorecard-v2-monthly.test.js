@@ -27,7 +27,6 @@ const { callbackCreditByTechnician } = require('../services/callback-credit');
 const {
   MonthlyScorecardError,
   readMonthlyScorecard,
-  readSeasonScorecard,
 } = require('../services/tech-scorecard-v2-monthly');
 
 const TECH_ID = '11111111-1111-4111-8111-111111111111';
@@ -97,7 +96,7 @@ describe('tech-scorecard-v2-monthly', () => {
     expect(res.bonusCents).toBe(20000);
   });
 
-  test('readSeasonScorecard tracks Gold streak across Mar-Aug and qualifies for $500 top prize at 5+ Gold', async () => {
+  test('a third straight Gold month earns the streak amount, and reviews are counted by the day earned from payout sources', async () => {
     const mockConn = {
       raw: jest.fn().mockImplementation((sql) => {
         if (sql.includes('canonical_records')) return Promise.resolve({ rows: [{ visits: 100, month_visits: 20 }] });
@@ -109,23 +108,8 @@ describe('tech-scorecard-v2-monthly', () => {
     readSiteOneProductUse.mockResolvedValue({ status: 'scored', score: 100 });
     readCloseoutInTwoHours.mockResolvedValue({ status: 'scored', score: 100 });
 
-    const season = await readSeasonScorecard(TECH_ID, 2027, {}, mockConn);
-    expect(season.months).toHaveLength(6);
-    expect(season.months[0].bonusCents).toBe(20000); // Mar: 1st Gold ($200)
-    expect(season.months[1].bonusCents).toBe(20000); // Apr: 2nd Gold ($200)
-    expect(season.months[2].bonusCents).toBe(30000); // May: 3rd straight Gold ($300)
-    expect(season.topPrize).toEqual({
-      qualified: true,
-      goldMonths: 6,
-      scoredMonths: 6,
-      averageScore: 100,
-      prizeCents: 50000,
-      altPaidDaysOff: 0,
-    });
-
-    // Preserving an existing Jan-Feb Gold streak (2 prior) awards $300 in March
-    const carried = await readSeasonScorecard(TECH_ID, 2027, { consecutiveGoldPrior: 2 }, mockConn);
-    expect(carried.months[0].bonusCents).toBe(30000);
+    expect((await readMonthlyScorecard(TECH_ID, '2027-04', { consecutiveGoldPrior: 1 }, mockConn)).bonusCents).toBe(20000);
+    expect((await readMonthlyScorecard(TECH_ID, '2027-05', { consecutiveGoldPrior: 2 }, mockConn)).bonusCents).toBe(30000);
     // Verify review SQL uses earned_at and restricts to PAYOUT_ELIGIBLE_SOURCES
     const reviewCall = mockConn.raw.mock.calls.find(([sql]) => sql.includes('review_incentive_payouts'));
     expect(reviewCall[0]).toContain('earned_at');
@@ -162,9 +146,8 @@ describe('tech-scorecard-v2-monthly', () => {
     });
   });
 
-  test('rejects invalid technicianId or year', async () => {
+  test('rejects an invalid technicianId', async () => {
     await expect(readMonthlyScorecard('bad-id', '2027-03')).rejects.toThrow(MonthlyScorecardError);
-    await expect(readSeasonScorecard(TECH_ID, 1999)).rejects.toThrow(MonthlyScorecardError);
   });
 
   test('reads active tech_scorecard_safety_caps row and caps a Gold month at 79 ($0 bonus)', async () => {
