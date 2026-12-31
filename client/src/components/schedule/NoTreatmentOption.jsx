@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { useEffect, useId, useRef, useState } from 'react';
-import { Button, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '../ui';
+import { FieldSwitchRow } from '../tech/FieldSwitch';
+import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '../ui';
 import TextBox, { useTextBox } from '../admin/TextBox';
 import { linkSendFields } from '../admin/TextBoxTools';
 import { EXPIRED_PHOTO_TEXT, hasExpiredPhoto, photosToSend } from '../admin/TextPhotos';
@@ -189,9 +190,9 @@ function useWords({ service, isAdmin, open, sending, setError }) {
 function Choices({ admin, locked, texting, setTexting, review, setReview, reviewOff }) {
   return (
     <div className="mt-4 grid gap-3">
-      <Checkbox id="no-treatment-text" checked={texting} disabled={locked} onChange={(e) => setTexting(e.target.checked)} label="Text customer" />
+      <FieldSwitchRow checked={texting} disabled={locked} onChange={setTexting} label="Text customer" />
       {admin && texting && (
-        <Checkbox id="no-treatment-review" checked={review} disabled={locked || reviewOff} onChange={(e) => setReview(e.target.checked)} label="Add review link" />
+        <FieldSwitchRow checked={review} disabled={locked || reviewOff} onChange={setReview} label="Add review link" />
       )}
     </div>
   );

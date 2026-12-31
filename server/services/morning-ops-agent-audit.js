@@ -43,7 +43,7 @@ const DAILY_AGENTS = [
   { job: 'auto-dispatch-recurring', name: 'Auto-dispatch', at: '04:10' },
   { job: 'day-replan-nightly', name: 'Day planner', at: '04:40' },
   { job: 'customer-dedupe-auto-merge', name: 'Customer merger', at: '04:40', on: () => gates.isEnabled('customerDedupeAutoMerge') || gates.isEnabled('customerDedupeAutoDismissRed') },
-  { job: 'price-scan-weekly', name: 'Price Match store check', at: '06:00', on: () => gates.isEnabled('priceScanWeekly') }, // daily; it kept its old name
+  { job: 'price-scan-weekly', name: 'Price Match store check', at: '05:45', on: () => gates.isEnabled('priceScanWeekly') }, // daily; it kept its old name
   { job: 'duplicates-agent', name: 'Duplicates agent (Mac)', at: '06:50', lastRun: duplicatesAgentLastRun },
   { job: 'duplicates-agent-email', name: 'Duplicates email', at: '07:15' },
   { job: 'draft_invoice_auto_send', name: 'Draft bill sender', at: '10:15', on: () => gates.draftInvoiceAutoSendLive() },
@@ -101,7 +101,8 @@ function missedLine({ name, every, due, last }) {
   return `DID NOT RUN: ${name}, ${dueText}. ${last ? `Last good run: ${when(last)}` : 'It has no good run on record'}. Ask Claude to look.`;
 }
 
-async function checkMissed(conn, nowDate) {
+/** Each agent that should have run by now and did not, with its last good run. */
+async function missedAgents(conn, nowDate) {
   const expected = DAILY_AGENTS.map((agent) => ({ ...agent, due: lastDue(agent, nowDate) })).filter((agent) => isExpected(agent, agent.due));
   const health = new Map((await conn('job_health').whereIn('job_name', expected.map((a) => a.job)).select('job_name', 'last_success_at'))
     .map((row) => [row.job_name, row.last_success_at]));
@@ -110,6 +111,11 @@ async function checkMissed(conn, nowDate) {
     const last = agent.lastRun ? await agent.lastRun(conn, agent) : health.get(agent.job);
     if (!last || new Date(last) < agent.due) missed.push({ ...agent, last });
   }
+  return missed;
+}
+
+async function checkMissed(conn, nowDate) {
+  const missed = await missedAgents(conn, nowDate);
   const more = missed.length - MAX_MISSED;
   const lines = missed.slice(0, MAX_MISSED).map(missedLine);
   if (more > 0) lines.push(`Also did not run: ${missed.slice(MAX_MISSED).map((m) => m.name).join(', ')}.`);
@@ -259,4 +265,4 @@ function agentAuditLines(checks) {
   return [...first, ...shown, ...quiet, ...ran];
 }
 
-module.exports = { DAILY_AGENTS, MAX_LINES, runAgentAuditChecks, agentAuditLines };
+module.exports = { DAILY_AGENTS, MAX_LINES, missedAgents, runAgentAuditChecks, agentAuditLines };

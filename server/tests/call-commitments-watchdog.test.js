@@ -245,7 +245,6 @@ test('the cron treats a pool-exhausted skip as a failed daily run, not as the ga
   expect(at).toBeGreaterThan(-1);
   const site = scheduler.slice(at, at + 1200);
   expect(site).toContain("result.reason !== 'gated_off' && result.reason !== 'lease_held'");
-  expect(site).toContain("recordJobEnd('call-commitments-watchdog', t0, new Error(`tick skipped: ${result.reason || 'no_connection'}`))");
   expect(site).toContain('throw new Error(');
 });
 

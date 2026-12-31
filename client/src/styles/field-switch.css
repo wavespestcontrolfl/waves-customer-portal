@@ -1,0 +1,13 @@
+/* The technician screens' switch (components/tech/FieldSwitch.jsx). The fallbacks are for the field pages outside the admin theme. */
+.field-switch { position: relative; flex: none; box-sizing: border-box; width: 52px; height: 32px; margin: 0; padding: 3px; border: 0; border-radius: 999px; background: #bfd2e2; cursor: pointer; touch-action: manipulation; transition: background-color .15s; }
+/* A 48px tall place to tap, wider than what shows. */
+.field-switch::after { content: ""; position: absolute; inset: -8px -6px; }
+.field-switch[aria-checked="true"] { background: var(--waves-ocean, #065a8c); }
+.field-switch-knob { display: block; width: 26px; height: 26px; border-radius: 999px; background: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: transform .15s; }
+.field-switch[aria-checked="true"] > .field-switch-knob { background: var(--surface-primary, #ffffff); transform: translateX(20px); }
+.field-switch:disabled { opacity: .5; cursor: not-allowed; }
+.field-switch:focus-visible { outline: 2px solid var(--waves-ocean, #065a8c); outline-offset: 2px; }
+.field-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 48px; font-size: 16px; line-height: 1.35; }
+.field-switch-words { flex: 1; padding: 6px 0; min-width: 0; overflow-wrap: anywhere; }
+.field-switch-detail { display: block; margin-top: 2px; font-size: 14px; opacity: .8; }
+@media (prefers-reduced-motion: reduce) { .field-switch, .field-switch-knob { transition: none; } }

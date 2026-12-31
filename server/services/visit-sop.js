@@ -52,7 +52,9 @@ async function lawnSelection(conn, visit, facts, ownMonth) {
   const stepMonth = windowMonth || planEngine().roundRouting(visit, trackKey)?.month || ownMonth;
   const { track, visit: recipe } = stepFor(stepMonth);
   const { visit: step } = await planEngine().visitForPlan(conn, recipe, visit, null, { track, trackKey });
-  return { grass: trackKey, month: String(stepMonth), planned: { program: track, step } };
+  // The visit's own lawn as the visit card reads it: Bahia itself, never a patch of it in another lawn.
+  const ownGrass = await require('./job-card-lawn-grass').visitGrassType(visit.id, conn);
+  return { grass: trackKey, month: String(stepMonth), planned: { program: require('../config/grass-notes').programForGrass(ownGrass, track), step } };
 }
 
 // The picked roach decides a cockroach visit's card (roach-kind.js), and what went down at the home before a mosquito plan visit's

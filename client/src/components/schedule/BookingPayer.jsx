@@ -1,8 +1,8 @@
 // admin-ui-standard: v1
-// "Who pays?" on New Appointment (owner 2026-12-29). A new payer: their name is enough to book; without an invoice email
+// "Bill to" on New Appointment (owner 2026-12-29). A new payer: their name is enough to book; without an invoice email
 // they are "not confirmed", and the office is asked for it.
 import { useEffect, useRef, useState } from 'react';
-import { Badge, Button, Field, Input, SearchInput, Select, UiSurface } from '../ui';
+import { Badge, Button, Field, Input, SearchInput, Select, SwitchRow, UiSurface } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import { isAdminLogin } from '../../lib/adminAuth';
 
@@ -24,6 +24,27 @@ const bodyOf = ({ payer, chosen, other }) => {
   return other ? {} : { selfPayOverride: true };
 };
 
+// "Email and text payer" (owner 2026-12-30): the payer is told when the visit is booked, by whichever of the two they have. On
+// for every booking; turned off, it is on again when the payer or the customer changes. One turned off while a new customer is
+// still being typed stays off once they are saved. Shown only while the server `offers` it.
+const NOTICE_LABELS = { '': '', email: 'Email payer', text: 'Text payer', 'email,text': 'Email and text payer' };
+const noticeWays = (payer) => [payer?.ap_email && 'email', payer?.ap_phone && 'text'].filter(Boolean);
+function usePayerNotice(customerId, payer, offers) {
+  const [off, setOff] = useState(null);
+  if (off && customerId && !off.customerId) setOff({ ...off, customerId });
+  else if (off && (off.payerId !== payer?.id || off.customerId !== customerId)) setOff(null);
+  const ways = offers ? noticeWays(payer) : [];
+  const label = NOTICE_LABELS[ways.join()];
+  const on = Boolean(label && !off);
+  return {
+    label, on,
+    turn: (next) => setOff(next ? null : { customerId, payerId: payer.id }),
+    // The payer hears once a booking, so only its first save asks. It says who the form showed and
+    // which ways it named; the server finds the address.
+    ask: (savedSoFar) => (on && !savedSoFar ? { notifyPayerId: payer.id, notifyPayerBy: ways } : {}),
+  };
+}
+
 // The choice belongs to one customer: picking another starts again. One made while a new customer is still being typed goes
 // with them once they are saved.
 export function useBookingPayer(customerId, answer, said) {
@@ -32,9 +53,10 @@ export function useBookingPayer(customerId, answer, said) {
   const start = startOf(customerId, answer, said);
   const now = picked && (!picked.customerId || picked.customerId === customerId) ? picked : start;
   const bodyFields = bodyOf(now);
+  const notice = usePayerNotice(customerId, now.payer, answer?.payerNotice);
   return {
-    other: now.other, payer: now.payer, payerId: now.payer?.id ?? null, unfinished: now.other !== false && !now.payer, bodyFields, said,
-    savedAs: JSON.stringify(bodyFields), // the same words while the choice stands: Save compares them
+    other: now.other, payer: now.payer, payerId: now.payer?.id ?? null, unfinished: now.other !== false && !now.payer, bodyFields, said, notice,
+    savedAs: JSON.stringify({ ...bodyFields, notify: notice.on && notice.label }), // the same words while the choice stands: Save compares them
     refusesPrepay: Boolean(bodyFields.payerId), // the server refuses prepay with a chosen payer
     choose: (next) => setPicked({ customerId, chosen: true, ...next }),
     asks: (cardAsk) => cardAsk && now.other === false, // nobody asks the customer for a card when someone else pays
@@ -108,7 +130,7 @@ function PayerPicker({ value, disabled }) {
     <UiSurface>
       <fieldset disabled={disabled} className="m-0 mb-3 grid gap-2 border-0 p-0">
         {long && <SearchInput aria-label="Search payers" value={search} onChange={(e) => setSearch(e.target.value)} />}
-        <Field label="Who pays?">
+        <Field label="Bill to">
           <Select value={shown} onChange={(e) => pick(e.target.value)}>
             {shown === '' && <option value="" disabled>Choose</option>}
             <option value="customer">Customer</option>
@@ -123,6 +145,7 @@ function PayerPicker({ value, disabled }) {
           </div>
         )}
         {shown === 'new' && <NewPayer said={value.said} onSaved={(payer) => value.choose({ other: true, payer })} />}
+        {value.notice.label && <SwitchRow label={value.notice.label} checked={value.notice.on} onChange={value.notice.turn} />}
         {value.payer && !value.payer.ap_email && <Badge tone="alert" className="justify-self-start">Payer not confirmed</Badge>}
       </fieldset>
     </UiSurface>

@@ -81,6 +81,22 @@ postgres('page numbers against migrated PostgreSQL', () => {
     expect(after.customers.lost - before.customers.lost).toBe(1);
   });
 
+  test('Dashboard: plan customers kept leaves out everyone without a plan when the window began', async () => {
+    const { computeCoreKpis } = require('../routes/admin-dashboard');
+    const read = async () => (await computeCoreKpis('last_7')).retention;
+    const before = await read();
+    const gone = { active: false, pipeline_stage: 'churned', churned_at: etDateString(addETDays(new Date(), -1)), monthly_rate: null };
+    const old = { member_since: '2020-01-10' };
+    await customer({ ...old, monthly_rate: 40 });
+    await customer({ ...old, ...gone, churn_mrr: 40 });
+    await customer({ ...old, monthly_rate: null }); // on file, no plan
+    await customer({ ...old, ...gone, churn_mrr: null }); // left, but had no plan
+    await customer({ member_since: etDateString(new Date()), monthly_rate: 40 }); // joined inside the window
+    const after = await read();
+    expect([after.of - before.of, after.lost - before.lost]).toEqual([2, 1]);
+    expect(after.pct).toBe(Math.round(((after.of - after.lost) / after.of) * 1000) / 10);
+  });
+
   test('Dashboard: a plan counts on the day it was sold, also to a customer of years', async () => {
     const { PLAN_SOLD_SQL } = require('../services/monthly-snapshot-buyer-columns');
     const accepted = (customerId, at, monthly = 50) => trx('estimates').insert({ id: randomUUID(), token: randomUUID(), customer_id: customerId, customer_name: 'Sample Customer', status: 'accepted', accepted_at: at, monthly_total: monthly });

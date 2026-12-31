@@ -1236,6 +1236,10 @@ const VERIFIED_VERSION_PARAMS = {
   // A technician's cart binds the line, or the products, amounts and branch, their card showed (tech-cart-action.js).
   change_my_cart: '_verified_cart_line',
   order_my_cart: '_verified_cart',
+  // Cancel, price and payment on a technician's own visit bind what their card showed (tech-visit-actions.js).
+  cancel_my_visit: '_verified_visit',
+  change_visit_price: '_verified_price',
+  take_visit_payment: '_verified_payment',
   adjust_stock: '_verified_inventory_version',
   // save_shelf_counts binds every product, its count and the stock it had when the card was shown.
   save_shelf_counts: '_verified_shelf_version',
@@ -1292,6 +1296,8 @@ const VERIFIED_VERSION_PARAMS = {
   schedule_sms: '_verified_schedule_sms_version',
   // split_visit binds the stop and every live service on it.
   split_visit: '_verified_split_visit_version',
+  // add_visit_service binds the visit, its lines, the price, both totals, who it bills and the bills the card named.
+  add_visit_service: '_verified_add_visit_service_version',
   // label_visit_photo binds the photo, its new label and kind, and what it said before.
   label_visit_photo: '_verified_photo_label_version',
   // complete_visit binds the visit, everything sent to the completion, and the bill.
@@ -3526,7 +3532,7 @@ A handful of write actions exist now (owner ruling 2026-09-28) — resolve/ignor
 - Open work: needs_me (everything open: unresolved admin alerts + the dashboard's standing counts, each with area, link, done-when and who may act; older unlabeled alerts come back separately as "unsorted" and are not counted as work). Read-only; never resolve a "person" item.
 - One alert: explain_alert (what a bell means, who it is about, whether it is still true, the next step). Use it for "what is this alert?"; pass alert_id when the page state has one.
 - Internal crons: get_scheduled_job_health (the portal's OWN scheduled jobs — pricing sweeps, syncs, reminder crons — last run/success, failure streaks, stuck-mid-run). The internal counterpart to the external checks above.
-- Switches: explain_switch (is a portal feature on or off, the switches its note names, and the owner's dated decision). Use it for every "why is this off?" or "why isn't it running?". Give a reason only when it returned one.
+- Switches: explain_switch (is a portal feature on or off, or which mode it is set to, the switches its note names, and the owner's dated decision). Use it for every "why is this off?" or "why isn't it running?". Give a reason only when it returned one.
 - SendGrid: get_email_suppressions (recent bounces/blocks/spam reports), check_email_suppression (is ONE address suppressed). A suppressed address silently swallows every send.
 - Google Business Profiles: get_gbp_status (connection + verification/suspension + latest posts per location). Reviews use the review tools.
 - GA4: get_ga4_snapshot (live traffic + conversion events, lags ~1 day). Deeper trends live on the dashboard.
@@ -3996,9 +4002,10 @@ WHAT YOU CAN PREPARE (a card, and the technician taps to do it):
 - A new customer, with add_customer.
 - A visit of the technician's own, from one of their stops or for a customer they just added, when book_visit is among your tools.
 - Their own product cart, when change_my_cart and order_my_cart are among your tools: put a product in it, then send it. Never say a price or what is left of the weekly limit.
+- On their own visit, when these are among your tools: cancel or skip it (cancel_my_visit), change its price (change_visit_price), or take a payment for it (take_visit_payment). The admins are told each time.
 
 WHAT YOU CANNOT DO:
-- You cannot change anything else: no other record, schedule or note, and you cannot send a customer a text, email or invoice.
+- You cannot change anything else: no other record, schedule or note, and you cannot write a customer a text, email or invoice.
 - When something is wrong (a broken tool, a low product, a customer issue, a wrong step), offer to message the office with message_office when you have that tool. Without it, tell the technician to tap Office and say it there. Never say it was reported or sent: a message goes only when the technician taps Send on the card.
 - You cannot read customers who are not on the technician's current route, other technicians' work, calls, email, saved cards, or the company's costs, margins, revenue and pay. If asked, say this portal cannot do it and the office can.
 
@@ -4118,7 +4125,7 @@ async function proposeForClaude(req, { tool, input, why, context, direct = false
 
 // A command from the glasses (services/glasses-commands.js) asks its monthly limit before the long path starts. Past the
 // limit it ends here, with nothing proposed. True = answered.
-const LIMIT_REACHED = 'This one needs your phone: long answers from the glasses reached their limit for this month. Ask it here.';
+const { LIMIT_REACHED, whyStopped } = require('../services/intelligence-bar/spoken-wallet');
 const spokenLimitReply = (activeTask, historyBase = [], response = LIMIT_REACHED) => ({ response, spokenLimit: true,
   toolActivity: [], pendingActions: [], conversationHistory: historyBase, taskId: activeTask.id, taskState: 'responded' });
 async function endAtSpokenLimit({ req, res, activeTask, historyBase }) {
@@ -4134,8 +4141,7 @@ async function endAtSpokenLimit({ req, res, activeTask, historyBase }) {
 function stoppedTask(err, activeTask, proposals, failureTurn) {
   if (!err?.notSent) return { state: 'outcome_unknown' };
   const state = proposals.length ? 'awaiting_approval' : 'responded';
-  const why = err.code === 'SPOKEN_LIMIT' ? LIMIT_REACHED : 'This one was not finished from the glasses. Ask it here.'; // our own error, or a call that is only for the phone
-  return { state, response: { ...spokenLimitReply(activeTask, failureTurn?.historyBase, why), taskState: state } };
+  return { state, response: { ...spokenLimitReply(activeTask, failureTurn?.historyBase, whyStopped(err)), taskState: state } };
 }
 
 const answerSpokenCommand = async (command) => await answerOnShortPath(command) || endAtSpokenLimit(command);
@@ -5986,7 +5992,7 @@ router.get('/tasks', async (req, res, next) => {
 
 router.get('/tasks/:id', async (req, res, next) => {
   if (!gateEnvValue('GATE_IB_PLATFORM')) return res.status(404).json({ error: 'Not found' });
-  if (req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });
+  // A technician opens what they asked the glasses here too: a task is only ever the caller's own (IbTasks.get).
   try {
     const task = await IbTasks.get(req.params.id, getAdminActorId(req), req.query.session_id);
     if (!task) return res.status(404).json({ error: 'Task not found' });

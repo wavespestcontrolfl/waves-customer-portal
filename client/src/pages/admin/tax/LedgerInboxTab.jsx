@@ -7,7 +7,8 @@ import {
   Button,
   Card,
   CardBody,
-  Checkbox,
+  Switch,
+  SwitchRow,
   Field,
   Input,
   Select,
@@ -202,12 +203,11 @@ function InboxRow({ row, categories, busy, error, onAct, view = "open" }) {
           />
         )}
         <ShelfActions row={row} view={view} always={always} busy={held} onAct={act} />
-        <Checkbox
-          id={`always-${row.id}`}
+        <SwitchRow
           label="Always treat this payee this way (not for Later or Recorded)"
           checked={always}
           disabled={held}
-          onChange={(e) => setAlways(e.target.checked)}
+          onChange={setAlways}
         />
         {error && <ActionFeedback error>{error}</ActionFeedback>}
       </CardBody>
@@ -242,8 +242,7 @@ function RulesTable({ rules, busy, onToggle, categories, onSaved }) {
             <TD data-label="Priority">{r.priority}</TD>
             <TD data-label="Hits">{r.hits ?? 0}</TD>
             <TD data-label="On">
-              <Checkbox data-swipe-free
-                role="switch"
+              <Switch data-swipe-free
                 aria-label={`Enable rule ${r.pattern}`}
                 checked={!!r.enabled}
                 disabled={busy}

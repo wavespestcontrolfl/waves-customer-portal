@@ -166,12 +166,12 @@ test('the Wrap-up: a re-entry time set by hand comes back, and one the app worke
 test('the Wrap-up: a review request turned off stays off', async () => {
   const request = requestFor(MOSQUITO);
   const { unmount } = await open(FastCompleteMosquitoSheet, request);
-  const ask = () => screen.findByRole('checkbox', { name: 'Send review request' });
-  expect((await ask()).checked).toBe(true);
+  const ask = () => screen.findByRole('switch', { name: 'Send review request' });
+  expect((await ask()).getAttribute('aria-checked')).toBe('true');
   fireEvent.click(await ask());
   unmount();
   await open(FastCompleteMosquitoSheet, request);
-  expect((await ask()).checked).toBe(false);
+  expect((await ask()).getAttribute('aria-checked')).toBe('false');
   await complete();
   expect(request.sent('/complete')[0].requestReview).toBe(false);
 });

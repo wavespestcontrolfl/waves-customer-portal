@@ -31,7 +31,7 @@ const SQFT_SOURCES = {
   SUBDIVISION_MEDIAN: 'subdivision_median',
   // The home's own building permit's conditioned area (address-match R2-B,
   // GATE_LOOKUP_PERMIT_FACTS; the lookup exposes it as
-  // enriched.permitBuildingFacts only beside an empty home sqft). This
+  // enriched.permitBuildingFacts beside an empty or web home sqft). This
   // house, not its neighbors, so it outranks the plat median — but it is
   // what was PERMITTED, not measured, so it stays a fallback source.
   PERMIT_PLAN: 'permit_plan',
@@ -148,7 +148,8 @@ function resolveHomeSqft({ extraction, parcel, lookupSqft, isCommercial, subdivi
   // New construction: the home's own building permit lists the plan's
   // conditioned area. Above the plat median (this house, not its neighbors),
   // below county and the caller; the lookup only exposes it when the record
-  // carries no home size, so no county figure is ever overridden here.
+  // carries no home size or only a web one, so no county figure is ever
+  // overridden here.
   if (positive(permitFacts?.conditionedSqft)) {
     return {
       value: Math.round(Number(permitFacts.conditionedSqft)),

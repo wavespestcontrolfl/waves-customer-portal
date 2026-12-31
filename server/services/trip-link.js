@@ -40,7 +40,7 @@ const ALGORITHM_VERSION = 1;
 // anchor is the arrival stamp (else the completion stamp).
 const WINDOW_BEFORE_MIN = 120;
 const WINDOW_AFTER_MIN = 30;
-// The nightly run also links again the worked day of a visit closed yesterday, up to this many days back.
+// The nightly run also links again a day with a completed visit that has no row yet, up to this many days back.
 const LATE_CLOSE_DAYS = 7;
 const MS_PER_MIN = 60000;
 const INSERT_CHUNK = 200;
@@ -74,7 +74,8 @@ function kindOfPoint(point, { radius, fences, home }) {
 
 /** The window one physical visit (all its members) may have been on site, and the stamp a tie is broken against. */
 function visitWindow(members) {
-  const completed = members.map((m) => ms(m.completed_at)).filter(Number.isFinite);
+  // A visit closed on a later day is stamped complete at noon of its own day: before an afternoon arrival that is no end, the arrival is.
+  const completed = members.map((m) => (ms(m.arrived_at) > ms(m.completed_at) ? ms(m.arrived_at) : ms(m.completed_at))).filter(Number.isFinite);
   const anchors = members.map((m) => ms(m.arrived_at || m.completed_at)).filter(Number.isFinite);
   if (!completed.length) return null;
   const completedMs = Math.max(...completed);
@@ -384,10 +385,10 @@ async function linkDay(conn, etDay, { technicianIds, dryRun, now = new Date(), r
 
 /**
  * The ET days the nightly run links, pure: yesterday; the day before again (a trip-data event can reach us up to
- * 12 hours late, bouncie-truck-stops.js, so at 01:40 yesterday may still miss a few); and the worked day of each visit
- * closed yesterday but worked earlier, up to LATE_CLOSE_DAYS back. A re-run replaces a day, so linking twice is safe.
+ * 12 hours late, bouncie-truck-stops.js, so at 01:40 yesterday may still miss a few); and the days lateArrivals finds,
+ * up to LATE_CLOSE_DAYS back. A re-run replaces a day, so linking twice is safe.
  * @param {Date} now
- * @param {Array<Date|string>} lateArrivals arrival stamps of the visits completed yesterday
+ * @param {Array<Date|string>} lateArrivals when the visits that still need a row were worked
  */
 function nightlyDays(now, lateArrivals = []) {
   const yesterday = etDateString(addETDays(now, -1));
@@ -397,14 +398,17 @@ function nightlyDays(now, lateArrivals = []) {
   return [...new Set([yesterday, etDateString(addETDays(now, -2)), ...late.sort().reverse()])];
 }
 
-/** Arrival stamps of the visits completed yesterday (ET) that arrived on an earlier day. */
+/**
+ * The worked days of the last LATE_CLOSE_DAYS that hold a completed visit with no row: closed after its day was linked (whatever its
+ * completion stamp says), or a night the run missed. Linking the day gives every visit its row, so a day comes up once.
+ */
 async function lateArrivals(conn, now) {
-  const { startMs, endMs } = ctx.etDayBounds(etDateString(addETDays(now, -1)));
-  const rows = await conn('scheduled_services').where({ status: 'completed' })
-    .where('completed_at', '>=', new Date(startMs)).where('completed_at', '<', new Date(endMs))
-    .where('arrived_at', '<', new Date(startMs))
-    .select('arrived_at');
-  return rows.map((row) => row.arrived_at);
+  const from = new Date(ctx.etDayBounds(etDateString(addETDays(now, -LATE_CLOSE_DAYS))).startMs);
+  const to = new Date(ctx.etDayBounds(etDateString(addETDays(now, -1))).startMs);
+  const visits = await ctx.completedVisitQuery(conn, { requireVehicle: false })
+    .whereRaw('COALESCE(s.arrived_at, s.completed_at) >= ? AND COALESCE(s.arrived_at, s.completed_at) < ?', [from, to])
+    .whereNotExists(conn('visit_gps_legs as g').whereRaw('g.scheduled_service_id = s.id'));
+  return visits.map((visit) => visit.arrived_at || visit.completed_at);
 }
 
 /** The nightly run (see nightlyDays). */

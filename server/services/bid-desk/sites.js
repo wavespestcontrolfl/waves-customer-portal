@@ -13,19 +13,19 @@ const { NOT_SPAM_SQL } = require('./index');
 const SITES = [
   { key: 'opengov', name: 'OpenGov', covers: 'Sarasota County, City of Bradenton', url: 'https://procurement.opengov.com', logo: 'opengov.png', from: 'opengov\\.com' },
   { key: 'openbids', name: 'Euna OpenBids', covers: 'Manatee County, airport, water district', url: 'https://www.demandstar.com', logo: 'euna.jpg', from: 'demandstar\\.com' },
-  { key: 'bonfire', name: 'Bonfire', covers: 'Sarasota County schools', url: 'https://www.sarasotacountyschools.net/page/vendors-bidder-list', logo: 'bonfire.png', from: 'bonfirehub\\.com' },
+  { key: 'bonfire', name: 'Bonfire', covers: 'Sarasota County schools', url: 'https://www.sarasotacountyschools.net/page/vendors-bidder-list', logo: 'bonfire.png', from: '(bonfirehub\\.com|procurement@eunasolutions\\.com)' },
   { key: 'vendorlink', name: 'VendorLink', covers: 'Manatee County schools, State College of Florida', url: 'https://www.myvendorlink.com', logo: 'vendorlink.png', from: 'myvendorlink\\.com' },
   { key: 'beacon', name: 'Beacon Bid', covers: 'Charlotte County schools', url: 'https://www.yourcharlotteschools.net/bids', logo: 'beacon-bid.png', from: 'beaconbid\\.com' },
   { key: 'housing', name: 'Housing Agency Marketplace', covers: 'Sarasota Housing Authority', url: 'https://www.housingagencymarketplace.com', logo: 'housing-agency-marketplace.png', from: '(internationaleprocurement|housingagencymarketplace)\\.com' },
   { key: 'charlotte', name: 'Charlotte County', covers: '', url: 'https://purchasingbids.charlottecountyfl.gov/VendorApplications/Create', logo: 'charlotte-county.png', from: 'charlottecountyfl\\.gov', office: true },
-  { key: 'punta_gorda', name: 'City of Punta Gorda', covers: '', url: 'https://www.cityofpuntagordafl.com', logo: 'city-of-punta-gorda.png', from: '(cityofpuntagordafl\\.com|ci\\.punta-gorda\\.fl\\.us)', office: true },
+  { key: 'punta_gorda', name: 'City of Punta Gorda', covers: '', url: 'https://punta-gorda.ionwave.net', logo: 'city-of-punta-gorda.png', from: '(ionwave\\.net|cityofpuntagordafl\\.com|ci\\.punta-gorda\\.fl\\.us)', office: true },
   { key: 'mfmp', name: 'MyFloridaMarketPlace', covers: 'State of Florida', url: 'https://vendor.myfloridamarketplace.com', logo: 'myfloridamarketplace.png', from: '(dms\\.myflorida|myfloridamarketplace)\\.com' },
   { key: 'sam', name: 'SAM.gov', covers: 'Federal', url: 'https://sam.gov', logo: 'sam-gov.png' },
   { key: 'buildingconnected', name: 'BuildingConnected', covers: 'Private builders', url: 'https://www.buildingconnected.com', logo: 'buildingconnected.png', from: 'buildingconnected\\.com' },
   { key: 'procore', name: 'Procore', covers: 'Private builders', url: 'https://www.procore.com', logo: 'procore.png', from: '(procoretech|procore)\\.com' },
   { key: 'bluebook', name: 'Blue Book', covers: 'Private builders', url: 'https://www.thebluebook.com', logo: 'blue-book.png', from: 'thebluebook\\.com' },
 ];
-const PURCHASING = '(purchas|procure|vendor|solicit|addend|\\mbids?\\M)';
+const PURCHASING = '(ionwave|purchas|procure|vendor|solicit|addend|\\mbids?\\M)';
 // A signed-up site that has sent nothing for this long may have stopped.
 const QUIET_MS = 90 * 24 * 60 * 60 * 1000;
 

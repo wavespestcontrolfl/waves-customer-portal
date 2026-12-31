@@ -404,7 +404,7 @@ describe('RecruitingPage — stage change dialog', () => {
 
     await openInterviewStageDialog();
 
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Move without notifying' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Move without notifying' }));
     fireEvent.click(screen.getByRole('button', { name: 'Move' }));
 
     await waitFor(() => expect(patchedBody).not.toBeNull());
@@ -1029,7 +1029,7 @@ describe('RecruitingPage — pre-hire verification checklist', () => {
     fireEvent.click(within(row).getByRole('button', { name: 'Note' }));
     fireEvent.change(within(row).getByLabelText(/note$/), { target: { value: 'Typed, then thrown away' } });
     fireEvent.click(within(row).getByRole('button', { name: 'Close' }));
-    fireEvent.click(within(row).getByRole('checkbox'));
+    fireEvent.click(within(row).getByRole('switch'));
     await waitFor(() => expect(patches).toHaveLength(1));
     expect(patches[0]).toEqual({ key: 'fdle_reviewed', done: true, initials: '', note: '' });
   });

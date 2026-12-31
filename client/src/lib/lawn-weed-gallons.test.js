@@ -19,6 +19,12 @@ describe('withLawnGallons: a mix nobody set gallons for takes what the whole law
     expect(grams(celsius(2), 12.2)).toBeCloseTo(0.085 * 28.3495 * 6.1, 1);
   });
 
+  test('gallons worked out from an amount or square feet work out the other products past the 40 a technician may pick', () => {
+    const [worked] = withLawnGallons([{ ...celsius(2), weedGroup: 'g', tankEntry: 'amount', treatedSqft: 21000 }], 30000);
+    expect([worked.sprayedGallons, gallonsDose(worked).amount]).toEqual([42, expect.closeTo(0.085 * 28.3495 * 21, 1)]);
+    expect(gallonsDose({ ...celsius(2), sprayedGallons: 42 })).toBeNull();
+  });
+
   test('a small patch gets the rate on its own square feet, not on its water rounded to a hundredth', () => {
     const [weed, wetter] = withLawnGallons(mix({ treatedSqft: '13' }), 6100);
     expect(weed.sprayedGallons).toBe(0.03);

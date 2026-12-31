@@ -3,6 +3,7 @@
 const dbModule = require('../../models/db');
 const { runInvoiceCheck } = require('./invoice-check');
 const { runPriceWatch } = require('./price-watch');
+const { latestStores } = require('./scan-runs');
 const { loadProgramHistory } = require('../procurement/siteone-programs-check');
 const { addETDays, etDateString } = require('../../utils/datetime-et');
 
@@ -73,9 +74,9 @@ function savedByList(decisions, { savedByItem, familyOf }) {
 
 /** Everything the Price Match page and the Monday note show. */
 async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRows } = {}) {
-  const [check, watch, rows, history] = await Promise.all([
+  const [check, watch, rows, history, stores] = await Promise.all([
     runInvoiceCheck({ conn, now, days, scoreVendorRows }), runPriceWatch({ conn, now }), conn(TABLE).orderBy('decided_at', 'desc').select('*'),
-    loadProgramHistory(conn, { months: 1 }),
+    loadProgramHistory(conn, { months: 1 }), latestStores({ conn, now }),
   ]);
   const { top, rest, checkItems, savedByItem, familyOf, items, ...totals } = check;
   const generics = await require('./generic-check').checkGenerics({ conn, now, items, scoreVendorRows }); // here: find-prices.js, which it asks, reads this file
@@ -108,7 +109,7 @@ async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRo
   const isNews = (line) => !said(line) && !isSettled({ price: line.price, on: line.readOn }, findItem(decisions, line), since);
   return {
     ...totals, savedFromList: savedByList(decisions, { savedByItem, familyOf }), week, rest: findings.filter((finding) => !week.includes(finding)), checkItems, myList, generics,
-    points: pointsOf(history[0]),
+    points: pointsOf(history[0]), stores,
     watch: {
       readOn: watch.readOn, read: watch.read, notRead: watch.notRead, endingSoon: watch.endingSoon,
       wentUp: watch.wentUp.filter(isNews),
@@ -197,6 +198,10 @@ function genericText({ brand, generic, on, verdict, brandPrice, genericPrice, le
 }
 const isToTell = ({ bought, on, verdict }) => bought || (verdict !== 'no_price' && on !== (verdict === 'cheaper'));
 const possibleText = ({ product, possible, price, possiblePrice, lessPct }) => `${possible} could stand in for ${product}, ${percent(lessPct)} less: ${priceText(possiblePrice)}, against ${priceText(price)}. Not approved`;
+// A product we do not carry (new-products.js): what is the same, what EPA's record says of its label, and what nobody checked.
+const foundText = ({ product, found, registration, price, foundPrice, lessPct, same, form, pests, places }) => `${found} (EPA ${registration}), which we do not carry, could stand in for ${product}, ${percent(lessPct)} less an ounce: `
+  + `${priceText(foundPrice)}${foundPrice.estimated ? ', shipping is an estimate' : ''}, against ${priceText(price)}. Same ${same.toLowerCase()}, ${form}. `
+  + `Its label names ${pests[0]} of the ${pests[1]} pests and ${places[0]} of the ${places[1]} places on ours. The price is a lead, not proof. Florida registration not checked. Read its label rates first. Not approved`;
 
 /** The Monday note, as plain lines. Empty when there is nothing to say. */
 function noteLines(week, cleared = []) {
@@ -208,7 +213,7 @@ function noteLines(week, cleared = []) {
     ['On your list:', week.myList.filter((row) => !cleared.some(({ id }) => id === row.id)).map(listText)],
     ['Back to the price you wanted:', cleared.map((row) => row.name)],
     ['Generics:', (week.generics?.pairs || []).filter(isToTell).map(genericText)],
-    ['Possible new generics, for you to approve:', (week.generics?.possible || []).map(possibleText)],
+    ['Possible new generics, for you to approve:', [...(week.generics?.possible || []).map(possibleText), ...(week.generics?.found || []).map(foundText)]],
   ].filter(([, lines]) => lines.length);
   if (!sections.length) return [];
   const share = week.overpaidPct == null ? '' : ` (${(week.overpaidPct * 100).toFixed(1)}%)`;
@@ -221,7 +226,7 @@ function noteLines(week, cleared = []) {
 /** Clears matched items and returns the Monday note's lines. */
 async function mondayNote({ conn = dbModule, now = new Date() } = {}) {
   const week = await loadWeek({ conn, now });
-  return noteLines(week, await clearMatched(week, { conn, now }));
+  return [...noteLines(week, await clearMatched(week, { conn, now })), ...await require('./saved-prices').savedPriceLines({ conn, now })];
 }
 
 module.exports = { loadWeek, listEntry, decide, clearMatched, mondayNote, noteLines, STATUSES };

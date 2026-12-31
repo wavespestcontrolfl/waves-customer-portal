@@ -110,7 +110,7 @@ function PdfPreviewModal({ previewRequest, onClose }) {
         });
         setState({ loading: false, error: '', data });
       } catch {
-        if (!cancelled) setState({ loading: false, error: 'Couldn’t load exact PDF preview — try again.', data: null });
+        if (!cancelled) setState({ loading: false, error: 'Couldn’t load exact PDF preview. Try again.', data: null });
       }
     })();
     return () => { cancelled = true; };

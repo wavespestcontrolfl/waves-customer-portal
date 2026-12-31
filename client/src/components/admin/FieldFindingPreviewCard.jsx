@@ -32,10 +32,10 @@ function findingHeading(item) {
 }
 
 function visibilityStatusText(active, activeEdit) {
-  if (!activeEdit || !active.gateMode || active.gateMode === 'off') return 'Office preview only — not shown to customer.';
+  if (!activeEdit || !active.gateMode || active.gateMode === 'off') return 'Office preview only, not shown to customer.';
   if (active.photoRemoved) return 'Yard photo removed from customer view.';
   if (!active.hasPhoto) return 'No yard photo attached.';
-  return active.showPhotoToCustomer ? 'Yard photo approved for customer view (manage in Send).' : 'Photo hidden from customer — inspect and enable in Send.';
+  return active.showPhotoToCustomer ? 'Yard photo approved for customer view (manage in Send).' : 'Photo hidden from customer. Inspect and enable in Send.';
 }
 
 function PhotoTakedownButton({ active, estimateId, status, state }) {

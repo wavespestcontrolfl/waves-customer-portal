@@ -73,8 +73,7 @@ import useModalFocus from '../../hooks/useModalFocus';
 import usePriorTrapsSet, { needsTrapCountOutRoster } from '../../hooks/usePriorTrapsSet';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { shownFeetByStop } from '../../lib/pest-tanks';
-import { gallonsOf } from '../../lib/lawn-weed-gallons';
-import { atMixedRate, mixFor, pestBandNote, sprayersFor } from '../../lib/spray-gallons';
+import { atMixedRate, mixFor, perGallonOf, pestBandNote, sprayersFor } from '../../lib/spray-gallons';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-default-mix';
 import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
 import { methodsForProduct } from '@application-method';
@@ -94,7 +93,7 @@ import {
   sizedForMethod, withOutsideSpray,
 } from '../../lib/fast-complete-dosage';
 import {
-  ProductSizingBadge, ProductSizingControls, SprayGallons, TankGallons, plannedAmountText, rowAmountText, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
+  ProductSizingBadge, ProductSizingControls, SprayGallons, SprayOwnMix, TankGallons, plannedAmountText, rowAmountText, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
 } from './FastCompleteProductSizing';
 import { listsProducts, onPestLines, protocolRows } from '../../lib/protocol-sheet-rows';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
@@ -123,7 +122,8 @@ import ProductsHead from './ProductsHead';
 import ProductList from './ProductList';
 import { useVisitMaterials } from './VisitMaterials';
 import PestProductLines from './PestProductLines';
-import { blankRows, inOneUnit, insideSprayRows, pestTankOf, tapPatches } from '../../lib/pest-sheet-rows';
+import { afterSaid, gallonsRecord } from '../../lib/amount-gallons';
+import { blankRows, eachGallon, inOneUnit, insideSprayRows, pestTankOf, shownStrength, tapPatches } from '../../lib/pest-sheet-rows';
 import AreaAddOnAmounts from './AreaAddOnAmounts';
 import ValueRow from './ValueRow';
 import { addOnRowsHold, seedAddOnRows } from '../../lib/area-addon-report-rows';
@@ -316,7 +316,7 @@ function blockedReasonFor(context, service) {
 // Its measure and starting unit are fixed when it lands on the sheet
 // (lib/fast-complete-products.js), so a later How change never re-labels an
 // amount already typed. What the tech typed wins.
-function productRow(product, { serviceType, totalAmount = '', common = null, visitMethod = DEFAULT_METHOD, added = false, lane = null }) {
+export function productRow(product, { serviceType, totalAmount = '', common = null, visitMethod = DEFAULT_METHOD, added = false, lane = null }) {
   const row = {
     product,
     productId: product.id,
@@ -398,7 +398,8 @@ function rowRate(row, sprayMethod) {
   // A rate typed for one way of spraying doesn't carry to another (its unit
   // is that way's): the report flow's way can change with the note's read.
   const typed = row.rateInput != null && (row.rateMethod == null || row.rateMethod === rowMethod(row, sprayMethod));
-  return { rate: typed ? row.rateInput : prefill, rateUnit: autoSizedRateUnit(row, typed, rateUnit), max };
+  // An entered amount goes with the strength its line shows.
+  return { rate: typed ? row.rateInput : prefill, rateUnit: autoSizedRateUnit(row, typed, rateUnit), max, ...shownStrength(row, rowMethod(row, sprayMethod)) };
 }
 
 // A product whose stock shows 0 for the unit it was measured in.
@@ -480,7 +481,7 @@ function completionBody(form, rows, { visitIdentity, ratingAllowed, tipsAvailabl
         totalAmount,
         amountUnit,
         applicationArea,
-        ...(gallonsOf(row) ? { sprayedGallons: gallonsOf(row) } : {}),
+        ...gallonsRecord(row, eachGallon(row, applicationMethod)),
         ...(Number(rate) > 0 && rateUnit ? { rate: Number(rate), rateUnit } : {}),
         // Linear feet are optional (owner 2026-10-22): an empty box sends no length, never 0.
         ...(applicationMethod === 'perimeter_spray' ? { areaValue: Number(form.linearFt) > 0 ? Number(form.linearFt) : null, areaUnit: 'linear_ft' } : {}),
@@ -686,7 +687,7 @@ function ratingFromContract(ratingContract, typedType) {
   };
 }
 
-function buildFastCompleteContext(data, ratingContract, cardDefaults, {
+export function buildFastCompleteContext(data, ratingContract, cardDefaults, {
   serviceType, reportFlow, laneKey, typedType, boraCareFlow, routedCustomerId, routedScheduledDate, routedPropertyId, routedAddress, routedServiceType, routedServiceKey,
 }) {
   const visit = data?.service || {};
@@ -969,7 +970,7 @@ const withPatches = (rows, patches) => rows.map((row) => (patches[row.productId]
 // added from the picker. One product, one row (/complete keeps only the
 // first row per product); an added product's editor is open while the tech
 // sets how much and how.
-function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null, areaAddOnOwn = null } = {}) {
+export function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null, areaAddOnOwn = null } = {}) {
   const startRow = (product) => ({ ...productRow(product, { serviceType, added: true, lane }), ...mixFor(product, ctx) });
   const [rows, setRows] = useDraftRows('rows', () => hydrateProductRowsFromUndo(
     [...ctx.rows, ...seedAddOnRows(areaAddOnOwn, ctx.products, (product) => productRow(product, { serviceType, lane }))],
@@ -1028,7 +1029,7 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
     setRows((prev) => prev.filter((row) => row.productId !== productId));
     setEditingId(null);
   }, []);
-  useVisitPicks(ctx.visit?.id, pickLineFor(serviceType), ctx.products, rows, addProduct, removeRow);
+  useVisitPicks(ctx.finished ? null : ctx.visit?.id, pickLineFor(serviceType), ctx.products, rows, addProduct, removeRow);
   // A rate typed for one spray method doesn't carry to another; keep auto-sized tank concentration (0.4 fl oz/gal Taurus).
   const followVisitMethod = useCallback((visitMethod) => {
     setRows((prev) => prev.map((row) => {
@@ -1043,7 +1044,9 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
     setRows((prev) => {
       const known = new Set(prev.map((row) => row.productId));
       const kept = prev.filter((row) => !dropped.includes(String(row.productId))).map((row) => (patches[row.productId] ? patchedRow(row, patches[row.productId], ctx) : row));
-      return [...kept, ...added.filter((row) => !known.has(row.productId)).map((row) => ({ ...row, ...mixFor(row.product, ctx) }))];
+      const filled = [...kept, ...added.filter((row) => !known.has(row.productId)).map((row) => ({ ...row, ...mixFor(row.product, ctx) }))];
+      // These lines show each spray's strength, so an amount the note gave goes on the record with it.
+      return slidesProducts(ctx) ? afterSaid(prev, filled.map((row) => ({ ...row, saidOnLine: true }))) : filled;
     });
   }, [ctx]);
   // A fresh stock read changes each row's stock on hand, nothing the tech set.
@@ -1265,7 +1268,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
 // agree; the trace only gives a perimeter spray its length. (The server
 // reads a spray sent with no method as a perimeter spray and refuses it
 // without linear feet.)
-const reportSprayMethod = (facts) => (facts?.spray === 'perimeter' ? 'perimeter_spray' : 'spot_treatment');
+export const reportSprayMethod = (facts) => (facts?.spray === 'perimeter' ? 'perimeter_spray' : 'spot_treatment');
 
 // What the record says about one product, heard from the note: how it went
 // down and the pests it was for; where only when the visit was in one place,
@@ -1415,6 +1418,20 @@ const adjustedTimeOnSiteField = (mins) => (
   canAdjustTimeOnSite() && Number.isInteger(mins) && mins >= 1 && mins <= 720 ? { timeOnSite: mins } : {}
 );
 
+// A product as the record gets it, here and on a visit already finished (LateProductsSheet.jsx).
+export function recordedProduct(row, heard, perimeterFeet = null) {
+  const application = recordedApplication(row, heard);
+  const { totalAmount, amountUnit } = submittedAmount(row.totalAmount, row.amountUnit);
+  return {
+    productId: row.productId,
+    ...application,
+    totalAmount,
+    amountUnit,
+    ...gallonsRecord(row, eachGallon(row, application.applicationMethod)),
+    ...(application.applicationMethod === 'perimeter_spray' ? { areaValue: perimeterFeet, areaUnit: 'linear_ft' } : {}),
+  };
+}
+
 function reportCompletionBody({
   form, rows, draft, perimeterFeet, trace, visitIdentity, tipsAvailable, customerText, recordFields = null,
   traceOnReport = true, visitPhotos, adjustedMinutes,
@@ -1436,18 +1453,7 @@ function reportCompletionBody({
     // traceOnReport): the server still checks it did not change, but freezes
     // the record as judged against no trace, so it sets no outdoor wait.
     ...(trace.zone && traceOnReport === false ? { traceShown: false } : {}),
-    products: rows.filter((row) => row.active).map((row) => {
-      const application = recordedApplication(row, heard);
-      const { totalAmount, amountUnit } = submittedAmount(row.totalAmount, row.amountUnit);
-      return {
-        productId: row.productId,
-        ...application,
-        totalAmount,
-        amountUnit,
-        ...(gallonsOf(row) ? { sprayedGallons: gallonsOf(row) } : {}),
-        ...(application.applicationMethod === 'perimeter_spray' ? { areaValue: perimeterFeet, areaUnit: 'linear_ft' } : {}),
-      };
-    }),
+    products: rows.filter((row) => row.active).map((row) => recordedProduct(row, heard, perimeterFeet)),
     areasServiced: heard?.areas || [],
     ...completionExtras,
     ...rodentBaitNoPesticideExtra(completionExtras?.structuredFindings, rows),
@@ -2987,7 +2993,7 @@ const placedMaterials = (materials, { ctx, service, diagUi }) => (slidesProducts
   ? { materialTiles: materials.tiles, materialsCard: () => null } : { materialTiles: null, materialsCard: materials.card });
 
 // The products of a general pest visit or re-service, each with its gallons or its amount in sight.
-function HouseMixLines({ products, method, dosageCtx, stickyPicks, locked, quickAmounts, materials, request }) {
+export function HouseMixLines({ products, method, dosageCtx, stickyPicks, locked, quickAmounts, materials, request }) {
   const { rows, catalog, editingId, updateRow, addProduct, addProtocolPickerProduct, scaleRows } = products;
   const picks = dosageCtx?.pickerProducts || [];
   const onAdd = (product) => {
@@ -3074,8 +3080,8 @@ function ProductsSection({
             const tank = pestTankOf(rows, row);
             return tank ? <TankGallons tank={tank} rows={rows} locked={locked} onScale={scaleRows} /> : amountRowFor(row);
           }}
-          // A tank line shows only its gallons, and an added product only its amount: the exact amount and rate are here.
-          more={(row) => (pestTankOf(rows, row) || (row.added && rowRate(row, method).rateUnit) ? amountRowFor(row) : null)}
+          // A tank line shows only its gallons, and an added product only its amount: the exact amount and rate are here. An added spray has its own switch.
+          more={(row) => (pestTankOf(rows, row) || (row.added && !perGallonOf(row, rowMethod(row, method)) && rowRate(row, method).rateUnit) ? amountRowFor(row) : null)}
         />
       )}
       {taurusNote && <p className="tech-brief-warning" role="status">{taurusNote}</p>}
@@ -3133,7 +3139,8 @@ function AddedProductEditor({ id, row, method, stickyPicks, locked, quickAmounts
         </div>
       )}
       <SprayGallons row={row} method={rowMethod(row, method)} locked={locked} onChange={onChange} />
-      <AmountEntry id={amountId} inputRef={amountRef} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={suggestedDose} onChange={onChange} />
+      <AmountEntry id={amountId} inputRef={amountRef} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={suggestedDose} onChange={(patch) => onChange(row.ownMix ? { ...patch, amountTyped: true } : patch)} />
+      <SprayOwnMix row={row} method={rowMethod(row, method)} locked={locked} onChange={onChange} />
       <RowMethodPicker row={row} method={method} sticky={stickyPicks} locked={locked} onChange={onChange} />
       <div className="tech-product-editor-actions">
         <Button type="button" variant="ghost" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>

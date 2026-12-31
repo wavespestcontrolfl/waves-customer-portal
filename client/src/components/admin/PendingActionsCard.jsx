@@ -18,6 +18,7 @@
  * All approval hosts use the same controls and follow the active staff theme.
  */
 import { Button } from "../ui/Button";
+import { SwitchRow } from "../ui/FormParts";
 import { ASK_AGAIN, Countdown, NO_ANSWER, NO_OUTCOME, PlainCard, SavedRecord, showsPlain } from "./PlainActionCard";
 import { useEffect, useRef, useState } from "react";
 import { requestReason } from "../../lib/requestReason";
@@ -48,7 +49,7 @@ function paramLines(params) {
 // taxonomy (yellow = one Confirm, red = owner + exact-effect). Kinds group
 // the effect lines; colors are deliberately restrained — red is reserved
 // for the red tier and irreversible/contact flags, never decoration.
-const TIER_LABEL = { yellow: "Confirm to run", red: "Owner confirm — exact effects", green: "Read" };
+const TIER_LABEL = { yellow: "Confirm to run", red: "Owner confirm: exact effects", green: "Read" };
 const KIND_LABEL = { operational: "Operations", customer: "Customer record", billing: "Billing", comms: "Messages" };
 const KIND_ORDER = ["comms", "billing", "customer", "operational"];
 const RECEIPT_STATES = { completed: 'confirmed', partially_completed: 'partial', provider_accepted: 'accepted',
@@ -196,45 +197,36 @@ function ExpiredCard({ action, number, detail, ...controls }) {
 
 // One shortlist row: name, size, on hand before -> after; an unfit product
 // shows why and cannot be picked.
-function ProductChoiceRow({ actionId, choice, picked, busy, onPick }) {
+function ProductChoiceRow({ choice, picked, busy, onPick }) {
   const onHand = choice.on_hand == null ? "not counted yet" : `${choice.on_hand} ${choice.unit || ""}`.trimEnd();
   const after = choice.stock_after == null ? null : `${choice.stock_after} ${choice.unit || ""}`.trimEnd();
+  const size = choice.container_size ? ` · ${choice.container_size}` : "";
+  const change = choice.selectable && after ? ` → ${after}` : "";
+  const why = !choice.selectable && choice.reason ? ` · ${choice.reason}` : "";
   return (
-    <label
-      className={`flex items-start gap-2 min-h-11 py-1.5 text-[14px] ${choice.selectable ? "text-zinc-900 cursor-pointer" : "text-zinc-500"}`}>
-      <input
-        type="radio"
-        name={`product-choice-${actionId}`}
-        value={choice.product_id}
-        disabled={!choice.selectable || busy}
-        checked={picked === choice.product_id}
-        onChange={() => onPick(choice.product_id)}
-        className="mt-0.5 h-[18px] w-[18px] accent-[var(--waves-ocean)]"
-      />
-      <span>
-        <span className="font-medium">{choice.name}</span>
-        {choice.container_size ? ` · ${choice.container_size}` : ""}
-        {` · on hand ${onHand}`}
-        {choice.selectable && after ? ` → ${after}` : ""}
-        {!choice.selectable && choice.reason ? ` · ${choice.reason}` : ""}
-      </span>
-    </label>
+    <SwitchRow
+      label={`${choice.name}${size}`}
+      detail={`On hand ${onHand}${change}${why}`}
+      checked={picked === choice.product_id}
+      disabled={!choice.selectable || busy}
+      onChange={(on) => onPick(on ? choice.product_id : null)}
+    />
   );
 }
 
 // A "choose the product" card (owner 2026-10-07): the server's shortlist, a
 // pick, and "Use this product". Nothing is written here; the server answers
 // with a normal card for the picked product.
-function ProductPickerControls({ actionId, choices, picked, busy, status, remaining, onPick, onChoose, onCancel }) {
+function ProductPickerControls({ choices, picked, busy, status, remaining, onPick, onChoose, onCancel }) {
   return (
     <div className="flex flex-col gap-2">
       <Countdown remaining={remaining} />
-      <fieldset className="border-0 m-0 p-0 flex flex-col gap-1">
+      <fieldset className="border-0 m-0 p-0">
         <legend className="text-[14px] text-zinc-900 mb-1">
           Which product?
         </legend>
         {choices.map((choice) => (
-          <ProductChoiceRow key={choice.product_id} actionId={actionId} choice={choice} picked={picked} busy={busy} onPick={onPick} />
+          <ProductChoiceRow key={choice.product_id} choice={choice} picked={picked} busy={busy} onPick={onPick} />
         ))}
       </fieldset>
       <PickerButtons picked={picked} busy={busy} status={status} onChoose={onChoose} onCancel={onCancel} />
@@ -568,7 +560,7 @@ export default function PendingActionsCard({ actions, onResolved, inTask = false
             )}
 
             {!settled && choices ? (
-              <ProductPickerControls actionId={action.id} choices={choices} picked={picked} busy={busy} status={status}
+              <ProductPickerControls choices={choices} picked={picked} busy={busy} status={status}
                 remaining={remaining}
                 onPick={(productId) => setPickedById((previous) => ({ ...previous, [action.id]: productId }))}
                 onChoose={() => chooseProduct(action)} onCancel={() => decide(action, "cancel")} />

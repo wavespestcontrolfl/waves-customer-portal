@@ -120,7 +120,7 @@ describe('the swept eaves and webs box on a lane visit', () => {
   test('is not on the visit step', async () => {
     const request = makeRequest();
     await openSheet(request);
-    expect(screen.queryByRole('checkbox', { name: 'Swept eaves and webs' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Swept eaves and webs' })).toBeNull();
   });
 });
 

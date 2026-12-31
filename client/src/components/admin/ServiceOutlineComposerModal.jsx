@@ -15,7 +15,7 @@ import {
   Sprout,
   X,
 } from "lucide-react";
-import { Button, Badge, Select, useConfirmDialog } from "../ui";
+import { Button, Badge, Select, SwitchRow, useConfirmDialog } from "../ui";
 import useLockBodyScroll from "../../hooks/useLockBodyScroll";
 import useModalFocus from "../../hooks/useModalFocus";
 
@@ -412,13 +412,9 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
               </label>
 
               {!program && (
-                <label className="flex items-start gap-2 rounded-xs border border-zinc-200 bg-white p-3 text-sm text-zinc-700">
-                  <input type="checkbox" checked={includeProductCards} onChange={(event) => setIncludeProductCards(event.target.checked)} className="mt-1" />
-                  <span>
-                    Include approved product cards
-                    <span className="block text-14 leading-5 text-zinc-500">Only products with approved public facts can show.</span>
-                  </span>
-                </label>
+                <div className="rounded-xs border border-zinc-200 bg-white px-3">
+                <SwitchRow label="Include approved product cards" detail="Only products with approved public facts can show." checked={includeProductCards} onChange={setIncludeProductCards} />
+              </div>
               )}
 
               <Button type="button" className="w-full justify-center" onClick={loadPreview} disabled={loading}>
@@ -440,10 +436,7 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
                       </Select>
                     </label>
                   )}
-                  <label className="mt-2 flex items-start gap-2 text-sm text-zinc-700">
-                    <input type="checkbox" checked={revokeOldOnRegenerate} onChange={(event) => setRevokeOldOnRegenerate(event.target.checked)} className="mt-1" />
-                    <span>Revoke previous link only if the new outline is ready to share</span>
-                  </label>
+                  <SwitchRow label="Revoke previous link only if the new outline is ready to share" checked={revokeOldOnRegenerate} onChange={setRevokeOldOnRegenerate} />
                   <Button type="button" className="mt-3 w-full justify-center" onClick={regenerate} disabled={saving || loading || (confirmJurisdiction && !selectedJurisdiction)}>
                     <RefreshCw size={14} strokeWidth={1.75} className="mr-2" />
                     Regenerate
@@ -506,7 +499,7 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
               </div>
             )}
             {(validation.warnings || []).length > 0 && (
-              <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              <div className="mt-3 text-sm text-alert-fg">
                 <div className="font-medium">Warnings</div>
                 <ul className="mt-2 space-y-1">
                   {validation.warnings.map((item, index) => <li key={index}>{item}</li>)}

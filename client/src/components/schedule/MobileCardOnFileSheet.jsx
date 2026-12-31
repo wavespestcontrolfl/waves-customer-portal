@@ -52,7 +52,7 @@ function quoteAmountLabel(quote) {
   if (!quote) return null;
   const total = formatUsd(quote.total);
   if (quote.coveredByCredit) {
-    return `Account credit covers the invoice — card charge ${total}`;
+    return `Account credit covers the invoice, card charge ${total}`;
   }
   const surcharge = Number(quote.surcharge || 0);
   if (surcharge > 0) {
@@ -232,7 +232,7 @@ export default function MobileCardOnFileSheet({
         // Number(null) / Number("") coerce to 0, which would slip a null
         // expectedTotal past the server's `!= null` guard.
         if (typeof quote.total !== "number" || !Number.isFinite(quote.total)) {
-          throw new Error("Could not price this charge — no total was quoted");
+          throw new Error("Could not price this charge. No total was quoted");
         }
         setQuotes((prev) => ({ ...prev, [card.id]: quote }));
 

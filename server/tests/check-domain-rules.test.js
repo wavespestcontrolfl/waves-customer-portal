@@ -158,6 +158,26 @@ describe('check-domain-rules promoted AST gates', () => {
     });
   });
 
+  describe('staff-choices-are-switches', () => {
+    const file = 'client/src/pages/admin/SamplePage.jsx';
+
+    test('flags a checkbox or a radio circle on a staff screen, however its type is written', () => {
+      for (const jsx of [
+        '<input type="checkbox" checked={on} />',
+        "<input type={'radio'} />",
+        "<input type={many ? 'checkbox' : 'radio'} />",
+        '<div role="checkbox" aria-checked={on} />',
+      ]) expect(ruleIds(file, `const a = ${jsx};`)).toEqual(['staff-choices-are-switches']);
+    });
+
+    test('allows switches, other inputs and customer pages', () => {
+      for (const jsx of ['<SwitchRow label="Taxable" checked={on} />', '<input type="date" />', '<input type={kind} />']) {
+        expect(ruleIds(file, `const a = ${jsx};`)).toEqual([]);
+      }
+      expect(ruleIds('client/src/pages/MovingPage.jsx', 'const a = <input type="checkbox" />;')).toEqual([]);
+    });
+  });
+
   describe('no-direct-node-cron', () => {
     const file = 'server/services/sample-job.js';
 

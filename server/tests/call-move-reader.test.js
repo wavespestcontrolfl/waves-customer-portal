@@ -27,6 +27,11 @@ describe('checkCallMove', () => {
     expect(check({ time: 'morning', new_start: null })).toMatchObject({ action: 'move', time: 'morning', newStart: null });
   });
 
+  test('takes a one-word yes from the customer', () => {
+    const said = 'Agent: Can you do tomorrow at two?\nCaller: Okay.\nAgent: Great, I\'ll see you then.';
+    expect(check({ caller_quote: 'Okay.' }, [visit()], said)).toMatchObject({ action: 'move', newDate: '2026-11-10' });
+  });
+
   test('does nothing when the visit already has that time', () => {
     expect(check({}, [visit({ scheduled_date: '2026-11-10', window_start: '14:00:00' })])).toEqual({ action: 'none' });
     expect(check({ verdict: 'none' })).toEqual({ action: 'none' });
@@ -50,6 +55,11 @@ describe('checkCallMove', () => {
     ['new_time_has_passed', { new_date: '2026-11-09', new_start: '09:00' }],
     ['staff_words_not_found', { staff_quote: 'We moved it for you' }],
     ['caller_words_not_found', { caller_quote: null }],
+    ['caller_words_not_found', { caller_quote: '...' }],
+    ['caller_words_not_found', { caller_quote: 'works' }],
+    ['caller_words_not_found', { caller_quote: 'Okay' }],
+    ['staff_words_not_found', { staff_quote: 'Yes' }],
+    ['day_words_not_found', { day_quote: 'yes' }],
     ['day_words_not_found', { day_quote: 'Friday at two' }],
   ])('sends it to a person: %s', (reason, over) => {
     expect(check(over)).toEqual({ action: 'person', reason });

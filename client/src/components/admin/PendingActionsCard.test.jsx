@@ -212,12 +212,18 @@ test.each(['light', 'dark'])('a picker card lists the shortlist and sends only t
   expect(screen.queryByRole('button', { name: 'Confirm' })).toBeNull();
   const use = screen.getByRole('button', { name: 'Use this product' });
   expect(use).toBeDisabled();
-  const radios = screen.getAllByRole('radio');
-  expect(radios).toHaveLength(3);
-  expect(radios[2]).toBeDisabled();
+  const switches = screen.getAllByRole('switch');
+  expect(switches).toHaveLength(3);
+  expect(switches[2]).toBeDisabled();
   expect(screen.getByText(/Cannot convert fl_oz to lb/)).toBeInTheDocument();
-  expect(screen.getByText(/on hand not counted yet → 78 fl_oz/)).toBeInTheDocument();
-  fireEvent.click(radios[1]);
+  expect(screen.getByText(/On hand not counted yet → 78 fl_oz/)).toBeInTheDocument();
+  // One product at a time; turning the picked one off picks none.
+  fireEvent.click(switches[0]);
+  fireEvent.click(switches[1]);
+  expect(switches[0]).not.toBeChecked();
+  fireEvent.click(switches[1]);
+  expect(use).toBeDisabled();
+  fireEvent.click(switches[1]);
   expect(use).toBeEnabled();
   fireEvent.click(use);
   expect(await screen.findByText('Product chosen. Confirm the new card below.')).toBeInTheDocument();
@@ -234,7 +240,7 @@ test.each(['light', 'dark'])('a picker card lists the shortlist and sends only t
 test('a refused pick keeps the card and shows why', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 409, json: async () => ({ error: 'That product was not on this card. Nothing was written.' }) }));
   render(<PendingActionsCard actions={[PICKER]} variant="light" />);
-  fireEvent.click(screen.getAllByRole('radio')[0]);
+  fireEvent.click(screen.getAllByRole('switch')[0]);
   fireEvent.click(screen.getByRole('button', { name: 'Use this product' }));
   expect(await screen.findByText('That product was not on this card. Nothing was written.')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Use this product' })).toBeEnabled();
@@ -274,7 +280,7 @@ test('a lost choose response replays the same request and shows the card the ser
     .mockResolvedValueOnce(response({ success: true, replayed: true, pendingAction: NEXT_CARD }));
   vi.stubGlobal('fetch', fetch);
   render(<PendingActionsCard actions={[PICKER]} variant="light" />);
-  fireEvent.click(screen.getAllByRole('radio')[1]);
+  fireEvent.click(screen.getAllByRole('switch')[1]);
   fireEvent.click(screen.getByRole('button', { name: 'Use this product' }));
   expect(await screen.findByText('Product chosen. Confirm the new card below.')).toBeInTheDocument();
   expect(fetch).toHaveBeenCalledTimes(2);
@@ -286,7 +292,7 @@ test('a lost choose response replays the same request and shows the card the ser
 test('a follow-up card that the host list also carries after a refresh renders once', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({ success: true, outcome: 'completed', pendingAction: NEXT_CARD })));
   const view = render(<PendingActionsCard actions={[PICKER]} variant="light" />);
-  fireEvent.click(screen.getAllByRole('radio')[1]);
+  fireEvent.click(screen.getAllByRole('switch')[1]);
   fireEvent.click(screen.getByRole('button', { name: 'Use this product' }));
   expect(await screen.findByText('Product chosen. Confirm the new card below.')).toBeInTheDocument();
   view.rerender(<PendingActionsCard actions={[PICKER, NEXT_CARD]} variant="light" />);
@@ -296,7 +302,7 @@ test('a follow-up card that the host list also carries after a refresh renders o
 test('a refreshed host entry for a follow-up card wins: its settled receipt replaces the cached pending card', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({ success: true, outcome: 'completed', pendingAction: NEXT_CARD })));
   const view = render(<PendingActionsCard actions={[PICKER]} variant="light" />);
-  fireEvent.click(screen.getAllByRole('radio')[1]);
+  fireEvent.click(screen.getAllByRole('switch')[1]);
   fireEvent.click(screen.getByRole('button', { name: 'Use this product' }));
   expect(await screen.findByText('Product chosen. Confirm the new card below.')).toBeInTheDocument();
   view.rerender(<PendingActionsCard actions={[PICKER, { ...NEXT_CARD, receipt: { outcome: 'canceled', result: null } }]} variant="light" />);

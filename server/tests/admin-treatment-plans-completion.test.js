@@ -15,6 +15,8 @@ jest.mock('../middleware/admin-auth', () => ({
   requireTechOrAdmin: function requireTechOrAdmin(req, res, next) { next(); },
 }));
 jest.mock('../services/waveguard-plan-engine', () => ({ buildPlanForService: jest.fn() }));
+jest.mock('../services/truck-split', () => ({ ...jest.requireActual('../services/truck-split'), splitTrucks: jest.fn(async () => null) }));
+const { splitTrucks } = require('../services/truck-split');
 const db = require('../models/db');
 const { buildPlanForService } = require('../services/waveguard-plan-engine');
 const router = require('../routes/admin-treatment-plans');
@@ -28,6 +30,7 @@ async function run({ body = {}, query = {}, tech = false, post = false } = {}) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  splitTrucks.mockResolvedValue(null);
   process.env.GATE_LAWN_COMPLETION_DEFAULTS = 'true';
   process.env.GATE_LAWN_PROPERTY_HISTORY = 'true';
   db.chain.first.mockResolvedValue({ id: 'visit' });
@@ -220,17 +223,25 @@ test.each([false, true])('a technician reassigned during the address read gets n
 });
 
 // The Plan tab's notice text: a stock block names no planned quantity and an unmatched line is described, not raw.
-// `message` stays as the engine writes it (summarizeInventoryStatus) for the completion form, which reads these lists.
-test.each([true, false])('a stock block and an unmatched line carry a description with no planned amount, rate or price (technician=%s); message stays', async tech => {
+// `message` stays as the engine writes it (summarizeInventoryStatus) for the completion form, which reads these lists; a
+// technician's says no amount once there are two trucks, since the engine's names the company's stock.
+test.each([[true, true], [true, false], [false, true]])('a stock block and an unmatched line carry a description with no planned amount, rate or price (technician=%s, two trucks=%s); the code stays', async (technician, split) => {
+  const tech = technician && split;
+  splitTrucks.mockResolvedValue(split ? {} : null);
   const stock = { productId: 'p1', productName: 'Fixture Granule', code: 'inventory_insufficient_stock', severity: 'block', message: 'Fixture Granule requires 12.5 lb, but only 4 lb is on hand.' };
   const unmatched = { code: 'inventory_product_unmatched', severity: 'warning', message: 'Protocol line is not mapped to inventory: Fixture Liquid 0.5 fl oz per 1,000 ($1.91+$21.79)' };
   const blackout = { code: 'nitrogen_blackout', severity: 'block', message: 'Fixture County restricts nitrogen during this visit window.' };
-  buildPlanForService.mockResolvedValue({ propertyGate: { service: 'Lawn Care', blocks: [stock, blackout], warnings: [unmatched] }, protocol: { base: [], conditional: [] } });
-  const { propertyGate } = (await run({ tech })).body.plan;
+  buildPlanForService.mockResolvedValue({ propertyGate: { service: 'Lawn Care', blocks: [stock, blackout], warnings: [unmatched] }, protocol: { base: [], conditional: [], blocked: [stock] },
+    inventory: { status: 'blocked', blocks: [{ ...stock, inventory: { status: 'ok', onHand: 4, lowStockThreshold: 2, unit: 'lb' } }] } });
+  const { propertyGate, inventory, protocol } = (await run({ tech: technician })).body.plan;
   expect(propertyGate.blocks[0].description).toBe('Fixture Granule: not enough on hand for this visit.');
   expect(propertyGate.warnings[0].description).toBe('Protocol line is not mapped to inventory: Fixture Liquid');
   expect(propertyGate.blocks[1]).not.toHaveProperty('description');
-  expect(propertyGate.blocks[0].message).toBe(stock.message);
+  const message = tech ? 'Fixture Granule: not enough on hand for this visit.' : stock.message;
+  expect(propertyGate.blocks[0]).toMatchObject({ code: stock.code, message });
+  expect(inventory.blocks[0]).toMatchObject({ code: stock.code, message });
+  expect(protocol.blocked[0]).toMatchObject({ code: stock.code, message });
+  expect(inventory.blocks[0].inventory).toEqual({ status: 'ok', unit: 'lb', ...(!tech && { onHand: 4, lowStockThreshold: 2 }) });
   expect(propertyGate.warnings[0].message).toContain('Fixture Liquid 0.5 fl oz per 1,000');
 });
 

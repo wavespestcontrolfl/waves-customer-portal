@@ -1175,6 +1175,16 @@ describeDb('Bid Desk (PostgreSQL)', () => {
       await storeEmail({ from_address: 'permits@charlottecountyfl.gov', subject: 'Vendor registration received', received_at: ago(2) });
       expect((await sites()).charlotte.signedUp).toBe(true);
     });
+    test('Bonfire and Punta Gorda count when they write from the bid systems they use', async () => {
+      await mockPg('emails').whereRaw("from_address ~* '(bonfirehub|eunasolutions|ionwave|punta)'").update({ from_address: 'other@fixture.example' });
+      await storeEmail({ from_address: 'support.openbids@eunasolutions.com', subject: 'Your bids', received_at: new Date() });
+      const before = await sites();
+      expect([before.bonfire.signedUp, before.punta_gorda.signedUp]).toEqual([false, false]);
+      await storeEmail({ from_address: 'support.procurement@eunasolutions.com', subject: 'Welcome', received_at: new Date() });
+      await storeEmail({ from_address: 'notify@customer.ionwave.net', subject: 'Welcome', received_at: new Date() });
+      const after = await sites();
+      expect([after.bonfire.signedUp, after.punta_gorda.signedUp]).toEqual([true, true]);
+    });
     test('every site has its logo file', () => {
       const { SITES } = require('../services/bid-desk/sites');
       for (const { logo } of SITES) expect(require('fs').existsSync(require('path').join(__dirname, '../../client/public/brands', logo))).toBe(true);

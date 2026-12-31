@@ -54,8 +54,8 @@ describe("lawn report", () => {
   it("opens with every finding shown under its customer label and the summary on the report", () => {
     show();
     const dialog = openForm();
-    expect(dialog.getByRole("checkbox", { name: "Chinch bug damage" })).toBeChecked();
-    expect(dialog.getByRole("checkbox", { name: "Dry turf" })).toBeChecked();
+    expect(dialog.getByRole("switch", { name: "Chinch bug damage" })).toBeChecked();
+    expect(dialog.getByRole("switch", { name: "Dry turf" })).toBeChecked();
     expect(dialog.getByLabelText("Summary")).toHaveValue(ON_REPORT);
     expect(dialog.getByText(/^35 of 1000 characters\./)).toBeInTheDocument();
   });
@@ -63,7 +63,7 @@ describe("lawn report", () => {
   it("hiding a finding posts its stored name, and the report's own summary is not stored as staff wording", async () => {
     const { onChanged } = show();
     const dialog = openForm();
-    fireEvent.click(dialog.getByRole("checkbox", { name: "Chinch bug damage" }));
+    fireEvent.click(dialog.getByRole("switch", { name: "Chinch bug damage" }));
     await save(dialog);
 
     expect(posts("lawn", "edits")).toEqual([{ method: "POST", body: { hidden_findings: ["Southern chinch bug activity"], summary: "" } }]);
@@ -76,7 +76,7 @@ describe("lawn report", () => {
     show({ edits: lawnEdits({ findings, hidden_findings: ["Yellowing turf"] }) });
     const dialog = openForm();
     // Only one of the two is hidden, so the line is still on the report.
-    const box = dialog.getByRole("checkbox", { name: "color stress" });
+    const box = dialog.getByRole("switch", { name: "color stress" });
     expect(box).toBeChecked();
     fireEvent.click(box);
     expect(box).not.toBeChecked();
@@ -115,8 +115,8 @@ describe("lawn report", () => {
   it("a finding hidden earlier opens unchecked, and checking it shows it again", async () => {
     show({ edits: lawnEdits({ hidden_findings: ["Drought stress"] }) });
     const dialog = openForm();
-    expect(dialog.getByRole("checkbox", { name: "Dry turf" })).not.toBeChecked();
-    fireEvent.click(dialog.getByRole("checkbox", { name: "Dry turf" }));
+    expect(dialog.getByRole("switch", { name: "Dry turf" })).not.toBeChecked();
+    fireEvent.click(dialog.getByRole("switch", { name: "Dry turf" }));
     await save(dialog);
     expect(posts("lawn", "edits")[0].body.hidden_findings).toEqual([]);
   });
@@ -125,16 +125,16 @@ describe("lawn report", () => {
     const { onChanged } = show();
     adminFetch.mockResolvedValueOnce(refusal(400, "Hiding every finding leaves nothing to report. Send the estimate on its own instead."));
     const dialog = openForm();
-    fireEvent.click(dialog.getByRole("checkbox", { name: "Chinch bug damage" }));
-    fireEvent.click(dialog.getByRole("checkbox", { name: "Dry turf" }));
+    fireEvent.click(dialog.getByRole("switch", { name: "Chinch bug damage" }));
+    fireEvent.click(dialog.getByRole("switch", { name: "Dry turf" }));
     await save(dialog);
 
     expect(dialog.getByRole("alert")).toHaveTextContent("Hiding every finding leaves nothing to report. Send the estimate on its own instead.");
-    expect(dialog.getByRole("checkbox", { name: "Chinch bug damage" })).not.toBeChecked();
+    expect(dialog.getByRole("switch", { name: "Chinch bug damage" })).not.toBeChecked();
     expect(onChanged).not.toHaveBeenCalled();
 
     // The form is usable again: fix the edit and save.
-    fireEvent.click(dialog.getByRole("checkbox", { name: "Dry turf" }));
+    fireEvent.click(dialog.getByRole("switch", { name: "Dry turf" }));
     await save(dialog);
     expect(posts("lawn", "edits")).toHaveLength(2);
     expect(onChanged).toHaveBeenCalledTimes(1);
@@ -148,7 +148,7 @@ describe("lawn report", () => {
     fireEvent.click(dialog.getByRole("button", { name: "Save" }));
     fireEvent.click(dialog.getByRole("button", { name: "Save" }));
     expect(dialog.getByLabelText("Summary")).toBeDisabled();
-    expect(dialog.getByRole("checkbox", { name: "Dry turf" })).toBeDisabled();
+    expect(dialog.getByRole("switch", { name: "Dry turf" })).toBeDisabled();
     await act(async () => finish(ok()));
     expect(posts("lawn", "edits")).toHaveLength(1);
   });

@@ -144,7 +144,7 @@ function VisitExtras({ extras }) {
             return (
               <div key={i}>
                 {line.estimateLabel || line.name || 'Service'}
-                {priceLabel ? <span className="text-ink-secondary"> — {priceLabel}</span> : null}
+                {priceLabel ? <span className="text-ink-secondary">: {priceLabel}</span> : null}
               </div>
             );
           })}
@@ -155,7 +155,7 @@ function VisitExtras({ extras }) {
             <div className="font-medium">{quotedTermsLabel(estimate)}</div>
           )}
           {deposit?.payerBilled && (
-            <div className="text-ink-secondary">Bills to payer — do not collect from the homeowner</div>
+            <div className="text-ink-secondary">Bills to payer. Do not collect from the homeowner</div>
           )}
           {Number(deposit?.paid) > 0 && (
             <div className="text-ink-secondary">

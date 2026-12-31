@@ -334,10 +334,16 @@ customer's message by this rule.
    `bid_decided`): from a day after a bid is filed (at once when it is due within 2 days) it names every bid still new, rings with one phone banner (`bids_undecided`) once a
    day, Monday to Saturday, 8 AM to 6 PM Eastern, and closes by itself when none waits. Done hides it until the next day's ring. A new bid due within 2 days that arrives after the
    day's ring rings it again.
+   A contract another company holds rings 3 months before it ends (`server/services/bid-desk/contracts.js`, `dedupeKey` `bid-desk:contract:<contract>:<end date>`, done-when
+   `contract_asked`; owner 2026-12-30): once per end date, bell only, Monday to Saturday, 8 AM to 6 PM Eastern. It opens the contract and closes when its email goes out or the end date changes.
    Quoted SiteOne prices that are not held are one row (`server/services/price-scan/quote-alert.js`, `dedupeKey`
-   `siteone-quotes-not-honored`, done-when `quotes_honored`; owner 2026-12-30): checked daily with the 6 AM price scan, it names every
+   `siteone-quotes-not-honored`, done-when `quotes_honored`; owner 2026-12-30): checked daily with the 5:45 AM price scan, it names every
    item SiteOne's newest invoice or newer signed-in price puts above the rep's quote, also after the quote ended. It rings when an item
    joins or its price moves, and closes by itself when none is left.
+   Saved prices that look wrong are one row (`server/services/price-scan/saved-prices.js`, `dedupeKey` `saved-prices-to-check`,
+   done-when `saved_prices_agree`; owner 2026-12-30): each day the price check compares every saved price with its store, and names the ones it
+   may not correct by itself: a change over 25%, a product that sets customer quotes, sold out, or not surely the same thing. It rings when an
+   item joins or its price moves, keeps an item that could not be read that day, and closes by itself when none is left.
    A standing backlog (overdue promises past five) is a count on its page, never a bell:
    its aggregate row is Activity-only (`metadata.feed = 'activity'`). Engineering work a
    Claude window picks up by itself (an Intelligence Bar gap) goes to the Activity feed
@@ -547,7 +553,9 @@ customer's message by this rule.
 | `invoice-unsent:` | a scheduled invoice failed five times, or its send stopped partway and nobody knows if it arrived | sent, scheduled again, voided or archived |
 | `promo-charge-blocked:` | a saved card was not charged by a grouped-visit closeout, the balance sweep or the failed-card retry, because the bill's promo code could not be applied (at once; `promo-charge-bell.js`) | the code is applied or cancelled, or the bill is paid or closed |
 | `visit-overdue:` | the visit's day passed and it is still open; one per stop (customer, day, address), however many services | completed, cancelled or moved |
-| `stock-low:` | at its low mark, or short for the booked visits | restocked |
+| `stock-low:` | at its low mark, or short for the booked visits; with two trucks in use, also each truck that is low | restocked |
+| `truck-restock:` | with two trucks in use, stock came in that names no technician | a truck is picked under Movement History, or the restock is undone |
+| `truck-count:` | with two trucks in use, a product's trucks do not add up to the company total, or one used more than it held | a truck is counted |
 | `stock-unit:` | the unit needs review | the unit is set |
 | `may-cancel:` | the latest health score is at risk | the score recovers |
 | `card-expiring:` | an Auto Pay card expires within 7 days | the card is updated or no longer charged |
@@ -555,10 +563,12 @@ customer's message by this rule.
 | `customer-duplicate:` | two customers look like one person (the Duplicates page's own lists) | they are merged, or marked as not a duplicate |
 | `neighborhood-duplicate:` | two neighborhoods look like one place | they are merged, or marked as different places |
 | `payer-unconfirmed:` | an upcoming visit bills to a payer with no invoice email; one per payer | the email is added, or no booked visit bills to them |
+| `payer-not-told:` | the office left "Email and text payer" on while booking, and neither the email nor the text is known to have gone out | the visit is over or canceled, or a person marks it done |
 | `visit-billed-twice:` | one visit has two live bills | one bill is left |
 | `visit-booked-twice:` | one service is booked twice in one day, more than 7 days out (the 5:30 AM email has the nearer ones) | one visit is left, or the day enters the email's 7 days |
 | `home-saved-twice:` | one customer has the same address on two properties | one property is left |
 | `gate-code-failing:` | a neighborhood gate code was reported wrong on two visits since it was last confirmed; the alert never shows the code | it works again, or the office confirms, changes or retires it |
+| `siteone-ready:` | SiteOne emailed that an order is ready to pick up (`procurement/siteone-ready.js`); one per order number, never past the last day SiteOne keeps it | Picked up is tapped on the Truck tab, its stop there is done, or SiteOne sends the invoice |
 | `code-saved-twice:` | the same access code is on a customer twice; two different codes never ring | one code is left |
 | `visit-alert:` | a customer's concern, a product over its limit, a visit status that did not save, or a dispatch alert of a kind added later | the alert is resolved: Done here or in Follow-ups, or by itself |
 | `visit-check:` (list, never rings) | visit photos to check, or a product to rotate next time | the same |
@@ -1003,6 +1013,10 @@ Alerts that wait for proof (owner 2026-12-27). A text of ours that only PROMISES
 - A callback on the open follow-up list (`followup-sla-watcher.js`) stays listed past its 24 hours until someone reaches the
   person, without ringing again, and the 72-hour quiet close leaves that list alone. The nightly age-out no longer ends it
   (owner 2026-12-30); a callback it expired before then still reads as expired on its list. A list a person marked done keeps nothing.
+  A visit we promised to schedule stays listed the same way until it is booked or someone follows up.
+- An accepted estimate that left nothing to do still rings, then closes a day later once nothing is left to schedule. The reschedule page's
+  alerts (`reschedule-request`, `reschedule-left`) close when the visit is cancelled, run or moved by a person, the customer leaves, or a
+  person contacts them. "Quote promised on call, estimate already open" closes from the Activity list when the quote goes out.
 - `live_call_upset` closes when the call ends. `live_call_next_step` also closes once every promise of the call is kept.
 - "See you then", a thank-you with a name in it, and "I was able to ... DONE!" need no reply.
 - A promised follow-up visit is kept once the technician arrived on the promised day, even for a visit made before the call.
@@ -1023,7 +1037,8 @@ Held technician estimate (owner 2026-11-09, technician estimate tool step 2b; un
 first (`tech_estimates.office_first_reasons` is not empty), after the save commits. Category `estimate` with `bell: true`, headline
 "Estimates — check <technician first name>'s estimate for <who>", link `/admin/estimates?estimateId=<id>`, done-when
 `estimate_sent_or_closed`, dedupeKey `tech-estimate-office-first:<estimate id>` without `dedupeOpenOnly` (a closed row still holds the
-key, so the estimate never rings twice and no `RERING` entry is owed). The why names the first reason in a fixed order (a changed
+key, so an estimate that never went out rings once and no `RERING` entry is owed). When a technician taps Send on one the customer
+already has and the office must send it, the key adds `:<sent time>`: one bell per send, closed by the next send after the bell. The why names the first reason in a fixed order (a changed
 fact, a one-time job over the limit, an engine line to review, a possible current customer); the full list is in `detail`. The
 relevance sweep (class `tech_estimate_office_first`) closes the row once the estimate is sent, accepted, declined, expired, archived
 or gone. A send that is only queued, in flight or failed keeps the row open, because the close is final. A failure to raise is
@@ -1153,6 +1168,13 @@ changed the phone on the record.", `detail` the old and the new value, link and 
 **A technician added a customer** (owner 2026-12-26; `server/services/tech-add-customer.js`). One row per customer: category `customer` with
 `bell: true`, area Customers, headline "Customers — check <name>, a new customer", why "<Tech> added this customer.", `detail` the phone and
 address, link and subject the customer, done-when `admin_reviewed`, who `person`, dedupeKey `tech-add-customer:<customer id>`.
+
+**A technician changed the price of an estimate** (owner 2026-12-30; `server/services/tech-price-terms.js`, `GATE_TECH_PRICE_CHANGES` for a raise,
+`GATE_TECH_ESTIMATE_DISCOUNTS` for a discount, a setup-fee waiver or first-visit money off). One row per save that changes one of them, written with the
+save, so neither is kept without the other: category `estimate` with `bell: true`, area Estimates, headline
+"Estimates — check <Tech>'s price change for <name>", why "<Tech> changed the price: no discount to 10% off, “<reason>”." (the reason is left out when it does not
+fit; `detail` always has every change, its reason, and the totals before and after), link and subject the estimate, done-when `admin_reviewed`, who
+`person`, dedupeKey `tech-price-change:<estimate id>:<its version>`. A preview, or a save that changes none of them, rings nothing.
 
 **A technician changed a visit's price** (owner 2026-12-23; `server/services/tech-price-changes.js`, `GATE_TECH_PRICE_CHANGES`). One row per
 change, never folded into an earlier one: category `billing` with `bell: true`, area Billing, headline "Billing — check <name>'s new visit

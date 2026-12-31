@@ -77,7 +77,7 @@ environment that carries the row (prod does), **editing
   | One-time pest: 1.8x quarterly, first visit + 10%, $199 minimum (owner 2026-11-26) | `ONE_TIME.pest.newRule` | `legacyOneTimePestBuffer` |
   | Pest above 5,500 sq ft: +$8 a visit per 1,000 sq ft (owner 2026-11-26) | `PEST.aboveTablePer1000`, `PEST.aboveTableStartSqFt` | `legacyPestAboveTable` |
   | Bed bug and rodent guarantee sized on the whole home; first-visit roach fee, one-time pest and recurring pest stay on the ground floor (owner 2026-11-26, 2026-11-27) | `estimate-engine.js` | `legacyWholeHomeSizing` |
-  | One lawn price lane: Bermuda and Zoysia read the St. Augustine rows, Bahia keeps its own; one-time lawn 1.8x (owner 2026-11-26) | `LAWN_ONE_LANE`, `ONE_TIME.lawn.newRule` | `legacyLawnOneLane` |
+  | One lawn price lane: Bermuda, Zoysia and (owner 2026-12-30) Bahia read the St. Augustine rows; one-time lawn 1.8x (owner 2026-11-26) | `LAWN_ONE_LANE`, `ONE_TIME.lawn.newRule` | `legacyLawnOneLane`; Bahia rows: `legacyBahiaLawnPrice` (a Bahia quote from 2026-11-26 to 2026-12-30 carries `legacyLawnOneLane: false`) |
   | Bed bug added room $349, mosquito above 2 acres, stinging insect level 2 $275 (owner 2026-11-26) | `BED_BUG.chemical.addedRoomPrice`, `SPECIALTY.wasp.tiers` | `legacySpecialty1126` |
   | Bed bug heat by size, first chemical room $549, powderpost beetles (owner 2026-12-28) | `BED_BUG.newPrices`, `POWDERPOST_BEETLE` | `legacyBedBugPrices1228` |
   | Plan customer's one-time pest or mosquito minimum $149 (owner 2026-12-28) | `one-time-minimum.js` | `legacyOneTimePestMin199`, `legacyOneTimeMosquitoMin199` |

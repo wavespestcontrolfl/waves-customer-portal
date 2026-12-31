@@ -1,5 +1,7 @@
 'use strict';
 
+// One truck in use (truck-split.db.test.js has two).
+jest.mock('../services/truck-split', () => ({ refuseTotal: async () => {} }));
 const { bagWeightForProduct } = require('../services/spreader-settings');
 const mixPlan = require('../services/tech-mix-plan');
 const mixRules = require('../services/product-mix-rules');

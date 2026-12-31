@@ -26,7 +26,7 @@ import { renderWithDidYouMean } from "./DidYouMean";
 import { useEffect, useRef, useState } from "react";
 import { ActionFeedback, Badge, Button, Input, SearchInput, Select, cn } from "../ui";
 import { adminFetch } from "../../utils/admin-fetch";
-import { withPromiseEnding } from "../follow-through/usePromiseEnding";
+import { endingsFor, OwnerOnly, possiblyKept, VisitBooked, withPromiseEnding } from "../follow-through/usePromiseEnding";
 import { etDatetimeLocalToISO, etDatetimeLocalValue, formatETDateTime } from "../../lib/timezone";
 
 const PHASE_LABEL = {
@@ -449,7 +449,8 @@ function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt, onCallChanged,
                         <span className="text-ink-tertiary"> · {humanize(c.fulfillment.basis)}</span>
                       </div>
                     )}
-                    {c.status === "open" && c.fulfillment?.strength === "association" && (
+                    <VisitBooked row={c} /><OwnerOnly row={c} />
+                    {possiblyKept(c) && (
                       <div className="text-14 text-ink-secondary">
                         Possibly kept: {humanize(c.fulfillment.kind)}{c.fulfillment.matched_at ? ` on ${fmtWhen(c.fulfillment.matched_at)}` : ""}
                         <span className="text-ink-tertiary"> · {humanize(c.fulfillment.basis)} · same customer, not linked to this call; confirm with Done</span>
@@ -484,23 +485,16 @@ function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt, onCallChanged,
                         {c.status === "open" && c.human_state !== "confirmed" && (
                           <Button size="sm" variant="primary" disabled={!!busy} onClick={() => act("confirm", () => patchCommitment(c.id, { action: "confirm" }))}>Confirm</Button>
                         )}
-                        {c.status === "open" && (
+                        {endingsFor(c, c.status === "open").includes("fulfill") && (
                           <Button size="sm" variant="primary" disabled={!!busy} onClick={() => end(c, "fulfill", (_, change) => act(change.action, () => patchCommitment(c.id, change)))}>Done</Button>
                         )}
-                        {c.status === "open" && (
+                        {endingsFor(c, c.status === "open").includes("dismiss") && (
                           <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => end(c, "dismiss", (_, change) => act(change.action, () => patchCommitment(c.id, change)))}>Dismiss</Button>
                         )}
                         {c.status !== "open" && (
                           <Button size="sm" variant="primary" disabled={!!busy} onClick={() => act("reopen", () => patchCommitment(c.id, { action: "reopen" }))}>Reopen</Button>
                         )}
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          disabled={!!busy}
-                          onClick={() => setEditing({ id: c.id, description: c.description, due_at: etDatetimeLocalValue(c.due_at) })}
-                        >
-                          Edit
-                        </Button>
+                        {!c.owner_only && <Button size="sm" variant="primary" disabled={!!busy} onClick={() => setEditing({ id: c.id, description: c.description, due_at: etDatetimeLocalValue(c.due_at) })}>Edit</Button>}
                       </div>
                     )}
                   </li>

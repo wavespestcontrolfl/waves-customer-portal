@@ -1,11 +1,15 @@
 // admin-ui-standard: v1
 // Gas, or a store with an order waiting. The technician chooses whether it becomes a stop (owner 2026-12-24): the server puts it where
-// it adds the least driving and makes no visit late. Once added it says when, with Directions and Remove.
+// it adds the least driving and nobody is reached later, a store's on the next day with room. Once added it says when, with Directions
+// and Remove. An order the store said is ready opens on a tap, with its number for the counter and Picked up (owner 2026-12-30).
 import { useState } from 'react';
 import { Fuel } from 'lucide-react';
 import { BrandLogo } from '../../../components/admin/BrandLogo';
-import { Button, CloseButton, Dialog, DialogBody, DialogHeader, DialogTitle, buttonStyles, useUiDensity } from '../../../components/ui';
+import { Button, CloseButton, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, buttonStyles, useUiDensity } from '../../../components/ui';
+import { CartRow } from '../../../components/schedule/CartParts';
 import { Slide } from '../../../components/schedule/SlideRow';
+import { useProductPhoto } from '../../../lib/productPhotos';
+import { formatETDateOnly } from '../../../lib/timezone';
 import { adminFetch } from '../../../utils/admin-fetch';
 
 const post = (path, body) => adminFetch(path, { method: 'POST', body: JSON.stringify(body) });
@@ -14,12 +18,22 @@ function clockText(time) {
   const [hour, minute] = time.split(':').map(Number);
   return `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`;
 }
+const shortDay = (date) => formatETDateOnly(date, { weekday: 'short', month: 'short', day: 'numeric' });
+// The day too when it is not the one on screen.
+const addedNote = ({ date, time }, shown) => [date !== shown && shortDay(date), clockText(time)].filter(Boolean).join(', ');
 const directions = ({ destination, placeId }) => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}${placeId ? `&destination_place_id=${encodeURIComponent(placeId)}` : ''}`;
 
 function errandName({ gas, store, title }) {
   if (gas != null) return `Get gas (${gas}% left)`;
   if (!store) return title;
-  return `Stop at ${store.name}${store.branch ? ` (${store.branch})` : ''}`;
+  const branch = store.branch ? ` (${store.branch})` : '';
+  return store.ready ? `${store.name} order ready${branch}` : `Stop at ${store.name}${branch}`;
+}
+
+function noteOf({ added, takenBy, store }, shown) {
+  if (added) return addedNote(added, shown);
+  if (takenBy) return `${takenBy} has it`;
+  return store?.ready ? `Pick up by ${shortDay(store.ready.by)}` : null;
 }
 
 // One request at a time, and what went wrong with it.
@@ -86,7 +100,7 @@ function AddAction({ errand, name, technicianId, plan, step }) {
   const [stations, setStations] = useState(null);
   const day = { technicianId, date: plan.date };
   const add = (station) => step.run(async () => {
-    await post('/tech/truck-day/stops', { ...day, stopKey: errand.stopKey, ...(station ? { station: { placeId: station.placeId, lat: station.lat, lng: station.lng } } : {}) });
+    await post('/tech/truck-day/stops', { ...day, stopKey: errand.stopKey, number: errand.store?.ready?.number, ...(station ? { station: { placeId: station.placeId, lat: station.lat, lng: station.lng } } : {}) });
     setStations(null);
     await plan.onChange();
   });
@@ -100,16 +114,46 @@ function AddAction({ errand, name, technicianId, plan, step }) {
   );
 }
 
+function PickupRow({ product }) {
+  return <CartRow photoUrl={useProductPhoto(product.productId)} name={product.name} note={product.amountText} />;
+}
+
+// The number the counter asks for, and what to check before leaving. An order placed on the store's own site has its number alone.
+function PickupDialog({ store, onPickedUp, onClose }) {
+  const step = useStep();
+  const { number, products } = store.ready;
+  const pickedUp = () => step.run(async () => {
+    await post('/tech/truck-day/picked-up', { number });
+    onClose();
+    await onPickedUp();
+  });
+  return (
+    <Dialog open onClose={onClose} size="sm">
+      <DialogHeader onClose={onClose} className={products.length ? '' : 'border-b-0'}><DialogTitle>{store.name} #{number}</DialogTitle></DialogHeader>
+      {(products.length > 0 || step.error) && (
+        <DialogBody className="py-2">
+          <ul className="m-0 list-none p-0">{products.map((product, index) => <PickupRow key={index} product={product} />)}</ul>
+          {step.error && <div role="alert" className="text-alert-fg">{step.error}</div>}
+        </DialogBody>
+      )}
+      <DialogFooter><Button variant="primary" loading={step.busy} onClick={pickedUp}>Picked up</Button></DialogFooter>
+    </Dialog>
+  );
+}
+
 export default function StopSlide({ errand, technicianId, plan }) {
   const step = useStep();
+  const [open, setOpen] = useState(false);
   const name = errandName(errand);
   const { added, takenBy, stopKey, store } = errand;
   const canAdd = stopKey === 'gas' ? plan.gasPrices : Boolean(stopKey) && !takenBy;
   const picture = stopKey === 'gas' ? <Fuel size={44} aria-hidden="true" /> : <BrandLogo name={store?.name || 'SiteOne'} website={store?.website} size="lg" />;
+  const ready = Boolean(store?.ready);
   return (
-    <Slide picture={picture} name={name} error={step.error} note={added ? clockText(added.time) : takenBy && `${takenBy} has it`}>
+    <Slide picture={picture} name={ready ? <span className="text-[color:var(--waves-ocean)]">{name}</span> : name} error={step.error} note={noteOf(errand, plan.date)} onOpen={ready ? () => setOpen(true) : undefined}>
       {added && <AddedActions added={added} name={name} step={step} onChange={plan.onChange} />}
       {!added && canAdd && <AddAction errand={errand} name={name} technicianId={technicianId} plan={plan} step={step} />}
+      {open && <PickupDialog store={store} onPickedUp={plan.onPickedUp} onClose={() => setOpen(false)} />}
     </Slide>
   );
 }

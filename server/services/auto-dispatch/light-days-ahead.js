@@ -26,7 +26,7 @@ const WHY = {
   CUSTOMER_ASKED_TIME: 'customer asked for this time',
   RECURRING_FIRST_VISIT: 'first visit of a plan',
   WAVES_ASSESSMENT_FIXED: 'assessment keeps its time',
-  OFFICE_SHARED_HOUR: 'the office put two visits in its hour',
+  OFFICE_SHARED_HOUR: 'shares an hour with another customer, and a person placed at least one of them',
   MANUALLY_LOCKED: 'locked by staff',
   PROOFREADER_HOLD: HELD,
   PROOFREADER_UNSURE: HELD,

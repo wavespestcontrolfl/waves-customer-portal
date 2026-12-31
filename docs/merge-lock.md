@@ -19,16 +19,16 @@ Adam approved this on 2026-12-23: GitHub refuses a portal merge unless the full 
 
 **When a test failed because of `main`, and `main` is fixed now.** Merge `main` into the PR, push, and only then start a new run. Putting the `run-ci` label on again, or re-running the failed job, is not enough: GitHub can reuse the PR and `main` combined before the fix, and the same test fails again.
 
-**Batches (off).** Adam asked for this on 2026-12-24. While the repository variable `MERGE_BATCH` is `on`, PRs that Codex has passed share one full `tests` run instead of each having its own.
+**Batches (on; seen running 2026-12-30).** Adam asked for this on 2026-12-24. While the repository variable `MERGE_BATCH` is `on`, PRs that Codex has passed share one full `tests` run instead of each having its own.
 
 - Up to 4 PRs that need the same kind of tests go on top of `main` together. At most 3 batches run at once. When it is quiet, a PR goes alone at once.
 - Green: every PR in the batch gets `ready to merge`, and each is merged as before. Nothing merges by itself.
 - Red: each PR in it is tested alone, so one bad PR does not hold the others. To try a red one again without a new commit, re-run its failed jobs in GitHub.
-- Adding or removing `run-ci` still works: it asks for a place in a batch. The label `tests-alone` gives a PR its own run. A PR that changes a workflow file needs it.
+- Adding or removing `run-ci` still works: it asks for a place in a batch. The label `tests-alone` gives a PR its own run. A draft needs it, because batches skip drafts, and so does a PR that changes a workflow file.
 - A batch can hide that one PR needs another PR from the same batch. The run on `main` shows it if only one of them merges.
 - While `main` itself is red, every batch is red too. Fix `main` first.
 
-Try it while it is off: Actions, `merge-batch`, Run workflow, with PR numbers. That tests them together and changes nothing on the PRs. Turn it on: Settings, Secrets and variables, Actions, Variables, `MERGE_BATCH` = `on`. Turn it off: delete the variable, then add or remove `run-ci` on PRs that still wait. The code is in `scripts/merge-batch`.
+To test PRs together by hand: Actions, `merge-batch`, Run workflow, with PR numbers. That changes nothing on the PRs. The switch is in Settings, Secrets and variables, Actions, Variables: `MERGE_BATCH` = `on`. Turn it off: delete the variable, then add or remove `run-ci` on PRs that still wait. The code is in `scripts/merge-batch`.
 
 **When `main` goes red.** `.github/workflows/main-red.yml` wakes one Claude thread each time the full `tests` run on `main` fails. The thread says which PR broke it, whether it is a flake, and the likely fix. It only reports: Adam decides there whether to open the fix. PR runs and cancelled runs send nothing.
 

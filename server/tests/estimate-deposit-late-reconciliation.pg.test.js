@@ -337,9 +337,14 @@ async function addReceived(amount = 49) {
     const dispatch = jest.fn();
     try {
       await reached(locked);
-      await expect(Deposits.withInvoiceDepositSettlement(invoiceId, dispatch))
-        .rejects.toMatchObject({ code: 'INVOICE_BUSY_RETRY', status: 409 });
+      const busy = await Deposits.withInvoiceDepositSettlement(invoiceId, dispatch).catch((err) => err);
+      expect(busy).toMatchObject({ code: 'INVOICE_BUSY_RETRY', status: 409 });
       expect(dispatch).not.toHaveBeenCalled();
+      // What the pay page's visitor gets: "try again", not "Internal server error".
+      const res = { status: jest.fn(() => res), json: jest.fn() };
+      require('../middleware/errors').errorHandler(busy, { method: 'GET', originalUrl: '/api/pay/x', body: {} }, res, jest.fn());
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.json).toHaveBeenCalledWith({ error: 'This invoice is being updated. Please try again in a moment.', code: 'INVOICE_BUSY_RETRY' });
     } finally { release.resolve(); }
     await merge;
   });

@@ -67,6 +67,23 @@ const { addMonthsSameDay } = require('../utils/date-only');
     expect((await db('maintenance_alerts').where({ schedule_id: one.schedule.id }).first('status')).status).toBe('resolved');
   });
 
+  test('work logged under a schedule\'s own name moves its due point though nobody picked it', async () => {
+    const one = await setup({ is_overdue: true });
+    const entry = await service.recordMaintenance({ equipmentId: one.truck.id, taskName: ' oil change ', milesAtService: 33560 });
+    expect(entry.schedule_id).toBe(one.schedule.id);
+    expect(await due(one)).toEqual([41060, addMonthsSameDay(daysAgo(0), 6), daysAgo(0), false]);
+  });
+
+  test('None picked by a person, another name, or two schedules of one name leave the due point alone', async () => {
+    const one = await setup();
+    const before = await due(one);
+    await service.recordMaintenance({ equipmentId: one.truck.id, scheduleId: null, taskName: 'Oil change', milesAtService: 33560 });
+    await service.recordMaintenance({ equipmentId: one.truck.id, taskName: 'Oil leak fixed', milesAtService: 33560 });
+    await db('maintenance_schedules').insert({ equipment_id: one.truck.id, task_name: 'Oil Change', is_active: true });
+    await service.recordMaintenance({ equipmentId: one.truck.id, taskName: 'Oil change', milesAtService: 33560 });
+    expect(await due(one)).toEqual(before);
+  });
+
   test('deleting the newest entry goes back to the one before it', async () => {
     const one = await setup();
     await log(one, { performedAt: daysAgo(30), milesAtService: 31000 });

@@ -33,8 +33,8 @@ describe('property area review', () => {
     render(<PropertyServiceAreas {...props} onMeasurements={onMeasurements} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Review areas' }));
     const dialog = screen.getByRole('dialog');
-    const checks = within(dialog).getAllByRole('checkbox');
-    expect(checks.every(input => !input.checked)).toBe(true);
+    const checks = within(dialog).getAllByRole('switch');
+    expect(checks.every(box => box.getAttribute('aria-checked') === 'false')).toBe(true);
     fireEvent.click(checks[0]);
     fireEvent.change(screen.getByLabelText('Ornamental beds square feet'), { target: { value: '1500' } });
     expect(checks[0]).not.toBeChecked();
@@ -48,7 +48,7 @@ describe('property area review', () => {
     render(<PropertyServiceAreas {...props} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Review areas' }));
     fireEvent.change(screen.getByLabelText('Ornamental beds square feet'), { target: { value: '850' } });
-    fireEvent.click(screen.getAllByRole('checkbox')[0]);
+    fireEvent.click(screen.getAllByRole('switch')[0]);
     adminFetch.mockRejectedValueOnce(Object.assign(new Error('Property areas changed. Reload before saving your correction.'), { status: 409 }));
     fireEvent.click(screen.getByRole('button', { name: 'Save reviewed areas' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Property areas changed');
@@ -60,14 +60,14 @@ describe('property area review', () => {
     render(<PropertyServiceAreas {...props} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Review areas' }));
     fireEvent.change(screen.getByLabelText('Ornamental beds square feet'), { target: { value: '850' } });
-    fireEvent.click(screen.getAllByRole('checkbox')[0]);
+    fireEvent.click(screen.getAllByRole('switch')[0]);
     adminFetch.mockRejectedValueOnce(Object.assign(new Error('Property areas changed.'), { status: 409 }));
     fireEvent.click(screen.getByRole('button', { name: 'Save reviewed areas' }));
     adminFetch.mockResolvedValueOnce(reloaded);
     fireEvent.click(await screen.findByRole('button', { name: 'Load latest saved areas' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Load latest saved areas' })).not.toBeInTheDocument());
     expect(screen.getByLabelText('Ornamental beds square feet')).toHaveValue(850);
-    expect(screen.getAllByRole('checkbox')[0]).not.toBeChecked();
+    expect(screen.getAllByRole('switch')[0]).not.toBeChecked();
   });
   it('discards the correction when the reload describes a different property', async () => {
     const reloaded = measurements(); reloaded.propertyId = 'property-2'; reloaded.version = 'c'.repeat(64);
@@ -75,14 +75,14 @@ describe('property area review', () => {
     render(<PropertyServiceAreas {...props} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Review areas' }));
     fireEvent.change(screen.getByLabelText('Ornamental beds square feet'), { target: { value: '850' } });
-    fireEvent.click(screen.getAllByRole('checkbox')[0]);
+    fireEvent.click(screen.getAllByRole('switch')[0]);
     adminFetch.mockRejectedValueOnce(Object.assign(new Error('The service property changed. Reload the job.'), { status: 409 }));
     fireEvent.click(screen.getByRole('button', { name: 'Save reviewed areas' }));
     adminFetch.mockResolvedValueOnce(reloaded);
     fireEvent.click(await screen.findByRole('button', { name: 'Load latest saved areas' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('property changed');
     expect(screen.getByLabelText('Ornamental beds square feet')).toHaveValue(300);
-    expect(screen.getAllByRole('checkbox')[0]).not.toBeChecked();
+    expect(screen.getAllByRole('switch')[0]).not.toBeChecked();
   });
   it.each([
     ['the same row at a new address', { addressKey: 'new-address' }, true],
@@ -94,7 +94,7 @@ describe('property area review', () => {
     render(<PropertyServiceAreas {...props} visitArea="600" onVisitAreaChange={onVisitAreaChange} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Review areas' }));
     fireEvent.change(screen.getByLabelText('Ornamental beds square feet'), { target: { value: '850' } });
-    fireEvent.click(screen.getAllByRole('checkbox')[0]);
+    fireEvent.click(screen.getAllByRole('switch')[0]);
     adminFetch.mockRejectedValueOnce(Object.assign(new Error('Property areas changed. Reload before saving your correction.'), { status: 409 }));
     fireEvent.click(screen.getByRole('button', { name: 'Save reviewed areas' }));
     adminFetch.mockResolvedValueOnce({ ...first, version: 'c'.repeat(64), ...change });

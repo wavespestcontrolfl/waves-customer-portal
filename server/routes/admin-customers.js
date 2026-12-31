@@ -15,6 +15,7 @@ const router = express.Router();
 const db = require('../models/db');
 const { LIFETIME_REVENUE_SQL, lifetimeRevenueFor } = require('../services/customer-lifetime-revenue');
 const { technicianCurrentVisitFilter, technicianCustomerIdsSubquery, technicianServicesCustomer } = require('../services/technician-visit-scope');
+const { isTechnicianRequest, ownCustomerOnly } = require('../services/technician-visit-scope');
 const { readsAllMessages } = require('../services/tech-messages');
 const LeadScorer = require('../services/lead-scorer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
@@ -167,7 +168,7 @@ const TECH_360_STRIPPED_KEYS = [
   'estimates',
 ];
 const TECH_360_STRIPPED_CUSTOMER_FIELDS = [
-  'payerId', 'billingLane', 'annualValue', 'lifetimeRevenue',
+  'payerId', 'annualValue', 'lifetimeRevenue',
   'pipelineStage', 'churnReasonCode', 'leadScore', 'leadSource', 'leadSourceDetail',
   'landingPageUrl', 'lastContactDate', 'nextFollowUp', 'followUpNotes',
   'crmNotes', 'referralCode', 'hasLeftGoogleReview', 'reviewMarkedAt',
@@ -3516,12 +3517,13 @@ router.delete('/:id/multi-home-family', requireAdmin, async (req, res, next) => 
   } catch (err) { next(err); }
 });
 
-router.get('/:id/properties', requireAdmin, async (req, res, next) => {
+router.get('/:id/properties', ownCustomerOnly, async (req, res, next) => {
   try {
     const customerProperties = require('../services/customer-properties');
     await customerProperties.ensurePrimaryProperty(req.params.id).catch(() => {});
     const properties = await customerProperties.listProperties(req.params.id);
-    res.json({
+    if (isTechnicianRequest(req)) return res.json({ properties: await require('../services/customers/tech-customer-home').homesForTechnician(req, req.params.id, properties) });
+    return res.json({
       // canChangeAppointmentAddress stays true for Schedule tabs opened before the gate came out (they hide the picker without it).
       properties, canChangeAppointmentAddress: true, canChangePrimary: require('../config/feature-gates').gateEnvValue('GATE_IB_PLATFORM'),
       // Read once here so the panel mounts per-row area editors only when on.
@@ -3580,13 +3582,14 @@ router.post('/:id/properties/:propertyId/primary', requireAdmin, async (req, res
 });
 
 // GET /api/admin/customers/:id/timeline — unified customer timeline
-router.get('/:id/timeline', requireAdmin, async (req, res, next) => {
+router.get('/:id/timeline', ownCustomerOnly, async (req, res, next) => {
   try {
     const customerId = req.params.id;
     const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
+    if (isTechnicianRequest(req)) return res.json(await require('../services/customers/tech-customer-history').techCustomerTimeline(req, customerId, req.query || {}));
     const history = require('../services/customer-history');
-    res.json(await history.listCustomerTimeline(db, customerId, req.query || {}));
+    return res.json(await history.listCustomerTimeline(db, customerId, req.query || {}));
   } catch (err) {
     if (err?.status === 400) return res.status(400).json({ error: err.message });
     next(err);
@@ -4059,9 +4062,13 @@ router.get('/:id', async (req, res, next) => {
     });
     if (!isTechnician) return res.json(payload);
     const techPayload = techSafe360Payload(payload, { technicianId: req.technicianId });
-    const billing = await billingForTechnician(req, c.id);
+    const [billing, { payerName, ...account }] = await Promise.all([
+      billingForTechnician(req, c.id),
+      require('../services/customers/tech-customer-billing')
+        .techCustomerAccount(req, c, { scheduleLinesFromEstimate: bookingLinesFromEstimate, indexServicesForSchedule }),
+    ]);
     const bookFor = await require('../services/tech-book-visit').newCustomerBooker(req, c.id);
-    res.json({ ...techPayload, ...billing, bookFor });
+    res.json({ ...techPayload, ...billing, ...account, customer: { ...techPayload.customer, payerName }, bookFor });
   } catch (err) { next(err); }
 });
 
@@ -4960,19 +4967,18 @@ const customerUpdateHandler = async (req, res, next) => {
         if (e && e.billingRefusal) return res.status(400).json({ error: e.billingRefusal });
         if (e && e.code === '23505') {
           return res.status(409).json({
-            error: 'address_matches_existing_property',
-            message: 'That address already exists as another property on this customer.',
+            error: 'address_matches_existing_property', message: 'That address already exists as another property on this customer.',
           });
         }
         return next(e);
       }
-      // Refresh the pre-lock audit diff from the authoritative locked
-      // transition. This retains the existing audit/lane behavior while
-      // preventing a stale editor from auditing or messaging a transition
+      // Refresh the pre-lock audit diff from the authoritative locked transition. This retains the existing
+      // audit/lane behavior while preventing a stale editor from auditing or messaging a transition
       // another request already committed.
       changed.splice(0, changed.length, ...Object.keys(updates).filter((field) => committedBefore[field] !== committedAfter[field]));
       // What this save itself changed, for services/tech-customer-contact.js.
       req.committedSave = { before: committedBefore, after: committedAfter };
+      void require('../services/ai-incidents/people-corrections').recordCustomerFix({ ...req.committedSave, by: req.technicianId });
       if (emailSync?.heldNewsletterResume) {
         // Deferred held-newsletter DOI (2026-07-30 lane) — execute now that
         // the edit committed. Fire-and-forget WITH an owner (Codex #3084
@@ -5405,7 +5411,7 @@ router.put('/:id/contacts/:slot/tenant-reports', requireAdmin, async (req, res, 
   } catch (err) { next(err); }
 });
 
-// GET / PUT /api/admin/customers/:id/home-note   body { body, expectedUpdatedAt }   (admin only; a technician is 403)
+// GET / PUT /api/admin/customers/:id/home-note   body { body, expectedUpdatedAt }   (a technician: a customer on their route)
 // The office's way to write "About this home" (services/home-note.js) with no visit open. The same one note per customer
 // the technician reads at the top of the Visit Brief. A stale save is 409 with the current note. Staff only: never in a customer or token payload.
 const homeNoteCustomer = async (req, res) => {
@@ -5418,34 +5424,33 @@ const homeNoteCustomer = async (req, res) => {
   if (!customer) res.status(404).json({ error: 'Customer not found' });
   return customer ? { customer_id: customer.id } : null;
 };
-router.get('/:id/home-note', requireAdmin, async (req, res, next) => {
-  try {
-    const HomeNote = require('../services/home-note');
-    const row = await homeNoteCustomer(req, res);
-    if (row) HomeNote.sendHomeNote(res, await require('../services/home-note-photos').withPhotos(await HomeNote.readHomeNote(row)));
-  } catch (err) { next(err); }
-});
-router.put('/:id/home-note', requireAdmin, require('../services/home-note').homeNoteLimiter, async (req, res, next) => {
+router.get('/:id/home-note', ownCustomerOnly, async (req, res, next) => {
   try {
     const HomeNote = require('../services/home-note');
     const row = await homeNoteCustomer(req, res);
     if (!row) return;
-    HomeNote.sendHomeNote(res, await HomeNote.saveHomeNote(row, { ...HomeNote.saveInput(req), actor: HomeNote.homeNoteActor(req) }));
+    const out = await require('../services/home-note-photos').withPhotos(await HomeNote.readHomeNote(row));
+    HomeNote.sendHomeNote(res, isTechnicianRequest(req) ? await require('../services/customers/tech-customer-home').homeNoteForTechnician(req, row.customer_id, out) : out);
   } catch (err) { next(err); }
 });
-
-// Photos beside the note (services/home-note-photos.js).   POST body { data (base64), expectedCustomerId }
-const homeNotePhotoRoute = (handle) => async (req, res, next) => {
+// `handle(req, actor, authorize)`: `authorize(work)` runs the write in the transaction that checked the caller.
+const homeNoteWriteRoute = (handle) => async (req, res, next) => {
   try {
     const HomeNote = require('../services/home-note');
     const row = await homeNoteCustomer(req, res);
-    if (row) HomeNote.sendHomeNote(res, await handle(req, HomeNote.homeNoteActor(req), (work) => db.transaction((trx) => work(trx, row))));
+    if (row) HomeNote.sendHomeNote(res, await handle(req, HomeNote.homeNoteActor(req), (work) => require('../services/customers/tech-customer-home').writeHomeNote(req, row, work)));
   } catch (err) { next(err); }
 };
-router.post('/:id/home-note/photos', requireAdmin, require('../services/home-note').homeNoteLimiter, homeNotePhotoRoute((req, actor, authorize) => (
+router.put('/:id/home-note', ownCustomerOnly, require('../services/home-note').homeNoteLimiter, homeNoteWriteRoute((req, actor, authorize) => authorize((trx, row) => {
+  const HomeNote = require('../services/home-note');
+  return HomeNote.saveHomeNote(row, { ...HomeNote.saveInput(req), actor }, { conn: trx });
+})));
+
+// Photos beside the note (services/home-note-photos.js).   POST body { data (base64), expectedCustomerId }
+router.post('/:id/home-note/photos', ownCustomerOnly, require('../services/home-note').homeNoteLimiter, homeNoteWriteRoute((req, actor, authorize) => (
   require('../services/home-note-photos').addPhoto({ ...req.body, actor }, authorize)
 )));
-router.delete('/:id/home-note/photos/:photoId', requireAdmin, require('../services/home-note').homeNoteLimiter, homeNotePhotoRoute((req, actor, authorize) => (
+router.delete('/:id/home-note/photos/:photoId', ownCustomerOnly, require('../services/home-note').homeNoteLimiter, homeNoteWriteRoute((req, actor, authorize) => (
   require('../services/home-note-photos').removePhoto({ photoId: req.params.photoId, actor }, authorize)
 )));
 
@@ -7406,7 +7411,7 @@ router.post('/:id/cancel-plan', requireAdmin, async (req, res, next) => {
 });
 
 // GET /:id/credits — account credit balance + ledger history for Customer 360.
-router.get('/:id/credits', requireAdmin, async (req, res, next) => {
+router.get('/:id/credits', ownCustomerOnly, async (req, res, next) => {
   try {
     const customer = await db('customers').where({ id: req.params.id }).first('id');
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
@@ -7414,7 +7419,8 @@ router.get('/:id/credits', requireAdmin, async (req, res, next) => {
       CustomerCredit.getBalance(req.params.id),
       CustomerCredit.getLedger(req.params.id, { limit: 100 }),
     ]);
-    res.json({ balance: balance || 0, ledger });
+    const credit = { balance: balance || 0, ledger };
+    res.json(isTechnicianRequest(req) ? require('../services/customers/tech-customer-billing').creditForTechnician(credit) : credit);
   } catch (err) { next(err); }
 });
 

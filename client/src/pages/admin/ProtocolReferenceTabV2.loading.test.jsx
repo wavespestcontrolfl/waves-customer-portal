@@ -100,7 +100,7 @@ it('lists programs without the word Protocol and lets a Treatment tile pick the 
   await screen.findByText(/VISIT \d/);
   expect(screen.queryByText(/Protocol/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('option', { name: 'Visit 2, Feb' }));
-  expect(screen.getByText(/VISIT 2 — FEB/)).toBeInTheDocument();
+  expect(screen.getByText(/VISIT 2 · FEB/)).toBeInTheDocument();
   expect(screen.getByText(/Temprid beta/)).toBeInTheDocument();
   expect(screen.queryByText(/Aprehend alpha/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('option', { name: 'Visit 1, Jan' }));

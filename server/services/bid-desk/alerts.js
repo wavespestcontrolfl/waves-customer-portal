@@ -220,4 +220,4 @@ async function raiseReopening({ spec, detail }, dedupeKey, trx) {
   });
 }
 
-module.exports = { undecidedSpec, newBidSpec, addendumSpec, reminderSpec, questionsReminderSpec, jobWalkReminderSpec, raise, raiseReopening, linkFor };
+module.exports = { plain, undecidedSpec, newBidSpec, addendumSpec, reminderSpec, questionsReminderSpec, jobWalkReminderSpec, raise, raiseReopening, linkFor };

@@ -906,7 +906,7 @@ const CONCEPT_CLUSTERS = {
       'Sod webworm and mole cricket pressure cycles',
     ],
     product_entities: ['Celsius WG', 'Tribute Total', 'Pillar G', 'Quali-Pro', 'LESCO', 'FMC', 'Snapshot pre-emergent'],
-    institutional_entities: ['FAWN weather stations (311 Myakka River, 260 Arcadia)', 'UF/IFAS Extension', 'USDA Zone 9b–10a'],
+    institutional_entities: ['FAWN weather stations (480 North Port, 490 Arcadia)', 'UF/IFAS Extension', 'USDA Zone 9b–10a'],
     species_entities: ['St. Augustine (Floratam, CitraBlue, Palmetto, Sapphire)', 'Bermuda', 'Zoysia', 'Bahia', 'Chinch bugs', 'Sod webworms', 'Mole crickets'],
     disease_entities: ['Large patch (Rhizoctonia)', 'Take-all root rot', 'Gray leaf spot', 'Brown patch', 'Dollar spot'],
     geographic_signals: ['Alkaline sandy soils', 'High water table', 'Subtropical humidity', 'Rainy season June–October'],

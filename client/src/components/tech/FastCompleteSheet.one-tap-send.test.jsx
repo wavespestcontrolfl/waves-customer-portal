@@ -16,7 +16,8 @@ vi.mock('./TechServicePhotosModal', () => ({
 
 import FastCompleteSheet from './FastCompleteSheet';
 import { sizedForMethod } from '../../lib/fast-complete-dosage';
-import { buildVisitFooterConfig, hydrateProductRowsFromUndo, shouldShowRecoveredCompletion } from './fastCompleteOneTap';
+import { shownStrength } from '../../lib/pest-sheet-rows';
+import { buildVisitFooterConfig, hydrateProductRowsFromUndo, oneTapVisitCompletionBody, shouldShowRecoveredCompletion } from './fastCompleteOneTap';
 import { rowAmountText } from './FastCompleteProductSizing';
 import { putFastCompletionAttempt, getFastCompletionAttempt } from '../../lib/completion-resume-store';
 import { useDrivewaySheetBridge } from '../../pages/tech/sameDrivewayFlow';
@@ -179,7 +180,7 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
     );
     await screen.findByRole('button', { name: 'Send and finish' });
     fireEvent.change(screen.getByPlaceholderText('What did you do?'), { target: { value: 'Sprayed the outside and swept the eaves.' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: "Don't charge saved card" }));
+    fireEvent.click(screen.getByRole('switch', { name: "Don't charge saved card" }));
     fireEvent.click(await screen.findByRole('button', { name: 'Generate AI report' }));
     const send = await screen.findByRole('button', { name: 'Send and finish' });
     await waitFor(() => expect(send.disabled).toBe(false));
@@ -419,6 +420,65 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
     expect(restored({ sprayedGallons: 3 })).toMatchObject({ sprayedGallons: 3, gallonsOther: false, mixRate: '0.8' });
     expect(restored({ sprayedGallons: 1.25 })).toMatchObject({ sprayedGallons: 1.25, gallonsOther: true });
     expect(restored({})).toMatchObject({ sprayedGallons: '', gallonsOther: false });
+  });
+
+  test('Undo brings back an amount a note gave with the strength its line shows', () => {
+    const product = { name: 'Atticus Antapex WSG', default_rate: '10-30', default_unit: 'g/gal' };
+    const row = { productId: 'antapex', name: product.name, product, dimension: 'weight', active: true, totalAmount: '15', amountUnit: 'g', mixRate: '10', rateInput: null, saidOnLine: true, amountFilled: '15|g' };
+    const body = oneTapVisitCompletionBody({
+      form: { note: '' }, rows: [row], trace: { loaded: true }, visitPhotos: { photos: [] }, customerText: {},
+      recordedApplication: () => ({ applicationMethod: 'spot_treatment' }), followsVisitMethod: () => true,
+    });
+    const [back] = hydrateProductRowsFromUndo([{ ...row, amountFilled: '', saidOnLine: false }], { ...body, autoGenerateReport: true });
+    expect(back.totalAmount).toBe('15');
+    expect(shownStrength(back, 'spot_treatment')).toEqual({ rate: '10', rateUnit: 'g/gal' });
+  });
+
+  test('Undo brings back the strength picked before the amount was typed', () => {
+    const product = { name: 'Atticus Antapex WSG', default_rate: '10-30', default_unit: 'g/gal' };
+    const fresh = { productId: 'antapex', name: product.name, product, dimension: 'weight', active: true, totalAmount: '', amountUnit: 'g', mixRate: '10', rateInput: null };
+    const body = oneTapVisitCompletionBody({
+      form: { note: '' }, rows: [{ ...fresh, totalAmount: '45', mixRate: '30', rateInput: '', amountTyped: true }], trace: { loaded: true }, visitPhotos: { photos: [] }, customerText: {},
+      recordedApplication: () => ({ applicationMethod: 'spot_treatment' }), followsVisitMethod: () => true,
+    });
+    const [back] = hydrateProductRowsFromUndo([fresh], { ...body, autoGenerateReport: true });
+    expect(back).toMatchObject({ totalAmount: '45', amountTyped: true });
+    expect(shownStrength(back, 'spot_treatment')).toEqual({ rate: '30', rateUnit: 'g/gal' });
+  });
+
+  test('Undo brings back a different mix as entered, and its usual strength', () => {
+    const product = { name: 'Atticus Antapex WSG', default_rate: '10-30', default_unit: 'g/gal' };
+    const fresh = { productId: 'antapex', name: product.name, product, dimension: 'weight', active: true, totalAmount: '', amountUnit: 'g', mixRate: '10', rateInput: null };
+    const body = oneTapVisitCompletionBody({
+      form: { note: '' }, rows: [{ ...fresh, ownMix: true, totalAmount: '45', rateInput: '', amountTyped: true, typedLast: true, sprayedGallons: 2 }], trace: { loaded: true }, visitPhotos: { photos: [] }, customerText: {},
+      recordedApplication: () => ({ applicationMethod: 'spot_treatment' }), followsVisitMethod: () => true,
+    });
+    const [back] = hydrateProductRowsFromUndo([fresh], { ...body, autoGenerateReport: true });
+    expect(back).toMatchObject({ ownMix: true, totalAmount: '45', amountTyped: true, typedLast: true, sprayedGallons: 2, mixRate: '10' });
+    expect(shownStrength(back, 'spot_treatment')).toEqual({ rate: '22.5', rateUnit: 'g/gal' });
+  });
+
+  // A product whose usual strength differs by where it is sprayed.
+  const SUSPEND = { productId: 'suspend', name: 'Suspend SC', dimension: 'volume', active: true, totalAmount: '1', amountUnit: 'fl_oz', amountTyped: true, rateInput: '' };
+  const strengthOf = (method) => ({ rate: method === 'perimeter_spray' ? '0.5' : '0.25', rateUnit: 'fl_oz/gal' });
+  const sentBody = (row, shown = { rate: 0.25, rateUnit: 'fl_oz/gal' }) => oneTapVisitCompletionBody({
+    form: { note: '' }, rows: [row], trace: { loaded: true }, visitPhotos: { photos: [] }, customerText: {}, followsVisitMethod: () => true,
+    recordedApplication: () => ({ applicationMethod: 'spot_treatment', ...shown }), rowRate: (_row, method) => strengthOf(method),
+  });
+  const metaOf = (row, shown) => sentBody(row, shown).autoReportContext.productMeta[0];
+
+  test('an entered amount keeps the strength its line showed, wherever the note says it was sprayed', () => {
+    const shown = { rate: 0.25, rateUnit: 'fl_oz/gal' };
+    expect(metaOf(SUSPEND)).toMatchObject({ spotRate: shown, perimeterRate: shown });
+    expect(metaOf(SUSPEND, {})).toMatchObject({ spotRate: null, perimeterRate: null });
+    // An amount worked out for the home still goes at each method's own strength.
+    expect(metaOf({ ...SUSPEND, amountTyped: false, rateInput: null })).toMatchObject({ spotRate: shown, perimeterRate: { rate: 0.5, rateUnit: 'fl_oz/gal' } });
+  });
+
+  test('Undo keeps an amount typed before How was changed', () => {
+    const row = { ...SUSPEND, rateInput: null };
+    const [back] = hydrateProductRowsFromUndo([{ ...row, amountTyped: false, totalAmount: '' }], { ...sentBody(row), autoGenerateReport: true });
+    expect(back).toMatchObject({ amountTyped: true, totalAmount: '1' });
   });
 
   test('Undo brings back a typed spray amount as typed, so the house rate is not sent beside it', () => {

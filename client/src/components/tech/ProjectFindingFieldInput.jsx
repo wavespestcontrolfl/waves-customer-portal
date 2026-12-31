@@ -544,10 +544,10 @@ function ApplicationsRepeaterInput({ field, id, name, value, onChange, products 
         const note = (key) => {
           if (key === 'product_name') return chem.status === 'not_applicable' && chem.note;
           if (!['concentration_pct', 'gallons_applied'].includes(key)) return '';
-          if (chem.status === 'not_applicable') return 'Not applicable for this product — kept blank on the certificate.';
+          if (chem.status === 'not_applicable') return 'Not applicable for this product, kept blank on the certificate.';
           if (chem.status !== 'ok') return '';
           if (key === 'gallons_applied') return chem.needsDepth ? chem.note : chem.note && `Auto-calculated: ${chem.note}.`;
-          return "Auto-filled with the label's standard pre-construction dilution — overtype to record a different labeled rate.";
+          return "Auto-filled with the label's standard pre-construction dilution. Overtype to record a different labeled rate.";
         };
         return (
           <div key={index} className="grid gap-3 rounded-[14px] border border-solid border-zinc-200 p-3">

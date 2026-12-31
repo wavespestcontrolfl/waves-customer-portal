@@ -26,6 +26,9 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   'message_office',
   'add_customer',
   'book_visit',
+  'cancel_my_visit',
+  'change_visit_price',
+  'take_visit_payment',
   'remember_customer_decision',
   // cancel_plan previews/results echo the customer's name and free-text note.
   'cancel_plan',
@@ -94,6 +97,8 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   'cancel_payment_plan',
   // compose_email previews carry the recipient's name and address and the whole message.
   'compose_email',
+  // add_visit_service previews name the customer and the visit's address.
+  'add_visit_service',
   // create_invoice previews name the customer and city.
   'create_invoice',
   // set_customer_bill_to previews name the customer, the payer and the invoices.

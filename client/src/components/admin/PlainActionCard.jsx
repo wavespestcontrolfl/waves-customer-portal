@@ -32,7 +32,7 @@ function Rows({ rows, wide }) {
 }
 
 /** The question the card asks. Warnings are never folded: they sit right above the buttons. */
-function PlainQuestion({ plain, titleId, position }) {
+export function PlainQuestion({ plain, titleId, position }) {
   const slots = [plain.from && { label: "From", value: plain.from }, plain.to && { label: "To", value: plain.to }].filter(Boolean);
   return (
     <div className="flex flex-col gap-2.5 mb-3">

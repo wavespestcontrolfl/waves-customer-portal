@@ -44,7 +44,7 @@
 // gate is off: this visit then needs the full form).
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import useIsMobile from '../../hooks/useIsMobile';
-import { bedFeedCountyLimitLine, bedFeedRatePer1000 } from '../../lib/bed-feed-rate';
+import { bedFeedCountyLimitLine } from '../../lib/bed-feed-rate';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
@@ -86,17 +86,19 @@ import { withPestCheck } from '../../lib/tree-shrub-pest-check';
 import { evaluateNeonicCap } from '../../lib/tree-shrub-neonic-cap';
 import { isGranularPalmFertilizer, suggestedTreeShrubDose } from '../../lib/fast-complete-dosage';
 import { inUsageUnit, spotAmountText } from '../../lib/lawn-sheet-rows';
-import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { atSprayedGallons, sprayAsk, tankRateOf } from '../../lib/spray-gallons';
 import SprayGallons from './SprayGallons';
-import ValueRow from './ValueRow';
+import { gallonsRecord, gallonsShown } from '../../lib/amount-gallons';
+import { OwnMix, SqftTreated } from './LawnProductTabs';
+import { bedRate, bedSqftBox, bedStrength, stampedBed, workedBed } from '../../lib/bed-feed-entry';
+import { entryRecord, mixOff, mixOn } from '../../lib/lawn-spray-entry';
 import FERTILIZER_EVIDENCE from '../../../../shared/tree-shrub-fertilizer-evidence.json';
 import { Button, Input, ActionFeedback, cn } from '../ui';
 import '../../styles/tech-workflow.css';
 import { useDraftRows, useDraftState } from '../../hooks/useSheetDraft';
 import { reentryProductsOf } from '../../lib/fast-complete-wrap-up';
 
-const NP_BLACKOUT_TEXT = 'N/P blackout warning (Jun 1–Sep 30) — recorded on visit';
+const NP_BLACKOUT_TEXT = 'N/P blackout warning (Jun 1–Sep 30), recorded on visit';
 // The server's jointMosquitoAccount flag: this account also has mosquito service
 // (the T&S protocol asks for a scale / sooty mold / mite check at every visit).
 const JOINT_MOSQUITO_NOTICE = 'This account also has mosquito service. Check for scale, sooty mold and mites; photo any find.';
@@ -223,9 +225,7 @@ const heldLine = (row, holds) => {
 
 // The non-blocking county-limit line for an applied 13-0-13 row: the higher of the entered rate (none on this sheet) and the
 // amount over the treated square feet, the same reading the full form and the server use. null when it cannot be read or is fine.
-const bedFeedLine = (row) => (row.needsArea && row.active
-  ? bedFeedCountyLimitLine(row.name, bedFeedRatePer1000({ totalAmount: row.totalAmount, amountUnit: row.amountUnit, areaValue: row.areaValue, areaUnit: 'sqft' }))
-  : null);
+const bedFeedLine = (row) => (row.needsArea && row.active ? bedFeedCountyLimitLine(row.name, bedRate(row, row.bedSqft)) : null);
 
 // A catalog product's method on this line: foliar spray unless it is a
 // granule or a drench.
@@ -409,10 +409,12 @@ function useProductRows(ctx, form) {
   const lastAmounts = useMemo(() => lastAmountsOf(ctx.lastVisit), [ctx.lastVisit]);
   const [rows, setRows] = useDraftRows('rows', ctx.rows, { products: ctx.products, build: (product) => addedRow(product, ctx, lastAmounts) });
   const updateRow = useCallback((productId, patch) => {
-    setRows((prev) => prev.map((row) => (row.productId === productId
+    setRows((prev) => prev.map((row) => {
+      if (row.productId !== productId) return row;
       // An amount the tech changed is no longer last time's, nor this home's.
-      ? { ...row, ...patch, ...('totalAmount' in patch || 'amountUnit' in patch ? { fromLast: false, amountTyped: true } : {}) }
-      : row)));
+      const next = { ...row, ...('totalAmount' in patch || 'amountUnit' in patch ? { fromLast: false, amountTyped: true } : {}), ...patch };
+      return row.needsArea ? stampedBed(row, { ...next, ...('totalAmount' in patch && { amountEntered: patch.totalAmount !== '', amountCarried: !!patch.amountCarried }) }) : next;
+    }));
   }, []);
   const addProduct = useCallback((product) => {
     const flags = flagsOf(product);
@@ -441,7 +443,7 @@ function useProductRows(ctx, form) {
   const visitId = ctx.visit?.id;
   const { palmCount, palmLarge } = form;
   const { bedSqft, bedSqftEstimated, lastPalms, palmSizes } = ctx;
-  const shown = useMemo(() => rows.map((row) => atHomeDose(
+  const shown = useMemo(() => rows.map((row) => (row.needsArea ? { ...workedBed(row, bedSqft), bedSqft } : row)).map((row) => atHomeDose(
     atSprayedGallons({ ...row, gallonRate: gallonRateOf(row, visitId) }),
     suggestedTreeShrubDose(row, { bedSqft, bedSqftEstimated, palmCount, palmLarge, lastPalms, palmSizes }),
   )), [rows, visitId, bedSqft, bedSqftEstimated, palmCount, palmLarge, lastPalms, palmSizes]);
@@ -527,6 +529,12 @@ function structuredFindingsValues({ form, active, ctx }) {
   };
 }
 
+function bedAreaSent(row) {
+  if (!row.needsArea) return {};
+  const entry = entryRecord(row);
+  return { areaValue: Number(row.areaValue), areaUnit: 'sqft', ...(entry ? { sprayEntry: entry } : {}) };
+}
+
 function completionBody({ form, rows, photos, preview, previewCurrent, ctx, tipFields, customerText }) {
   const active = rows.filter((row) => row.active);
   const result = previewCurrent ? preview.result : null;
@@ -536,7 +544,7 @@ function completionBody({ form, rows, photos, preview, previewCurrent, ctx, tipF
     products: active.map((row) => {
       const { totalAmount, amountUnit } = submittedAmount(row.totalAmount, row.amountUnit);
       // The treated square feet (numeric, in sq ft) let the server hold a 13-0-13 row to the county cap.
-      return { productId: row.productId, applicationMethod: row.method, totalAmount, amountUnit, applicationArea: '', targets: [], ...(row.gallonRate && gallonsOf(row) ? { sprayedGallons: gallonsOf(row) } : {}), ...(row.needsArea ? { areaValue: Number(row.areaValue), areaUnit: 'sqft' } : {}) };
+      return { productId: row.productId, applicationMethod: row.method, totalAmount, amountUnit, applicationArea: '', targets: [], ...(row.gallonRate ? gallonsRecord(row, row.gallonRate) : {}), ...bedAreaSent(row) };
     }),
     structuredFindings: {
       type: 'tree_shrub',
@@ -975,7 +983,7 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
 // (ProductNotices) and can still be selected, so the technician is never
 // blocked from recording what was applied.
 function tileDetail(row) {
-  if (row.active && row.gallonRate) return spotAmountText(inUsageUnit(row));
+  if (row.active && row.gallonRate) return spotAmountText(inUsageUnit(row), gallonsShown(row, row.gallonRate));
   if (row.active) return hasAmount(row) ? amountText(row.totalAmount, row.amountUnit) : 'How much?';
   return 'Tap if applied';
 }
@@ -1035,6 +1043,28 @@ function PalmDoseHelper({ row, form, setField, locked }) {
   );
 }
 
+// The bed feed's square feet: the pounds work them out, and they the pounds.
+function BedArea({ row, locked, onChange }) {
+  const sqft = bedSqftBox(row, row.bedSqft);
+  const ownRate = row.tankEntry === 'mix';
+  const line = bedFeedLine(row);
+  return (
+    <div>
+      <SqftTreated
+        label={row.areaEstimated ? 'Treated square feet (estimate)' : 'Treated square feet'} place="beds are" sqft={sqft} lawnSqft={row.bedSqft} locked={locked}
+        onChange={(treatedSqft) => onChange({ treatedSqft, areaCarried: false, amountPicked: true, entering: 'sqft' })}
+      />
+      <OwnMix label="Different rate" checked={ownRate} locked={locked} onChange={() => onChange((ownRate ? mixOff : mixOn)({ row, shown: row, sqft, strong: !!bedStrength(row) }))} />
+      <p className="tech-visit-muted">County limit: 0.75 lb per 100 sq ft of bed.</p>
+      {line && <ProductWarning><p className="tech-visit-muted" role="status">{line}</p></ProductWarning>}
+    </div>
+  );
+}
+
+// Another unit for an amount the square feet worked out is not an amount entered: the square feet stand.
+const bedAmountPatch = (row, patch) => (row.tankEntry === 'sqft' && !('totalAmount' in patch) ? patch
+  : { amountUnit: row.amountUnit, totalAmount: row.totalAmount, amountPicked: true, entering: 'amount', ...patch });
+
 // An applied product: how much (blank until the tech enters it, or last
 // time's amount, labeled), how it went down, and the server's warnings for it.
 function ProductEditor({ row, form = null, setField = null, locked, quickAmounts = false, onChange, onRemove }) {
@@ -1046,15 +1076,9 @@ function ProductEditor({ row, form = null, setField = null, locked, quickAmounts
       <PalmDoseHelper row={row} form={form} setField={setField} locked={locked} />
       {row.gallonRate
         ? <SprayGallons row={row} locked={locked} onChange={onChange} />
-        : <AmountEntry id={amountId} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={row.homeSized ? null : row.dose} onChange={onChange} />}
+        : <AmountEntry id={amountId} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={row.homeSized ? null : row.dose} onChange={row.needsArea ? (patch) => onChange(bedAmountPatch(row, patch)) : onChange} />}
       {row.homeSized && <p className="tech-visit-muted">{row.dose.label}</p>}
-      {row.needsArea && (
-        <div>
-          <ValueRow label={row.areaEstimated ? 'Treated square feet (estimate)' : 'Treated square feet'} inputMode="decimal" min="0" step="1" value={row.areaValue} disabled={locked} onChange={(e) => onChange({ areaValue: e.target.value, areaEstimated: false })} />
-          <p className="tech-visit-muted">County limit: 0.75 lb per 100 sq ft of bed.</p>
-          {bedFeedLine(row) && <ProductWarning><p className="tech-visit-muted" role="status">{bedFeedLine(row)}</p></ProductWarning>}
-        </div>
-      )}
+      {row.needsArea && <BedArea row={row} locked={locked} onChange={onChange} />}
       {row.added ? (
         <div>
           <span id={methodId} className="tech-product-editor-label">How</span>

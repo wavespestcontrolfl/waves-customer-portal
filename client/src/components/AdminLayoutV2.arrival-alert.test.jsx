@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({
+const mocks = vi.hoisted(() => ({ started: [],
   alertTapHandler: null,
   fieldBusy: false,
 }));
@@ -26,6 +26,8 @@ vi.mock('../native/wavesAdminPush', () => ({
   onInAppAlertTap: (fn) => { mocks.alertTapHandler = fn; return () => { mocks.alertTapHandler = null; }; },
 }));
 vi.mock('../native/wavesAdminReader', () => ({ prepareInAppReader: () => () => {}, registerSaveCardRelay: () => () => {} }));
+vi.mock('../native/wavesAdminSaveCard', async (original) => ({ ...await original(), registerSaveCardRelay: () => { mocks.started.push('card relay'); return () => {}; } }));
+vi.mock('../native/wavesAdminGlassesPass', () => ({ keepGlassesPass: () => { mocks.started.push('glasses pass'); return () => {}; } }));
 vi.mock('./tech/TechNavigationLock', () => ({ useTechNavigationLock: () => ({ navigationBusy: mocks.fieldBusy }) }));
 vi.mock('./NotificationBell', () => ({ default: () => null }));
 vi.mock('./tech/GlassesStatusPill', () => ({ default: () => null }));
@@ -78,6 +80,15 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+describe('AdminLayoutV2 — what the iPhone app starts', () => {
+  it.each([['admin', ['card relay', 'glasses pass']], ['technician', ['glasses pass']]])('for the %s role', async (role, started) => {
+    mocks.started.length = 0;
+    adminFetch.mockResolvedValue({ id: 'tech-1', name: 'Fixture', role });
+    renderShell('/admin/dispatch');
+    await vi.waitFor(() => expect([...new Set(mocks.started)].sort()).toEqual(started));
+  });
 });
 
 describe('AdminLayoutV2 — arrival alert tap protection', () => {

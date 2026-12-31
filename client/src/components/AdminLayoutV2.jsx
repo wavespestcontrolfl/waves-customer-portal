@@ -306,9 +306,9 @@ function PendingAlertBanner({ path, onOpen, onDismiss }) {
     <div
       role="status"
       data-testid="pending-arrival-alert-banner"
-      className="waves-tint-warn mx-3 my-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline border-solid px-3 py-2 text-14"
+      className="mx-3 my-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline border-solid border-zinc-200 bg-white px-3 py-2 text-14"
     >
-      <span className="font-medium">{isArrival ? "Arrival alert waiting — open when ready" : "Notification waiting — open when ready"}</span>
+      <span className="font-medium">{isArrival ? "Arrival alert waiting, open when ready" : "Notification waiting, open when ready"}</span>
       <div className="grid w-full grid-cols-2 gap-2 md:w-auto">
         <Button density="touch" onClick={onOpen}>Open</Button>
         <Button density="touch" variant="ghost" onClick={onDismiss}>Dismiss</Button>
@@ -405,12 +405,12 @@ export default function AdminLayoutV2({ pageBoundary }) {
     if (!sessionReady || !["admin", "technician"].includes(user?.role)) return undefined;
     const stopReader = prepareInAppReader();
     const stopPush = registerInAppPush({ subscribeAdminTokenRefresh, isSameStaffSessionRenewal });
-    // The tap-to-save mint and the glasses pass are admin-only on the server.
-    const adminStops = user.role === "admin" ? [registerSaveCardRelay(), keepGlassesPass()] : [];
+    // The tap-to-save mint is admin-only on the server.
+    const stops = [keepGlassesPass(), ...(user.role === "admin" ? [registerSaveCardRelay()] : [])];
     return () => {
       stopReader();
       stopPush();
-      adminStops.forEach((stop) => stop());
+      stops.forEach((stop) => stop());
     };
   }, [sessionReady, user?.role]);
   const pendingAlert = usePendingAlertBanner({ sessionReady, fieldBusy, location, navigate });

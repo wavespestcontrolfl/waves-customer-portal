@@ -4,6 +4,7 @@
 // - CollapsibleWrapUp: Send an estimate + consolidated Wrap-up
 // - UndoSendCountdownBar & StagedSheetBody: 60s server-held Undo Send + Tech #2 preview guard
 import React, { useEffect, useRef, useState } from 'react';
+import { FieldSwitchRow } from './FieldSwitch';
 import { getAdminUser } from '../../lib/adminAuth';
 import { computeSecondsLeft } from '../../hooks/useUndoSendStage';
 import CustomerMessages from './CustomerMessages';
@@ -56,7 +57,7 @@ export function OvernightTimerChips({ since, service, value = null, locked = fal
   return (
     <div className="tech-visit-card" role="group" aria-label="Adjust overnight timer">
       <p className="tech-visit-muted tech-visit-status--warn">
-        {`Timer ran ${spanLabel} — tap actual time on site:`}
+        {`Timer ran ${spanLabel}. Tap actual time on site:`}
       </p>
       <div className="tech-speed-chips">
         {OVERNIGHT_DURATION_CHOICES.map((mins) => (
@@ -260,15 +261,9 @@ export function usePreviewGuardCheck(ctx, locked = false) {
   const holdReason = required && !checked ? 'Confirm report details reviewed above before sending.' : '';
   const missingReason = (baseReason) => baseReason || holdReason;
   const control = required ? (
-    <label className="tech-preview-guard tech-preview-guard--check">
-      <input
-        type="checkbox"
-        checked={checked}
-        disabled={locked}
-        onChange={(e) => setChecked(e.target.checked)}
-      />
-      <span>First 30 days: I reviewed notes, products, and amounts for the customer report.</span>
-    </label>
+    <div className="tech-preview-guard tech-preview-guard--check">
+      <FieldSwitchRow label="First 30 days: I reviewed notes, products, and amounts for the customer report." checked={checked} disabled={locked} onChange={setChecked} />
+    </div>
   ) : null;
   return { required, checked, holdReason, missingReason, control };
 }

@@ -48,6 +48,7 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useBackdate from '../../hooks/useBackdate';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
+import useWalkupSetup from '../../hooks/useWalkupSetup';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
@@ -138,26 +139,38 @@ export function useCanOpenEstimates() {
   return role === 'admin' || (Boolean(role) && !isPathAdminOnly(ESTIMATES_PATH));
 }
 
-// Read-only. No input: the estimate sets the price. Everyone who can use the
-// sheet sees the line; the links show only for a login that can open them, in
-// a new tab so the note being typed is not lost.
-function EstimateLine({ summary, service }) {
-  const canOpen = useCanOpenEstimates();
-  const density = useUiDensity();
-  const line = estimateLineOf(summary);
-  if (!line) return null;
-  // Open needs the estimate's id, which only an admin's answer carries. Create
-  // prefills the visit's FULL address (the sheet's own `address` is the short
-  // display line, and the estimate tool looks the property up by this text).
-  const href = line.kind === 'found'
-    ? (line.estimateId ? adminEstimateHref(line.estimateId) : null)
-    : customerEstimateHref({
+// Where the button goes. The office opens its Estimates page: Open needs the
+// estimate's id, and Create prefills the visit's FULL address (the sheet's own
+// `address` is the short display line, and the estimate tool looks the property
+// up by this text). A technician who may make estimates opens the same builder
+// for this visit's own client (owner 2026-12-30); the server checks their route.
+function estimateHref({ line, service, office, field }) {
+  const found = line.kind === 'found';
+  if (found && !line.estimateId) return null;
+  if (office) {
+    return found ? adminEstimateHref(line.estimateId) : customerEstimateHref({
       id: service?.routedCustomerId,
       name: service?.customerName,
       address: service?.fullAddress || service?.address,
       phone: service?.customerPhone,
     });
-  const link = canOpen && href && (
+  }
+  if (!field) return null;
+  return `/admin/walkup-estimate/${found ? `estimate-${line.estimateId}` : `visit-${service?.id}`}`;
+}
+
+// Read-only. No input: the estimate sets the price. Everyone who can use the
+// sheet sees the line; the links show only for a login that can open them, in
+// a new tab so the note being typed is not lost.
+function EstimateLine({ summary, service }) {
+  const office = useCanOpenEstimates();
+  const role = useOutletContext()?.user?.role;
+  const field = useWalkupSetup(role === 'technician')?.enabled === true;
+  const density = useUiDensity();
+  const line = estimateLineOf(summary);
+  if (!line) return null;
+  const href = estimateHref({ line, service, office, field });
+  const link = href && (
     <a className={buttonStyles({ density, variant: 'secondary', className: 'tech-visit-action tech-visit-wide' })} href={href} target="_blank" rel="noopener noreferrer">
       {line.kind === 'found' ? 'Open estimate' : 'Create estimate'}
     </a>

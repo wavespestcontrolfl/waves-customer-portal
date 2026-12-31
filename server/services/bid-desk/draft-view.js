@@ -7,6 +7,7 @@
  */
 const catalog = require('../../../shared/bid-kit-catalog.cjs');
 const { evaluateSingleKitKey } = require('./packet-readiness');
+const { wordsFor } = require('./apartment-wording');
 
 const DONE = 'Done';
 const HAND_RULES = { tax_id: 'Write it on the form by hand' };
@@ -56,6 +57,15 @@ function referenceEntry(req, kit) {
   return { gap: gap(req, `${ready} of ${req.count} ready`, 'kit', { kit_item: kit.itemId(next, 'reference') }) };
 }
 
+// What they require comes first, then our approved words. When what they require could not be drafted, the line is missing and
+// `start` puts our words in the box to finish.
+function writtenEntry(req) {
+  const words = wordsFor(req.topics);
+  if (req.unfinished) return { gap: gap(req, req.detail, STEP[req.kind], { start: words }) };
+  const value = [req.draft, words].filter(Boolean).join('\n\n');
+  return value ? { answer: filled(req, value, 'draft') } : { gap: gap(req, req.detail, STEP[req.kind]) };
+}
+
 function entryFor(req, kit, answers) {
   const typed = answers[req.id];
   if (req.kind === 'reference') return referenceEntry(req, kit);
@@ -66,8 +76,7 @@ function entryFor(req, kit, answers) {
   }
   if (typed) return { answer: filled(req, typed.value, STEP[req.kind] === 'done' ? 'done' : 'typed') };
   if (req.kit_key) return kitEntry(req, kit);
-  if (req.draft) return { answer: filled(req, req.draft, 'draft') };
-  return { gap: gap(req, req.detail, STEP[req.kind]) };
+  return writtenEntry(req);
 }
 
 const isAnswerable = (req) => !HAND_RULES[req.kind];

@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { useState, useEffect, useRef } from "react";
 import { Trash2, Upload } from "lucide-react";
-import { ActionFeedback, Button, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, SearchInput, Textarea } from "../ui";
+import { ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, SearchInput, Switch, Textarea } from "../ui";
 import { fmtMoney } from "../../lib/money";
 import { invoiceCustomerFinder } from "../../lib/invoiceCustomerFinder";
 import { renderWithDidYouMean } from "./DidYouMean";
@@ -68,7 +68,7 @@ function OpenInvoiceList({ invoices, loading, error, selectedIds, onToggle, disa
       {invoices.map((inv) => (
         <label key={inv.id} className="flex items-center justify-between gap-3 px-3 py-2.5 cursor-pointer hover:bg-zinc-50 min-w-0">
           <span className="flex items-center gap-2.5 min-w-0">
-            <Checkbox checked={selectedIds.has(inv.id)} onChange={() => onToggle(inv.id)} disabled={disabled} />
+            <Switch aria-label={`Invoice ${inv.invoice_number}`} checked={selectedIds.has(inv.id)} onChange={() => onToggle(inv.id)} disabled={disabled} />
             <span className="min-w-0"><span className="font-medium text-zinc-900 block truncate">{inv.invoice_number}</span><span className="text-ui-meta text-ink-secondary block truncate">{inv.title || inv.status}</span></span>
           </span>
           <span className="font-medium text-zinc-900 shrink-0 u-nums">{fmtCents(dueCentsOf(inv))}</span>

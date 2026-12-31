@@ -119,12 +119,12 @@ describe('TeamTab shift hours', () => {
 
   it('new hours that leave visits outside them: the toast gives the count and where to act', async () => {
     expect(await saveHours({ outsideShiftVisits: listed(3) }))
-      .toEqual([['Technician updated — 3 upcoming visits outside the new shift hours; move or reassign on the Schedule']]);
+      .toEqual([['Technician updated. 3 upcoming visits outside the new shift hours; move or reassign on the Schedule']]);
   });
 
   it('one visit outside the new hours reads in the singular', async () => {
     expect(await saveHours({ outsideShiftVisits: listed(1) }))
-      .toEqual([['Technician updated — 1 upcoming visit outside the new shift hours; move or reassign on the Schedule']]);
+      .toEqual([['Technician updated. 1 upcoming visit outside the new shift hours; move or reassign on the Schedule']]);
   });
 
   it('new hours that hold every visit, or an answer with no list: the plain toast', async () => {
@@ -135,7 +135,7 @@ describe('TeamTab shift hours', () => {
 
   it('a technician who leaves the pool in the same save: the still-assigned line wins', async () => {
     expect(await saveHours({ futureAssignedVisits: listed(2), outsideShiftVisits: listed(1) }))
-      .toEqual([['Technician updated — 2 upcoming visits still assigned; reassign on the Schedule']]);
+      .toEqual([['Technician updated. 2 upcoming visits still assigned; reassign on the Schedule']]);
   });
 
   it('an edit that leaves the hours as loaded sends no shiftHours (the saved hours stand)', async () => {

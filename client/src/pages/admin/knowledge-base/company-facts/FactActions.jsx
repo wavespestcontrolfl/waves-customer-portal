@@ -113,7 +113,7 @@ export function DraftActions({ fact, ownerActions, onDone, onStale, onEditing })
   }
   return (
     <div className="space-y-3">
-      <FactChecks factId={fact.id} check={fact.check_result} warnings={freshWarnings} canTick={ownerActions && !blocks.length} ticked={ticked} onTick={(on) => setTickedFor(on ? reviewKey(fact.fact_text, warnings) : null)} />
+      <FactChecks check={fact.check_result} warnings={freshWarnings} canTick={ownerActions && !blocks.length} ticked={ticked} onTick={(on) => setTickedFor(on ? reviewKey(fact.fact_text, warnings) : null)} />
       {mode === "discard" && (
         <div className="space-y-2">
           <p className="m-0 text-ui-body">Discard this draft for good?</p>

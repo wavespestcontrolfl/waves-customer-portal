@@ -261,7 +261,7 @@ describe("ServiceLibraryPage hub", () => {
       target: { value: "Unsaved service name" },
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /Active/ }));
+    fireEvent.click(screen.getByRole("switch", { name: "Service active" }));
     await waitFor(() => expect(catalogRequests).toBe(2));
 
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(
@@ -297,7 +297,7 @@ describe("ServiceLibraryPage hub", () => {
     expect(
       await screen.findByRole("button", { name: "Saving..." }),
     ).toBeDisabled();
-    expect(screen.getByRole("button", { name: "● Active" })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Service active" })).toBeChecked();
   });
 
   it("puts Add Discount in the header on Discounts, and takes Discounts tapped beside an open discount as its Back", async () => {

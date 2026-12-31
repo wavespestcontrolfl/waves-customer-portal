@@ -1,4 +1,5 @@
 const { provenFindingRows } = require('./finding-provenance');
+const { lateLinesOut } = require('../lawn-weed-mix');
 const crypto = require('crypto');
 const db = require('../../models/db');
 const { validateCustomerCopy } = require('./customer-copy-forbidden');
@@ -183,6 +184,7 @@ async function loadPremiumRows(record, knex = db) {
       .catch(() => []),
     knex('service_products')
       .where({ service_record_id: record.id })
+      .then(lateLinesOut(knex, record))
       .catch(() => []),
     knex('property_zones')
       .where({ customer_id: record.customer_id, is_active: true })

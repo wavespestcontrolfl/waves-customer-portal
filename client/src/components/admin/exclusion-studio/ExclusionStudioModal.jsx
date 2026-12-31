@@ -74,7 +74,7 @@ export default function ExclusionStudioModal(props) {
         {onOptionalRoofRead ? <Button variant="row" onClick={() => setRoofReadOpen((v) => !v)}>{roofReadOpen ? 'Hide AI helper' : 'Optional RoofRead AI (~2¢)'}</Button> : null}
       </div>
       {roofReadOpen && onOptionalRoofRead ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 waves-tint-warn border-b px-3 py-1.5 text-14">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-white px-3 py-1.5 text-14">
           <span>Optional AI helper scans roof returns (~2¢ API call). Suggestions never bill until you confirm each pin.</span>
           <Button onClick={onOptionalRoofRead}>Run RoofRead Helper</Button>
         </div>

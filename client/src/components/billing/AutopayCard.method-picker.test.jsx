@@ -52,9 +52,14 @@ describe('AutopayCard method picker', () => {
     mockGetAutopay.mockResolvedValue(autopay());
     await openMethodPicker();
     expect(screen.getByRole('button', { name: 'Use this card' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('radio', { name: /Example Bank ending in 6789/ }));
+    fireEvent.click(screen.getByRole('switch', { name: /Example Bank ending in 6789/ }));
     expect(screen.getByRole('button', { name: 'Use this bank account' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Use this card' })).toBeNull();
+    // One is always in charge: turning one on turns the other off, and tapping the one that is on keeps it.
+    const [visa, bank] = [/ending in 4242/, /ending in 6789/].map((name) => screen.getByRole('switch', { name }));
+    fireEvent.click(bank);
+    expect(bank).toBeChecked();
+    expect(visa).not.toBeChecked();
   });
 
   it('an empty list says payment methods, not cards', async () => {
@@ -70,7 +75,7 @@ describe('AutopayCard method picker', () => {
     let finish;
     mockUpdateAutopay.mockReturnValue(new Promise((resolve, reject) => { finish = reject; }));
     const dialog = await openMethodPicker();
-    fireEvent.click(screen.getByRole('radio', { name: /Example Bank ending in 6789/ }));
+    fireEvent.click(screen.getByRole('switch', { name: /Example Bank ending in 6789/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Use this bank account' }));
     expect(mockUpdateAutopay).toHaveBeenCalledWith({ autopay_payment_method_id: 'pm-bank' });
     expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled();

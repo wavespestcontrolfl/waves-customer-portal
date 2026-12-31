@@ -115,7 +115,7 @@ function SyncResults({ result }) {
         </div>
       ) : null}
       {unmatched.length ? (
-        <div className="mt-2 rounded-[10px] border border-warn-fg/25 bg-warn-bg px-3 py-2 text-14 text-warn-fg">
+        <div className="mt-2 text-14 text-alert-fg">
           Contractors with no vendor record ({unmatched.length}): {unmatched.map((u) => `${u.vendor_name} (${formatCents(u.total_cents)})`).join(", ")}. Add them under Vendors so 1099-NEC totals are complete.
         </div>
       ) : null}

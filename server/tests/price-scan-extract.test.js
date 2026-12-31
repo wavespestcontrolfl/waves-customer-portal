@@ -160,32 +160,32 @@ describe('price-scan extract', () => {
           ],
         },
       });
-      expect(extractJsonLdOffer([ld], { targetOz: 78 }).price).toBe(95); // matches the nested 78 oz variant
+      expect(extractJsonLdOffer([ld], { target: { per: 'oz', amount: 78 } }).price).toBe(95); // matches the nested 78 oz variant
     });
     test('competingSameSize flagged when TWO distinct same-size products are on the page', () => {
       const main = JSON.stringify({ '@type': 'Product', name: 'Taurus SC Termiticide 78 oz', offers: { '@type': 'Offer', name: 'Taurus SC Termiticide 78 oz', price: '95', priceCurrency: 'USD', availability: 'InStock' } });
       const related = JSON.stringify({ '@type': 'Product', name: 'Related Termiticide 78 oz', offers: { '@type': 'Offer', name: 'Related Termiticide 78 oz', price: '70', priceCurrency: 'USD', availability: 'InStock' } });
-      const got = extractJsonLdOffer([main, related], { targetOz: 78 });
+      const got = extractJsonLdOffer([main, related], { target: { per: 'oz', amount: 78 } });
       expect(got.price).toBe(70); // cheapest same-size wins...
       expect(got.competingSameSize).toBe(true); // ...so the body-EPA gate must tighten
     });
     test('competingSameSize is false for a single same-size offer', () => {
       const ld = JSON.stringify({ '@type': 'Product', name: 'Taurus SC 78 oz', offers: { '@type': 'Offer', name: 'Taurus SC 78 oz', price: '95', priceCurrency: 'USD', availability: 'InStock' } });
-      expect(extractJsonLdOffer([ld], { targetOz: 78 }).competingSameSize).toBe(false);
+      expect(extractJsonLdOffer([ld], { target: { per: 'oz', amount: 78 } }).competingSameSize).toBe(false);
     });
     test('nested AggregateOffer children inherit the parent currency (not USD)', () => {
       const ld = JSON.stringify({
         '@type': 'Product', name: 'X',
         offers: { '@type': 'AggregateOffer', priceCurrency: 'CAD', offers: [{ '@type': 'Offer', name: 'X 78 oz', price: '95' }] },
       });
-      expect(extractJsonLdOffer([ld], { targetOz: 78 }).currency).toBe('CAD');
+      expect(extractJsonLdOffer([ld], { target: { per: 'oz', amount: 78 } }).currency).toBe('CAD');
     });
     test('nested AggregateOffer children inherit the parent availability', () => {
       const ld = JSON.stringify({
         '@type': 'Product', name: 'X 78 oz',
         offers: { '@type': 'AggregateOffer', availability: 'OutOfStock', offers: [{ '@type': 'Offer', name: 'X 78 oz', price: '95', priceCurrency: 'USD' }] },
       });
-      expect(extractJsonLdOffer([ld], { targetOz: 78 }).availability).toBe('out_of_stock');
+      expect(extractJsonLdOffer([ld], { target: { per: 'oz', amount: 78 } }).availability).toBe('out_of_stock');
     });
     test('prefers in-stock offer over out-of-stock', () => {
       const oos = JSON.stringify({ '@type': 'Product', name: 'A', offers: { price: 80, availability: 'OutOfStock' } });
@@ -237,7 +237,7 @@ describe('price-scan extract', () => {
         '@type': 'Offer', price: '95', priceCurrency: 'USD', availability: 'InStock',
         itemOffered: { '@type': 'Product', name: 'Taurus SC Termiticide 78 oz' },
       });
-      const got = extractJsonLdOffer([ld], { targetOz: 78 });
+      const got = extractJsonLdOffer([ld], { target: { per: 'oz', amount: 78 } });
       expect(got.price).toBe(95);
       expect(got.name).toMatch(/78 oz/);
     });
@@ -274,15 +274,15 @@ describe('price-scan extract', () => {
         { '@type': 'Offer', name: 'Taurus SC Termiticide 2.5 Gallons', price: '380.5', priceCurrency: 'USD', availability: 'https://schema.org/InStock' },
       ],
     });
-    test('targetOz selects the matching variant offer', () => {
-      const got = extractJsonLdOffer([multiSize], { targetOz: 78 });
+    test('target selects the matching variant offer', () => {
+      const got = extractJsonLdOffer([multiSize], { target: { per: 'oz', amount: 78 } });
       expect(got.price).toBe(95);
       expect(got.name).toMatch(/78 oz/);
     });
-    test('targetOz for the drum picks the 2.5 gal offer', () => {
-      expect(extractJsonLdOffer([multiSize], { targetOz: 320 }).price).toBe(380.5);
+    test('target for the drum picks the 2.5 gal offer', () => {
+      expect(extractJsonLdOffer([multiSize], { target: { per: 'oz', amount: 320 } }).price).toBe(380.5);
     });
-    test('without targetOz, first priced offer wins (back-compat)', () => {
+    test('without target, first priced offer wins (back-compat)', () => {
       expect(extractJsonLdOffer([multiSize]).price).toBe(48.48);
     });
     test('a single AggregateOffer lowPrice is rejected for a size-specific scan', () => {
@@ -290,17 +290,17 @@ describe('price-scan extract', () => {
         '@type': 'Product', name: 'Taurus SC Termiticide',
         offers: { '@type': 'AggregateOffer', lowPrice: '48.48', priceCurrency: 'USD', availability: 'InStock' },
       });
-      expect(extractJsonLdOffer([agg], { targetOz: 78 })).toBeNull();
+      expect(extractJsonLdOffer([agg], { target: { per: 'oz', amount: 78 } })).toBeNull();
       expect(extractJsonLdOffer([agg]).price).toBe(48.48); // usable without a target
     });
-    test('targetOz with no matching variant -> null (never guess a size)', () => {
+    test('target with no matching variant -> null (never guess a size)', () => {
       // 12 oz isn't offered; returning the 20 oz price as the 12 oz would be a lie.
-      expect(extractJsonLdOffer([multiSize], { targetOz: 12 })).toBeNull();
+      expect(extractJsonLdOffer([multiSize], { target: { per: 'oz', amount: 12 } })).toBeNull();
     });
     test('a single offer with no size token is NOT accepted for a size-specific scan', () => {
       // Only a default/starting-variant price, no size to tie to 78 oz.
       const ld = JSON.stringify({ '@type': 'Product', name: 'Taurus SC Termiticide', offers: { price: 48.48, priceCurrency: 'USD', availability: 'InStock' } });
-      expect(extractJsonLdOffer([ld], { targetOz: 78 })).toBeNull();
+      expect(extractJsonLdOffer([ld], { target: { per: 'oz', amount: 78 } })).toBeNull();
       expect(extractJsonLdOffer([ld]).price).toBe(48.48); // without a target it's fine
     });
     test('a CASE/multipack offer does not match a single-size scan', () => {
@@ -312,9 +312,9 @@ describe('price-scan extract', () => {
         ],
       });
       // single 78 oz wins; the 4 x 78 oz (312 oz) case is excluded
-      expect(extractJsonLdOffer([withCase], { targetOz: 78 }).price).toBe(95);
+      expect(extractJsonLdOffer([withCase], { target: { per: 'oz', amount: 78 } }).price).toBe(95);
       // …and is itself matchable as a 312 oz case scan
-      expect(extractJsonLdOffer([withCase], { targetOz: 312 }).price).toBe(380);
+      expect(extractJsonLdOffer([withCase], { target: { per: 'oz', amount: 312 } }).price).toBe(380);
     });
     test('nameless multi-offers do not inherit the product size for matching', () => {
       // Product node carries "78 oz", offers are nameless with different prices.
@@ -327,13 +327,13 @@ describe('price-scan extract', () => {
           { '@type': 'Offer', price: '95', priceCurrency: 'USD', availability: 'InStock' },
         ],
       });
-      expect(extractJsonLdOffer([ld], { targetOz: 78 })).toBeNull();
+      expect(extractJsonLdOffer([ld], { target: { per: 'oz', amount: 78 } })).toBeNull();
       // …but a SINGLE nameless offer is the product itself — size from the node ok.
       const single = JSON.stringify({
         '@type': 'Product', name: 'Taurus SC Termiticide 78 oz',
         offers: { '@type': 'Offer', price: '95', priceCurrency: 'USD', availability: 'InStock' },
       });
-      expect(extractJsonLdOffer([single], { targetOz: 78 }).price).toBe(95);
+      expect(extractJsonLdOffer([single], { target: { per: 'oz', amount: 78 } }).price).toBe(95);
     });
     test('tolerates raw control characters in the JSON-LD (real vendor markup)', () => {
       // Unescaped newline/tab inside a description string — strict JSON.parse
@@ -355,30 +355,30 @@ describe('price-scan extract', () => {
     });
     test('JSON-LD variant match wins', () => {
       const snap = { jsonLd: [variantLd], priceTexts: ['$48.48'], title: 'Taurus SC Termiticide' };
-      expect(offerFromSnapshot(snap, { targetOz: 78 }).price).toBe(95);
+      expect(offerFromSnapshot(snap, { target: { per: 'oz', amount: 78 } }).price).toBe(95);
     });
     test('JSON-LD has offers but none match target -> null, NOT the DOM default', () => {
       // Without the gate this would return the $48.48 DOM price as the 78 oz.
       const snap = { jsonLd: [variantLd], priceTexts: ['$48.48'], title: 'Taurus SC Termiticide' };
-      expect(offerFromSnapshot(snap, { targetOz: 12 })).toBeNull();
+      expect(offerFromSnapshot(snap, { target: { per: 'oz', amount: 12 } })).toBeNull();
     });
     test('DOM fallback used only when the title substantiates the target size', () => {
       // title carries the matching size -> trust the DOM price
       const ok = { jsonLd: [], priceTexts: ['$89.00'], title: 'Taurus SC 78 oz', availabilityText: 'In Stock' };
-      expect(offerFromSnapshot(ok, { targetOz: 78 }).price).toBe(89);
+      expect(offerFromSnapshot(ok, { target: { per: 'oz', amount: 78 } }).price).toBe(89);
       // title has NO size -> can't tie the DOM price to 78 oz -> null
-      expect(offerFromSnapshot({ jsonLd: [], priceTexts: ['$48.48'], title: 'Taurus SC Termiticide' }, { targetOz: 78 })).toBeNull();
+      expect(offerFromSnapshot({ jsonLd: [], priceTexts: ['$48.48'], title: 'Taurus SC Termiticide' }, { target: { per: 'oz', amount: 78 } })).toBeNull();
       // title is a DIFFERENT size -> null (don't report a 20 oz price as 78 oz)
-      expect(offerFromSnapshot({ jsonLd: [], priceTexts: ['$48.48'], title: 'Taurus SC 20 oz' }, { targetOz: 78 })).toBeNull();
-      // no targetOz -> size gate doesn't apply
+      expect(offerFromSnapshot({ jsonLd: [], priceTexts: ['$48.48'], title: 'Taurus SC 20 oz' }, { target: { per: 'oz', amount: 78 } })).toBeNull();
+      // no target -> size gate doesn't apply
       expect(offerFromSnapshot({ jsonLd: [], priceTexts: ['$48.48'], title: 'Taurus SC' }).price).toBe(48.48);
     });
     test('no JSON-LD and no DOM price -> null', () => {
-      expect(offerFromSnapshot({ jsonLd: [], priceTexts: ['Call for price'] }, { targetOz: 78 })).toBeNull();
+      expect(offerFromSnapshot({ jsonLd: [], priceTexts: ['Call for price'] }, { target: { per: 'oz', amount: 78 } })).toBeNull();
     });
     test('DOM out-of-stock overrides a JSON-LD offer with unknown availability', () => {
       const ld = JSON.stringify({ '@type': 'Product', name: 'Taurus SC 78 oz', offers: { price: 95, priceCurrency: 'USD' } });
-      const got = offerFromSnapshot({ jsonLd: [ld], title: 'Taurus SC 78 oz', availabilityText: 'Out of stock' }, { targetOz: 78 });
+      const got = offerFromSnapshot({ jsonLd: [ld], title: 'Taurus SC 78 oz', availabilityText: 'Out of stock' }, { target: { per: 'oz', amount: 78 } });
       expect(got.availability).toBe('out_of_stock');
     });
     test('explicit JSON-LD availability is not overridden by the DOM', () => {
@@ -409,6 +409,30 @@ describe('price-scan extract', () => {
     });
   });
 
+  describe('a spray can is not the concentrate of the same brand', () => {
+    const gentrol = { productName: 'Gentrol IGR', quantity: '16 oz' };
+    const matches = (name, product) => verifyMatch({ name, quantity: product.quantity }, product).matched;
+    test('Gentrol', () => {
+      expect(matches('Gentrol Aerosol IGR 16 oz. Can 3 Pack Riddy Cockroach Traps', gentrol)).toBe(false);
+      expect(matches('Gentrol IGR Liquid Concentrate - 16 oz', gentrol)).toBe(true);
+    });
+    test('a product we buy as an aerosol still matches', () => {
+      expect(matches('Gentrol Aerosol IGR 16 oz Can', { productName: 'Gentrol IGR Aerosol', quantity: '16 oz' })).toBe(true);
+    });
+  });
+  describe('sizes stores write in their own way (6 AM run, 2026-12-30)', () => {
+    test.each([
+      ['Celsius WG .226 oz', '0.226 oz'], ['Packet (.226 oz)', '0.226 oz'], ['0.226 oz', '0.226 oz'],
+      ['Gentrol IGR Liquid Concentrate - 1 oz/box of 10', '10 x 1 oz'], ['Demand CS 8 oz / case of 12', '12 x 8 oz'],
+      ['Bora-Care 1/2 gal/box of 4', '4 x 0.5 gal'], ['Bora-Care 2 1/2 gal/case of 2', '2 x 2.5 gal'], ['Concentrate 1,000 mL/case of 6', '6 x 1000 mL'],
+      ['LESCO 18-0-10 .21% 50 lb', '50 lb'], ['Bora-Care 2 1/2 gal', '2 1/2 gal'], ['Taurus SC - 78 oz', '78 oz'],
+    ])('%s is %s', (title, size) => expect(extractSizeToken(title)).toBe(size));
+
+    test('a tiny packet is never offered as our 10 oz bottle, or a box of ten as one bottle', () => {
+      expect(quantityToOz(extractSizeToken('.226 oz'))).toBeCloseTo(0.23, 2);
+      expect(quantityToOz(extractSizeToken('1 oz/box of 10'))).toBeCloseTo(10, 3);
+    });
+  });
   describe('extractSizeToken comma sizes', () => {
     test('thousands separator ("1,000 mL") is parsed, not split at the comma', () => {
       expect(extractSizeToken('Concentrate 1,000 mL')).toBe('1000 mL');
@@ -632,20 +656,20 @@ describe('price-scan extract', () => {
       { size: '1 Gallon', price: 318.9 },
     ];
     test('matches the requested pack among multiple variants', () => {
-      const got = pickVariantOffer(variants, { targetOz: 128 }); // 1 gallon
+      const got = pickVariantOffer(variants, { target: { per: 'oz', amount: 128 } }); // 1 gallon
       expect(got).toMatchObject({ price: 318.9, quantity: '1 Gallon' });
     });
     test('returns a CANONICAL size token so downstream quantityToOz agrees with the match', () => {
       // "Pack (4x30gm)" must become "4 x 30 g" — quantityToOz drops the 4x on the raw label.
-      const got = pickVariantOffer([{ size: 'Pack (4x30gm)', price: 20.36 }], { targetOz: quantityToOz('4 x 30g tubes') });
+      const got = pickVariantOffer([{ size: 'Pack (4x30gm)', price: 20.36 }], { target: { per: 'oz', amount: quantityToOz('4 x 30g tubes') } });
       expect(got.price).toBe(20.36);
       expect(quantityToOz(got.quantity)).toBeCloseTo(quantityToOz('4 x 30g tubes'), 2);
     });
     test('size not offered -> null (never substitutes a different variant)', () => {
-      expect(pickVariantOffer(variants, { targetOz: 16 })).toBeNull(); // no 16 oz variant
+      expect(pickVariantOffer(variants, { target: { per: 'oz', amount: 16 } })).toBeNull(); // no 16 oz variant
     });
     test('a SINGLE-gram variant label ("30 gm") still matches (codex P1 regression)', () => {
-      const got = pickVariantOffer([{ size: '30 gm', price: 9.5 }], { targetOz: quantityToOz('30 gram') });
+      const got = pickVariantOffer([{ size: '30 gm', price: 9.5 }], { target: { per: 'oz', amount: quantityToOz('30 gram') } });
       expect(got).toMatchObject({ price: 9.5 });
       expect(quantityToOz(got.quantity)).toBeCloseTo(1.06, 2);
     });
@@ -654,17 +678,17 @@ describe('price-scan extract', () => {
         { size: '32 oz', price: 50, availabilityRaw: 'InStock' },
         { size: '32 oz', price: 40, availabilityRaw: 'Out of stock' },
       ];
-      const got = pickVariantOffer(same, { targetOz: 32 });
+      const got = pickVariantOffer(same, { target: { per: 'oz', amount: 32 } });
       expect(got).toMatchObject({ price: 50, availability: 'in_stock', competingSameSize: true });
     });
-    test('no targetOz -> null (cannot pick a variant without a target size)', () => {
+    test('no target -> null (cannot pick a variant without a target size)', () => {
       expect(pickVariantOffer(variants, {})).toBeNull();
     });
     test('per-child stock (jsonConfig salable) flows through: an OOS variant reports out_of_stock', () => {
       // collectSnapshot sets availabilityRaw to the schema enum forms from the salable map.
-      const got = pickVariantOffer([{ size: '32 oz', price: 40, availabilityRaw: 'OutOfStock' }], { targetOz: 32 });
+      const got = pickVariantOffer([{ size: '32 oz', price: 40, availabilityRaw: 'OutOfStock' }], { target: { per: 'oz', amount: 32 } });
       expect(got).toMatchObject({ price: 40, availability: 'out_of_stock' }); // compare will exclude it
-      const ok = pickVariantOffer([{ size: '32 oz', price: 45, availabilityRaw: 'InStock' }], { targetOz: 32 });
+      const ok = pickVariantOffer([{ size: '32 oz', price: 45, availabilityRaw: 'InStock' }], { target: { per: 'oz', amount: 32 } });
       expect(ok).toMatchObject({ price: 45, availability: 'in_stock' });
     });
   });
@@ -685,7 +709,7 @@ describe('price-scan extract', () => {
     });
     test('feeds pickVariantOffer end-to-end (DoMyOwn quart 32 oz)', () => {
       const v = variantsFromOptionCards(['bottle (1.33 oz) $19.98', 'bottle (20 oz) $131.01', 'quart (32 oz) $164.53']);
-      expect(pickVariantOffer(v, { targetOz: 32 })).toMatchObject({ price: 164.53, quantity: '32 oz' });
+      expect(pickVariantOffer(v, { target: { per: 'oz', amount: 32 } })).toMatchObject({ price: 164.53, quantity: '32 oz' });
     });
   });
 
@@ -693,27 +717,27 @@ describe('price-scan extract', () => {
     const variants = [{ size: '8 Ounce', price: 33.34 }, { size: '1 Gallon', price: 318.9 }];
     test('derives variants from optionCardTexts when there is no structured variants array', () => {
       const snap = { jsonLd: [], title: 'SpeedZone Southern Herbicide EW', optionCardTexts: ['jug (2.5 gal) $299.98', 'gallon (128 oz) $135.40'] };
-      expect(offerFromSnapshot(snap, { targetOz: 320 })).toMatchObject({ price: 299.98, quantity: '2.5 gal' });
+      expect(offerFromSnapshot(snap, { target: { per: 'oz', amount: 320 } })).toMatchObject({ price: 299.98, quantity: '2.5 gal' });
     });
     test('a matching variant wins and carries its size as the quantity', () => {
       const snap = { jsonLd: [], title: 'Primo Maxx', variants };
-      const got = offerFromSnapshot(snap, { targetOz: 128 });
+      const got = offerFromSnapshot(snap, { target: { per: 'oz', amount: 128 } });
       expect(got).toMatchObject({ price: 318.9, name: 'Primo Maxx', quantity: '1 Gallon' });
     });
     test('no variant matches -> FALLS THROUGH to the conservative JSON-LD/DOM path (not a hard null)', () => {
       // 78 oz isn't a variant, but the DOM title substantiates it -> DOM fallback still applies.
       const snap = { jsonLd: [], priceTexts: ['$89.00'], title: 'Taurus SC 78 oz', variants };
-      expect(offerFromSnapshot(snap, { targetOz: 78 }).price).toBe(89);
+      expect(offerFromSnapshot(snap, { target: { per: 'oz', amount: 78 } }).price).toBe(89);
     });
     test('single nameless JSON-LD offer accepted when the TITLE substantiates the size (Veseris per-size URL)', () => {
       // Veseris: one URL per size, a lone offer with no size in its name, size in the title.
       const ld = JSON.stringify({ '@type': 'Product', name: 'Hydretain ES Plus', offers: { '@type': 'Offer', price: 122.47, priceCurrency: 'USD', availability: 'InStock' } });
-      const got = offerFromSnapshot({ jsonLd: [ld], title: 'Hydretain ES Plus Root Zone Moisture Management 2.5 gal jug' }, { targetOz: 320 });
+      const got = offerFromSnapshot({ jsonLd: [ld], title: 'Hydretain ES Plus Root Zone Moisture Management 2.5 gal jug' }, { target: { per: 'oz', amount: 320 } });
       expect(got).toMatchObject({ price: 122.47 });
     });
     test('single offer still rejected when neither name nor title carries the size', () => {
       const ld = JSON.stringify({ '@type': 'Product', name: 'Hydretain ES Plus', offers: { '@type': 'Offer', price: 122.47, priceCurrency: 'USD' } });
-      expect(offerFromSnapshot({ jsonLd: [ld], title: 'Hydretain ES Plus' }, { targetOz: 320 })).toBeNull();
+      expect(offerFromSnapshot({ jsonLd: [ld], title: 'Hydretain ES Plus' }, { target: { per: 'oz', amount: 320 } })).toBeNull();
     });
     describe('duplicate Product JSON-LD blocks (Veseris prints the same block twice)', () => {
       const veserisBlock = (schemaUrl) => JSON.stringify({
@@ -724,17 +748,17 @@ describe('price-scan extract', () => {
       const title = 'Termidor SC Termiticide/Insecticide - 78 oz';
 
       test('two identical offers collapse to one, so the size still ties to the page title', () => {
-        const got = extractJsonLdOffer(twice, { targetOz: 78, title });
+        const got = extractJsonLdOffer(twice, { target: { per: 'oz', amount: 78 }, title });
         expect(got).toEqual({ price: 152.1, currency: 'USD', availability: 'in_stock', name: title, competingSameSize: false });
       });
       test('a nameless duplicated offer is tied to the target size by the title (the single-offer branch)', () => {
         const nameless = () => JSON.stringify({ '@type': 'Product', offers: { '@type': 'Offer', price: 111.82, priceCurrency: 'USD', availability: 'http://schema.org/InStock' } });
         const dup = [nameless(), nameless().replace('http://', 'https://')];
-        expect(extractJsonLdOffer(dup, { targetOz: 78, title: 'Taurus SC - 78 oz' })).toMatchObject({ price: 111.82, competingSameSize: false });
-        expect(extractJsonLdOffer(dup, { targetOz: 78, title: 'Taurus SC' })).toBeNull(); // still no size evidence
+        expect(extractJsonLdOffer(dup, { target: { per: 'oz', amount: 78 }, title: 'Taurus SC - 78 oz' })).toMatchObject({ price: 111.82, competingSameSize: false });
+        expect(extractJsonLdOffer(dup, { target: { per: 'oz', amount: 78 }, title: 'Taurus SC' })).toBeNull(); // still no size evidence
       });
       test('offerFromSnapshot reads the duplicated page (no DOM fallthrough, no null)', () => {
-        expect(offerFromSnapshot({ jsonLd: twice, title }, { targetOz: 78 })).toMatchObject({ price: 152.1, availability: 'in_stock' });
+        expect(offerFromSnapshot({ jsonLd: twice, title }, { target: { per: 'oz', amount: 78 } })).toMatchObject({ price: 152.1, availability: 'in_stock' });
       });
       test('collectJsonLdOffers still returns every block (other callers see both)', () => {
         expect(collectJsonLdOffers(twice)).toHaveLength(2);
@@ -742,11 +766,11 @@ describe('price-scan extract', () => {
       test('two DIFFERENT nameless offers still cannot be tied to a size', () => {
         const a = JSON.stringify({ '@type': 'Product', offers: { '@type': 'Offer', price: 100, priceCurrency: 'USD' } });
         const b = JSON.stringify({ '@type': 'Product', offers: { '@type': 'Offer', price: 90, priceCurrency: 'USD' } });
-        expect(extractJsonLdOffer([a, b], { targetOz: 78, title })).toBeNull();
+        expect(extractJsonLdOffer([a, b], { target: { per: 'oz', amount: 78 }, title })).toBeNull();
       });
       test('two different same-size offers still compete (cheapest wins, flagged)', () => {
         const mk = (price) => JSON.stringify({ '@type': 'Product', name: 'Termidor SC 78 oz', offers: { '@type': 'Offer', name: 'Termidor SC 78 oz', price, priceCurrency: 'USD', availability: 'InStock' } });
-        expect(extractJsonLdOffer([mk(152.1), mk(140)], { targetOz: 78 })).toMatchObject({ price: 140, competingSameSize: true });
+        expect(extractJsonLdOffer([mk(152.1), mk(140)], { target: { per: 'oz', amount: 78 } })).toMatchObject({ price: 140, competingSameSize: true });
       });
       test('same price but a different availability is a different offer', () => {
         const mk = (avail) => JSON.stringify({ '@type': 'Product', name: 'Termidor SC 78 oz', offers: { '@type': 'Offer', name: 'Termidor SC 78 oz', price: 152.1, priceCurrency: 'USD', availability: avail } });
@@ -758,7 +782,7 @@ describe('price-scan extract', () => {
       // availabilityText is the default selection's stock, not the matched child's — the
       // variant must keep its per-child availability (here unknown), never the page text.
       const snap = { jsonLd: [], title: 'Primo Maxx', availabilityText: 'Out of stock', variants };
-      const got = offerFromSnapshot(snap, { targetOz: 128 });
+      const got = offerFromSnapshot(snap, { target: { per: 'oz', amount: 128 } });
       expect(got).toMatchObject({ price: 318.9, availability: 'unknown', fromVariant: true });
     });
   });

@@ -313,7 +313,7 @@ export function MoneyWarningBanner({ money, busy, onDismiss, onApply, testId = "
       ))}
       {ambiguous.map((a, idx) => (
         <div key={`amb-${idx}`} className="mt-2">
-          Heard &ldquo;{a.heard}&rdquo; — confirm whether you meant {a.candidates.join(" or ")}.
+          Heard &ldquo;{a.heard}&rdquo;. Confirm whether you meant {a.candidates.join(" or ")}.
         </div>
       ))}
     </div>
@@ -473,7 +473,7 @@ export function SmsTalkBarOverlay({ dict, hasDraft = false, onFinish }) {
 export function DictationRetryBar({ failedClip, busy, onRetry, onDiscard, testId = "dictation-retry-bar" }) {
   if (!failedClip) return null;
   const isNotice = failedClip.kind === "empty" || failedClip.kind === "mic";
-  const text = isNotice ? failedClip.message : `Not transcribed — ${failedClip.message}`;
+  const text = isNotice ? failedClip.message : `Not transcribed: ${failedClip.message}`;
   const closeLabel = isNotice ? "Dismiss" : "Discard";
   return (
     <div

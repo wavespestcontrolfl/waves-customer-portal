@@ -15,7 +15,7 @@ const EPA = '499-563';
 const PICTURES = {
   foam: 'Termidor Foam', label: 'Termidor Foam label', drill: 'Milwaukee M18 drill driver', battery: 'Milwaukee M18 battery', bit: 'drill-bit-1-4-in', masonryBit: 'masonry-bit-3-8-in',
   spackling: 'dap-drydex-spackling', woodFiller: 'dap-plastic-wood-x', plugs: 'concrete-hole-plugs-3-8-in', vacuum: 'Hoover Commercial shoulder vacuum', light: 'Outlite flashlight #1',
-  probe: 'HDX 6-in-1 screwdriver (orange handle)', meter: 'moisture-meter', gloves: 'Vulcan blue nitrile gloves', glasses: 'safety-goggles', sticker: 'termite protection notice sticker',
+  probe: 'HDX 6-in-1 screwdriver (orange handle)', gloves: 'Vulcan blue nitrile gloves', glasses: 'safety-goggles', sticker: 'termite protection notice sticker',
 };
 
 const isFoam = ({ programKey, visitNumber }) => programKey === 'termite' && String(visitNumber) === '4';

@@ -140,7 +140,7 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
         res?.futureAssignedVisits,
         "still assigned; reassign on the Schedule",
       );
-      showToast(warning ? `${tech.name} deactivated — ${warning}` : `${tech.name} deactivated`);
+      showToast(warning ? `${tech.name} deactivated. ${warning}` : `${tech.name} deactivated`);
       setDeactivateTech(null);
       load();
     } catch (e) {

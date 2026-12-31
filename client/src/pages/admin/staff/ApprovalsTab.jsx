@@ -3,7 +3,7 @@ import { withStaffConfirmation } from "./withStaffConfirmation";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { addStaffCalendarDays as addDays, staffMondayET as getMonday } from "../../../lib/staffTimeDate";
-import { Badge, Button, Card, Checkbox, UiSurface } from "../../../components/ui";
+import { Badge, Button, Card, Switch, UiSurface } from "../../../components/ui";
 import { HoldUntilFresh, PhoneListLoading } from "../../../hooks/usePhoneListReturn";
 import { readLastList, startLastList } from "../../../lib/adminReadCache";
 import { TimesheetTab } from "./TimesheetTab";
@@ -425,7 +425,7 @@ function TechWeekCard({ t, selected, onToggle, expanded, onDetails, busy, bulkBu
     <Card className="grid gap-4 p-4">
       <div className="flex items-start gap-3">
         {!approved && (
-          <Checkbox className="mt-1" aria-label={`Select ${t.tech_name || "this technician"} for bulk approval`} checked={selected} onChange={onToggle} />
+          <Switch className="mt-1" aria-label={`Select ${t.tech_name || "this technician"} for bulk approval`} checked={selected} onChange={onToggle} />
         )}
         <div className="grid min-w-0 gap-1.5">
           <h3 className="m-0 text-ui-title font-semibold">{t.tech_name}</h3>

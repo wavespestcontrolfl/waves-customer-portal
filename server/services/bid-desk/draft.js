@@ -22,7 +22,7 @@ const { formatOf, cannotRead, emailWords } = require('./draft-files');
 const { downloadFile } = require('./sam-files');
 const { buildDraftView, acceptsAnswer, answerName } = require('./draft-view');
 const { startQuote } = require('./draft-quote');
-const { packetOf, buildPacket, packetFileName } = require('./packet');
+const { packetOf, buildPacket, buildPrices, packetFileName, pricesFileName } = require('./packet');
 
 const TABLE = 'bid_drafts';
 const OPEN = ['new', 'bid'];
@@ -38,14 +38,18 @@ const EMAIL_WORDS_MIN = 40;
 // A bid that came from a person, not a portal: its email can be the whole request. A portal's notice only points to its site.
 const FROM_A_PERSON = ['email_subject', 'manual'];
 
-const emailFile = (mail) => ({ id: mail.id, name: `Email, ${shortDateET(mail.received_at)}.txt`, email: true, load: async () => Buffer.from(emailWords(mail)) });
-const attachedFile = (doc) => ({
-  id: doc.id, name: formatOf(doc.filename) ? doc.filename : `${doc.filename || 'attachment'}.pdf`, load: () => gmailClient.getAttachment(doc.gmail_id, doc.gmail_attachment_id),
-});
-const samFile = ({ id, name }) => ({ id, name, load: () => downloadFile(id, MAX_BYTES) });
+const emailFile = (mail) => ({ id: mail.id, name: `Email, ${shortDateET(mail.received_at)}.txt`, words: emailWords(mail) });
+const attachedFile = (doc) => ({ id: doc.id, name: formatOf(doc.filename) ? doc.filename : `${doc.filename || 'attachment'}.pdf`, gmail: [doc.gmail_id, doc.gmail_attachment_id] });
+const samFile = ({ id, name }) => ({ id, name });
+
+// Fetches one listed file. Only a paid read calls this, so opening the page fetches nothing.
+async function fetchFile({ id, words, gmail }) {
+  if (words) return Buffer.from(words);
+  return gmail ? gmailClient.getAttachment(...gmail) : downloadFile(id, MAX_BYTES);
+}
 
 /**
- * Everything on one bid Draft can read, oldest first, each { id, name, load }, and the names of the files it cannot.
+ * Everything on one bid Draft can read, oldest first, each { id, name } and what fetchFile needs, and the names of the files it cannot.
  * Name and size do not prove two files are the same, so every one is listed; the read drops exact copies.
  */
 async function bidFiles(conn, bidId) {
@@ -85,18 +89,18 @@ async function loadDraft(bid) {
   const { view, packet } = row.result ? await stateOf(bid, row, found.files) : {};
   return {
     status, ...list, read_id: row.read_id, documents: row.result?.documents || [], ...view,
-    packet: packet ? { id: packet.id, file_name: packetFileName(packet), by_hand: packet.byHand, approved: isApproved(row, packet) } : null,
+    packet: packet ? { id: packet.id, file_name: packetFileName(packet), prices_file_name: pricesFileName(packet), by_hand: packet.byHand, approved: isApproved(row, packet) } : null,
     error: status === 'failed' ? (isStale(row) ? STOPPED : row.error || FAILED) : null,
   };
 }
 
 const isApproved = (row, packet) => !packet.missing.length && row.approved_packet === packet.id;
 
-/** The packet as it stands now, as a PDF, or null when there is no draft. Nothing is stored. */
-async function draftPacket(bid) {
+/** The packet as it stands now, or its prices when they go in their own file, as a PDF. Null when there is none. Nothing is stored. */
+async function draftPacket(bid, { prices = false } = {}) {
   const row = await db(TABLE).where({ bid_id: bid.id }).first();
   if (!row?.result) return null;
-  return buildPacket((await stateOf(bid, row, (await bidFiles(db, bid.id)).files)).packet);
+  return (prices ? buildPrices : buildPacket)((await stateOf(bid, row, (await bidFiles(db, bid.id)).files)).packet);
 }
 
 /** Approves exactly the packet the person had on the page; anything that changed since is refused. It sends nothing. */
@@ -155,7 +159,7 @@ async function startSavedQuote(conn, bidId) {
 async function runRead(bidId, readId, chosen, added, meter = null) {
   try {
     const files = [];
-    for (const file of chosen) files.push({ name: file.name, attachment_id: file.id, data: await file.load() });
+    for (const file of chosen) files.push({ name: file.name, attachment_id: file.id, data: await fetchFile(file) });
     const result = await readDocuments([...files, ...added], meter);
     await saveRead(bidId, readId, result, Boolean(meter));
   } catch (err) {
@@ -180,7 +184,7 @@ async function startDraft({ bidId, attachmentIds, added, actorId }) {
 async function readByItself(bidId, meter) {
   const { files } = await bidFiles(db, bidId);
   const { source } = await db('bid_opportunities').where({ id: bidId }).first('source');
-  if (!files.some((file) => !file.email || FROM_A_PERSON.includes(source))) return false;
+  if (!files.some((file) => !file.words || FROM_A_PERSON.includes(source))) return false;
   const claim = await claimRead(bidId, null, true);
   if (claim.error) return false;
   await runRead(bidId, claim.readId, files, [], meter);

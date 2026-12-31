@@ -77,7 +77,7 @@ function PhoneMatchStep({ answer: { match, code }, saving, onSave, onCancel }) {
         This phone belongs to <strong>{match?.name || "an existing customer"}</strong>
         {match?.address ? ` at ${match.address}` : ""}.{" "}
         {duplicate
-          ? "They already have a profile at this address — saving again would create a duplicate."
+          ? "They already have a profile at this address. Saving again would create a duplicate."
           : "Attach this address to their account as an additional property, or create a separate account."}
       </div>
       <DialogFooter>

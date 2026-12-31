@@ -234,7 +234,10 @@ describe('replay: a sent estimate keeps the knobs it was priced with', () => {
     expect(result.oneTime.items.find((i) => i.addOnKey === 'bed_pre_emergent').pricingKnobs).toEqual(line.pricingKnobs);
     const route = fs.readFileSync(path.join(__dirname, '..', 'routes', 'estimate-public.js'), 'utf8');
     expect(route).toMatch(/ONE_TIME_ITEM_REVIEW_FIELDS = \[[^\]]*'pricingKnobs'\]/);
-    expect(route).toContain("if (key === 'pricingKnobs' && value.service === 'area_addon') continue;");
+    const { stripInternalMarginFieldsDeep } = require('../routes/estimate-public');
+    for (const service of ['area_addon', 'area_addon_fire_ant_yard', 'plugging']) {
+      expect(stripInternalMarginFieldsDeep({ items: [{ service, price: 90, pricingKnobs: line.pricingKnobs }] })).toEqual({ items: [{ service, price: 90 }] });
+    }
   });
 
   test('after the admin edits the row, the replay still prices the sent estimate at the sent price; a fresh quote prices at the new one', async () => {

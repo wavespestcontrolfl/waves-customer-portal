@@ -5,7 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import { Calendar, Pencil, Trash2 } from "lucide-react";
 import DocumentsHeader from "../../components/admin/DocumentsHeader";
 import {
-  ActionFeedback, Badge, Button, DialogTitle, DialogHeader, CloseButton, Card, Checkbox, Dialog, DialogBody, Field, Input, SearchInput, Textarea, UiSurface,
+  ActionFeedback, Badge, Button, DialogTitle, DialogHeader, CloseButton, Card, Dialog, DialogBody, Field, Input, SearchInput, SwitchRow, Textarea, UiSurface,
   buttonStyles, cn, useConfirmDialog,
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
@@ -1782,7 +1782,7 @@ export function ProjectDetail({
       const routingLines = [
         routing.recipient
           ? `Email to: ${routing.recipient}`
-          : "⚠ No customer email on file — the report email can't deliver.",
+          : "No customer email on file. The report email can't deliver.",
         routing.report_copies?.length
           ? `Report-only copy, no invoice: ${routing.report_copies.join(", ")}`
           : null,
@@ -2340,9 +2340,9 @@ export function ProjectDetail({
             )}
           </div>
           {aiWriteOffered && (
-            <div className="flex flex-wrap gap-x-4">
-              <Checkbox id={`${idPrefix}-ai-comms`} label="Include recent calls/texts/emails" checked={aiUseComms} onChange={(e) => setAiUseComms(e.target.checked)} />
-              <Checkbox id={`${idPrefix}-ai-photos`} label="Include photos" checked={aiUsePhotos} onChange={(e) => setAiUsePhotos(e.target.checked)} />
+            <div>
+              <SwitchRow label="Include recent calls/texts/emails" checked={aiUseComms} onChange={setAiUseComms} />
+              <SwitchRow label="Include photos" checked={aiUsePhotos} onChange={setAiUsePhotos} />
             </div>
           )}
           <Textarea
@@ -2770,8 +2770,8 @@ function sendWithInvoiceNotice(d) {
   }
   if (d.channels?.email?.uncertain) {
     return d.sent === false
-      ? `Invoice ${number}: email delivery outcome is unknown — check that the customer got it before resending or closing. ${summary}`.trim()
-      : `Report + invoice ${number} delivered. Email delivery outcome is unknown — check that the customer got it before closing. ${summary}`.trim();
+      ? `Invoice ${number}: email delivery outcome is unknown. Check that the customer got it before resending or closing. ${summary}`.trim()
+      : `Report + invoice ${number} delivered. Email delivery outcome is unknown. Check that the customer got it before closing. ${summary}`.trim();
   }
   return d.report_held
     ? `Invoice ${number} sent. The report is held and goes out by itself once the invoice is paid. ${summary}`.trim()

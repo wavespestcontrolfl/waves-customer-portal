@@ -478,7 +478,7 @@ export function TechnicianFormDialog({ tech, techs, gates, isAdmin, onClose, onS
         onSaved();
         return;
       }
-      showToast([done.label, done.warning].filter(Boolean).join(" — "));
+      showToast([done.label, done.warning].filter(Boolean).join(". "));
       onSaved();
       onClose();
     } catch (e) {

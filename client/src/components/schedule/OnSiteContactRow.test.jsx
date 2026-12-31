@@ -67,7 +67,7 @@ describe('OnSiteContactRow', () => {
         onMessage={onMessage}
       />,
     );
-    expect(screen.getByRole('status')).toHaveTextContent('Opted out of texts — call only');
+    expect(screen.getByRole('status')).toHaveTextContent('Opted out of texts. Call only');
     expect(screen.getByRole('button', { name: 'Text' })).toBeDisabled();
     expect(screen.getByRole('button', { name: /Call Chris Carter/i })).toBeEnabled();
   });

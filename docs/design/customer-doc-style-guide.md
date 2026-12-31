@@ -149,6 +149,10 @@ Inputs are 48px, r10, 16px text (no iOS zoom), placeholder 14px `#64748B`.
 Every control shows the shared `:focus-visible` ring (2px accent, 2px
 offset). Under `prefers-reduced-transparency` and `forced-colors` cards
 render solid with a real border — the same fallback as no `backdrop-filter`.
+Anything a customer turns on or off, and which saved card or bank account to
+use, is the gold slider (`client/src/components/portal/GoldSwitch.jsx`), never
+a box or a circle (owner 2026-12-30). A box they tick to agree to something (a
+contract, a saved card, texts) stays a box.
 
 ## Glass tiers
 

@@ -98,13 +98,12 @@ describe('assessmentEstimateSummary', () => {
     expect(JSON.stringify(out)).not.toMatch(/50|59|100|249|600|708|total|monthly|perApp/i);
   });
 
-  // An estimate id is a handle to the estimate routes a technician can still
-  // reach, so only an admin's answer names the estimate.
-  describe('a technician\'s answer (identify: false) names no estimate', () => {
-    const handles = /est-1|EST-2026|secret-token|"id"|"slug"/;
+  // A technician opens it from their own visit (owner 2026-12-30): the id, never the number or the customer's link.
+  describe('a technician\'s answer (identify: false) carries the id and nothing else that names the estimate', () => {
+    const handles = /EST-2026|secret-token|"slug"/;
     test.each([
-      ['a sent estimate', row(), { state: 'found', estimate: { status: 'sent', sentAt: at(-5) } }],
-      ['a draft', row({ status: 'draft', sent_at: null, handed_off_at: null, expires_at: null }), { state: 'found', estimate: { status: 'draft', sentAt: null } }],
+      ['a sent estimate', row(), { state: 'found', estimate: { id: 'est-1', status: 'sent', sentAt: at(-5) } }],
+      ['a draft', row({ status: 'draft', sent_at: null, handed_off_at: null, expires_at: null }), { state: 'found', estimate: { id: 'est-1', status: 'draft', sentAt: null } }],
       ['a retired estimate', row({ status: 'declined' }), { state: 'retired', status: 'declined' }],
     ])('%s', async (_label, estimate, expected) => {
       const out = await assessmentEstimateSummary(VISIT, { conn: makeConn({ linked: ['est-1'], rows: [estimate] }), identify: false });
@@ -114,7 +113,6 @@ describe('assessmentEstimateSummary', () => {
 
     test('the default is the technician\'s answer', async () => {
       const out = await readSummary(VISIT, { conn: makeConn({ linked: ['est-1'], rows: [row()] }), now: NOW });
-      expect(out.estimate).not.toHaveProperty('id');
       expect(out.estimate).not.toHaveProperty('slug');
     });
   });

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { FieldSwitchRow } from "../tech/FieldSwitch";
 import { createPortal } from "react-dom";
 import { visitMoneySummary } from "../../pages/tech/visitBrief";
 import { useAdminPortalShellClass } from "../tech/fieldPortal";
@@ -110,10 +111,7 @@ export default function CompletionPricingCard({ service, adminFetch, onReviewCha
       <TierStatus data={data} />
       {data.lines.map((line) => <ServicePrice key={line.jobLineId} line={line} apply={apply} />)}
       {data.appointmentDiscount && <div style={{ padding: "0 16px", borderTop: `1px solid ${border}` }}><DiscountRow discount={(apply && data.proposedAppointmentDiscount) || data.appointmentDiscount} note="Entire appointment · Already recorded" /></div>}
-      {data.canApply && <label style={{ display: "flex", alignItems: "flex-start", gap: 10, padding: "12px 16px", borderTop: `1px solid ${border}`, cursor: disabled ? "default" : "pointer" }}>
-        <input type="checkbox" checked={apply} disabled={disabled} onChange={(event) => setApply(event.target.checked)} style={{ width: 20, height: 20, accentColor: `var(--cp-accent, ${ink})`, flexShrink: 0 }} />
-        <span>Apply eligible discounts when completing<div style={{ color: muted, marginTop: 3 }}>This application only. Nothing is saved yet.</div></span>
-      </label>}
+      {data.canApply && <FieldSwitchRow style={{ padding: "12px 16px", borderTop: `1px solid ${border}` }} label="Apply eligible discounts when completing" detail="This application only. Nothing is saved yet." checked={apply} disabled={disabled} onChange={setApply} />}
       <JobCharge service={service} data={data} apply={apply} />
     </>}
     {sourceOpen && <EstimateSourceDialog data={data} onClose={closeSource} returnFocusRef={sourceButtonRef} />}
@@ -181,7 +179,7 @@ function JobCharge({ service, data, apply }) {
   const amount = covered || noCharge || siblingNeedsReview || siblingCollectible
     ? 0 : apply ? data.proposedAmount : data.currentAmount;
   const label = data.alreadyInvoiced ? "Recorded service price" : data.completedPrice ? "Completed application price" : siblingNeedsReview ? "Needs review before charging" : siblingCollectible ? "Combined trip invoice due" : noCharge ? "No charge for this application" : covered ? "Covered application" : "Charge for this application";
-  const note = data.alreadyInvoiced ? "Already invoiced · Check job billing" : siblingNeedsReview ? "Combined-trip invoice needs review — resolve on Customer 360" : covered || noCharge || siblingCollectible ? billing.headline : "Before applicable tax or payment fees";
+  const note = data.alreadyInvoiced ? "Already invoiced · Check job billing" : siblingNeedsReview ? "Combined-trip invoice needs review. Resolve on Customer 360" : covered || noCharge || siblingCollectible ? billing.headline : "Before applicable tax or payment fees";
   const paymentNotes = { payer: "Billed to the payer", auto_charge: "Invoice then Auto Pay · Nothing charged yet" };
   return <div style={{ ...rowStyle, padding: "14px 16px", background: "var(--cp-subtle, #f4f4f5)", alignItems: "center" }}>
     <div><span style={{ fontWeight: 500, color: flagged ? warn : ink }}>{label}</span><div style={{ color: flagged ? warn : muted, marginTop: 3 }}>{note}</div>

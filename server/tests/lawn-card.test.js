@@ -29,14 +29,16 @@ beforeEach(() => {
   mockAreas.loadActiveLargePatch.mockResolvedValue([]);
 });
 
-test('each month goes down by hose or spreader as the program has it, and July is spots only', async () => {
+test('each month goes down by hose or spreader as the program has it', async () => {
   const ways = Object.fromEntries(await Promise.all(MONTHS.map(async (month) => [month, (await card(month)).ways.join()])));
-  expect(ways).toEqual({ Jan: 'Spray', Feb: 'Spread', Mar: 'Spray', Apr: 'Spread', May: 'Spread', Jun: 'Spray', Jul: '', Aug: 'Spray', Sep: 'Spray', Oct: 'Spread', Nov: 'Spray', Dec: 'Spray' });
+  expect(ways).toEqual({ Jan: 'Spray', Feb: 'Spread', Mar: 'Spray', Apr: 'Spread', May: 'Spread', Jun: 'Spray', Jul: 'Spread', Aug: 'Spray', Sep: 'Spray', Oct: 'Spread', Nov: 'Spray', Dec: 'Spray' });
 });
 
 test('the whole-lawn rate, the dial and the stain warning are the program\'s own', async () => {
   expect((await card('Jan')).whole).toEqual([expect.objectContaining({ rate: { low: 6, high: null, unit: 'fl oz', gal: 2 }, stains: true })]);
   expect((await card('Feb')).whole).toEqual([expect.objectContaining({ rate: { low: 2.1, high: null, unit: 'lb', gal: null }, dial: expect.objectContaining({ setting: 8 }), stains: false })]);
+  // July's 0-0-50 at 1 lb, not its catalog 2 lb (dial 9).
+  expect((await card('Jul')).whole).toEqual([expect.objectContaining({ rate: { low: 1, high: null, unit: 'lb', gal: null }, dial: expect.objectContaining({ setting: 7 }), stains: false })]);
 });
 
 // A fire ant broadcast is an add-on the office sells, with its own service.

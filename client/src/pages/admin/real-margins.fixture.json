@@ -575,5 +575,198 @@
       }
     }
   ],
-  "plannedDriveMinutes": 10
+  "plannedDriveMinutes": 10,
+  "targetPct": 45,
+  "planned": [
+    {
+      "key": "pest_quarterly",
+      "name": "Quarterly pest",
+      "items": [
+        {
+          "id": "sample-spray",
+          "name": "Sample spray",
+          "amount": 1.25,
+          "unit": "fl_oz",
+          "cost": 1
+        }
+      ],
+      "should": {
+        "price": 110,
+        "minutes": 30,
+        "labor": 17.5,
+        "driveMinutes": 10,
+        "drive": 5.83,
+        "products": 1,
+        "kept": 85.67,
+        "marginPct": 77.88
+      },
+      "made": {
+        "visits": 40,
+        "unbilled": 5,
+        "noProducts": 6,
+        "noTime": 2,
+        "price": 100,
+        "minutes": 28,
+        "labor": 16.33,
+        "driveMinutes": 24,
+        "drive": 14.0,
+        "products": 7,
+        "other": 0,
+        "kept": 62.67,
+        "marginPct": 62.67
+      }
+    },
+    {
+      "key": "lawn_12",
+      "name": "12-visit lawn",
+      "months": [
+        {
+          "month": 1,
+          "items": [
+            {
+              "id": "sample-micro",
+              "name": "LESCO Sample-TECH T&O Micronutrient Package",
+              "cost": 7
+            },
+            {
+              "id": "sample-spot",
+              "name": "Sample Spot WG",
+              "cost": 3
+            }
+          ],
+          "price": 90,
+          "minutes": 39,
+          "labor": 22.75,
+          "driveMinutes": 10,
+          "drive": 5.83,
+          "products": 10,
+          "kept": 51.42,
+          "marginPct": 57.13
+        },
+        {
+          "month": 2,
+          "items": [
+            {
+              "id": "sample-feed",
+              "name": "LESCO Sample 24-0-11 Feed",
+              "cost": 14
+            },
+            {
+              "id": "sample-spot",
+              "name": "Sample Spot WG",
+              "cost": 3
+            }
+          ],
+          "price": 90,
+          "minutes": 34,
+          "labor": 19.83,
+          "driveMinutes": 10,
+          "drive": 5.83,
+          "products": 17,
+          "kept": 47.33,
+          "marginPct": 52.59
+        },
+        {
+          "month": 10,
+          "items": [
+            {
+              "id": "sample-feed",
+              "name": "LESCO Sample 24-0-11 Feed",
+              "cost": 14
+            },
+            {
+              "id": "sample-spot",
+              "name": "Sample Spot WG",
+              "cost": 3
+            }
+          ],
+          "price": 90,
+          "minutes": 34,
+          "labor": 19.83,
+          "driveMinutes": 10,
+          "drive": 5.83,
+          "products": 31,
+          "kept": 33.33,
+          "marginPct": 37.04
+        }
+      ],
+      "should": {
+        "price": 90,
+        "minutes": 36,
+        "labor": 21.0,
+        "driveMinutes": 10,
+        "drive": 5.83,
+        "products": 19.33,
+        "kept": 43.84,
+        "marginPct": 48.71
+      },
+      "made": {
+        "visits": 20,
+        "unbilled": 8,
+        "noProducts": 0,
+        "noTime": 0,
+        "price": 55,
+        "minutes": 30,
+        "labor": 17.5,
+        "driveMinutes": 20,
+        "drive": 11.67,
+        "products": 12,
+        "other": 0,
+        "kept": 13.83,
+        "marginPct": 25.15
+      }
+    },
+    {
+      "key": "mosquito",
+      "name": "Monthly mosquito",
+      "items": [],
+      "should": {
+        "price": 108,
+        "minutes": 30,
+        "labor": 17.5,
+        "driveMinutes": 10,
+        "drive": 5.83,
+        "products": 3.4,
+        "kept": 81.27,
+        "marginPct": 75.25
+      },
+      "made": {
+        "visits": 3,
+        "unbilled": 1,
+        "noProducts": 1,
+        "noTime": 0,
+        "price": 80,
+        "minutes": 40,
+        "labor": 23.33,
+        "driveMinutes": 28,
+        "drive": 16.33,
+        "products": 20,
+        "other": 0,
+        "kept": 20.33,
+        "marginPct": 25.42
+      }
+    },
+    {
+      "key": "flea",
+      "name": "Flea, 2 visits",
+      "items": [],
+      "should": {
+        "price": 357,
+        "minutes": 75,
+        "labor": 43.75,
+        "driveMinutes": 20,
+        "drive": 11.67,
+        "products": 10.75,
+        "kept": 290.83,
+        "marginPct": 81.47
+      },
+      "made": null
+    },
+    {
+      "key": "bee_wasp",
+      "name": "Bee and wasp",
+      "waiting": "No product list",
+      "made": null
+    }
+  ]
 }

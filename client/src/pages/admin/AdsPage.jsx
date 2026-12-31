@@ -531,7 +531,7 @@ async function requestAdvisorApply(rec) {
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok || body.applied !== true) {
-      return { status: "error", message: body.error || body.note || "Couldn't apply automatically — adjust it manually." };
+      return { status: "error", message: body.error || body.note || "Couldn't apply automatically. Adjust it manually." };
     }
     return { status: "applied", at: new Date().toLocaleTimeString() };
   } catch {

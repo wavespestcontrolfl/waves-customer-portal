@@ -69,3 +69,12 @@ test('"let us know if any show up" asks nothing; the same words about a time do'
   expect(asksForAnswer('Let me know if you see any more.')).toBe(false);
   for (const body of ['Let us know if any of the proposed times suit you.', 'Let us know if any opening comes up that suits', 'Let us know if you see any slot you like', 'Let us know if you see more ants and when we can come', 'Let us know if any of those times work', 'Let us know if any day is better', 'Let us know if you see any time you prefer', 'Did it help? Let us know if you see any more.', 'Let us know if you see any and reply YES']) expect([body, asksForAnswer(body)]).toEqual([body, true]);
 });
+test('a goodbye until next year closes the thread; one that asks for anything does not (owner 2026-12-30)', () => {
+  for (const body of ['No worries, thank you. Talk to you next year. ', 'Thanks Adam, and we hope you have a fantastic 2027!']) {
+    expect([body, closesThread(body, { awaitingAnswer: false }), closesThread(body, { awaitingAnswer: true })]).toEqual([body, true, false]);
+    expect(isCourtesyOnly(body, { awaitingAnswer: false })).toBe(false); // the automatic reply is unchanged
+  }
+  for (const body of ['Can I talk to you soon?', 'I need to talk to you soon', 'Talk to you next year about the ants', 'We hope you have a fantastic 2027! Can you come Tuesday', 'Thanks, hope you have a good 2027 price']) {
+    expect([body, closesThread(body, { awaitingAnswer: false })]).toEqual([body, false]);
+  }
+});

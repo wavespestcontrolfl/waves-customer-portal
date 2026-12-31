@@ -557,6 +557,7 @@ const RODENT_PROCEDURE_ONLY_KEYS = new Set([
   'rodent_sanitation_heavy', 'rodent_dead_animal_removal', 'rodent_dead_animal_sanitation', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation',
 ]);
 const NONCHEMICAL_FIELD_KEYS = new Set(['mud_dauber_removal', 'area_addon_web_sweep', 'wildlife_trapping']);
+const LAWN_JOB_KEYS = new Set(['plugging', 'lawn_soil_test']);
 const BILLING_ONLY_KEYS = new Set(['waveguard_membership', 'rodent_guarantee']);
 const BILLING_ONLY_NOTE = 'Plan or warranty item — no field protocol';
 const noProtocolNote = (category, serviceKey) => (
@@ -567,13 +568,14 @@ const ASSESSMENT_NOTE = 'Assessment: steps only, no products on this card';
 const INSPECTION_PROCEDURE_ONLY = Object.freeze({
   lawn_inspection: ['assessment', ASSESSMENT_NOTE],
   wdo_inspection: ['termite', 'WDO inspection: steps only, no products on this card'],
-  termite_inspection: ['termite', 'Annual member termite inspection: steps only, no products on this card'],
+  termite_inspection: ['termite', 'Termite inspection: steps only, no products on this card'],
   rodent_inspection: ['rodent', PROCEDURE_ONLY_NOTE],
 });
 const NONCHEMICAL_FIELD_NOTE = 'Field procedure: steps only, no products on this card';
 function procedureOnlySpec(category, serviceKey) {
   if (category === 'inspection' && INSPECTION_PROCEDURE_ONLY[serviceKey]) return INSPECTION_PROCEDURE_ONLY[serviceKey];
   if (category === 'rodent' && RODENT_PROCEDURE_ONLY_KEYS.has(serviceKey)) return ['rodent', PROCEDURE_ONLY_NOTE];
+  if (LAWN_JOB_KEYS.has(serviceKey)) return ['lawn_jobs', NONCHEMICAL_FIELD_NOTE];
   if (NONCHEMICAL_FIELD_KEYS.has(serviceKey)) return ['field_nonchemical', NONCHEMICAL_FIELD_NOTE];
   return [];
 }
@@ -1063,6 +1065,10 @@ function cautionAction(check, level) {
   return level === 'warning' ? 'Skip it today and note why, or plan a re-treat.' : 'Spray after the rain, or skip it today and note why.';
 }
 
+const needs = (hours) => `Needs ${dryWords(hours)}.`;
+// What a label asks of its bark sprays (`barkDry`), said after the leaf-spray hours or alone.
+const barkNeeds = (rule) => (rule?.barkDry ? ` Bark sprays need ${dryWords(rule.barkDry.hours)}.` : '');
+
 function buildSprayCheck({ products = [], hourly = null, now = new Date(), labelSources = {}, rainRules = { waves: {}, services: {} } } = {}) {
   const start = now.getTime();
   const window = Array.isArray(hourly)
@@ -1157,7 +1163,6 @@ function buildSprayCheck({ products = [], hourly = null, now = new Date(), label
   // A label's heavy-rain line judges the start hour only when its forecast words say so (no row or no words: no storm);
   // its gap is not "unknown".
   const startStorm = HEAVY_RAIN_WORDS.test(String(startRow?.shortForecast));
-  const needs = (hours) => `Needs ${dryWords(hours)}.`;
   const rainRuleChecks = (product, limits) => {
     const rule = labelRainRuleFor(product);
     const dry = labelDry(rule);
@@ -1176,8 +1181,10 @@ function buildSprayCheck({ products = [], hourly = null, now = new Date(), label
       // A label's own dry time reaches the Warning level above 80%, like every other rain rule (owner page 2026-10-29;
       // label audit 2026-10-30: it was capped at a caution while the Waves rule could warn).
       dry && rainCheck({ hours: dry, source: 'label advice', gapIsUnknown: false, text: needs(dry) }),
-      limits.rainFreeHours != null && rainCheck({ hours: limits.rainFreeHours, source: 'product limit', text: needs(limits.rainFreeHours) }),
-      waves && rainCheck({ hours: waves.hours, source: 'Waves rule', text: needs(waves.hours) }),
+      limits.rainFreeHours != null && rainCheck({ hours: limits.rainFreeHours, source: 'product limit', text: needs(limits.rainFreeHours) + barkNeeds(rule) }),
+      waves && rainCheck({ hours: waves.hours, source: 'Waves rule', text: needs(waves.hours) + barkNeeds(rule) }),
+      // After the leaf-spray lines, which say it too, and never the Warning level: a leaf spray can still go on.
+      rule?.barkDry && rainCheck({ hours: rule.barkDry.hours, source: 'label advice', gapIsUnknown: false, holdAbove: 100, text: barkNeeds(rule).trim(), action: 'A leaf spray is fine. Do a bark spray on a drier day.' }),
     ].filter((c) => c && !rainRules.exempt?.[product.id]?.[c.kind]);
   };
 
@@ -1535,6 +1542,13 @@ function branchOverrideIds(plan) {
     .flatMap((item) => [item.product?.id, item.substitution?.originalProductId]).filter(Boolean).map(String));
 }
 
+// With two trucks a short product's block names no amount: the plan counts the company's stock.
+async function planOnTruck(plan, dbh) {
+  const gate = plan?.propertyGate;
+  if (!gate?.blocks?.some(({ code }) => code === 'inventory_insufficient_stock') || !await require('./truck-split').splitTrucks(dbh)) return plan;
+  return { ...plan, propertyGate: { ...gate, blocks: require('./truck-limits').withoutAmounts(gate.blocks) } };
+}
+
 /** { plan } or { plan: null, error } — a failed build is its own block. */
 async function loadLawnPlan(serviceId, { dbh = db, deps = {}, now = new Date(), selectedConditionalProductIds = [] } = {}) {
   // strict: the plan engine's own catalog read throws instead of reading
@@ -1545,7 +1559,7 @@ async function loadLawnPlan(serviceId, { dbh = db, deps = {}, now = new Date(), 
   try {
     const plan = await build(selectedConditionalProductIds);
     const branchIds = selectedConditionalProductIds.length ? branchOverrideIds(plan) : null;
-    return { plan: branchIds ? await build(selectedConditionalProductIds.filter((id) => !branchIds.has(String(id)))) : plan };
+    return { plan: await planOnTruck(branchIds ? await build(selectedConditionalProductIds.filter((id) => !branchIds.has(String(id)))) : plan, dbh) };
   } catch (err) {
     logger.warn(`[job-card] plan unavailable for ${serviceId}: ${err.message}`);
     return { plan: null, error: err };
@@ -1670,7 +1684,7 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
       source: `Published protocol · version ${structured.version}`,
       title: structured.window.title,
       objective: structured.window.goal || null,
-      visitNotes: [...procedureLines(plan.protocol?.objective), ...fertilizerSafetyNotes(structured.products, gate)],
+      visitNotes: stepNotes(plan.protocol, gate),
       steps: (structured.window.requiredTasks || []).map(task => String(task).replace(/_/g, ' ')),
       conditional: [],
       notes: structured.operatingSentence ? [structured.operatingSentence] : [],
@@ -1891,13 +1905,15 @@ function resolveProtocolLines(serviceType, scheduledDate, protocols, catalog, { 
 
 // Hide template costs without dropping restrictions elsewhere in the same
 // line (for example, an add-on-only scope beside a minimum office price).
-// The full fertilizer safety block for an N visit (a window with a gated spreader row), as one note.
-function fertilizerSafetyNotes(rows, propertyGate = {}) {
-  const rules = fertilizerSafetyRules(rows, {
-    municipality: propertyGate.municipality,
-    county: propertyGate.county,
-  });
-  return rules.length ? [`Fertilizer safety: ${rules.join(' ')}`] : [];
+// The step's own notes, then the full fertilizer safety block for a feeding visit (a window with a gated spreader row), as one note. A step
+// that is an inspection only (July off the 12-visit plan) has no such block, whatever its shared window holds.
+function stepNotes(protocol, propertyGate) {
+  const { structured, objective, base = [] } = protocol;
+  const visitNotes = procedureLines(objective);
+  if (base.length && base.every((item) => item.scope === 'INSPECTION_ONLY')) return visitNotes;
+  const rules = fertilizerSafetyRules(structured.products, { municipality: propertyGate.municipality, county: propertyGate.county });
+  if (rules.length) visitNotes.push(`Fertilizer safety: ${rules.join(' ')}`);
+  return visitNotes;
 }
 
 function procedureLines(text) {
@@ -2687,6 +2703,16 @@ function visitProtocolSummary(primaryKey, { visit, note, addons, procedure }) {
 // `deps.once`: a batch of cards reads them, and the lawn plan's own tables, one time (utils/read-once.js).
 const readTables = (dbh, deps) => onceFor(deps)('tables', () => Promise.all([loadCatalog(dbh), loadRigCalibrations(dbh), loadRigSystems(dbh)]));
 
+// Once there are two trucks a card's stock is what is on its own technician's (truck-limits.js), before any line is picked by it.
+// `outlook`: the company's coming week, which says nothing about one truck, so there the truck's own low mark stands alone.
+async function stockOnTruck(technicianId, catalog, { dbh, deps, stockOutlook = null }) {
+  const onTruck = await onceFor(deps)(`stock:${technicianId}`, async () => {
+    const rows = await (deps.withOwnStock || require('./truck-limits').withOwnStock)(technicianId, catalog, dbh);
+    return rows === catalog ? null : rows;
+  });
+  return { catalog: onTruck || catalog, outlook: (!onTruck && stockOutlook) || new Map() };
+}
+
 async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), includePricing = false, readinessOnly = false, selectedConditionalProductIds = [], stockOutlook } = {}) {
   const facts = await loadJobCardFacts(serviceId, dbh, deps, { displayContext: !readinessOnly });
   if (!facts) return null;
@@ -2694,12 +2720,13 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
 
   // The spray-check limits are judged from the appointment start.
   const serviceInstant = serviceDayInstant(facts.scheduledDate, now, facts.windowStart);
-  const [paragraph, [catalog, calibrations, systems], { isToday, hourly }, pestSizing] = await Promise.all([
+  const [paragraph, [companyCatalog, calibrations, systems], { isToday, hourly }, pestSizing] = await Promise.all([
     readinessOnly ? null : paragraphForVisit(facts),
     readTables(dbh, deps),
     forecastAt({ coords: facts.coords, scheduledDate: facts.scheduledDate, now, deps }),
     require('./pest-tank-sizing').pestSizingForCard(facts, dbh, { skip: readinessOnly }),
   ]);
+  const { catalog, outlook } = await stockOnTruck(facts.technicianId, companyCatalog, { dbh, deps, stockOutlook });
   const { visit, lines, blocks, addons, note, procedure, carrierGalPer1000, mixingOrder, bermudaMixingOrder, mixRequired, bermudaRequired, lawnGrass, structured } = await resolveVisitLines({ facts, protocols, catalog, dbh, deps, now, selectedConditionalProductIds });
   const tank = procedureCalibrationTank(calibrations, facts.rig, facts.technicianId, carrierGalPer1000, facts.serviceLine);
   const procedureEntries = [
@@ -2719,7 +2746,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   const sprayCheck = buildSprayCheck({ products, hourly, now: serviceInstant, labelSources, rainRules });
   attachMixSprayVerdicts(procedureEntries, sprayCheck.verdicts);
   const cardLines = [...reconcileMixRowLines(lines, procedureEntries), ...requiredMixRateLines(procedureEntries, catalog)]
-    .map((line) => ({ ...line, tankNeed: fullTankNeed(line, procedureEntries), outlook: stockOutlook?.get(String(line.product.id)) || null }));
+    .map((line) => ({ ...line, tankNeed: fullTankNeed(line, procedureEntries), outlook: outlook.get(String(line.product.id)) || null }));
   if (isToday && products.length) {
     const names = new Map(products.map((p) => [p.id, p.name]));
     Promise.resolve()
@@ -3972,7 +3999,7 @@ async function protocolLineForProduct(dbh, serviceId, svc, product, scheduledDat
   // one-product catalog would let a reverse-alias / first-two-word match
   // accept the wrong formulation ("Headway G" for Headway) and skip the
   // lawn plan on that false line.
-  const catalog = await loadCatalog(dbh);
+  const { catalog } = await stockOnTruck(svc.technician_id, await loadCatalog(dbh), { dbh, deps });
   // Every candidate whose lines name the product owns its rain rule (`owners`); the
   // first selected line governs the dose, else the first "if needed" one.
   const resolvedLines = candidates.map((c) => resolveProtocolLines(c.name, scheduledDate, protocols, catalog, { programKey: c.programKey || null, serviceKey: c.serviceKey || null, isFollowup: c.isFollowup === true }));

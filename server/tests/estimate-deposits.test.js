@@ -871,12 +871,17 @@ describe('webhook + invoice credit', () => {
   });
 
   it('pendingDepositCredit returns only the UNAPPLIED balance', async () => {
+    const table = [
+      { id: 'd1', estimate_id: 'est-1', status: 'received', amount: '70.00', credited_amount: '0.00' },
+      { id: 'd2', estimate_id: 'est-1', status: 'received', amount: '50.00', credited_amount: '30.00' },
+      { id: 'd3', estimate_id: 'est-1', status: 'pending', amount: '40.00', credited_amount: '0.00' },
+      { id: 'd4', estimate_id: 'est-1', status: 'refunded', amount: '25.00', credited_amount: '0.00' },
+      { id: 'd5', estimate_id: 'est-2', status: 'received', amount: '99.00', credited_amount: '0.00' },
+    ];
+    let rows = table;
     mockDbHandler = () => ({
-      where() { return this; },
-      select: async () => [
-        { id: 'd1', amount: '70.00', credited_amount: '0.00' },
-        { id: 'd2', amount: '50.00', credited_amount: '30.00' },
-      ],
+      where(filter) { rows = rows.filter((r) => Object.entries(filter).every(([k, v]) => r[k] === v)); return this; },
+      select: async () => rows,
     });
     const credit = await pendingDepositCredit('est-1');
     expect(credit.amount).toBe(90);
@@ -897,11 +902,14 @@ describe('webhook + invoice credit', () => {
   // returns `scanRows`; the per-estimate pendingDepositCredit query returns
   // `ledger[estimateId]`. `where({ estimate_id })` records which estimate the
   // ledger read is scoped to.
+  let scanFilters;
   const mockCustomerDepositLedger = (scanRows, ledger) => {
+    scanFilters = {};
     mockDbHandler = (table) => {
       const b = {
         join() { return this; },
-        where(arg) {
+        where(arg, value) {
+          if (typeof arg === 'string') scanFilters[arg] = value;
           if (arg && typeof arg === 'object' && arg.estimate_id) b._estimateId = arg.estimate_id;
           return this;
         },
@@ -929,6 +937,8 @@ describe('webhook + invoice credit', () => {
       },
     );
     const credit = await pendingDepositCreditForCustomer('cust-1');
+    // Only this customer's deposits, and only money actually received.
+    expect(scanFilters).toEqual({ 'e.customer_id': 'cust-1', 'd.status': 'received' });
     expect(credit.estimateId).toBe('est-new');
     expect(credit.estimateSlug).toBe('EST-2026-0002');
     expect(credit.amount).toBe(49);

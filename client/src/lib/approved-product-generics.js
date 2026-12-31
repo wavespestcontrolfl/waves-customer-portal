@@ -42,6 +42,7 @@ const GENERIC_BY_PRODUCT = new Map([
   ["headway g", "AzProp G Select"],
   ["hexygon iq miticide", "Hexamite 1AQ Select"],
   ["shortstop 2sc plant growth regulator for trees & shrubs", "Tide Paclo 2SC"],
+  ["lesco manicure 6fl contact fungicide", "Chlorothalonil 720 SFT"],
 ]);
 
 export function genericForProduct(name) {

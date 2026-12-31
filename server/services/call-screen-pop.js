@@ -279,7 +279,7 @@ async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, 
       .join('call_log as cl', 'cc.call_log_id', 'cl.id')
       .where('cl.customer_id', customer.id)
       .where('cc.status', 'open')
-      .whereRaw(`NOT ${staleAiRowSql('cc')}`)
+      .whereRaw(`NOT ${staleAiRowSql('cc')} AND NOT ${require('./promise-visit-done').visitBookedSql('cc')}`)
       .orderByRaw('cc.due_at ASC NULLS LAST, cc.created_at DESC')
       .limit(3)
       .select('cc.id', 'cc.party', 'cc.kind', 'cc.description', 'cc.due_at', 'cc.created_at'), []),

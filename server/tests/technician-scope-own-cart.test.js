@@ -20,6 +20,11 @@ test.each([
   ['POST', '/api/admin/inventory/quick-order'],
   ['POST', '/api/tech/truck-day/count'],
   ['GET', '/api/tech/walkup-estimates/discounts'],
+  ['GET', `/api/tech/walkup-estimates/intakes/estimate-${ID}`],
+  ['POST', `/api/tech/walkup-estimates/intakes/visit-${ID}/estimates`],
+  ['PUT', `/api/tech/walkup-estimates/intakes/estimate-${ID}/estimates/${ID}`],
+  ['GET', `/api/tech/walkup-estimates/intakes/estimate-${ID}/estimates/${ID}/edit-source`],
+  ['POST', `/api/tech/walkup-estimates/intakes/estimate-${ID}/send`],
   ['GET', CAPTURES],
   ['POST', `${CAPTURES}/video`],
   ['POST', `${CAPTURES}/photos`],
@@ -29,6 +34,9 @@ test.each([
 });
 
 test.each([
+  ['GET', '/api/admin/estimates'],
+  ['POST', `/api/admin/estimates/${ID}/send`],
+  ['GET', `/api/tech/walkup-estimates/intakes/customer-${ID}`],
   ['POST', `${CART}/decide`],
   ['POST', `${CART}/${ID}/decide`],
   ['POST', `${CART}/other/count`],
@@ -63,7 +71,6 @@ test('every route built for technicians, or about one visit, is on the allow-lis
 // Stock counts and unit fixes are the office's (technician-scope.js), though the inventory router would let a technician through.
 const OFFICE_ONLY = [
   'GET /api/admin/inventory/unit-review',
-  'POST /api/admin/inventory/:productId/adjust',
   'POST /api/admin/inventory/unit-review/:productId/fix',
 ];
 

@@ -114,7 +114,7 @@ describe('clash keys (pure)', () => {
     const v13 = require('../config/lawn-protocol-v13.json');
     const RULES = require('./fixtures/lawn-watering-rules-v13-2026-10-22.json');
     const after = Object.fromEntries(Object.entries(RULES).map(([name, rule]) => [name, migration.AFTER[name] ? migration.AFTER[name](rule) : rule]));
-    const namesOf = (lines) => String(lines || '').split('\n').map((line) => line.split(' — ')[0].trim()).filter((name) => name && !name.startsWith('Scout visit'));
+    const namesOf = (lines) => String(lines || '').split('\n').filter((line) => line.includes(' — ')).map((line) => line.split(' — ')[0].trim());
     const read = (rules, names, completedAt) => {
       const ins = buildWateringInstruction({ rules: names.flatMap((name) => rulesForTargets(validateRule(rules[name]).rule, []).map((rule) => ({ name, rule }))), completedAt, plainWhenNoSetup: true, labelFirst: true });
       return [ins.state, ...ins.lines];

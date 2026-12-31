@@ -143,7 +143,7 @@ it('does not show the evidence review while completing a visit, confirmed or not
   expect(screen.queryByText('Photo quality')).toBeNull();
   expect(screen.queryByText('Photo findings')).toBeNull();
   expect(screen.queryByLabelText('Observation')).toBeNull();
-  expect(screen.queryByRole('checkbox', { name: /^Keep / })).toBeNull();
+  expect(screen.queryByRole('switch', { name: /^Keep / })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Add detail' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Confirm photos' })).toBeNull();
 });
@@ -159,7 +159,7 @@ it('posts explicit empty observation edits and locks the field review after fina
   fireEvent.click(await screen.findByRole('button', { name: /Analyze 1 Photo/ }));
   const observation = await screen.findByLabelText('Observation');
   fireEvent.change(observation, { target: { value: '' } });
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Keep Possible drought' }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Keep Possible drought' }));
   fireEvent.change(screen.getByLabelText('Technician note for Possible drought'), { target: { value: 'Confirmed in field' } });
   fireEvent.click(screen.getByRole('button', { name: 'Remove technician detail 1' }));
   fireEvent.click(screen.getByRole('button', { name: 'Confirm photos' }));
@@ -169,5 +169,5 @@ it('posts explicit empty observation edits and locks the field review after fina
   expect(sent.reviewedFindings[0]).toMatchObject({ keep: true, tech_note: 'Confirmed in field' });
   expect(sent.addedDetails).toEqual([]);
   expect(screen.getByLabelText('Observation').disabled).toBe(true);
-  expect(screen.getByRole('checkbox', { name: 'Keep Possible drought' }).disabled).toBe(true);
+  expect(screen.getByRole('switch', { name: 'Keep Possible drought' }).disabled).toBe(true);
 });

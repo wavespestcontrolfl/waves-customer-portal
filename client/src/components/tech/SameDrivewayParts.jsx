@@ -9,7 +9,7 @@ import FinishedVisitSheet from './FinishedVisitSheet';
 // `name`: the customer the finished stop was for, on the Schedule; Today names the service.
 function holdLabel({ hold, name, sec, failed, committing }) {
   const what = name || hold.serviceName;
-  if (failed) return `${what} not sent — tap to fix`;
+  if (failed) return `${what} not sent. Tap to fix`;
   if (committing) return `Sending ${what}…`;
   return name ? `${name} finished. Sending in ${sec}s` : `Sending ${what} in ${sec}s`;
 }

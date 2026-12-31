@@ -62,7 +62,7 @@ test('KPI tiles get no value for a read that failed', async () => {
   expect(kpis.billing).toMatchObject({
     collectionFailed: true, collectionRate: null, autopayPct: null, autopayCount: null, customerBase: null, staleDrafts: null,
   });
-  expect(kpis.retention).toEqual({ pct: null, lost: null });
+  expect(kpis.retention).toEqual({ pct: null, lost: null, of: null });
   expect(kpis.momentum).toBeNull();
   expect(kpis.sales).toMatchObject({ callToBooking: null, inboundCalls: null });
   expect(kpis.leaderboard).toBeNull();

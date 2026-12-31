@@ -113,7 +113,7 @@ it('requires every form and preserves the exact photo bodies and key across a re
   const saved = await getVisitCompletionDraft('visit', scope);
   view.unmount();
   mount();
-  expect(await screen.findByText('Incomplete — office follow-up')).toBeInTheDocument();
+  expect(await screen.findByText('Incomplete, office follow-up')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Complete visit' })).toBeEnabled();
   const original = adminFetch.getMockImplementation();
   adminFetch.mockImplementation(async (path, options) => options?.method === 'POST'

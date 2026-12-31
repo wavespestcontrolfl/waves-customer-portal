@@ -58,12 +58,12 @@ describe('Shared table controls', () => {
     const trigger = screen.getByRole('button', { name: 'Columns' });
     fireEvent.click(trigger);
     const dialog = screen.getByRole('dialog', { name: 'Customers columns' });
-    expect(within(dialog).getByRole('checkbox', { name: 'Customer' })).toBeChecked();
-    expect(within(dialog).getByRole('checkbox', { name: 'Customer' })).toBeDisabled();
-    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Property' }));
-    expect(within(dialog).getByRole('checkbox', { name: 'Property' })).not.toBeChecked();
+    expect(within(dialog).getByRole('switch', { name: 'Customer' })).toBeChecked();
+    expect(within(dialog).getByRole('switch', { name: 'Customer' })).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole('switch', { name: 'Property' }));
+    expect(within(dialog).getByRole('switch', { name: 'Property' })).not.toBeChecked();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Show all' }));
-    expect(within(dialog).getByRole('checkbox', { name: 'Property' })).toBeChecked();
+    expect(within(dialog).getByRole('switch', { name: 'Property' })).toBeChecked();
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(trigger).toHaveFocus();

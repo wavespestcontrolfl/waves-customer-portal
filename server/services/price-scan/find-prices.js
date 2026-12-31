@@ -11,12 +11,13 @@ const { loadMatchCatalog } = require('../purchase-receipts/product-matcher');
 const {
   PRICE_MAX_AGE_DAYS, loadItems, loadPrices, loadGenerics, loadListingKeys, productOf, pricesOf, whatToDo, isGenericProduct, namesBrand, beforeTax, isOneContainer, ouncesIn, itemKey, listingKey,
 } = require('./invoice-check');
-const { quantityToOz } = require('./extract');
+const { extractCountToken, packAmount, quantityToOz } = require('./extract');
 const { SOURCE } = require('./keep-prices');
 const { newestByItem } = require('./price-watch');
 const { isUnavailable } = require('./compare');
 const { listEntry } = require('./my-list');
 const { packageMeasure } = require('../product-costing');
+const { loadRebates, afterRebate } = require('./rebates');
 const { dealsForProduct } = require('../procurement/siteone-deals-digest');
 
 const LISTED_FOR_DAYS = 730; // a price list row this old still names the listing a newer SiteOne reading is of
@@ -66,13 +67,25 @@ async function loadKept(conn, now) {
 
 const isSameSize = (a, b) => a > 0 && b > 0 && Math.abs(a - b) <= b * 0.02;
 
+// Sold by the piece, the listing must hold as many pieces as the row: a price for one trap is not the price of our box of 12.
+// A row that states no count says nothing about it.
+function isSameCount(quantity, title) {
+  const saved = packAmount(quantity);
+  return saved?.per !== 'each' || saved.amount === (packAmount(extractCountToken(title))?.amount ?? 1);
+}
+
+// Whether a listing is the row's product: it begins like the row's own link, or names the product when the row has no link.
+function isSameListing(row, title, lookup) {
+  const link = listingKey(row.vendor_product_url);
+  return link ? link.slice(0, SAME_START) === itemKey(title).slice(0, SAME_START) : productOf(title, lookup)?.id === row.product_id;
+}
+
 // A saved number can be another item's, or cover two sizes: the listing we read must be one container of the row's size,
-// and begin like the row's own link, or name its product when the row has no link.
+// and the row's product.
 function isSameItem(row, { title, uom }, lookup) {
   const [ounces, link] = [ouncesIn(title), listingKey(row.vendor_product_url)];
-  if (ounces == null) return Boolean(link) && link === itemKey(title) && (!uom || uom === 'EA'); // sold by the piece: only the very same listing
-  return isSameSize(ounces, quantityToOz(row.quantity)) && isOneContainer({ title, uom, ounces })
-    && (link ? link.slice(0, SAME_START) === itemKey(title).slice(0, SAME_START) : productOf(title, lookup)?.id === row.product_id);
+  if (ounces == null) return Boolean(link) && link === itemKey(title) && (!uom || uom === 'EA') && isSameCount(row.quantity, title); // sold by the piece: only the very same listing
+  return isSameSize(ounces, quantityToOz(row.quantity)) && isOneContainer({ title, uom, ounces }) && isSameListing(row, title, lookup);
 }
 
 // SiteOne's price as we last read it signed in, when that is newer than the saved one. One it no longer sells to us is sold out.
@@ -88,11 +101,18 @@ function withReading(row, reading, lookup) {
   return { ...row, ...sticker, normalized_unit_price: null, price_per_oz: null, landed_unit_price: null, landed_cost: null, tax_rate: null };
 }
 
-// Puts the newest signed-in reading on SiteOne's rows. Every other store's row stays as it is.
-async function siteOneReader(catalog, { conn, now }) {
+// The newest signed-in reading of a SiteOne row, and what isSameItem needs to know a listing by.
+async function siteOneReadings(catalog, { conn, now }) {
   const [readings, listingKeys] = await Promise.all([newestByItem(conn, 'account', etDateString(now), { answered: true }), loadListingKeys(conn, now)]);
-  const lookup = { catalog, listingKeys, byId: new Map(catalog.products.map((product) => [product.id, product])) };
-  const readingOf = (row) => (String(row.vendor_name).toLowerCase() === 'siteone' ? readings.get(String(row.vendor_sku || '').trim()) : null);
+  return {
+    lookup: { catalog, listingKeys, byId: new Map(catalog.products.map((product) => [product.id, product])) },
+    readingOf: (row) => (String(row.vendor_name).toLowerCase() === 'siteone' ? readings.get(String(row.vendor_sku || '').trim()) : null),
+  };
+}
+
+// Puts the newest signed-in reading on SiteOne's rows. Every other store's row stays as it is.
+async function siteOneReader(catalog, options) {
+  const { readingOf, lookup } = await siteOneReadings(catalog, options);
   return (row) => withReading(row, readingOf(row), lookup);
 }
 
@@ -256,7 +276,8 @@ async function pricesFor(product, catalog, { conn, now, scoreVendorRows }) {
   const related = generics.filter((g) => g.active && !g.former_name && roots.some((root) => root.id === g.product_id));
   const family = new Set([...roots, ...products.filter((p) => related.some((g) => isGenericProduct(p, g)))].map((p) => p.id));
   const paid = items.filter((item) => family.has(item.productId)).map(paidFor);
-  const offers = ranked.map((offer) => ({ ...offer, lessThanPaid: lessThanPaid(offer, paid) }));
+  const { programs } = await loadRebates({ conn, now });
+  const offers = ranked.map((offer) => ({ ...offer, lessThanPaid: lessThanPaid(offer, paid), rebate: afterRebate(offer, programs) }));
   const deals = await dealsForProduct({
     names: [...new Set([product.name, ...offers.map((offer) => offer.name)])].filter(Boolean), stores: [...new Set(offers.map((offer) => offer.store))],
   }, { conn, now });
@@ -280,4 +301,4 @@ async function findPrices({ q = '', id = null }, { conn = dbModule, now = new Da
   };
 }
 
-module.exports = { findPrices, loadAllPrices, loadListedPrices, siteOneReader, rankOffers, brandPriceOf, isProven, isComparable, isCheaper }; // generic-check.js asks the same of every pair
+module.exports = { findPrices, loadAllPrices, loadListedPrices, siteOneReader, siteOneReadings, isSameItem, isSameListing, isSameSize, otherSeller, rankOffers, brandPriceOf, isProven, isComparable, isCheaper }; // generic-check.js asks the same of every pair

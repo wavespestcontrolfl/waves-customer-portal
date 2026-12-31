@@ -5,6 +5,7 @@
 // A number is { id, label, value, sub, series, format, state? }: `sub` is two or three words under the label; `series` is
 // [{ label, value }] oldest first for the trend line, or null when no monthly history is stored.
 import { fmtInt, fmtMoney, fmtMoneyCompact, fmtMonth } from "../../../components/dashboard/chartPrimitives";
+import { FEW_OLD_PLANS } from "./key-numbers";
 import { signed } from "./KpiTile";
 
 const DASH = "—";
@@ -55,7 +56,7 @@ function netCustomers({ recurringPlansBridge: bridge }, errors) {
 // Of what plans were worth a month 12 months ago, the share still on a plan. One-time customers are left out.
 function planRevenueKept({ recurringPlansBridge: bridge }, errors) {
   const item = { id: "retention", label: "Plan revenue kept", format: "pct" };
-  if (bridge?.kept?.pct == null) return missing(item, bridge, errors.recurringPlansBridge);
+  if (bridge?.kept?.pct == null || bridge.kept.customers < FEW_OLD_PLANS) return missing(item, bridge, errors.recurringPlansBridge);
   return { ...item, value: pct(bridge.kept.pct), sub: "last 12 months", series: null };
 }
 

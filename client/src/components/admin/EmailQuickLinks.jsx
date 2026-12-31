@@ -44,6 +44,6 @@ export default function EmailQuickLinks({ active, recipient, disabled, onInsert 
       layer={1100} links={[...STATIC_COMPOSER_LINKS, ...(library.referralPartners || []), ...STATIC_BOOKING_LINKS, ...HOW_TO_GUIDE_LINKS, ...library.labels, ...(library.links || [])]}
       loading={library.loading} error={library.error} onRetry={library.retry}
       recipientSearch={recipient} prepChannel="email" onPick={pick}
-      groupCaptions={{ customer: "Account links open after the customer signs in.", partners: "Local pros you refer out — name, phone, and optional link.", howto: HOW_TO_CAPTION }} />
+      groupCaptions={{ customer: "Account links open after the customer signs in.", partners: "Local pros you refer out: name, phone, and optional link.", howto: HOW_TO_CAPTION }} />
   </>;
 }

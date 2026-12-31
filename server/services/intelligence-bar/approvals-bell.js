@@ -2,7 +2,7 @@
 
 /**
  * One bell for "Waiting" in Agents (owner 2026-12-28 and 2026-12-30): it rings when Claude asks for a change or answers a
- * check with something the owner must do (agent-checks.js), and closes itself when nothing is left there. Its words name no request, so deciding one of several never leaves an old name on it.
+ * check with something the owner must do (agent-checks.js) or suggests a fix (ai-incidents/suggested-fixes.js), and closes itself when nothing is left there. Its words name no request, so deciding one of several never leaves an old name on it.
  */
 const db = require('../../models/db');
 const logger = require('../logger');
@@ -10,6 +10,7 @@ const { raiseAdminAlert } = require('../admin-alert-compose');
 const { closeAdminAlertKeys } = require('../admin-alert-episodes');
 const VoiceWaiting = require('./voice-waiting');
 const AgentChecks = require('../agent-checks');
+const SuggestedFixes = require('../ai-incidents/suggested-fixes');
 
 const keyFor = (actorId) => `approvals:${actorId}`;
 const failed = (step) => (err) => { logger.error(`[approvals-bell] ${step} failed (code=${err.code || err.name || 'unknown'})`); };
@@ -20,7 +21,7 @@ async function settle(actorId) {
   try {
     await db.transaction(async (trx) => {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${keyFor(actorId)}`]);
-      if ((await VoiceWaiting.list(actorId, { from: 'claude', conn: trx })).length || await AgentChecks.anyWaitsOnOwner(actorId, trx)) return;
+      if ((await VoiceWaiting.list(actorId, { from: 'claude', conn: trx })).length || await AgentChecks.anyWaitsOnOwner(actorId, trx) || await SuggestedFixes.anyWaits(trx)) return;
       await closeAdminAlertKeys(trx, [keyFor(actorId)], 'decided', { resolution: 'Nothing is left for you' });
     });
   } catch (err) { failed('settle')(err); }

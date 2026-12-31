@@ -28,7 +28,7 @@ import {
   Badge,
   Button,
   Card,
-  Checkbox,
+  Switch,
   SearchInput,
   UiSurface,
 } from "../../components/ui";
@@ -208,7 +208,7 @@ function EventRow({ event: ev, showState, ticked, onTick, onPatch }) {
   const day = ev.startAt ? formatETDate(ev.startAt, { weekday: "short", month: "short", day: "numeric" }) : "No date";
   return (
     <li className="flex gap-3 border-b border-hairline border-zinc-200 px-4 py-3 last:border-b-0">
-      <Checkbox aria-label={ev.title} checked={ticked} onChange={onTick} className="mt-1" />
+      <Switch aria-label={ev.title} checked={ticked} onChange={onTick} className="mt-1" />
       <div className="min-w-0 flex-1 md:flex md:items-center md:gap-3">
         <Text {...(page ? { href: page, target: "_blank", rel: "noopener noreferrer" } : {})}
           className="u-focus-ring group block min-h-[44px] min-w-0 flex-1 no-underline [overflow-wrap:anywhere]">
@@ -374,10 +374,10 @@ function EventInboxView({ queue }) {
         !loadError && <div className="p-8 text-center text-ui-body text-ink-secondary">No events found.</div>
       ) : (
         <>
-          {/* Ticking a row turns "Select all" into the count, with what can be done to the ticked rows beside it.
-              The tick box stays at the left, over the rows' own, whether or not the row of buttons fits. */}
+          {/* Picking a row turns "Select all" into the count, with what can be done to the picked rows beside it.
+              The switch stays at the left, over the rows' own, whether or not the row of buttons fits. */}
           <div className="u-scroll-strip flex items-center justify-start gap-2 border-b border-hairline border-zinc-200 px-4 py-2 [&>*]:shrink-0">
-            <Checkbox label={selected.size ? `${selected.size} selected` : "Select all"}
+            <Switch label={selected.size ? `${selected.size} selected` : "Select all"}
               checked={selected.size === events.length} onChange={toggleAll} />
             {selected.size > 0 && (
               <>

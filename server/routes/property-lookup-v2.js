@@ -50,6 +50,8 @@ const { applyLiveManateePixelTurf, startManateePixelTurfPrefetch, attachDeferred
 const {
   attachFloodZoneToCachedLookup,
   attachWaterGisToCachedLookup,
+  attachCountyPhotoLawnToCachedLookup,
+  getStoredCountyPhotoLawn,
   attachPoolPermitsToCachedLookup,
   attachAddressAuditToCachedLookup,
   attachCommercialSuiteSizeToCachedLookup,
@@ -71,6 +73,7 @@ const {
   launchFreshLivePermitLookup,
   finishFreshLivePermitLookup,
 } = require('../services/property-lookup/live-permit-orchestrator');
+const { chooseNewHomeSize, permitMaySizeHome, withNewHomeSizeFlag, resultWithChosenHomeSize } = require('../services/property-lookup/new-home-size');
 const {
   unitScopeGuardrailsEnabled,
   hasPrimaryStreetNumber,
@@ -94,6 +97,7 @@ const { hasStructuredCommercialAiSignal } = require('../services/property-lookup
 const { lookupPalmCountIsTrustworthy, structuralFactIsRecordBacked, structuralTrustVerdicts } = require('../services/lookup-confidence');
 const { normalizeRoachType } = require('../services/pricing-engine/service-pricing');
 const { countyPhotos } = require('../services/roof-imagery-geometry');
+const { addCountyPhotoLawn, suggestedCountyPhotoLawn } = require('../services/property-lookup/county-photo-lawn');
 const { calculatePropertyProfile } = require('../services/pricing-engine/property-calculator');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -318,7 +322,7 @@ async function prepareBusinessIdentity({ record, aiAnalysis, address, lat, lng, 
 // plus the identity and the CSR's answer only when an identity arrived (so a
 // gate-off build sees the exact options it always did).
 function profileBuildOptions(options, businessIdentity) {
-  const base = { commercialSuiteSizing: options.commercialSuiteSizing === true };
+  const base = { commercialSuiteSizing: options.commercialSuiteSizing === true, livePermitLookup: options.livePermitLookup === true };
   return businessIdentity ? { ...base, businessIdentity, occupancyAnswer: options.occupancyAnswer || null } : base;
 }
 
@@ -345,7 +349,7 @@ function lookupCoalesceKey(address, options) {
     // full-vision-budget run (background) can outlast the response budget an
     // interactive caller expects, so the two never join each other either.
     return hash
-      ? `${hash}${options.prioritizeAccuracy ? ':full-analysis' : ''}${options.fullVisionBudget === true ? ':full-vision' : ''}${options.commercialSuiteSizing === true ? ':suite-sizing' : ''}${businessIdentityKeySuffix(options)}`
+      ? `${hash}${options.prioritizeAccuracy ? ':full-analysis' : ''}${options.fullVisionBudget === true ? ':full-vision' : ''}${options.commercialSuiteSizing === true ? ':suite-sizing' : ''}${options.livePermitLookup === true ? ':permit-size' : ''}${businessIdentityKeySuffix(options)}`
       : null;
   } catch {
     return null;
@@ -356,7 +360,7 @@ function lookupCoalesceKey(address, options) {
 async function performPropertyLookup(address, options = {}) {
   const { totalBudgetMs, responseMarginMs } = getLookupTimingConfig();
   const deadline = options.prioritizeAccuracy ? null : Date.now() + totalBudgetMs - responseMarginMs;
-  const result = await performSharedPropertyLookup(address, options);
+  const result = resultWithChosenHomeSize(await performSharedPropertyLookup(address, options));
   return require('../services/property-lookup/termite-bait-walls').withTermiteBaitWalls(address, result, options, deadline);
 }
 
@@ -511,6 +515,29 @@ function answerPropertyLookupError(res, err) {
   }
   logger.error(`[property-lookup] ${err.message}`);
   return res.status(500).json({ error: err.message });
+}
+
+// One read of a home's five views: Gemini, with Sol only on a failed or invalid answer. `views` is the satellite set
+// or the county photos in the same shape.
+function dispatchPropertyViews({ address, record, views, timeoutMs, maxAttemptMs }) {
+  const images = [views._microCloseB64, views._ultraCloseB64, views._superCloseB64, views._closeB64, views._wideB64]
+    .filter(Boolean).map((data) => ({ data, mimeType: 'image/png' }));
+  return dispatchWithFallback(MODELS.TEXT_POLICIES.estimateVision, {
+    text: buildSatelliteVisionPrompt(address, record, buildVisionContext(views, record?._parcel)),
+    images,
+    jsonMode: true,
+    maxTokens: 4096,
+    thinkingLevel: 'LOW',
+    timeoutMs,
+    laneId: 'property_v2_vision',
+  }, {
+    reserveFallbackBudget: true,
+    maxAttemptMs,
+    validate: (candidate) => {
+      candidate.json = normalizeSatelliteAnalysis(candidate.json);
+      return isValidSatelliteVisionAnalysis(candidate.json) ? null : 'invalid_schema';
+    },
+  });
 }
 
 async function performPropertyLookupCore(address, options = {}, attemptId) {
@@ -714,6 +741,7 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
       // attempt stamps the row", and counting only live lookups
       // undercounts served traffic (codex r36 P1). Respects persist:false.
       if (persist) await stampLookupAttempt(address, 'cache_hit', null, attemptId);
+      await backfillCachedCountyPhotoLawn(address, cached, options);
       // A strict hit applies the corrections stored on the SAME row that
       // passed the freshness check, never the earlier read. A correction and
       // a refresh save that both land between the two reads would otherwise
@@ -1039,37 +1067,16 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
   const visionBudgetMs = Math.max(0, remainingLookupMs(t0, timing) - timing.responseMarginMs);
   if (result.satellite?._closeB64 && result.satellite?._wideB64
       && (fullVisionBudget || visionBudgetMs >= timing.visionMinRemainingMs)) {
-    const visionContext = buildVisionContext(result.satellite, result.propertyRecord?._parcel);
-    const images = [
-      result.satellite._microCloseB64,
-      result.satellite._ultraCloseB64,
-      result.satellite._superCloseB64,
-      result.satellite._closeB64,
-      result.satellite._wideB64,
-    ].filter(Boolean).map((data) => ({ data, mimeType: 'image/png' }));
-    const policy = MODELS.TEXT_POLICIES.estimateVision;
     // Keep the lookup's response deadline and the existing per-provider cap.
     // Reserve half the available time for Sol so a stalled Gemini request
     // cannot spend the whole budget before its fallback starts.
     const chainBudgetMs = fullVisionBudget
       ? timing.visionProviderTimeoutMs * 2
       : Math.min(visionBudgetMs, timing.visionProviderTimeoutMs * 2);
-    const outcome = await dispatchWithFallback(policy, {
-      text: buildSatelliteVisionPrompt(address, result.propertyRecord, visionContext),
-      images,
-      jsonMode: true,
-      maxTokens: 4096,
-      thinkingLevel: 'LOW',
-      timeoutMs: chainBudgetMs,
-      laneId: 'property_v2_vision',
-    }, {
-      reserveFallbackBudget: true,
-      maxAttemptMs: timing.visionProviderTimeoutMs,
-      validate: (candidate) => {
-        candidate.json = normalizeSatelliteAnalysis(candidate.json);
-        return isValidSatelliteVisionAnalysis(candidate.json) ? null : 'invalid_schema';
-      },
+    const readViews = (views) => dispatchPropertyViews({
+      address, record: result.propertyRecord, views, timeoutMs: chainBudgetMs, maxAttemptMs: timing.visionProviderTimeoutMs,
     });
+    const outcome = await readViews(result.satellite);
     const configured = {
       gemini: !!(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY),
       openai: !!process.env.OPENAI_API_KEY,
@@ -1096,6 +1103,11 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
       // underpriced (the cached aiAnalysis is then saved already-correct).
       applySatelliteAttachmentType(result.propertyRecord, result.aiAnalysis);
       applyParcelTurfBound(result.aiAnalysis, result.propertyRecord);
+      await addCountyPhotoLawn({
+        record: result.propertyRecord, aiAnalysis: result.aiAnalysis, lat, lng, hasTime: fullVisionBudget,
+        readViews: async (views) => (await readViews(views)).json,
+        savedReading: () => getStoredCountyPhotoLawn(address, result.propertyRecord?._parcel),
+      });
       logger.info('[property-lookup] Satellite AI analysis complete', {
         sources: result.aiAnalysis._sources,
         confidence: result.aiAnalysis.confidenceScore,
@@ -2121,7 +2133,7 @@ function permitJurisdictionLabel(stamped) {
 function permitBuildingFactsEstimate(rc) {
   const stamped = rc?._permitBuildingFacts;
   if (!stamped || !lookupPermitFactsLive()) return null;
-  if (rc.squareFootage) return null;
+  if (!permitMaySizeHome(rc)) return null;
   const positive = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : null);
   const conditionedSqft = positive(stamped.conditionedSqft);
   if (!conditionedSqft || conditionedSqft < PERMIT_PLAN_SQFT_MIN || conditionedSqft > PERMIT_PLAN_SQFT_MAX) return null;
@@ -2142,6 +2154,15 @@ function permitBuildingFactsEstimate(rc) {
     coIssuedAt: stamped.coIssuedAt || null,
     sourceLabel: `${permitJurisdictionLabel(stamped)} building permit${permitNo ? ` ${permitNo}` : ''}${issuedLabel ? `, issued ${issuedLabel}` : ''}`,
   };
+}
+
+// A new home the county has no size for (owner 2026-12-30, new-home-size.js):
+// the record with the chosen size, for callers opted into the permit lookup.
+// Never for one unit, a business or an address the audit could not confirm.
+function recordWithNewHomeSize(rc, estimatesWithheld, lookupAddress, options) {
+  if (options.livePermitLookup !== true || !lookupPermitFactsLive() || !rc) return rc;
+  if (estimatesWithheld || addressMayNameUnit(lookupAddress)) return rc;
+  return chooseNewHomeSize(rc, permitBuildingFactsEstimate({ ...rc, squareFootage: null }));
 }
 
 // Commercial suite sizing (owner ruling 2026-09-25,
@@ -2859,7 +2880,12 @@ function buildEnrichedProfile(rc, ai, lat, lng, avm = null, addressAuditParam = 
   // the identity gate live: the shared record carries the parent parcel
   // before the route strips it, and a public profile must not name it.
   const campusParcel = options.commercialSuiteSizing === true && lookupBusinessIdentityLive() ? campusParcelMeta(rc) : null;
-  const fieldVerifyFlags = buildFieldVerifyFlags(rc, ai, addressAudit, { parcelTurfBoundApplies, residentialUnitLookup: unitLookup, commercialProfile, campusParcel });
+  const flagsFor = (record) => withNewHomeSizeFlag(buildFieldVerifyFlags(record, ai, addressAudit, { parcelTurfBoundApplies, residentialUnitLookup: unitLookup, commercialProfile, campusParcel }), record);
+  let fieldVerifyFlags = flagsFor(rc);
+  // No permit or plat-median size for a unit, a business or an unconfirmed address.
+  const estimatesWithheld = unitLookup || commercialProfile || fieldVerifyFlags.some((flag) => flag?.field === 'address');
+  rc = recordWithNewHomeSize(rc, estimatesWithheld, lookupAddress, options);
+  fieldVerifyFlags = flagsFor(rc);
   // A cached listing-size stamp reused on this profile keeps its
   // confirm-on-site flag (the fresh path adds it in applyCommercialSuiteSize).
   if (resolvedCommercialSuiteSize?.source === 'listing_verified_text' && Number(resolvedCommercialSuiteSize.value) > 0) {
@@ -2869,11 +2895,9 @@ function buildEnrichedProfile(rc, ai, lat, lng, avm = null, addressAuditParam = 
   // null = withheld (unit lookup, commercial, unconfirmed address, size
   // known, gate off), object = usable estimate. A permit story count fills
   // an EMPTY record count only, so a looked-up or verified count never moves.
-  const permitFacts = rc?._permitBuildingFacts === undefined
-    ? undefined
-    : ((unitLookup || commercialProfile || fieldVerifyFlags.some((flag) => flag?.field === 'address'))
-      ? null : permitBuildingFactsEstimate(rc));
+  const permitFacts = rc?._permitBuildingFacts === undefined ? undefined : (estimatesWithheld ? null : permitBuildingFactsEstimate(rc));
   const permitStories = !(Number(rc?.stories) > 0) && Number(permitFacts?.stories) >= 1 ? Number(permitFacts.stories) : null;
+  const homeStories = rc?.stories || permitStories || 1;
   if (residentialCondoUnitLookup) {
     // One propertyType flag per profile: win/loss tallies every flag, so a
     // source-conflict warning on the same field would double-count (codex
@@ -2978,8 +3002,7 @@ function buildEnrichedProfile(rc, ai, lat, lng, avm = null, addressAuditParam = 
 
   const landscapeComplexity = ai?.landscapeComplexity || 'MODERATE';
   const footprintSf = rc?.squareFootage
-    ? Math.round(rc.squareFootage / (rc.stories || 1))
-    : 0;
+    ? Math.round(rc.squareFootage / homeStories) : 0;
   // Rough structure perimeter from the ground-floor footprint — the same
   // 4·√area·layout formula the pricing engine applies for termite bait and
   // the trenching "estimate from footprint" checkbox. Pre-fills the
@@ -3119,20 +3142,20 @@ function buildEnrichedProfile(rc, ai, lat, lng, avm = null, addressAuditParam = 
     // keeps its own direct dig).
     // A commercial profile never carries one either: neighboring HOMES say
     // nothing about a building's area (the UI relabels the field).
-    subdivisionMedian: rc?._subdivisionMedian === undefined
-      ? undefined
-      : ((unitLookup || commercialProfile || fieldVerifyFlags.some((flag) => flag?.field === 'address'))
-        ? null : subdivisionMedianEstimate(rc)),
+    subdivisionMedian: rc?._subdivisionMedian === undefined ? undefined : (estimatesWithheld ? null : subdivisionMedianEstimate(rc)),
     // The home's own building permit (address-match R2-B): same three states
     // and the same withholding as subdivisionMedian. The admin tool prefills
     // from it ahead of the plat median; the engine prices it as a fallback
-    // source (yellow lane). Only ever beside an EMPTY homeSqFt.
+    // source (yellow lane). Beside an EMPTY homeSqFt, or as the homeSqFt that
+    // replaced a web size (homeSizeChoice).
     permitBuildingFacts: permitFacts,
+    // Which source a new home's size came from, and what the web said.
+    homeSizeChoice: rc?._homeSizeChoice,
     // Machine-readable twin of the parkParcel verify flag (multi-situs master
     // parcel — land-lease mobile-home park or similar; the roll vouches for
     // the address but not for any per-unit dimension).
     multiSitusMasterParcel: detectMultiSitusMasterParcel(rc) ? true : undefined,
-    stories: rc?.stories || permitStories || 1,
+    stories: homeStories,
     // Provenance for the `stories` value so the client can decide whether to
     // amber-nudge the estimator to eyeball the photos. 'ai' = verified public
     // record/search source; 'permit' = the home's own building permit filled
@@ -3295,8 +3318,8 @@ function buildEnrichedProfile(rc, ai, lat, lng, avm = null, addressAuditParam = 
     // vision 0 with the structure visible is a real measurement and never
     // carries this.
     turfObservation: imageryUnobservable ? 'unobservable' : undefined,
-    turfReason: staleImageryConflict
-      ? 'county_structure_vision_bare_land_conflict'
+    countyPhotoLawn: suggestedCountyPhotoLawn(staleImageryConflict, rc),
+    turfReason: staleImageryConflict ? 'county_structure_vision_bare_land_conflict'
       : (vacantBareLandImagery ? 'vacant_roll_bare_land_imagery' : undefined),
     countyTurfPriorSf,
     // TRUSTED ceiling (county-complete + county-sourced dims) — feeds the
@@ -5132,7 +5155,7 @@ function buildFieldVerifyFlags(rc, ai, addressAudit = null, { parcelTurfBoundApp
   // says where the prefill came from. Same gates as the plat median below
   // (unit lookup, unconfirmed address, commercial), and it does not need a
   // lot size — the new-plat miss this serves has no county record at all.
-  const permitPlan = rc && !rc.squareFootage && !residentialUnitLookup
+  const permitPlan = rc && !residentialUnitLookup
     && !flags.some((flag) => flag?.field === 'address') && detectCategory(rc, ai || {}) !== 'COMMERCIAL'
     ? permitBuildingFactsEstimate(rc) : null;
   if (permitPlan) {
@@ -6478,7 +6501,7 @@ async function stampCustomerServices(v1Input, options, lead) {
 }
 
 // Free termite station setup is an admin's choice: refused for a technician who posts here directly.
-const { postedOperatorTermiteTerms, stampQuarterlyPestAtHome } = require('../services/pricing-engine/termite-operator-terms');
+const { operatorTermiteTermsReplay, postedOperatorTermiteTerms, stampQuarterlyPestAtHome } = require('../services/pricing-engine/termite-operator-terms');
 function refuseTermiteTermsForTechnician(req, res, next) {
   if (req.techRole !== 'admin' && req.body?.operatorTermiteTerms) {
     return res.status(403).json({ error: 'Only an admin can waive the termite station setup.' });
@@ -6490,6 +6513,9 @@ router.post('/calculate-estimate', refuseTermiteTermsForTechnician, async (req, 
   try {
     const { profile, selectedServices, options, lead, operatorSetupFeeWaiver, operatorFirstVisitDiscount } = req.body;
     if (!profile) return res.status(400).json({ error: 'Profile required' });
+    // A technician pricing an estimate of a client on their route changes prices as the office does. Only the server sets
+    // this, once tech-price-terms.js has settled what they may change.
+    const officePrices = [req.techRole === 'admin', req._technicianPriceTerms].includes(true);
     const turfConfirmation = needsTurfManualConfirmation(profile, selectedServices || [], options || {});
     if (turfConfirmation) {
       return res.status(400).json({
@@ -6507,11 +6533,8 @@ router.post('/calculate-estimate', refuseTermiteTermsForTechnician, async (req, 
     const FirstVisitDiscount = require('../services/estimate-first-visit-discount');
     let previewFirstVisitDiscount = null;
     if (operatorFirstVisitDiscount !== undefined && operatorFirstVisitDiscount !== null) {
-      if (req.techRole !== 'admin') {
+      if (!officePrices) {
         return res.status(403).json({ error: 'Only an admin can apply a first-visit discount.' });
-      }
-      if (typeof operatorFirstVisitDiscount !== 'object') {
-        return res.status(400).json({ error: 'Enter a valid amount and internal reason for the first-visit discount.' });
       }
       previewFirstVisitDiscount = FirstVisitDiscount.normalizeFirstVisitDiscount(operatorFirstVisitDiscount, { requireReason: true });
       if (!previewFirstVisitDiscount) {
@@ -6523,7 +6546,7 @@ router.post('/calculate-estimate', refuseTermiteTermsForTechnician, async (req, 
     // admin-only, requires a non-empty internal reason, and zeroes the fee before mapping.
     let manualSetupFeeWaived = false;
     if (operatorSetupFeeWaiver && operatorSetupFeeWaiver.waiveSetupFee === true) {
-      if (req.techRole !== 'admin') {
+      if (!officePrices) {
         return res.status(403).json({ error: 'Only an admin can waive the WaveGuard setup fee.' });
       }
       if (!String(operatorSetupFeeWaiver.internalReason || '').trim()) {
@@ -6549,7 +6572,7 @@ router.post('/calculate-estimate', refuseTermiteTermsForTechnician, async (req, 
     } else if (options?.moveEstimateId) {
       // Reopening a saved new-home estimate: its revise carries the stored
       // waiver whatever the move's status now, so its preview does too.
-      if (req.techRole !== 'admin') return res.status(403).json({ error: 'Only an admin can price a new-home estimate.' });
+      if (!officePrices) return res.status(403).json({ error: 'Only an admin can price a new-home estimate.' });
       const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
       const stored = UUID.test(String(options.moveEstimateId))
         ? await require('../models/db')('estimates').where({ id: String(options.moveEstimateId) }).first('customer_id', 'estimate_data')
@@ -6560,7 +6583,7 @@ router.post('/calculate-estimate', refuseTermiteTermsForTechnician, async (req, 
       moveSetupFeeWaived = !!(storedData && storedData.move && typeof storedData.move === 'object'
         && String(stored.customer_id || '') === String(options.existingCustomerId || ''));
     }
-    let v1Input = { ...translateV2CallToV1Input(profile, selectedServices || [], options || {}), ...postedOperatorTermiteTerms(req.body) };
+    let v1Input = { ...translateV2CallToV1Input(profile, selectedServices || [], options || {}), ...(req._technicianPriceTerms ? operatorTermiteTermsReplay : postedOperatorTermiteTerms)(req.body) }; // a technician's are the saved ones, floors and all
     // Canonical qualifying families of the MATCHED account (codex #3591 r16
     // P1): the estimator forwards only existingCustomerId (+ the quoted
     // address / group anchor); the keys are derived server-side through the
@@ -6617,7 +6640,7 @@ router.post('/calculate-estimate', refuseTermiteTermsForTechnician, async (req, 
     v1Input = await require('../services/pricing-engine/trusted-catalog-pricing')
       .withTrustedCatalogPricing(v1Input);
     let fleaRecord = null, storedBlobForPriceRaise = null; await require('../services/termite-bait-length-source').setPreviewBaitLength(v1Input, req); await require('../services/estimate-tree-shrub-knob-replay').keepIntakePriceLists(v1Input, req._intakeEstimateId);
-    if (options?.reviseEstimateId && req.techRole === 'admin') {
+    if (options?.reviseEstimateId && officePrices) {
       const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
       if (UUID.test(String(options.reviseEstimateId))) {
         const storedRow = await require('../models/db')('estimates').where({ id: String(options.reviseEstimateId) }).first('status', 'sent_at', 'address', 'pricing_authority', 'estimate_data');
@@ -6632,7 +6655,7 @@ router.post('/calculate-estimate', refuseTermiteTermsForTechnician, async (req, 
         }
       }
     }
-    const v1 = require('../services/pricing-engine/line-price-raises').generateWithPriceRaiseGuard(require('../services/estimate-flea-size-replay').generateWithFleaRecord, require('../services/pricing-engine/operator-price-adjustments').bindGenerateEstimateAdjustments(pricingEngine.generateEstimate, req._operatorAdjustmentsAllowed), v1Input, fleaRecord, { enforce: true, isAdmin: req.techRole === 'admin', storedEstimateData: storedBlobForPriceRaise });
+    const v1 = require('../services/pricing-engine/line-price-raises').generateWithPriceRaiseGuard(require('../services/estimate-flea-size-replay').generateWithFleaRecord, require('../services/pricing-engine/operator-price-adjustments').bindGenerateEstimateAdjustments(pricingEngine.generateEstimate, req._operatorAdjustmentsAllowed), v1Input, fleaRecord, { enforce: true, isAdmin: officePrices, storedEstimateData: storedBlobForPriceRaise });
     // The same zeroing the save-time recompute applies to a waived setup fee
     // (pest initialFee + solo mosquito membershipSetupFeeWaived), before the mapper sums it.
     const setupFeeWaivedByOperatorOrMove = moveSetupFeeWaived || manualSetupFeeWaived;
@@ -6678,7 +6701,7 @@ router.post('/calculate-estimate', refuseTermiteTermsForTechnician, async (req, 
       }
     } catch (_) { /* a convenience flag; the save decides */ }
     // Shared gate flags exposed to Admin EstimateToolViewV2 independently of replayed line stamps.
-    Object.assign(mapped, require('../config/feature-gates').lawnV2FeatureFlags(), { bedBugMethodPrices: require('../services/bed-bug-method-prices').bedBugMethodPrices(v1Input, req.techRole), beetleFurnitureAdvice: furnitureReplaceAdvice(v1Input.services) }); require('../services/pricing-engine/line-price-raises').attachAdminPriceRaiseFlag(mapped, req.techRole);
+    Object.assign(mapped, require('../config/feature-gates').lawnV2FeatureFlags(), { bedBugMethodPrices: require('../services/bed-bug-method-prices').bedBugMethodPrices(v1Input, req.techRole), beetleFurnitureAdvice: furnitureReplaceAdvice(v1Input.services) }); require('../services/pricing-engine/line-price-raises').attachAdminPriceRaiseFlag(mapped, officePrices);
     // The linked member's current services at the tier this quote moves
     // them to, for staff to tick (owner 2026-10-30 option B). Read-only; a
     // failure only leaves the list off.
@@ -7014,6 +7037,22 @@ async function backfillCachedWaterGis(address, cached, { cacheOnly, persist }) {
   cached.property_record._waterGis = waterGis;
   if (persist && typeof attachWaterGisToCachedLookup === 'function') {
     await attachWaterGisToCachedLookup(address, waterGis);
+  }
+}
+
+// A lookup saved by the website, or before GATE_COUNTY_PHOTO_LAWN was on, has no county photo reading: staff's first
+// look adds it once. A lawn size already confirmed on site needs none.
+async function backfillCachedCountyPhotoLawn(address, cached, options) {
+  const { visionProviderTimeoutMs } = getLookupTimingConfig();
+  const reading = await addCountyPhotoLawn({
+    record: cached.property_record, aiAnalysis: cached.ai_analysis, lat: Number(cached.lat), lng: Number(cached.lng),
+    hasTime: options.prioritizeAccuracy && !options.cacheOnly && !cached.verified_overrides?.measuredTurfSf,
+    readViews: async (views) => (await dispatchPropertyViews({
+      address, record: cached.property_record, views, timeoutMs: visionProviderTimeoutMs * 2, maxAttemptMs: visionProviderTimeoutMs,
+    })).json,
+  });
+  if (reading && options.persist !== false) {
+    await attachCountyPhotoLawnToCachedLookup(address, reading, { attemptId: cached.payload_attempt_id, dataSavedAt: cached.data_saved_at });
   }
 }
 

@@ -14,7 +14,7 @@ import { formatETDate } from "../../lib/timezone";
 // An unknown hold (the read failed or is still running) is surfaced, never
 // rendered as "no hold".
 export const HOLD_UNKNOWN_MESSAGE =
-  "Couldn't check for a billing hold — reload before charging";
+  "Couldn't check for a billing hold. Reload before charging";
 
 const ALERT_BOX = "rounded-md border border-[color:var(--waves-tint-alert-border)] bg-[color:var(--waves-tint-alert-bg)] p-3";
 
@@ -53,7 +53,7 @@ export function CollectionHoldStatus({ hold, variant = "banner", className = "" 
     return (
       <div role="alert" className={`${ALERT_BOX} ${className}`}>
         <div className="text-14 font-medium text-alert-fg">
-          Billing on hold — customer disputed a bill on a collections call
+          Billing on hold: customer disputed a bill on a collections call
         </div>
         <div className="text-14 text-ink-secondary mt-1">
           A charge you make here goes past the hold.
@@ -67,7 +67,7 @@ export function CollectionHoldStatus({ hold, variant = "banner", className = "" 
       {dispute && (
         <div role="alert" className={`mb-3 ${ALERT_BOX} ${className}`}>
           <div className="text-14 font-medium text-alert-fg">
-            Billing on hold — customer disputed a bill on a collections call
+            Billing on hold: customer disputed a bill on a collections call
           </div>
           <div className="text-14 text-ink-secondary mt-1">
             {dispute.reason ? `Reason: ${dispute.reason}. ` : ""}

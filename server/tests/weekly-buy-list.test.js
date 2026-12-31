@@ -19,7 +19,7 @@ const taurusModule = require('../services/taurus-yearly-count');
 const {
   buildWeeklyBuyList, weekBounds, deriveDemand, planGroups, toPlanProduct, UNASSIGNED,
 } = require('../services/procurement/weekly-buy-list');
-const { resolveHouseMix } = require('../services/procurement/pest-house-mix');
+const { resolveHouseMix, PEST_HOUSE_MIX } = require('../services/procurement/pest-house-mix');
 
 const visit = (id, tech, type, date = '2026-12-07', extra = {}) => ({ id, technician_id: tech, service_type: type, scheduled_date: date, ...extra });
 const noMix = { matched: [], missing: [] };
@@ -213,6 +213,55 @@ describe('demand per technician', () => {
     const out = planGroups({ groups, products: new Map(), techs }); // the note rides the plan loop, whatever the catalog holds
     expect(out.get('a').notes.join(' ')).toMatch(/Taurus SC is left out of 1 visit: the home reached the label's yearly limit, or its count is unavailable/);
     expect(out.get('b').notes.join(' ')).toMatch(/left out of 1 visit/);
+  });
+
+  test('two trucks: a list that buys the spare pack does not also say there is nothing to buy', () => {
+    const truck = (technicianId, name, amount) => ({ technicianId, name, amount });
+    const trucks = new Map([['p1', { unnamed: 0, trucks: [truck('a', 'Alex', 90), truck('b', 'Blake', 10)] }]]);
+    const lists = (over) => planGroups({ groups: new Map([['a', group([['p1', demand(10)]])], ['b', group([['p1', demand(130)]])]]), products: new Map([['p1', plan({ onHand: 100, ...over })]]), techs, trucks });
+    expect(lists().get('a').covered).toHaveLength(1);
+    const spare = lists({ floorKey: PEST_HOUSE_MIX.find((entry) => entry.floor).key }).get('a');
+    expect(spare.items).toMatchObject([{ packs: 1 }]);
+    expect(spare.covered).toEqual([]);
+  });
+
+  test('two trucks: an order on its way is said on the list it covers, never on both', () => {
+    const trucks = new Map([['p1', { unnamed: 0, trucks: [{ technicianId: 'a', name: 'Alex', amount: 0 }, { technicianId: 'b', name: 'Blake', amount: 0 }] }]]);
+    const built = planGroups({ groups: new Map([['a', group([['p1', demand(50)]])], ['b', group([['p1', demand(50)]])]]), products: new Map([['p1', plan({ onHand: 0, onOrder: 50 })]]), techs, trucks });
+    const [covered, short] = [built.get('a'), built.get('b')].sort((x, y) => x.items.length - y.items.length);
+    expect(covered.covered).toMatchObject([{ needQty: 50, onHand: 0, onOrder: 50 }]);
+    expect(short.items).toMatchObject([{ needQty: 50, shortQty: 50, onOrder: 0 }]);
+  });
+
+  test('two trucks: what a truck below zero used is not offered as spare on the other', () => {
+    const trucks = new Map([['p1', { unnamed: 0, trucks: [{ technicianId: 'a', name: 'Alex', amount: 0, raw: -10 }, { technicianId: 'b', name: 'Blake', amount: 30, raw: 30 }] }]]);
+    const groups = new Map([['a', group([['p1', demand(50)]])], ['b', group([['p1', demand(10)]])]]);
+    const built = planGroups({ groups, products: new Map([['p1', plan({ onHand: 20 })]]), techs, trucks });
+    expect(built.get('a').items[0].move).toMatchObject({ from: 'Blake', spare: 10, quantity: 10 });
+    expect(built.get('b').covered).toHaveLength(1);
+    // A delivery no truck was named for is in the company's count, so it is not taken off twice: 32 is all there is.
+    trucks.get('p1').unnamed = 12;
+    const loose = planGroups({ groups: new Map([['', group([['p1', demand(32)]])]]), products: new Map([['p1', plan({ onHand: 32 })]]), techs, trucks });
+    expect(loose.get('').items).toEqual([]);
+  });
+
+  test('two trucks: the cart, short on two lists, says all there is and all that is needed', () => {
+    const { suggestedItems, noteOf } = require('../services/procurement/order-cart');
+    const trucks = new Map([['p1', { unnamed: 0, trucks: [{ technicianId: 'a', name: 'Alex', amount: 100 }, { technicianId: 'b', name: 'Blake', amount: 0 }] }]]);
+    const built = planGroups({ groups: new Map([['a', group([['p1', demand(100)]])], ['b', group([['p1', demand(20)]])], ['', group([['p1', demand(10)]])]]), products: new Map([['p1', plan({ onHand: 100 })]]), techs, trucks });
+    const [item, ...more] = suggestedItems([...built.values()]);
+    expect(more).toEqual([]);
+    expect(item.shortQty).toBe(30);
+    expect(noteOf(item)).toMatch(/^100 .* left, booked visits need 130 /);
+  });
+
+  test('two trucks: a move that would use up the spare pack is only until the order comes', () => {
+    const trucks = new Map([['p1', { unnamed: 0, trucks: [{ technicianId: 'a', name: 'Alex', amount: 130 }, { technicianId: 'b', name: 'Blake', amount: 18 }] }]]);
+    const move = (over) => planGroups({ groups: new Map([['b', group([['p1', demand(50)]])]]), products: new Map([['p1', plan({ onHand: 148, ...over })]]), techs, trucks }).get('b').items[0].move;
+    expect(move()).toEqual({ from: 'Alex', spare: 130, quantity: 32 });
+    const spare = { floorKey: PEST_HOUSE_MIX.find((entry) => entry.floor).key };
+    expect(move(spare)).toMatchObject({ untilOrder: true });
+    expect(move({ ...spare, pack: { pack: 78 } })).toMatchObject({ untilOrder: false });
   });
 
   test('a bare pest label that resolves to the one-time pest service gets the mix; one that resolves to nothing is unplanned', () => {

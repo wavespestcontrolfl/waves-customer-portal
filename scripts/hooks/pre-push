@@ -387,8 +387,9 @@ if [ "$TG_APPLIES" = "1" ]; then
 fi
 
 # ── Static repo-wide ratchets (deterministic, plain Node, no LLM/Jest) ───
-# Runs the 2 shared pure-static source-scan ratchets (compat shims, raw
-# notifyAdmin) against committed blobs before local Codex or CI runs.
+# Runs the 3 shared static source-scan ratchets (compat shims, raw
+# notifyAdmin, staff screen look and words) against committed blobs before
+# local Codex or CI runs.
 #   SKIP_STATIC_RATCHETS=1 git push   — skip this check
 SR_APPLIES=0
 if [ -f "$REPO_ROOT/scripts/compat-shim-baseline.json" ] \

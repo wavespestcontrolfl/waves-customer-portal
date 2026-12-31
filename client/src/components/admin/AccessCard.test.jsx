@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
+import { existsSync } from 'node:fs';
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import AccessCard from './AccessCard';
+import AccessCard, { CONNECTION_LOGOS } from './AccessCard';
 import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
+import { CONNECTIONS } from '../../../../server/services/claude-access-areas';
 
 afterEach(_resetAdminReadCacheForTests);
 
@@ -152,4 +154,10 @@ it('stops asking only after the owner allows it, and asks again with one tap', a
   fireEvent.click(asking());
   await waitFor(() => expect(asking()).toHaveAttribute('aria-checked', 'true'));
   expect(server.sent).toEqual([['PUT', '/claude-access', { asksFirst: false }], ['PUT', '/claude-access', { asksFirst: true }]]);
+});
+
+it('every connection has a logo, and each logo is a real file', () => {
+  expect(Object.keys(CONNECTION_LOGOS).sort()).toEqual(CONNECTIONS.map(({ id }) => id).sort());
+  const files = Object.values(CONNECTION_LOGOS).flat().map((logo) => `public${logo}`);
+  expect(files.filter((file) => !existsSync(file))).toEqual([]);
 });

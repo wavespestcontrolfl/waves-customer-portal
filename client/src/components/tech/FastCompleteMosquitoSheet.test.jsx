@@ -153,13 +153,18 @@ test('one tap on the gallons fills the whole tank: 3.7 is the Invatech full', as
   expect(body().products.map((row) => [row.totalAmount, row.rate, row.sprayedGallons, row.areaValue])).toEqual([[4.07, 1.1, 3.7, undefined], [3.7, 1, 3.7, undefined]]);
 });
 
-test('another size changes the planned tank, and an amount can be tapped and changed on its own', async () => {
+test('another size changes the planned tank, and an amount entered for one product works out the other and the gallons', async () => {
   const { body } = await open();
   type('Square feet to spray', '3000');
   expect(productLine('Suspend Polyzone').textContent).toContain('2 gal · 2.2 fl oz');
   fireEvent.change(amountIn(productLine('Tekko Pro IGR')), { target: { value: '1.5' } });
+  expect(productLine('Suspend Polyzone').textContent).toContain('1½ gal · 1.65 fl oz');
   await finish();
-  expect(body().products.map((row) => [row.totalAmount, row.areaValue])).toEqual([[2.2, 3000], [1.5, undefined]]);
+  // Nobody measured the gallons or the feet: neither is recorded as if they had been.
+  expect(body().products.map((row) => [row.totalAmount, row.areaValue, row.sprayedGallons, row.sprayEntry])).toEqual([
+    [1.65, undefined, undefined, { entered: 'amount', typed: [], gallons: 1.5 }],
+    [1.5, undefined, undefined, { entered: 'amount', typed: ['amount'], gallons: 1.5 }],
+  ]);
 });
 
 test('with no size the tech taps the gallons; a visit with no spray needs none', async () => {

@@ -273,7 +273,7 @@ describe('the route check is told who is asking (the route-checked day list: Goo
     mockCaller.role = 'admin';
     const r = await call('GET', '/api/admin/dispatch/svc-1/rain-out-options');
     expect(r.status).toBe(200);
-    expect(mockGetOptions.mock.calls[0][1]).toEqual({ caller: { isAdmin: true, technicianId: 'admin-1' }, reasonCode: null, initiatedBy: 'admin' });
+    expect(mockGetOptions.mock.calls[0][1]).toEqual({ caller: { isAdmin: true, technicianId: 'admin-1' }, reasonCode: null, initiatedBy: 'admin', wholeDay: true });
   });
 
   test.each([

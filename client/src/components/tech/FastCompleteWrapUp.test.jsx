@@ -43,7 +43,7 @@ const show = async (props = {}) => {
   const request = props.request || makeRequest();
   render(<Harness {...props} request={request} />);
   // The review row is drawn once the section is on; the preview answers after.
-  await screen.findByRole('checkbox', { name: 'Send review request' });
+  await screen.findByRole('switch', { name: 'Send review request' });
   await waitFor(() => expect(request.mock.calls.some(([path]) => path.startsWith('/admin/reviews/send-time-preview'))).toBe(true));
   return request;
 };
@@ -56,8 +56,8 @@ describe('defaults', () => {
   test('text and review on, automatic timing, and untouched it yields exactly the four flags', async () => {
     await show();
     expect(screen.getByRole('heading', { name: 'Wrap-up' })).toBeTruthy();
-    expect(screen.queryByRole('checkbox', { name: 'Send completion text' })).toBeNull();
-    expect(screen.getByRole('checkbox', { name: 'Send review request' }).checked).toBe(true);
+    expect(screen.queryByRole('switch', { name: 'Send completion text' })).toBeNull();
+    expect(screen.getByRole('switch', { name: 'Send review request' }).getAttribute('aria-checked')).toBe('true');
     expect(screen.getByLabelText('Review request timing').value).toBe('auto');
     expect(wrapUp.fields()).toEqual(FOUR_FLAGS);
   });
@@ -163,14 +163,14 @@ test('the pay link goes with the text and is never asked about, and a third-part
   expect(wrapUp.fields().includePayLink).toBe(true);
   cleanup();
   await show({ service: INVOICING });
-  expect(screen.queryByRole('checkbox', { name: /payment link/ })).toBeNull();
+  expect(screen.queryByRole('switch', { name: /payment link/ })).toBeNull();
   expect(wrapUp.fields().includePayLink).toBe(true);
 });
 
 describe('review request', () => {
   test('unticked it posts requestReview false and hides the timing', async () => {
     await show();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Send review request' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Send review request' }));
     expect(wrapUp.fields().requestReview).toBe(false);
     expect(screen.queryByLabelText('Review request timing')).toBeNull();
   });
@@ -178,9 +178,9 @@ describe('review request', () => {
   test('suppressed (a customer concern) it reads "Review request suppressed", is disabled and posts false', async () => {
     const request = makeRequest();
     render(<Harness request={request} customerConcern />);
-    const box = await screen.findByRole('checkbox', { name: 'Review request suppressed' });
+    const box = await screen.findByRole('switch', { name: 'Review request suppressed' });
     expect(box.disabled).toBe(true);
-    expect(box.checked).toBe(false);
+    expect(box.getAttribute('aria-checked')).toBe('false');
     expect(screen.queryByLabelText('Review request timing')).toBeNull();
     expect(wrapUp.fields().requestReview).toBe(false);
     // No review, so the send-time preview is never read.
@@ -223,33 +223,33 @@ describe('first review ask', () => {
 
   test('a customer never asked sees "First review ask", on, and untouched it posts the same four flags', async () => {
     const request = await showFirst();
-    const box = await screen.findByRole('checkbox', { name: 'First review ask' });
-    expect(box.checked).toBe(true);
+    const box = await screen.findByRole('switch', { name: 'First review ask' });
+    expect(box.getAttribute('aria-checked')).toBe('true');
     expect(request.mock.calls.some(([path]) => path.includes('serviceId=svc-1'))).toBe(true);
     expect(wrapUp.fields()).toEqual(FOUR_FLAGS);
   });
 
   test('turning it off asks to confirm the one reason; cancelling keeps it on', async () => {
     await showFirst();
-    const box = await screen.findByRole('checkbox', { name: 'First review ask' });
+    const box = await screen.findByRole('switch', { name: 'First review ask' });
     const nativeConfirm = vi.spyOn(window, 'confirm');
     fireEvent.click(box);
     expect(await screen.findByText(/Complaint on site/)).toBeTruthy();
     expect(nativeConfirm).not.toHaveBeenCalled();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Keep on' })); });
-    expect(screen.getByRole('checkbox', { name: 'First review ask' }).checked).toBe(true);
+    expect(screen.getByRole('switch', { name: 'First review ask' }).getAttribute('aria-checked')).toBe('true');
     expect(wrapUp.fields()).toEqual(FOUR_FLAGS);
   });
 
   test('confirming turns it off and posts the reason; turning it back on drops the reason', async () => {
     await showFirst();
-    const box = await screen.findByRole('checkbox', { name: 'First review ask' });
+    const box = await screen.findByRole('switch', { name: 'First review ask' });
     fireEvent.click(box);
     await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Turn off' })); });
-    expect(screen.getByRole('checkbox', { name: 'First review ask' }).checked).toBe(false);
+    expect(screen.getByRole('switch', { name: 'First review ask' }).getAttribute('aria-checked')).toBe('false');
     expect(wrapUp.fields()).toMatchObject({ requestReview: false, reviewOptOutReason: 'complaint_on_site' });
     expect(screen.queryByLabelText('Review request timing')).toBeNull();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'First review ask' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'First review ask' }));
     expect(wrapUp.fields()).toEqual(FOUR_FLAGS);
   });
 
@@ -262,26 +262,26 @@ describe('first review ask', () => {
       return {};
     });
     render(<Harness request={request} />);
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Send review request' }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'Send review request' }));
     expect(wrapUp.fields().requestReview).toBe(false);
     await act(async () => { answer(FIRST); await pending; });
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'First review ask' }).checked).toBe(true));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'First review ask' }).getAttribute('aria-checked')).toBe('true'));
     expect(wrapUp.fields()).toEqual(FOUR_FLAGS);
   });
 
   test('a failed first read, then the box turned off: one read while off finds the first ask and turns it back on', async () => {
     const request = makeRequest({ previews: [new Error('offline'), FIRST] });
     render(<Harness request={request} />);
-    const box = await screen.findByRole('checkbox', { name: 'Send review request' });
+    const box = await screen.findByRole('switch', { name: 'Send review request' });
     await waitFor(() => expect(request.mock.calls.filter(([path]) => path.startsWith('/admin/reviews/send-time-preview'))).toHaveLength(1));
     fireEvent.click(box);
-    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'First review ask' }).checked).toBe(true));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'First review ask' }).getAttribute('aria-checked')).toBe('true'));
     expect(wrapUp.fields()).toEqual(FOUR_FLAGS);
   });
 
   test('a customer asked before (firstReviewAsk false) keeps today\'s box: no confirm, no reason', async () => {
     await showFirst({ ...PREVIEW, firstReviewAsk: false });
-    const box = await screen.findByRole('checkbox', { name: 'Send review request' });
+    const box = await screen.findByRole('switch', { name: 'Send review request' });
     const confirm = vi.spyOn(window, 'confirm');
     fireEvent.click(box);
     expect(confirm).not.toHaveBeenCalled();
@@ -291,10 +291,10 @@ describe('first review ask', () => {
 
   test('a customer concern still suppresses the box (its own reason) and the label stays "suppressed"', async () => {
     await showFirst();
-    await screen.findByRole('checkbox', { name: 'First review ask' });
+    await screen.findByRole('switch', { name: 'First review ask' });
     cleanup();
     render(<Harness request={makeRequest({ previews: [FIRST] })} customerConcern />);
-    expect(await screen.findByRole('checkbox', { name: 'Review request suppressed' })).toBeTruthy();
+    expect(await screen.findByRole('switch', { name: 'Review request suppressed' })).toBeTruthy();
     expect(wrapUp.fields().requestReview).toBe(false);
     expect(wrapUp.fields()).not.toHaveProperty('reviewOptOutReason');
   });
@@ -306,9 +306,9 @@ describe('a customer already marked as reviewed and the second off reason (GATE_
   test('a marked customer sees "Already left a Google review" with the date, off and greyed; it posts no ask and the poll stops', async () => {
     const request = makeRequest({ previews: [{ ...PREVIEW, firstReviewAsk: false, alreadyReviewed: { reviewedOn: '2025-10-28' }, firstAskReasons: BOTH }] });
     render(<Harness request={request} />);
-    const box = await screen.findByRole('checkbox', { name: 'Already left a Google review (Oct 28, 2025)' });
+    const box = await screen.findByRole('switch', { name: 'Already left a Google review (Oct 28, 2025)' });
     expect(box.disabled).toBe(true);
-    expect(box.checked).toBe(false);
+    expect(box.getAttribute('aria-checked')).toBe('false');
     expect(screen.queryByLabelText('Review request timing')).toBeNull();
     expect(wrapUp.fields().requestReview).toBe(false);
     expect(wrapUp.fields()).not.toHaveProperty('reviewOptOutReason');
@@ -319,7 +319,7 @@ describe('a customer already marked as reviewed and the second off reason (GATE_
 
   test('a first ask turned off asks "already reviewed" first; Already reviewed posts that reason', async () => {
     render(<Harness request={makeRequest({ previews: [{ ...PREVIEW, firstReviewAsk: true, alreadyReviewed: null, firstAskReasons: BOTH }] })} />);
-    const box = await screen.findByRole('checkbox', { name: 'First review ask' });
+    const box = await screen.findByRole('switch', { name: 'First review ask' });
     fireEvent.click(box);
     expect(await screen.findByText(/already leave a Google review/)).toBeTruthy();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Already reviewed' })); });
@@ -328,7 +328,7 @@ describe('a customer already marked as reviewed and the second off reason (GATE_
 
   test('No on "already reviewed", then Turn off on the complaint, posts the complaint', async () => {
     render(<Harness request={makeRequest({ previews: [{ ...PREVIEW, firstReviewAsk: true, alreadyReviewed: null, firstAskReasons: BOTH }] })} />);
-    const box = await screen.findByRole('checkbox', { name: 'First review ask' });
+    const box = await screen.findByRole('switch', { name: 'First review ask' });
     fireEvent.click(box);
     expect(await screen.findByText(/already leave a Google review/)).toBeTruthy();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'No' })); });
@@ -339,7 +339,7 @@ describe('a customer already marked as reviewed and the second off reason (GATE_
 
   test('gate off (no keys): today\'s box and today\'s one question', async () => {
     render(<Harness request={makeRequest({ previews: [{ ...PREVIEW, firstReviewAsk: true }] })} />);
-    const box = await screen.findByRole('checkbox', { name: 'First review ask' });
+    const box = await screen.findByRole('switch', { name: 'First review ask' });
     fireEvent.click(box);
     expect(await screen.findByText(/The only reason to skip it is: Complaint on site/)).toBeTruthy();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Turn off' })); });

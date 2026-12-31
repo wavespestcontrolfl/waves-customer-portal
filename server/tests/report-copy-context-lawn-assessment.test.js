@@ -151,6 +151,8 @@ describe('buildReportCopyContext deterministic application evidence', () => {
           productId: 'approved', applicationMethod: 'spot_treatment',
           applicationArea: 'Side lawn', areaValue: '-5', areaUnit: 'linear_ft',
         },
+        // Square feet worked out from the gallons never reach the writer.
+        { productId: 'approved', applicationMethod: 'broadcast_spray', applicationArea: 'Back lawn', areaValue: '1777', areaUnit: 'sqft', sprayEntry: { entered: 'gallons', typed: ['gallons'], estimatedSqft: 1777 } },
         {
           productId: 'unapproved', applicationMethod: 'garage PIN 9753',
           applicationArea: 'Bedding areas', areaValue: '600', areaUnit: 'sqft',
@@ -169,7 +171,7 @@ describe('buildReportCopyContext deterministic application evidence', () => {
     const applicationsBlock = result.contextText.split('APPLICATION DETAILS')[1].split('\n\n')[0];
     expect(applicationsBlock).toContain('insect-control application; selected method: broadcast spray; selected area: rear gate [redacted]; treated area entered: 4200 sqft');
     expect(applicationsBlock).toContain('insect-control application; selected method: spot treatment; selected area: Side lawn');
-    expect(applicationsBlock).not.toMatch(/2468|9753|Unapproved Product|Unsupported Category|Bedding areas|Palms|-5|constructor/);
+    expect(applicationsBlock).not.toMatch(/2468|9753|1777|Unapproved Product|Unsupported Category|Bedding areas|Palms|-5|constructor/);
     expect(applicationsBlock).toContain('Do not infer additional scope, quantity, targets, or outcomes');
     expect(result.signals.productSafetyCount).toBe(2);
     expect(result.deterministicApplications).toEqual([
@@ -181,6 +183,7 @@ describe('buildReportCopyContext deterministic application evidence', () => {
         role: 'insect-control application', method: 'spot treatment', area: 'Side lawn',
         areaValue: null, areaUnit: null,
       },
+      { role: 'insect-control application', method: 'broadcast spray', area: 'Back lawn', areaValue: null, areaUnit: null },
       {
         role: 'insect-control application', method: null, area: 'Front lawn',
         areaValue: null, areaUnit: null,
@@ -193,7 +196,7 @@ describe('buildReportCopyContext deterministic application evidence', () => {
     });
     expect(report).toContain('using broadcast spray in rear gate [redacted] with 4200 sq ft recorded');
     expect(report).toContain('using spot treatment in Side lawn');
-    expect(report).not.toMatch(/2468|9753|Unapproved Product|Unsupported Category|-5 linear ft/);
+    expect(report).not.toMatch(/2468|9753|1777|Unapproved Product|Unsupported Category|-5 linear ft/);
   });
 });
 

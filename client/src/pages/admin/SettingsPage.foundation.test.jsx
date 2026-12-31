@@ -295,14 +295,16 @@ describe("Settings new UI foundation", () => {
     await screen.findByText("Thanksgiving");
     expect(screen.getByText(/observed Mon, Jul 5, 2027/)).toBeInTheDocument();
     expect(screen.getByText(/Fri, Dec 24, 2027 \(observed\)/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "4th of July open" })).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(screen.getByRole("button", { name: "Thanksgiving open" }));
+    expect(screen.getByRole("switch", { name: "4th of July closed" })).not.toBeChecked();
+    fireEvent.click(screen.getByRole("switch", { name: "Thanksgiving closed" }));
     await waitFor(() => expect(fetch.mock.calls.some(([url, options]) =>
       url === "/api/admin/schedule/blackout-dates/holidays"
       && options?.method === "PUT"
       && options.body === JSON.stringify({ closed: ["thanksgiving"] }))).toBe(true));
-    expect(await screen.findByRole("button", { name: "Thanksgiving closed" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "4th of July open" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Thanksgiving closed" })).toBeChecked());
+    // Saved at once, so PageSwipe must not count it as a form's unsaved switch.
+    expect(screen.getByRole("switch", { name: "Thanksgiving closed" }).closest(".ui-switch-row")).toBeNull();
+    expect(screen.getByRole("switch", { name: "4th of July closed" })).not.toBeChecked();
   });
 
   it("keeps service-report toggles and the visit-timeline save contracts", async () => {
@@ -907,7 +909,7 @@ describe("Feature gates flip switch", () => {
     expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
   });
 
-  it("requires explicit blackout override checkbox + reason when an ET blackout window is active", async () => {
+  it("requires explicit blackout override switch + reason when an ET blackout window is active", async () => {
     fetch.mockImplementation(async (url, options = {}) => {
       const path = String(url).replace(/^\/api/, "");
       if (path === "/admin/settings/gates") return response({ gates, flipAvailable: true });
@@ -927,7 +929,7 @@ describe("Feature gates flip switch", () => {
     expect(await screen.findByText(/Production restart blackout window active \(3:50–4:20 AM ET daily\)/)).toBeInTheDocument();
     const confirm = screen.getByRole("button", { name: "Turn on" });
     expect(confirm).toBeDisabled();
-    fireEvent.click(screen.getByRole("checkbox", { name: /Override blackout window/ }));
+    fireEvent.click(screen.getByRole("switch", { name: /Override blackout window/ }));
     expect(confirm).toBeDisabled();
     fireEvent.change(screen.getByLabelText(/Override reason/), { target: { value: "Emergency rollback" } });
     expect(confirm).not.toBeDisabled();
@@ -1352,11 +1354,12 @@ describe("Settings look pass (2026-12-28 audit)", () => {
     expect(after(screen.getByRole("button", { name: "Sat open weekly" }), weekly)).toBe(true);
     expect(after(weekly, screen.getByText("Holidays"))).toBe(true);
 
-    fireEvent.click(screen.getByRole("button", { name: "Christmas open" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Christmas closed" }));
     const holiday = await screen.findByText("Holiday save failed");
     expect(screen.queryByText("Weekly save failed")).not.toBeInTheDocument();
     const row = holiday.closest('[role="alert"]').parentElement;
-    expect(within(row).getByRole("button", { name: "Christmas open" })).toBeEnabled();
+    expect(within(row).getByRole("switch", { name: "Christmas closed" })).toBeEnabled();
+    expect(within(row).getByRole("switch", { name: "Christmas closed" })).not.toBeChecked();
     expect(within(row).queryByText("Thanksgiving")).not.toBeInTheDocument();
   });
 

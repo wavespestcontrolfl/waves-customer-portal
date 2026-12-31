@@ -6,7 +6,7 @@
 
 **Reasoning:** A run is a check like the ones chats promise, so it uses the same Agents tabs and the same bell. Claude does not say whether an account has usage left, so the portal waits for the session to report instead. The portal holds one start key for each account and never a Claude login. The start names a job and gives no instructions; the instructions are in the repository.
 
-**Design choices nobody asked for:** a job nobody started has Retry above Done (the other choice was Done alone); an upcoming job shows its start time, not the time its answer is due.
+**Design choices nobody asked for:** a job nobody started has Retry before Drop on its card (the other choice was Drop alone); an upcoming job shows its start time, not the time its answer is due.
 
 **Limits:** One-time checks stay with their own chat, on its account.
 

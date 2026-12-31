@@ -4,7 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { EquipmentTab, MileageTab } from '../TaxPage.jsx';
-import { EditRule } from './TaxRecordDialogs.jsx';
+import { EditExpense, EditRule } from './TaxRecordDialogs.jsx';
 
 let sent;
 const equipment = [{ id: 'e1', name: 'Sprayer', makeModel: 'S-100', assetCategory: 'equipment', purchaseDate: '2026-08-29', purchaseCost: 1000, currentBookValue: 0, accumulatedDepreciation: 1000, depreciationMethod: 'section_179', usefulLifeYears: 7, businessUsePct: 100, businessUseConfirmed: true, active: true }];
@@ -77,4 +77,29 @@ it('a built-in rule keeps its pattern and has no Delete', () => {
   openRule({ source: 'seed' });
   expect(screen.queryByLabelText(/Pattern/)).toBeNull();
   expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+});
+
+const expense = { id: 'x1', description: 'Lunch', vendorName: 'Deli', amount: 100, expenseDate: '2026-05-10T00:00:00.000Z', categoryId: 'c1', fromBank: false };
+const openExpense = (over) => {
+  render(<EditExpense expense={{ ...expense, ...over }} categories={[{ id: 'c1', name: 'Meals' }, { id: 'c2', name: 'Fuel' }]} onSaved={() => {}} />);
+  press('Edit Lunch');
+};
+
+it('an expense sends only what changed', async () => {
+  openExpense();
+  type(/Amount/, '80.5');
+  press('Save');
+  await waitFor(() => expect(sent).toEqual([['PATCH', '/expenses/x1', { amount: '80.5' }]]));
+});
+
+it('a bank charge shows no amount or date, and Delete says where the bank charge goes', async () => {
+  openExpense({ fromBank: true });
+  expect(screen.queryByLabelText(/Amount/)).toBeNull();
+  expect(screen.queryByLabelText(/Date/)).toBeNull();
+  press('Delete');
+  const question = await screen.findByRole('dialog', { name: 'Confirmation' });
+  expect(question).toHaveTextContent('Delete the $100.00 expense “Lunch”? Its bank charge goes back to the Inbox.');
+  expect(sent).toEqual([]);
+  fireEvent.click(within(question).getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(sent).toEqual([['DELETE', '/expenses/x1', undefined]]));
 });

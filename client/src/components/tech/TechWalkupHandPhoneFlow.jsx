@@ -1,8 +1,9 @@
 // admin-ui-standard: v1
 import { useEffect, useRef, useState } from 'react';
+import { FieldSwitchRow } from './FieldSwitch';
 import { createPortal } from 'react-dom';
 import AddressAutocomplete, { sameAutocompleteAddress } from '../AddressAutocomplete';
-import { ActionFeedback, Button, Checkbox, Field, Input } from '../ui';
+import { ActionFeedback, Button, Field, Input } from '../ui';
 import useBlockBackNavigation from '../../hooks/useBlockBackNavigation';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { WALKUP_INTAKE_DRAFT_PREFIX, getAdminAuthToken } from '../../lib/adminAuth';
@@ -205,16 +206,9 @@ function WalkupIntakeFormBody({ draft, error, submitting, consentText, setField,
             placeholder="Apt, Suite, or Unit" value={draft.unit} disabled={submitting} onChange={(e) => setField('unit', e.target.value)} />
         </Field>
 
-        <label className="flex items-start gap-3 rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-hover)] p-3.5 cursor-pointer min-h-[48px]">
-          <Checkbox id="walkup-typed-by-tech" checked={draft.typedByTech} disabled={submitting}
-            onChange={(e) => setField('typedByTech', e.target.checked)} className="mt-0.5 shrink-0" />
-          <span className="text-14 text-[var(--text-primary)] leading-snug">
-            <span className="font-medium block">I&apos;m typing for them</span>
-            <span className="text-[var(--text-secondary)]">
-              Sends the quote by email only (no SMS consent captured on device).
-            </span>
-          </span>
-        </label>
+        <FieldSwitchRow className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-hover)] p-3.5"
+          label="I'm typing for them" detail="Sends the quote by email only (no SMS consent captured on device)."
+          checked={draft.typedByTech} disabled={submitting} onChange={(on) => setField('typedByTech', on)} />
       </div>
 
       <Button type="submit" variant="primary" loading={submitting} disabled={submitting} className="w-full min-h-[48px] text-16 font-semibold">

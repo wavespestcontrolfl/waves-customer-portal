@@ -120,6 +120,15 @@ describe('a wrong number filed as a wrong number is not a spam mistake', () => {
   });
 });
 
+// Without a rule of its own the audit counted a booked free inspection as a promised quote (2026-12-30).
+test('both audit prompts grade quote_promised by the extractor\'s own rule', () => {
+  const { AUDIT_PROMPT, AUDIT_PROMPT_V1 } = require('../services/call-self-audit');
+  const { QUOTE_PROMISED_RULE } = require('../services/prompts/quote-promised-rule');
+  const { buildExtractionPrompt } = require('../services/prompts/call-extraction-v1');
+  expect(QUOTE_PROMISED_RULE).toMatch(/true ONLY when the AGENT commits to send a quote\/estimate AFTER the call/);
+  for (const text of [AUDIT_PROMPT, AUDIT_PROMPT_V1, buildExtractionPrompt('Agent: hi', '+19415550100', '2026-12-30')]) expect(text).toContain(QUOTE_PROMISED_RULE);
+});
+
 test('the internal factory (no injected createMessage) requests effort:\'medium\' on the DEEP call (2026-09-26: a bounded field-diff audit, not deep reasoning)', async () => {
   createDeepMessage.mockResolvedValue({ content: [{ type: 'text', text: '{"is_lead":true,"is_spam":false,"is_voicemail":false,"appointment_agreed":false,"quote_promised":false,"complaint":false,"excerpt":"ok"}' }] });
   mockDb({ calls: [SAMPLE()] });
@@ -841,6 +850,51 @@ describe('AUDIT_PROMPT appointment definition', () => {
   });
 });
 
+describe('a call production files as not a lead on purpose', () => {
+  const run = async (call, verdict = {}) => {
+    const fields = [];
+    mockDb({ calls: [SAMPLE({ disposition: 'voicemail_processed', ...call, ai_extraction: JSON.stringify({ is_lead: false, ...call.ai_extraction }) })], onInsert: (table, row) => { if (table === 'call_audit_findings') fields.push(row.field); } });
+    const res = await runSelfAudit({ createMessage: async () => ({ content: [{ type: 'text', text: JSON.stringify({ is_lead: true, is_spam: false, is_voicemail: false, appointment_agreed: false, quote_promised: false, complaint: false, excerpt: 'wants service', ...verdict }) }] }) });
+    return { fields, dispositionRate: res.dispositionRate };
+  };
+  const quiet = { fields: [], dispositionRate: 0 };
+  const flagged = { fields: ['is_lead'], dispositionRate: 1 };
+  const current = { known_caller: 'current_customer', call_type: 'existing_customer_scheduling' };
+
+  test('a current customer asking for more service is no finding and no drift', async () => {
+    expect(await run({ ai_extraction: current })).toEqual(quiet);
+  });
+
+  test.each(['current_customer', 'other_account'])('a voicemail from a number on file (%s) is no finding and no drift', async (stamp) => {
+    expect(await run({ ai_extraction: { known_caller: stamp, call_type: 'voicemail', is_voicemail: true } }, { is_voicemail: true })).toEqual(quiet);
+  });
+
+  test.each([
+    ['a voicemail from a number on no account', { known_caller: 'not_on_file', is_voicemail: true }, { is_voicemail: true }],
+    ['a voicemail when the lookup failed', { known_caller: 'lookup_failed', is_voicemail: true }, { is_voicemail: true }],
+    ['a voicemail with no stamp', { is_voicemail: true }, { is_voicemail: true }],
+    ['a live call from a prospect on file', { known_caller: 'other_account', call_type: 'existing_customer_scheduling' }, {}],
+    ['another person on a current customer\'s number', { known_caller: 'current_customer', call_type: 'other' }, {}],
+  ])('%s still counts', async (_name, extraction, verdict) => {
+    expect(await run({ ai_extraction: extraction }, verdict)).toEqual(flagged);
+  });
+
+  test('a live call production mistook for a voicemail still counts', async () => {
+    const { fields } = await run({ ai_extraction: { known_caller: 'other_account', is_voicemail: true } });
+    expect(fields.sort()).toEqual(['is_lead', 'is_voicemail']);
+  });
+
+  test('only the lead field goes quiet', async () => {
+    const { fields } = await run({ ai_extraction: current }, { quote_promised: true });
+    expect(fields).toEqual(['quote_promised']);
+  });
+
+  test('a lead production made from a current customer is still a finding', async () => {
+    const { fields } = await run({ ai_extraction: { ...current, is_lead: true } }, { is_lead: false });
+    expect(fields).toEqual(['is_lead']);
+  });
+});
+
 describe('caller on file and the lead rule (owner ruling 2026-11-04, D1 A)', () => {
   const { AUDIT_PROMPT, AUDIT_PROMPT_V1, callerOnFileBlock, auditUserContent, auditInputHash } = require('../services/call-self-audit');
   const call = (stamp) => ({
@@ -870,6 +924,8 @@ describe('caller on file and the lead rule (owner ruling 2026-11-04, D1 A)', () 
       // and a prospect promised only a callback who books the first visit on the call.
       expect(prompt).toContain('asks about service, prices or a first booking (a prospect calling back about an earlier quote still counts)');
       expect(prompt).toContain('A prospect who was only promised a callback and gets a first visit set on this call is still a new lead.');
+      expect(prompt).toContain('Someone checking on an estimate Waves is already handling for another person');
+      expect(prompt).toContain('someone asking for new service, a price or a visit for another person still is');
     }
   });
 

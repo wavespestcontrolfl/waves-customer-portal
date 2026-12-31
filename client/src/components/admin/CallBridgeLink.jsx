@@ -54,7 +54,7 @@ export async function callViaBridge(phone, customerName, fromNumber, customerIdH
   const href = window.location.href;
   const current = captureDialogSession();
   const who = (customerName || "").trim() || "this number";
-  const confirmMsg = `Call ${who} at ${phone}?\n\nWaves will call your phone first — press 1 to connect.`;
+  const confirmMsg = `Call ${who} at ${phone}?\n\nWaves will call your phone first. Press 1 to connect.`;
   const controller = new AbortController();
   let timer;
   const key = ask === showAdminDialog ? callKey(phone, customerName, fromNumber, customerIdHint) : null;
@@ -155,7 +155,7 @@ export default function CallBridgeLink({
       // beat utility classes) and flatten the button.
       style={styledButton ? style : { ...BASE_STYLE, ...(style || {}) }}
       title={
-        title || `Call via Waves — rings your phone first, press 1 to connect`
+        title || `Call via Waves. Rings your phone first, press 1 to connect`
       }
       aria-label={rest["aria-label"] || `Call ${customerName || phone}`}
     >

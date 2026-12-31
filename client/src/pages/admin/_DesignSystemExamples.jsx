@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import {
-  ActionFeedback, Badge, Button, Checkbox, Dialog, DialogBody, DialogFooter,
-  DialogHeader, DialogTitle, Field, Input, Select, Sheet, SheetBody, SheetHeader,
+  ActionFeedback, Badge, Button, Dialog, DialogBody, DialogFooter,
+  DialogHeader, DialogTitle, Field, Input, Select, Sheet, SheetBody, SheetHeader, SwitchRow,
   Table, THead, TBody, TR, TH, TD, TableToolbar, TablePagination, TableColumnPicker, TableSavedViews,
   Tabs, TabList, Tab, TabPanel, Textarea, UiSurface,
 } from '../../components/ui';
@@ -42,7 +42,7 @@ export function SaveExample() {
     <Field label="Service note" help="This example keeps your text after a failed save.">
       <Textarea value={note} onChange={(event) => setNote(event.target.value)} />
     </Field>
-    <Checkbox label="Simulate a save failure" checked={fail} onChange={(event) => setFail(event.target.checked)} />
+    <SwitchRow label="Simulate a save failure" checked={fail} onChange={setFail} />
     <div className="ui-record-actions">
       <Button type="submit" loading={pending}>Save</Button>
       <span className="text-ui-caption text-ink-secondary">Save attempts: {attempts}</span>

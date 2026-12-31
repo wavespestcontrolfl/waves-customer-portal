@@ -1,13 +1,14 @@
 // Pure opportunity computation: is any scanned vendor DELIVERED price (price + shipping)
-// cheaper than the SiteOne baseline, on a normalized $/oz basis? No I/O — unit-tested.
+// cheaper than the SiteOne baseline, per ounce or (for what is sold by count) per piece? No I/O — unit-tested.
 //
 // Landed price = sticker price + shipping.amount (see shipping-rules.js). Ranking, the
 // savings figures and the isOpportunity gate all use landed prices on both sides, so a
-// cheaper sticker price that loses after shipping is NOT an opportunity. `perOz` stays the
-// STICKER $/oz (backward compatible); `landedPerOz` is the delivered basis. An 'estimated'
+// cheaper sticker price that loses after shipping is NOT an opportunity. `perUnit` is the
+// STICKER price per ounce or piece (`per` says which); `landedPerUnit` is the delivered one.
+// The two bases are never compared with each other. An 'estimated'
 // shipping basis may still win — it stays labelled on best.shipping for every consumer.
 
-const { deriveNormalizedUnitPrice, quantityToOz } = require('./extract');
+const { packAmount, unitRate } = require('./extract');
 const { shippingFor, normalizeShipping } = require('./shipping-rules');
 
 const DEFAULTS = {
@@ -41,22 +42,23 @@ function shippingOfCandidate(c) {
   });
 }
 
-// Attach perOz (sticker), shipping, landedPrice and landedPerOz to each candidate, drop
+// Attach per, perUnit (sticker), shipping, landedPrice and landedPerUnit to each candidate, drop packs on another basis than `per`,
 // unparseable / out-of-stock / non-USD, sort cheapest DELIVERED first. A raw extractor
 // offer can carry a non-USD currency; its amount must NOT be ranked as USD against the USD
 // SiteOne baseline.
-function rankCandidates(candidates, { excludeUnavailable = true } = {}) {
+const micro = (rate) => Math.round(rate * 1e6) / 1e6;
+function rankCandidates(candidates, { excludeUnavailable = true, per = 'oz' } = {}) {
   return (candidates || [])
     .filter((c) => !c.currency || String(c.currency).toUpperCase() === 'USD')
     .map((c) => {
-      const perOz = deriveNormalizedUnitPrice(c.price, c.quantity);
+      const sticker = unitRate(c.price, c.quantity);
       const shipping = shippingOfCandidate(c);
       const landedPrice = round2(Number(c.price) + shipping.amount);
-      return { ...c, perOz, shipping, landedPrice, landedPerOz: deriveNormalizedUnitPrice(landedPrice, c.quantity) };
+      return sticker && { ...c, per: sticker.per, perUnit: micro(sticker.rate), shipping, landedPrice, landedPerUnit: micro(unitRate(landedPrice, c.quantity).rate) };
     })
-    .filter((c) => c.perOz != null && c.perOz > 0 && c.landedPerOz != null && c.landedPerOz > 0)
+    .filter((c) => c && c.per === per && c.perUnit > 0)
     .filter((c) => !(excludeUnavailable && isUnavailable(c)))
-    .sort((a, b) => a.landedPerOz - b.landedPerOz);
+    .sort((a, b) => a.landedPerUnit - b.landedPerUnit);
 }
 
 // The two field names a candidate may carry availability under: `availability`
@@ -76,39 +78,36 @@ function findOpportunity(baseline, candidates, opts = {}) {
     ? shippingOfCandidate({ vendor: 'SiteOne', vendor_host: 'siteone.com', ...baseline })
     : null;
   const baseLanded = baseline && baseShipping ? round2(Number(baseline.price) + baseShipping.amount) : null;
-  // Sticker $/oz is kept on baseline.perOz (backward compatible); the comparison uses landed.
-  const basePerOzSticker = deriveNormalizedUnitPrice(baseline && baseline.price, baseline && baseline.quantity);
-  const basePerOz = baseLanded != null ? deriveNormalizedUnitPrice(baseLanded, baseline.quantity) : null;
-  const baseSizeOz = baseline ? quantityToOz(baseline.quantity) : null;
-  const ranked = rankCandidates(candidates, cfg);
+  const pack = baseline ? packAmount(baseline.quantity) : null;
+  const rateOf = (price) => { const unit = baseline && unitRate(price, baseline.quantity); return unit ? micro(unit.rate) : null; };
+  const basePerUnit = rateOf(baseLanded);
+  const ranked = rankCandidates(candidates, { ...cfg, per: pack?.per });
 
   const result = {
     isOpportunity: false,
     baseline: baseline
-      ? { ...baseline, perOz: basePerOzSticker, shipping: baseShipping, landedPrice: baseLanded, landedPerOz: basePerOz }
+      ? { ...baseline, per: pack?.per ?? null, perUnit: rateOf(baseline.price), shipping: baseShipping, landedPrice: baseLanded, landedPerUnit: basePerUnit }
       : null,
     best: null,
     ranked,
-    savingsPerOz: 0,
+    savingsPerUnit: 0,
     savingsPct: 0,
     estSavingsOnBaseline: null,
   };
 
-  if (basePerOz == null || !ranked.length) return result;
+  if (basePerUnit == null || !ranked.length) return result;
 
   const best = ranked[0];
   result.best = best;
-  if (best.landedPerOz < basePerOz) {
-    const savingsPerOz = basePerOz - best.landedPerOz;
-    const savingsPct = savingsPerOz / basePerOz;
-    const estSavingsOnBaseline = baseSizeOz
-      ? Math.round(savingsPerOz * baseSizeOz * 100) / 100
-      : null;
-    result.savingsPerOz = Math.round(savingsPerOz * 1e6) / 1e6;
+  if (best.landedPerUnit < basePerUnit) {
+    const savingsPerUnit = basePerUnit - best.landedPerUnit;
+    const savingsPct = savingsPerUnit / basePerUnit;
+    const estSavingsOnBaseline = round2(savingsPerUnit * pack.amount);
+    result.savingsPerUnit = micro(savingsPerUnit);
     result.savingsPct = Math.round(savingsPct * 1e4) / 1e4;
     result.estSavingsOnBaseline = estSavingsOnBaseline;
     result.isOpportunity = savingsPct >= cfg.minSavingsPct
-      && (estSavingsOnBaseline == null || estSavingsOnBaseline >= cfg.minSavingsUsd);
+      && estSavingsOnBaseline >= cfg.minSavingsUsd;
   }
   return result;
 }

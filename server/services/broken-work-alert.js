@@ -24,7 +24,7 @@ const RING_JOBS = Object.freeze({
   customers: [
     'appointment-reminders', 'scheduled-sms-claim', 'scheduled-email-send', 'automation-runner', 'transactional-email-provider-retry',
     'call-ingest-watchdog', 'call-processing-stall-watchdog', 'sms-operational-actions', 'email-operational-actions', 'lead-callback-scheduler',
-    'followup-sla-watcher', 'call_promise_auto_fulfill', 'call_estimate_auto_send', 'estimate-follow-up', 'renewal-reminders',
+    'followup-sla-watcher', 'call_promise_auto_fulfill', 'call_estimate_auto_send', 'estimate-follow-up', 'estimate-engagement-engine', 'renewal-reminders',
     'new-recurring-welcome-queue', 'reschedule-link-promises', 'overnight-banners',
   ],
   money: [

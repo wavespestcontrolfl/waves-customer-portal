@@ -701,7 +701,7 @@ function useCallDialogs(active, view, { shownCalls, historyRows, voicemailCalls,
   const { ask, dialog } = useRowDialogs(shown === "calls" ? shownCalls : [], callDialogIdentity, agreesWith(calls));
   const voicemail = useRowDialogs(shown === "voicemail" ? voicemailCalls : [], callDialogIdentity, agreesWith(historyRows));
   const confirmCall = (call, to, fromVoicemail) => (fromVoicemail ? voicemail.ask : ask)(call,
-    `Call ${getCallDisplayName(call)} at ${formatPhone(to)}?\n\nWaves will call your phone first — press 1 to connect.`,
+    `Call ${getCallDisplayName(call)} at ${formatPhone(to)}?\n\nWaves will call your phone first. Press 1 to connect.`,
     { confirmLabel: "Call" },
   );
   return { confirmCall, dialog: <>{dialog}{voicemail.dialog}</> };
@@ -1036,7 +1036,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
       const verdict = conflict ? describeProcessResult(conflict) : {
         didWork: false,
         severity: "failed",
-        text: `Process failed — ${err.message || "unknown error"}`,
+        text: `Process failed: ${err.message || "unknown error"}`,
       };
       setProcessResult({ ...verdict, callSid, forced: alreadyProcessed });
     } finally {
@@ -1209,7 +1209,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
                           setCallToCustomerId(selection.customerId);
                           setCallToCustomerIdHint(selection.customerIdHint);
                           setCallToSearch(
-                            `${c.firstName} ${c.lastName} — ${selection.phone}`,
+                            `${c.firstName} ${c.lastName}, ${selection.phone}`,
                           );
                           setCallToLookup("");
                         }}

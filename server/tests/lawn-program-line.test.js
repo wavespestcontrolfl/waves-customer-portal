@@ -371,7 +371,7 @@ describe('GATE_LAWN_PROGRAM_DETAIL (owner 2026-10-06)', () => {
   // (June, August and September do, under the same summer limits); October treats mapped large patch areas
   // before rings show; December's potassium carries no benefit claim (UF/IFAS: it helps only where soil is short).
   test('July, October and December say what the v13 step does (owner 2026-10-26)', () => {
-    expect(PROGRAM_DETAIL_V13[7].whyNow).toBe('July is a scouting visit with no whole-lawn pass. We inspect the whole lawn and treat problem spots only, such as caterpillars, leaf spot, mole cricket tunnels or chinch bugs.');
+    expect(PROGRAM_DETAIL_V13[7].whyNow).toBe('July is peak heat and rain, and local fertilizer rules limit nitrogen. Where it fits the property, a potassium feeding with no nitrogen or phosphorus supports the lawn without pushing growth. We treat caterpillars, leaf spot, mole cricket tunnels or chinch bugs where we find them.');
     expect(PROGRAM_DETAIL_V13[7].whyNow).not.toMatch(/fertilizer limits mean/i);
     expect(PROGRAM_DETAIL_V13[10].whyNow).toMatch(/mapped areas get a preventive treatment and we treat any active spots\.$/);
     expect(PROGRAM_DETAIL_V13[12].whyNow).not.toMatch(/helps the lawn handle/i);

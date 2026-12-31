@@ -30,6 +30,7 @@ import { effectiveDuration, rangeTotals } from './rangeTotals';
 import { useBoardOpenTimes, LitHours } from './BoardOpenTimes';
 import { blankWeek, GridHold } from './calendarWaiting';
 import { readLastList, startLastList } from '../../lib/adminReadCache';
+import { getAdminUser } from '../../lib/adminAuth';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -658,6 +659,8 @@ function RailItem({ service, dayLabel, onEdit, onTreatmentPlan, onViewCustomer, 
 function UnassignedRail({ items, waiting, onEdit, onTreatmentPlan, onViewCustomer, owesCompletion, collapsed, onToggleCollapsed }) {
   const { setNodeRef, isOver } = useDroppable({
     id: 'rail-unassigned',
+    // PUT /admin/schedule/:id/assign is the office's, so a technician cannot drop here (as on the day grid).
+    disabled: getAdminUser()?.role !== 'admin',
     data: { target: 'rail' },
   });
   return (

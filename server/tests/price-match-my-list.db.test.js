@@ -68,6 +68,7 @@ describeDb('the Price Match week through PostgreSQL', () => {
       pairs: [pair('Good'), pair('Dear', dearer), pair('Unread', { verdict: 'no_price', genericPrice: null, lessPct: null }), pair('Settled', { bought: false }), pair('Settled off', { ...dearer, bought: false, on: false }),
         pair('Now dear', { ...dearer, bought: false }), pair('Now good', { bought: false, on: false })],
       possible: [{ product: 'Brindle', possible: 'Copycat', price: price(50), possiblePrice: price(25), lessPct: 0.5 }],
+      found: [{ product: 'Brindle', found: 'NEWCOMER SC', registration: '1234-56', price: price(50), foundPrice: { ...price(40), estimated: true }, lessPct: 0.2, same: 'Zorvexin 9.1%', form: 'liquid', pests: [3, 4], places: [1, 5] }],
     });
     const lines = await mondayNote({ conn: knex, now });
     expect(lines.slice(lines.indexOf('Generics:'))).toEqual(['Generics:',
@@ -77,7 +78,9 @@ describeDb('the Price Match week through PostgreSQL', () => {
       'Now dear is not cheaper than Zorvex SC: $110.00 for 1 qt at Seller ($3.44 an ounce), against $100.00 for 1 qt at Seller ($3.13 an ounce). Do not use it',
       'Now good is 20% cheaper than Zorvex SC: $80.00 for 1 qt at Seller ($2.50 an ounce), against $100.00 for 1 qt at Seller ($3.13 an ounce). It is switched off: you can switch it back on',
       '', 'Possible new generics, for you to approve:',
-      'Copycat could stand in for Brindle, 50% less: $25.00 for 1 qt at Seller ($0.78 an ounce), against $50.00 for 1 qt at Seller ($1.56 an ounce). Not approved']);
+      'Copycat could stand in for Brindle, 50% less: $25.00 for 1 qt at Seller ($0.78 an ounce), against $50.00 for 1 qt at Seller ($1.56 an ounce). Not approved',
+      'NEWCOMER SC (EPA 1234-56), which we do not carry, could stand in for Brindle, 20% less an ounce: $40.00 for 1 qt at Seller ($1.25 an ounce), shipping is an estimate, against $50.00 for 1 qt at Seller ($1.56 an ounce). '
+        + 'Same zorvexin 9.1%, liquid. Its label names 3 of the 4 pests and 1 of the 5 places on ours. The price is a lead, not proof. Florida registration not checked. Read its label rates first. Not approved']);
   });
 
   test('a finding says to buy a generic only for the very offer the check calls cheaper; a warning to check the item stays', async () => {

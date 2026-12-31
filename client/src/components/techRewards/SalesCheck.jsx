@@ -2,9 +2,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
-import { Checkbox } from '../ui/Checkbox';
 import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '../ui/Dialog';
 import { Field } from '../ui/Field';
+import { SwitchRow } from '../ui/FormParts';
 import { Input } from '../ui/Input';
 import { Select } from '../ui/Select';
 import { adminFetch } from '../../lib/adminFetch';
@@ -103,10 +103,10 @@ function CheckFields({ item, form, set }) {
   const plans = Object.fromEntries(Object.entries(PLANS).filter(([key]) => !item.mode || (key === 'one_time') === (item.mode === 'one_time')));
   return <>
     <div>
-      <Checkbox id="sale-brought" label={`${item.technicianName} brought in this customer`} checked={form.brought} onChange={e => set({ brought: e.target.checked })} />
+      <SwitchRow label={`${item.technicianName} brought in this customer`} checked={form.brought} onChange={brought => set({ brought })} />
       <p className="m-0 text-ui-caption text-ink-secondary">{SOURCES[item.source]}</p>
     </div>
-    <Checkbox id="sale-price" label="Sold at full price" checked={form.fullPrice} onChange={e => set({ fullPrice: e.target.checked })} />
+    <SwitchRow label="Sold at full price" checked={form.fullPrice} onChange={fullPrice => set({ fullPrice })} />
     <Field label="Service" help="If the quote also has lawn or tree and shrub, choose the other one."><Select value={form.service} onChange={e => set({ service: e.target.value })}><option value="">Choose</option><Options from={SERVICES} /></Select></Field>
     <Field label="Plan"><Select value={form.plan} onChange={e => set({ plan: e.target.value })}><option value="">Choose</option><Options from={plans} /></Select></Field>
     {form.plan && hasValue(form, item) && <Field label="First-year value ($)" help={valueHelp(item)}>

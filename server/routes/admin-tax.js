@@ -21,6 +21,7 @@ const TaxCalculator = require('../services/tax-calculator');
 const { sendCharts } = require('../services/chart-window');
 const { activeEquipment, assertSection179Room, checkedBusinessUse, updateTaxEquipment, withWrittenOff } = require('../services/tax-equipment');
 const { tripRow, updateTrip, deleteTrip } = require('../services/tax-trips');
+const { bankBacked, updateExpense, deleteExpense } = require('../services/tax-expense-edit');
 const { applyGenuineStripeGapFilter, gapRemainingDueSql } = require('../services/accounting/stripe-gap-guard');
 
 router.use(adminAuthenticate, requireAdmin);
@@ -590,6 +591,7 @@ router.get('/expenses', async (req, res, next) => {
       .orderBy([{ column: 'expenses.expense_date', order: 'desc' }, { column: 'expenses.id', order: 'desc' }])
       .limit(limit).offset((page - 1) * limit);
     const [{ count: total }] = await db('expenses').where(filters).count('* as count');
+    const fromBank = await bankBacked(db, expenses.map((e) => e.id));
 
     // Summary
     const summary = await db('expenses')
@@ -610,7 +612,7 @@ router.get('/expenses', async (req, res, next) => {
         amount: parseFloat(e.amount), deductibleAmount: e.tax_deductible_amount ? parseFloat(e.tax_deductible_amount) : null,
         expenseDate: e.expense_date, vendorName: e.vendor_name,
         paymentMethod: e.payment_method, isRecurring: e.is_recurring,
-        taxYear: e.tax_year, quarter: e.quarter, notes: e.notes,
+        taxYear: e.tax_year, quarter: e.quarter, notes: e.notes, fromBank: fromBank.has(e.id),
       })),
       summary: summary.map(s => ({
         category: s.category, total: parseFloat(s.total || 0),
@@ -681,9 +683,13 @@ router.post('/expenses', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// Move a charge to another category (services/expense-category-move.js). Its amount and date stay the bank's.
+// A category alone moves the charge (services/expense-category-move.js); any other field is an edit (services/tax-expense-edit.js).
 router.patch('/expenses/:id', async (req, res, next) => {
   try {
+    if (Object.keys(req.body || {}).some((key) => key !== 'categoryId')) {
+      await updateExpense(db, req.params.id, req.body, req.technicianId);
+      return res.json({ success: true });
+    }
     const { moveExpense } = require('../services/expense-category-move');
     const ids = [req.params.id, req.body?.categoryId];
     if (!ids.every((id) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(id)))) return res.status(400).json({ error: 'Pick a category' });
@@ -701,9 +707,12 @@ router.patch('/expenses/:id', async (req, res, next) => {
 
 router.delete('/expenses/:id', async (req, res, next) => {
   try {
-    await db('expenses').where({ id: req.params.id }).del();
+    await deleteExpense(db, req.params.id, req.technicianId);
     res.json({ success: true });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    next(err);
+  }
 });
 
 // ═══════════════════════════════════════════════════════════════

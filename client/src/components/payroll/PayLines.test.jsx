@@ -71,6 +71,7 @@ beforeEach(() => {
     if (path === '/admin/payroll/pay-lines?status=open') return reply({ payLines: open });
     if (path === '/admin/payroll/pay-lines?status=paid') return reply({ payLines: [line({ id: 'line-0', kind: 'review_bonus', amountCents: 3000, status: 'paid', coversFrom: null, coversTo: null, note: null })] });
     if (path === '/admin/payroll/pay-lines' && method === 'POST') return reply({ payLine: line({ id: 'line-9' }) }, true, 201);
+    if (path.startsWith('/admin/payroll/pay-lines/') && method === 'PUT') return reply({ payLine: line() });
     if (path.startsWith('/admin/payroll/pay-lines/') && method === 'DELETE') return reply({ deleted: true });
     if (path === '/admin/payroll/technicians/tech-a/flsa-coverage') return reply({ technician: { id: 'tech-a', flsaOvertimeCovered: true } });
     if (path === '/admin/payroll/checks/check-a/stub') return reply({ stub: STUB });
@@ -178,10 +179,34 @@ describe('Pay lines panel (GATE_PAYROLL_PAY_LINES on)', () => {
     expect(writes()[0].body).toMatchObject({ technicianId: 'tech-c', amountCents: 40000 });
   });
 
-  it('removes a waiting line', async () => {
+  it('corrects a waiting line and offers no Edit on one the portal wrote', async () => {
+    open = [line({ editable: true }), line({ id: 'line-2', name: 'Sample Beta', editable: false })];
+    render(<PayrollSettings />);
+    const view = within(await panel());
+    fireEvent.click(await view.findByRole('button', { name: 'Edit Commission for Sample Alpha' }));
+    expect(view.queryByRole('button', { name: 'Edit Commission for Sample Beta' })).toBeNull();
+    const form = await screen.findByRole('form', { name: 'Edit pay line' });
+    expect(within(form).queryByLabelText(/Employee/)).toBeNull();
+    expect(within(form).getByLabelText(/Amount/)).toHaveValue('400.00');
+    expect(within(form).getByLabelText('Covers to')).toHaveValue('2026-10-11');
+    fireEvent.change(within(form).getByLabelText(/Amount/), { target: { value: '450' } });
+    fireEvent.submit(form);
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]).toMatchObject({
+      path: '/admin/payroll/pay-lines/line-1', method: 'PUT',
+      body: { kind: 'commission', amountCents: 45000, earnedWeekStart: '2026-10-05', coversFrom: '2026-09-14', coversTo: '2026-10-11', note: 'Sample note' },
+    });
+    expect(await screen.findByText('Pay line saved.')).toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'Edit pay line' })).toBeNull();
+  });
+
+  it('removes a waiting line once the question is answered', async () => {
     render(<PayrollSettings />);
     const view = within(await panel());
     fireEvent.click(await view.findByRole('button', { name: 'Remove Commission for Sample Alpha' }));
+    expect(await screen.findByText('Remove the $400.00 commission for Sample Alpha?')).toBeInTheDocument();
+    expect(writes()).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()[0]).toMatchObject({ path: '/admin/payroll/pay-lines/line-1', method: 'DELETE' });
     expect(await screen.findByText('Pay line removed.')).toBeInTheDocument();

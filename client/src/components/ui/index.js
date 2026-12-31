@@ -6,8 +6,6 @@ export { ActionFeedback } from './ActionFeedback';
 export { Input, inputStyles } from './Input';
 export { SearchInput } from './SearchInput';
 export { Select } from './Select';
-export { Checkbox } from './Checkbox';
-export { Radio } from './Radio';
 export { Switch } from './Switch';
 export { FormSection, FormGrid, FormWide, SwitchRow, AdvancedFields } from './FormParts';
 export { Textarea } from './Textarea';

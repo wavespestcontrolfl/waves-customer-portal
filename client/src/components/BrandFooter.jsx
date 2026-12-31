@@ -192,7 +192,7 @@ export default function BrandFooter({ borderColor, variant, appBadges = true }) 
         textAlign: 'center', marginTop: inShell ? 0 : 28, paddingTop: 18,
         borderTop: `1px solid ${borderColor || B.grayLight}`,
       }}>
-        <img src="/waves-logo.png" alt="" style={{ height: 26, opacity: 0.62, marginBottom: 8 }} />
+        <img src="/waves-logo-small.png" alt="" style={{ height: 26, opacity: 0.62, marginBottom: 8 }} />
         <div style={{ fontSize: 14, fontWeight: 700, color: B.navy, fontFamily: FONTS.heading }}>Waves Pest Control, LLC</div>
         <div style={{ fontSize: 14, color: B.grayDark, marginTop: 5, lineHeight: 1.6 }}>Family-owned pest control and lawn care in Southwest Florida</div>
         <div style={{ fontSize: 14, color: B.grayDark, marginTop: 5, lineHeight: 1.6 }}>
@@ -243,7 +243,7 @@ export default function BrandFooter({ borderColor, variant, appBadges = true }) 
       {/* Order (owner spec 2026-07-06): identity → contact → cities →
           socials → app block → legal. */}
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, width: '100%' }}>
-        <img src="/waves-logo.png" alt="" style={{ height: 28, opacity: logoOpacity }} />
+        <img src="/waves-logo-small.png" alt="" style={{ height: 28, opacity: logoOpacity }} />
         <div style={{ fontSize: 16, fontWeight: 700, color: headingColor, fontFamily: FONTS.heading, lineHeight: 1.4 }}>Waves Pest Control</div>
         {/* Tagline + cities match the contact links: same ink, weight 500. */}
         <div style={{ fontSize: 14, fontWeight: 500, color: headingColor, lineHeight: 1.4 }}>Family-owned pest control &amp; lawn care</div>

@@ -443,7 +443,7 @@ describe('the card is wired like the other name_review cards', () => {
 
   test('the inbox labels it, renders it through the evidence lookup, and gives it its own admin-only Resolve (no verdict)', () => {
     const src = read('../../client/src/pages/admin/TriageInboxTabV2.jsx');
-    expect(src).toMatch(/name_spelling_differs: "Caller spelled their name — check it"/);
+    expect(src).toMatch(/name_spelling_differs: "Caller spelled their name: check it"/);
     expect(src).toMatch(/const EVIDENCE_BY_REASON = \{[^}]*name_spelling_differs: NameSpellingEvidence/);
     expect(src).toMatch(/const NO_VERDICT_REASONS = new Set\(\[[^\]]*"name_spelling_differs"/s);
     expect(src).toMatch(/const ADMIN_RESOLVE_REASONS = new Set\(\[[^\]]*"name_spelling_differs"/s);

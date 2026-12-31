@@ -888,7 +888,7 @@ export default function CustomerSmsPanel({
         {loading && !loaded ? <div className="text-14 text-ink-secondary text-center py-6" role="status">Loading messages…</div> : null}
         {loadError ? (
           <div role="alert" className="flex items-center justify-between gap-3 px-3 py-2 rounded-md border border-[color:var(--waves-tint-alert-border)] bg-[color:var(--waves-tint-alert-bg)] text-14 text-alert-fg">
-            <span>{loaded ? "Could not refresh — showing the last loaded messages." : loadError}</span>
+            <span>{loaded ? "Could not refresh. Showing the last loaded messages." : loadError}</span>
             <Button onClick={() => load()}>Retry</Button>
           </div>
         ) : null}
@@ -904,7 +904,7 @@ export default function CustomerSmsPanel({
               scrollToBottom();
             }}
           >
-            {pendingNew} new message{pendingNew === 1 ? "" : "s"} — jump to latest
+            {pendingNew} new message{pendingNew === 1 ? "" : "s"}. Jump to latest
           </Button>
         </div>
       ) : null}

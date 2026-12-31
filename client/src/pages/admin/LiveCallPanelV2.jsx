@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { TierMark } from "../../components/admin/TierShield";
 import AdminLink from "../../components/admin/AdminLink";
-import { Button, CloseButton, Card, Select, buttonStyles } from "../../components/ui";
+import { Button, CloseButton, Card, Select, SwitchRow, buttonStyles } from "../../components/ui";
 import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -550,10 +550,7 @@ function InlineBookPanel({
     <div className="rounded-md border-hairline border-zinc-200 bg-zinc-50 p-3 text-14 text-zinc-900 space-y-2" data-testid="live-call-inline-book">
       <div className="font-medium">{`Confirm booking: ${serviceLabel} · ${slot.label}`}</div>
       {ctx.address && <div className="text-zinc-700">{`Property: ${ctx.address}`}</div>}
-      <label className="flex min-h-11 items-center gap-2 text-14 text-ink-secondary">
-        <input type="checkbox" checked={sendConfirm} onChange={(e) => setSendConfirm(e.target.checked)} />
-        <span>Send booking confirmation text & email</span>
-      </label>
+      <SwitchRow label="Send booking confirmation text & email" checked={sendConfirm} onChange={setSendConfirm} />
       <div className="grid grid-cols-2 gap-2 sm:flex">
         <Button type="button" size="sm" onClick={confirm} disabled={submitting}>
           {submitting ? "Booking…" : "Confirm & Book"}
@@ -637,10 +634,7 @@ function FlexBookPanel({
           <option value="afternoon">Afternoon (12–5 PM)</option>
         </Select>
       </div>
-      <label className="flex min-h-11 items-center gap-2 text-14 text-ink-secondary">
-        <input type="checkbox" checked={sendConfirm} onChange={(e) => setSendConfirm(e.target.checked)} />
-        <span>Send booking confirmation text & email</span>
-      </label>
+      <SwitchRow label="Send booking confirmation text & email" checked={sendConfirm} onChange={setSendConfirm} />
       <div className="grid grid-cols-2 gap-2 sm:flex">
         <Button type="button" size="sm" onClick={submitFlex} disabled={submitting}>
           {submitting ? "Finding slot…" : "Find & Book Best Slot"}

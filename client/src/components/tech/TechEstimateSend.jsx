@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { FieldSwitchRow } from './FieldSwitch';
 import { lockSend, sendLocked, techEstimateRequest, useSendLocks } from './useTechEstimates';
 import { INK, s } from './techEstimateParts';
 
@@ -65,10 +66,7 @@ export default function TechEstimateSend({ id, who, needsTextRequest, onOutcome 
     <div style={s.card}>
       <p style={{ margin: '0 0 10px', fontSize: 16, fontWeight: 500, color: INK }}>Text this estimate to {name}?</p>
       {box && (
-        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minHeight: 44, fontSize: 16, color: INK, marginBottom: 10 }}>
-          <input type="checkbox" style={{ width: 20, height: 20, marginTop: 2 }} checked={asked} disabled={busy} onChange={(e) => setAsked(e.target.checked)} />
-          {firstName} asked me to text this estimate.
-        </label>
+        <FieldSwitchRow style={{ color: INK, marginBottom: 10 }} label={`${firstName} asked me to text this estimate.`} checked={asked} disabled={busy} onChange={setAsked} />
       )}
       <button type="button" style={{ ...s.primary, opacity: busy || (box && !asked) ? 0.5 : 1 }} disabled={busy || (box && !asked)} onClick={send}>
         {busy ? 'Sending…' : 'Send'}

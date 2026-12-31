@@ -261,7 +261,7 @@ it('opens a campaign record: its figures as bars, then the A/B split, the quiz a
   expect(within(record).getByText('Winner').parentElement).toHaveTextContent('Variant A');
   expect(record.querySelector('.uppercase')).toBeNull();
   expect(await within(record).findByText('Synthetic question?')).toBeInTheDocument();
-  expect(within(record).getByText('👍 Great')).toBeInTheDocument();
+  expect(within(record).getByText('Great')).toBeInTheDocument();
   expect(within(record).queryByText('Loading…')).not.toBeInTheDocument();
   expect([...log.record].sort()).toEqual(['/sends/send-2', '/sends/send-2/quiz-results']);
 

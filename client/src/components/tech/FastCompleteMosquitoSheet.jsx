@@ -68,7 +68,7 @@ function useProductRows(ctx) {
 function missingAnswer(active) {
   const row = active.find((item) => !rowAmount(item));
   if (!row) return '';
-  return { tank: 'How many gallons did you spray?', dunk: 'How many dunks did you use?' }[row.kind] || `Enter the amount for ${row.name}.`;
+  return { tank: !row.ownMix && 'How many gallons did you spray?', dunk: 'How many dunks did you use?' }[row.kind] || `Enter the amount for ${row.name}.`;
 }
 
 // What is worth a second look: never a hold.

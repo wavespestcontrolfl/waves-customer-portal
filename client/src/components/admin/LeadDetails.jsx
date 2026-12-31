@@ -90,7 +90,7 @@ function LeadPlaces({ lead, extracted }) {
   const unverified = leadAddressUnverifiedNotice(lead);
   return (
     <div className="space-y-2 empty:hidden">
-      {unverified && <div className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-14 text-amber-900">{unverified}</div>}
+      {unverified && <div className="text-14 text-alert-fg">{unverified}</div>}
       <Fact label="Also cover">{additionalProperties(extracted).join("; ")}</Fact>
     </div>
   );

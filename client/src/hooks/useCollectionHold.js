@@ -153,7 +153,7 @@ export function useCollectionHold(customerId, isAdmin) {
       if (err.status === 409) {
         // The hold changed under us (released elsewhere, or replaced by a
         // newer one): show what is current instead of releasing blind.
-        setReleaseErr("This hold changed — reload. Nothing was released; the current billing hold status has been reloaded.");
+        setReleaseErr("This hold changed. Nothing was released; the current billing hold status has been reloaded.");
         try {
           const holds = await fetchHolds(forCustomerId);
           if (stillViewing()) setRead({ customerId: forCustomerId, status: "ready", holds });

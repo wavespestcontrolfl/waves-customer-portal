@@ -68,6 +68,28 @@ vi.mock("../../components/admin/customer360/CustomerSmsPanel", () => ({ useCusto
 const answer = async (name) => fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name }));
 
 describe("OwedTabV2", () => {
+  it("a promise with a visit on the books says when the visit is, and asks how when staff press Done", async () => {
+    const [first] = rows();
+    const visit = { ...first, kind: "schedule_visit", description: "Come out for the ants", overdue: false,
+      fulfillment: { kind: "appointment_booked", strength: "association", awaiting_visit: true, matched_at: "2026-09-04T14:00:00Z", visit_due_at: "2026-09-09T03:59:00Z" } };
+    fetch.mockImplementation(async (url) => ({ ok: true, status: 200, json: async () => ({ commitments: isAutoClosed(url) ? [] : [visit] }) }));
+    render(<OwedTabV2 />);
+    // The Eastern day, though it is already the 9th in UTC.
+    expect(await screen.findByText("Visit booked for Tue, Sep 8")).toBeInTheDocument();
+    expect(screen.queryByText(/Possibly kept/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Done" })[0]);
+    expect(await screen.findByText("How was it done?")).toBeInTheDocument();
+  });
+
+  it("a promise only the owner clears offers Move, and neither Done nor Dismiss", async () => {
+    const owed = { ...rows()[0], kind: "other", description: "Refund the July visit", owner_only: true };
+    fetch.mockImplementation(async (url) => ({ ok: true, status: 200, json: async () => ({ commitments: isAutoClosed(url) ? [] : [owed] }) }));
+    render(<OwedTabV2 />);
+    expect(await screen.findByText("Only Adam can clear this")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move" })).toBeInTheDocument();
+    for (const name of ["Done", "Dismiss"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+  });
+
   it("paints only the latest response: a filter change while an earlier load is pending is not overwritten when the older reply lands", async () => {
     let releaseFirst;
     const firstReply = new Promise((resolve) => { releaseFirst = resolve; });
@@ -103,6 +125,23 @@ describe("OwedTabV2", () => {
     expect(screen.getByText("AI assistant")).toBeInTheDocument();
     expect(screen.getByText(/Possibly kept: outbound call/)).toBeInTheDocument();
     expect(screen.getByText(/2 open · 1 overdue/)).toBeInTheDocument();
+  });
+
+  it("puts the promised quote's own step first: its draft, else the builder filled in", async () => {
+    const base = { ...rows()[0], fulfillment: null };
+    const list = [
+      { ...base, id: "q1", description: "Has a draft", quote: { draft: { id: "est-1", price: "$84 a month", proposal: false }, lead: null } },
+      { ...base, id: "q2", description: "Has none", quote: { draft: null, lead: { id: "lead-1", first_name: "Sam", phone: "+15555550123", service_interest: "Lawn" } } },
+      { ...base, id: "q3", description: "Technician login" },
+    ];
+    globalThis.fetch.mockImplementation(async (url) => (isAutoClosed(url) ? AUTO_CLOSED_EMPTY : { ok: true, status: 200, json: async () => ({ commitments: list }) }));
+    render(<OwedTabV2 />);
+    const card = async (text) => within((await screen.findByText(text)).closest("li"));
+    const draft = await card("Has a draft");
+    expect(draft.getByRole("link", { name: "Review" })).toHaveAttribute("href", "/admin/estimates?editEstimateId=est-1");
+    expect(draft.getByText("Draft: $84 a month")).toBeInTheDocument();
+    expect((await card("Has none")).getByRole("link", { name: "Estimate" })).toHaveAttribute("href", "/admin/pipeline?tab=new&leadId=lead-1&customerName=Sam&customerPhone=%2B15555550123&serviceInterest=Lawn");
+    expect((await card("Technician login")).queryByRole("link", { name: /Review|Estimate/ })).not.toBeInTheDocument();
   });
 
   it("never marks customer-party promises as overdue even when due_at passed", async () => {

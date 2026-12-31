@@ -2713,7 +2713,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
                 // (house review; mirrors the r9 line-edit alert).
                 setEditingService(null);
                 showScheduleSaveNotice(
-                  "Prepayment recorded, but the schedule refresh didn't return this visit — reopen it to see the updated state.",
+                  "Prepayment recorded, but the schedule refresh didn't return this visit. Reopen it to see the updated state.",
                 );
               }
               // Prepaid resolves project closeout billing — refresh the

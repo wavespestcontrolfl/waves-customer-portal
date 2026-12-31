@@ -1,12 +1,12 @@
 import React, { createContext, useContext } from "react";
 import { useFeatureFlag } from "../hooks/useFeatureFlag";
-import { isUnread, unreadOnly, withoutYearly } from "../lib/quiet-notes";
+import { bahiaStop, isUnread, unreadOnly, withoutYearly } from "../lib/quiet-notes";
 import PLAN_PROBLEMS from "../../../shared/lawn-plan-problem-codes.json";
 
 // Product warnings on the visit screens (over a label rate, a yearly limit, rotation, a ban, off plan, wrong grass), on or off
 // (owner 2026-12-28: "Product warnings would be only admin"). The server sends `tech_alerts` false for everyone, whatever GATE_TECH_ALERTS
 // says; admins hear of a label or legal limit when the visit is completed (completion-label-audit.js).
-// Every other page shows them. Amounts, mixing steps, missing answers and errors are not warnings and always show.
+// Every other page shows them. One shows on a visit too (owner 2026-12-30): Celsius and Blindside on a Bahia lawn (`useGrassLine`). Amounts, mixing steps, missing answers and errors are not warnings and always show.
 const Shown = createContext(true);
 
 export const useProductWarnings = () => useContext(Shown);
@@ -30,6 +30,12 @@ export function useRateWarning() {
 export function useQuiet(quiet) {
   const shown = useProductWarnings();
   return (text) => (shown || !text ? text : quiet(text));
+}
+
+/** A function over a product's grass note: as it is, or while warnings are off the Bahia line (`bahiaStop`), else `quiet` of the note. */
+export function useGrassLine(quiet) {
+  const said = useQuiet(quiet), shown = useProductWarnings();
+  return (name, note, onBahia) => (!shown && bahiaStop(name, onBahia)) || said(note);
 }
 
 /** A picked rate's own note. With product warnings off, only its words on when that rate may be used. */

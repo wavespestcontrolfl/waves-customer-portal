@@ -291,10 +291,11 @@ const INACCESSIBLE_POOL = {
  * every category the text mentions anywhere is ticked, and Other is ticked
  * for an "other:" convention or when nothing matched. The same list drives
  * checkboxes AND text placement so a tick and its text cannot drift apart.
+ * The word "None" alone names no area, so it marks nothing (owner 2026-12-30).
  */
 function inaccessibleTickedKeys(findings) {
   const inacc = clean(findings.inaccessible_areas).toLowerCase();
-  if (!inacc) return [];
+  if (!inacc || /^none\.?$/.test(inacc)) return [];
   const keys = [];
   if (inacc.includes('attic')) keys.push('attic');
   if (inacc.includes('interior') || /\bgarage\b/.test(inacc)) keys.push('interior');

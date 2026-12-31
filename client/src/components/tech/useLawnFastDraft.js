@@ -14,7 +14,7 @@ const SAVE_DEBOUNCE_MS = 250;
 const ROW_PATCH_FIELDS = [
   'method', 'totalAmount', 'amountUnit', 'fromPlan', 'rateChanged',
   'amountEntered', 'amountPicked', 'unitPicked', 'methodPicked',
-  'sprayedGallons', 'gallonsOther', 'treatedSqft',
+  'sprayedGallons', 'gallonsOther', 'treatedSqft', 'entered', 'enteredSeq', 'ownMix', 'amountCarried', 'areaCarried', 'tankSize', 'beforeMix',
 ];
 
 function draftKey(serviceId) {

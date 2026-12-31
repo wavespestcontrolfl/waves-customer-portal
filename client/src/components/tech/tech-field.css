@@ -412,14 +412,6 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 
 /* The technician estimate opens in a portal, outside the field workspace. */
 .tech-estimate-sheet { overflow-wrap: anywhere; }
-.tf-estimate-service {
-  display: flex; align-items: center; gap: 10px; min-height: 48px; box-sizing: border-box; padding: 8px 12px;
-  margin-bottom: 8px; border-radius: 10px; font-size: 16px; font-weight: 500; cursor: pointer;
-  color: var(--tf-ink); border: 1px solid var(--tf-line-strong);
-}
-.tf-estimate-service:has(:checked) { background: var(--tf-ice); color: var(--tf-ocean); border-color: currentColor; font-weight: 700; }
-.tech-estimate-sheet input[type="checkbox"] { flex-shrink: 0; accent-color: var(--tf-ocean); }
-.tech-estimate-sheet label:has(input[type="checkbox"]) { min-height: 48px !important; }
 .tech-estimate-sheet .tf-chip[aria-pressed="true"] { background: var(--tf-ocean); color: var(--tf-on-ocean); border-color: var(--tf-ocean); }
 
 /* Social Post */

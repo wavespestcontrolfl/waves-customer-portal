@@ -1,4 +1,5 @@
 const { provenFindingRows } = require('./finding-provenance');
+const { lateLinesOut } = require('../lawn-weed-mix');
 const crypto = require('crypto');
 const db = require('../../models/db');
 const { METHOD_LABELS } = require('./treatment-map');
@@ -60,7 +61,7 @@ function applicationSummary(applications = []) {
   return methods.length ? `Treatment included ${methods.join(', ').toLowerCase()}.` : '';
 }
 
-async function loadAiSummaryRows(recordId, knex = db) {
+async function loadAiSummaryRows(recordId, knex = db, structuredNotes = null) {
   const [findings, applications] = await Promise.all([
     knex('service_findings')
       .where({ service_record_id: recordId })
@@ -68,7 +69,8 @@ async function loadAiSummaryRows(recordId, knex = db) {
       .catch(() => []),
     knex('service_products')
       .where({ service_record_id: recordId })
-      .select('id', 'product_name', 'application_method', 'application_area', 'targets')
+      .select('id', 'product_name', 'application_method', 'application_area', 'targets', 'product_id', 'area_addon_key')
+      .then(lateLinesOut(knex, { id: recordId, structured_notes: structuredNotes }))
       .catch(() => []),
   ]);
   return { findings, applications };
@@ -165,7 +167,7 @@ async function buildWavesAiSummaryContext({
   preloadedRows = null,
 } = {}) {
   if (!record?.id) return undefined;
-  const { findings: rows, applications } = preloadedRows || await loadAiSummaryRows(record.id, knex);
+  const { findings: rows, applications } = preloadedRows || await loadAiSummaryRows(record.id, knex, record.structured_notes);
   // Only the rows a customer may see (finding-provenance.js): a bare title
   // can be a line of the raw technician note.
   const findings = provenFindingRows(rows, record.structured_notes);

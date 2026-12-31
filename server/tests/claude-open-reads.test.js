@@ -3,7 +3,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
-const { buildOpenReads, isPlainRead } = require('../../scripts/build-claude-open-reads');
+const { answersItself, buildOpenReads, isPlainRead } = require('../../scripts/build-claude-open-reads');
 const listed = require('../services/intelligence-bar/claude-open-reads.json');
 const catalog = require('../services/intelligence-bar/admin-read-catalog.json');
 const rules = require('../utils/admin-read-rules');
@@ -61,6 +61,66 @@ test('Margins and Price check are open; a write or another outside service would
   expect(isPlainRead(seen, '/admin/job-costs/margins/customers')).toBe(false);
   expect(isPlainRead({ ...seen, signals: ['write:insert'] }, margins)).toBe(false);
   expect(isPlainRead({ ...seen, signals: ['outside_service:stripe'] }, priceCheck)).toBe(false);
+});
+
+test('a route that only checks and passes the request on hides nothing written after it', () => {
+  const { table } = require('../../scripts/build-ib-admin-read-catalog').routeTable();
+  const first = full => table.find(route => route.full === full);
+  expect(answersItself(table.find(route => route.file.endsWith('admin-equipment-maintenance.js') && /\/mileage$/.test(route.full)))).toBe(false);
+  expect(answersItself(first('/admin/leads/sources'))).toBe(true);
+  // Its real handler sits behind a table set-up step that writes, so the screen stays shut.
+  expect(listed.some(entry => entry.endpoint === '/admin/equipment-maintenance/:id/mileage')).toBe(false);
+});
+
+test('a bid draft opens as a look-up; the file downloads its paid read makes would shut it', () => {
+  const endpoint = '/admin/bid-desk/:id/draft';
+  expect(listed.some(entry => entry.endpoint === endpoint)).toBe(true);
+  for (const signal of ['outside:fetch', 'write:update', 'outside_service:gmail']) expect(isPlainRead({ signals: [signal], unresolved: [] }, endpoint)).toBe(false);
+});
+
+describe('screens read to the end by hand (scripts/claude-read-by-hand.json)', () => {
+  const byHand = require('../../scripts/claude-read-by-hand.json');
+  const rows = Object.entries(byHand);
+
+  test('no row passes a write, an outside service or a new customer link, and each says why', () => {
+    const passed = rows.flatMap(([, { seen }]) => seen).filter(item => !item.includes('#'));
+    expect(passed.filter(item => !/^(signed_url:|write:transaction$|no_json_response$|outside_service:admin-alert-names$)/.test(item))).toEqual([]);
+    expect(rows.filter(([, { why }]) => !why)).toEqual([]);
+  });
+
+  test('anything new on such a screen shuts it, and its pass is for that screen only', () => {
+    const [endpoint, { seen }] = rows.find(([, row]) => row.seen.includes('write:transaction'));
+    const verdict = { signals: seen.filter(item => !item.includes('#')), unresolved: seen.filter(item => item.includes('#')) };
+    expect(isPlainRead(verdict, endpoint)).toBe(true);
+    expect(isPlainRead(verdict, '/admin/another-screen')).toBe(false);
+    for (const signal of ['write:insert', 'write:raw_sql', 'outside_service:twilio']) expect(isPlainRead({ ...verdict, signals: [...verdict.signals, signal] }, endpoint)).toBe(false);
+    expect(isPlainRead({ ...verdict, unresolved: [...verdict.unresolved, 'services/x.js#mystery'] }, endpoint)).toBe(false);
+  });
+});
+
+test('a raw UPDATE reads as a write and a waiting lock keeps a screen shut; a try-lock does neither', () => {
+  const { SQL_WRITE_RE, SQL_LOCK_RE } = require('../../scripts/build-ib-admin-read-catalog');
+  for (const sql of ['UPDATE newsletter_subscribers SET x = 1', 'update public.leads set a = 1']) expect(sql).toMatch(SQL_WRITE_RE);
+  expect('select pg_advisory_xact_lock(1)').toMatch(SQL_LOCK_RE);
+  expect(isPlainRead({ signals: ['write:advisory_lock'], unresolved: [] })).toBe(false);
+  for (const sql of ['SELECT pg_try_advisory_xact_lock(1)', 'select updated_at from leads', 'select last_update from leads']) {
+    expect(sql).not.toMatch(SQL_WRITE_RE);
+    expect(sql).not.toMatch(SQL_LOCK_RE);
+  }
+});
+
+test('filters a handler hands on are declared, so a chart period, a builder name or a status reaches the screen', async () => {
+  const filters = endpoint => listed.find(entry => entry.endpoint === endpoint).query;
+  const charts = listed.filter(entry => entry.endpoint.endsWith('/charts'));
+  expect(charts.length).toBeGreaterThan(5);
+  expect(charts.filter(entry => !entry.query.includes('period'))).toEqual([]);
+  expect(filters('/admin/prospects/builders/permits')).toEqual(['builder', 'kind']);
+  expect(filters('/admin/requests')).toEqual(['customerId', 'limit', 'openOnly', 'page', 'status']);
+  const payLines = require('fs').readFileSync(require.resolve('../services/payroll-pay-lines'), 'utf8').match(/const listSchema = Joi\.object\(\{([\s\S]*?)\n\}\)/)[1];
+  expect(filters('/admin/payroll/pay-lines')).toEqual([...payLines.matchAll(/^ {2}(\w+): Joi/gm)].map(match => match[1]).sort());
+  await read({ endpoint: '/admin/customers/charts', query: { period: 'last_year' } });
+  expect(String(global.fetch.mock.calls[0][0])).toContain('/admin/customers/charts?period=last_year');
+  expect(await read({ endpoint: '/admin/customers/charts', query: { perod: 'year' } })).toMatchObject({ code: 'invalid_input' });
 });
 
 test('sign-in, credential and file paths are never listed', () => {

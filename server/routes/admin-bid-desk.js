@@ -529,7 +529,7 @@ const startDraftSchema = Joi.object({ attachment_ids: Joi.array().items(Joi.stri
 const answerSchema = Joi.object({
   read_id: Joi.string().uuid().required(),
   item_id: Joi.string().max(120).required(),
-  value: Joi.string().trim().max(6000).allow('').required(),
+  value: Joi.string().trim().max(12000).allow('').required(),
 }).unknown(false);
 
 const approveSchema = Joi.object({ packet: Joi.string().hex().length(64).required() }).unknown(false);
@@ -586,7 +586,7 @@ router.patch('/:id/draft/answer', draftGate, async (req, res, next) => {
 router.get('/:id/draft/packet', draftGate, async (req, res, next) => {
   try {
     const bid = await draftBid(req.params.id);
-    const pdf = bid && await draftPacket(bid);
+    const pdf = bid && await draftPacket(bid, { prices: req.query.part === 'prices' });
     if (!pdf) return notFound(res);
     return res.set('Cache-Control', 'private, no-store').type('application/pdf').send(pdf);
   } catch (err) {

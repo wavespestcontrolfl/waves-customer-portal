@@ -3,6 +3,8 @@
 
 import { submittedAmount } from '../../lib/measure-units';
 import { GALLON_CHOICES, gallonsOf } from '../../lib/lawn-weed-gallons';
+import { eachGallon, isEnteredAmount } from '../../lib/pest-sheet-rows';
+import { gallonsRecord } from '../../lib/amount-gallons';
 import { typedPatch } from '../../lib/fast-complete-voice-plan';
 import { heldByAsks } from './FastCompleteReserviceAsks';
 import { customerHomeWriterLabel, photoCaptionsOf } from './FastCompleteReport';
@@ -72,9 +74,14 @@ export function initialReportFormFromUndo(service, defaultCustomerHome) {
 // A rate left empty on purpose and no gallons: the amount was typed, so nothing worked out for the home comes back beside it.
 const restoredTyping = (row, saved, rate) => (rate === '' && !gallonsOf(saved) ? typedPatch(row, String(saved.totalAmount ?? '')) : { amountTyped: false });
 
+// Gallons worked out from another product's amount, and a mix of its own.
+const isOwnMix = (saved) => saved.sprayEntry?.entered === 'mix';
+const restoredEntry = (entry) => (entry?.entered === 'mix' ? { ownMix: true, workedGallons: null, amountTyped: !!entry.typed?.includes('amount') }
+  : { ownMix: false, workedGallons: (entry?.typed?.length === 0 && entry.gallons) || null });
+
 function patchRestoredProductRow(row, saved, meta = null) {
-  const explicitMethod = meta ? (meta.methodInput || null) : (saved.applicationMethod || null);
-  const explicitRate = meta ? meta.rateInput : null;
+  // mixRate: the strength picked on the line, which an amount typed after it leaves with no rate box of its own.
+  const { methodInput, rateInput, mixRate = row.mixRate, typedLast } = meta || { methodInput: saved.applicationMethod };
   const gallons = gallonsOf(saved);
   const amountUnit = saved.amountUnit || row.amountUnit;
   return {
@@ -86,10 +93,13 @@ function patchRestoredProductRow(row, saved, meta = null) {
     dimension: row.dimension === 'block' && amountUnit !== 'each' ? 'weight' : row.dimension,
     sprayedGallons: gallons ?? '',
     gallonsOther: gallons != null && !GALLON_CHOICES.some(([value]) => value === gallons),
-    // With gallons, that rate is also the strength for any picked next.
-    ...(explicitRate != null ? { rateInput: String(explicitRate), ...(gallons ? { mixRate: String(explicitRate) } : {}) } : {}),
-    ...(explicitMethod ? { methodInput: explicitMethod } : {}),
-    ...restoredTyping(row, saved, explicitRate),
+    // With gallons, the rate sent is also the strength for any picked next.
+    mixRate: gallons && !isOwnMix(saved) ? rateInput ?? mixRate : mixRate,
+    ...(rateInput != null ? { rateInput: String(rateInput) } : {}),
+    ...(methodInput ? { methodInput } : {}),
+    ...restoredTyping(row, saved, rateInput),
+    ...restoredEntry(saved.sprayEntry),
+    typedLast,
   };
 }
 
@@ -118,6 +128,15 @@ export function hydrateProductRowsFromUndo(rows, draft, catalogProducts = [], bu
   return [...updated, ...extras];
 }
 
+// An amount typed, or given by a note on a pest line, comes back from Undo as a typed one: no rate box, the strength its line shows.
+const sentRateInput = (row) => row.rateInput ?? (row.ownMix || (isEnteredAmount(row) && !gallonsOf(row)) ? '' : null);
+
+// The strength for each place the note may say it was sprayed. An entered amount keeps what its line showed, even none: the tank was already mixed.
+function ratesByMethod(row, application, rowRate) {
+  const rateFor = (method) => ratePayloadOf(isEnteredAmount(row) ? application : rowRate(row, method));
+  return { spotRate: rateFor('spot_treatment'), perimeterRate: rateFor('perimeter_spray') };
+}
+
 export function oneTapVisitCompletionBody({
   form, rows, mode, lane, houseMix, perimeterFeet, trace, visitIdentity, tipsAvailable,
   customerText, traceOnReport = true, visitPhotos, timeOnSiteField,
@@ -140,7 +159,7 @@ export function oneTapVisitCompletionBody({
         ...application,
         totalAmount,
         amountUnit,
-        ...(gallonsOf(row) ? { sprayedGallons: gallonsOf(row) } : {}),
+        ...gallonsRecord(row, eachGallon(row, application.applicationMethod)),
         ...(application.applicationMethod === 'perimeter_spray' ? { areaValue: perimeterFeet, areaUnit: 'linear_ft' } : {}),
       };
     }),
@@ -159,16 +178,15 @@ export function oneTapVisitCompletionBody({
       photoCount: visitPhotos.photos.length,
       ...(captions.length ? { photoCaptions: captions } : {}),
       productMeta: active.map((row) => ({
+        ...(row.ownMix && row.typedLast && { typedLast: true }),
         productId: row.productId,
         name: row.name,
         followsVisitMethod: followsVisitMethod(row),
         catalogMethod: row.catalogMethod,
         methodInput: row.methodInput || null,
-        rateInput: row.rateInput ?? null,
-        ...(typeof rowRate === 'function' ? {
-          spotRate: ratePayloadOf(rowRate(row, 'spot_treatment')),
-          perimeterRate: ratePayloadOf(rowRate(row, 'perimeter_spray')),
-        } : {}),
+        rateInput: sentRateInput(row),
+        mixRate: row.mixRate,
+        ...(typeof rowRate === 'function' ? ratesByMethod(row, recordedApplication(row, null), rowRate) : {}),
       })),
     },
     ...(photosConfirmed ? { photoCaptionsSeen: captions } : {}),

@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionFeedback, Badge, Button } from "../ui";
 import { adminFetch } from "../../utils/admin-fetch";
-import { withPromiseEnding } from "../follow-through/usePromiseEnding";
+import { endingsFor, OwnerOnly, withPromiseEnding } from "../follow-through/usePromiseEnding";
 
 function fmtWhen(value) {
   if (!value) return null;
@@ -104,7 +104,7 @@ function OwedCommitmentsSummary({ customerId, source = "call", end }) {
           {row.human_note && <p className="mt-1 text-ink-secondary whitespace-pre-line break-words">{row.human_note}</p>}
           <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <span className="text-ink-secondary">{source === "sms" ? (row.channel === "email" ? "Email" : "SMS") : "Call"} {fmtWhen(row.sms_started_at || row.call_started_at)}</span>
-            {enabled && (
+            <OwnerOnly row={row} />{endingsFor(row, enabled).includes("fulfill") && (
               <div className="grid grid-cols-2 gap-2">
                 <Button className="w-full" variant="primary" disabled={!!busyId || loading} onClick={() => end(row, "fulfill", act)}>Done</Button>
                 <Button className="w-full" variant="ghost" disabled={!!busyId || loading} onClick={() => end(row, "dismiss", act)}>Dismiss</Button>

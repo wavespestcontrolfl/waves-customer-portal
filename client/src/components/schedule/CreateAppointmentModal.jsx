@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { BoosterMonthSwitches, CallChoice, CardChoice, CollectPrepayment, PropertySwitch, TextConfirmation } from './AppointmentChoices';
 import MoreMatches from '../admin/MoreMatches';
 import useCustomerSuggestions from '../../hooks/useCustomerSuggestions';
 import { byName } from '../../lib/by-name';
@@ -894,7 +895,7 @@ function classifyDuplicateSeriesFailure(e, {
     ? { ...dupBody, key, retryUncertain: separateProgram?.key === key }
     : null;
   const message = (ownSeriesProven && carriesAppointmentDiscount)
-    ? `${e.message} — a discount was selected for this group and the existing series' discount can't be confirmed; resolve manually before retrying`
+    ? `${e.message}. A discount was selected for this group and the existing series' discount can't be confirmed; resolve manually before retrying`
     : e.message;
   return {
     recoverable: false,
@@ -1347,8 +1348,8 @@ export function submitFailureNotice({ firstError, created, total }) {
   if (firstError.callBooking) {
     return {
       toastText: created
-        ? `${created} of ${total} appointment series saved. The phone agent already booked the rest — review it below.`
-        : 'The phone agent already booked this visit — review it below.',
+        ? `${created} of ${total} appointment series saved. The phone agent already booked the rest. Review it below.`
+        : 'The phone agent already booked this visit. Review it below.',
       alertText: null,
     };
   }
@@ -1390,7 +1391,7 @@ export function assertManualPrepayMintEligible({ fresh, manualPrepay }) {
   }
   const shown = Number(manualPrepay?.prepayTotal);
   if (Number.isFinite(shown) && Math.round(shown * 100) !== Math.round(Number(fresh.prepayTotal) * 100)) {
-    throw new Error(`the price changed while booking — you approved ${formatMoney(shown)} but the committed visit prices at ${formatMoney(fresh.prepayTotal)}, so nothing was invoiced`);
+    throw new Error(`the price changed while booking: you approved ${formatMoney(shown)} but the committed visit prices at ${formatMoney(fresh.prepayTotal)}, so nothing was invoiced`);
   }
 }
 
@@ -1410,12 +1411,12 @@ export async function mosquitoSubmitGate({ quotePending, needsRevalidation, mosq
     // cached state is cleared so the fetch effect retries.
     if (mosquitoQuote?.status === 'error') {
       return {
-        message: 'Mosquito price quote failed — retrying; submit again in a moment or enter a price',
+        message: 'Mosquito price quote failed. Retrying; submit again in a moment or enter a price',
         holdMs: 2800, clearQuote: true, refresh: false, price: null,
       };
     }
     return {
-      message: 'Fetching the lot-based mosquito price — try again in a moment or enter a price',
+      message: 'Fetching the lot-based mosquito price. Try again in a moment or enter a price',
       holdMs: 2800, clearQuote: false, refresh: false, price: null,
     };
   }
@@ -1425,7 +1426,7 @@ export async function mosquitoSubmitGate({ quotePending, needsRevalidation, mosq
     fresh = await fetchQuote(`/admin/schedule/mosquito-onetime-quote?customerId=${encodeURIComponent(customerId)}`);
   } catch {
     return {
-      message: 'Could not re-verify the mosquito price — retrying; submit again in a moment or enter a price',
+      message: 'Could not re-verify the mosquito price. Retrying; submit again in a moment or enter a price',
       holdMs: 3200, clearQuote: true, refresh: false, price: null,
     };
   }
@@ -1436,7 +1437,7 @@ export async function mosquitoSubmitGate({ quotePending, needsRevalidation, mosq
   const freshPrice = fresh?.price != null ? Number(fresh.price) : null;
   if (freshPrice === mosquitoQuote?.price) return null;
   return {
-    message: 'The lot-based mosquito price changed — totals updated, review and submit again',
+    message: 'The lot-based mosquito price changed. Totals updated, review and submit again',
     holdMs: 3200, clearQuote: false, refresh: true, price: freshPrice,
   };
 }
@@ -1494,13 +1495,13 @@ export function wdoQuoteAnswer(key, response) {
 export async function wdoSubmitGate({ needsPrice, quote, query, blankLines = 1, fetchQuote = adminFetch }) {
   if (!needsPrice) return null;
   // One price question describes one WDO line: two blank WDO lines are typed (pre-push audit P1).
-  if (blankLines > 1) return { message: 'Two WDO lines are blank — type a price on each', holdMs: 3200, retry: false, refresh: null };
+  if (blankLines > 1) return { message: 'Two WDO lines are blank. Type a price on each', holdMs: 3200, retry: false, refresh: null };
   if (!query || quote?.key !== query || quote?.status !== 'ready') {
     const failed = !!query && quote?.key === query && quote?.status === 'error';
     return {
       message: failed
-        ? 'Could not read the WDO price for this home — retrying; submit again in a moment or type a price'
-        : 'Reading the WDO price for this home — try again in a moment or type a price',
+        ? 'Could not read the WDO price for this home. Retrying; submit again in a moment or type a price'
+        : 'Reading the WDO price for this home. Try again in a moment or type a price',
       holdMs: 2800, retry: failed, refresh: null,
     };
   }
@@ -1509,7 +1510,7 @@ export async function wdoSubmitGate({ needsPrice, quote, query, blankLines = 1, 
     fresh = await fetchQuote('/admin/schedule/wdo-inspection-quote', { method: 'POST', body: wdoQuoteBody(query) });
   } catch {
     return {
-      message: 'Could not re-check the WDO price for this home — retrying; submit again in a moment or type a price',
+      message: 'Could not re-check the WDO price for this home. Retrying; submit again in a moment or type a price',
       holdMs: 3200, retry: true, refresh: null,
     };
   }
@@ -1517,11 +1518,11 @@ export async function wdoSubmitGate({ needsPrice, quote, query, blankLines = 1, 
   // No price for this home (pre-push audit P1): a blank line never books without one, even when both reads agree. An
   // entered price, $0 included (a waiver), is not blank, so it never reaches this gate.
   if (answer.price == null) {
-    return { message: 'No WDO price for this home — type a price', holdMs: 3200, retry: false, refresh: answer };
+    return { message: 'No WDO price for this home. Type a price', holdMs: 3200, retry: false, refresh: answer };
   }
   if (answer.price === quote.price) return null;
   return {
-    message: 'The WDO price for this home changed — totals updated, review and submit again',
+    message: 'The WDO price for this home changed. Totals updated, review and submit again',
     holdMs: 3200, retry: false, refresh: answer,
   };
 }
@@ -1552,7 +1553,7 @@ export function classifyManualPrepayMintOutcome({ minted, fresh }) {
     // Account credit covered it outright, so nothing was sent — saying
     // "sent" would have the office believe the customer was notified.
     return {
-      notice: `Annual prepay invoice${num} for ${formatMoney(fresh.prepayTotal)} was settled by account credit — nothing was sent to the customer.`,
+      notice: `Annual prepay invoice${num} for ${formatMoney(fresh.prepayTotal)} was settled by account credit. Nothing was sent to the customer.`,
       warnings,
       blockingAlert: null,
     };
@@ -1567,14 +1568,14 @@ export function classifyManualPrepayMintOutcome({ minted, fresh }) {
   // received an invoice neither channel ever delivered.
   if (minted?.settledByDepositCredit || minted?.delivery?.settled_zero_due) {
     return {
-      notice: `Annual prepay invoice${num} for ${formatMoney(fresh.prepayTotal)} was settled — nothing is due, so nothing was sent to the customer.`,
+      notice: `Annual prepay invoice${num} for ${formatMoney(fresh.prepayTotal)} was settled. Nothing is due, so nothing was sent to the customer.`,
       warnings,
       blockingAlert: null,
     };
   }
   if (minted?.delivery?.ok === false) {
     return {
-      notice: `Annual prepay invoice${num} created for ${formatMoney(fresh.prepayTotal)}, but sending it failed — send it from the customer's invoices.`,
+      notice: `Annual prepay invoice${num} created for ${formatMoney(fresh.prepayTotal)}, but sending it failed. Send it from the customer's invoices.`,
       warnings,
       blockingAlert: `Annual prepay invoice${num} for ${formatMoney(fresh.prepayTotal)} was created, but SENDING IT FAILED.\n\nThe customer has not received it. Send it from the customer's invoices.`,
     };
@@ -1598,8 +1599,8 @@ export function composeAppointmentSuccessToast({ resultsCount, createdCount, est
   const baseMessage = prepayNotice
     ? (apptCount === 1 ? 'Appointment created' : `${apptCount} appointment series created`)
     : (apptCount === 1
-      ? 'Appointment created — invoice will send with service report'
-      : `${apptCount} appointment series created — invoices will send with each service report`);
+      ? 'Appointment created. Invoice will send with service report'
+      : `${apptCount} appointment series created. Invoices will send with each service report`);
   return [
     estimateAccepted ? 'Estimate marked accepted.' : '',
     baseMessage,
@@ -1753,7 +1754,7 @@ export function lineIsRetiredSale(line) {
 // Whether the form changed after Save was pressed: `atClick` is the form Save posts (saveForm, as rendered at the click),
 // `latest` the same fields as rendered now. Each field is a state value, so an unchanged field keeps its identity.
 export const saveFormMoved = (latest, atClick) => Object.keys(atClick).some((field) => latest?.[field] !== atClick[field]);
-const SAVE_FORM_MOVED_TEXT = 'The booking changed while the WDO price was checked — check it, then save again';
+const SAVE_FORM_MOVED_TEXT = 'The booking changed while the WDO price was checked. Check it, then save again';
 
 function stripSwitchedCustomerLines(lines) {
   const next = lines.filter((line) => !line.sourceEstimateId && !line.sourcePropertyId);
@@ -1874,7 +1875,7 @@ function StackAppointmentDiscountButton({ isMobile, disabled, onExpand }) {
           background: 'transparent',
           border: 'none',
           color: D.muted,
-          fontSize: isMobile ? 14 : 12,
+          fontSize: 14,
           fontWeight: 500,
           cursor: disabled ? 'default' : 'pointer',
           minHeight: 44,
@@ -2819,6 +2820,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const [inPersonLive, setInPersonAvailable] = useState(false); const inPersonAvailable = bookingPayer.asks(inPersonLive); const [onsiteAutoTextsEnabled, setOnsiteAutoTextsEnabled] = useState(false);
   const [cardHere, setCardHere] = useState(false);
   const cardByText = !cardHere && (cardRequired || sendCardLink);
+  const pickCard = (value) => { setCardHere(value === 'here'); setSendCardLink(value === 'text'); };
   // The services this form books as appointments of their own (GATE_BOOK_EACH_SERVICE, GATE_FINISH_PEST_AND_TERMITE / _BAIT).
   const [ownVisits, setOwnVisits] = useState(() => ownVisitKinds());
   // Set after a "here, now" booking saves: the Booked sheet replaces the form.
@@ -2828,7 +2830,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     adminFetch(`/admin/schedule/card-request-availability?customerId=${encodeURIComponent(cardCustomerId || '')}`)
       .then(r => {
         if (cancelled) return;
-        setCardLinkAvailable(!!r?.enabled); setCardAnswer({ customerId: cardCustomerId, required: r?.cardRequired === true, payer: r?.payer });
+        setCardLinkAvailable(!!r?.enabled); setCardAnswer({ customerId: cardCustomerId, required: r?.cardRequired === true, payer: r?.payer, payerNotice: r?.payerNotice });
         setInPersonAvailable(!!r?.enabled && r?.inPerson === true); setOnsiteAutoTextsEnabled(r?.onsiteContactAutoTextsEnabled === true);
         setOwnVisits(ownVisitKinds(r));
       })
@@ -3435,7 +3437,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // comment.
     const targetGroup = resolveAppointmentDiscountGroup(appointmentSubmitGroups, discount, lineServiceKey);
     if (targetGroup && wouldExceedPreviewGroupCap({ previewGroupRequests, targetKey: groupKey(targetGroup), cap: PREVIEW_GROUP_CAP })) {
-      setToast(`This booking already has ${PREVIEW_GROUP_CAP} discounted cadence groups — the most this form supports. Remove a discount elsewhere first.`);
+      setToast(`This booking already has ${PREVIEW_GROUP_CAP} discounted cadence groups, the most this form supports. Remove a discount elsewhere first.`);
       setTimeout(() => setToast(''), 2400);
       return;
     }
@@ -3476,7 +3478,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     if (partialCommitLocked || submitLockRef.current) return;
     const targetGroup = appointmentSubmitGroups.find((g) => g.lines.includes(services[idx]));
     if (targetGroup && wouldExceedPreviewGroupCap({ previewGroupRequests, targetKey: groupKey(targetGroup), cap: PREVIEW_GROUP_CAP })) {
-      setToast(`This booking already has ${PREVIEW_GROUP_CAP} discounted cadence groups — the most this form supports. Remove a discount elsewhere first.`);
+      setToast(`This booking already has ${PREVIEW_GROUP_CAP} discounted cadence groups, the most this form supports. Remove a discount elsewhere first.`);
       setTimeout(() => setToast(''), 2400);
       return;
     }
@@ -4669,7 +4671,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       return {
         query: null,
         targetKey: null,
-        localBlock: 'can’t be sold on a booking that splits into more than one recurring series — book them separately',
+        localBlock: 'can’t be sold on a booking that splits into more than one recurring series; book them separately',
       };
     }
     // GATE_DISCOUNT_STACKING (Codex pre-push audit P1): the raw per-line net
@@ -4946,7 +4948,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       // Changed evidence must be shown once; a retry still performs a fresh check.
       if (freshAddressAsk.changed) {
         setAddressAsk(freshAddressAsk.notice);
-        setToast('Address review changed — read the latest notice, then submit again.');
+        setToast('Address review changed. Read the latest notice, then submit again.');
         setAddressAskHoldVersion((version) => version + 1);
         setTimeout(() => {
           if (modalMountedRef.current) setToast('');
@@ -5061,7 +5063,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               wdoExpectedPrice: wdoExpectedPriceFor(group.lines),
             }),
             // The office ticked "Customer asked for this time" (a set time). Absent unless true.
-            ...askedTimeCreateFields(customerAskedTime), ...bookingPayer.bodyFields,
+            ...askedTimeCreateFields(customerAskedTime), ...bookingPayer.bodyFields, ...bookingPayer.notice.ask(createdGroupKeysRef.current.size),
             // Staff-saved "Customer's words": rides only the first group whose
             // primary line is a pest/lawn re-service (the server stamps the
             // primary row and decides the source itself).
@@ -5211,7 +5213,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               setPreviewRetryNonce((n) => n + 1);
               firstError = {
                 label: groupLabel(group),
-                message: 'the discount-stacking setting changed while this was open — reconfirming the price, try again in a moment',
+                message: 'the discount-stacking setting changed while this was open; reconfirming the price, try again in a moment',
                 duplicate: false,
               };
               break;
@@ -5375,7 +5377,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             // 500 (or a lost response) can mean the customer already HAS the
             // invoice. Telling the operator to mint another would double-bill the
             // year (Codex #3161 r3 P2).
-            await notify(`Appointment booked, but the annual prepay step did not complete cleanly: ${e.message}\n\nCheck the customer's invoices BEFORE minting another — the invoice may already exist and have been sent. If none is there, mint it from Customer 360 → Annual prepay.`);
+            await notify(`Appointment booked, but the annual prepay step did not complete cleanly: ${e.message}\n\nCheck the customer's invoices BEFORE minting another. The invoice may already exist and have been sent. If none is there, mint it from Customer 360 → Annual prepay.`);
           }
         }
         assertSubmitCurrent();
@@ -5622,7 +5624,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       if (fresh.enabled === false && appointmentDiscountState && appointmentDiscountCommittedGroupKeyRef.current === null) {
         setAppointmentDiscount(null);
         setAppointmentDiscountGateSnapshot(null);
-        setToast('Discount stacking is now off — the appointment discount was removed. Add it again if stacking comes back on.');
+        setToast('Discount stacking is now off. The appointment discount was removed. Add it again if stacking comes back on.');
         setTimeout(() => setToast(''), 4000);
       } else if (appointmentDiscountCommittedGroupKeyRef.current !== null) {
         // GitHub review round 4 P1 (PR #4656, :3513): the discount's OWN
@@ -5771,21 +5773,21 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // and the risk is identical (the preview might not match what the
     // server would save right now).
     || appointmentDiscountGateDrifted
-    ? 'Could not confirm the discount-stacking status — retry before saving.'
+    ? 'Could not confirm the discount-stacking status. Retry before saving.'
     : (percentExclusionsBlockSave
-      ? 'Could not confirm which services this percentage discount excludes — retry before saving.'
+      ? 'Could not confirm which services this percentage discount excludes. Retry before saving.'
       : appointmentDiscountHasNoGroup
         ? 'This appointment discount does not match any selected service. Change or remove it before saving.'
         : (existingSelectionConflict
           ? (existingSelectionConflictInvolvesAppointment
-            ? `${existingSelectionConflict.names[0]} and ${existingSelectionConflict.names[1]} can't both apply to the same line — remove one before saving.`
-            : `${existingSelectionConflict.names[0]} and ${existingSelectionConflict.names[1]} can't both apply to the same line — remove one from its line above before saving.`)
+            ? `${existingSelectionConflict.names[0]} and ${existingSelectionConflict.names[1]} can't both apply to the same line. Remove one before saving.`
+            : `${existingSelectionConflict.names[0]} and ${existingSelectionConflict.names[1]} can't both apply to the same line. Remove one from its line above before saving.`)
           // Codex pre-push audit, round 6 P2 (:3214): the server's OWN
           // previewed stack-group verdict — authoritative over the
           // client's local existingSelectionConflict above (which can be
           // looking at stale catalog rows) — named the same way.
           : (previewGroupConflict
-            ? `${previewGroupConflict.names[0]} and ${previewGroupConflict.names[1]} can't both apply to the same line — remove one before saving.`
+            ? `${previewGroupConflict.names[0]} and ${previewGroupConflict.names[1]} can't both apply to the same line. Remove one before saving.`
             // Codex pre-push audit, round 6 P1 (:3837): a confirmed null
             // price blocks with its own named reason — no Retry helps
             // (nothing changed on the server side), the fix is to enter a
@@ -5801,14 +5803,14 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                 // changes nothing, so the server's text stands alone.
                 ? (String(serverPreview.byKey.get(previewGroupError.key)?.code || '').startsWith('MISTING_REFILL_')
                   ? serverPreview.byKey.get(previewGroupError.key).error
-                  : `Couldn't confirm today's price${serverPreview.byKey.get(previewGroupError.key)?.error ? ` (${serverPreview.byKey.get(previewGroupError.key).error})` : ''} — retry before saving.`)
+                  : `Couldn't confirm today's price${serverPreview.byKey.get(previewGroupError.key)?.error ? ` (${serverPreview.byKey.get(previewGroupError.key).error})` : ''}. Retry before saving.`)
                 // Codex P2 (round 5, blocked push 10 on PR #4656): a
                 // PERMANENT preview failure (see the fetch effect's own
                 // comment) — never silently disabled forever, surfaced with
                 // the same named-reason/Retry shape as every other blocker
                 // above.
                 : (previewFailed
-                  ? `Couldn't confirm today's price (${serverPreview.errorMessage}) — retry before saving.`
+                  ? `Couldn't confirm today's price (${serverPreview.errorMessage}). Retry before saving.`
                   : ''))))));
 
   // While the property list is loading a multi-property customer has no
@@ -5942,7 +5944,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     setQuickAddSaveNotice('');
     const totalAtSave = Math.round(displayedTotal * 100);
     const created = await submitQuickAdd();
-    if (created) setPendingQuickAddSave({ customerId: String(created.id), totalAtSave });
+    if (created) setPendingQuickAddSave({ customerId: String(created.id), totalAtSave, payerAtSave: saveForm.payer });
   };
   const handleSave = (arg) => {
     if (newCallerSubmitting) return undefined;
@@ -5979,21 +5981,17 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       // again for it, so leave the booking waiting.
       if (!latest.canSubmit) return;
       setPendingQuickAddSave(null);
-      // The price staff saw must be the price booked: a customer-based price
-      // (a lot-size mosquito quote, a tier discount) waits for a second Save.
-      if (latest.hasAutoMosquitoLine) {
-        setQuickAddSaveNotice('Customer added. Check the mosquito price for this property, then press Schedule appointment.');
-        return;
-      }
-      if (latest.hasBlankWdoLine) {
-        setQuickAddSaveNotice('Customer added. Check the WDO price for this home, then press Schedule appointment.');
-        return;
-      }
-      if (Math.round(latest.displayedTotal * 100) !== pendingQuickAddSave.totalAtSave) {
-        setQuickAddSaveNotice(`Customer added. The total for this customer is now $${latest.displayedTotal.toFixed(2)}. Check it, then press Schedule appointment.`);
-        return;
-      }
-      latest.handleSubmit();
+      // What staff saw at Save must be what is booked. A customer-based price (a lot-size mosquito quote, a tier discount), or
+      // a payer switch that was not on screen yet, waits for a second Save.
+      const [, check] = [
+        [latest.hasAutoMosquitoLine, 'Check the mosquito price for this property, then press Schedule appointment.'],
+        [latest.hasBlankWdoLine, 'Check the WDO price for this home, then press Schedule appointment.'],
+        [Math.round(latest.displayedTotal * 100) !== pendingQuickAddSave.totalAtSave,
+          `The total for this customer is now $${latest.displayedTotal.toFixed(2)}. Check it, then press Schedule appointment.`],
+        [latest.saveForm.payer !== pendingQuickAddSave.payerAtSave, 'Check who the bill goes to and who is told, then press Schedule appointment.'],
+      ].find(([changed]) => changed) || [];
+      if (check) setQuickAddSaveNotice(`Customer added. ${check}`);
+      else latest.handleSubmit();
     }, QUICK_ADD_SAVE_SETTLE_MS);
     return () => clearTimeout(timer);
   }, [pendingQuickAddSave, canSubmit, displayedTotal, hasAutoMosquitoLine, hasBlankWdoLine, services, selectedCustomer?.id]);
@@ -6262,7 +6260,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                         This phone belongs to <strong>{quickAddConflict.match?.name || 'an existing customer'}</strong>
                         {quickAddConflict.match?.address ? ` at ${quickAddConflict.match.address}` : ''}.{' '}
                         {quickAddConflict.code === 'DUPLICATE_PROFILE'
-                          ? 'They already have a profile at this address — adding again would create a duplicate.'
+                          ? 'They already have a profile at this address. Adding again would create a duplicate.'
                           : 'Attach this address to their account as an additional property, or create a separate account.'}
                       </div>
                       <button type="button" disabled={quickAddSubmitting} onClick={() => submitQuickAdd(quickAddConfirmFlags(quickAddConflict))} style={{ padding: '10px 16px', background: D.action, color: D.actionInk, border: 'none', borderRadius: 6, fontSize: 14, fontWeight: 500, cursor: 'pointer', minHeight: 44, opacity: quickAddSubmitting ? 0.6 : 1 }}>
@@ -6294,15 +6292,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                       ) : newCallerCalls.length === 0 ? (
                         <div style={{ color: D.muted }}>No live call found. The visit books without a call, and the office gets a reminder to link the customer.</div>
                       ) : (
-                        <fieldset style={{ border: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                          <legend style={{ fontSize: 14, fontWeight: 500, marginBottom: 4 }}>{newCallerCalls.length > 1 ? 'Pick the call this visit is for' : 'This call'}</legend>
-                          {newCallerCalls.map((call) => (
-                            <label key={call.id} style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 44, cursor: 'pointer' }}>
-                              <input type="radio" name="new-caller-call" value={call.id} checked={newCallerCallId === call.id} onChange={() => setNewCallerCallId(call.id)} style={{ width: 18, height: 18 }} />
-                              <span>{newCallerCallLabel(call)}</span>
-                            </label>
-                          ))}
-                        </fieldset>
+                        <CallChoice calls={newCallerCalls} labelFor={newCallerCallLabel} pickedId={newCallerCallId} onPick={setNewCallerCallId} />
                       )}
                       {newCallerBlockReason && <div role="status">{newCallerBlockReason}</div>}
                       {newCallerError && <div role="alert" style={{ color: D.red }}>{newCallerError}</div>}
@@ -6350,7 +6340,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             </div>
           )}
           {selectedCustomer && propertyPickerActive && (
-            <div role="radiogroup" aria-label="Service address" style={{ margin: '14px 0 0' }} data-testid="booking-property-picker">
+            <div role="group" aria-label="Service address" style={{ margin: '14px 0 0' }} data-testid="booking-property-picker">
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
                 <span style={{ ...labelStyle, fontSize: 14, marginBottom: 0 }}>Service address</span>
                 <span style={{ fontSize: 14, color: D.muted }}>{bookingProperties.length} saved</span>
@@ -6371,26 +6361,17 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                         opacity: bookable ? 1 : 0.6,
                       }}
                     >
-                      <input
-                        type="radio"
-                        name="booking-property"
-                        value={String(property.id)}
-                        checked={selected}
-                        disabled={!bookable || partialCommitLocked}
-                        onChange={() => chooseBookingProperty(property.id)}
-                        aria-label={`Service address ${address.street}`}
-                        style={{ width: 18, height: 18, margin: 0, accentColor: D.text, flexShrink: 0 }}
-                      />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontSize: 14, color: D.text, fontWeight: 500 }}>{address.street}</div>
                         <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>
-                          {bookable ? address.locality : 'Address incomplete — finish it on the customer profile to book here'}
+                          {bookable ? address.locality : 'Address incomplete. Finish it on the customer profile to book here'}
                         </div>
                       </div>
                       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
                         {chip && <span style={{ fontSize: 14, padding: '2px 8px', borderRadius: 6, background: 'var(--surface-hover)', color: D.muted, fontWeight: 500 }}>{chip}</span>}
                         {property.label && property.label !== 'Primary' && <span style={{ fontSize: 14, color: D.muted }}>{property.label}</span>}
                       </div>
+                      <PropertySwitch street={address.street} on={selected} disabled={!bookable || partialCommitLocked} onPick={() => chooseBookingProperty(property.id)} />
                     </label>
                   );
                 })}
@@ -6414,7 +6395,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           )}
           {selectedCustomer && bookingPropertyState === 'error' && (
             <div role="alert" style={{ fontSize: 14, color: D.muted, marginTop: 10 }}>
-              Saved addresses could not be loaded — this appointment books to the customer's primary address.
+              Saved addresses could not be loaded. This appointment books to the customer's primary address.
             </div>
           )}
           {/* Red because an unresolved address can misroute a technician. */}
@@ -6455,7 +6436,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                 <div key={series.id} style={{ padding: '10px 0', borderBottom: `1px solid ${D.border}` }}>
                   <div>{series.serviceType} · {String(series.pattern || 'Recurring').replaceAll('_', ' ')}</div>
                   <div>Next visit: {series.nextUpcomingDate || 'Not scheduled'}</div>
-                  <div>Recorded address: {series.recordedAddress || 'Not recorded — check the existing appointment'}</div>
+                  <div>Recorded address: {series.recordedAddress || 'Not recorded. Check the existing appointment'}</div>
                   <a href={`/admin/dispatch?tab=schedule&date=${encodeURIComponent(series.appointmentDate || series.nextUpcomingDate || apptDate)}&appointment=${encodeURIComponent(series.appointmentId || series.id)}`}
                     target="_blank" rel="noopener noreferrer" style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, color: D.text, textDecoration: 'underline' }}>Open existing program</a>
                 </div>
@@ -6612,7 +6593,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                           style={{
                             border: `1px solid ${D.border}`, borderRadius: 6,
                             background: 'transparent', color: D.text, cursor: 'pointer',
-                            fontSize: isMobile ? 14 : 12, fontWeight: 500, whiteSpace: 'nowrap',
+                            fontSize: 14, fontWeight: 500, whiteSpace: 'nowrap',
                             padding: isMobile ? '10px 14px' : '6px 10px',
                             minHeight: isMobile ? 40 : undefined,
                           }}
@@ -6708,7 +6689,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                           : visitsPerYearForCadence(prepayCadenceKey(submitGroup.cadence, submitGroup.intervalDays)) == null
                             ? 'isn’t available for this visit cadence (the year’s coverage schedule can’t be derived from it)'
                             : submitGroup.lines.length > 1
-                              ? 'can’t be combined with add-on service lines — book them as a separate appointment'
+                              ? 'can’t be combined with add-on service lines; book them as a separate appointment'
                               : submitGroup.lines.some((s) => Array.isArray(s.boosterMonths) && s.boosterMonths.length > 0)
                                 ? 'can’t be combined with booster months'
                                 : null;
@@ -6743,7 +6724,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                                   ...(prepayBlockReason ? { opacity: 0.5, cursor: 'not-allowed' } : {}),
                                 }}
                               >
-                                Annual prepay — invoice {formatMoney(invoiceAmount)}
+                                Annual prepay, invoice {formatMoney(invoiceAmount)}
                               </button>
                             </div>
                             {prepayBlockReason && (
@@ -6762,7 +6743,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                                   <span style={{ fontWeight: 500, color: D.text }}>{defaultVisits || '—'}</span>
                                 </div>
                                 <div style={{ fontSize: 14, color: D.muted, marginTop: 6 }}>
-                                  Creates a pending annual prepay invoice ({formatMoney(invoiceAmount)}) + renewal term anchored to this visit. The invoice is NOT auto-sent — send it from the customer&rsquo;s invoices. Until it&rsquo;s paid, visits bill per application as usual; on payment the year&rsquo;s {defaultVisits || ''} covered visit{(Number(defaultVisits) === 1) ? '' : 's'} are marked prepaid.
+                                  Creates a pending annual prepay invoice ({formatMoney(invoiceAmount)}) + renewal term anchored to this visit. The invoice is NOT auto-sent. Send it from the customer&rsquo;s invoices. Until it&rsquo;s paid, visits bill per application as usual; on payment the year&rsquo;s {defaultVisits || ''} covered visit{(Number(defaultVisits) === 1) ? '' : 's'} are marked prepaid.
                                 </div>
                               </div>
                             )}
@@ -6773,7 +6754,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                         <span style={{ minWidth: 0 }}>
                           {linkedEstimate.status === 'accepted'
                             ? `Linked to estimate #${String(linkedEstimate.id).slice(0, 8)}. Service lines and prices can still be edited before saving.`
-                            : `From estimate #${String(linkedEstimate.id).slice(0, 8)} — saving marks it accepted and links it. Prices filled from the quote; edit before saving as needed.`}
+                            : `From estimate #${String(linkedEstimate.id).slice(0, 8)}. Saving marks it accepted and links it. Prices filled from the quote; edit before saving as needed.`}
                         </span>
                         <button
                           type="button"
@@ -6783,7 +6764,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                             // 12px text button was near-untappable on iPhone).
                             border: `1px solid ${D.border}`, borderRadius: 6,
                             background: 'transparent', color: D.text, cursor: 'pointer',
-                            fontSize: isMobile ? 14 : 12, fontWeight: 500, whiteSpace: 'nowrap',
+                            fontSize: 14, fontWeight: 500, whiteSpace: 'nowrap',
                             padding: isMobile ? '10px 14px' : '6px 10px',
                             minHeight: isMobile ? 40 : undefined,
                           }}
@@ -6822,7 +6803,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                   <div style={{ minHeight: 44, display: 'flex', alignItems: 'center', color: D.text, fontSize: 16, fontWeight: 600, overflowWrap: 'anywhere' }}>{svc.name}</div>
                   {(svc.multiDay || Number(svc.duration) > 480) && (
                     <div style={{ fontSize: 14, color: 'var(--waves-tint-warn-ink)', marginTop: 4, fontWeight: 500 }}>
-                      Estimated {Math.round(((svc.estimatedOnSiteMinutes || svc.duration) / 60) * 10) / 10} hrs — consider splitting across multiple days
+                      Estimated {Math.round(((svc.estimatedOnSiteMinutes || svc.duration) / 60) * 10) / 10} hrs. Consider splitting across multiple days
                     </div>
                   )}
                   <BigJobDurationWarning
@@ -6833,7 +6814,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
 
                 <div style={{ position: 'relative' }}>
                   {isMobile && serviceFieldLabel('Rate')}
-                  <span style={{ position: 'absolute', left: 10, top: isMobile ? 43 : 22, transform: 'translateY(-50%)', color: D.muted, fontSize: isMobile ? 16 : 13 }}>$</span>
+                  <span style={{ position: 'absolute', left: 10, top: isMobile ? 43 : 22, transform: 'translateY(-50%)', color: D.muted, fontSize: isMobile ? 16 : 14 }}>$</span>
                   <input
                     type="number"
                     value={svc.price ?? ''}
@@ -6850,7 +6831,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                   {mosquitoQuotePending(svc) && (
                     <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>
                       {mosquitoQuote?.status === 'error'
-                        ? 'Auto quote failed — enter a price or resubmit to retry'
+                        ? 'Auto quote failed. Enter a price or resubmit to retry'
                         : 'Auto: fetching lot-based price…'}
                     </div>
                   )}
@@ -7000,7 +6981,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                         aria-expanded={open}
                         style={{
                           ...inputStyle,
-                          fontSize: isMobile ? 15 : 12,
+                          fontSize: isMobile ? 15 : 14,
                           minHeight: isMobile ? 42 : 36,
                           padding: isMobile ? '10px 12px' : '8px 10px',
                           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
@@ -7013,34 +6994,13 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                       </button>
                       {open && (
                         <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: D.card, border: `1px solid ${D.border}`, borderRadius: 8, zIndex: 18, maxHeight: 260, overflow: 'auto', marginTop: 4, boxShadow: '0 4px 12px rgba(0,0,0,0.08)' }}>
-                          {MONTH_CHIPS.map((m) => {
-                            const on = selected.includes(m.value);
-                            return (
-                              <button
-                                key={m.value}
-                                type="button"
-                                onClick={() => toggleBoosterMonth(idx, m.value)}
-                                aria-label={`Booster month ${m.value}`}
-                                aria-pressed={on}
-                                style={{
-                                  display: 'flex', alignItems: 'center', gap: 8, width: '100%',
-                                  padding: isMobile ? '10px 12px' : '8px 10px',
-                                  fontSize: isMobile ? 15 : 12, fontWeight: 500,
-                                  background: 'transparent', border: 'none', cursor: 'pointer',
-                                  color: on ? D.teal : D.text, textAlign: 'left',
-                                }}
-                              >
-                                <span style={{ width: 14, display: 'inline-block' }}>{on ? '✓' : ''}</span>
-                                {m.label}
-                              </button>
-                            );
-                          })}
+                          <BoosterMonthSwitches months={MONTH_CHIPS} selected={selected} disabled={partialCommitLocked} onToggle={(month) => toggleBoosterMonth(idx, month)} />
                           <button
                             type="button"
                             onClick={() => setBoosterOpenKey(null)}
                             style={{
                               width: '100%', padding: isMobile ? '10px 12px' : '8px 10px',
-                              fontSize: isMobile ? 14 : 12, fontWeight: 500, cursor: 'pointer',
+                              fontSize: 14, fontWeight: 500, cursor: 'pointer',
                               background: 'transparent', color: D.muted, border: 'none',
                               borderTop: `1px solid ${D.border}`, textAlign: 'center',
                             }}
@@ -7229,7 +7189,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             <div style={{ background: 'var(--waves-tint-alert-bg)', border: '1px solid var(--waves-tint-alert-border)', borderRadius: 8, padding: 10, marginTop: 12, fontSize: 14, color: D.red, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <span>
                 {discountCatalogStatus === 'failed'
-                  ? `Couldn't load the discount list, so the WaveGuard ${selectedCustomer?.tier} discount can't be filled in — retry before saving.`
+                  ? `Couldn't load the discount list, so the WaveGuard ${selectedCustomer?.tier} discount can't be filled in. Retry before saving.`
                   : `Loading the discount list for the WaveGuard ${selectedCustomer?.tier} discount…`}
               </span>
               {discountCatalogStatus === 'failed' && (
@@ -7348,8 +7308,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             color: active ? D.text : D.muted,
           });
           const prepayLabel = manualPrepayLoading
-            ? 'Annual prepay — pricing…'
-            : (eligible ? `Annual prepay — invoices ${formatMoney(manualPrepay.prepayTotal)}` : 'Annual prepay');
+            ? 'Annual prepay, pricing…'
+            : (eligible ? `Annual prepay, invoices ${formatMoney(manualPrepay.prepayTotal)}` : 'Annual prepay');
           return (
             <div style={sectionStyle}>
               <div style={{ fontSize: 14, color: D.muted, marginBottom: 6 }}>
@@ -7432,10 +7392,12 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           const total = perVisit * finiteCount;
           return (
             <div style={{ ...sectionStyle, background: collectPrepay ? 'var(--waves-tint-success-bg)' : undefined, border: collectPrepay ? '1px solid var(--waves-tint-success-border)' : undefined, borderRadius: 8, padding: collectPrepay ? 14 : undefined }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-                <input type="checkbox" checked={collectPrepay} disabled={[partialCommitLocked, bookingPayer.refusesPrepay].some(Boolean)} onChange={(e) => { setCollectPrepay(e.target.checked); if (e.target.checked) { setBillAsAnnualPrepay(false); setBillAsManualPrepay(false); } }} />
-                <span style={{ fontSize: 14, fontWeight: 500, color: D.text }}>Collect prepayment{billAsAnnualPrepay ? ' in person (turns off the annual-prepay invoice)' : ''}</span>
-              </label>
+              <CollectPrepayment
+                on={collectPrepay}
+                replacesAnnual={billAsAnnualPrepay}
+                disabled={[partialCommitLocked, bookingPayer.refusesPrepay].some(Boolean)}
+                onChange={(on) => { setCollectPrepay(on); if (on) { setBillAsAnnualPrepay(false); setBillAsManualPrepay(false); } }}
+              />
               {collectPrepay && (
                 <div style={{ marginTop: 10 }}>
                   <div style={{ fontSize: 14, color: D.muted, marginBottom: 8 }}>
@@ -7514,7 +7476,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                 maxLength={CUSTOMER_WORDS_MAX}
                 onChange={e => setCustomerWords(e.target.value)}
                 rows={2}
-                placeholder="Optional — what the customer said is wrong"
+                placeholder="Optional, what the customer said is wrong"
                 style={{ ...inputStyle, resize: 'vertical', minHeight: 60 }}
               />
             </div>
@@ -7525,37 +7487,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           {/* Book sends nothing to the caller: the confirmation goes out once the customer is linked. */}
           {!newCallerBookMode && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 14 }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', minHeight: 44 }}>
-              <input type="checkbox" checked={sendSms} onChange={e => setSendSms(e.target.checked)} style={{ width: 18, height: 18, accentColor: D.teal }} />
-              <span style={{ fontSize: 14, color: D.text }}>Text confirmation</span>
-            </label>
-            <BookingPayer value={bookingPayer} disabled={[saving, partialCommitLocked].some(Boolean)} /> {cardLinkAvailable && (inPersonAvailable ? (
-              <fieldset style={{ border: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-                <legend style={{ ...labelStyle, fontSize: 14, padding: 0, marginBottom: 2 }}>Card for Auto Pay</legend>
-                {[
-                  { value: 'text', label: 'Text the link' },
-                  { value: 'here', label: 'Show the code' },
-                  { value: 'none', label: "Don't ask" },
-                ].filter((option) => option.value !== 'none' || !cardRequired).map((option) => (
-                  <label key={option.value} style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', minHeight: 44 }}>
-                    <input
-                      type="radio"
-                      name="new-appt-card-choice"
-                      value={option.value}
-                      checked={(cardHere ? 'here' : (cardByText ? 'text' : 'none')) === option.value}
-                      onChange={() => { setCardHere(option.value === 'here'); setSendCardLink(option.value === 'text'); }}
-                      style={{ width: 18, height: 18, accentColor: D.teal }}
-                    />
-                    <span style={{ fontSize: 14, color: D.text }}>{option.label}</span>
-                  </label>
-                ))}
-              </fieldset>
-            ) : (
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', minHeight: 44 }}>
-                <input type="checkbox" checked={cardByText} disabled={cardRequired} onChange={e => setSendCardLink(e.target.checked)} style={{ width: 18, height: 18, accentColor: D.teal }} />
-                <span style={{ fontSize: 14, color: D.text }}>Text card link</span>
-              </label>
-            ))}
+            <TextConfirmation on={sendSms} onChange={setSendSms} />
+            <BookingPayer value={bookingPayer} disabled={[saving, partialCommitLocked].some(Boolean)} /> {cardLinkAvailable && <CardChoice value={cardHere ? 'here' : (cardByText ? 'text' : 'none')} inPerson={inPersonAvailable} required={cardRequired} onChange={pickCard} />}
           </div>
           )}
           {!isMobile && (

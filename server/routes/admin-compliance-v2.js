@@ -19,6 +19,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const { validDateOnly } = require('../utils/date-only');
 const { etDateString, etCalendarDaysUntil } = require('../utils/datetime-et');
 const training = require('../services/technician-training-dates');
+const { recordAuditEvent } = require('../services/audit-log');
 const certificates = require('../services/technician-certificates');
 const soloClearance = require('../services/technician-solo-clearance');
 const { buildIdCardApplicationPdf } = require('../services/pdf/id-card-application-pdf');
@@ -396,7 +397,36 @@ router.post('/licenses/:techId/training-days', requireAdmin, async (req, res, ne
   } catch (err) { next(err); }
 });
 
-// DELETE /api/admin/compliance-v2/licenses/:techId/training-days/:dayId — remove an entry (delete and add again to correct one)
+// PUT /api/admin/compliance-v2/licenses/:techId/training-days/:dayId — correct an entry. What it said before stays in the audit log.
+router.put('/licenses/:techId/training-days/:dayId', requireAdmin, async (req, res, next) => {
+  try {
+    const techId = techIdParam(req, res);
+    if (!techId) return;
+    const dayId = String(req.params.dayId || '');
+    if (!UUID_RE.test(dayId)) return res.status(400).json({ error: 'Invalid training day id' });
+    const parsed = parseTrainingDay(req.body, etDateString());
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const columns = [...TRAINING_DAY_COLUMNS, dateText('training_date')];
+    const row = await db.transaction(async (trx) => {
+      const before = await trx('technician_training_days').where({ id: dayId, technician_id: techId }).forUpdate().first(columns);
+      if (!before) return null;
+      const [after] = await trx('technician_training_days').where({ id: dayId }).update(parsed.row).returning(columns);
+      await recordAuditEvent({
+        trx, critical: true, actor_type: 'admin', actor_id: req.technicianId || null,
+        action: 'training_day_edited', resource_type: 'technician_training_days', resource_id: dayId,
+        metadata: { technician_id: techId, before: dayView(before), after: dayView(after) },
+      });
+      return after;
+    });
+    if (!row) return res.status(404).json({ error: 'Training day not found' });
+    res.json({ success: true, day: dayView(row) });
+  } catch (err) {
+    if (err.code === '23505') return res.status(409).json({ error: 'That technician already has a training day for this date and category' });
+    next(err);
+  }
+});
+
+// DELETE /api/admin/compliance-v2/licenses/:techId/training-days/:dayId — remove an entry
 router.delete('/licenses/:techId/training-days/:dayId', requireAdmin, async (req, res, next) => {
   try {
     const techId = techIdParam(req, res);

@@ -93,7 +93,7 @@ it("?open=tree_shrub:<id> deep-links into the tree & shrub detail sheet", async 
 it("tree & shrub detail: scores + observations, and no Get link / Send report", async () => {
   render(<PhotoAssessmentDetailSheet open type="tree_shrub" id={TS_ID} onClose={() => {}} onChanged={() => {}} />);
   expect(await screen.findByText(/No customer report for tree & shrub yet/)).toBeInTheDocument();
-  expect(screen.getByText("Tree & Shrub Assessment — Robin Lee")).toBeInTheDocument();
+  expect(screen.getByText("Tree & Shrub Assessment, Robin Lee")).toBeInTheDocument();
   // No funnel/teaser for this type: the stage reads Analyzed, not "Teaser only".
   expect(screen.getByText("Analyzed")).toBeInTheDocument();
   expect(screen.queryByText("Teaser only")).not.toBeInTheDocument();

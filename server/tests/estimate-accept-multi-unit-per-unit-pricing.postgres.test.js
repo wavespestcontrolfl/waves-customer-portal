@@ -60,6 +60,8 @@ jest.mock('../models/db', () => {
   return database;
 });
 
+// This file opens and accepts more quotes in a minute than one visitor may.
+jest.mock('express-rate-limit', () => Object.assign(() => (_req, _res, next) => next(), { ipKeyGenerator: (ip) => ip }));
 // Side-effect modules only (SMS/email/Stripe-adjacent/short-url/logger/
 // notifications) — EstimateConverter and InvoiceService run for REAL.
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -363,7 +365,7 @@ suite('multi-program no-slot accept — per-unit follow-up pricing + office aler
         .update({ estimate_data: JSON.stringify({ ...row.estimate_data, sendSnapshot: { version: 1, pricingBundle } }) });
     }
 
-    async function acceptOnline(selectedServices, pestCadence, manualDiscount = null, preferences = undefined, { choose, sent = false, ...offer } = {}) {
+    async function acceptOnline(selectedServices, pestCadence, manualDiscount = null, preferences = undefined, { choose, picks = {}, sent = false, ...offer } = {}) {
       const { estimateId, token } = await staffQuote(selectedServices, null, manualDiscount, preferences, offer);
       if (sent) await freezeSentPage(estimateId);
       const page = await (await fetch(`${baseUrl}/api/estimates/${token}/data`)).json();
@@ -372,6 +374,7 @@ suite('multi-program no-slot accept — per-unit follow-up pricing + office aler
       const serviceCadences = combo && Object.fromEntries(Object.keys(combo.selection).filter((key) => key !== 'pest_control')
         .map((key) => [key, page.pricing.services.find((section) => section.key === key).defaultFrequencyKey]));
       if (choose && serviceCadences) serviceCadences.tree_shrub = choose;
+      Object.assign(serviceCadences || {}, picks);
       const selectedFrequency = pestCadence || (serviceCadences ? undefined : choose);
       const res = await putAccept(token, { ...(selectedFrequency ? { selectedFrequency } : {}), ...(serviceCadences ? { serviceCadences } : {}) });
       const body = await res.json();
@@ -415,6 +418,41 @@ suite('multi-program no-slot accept — per-unit follow-up pricing + office aler
         expect(invoices.map((invoice) => Number(invoice.total))).toEqual([shown]);
         expect(body.invoiceAmount).toBe(shown);
       }
+    });
+
+    // Owner 2026-12-30: every visit count shows, with or without pest. What the customer picks is what is booked
+    // and billed: the page's price for each service, its visits, and the first bill.
+    test.each([
+      ['lawn 12 + shrubs 4', ['LAWN', 'TREE_SHRUB'], { lawn_care: 'premium', tree_shrub: 'four_x' }, { lawn_care_monthly: 12, tree_shrub_quarterly: 4 }, false],
+      ['lawn 12 + shrubs 6, made outside the staff tool', ['LAWN', 'TREE_SHRUB'], { lawn_care: 'premium', tree_shrub: 'standard' }, { lawn_care_monthly: 12, tree_shrub_program: 6 }, true],
+      ['lawn 12 + mosquito 9', ['LAWN', 'MOSQUITO'], { lawn_care: 'premium', mosquito: 'seasonal9' }, { lawn_care_monthly: 12, mosquito_seasonal: 9 }, false],
+      ['lawn 12 + shrubs 4, 10% off', ['LAWN', 'TREE_SHRUB'], { lawn_care: 'premium', tree_shrub: 'four_x' }, { lawn_care_monthly: 12, tree_shrub_quarterly: 4 }, false, { type: 'PERCENT', value: 10 }],
+    ])('without pest, the customer picks each service: %s', async (_name, selected, picks, booked, direct, discount = null) => {
+      const { page, body, estimateId, invoices } = await acceptOnline(selected, undefined, discount, undefined, { pick: 'standard', both: true, picks, direct });
+      const combo = page.pricing.serviceCadenceCombos.find((entry) => Object.entries(picks).every(([key, tier]) => entry.selection[key] === tier));
+      const credit = discount ? 1 - discount.value / 100 : 1;
+      const shown = Object.fromEntries(combo.perServiceTreatments.map((line) => [line.service, line.displayPrice * credit]));
+
+      const visits = await mockTransaction('scheduled_services').join('services', 'services.id', 'scheduled_services.service_id')
+        .where({ source_estimate_id: estimateId }).select('services.service_key', 'services.category', 'scheduled_services.estimated_price').orderBy('scheduled_date');
+      const count = {};
+      visits.forEach((visit) => { count[visit.service_key] = (count[visit.service_key] || 0) + 1; });
+      expect(Object.keys(count).sort()).toEqual(Object.keys(booked).sort());
+      for (const [key, sold] of Object.entries(booked)) {
+        // Mosquito keeps to its own calendar: its first year can hold one visit fewer, on a mosquito-only quote too.
+        if (key.startsWith('mosquito')) expect([sold - 1, sold]).toContain(count[key]);
+        else expect([key, count[key]]).toEqual([key, sold]);
+        const later = [...new Set(visits.filter((visit) => visit.service_key === key).slice(1).map((visit) => Number(visit.estimated_price)))];
+        expect(later).toHaveLength(1);
+        expect(Math.abs(later[0] - shown[Object.keys(shown).find((service) => key.startsWith(service.split('_')[0]))])).toBeLessThan(0.02);
+      }
+      expect(invoices).toHaveLength(1);
+      expect(Math.abs(Number(invoices[0].total) - Object.values(shown).reduce((sum, price) => sum + price, 0))).toBeLessThan(0.02);
+      expect(body.invoiceAmount).toBe(Number(invoices[0].total));
+
+      const saved = await mockTransaction('estimates').where({ id: estimateId }).first();
+      expect([Number(saved.monthly_total), Number(saved.annual_total)]).toEqual([combo.monthly, combo.annual]);
+      expect([saved.estimate_data.result.recurring.grandTotal, saved.estimate_data.result.recurring.annualAfterDiscount]).toEqual([combo.monthly, combo.annual]);
     });
 
     // Owner 2026-12-28: a staff quote offers 4 and 6 visits and the customer picks. Whichever program staff

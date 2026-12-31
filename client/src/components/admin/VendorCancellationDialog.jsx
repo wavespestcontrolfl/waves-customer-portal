@@ -3,7 +3,7 @@ import { useState } from "react";
 import {
   ActionFeedback,
   Button,
-  Checkbox,
+  SwitchRow,
   Dialog,
   DialogBody,
   DialogFooter,
@@ -82,10 +82,10 @@ export default function VendorCancellationDialog({ request, onClose, onRecorded 
             : "The request is cancelled."}{" "}
           If stock is still low, the next low-stock check raises a new request and can order again.
         </p>
-        <Checkbox
+        <SwitchRow
           label={`${vendor || "The vendor"} confirmed that ${which} is cancelled`}
           checked={confirmed}
-          onChange={(event) => setConfirmed(event.target.checked)}
+          onChange={setConfirmed}
           disabled={saving}
         />
       </DialogBody>

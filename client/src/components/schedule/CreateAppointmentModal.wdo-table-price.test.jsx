@@ -123,7 +123,7 @@ describe('wdoSubmitGate (the check at the moment of booking)', () => {
   it('two blank WDO lines hold without a read: one price question describes one line, so the office types each', async () => {
     const fetchQuote = vi.fn();
     expect(await wdoSubmitGate({ needsPrice: true, quote: shown, query: '', blankLines: 2, fetchQuote }))
-      .toMatchObject({ retry: false, refresh: null, message: 'Two WDO lines are blank — type a price on each' });
+      .toMatchObject({ retry: false, refresh: null, message: 'Two WDO lines are blank. Type a price on each' });
     expect(fetchQuote).not.toHaveBeenCalled();
     expect(wdoLineHintText({ quote: null, query: '', blankLines: 2 })).toBe('Two WDO lines on this booking: type a price on each.');
   });
@@ -131,7 +131,7 @@ describe('wdoSubmitGate (the check at the moment of booking)', () => {
   it('a home with no price holds a blank line, even when both reads agree: the line asks for a typed price', async () => {
     const noPrice = { price: null, source: 'catalog_base', basis: null, staffNote: null };
     const hold = await wdoSubmitGate({ needsPrice: true, quote: wdoQuoteAnswer(query, noPrice), query, fetchQuote: async () => noPrice });
-    expect(hold).toMatchObject({ retry: false, message: 'No WDO price for this home — type a price', refresh: { key: query, price: null } });
+    expect(hold).toMatchObject({ retry: false, message: 'No WDO price for this home. Type a price', refresh: { key: query, price: null } });
   });
 });
 

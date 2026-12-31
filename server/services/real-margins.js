@@ -19,6 +19,7 @@
 const { createHash } = require('node:crypto');
 const { addETDays, etMonthStart, etDateString } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
+const { currentServiceName, legacyCatalogName } = require('../config/service-name-aliases');
 const { whereNotInternalTestCustomer } = require('./internal-test-customers');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
 const { NON_PERFORMED_VISIT_OUTCOMES } = require('./visit-outcomes');
@@ -45,6 +46,7 @@ const SERVICES = [
   ['pest', 'Pest', /pest/i],
   ['other', 'Other', /./],
 ];
+const FREE = ['returns', 'assessments'];
 const serviceName = (key) => SERVICES.find(([own]) => own === key)?.[1] || (key === 'returns' ? 'Free return visits' : 'Free assessments');
 const NO_PRODUCTS_EXPECTED = /inspection|assessment|appointment|estimate|trap.*(check|follow[- ]?up)|additional.*trap/i;
 // In SQL: a visit closed as no treatment, or as done without a product. Its products are $0 because nothing was applied.
@@ -80,7 +82,7 @@ const ledger = (db, from, to) => finished(db).whereBetween('jc.service_date', [f
 
 const visitRows = (db, from, to) => ledger(db, from, to)
   .select('jc.id', 'jc.customer_id', 'jc.scheduled_service_id', 'jc.technician_id', 'jc.service_date', 'jc.service_type', 'jc.revenue', 'jc.labor_cost', 'jc.drive_cost',
-    'jc.products_cost', 'jc.total_cost', 'jc.products_used', 'jc.charged_on_job_minutes', 'jc.charged_drive_minutes', 'ss.followup_included', 'ss.estimated_duration_minutes', 'ss.time_on_site_adjusted_minutes', 'ss.service_time_minutes', 'ss.service_key_snapshot', 'ss.service_category_snapshot', 'jc.service_record_id', 'sr.structured_notes',
+    'jc.products_cost', 'jc.total_cost', 'jc.products_used', 'jc.charged_on_job_minutes', 'jc.charged_drive_minutes', 'ss.followup_included', 'ss.estimated_duration_minutes', 'ss.time_on_site_adjusted_minutes', 'ss.service_time_minutes', 'ss.service_key_snapshot', 'ss.service_category_snapshot', 'ss.recurring_pattern', 'jc.service_record_id', 'sr.structured_notes',
     db.raw('(COALESCE(ss.is_callback, false) OR COALESCE(sr.is_callback, false)) AS is_callback'), db.raw(`${UNTREATED} AS untreated`));
 
 /** Finished visits that are on no service here: no cost row, or one this screen cannot count. A visit closed by hand skips the step that writes it. */
@@ -194,6 +196,12 @@ function inCents(lines) {
   });
 }
 
+/** The catalog's name today for what a visit was booked as: the list was renamed during 2026, and older visits keep the old name. */
+function serviceToday({ service_type, recurring_pattern }) {
+  const short = String(currentServiceName(service_type)).replace(/ Service$/, '');
+  return legacyCatalogName(short, recurring_pattern) || `${short} Service`;
+}
+
 function priceVisit(visit, context) {
   const time = timeOf(visit, context);
   const products = toCents(visit.products_cost);
@@ -205,7 +213,7 @@ function priceVisit(visit, context) {
     day: dateOnlyString(visit.service_date),
     month: dateOnlyString(visit.service_date).slice(0, 7),
     key: serviceKeyOf(visit),
-    serviceType: visit.service_type,
+    serviceType: serviceToday(visit),
     billed: toCents(visit.revenue),
     products,
     other: toCents(visit.total_cost) - toCents(visit.labor_cost) - toCents(visit.drive_cost) - products,
@@ -372,8 +380,10 @@ async function readMargins(db, months, now) {
     return { key, name, ...figures(own, buyerRate), months: byMonth, productLines: productLines(own, catalog) };
   };
   const services = SERVICES.map(([key, name]) => rowOf(key, name)).filter((row) => row.visits || row.key !== 'other');
-  const free = ['returns', 'assessments'].map((key) => rowOf(key, serviceName(key)));
+  const free = FREE.map((key) => rowOf(key, serviceName(key)));
   const total = figures(visits, buyerRate);
+  const named = new Map();
+  for (const visit of visits.filter(({ key }) => !FREE.includes(key))) named.set(visit.serviceType, [...(named.get(visit.serviceType) || []), visit]);
   return {
     from,
     to,
@@ -381,6 +391,8 @@ async function readMargins(db, months, now) {
     plannedDriveMinutes: PLANNED_DRIVE_MINUTES,
     services,
     free,
+    // The visits of each service by its name today: one row of planned-margins.js. Free returns and looks have rows of their own.
+    byName: Object.fromEntries([...named].map(([name, own]) => [name, { ...figures(own, buyerRate), unbilled: own.filter((visit) => !(visit.billed > 0)).length }])),
     total,
     office: await officeLine(db, visits, from, buyerRate),
     leftOut: Number((await visitsLeftOut(db, from, etDateString(addETDays(now, -1))).count('* as n').first()).n), // today's costs can still come

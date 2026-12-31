@@ -55,6 +55,7 @@ const CURATED_ORDER = [
   "google_postmaster",
   "stripe",
   "plaid",
+  "mercury",
   "google_ads",
   "google_lsa",
   "meta_ads",
@@ -62,6 +63,7 @@ const CURATED_ORDER = [
   "instagram",
   "linkedin",
   "youtube",
+  "zernio",
   "anthropic",
   "openai",
   "gemini",
@@ -70,10 +72,13 @@ const CURATED_ORDER = [
   "cloudflare_workers_ai",
   "google_apis",
   "google_search_console",
+  "google_analytics",
   "dataforseo",
   "open_meteo",
   "indexnow",
   "sam_gov",
+  "apify",
+  "sticker_mule",
   "github",
   "railway",
   "aws_s3",
@@ -446,6 +451,46 @@ const HUB_META = {
     tags: ["Last run only"],
     usedBy: ["SEO"],
     syncOnly: true,
+  },
+  mercury: {
+    name: "Mercury",
+    category: "payments",
+    logo: "/integrations/mercury.png",
+    description: "Payroll bank account.",
+    tags: ["Payroll"],
+    usedBy: ["Payroll"],
+  },
+  zernio: {
+    name: "Zernio",
+    category: "social",
+    logo: "/brands/zernio.png",
+    description: "Posts to X and TikTok.",
+    tags: ["X", "TikTok"],
+    usedBy: ["Social"],
+  },
+  google_analytics: {
+    name: "Google Analytics",
+    category: "data",
+    logo: "/integrations/google-analytics.svg",
+    description: "Website visits and where they come from.",
+    tags: ["Website visits"],
+    usedBy: ["SEO", "Dashboard"],
+  },
+  apify: {
+    name: "Apify",
+    category: "data",
+    logo: "/integrations/apify.svg",
+    description: "Vendor price scan.",
+    tags: ["Vendor prices"],
+    usedBy: ["Inventory"],
+  },
+  sticker_mule: {
+    name: "Sticker Mule",
+    category: "data",
+    logo: "/brands/sticker-mule.png",
+    description: "Sticker orders.",
+    tags: ["Orders"],
+    usedBy: ["Inventory"],
   },
 };
 
@@ -1005,6 +1050,15 @@ function compareHubItems(a, b) {
   return a.name.localeCompare(b.name);
 }
 
+// These renew themselves (LinkedIn too, when it has a refresh token), so their date is nothing to act on.
+const RENEWS_ITSELF = new Set(["google_business_profile", "bouncie"]);
+function withExpiry(item, linkedinStatus) {
+  const renews = RENEWS_ITSELF.has(item.id) || (item.id === "linkedin" && linkedinStatus?.hasRefreshToken);
+  if (item.state !== "connected" || !item.expiryLabel || renews) return item;
+  const checked = item.id === "linkedin" ? "" : `${item.footerText} · `;
+  return { ...item, footerText: `${checked}Expires ${item.expiryLabel}` };
+}
+
 export function buildHubItems({
   integrations = [],
   gbpLocations = null,
@@ -1026,7 +1080,7 @@ export function buildHubItems({
   appendMissingOAuthItems(items, seen, overrides);
   appendUncoveredTokens(items, tokenList, covered);
 
-  return items.sort(compareHubItems);
+  return items.map((item) => withExpiry(item, linkedinStatus)).sort(compareHubItems);
 }
 
 function matchesSearch(item, needle) {

@@ -484,16 +484,16 @@ const GRASS_TYPE_ALIASES = {
   zoysia: ['C2', 'ZOYSIA', 'zoysia'],
   bahia: ['D', 'BAHIA', 'bahia'],
 };
-// One lawn price lane (owner 2026-11-26, "make these one type of grass"; new quotes only). A new bermuda or zoysia lawn plan reads
+// One lawn price lane (owner 2026-11-26, "make these one type of grass", bahia added 2026-12-30; new quotes only). A new bermuda, zoysia or bahia plan reads
 // the `priceTrack` rows of the market table below instead of its own, and a new one-time lawn treatment anchors on those rows for
 // every grass (ONE_TIME.lawn.newRule). The grass stays a real input everywhere else: the program and its products, the cost
-// floor, the cost-plus list, the Bermuda add-ons, the bahia review and the track a line reports. A quote saved before the rule
-// (legacyLawnOneLane stamp) reads its own grass's rows, as it was sold, so the bermuda and zoysia rows below still price those.
-// Bahia plans keep their own rows (they park for review under GATE_LAWN_V13). CODE, not a Setting: no pricing_config row reaches
+// floor, the cost-plus list, the Bermuda add-ons and the track a line reports. A quote saved before the rule
+// (legacyLawnOneLane stamp) reads its own grass's rows, as it was sold, so the other rows below still price those.
+// A new bahia plan needs no review (owner 2026-12-30). CODE, not a Setting: no pricing_config row reaches
 // it. (Not frozen: db-bridge snapshots and restores every export of this module in place.)
 const LAWN_ONE_LANE = {
   priceTrack: 'st_augustine',
-  recurringTracks: ['bermuda', 'zoysia'],
+  recurringTracks: ['bermuda', 'zoysia', 'bahia'],
 };
 
 // Bracket tables: [sqft, 6-app, 9-app, 12-app] (basic/4x column removed —

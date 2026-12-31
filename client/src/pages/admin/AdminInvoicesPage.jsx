@@ -8,7 +8,7 @@ import {
   Badge,
   Button,
   Card,
-  Checkbox,
+  SwitchRow,
   Dialog,
   DialogBody,
   DialogFooter, DialogHeader,
@@ -704,9 +704,9 @@ function discountRowScopeLabel(item, serviceLineItems, discountRowById, persiste
 // source; an ordinary row grandfathered frozen by persistedClientIds reads
 // generically; a fresh (unsaved) pick has no origin to report.
 function discountRowOriginLabel(item, persistedClientIds) {
-  if (item?.stored_discount_source === "scheduled_service") return "Frozen — from visit";
-  if (item?.stored_discount_source === "validated_checkout") return "Frozen — from checkout";
-  if (isStoredInvoiceDiscountItem(item, persistedClientIds)) return "Frozen — saved";
+  if (item?.stored_discount_source === "scheduled_service") return "Frozen: from visit";
+  if (item?.stored_discount_source === "validated_checkout") return "Frozen: from checkout";
+  if (isStoredInvoiceDiscountItem(item, persistedClientIds)) return "Frozen: saved";
   return null;
 }
 
@@ -968,7 +968,7 @@ export function sendOutcomeMessage(res) {
   // Nothing was due (a credit or prepaid coverage zeroed the balance) — the
   // invoice settled as prepaid instead of texting a $0 pay link (#4131
   // slice 4). Same no-op-success shape as covered_by_credit above.
-  if (res?.settled_zero_due) return "nothing due — invoice marked prepaid, nothing to send";
+  if (res?.settled_zero_due) return "nothing due: invoice marked prepaid, nothing to send";
   if (res?.already_delivered) return "already delivered";
   if (res?.queued_delivery) return "queued for the send window";
   // A concurrent first-delivery request already won this exact race (pre-
@@ -980,7 +980,7 @@ export function sendOutcomeMessage(res) {
   // ever due to send), never a failed send. Distinct from
   // INVOICE_VISIT_TERMINAL_UNVOIDED, which the server still reports as a
   // 409 conflict and never reaches this classifier at all.
-  if (res?.voided) return "voided instead of sent — the visit never happened, so nothing is due";
+  if (res?.voided) return "voided instead of sent: the visit never happened, so nothing is due";
   return null;
 }
 
@@ -991,7 +991,7 @@ export function sendOutcomeMessage(res) {
 // read a refusal as "fine, already queued". Exported for tests.
 export function resendConflictMessage(err) {
   if (err?.code === "queued_pay_link") {
-    return "Invoice send blocked: a text carrying this pay link is already queued for the send window — check its delivery status before resending";
+    return "Invoice send blocked: a text carrying this pay link is already queued for the send window. Check its delivery status before resending";
   }
   if (err?.code === "already_delivered") return "Invoice send blocked: this invoice was already delivered";
   if (err?.code === "delivery_in_progress") return "Invoice send blocked: a delivery is already in progress";
@@ -1006,10 +1006,10 @@ export function resendConflictMessage(err) {
 // own, so only its email was asked for. Exported for tests.
 export function invoiceCreatedSendToast(invoiceNumber, res) {
   const outcome = sendOutcomeMessage(res);
-  if (outcome) return [`Invoice created: ${invoiceNumber} — ${outcome}`, "ok"];
+  if (outcome) return [`Invoice created: ${invoiceNumber} · ${outcome}`, "ok"];
   if (!res?.sms?.ok && !res?.email?.ok) {
     return [
-      `Invoice created but not sent: ${invoiceNumber} — use Resend on the invoice`,
+      `Invoice created but not sent: ${invoiceNumber}. Use Resend on the invoice`,
       "error",
     ];
   }
@@ -1081,7 +1081,7 @@ export function invoiceCreatedSendFailedToast(
   recovery = "Use Resend on the invoice.",
 ) {
   const label = invoiceNumber ? `Invoice ${invoiceNumber}` : "Invoice";
-  return `${label} created but not ${action} — ${midSentence(err?.message || "send failed")}. ${recovery}`;
+  return `${label} created but not ${action}: ${midSentence(err?.message || "send failed")}. ${recovery}`;
 }
 export function buildInvoiceListParams({
   pageNo = 1,
@@ -1330,7 +1330,7 @@ export function selectedNoticeInvoiceId(choiceMap, noticeId) {
 export function noticeSelectionHint(hasCandidates, selected, selectedExact) {
   if (!hasCandidates) return "";
   if (!selected) return "Choose the matching customer invoice before applying.";
-  return selectedExact ? "" : "Near-amount lead — record the payment from that invoice, then ignore this notice.";
+  return selectedExact ? "" : "Near-amount lead. Record the payment from that invoice, then ignore this notice.";
 }
 // Customer-name-first confirm copy so an operator can never accidentally credit
 // an unrelated customer behind a bare invoice number. Exported for the vitest.
@@ -1384,14 +1384,14 @@ export function pruneNoticeChoices(prevChoice = {}, nextNotices = []) {
   return next;
 }
 export function noticeEmptyCandidatesText(n = {}) {
-  if (n?.live_match_truncated) return "Too many open invoices at this amount to finish live matching — check invoices before ignoring.";
+  if (n?.live_match_truncated) return "Too many open invoices at this amount to finish live matching. Check invoices before ignoring.";
   return Number(n?.stale_candidates_filtered) > 0
-    ? "Saved candidate invoices no longer qualify for Apply — check outstanding balances before ignoring."
+    ? "Saved candidate invoices no longer qualify for Apply. Check outstanding balances before ignoring."
     : "";
 }
 function noticeOpenBalanceClause(hint) {
-  if (hint.open_balance_complete !== true || hint.open_balance_cents == null) return { text: "Open balance: unavailable — check account before ignoring.", alert: true };
-  if (hint.open_balance_cents > 0) return { text: `Open balance: ${formatUsdCents(hint.open_balance_cents)} — check open invoices before ignoring.`, alert: true };
+  if (hint.open_balance_complete !== true || hint.open_balance_cents == null) return { text: "Open balance: unavailable. Check account before ignoring.", alert: true };
+  if (hint.open_balance_cents > 0) return { text: `Open balance: ${formatUsdCents(hint.open_balance_cents)}. Check open invoices before ignoring.`, alert: true };
   return { text: "Open balance: $0.00.", alert: false };
 }
 function formatRecentPaidSummary(hint) {
@@ -1406,7 +1406,7 @@ function formatRecentPaidSummary(hint) {
   return `${list.length} unlinked Zelle invoices (${total} total${nums ? `: ${nums}${list.length > 3 ? ` +${list.length - 3} more` : ""}` : ""}).`;
 }
 function formatRecentPaidDiffClause(hint) {
-  if (hint.overage_cents == null) return { text: "Paid total exceeds this transfer — review before ignoring.", alert: true };
+  if (hint.overage_cents == null) return { text: "Paid total exceeds this transfer. Review before ignoring.", alert: true };
   return hint.overage_cents === 0 ? { text: "Same amount.", alert: false } : { text: `Transfer is ${formatUsdCents(hint.overage_cents)} more.`, alert: false };
 }
 
@@ -1415,11 +1415,11 @@ export function noticeRecentPaidHint(n = {}) {
   if (!hint || typeof hint !== "object") return null;
   if (hint.ambiguous) {
     const label = hint.match_kind === "last_name" ? "matching this last name" : `named ${n.payer_name || "this payer"}`;
-    return { tone: "alert", text: `Multiple customers ${label} have recent unlinked Zelle invoices — check accounts before ignoring.` };
+    return { tone: "alert", text: `Multiple customers ${label} have recent unlinked Zelle invoices. Check accounts before ignoring.` };
   }
   const customer = hint.customer_name || "This customer";
   if (hint.multiple_parked_notices) {
-    return { tone: "alert", text: `Warning: ${hint.competing_parked_count || 2} parked Zelle transfers match ${customer} — check all of them before ignoring.` };
+    return { tone: "alert", text: `Warning: ${hint.competing_parked_count || 2} parked Zelle transfers match ${customer}. Check all of them before ignoring.` };
   }
   const paidSummary = formatRecentPaidSummary(hint);
   const balance = noticeOpenBalanceClause(hint);
@@ -1447,13 +1447,13 @@ function noticeMetaLine(n) {
   return `${noticeMemoLine(n)}${when}${noticeEmailTag(n)}`;
 }
 export function noticeApplyReceiptNote(receipt) {
-  if (receipt == null) return " — receipt unknown, check the invoice";
-  if (receipt.queued) return " — receipt on its way";
-  if (receipt.alreadySent && !receipt.mayHaveArrived) return " — receipt already sent";
+  if (receipt == null) return " · receipt unknown, check the invoice";
+  if (receipt.queued) return " · receipt on its way";
+  if (receipt.alreadySent && !receipt.mayHaveArrived) return " · receipt already sent";
   const legs = [receipt.email?.ok && "email", receipt.sms?.ok && "SMS"].filter(Boolean).join(" + ");
-  if (legs) return ` — receipt sent (${legs})`;
+  if (legs) return ` · receipt sent (${legs})`;
   const unsure = receipt.mayHaveArrived || [receipt.email, receipt.sms].some((leg) => leg?.deliveryOutcome === "uncertain");
-  return unsure ? " — receipt may have arrived already, check before you send it" : " — receipt not delivered";
+  return unsure ? " · receipt may have arrived already, check before you send it" : " · receipt not delivered";
 }
 function noticeAmount(n) {
   return n?.amount_cents == null
@@ -1979,7 +1979,7 @@ function InvoiceList({
       }
       onPromptResendHandled?.();
       showToast(
-        "Couldn't open the resend dialog — use Resend on the invoice so the customer gets the updated version",
+        "Couldn't open the resend dialog. Use Resend on the invoice so the customer gets the updated version",
         "error",
       );
     })();
@@ -2091,7 +2091,7 @@ function InvoiceList({
       showToast(
         res?.completedInsteadOfCancelled
           ? res.message ||
-              "Invoice settled while cancelling — the plan was completed, not cancelled"
+              "Invoice settled while cancelling: the plan was completed, not cancelled"
           : "Payment plan cancelled",
       );
       reload();
@@ -2648,11 +2648,11 @@ function InvoiceList({
             setCardOnFileInvoice(null);
             if (r?.covered_by_credit) {
               showToast(
-                "Account credit covered it — invoice marked prepaid, card not charged",
+                "Account credit covered it: invoice marked prepaid, card not charged",
               );
             } else if (r?.status === "processing") {
               showToast(
-                "Bank payment started — invoice will mark paid when it settles",
+                "Bank payment started. The invoice will mark paid when it settles",
               );
             } else {
               const brand = r?.brand
@@ -2691,7 +2691,7 @@ function buildInvoiceTimeline(inv) {
     events.push({
       kind: "send_review",
       at: inv.updated_at || inv.created_at,
-      label: "Send interrupted — needs review",
+      label: "Send interrupted, needs review",
       detail: inv.scheduled_send_error,
       tone: "alert",
     });
@@ -2702,7 +2702,7 @@ function buildInvoiceTimeline(inv) {
       kind: "scheduled",
       at: inv.scheduled_send_at,
       label: exhausted
-        ? "Scheduled send failed — out of retries"
+        ? "Scheduled send failed, out of retries"
         : attempts > 0
           ? `Scheduled to send (${attempts} failed attempt${attempts === 1 ? "" : "s"})`
           : "Scheduled to send",
@@ -3187,7 +3187,7 @@ function SendInvoiceModal({
           {isFirstDelivery
             ? "Send invoice"
             : isParked
-              ? "Resend invoice — delivery unverified"
+              ? "Resend invoice: delivery unverified"
               : "Resend invoice"}
         </DialogTitle>
         {actionError && <ActionFeedback error>{actionError}</ActionFeedback>}
@@ -3259,28 +3259,7 @@ function SendInvoiceModal({
               />
             </div>
 
-            <label
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 10,
-                marginTop: 18,
-                cursor: "pointer",
-              }}
-              className="ui-choice-label flex items-center gap-2 text-ui-body text-zinc-900"
-            >
-              <Checkbox
-                id={`invoice-recipient-override-${invoice.id}`}
-                name="invoice_recipient_override"
-                checked={useOverride}
-                onChange={(e) => {
-                  setUseOverride(e.target.checked);
-                  if (!e.target.checked) setSaveAsDefault(false);
-                }}
-                disabled={sending}
-              />
-              Send invoice email to someone else
-            </label>
+            <SwitchRow label="Send invoice email to someone else" checked={useOverride} disabled={sending} onChange={(on) => { setUseOverride(on); if (!on) setSaveAsDefault(false); }} />
 
             {useOverride && (
               <div
@@ -3321,31 +3300,7 @@ function SendInvoiceModal({
             )}
 
             {useOverride && (
-              <label
-                style={{
-                  display: "flex",
-                  alignItems: "flex-start",
-                  gap: 10,
-                  marginTop: 12,
-                  lineHeight: 1.45,
-                  cursor: "pointer",
-                }}
-                className="ui-choice-label flex items-center gap-2 text-ui-body text-zinc-900"
-              >
-                <Checkbox
-                  id={`invoice-recipient-save-${invoice.id}`}
-                  name="invoice_recipient_save_default"
-                  checked={saveAsDefault}
-                  onChange={(e) => setSaveAsDefault(e.target.checked)}
-                  style={{
-                    marginTop: 2,
-                  }}
-                  disabled={sending}
-                />
-                <span>
-                  Save as this customer's billing recipient for future invoices
-                </span>
-              </label>
+              <SwitchRow label="Save as this customer's billing recipient for future invoices" checked={saveAsDefault} disabled={sending} onChange={setSaveAsDefault} />
             )}
 
             {ccOffered && (
@@ -3583,7 +3538,6 @@ function SendReceiptModal({
           Invoice #{invoice.invoice_number} · {fmtMoney(invoice.total)} ·{" "}
           {invoice.first_name} {invoice.last_name}
         </div>
-        <NoteField label="Note in the email (optional)" value={memo} onChange={setMemo} max={400} rows={3} disabled={sending || !emailOn} />
         {recipientLookupError && (
           <div
             style={{
@@ -3598,72 +3552,11 @@ function SendReceiptModal({
             contact, which may not be the one shown below.
           </div>
         )}
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 10,
-            marginBottom: 8,
-          }}
-        >
-          {" "}
-          <label
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              cursor: emailReady ? "pointer" : "not-allowed",
-              opacity: emailReady ? 1 : 0.5,
-            }}
-            className="ui-choice-label flex items-center gap-2 text-ui-body text-zinc-900"
-          >
-            {" "}
-            <Checkbox
-              checked={emailOn}
-              onChange={(e) => setSendEmail(e.target.checked)}
-              disabled={sending || !emailReady}
-            />{" "}
-            <span className="text-ui-body text-zinc-900">
-              Email{" "}
-              {recipientsLoading ? (
-                <span className="text-ink-secondary">· loading recipient</span>
-              ) : receiptEmail ? (
-                <span className="text-ink-secondary">
-                  · {receiptEmail} · {contactRoleLabel(receiptEmailRole)}
-                </span>
-              ) : (
-                <span className="text-ink-secondary">· no email on file</span>
-              )}
-            </span>{" "}
-          </label>{" "}
-          <label
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              cursor:
-                hasPhone && !recipientsLoading ? "pointer" : "not-allowed",
-              opacity: hasPhone && !recipientsLoading ? 1 : 0.5,
-            }}
-            className="ui-choice-label flex items-center gap-2 text-ui-body text-zinc-900"
-          >
-            {" "}
-            <Checkbox
-              checked={sendSms && hasPhone}
-              onChange={(e) => setSendSms(e.target.checked)}
-              disabled={sending || !hasPhone || recipientsLoading}
-            />{" "}
-            <span className="text-ui-body text-zinc-900">
-              SMS{" "}
-              {recipientsLoading ? (
-                <span className="text-ink-secondary">· loading recipient</span>
-              ) : receiptPhone ? (
-                <span className="text-ink-secondary">· {formatPhone(receiptPhone)}</span>
-              ) : (
-                <span className="text-ink-secondary">· no phone on file</span>
-              )}
-            </span>{" "}
-          </label>{" "}
+        <div>
+          <SwitchRow label="Email" detail={recipientsLoading ? "Loading" : receiptEmail ? `${receiptEmail} · ${contactRoleLabel(receiptEmailRole)}` : "No email on file"} checked={emailOn} disabled={sending || !emailReady} onChange={setSendEmail}>
+            {emailOn && <NoteField label="Note in the email (optional)" value={memo} onChange={setMemo} max={400} rows={3} disabled={sending} />}
+          </SwitchRow>
+          <SwitchRow label="Text" detail={recipientsLoading ? "Loading" : receiptPhone ? formatPhone(receiptPhone) : "No phone on file"} checked={sendSms && hasPhone} disabled={sending || !hasPhone || recipientsLoading} onChange={setSendSms} />
         </div>
         {invoice.receipt_sent_at && (
           <div
@@ -3860,29 +3753,13 @@ function ApplyCreditModal({
               >
                 {balance <= 0
                   ? "This customer has no account credit. "
-                  : `Available credit (${fmtMoney(balance)}) doesn't cover the ${fmtMoney(amountDue)} due — ${fmtMoney(shortfall)} short. `}
+                  : `Available credit (${fmtMoney(balance)}) doesn't cover the ${fmtMoney(amountDue)} due, ${fmtMoney(shortfall)} short. `}
                 Credit must cover the whole invoice. Add credit on the
                 customer's profile or lower the invoice, then try again.
               </div>
             ) : (
               <>
-                <label
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 10,
-                    marginBottom: 16,
-                    cursor: "pointer",
-                  }}
-                  className="ui-choice-label flex items-center gap-2 text-ui-body text-zinc-900"
-                >
-                  <Checkbox
-                    checked={waiveSetupFee}
-                    onChange={(e) => setWaiveSetupFee(e.target.checked)}
-                    disabled={saving}
-                  />
-                  <span className="text-ui-body text-zinc-900">Record the setup fee as waived</span>
-                </label>
+                <SwitchRow label="Record the setup fee as waived" checked={waiveSetupFee} disabled={saving} onChange={setWaiveSetupFee} />
 
                 <NoteField value={note} onChange={setNote} disabled={saving} />
 
@@ -4152,57 +4029,7 @@ function RecordPaymentModal({
             contact, which may not be the one shown below.
           </div>
         )}
-        {!isPart && (
-        <label
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 10,
-            cursor:
-              hasContact && !recipientsLoading ? "pointer" : "not-allowed",
-            opacity: hasContact && !recipientsLoading ? 1 : 0.5,
-          }}
-          className="ui-choice-label flex items-center gap-2 text-ui-body text-zinc-900"
-        >
-          {" "}
-          <Checkbox
-            checked={sendReceipt && hasContact}
-            onChange={(e) => setSendReceipt(e.target.checked)}
-            disabled={saving || !hasContact || recipientsLoading}
-          />{" "}
-          <span className="text-ui-body text-zinc-900">
-            Send receipt now
-            {recipientsLoading ? (
-              <span
-                style={{
-                  marginLeft: 6,
-                }}
-                className="text-ink-secondary"
-              >
-                · loading recipients
-              </span>
-            ) : hasContact ? (
-              <span
-                style={{
-                  marginLeft: 6,
-                }}
-                className="text-ink-secondary"
-              >
-                · {receiptChannels.join(" + ")}
-              </span>
-            ) : (
-              <span
-                style={{
-                  marginLeft: 6,
-                }}
-                className="text-ink-secondary"
-              >
-                · no email or phone on file
-              </span>
-            )}
-          </span>{" "}
-        </label>
-        )}
+        {!isPart && <SwitchRow label="Send receipt now" detail={recipientsLoading ? "Loading" : hasContact ? receiptChannels.join(" + ") : "No email or phone on file"} checked={sendReceipt && hasContact} disabled={saving || !hasContact || recipientsLoading} onChange={setSendReceipt} />}
         <div
           style={{
             marginTop: 14,
@@ -5054,7 +4881,7 @@ function CreateInvoice({
     const fresh = await ensureStackingFresh();
     if (!stackingProbeMatchesPreview(fresh, stackingEnabled)) {
       showToast(
-        "Discount rules just changed — refresh this form and re-apply any discounts before saving",
+        "Discount rules just changed. Refresh this form and re-apply any discounts before saving",
         "error",
       );
       return { ok: false, expectedStacking: undefined };
@@ -6263,12 +6090,12 @@ function CreateInvoice({
             });
           } else if (disposition === "committed") {
             showToast(
-              `Invoice created: ${invoice.invoice_number} — the send went through (status: ${persisted.status}) despite a network error`,
+              `Invoice created: ${invoice.invoice_number}. The send went through (status: ${persisted.status}) despite a network error`,
             );
             onCreated();
           } else {
             showToast(
-              `Invoice created: ${invoice.invoice_number} — send state unknown (${midSentence(sendErr.message)}). Check it in the list before resending.`,
+              `Invoice created: ${invoice.invoice_number}. Send state unknown (${midSentence(sendErr.message)}). Check it in the list before resending.`,
               "error",
             );
             onCreated();
@@ -6426,7 +6253,7 @@ function CreateInvoice({
       // view opens the resend modal for it.
       showToast(
         deliveredAfterSave
-          ? `Invoice updated: ${editInvoice.invoice_number} — resend it so the customer sees the new version`
+          ? `Invoice updated: ${editInvoice.invoice_number}. Resend it so the customer sees the new version`
           : `Invoice updated: ${editInvoice.invoice_number || "draft"}`,
       );
       onCreated(
@@ -6567,19 +6394,19 @@ function CreateInvoice({
     const status = String(persisted?.status || "").toLowerCase();
     if (status === "scheduled") {
       showToast(
-        `Scheduling actually went through — ${pInv.invoice_number} will send as scheduled. Use Send (now) or Void from the list if you don't want that.`,
+        `Scheduling actually went through. ${pInv.invoice_number} will send as scheduled. Use Send (now) or Void from the list if you don't want that.`,
       );
     } else if (status && status !== "draft") {
       showToast(
-        `Invoice ${pInv.invoice_number} is ${persisted.status} — review it in the list`,
+        `Invoice ${pInv.invoice_number} is ${persisted.status}. Review it in the list`,
       );
     } else if (status === "draft") {
       showToast(
-        `Invoice created: ${pInv.invoice_number} (draft) — edit or send it from the list`,
+        `Invoice created: ${pInv.invoice_number} (draft). Edit or send it from the list`,
       );
     } else {
       showToast(
-        `Invoice created: ${pInv.invoice_number} — state could not be verified, review it in the list before sending`,
+        `Invoice created: ${pInv.invoice_number}. State could not be verified, review it in the list before sending`,
       );
     }
     onCreated();
@@ -6620,7 +6447,7 @@ function CreateInvoice({
           </ActionFeedback>
         )}
         <div className="text-18 font-medium text-zinc-900">
-          Invoice {pInv.invoice_number} created — scheduling failed
+          Invoice {pInv.invoice_number} created, scheduling failed
         </div>
         <div
           style={{
@@ -7495,28 +7322,7 @@ function CreateInvoice({
                     label: "Line items",
                   },
                 ].map(({ key, label }) => (
-                  <label
-                    key={key}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 6,
-                      cursor: "pointer",
-                    }}
-                    className="ui-choice-label flex items-center gap-2 text-ui-body text-zinc-900"
-                  >
-                    <Checkbox
-                      checked={aiSources[key]}
-                      onChange={(e) =>
-                        setAiSources((prev) => ({
-                          ...prev,
-                          [key]: e.target.checked,
-                        }))
-                      }
-                      disabled={builderBusy}
-                    />
-                    {label}
-                  </label>
+                  <SwitchRow key={key} label={label} checked={aiSources[key]} disabled={builderBusy} onChange={(on) => setAiSources((prev) => ({ ...prev, [key]: on }))} />
                 ))}
               </div>
             )}
@@ -7680,22 +7486,9 @@ function CreateInvoice({
               }}
             >
               {" "}
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  marginBottom: requestReview ? 8 : 0,
-                }}
-              >
+              <div>
                 {" "}
-                <Checkbox
-                  checked={requestReview}
-                  onChange={(e) => setRequestReview(e.target.checked)}
-                  id="review-toggle"
-                  label="Send review request"
-                  disabled={builderBusy || sendTiming === "draft"}
-                />{" "}
+                <SwitchRow label="Send review request" checked={requestReview} disabled={builderBusy || sendTiming === "draft"} onChange={setRequestReview} />{" "}
               </div>
               {requestReview && (
                 <div

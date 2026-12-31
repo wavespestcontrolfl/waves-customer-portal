@@ -20,12 +20,13 @@ const ROW = "flex items-center justify-between gap-3 border-b-hairline border-zi
 
 async function draftApi(bidId, path = "", options = {}) {
   const res = await adminFetch(`/admin/bid-desk/${bidId}/draft${path}`, options);
-  if (res.ok && path === "/packet") return res.blob();
+  if (res.ok && path.startsWith("/packet")) return res.blob();
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error || "That did not work. Try again.");
   return body;
 }
 
+const stem = (name) => name.replace(/\.[^.]+$/, "").toLowerCase();
 const fileText = (name) => name.replace(/^(Email, .*)\.txt$/, "$1");
 
 // "p. 9" is a page of the main document (the longest file); a page of any other file carries that file's name.
@@ -87,7 +88,7 @@ function AnswerField({ row, documents, onSave, onDirty }) {
     settled.current = [row.value, next];
     onSave(row.id, next);
   };
-  const props = { value, maxLength: 6000, onChange: (event) => setValue(event.target.value), onBlur: leave };
+  const props = { value, maxLength: 12000, onChange: (event) => setValue(event.target.value), onBlur: leave };
   return (
     <Field id={`bid-draft-${row.id}`} label={[row.name, pageText(row, documents)].filter(Boolean).join(" · ")} className={row.long ? "md:col-span-2" : ""}>
       {row.long ? <Textarea rows={7} {...props} /> : <Input {...props} />}
@@ -136,12 +137,12 @@ function Rules({ rows, documents }) {
 
 // The field locks and the dialog stays open while it saves, so neither a change made meanwhile nor a failed save loses the text.
 function WriteDialog({ row, busy, error, onClose, onSave, onDirty }) {
-  const [value, setValue] = useState("");
-  const typed = Boolean(value.trim());
+  const [value, setValue] = useState(row.start || "");
+  const typed = Boolean(value.trim()) && value !== row.start;
   useEffect(() => { onDirty("write", typed); return () => onDirty("write", false); }, [onDirty, typed]);
   const close = () => { if (!busy) onClose(); };
   const price = row.step === "price";
-  const ready = price ? PRICE.test(value.trim()) : typed;
+  const ready = price ? PRICE.test(value.trim()) : Boolean(value.trim());
   return (
     <Dialog open onClose={close} size="sm">
       <DialogHeader onClose={close}><DialogTitle>{row.name}</DialogTitle></DialogHeader>
@@ -149,7 +150,7 @@ function WriteDialog({ row, busy, error, onClose, onSave, onDirty }) {
         <Field id="bid-draft-write" label={price ? "Dollars" : "Answer"}>
           {price
             ? <Input inputMode="decimal" disabled={busy} value={value} onChange={(event) => setValue(event.target.value)} />
-            : <Textarea rows={5} maxLength={6000} disabled={busy} value={value} onChange={(event) => setValue(event.target.value)} />}
+            : <Textarea rows={row.start ? 12 : 5} maxLength={12000} disabled={busy} value={value} onChange={(event) => setValue(event.target.value)} />}
         </Field>
         {error && <ActionFeedback error className="mt-3">{error}</ActionFeedback>}
       </DialogBody>
@@ -159,12 +160,13 @@ function WriteDialog({ row, busy, error, onClose, onSave, onDirty }) {
 }
 
 // Preview is the real file. Approve holds only for the packet as it stands: any change brings it back. Nothing here is sent.
-function PacketBar({ draft, open, dueAt, locked, onPreview, onApprove, onSubmitted }) {
+function PacketBar({ draft, open, dueAt, locked, onPreview, onPrices, onApprove, onSubmitted }) {
   const { packet, missing } = draft;
   return (
     <>
       <div className="mb-3 flex gap-2">
         <Button disabled={locked} onClick={onPreview}>Preview</Button>
+        {packet.prices_file_name && <Button disabled={locked} onClick={onPrices}>Prices</Button>}
         {open && !packet.approved && <Button disabled={locked || missing.length > 0} onClick={onApprove}>Approve</Button>}
         {open && packet.approved && <Button disabled={locked} onClick={onSubmitted}>Submitted</Button>}
       </div>
@@ -209,7 +211,8 @@ function useFiles(draft) {
     due: !draft.missing || draft.status === "failed" || added.length > 0 || unread,
     add: (list) => setAdded((cur) => [...cur, ...list]),
     drop: (file) => setAdded((cur) => cur.filter((entry) => entry !== file)),
-    unreadable: draft.unreadable || [],
+    // It stays named until the same file is added in a kind Draft can open.
+    unreadable: (draft.unreadable || []).filter((name) => ![...(draft.documents || []), ...added].some((file) => stem(file.name) === stem(name))),
     remove: (id) => setRemoved((cur) => [...cur, id]),
     clear: () => setAdded([]),
   };
@@ -234,7 +237,7 @@ function DraftFiles({ files, reading, busy, unsaved, onDraft }) {
         </ul>
       )}
       {files.due && count > 0 && files.lost.length > 0 && <p className="mb-3 text-ui-body text-warn-fg">Add {files.lost.map((doc) => doc.name).join(", ")} again, or the new draft leaves it out.</p>}
-      {files.due && files.unreadable.length > 0 && <p className="mb-3 break-words text-ui-body text-warn-fg">Draft cannot open {files.unreadable.join(", ")}. Add {files.unreadable.length > 1 ? "them as PDFs" : "it as a PDF"}.</p>}
+      {files.unreadable.length > 0 && <p className="mb-3 break-words text-ui-body text-warn-fg">Draft cannot open {files.unreadable.join(", ")}. Add {files.unreadable.length > 1 ? "them as PDFs" : "it as a PDF"}.</p>}
     </>
   );
 }
@@ -310,7 +313,9 @@ export default function BidDraftSection({ bidId, dueAt, bidStatus, initial, onDi
     setDraft(data.draft);
     setWriting(null);
   });
-  const openPreview = () => run(async () => setPreview({ blob: await draftApi(bidId, "/packet"), filename: draft.packet.file_name }));
+  const openPreview = () => run(async () => setPreview({ title: "Packet", blob: await draftApi(bidId, "/packet"), filename: draft.packet.file_name }));
+  // An agency that wants prices apart gets them as a second file.
+  const openPrices = () => run(async () => setPreview({ title: "Prices", blob: await draftApi(bidId, "/packet?part=prices"), filename: draft.packet.prices_file_name }));
   // Refused means something behind the packet changed (the kit, a new email), so the page shows it as it is now.
   const approve = () => run(async () => {
     try {
@@ -328,11 +333,11 @@ export default function BidDraftSection({ bidId, dueAt, bidStatus, initial, onDi
       {problem && !writing && <ActionFeedback error className="mb-3">{problem}</ActionFeedback>}
       {draft.missing && (
         <div hidden={reading}>
-          <PacketBar draft={draft} open={["new", "bid"].includes(bidStatus)} dueAt={dueAt} locked={busy || unsaved} onPreview={openPreview} onApprove={approve} onSubmitted={submitted} />
+          <PacketBar draft={draft} open={["new", "bid"].includes(bidStatus)} dueAt={dueAt} locked={busy || unsaved} onPreview={openPreview} onPrices={openPrices} onApprove={approve} onSubmitted={submitted} />
           <DraftTabs draft={draft} busy={busy} onWrite={(row) => { setError(""); setWriting(row); }} onSave={save} onDirty={onDirty} />
         </div>
       )}
-      {preview && <PdfViewer title="Packet" pdf={preview} onClose={() => setPreview(null)} />}
+      {preview && <PdfViewer title={preview.title} pdf={preview} onClose={() => setPreview(null)} />}
       {writing && <WriteDialog row={writing} busy={busy} error={error} onClose={() => setWriting(null)} onSave={save} onDirty={onDirty} />}
     </section>
   );

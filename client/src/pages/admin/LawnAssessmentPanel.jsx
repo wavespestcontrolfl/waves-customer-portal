@@ -9,7 +9,6 @@ import {
   Badge,
   Button,
   Card,
-  Checkbox,
   Field,
   Input, SearchInput,
   Select,
@@ -776,7 +775,7 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
           {/* No visit today (the office's customer list): the confirm route texts
               the customer their lawn report, since no visit text will follow. */}
           {!selectedCustomer.serviceId && (
-            <div role="note" className="waves-tint-warn mb-3 rounded-[10px] border p-3 text-ui-body">
+            <div role="note" className="mb-3 text-ui-body text-alert-fg">
               No visit today: Confirm also texts the customer their lawn report.
             </div>
           )}
@@ -804,7 +803,7 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
         <div>
           {" "}
           <h2 className="mb-3 text-18 font-medium text-zinc-900">
-            {selectedCustomer.firstName} {selectedCustomer.lastName} —
+            {selectedCustomer.firstName} {selectedCustomer.lastName}:
             Assessment History
           </h2>
           {!history?.length ? (
@@ -844,7 +843,7 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
         <div className="mx-auto max-w-[520px]">
           {" "}
           <h2 className="mb-3 text-18 font-medium text-zinc-900">
-            {selectedCustomer.firstName} {selectedCustomer.lastName} — Turf
+            {selectedCustomer.firstName} {selectedCustomer.lastName}: Turf
             Profile
           </h2>
           {profileLoading ? (
@@ -949,17 +948,12 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
               ))}
               </div>
               {/* Boolean history flags */}
-              <fieldset className="mb-3 mt-2 grid gap-2 border-0 p-0">
+              <fieldset className="mb-3 mt-2 border-0 p-0">
                 <legend className="mb-1 text-ui-body font-medium text-zinc-900">
                   Known pressure history
                 </legend>
                 {PRESSURE_HISTORY.map(([key, label]) => (
-                  <Checkbox
-                    key={key}
-                    label={label}
-                    checked={!!turfProfile[key]}
-                    onChange={(e) => updateProfileField(key, e.target.checked)}
-                  />
+                  <SwitchRow key={key} label={label} checked={turfProfile[key]} onChange={(on) => updateProfileField(key, on)} />
                 ))}
               </fieldset>
               {bermudaRemovalAvailable && (bermudaRemovalEligibleGrass || turfProfile.bermuda_removal === true) && (

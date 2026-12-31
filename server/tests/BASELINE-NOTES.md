@@ -764,3 +764,13 @@ A new Trelona quote counts `ceil((perimeter + 12) / 20)` instead of `ceil(perime
 
 The two DB baselines still hold the 15 ft figures (and an older station cost). Recapture them against live prices
 after the deploy; CI never reads them.
+
+## 2026-12-30: bahia lawns on the one lawn price (owner ruling, new quotes)
+
+A new bahia plan reads the St. Augustine rows, like bermuda and zoysia since 2026-11-26. LOCAL baselines only:
+
+- `zone_d_quarterly_pest_bahia_basic`: lawn $43 → $47 a month.
+- `v1adapter_zone_d_quarterly_pest_bahia`: 9 visits $47 → $50 a month, 12 visits $62 → $66.
+
+The reported lawn cost changed in the same PR and moves no baseline: neither file holds a cost or a margin. Recapture
+the two DB baselines after the deploy; CI never reads them.

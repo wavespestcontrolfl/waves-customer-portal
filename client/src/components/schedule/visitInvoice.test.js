@@ -104,15 +104,15 @@ describe('visitInvoiceStatusNote', () => {
     expect(visitInvoiceStatusNote(attachedVisitInvoice(ACCEPT_MINTED_FIRST_VISIT)))
       .toBe('Collected when the visit is completed.');
     expect(visitInvoiceStatusNote(attachedVisitInvoice({ ...ACCEPT_MINTED_FIRST_VISIT, checkoutInvoiceStatus: 'paid' })))
-      .toBe('Paid — nothing to collect at this visit.');
+      .toBe('Paid. Nothing to collect at this visit.');
     expect(visitInvoiceStatusNote(attachedVisitInvoice({ ...ACCEPT_MINTED_FIRST_VISIT, checkoutInvoiceStatus: 'prepaid' })))
-      .toBe('Covered by account credit — nothing to collect.');
+      .toBe('Covered by account credit. Nothing to collect.');
     expect(visitInvoiceStatusNote(attachedVisitInvoice({ ...ACCEPT_MINTED_FIRST_VISIT, checkoutInvoiceStatus: 'processing' })))
-      .toBe('Payment processing — do not collect again.');
+      .toBe('Payment processing. Do not collect again.');
     expect(visitInvoiceStatusNote(attachedVisitInvoice({ ...ACCEPT_MINTED_FIRST_VISIT, checkoutInvoiceStatus: 'refunded' })))
-      .toBe('Refunded — not collectible; bill via a new invoice.');
+      .toBe('Refunded, not collectible; bill via a new invoice.');
     expect(visitInvoiceStatusNote(attachedVisitInvoice({ ...ACCEPT_MINTED_FIRST_VISIT, checkoutInvoiceStatus: 'cancelled' })))
-      .toBe('Canceled — not collectible; bill via a new invoice.');
+      .toBe('Canceled, not collectible; bill via a new invoice.');
   });
 });
 

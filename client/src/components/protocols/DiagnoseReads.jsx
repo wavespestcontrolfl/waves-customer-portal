@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useId, useState } from "react";
 import { adminFetch } from "../../lib/adminFetch";
 import { formatETDateTime } from "../../lib/timezone";
 import { PestPhotoStrip } from "../tech/PestPhotos";
-import { ActionFeedback, Card, Radio } from "../ui";
+import { ActionFeedback, Card, SwitchRow } from "../ui";
 import { InfoSheet, OpenRow, RowCard } from "./SheetRows";
 
 const PATH = "/admin/protocols/diagnose-reads";
@@ -23,12 +23,10 @@ function Read({ read: { id, by, at, photos, names, answer, right }, section, bus
       <h3 id={group} className="m-0 text-16 font-medium">What was it?</h3>
       {right !== null && <span className="font-medium" style={right ? undefined : RED}>{right ? "Right" : "Wrong"}</span>}
     </div>
-    <div role="radiogroup" aria-labelledby={group}>
+    <div data-swipe-free role="group" aria-labelledby={group}>
       {[...names, ...otherAnswers(section)].map(({ slug, name, ...row }) => (
-        <label key={slug} className="flex min-h-11 cursor-pointer items-center gap-3">
-          <Radio name={group} value={slug} checked={answer === slug} disabled={busy} onChange={() => onName(id, slug)} />
-          <span>{name}<span className="text-ink-secondary">{did(row)}</span></span>
-        </label>
+        <SwitchRow key={slug} name={`${name}${did(row) || ""}`} label={<>{name}<span className="text-ink-secondary">{did(row)}</span></>}
+          checked={answer === slug} disabled={busy} onChange={(on) => on && onName(id, slug)} />
       ))}
     </div>
   </section></Card>;

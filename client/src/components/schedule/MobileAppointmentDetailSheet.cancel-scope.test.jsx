@@ -14,8 +14,8 @@ vi.mock('./MobileCustomerDetailSheet', () => ({ default: () => null }));
 vi.mock('./RainOutSheet', () => ({ default: ({ onClose, onDone }) => (
   <div>
     Quick Move sheet
-    <button type="button" onClick={() => onDone({ movedCount: 1, failedCount: 0, notTexted: true, overlapCount: 0 })}>Move, not texted</button>
-    <button type="button" onClick={() => onDone({ movedCount: 1, failedCount: 0, notTexted: false, overlapCount: 0 })}>Move, clean</button>
+    <button type="button" onClick={() => onDone({ movedCount: 1, needsAttention: true })}>Move, not texted</button>
+    <button type="button" onClick={() => onDone({ movedCount: 1, needsAttention: false })}>Move, clean</button>
     <button type="button" onClick={onClose}>Dismiss Quick Move</button>
   </div>
 ) }));

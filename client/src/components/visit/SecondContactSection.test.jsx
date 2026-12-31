@@ -119,9 +119,9 @@ describe('an admin decides', () => {
     await click('Check and approve');
     expect(await screen.findByText('Nothing is sent now.')).toBeTruthy();
     expect(posts(request)).toEqual([]);
-    expect(screen.getByRole('checkbox').checked).toBe(false);
-    fireEvent.click(screen.getByRole('checkbox'));
-    await waitFor(() => expect(screen.getByRole('checkbox').checked).toBe(true));
+    expect(screen.getByRole('switch').getAttribute("aria-checked")).toBe(String(false));
+    fireEvent.click(screen.getByRole('switch'));
+    await waitFor(() => expect(screen.getByRole('switch').getAttribute("aria-checked")).toBe(String(true)));
     await click('Approve');
     expect(await screen.findByText('Robin Sample is now a contact.')).toBeTruthy();
     expect(posts(request)).toEqual([['/admin/contact-requests/r1/approve', { version: 'with-email', includeEmail: true }]]);

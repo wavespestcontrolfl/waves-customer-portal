@@ -26,7 +26,7 @@ import {
   cn,
   Field,
   Input, SearchInput,
-  Checkbox,
+  SwitchRow,
   UiSurface,
 } from "../../components/ui";
 import { MIN_BASE } from "../../lib/chartHeadlines";
@@ -395,15 +395,15 @@ function QuizResultsBreakdown({ data }) {
 const FEEDBACK_REACTION_LABELS = [
   {
     key: "great",
-    label: "👍 Great",
+    label: "Great",
   },
   {
     key: "okay",
-    label: "😐 Okay",
+    label: "Okay",
   },
   {
     key: "needs-work",
-    label: "👎 Needs work",
+    label: "Needs work",
   },
 ];
 const FEEDBACK_MISSING_LABELS = {
@@ -704,8 +704,8 @@ function ImportSubscribers({ target, onDone }) {
         <form onSubmit={(event) => { event.preventDefault(); confirmImport(); }}>
           <DialogBody className="space-y-3">
             <p className="text-ui-body text-ink-secondary">{plural(subscribers?.length || 0, "row")} in this file.</p>
-            <Checkbox label="They already agreed to get our emails" checked={preConsented} disabled={importing}
-              onChange={(event) => setPreConsented(event.target.checked)} />
+            <SwitchRow label="They already agreed to get our emails" checked={preConsented} disabled={importing}
+              onChange={setPreConsented} />
             <p className="text-ui-body text-zinc-900">
               {preConsented
                 ? "Each new address is subscribed right away. No confirmation email goes out."
@@ -774,6 +774,46 @@ function UnsubscribeDialog({ target, onClose, onDone }) {
     </Dialog>
   );
 }
+// The name on one subscriber. The address stays: another address needs its own yes, so it is added as a new subscriber.
+function EditSubscriberDialog({ target, onClose, onDone }) {
+  const [names, setNames] = useState({ firstName: target.first_name || "", lastName: target.last_name || "" });
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const set = (key) => (event) => setNames((current) => ({ ...current, [key]: event.target.value }));
+  const save = async (event) => {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    try {
+      await adminFetch(`/admin/newsletter/subscribers/${target.id}`, { method: "PATCH", body: JSON.stringify({ email: target.email, ...names }) });
+      onDone(`${target.email} is saved.`);
+    } catch (e) {
+      if (e.code === "SUBSCRIBER_CHANGED") onDone("This subscriber changed. Nothing was saved.", true);
+      else setError("Could not save the name. Try again.");
+      setSaving(false);
+    }
+  };
+  const close = () => { if (!saving) onClose(); };
+  return (
+    <Dialog open onClose={close} size="sm">
+      <DialogHeader onClose={close} closeDisabled={saving}>
+        <DialogTitle>Edit subscriber</DialogTitle>
+      </DialogHeader>
+      <form onSubmit={save}>
+        <DialogBody className="space-y-3">
+          <p className="text-ui-body text-ink-secondary [overflow-wrap:anywhere]">{target.email}</p>
+          <Field label="First name"><Input autoFocus maxLength={100} value={names.firstName} onChange={set("firstName")} /></Field>
+          <Field label="Last name"><Input maxLength={100} value={names.lastName} onChange={set("lastName")} /></Field>
+          {error && <ActionFeedback error>{error}</ActionFeedback>}
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button type="submit" loading={saving}>Save</Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
+  );
+}
 // The stored word for where an address came from, as staff say it.
 const SOURCE_WORDS = {
   "astro-website": "Website",
@@ -788,8 +828,9 @@ const sourceWord = (source) => SOURCE_WORDS[source] || String(source || "").repl
 
 // One subscriber: the address, a mark only for a state that needs a look, then who, from where and since when (Eastern).
 // Most active subscribers are customers, so that is not marked.
-// Nothing is cut short: a long address or name wraps, and on a phone Unsubscribe sits under the text, not beside it.
-function SubscriberRow({ subscriber: s, onUnsubscribe }) {
+// Nothing is cut short: a long address or name wraps, and on a phone the buttons sit under the text, not beside it.
+function SubscriberRow({ subscriber: s, onEdited, onUnsubscribe }) {
+  const [editing, setEditing] = useState(false);
   const name = `${s.first_name || ""} ${s.last_name || ""}`.trim();
   const joined = s.subscribed_at ? formatETDate(s.subscribed_at, { month: "short", day: "numeric", year: "numeric" }) : "";
   return (
@@ -805,7 +846,11 @@ function SubscriberRow({ subscriber: s, onUnsubscribe }) {
           {[name, sourceWord(s.source), joined].filter(Boolean).join(" · ")}
         </div>
       </div>
-      {s.status === "active" && <Button type="button" variant="ghost" className="self-end md:self-auto" onClick={onUnsubscribe}>Unsubscribe</Button>}
+      <div className="flex gap-2 self-end md:self-auto">
+        <Button type="button" variant="ghost" onClick={() => setEditing(true)}>Edit</Button>
+        {s.status === "active" && <Button type="button" variant="ghost" onClick={onUnsubscribe}>Unsubscribe</Button>}
+      </div>
+      {editing && <EditSubscriberDialog target={s} onClose={() => setEditing(false)} onDone={(message, error) => { setEditing(false); onEdited(message, error); }} />}
     </li>
   );
 }
@@ -969,7 +1014,7 @@ export function SubscribersView({ mobileActionTarget }) {
           // Rows of the last list stay while the next one is read; a slow read dims them.
           <ul aria-busy={loading} className={cn("m-0 list-none p-0 transition-opacity", loading && "opacity-50 delay-300")}>
             {subs.map((s) => (
-              <SubscriberRow key={s.id} subscriber={s}
+              <SubscriberRow key={s.id} subscriber={s} onEdited={acted}
                 onUnsubscribe={(event) => {
                   event.currentTarget.focus({ preventScroll: true });
                   setUnsubscribeTarget({ id: s.id, email: s.email });

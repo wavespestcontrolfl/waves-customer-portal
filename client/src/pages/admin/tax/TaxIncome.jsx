@@ -114,7 +114,7 @@ function VehicleMethod({ vehicle, onSaved }) {
     setError("");
     try {
       const yes = await ask(
-        `Record your intended vehicle deduction method as "${label}"? This P&L always reports ACTUAL vehicle costs — the setting doesn't change the totals; if you choose standard mileage it just discloses the mileage figure to apply manually with your CPA (line 9 allows one method, not both).`,
+        `Record your intended vehicle deduction method as "${label}"? This P&L always reports ACTUAL vehicle costs. The setting doesn't change the totals; if you choose standard mileage it just discloses the mileage figure to apply manually with your CPA (line 9 allows one method, not both).`,
         { confirmLabel: "Save method" },
       );
       if (yes) {

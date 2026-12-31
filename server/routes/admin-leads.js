@@ -1312,9 +1312,7 @@ router.put('/:id', async (req, res, next) => {
     if (!existingLead) return res.status(404).json({ error: 'Lead not found' });
 
     const updates = {};
-    for (const key of allowed) {
-      if (req.body[key] !== undefined) updates[key] = req.body[key];
-    }
+    for (const key of allowed) if (req.body[key] !== undefined) updates[key] = req.body[key];
     if (updates.status !== undefined && !LEAD_STATUS_SET.has(updates.status)) {
       return res.status(400).json({ error: 'Invalid lead status' });
     }
@@ -1399,8 +1397,7 @@ router.put('/:id', async (req, res, next) => {
       }
       Object.assign(updates, { updated_at: new Date() }, staffHeardAboutUpdate(req.body, current));
       const statusChanged = updates.status && updates.status !== current.status;
-      // Match booking/conversion semantics: first win owns the timestamp.
-      // Reopening and retrying a manual win never re-dates earned revenue.
+      // As in booking/conversion, the first win owns the timestamp: reopening and retrying a manual win never re-dates earned revenue.
       if (updates.status === 'won') {
         updates.converted_at = current.converted_at || new Date();
         updates.is_qualified = true;
@@ -1423,6 +1420,7 @@ router.put('/:id', async (req, res, next) => {
 
     // Existing best-effort funnel settlement runs after the atomic lead/history write.
     if (updates.status && updates.status !== previousStatus) {
+      void require('../services/ai-incidents/people-corrections').recordRepeatedLead({ lead: responseLead, by: req.technicianId });
       if (updates.status === 'won') await leadAttribution.settleWonFunnelRow(req.params.id, responseLead.customer_id || null);
       else await bridgeLeadFunnelStage(req.params.id, updates.status);
     }

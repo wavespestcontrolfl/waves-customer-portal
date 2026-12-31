@@ -258,4 +258,15 @@ async function purgeExpiredTasks() {
       SELECT 1 FROM ib_pending_actions card WHERE card.task_id = ib_tasks.id AND card.status = 'pending'))`).del();
 }
 
-module.exports = { continuationError, REQUEST_KEY_RE, begin, checkpoint, claimResume, get, list, requestStartedAt, snapshot, requestHash, withoutImages, purgeExpiredTasks, hasLegacySearchAndThinking, stripLegacySearchBlocks, legacySearchReferencedNames };
+/** An answer that ran without a task, kept so that its actor can open it later with its cards (a technician's spoken command,
+ * services/glasses-commands.js). It is finished: nothing of it can be continued. */
+async function keep({ actorId, sessionId, requestKey, request, response }) {
+  const { task, created, error } = await begin({ actorId, sessionId, requestKey, request });
+  if (error || !created) return null;
+  await checkpoint(task.id, actorId, { runnerToken: task.runner_token, state: 'responded', response: { ...response, pendingActions: [] } });
+  const cards = (response.pendingActions || []).map(({ id }) => id);
+  if (cards.length) await db('ib_pending_actions').where({ requested_by: String(actorId) }).whereIn('id', cards).whereNull('task_id').update({ task_id: task.id });
+  return task.id;
+}
+
+module.exports = { continuationError, keep, REQUEST_KEY_RE, begin, checkpoint, claimResume, get, list, requestStartedAt, snapshot, requestHash, withoutImages, purgeExpiredTasks, hasLegacySearchAndThinking, stripLegacySearchBlocks, legacySearchReferencedNames };

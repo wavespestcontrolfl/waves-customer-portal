@@ -60,7 +60,7 @@ describe('RainOutSheet: stops a rest-of-route move would land outside the shift'
     await open();
     expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
     restOfRoute();
-    expect(screen.getByText("⚠️ With the rest of the route, 2 stops land outside the technician's shift hours (first: 5:00 PM-6:00 PM). Shift hours alone do not block this move.")).toBeInTheDocument();
+    expect(screen.getByText("With the rest of the route, 2 stops land outside the technician's shift hours (first: 5:00 PM-6:00 PM). Shift hours alone do not block this move.")).toBeInTheDocument();
     // The office's move is allowed.
     expect(screen.getByRole('button', { name: /^Move/ })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Only this stop' }));
@@ -73,7 +73,7 @@ describe('RainOutSheet: stops a rest-of-route move would land outside the shift'
     await open();
     restOfRoute();
     expect(screen.getByText(/Moving here double-books this time\./)).toBeInTheDocument();
-    expect(screen.getByText("⚠️ With the rest of the route, 1 stop lands outside the technician's shift hours (5:00 PM-6:00 PM). Shift hours alone do not block this move.")).toBeInTheDocument();
+    expect(screen.getByText("With the rest of the route, 1 stop lands outside the technician's shift hours (5:00 PM-6:00 PM). Shift hours alone do not block this move.")).toBeInTheDocument();
     expect(screen.queryByText(/still allowed/)).not.toBeInTheDocument();
   });
 
@@ -88,7 +88,7 @@ describe('RainOutSheet: stops a rest-of-route move would land outside the shift'
     liveAnswer = { ok: true, conflicts: [], routeConflicts: [], routeShiftConflicts: [later] };
     await open();
     restOfRoute();
-    expect(await screen.findByText("⚠️ With the rest of the route, 1 stop lands outside the technician's shift hours (8:00 PM-9:00 PM). Shift hours alone do not block this move.")).toBeInTheDocument();
+    expect(await screen.findByText("With the rest of the route, 1 stop lands outside the technician's shift hours (8:00 PM-9:00 PM). Shift hours alone do not block this move.")).toBeInTheDocument();
     expect(liveChecks().length).toBeGreaterThan(0);
   });
 
@@ -118,7 +118,7 @@ describe('RainOutSheet: stops a rest-of-route move would land outside the shift'
 // The tapped stop's own picked hour (shiftWarning on an option and on the live target check).
 describe('RainOutSheet: the shift line for the picked hour', () => {
   const LINE = "Synthetic Tech's shift is 8:00 AM to 1:00 PM. This visit is outside those hours.";
-  const SHOWN = `⚠️ ${LINE} Shift hours alone do not block this move.`;
+  const SHOWN = `${LINE} Shift hours alone do not block this move.`;
 
   it('shows the option\'s line for this stop only, with no rest-of-route line', async () => {
     todayRow.shiftWarning = LINE;

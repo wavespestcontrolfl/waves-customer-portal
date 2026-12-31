@@ -9,7 +9,8 @@ import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Field } from "../ui/Field";
 import { Badge } from "../ui/Badge";
-import { Checkbox } from "../ui/Checkbox";
+import { SwitchRow } from "../ui/FormParts";
+import { Switch } from "../ui/Switch";
 import { ActionFeedback } from "../ui/ActionFeedback";
 
 const SUGGESTED_TRADES = [
@@ -47,9 +48,10 @@ function PartnerRow({ row, busyId, onToggleActive, onToggleNotify, onRemove }) {
         )}
       </div>
       <div className="u-mobile-slider flex flex-wrap items-center gap-1.5 shrink-0">
-        <Button aria-pressed={row.notifySmsEnabled} disabled={busy} onClick={() => onToggleNotify(row)}>
-          {row.notifySmsEnabled ? "Heads-up: On" : "Heads-up: Off"}
-        </Button>
+        <label className="mr-auto flex min-h-11 shrink-0 cursor-pointer items-center gap-2 pr-2 sm:mr-0 text-ui-body text-zinc-900">
+          <span>Heads-up</span>
+          <Switch aria-label={`Heads-up for ${row.businessName}`} checked={Boolean(row.notifySmsEnabled)} disabled={busy} onChange={() => onToggleNotify(row)} />
+        </label>
         <Button disabled={busy} onClick={() => onToggleActive(row)}>
           {row.active ? "Pause" : "Resume"}
         </Button>
@@ -81,10 +83,7 @@ function PartnerAddForm({ form, setField, onToggleNotify, saving, onSubmit }) {
         <Field label="Service area (optional)"><Input value={form.serviceArea} onChange={setField("serviceArea")} /></Field>
         <Field label="Internal notes (optional)"><Input value={form.notes} onChange={setField("notes")} /></Field>
       </div>
-      <label className="flex min-h-11 cursor-pointer items-center gap-3 text-ui-body text-ink-primary">
-        <Checkbox checked={form.notifySmsEnabled} onChange={onToggleNotify} />
-        <span>Partner agreed to receive referral heads-up texts (zero customer details)</span>
-      </label>
+      <SwitchRow label="Partner agreed to receive referral heads-up texts (zero customer details)" checked={form.notifySmsEnabled} onChange={onToggleNotify} />
       <Button type="submit" loading={saving} className="sm:justify-self-start">Add referral partner</Button>
     </form>
   );
@@ -167,7 +166,7 @@ export default function ReferralPartnersCard({ partners = [], partnerNotifySmsEn
         <PartnerList partners={partners} busyId={busyId} onPatch={handlePatch} onRemove={handleRemove} />
         <PartnerAddForm
           form={form} setField={setField} saving={saving} onSubmit={handleAdd}
-          onToggleNotify={(e) => setForm((f) => ({ ...f, notifySmsEnabled: e.target.checked }))}
+          onToggleNotify={(notifySmsEnabled) => setForm((f) => ({ ...f, notifySmsEnabled }))}
         />
       </CardBody>
     </Card>

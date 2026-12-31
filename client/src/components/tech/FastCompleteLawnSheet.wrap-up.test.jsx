@@ -267,7 +267,7 @@ describe('while the review send time is being re-checked', () => {
     const onClose = vi.fn();
     const onViewDetails = vi.fn();
     const request = await startHeldComplete({ onClose, onViewDetails });
-    expect(screen.getByRole('checkbox', { name: 'Send review request' }).matches(':disabled')).toBe(true);
+    expect(screen.getByRole('switch', { name: 'Send review request' }).matches(':disabled')).toBe(true);
     expect(screen.getByRole('button', { name: 'Details' }).disabled).toBe(true);
     expect(completeButton().disabled).toBe(true);
     const before = previewReads();

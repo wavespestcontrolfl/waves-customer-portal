@@ -128,8 +128,8 @@ async function columns(page, report, label, optional, selector) {
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: `${label} columns`, exact: true });
   await dialog.waitFor();
-  assert.equal(await dialog.getByRole("checkbox").first().isDisabled(), true, "Identity cannot be hidden");
-  await dialog.getByRole("checkbox", { name: optional, exact: true }).uncheck();
+  assert.equal(await dialog.getByRole("switch").first().isDisabled(), true, "Identity cannot be hidden");
+  await dialog.getByRole("switch", { name: optional, exact: true }).uncheck();
   await screenshot(page, report, `${label.toLowerCase().replaceAll(" ", "-")}-columns`);
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
@@ -279,7 +279,7 @@ async function exerciseSavedViews(page, context, server, report, kind) {
   await pager.getByText(`Page 1 of ${spec.total}`, { exact: true }).waitFor();
   await toolbar.getByRole("button", { name: "Columns", exact: true }).click();
   const columnDialog = page.getByRole("dialog", { name: `${spec.label} columns`, exact: true });
-  await columnDialog.getByRole("checkbox", { name: spec.optional, exact: true }).uncheck();
+  await columnDialog.getByRole("switch", { name: spec.optional, exact: true }).uncheck();
   await page.keyboard.press("Escape");
   await columnDialog.waitFor({ state: "hidden" });
   await pager.getByRole("button", { name: "Next page", exact: true }).click();

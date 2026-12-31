@@ -1379,7 +1379,8 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
             orderBy: jest.fn(() => q),
             limit: jest.fn(() => q),
             modify: jest.fn((fn) => { fn(q); return q; }),
-            first: jest.fn(async () => null), // source_call_log_id lookup returns null
+            // The source_call_log_id lookup finds nothing; the read of the booked visit itself finds it, still ahead.
+            first: jest.fn(async () => (q.where.mock.calls[0]?.[0]?.id === 'visit-exact' ? { id: 'visit-exact', customer_id: 'cust-1', status: 'scheduled', scheduled_date: '2026-12-04' } : null)),
             select: jest.fn(async () => (qIdx === 1 ? noteCandidates : [])),
           };
           return q;
@@ -1387,6 +1388,7 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
         const empty = {
           where: jest.fn(() => empty),
           whereIn: jest.fn(() => empty),
+          whereNotIn: jest.fn(() => empty),
           whereRaw: jest.fn(() => empty),
           orderBy: jest.fn(() => empty),
           first: jest.fn(async () => null),
@@ -1405,13 +1407,18 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
       { id: 'visit-exact', created_at: bookedAt, scheduled_date: '2026-12-04', status: 'scheduled', internal_notes: 'Booked from a phone call. Call ID: call-1.', notes: null },
     ]);
     const proof = await resolveFulfillment(conn, { kind: 'schedule_visit', party: 'waves', due_at: futureFloor, due_type: 'floor' }, call);
+    // Direct proof of the booking; the promise waits for the visit (promise-visit-done.js).
     expect(proof).toEqual({
       kind: 'appointment_booked',
       record_type: 'scheduled_service',
       record_id: 'visit-exact',
       matched_at: bookedAt,
-      strength: 'direct',
+      strength: 'association',
+      booked_strength: 'direct',
       basis: 'visit_booked_from_this_call',
+      hint_only: true,
+      awaiting_visit: true,
+      visit_due_at: '2026-12-05T04:59:00.000Z',
     });
     expect(whereRawCalls.some((c) => c.sql.includes("ESCAPE '\\'"))).toBe(true);
 

@@ -11,7 +11,7 @@ const FIELDS = [
   { key: "propertyType", label: "Property type" },
 ];
 
-const VERIFICATION_LABELS = { saving: "Saving…", saved: "Verification saved", error: "Save failed — retry" };
+const VERIFICATION_LABELS = { saving: "Saving…", saved: "Verification saved", error: "Save failed. Retry" };
 
 // How far a suite's size can be trusted, by where it came from. Only a
 // measurement reads as settled; every other source is a size to confirm.
@@ -63,9 +63,9 @@ function PropertyMeasurement({ field, profile, form, addressIssue, verification 
   const platMedianRaw = field.key === "squareFootage" && !value && !saved && !addressIssue
     ? subdivisionMedianPrefillSqFt(profile) : null;
   // The home's own building permit is a stronger estimate than the plat
-  // median and wins when both are present. Same guards: only while the
-  // record is empty, and never for an unconfirmed address.
-  const permitPlan = field.key === "squareFootage" && !value && !saved && !addressIssue
+  // median and wins when both are present. It shows while the record is empty
+  // or when it replaced a web size, and never for an unconfirmed address.
+  const permitPlan = field.key === "squareFootage" && !saved && !addressIssue
     ? permitPlanPrefillSqFt(profile) : null;
   const platMedian = permitPlan ? null : platMedianRaw;
   // The story count came off the permit (the record had none).
@@ -122,11 +122,11 @@ function permitPlanSourceLine(facts, conditionedSqFt) {
   return `${facts?.sourceLabel || "Manatee building permit"}: ${conditionedSqFt.toLocaleString("en-US")} sq ft conditioned`
     + `${underRoof > 0 ? `, ${underRoof.toLocaleString("en-US")} under roof` : ""}`
     + `${stories > 0 ? `, ${stories.toLocaleString("en-US")} stories` : ""}`
-    + " — not on the county roll yet; confirm with the customer";
+    + ", not on the county roll yet; confirm with the customer";
 }
 
 function permitStoriesSourceLine(facts) {
-  return `${facts?.sourceLabel || "Manatee building permit"} — confirm with the customer`;
+  return `${facts?.sourceLabel || "Manatee building permit"}, confirm with the customer`;
 }
 
 const ADDRESS_STATUS_LABELS = {
@@ -218,7 +218,7 @@ function platMedianSourceLine(median) {
   const max = Number(median?.maxSqft) || 0;
   const range = min > 0 && max > 0 ? ` (${min.toLocaleString("en-US")}–${max.toLocaleString("en-US")} sq ft)` : "";
   const sample = median?.lotBanded ? "assessed homes on similar-size lots in this plat" : "assessed homes in this plat";
-  return `Median of ${count.toLocaleString("en-US")} ${sample}${range} — not a record for this address; confirm with the customer`;
+  return `Median of ${count.toLocaleString("en-US")} ${sample}${range}. Not a record for this address; confirm with the customer`;
 }
 
 export default function PropertyLookupResult({ profile, form, meta, refreshing, onRefresh, onEditAddress, onVerify, verification }) {

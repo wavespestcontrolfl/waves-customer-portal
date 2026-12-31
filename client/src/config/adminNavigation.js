@@ -514,7 +514,7 @@ const TECH_SCHEDULE_LINKS = [
   { id: "scheduleProtocols", path: "/admin/dispatch?tab=protocols", label: "SOPs", icon: ClipboardList },
   { id: "scheduleReports", path: "/admin/dispatch?tab=reports", label: "Reports", icon: FileText },
 ];
-// The technician's own estimates, for one the office lets make them.
+// The technician's estimates, for one the office lets make them.
 const TECH_ESTIMATES_LINK = { id: "techEstimates", path: "/admin/walkup-estimate", label: "Estimates", icon: FileText };
 const MOBILE_SYSTEM_IDS = ["agents", "settings"];
 

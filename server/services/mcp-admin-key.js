@@ -45,16 +45,19 @@ function verifyMcpAdminKey(token, secret) {
   return decoded;
 }
 
-function mcpKeyEligible(tech, tokenVersion) {
+/** The account still stands: active, no forced password change, and the password it was made under. */
+function accountStands(tech, tokenVersion) {
   const currentVersion = Number(tech?.auth_token_version);
   return Boolean(tech)
     && tech.employment_status === 'active'
-    && tech.role === 'admin'
-    && isFullAccessEmail(tech.email)
     && !tech.must_change_password
     && Number.isInteger(currentVersion)
     && currentVersion >= 1
     && currentVersion === tokenVersion;
 }
 
-module.exports = { MCP_KEY_TYPE, MCP_KEY_TTL, signMcpAdminKey, verifyMcpAdminKey, mcpKeyEligible };
+function mcpKeyEligible(tech, tokenVersion) {
+  return accountStands(tech, tokenVersion) && tech.role === 'admin' && isFullAccessEmail(tech.email);
+}
+
+module.exports = { MCP_KEY_TYPE, MCP_KEY_TTL, signMcpAdminKey, verifyMcpAdminKey, mcpKeyEligible, accountStands };

@@ -4,6 +4,7 @@ const { PDFDocument } = require('pdf-lib');
 const { dispatchWithFallback } = require('../services/llm/call');
 const { normalize, readDocuments } = require('../services/bid-desk/draft-reader');
 const { buildDraftView, acceptsAnswer } = require('../services/bid-desk/draft-view');
+const { TOPICS } = require('../services/bid-desk/apartment-wording');
 
 const FILES = [{ name: 'rfq.pdf', pages: 14, attachment_ids: ['a1'] }, { name: 'addendum.pdf', pages: 1 }];
 const ask = (over) => ({ kind: 'fact', kit_key: 'none', label: 'Line', detail: '', count: 1, limits: [], draft: '', document: 1, page: 8, quote: 'words', ...over });
@@ -69,6 +70,49 @@ describe('what is kept from the reply', () => {
   });
   test('the most references asked for wins', () => {
     expect(reqs({ kind: 'reference', count: 3 }, { kind: 'reference', count: 5 }).requirements).toMatchObject([{ count: 5 }]);
+  });
+});
+
+describe('the order the agency set', () => {
+  const part = (over) => ({ title: 'Licenses', asks: 'Copies of every license', points: '20', signed: false, document: 1, page: 9, quote: 'words', ...over });
+  const read = (packet, ...list) => normalize({ requirements: list.map(ask), rules: [], packet }, FILES);
+  test('a part nothing was listed for is asked for by its own name, so it cannot go out blank', () => {
+    const { requirements, packet } = read({ sections: [part(), part({ title: 'Training' })], separate_price: true }, { label: 'License number', section: 1 }, { label: 'Fax', section: 0 }, { label: 'Pager', section: 7 });
+    expect(packet).toMatchObject({ separate_price: true, sections: [{ number: 1, title: 'Licenses', points: '20', page: 9 }, { number: 2, title: 'Training' }] });
+    expect(requirements.map((req) => [req.label, req.section])).toEqual([['License number', 1], ['Fax', undefined], ['Pager', undefined], ['Training', 2]]);
+    expect(view({ requirements, rules: [] }).missing.find((gap) => gap.name === 'Training')).toMatchObject({ step: 'write', fact: 'Copies of every license' });
+  });
+  test('a bid that sets no order keeps nothing about one', () => {
+    expect(read({ sections: [], separate_price: false }, { label: 'Fax', section: 0 })).not.toHaveProperty('packet');
+    expect(read({ sections: [], separate_price: true }, { label: 'Fax', section: 0 }).packet).toEqual({ sections: [], separate_price: true });
+  });
+});
+
+describe('our approved words for apartment buildings', () => {
+  const plan = (over, apartments = true) => normalize({ requirements: [ask({ kind: 'narrative', label: 'Pest methods', quote: 'answer calls within 24 hours', ...over })], rules: [], scope: { client_name: '', apartments, sites: [], one_time: [], other_work: [], not_our_work: [] } }, FILES);
+  const topics = ['roaches', 'bed_bugs', 'made_up'];
+  test('what they require comes first, then our words exactly, one topic after the other', () => {
+    const [answer] = view(plan({ topics, draft: 'We answer calls within 24 hours.' })).answers;
+    expect(answer.value).toBe(`We answer calls within 24 hours.\n\n${TOPICS.bed_bugs.words}\n\n${TOPICS.roaches.words}`);
+    expect(view(plan({ topics })).answers[0].value).toBe(`${TOPICS.bed_bugs.words}\n\n${TOPICS.roaches.words}`);
+  });
+  test('a bid for anything else, or a line that is not a written answer, never gets them', () => {
+    expect(view(plan({ topics }, false)).missing[0]).toMatchObject({ name: 'Pest methods', step: 'write' });
+    expect(view(plan({ topics, kind: 'price' })).missing[0]).toMatchObject({ step: 'price' });
+  });
+  test('when what they require could not be drafted, our words wait in the box and the line stays missing', () => {
+    const { missing, answers } = view(plan({ topics: ['rodents'], draft: 'We answer calls within 9 hours.' }));
+    expect(answers).toEqual([]);
+    expect(missing[0]).toMatchObject({ step: 'write', start: TOPICS.rodents.words });
+  });
+  test('typing replaces them', () => {
+    const result = plan({ topics });
+    expect(view(result, { answers: { [result.requirements[0].id]: { value: 'Ours', label: 'x' } } }).answers[0].value).toBe('Ours');
+  });
+  test('the owner’s three rules are in the words', () => {
+    expect(TOPICS.bed_bugs.words).toContain('This visit is always a treatment.');
+    expect(TOPICS.roaches.words).toContain('never on or near bait');
+    expect(TOPICS.rodents.words).toContain('at each scheduled visit, and when anyone reports');
   });
 });
 

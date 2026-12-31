@@ -116,7 +116,7 @@ function pickRiskType(value) {
 }
 
 async function generate() {
-  fireEvent.click(screen.getByRole("checkbox", { name: "Pest Control", exact: true }));
+  fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
   fireEvent.click(screen.getByRole("button", { name: "Generate Estimate", exact: true }));
   await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/calculate-estimate"))).toBe(true));
 }
@@ -176,7 +176,7 @@ describe("suite type-default provenance through termite and save", { timeout: 20
 
   it("an auto-filled termite footprint from the default is not sent, even after Home Sq Ft is cleared", async () => {
     await lookUpSuite();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Termite Bait Stations", exact: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Termite Bait Stations", exact: true }));
     fireEvent.change(screen.getByLabelText("Home Sq Ft"), { target: { value: "" } });
     // A positive lot size lets the generic size gate pass (Codex's scenario).
     fireEvent.change(screen.getByLabelText("Lot Sq Ft"), { target: { value: "10000" } });

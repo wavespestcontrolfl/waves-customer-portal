@@ -70,10 +70,11 @@ vi.mock("./NeighborhoodGateCodesPage", () => ({
 }));
 
 vi.mock("./TruckPage", () => ({
-  default: ({ renderHubHeader }) => (
+  default: ({ renderHubHeader, onPickedUp }) => (
     <div>
       {renderHubHeader({})}
       <div>Truck workspace</div>
+      <button onClick={onPickedUp}>Picked up</button>
     </div>
   ),
 }));
@@ -91,6 +92,9 @@ vi.mock("./FollowUpsPage", () => ({ default: () => <div>Office follow-ups</div> 
 
 const followUps = vi.hoisted(() => ({ count: 0, refresh: null, asked: null }));
 vi.mock("./followUps/useFollowUps", () => ({ default: (asked) => { followUps.asked = asked; return followUps; } }));
+
+const readyOrders = vi.hoisted(() => ({ count: 0, refresh: null, asked: null }));
+vi.mock("./truck/useReadyOrders", () => ({ default: (asked) => { readyOrders.asked = asked; return readyOrders; } }));
 
 vi.mock("./DispatchPageV2", () => ({
   default: ({ onToday, onCloseoutPutAway }) => <><div>Dispatch workspace: calendar</div><button onClick={onCloseoutPutAway}>Put away</button><button onClick={() => onToday([{ id: "visit-1" }])}>Route read</button></>,
@@ -114,6 +118,8 @@ beforeEach(() => {
   mockTrackAdminPageView.mockReset();
   followUps.count = 0;
   followUps.refresh = vi.fn();
+  readyOrders.count = 0;
+  readyOrders.refresh = vi.fn();
 });
 
 afterEach(() => {
@@ -183,6 +189,20 @@ describe("AdminDispatchPage", () => {
     expect(screen.getByRole("button", { name: "Follow-ups" })).toHaveTextContent(/^Follow-ups$/);
     // A visit's link stays behind.
     expect(screen.getByTestId("location-search").textContent).toBe("/admin/dispatch?tab=follow-ups&date=2026-12-22");
+  });
+
+  it.each(["admin", "technician"])("says on Truck how many orders wait to be picked up, for the %s, and counts again after one is", async (role) => {
+    localStorage.setItem("waves_admin_user", JSON.stringify({ role }));
+    readyOrders.count = 1;
+    renderSchedule("/admin/dispatch?tab=schedule");
+    expect(await screen.findByText("Dispatch workspace: calendar")).toBeVisible();
+    expect(readyOrders.asked).toEqual({ open: false });
+    fireEvent.click(screen.getByRole("button", { name: "Truck 1" }));
+    expect(await screen.findByText("Truck workspace")).toBeVisible();
+    expect(readyOrders.asked).toEqual({ open: true });
+    readyOrders.count = 0;
+    fireEvent.click(screen.getByRole("button", { name: "Picked up" }));
+    expect(readyOrders.refresh).toHaveBeenCalledTimes(1);
   });
 
   it("counts again when a closeout form is put away", async () => {

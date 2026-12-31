@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Book on a held call fills in the service the call named, only when it is exactly one catalog service (owner 2026-12-27).
 import React from 'react';
+import '@testing-library/jest-dom/vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -70,4 +71,18 @@ it('an accepted quote keeps its own services', async () => {
   await new Promise((resolve) => { setTimeout(resolve, 50); });
   expect(searches).toHaveLength(0);
   expect(screen.queryByText('Cockroach Treatment Service')).toBeNull();
+});
+
+it('booster months are sliders that stay open while months are picked', async () => {
+  open({ estimates: [QUOTE] });
+  const months = await screen.findByRole('button', { name: 'Booster months' });
+  expect(months).toHaveTextContent('None');
+  fireEvent.click(months);
+  fireEvent.click(screen.getByRole('switch', { name: 'Booster month 6' }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Booster month 3' }));
+  expect(screen.getByRole('switch', { name: 'Booster month 6' })).toBeChecked();
+  expect(months).toHaveTextContent('Mar, Jun');
+  fireEvent.click(screen.getByRole('switch', { name: 'Booster month 6' }));
+  expect(months).toHaveTextContent('Mar');
+  expect(months).not.toHaveTextContent('Jun');
 });

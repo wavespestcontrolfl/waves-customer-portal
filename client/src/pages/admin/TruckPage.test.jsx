@@ -19,10 +19,10 @@ const truck = (technicianId, name) => ({ id: name, name, technicianId, technicia
 let answers;
 const hubHeader = (own) => <AdminCommandHeader title="Schedule" {...own} />;
 const Where = () => <output data-testid="address">{useLocation().search}</output>;
-function mount(role, path = '/admin/dispatch?tab=truck') {
+function mount(role, path = '/admin/dispatch?tab=truck', props = {}) {
   return render(
     <MemoryRouter initialEntries={[path]}>
-      <Routes><Route element={<><Outlet context={{ user: { id: 'u', role } }} /><Where /></>}><Route path="/admin/dispatch" element={<TruckPage renderHubHeader={hubHeader} />} /></Route></Routes>
+      <Routes><Route element={<><Outlet context={{ user: { id: 'u', role } }} /><Where /></>}><Route path="/admin/dispatch" element={<TruckPage renderHubHeader={hubHeader} {...props} />} /></Route></Routes>
     </MemoryRouter>,
   );
 }
@@ -60,6 +60,20 @@ describe('TruckPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(await screen.findByRole('button', { name: /Alex, Truck B.*Ready/ })).toBeTruthy();
     expect(adminFetch.mock.calls.every(([, options]) => !options?.method)).toBe(true);
+  });
+
+  it.each(['admin', 'technician'])('the %s taps Picked up on an order that is ready: its card and the number on the tab are read again', async (role) => {
+    const onPickedUp = vi.fn(async () => {});
+    answers[`/admin/schedule?date=${etDateString()}`].services = [];
+    answers['/tech/truck-day'] = { ...answers['/tech/truck-day'], trucks: [truck('t1', 'Truck A')], pickups: [{ name: 'SiteOne', website: null, stopKey: 'siteone:9', branch: 'Sarasota', ready: { number: 'M900000001', by: '2099-01-09', products: [] } }] };
+    answers['/tech/truck-day/picked-up'] = { number: 'M900000001' };
+    mount(role, undefined, { onPickedUp });
+    fireEvent.click(await screen.findByRole('button', { name: 'SiteOne order ready (Sarasota)' }));
+    answers['/tech/truck-day'] = { ...answers['/tech/truck-day'], pickups: [] };
+    fireEvent.click(screen.getByRole('button', { name: 'Picked up' }));
+    await waitFor(() => expect(screen.queryByText('SiteOne order ready (Sarasota)')).toBeNull());
+    expect(onPickedUp).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('No stops.')).toBeTruthy();
   });
 
   it('a corrected phone number reaches Text on the next refresh, without starting the checks over', async () => {

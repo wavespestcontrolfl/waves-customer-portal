@@ -36,7 +36,7 @@ test('effective-date changes invalidate approval and ignore stale wording respon
   const { rerender } = render(<DocumentReader {...props(draft())} />);
   const approve = screen.getByLabelText('I reviewed the wording, authority, owner, citations and next-review date.');
   const issue = screen.getByRole('button', { name: 'Issue version 1' });
-  expect(screen.getByText('Draft — no issued hash')).toBeInTheDocument();
+  expect(screen.getByText('Draft, no issued hash')).toBeInTheDocument();
   await act(async () => previews[0].resolve({ rendered: wording('Reviewed wording'), preview_hash: 'first' }));
   fireEvent.click(approve);
   expect(issue).toBeEnabled();

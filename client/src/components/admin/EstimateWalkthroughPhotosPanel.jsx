@@ -59,7 +59,7 @@ function PhotoStatusBar({ unreviewedAi, visibleToCustomer, busy, onDelete }) {
       <div className="flex flex-wrap items-center gap-2">
         {unreviewedAi ? (
           <span className="inline-flex items-center rounded-xs border-hairline border-zinc-400 bg-zinc-100 px-2 py-0.5 text-14 font-medium text-zinc-900">
-            AI draft — check before sending
+            AI draft, check before sending
           </span>
         ) : null}
         {!visibleToCustomer ? (

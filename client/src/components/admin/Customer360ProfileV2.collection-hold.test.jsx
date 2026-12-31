@@ -118,7 +118,7 @@ describe('Customer 360 collections dispute-hold notice', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" />);
 
     const box = await notice();
-    expect(box.getByText(/Billing on hold — customer disputed a bill on a collections call/i)).toBeInTheDocument();
+    expect(box.getByText(/Billing on hold: customer disputed a bill on a collections call/i)).toBeInTheDocument();
     expect(box.getByText(/says the lawn visit was never done/i)).toBeInTheDocument();
     expect(box.getByText(/Sep 28, 2026/)).toBeInTheDocument();
   });
@@ -159,7 +159,7 @@ describe('Customer 360 collections dispute-hold notice', () => {
     await answer('Release this billing hold?', 'Release hold');
 
     expect(await screen.findByText(/Billing hold released/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Billing on hold — customer disputed/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Billing on hold: customer disputed/i)).not.toBeInTheDocument();
     expect(releaseCalls(fetchMock)).toHaveLength(1);
     // the release names exactly the hold that was on screen
     expect(JSON.parse(releaseCalls(fetchMock)[0][1].body)).toEqual({ holdId: 'hold-1' });
@@ -186,7 +186,7 @@ describe('Customer 360 collections dispute-hold notice', () => {
 
     expect(await screen.findByText(/Dispute released; the earlier wrong-number\/wrong-party hold stays\./i)).toBeInTheDocument();
     // the dispute notice is gone (charging resumes) but the holds were re-read, not blanked
-    expect(screen.queryByText(/Billing on hold — customer disputed/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Billing on hold: customer disputed/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/^Billing hold released/i)).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/collection-holds'))).toHaveLength(2);
     expect(releaseCalls(fetchMock)).toHaveLength(1);
@@ -207,7 +207,7 @@ describe('Customer 360 collections dispute-hold notice', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Release hold/i }));
     await answer('Release this billing hold?', 'Release hold');
 
-    expect(await screen.findByText(/This hold changed — reload/i)).toBeInTheDocument();
+    expect(await screen.findByText(/This hold changed\. Nothing was released/i)).toBeInTheDocument();
     // re-fetched: the newer hold is now the one shown, and nothing was released
     expect(await screen.findByText(/second call/i)).toBeInTheDocument();
     expect(screen.queryByText(/Billing hold released/i)).not.toBeInTheDocument();
@@ -231,8 +231,8 @@ describe('Customer 360 collections dispute-hold notice', () => {
 
     // the message first shows in the hold box, then moves out of it when the re-read finds no hold
     await waitFor(() => {
-      expect(screen.queryByText(/Billing on hold — customer disputed/i)).not.toBeInTheDocument();
-      expect(screen.getByText(/This hold changed — reload/i)).toBeInTheDocument();
+      expect(screen.queryByText(/Billing on hold: customer disputed/i)).not.toBeInTheDocument();
+      expect(screen.getByText(/This hold changed\. Nothing was released/i)).toBeInTheDocument();
     });
   });
 
@@ -244,7 +244,7 @@ describe('Customer 360 collections dispute-hold notice', () => {
     await answer('Release this billing hold?', 'Release hold');
 
     expect(await screen.findByText(/Could not release the hold/i)).toBeInTheDocument();
-    expect((await notice()).getByText(/Billing on hold — customer disputed/i)).toBeInTheDocument();
+    expect((await notice()).getByText(/Billing on hold: customer disputed/i)).toBeInTheDocument();
   });
 
   it('turns a 403 into a plain admin-only message', async () => {
@@ -298,7 +298,7 @@ describe('Customer 360 collections dispute-hold notice', () => {
       const fetchMock = installFetch({ detailExtra: MEMBER, holdsResponse: () => response({ error: 'boom' }, 500) });
       const { charge } = await openBilling();
 
-      expect(await screen.findByText(/Couldn't check for a billing hold — reload before charging/i)).toBeInTheDocument();
+      expect(await screen.findByText(/Couldn't check for a billing hold. Reload before charging/i)).toBeInTheDocument();
 
       fireEvent.click(charge);
       const step = await screen.findByRole('dialog', { name: 'Charge with unknown billing hold?' });
@@ -316,7 +316,7 @@ describe('Customer 360 collections dispute-hold notice', () => {
     it('a network failure on the hold read is also unknown', async () => {
       installFetch({ detailExtra: MEMBER, holdsResponse: () => Promise.reject(new TypeError('network down')) });
       await openBilling();
-      expect(await screen.findByText(/Couldn't check for a billing hold — reload before charging/i)).toBeInTheDocument();
+      expect(await screen.findByText(/Couldn't check for a billing hold. Reload before charging/i)).toBeInTheDocument();
     });
 
     it('with a verified no-hold the confirm is the ordinary one and no warning shows', async () => {

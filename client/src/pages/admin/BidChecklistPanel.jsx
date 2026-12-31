@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ActionFeedback, Badge, Button, Checkbox, Field, Input, SearchInput, Select, SwitchRow } from "../../components/ui";
+import { ActionFeedback, Badge, Button, Field, Input, SearchInput, Select, SwitchRow } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
 import { buildKitIndex, pillForLine } from "./bidChecklistKit";
 import { etDatetimeLocalValue } from "../../lib/timezone";
@@ -367,7 +367,7 @@ function ChecklistRow({ item, kit, first, last, busy, onTick, onNotes, onArchive
     // A stop check (a go / no-go question) sits first and is shaded so it reads apart from the paperwork lines.
     <li data-section={item.section} className={`grid gap-1 border-b-hairline border-zinc-200 py-3${item.section === "stop" ? " bg-zinc-50" : ""}`}>
       <div className="flex flex-wrap items-start gap-2">
-        <Checkbox data-swipe-free id={`check-${item.id}`} label={item.label} checked={!!item.checked_at} disabled={busy} onChange={(event) => onTick(item, event.target.checked)} />
+        <div data-swipe-free className="w-full"><SwitchRow label={item.label} checked={!!item.checked_at} disabled={busy} onChange={(on) => onTick(item, on)} /></div>
         {!item.required && <Badge>Optional</Badge>}
         <KitPill templateKey={item.template_key} kit={kit} />
         <span className="flex gap-1 max-md:w-full md:ml-auto">

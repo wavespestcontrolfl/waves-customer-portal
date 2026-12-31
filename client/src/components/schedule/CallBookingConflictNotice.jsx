@@ -15,10 +15,10 @@ export function matchedLineLabel(visit) {
 export default function CallBookingConflictNotice({ conflict, sectionRef, canSubmit, onBookAnother }) {
   if (!conflict) return null;
   return (
-    <section ref={sectionRef} aria-label="Visit already booked by the phone agent" style={{ padding: 16, marginBottom: 16, border: '1px solid var(--waves-tint-warn-border)', background: 'var(--waves-tint-warn-bg)', color: 'var(--text-primary)', borderRadius: 14, fontSize: 14, lineHeight: 1.5 }}>
-      <div style={{ fontWeight: 600, color: 'var(--waves-tint-warn-ink)' }}>The phone agent already booked this</div>
+    <section ref={sectionRef} aria-label="Visit already booked by the phone agent" style={{ padding: 16, marginBottom: 16, border: '1px solid var(--border-default)', background: 'var(--surface-primary)', color: 'var(--text-primary)', borderRadius: 14, fontSize: 14, lineHeight: 1.5 }}>
+      <div style={{ fontWeight: 600, color: 'var(--waves-ring-alert, var(--status-red, #b91c1c))' }}>The phone agent already booked this</div>
       {conflict.existingVisits?.map((visit) => (
-        <div key={visit.id} style={{ padding: '10px 0', borderBottom: '1px solid var(--waves-tint-warn-border)' }}>
+        <div key={visit.id} style={{ padding: '10px 0', borderBottom: '1px solid var(--border-default)' }}>
           <div>{matchedLineLabel(visit)} · {visit.scheduledDate} · {visit.windowStart || 'No time set'} · {visit.status}</div>
           <a href={`/admin/dispatch?tab=schedule&date=${encodeURIComponent(visit.scheduledDate)}&appointment=${encodeURIComponent(visit.id)}`}
             target="_blank" rel="noopener noreferrer" style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, color: 'var(--waves-ocean)', textDecoration: 'underline' }}>Open existing visit</a>

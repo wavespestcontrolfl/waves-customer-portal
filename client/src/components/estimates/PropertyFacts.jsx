@@ -38,12 +38,21 @@ function littleLawnSeen({ profile, lawnSource }) {
   return lawnSource === 'estimate' && profile?.turfSource === 'vision' && room > 0 && Number(profile.estimatedTurfSf) < room / 4;
 }
 
+// The county has no size for a new home, so the lookup used the permit, a listing or nothing (owner 2026-12-30). Quiet once someone types a size.
+function newHomeSizeProblem({ form, profile }) {
+  const { basis, disagrees } = profile?.homeSizeChoice || {};
+  if (!basis || Number(form.homeSqFt || 0) !== Number(profile.homeSqFt || 0)) return null;
+  if (basis === 'ask') return 'No home size found. Ask for the builder\u2019s floor plan';
+  if (basis === 'listing') return 'Home size is from a listing. Check it';
+  return disagrees && 'Permit and web sizes differ. Check the home size';
+}
+
 // `number` and `options` are the two kinds of box. A box that no picked service reads is left out.
 function propertyRows(tool) {
   const { form } = tool;
   const unproven = tool.profile?.storiesSource === 'default' && !form._storiesEdited;
   return [
-    { name: 'Size', facts: sizes([form.homeSqFt, 'home'], [form.lotSqFt, 'lot']), problem: unproven && 'Check the stories', boxes: [
+    { name: 'Size', facts: sizes([form.homeSqFt, 'home'], [form.lotSqFt, 'lot']), problem: newHomeSizeProblem(tool) || (unproven && 'Check the stories'), boxes: [
       { field: 'homeSqFt', label: 'Home sq ft', number: true }, { field: 'lotSqFt', label: 'Lot sq ft', number: true }, { field: 'stories', label: 'Stories', number: true },
     ] },
     { name: 'Yard', facts: sizes([tool.lawnSqFt, 'lawn'], [form.bedArea, 'beds']), problem: littleLawnSeen(tool) && 'Photos show little lawn. Check the yard', boxes: [

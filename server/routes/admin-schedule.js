@@ -1892,10 +1892,16 @@ async function attachLinkedJobs(rows) {
   } catch (err) { logger.warn(`[admin-schedule] linked jobs read failed (${err.code || err.name || 'error'})`); }
 }
 
+// The display-only order of the day and week feeds. The links are read first: linked jobs at one home sit together.
+// `rawRows`: where the coordinates are, when the feed's own rows do not carry them.
+async function orderFeedStops(rows, lists, rawRows) {
+  await attachLinkedJobs(rows);
+  lists.forEach((services) => require('../services/schedule-tie-proximity').stampTieProximityDisplayOrder(services, rawRows));
+}
+
 async function attachScheduleFeedExtras(req, rows) {
   await attachOfficeToldFields(req, rows);
   await attachPrepaidYearEnds(rows);
-  await attachLinkedJobs(rows);
   await require('../services/onsite-contact').attachOnSiteContactsForRequest(db, rows, req);
 }
 
@@ -8060,12 +8066,9 @@ router.get('/', async (req, res, next) => {
     // Schedule tie-proximity display order (owner ruling 2026-09-26): DISPLAY ONLY — attaches a `displayOrder` index to each of a
     // tech's stops so the mobile day list and the desktop day board's route-
     // order badge can break a window-start tie by drive-time proximity to
-    // the previous stop, instead of booking order. Nothing is written to the
-    // DB and no stop is physically reordered here — `enriched` (and every
-    // response field built from it) keeps its DB-query order; only the new
-    // `displayOrder` field is added, in place, on the SAME objects `enriched`
-    // holds.
-    Object.values(byTech).forEach((tech) => require('../services/schedule-tie-proximity').stampTieProximityDisplayOrder(tech.services));
+    // the previous stop, instead of booking order. Nothing is written to the DB: `enriched` (and every response field built
+    // from it) keeps its DB-query order; only `displayOrder` is added. Linked jobs are read first: they sit together.
+    await orderFeedStops(enriched, Object.values(byTech).map((tech) => tech.services));
 
     // Pre-fetch reminder/block/start-point inputs BEFORE the final auth recheck
     // (all awaits stay before applyTechScheduleFeedRecheck; drive legs and
@@ -8597,11 +8600,6 @@ router.get('/week', async (req, res, next) => {
         };
       }));
 
-      // Same display-only tie-proximity order as the day feed, per tech per
-      // day, so week mode and day mode agree. Coordinates come from the raw
-      // rows; only `displayOrder` is added to the payload.
-      require('../services/schedule-tie-proximity').stampTieProximityDisplayOrder(servicePayloads, services);
-
       days.push({
         date: dateStr,
         dayOfWeek,
@@ -8612,8 +8610,9 @@ router.get('/week', async (req, res, next) => {
       });
     }
 
-    // Attach the office-point rain chance to each day (number|null). The NWS
-    // outlook covers ~7 days; dates past its horizon simply stay null.
+    await orderFeedStops(days.flatMap((day) => day.services), days.map((day) => day.services), allServices);
+
+    // Attach the office-point rain chance to each day (number|null). The NWS outlook covers ~7 days; later dates stay null.
     try {
       const outlook = await rainOutlookPromise;
       for (const day of days) {
@@ -10319,7 +10318,7 @@ async function scheduleCreateHandler(req, res, next) {
       notifyCustomer: sendConfirmationSms === undefined ? true : !!sendConfirmationSms,
       customerRequest: officeCustomerRequest, notes: combinedNotes, internalNotes: internalNotes || null, parsedOnSiteContact, payerStamp,
     });
-    if (reserviceFold?.moved) return res.status(200).json(reserviceFold.answer);
+    if (reserviceFold?.moved) return res.status(200).json(require('../services/payer-visit-notice').movedVisitAnswer(req, reserviceFold.answer));
     if (reserviceFold?.warning) bookingWarnings.push(reserviceFold.warning);
 
     let finalPrice = pricing.finalPrice;
@@ -10848,7 +10847,7 @@ async function scheduleCreateHandler(req, res, next) {
       });
       const adminCreateInsert = await completeScheduledServiceInsert(require('../services/same-day-fee').stampStaffSameDayFee(insertData, lockedLinkedEstimate, pricing), { trx, cols, source: { sourceAction: 'admin_manual' } });
       [svc] = await trx('scheduled_services').insert(adminCreateInsert).returning('*');
-      approvalRows.push(svc);
+      approvalRows.push(svc); await require('../services/payer-visit-notice').askForPayerNotice(trx, { req, visit: svc, warnings: bookingWarnings });
       if (separateProgram) {
         await trx('activity_log').insert({
           admin_user_id: req.technicianId || null,
@@ -11706,7 +11705,7 @@ async function scheduleCreateHandler(req, res, next) {
         // Fire the deferred confirmation SMS for any appointment that wants one
         // (the reminder rows were already inserted durably above). This is the
         // slow, Twilio-bound step: landline lookup + send.
-        await sendBookingConfirmations(require('../services/appointment-reminders'), db, createdAppointments, { ...req.body, customerId });
+        await sendBookingConfirmations(require('../services/appointment-reminders'), db, createdAppointments, { ...req.body, customerId }); await require('../services/payer-visit-notice').sendPayerVisitNotice(svc.id);
 
         // Office opted in to the secure-card / Auto Pay setup text (the
         // "Text card link" checkbox, or the card ask locked on for a new customer). Parent visit
@@ -19485,6 +19484,8 @@ async function assertApprovedRepriceState(trx, id, approved) {
       statusCode: 409, isOperational: true, code: 'VISIT_CHANGED_RETRY', reason: 'REPRICE_APPROVAL_DRIFT',
     });
   }
+  // The caller's own check of what else its card showed (add-visit-service-tools.js), under the same locks. It throws to refuse.
+  if (approved.recheck) await approved.recheck(trx);
 }
 
 // POST /api/admin/schedule/:id/update-details/preview — structural round on
@@ -25413,14 +25414,7 @@ router.post('/optimize', requireAdmin, async (req, res, next) => {
         }
       });
     }
-    // A manual reorder writes route_order directly, never through the
-    // batched dispatch/rebooker paths — without this the day's card stays
-    // stale after an operator fixes the route (codex #4295 r2 P2).
-    try {
-      await require('../services/scheduling/quality-after-change').refreshScheduleQualityAfterChange({ dates: [dateStr] });
-    } catch (e) {
-      logger.error(`[schedule/optimize] route quality refresh failed: ${e.message}`);
-    }
+    await require('../services/scheduling/after-optimize').afterOptimize({ date: dateStr, technicianId });
 
     // When every tech-day passed the guards unchanged, the response stays
     // byte-identical to before (Google's own reported numbers). Only when a
@@ -25615,12 +25609,7 @@ router.post('/optimize-route', requireAdmin, async (req, res, next) => {
         }
       });
     }
-    // Same after-commit refresh as /optimize above (codex #4295 r2 P2).
-    try {
-      await require('../services/scheduling/quality-after-change').refreshScheduleQualityAfterChange({ dates: [dateStr] });
-    } catch (e) {
-      logger.error(`[schedule/optimize-route] route quality refresh failed: ${e.message}`);
-    }
+    await require('../services/scheduling/after-optimize').afterOptimize({ date: dateStr, technicianId });
 
     // See /optimize above: an unrepaired order keeps Google's own reported
     // numbers byte-identical; a window-fit repair reports the SAME-MODEL
@@ -26455,6 +26444,7 @@ router.get('/card-request-availability', async (req, res, next) => {
     // New customer, no card on file: the window locks the ask on (owner 2026-12-29).
     if (enabled && await require('../services/new-customer-card-ask').newCustomerCardAskRequired(req.query.customerId || null)) payload.cardRequired = true;
     if (gates.inPersonCardLive()) payload.inPerson = enabled;
+    if (gates.payerVisitNoticeLive()) payload.payerNotice = true; // the "Email and text payer" switch
     if (gates.onsiteContactAutoTextsLive()) payload.onsiteContactAutoTextsEnabled = true;
     // The bait station visits New Appointment books beside a pest visit, for one sheet to finish.
     const stations = [gates.finishPestAndTermiteLive() && 'termite', gates.finishPestAndBaitLive() && 'rodent'].filter(Boolean);
@@ -32127,10 +32117,10 @@ async function lockApprovedVisit(trx, id, approved) {
 }
 
 // The Intelligence Bar's mark_en_route: the Schedule page's own status handler, as registered above, for an office login.
-module.exports.markEnRouteFromBar = function markEnRouteFromBar({ visitId, actor, approved }) {
+module.exports.markEnRouteFromBar = function markEnRouteFromBar({ visitId, actor, approved, approvedSiblingIds }) {
   const { route } = router.stack.find((layer) => layer.route?.path === '/:id/status' && layer.route.methods.put);
   const req = { params: { id: visitId }, body: { status: 'en_route' }, techRole: 'admin', technicianId: actor,
-    ibApprovedVisit: approved, ibTrackerFence: { expectTechnicianId: approved.technician_id } };
+    ibApprovedVisit: approved, ibTrackerFence: { expectTechnicianId: approved.technician_id, onlySiblingIds: approvedSiblingIds } };
   return new Promise((resolve, reject) => {
     const res = {
       statusCode: 200,
@@ -32152,5 +32142,16 @@ module.exports.bookingCreatesWaveGuardCoverage = bookingCreatesWaveGuardCoverage
 // Same handler as PUT /:id/update-details — see updateVisitDetails above.
 module.exports.updateVisitDetails = updateVisitDetails;
 module.exports.assertApprovedRepriceState = assertApprovedRepriceState;
+module.exports.bookingLineIsServerPriced = bookingLineIsServerPriced;
+// The money that save would store for a body, without saving: the edit screen's own preview handler, as registered above.
+module.exports.previewVisitDetails = function previewVisitDetails({ id, body }) {
+  const { route } = router.stack.find((layer) => layer.route?.path === '/:id/update-details/preview' && layer.route.methods.post);
+  return new Promise((resolve, reject) => {
+    const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(json) { resolve({ status: this.statusCode, json }); return this; } };
+    // A refusal the screen shows (a 4xx) is an answer here; anything else is a failure.
+    const refused = (err) => (err?.statusCode < 500 ? resolve({ status: err.statusCode, json: { error: err.message, code: err.code } }) : reject(err));
+    primePercentDiscountExclusions().catch(() => {}).then(() => route.stack.at(-1).handle({ params: { id }, body, techRole: 'admin' }, res, refused)).catch(reject);
+  });
+};
 module.exports.lockStopIfPriceOrReprice = lockStopIfPriceOrReprice;
 module.exports.formatUnfinishedPriorVisitRow = formatUnfinishedPriorVisitRow;

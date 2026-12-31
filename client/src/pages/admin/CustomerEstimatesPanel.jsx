@@ -337,7 +337,7 @@ export default function CustomerEstimatesPanel({
                     if (callingRef.current) return;
                     const ok = await ask(
                       `Call ${c.first_name || ""} ${c.last_name || ""}`.trim() +
-                        ` at ${c.phone}?\n\nWaves will call your phone first — press 1 to connect.`,
+                        ` at ${c.phone}?\n\nWaves will call your phone first. Press 1 to connect.`,
                       { confirmLabel: "Call" },
                     );
                     if (!ok) return;
@@ -501,7 +501,7 @@ export default function CustomerEstimatesPanel({
                     ))}
                     {comms.length > 10 && (
                       <div className="text-ui-body text-ink-tertiary text-center pt-1">
-                        + {comms.length - 10} more — open thread to see all
+                        + {comms.length - 10} more. Open thread to see all
                       </div>
                     )}
                   </div>

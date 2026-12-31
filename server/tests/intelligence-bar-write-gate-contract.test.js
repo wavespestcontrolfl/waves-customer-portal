@@ -78,12 +78,18 @@ beforeAll(() => {
   // The technician's cart is dark behind GATE_TECH_CART_ORDERS.
   process.env.GATE_TECH_CART_ORDERS = 'true';
   process.env.GATE_OFFICE_CHAT = 'true';
+  // The technician's own visit: cancel or skip, price and payment are dark behind these.
+  process.env.GATE_TECH_CANCEL_VISITS = 'true';
+  process.env.GATE_TECH_PRICE_CHANGES = 'true';
+  process.env.GATE_TECH_BILLING = 'true';
   process.env.GATE_CONTROLLED_STAFF_DOCUMENTS = 'true';
   // set_learned_price is dark behind GATE_ESTIMATE_LEARNED_PRICES and needs the price raise switch.
   process.env.GATE_ESTIMATE_LEARNED_PRICES = 'true';
   process.env.GATE_ESTIMATE_PRICE_RAISE = 'true';
   // book_plan_visits is dark behind GATE_IB_BOOK_PLAN_VISITS; off, its preview refuses.
   process.env.GATE_IB_BOOK_PLAN_VISITS = 'true';
+  // add_visit_service is dark behind GATE_IB_ADD_VISIT_SERVICE; off, its preview refuses.
+  process.env.GATE_IB_ADD_VISIT_SERVICE = 'true';
   // quick_move is dark behind GATE_IB_QUICK_MOVE; off, its preview refuses.
   process.env.GATE_IB_QUICK_MOVE = 'true';
   process.env.GATE_CANCEL_FLOW_V2 = 'true';
@@ -184,7 +190,9 @@ const NON_TOOL_FILES = new Set(['circuit-breaker.js', 'compared-days.js', 'plain
 
 // On their own lines, so that two branches can each add one.
 NON_TOOL_FILES.add('complete-visit-lawn.js');
+NON_TOOL_FILES.add('tech-visit-actions.js');
 NON_TOOL_FILES.add('approvals-bell.js');
+NON_TOOL_FILES.add('earlier-bills.js');
 NON_TOOL_FILES.add('report-periods.js');
 NON_TOOL_FILES.add('complete-visit-outcomes.js').add('complete-visit-hold.js');
 NON_TOOL_FILES.add('voice-known-words.js').add('voice-cover.js');
@@ -250,6 +258,10 @@ const WRITE_TWO_STEP = [
   // tech-cart-action.js: a technician's own cart, technician logins only.
   'change_my_cart',
   'order_my_cart',
+  // tech-visit-actions.js: a technician's own visit (cancel or skip, price, payment), technician logins only.
+  'cancel_my_visit',
+  'change_visit_price',
+  'take_visit_payment',
   'remember_customer_decision',
   'set_learned_price',
   'optimize_all_routes',
@@ -297,6 +309,8 @@ const WRITE_TWO_STEP = [
   'schedule_sms',
   'mark_en_route',
   'split_visit',
+  // add_visit_service (owner 2026-12-30): one priced line on one booked visit, saved by the Schedule visit edit.
+  'add_visit_service',
   'label_visit_photo',
   'complete_visit',
   'place_call',
@@ -517,6 +531,8 @@ const READ_ONLY = [
   // field-dev-notes-tools.js (Waves Vision Wave 2C): capture-only Field Dev Inbox reader, owner login only.
   'list_field_dev_notes',
   'read_staff_document',
+  // outside-account-tools.js: bank feed, Mercury, YouTube, Local Services Ads, Postmaster and IndexNow. Reads only; the bank ones owner login only.
+  'get_bank_accounts', 'get_mercury_account', 'get_youtube_stats', 'get_local_services_ads_results', 'get_gmail_reputation', 'get_indexnow_status', 'get_sticker_mule_orders',
 ];
 
 describe('intelligence bar write-gate contract (issue #1568)', () => {
@@ -609,6 +625,9 @@ describe('intelligence bar write-gate contract (issue #1568)', () => {
 // return), and the suite asserts the gate returned a preview/proposal with
 // zero mutations reaching the database.
 
+// A write in raw SQL: at the start, or inside a CTE. `FOR UPDATE` and `now()` defaults do not match.
+const RAW_WRITE = /(?:^|[;(])\s*(?:insert\s+into|update\s+[\w".]+\s+(?:as\s+)?(?:\w+\s+)?set|delete\s+from|truncate)\b/i;
+
 function makeRecordingDb(seed = {}) {
   const mutations = [];
   const MUTATING_OPS = new Set(['insert', 'update', 'del', 'delete', 'increment', 'decrement', 'truncate', 'upsert']);
@@ -641,9 +660,13 @@ function makeRecordingDb(seed = {}) {
   }
 
   const db = (table) => makeBuilder(table);
-  db.raw = (...args) => ({ __raw: args });
+  const raw = (...args) => {
+    if (RAW_WRITE.test(String(args[0]))) mutations.push({ op: 'raw', args });
+    return { __raw: args };
+  };
+  db.raw = raw;
   db.schema = { hasTable: async () => false };
-  db.transaction = async (cb) => cb((table) => makeBuilder(table));
+  db.transaction = async (cb) => cb(Object.assign((table) => makeBuilder(table), { raw }));
   return { db, mutations };
 }
 
@@ -796,6 +819,12 @@ const UNCONFIRMED_CALLS = [
     ['tech-action-tools', 'executeTechActionTool', 'add_customer', { first_name: 'Nia', phone: '9415550142', address: '12 Test Way', city: 'Bradenton', zip: '34205' }],
     ['tech-action-tools', 'executeTechActionTool', 'change_my_cart', { product: 'Fixture Product', count: 2 }],
     ['tech-action-tools', 'executeTechActionTool', 'order_my_cart', {}],
+    ['tech-action-tools', 'executeTechActionTool', 'cancel_my_visit', { service_id: STOPS[0].id, action: 'cancel' }],
+    ['tech-action-tools', 'executeTechActionTool', 'change_visit_price', { service_id: STOPS[0].id, price: 95, reason: 'Small yard' }],
+    ['tech-action-tools', 'executeTechActionTool', 'take_visit_payment', { invoice_id: 'inv-1', how: 'cash' }, {
+      invoices: [{ id: 'inv-1', customer_id: 'cust-1', scheduled_service_id: STOPS[0].id, status: 'sent', invoice_number: 'INV-1', total: 117 }],
+      customers: [{ id: 'cust-1', first_name: 'Pat', last_name: 'Tester' }], technicians: [{ id: 'tech-1', can_manage_billing: true }],
+    }],
     ['tech-action-tools', 'executeTechActionTool', 'message_office', { message: 'The sprayer is leaking' }],
     ['house-note-tools', 'executeHouseNoteTool', 'add_house_note', { customer_id: 'cust-1', note: 'The dog is friendly' }, { customers: [{ id: 'cust-1', first_name: 'Pat', last_name: 'Tester' }] }],
     ['customer-decision-tools', 'executeCustomerDecisionTool', 'remember_customer_decision', { customer_id: 'cust-1', action: 'keep_visit', words: 'Keep it.' }, { customers: [{ id: 'cust-1', first_name: 'Pat', last_name: 'Tester' }] }],
@@ -1061,6 +1090,14 @@ const UNCONFIRMED_CALLS = [
       'scheduled_services as s': [{ id: '00000000-0000-0000-0000-00000000f332', visit_id: 'stop-1', status: 'confirmed', scheduled_date: '2027-01-05', service_type: 'Lawn Care', first_name: 'Pat', last_name: 'Tester' }],
       scheduled_services: [{ id: '00000000-0000-0000-0000-00000000f332', service_type: 'Lawn Care' }, { id: '00000000-0000-0000-0000-00000000f333', service_type: 'Pest Control' }],
       service_visits: [{ id: 'stop-1', status: 'open' }], visit_effects: [], visit_completion_packets: [], service_records: [], invoices: [],
+    }],
+    // add_visit_service reads the visit, its lines and the catalog; the Schedule edit's own preview and money readers are spied
+    // below (intelligence-bar-add-visit-service-postgres.test.js runs the real ones).
+    ['add-visit-service-tools', 'executeAddVisitServiceTool', 'add_visit_service', { appointment_id: '00000000-0000-0000-0000-00000000f336', service_id: '00000000-0000-0000-0000-00000000f337', price: 95 }, {
+      scheduled_services: [{ id: '00000000-0000-0000-0000-00000000f336', customer_id: '00000000-0000-0000-0000-00000000f338', scheduled_date: '2099-05-04', status: 'confirmed', service_type: 'Quarterly Pest Control', estimated_price: '120.00', primary_line_price: '120.00', row_version: '1:(0,1)' }],
+      customers: [{ id: '00000000-0000-0000-0000-00000000f338', first_name: 'Pat', last_name: 'Tester', billing_mode: 'per_visit', address_line1: '1 Example Way', city: 'Sampleton', zip: '34205' }],
+      services: [{ id: '00000000-0000-0000-0000-00000000f337', service_key: 'nest_removal_test', name: 'Nest Removal', billing_type: 'one_time', pricing_type: 'variable', base_price: null, is_active: true }],
+      scheduled_service_addons: [], invoices: [], customer_properties: [],
     }],
     // label_visit_photo reads the visit and its newest waiting photo; intelligence-bar-photo-label.test.js covers the card.
     ['photo-label-tools', 'executePhotoLabelTool', 'label_visit_photo', { appointment_id: '00000000-0000-0000-0000-00000000f334', label: 'Front walk' }, {
@@ -1336,6 +1373,19 @@ const UNCONFIRMED_CALLS = [
     expect(mutations).toEqual([expect.objectContaining({ table: 'sanity_table', op: 'insert' })]);
   });
 
+  test('recording mock captures raw SQL writes, in and out of a transaction, and no raw read', async () => {
+    const { db, mutations } = makeRecordingDb({});
+    const writes = [
+      'UPDATE customers SET name = ?', '\n  update "customers" c\n set name = 1', 'INSERT INTO notes (a) VALUES (1)',
+      'DELETE FROM notes', 'WITH gone AS (DELETE FROM notes RETURNING id) SELECT * FROM gone',
+    ];
+    db.raw(writes[0]);
+    await db.transaction(async (trx) => writes.slice(1).forEach((sql) => trx.raw(sql)));
+    expect(mutations.map((m) => m.args[0])).toEqual(writes);
+    for (const sql of ['SELECT 1 FROM notes FOR UPDATE', 'SELECT pg_advisory_xact_lock(1)', 'updated_at DESC', "coalesce(updated_at, now())"]) db.raw(sql);
+    expect(mutations).toHaveLength(writes.length);
+  });
+
   test('every WRITE_TWO_STEP tool is exercised by this behavioral contract', () => {
     expect(UNCONFIRMED_CALLS.map(c => c[2]).sort()).toEqual([...WRITE_TWO_STEP].sort());
   });
@@ -1464,6 +1514,21 @@ const UNCONFIRMED_CALLS = [
         jest.spyOn(require('../services/intelligence-bar/series-move'), 'linkedVisitRefusal').mockResolvedValue(null),
         jest.spyOn(require('../services/rebooker'), 'previewMoveConflicts').mockResolvedValue([]),
       ] : [];
+    const addServiceSpies = toolName === 'add_visit_service'
+      ? [
+        jest.spyOn(require('../routes/admin-schedule'), 'previewVisitDetails').mockResolvedValue({ status: 200, json: { total: 215, legacyGrossUnknown: false, addons: [{ submittedAddonId: null, serviceName: 'Nest Removal', price: 95 }] } }),
+        jest.spyOn(require('../routes/admin-schedule'), 'updateVisitDetails').mockImplementation(async () => { throw new Error('add_visit_service preview ran the save'); }),
+        jest.spyOn(require('../routes/admin-schedule'), 'findBillingCoveredVisits').mockResolvedValue(new Map()),
+        jest.spyOn(require('../routes/admin-schedule'), 'findEstimateScopedCommitment').mockResolvedValue(null),
+        jest.spyOn(require('../routes/admin-schedule'), 'findCompletingCardRequestVisitId').mockResolvedValue(null),
+        jest.spyOn(require('../services/staged-service-completion'), 'findActiveCompletionVisits').mockResolvedValue(new Set()),
+        jest.spyOn(require('../services/annual-prepay-renewals'), 'refreshableTermsForCustomer').mockResolvedValue([]),
+        jest.spyOn(require('../services/payer'), 'resolveForInvoice').mockResolvedValue({ payerId: null }),
+        jest.spyOn(require('../services/intelligence-bar/earlier-bills'), 'findEarlierBills').mockResolvedValue([]),
+        jest.spyOn(require('../services/closeout-bill-preview'), 'previewCloseoutBill').mockResolvedValue({ will_invoice: true }),
+        jest.spyOn(require('../services/service-library'), 'retiredServicesNotHeldBy').mockResolvedValue([]),
+        jest.spyOn(require('../services/service-completion-profiles'), 'resolveCompletionProfileForScheduledService').mockResolvedValue({ requiresProject: false, serviceKey: null }),
+      ] : [];
     const repriceCoverage = toolName === 'reprice_future_visits'
       ? jest.spyOn(require('../routes/admin-schedule'), 'findBillingCoveredVisits').mockResolvedValue(new Map()) : null;
     // accept_estimate's card is the accept run as a dry run (rolled back in its
@@ -1557,7 +1622,7 @@ const UNCONFIRMED_CALLS = [
     }
     let result;
     // propose_admin_edit and the family link tools are owner login only (FULL_ACCESS_TWO_STEP_TOOL_NAMES).
-    const ownerContext = ['message_office', 'add_customer', 'book_visit', 'change_my_cart', 'order_my_cart'].includes(toolName)
+    const ownerContext = ['message_office', 'add_customer', 'book_visit', 'change_my_cart', 'order_my_cart', 'cancel_my_visit', 'change_visit_price', 'take_visit_payment'].includes(toolName)
       ? { techRole: 'technician', techId: 'tech-1' }
       : toolName === 'propose_admin_edit'
       ? { fullAccess: true, isAdmin: true, staffAuthorization: 'Bearer synthetic-owner-token-0000' }
@@ -1566,9 +1631,12 @@ const UNCONFIRMED_CALLS = [
     const fromCart = { products: [{ id: 'prod-1', name: 'Fixture Product', orderSize: { key: 'k', label: '78 fl oz' } }], lines: toolName === 'order_my_cart' ? [{ requestId: 'req-1', name: 'Fixture Product', store: { id: 'st-1', name: 'Fixture Store' } }] : [] };
     const appAnswers = /_my_cart$/.test(toolName) ? jest.spyOn(global, 'fetch').mockImplementation(async () => ({ ok: true, status: 200, json: async () => fromCart }))
       : toolName === 'book_visit' ? jest.spyOn(global, 'fetch').mockImplementation(async (url) => ({ ok: true, status: 200,
-      json: async () => (/services-dropdown/.test(url) ? { groups: [{ items: [{ id: 'svc-1', name: 'Fixture Service', duration: 60 }] }] } : { price: 120, place: {}, results: [{ conflicts: [] }] }) })) : null;
+      json: async () => (/services-dropdown/.test(url) ? { groups: [{ items: [{ id: 'svc-1', name: 'Fixture Service', duration: 60 }] }] } : { price: 120, place: {}, results: [{ conflicts: [] }] }) })) : toolName === 'cancel_my_visit' ? jest.spyOn(global, 'fetch').mockImplementation(async () => ({ ok: true, status: 200, json: async () => ({ feeApplies: false }) })) : null;
+    const techBills = toolName === 'take_visit_payment' ? jest.spyOn(require('../services/payer-linkage'), 'loadLivePayerLinkage')
+      .mockResolvedValue({ failed: false, payerInvoiceIds: new Set() }) : null;
     try { result = await executor(toolName, input, ownerContext, { staffAuthorization: 'Bearer synthetic-token' }); } finally {
       appAnswers?.mockRestore();
+      techBills?.mockRestore();
       pricingSync?.mockRestore();
       employmentDates?.mockRestore();
       cartReaders.forEach((spy) => spy.mockRestore());
@@ -1587,6 +1655,7 @@ const UNCONFIRMED_CALLS = [
       dedupeReaders.forEach((spy) => spy.mockRestore());
       repriceCoverage?.mockRestore();
       bookPlanSpies.forEach((spy) => spy.mockRestore());
+      addServiceSpies.forEach((spy) => spy.mockRestore());
       quickMoveSpies.forEach((spy) => spy.mockRestore());
       prepaySwitchPreview?.mockRestore();
       completeVisitSpies.forEach((spy) => spy.mockRestore());
@@ -1751,6 +1820,7 @@ describe('contract-test registry flags gated bare writes as sideEffects', () => 
     // new_contract (_sideEffects): its confirmed run makes a document and sends it (live smoke must not).
     // label_visit_photo (_sideEffects): its confirmed run changes a real photo's label.
     // split_visit (_sideEffects): its confirmed run separates a real stop for good.
+    // add_visit_service (_sideEffects): its confirmed run raises what a real visit bills.
     // mark_en_route (_sideEffects): its confirmed run messages a customer (live smoke must not).
     // The invoice edit cards (_sideEffects): their confirmed runs edit (title, notes, due date), archive, unarchive or unvoid an invoice.
     // create_invoice (_sideEffects): its confirmed run creates a draft invoice (live smoke must not).
@@ -1762,6 +1832,6 @@ describe('contract-test registry flags gated bare writes as sideEffects', () => 
     // resolve_dispatch_alert / unblock_sender (_sideEffects): their confirmed runs resolve an Action Queue card / remove a blocklist entry and its Gmail filter.
     // link_customer_family / unlink_customer_family (_sideEffects): their confirmed runs change a Same family link.
     // The invoice reminder and payment-plan tools (_sideEffects): their confirmed runs change reminders, send, schedule or create a plan.
-    expect(explicitlySkipped).toEqual(['save_customer_estimate', 'switch_appointment_property', 'resend_receipt', 'create_customer_link', 'send_autopay_setup_link', 'send_estimate', 'send_invoice', 'record_payment', 'void_invoice', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts', 'send_payout', 'cancel_payout', 'staff_login', 'price_store_order', 'buy_store_order', 'hold_newsletter', 'open_blog_preview', 'publish_blog_post', 'post_to_social', 'unschedule_social_post', 'switch_visit_to_annual_prepay', 'schedule_sms', 'mark_en_route', 'split_visit', 'label_visit_photo', 'complete_visit', 'place_call', 'send_contract', 'new_contract', 'enter_expense', 'edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice', 'pause_invoice_reminders', 'resume_invoice_reminders', 'stop_invoice_reminders', 'send_invoice_reminder_now', 'schedule_invoice_send', 'create_payment_plan', 'cancel_payment_plan', 'create_invoice', 'compose_email', 'set_customer_bill_to', 'set_customer_service_contact', 'update_customer_irrigation', 'approve_agent_review_draft', 'revise_agent_review_draft', 'ignore_agent_review_draft', 'resolve_dispatch_alert', 'unblock_sender', 'link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'propose_admin_edit']);
+    expect(explicitlySkipped).toEqual(['save_customer_estimate', 'switch_appointment_property', 'resend_receipt', 'create_customer_link', 'send_autopay_setup_link', 'send_estimate', 'send_invoice', 'record_payment', 'void_invoice', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts', 'send_payout', 'cancel_payout', 'staff_login', 'price_store_order', 'buy_store_order', 'hold_newsletter', 'open_blog_preview', 'publish_blog_post', 'post_to_social', 'unschedule_social_post', 'switch_visit_to_annual_prepay', 'schedule_sms', 'mark_en_route', 'split_visit', 'add_visit_service', 'label_visit_photo', 'complete_visit', 'place_call', 'send_contract', 'new_contract', 'enter_expense', 'edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice', 'pause_invoice_reminders', 'resume_invoice_reminders', 'stop_invoice_reminders', 'send_invoice_reminder_now', 'schedule_invoice_send', 'create_payment_plan', 'cancel_payment_plan', 'create_invoice', 'compose_email', 'set_customer_bill_to', 'set_customer_service_contact', 'update_customer_irrigation', 'approve_agent_review_draft', 'revise_agent_review_draft', 'ignore_agent_review_draft', 'resolve_dispatch_alert', 'unblock_sender', 'link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'propose_admin_edit']);
   });
 });

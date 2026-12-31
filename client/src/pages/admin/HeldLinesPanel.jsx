@@ -64,7 +64,7 @@ export function useHeldLines({ onError }) {
       .then((d) => { setLines(Array.isArray(d?.lines) ? d.lines : []); setLoading(false); })
       .catch((err) => {
         setLoading(false);
-        onError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Failed to load held lines.");
+        onError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Failed to load held lines.");
       });
   }, [onError]);
 

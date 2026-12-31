@@ -157,6 +157,34 @@ describe('scripts/check-static-ratchets.js', () => {
     expect(divergedRes.failures.join('\n')).toContain('loaded scripts/lib/admin-alert-scan.js differs from committed');
   });
 
+  test('compares a staff screen with main: a planted break fails, the fix passes, an old one may stay', () => {
+    const { dir } = makeFixtureRepo();
+    dirs.push(dir);
+    const screen = 'client/src/pages/admin/TaxPage.jsx';
+    const commit = (rel, source) => {
+      writeRel(dir, rel, source);
+      git(dir, ['add', '.']);
+      git(dir, ['commit', '-m', 'edit']);
+      return git(dir, ['rev-parse', 'HEAD']);
+    };
+    const main = commit(screen, 'export default () => <p>Saved — reload</p>;\n');
+    const check = (head) => runStaticRatchets({ cwd: dir, base: main, head });
+
+    const broken = check(commit(screen, 'export default () => <p>Saved — reload<Button variant="danger" /></p>;\n'));
+    expect(broken.ok).toBe(false);
+    expect(broken.failures).toEqual([expect.stringContaining(`[admin-ui] ${screen}`)]);
+    expect(broken.failures[0]).toContain('1 now, 0 on main (lines 1)');
+
+    expect(check(commit(screen, 'export default () => <p>Saved — reload<Button variant="ghost" /></p>;\n')).failures).toEqual([]);
+
+    git(dir, ['mv', screen, 'client/src/pages/admin/TaxesPage.jsx']);
+    git(dir, ['commit', '-m', 'rename']);
+    expect(check(git(dir, ['rev-parse', 'HEAD'])).failures).toEqual([]);
+
+    const unreadable = check(commit('client/src/pages/admin/Bad.jsx', 'export default () => <p>;\n'));
+    expect(unreadable.failures).toEqual([expect.stringContaining('could not check the staff screens')]);
+  });
+
   test('fails closed with nonzero exit and diagnostic when git merge-base cannot be established', () => {
     const { dir, baseSha } = makeFixtureRepo();
     dirs.push(dir);

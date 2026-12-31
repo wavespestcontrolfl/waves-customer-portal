@@ -33,7 +33,7 @@ import {
   Tab,
   TabPanel,
   Input,
-  Radio,
+  SwitchRow,
   SearchInput,
   Dialog,
   DialogHeader,
@@ -77,11 +77,8 @@ const SEND_CHANNELS = {
   email: { field: "email", label: "Recipient email", inputType: "email", placeholder: "prospect@example.com", verb: "emailed", noun: "Email" },
   sms: { field: "phone", label: "Mobile number", inputType: "tel", placeholder: "(941) 555-0100", verb: "texted", noun: "Text" },
 };
-const SEND_METHODS = {
-  email: { label: "Email", channels: ["email"] },
-  sms: { label: "Text message", channels: ["sms"] },
-  both: { label: "Text message and email", channels: ["email", "sms"] },
-};
+// What the server is asked for: one channel, or both.
+const methodFor = ({ email, sms }) => (email && sms ? "both" : email ? "email" : "sms");
 
 // Snapshot first, then the linked lead/customer — matches the server's
 // recipient fallback, so "link a contact first" prefills.
@@ -102,7 +99,7 @@ function SendReportResult({ result, to }) {
             ? outcome.error
             : outcome.blocked
               ? `${noun} did not go out. ${outcome.error}`
-              : `${noun} did not go out (${outcome.error || "send failed"}) — the link below still works, copy and share it manually.`;
+              : `${noun} did not go out (${outcome.error || "send failed"}). The link below still works, copy and share it manually.`;
         return <div key={channel} className="text-[14px] text-zinc-900">{line}</div>;
       })}
       <div className="flex gap-2 items-center">
@@ -125,14 +122,15 @@ function SendReportForm({ open, onClose, type, id, data, onSent, contactLocked }
   const email = ownContact(data, "email");
   const phone = ownContact(data, "phone");
   // Email stays the default; Text is preselected only when a number is the one contact on file.
-  const [method, setMethod] = useState(canText && phone && !email ? "sms" : "email");
+  const textFirst = Boolean(canText && phone && !email);
+  const [by, setBy] = useState({ email: !textFirst, sms: textFirst });
   const [to, setTo] = useState({ email, phone });
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const fieldId = useId();
 
-  const channels = SEND_METHODS[method].channels;
+  const channels = ["email", "sms"].filter((channel) => by[channel]);
   const send = async () => {
     if (busy) return;
     setBusy(true);
@@ -141,7 +139,7 @@ function SendReportForm({ open, onClose, type, id, data, onSent, contactLocked }
       const body = Object.fromEntries(channels.map((channel) => [SEND_CHANNELS[channel].field, to[SEND_CHANNELS[channel].field].trim()]));
       // Email alone posts the request it always has; method rides along
       // only where Text is offered.
-      if (canText) body.method = method;
+      if (canText) body.method = methodFor(by);
       const r = await adminFetch(`/admin/photo-assessments/${type}/${id}/send-report`, { method: "POST", body });
       const sent = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(requestReason(sent.error, r.status, "POST"));
@@ -163,10 +161,9 @@ function SendReportForm({ open, onClose, type, id, data, onSent, contactLocked }
         {result ? <SendReportResult result={result} to={to} /> : (
           <>
             {canText ? (
-              <div role="radiogroup" aria-label="Send by" className="flex flex-col">
-                {Object.entries(SEND_METHODS).map(([key, { label }]) => (
-                  <Radio key={key} id={`${fieldId}-by-${key}`} name={`${fieldId}-by`} label={label} disabled={busy} checked={method === key} onChange={() => setMethod(key)} />
-                ))}
+              <div role="group" aria-label="Send by">
+                <SwitchRow label="Email" checked={by.email} disabled={busy} onChange={(on) => setBy({ ...by, email: on })} />
+                <SwitchRow label="Text message" checked={by.sms} disabled={busy} onChange={(on) => setBy({ ...by, sms: on })} />
               </div>
             ) : (
               <p className="text-[14px] text-zinc-600">
@@ -192,7 +189,7 @@ function SendReportForm({ open, onClose, type, id, data, onSent, contactLocked }
         ) : (
           <>
             <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
-            <Button onClick={send} disabled={busy || !channels.every((channel) => to[SEND_CHANNELS[channel].field].trim())}>{busy ? "Sending…" : "Send"}</Button>
+            <Button onClick={send} disabled={busy || !channels.length || !channels.every((channel) => to[SEND_CHANNELS[channel].field].trim())}>{busy ? "Sending…" : "Send"}</Button>
           </>
         )}
       </DialogFooter>
@@ -303,7 +300,7 @@ function LawnTechView({ contract }) {
       <>
         <SodRow sod={contract?.new_sod} />
         <div className="text-[14px] text-zinc-500">
-          {contract?.cards ? "Everything found is on the photo cards in the report." : "No defensible findings — the report released in minimal mode."}
+          {contract?.cards ? "Everything found is on the photo cards in the report." : "No defensible findings. The report released in minimal mode."}
         </div>
       </>
     );
@@ -631,7 +628,7 @@ export default function PhotoAssessmentDetailSheet({ open, type, id, onClose, on
         <div className="flex flex-col gap-3 min-w-0">
           <div className="flex items-start justify-between gap-2 min-w-0">
             <div className="min-w-0">
-              <div className="text-[16px] font-semibold text-zinc-900">{TYPE_LABELS[type] || "Assessment"}{contactName ? ` — ${contactName}` : ""}</div>
+              <div className="text-[16px] font-semibold text-zinc-900">{TYPE_LABELS[type] || "Assessment"}{contactName ? `, ${contactName}` : ""}</div>
               {assessment ? (
                 <div className="flex items-center gap-2 mt-1 flex-wrap">
                   <Badge tone={stage.key === "sent" ? "strong" : "neutral"}>{stage.label}</Badge>

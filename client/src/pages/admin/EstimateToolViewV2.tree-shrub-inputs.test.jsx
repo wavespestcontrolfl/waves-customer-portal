@@ -28,7 +28,7 @@ function findCheckboxByLabel(container, re) {
   const label = Array.from(container.querySelectorAll("label")).find((el) =>
     re.test(el.textContent || ""),
   );
-  return label ? label.querySelector('input[type="checkbox"]') : null;
+  return label ? label.querySelector('[role="switch"]') : null;
 }
 
 function findSelectWithOption(container, value) {
@@ -70,7 +70,7 @@ describe("tree & shrub access select", () => {
       tsBox = findCheckboxByLabel(container, /^\s*Tree & Shrub\s*$/);
       expect(tsBox).toBeTruthy();
     });
-    expect(tsBox.checked).toBe(false);
+    expect(tsBox).toHaveAttribute('aria-checked', 'false');
     expect(accessSelect()).toBeUndefined();
 
     fireEvent.click(tsBox);

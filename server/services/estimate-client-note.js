@@ -23,10 +23,10 @@ function checkedNotes(notes, estimateData) {
   throw err;
 }
 
-/** The estimate payload's `notes`, plus `customerNote` when the page may show it. */
+/** The estimate payload's `notes` and `customerNote`, when the page may show them. An older note stays off the payload too. */
 function publicNotes(notes, estimateData) {
   const shown = isClientNote(notes, estimateData) && !customerCopyViolations(notes).length;
-  return { notes: notes || null, ...(shown && { customerNote: String(notes) }) };
+  return shown ? { notes, customerNote: String(notes) } : { notes: null };
 }
 
 module.exports = { checkedNotes, publicNotes };

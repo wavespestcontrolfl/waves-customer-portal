@@ -28,6 +28,7 @@
  *   'autopay'             |   // autopay pre-charge / card state notices
  *   'payment_link'        |   // tap-to-pay link
  *   'payer_payment_link'  |   // the pay link texted to a third-party Bill-To payer's AP phone (GATE_PAYER_INVOICE_SMS)
+ *   'payer_visit_notice'  |   // a booked visit, told once to the third-party payer's AP phone (GATE_PAYER_VISIT_NOTICE)
  *   'card_request'        |   // secure-appointment card-on-file capture link
  *   'document_request'    |   // e-sign document request / reminder
  *   'estimate_followup'   |   // estimate sent / viewed / nudge
@@ -98,6 +99,7 @@ const MESSAGE_PURPOSES = [
   'autopay',
   'payment_link',
   'payer_payment_link',
+  'payer_visit_notice',
   'card_request',
   'document_request',
   'estimate_followup',
@@ -400,6 +402,19 @@ const PURPOSE_POLICY = {
     requirePayerPhoneMatch: true,
     // No notification_prefs backup exists for the payer's phone, so an unreadable suppression row refuses (retryable) and the
     // row is read again at the provider handoff (send-customer-message.js recheckVerifiedSuppression).
+    requireVerifiedSuppression: true,
+  },
+  // A booked visit, told once to the person who pays for it (services/payer-visit-notice.js). payer_payment_link's rules, with
+  // the payer proven from the visit instead of an invoice.
+  payer_visit_notice: {
+    allowEmoji: false,
+    allowExactPrice: false,
+    maxSegments: 3,
+    requireConsent: 'none',
+    prefsColumn: null,
+    minIdentityTrust: 'phone_matches_customer',
+    requireIds: ['customerId'],
+    requireVisitPayerPhoneMatch: true,
     requireVerifiedSuppression: true,
   },
   // Card-on-file capture link for a booked visit (appointment-card-request

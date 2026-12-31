@@ -372,7 +372,7 @@ export function buildMigrationSet({ data, catalog, fromId, toId }) {
     if (lane.lock) return ["approval", `locked: ${lane.lock.label || "by ruling"}`];
     if (lane.inbound) return ["approval", "carries customer content"];
     if (lane.continuity === "unchecked") return ["approval", "unchecked after a switch"];
-    if (lane.continuity === "judged") return ["shadow", "judged — run shadow first"];
+    if (lane.continuity === "judged") return ["shadow", "judged: run shadow first"];
     return ["eligible", "verified by a deterministic check"];
   };
   const push = (entry) => {

@@ -140,8 +140,8 @@ describe("an ok read", () => {
     await screen.findByTestId("roof-read-result");
     fetchMock.mockImplementationOnce((url, init) => reply({ read: READ({ tech_final_count: 4, tech_final_flags: JSON.parse(init.body).flags }) }));
     fireEvent.change(screen.getByLabelText("Entry points the tech counted"), { target: { value: "4" } });
-    fireEvent.click(screen.getByRole("checkbox", { name: "Tech saw: Plumbing vent stacks" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Tech saw: Chimney or flue" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Tech saw: Plumbing vent stacks" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Tech saw: Chimney or flue" }));
     fireEvent.click(screen.getByTestId("roof-read-save"));
     await screen.findByText("Saved.");
     const patch = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH");
@@ -182,7 +182,7 @@ describe("an ok read", () => {
     await screen.findByTestId("roof-read-result");
     expect(screen.getByLabelText("Entry points the tech counted")).toHaveValue(1);
     fetchMock.mockImplementationOnce(() => reply({ read: READ({ tech_final_count: 1, tech_final_flags: { gable_vents: "unsure", chimney_or_flue: "yes" } }) }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Tech saw: Chimney or flue" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Tech saw: Chimney or flue" }));
     fireEvent.click(screen.getByTestId("roof-read-save"));
     await screen.findByText("Saved.");
     const patch = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH");
@@ -200,13 +200,13 @@ describe("an ok read", () => {
     expect(screen.getByTestId("roof-read-save-first")).toHaveTextContent("Save the estimate first to record the tech's count.");
     // The count input and the checkboxes are under the same guard, so nothing can be entered that cannot be saved.
     expect(screen.getByLabelText("Entry points the tech counted")).toBeDisabled();
-    for (const { label } of ROOF_TYPES) expect(screen.getByRole("checkbox", { name: `Tech saw: ${label}` })).toBeDisabled();
+    for (const { label } of ROOF_TYPES) expect(screen.getByRole("switch", { name: `Tech saw: ${label}` })).toBeDisabled();
     fireEvent.click(screen.getByTestId("roof-read-save"));
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
     rerender(<RoofReadPanel spot={SPOT} address={ADDR} estimateId={EST} />);
     expect(screen.getByTestId("roof-read-save")).not.toBeDisabled();
     expect(screen.getByLabelText("Entry points the tech counted")).not.toBeDisabled();
-    expect(screen.getByRole("checkbox", { name: "Tech saw: Gable vents" })).not.toBeDisabled();
+    expect(screen.getByRole("switch", { name: "Tech saw: Gable vents" })).not.toBeDisabled();
     expect(screen.queryByTestId("roof-read-save-first")).toBeNull();
   });
 
@@ -216,12 +216,12 @@ describe("an ok read", () => {
     await screen.findByTestId("roof-read-result");
     fetchMock.mockImplementationOnce(() => reply({ read: READ({ tech_final_count: 9, tech_final_flags: { gable_vents: "yes" } }) }));
     fireEvent.change(screen.getByLabelText("Entry points the tech counted"), { target: { value: "4" } });
-    fireEvent.click(screen.getByRole("checkbox", { name: "Tech saw: Chimney or flue" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Tech saw: Chimney or flue" }));
     fireEvent.click(screen.getByTestId("roof-read-save"));
     await screen.findByText("Saved.");
     expect(screen.getByLabelText("Entry points the tech counted")).toHaveValue(9);
-    expect(screen.getByRole("checkbox", { name: "Tech saw: Gable vents" })).toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Tech saw: Chimney or flue" })).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: "Tech saw: Gable vents" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Tech saw: Chimney or flue" })).not.toBeChecked();
     // The edited markers are clear: the next save of nothing sends nothing.
     fireEvent.click(screen.getByTestId("roof-read-save"));
     expect(await screen.findByRole("alert")).toHaveTextContent(/Change the count or an entry point first/);
@@ -238,13 +238,13 @@ describe("an ok read", () => {
     fireEvent.click(screen.getByTestId("roof-read-save"));
     await waitFor(() => expect(screen.getByTestId("roof-read-save")).toBeDisabled());
     expect(screen.getByLabelText("Entry points the tech counted")).toBeDisabled();
-    for (const { label } of ROOF_TYPES) expect(screen.getByRole("checkbox", { name: `Tech saw: ${label}` })).toBeDisabled();
+    for (const { label } of ROOF_TYPES) expect(screen.getByRole("switch", { name: `Tech saw: ${label}` })).toBeDisabled();
     fireEvent.click(screen.getByTestId("roof-read-save"));
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH")).toHaveLength(1);
     finish();
     await screen.findByText("Saved.");
     expect(screen.getByLabelText("Entry points the tech counted")).not.toBeDisabled();
-    expect(screen.getByRole("checkbox", { name: "Tech saw: Gable vents" })).not.toBeDisabled();
+    expect(screen.getByRole("switch", { name: "Tech saw: Gable vents" })).not.toBeDisabled();
   });
 
   it("sends nothing when there is no count and no touched entry point", async () => {
@@ -277,8 +277,8 @@ describe("an ok read", () => {
     tap();
     await screen.findByTestId("roof-read-result");
     expect(screen.getByLabelText("Entry points the tech counted")).toHaveValue(2);
-    expect(screen.getByRole("checkbox", { name: "Tech saw: Gable vents" })).toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Tech saw: Plumbing vent stacks" })).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: "Tech saw: Gable vents" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Tech saw: Plumbing vent stacks" })).not.toBeChecked();
     expect(screen.getByText(/Reused from an earlier read/)).toBeInTheDocument();
   });
 });
@@ -507,10 +507,10 @@ describe("confirmed points", () => {
 
   it("shows the hide checkbox checked by default and unchecked when the saved read is hidden", async () => {
     await opened();
-    expect(screen.getByRole("checkbox", { name: "Show these points on the customer estimate" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Show these points on the customer estimate" })).toBeChecked();
     cleanup();
     await opened({}, READ({ hide_on_estimate: true, tech_pins: SAVED }));
-    expect(screen.getByRole("checkbox", { name: "Show these points on the customer estimate" })).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: "Show these points on the customer estimate" })).not.toBeChecked();
   });
 
   it("saves the exact payload: the points, the panel's own map point as the crop, and the hide flag", async () => {
@@ -518,7 +518,7 @@ describe("confirmed points", () => {
     fireEvent.click(screen.getAllByTestId("roof-read-pin")[0]);
     fireEvent.change(screen.getByLabelText("Note"), { target: { value: "  front left  " } });
     fireEvent.click(frame(), { clientX: 50, clientY: 25 });
-    fireEvent.click(screen.getByRole("checkbox", { name: "Show these points on the customer estimate" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Show these points on the customer estimate" }));
     fetchMock.mockImplementationOnce(() => reply({
       read: READ({
         hide_on_estimate: true,
@@ -543,7 +543,7 @@ describe("confirmed points", () => {
     // The count and flags are not part of a points save.
     expect(lastBody()).not.toHaveProperty("count");
     expect(lastBody()).not.toHaveProperty("flags");
-    expect(screen.getByRole("checkbox", { name: "Show these points on the customer estimate" })).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: "Show these points on the customer estimate" })).not.toBeChecked();
   });
 
   it("takes the server's values after a save, and clears the edited marker", async () => {
@@ -637,7 +637,7 @@ describe("confirmed points", () => {
     expect(await screen.findByTestId("roof-read-points-error")).toHaveTextContent(/The roof photo has not loaded/);
     expect(patches()).toHaveLength(0);
     // The checkbox is its own choice and needs no photo.
-    fireEvent.click(screen.getByRole("checkbox", { name: "Show these points on the customer estimate" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Show these points on the customer estimate" }));
     fetchMock.mockImplementationOnce(() => reply({ read: READ({ tech_pins: SAVED, points_address: null, hide_on_estimate: true }) }));
     fireEvent.click(screen.getByTestId("roof-read-points-save"));
     await screen.findByText("Points saved.");
@@ -655,13 +655,13 @@ describe("confirmed points", () => {
     expect(screen.getByTestId("roof-read-points-unconfirmed")).toBeInTheDocument();
     // The photo is on screen. Staff untick Show and save: the list is not sent, so a stored note the server would now
     // refuse cannot block the hide.
-    fireEvent.click(screen.getByRole("checkbox", { name: "Show these points on the customer estimate" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Show these points on the customer estimate" }));
     fetchMock.mockImplementationOnce(() => reply({ read: READ({ tech_pins: SAVED, points_address: null, hide_on_estimate: true }) }));
     fireEvent.click(screen.getByTestId("roof-read-points-save"));
     await screen.findByText("Points saved.");
     expect(lastBody()).toEqual({ hide_on_estimate: true });
     // Ticking Show again is a choice to show the points: that save confirms the list with the checkbox.
-    fireEvent.click(screen.getByRole("checkbox", { name: "Show these points on the customer estimate" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Show these points on the customer estimate" }));
     fetchMock.mockImplementationOnce(() => reply({ read: READ({ tech_pins: SAVED }) }));
     fireEvent.click(screen.getByTestId("roof-read-points-save"));
     await screen.findByText("Points saved.");
@@ -704,7 +704,7 @@ describe("confirmed points", () => {
     fireEvent.click(screen.getByTestId("roof-read-points-save"));
     await waitFor(() => expect(screen.getByTestId("roof-read-points-save")).toBeDisabled());
     expect(screen.getByTestId("roof-read-add-point")).toBeDisabled();
-    expect(screen.getByRole("checkbox", { name: "Show these points on the customer estimate" })).toBeDisabled();
+    expect(screen.getByRole("switch", { name: "Show these points on the customer estimate" })).toBeDisabled();
     fireEvent.click(frame(), { clientX: 80, clientY: 40 });
     fireEvent.click(screen.getByTestId("roof-read-points-save"));
     expect(patches()).toHaveLength(1);
@@ -718,7 +718,7 @@ describe("confirmed points", () => {
     expect(screen.getByTestId("roof-read-points-save")).toBeDisabled();
     expect(screen.getByTestId("roof-read-points-save-first")).toHaveTextContent("Save the estimate first to record the tech's points.");
     expect(screen.getByTestId("roof-read-add-point")).toBeDisabled();
-    expect(screen.getByRole("checkbox", { name: "Show these points on the customer estimate" })).toBeDisabled();
+    expect(screen.getByRole("switch", { name: "Show these points on the customer estimate" })).toBeDisabled();
     fireEvent.click(frame(), { clientX: 50, clientY: 25 });
     expect(screen.queryAllByTestId("roof-read-point")).toHaveLength(0);
     for (const s of screen.getAllByTestId("roof-read-pin")) expect(s).toBeDisabled();
@@ -763,7 +763,7 @@ describe("saving only what changed", () => {
 
   it("sends only hide_on_estimate when only the checkbox changed, with no points and no crop", async () => {
     await opened();
-    fireEvent.click(screen.getByRole("checkbox", SHOW));
+    fireEvent.click(screen.getByRole("switch", SHOW));
     fetchMock.mockImplementationOnce(() => reply({ read: READ({ hide_on_estimate: true, tech_pins: SAVED }) }));
     fireEvent.click(screen.getByTestId("roof-read-points-save"));
     await screen.findByText("Points saved.");
@@ -805,8 +805,8 @@ describe("saving only what changed", () => {
 
   it("sends nothing and says so when the checkbox is toggled back to what the server holds", async () => {
     await opened();
-    fireEvent.click(screen.getByRole("checkbox", SHOW));
-    fireEvent.click(screen.getByRole("checkbox", SHOW));
+    fireEvent.click(screen.getByRole("switch", SHOW));
+    fireEvent.click(screen.getByRole("switch", SHOW));
     fireEvent.click(screen.getByTestId("roof-read-points-save"));
     expect(await screen.findByTestId("roof-read-points-error")).toHaveTextContent("Change a point or the checkbox first.");
     expect(patches()).toHaveLength(0);
@@ -836,7 +836,7 @@ describe("saving only what changed", () => {
     fetchMock.mockImplementationOnce(() => new Promise((resolve) => { finishPoints = resolve; }));
     fireEvent.click(screen.getByTestId("roof-read-points-save"));
     fetchMock.mockImplementationOnce((url, init) => reply({ read: READ({ tech_pins: SAVED, tech_final_flags: JSON.parse(init.body).flags }) }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Tech saw: Plumbing vent stacks" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Tech saw: Plumbing vent stacks" }));
     fireEvent.click(screen.getByTestId("roof-read-save"));
     await screen.findByText("Saved.");
     expect(screen.getByTestId("roof-read-saved-plumbing_vent_stacks")).not.toHaveTextContent("None");
@@ -868,13 +868,13 @@ describe("saving only what changed", () => {
     fireEvent.change(screen.getByLabelText("Entry points the tech counted"), { target: { value: "2" } });
     fireEvent.click(screen.getByTestId("roof-read-save"));
     // While the count save is in flight, staff hide the points and that save lands first.
-    fireEvent.click(screen.getByRole("checkbox", SHOW));
+    fireEvent.click(screen.getByRole("switch", SHOW));
     fetchMock.mockImplementationOnce(() => reply({ read: READ({ hide_on_estimate: true, tech_pins: SAVED }) }));
     fireEvent.click(screen.getByTestId("roof-read-points-save"));
     await screen.findByText("Points saved.");
     finish(await reply({ read: READ({ tech_final_count: 2, hide_on_estimate: false, tech_pins: SAVED }) }));
     await screen.findByText("Saved.");
-    expect(screen.getByRole("checkbox", SHOW)).not.toBeChecked();
+    expect(screen.getByRole("switch", SHOW)).not.toBeChecked();
   });
 
   it("locks the points editor on a read whose AI answer did not work, and says to read again", async () => {
@@ -892,15 +892,15 @@ describe("saving only what changed", () => {
     fetchMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     fireEvent.change(screen.getByLabelText("Entry points the tech counted"), { target: { value: "2" } });
     fireEvent.click(screen.getByTestId("roof-read-save"));
-    fireEvent.click(screen.getByRole("checkbox", SHOW));
+    fireEvent.click(screen.getByRole("switch", SHOW));
     finish(await reply({ read: READ({ tech_final_count: 2, hide_on_estimate: false, tech_pins: SAVED }) }));
     await screen.findByText("Saved.");
-    expect(screen.getByRole("checkbox", SHOW)).not.toBeChecked();
+    expect(screen.getByRole("switch", SHOW)).not.toBeChecked();
   });
 
   it("never sends an untouched checkbox, even after a count answer shows another tab's hide choice", async () => {
     await opened();
-    expect(screen.getByRole("checkbox", SHOW)).toBeChecked();
+    expect(screen.getByRole("switch", SHOW)).toBeChecked();
     // A count save comes back with the points hidden by another tab; a count answer changes only the count and flags.
     fetchMock.mockImplementationOnce(() => reply({ read: READ({ tech_final_count: 2, hide_on_estimate: true, tech_pins: SAVED }) }));
     fireEvent.change(screen.getByLabelText("Entry points the tech counted"), { target: { value: "2" } });
@@ -1001,7 +1001,7 @@ describe("the county photo", () => {
     fireEvent.click(frame(), { clientX: 50, clientY: 25 });
     expect(screen.queryAllByTestId("roof-read-point")).toHaveLength(0);
     // The checkbox is about visibility, not the photo, so it stays usable.
-    expect(screen.getByRole("checkbox", SHOW)).not.toBeDisabled();
+    expect(screen.getByRole("switch", SHOW)).not.toBeDisabled();
     fireEvent.load(frame().querySelector("img"));
     expect(screen.queryByTestId("roof-read-image-loading")).toBeNull();
     expect(screen.getByTestId("roof-read-add-point")).not.toBeDisabled();

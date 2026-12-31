@@ -14,6 +14,7 @@ const { monthRange, getBookCosts } = require('./book-costs');
 const { OFFICE_CATEGORIES } = require('./monthly-financial-snapshot');
 const { leaveOutPayRunCategory } = require('./pay-run-books');
 const featureGates = require('../config/feature-gates');
+const { behind } = require('./number-rows');
 
 // Every other expense category, left out of office cost on purpose. One in neither list is reported, so new money is never dropped unseen.
 const NOT_OFFICE = [
@@ -31,7 +32,7 @@ const usd = (dollars) => `$${Number(dollars).toLocaleString('en-US', { minimumFr
 const total = (list, valueOf) => list.reduce((sum, item) => sum + cents(valueOf(item)), 0) / 100;
 const apart = (a, b) => Math.abs(cents(a) - cents(b)) > NEAR_CENTS;
 const some = (names) => `${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`;
-const answer = (name, wrong, fine) => ({ off: wrong.length > 0, line: `${name}: ${wrong.length ? wrong.join('; ') : fine}.` });
+const answer = (name, wrong, fine, rows = []) => ({ off: wrong.length > 0, rows, line: `${name}: ${wrong.length ? wrong.join('; ') : fine}.` });
 // The newest month the 5:35 AM job must have stored by now: it writes the month just closed on the 2nd, after this check.
 const lastMonth = (now) => etMonthStart(addETDays(now, -2), -1).slice(0, 7);
 const costsScreen = (conn, month, now) => getBookCosts(conn, monthRange(month, now), now);
@@ -83,9 +84,9 @@ async function margins(conn, now) {
 // The visits staff finished against the costs written for them, the products logged on them, and the prices those products have.
 async function visitsCosted(conn, now) {
   const [value, yesterday] = [await getRealMargins(conn, { now }), etDateString(addETDays(now, -1))];
-  const missing = await visitsLeftOut(conn, value.from, yesterday).orderBy('ss.scheduled_date', 'desc').select('ss.scheduled_date as date', 'ss.service_type');
+  const missing = await visitsLeftOut(conn, value.from, yesterday).orderBy('ss.scheduled_date', 'desc').select('ss.id', 'ss.scheduled_date as date', 'ss.service_type');
   const bare = await finished(conn).whereBetween('jc.service_date', [etDateString(addETDays(now, -PRODUCT_CHECK_DAYS)), yesterday])
-    .whereRaw(`NOT ${UNTREATED}`).whereRaw('COALESCE(jc.products_cost, 0) = 0 AND COALESCE(jc.service_type, \'\') !~* ?', [NO_PRODUCTS_EXPECTED.source]).orderBy('jc.service_date', 'desc').select('jc.service_date as date', 'jc.service_type');
+    .whereRaw(`NOT ${UNTREATED}`).whereRaw('COALESCE(jc.products_cost, 0) = 0 AND COALESCE(jc.service_type, \'\') !~* ?', [NO_PRODUCTS_EXPECTED.source]).orderBy('jc.service_date', 'desc').select('jc.id', 'jc.service_date as date', 'jc.service_type');
   const products = [...value.services, ...value.free].flatMap((service) => service.productLines);
   const named = (fits) => [...new Set(products.filter(fits).map((product) => product.name))];
   const [stale, unpriced] = [named((product) => product.stale), named((product) => product.unpriced > 0 || product.price == null)];
@@ -99,7 +100,10 @@ async function visitsCosted(conn, now) {
     unpriced.length && `${unpriced.length} used products with no price, now or on some visits (${some(unpriced)})`,
     stale.length && `${stale.length} used products with an out-of-date price (${some(stale)})`,
     unplanned.length && `${unplanned.length} products on a service plan with no price, or a rate that cannot be priced (${some(unplanned)})`,
-  ].filter(Boolean), 'every visit has its costs and products, at prices that are up to date');
+  ].filter(Boolean), 'every visit has its costs and products, at prices that are up to date', [
+    ...behind('no_costs', 'scheduled_services', missing), ...behind('no_product_cost', 'job_costs', bare),
+    ...[['no_price', unpriced], ['old_price', stale], ['plan_no_price', unplanned]].flatMap(([kind, names]) => behind(kind, 'products_catalog.name', names)),
+  ]);
 }
 
 /** In the shape of number-checks.js' CHECKS. */

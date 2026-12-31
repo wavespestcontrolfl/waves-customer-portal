@@ -10,10 +10,11 @@
  */
 const logger = require('./logger');
 const { listMissedStock } = require('./missed-stock');
-const { latestCount, usedBeforeCount } = require('./inventory-count-guard');
+const { recentCounts, countFor, usedBeforeCount } = require('./inventory-count-guard');
 const { UNTREATED, NO_PRODUCTS_EXPECTED } = require('./real-margins');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { plural, groupOf } = require('./morning-ops-audit-list-checks');
+const { notUndoneSql } = require('./inventory-operations');
 
 const DAYS = 7;
 // A visit with no product stands out only where at least 8 in 10 finished visits of that service have one.
@@ -23,7 +24,7 @@ const USUAL_SHARE = 0.8;
 const STOCK_LINK = '/admin/inventory?tab=missed-stock';
 
 const VISIT = `sr.id AS record_id, sr.service_date, sr.started_at, sr.service_type, ss.arrived_at, ss.check_in_time, ss.actual_start_time,
-  ss.scheduled_date, TRIM(CONCAT_WS(' ', c.first_name, LEFT(c.last_name, 1))) AS customer`;
+  ss.scheduled_date, ss.technician_id, TRIM(CONCAT_WS(' ', c.first_name, LEFT(c.last_name, 1))) AS customer`;
 const VISIT_JOINS = `LEFT JOIN customers c ON c.id = sr.customer_id LEFT JOIN scheduled_services ss ON ss.id = sr.scheduled_service_id`;
 const SAVED_LINES = `jsonb_array_elements(CASE WHEN jsonb_typeof(sr.structured_notes->'inventoryDeductions') = 'array'
   THEN sr.structured_notes->'inventoryDeductions' ELSE '[]'::jsonb END)`;
@@ -35,7 +36,7 @@ const ADDED_LATER = `
   LEFT JOIN products_catalog p ON p.id = sp.product_id ${VISIT_JOINS}
   WHERE sr.service_date >= ? AND p.active IS NOT FALSE
     AND NOT EXISTS (SELECT 1 FROM product_inventory_movements m WHERE m.movement_type = 'usage' AND m.product_id = sp.product_id
-      AND (m.service_record_id = sr.id OR m.scheduled_service_id = sr.scheduled_service_id))
+      AND (m.service_record_id = sr.id OR m.scheduled_service_id = sr.scheduled_service_id) AND ${notUndoneSql('m')})
     AND NOT EXISTS (SELECT 1 FROM ${SAVED_LINES} AS line(saved) WHERE line.saved->>'productId' = sp.product_id::text)`;
 
 // Came off as a line of the report, and the report no longer has the product.
@@ -44,6 +45,7 @@ const TAKEN_OFF_REPORT = `
   FROM service_records sr JOIN product_inventory_movements m ON m.service_record_id = sr.id
   JOIN products_catalog p ON p.id = m.product_id ${VISIT_JOINS}
   WHERE sr.service_date >= ? AND m.movement_type = 'usage' AND m.service_product_id IS NULL AND m.stock_after <> m.stock_before
+    AND ${notUndoneSql('m')}
     AND EXISTS (SELECT 1 FROM ${SAVED_LINES} AS line(saved)
       WHERE line.saved->>'movementId' = m.id::text AND line.saved->>'serviceProductId' IS NOT NULL)
     AND NOT EXISTS (SELECT 1 FROM service_products sp WHERE sp.service_record_id = sr.id
@@ -65,7 +67,7 @@ const TAKEN_TWICE = `
   JOIN products_catalog p ON p.id = m.product_id ${VISIT_JOINS}
   WHERE sr.service_date >= ? AND m.movement_type = 'usage' AND again.movement_type = 'usage'
     AND m.stock_after <> m.stock_before AND again.stock_after <> again.stock_before
-    AND (again.created_at, again.id) > (m.created_at, m.id)
+    AND (again.created_at, again.id) > (m.created_at, m.id) AND ${notUndoneSql('m')} AND ${notUndoneSql('again')}
     AND (${lineOf('again')} = ${lineOf('m')} OR ${unsaved('again')} OR ${unsaved('m')} OR again.service_record_id <> m.service_record_id
       OR COALESCE(again.metadata->>'source' = 'completion_consumable', false) <> COALESCE(m.metadata->>'source' = 'completion_consumable', false))`;
 
@@ -80,11 +82,11 @@ const NO_PRODUCT = `
   SELECT ${VISIT} FROM finished f JOIN usual USING (service_type) JOIN service_records sr ON sr.id = f.id ${VISIT_JOINS}
   WHERE NOT f.has_product AND f.service_date >= ? ORDER BY sr.service_date DESC, sr.id`;
 
-// A count of the shelf made after the visit already has the right total, so there is nothing left to fix.
+// A count made after the visit, of everything or of that technician's truck, already has the right total: nothing left to fix.
 async function stillOff(conn, rows) {
   const ids = [...new Set(rows.map((row) => row.product_id).filter(Boolean))];
-  const counts = new Map(await Promise.all(ids.map(async (id) => [id, await latestCount(conn, id)])));
-  return rows.filter((row) => !usedBeforeCount({ scheduledService: row, serviceRecord: row }, counts.get(row.product_id)));
+  const counts = new Map(await Promise.all(ids.map(async (id) => [id, await recentCounts(conn, id)])));
+  return rows.filter((row) => !usedBeforeCount({ scheduledService: row, serviceRecord: row }, countFor(counts.get(row.product_id) || [], row.technician_id)));
 }
 
 const linesOf = async (conn, sql, since, finding) => (await stillOff(conn, (await conn.raw(sql, [since])).rows))

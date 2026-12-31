@@ -1,11 +1,11 @@
 // An admin decides on a second contact entered at a visit (server/services/customer-contact-requests.js): on the admin Job
 // tab's "Customer info" card (`ask` given) and on the customer page (`customerId` given: it reads the open request itself
 // and shows nothing when there is none). Two taps: "Check and approve" lists what approving does, then "Approve" saves
-// exactly that. The email is saved only when ticked, because it can start getting visit emails with no consent step.
+// exactly that. The email is saved only when its switch is on, because it can start getting visit emails with no consent step.
 // Rejecting clears the phone and email the technician typed, so it asks first.
 import { useEffect, useState } from 'react';
 import { formatPhone } from '../../lib/formatPhone';
-import { useConfirmDialog } from '../ui';
+import { SwitchRow, useConfirmDialog } from '../ui';
 import { C, FactRows, btnSlideRow, frameStyle, headingStyle, mutedStyle, primaryBtn, quietBtn, relationshipLabel, slideBtn } from './visitCardParts';
 
 const HANDLED = 'This request was already handled, so nothing was changed.';
@@ -89,10 +89,7 @@ export default function ContactRequestReview({ request, ask = null, customerId =
       {error && <p role="alert" style={{ ...mutedStyle, color: C.red }}>{error}</p>}
       {plan && <PlanLines plan={plan} />}
       {plan && open.email && (
-        <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 48, fontSize: 14, color: C.text }}>
-          <input type="checkbox" checked={includeEmail} disabled={busy} onChange={(e) => check(e.target.checked)} style={{ width: 22, height: 22, flex: '0 0 auto' }} />
-          <span>Also save {open.email}. Check the spelling. When this is ticked, the list above says which emails it starts getting.</span>
-        </label>
+        <SwitchRow label={`Also save ${open.email}`} detail="Check the spelling. When this is on, the list above says which emails it starts getting." checked={includeEmail} disabled={busy} onChange={check} />
       )}
       <div role="group" aria-label="Contact decision" className="u-edge-fade" style={btnSlideRow}>
         {plan?.effects

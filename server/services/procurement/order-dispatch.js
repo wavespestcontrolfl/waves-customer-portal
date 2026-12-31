@@ -1333,13 +1333,13 @@ async function claimRequest(trx, { requestId, registry, deadAdapters = null, log
 // policy (`procurement.history_total_auto_order`) is enabled and lists `<adapter>:<vendorSku>`.
 const noTotalBeforeOrder = (adapter) => adapter?.preSubmitTotal !== 'vendor';
 // What proves a delivered vendor order is already in the product's stock count. countedAt: the
-// product's last PHYSICAL count (inventory-count-guard's own classification and effective time),
+// product's last PHYSICAL count of all of it (truck-split allCountedAt: with two trucks, every truck),
 // ISO text or null. receivedOrders: the numbers of this vendor's portal-placed orders (placed_at +
 // external_order_number, unrevoked, not awaiting a second receipt via landedAfterReceive) whose
 // request was received. A manual receipt on a parked request records no vendor order number, so an
 // unlinked candidate named in evidence.outstandingOrder is NEVER treated as received here.
 async function deliveryEvidence(conn, { productId, vendorId }) {
-  const count = await require('../inventory-count-guard').latestCount(conn, productId);
+  const countedAt = await require('../truck-split').allCountedAt(productId, conn);
   const placedNumbers = await conn('vendor_orders as vo')
     .join('product_restock_requests as prr', 'prr.id', 'vo.restock_request_id')
     .where({ 'prr.product_id': productId, 'prr.status': 'received', 'vo.vendor_id': vendorId })
@@ -1349,7 +1349,7 @@ async function deliveryEvidence(conn, { productId, vendorId }) {
     .whereRaw("NULLIF(vo.evidence->>'landedAfterReceive', '') IS NULL")
     .pluck('vo.external_order_number');
   const receivedOrders = (placedNumbers || []).filter((n) => n != null).map(String);
-  return { countedAt: count?.countedAt ? new Date(count.countedAt).toISOString() : null, receivedOrders };
+  return { countedAt: countedAt ? new Date(countedAt).toISOString() : null, receivedOrders };
 }
 const requestSince = (request) => (request?.created_at ? new Date(request.created_at).toISOString() : null);
 

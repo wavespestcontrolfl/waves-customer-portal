@@ -1,4 +1,5 @@
 const db = require('../../models/db');
+const { lateLinesOut } = require('../lawn-weed-mix');
 const { DEFAULT_TIME_ZONE, formatReadyTime, normalizeDate } = require('./time-format');
 const { normalizeAdvisoryForTreatmentScope, parseJsonObject, resolveTracedExteriorZone } = require('./report-data');
 const { isSprayApplicationMethod } = require('./service-line-configs');
@@ -159,7 +160,8 @@ async function buildReentryContext({ record, now = new Date(), knex = db } = {})
   if (!applications) {
     applications = await knex('service_products')
       .where({ service_record_id: record.id })
-      .select('id', 'applied_at', 'created_at', 'application_area', 'application_method', 'targets')
+      .select('id', 'applied_at', 'created_at', 'application_area', 'application_method', 'targets', 'product_id', 'area_addon_key')
+      .then(lateLinesOut(knex, record))
       .catch(() => { applicationsLoadFailed = true; return []; });
   }
   const tracedExteriorZone = record.tracedExteriorZone !== undefined

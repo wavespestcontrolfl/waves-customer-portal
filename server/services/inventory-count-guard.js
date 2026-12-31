@@ -27,6 +27,8 @@ const NOT_COUNT_SOURCES = new Set([
   'siteone_invoice', 'amazon_delivery', 'domyown_shipment', 'gemplers_shipment',
   'homedepot_delivery', 'sprayerdepot_shipment', 'stickermule_delivery', 'tipco_delivery',
   'inventory_unit_review_fix',
+  // Its undo of a held movement carries that count's time (visit-late-products.js undoStock).
+  'late_products',
 ]);
 const COUNT_REASON_RE = /\bcount\b|physical/i;
 // How many recent corrections to read when looking for the newest count.
@@ -65,7 +67,8 @@ function isCountCorrection(movement) {
   if (!movement || movement.movement_type !== 'correction') return false;
   const meta = parseMetadata(movement.metadata);
   const source = typeof meta.source === 'string' ? meta.source : '';
-  if (NOT_COUNT_SOURCES.has(source)) return false;
+  // An amount added to or taken off one truck, whatever its reason says (truck-split-changes.js).
+  if (NOT_COUNT_SOURCES.has(source) || meta.truckChange) return false;
   if (validDate(meta.countedAt)) return true;
   if (sourceIsCount(source, meta.setTotal)) return true;
   return typeof meta.reason === 'string' && COUNT_REASON_RE.test(meta.reason);
@@ -77,20 +80,47 @@ function countTime(movement) {
   return counted || validDate(movement?.created_at);
 }
 
-// The product's newest count correction, or null when it has never been counted.
-async function latestCount(conn, productId) {
-  if (!productId) return null;
+// Whose stock a count speaks for: null for everything, else { technician id: when }. The office's count of one truck
+// (truck-split-changes.js) set the total from the other trucks' own counts too, so it has those at their own times.
+function trucksCounted(row, countedAt) {
+  const { truckId, otherTrucksCountedAt } = parseMetadata(row.metadata);
+  if (!truckId) return null;
+  const others = Object.entries(otherTrucksCountedAt || {}).map(([technicianId, at]) => [technicianId, new Date(at)]);
+  return { ...Object.fromEntries(others), [row.technician_id]: countedAt };
+}
+
+// Since when every truck had been counted, for a count that left nothing unexplained, else null. It speaks for a driver who had
+// left by then too: what they used before it was gone from the trucks already.
+function allTrucksCounted(row, trucks) {
+  const { roster } = parseMetadata(row.metadata);
+  return trucks && roster?.every((technicianId) => trucks[technicianId]) ? new Date(Math.min(...roster.map((technicianId) => trucks[technicianId]))) : null;
+}
+
+// The product's newest count corrections, newest first: [{ id, countedAt, trucks }].
+async function recentCounts(conn, productId) {
+  if (!productId) return [];
   const rows = await conn('product_inventory_movements')
-    .where({ product_id: productId, movement_type: 'correction' })
+    .where((q) => q.where({ product_id: productId, movement_type: 'correction' }).whereRaw("metadata->>'source' IS DISTINCT FROM 'late_products'"))
     .orderBy('created_at', 'desc')
     .limit(RECENT_CORRECTIONS)
-    .select('id', 'movement_type', 'metadata', 'created_at');
-  for (const row of rows || []) {
-    if (!isCountCorrection(row)) continue;
-    const countedAt = countTime(row);
-    if (countedAt) return { id: row.id, countedAt };
-  }
-  return null;
+    .select('id', 'movement_type', 'metadata', 'created_at', 'technician_id');
+  return (rows || []).filter((row) => isCountCorrection(row) && countTime(row))
+    .map((row) => { const trucks = trucksCounted(row, countTime(row)); return { id: row.id, countedAt: countTime(row), trucks, everyone: allTrucksCounted(row, trucks) }; });
+}
+
+// The newest of them that speaks for this technician's stock, { id, countedAt }. A count of someone else's truck says
+// nothing about it, so with no technician only a count of everything, or of every truck, will do.
+function countFor(counts, technicianId = null) {
+  const own = counts.map(({ id, countedAt, trucks, everyone }) => ({ id, set: countedAt, countedAt: trucks ? trucks[technicianId] || everyone : countedAt }))
+    .filter((count) => count.countedAt).map((count) => ({ ...count, carried: count.countedAt < count.set }));
+  // A later count of another truck carries this one's time from before: a count of everything in between is newer.
+  const found = own.find((count) => !count.carried || !own.some((other) => !other.carried && other.countedAt > count.countedAt));
+  return found ? { id: found.id, countedAt: found.countedAt } : null;
+}
+
+// The product's newest count of everything, or null when it has never been counted.
+async function latestCount(conn, productId) {
+  return countFor(await recentCounts(conn, productId));
 }
 
 // The first start time the visit recorded, or null (a never-checked-in visit).
@@ -132,11 +162,14 @@ function usedBeforeCount({ scheduledService, serviceRecord } = {}, count) {
 // The one call the usage writers make. Returns the metadata to stamp on a
 // stock-unchanged usage movement, or null for a normal deduction.
 async function stockHoldFor(conn, productId, visit) {
-  const count = await latestCount(conn, productId);
-  if (!count) return null;
+  // A correction to a finished visit that already found its product counted since (visit-late-products.js undoStock).
+  if (visit?.scheduledService?.stockHold) return visit.scheduledService.stockHold;
+  const counts = await recentCounts(conn, productId);
+  if (!counts.length) return null;
   // `visit` may be a function, so a writer holding only ids reads the visit's times after a count is known.
   const resolved = typeof visit === 'function' ? await visit() : visit;
-  if (!usedBeforeCount(resolved, count)) return null;
+  const count = countFor(counts, resolved?.scheduledService?.technician_id);
+  if (!count || !usedBeforeCount(resolved, count)) return null;
   return {
     stockUnchanged: 'used_before_latest_count',
     countMovementId: count.id,
@@ -149,7 +182,7 @@ async function loadVisit(conn, { scheduledServiceId, serviceRecordId } = {}) {
   const [scheduledService, serviceRecord] = await Promise.all([
     scheduledServiceId
       ? conn('scheduled_services').where({ id: scheduledServiceId })
-        .select('arrived_at', 'check_in_time', 'actual_start_time', 'scheduled_date').first()
+        .select('arrived_at', 'check_in_time', 'actual_start_time', 'scheduled_date', 'technician_id').first()
       : null,
     serviceRecordId
       ? conn('service_records').where({ id: serviceRecordId }).select('started_at', 'service_date').first()
@@ -163,6 +196,8 @@ const COUNTED_USAGE_WARNING = 'This visit was done before the latest count, whic
 module.exports = {
   isCountCorrection,
   countTime,
+  recentCounts,
+  countFor,
   latestCount,
   visitStartedAt,
   usedBeforeCount,

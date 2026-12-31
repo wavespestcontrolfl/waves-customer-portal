@@ -547,13 +547,6 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) >
 
 html.admin-app:has(.admin-shell-v2) .ui-dialog :is(.ui-dialog-title, legend):not(.tech-field *) { color: var(--waves-navy); }
 html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-field *) { border-radius: 14px; }
-:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) input[type="checkbox"].appearance-none:checked:not(.tech-field *) {
-  background-color: var(--waves-ocean);
-  border-color: var(--waves-ocean);
-}
-:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) input[type="checkbox"].appearance-none:checked:not(.tech-field *)::after {
-  border-color: var(--surface-primary);
-}
 
 /* A filter, view switch, or menu trigger stays secondary in every state. */
 :is(.admin-shell-v2, :where(html.admin-app:has(.admin-shell-v2)) .ui-dialog) :is(.ui-btn-secondary, .ui-btn-primary:is([aria-current], [aria-pressed], [aria-expanded], [role="tab"])):not(.tech-field, .tech-field *) {

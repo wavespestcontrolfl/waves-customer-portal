@@ -288,7 +288,7 @@ describe('a re-service in the report flow (owner 2026-10-10: the review request 
     const request = makeRequest({ service: { ...RESERVICE_VISIT, estimatedPrice: 95, createInvoiceOnComplete: true } });
     await openSheet(request, { ...RESERVICE_SERVICE, estimatedPrice: 95, createInvoiceOnComplete: true });
     expect(wrapUpHeading()).toBeTruthy();
-    expect(screen.getByRole('checkbox', { name: 'Send review request' }).checked).toBe(true);
+    expect(screen.getByRole('switch', { name: 'Send review request' }).getAttribute('aria-checked')).toBe('true');
     await generate();
     const body = await send(request);
     expect(body).toMatchObject({ sendCompletionSms: true, includePayLink: false, requestReview: true, wrapUpReviewAsk: true });
@@ -309,7 +309,7 @@ describe('a re-service in the report flow (owner 2026-10-10: the review request 
     const request = makeRequest({ service: RESERVICE_VISIT });
     await openSheet(request, RESERVICE_SERVICE);
     await expandWrapUp();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Send review request' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Send review request' }));
     await generate();
     const body = await send(request);
     expect(body).toMatchObject({ sendCompletionSms: true, includePayLink: false, requestReview: false });

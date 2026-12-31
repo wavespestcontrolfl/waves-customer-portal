@@ -11,6 +11,7 @@ import React, { useCallback, useContext, useEffect, useId, useMemo, useRef, useS
 import { thenTryAgain } from '../../lib/requestReason';
 import TapBar from './TapBar';
 import { BillLeftContext, Chip, ChoiceSection, PickedCard } from './FastCompleteParts';
+import { FieldSwitchRow } from './FieldSwitch';
 import { useBlogPostSearch } from '../schedule/BlogPostPicker';
 import MobilePaymentSheet from '../schedule/MobilePaymentSheet';
 import { ActionFeedback, Button, Field, Input, Textarea, cn } from '../ui';
@@ -203,7 +204,7 @@ function useStagedPhotoAiDraft({ serviceId, request, photos, enabled, onUpdate, 
       const captions = Array.isArray(answer?.captions) ? answer.captions : [];
       if (await applyBlankAiCaptions({ serviceId, request, staged, captions, onUpdate })) onChanged?.();
     } catch {
-      setDescribeError('Photo AI unavailable — type captions manually below each photo.');
+      setDescribeError('Photo AI unavailable. Type captions manually below each photo.');
     } finally {
       inFlightRef.current = false;
       setDescribing(false);
@@ -1135,10 +1136,13 @@ export function FollowupBooking({ suggestion, base, request }) {
 export function InspectionCreditToggle({ checked, locked, onChange }) {
   return (
     <section className="tech-visit-card" aria-label="Inspection credit">
-      <Button type="button" variant="secondary" className="tech-visit-action tech-visit-tip" aria-pressed={checked} disabled={locked} onClick={() => onChange(!checked)}>
-        Credit this inspection toward booked service
-      </Button>
-      <p className="tech-visit-muted">Applies as account credit only if they book. Nothing is credited now.</p>
+      <FieldSwitchRow
+        label="Credit this inspection toward booked service"
+        detail="Applies as account credit only if they book. Nothing is credited now."
+        checked={checked}
+        disabled={locked}
+        onChange={onChange}
+      />
     </section>
   );
 }

@@ -328,12 +328,12 @@ export function CapabilitiesDialog({ tech, onClose, onSaved, showToast }) {
     try {
       const res = await adminFetch(`/admin/timetracking/technicians/${tech.id}/capabilities`, { method: "PUT", body: JSON.stringify({ capabilities }) });
       const count = res?.futureAssignedVisits?.length || 0;
-      showToast(count ? `Skills saved — ${count} upcoming visit${count === 1 ? "" : "s"} for a job now off; reassign on the Schedule` : "Skills saved");
+      showToast(count ? `Skills saved. ${count} upcoming visit${count === 1 ? "" : "s"} for a job now off; reassign on the Schedule` : "Skills saved");
       onSaved();
       onClose();
     } catch (e) {
       const stale = e?.status === 409;
-      showToast(stale ? "Someone else changed this technician's skills — reloaded, please review and save again" : "Failed: " + errMessage(e), { error: true });
+      showToast(stale ? "Someone else changed this technician's skills. The latest is loaded. Review it and save again" : "Failed: " + errMessage(e), { error: true });
       if (stale) setAttempt((n) => n + 1);
     }
     setSaving(false);

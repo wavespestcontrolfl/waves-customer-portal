@@ -2,7 +2,7 @@
 import { MakerName } from "../../components/admin/BrandLogo";
 import { BesideProductPhoto } from "../../components/ProductPhoto";
 import React, { useEffect, useRef, useState } from "react";
-import { Button, Badge, Card, Input, ScanStrip, Select } from "../../components/ui";
+import { Button, Badge, Card, Input, ScanStrip, Select, Switch } from "../../components/ui";
 import { cn } from "../../components/ui/cn";
 import { directionLines, itemMixWarnings, mixOrderWarnings, sheetTanks } from "@tank-sheet";
 import ProtocolTankSheet from "./ProtocolTankSheet";
@@ -340,7 +340,7 @@ function CalendarLine({ line, muted }) {
           {line.name}
         </span>
         {line.detail && (
-          <span className="text-ink-tertiary"> — {line.detail}</span>
+          <span className="text-ink-tertiary"> · {line.detail}</span>
         )}
         {line.description && (
           <div className="text-14 text-ink-tertiary italic">
@@ -410,7 +410,7 @@ function CurrentVisitCardV2({ visit, isLawnTrack, pricingRestricted, description
         <div>
           {" "}
           <div className="text-14 font-medium tracking-label uppercase text-ink-primary">
-            VISIT {visit.visit} — {visitTabMeta(visit).headingMonth.toUpperCase()}
+            VISIT {visit.visit} · {visitTabMeta(visit).headingMonth.toUpperCase()}
           </div>{" "}
         </div>{" "}
         <TierDotsV2
@@ -616,11 +616,10 @@ export function ProtocolMixCard({
       product: (
         <div className="flex items-start gap-2 [overflow-wrap:anywhere]">
           {item.conditional && productId && (
-            <input
-              type="checkbox"
-              checked={checked}
+            <Switch
+              checked={Boolean(checked)}
               onChange={() => onToggleConditional(productId)}
-              className="mt-0.5 h-4 w-4 accent-zinc-900"
+              className="mt-0.5"
               aria-label={`Select ${item.product.name}`}
             />
           )}
@@ -769,7 +768,7 @@ export function ProtocolMixCard({
           <div>
             {" "}
             <div className="text-14 font-medium tracking-label uppercase text-ink-primary">
-              VISIT {plan.visit?.visit} — {plan.month?.toUpperCase()}
+              VISIT {plan.visit?.visit} · {plan.month?.toUpperCase()}
             </div>{" "}
           </div>{" "}
           <div className="flex gap-2 flex-wrap">

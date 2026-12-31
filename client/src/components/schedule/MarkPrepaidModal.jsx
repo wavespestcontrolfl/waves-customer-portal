@@ -5,7 +5,7 @@
 // your payment" SMS instead of a pay-link SMS.
 
 import { useRef, useState } from 'react';
-import { Button, Checkbox, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Field, Input, UiSurface } from '../ui';
+import { Button, SwitchRow, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Field, Input, UiSurface } from '../ui';
 import { useFeatureFlag } from '../../hooks/useFeatureFlag';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 import { requestReason } from '../../lib/requestReason';
@@ -78,15 +78,15 @@ function patternLabel(pattern) {
 // Friendly copy for when a prepayment was recorded but no receipt was sent. The
 // prepayment always saves; this only explains why the optional receipt didn't go.
 const RECEIPT_REASON_TEXT = {
-  disabled: 'Receipt sending isn’t enabled yet — the prepayment was still recorded.',
+  disabled: 'Receipt sending isn’t enabled yet. The prepayment was still recorded.',
   series_unsupported:
-    'For a whole plan, receipts go out with each visit rather than as one — the prepayment was recorded.',
+    'For a whole plan, receipts go out with each visit rather than as one. The prepayment was recorded.',
   no_chargeable_amount:
-    'This visit has no price set, so there was nothing to receipt — the prepayment was recorded.',
+    'This visit has no price set, so there was nothing to receipt. The prepayment was recorded.',
   not_paid_in_full:
-    'The amount received doesn’t cover this visit in full, so no receipt was sent — the prepayment was recorded.',
+    'The amount received doesn’t cover this visit in full, so no receipt was sent. The prepayment was recorded.',
   payer_billed:
-    'This visit is billed to a third-party payer, so no homeowner receipt was sent — the prepayment was recorded.',
+    'This visit is billed to a third-party payer, so no homeowner receipt was sent. The prepayment was recorded.',
   payment_in_flight:
     'The prepayment was recorded, but a card payment is already in progress for this visit, so no receipt was sent. Resolve the card payment to avoid a double charge.',
   payment_session_unverifiable:
@@ -94,21 +94,21 @@ const RECEIPT_REASON_TEXT = {
   payment_session_changed:
     'The prepayment was recorded, but a new card payment session started for this visit, so no receipt was sent. Try again.',
   not_collectible:
-    'This visit’s invoice can’t be marked paid right now, so no receipt was sent — the prepayment was recorded.',
+    'This visit’s invoice can’t be marked paid right now, so no receipt was sent. The prepayment was recorded.',
   // Codex pre-push P2 (round 3): resolveScheduledServiceCharge's
   // sibling-coverage refusals (admin-schedule.js) — the prepayment always
   // saves first, so these tell the operator what to do next rather than
   // leave them on the generic fallback below.
   sibling_invoice_needs_review:
-    'The prepayment was recorded, but this visit’s combined-trip invoice needs a human look before a receipt goes out — reconcile it from Customer 360, then resend the receipt.',
+    'The prepayment was recorded, but this visit’s combined-trip invoice needs a human look before a receipt goes out. Reconcile it from Customer 360, then resend the receipt.',
   sibling_lookup_failed:
-    'The prepayment was recorded, but we couldn’t confirm whether this visit’s combined-trip invoice already covers it, so no receipt was sent yet — refresh and try again in a moment.',
+    'The prepayment was recorded, but we couldn’t confirm whether this visit’s combined-trip invoice already covers it, so no receipt was sent yet. Refresh and try again in a moment.',
   // Round-8 P1 (owner decision — narrow + fail closed): a DEFINITIVE
   // 'covered' verdict now refuses the mint too, so this visit never gets
   // its own invoice/receipt at all — collect on the combined trip invoice
   // instead.
   sibling_invoice_covered:
-    'The prepayment was recorded, but this visit is billed on the combined trip invoice — collect there, not here.',
+    'The prepayment was recorded, but this visit is billed on the combined trip invoice. Collect there, not here.',
   // Codex pre-push P1 (round 13): an unpriced per_application visit bills
   // its acceptance fee at completion, not here — resolveScheduledServiceCharge
   // refuses this mint outright (never an extras-only invoice that would
@@ -118,7 +118,7 @@ const RECEIPT_REASON_TEXT = {
   // path (complete-scheduled-service.js shouldAutoInvoiceCompletion)
   // suppresses the invoice entirely, so nothing is ever minted or sent.
   per_application_fee_at_completion:
-    'The prepayment was recorded, but this visit bills its application fee at completion and has no invoice yet, so no receipt was sent. If the prepayment covers that fee, completion records it without a receipt — send one by hand if the customer needs it.',
+    'The prepayment was recorded, but this visit bills its application fee at completion and has no invoice yet, so no receipt was sent. If the prepayment covers that fee, completion records it without a receipt. Send one by hand if the customer needs it.',
   send_failed:
     'The prepayment was recorded, but the receipt couldn’t be sent just now. You can resend it from the invoice.',
   error: 'The prepayment was recorded, but the receipt couldn’t be sent just now.',
@@ -259,14 +259,13 @@ export default function MarkPrepaidModal({ service, onClose, onSaved }) {
       <Dialog open onClose={dismiss} layer={1200}>
         <DialogHeader onClose={dismiss} closeDisabled={saving}>
           <DialogTitle>{isExistingPrepayment ? 'Edit prepayment' : 'Mark prepaid'}</DialogTitle>
-          <div className="text-14 text-ink-secondary">{service.customerName} — {serviceDisplayName(service)}</div>
+          <div className="text-14 text-ink-secondary">{service.customerName}, {serviceDisplayName(service)}</div>
         </DialogHeader>
         <DialogBody className="flex-1 grid content-start gap-4">
           {isSeries && (
-            <Checkbox
-              id="prepaid-series"
+            <SwitchRow
               checked={applyToSeries}
-              onChange={(e) => toggleApplyToSeries(e.target.checked)}
+              onChange={toggleApplyToSeries}
               label={`Apply to entire ${patternLabel(service?.recurringPattern || service?.recurring_pattern)}`}
             />
           )}
@@ -305,10 +304,9 @@ export default function MarkPrepaidModal({ service, onClose, onSaved }) {
             <Input value={note} onChange={(e) => setNote(e.target.value)} />
           </Field>
           {receiptFlag && !applyToSeries && (
-            <Checkbox
-              id="prepaid-receipt"
+            <SwitchRow
               checked={emailReceipt}
-              onChange={(e) => setEmailReceipt(e.target.checked)}
+              onChange={setEmailReceipt}
               label="Email and text a receipt if this covers the visit"
             />
           )}

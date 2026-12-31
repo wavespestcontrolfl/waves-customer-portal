@@ -80,6 +80,15 @@ function coVisitPair(a, b) {
   return !premiseStampConflicts(premiseOf(a), premiseOf(b));
 }
 
+// When a loose row can start. A job shown beside the first one it is linked with at this home (schedule-tie-proximity.js
+// linkedBeside) is worked in the same stay: from that one's start, and still late only past its own window.
+function besideRange(m, row, members) {
+  const first = m.linkedBeside && members.find((other) => other.id === m.linkedBeside);
+  if (!first) return { start: minutesOf(m.windowStart) };
+  const start = minutesOf(first.windowStart);
+  return { start, range: { startMin: start, endMin: effectiveWindowRange(row).endMin } };
+}
+
 // A stop's work as the simulator's pieces, in day order, each keeping its
 // own promised window (a 13:00 visit at the same pin as a 09:00 one still
 // waits for 13:00): a visit group is one piece that sums its rows
@@ -115,7 +124,7 @@ function stopPieces(members) {
       const state = { ...startCoVisitChain(row), arrivalMin: 0 };
       state.clock = state.coMerged;
       const open = NOT_REACHED.has(m.status);
-      chain = { id: m.id, start: minutesOf(m.windowStart), work: state.coMerged, state, open, ids: open ? [m.id] : [], all: [m.id] };
+      chain = { id: m.id, ...besideRange(m, row, members), work: state.coMerged, state, open, ids: open ? [m.id] : [], all: [m.id] };
       pieces.push(chain);
     }
     prevLoose = m;
@@ -298,6 +307,11 @@ function stopOrder(a, b) {
     || ((a.routeOrder ?? Infinity) - (b.routeOrder ?? Infinity));
 }
 
+// A stop whose first card has no pin takes the first member's that has one.
+function adoptPin(unit, s) {
+  if (!hasGeo(unit.anchor) && hasGeo(s)) unit.anchor = s;
+}
+
 // The physical stops of a day, in the order the list shows. A visit group is
 // one stop wherever its rows sort (route-model.js physicalStops groups every
 // visit_id the same way): placed at its earliest member, located by its first
@@ -310,6 +324,8 @@ function buildStopUnits(rows, reminderMins = []) {
   const units = [];
   const groups = new Map();
   for (const s of [...rows].sort(stopOrder)) {
+    const linked = units.find((unit) => unit.members[0].id === s.linkedBeside);
+    if (linked) { linked.members.push(s); linked.legs.push(s); adoptPin(linked, s); continue; }
     if (!s.visitId) { units.push({ anchor: s, members: [s], legs: [s] }); continue; }
     const prev = groups.get(s.visitId);
     const prevMin = prev ? minutesOf(prev.members[prev.members.length - 1].windowStart) : Infinity;
@@ -322,7 +338,7 @@ function buildStopUnits(rows, reminderMins = []) {
     }
     const unit = groups.get(s.visitId);
     unit.members.push(s);
-    if (!hasGeo(unit.anchor) && hasGeo(s)) unit.anchor = s;
+    adoptPin(unit, s);
   }
   return units;
 }

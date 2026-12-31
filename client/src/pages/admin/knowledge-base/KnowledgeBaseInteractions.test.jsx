@@ -238,7 +238,7 @@ describe("Unified Knowledge interactions", () => {
     expect(options("Confidence").join(" ")).not.toMatch(/—/);
     // The stored keys are unchanged: only the words on screen are plain.
     fireEvent.change(screen.getByRole("combobox", { name: "Category" }), { target: { value: "pest-ecology" } });
-    fireEvent.click(screen.getByRole("checkbox", { name: /Visible to technicians/ }));
+    fireEvent.click(screen.getByRole("switch", { name: /Visible to technicians/ }));
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Ant trails" } });
 
     const footer = screen.getAllByRole("button").map((button) => button.textContent);

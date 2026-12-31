@@ -108,6 +108,8 @@ async function setSavedBaitLength(estimateData, { address, storedEstimateData, s
   replaceStampedLengths(estimateData, walls && (walls.kept || lengthPricedOn(estimateData)));
 }
 
+const BAIT_CHECK = 'The county walls and the roof photo do not settle the termite station count. Check it on the photo, then confirm the send. To change it, type the length in the termite bait "Perimeter LF Override" box and save.';
+
 // The saved bait count the county and the photo do not settle, or null.
 function uncheckedBaitLength(estimateData) {
   const kept = require('./estimate-tree-shrub-knob-replay').savedBaitLine(estimateData)?.baitLength;
@@ -143,5 +145,5 @@ function assertLiveEstimateBaitChecked(row, writeFields) {
 }
 
 module.exports = {
-  setPreviewBaitLength, setSavedBaitLength, savedBaitWalls, uncheckedBaitLength, assertLiveEstimateBaitChecked, assertBaitReviewUnchanged, siblingBaitUnchecked,
+  setPreviewBaitLength, setSavedBaitLength, savedBaitWalls, BAIT_CHECK, uncheckedBaitLength, assertLiveEstimateBaitChecked, assertBaitReviewUnchanged, siblingBaitUnchecked,
 };

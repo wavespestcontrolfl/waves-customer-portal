@@ -11,6 +11,7 @@ import {
   ActionFeedback,
   Badge,
   Button,
+  Switch,
   UiSurface,
   useConfirmDialog,
 } from "../../components/ui";
@@ -210,7 +211,7 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
 
   return (
     <div className="space-y-5">
-      <ServiceFields form={form} saved={saved} set={set} isNew={isNew} archived={svc?.is_archived} closeoutSource={closeoutSourceLabel(svc)} blankColor={EMPTY_SVC.color} />
+      <ServiceFields form={form} saved={saved} set={set} isNew={isNew} closeoutSource={closeoutSourceLabel(svc)} blankColor={EMPTY_SVC.color} />
       {message && <ActionFeedback error>{message}</ActionFeedback>}
       <SaveActions
         outdated={outdated}
@@ -446,13 +447,10 @@ function DetailPane({
           {svc.is_archived ? (
             <Badge>Archived</Badge>
           ) : (
-            <Button
-              aria-pressed={!!svc.is_active}
-              onClick={handleToggleActive}
-              title="Toggle active status"
-            >
-              {svc.is_active ? "● Active" : "○ Inactive"}
-            </Button>
+            <label className="-my-2 flex min-h-11 cursor-pointer items-center gap-2 text-ui-body text-zinc-900">
+              <span>Active</span>
+              <Switch aria-label="Service active" checked={!!svc.is_active} onChange={handleToggleActive} />
+            </label>
           )}
         </div>
         {failure?.place === "status" && <ActionFeedback error className="mt-2">{failure.text}</ActionFeedback>}

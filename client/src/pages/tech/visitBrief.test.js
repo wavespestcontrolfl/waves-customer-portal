@@ -48,10 +48,10 @@ describe('visitMoneySummary', () => {
     expect(visitMoneySummary(withPrediction('invoice', 95)).headline).toBe('Collect $95 today');
     expect(visitMoneySummary(withPrediction('invoice', 0)).headline).toBe('No charge today');
     expect(visitMoneySummary(withPrediction('auto_charge', 120)).headline).toBe('$120 auto-charges on completion');
-    expect(visitMoneySummary(withPrediction('payer', 120)).headline).toBe('Billed to payer — do not collect');
-    expect(visitMoneySummary(withPrediction('prepaid', 0)).headline).toBe('Prepaid — nothing to collect');
-    expect(visitMoneySummary(withPrediction('covered_membership', 0)).headline).toBe('Covered by plan — nothing to collect');
-    expect(visitMoneySummary(withPrediction('covered_annual', 0)).headline).toBe('Covered by annual plan — nothing to collect');
+    expect(visitMoneySummary(withPrediction('payer', 120)).headline).toBe('Billed to payer. Do not collect');
+    expect(visitMoneySummary(withPrediction('prepaid', 0)).headline).toBe('Prepaid. Nothing to collect');
+    expect(visitMoneySummary(withPrediction('covered_membership', 0)).headline).toBe('Covered by plan. Nothing to collect');
+    expect(visitMoneySummary(withPrediction('covered_annual', 0)).headline).toBe('Covered by annual plan. Nothing to collect');
     expect(visitMoneySummary(withPrediction('no_charge', 0)).headline).toBe('No charge');
   });
 
@@ -62,9 +62,9 @@ describe('visitMoneySummary', () => {
   // brief dropped the billing row entirely instead of saying anything.
   it('covers the two sibling-coverage prediction kinds (never a dropped billing row)', () => {
     expect(visitMoneySummary(withPrediction('covered_sibling_invoice', null)).headline)
-      .toBe('Covered by sibling invoice — nothing to collect');
+      .toBe('Covered by sibling invoice. Nothing to collect');
     expect(visitMoneySummary(withPrediction('sibling_needs_review', null)).headline)
-      .toBe('Combined-trip invoice needs review — do not collect');
+      .toBe('Combined-trip invoice needs review. Do not collect');
   });
 
   // Codex round-7 P1: a covered_sibling_invoice prediction whose sibling
@@ -95,7 +95,7 @@ describe('visitMoneySummary', () => {
     };
     const settledSummary = visitMoneySummary(settled);
     expect(settledSummary.collectNeeded).toBe(false);
-    expect(settledSummary.headline).toBe('Covered by sibling invoice — nothing to collect');
+    expect(settledSummary.headline).toBe('Covered by sibling invoice. Nothing to collect');
   });
 
   it('missing billingLane (older payload) fails toward NOT flagging', () => {

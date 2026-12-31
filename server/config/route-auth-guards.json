@@ -34,7 +34,7 @@
     { "name": "mcpAdminAuth", "module": "server/routes/mcp-admin.js", "local": true,
       "what": "GATE_MCP_ADMIN_READ + an mcp_read JWT (a staff access token is refused) whose technician row is still an active full-access admin with the key's token version; fails closed" },
     { "name": "glassesPassAuth", "module": "server/routes/glasses-commands.js", "local": true,
-      "what": "GATE_GLASSES_COMMANDS (404 off) + a glasses_pass JWT (a staff access token is refused) whose pass row, sign-in, token version and two-step proof still stand for an active full-access admin; fails closed" },
+      "what": "GATE_GLASSES_COMMANDS (404 off) + a glasses_pass JWT (a staff access token is refused) whose pass row, sign-in, token version and two-step proof still stand for the active full-access admin or technician it was made for; fails closed" },
     { "name": "ingestAuth", "module": "server/routes/ops-digest-ingest.js", "local": true,
       "what": "OPS_DIGEST_INGEST_TOKEN bearer via constant-time compare; 404 unset, 401 mismatch — fails closed" },
     { "name": "ingestAuth", "module": "server/routes/social-series-ingest.js", "local": true,

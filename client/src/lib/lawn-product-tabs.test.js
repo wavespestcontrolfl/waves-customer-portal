@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { PRODUCT_TABS, inSharedWater, keepTankGallons, productSections, productsForTab, stockState, surfactantBoxNote, surfactantOf, tabOf, takesSurfactant, tankKeyOf, weedGroupOf, withTankArea } from './lawn-product-tabs';
+import { PRODUCT_TABS, inSharedWater, productSections, productsForTab, stockState, surfactantBoxNote, surfactantOf, tabOf, takesSurfactant, tankKeyOf, weedGroupOf } from './lawn-product-tabs';
 
 const product = (id, category, extra = {}) => ({ id, name: id, category, service_lines: ['lawn'], ...extra });
 const stocked = (id, category, onHand, extra = {}) => product(id, category, { inventory_on_hand: onHand, ...extra });
@@ -78,21 +78,6 @@ test('a feed, a micronutrient and a soil product share a tank, and a dye goes in
   expect(key('LESCO Tracker Green Spray Indicator Dye', 'adjuvant')).toBe(key('Celsius WG', 'herbicide'));
 });
 
-test('square feet typed for a tank stay when the product they were typed on leaves it', () => {
-  const row = (productId, category, extra = {}) => ({ productId, product: { category }, method: 'broadcast_spray', ...extra });
-  const before = [row('A', 'herbicide', { treatedSqft: '1500' }), row('B', 'herbicide'), row('E', 'fungicide')];
-  const kept = (after) => keepTankGallons(before, after).map(({ productId, treatedSqft }) => [productId, treatedSqft]);
-  expect(kept(before.slice(1))).toEqual([['B', '1500'], ['E', undefined]]);
-  expect(kept([{ ...before[0], treatedSqft: '' }, ...before.slice(1)])).toEqual([['A', ''], ['B', undefined], ['E', undefined]]);
-  expect(kept([before[1], { ...before[2], treatedSqft: '900' }])).toEqual([['B', '1500'], ['E', '900']]);
-});
-
-test('square feet typed for a tank are every product\'s in it, one added later too; gallons picked or an amount entered stand', () => {
-  const row = (productId, category, extra = {}) => ({ productId, product: { category }, method: 'broadcast_spray', ...extra });
-  const rows = withTankArea([row('A', 'herbicide', { treatedSqft: '1500' }), row('B', 'herbicide'), row('C', 'herbicide', { sprayedGallons: 2 }), row('D', 'herbicide', { amountEntered: true }), row('E', 'fungicide')]);
-  expect(rows.map(({ treatedSqft }) => treatedSqft)).toEqual(['1500', '1500', undefined, undefined, undefined]);
-});
-
 describe('the surfactant box', () => {
   test('is on the products whose label says to add one, and Celsius says when', () => {
     const boxed = ['Celsius WG', 'Certainty Turf Herbicide', 'Sedgehammer Halosulfuron-methyl 75%', 'SedgeHammer+', 'Recognition Post Emergent Herbicide', 'Blindside Herbicide', 'Dismiss NXT', 'Artavia 2 SC (Azoxy)'].filter((name) => takesSurfactant({ name }));
@@ -115,12 +100,8 @@ test('products of one tank take the most water any of them calls for; spots, the
   const row = (category, method, water) => ({ product: { category }, method, plannedCarrierGalPer1000: water });
   const rows = [row('herbicide', 'spot_treatment', 1), row('herbicide', 'spot_treatment', 2), row('herbicide', 'broadcast_spray', 1), row('fungicide', 'spot_treatment', 3), row('insecticide', 'spot_treatment'), row('fertilizer', 'granular_broadcast')];
   expect(inSharedWater(rows).map((item) => item.plannedCarrierGalPer1000)).toEqual([2, 2, 1, 3, 2, undefined]);
-});
-
-test('a product that moves to a tank with gallons picked takes those, and a surfactant for the whole lawn holds none', () => {
-  const row = (productId, method, sprayedGallons = '', extra = {}) => ({ productId, product: { category: 'herbicide', name: productId }, method, sprayedGallons, gallonsOther: false, ...extra });
-  const before = [row('A', 'broadcast_spray', 4, { totalAmount: 4, amountPicked: true, amountEntered: true }), row('B', 'spot_treatment', 2), row('Tank Surfactant', 'broadcast_spray')];
-  const after = keepTankGallons(before, [{ ...before[0], method: 'spot_treatment' }, before[1], before[2]]);
-  expect(after[0]).toMatchObject({ sprayedGallons: '', totalAmount: '', amountEntered: false });
-  expect(after.slice(1)).toEqual(before.slice(1));
+  // The usual 2 is for the amounts only: it is not a rate anyone has on file.
+  expect(inSharedWater(rows).map((item) => item.waterKnown)).toEqual([true, true, true, true, false, undefined]);
+  // The usual water the server fills in for a surfactant is nobody's rate.
+  expect(inSharedWater([{ ...rows[0], plannedCarrierGalPer1000: 2, carrierAssumed: true, product: { ...rows[0].product, use_site_rates: null } }])[0]).toMatchObject({ plannedCarrierGalPer1000: 2, waterKnown: false });
 });

@@ -118,11 +118,11 @@ describe('the confirm step', () => {
     expect(screen.getByRole('button', { name: 'Send to customer' })).toBeInTheDocument();
   });
 
-  it('for a customer the body is exactly {} and there is no checkbox', async () => {
+  it('for a customer the body is exactly {} and there is no switch', async () => {
     reply('POST /est-1/send', 200, { id: 'est-1', status: 'sent', sentAt: '2026-11-09T15:00:00Z' });
     await openDetail();
     tapSend();
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
     confirmSend();
     await screen.findByText('Sent to Sample Customer.');
     expect(sendCalls()).toEqual([{ method: 'POST', path: '/est-1/send', body: {} }]);
@@ -159,7 +159,7 @@ describe('the confirm step', () => {
     await screen.findByText('Sent to Sample Customer.');
   });
 
-  it('shows the checkbox when the server asks for the text request anyway', async () => {
+  it('shows the switch when the server asks for the text request anyway', async () => {
     reply('POST /est-1/send', 400, { error: 'Confirm that the person asked for the estimate by text.', code: 'needs_text_request' });
     await openDetail();
     tapSend();
@@ -403,7 +403,7 @@ describe('what each answer shows', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('Saved. Send it now, or later from My estimates.');
     tapSend();
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
     confirmSend();
     await screen.findByText('Sent to Sample Customer.');
     expect(screen.queryByRole('button', { name: 'Send to customer' })).not.toBeInTheDocument();

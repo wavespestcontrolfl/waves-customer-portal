@@ -55,13 +55,13 @@ const BLUE = { bg: 'var(--waves-ice, #F0F9FF)', border: 'var(--waves-ice-border,
 // Amber caution used for the "billed to a third party — don't collect from the
 // customer" banner. Deliberately NOT the admin alert red: this is an
 // operational heads-up, not a system error.
-const WARN = { bg: 'var(--waves-tint-warn-bg, #FFFBEB)', border: 'var(--waves-tint-warn-border, #FDE68A)', ink: 'var(--waves-tint-warn-ink, #92400E)' };
+const WARN_INK = 'var(--waves-ring-alert, #B91C1C)';
 const MUTED = 'var(--text-secondary, #64748B)';
 const INK = 'var(--text-primary, #0F172A)';
 const GREEN = 'var(--waves-tint-success-ink, #166534)';
 
 const EXEMPT_LABEL = {
-  prepay_annual: 'not required — annual prepay',
+  prepay_annual: 'not required, annual prepay',
   existing_plan_customer: 'existing plan customer',
   payer_billed: 'billed to third party',
 };
@@ -134,8 +134,8 @@ function fmtPaidDate(value) {
 // claim at all.
 function invoicePendingNote(status) {
   const s = String(status || '').toLowerCase();
-  if (['draft', 'scheduled', 'sending'].includes(s)) return 'Invoice drafted — not sent to the customer yet';
-  if (s === 'processing') return 'Payment processing — not settled yet';
+  if (['draft', 'scheduled', 'sending'].includes(s)) return 'Invoice drafted, not sent to the customer yet';
+  if (s === 'processing') return 'Payment processing, not settled yet';
   if (s === 'sent' || s === 'overdue') return 'Invoice sent, payment not received yet';
   return 'Payment not received yet';
 }
@@ -158,18 +158,18 @@ function annualPrepayRows(ap) {
   if (ap.paid) {
     const paidOn = fmtPaidDate(ap.invoicePaidAt);
     const collect = ap.coversThisVisit === true
-      ? ' — do not collect at the visit'
-      : ap.coversThisVisit === false ? ' — not applied to this visit; it bills normally' : '';
-    return [{ label: 'Annual prepay — paid', value: amount, sub: `Paid${paidOn ? ` ${paidOn}` : ''}${meta}${collect}`, tone: 'paid' }];
+      ? '. Do not collect at the visit'
+      : ap.coversThisVisit === false ? '. Not applied to this visit; it bills normally' : '';
+    return [{ label: 'Annual prepay, paid', value: amount, sub: `Paid${paidOn ? ` ${paidOn}` : ''}${meta}${collect}`, tone: 'paid' }];
   }
   if (ap.refunded || ['cancelled', 'canceled', 'refunded'].includes(status)) {
-    return [{ label: 'Annual prepay', value: amount, sub: `${ap.refunded ? 'refunded' : status} — bill normally`, tone: 'muted' }];
+    return [{ label: 'Annual prepay', value: amount, sub: `${ap.refunded ? 'refunded' : status}, bill normally`, tone: 'muted' }];
   }
   const pendingNote = ap.chargeAfterFirstVisit
     ? 'Charged to the card on file after the first visit'
     : invoicePendingNote(ap.invoiceStatus);
-  const collect = ap.coversThisVisit === true ? ' — do not collect at the visit' : '';
-  return [{ label: 'Annual prepay — pending', value: amount, sub: `${pendingNote}${meta}${collect}`, tone: 'muted' }];
+  const collect = ap.coversThisVisit === true ? '. Do not collect at the visit' : '';
+  return [{ label: 'Annual prepay, pending', value: amount, sub: `${pendingNote}${meta}${collect}`, tone: 'muted' }];
 }
 
 function acceptanceInvoiceRows(inv) {
@@ -214,7 +214,7 @@ function paymentRows(payment) {
     rows.push({
       label: 'Annual prepay',
       value: '—',
-      sub: 'selected at acceptance — no prepay record on file',
+      sub: 'selected at acceptance, no prepay record on file',
       tone: 'muted',
     });
     return rows;
@@ -228,9 +228,9 @@ function paymentRows(payment) {
         value: money(payment.setupFeeMissing.setupFee),
         sub: payment.setupFeeMissing.parkingEnabled
           ? (payment.setupFeeMissing.applicationCovered
-            ? 'owed but never billed — completion will park a FEE-ONLY follow-up (the application is already invoiced; do not re-bill it)'
-            : 'owed but never billed — completion will park for manual billing (setup fee + first application)')
-          : 'owed but never billed — completion will NOT hold it; bill the setup fee manually',
+            ? 'owed but never billed. Completion will park a FEE-ONLY follow-up (the application is already invoiced; do not re-bill it)'
+            : 'owed but never billed. Completion will park for manual billing (setup fee + first application)')
+          : 'owed but never billed. Completion will NOT hold it; bill the setup fee manually',
         tone: 'warn',
       });
     }
@@ -265,7 +265,7 @@ function depositRow(deposit) {
       return {
         label: 'Deposit paid',
         value: money(paid),
-        sub: 'Already paid — not applied here (third party is billed)',
+        sub: 'Already paid, not applied here (third party is billed)',
         tone: 'paid',
       };
     }
@@ -273,8 +273,8 @@ function depositRow(deposit) {
       label: 'Deposit paid',
       value: money(paid),
       sub: creditRemaining > 0
-        ? `Already paid — ${money(creditRemaining)} comes off the first invoice`
-        : 'Already paid — comes off the first invoice',
+        ? `Already paid, ${money(creditRemaining)} comes off the first invoice`
+        : 'Already paid, comes off the first invoice',
       tone: 'paid',
     };
   }
@@ -481,22 +481,17 @@ export default function EstimateProvenanceCard({ quotedTotal, currentPrice, onet
             role="alert"
             style={{
               marginTop: 8,
-              background: WARN.bg,
-              border: `1px solid ${WARN.border}`,
-              borderRadius: 'var(--corner-control, 4px)',
-              padding: '8px 10px',
               display: 'flex',
               gap: 8,
               alignItems: 'flex-start',
             }}
           >
-            <span aria-hidden style={{ fontSize: 14, lineHeight: '18px' }}>⚠</span>
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: 14, fontWeight: 500, color: WARN.ink }}>
+              <div style={{ fontSize: 14, fontWeight: 500, color: WARN_INK }}>
                 Billed to a third party
               </div>
-              <div style={{ fontSize: 14, color: WARN.ink, marginTop: 1 }}>
-                Do not collect payment from the customer — this visit invoices to the billing party on file.
+              <div style={{ fontSize: 14, color: WARN_INK, marginTop: 1 }}>
+                Do not collect payment from the customer. This visit invoices to the billing party on file.
               </div>
             </div>
           </div>
@@ -509,8 +504,8 @@ export default function EstimateProvenanceCard({ quotedTotal, currentPrice, onet
             {rows.map((row, i) => {
               // 'warn' rows (e.g. setup fee owed but never invoiced) use the
               // amber operational-heads-up ink, same as the payer banner.
-              const ink = row.tone === 'paid' ? GREEN : row.tone === 'warn' ? WARN.ink : INK;
-              const subInk = row.tone === 'paid' ? GREEN : row.tone === 'warn' ? WARN.ink : MUTED;
+              const ink = row.tone === 'paid' ? GREEN : row.tone === 'warn' ? WARN_INK : INK;
+              const subInk = row.tone === 'paid' ? GREEN : row.tone === 'warn' ? WARN_INK : MUTED;
               return (
                 <div key={`${row.label}-${i}`} style={lineStyle}>
                   <div style={{ minWidth: 0 }}>

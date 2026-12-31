@@ -131,9 +131,11 @@ describe('the technician cart', () => {
     tech([sent('check')]);
     document.dispatchEvent(new Event('visibilitychange'));
     expect(await screen.findByText('Check with the store')).toBeTruthy();
-    tech([sent('ordered')]);
-    document.dispatchEvent(new Event('visibilitychange'));
-    expect(await screen.findByText('Ordered')).toBeTruthy();
+    for (const [state, word] of [['ordered', 'Ordered'], ['ready', 'Ready'], ['picked_up', 'Picked up']]) {
+      tech([sent(state)]);
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(await screen.findByText(word)).toBeTruthy();
+    }
   });
 
   it('Order on the schedule fills the cart, then minus and plus change the same line', async () => {

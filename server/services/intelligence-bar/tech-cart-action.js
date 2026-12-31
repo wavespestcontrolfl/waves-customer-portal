@@ -152,7 +152,7 @@ async function orderCart(input, _who, signIn) {
   return { success: true, sent_to: approved.buy && !answer.why ? 'store' : 'office', follow_up: 'get_my_cart shows where each product stands.' };
 }
 
-const STATES = { asked: 'the office was asked to buy it', check: 'check with the store', approved: 'being ordered', ordered: 'ordered' };
+const STATES = { asked: 'the office was asked to buy it', check: 'check with the store', approved: 'being ordered', ordered: 'ordered', ready: 'ready to pick up', picked_up: 'picked up' };
 
 /** get_my_cart (tech-tools.js): what the cart on their Schedule shows. */
 async function readMyCart(techId) {

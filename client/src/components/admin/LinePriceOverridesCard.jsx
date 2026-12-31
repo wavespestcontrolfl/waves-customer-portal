@@ -47,7 +47,7 @@ function rowCopyForMode(line, entry, raiseMode) {
     priceMin: raiseMode ? String(Math.round((Number(line.enginePrice) + 0.01) * 100) / 100) : "0.01",
     pricePlaceholder: raiseMode ? `Above ${fmtInt(line.enginePrice)}` : "Engine price",
     reasonLabel: raiseMode ? "Internal reason" : "Reason (internal)",
-    reasonPlaceholder: raiseMode ? "Required — internal note" : "e.g. carpenter ant infestation",
+    reasonPlaceholder: raiseMode ? "Required, internal note" : "e.g. carpenter ant infestation",
   };
 }
 

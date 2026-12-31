@@ -513,6 +513,20 @@ test('a listed callback past 24 hours with nobody reached stays listed: not clos
   expect(updates.filter(({ patch }) => patch.done_at || /"emptied":true/.test(String(patch.metadata)))).toEqual([]);
 });
 
+// Alert audit 2026-12-30: a caller promised a visit time dropped off the list after a day with nothing booked.
+test('a listed visit promise past 24 hours with nothing booked stays listed, without ringing; a booking takes it off', async () => {
+  const promise = { ...agedOff('a'), kind: 'schedule_visit' };
+  let updates = mockDb({ standingRow: posted(['a']) });
+  listOpenCommitments.mockResolvedValue([promise]);
+  expect(await runFollowUpSlaWatcher({ now: NOW })).toMatchObject({ missed: 1, alerted: 0 });
+  expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
+  expect(updates.filter(({ patch }) => patch.done_at)).toEqual([]);
+
+  updates = mockDb({ standingRow: posted(['a']), activity: { scheduled_services: true } });
+  expect(await runFollowUpSlaWatcher({ now: NOW })).toMatchObject({ missed: 0, alerted: 0 });
+  expect(updates[0].patch.resolution).toBe('Every listed promise was followed up');
+});
+
 test('a callback the 30-day age-out ended is never called followed up', async () => {
   const updates = mockDb({ standingRow: posted(['a']), expired: ['a'] });
   listOpenCommitments.mockResolvedValue([]);

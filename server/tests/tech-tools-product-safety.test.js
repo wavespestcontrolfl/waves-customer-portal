@@ -18,6 +18,8 @@ jest.mock('../models/db', () => {
   return fn;
 });
 
+jest.mock('../services/truck-limits', () => ({ withOwnStock: async (_technicianId, products) => products })); // one truck: truck-limits.db.test.js has two
+
 beforeEach(() => { mockRows = null; mockAliasRows = null; });
 
 const { executeTechTool } = require('../services/intelligence-bar/tech-tools');

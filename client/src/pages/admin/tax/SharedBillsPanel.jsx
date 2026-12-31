@@ -7,7 +7,7 @@ import {
   Button,
   Card,
   CardBody,
-  Checkbox,
+  Switch,
   Field,
   Input,
   Select,
@@ -157,8 +157,7 @@ function BillsTable({ bills, categories, busy, onChange, onDelete }) {
               </Select>
             </TD>
             <TD data-label="On">
-              <Checkbox
-                role="switch"
+              <Switch
                 aria-label={`Enable ${b.label}`}
                 checked={!!b.enabled}
                 disabled={busy}

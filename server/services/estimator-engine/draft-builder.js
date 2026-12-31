@@ -103,9 +103,9 @@ const COMPS_BAND_LOW = 0.5;
 const COMPS_BAND_HIGH = 2.0;
 const CALIBRATION_WARN_ABS_DELTA_PCT = 15;
 
-// Owner 2026-11-28 final one-lawn-track ruling: only Bahia and Paspalum carry
-// product-label restrictions that require manual program review before sending.
-const LABEL_RESTRICTED_LAWN_TRACKS = Object.freeze(new Set(['bahia', 'paspalum']));
+// Owner 2026-11-28 one-lawn-track ruling, and 2026-12-30 for Bahia ("It's all the same"): only Paspalum still
+// needs a manual program review before sending. Bahia's label limits are warnings on the visit's products.
+const LABEL_RESTRICTED_LAWN_TRACKS = Object.freeze(new Set(['paspalum']));
 
 // Routine operational / field-access notes belong on the technician brief and
 // draft notes — never as pricing-lane blockers holding clean residential quotes
@@ -122,6 +122,8 @@ const OPERATIONAL_ONLY_CONSTRAINT_FLAGS = Object.freeze(new Set([
   'lockbox_access',
   'preferred_day_or_time',
   'text_only_contact',
+  // Bahia runs the one lawn program (owner 2026-12-30); its label limits are warnings on the visit's products.
+  'bahia_grass_label_restriction',
 ]));
 
 function splitConstraintFlags(flags = []) {
@@ -1046,8 +1048,8 @@ function classifyLane({ intent, propertyFacts, engineResult, engineInput = null,
     reasons.push(`turf area is a heuristic estimate (${lowTurfLines.map((l) => `${l.service}: ${l.turfBasis || 'unknown basis'}`).join(', ')}) — verify treated area before send`);
   }
   // Owner 2026-11-28 final one-lawn-track ruling: standard residential grasses
-  // price on the unified lawn track without review; only label-restricted
-  // tracks (bahia, paspalum) yellow-flag when coerced to the unified table.
+  // price on the unified lawn track without review; only the label-restricted
+  // track (paspalum) yellow-flags when coerced to the unified table.
   pushRestrictedLawnTrackReason(reasons, intent.services?.lawn?.track, lines.find((l) => l.service === 'lawn_care'));
   pushRestrictedLawnTrackReason(reasons, intent.services?.oneTimeLawn?.track, lines.find((l) => l.service === 'one_time_lawn'));
   const { pricingFlags } = splitConstraintFlags(intent.constraint_flags);

@@ -145,7 +145,7 @@ describe('TechEstimateSheet upward-only price raises', () => {
     fireEvent.click(screen.getByLabelText('Recurring pest control'));
     fireEvent.click(screen.getByRole('button', { name: 'Get price' }));
     await screen.findByText(/Active plan on file/);
-    expect(screen.getByText(/Could not confirm existing plan coverage — price raises are disabled on this line\./)).toBeInTheDocument();
+    expect(screen.getByText(/Could not confirm existing plan coverage\. Price raises are disabled on this line\./)).toBeInTheDocument();
     expect(screen.queryByLabelText('New price for Pest Control')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('New price for Mosquito Program')).not.toBeInTheDocument();
   });

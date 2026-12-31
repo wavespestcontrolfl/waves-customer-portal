@@ -104,8 +104,8 @@ describe('termite inspection short form', () => {
 
   test('the inspection credit rides only where the full form offers it, on until turned off', async () => {
     const { body } = await open({ service: { inspectionCredit: true } });
-    const credit = screen.getByRole('button', { name: /Credit this inspection/ });
-    expect(credit.getAttribute('aria-pressed')).toBe('true');
+    const credit = screen.getByRole('switch', { name: /Credit this inspection/ });
+    expect(credit.getAttribute('aria-checked')).toBe('true');
     fireEvent.click(credit);
     note('Old subterranean damage. Checked everywhere.');
     fireEvent.click(footer());

@@ -9,19 +9,19 @@
 // The server decides every rule and every word (lib/lawn-sod-sheet.js reads them); this file only
 // renders them and performs the two taps.
 import React, { useId, useState } from 'react';
+import { FieldSwitchRow } from './FieldSwitch';
 import { Button, ActionFeedback } from '../ui';
 
 const lowerId = (id) => String(id ?? '').toLowerCase();
 
 export function SodBanner({ newSod, onRooted, locked = false, dictationPending = false }) {
-  const tickId = useId();
   const [tick, setTick] = useState({ busy: false, error: '', gone: false });
   if (!newSod) return null;
   if (newSod.unavailable) {
     return <p className="tech-sod-banner tech-visit-status--warn" role="status">{newSod.message}</p>;
   }
-  const confirm = async (event) => {
-    if (!event.target.checked || tick.busy) return;
+  const confirm = async (on) => {
+    if (!on || tick.busy) return;
     setTick({ busy: true, error: '', gone: false });
     try {
       await onRooted(newSod.rooted.sodLaidOn);
@@ -40,10 +40,7 @@ export function SodBanner({ newSod, onRooted, locked = false, dictationPending =
       {newSod.heldLine && <p className="tech-visit-muted">{newSod.heldLine}</p>}
       {newSod.largePatch && <p className="tech-visit-muted">{newSod.largePatch}</p>}
       {newSod.rooted && !tick.gone && (
-        <div className="tech-sod-tick">
-          <input id={tickId} type="checkbox" checked={tick.busy} disabled={locked || dictationPending || tick.busy} onChange={confirm} />
-          <label htmlFor={tickId}>{newSod.rooted.label}</label>
-        </div>
+        <FieldSwitchRow className="tech-sod-tick" label={newSod.rooted.label} checked={tick.busy} disabled={locked || dictationPending || tick.busy} onChange={confirm} />
       )}
       {tick.error && <ActionFeedback error className="tech-visit-feedback">{tick.error}</ActionFeedback>}
     </section>
