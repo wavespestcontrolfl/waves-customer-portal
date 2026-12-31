@@ -10983,8 +10983,9 @@ function junkOpenLeadRingsLive(env = process.env) {
 module.exports.junkOpenLeadRingsLive = junkOpenLeadRingsLive;
 
 // GATE_CHECK_PHOTO read at CALL time (owner 2026-12-30, DARK by default). Strict `=== 'true'`. Paid AI, and it records money.
+// It leans on two others: the receipt gate checks the amount and who pays, and the undo gate takes a payment back. Without either there is no photo.
 function checkPhotoLive(env = process.env) {
-  return env.GATE_CHECK_PHOTO === 'true';
+  return ['GATE_CHECK_PHOTO', 'GATE_CHECKOUT_TENDER_RECEIPT', 'GATE_UNDO_MANUAL_PAYMENT'].every((gate) => env[gate] === 'true');
 }
 // GATE_CHECK_PHOTO reader, on its own line so gate PRs never conflict.
 module.exports.checkPhotoLive = checkPhotoLive;

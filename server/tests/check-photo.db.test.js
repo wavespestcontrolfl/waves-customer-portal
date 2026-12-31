@@ -30,6 +30,8 @@ postgres('a photo of a check', () => {
   const saved = { ...process.env };
   let server;
   let techs;
+  let price;
+  const priceRow = () => db('llm_model_prices').where({ model_key: normalizeModelId(primary.model) });
   let customerId;
   let invoiceId;
 
@@ -45,7 +47,7 @@ postgres('a photo of a check', () => {
     : { ok: true, json, provider: primary.provider, usage: { input_tokens: 2000, output_tokens: 100 }, failures: [] }));
   const read = () => call('POST', 'check-photo', { photo: PHOTO });
   const record = (more) => call('POST', 'record-payment', { method: 'check', reference: '2187', sendReceipt: false, checkoutTender: true, totalSeen: 95, ...more });
-  const undo = async () => call('POST', 'undo-payment', { reason: 'synthetic', paymentId: (await call('GET', 'undo-payment')).body.payment.id });
+  const undo = async (paymentId) => call('POST', 'undo-payment', { reason: 'synthetic', paymentId: paymentId || (await db('payments').where({ customer_id: customerId }).first('id')).id });
   const status = async () => (await db('invoices').where({ id: invoiceId }).first('status')).status;
   const receiptWait = async () => (new Date((await db('receipt_delivery_jobs').where({ invoice_id: invoiceId }).first('next_attempt_at')).next_attempt_at) - Date.now()) / 1000;
 
@@ -58,6 +60,7 @@ postgres('a photo of a check', () => {
     await once(server, 'listening');
     techs = await db('technicians').insert(['One', 'Two'].map((name) => ({ name: `Synthetic check ${name}` }))).returning('id');
     techs = techs.map(({ id }) => id);
+    price = await priceRow().first();
     await db('llm_model_prices').insert({ model_key: normalizeModelId(primary.model), provider: primary.provider, source: 'test', source_model_id: primary.model, input_per_mtok: 1, output_per_mtok: 5, fetched_at: new Date() }).onConflict('model_key').merge();
   });
 
@@ -90,6 +93,8 @@ postgres('a photo of a check', () => {
   });
 
   afterAll(async () => {
+    await priceRow().del();
+    if (price) await db('llm_model_prices').insert(price);
     await db('technicians').whereIn('id', techs).del();
     await new Promise((done) => server.close(done));
     await db.destroy();
@@ -130,10 +135,13 @@ postgres('a photo of a check', () => {
   });
 
   it('holds the receipt a minute, and the technician who recorded the payment can undo it before then', async () => {
-    expect((await record({ holdReceipt: true })).status).toBe(200);
+    const { status: answered, body: { paymentId } } = await record({ holdReceipt: true });
+    expect(answered).toBe(200);
+    expect(paymentId).toBe((await db('payments').where({ customer_id: customerId }).first('id')).id);
     expect(await status()).toBe('paid');
     expect(await receiptWait()).toBeGreaterThan(50);
-    expect((await undo()).status).toBe(200);
+    expect((await undo(randomUUID())).body.code).toBe('payment_changed');
+    expect((await undo(paymentId)).status).toBe(200);
     expect(await status()).toBe('viewed');
     expect(await db('receipt_delivery_jobs').where({ invoice_id: invoiceId })).toEqual([]);
   });
@@ -160,18 +168,35 @@ postgres('a photo of a check', () => {
   it('is only for a customer on the technician’s route', async () => {
     as('technician', techs[1]);
     expect((await read()).status).toBe(404);
-    expect((await call('GET', 'undo-payment')).status).toBe(404);
+    expect((await undo(randomUUID())).status).toBe(404);
     expect(mockAsk).not.toHaveBeenCalled();
   });
 
-  it('switched off: no photo, no technician undo, and no held receipt', async () => {
-    delete process.env.GATE_CHECK_PHOTO;
-    expect((await call('GET', 'check-photo')).status).toBe(403);
+  it('looking a payment up to undo stays with the office', async () => {
     await record({ holdReceipt: true });
-    expect(await receiptWait()).toBeLessThan(5);
     expect((await call('GET', 'undo-payment')).status).toBe(403);
     as('admin', techs[1]);
-    expect((await read()).status).toBe(404);
-    expect((await undo()).status).toBe(200);
+    expect((await call('GET', 'undo-payment')).body.eligible).toBe(true);
+  });
+
+  it.each(['technician', 'admin'])('an amount that moved while the photo was read records nothing, for %s', async (role) => {
+    as(role, techs[0]);
+    await db('invoices').where({ id: invoiceId }).update({ subtotal: 120, total: 120 });
+    expect((await record({ holdReceipt: true })).status).toBe(409);
+    expect(await status()).toBe('viewed');
+  });
+
+  it.each(['GATE_CHECK_PHOTO', 'GATE_CHECKOUT_TENDER_RECEIPT', 'GATE_UNDO_MANUAL_PAYMENT'])('without %s: no photo, no technician undo, and a payment from a photo is refused', async (gate) => {
+    delete process.env[gate];
+    for (const role of ['technician', 'admin']) {
+      as(role, techs[0]);
+      expect((await call('GET', 'check-photo')).status).toBe(role === 'admin' ? 404 : 403);
+      expect((await read()).status).toBe(role === 'admin' ? 404 : 403);
+      expect((await record({ holdReceipt: true })).status).toBe(400);
+    }
+    expect(await status()).toBe('viewed');
+    as('technician', techs[0]);
+    expect((await record()).status).toBe(200);
+    expect((await undo()).status).toBe(403);
   });
 });

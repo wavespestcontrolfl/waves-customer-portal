@@ -48,10 +48,10 @@ const SINGLE_INVOICE_GET_RE = new RegExp(`^/${INVOICE_ID_SEGMENT}$`, 'i');
 const CARD_ON_FILE_POST_RE = new RegExp(`^/${INVOICE_ID_SEGMENT}/(charge-card|charge-card-quote)$`, 'i');
 const TECH_BILLING_POST_RE = new RegExp(`^/${INVOICE_ID_SEGMENT}/(record-payment|void)$`, 'i');
 const TECH_BILLING_GET_RE = new RegExp(`^/${INVOICE_ID_SEGMENT}/zelle$`, 'i');
-// The photo of a check, and undoing the payment it recorded (each route keeps a technician to their own).
-const CHECK_PHOTO_RE = new RegExp(`^/${INVOICE_ID_SEGMENT}/(check-photo|undo-payment)$`, 'i');
+// The photo of a check, and undoing the payment it recorded (each route keeps a technician to their own). Looking a payment up to undo stays with the office.
+const CHECK_PHOTO_RE = new RegExp(`^(GET|POST) /${INVOICE_ID_SEGMENT}/check-photo$|^POST /${INVOICE_ID_SEGMENT}/undo-payment$`, 'i');
 function staffInvoiceExemption(req) {
-  if (CHECK_PHOTO_RE.test(req.path)) return checkPhotoLive() && techHandlesBilling(req);
+  if (CHECK_PHOTO_RE.test(`${req.method} ${req.path}`)) return checkPhotoLive() && techHandlesBilling(req);
   if (req.method === 'GET') return SINGLE_INVOICE_GET_RE.test(req.path) || (TECH_BILLING_GET_RE.test(req.path) && techHandlesBilling(req));
   if (req.method !== 'POST') return false;
   if (CARD_ON_FILE_POST_RE.test(req.path)) return techCardOnFileLive();
@@ -3167,17 +3167,18 @@ function seenCentsOf(body) {
   const cents = Math.round(totalSeen * 100);
   return Number.isFinite(totalSeen) && cents > 0 && Math.abs(totalSeen * 100 - cents) < 1e-6 ? cents : null;
 }
+// The payment came from a photo of the check: its receipt waits while the screen offers Undo.
+const fromPhoto = (req) => req.body?.holdReceipt === true;
 function checkoutTenderOf(req) {
   const { checkoutTender, method } = req.body || {};
   const totalSeenCents = seenCentsOf(req.body);
   // A technician takes cash or a check only, and always says what the sheet showed, whatever the receipt gate says.
   if (isTechnicianRequest(req) && !(totalSeenCents && CHECKOUT_TENDER_METHODS.includes(method))) return { invalid: true };
+  // Switched off while the photo was being read: nothing is recorded without the amount check, the held receipt and Undo.
+  if (fromPhoto(req) && !checkPhotoLive()) return { invalid: true };
   if (checkoutTender !== true || !CHECKOUT_TENDER_METHODS.includes(method) || req.ibApprovedPayment || !checkoutTenderReceiptLive()) return null;
   return totalSeenCents ? { totalSeenCents } : { invalid: true };
 }
-
-// A payment recorded from a photo of the check keeps its receipt back while the screen offers Undo.
-const receiptNotBeforeOf = (req) => (req.body.holdReceipt === true && checkPhotoLive() ? new Date(Date.now() + UNDO_WINDOW_MS) : undefined);
 
 const recordPaymentHandler = async (req, res, next) => {
   try {
@@ -3235,15 +3236,16 @@ const recordPaymentHandler = async (req, res, next) => {
     // effects and the receipt all live in services/invoice-manual-payment.js
     // — the one manual-settlement path (shared with the Zelle notice
     // reconciler). Refusals arrive as statusCode-shaped errors.
-    const { invoice, receipt, closeout, partial } = await bellForCommitted(req, (tech) => recordManualPayment(id, {
+    const { invoice, receipt, closeout, partial, settledPaymentId: paymentId } = await bellForCommitted(req, (tech) => recordManualPayment(id, {
       method, reference, note, recordedBy, sendReceipt: Boolean(checkout) || sendReceipt, via, recordedByTechnicianId: req.technicianId || null,
       // requireSelfPay: the checkout refuses in-person collection for a payer-billed visit when it opens, but a Bill-To change
       // while the sheet is open can keep the same balance. The existing self-pay fence (pre-lock and on the locked row) refuses it.
-      ...(checkout ? { checkoutTender: true, requireSelfPay: true, receiptNotBefore: receiptNotBeforeOf(req) } : {}),
+      ...(checkout ? { checkoutTender: true, requireSelfPay: true, receiptHoldMs: fromPhoto(req) ? UNDO_WINDOW_MS : 0 } : {}),
       ...(amountCents != null ? { amountCents, owedCentsSeen } : {}),
       ...cardPinsOf(req, tech),
     }), ({ settledAmount, settledPaymentId }) => ({ what: `${money(settledAmount)} ${method} payment`, did: 'recorded it', paymentId: settledPaymentId }));
-    res.json({ ok: true, invoice: invoiceForCaller(req, invoice), receipt, ...(partial ? { partial } : {}), ...cardResultOf(req, closeout) });
+    // paymentId: what the screen's Undo takes back, this payment and no other.
+    res.json({ ok: true, invoice: invoiceForCaller(req, invoice), receipt, ...(fromPhoto(req) ? { paymentId } : {}), ...(partial ? { partial } : {}), ...cardResultOf(req, closeout) });
   } catch (err) {
     // 400 / 404 refusals and the 409-shaped conflicts (combined-session
     // reservation, PI in flight, lost race — the latter carries the
@@ -3277,7 +3279,7 @@ router.post('/:id/check-photo', billingAccess(customerOfInvoice), async (req, re
 
 // GET /:id/undo-payment — can the manual payment on this invoice be undone? The Invoices page asks before it opens the confirm, so the
 // rules live in one place (services/invoice-manual-payment-undo.js). 404 while GATE_UNDO_MANUAL_PAYMENT is off.
-router.get('/:id/undo-payment', billingAccess(customerOfInvoice), async (req, res, next) => {
+router.get('/:id/undo-payment', requireAdmin, async (req, res, next) => {
   try {
     if (!undoManualPaymentLive()) return res.status(404).json({ error: 'Not found' });
     res.json(await describeManualPaymentUndo(req.params.id));

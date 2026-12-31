@@ -22,6 +22,4 @@ export async function readCheck(invoiceId, file, amount) {
   return { number, problem: null };
 }
 
-/** The payment on the invoice when it can be undone, else null. */
-export const undoableCheck = (invoiceId) => adminFetch(`/admin/invoices/${invoiceId}/undo-payment`).then((answer) => (answer.eligible ? answer.payment.id : null), () => null);
 export const undoCheck = (invoiceId, paymentId) => adminFetch(`/admin/invoices/${invoiceId}/undo-payment`, { method: 'POST', body: JSON.stringify({ paymentId, reason: 'Undone on the Check payment screen' }) });

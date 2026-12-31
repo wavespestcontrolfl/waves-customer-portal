@@ -18,7 +18,7 @@ beforeEach(() => {
   sent = [];
   answers = {
     'GET check-photo': { enabled: true }, 'POST check-photo': { number: '2187', amountCents: 9500 },
-    'POST record-payment': PAID, 'GET undo-payment': { eligible: true, payment: { id: 'pay-1' } }, 'POST undo-payment': { ok: true },
+    'POST record-payment': { ...PAID, paymentId: 'pay-1' }, 'POST undo-payment': { ok: true },
   };
   vi.stubGlobal('localStorage', { getItem: () => 'test-token', setItem: () => {}, removeItem: () => {} });
   vi.stubGlobal('fetch', vi.fn(async (url, { method = 'GET', body } = {}) => {
@@ -78,16 +78,17 @@ describe('a photo of the check', () => {
     fireEvent.click(await screen.findByText('Undo'));
     expect(await screen.findByText('Take photo of check')).toBeInTheDocument();
     expect(bodyOf('POST undo-payment')).toMatchObject({ paymentId: 'pay-1', reason: expect.any(String) });
+    expect(sent.map(([name]) => name)).not.toContain('GET undo-payment');
     expect(onRecorded).not.toHaveBeenCalled();
   });
 
   it('offers no Undo for a payment that cannot be undone, and none after a minute', async () => {
-    answers['GET undo-payment'] = { eligible: false };
+    answers['POST record-payment'] = PAID;
     await snap();
     await screen.findByText('Payment recorded');
     expect(screen.queryByText('Undo')).toBeNull();
     cleanup();
-    answers['GET undo-payment'] = { eligible: true, payment: { id: 'pay-1' } };
+    answers['POST record-payment'] = { ...PAID, paymentId: 'pay-1' };
     vi.useFakeTimers({ shouldAdvanceTime: true });
     await snap();
     await screen.findByText('Undo');

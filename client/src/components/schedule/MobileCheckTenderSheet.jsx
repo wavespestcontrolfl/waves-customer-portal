@@ -10,7 +10,7 @@ import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import useModalFocus from '../../hooks/useModalFocus';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
-import { checkPhotoOffered, readCheck, recordCheck, undoableCheck, undoCheck } from '../../lib/checkPayment';
+import { checkPhotoOffered, readCheck, recordCheck, undoCheck } from '../../lib/checkPayment';
 import { tenderProblem } from './tenderProblem';
 
 // The server keeps the receipt back this long.
@@ -69,9 +69,9 @@ function PhotoButton({ again, busy, onPhoto }) {
 function Recorded({ recorded, amountText, busy, onDone, onUndo }) {
   const [late, setLate] = useState(false);
   useEffect(() => {
-    const timer = setTimeout(() => setLate(true), UNDO_MS);
+    const timer = setTimeout(() => setLate(true), recorded.sentAt + UNDO_MS - Date.now());
     return () => clearTimeout(timer);
-  }, []);
+  }, [recorded.sentAt]);
   return (
     <>
       <PaymentTotal label="Payment recorded" amount={amountText} />
@@ -101,7 +101,7 @@ export default function MobileCheckTenderSheet({
   const { busy, error, setError, run } = useOneAtATime(invoiceId, amount);
   const [checkNumber, setCheckNumber] = useState('');
   const [photographed, setPhotographed] = useState(false);
-  // { payload, number, undoId, noReceipt }: the sheet stays to say so when a photo recorded the payment, or when the server
+  // { payload, number, undoId, sentAt, noReceipt }: the sheet stays to say so when a photo recorded the payment, or when the server
   // sent no receipt ({ receipt: { manual: true } }: a part-paid invoice, whose receipt would name the whole bill).
   const [recorded, setRecorded] = useState(null);
   const finish = (payload) => { onRecorded?.(payload); onClose?.(); };
@@ -110,11 +110,12 @@ export default function MobileCheckTenderSheet({
   const amountText = `$${Number(amount || 0).toFixed(2)}`;
 
   const record = async (number, byPhoto) => {
+    const sentAt = Date.now(); // the minute counts from here, so Undo is gone before the receipt goes
     const data = await recordCheck(invoiceId, { number, amount, holdReceipt: byPhoto });
     const payload = { amount: Number(amount || 0), method: 'check', invoice: data.invoice };
     const noReceipt = !!data.receipt?.manual;
     if (!byPhoto && !noReceipt) { finish(payload); return; }
-    setRecorded({ payload, number, noReceipt, undoId: byPhoto ? await undoableCheck(invoiceId) : null });
+    setRecorded({ payload, number, noReceipt, sentAt, undoId: byPhoto ? data.paymentId : null });
   };
   const readPhoto = (file) => run('photo', async () => {
     setPhotographed(true);

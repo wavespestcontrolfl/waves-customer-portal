@@ -1,31 +1,5 @@
 [
   {
-    "id": "10da988d6e163cc31d1a9309",
-    "module": "shared admin",
-    "ui": {
-      "file": "client/src/lib/checkPayment.js",
-      "line": 26,
-      "handler": "undoableCheck"
-    },
-    "operation": {
-      "method": "GET",
-      "endpoint": "/admin/invoices/:param/undo-payment",
-      "resolution": "literal_or_template"
-    },
-    "status": "reviewed_unmapped",
-    "reviewedFingerprint": "smDDs75frt0iVFr7r7StTEKKBMkTPOFypCs53YmH5ew",
-    "tools": [],
-    "evidence": [
-      "client/src/components/schedule/MobileCheckPhoto.test.jsx",
-      "client/src/components/schedule/MobileTenderSheets.test.jsx",
-      "server/tests/check-photo.db.test.js"
-    ],
-    "exception": {
-      "review": "Check payment screen with a photo of the check (GATE_CHECK_PHOTO, owner 2026-12-30).",
-      "reason": "The Check payment screen at the visit: whether a photo is offered, the photo read (paid AI, nothing recorded), the check recorded through the existing record-payment route with the amount the screen showed, and Undo of that payment through the existing undo-payment route. A person holding the check starts each one. Not an Intelligence Bar action; parity is unsupported and not claimed."
-    }
-  },
-  {
     "id": "9006f7679e9db601ef9281c7",
     "module": "shared admin",
     "ui": {
