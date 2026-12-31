@@ -203,6 +203,25 @@ postgres('a photo of a check', () => {
     expect((await call('GET', '')).body).toMatchObject({ status: 'paid' });
   });
 
+  it('one check pays one invoice: its photo never records a second, and a typed number still can', async () => {
+    expect((await record({ holdReceipt: true })).status).toBe(200);
+    const first = invoiceId;
+    try {
+      [{ id: invoiceId }] = await db('invoices').insert({ token: randomUUID(), invoice_number: `INV-CHECK-${randomUUID().slice(0, 8)}`, customer_id: customerId, status: 'viewed', subtotal: 95, total: 95 }).returning('id');
+      expect(await record({ holdReceipt: true })).toMatchObject({ status: 409, body: { error: expect.stringContaining('already recorded for this customer') } });
+      expect(await status()).toBe('viewed');
+      expect((await record({ holdReceipt: true, reference: '2188' })).status).toBe(200);
+    } finally {
+      for (const table of ['receipt_delivery_jobs', 'invoice_followup_sequences']) await db(table).where({ invoice_id: invoiceId }).del();
+      const checks = await db('check_deposit_invoices').where({ invoice_id: invoiceId }).pluck('check_deposit_id');
+      await db('check_deposit_invoices').where({ invoice_id: invoiceId }).del();
+      await db('check_deposits').whereIn('id', checks).del();
+      await db('audit_log').where({ resource_id: invoiceId }).del();
+      await db('invoices').where({ id: invoiceId }).del();
+      invoiceId = first;
+    }
+  });
+
   it('a technician’s undo never answers with the office’s correction text', async () => {
     const { body: { paymentId } } = await record({ holdReceipt: true });
     const { body } = await undo(paymentId);

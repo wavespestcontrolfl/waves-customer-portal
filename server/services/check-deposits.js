@@ -198,6 +198,7 @@ async function lockBatchPlanChoicePairs(trx, rows, lockPlanChoiceFn) {
   for (const k of [...byKey.keys()].sort()) await lockPlanChoiceFn(trx, byKey.get(k));
 }
 
+// Also asked before a photo of a check records a payment by itself (admin-invoices.js).
 async function findDuplicateCheckWarning(conn, ctx) {
   if (!ctx.checkNumber || ctx.allowDuplicateCheck) return null;
   const esc = ctx.checkNumber.toLowerCase().replace(/[\\%_]/g, '\\$&');
@@ -483,5 +484,5 @@ async function matchOrphanDeposit(orphanId, { checkDepositIds, techId = null, da
 module.exports = {
   CHECK_PHOTO_PREFIX, MAX_CHECK_PHOTO_BYTES, CHECK_PHOTO_URL_TTL_SECONDS, toDateStr, normalizeCheckNumber,
   detectedPhotoMime, validateCheckPhoto, signedCheckPhotoUrl, resolveCheckSettlementAt,
-  recordCheckDeposit, listCheckDeposits, dismissOrphanDeposit, matchOrphanDeposit,
+  recordCheckDeposit, listCheckDeposits, dismissOrphanDeposit, matchOrphanDeposit, findDuplicateCheckWarning,
 };

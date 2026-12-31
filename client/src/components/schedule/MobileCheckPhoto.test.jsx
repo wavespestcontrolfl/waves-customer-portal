@@ -25,7 +25,7 @@ beforeEach(() => {
     const key = `${method} ${url.split('/').at(-1)}`;
     sent.push([key, body && JSON.parse(body)]);
     const answer = answers[key];
-    return new Response(JSON.stringify(answer), { status: answer.status || 200, headers: { 'Content-Type': 'application/json' } });
+    return new Response(JSON.stringify(answer), { status: Number(answer.status) || 200, headers: { 'Content-Type': 'application/json' } });
   }));
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
@@ -113,6 +113,27 @@ describe('a photo of the check', () => {
     expect(onRecorded).not.toHaveBeenCalled();
   });
 
+  it('an Undo refused because it is too late leaves the payment standing', async () => {
+    answers['POST undo-payment'] = { error: 'It is too late to undo this here. Ask the office.', code: 'office_only', status: 409 };
+    answers['GET inv-1'] = PAID.invoice;
+    await snap();
+    fireEvent.click(await screen.findByText('Undo'));
+    expect(await screen.findByText(/too late to undo/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByText('Done'));
+    expect(onRecorded).toHaveBeenCalled();
+  });
+
+  it('a retake that fails leaves no number from the last photo', async () => {
+    answers['POST check-photo'] = { number: '2187', amountCents: 5900 };
+    await snap();
+    await screen.findByText(/The check says/);
+    answers['POST check-photo'] = { error: 'Not now', status: 409 };
+    fireEvent.change(screen.getByLabelText('Photo of check'), { target: { files: [new File(['x'], 'b.jpg', { type: 'image/jpeg' })] } });
+    await screen.findByText('Not now');
+    expect(screen.getByRole('textbox', { name: 'Check number' })).toHaveValue('');
+    expect(screen.getByText('Record payment').closest('button')).toBeDisabled();
+  });
+
   it('an Undo nobody can confirm can be left, and reports no payment', async () => {
     await snap();
     const undo = await screen.findByText('Undo');
@@ -135,7 +156,7 @@ describe('a photo of the check', () => {
     await screen.findByRole('alert');
     expect(onRecorded).not.toHaveBeenCalled();
     paid('viewed');
-    fireEvent.click(screen.getByText(failure === 502 ? 'Check again' : 'Undo'));
+    fireEvent.click(screen.getByText('Try Undo again'));
     expect(await screen.findByText('Take photo of check')).toBeInTheDocument();
     expect(onRecorded).not.toHaveBeenCalled();
   });

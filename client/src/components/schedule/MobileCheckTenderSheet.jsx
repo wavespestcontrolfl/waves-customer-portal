@@ -15,6 +15,8 @@ import { tenderProblem } from './tenderProblem';
 
 // The server keeps the receipt back this long.
 const UNDO_MS = 60 * 1000;
+// The server's refusals that say the invoice no longer holds the payment this sheet recorded.
+const PAYMENT_GONE = ['payment_changed', 'payment_row', 'not_manual_paid', 'not_recorded_by_office'];
 
 function useCheckPhotoOffer(invoiceId) {
   const [offered, setOffered] = useState(false);
@@ -77,13 +79,13 @@ function Recorded({ recorded, unsure, amountText, busy, onDone, onUndo }) {
     <>
       <PaymentTotal label={unsure ? 'Undo not confirmed' : 'Payment recorded'} amount={amountText} />
       {recorded.number && <PaymentTotal label="Check number" amount={recorded.number} />}
-      {recorded.noReceipt && (
+      {recorded.noReceipt && !unsure && (
         <div role="status" className="visit-sheet-panel p-4 text-center text-16">No receipt went out for this payment.</div>
       )}
-      <Button density="touch" className="w-full !min-h-12" disabled={!!busy} onClick={onDone}>{unsure ? 'Check again' : 'Done'}</Button>
-      {recorded.undoId && !late && !unsure && (
+      {!unsure && <Button density="touch" className="w-full !min-h-12" disabled={!!busy} onClick={onDone}>Done</Button>}
+      {recorded.undoId && (unsure || !late) && (
         <Button density="touch" variant="ghost" className="visit-sheet-panel w-full !min-h-12" disabled={!!busy} onClick={onUndo}>
-          {busy === 'undo' ? 'Undoing…' : 'Undo'}
+          {busy === 'undo' ? 'Undoing…' : unsure ? 'Try Undo again' : 'Undo'}
         </Button>
       )}
     </>
@@ -116,11 +118,8 @@ export default function MobileCheckTenderSheet({
     setCheckNumber('');
     setPhotographed(false);
   };
-  const done = () => (unsure
-    ? run('check', async () => { if (await ifPaid(invoiceId)) finish(recorded.payload); else startOver(); })
-    : finish(recorded.payload));
   // Leaving while unsure reports no payment: the visit stays as it was and reads the invoice again.
-  const back = recorded && !unsure ? done : onClose;
+  const back = recorded && !unsure ? () => finish(recorded.payload) : onClose;
   const dialogRef = useModalFocus(true, () => { if (!busy) back?.(); });
   const amountText = `$${Number(amount || 0).toFixed(2)}`;
 
@@ -138,6 +137,7 @@ export default function MobileCheckTenderSheet({
   };
   const readPhoto = (file) => run('photo', async () => {
     setPhotographed(true);
+    setCheckNumber(''); // a retake that fails leaves no number from the last photo
     const { number, problem } = await readCheck(invoiceId, file, amount);
     if (!open.current) return; // the sheet is gone, and its Undo with it
     setCheckNumber(number);
@@ -150,7 +150,8 @@ export default function MobileCheckTenderSheet({
     } catch (e) {
       setUnsure(true);
       if (await ifPaid(invoiceId)) {
-        setUnsure(!(e.status >= 400 && e.status < 500)); // refused = still paid; no answer = it may yet happen
+        // Refused for a reason about this very payment = it still stands. No answer, or another payment there now = not known.
+        if (e.code && !PAYMENT_GONE.includes(e.code)) setUnsure(false);
         throw e;
       }
     }
@@ -170,7 +171,7 @@ export default function MobileCheckTenderSheet({
     >
       {recorded ? (
         <>
-          <Recorded recorded={recorded} unsure={unsure} amountText={amountText} busy={busy} onDone={done} onUndo={undo} />
+          <Recorded recorded={recorded} unsure={unsure} amountText={amountText} busy={busy} onDone={back} onUndo={undo} />
           {problem}
         </>
       ) : (

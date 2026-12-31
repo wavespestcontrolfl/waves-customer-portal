@@ -11,6 +11,7 @@ const { sendInvoiceReceipt } = require('../services/invoice-receipt-resend');
 const db = require('../models/db');
 const { VALID_PAYMENT_METHODS, recordManualPayment, retireOpenPaymentIntentBeforeSettlement } = require('../services/invoice-manual-payment');
 const { readCheckPhoto } = require('../services/check-photo');
+const { findDuplicateCheckWarning } = require('../services/check-deposits');
 const { UNDO_WINDOW_MS, undoManualPayment, describeManualPaymentUndo, paymentWouldBePermanent } = require('../services/invoice-manual-payment-undo');
 const { undoManualPaymentLive, partialPaymentsLive, techCardOnFileLive, checkoutTenderReceiptLive, checkPhotoLive } = require('../config/feature-gates');
 const logger = require('../services/logger');
@@ -3169,13 +3170,17 @@ function seenCentsOf(body) {
 }
 // The payment came from a photo of the check: its receipt waits while the screen offers Undo.
 const fromPhoto = (req) => req.body?.holdReceipt === true;
-// A photo records a payment by itself only while Undo can take it back. The writer asks before it touches the customer's pay page and again
+// A photo records a payment by itself only while Undo can take it back, and never the same check twice. The writer asks before it touches the customer's pay page and again
 // under the invoice lock.
 const photoFenceOf = (req) => (fromPhoto(req) ? {
   settlementFence: async (conn, locked) => {
     const invoice = locked || await conn('invoices').where({ id: req.params.id }).first();
-    if (!(await paymentWouldBePermanent(conn, invoice))) return true;
-    throw Object.assign(new Error('This payment could not be undone, so the photo did not record it. Check the number, then tap Record payment.'), { statusCode: 409, isOperational: true });
+    const already = await findDuplicateCheckWarning(conn, {
+      customerId: invoice.customer_id, checkNumber: String(req.body.reference || '').trim(), amountCents: seenCentsOf(req.body), recDate: etDateString(),
+    });
+    const problem = already || ((await paymentWouldBePermanent(conn, invoice)) && 'This payment could not be undone');
+    if (!problem) return true;
+    throw Object.assign(new Error(`${problem}, so the photo did not record it. Check the number, then tap Record payment.`), { statusCode: 409, isOperational: true });
   },
 } : {});
 // What the screen's Undo takes back: the payment just recorded, while the undo rules allow it. Not known = no Undo.
