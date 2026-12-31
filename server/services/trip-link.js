@@ -424,6 +424,8 @@ async function runTripLinkNightly({ now = new Date(), conn = db } = {}) {
     day, technicians: summary.technicians, legs: summary.legs, trips: summary.trips, errors: summary.errors,
     relinked: relinked.map(({ day: d, legs, errors }) => ({ day: d, matched: legs.matched, total: legs.total, errors })),
   });
+  // The entrance scan reads the legs just written (GATE_ENTRANCE_AUTO_SCAN; off = no scan). It never throws.
+  await require('./community-gates-miner').runNightlyGateScan(conn, logger);
   const errors = summary.errors + relinked.reduce((sum, r) => sum + r.errors, 0);
   if (errors) throw new Error(`${LOG} ${errors} technician-day(s) failed for ${[day, ...again].join(', ')}`);
   return { ...summary, relinked };
