@@ -5586,7 +5586,7 @@ function blackoutPairError(updates) {
 // The sprinkler timer on file is settled here too (settleControllerTimer): it saves whole, only from a form rendered
 // against the current home, and only over the timer the form showed (`timerSeen`); its rejections come back in
 // `outcome.timerRejected`.
-async function writeAdminPreferences(customerId, updates, outcome = {}, { renderStamp = null, timerSeen = null, propertyId = null, adminUserId = null, req = null } = {}) {
+async function writeAdminPreferences(customerId, updates, outcome = {}, { renderStamp = null, timerSeen = null, propertyId = null, req = null } = {}) {
   const PropertyPrefsStore = require('../services/property-preferences-store');
   return db.transaction(async (trx) => {
     // Same advisory-lock key/order the portal PUT and the customer-edit
@@ -5638,7 +5638,7 @@ async function writeAdminPreferences(customerId, updates, outcome = {}, { render
       if (!outcome.written.length) return true;
       await PropertyPrefsStore.writeSecondaryPreferences(trx, customerId, target.propertyId, row, {
         primaryRow: current || null,
-        adminUserId,
+        adminUserId: req?.technicianId || null,
       });
       return true;
     }
@@ -5785,7 +5785,6 @@ router.put('/:id/property-preferences', ownCustomerOnly, technicianPreferenceInp
       renderStamp: prefsRenderStamp(req.body),
       timerSeen: controllerTimerSeen(req.body),
       propertyId: requestedPropertyId,
-      adminUserId: req.technicianId || null,
       req,
     }))) {
       return res.status(404).json({ error: 'Customer not found' });

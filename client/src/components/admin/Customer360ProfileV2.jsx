@@ -6299,7 +6299,6 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
     }));
   return (
     <div className="space-y-3">
-      {/* Codes, access notes and away dates stay with the visit: a technician has none of them here. */}
       {isAdmin && (<>
       <AccessPrefsSubheading>Access</AccessPrefsSubheading>
       <AccessPrefsTextInput {...f} label="Property/Yard Gate" field="propertyGateCode" maxLength={100} />
@@ -6312,9 +6311,7 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
       </>)}
 
       <AccessPrefsSubheading>Pets</AccessPrefsSubheading>
-      {/* The tech job card prefers the structured pet list over count and
-          details, so while one exists those two stay read-only here —
-          an edit would never reach the technician. */}
+      {/* The job card shows the structured pet list over these two, so an edit would never reach the technician. */}
       {hasStructuredPets && (
         <div className="text-14 text-ink-secondary">
           This customer's pet list comes from their portal and is what the technician sees; pet count and details are locked while it exists.
