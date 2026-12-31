@@ -68,6 +68,11 @@ function visitCompletedError() {
   );
 }
 
+// Given to someone else between the first check and the save (the pictures upload in between).
+function visitReassignedError() {
+  return Object.assign(operationalError('This visit is no longer yours, so the outline was not saved.', 409), { code: 'visit_reassigned' });
+}
+
 function propertyChangedError() {
   return Object.assign(
     operationalError('This visit moved to another property. Close it and reopen it from the schedule.', 409),
@@ -84,11 +89,12 @@ function propertyChangedError() {
 // old home on the new one (Codex #5538). The report flow, whose trace is
 // judged with the report, is also refused once the visit is completed
 // (openVisitOnly); the Zone action may still add a trace to a completed visit.
-async function lockVisitForTrace(conn, scheduledServiceId, expectedPropertyId, openVisitOnly) {
+async function lockVisitForTrace(conn, scheduledServiceId, { expectedPropertyId, openVisitOnly, mayTrace = () => true }) {
   const visit = await conn('scheduled_services')
     .where({ id: scheduledServiceId })
     .forUpdate()
-    .first('property_id', 'status');
+    .first('property_id', 'status', 'technician_id', 'scheduled_date');
+  if (visit && !mayTrace(visit)) throw visitReassignedError();
   if (expectedPropertyId === undefined) return;
   if (!visit || String(expectedPropertyId ?? '') !== String(visit.property_id ?? '')) {
     throw propertyChangedError();
@@ -159,7 +165,7 @@ async function saveTreatmentZoneMap({
   expectedPropertyId,
   // The report flow's trace is judged with the report: also refused once the
   // visit is completed.
-  openVisitOnly = false,
+  openVisitOnly = false, mayTrace,
   knex = db,
 }) {
   if (!scheduledServiceId) throw operationalError('scheduledServiceId is required');
@@ -245,7 +251,7 @@ async function saveTreatmentZoneMap({
     updated_at: knex.fn.now(),
   });
   const persist = async (conn) => {
-    await lockVisitForTrace(conn, scheduledServiceId, expectedPropertyId, openVisitOnly);
+    await lockVisitForTrace(conn, scheduledServiceId, { expectedPropertyId, openVisitOnly, mayTrace });
     return upsertZoneRow(conn, scheduledServiceId, buildRecord);
   };
 
@@ -254,7 +260,7 @@ async function saveTreatmentZoneMap({
     saved = await knex.transaction(persist);
   } catch (err) {
     // A refused save leaves no orphaned upload behind (best effort).
-    if (['visit_property_changed', 'visit_completed'].includes(err?.code)) {
+    if (['visit_property_changed', 'visit_completed', 'visit_reassigned'].includes(err?.code)) {
       for (const key of [snapshotKey, maskKey].filter(Boolean)) {
         try {
           await s3.send(new DeleteObjectCommand({ Bucket: config.s3.bucket, Key: key }));

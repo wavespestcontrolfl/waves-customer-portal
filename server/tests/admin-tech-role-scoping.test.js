@@ -475,7 +475,7 @@ describe('techSafe360Payload: Away Watch', () => {
       preferences: { gate_code: '1234', away_watch_from: '2027-05-01', away_watch_until: '2027-10-15', awayWatchFrom: '2027-05-01', awayWatchUntil: '2027-10-15' },
     });
     expect(out).not.toHaveProperty('awayWatchEnabled');
-    expect(out.preferences).toEqual({ gate_code: '1234' });
+    expect(out.preferences).toEqual({ gate_code: '[redacted]' });
   });
 });
 
@@ -602,7 +602,7 @@ describe('techSafe360Payload', () => {
     expect(safe).not.toHaveProperty('accountProperties');
     expect(safe).not.toHaveProperty('estimates');
     // Field-relevant context survives.
-    expect(safe.preferences).toEqual({ gate_code: '1234' });
+    expect(safe.preferences).toEqual({ gate_code: '[redacted]' });
     expect(safe.services[0]).toEqual(expect.objectContaining({
       id: 's1', scheduled_service_id: 'v1', service_type: 'Lawn care',
       technician_name: 'Tech One', notes: 'Watch the gate', products_used: 'Product A',
