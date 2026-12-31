@@ -433,6 +433,29 @@ postgres('moving linked jobs together', () => {
     expect(mockTexts.map((text) => text.metadata.scheduled_service_id)).toEqual([pest.id]);
   });
 
+  test('a text held overnight is dropped when the first job moved before it was queued', async () => {
+    await moveBoth({ newDate: day });
+    const { recheckDeferredReplay } = require('../services/messaging/deferred-replay-registry');
+    await trx('scheduled_services').where({ id: lawn.id }).update({ window_start: '15:00', window_end: '16:00' });
+    // The row was queued after that move, so its own slot already reads 3 PM while the words say 1 PM.
+    const held = { scheduled_service_id: lawn.id, slot_scheduled_date: day, slot_window_start: '15:00', customer_id: customerId, to_phone: '+19415550124', replay_purpose: 'appointment_confirmation', ...mockTexts[0].metadata.linked_replay };
+    expect(await recheckDeferredReplay('appointment_notice_contact_deferred', held)).toMatchObject({ eligible: false, reason: 'slot-moved' });
+  });
+
+  test('the moved text counts as news of the later job, so cancelling it alone still texts', async () => {
+    await moveBoth({ newDate: day });
+    const { hasDeliveredDigestReminder } = require('../services/same-day-reminder-digest');
+    expect(await hasDeliveredDigestReminder(trx, { serviceIds: [pest.id] })).toBe(false);
+    await trx('messaging_audit_log').insert({ customer_id: customerId, appointment_id: lawn.id, channel: 'sms', audience: 'customer', to_hash: 'x', to_last4: '0124', body_hash: 'x', purpose: mockTexts[0].purpose, sent_at: new Date(), provider_message_id: `SM${randomUUID().replaceAll('-', '')}`, metadata: mockTexts[0].metadata });
+    expect(await hasDeliveredDigestReminder(trx, { serviceIds: [pest.id] })).toBe(true);
+  });
+
+  test('a job that joined a plan since the window opened asks staff to look again', async () => {
+    const { stamp } = await offer();
+    await trx('scheduled_services').where({ id: pest.id }).update({ is_recurring: true });
+    expect(await moveBoth({ stamp })).toMatchObject({ status: 409, body: { code: 'jobs_changed' } });
+  });
+
   test('a reminder that already names both jobs does not name one twice', async () => {
     await trx('appointment_reminders').where({ scheduled_service_id: lawn.id }).update({ service_type: 'Lawn Care & Pest Control' });
     await moveBoth({ newDate: day });
@@ -468,6 +491,7 @@ postgres('moving linked jobs together', () => {
     expect((await recheckDeferredReplay('appointment_notice_contact_deferred', held)).reason).not.toBe('slot-moved');
     await trx('notification_prefs').insert({ customer_id: customerId, appointment_confirmation: false }).onConflict('customer_id').merge();
     expect(await recheckDeferredReplay('appointment_notice_contact_deferred', held)).toMatchObject({ eligible: false, reason: 'texts-off' });
+    await trx('notification_prefs').where({ customer_id: customerId }).update({ appointment_confirmation: true });
     await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '16:00', window_end: '17:00' });
     expect(await recheckDeferredReplay('appointment_notice_contact_deferred', held)).toMatchObject({ eligible: false, reason: 'slot-moved' });
   });

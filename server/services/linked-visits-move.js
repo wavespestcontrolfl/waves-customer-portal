@@ -23,7 +23,7 @@ const minutes = (value) => Number(clock(value).slice(0, 2)) * 60 + Number(clock(
 const refuse = (code, message) => Object.assign(new Error(message), { code, statusCode: 409 });
 const changed = () => refuse('jobs_changed', 'These jobs changed. Check the list and try again.');
 const NO_FIT = 'That time does not fit all of these jobs. Nothing moved.';
-const stampOf = (jobs) => jobs.map((j) => [j.id, dateOnlyString(j.scheduled_date), clock(j.window_start), clock(j.window_end), j.technician_id, j.service_type, j.customer_asked_time, j.restorations].join('|')).join(';');
+const stampOf = (jobs) => jobs.map((j) => [j.id, dateOnlyString(j.scheduled_date), clock(j.window_start), clock(j.window_end), j.technician_id, j.service_type, j.customer_asked_time, j.is_recurring === true, j.restorations].join('|')).join(';');
 const dispatch = () => require('../routes/admin-dispatch');
 
 async function movableJobs(conn, req, id) {
