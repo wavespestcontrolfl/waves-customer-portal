@@ -113,11 +113,11 @@ const percent = ({ opened, delivered }) => `${Math.round((opened / delivered) * 
 // null when the row could not be written.
 function raiseGmailGap(send, counts) {
   const { raiseAdminAlert } = require('./admin-alert-compose');
-  const name = send.newsletter_type === PEST_INSIDER_TYPE ? 'Waves Pest Insider' : 'Waves Newsletter';
+  const name = send.newsletter_type === PEST_INSIDER_TYPE ? 'Waves Insider' : 'the Waves Newsletter';
   const dedupeKey = alertKey(send.id);
   return raiseAdminAlert('newsletter', {
     area: 'Content',
-    action: `check Gmail delivery of the ${name}`,
+    action: `check Gmail delivery of ${name}`,
     why: `Gmail readers opened ${share(counts.gmail)} copies (${percent(counts.gmail)}); all other readers opened ${share(counts.other)} (${percent(counts.other)}).`,
     severity: 'needs-you',
     link: '/admin/newsletter?tab=history',

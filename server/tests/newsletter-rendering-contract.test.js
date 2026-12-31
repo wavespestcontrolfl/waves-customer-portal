@@ -30,6 +30,12 @@ function contrastRatio(foreground, background) {
 }
 
 describe('newsletter rendering contract', () => {
+  test('a Waves Insider issue carries its own name in the masthead, not the weekly one', () => {
+    const html = wrapNewsletter({ body: '<p>Body</p>', unsubscribeUrl: 'https://example.com/unsubscribe', newsletterType: 'pest-insider-monthly' });
+    expect(html).toContain('alt="Waves Insider"');
+    expect(html).not.toContain('Waves Newsletter');
+  });
+
   test('flagship masthead is "Waves Newsletter" (no "The", no subtitle, 20px) under the canonical portal Waves logo, with the universal footer', () => {
     const html = wrapNewsletter({
       body: '<p>Issue body</p>',
