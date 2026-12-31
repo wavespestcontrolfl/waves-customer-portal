@@ -6644,14 +6644,14 @@ const AppointmentReminders = {
     return { would_send: true, body: recipients[0].body, template_body: templateBody, recipients, reason: null };
   },
 
-  // Read-only: who a visit's cancellation text goes to, as one key, so jobs cancelled together can share a text. Read from the
+  // Read-only: who a visit's cancellation text goes to (or its text of another kind), as one key, so linked jobs can share a text. Read from the
   // visit, whether or not it has a reminder row. Unreadable preferences match no other visit.
-  async cancellationRecipientKey(scheduledServiceId) {
+  async cancellationRecipientKey(scheduledServiceId, messageType = 'appointment_cancelled', purpose = 'appointment_cancellation') {
     const visit = await db('scheduled_services').where({ id: scheduledServiceId }).first('customer_id');
     const { customer } = await getCustomerAndTech(visit?.customer_id, scheduledServiceId);
     const prefs = await visitPrefsRow(visit?.customer_id, scheduledServiceId);
     if (!customer || prefs === PREFS_UNAVAILABLE || prefs?.__prefsUnavailable === true) return `visit:${scheduledServiceId}`;
-    const { allowedContacts } = await resolveNoticeContacts(customer, prefs || {}, 'appointment_cancelled', 'appointment_cancellation');
+    const { allowedContacts } = await resolveNoticeContacts(customer, prefs || {}, messageType, purpose);
     return allowedContacts.map((contact) => noticeRecipientKey(contact.phone)).sort().join();
   },
 

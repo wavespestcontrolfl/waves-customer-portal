@@ -86,7 +86,7 @@ describe('C2-01 Part C: office-only comms routes enforce requireAdmin directly',
     expect(close.route.stack.some((s) => s.handle === officeMessagesAccess)).toBe(true);
   });
 
-  test('admin-triage is admin only, and admin-requests is but for a quiet close with the office-messages switch', () => {
+  test('admin-triage is admin only, and admin-requests is but for a read and a quiet close, each kept to a technician of the customer (tech-customer-page-postgres)', () => {
     const triageRouter = require('../routes/admin-triage');
     expect(triageRouter.stack.some((l) => !l.route && l.handle === requireAdmin)).toBe(true);
 
@@ -94,13 +94,12 @@ describe('C2-01 Part C: office-only comms routes enforce requireAdmin directly',
     const [authenticate, guard, ...routes] = requestsRouter.stack;
     expect(authenticate.handle).toBe(require('../middleware/admin-auth').adminAuthenticate);
     expect(routes.every((l) => l.route)).toBe(true); // the guard runs before every route
-    const as = (on, method, body) => answerOf(guard.handle, { method, body, techRole: 'technician', technician: { can_use_office_messages: on } });
+    const as = (method, body) => answerOf(guard.handle, { method, body, techRole: 'technician', technician: { can_use_office_messages: false } });
     const quietClose = { status: 'resolved', quiet: true };
-    expect(as(true, 'PATCH', quietClose)).toBe('open');
-    expect(as(false, 'PATCH', quietClose)).toBe(403);
-    for (const [method, body] of [['GET'], ['PATCH', {}], ['PATCH', { status: 'resolved' }], ['PATCH', { status: 'closed', quiet: true }],
+    expect([as('GET'), as('PATCH', quietClose), as('PATCH', { ...quietClose, seenAt: 'x' })]).toEqual(['open', 'open', 'open']);
+    for (const [method, body] of [['PATCH', {}], ['PATCH', { status: 'resolved' }], ['PATCH', { status: 'closed', quiet: true }],
       ['PATCH', { ...quietClose, adminNotes: 'x' }], ['PATCH', { ...quietClose, assignedTechnicianId: 'x' }]]) {
-      expect(as(true, method, body)).toBe(403);
+      expect(as(method, body)).toBe(403);
       expect(answerOf(guard.handle, { method, body, techRole: 'admin' })).toBe('open');
     }
   });

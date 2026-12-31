@@ -22,7 +22,7 @@ jest.mock('../services/messaging/send-customer-message', () => ({
   sendCustomerMessage: async (message) => {
     const may = message.preDispatchCheck ? await message.preDispatchCheck() : { ok: true };
     if (!may.ok) return { sent: false, blocked: true, code: may.code };
-    mockTexts.push({ to: message.to, body: message.body });
+    mockTexts.push({ to: message.to, body: message.body, purpose: message.purpose, metadata: message.metadata });
     return mockDelivery();
   },
 }));
@@ -182,6 +182,50 @@ postgres('moving linked jobs together', () => {
     mockStaff = await staff('technician');
     await trx('technicians').where({ id: mockStaff.id }).update({ can_move_visits: true });
     expect(await offer()).toBeFalsy();
+  });
+
+  test('the text records what each job was told, and who gets it follows the moved text, not the cancel text', async () => {
+    const reminders = require('../services/appointment-reminders');
+    const key = jest.spyOn(reminders, 'cancellationRecipientKey');
+    await moveBoth({ newDate: day }); // tomorrow: this text gives the hour
+    expect(key.mock.calls.map((args) => args.slice(1))).toEqual([['appointment_rescheduled', 'appointment_confirmation'], ['appointment_rescheduled', 'appointment_confirmation']]);
+    key.mockRestore();
+    const [{ purpose, metadata }] = mockTexts;
+    expect(purpose).toBe('appointment_confirmation');
+    expect(metadata.digest_service_ids).toEqual([lawn.id, pest.id]);
+    expect(metadata.digest_members).toMatchObject([{ scheduled_service_id: lawn.id, rendered_slot_ms: parseETDateTime(`${day}T13:00`).getTime() }, { scheduled_service_id: pest.id, promise_level: 'day', promised_date: day }]);
+    await moveBoth({ newWindow: { start: '10:00' } }); // days out: the day alone
+    expect(mockTexts[1].metadata.digest_members).toMatchObject([lawn, pest].map((job) => ({ scheduled_service_id: job.id, rendered_slot_ms: null, promise_level: 'day', promised_date: next })));
+  });
+
+  const reminder = (job) => trx('appointment_reminders').where({ scheduled_service_id: job.id }).first();
+  test('a text that could not be written puts the reminders of both back', async () => {
+    const reminders = require('../services/appointment-reminders');
+    const label = jest.spyOn(reminders, 'smsServiceLabelStored').mockImplementation(() => { throw new Error('label'); });
+    expect(await moveBoth({ newDate: day })).toMatchObject({ status: 200, body: { notificationSent: false } });
+    label.mockRestore();
+    expect(mockTexts).toHaveLength(0);
+    expect([(await reminder(lawn)).reminder_24h_sent, (await reminder(pest)).reminder_24h_sent]).toEqual([false, false]);
+  });
+
+  test('a job someone moved again meanwhile keeps its newer time and reminder, and the text leaves it out', async () => {
+    const rebooker = require('../services/rebooker');
+    const real = rebooker.reschedule;
+    const spy = jest.spyOn(rebooker, 'reschedule').mockImplementation(async function move(...args) {
+      const result = await real.apply(this, args);
+      if (args[0] !== pest.id) return result;
+      return { ...result, postCommit: async () => {
+        await result.postCommit();
+        await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '16:00', window_end: '17:00' });
+        await trx('appointment_reminders').where({ scheduled_service_id: pest.id }).update({ appointment_time: parseETDateTime(`${next}T16:00`), reminder_24h_sent: false });
+      } };
+    });
+    expect((await moveBoth()).status).toBe(200);
+    spy.mockRestore();
+    expect(await slot(pest)).toBe(`${next} 16:00-17:00`);
+    expect(new Date((await reminder(pest)).appointment_time).getTime()).toBe(parseETDateTime(`${next}T16:00`).getTime());
+    expect(mockTexts).toHaveLength(1);
+    expect(mockTexts[0].body).not.toMatch(/pest control/i);
   });
 
   test('not texting still moves both, and their day-before reminders stay due', async () => {

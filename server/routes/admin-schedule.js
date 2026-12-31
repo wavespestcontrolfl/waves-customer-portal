@@ -1946,10 +1946,20 @@ async function rescheduleTextNotSentError(noticeOutcome, emailArgs) {
 async function linkedNotice(together, dateStr) {
   const jobs = together?.others || [];
   const { captureReminderGuards, rearmRescheduleReminderWindows } = require('./admin-dispatch');
-  const guards = jobs.length ? await captureReminderGuards(jobs.map((job) => job.id)) : [];
+  const landsAt = (job) => parseETDateTime(`${dateStr}T${job.start}`);
+  const found = jobs.length ? await captureReminderGuards(jobs.map((job) => job.id)) : [];
+  // Only a reminder still at this move's own landing: a newer move's is not this text's to close or to arm.
+  const guards = Array.isArray(found) ? found.filter((guard) => jobs.some((job) => job.id === guard.scheduledServiceId && landsAt(job).getTime() === new Date(guard.appointmentTime).getTime())) : found;
   return {
     labelOr: (own) => together?.label || own,
-    meta: (leadId) => (jobs.length ? { linked_scheduled_service_ids: [leadId, ...jobs.map((job) => job.id)] } : {}),
+    // What each job's customer was told (no-show-detector.js): the first arrival for the lead (or the day, when the text gave no hour), the day alone for the others.
+    meta: (leadId, leadAt, dayOnly) => {
+      if (!jobs.length) return {};
+      const { buildDigestAuditMeta } = require('../services/same-day-reminder-digest');
+      const members = [{ r: { scheduled_service_id: leadId }, apptTime: leadAt, dayOnly }, ...jobs.map((job) => ({ r: { scheduled_service_id: job.id }, dayOnly: true, apptTime: landsAt(job) }))];
+      const { digest_members: digestMembers, digest_service_ids: ids } = buildDigestAuditMeta('24h', members);
+      return { digest_members: digestMembers, digest_service_ids: ids, linked_scheduled_service_ids: ids };
+    },
     stillThere: async () => {
       if (!jobs.length) return true;
       const rows = await db('scheduled_services').whereIn('id', jobs.map((job) => job.id)).whereIn('status', ['pending', 'confirmed', 'rescheduled']).select('id', 'scheduled_date', 'window_start');
@@ -1960,7 +1970,7 @@ async function linkedNotice(together, dateStr) {
       for (const guard of guards) await require('../services/appointment-reminders').markRescheduleNoticeSent(guard.scheduledServiceId, { guardsByServiceId: { [guard.scheduledServiceId]: guard } });
     },
     rearm: async () => {
-      if (jobs.length) await rearmRescheduleReminderWindows(guards, jobs.map((job) => ({ scheduledServiceId: job.id, appointmentTime: parseETDateTime(`${dateStr}T${job.start}`) })));
+      if (jobs.length) await rearmRescheduleReminderWindows(guards, jobs.map((job) => ({ scheduledServiceId: job.id, appointmentTime: landsAt(job) })));
     },
   };
 }
@@ -2068,7 +2078,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
       }, 'appointment_rescheduled', 'appointment_confirmation', dayMove.withDayMeta({
         scheduled_service_id: serviceId,
         ...stopWide,
-        ...others.meta(serviceId),
+        ...others.meta(serviceId, apptTime, dayState.dayOnly),
         // ABA guard input (codex #3609 r48): the slot this notice quotes —
         // the shared guard accepts either the row's own start or the
         // grouped stop's canonical start, so visitMove.visitStart works.

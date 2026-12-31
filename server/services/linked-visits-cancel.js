@@ -106,12 +106,13 @@ async function cancelOffer(req, id) {
   return { stamp: stampOf(jobs, fees), feeVisitIds: fees.map((f) => f.id), day: dateOnlyString(jobs[0].scheduled_date), jobs: shown.sort((a, b) => String(a.start).localeCompare(String(b.start))) };
 }
 
-// The jobs one text can stand for: those whose cancellation text goes to the same people.
-async function textGroups(jobs) {
+// The jobs one text can stand for: those whose text goes to the same people. `notice`: [messageType, purpose], a cancellation's
+// when left out.
+async function textGroups(jobs, notice = []) {
   const reminders = require('./appointment-reminders');
   const groups = new Map();
   for (const { id } of jobs) {
-    const to = await reminders.cancellationRecipientKey(id);
+    const to = await reminders.cancellationRecipientKey(id, ...notice);
     groups.set(to, [...(groups.get(to) || []), id]);
   }
   return [...groups.values()];

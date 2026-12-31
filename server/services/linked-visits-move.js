@@ -121,16 +121,26 @@ async function labelOf(ids) {
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
-// One moved text for each group of jobs that texts the same people, about its first arrival. The first problem is shown.
+// One moved text for each group of jobs that texts the same people, about its first arrival. The first problem is shown. A job
+// whose text was never tried gets its reminders armed again, unless it moved since.
 async function tellCustomer(plans, date) {
   const { sendRescheduleNoticeForVisit } = require('../routes/admin-schedule');
+  const untold = new Set(plans.map(({ job }) => job.id));
+  const guards = await dispatch().captureReminderGuards([...untold]);
   const outcomes = [];
-  for (const ids of await textGroups(plans.map(({ job }) => job))) {
-    const [lead, ...others] = plans.filter(({ job }) => ids.includes(job.id)).sort((a, b) => a.window.start.localeCompare(b.window.start));
-    const together = others.length ? { label: await labelOf(ids), others: others.map(({ job, window }) => ({ id: job.id, start: window.start })) } : undefined;
-    outcomes.push(await sendRescheduleNoticeForVisit(lead.job.id, date, lead.window.start, {
-      previousDate: dateOnlyString(lead.job.scheduled_date), customerAskedTime: lead.plan.customerAskedTime, together,
-    }));
+  try {
+    for (const ids of await textGroups(plans.map(({ job }) => job), ['appointment_rescheduled', 'appointment_confirmation'])) {
+      const [lead, ...others] = plans.filter(({ job }) => ids.includes(job.id)).sort((a, b) => a.window.start.localeCompare(b.window.start));
+      const together = others.length ? { label: await labelOf(ids), others: others.map(({ job, window }) => ({ id: job.id, start: window.start })) } : undefined;
+      ids.forEach((one) => untold.delete(one)); // from here the sender looks after their reminders
+      outcomes.push(await sendRescheduleNoticeForVisit(lead.job.id, date, lead.window.start, {
+        previousDate: dateOnlyString(lead.job.scheduled_date), customerAskedTime: lead.plan.customerAskedTime, together,
+      }));
+    }
+  } catch (err) {
+    logger.error(`[linked-visits-move] text failed for ${[...untold].join(', ')}: ${err.message}`);
+    outcomes.push({ sent: false, error: 'The text could not be sent.' });
+    if (Array.isArray(guards)) await dispatch().rearmRescheduleReminderWindows(guards.filter((guard) => untold.has(guard.scheduledServiceId)));
   }
   return outcomes.find((o) => !o.sent) || outcomes[0];
 }
@@ -149,12 +159,15 @@ async function moveTogether(req, id, { stamp, newDate, newWindow, notifyCustomer
   const plans = await planEach(req, landingsFor(jobs, id, newDate, newWindow), newDate, { notifyCustomer: notify, body });
   const results = await twice(() => moveInOneTransaction({ req, id, stamp, date: newDate, plans, reason: reasonCode || 'admin' }));
   // Saved by now: nothing below may answer that the jobs did not move.
+  const current = [];
   for (const [i, { job, window, plan }] of plans.entries()) {
     await quietly('follow-through', job.id, results[i].postCommit);
-    await quietly('reminder', job.id, () => dispatch().syncRescheduleReminder(job.id, newDate, window, { willNotify: notify }));
+    const expectSchedule = { date: newDate, windowStart: window.start };
+    const synced = await quietly('reminder', job.id, () => dispatch().syncRescheduleReminder(job.id, newDate, window, { willNotify: notify, expectSchedule }));
+    if (synced !== 'stale') current.push(plans[i]); // moved again since: that move tells the customer
     await quietly('board', job.id, () => dispatch().broadcastVisitMove({ result: {}, serviceId: job.id, actor: req, qualityDates: plan.qualityDates }));
   }
-  const notice = notify && (await quietly('text', id, () => tellCustomer(plans, newDate)) || { sent: false, error: 'The text could not be sent.' });
+  const notice = notify && current.length > 0 && (await quietly('text', id, () => tellCustomer(current, newDate)) || { sent: false, error: 'The text could not be sent.' });
   return {
     ids: jobs.map((job) => job.id), warnings: [...new Set(results.flatMap((r) => r.warnings || []))],
     ...(notice ? { notificationSent: notice.sent, notificationError: notice.error } : {}),
