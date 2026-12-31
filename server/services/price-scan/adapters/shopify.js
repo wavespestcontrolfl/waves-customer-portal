@@ -1,6 +1,7 @@
 /* global document */ // page.evaluate callbacks below run in the browser, not Node
 // Generic Shopify storefront adapter — serves ANY Shopify store (Chemical Warehouse, Seed
-// World USA, SeedBarn, GCI Turf Academy, Intermountain Turf, Golf Course Lawn Store, Gemplers, MyPestWarehouse). The store's base URL comes
+// World USA, SeedBarn, GCI Turf Academy, Intermountain Turf, Golf Course Lawn Store, Gemplers, MyPestWarehouse,
+// A to Z Lawn Supply, Pest Control Superstore). The store's base URL comes
 // from vendor.website, so one adapter covers them all.
 //
 // Shopify exposes a clean JSON endpoint per product — /products/<handle>.js — listing every

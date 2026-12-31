@@ -5,6 +5,8 @@ import { expect, it, vi } from 'vitest';
 
 const listFastCompletionAttempts = vi.hoisted(() => vi.fn(async () => ({ available: true, attempts: [] })));
 vi.mock('../lib/completion-resume-store', async (original) => ({ ...(await original()), listFastCompletionAttempts }));
+const clearSentCompletion = vi.hoisted(() => vi.fn(async () => false));
+vi.mock('../lib/clearSentCompletion', () => ({ default: clearSentCompletion }));
 import useSavedFastCompletions, { savedCompletionKind } from './useSavedFastCompletions';
 
 it('scans again when the last listed sheet opens or closes', async () => {
@@ -26,4 +28,14 @@ it.each(['termite_treatment', 'termite_inspection', 'rodent_trapping'])('reopens
 
 it('reopens a saved mosquito plan visit, which has no typed findings, in its own sheet', () => {
   expect(savedCompletionKind({ sheet: 'mosquito', body: { structuredObservations: [] } }, null)).toBe('mosquito');
+});
+
+it('takes a closeout that was sent off the list and keeps one that was not', async () => {
+  const attempts = ['sent', 'unsent'].map((serviceId) => ({ operatorId: 'tech-1', serviceId, storedAt: 1, summary: '' }));
+  listFastCompletionAttempts.mockResolvedValueOnce({ available: true, attempts });
+  clearSentCompletion.mockImplementation(async (id) => id === 'sent');
+  const schedule = [];
+  const { result } = renderHook(() => useSavedFastCompletions({ operatorId: 'tech-1', schedule }));
+  await waitFor(() => expect(clearSentCompletion).toHaveBeenCalledWith('unsent', 'tech-1'));
+  await waitFor(() => expect([...result.current.attempts.keys()]).toEqual(['unsent']));
 });

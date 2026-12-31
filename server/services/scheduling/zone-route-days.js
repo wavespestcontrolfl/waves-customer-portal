@@ -76,14 +76,15 @@ function parseZoneRouteDays(value) {
   return out;
 }
 
-// Loaded once per availability request. Never throws.
-async function readZoneRouteDays(conn) {
+// Loaded once per availability request. Never throws, unless the caller must know that the read failed ({ strict: true }).
+async function readZoneRouteDays(conn, { strict = false } = {}) {
   try {
     const dbh = conn || require('../../models/db');
     const row = await dbh('system_settings').where('key', ZONE_ROUTE_DAYS_KEY).first('value');
     if (!row) return DEFAULT_ZONE_ROUTE_DAYS;
     return parseZoneRouteDays(row.value);
   } catch (err) {
+    if (strict) throw err;
     logger.warn(`[zone-route-days] config lookup failed (no lift this request): ${err.message}`);
     return {};
   }
@@ -180,6 +181,7 @@ module.exports = {
   readZoneRouteDays,
   zoneRouteDaysPolicyKey,
   routeDayRuleFor,
+  zoneSlugsMatch,
   resolveZoneRouteDaySlug,
   preferRouteDayDates,
 };

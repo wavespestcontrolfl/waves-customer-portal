@@ -269,7 +269,7 @@ describe('PR 2 full-auto SiteOne ordering guards', () => {
     process.env.GATE_AUTO_ORDER = 'true';
     process.env.GATE_AUTO_ORDER_SITEONE = 'true';
     try {
-      const macAdapter = { siteone: { key: 'siteone-cdp', quotesAtPlace: true, packagedQuantity: true, loginRequired: false, configured: () => true } };
+      const macAdapter = { siteone: { key: 'siteone-cdp', quotesAtPlace: true, loginRequired: false, configured: () => true } };
       const remoteAdapter = { siteone: { remoteRunner: true } };
       const envOn = { GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', GATE_FULL_AUTO_INVENTORY: 'true', SITEONE_ORDER_RUNNER: 'mac', SITEONE_APPROVED_STORE_ID: '238' };
       const envWrongBranch = { ...envOn, SITEONE_APPROVED_STORE_ID: '9' };

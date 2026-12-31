@@ -1,7 +1,7 @@
 // The two taps of a cart order, for the PostgreSQL suites: the store answers with `totalCents`, then the office taps Buy.
 const { runQuotes } = require('../../services/procurement/cart-quote');
 
-const storeSays = (totalCents) => ({ packagedQuantity: true, quoteOrder: jest.fn(async ({ beforeSubmit }) => { await beforeSubmit(totalCents, 'order'); return { totalCents }; }) });
+const storeSays = (totalCents) => ({ quoteOrder: jest.fn(async ({ beforeSubmit }) => { await beforeSubmit(totalCents, 'order'); return { totalCents }; }) });
 
 /** Every waiting price check answered with `totalCents`, at the branch `env` buys from. */
 const answerQuotes = (conn, totalCents, { env = {}, adapter = storeSays(totalCents) } = {}) => runQuotes({ conn, adapter, env });

@@ -14,6 +14,7 @@ import {
   listFastCompletionMarkers,
   pruneFastCompletionAttempts,
 } from '../lib/completion-resume-store';
+import clearSentCompletion from '../lib/clearSentCompletion';
 import { isConsultationVisit } from '../lib/consultationVisit';
 
 export const SAVED_COMPLETION_READ_NOTICE = 'Could not read the completion saved on this device. Tap to try again.';
@@ -99,6 +100,13 @@ export default function useSavedFastCompletions({ operatorId, schedule, openShee
   // before any write.
   useEffect(() => {
     let active = true;
+    // One at a time: each reads a closeout with its photos. One that was sent leaves the list.
+    const dropSent = async (ids) => {
+      for (const id of ids) {
+        if (!active) return;
+        if (await clearSentCompletion(id, operatorId)) setScan((latest) => (latest.operatorId === operatorId ? withoutAttempt(latest, id) : latest));
+      }
+    };
     listFastCompletionAttempts(operatorId).then((result) => {
       if (!active) return;
       // An unreadable device keeps the last list this operator had: a passing
@@ -120,6 +128,7 @@ export default function useSavedFastCompletions({ operatorId, schedule, openShee
       setScan({ operatorId, attempts: listed });
       // A good scan clears a read failure.
       setReadNotice('');
+      void dropSent([...listed.keys()]);
     });
     return () => { active = false; };
   }, [schedule, operatorId, scanTick, ...openSheets]); // Every sheet the page lists; the list has a fixed length.

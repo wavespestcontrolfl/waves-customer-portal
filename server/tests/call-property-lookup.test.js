@@ -599,8 +599,8 @@ describe('enqueueCallPropertyLookup', () => {
   test('in-flight retry ladder: 3m then 8m (outlasting the 10m pending window), then stops', async () => {
     // A killed process leaves a stale 'pending' ledger stamp; a single
     // 3-minute retry landed inside the 10-minute pending window and skipped
-    // again — the row stayed unenriched until the (separately gated)
-    // backfill. The second rung (3m+8m=11m) guarantees one attempt after
+    // again — the row stayed unenriched until the nightly
+    // sweep. The second rung (3m+8m=11m) guarantees one attempt after
     // any stamp seen at the first run has aged out of the window.
     process.env.GATE_CALL_PROPERTY_LOOKUP = 'true';
     const timeouts = [];
@@ -639,16 +639,16 @@ describe('sweepUnenrichedProperties', () => {
   const { sweepUnenrichedProperties } = require('../services/call-property-lookup');
 
   afterEach(() => {
-    delete process.env.GATE_PROPERTY_ENRICH_BACKFILL;
+    delete process.env.GATE_CALL_PROPERTY_LOOKUP;
     delete process.env.PROPERTY_BACKFILL_BATCH;
   });
 
-  test('both gates off → skipped before any DB read', async () => {
+  test('gate off → skipped before any DB read', async () => {
     expect(await sweepUnenrichedProperties()).toEqual({ skipped: 'gated', visitCoordsReconciled: 0, customerMirrorsReconciled: 0 });
     expect(db).not.toHaveBeenCalled();
   });
 
-  test('backfill off + call gate on → reconciliation runs and RECOVERY sweep is window-fenced', async () => {
+  test('call gate on → reconciliation runs and the sweep takes only recent call-created rows', async () => {
     process.env.GATE_CALL_PROPERTY_LOOKUP = 'true';
     const joined = builder([]);
     const cp = builder([]);
@@ -662,13 +662,11 @@ describe('sweepUnenrichedProperties', () => {
     // so the free scan must not hide behind the paid sweep's budget gate.
     expect(joined.join).toHaveBeenCalled();
     // A crash/deploy loses the call-time lane's in-memory retry ladder —
-    // the sweep is the durable retry, so it runs in RECOVERY mode, fenced
+    // the sweep is the durable retry, fenced
     // BOTH ways: call provenance (source='call_pipeline' — a creation-date
     // window alone would sweep admin/import/self-book rows into paid
     // lookups) AND a recent-creation window (so recovery re-buys only what
-    // a recent crash could have dropped). The pre-existing backlog stays
-    // behind the backfill gate.
-    expect(res.mode).toBe('call_time_recovery');
+    // a recent crash could have dropped).
     expect(res.skipped).toBeUndefined();
     expect(cp.whereIn).toHaveBeenCalledWith('cp.source', ['call_pipeline', 'clarify_unit_reply']);
     // Call-created prospects (new_lead) are recoverable too — they were authorized at insert time.
@@ -679,21 +677,8 @@ describe('sweepUnenrichedProperties', () => {
     expect(performPropertyLookup).not.toHaveBeenCalled();
   });
 
-  test('backfill ON → no recovery fence: the full backlog is in scope', async () => {
-    process.env.GATE_PROPERTY_ENRICH_BACKFILL = 'true';
-    const cp = builder([]);
-    db.mockImplementation((table) => {
-      if (String(table).startsWith('scheduled_services as ss')) return builder([]);
-      if (String(table).startsWith('customer_properties as cp')) return cp;
-      return builder([]);
-    });
-    const res = await sweepUnenrichedProperties();
-    expect(res.mode).toBe('backfill');
-    expect(cp.whereRaw.mock.calls.some((c) => String(c[0]).includes('cp.created_at > NOW()'))).toBe(false);
-  });
-
   test('enriches candidates up to the batch cap; cooldown rows are skipped without spending', async () => {
-    process.env.GATE_PROPERTY_ENRICH_BACKFILL = 'true';
+    process.env.GATE_CALL_PROPERTY_LOOKUP = 'true';
     process.env.PROPERTY_BACKFILL_BATCH = '2';
     const mkRow = (id) => ({
       id, active: true, latitude: null, longitude: null, property_type: null,
@@ -734,7 +719,7 @@ describe('sweepUnenrichedProperties', () => {
   });
 
   test('park is ledger-based: worked rows skip free, admin edits and cache catch-ups still enrich', async () => {
-    process.env.GATE_PROPERTY_ENRICH_BACKFILL = 'true';
+    process.env.GATE_CALL_PROPERTY_LOOKUP = 'true';
     process.env.PROPERTY_BACKFILL_BATCH = '4';
     const mkRow = (id, createdAt, updatedAt) => ({
       id, active: true, latitude: null, longitude: null, property_type: null,
@@ -799,7 +784,7 @@ describe('sweepUnenrichedProperties', () => {
   });
 
   test('a row that left the candidate set pre-spend shifts the offset like a completion', async () => {
-    process.env.GATE_PROPERTY_ENRICH_BACKFILL = 'true';
+    process.env.GATE_CALL_PROPERTY_LOOKUP = 'true';
     process.env.PROPERTY_BACKFILL_BATCH = '1';
     const mkRow = (id) => ({
       id, active: true, latitude: null, longitude: null, property_type: null,
@@ -842,7 +827,7 @@ describe('sweepUnenrichedProperties', () => {
   });
 
   test('a throwing row is counted failed and never aborts the batch', async () => {
-    process.env.GATE_PROPERTY_ENRICH_BACKFILL = 'true';
+    process.env.GATE_CALL_PROPERTY_LOOKUP = 'true';
     process.env.PROPERTY_BACKFILL_BATCH = '2';
     const mkRow = (id) => ({
       id, active: true, latitude: null, longitude: null, property_type: null,
