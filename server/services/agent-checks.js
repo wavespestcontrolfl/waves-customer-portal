@@ -190,7 +190,7 @@ const TOOLS = [
       needs_you: { type: 'boolean', description: 'true only when he must decide or do something. Then "ask" is required.' },
       ask: { type: 'string', maxLength: MAX_ASK, description: 'With needs_you true: the one thing you need from him, as a short question, such as "Which grass for lawn plugging?"' },
       choices: { type: 'array', maxItems: MAX_CHOICES, items: { type: 'string', maxLength: MAX_CHOICE }, description: 'Up to three answers he can pick with one tap. He can always write his own.' },
-      topic: { type: 'string', maxLength: 60, description: 'Only with choices, for a question that will come up again: its subject in two to seven small words with dashes, such as "dashboard-chart-style". Use the same topic only for the same question. He may then let you use his answer next time.' },
+      topic: { type: 'string', maxLength: 60, description: 'Only with choices, for a question about how something looks or reads that will come up again: its subject in two to seven small words with dashes, such as "dashboard-chart-style". Use the same topic only for the same question. He may then let you use his answer next time.' },
       owner_answered_at: { type: 'string', maxLength: 40, description: 'Only when he answered this check: owner_answered_at, as list_checks has it.' },
       start: { type: 'string', maxLength: 20, description: 'Only for a repeating job: the Start code you gave start_job.' },
     }, ['id', 'answer', 'needs_you']),

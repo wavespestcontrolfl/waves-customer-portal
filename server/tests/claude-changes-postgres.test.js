@@ -1444,6 +1444,21 @@ suite('a change Claude asks for', () => {
         expect(await shown((await ask(more)).id)).toBeTruthy();
       });
 
+      test.each(['card-to-debit', 'truck-choice'])('a topic that is not about looks is never kept: %s', async (topic) => {
+        const { id } = await ask({ topic, ask: 'Which one?' });
+        expect((await shown(id)).can_keep).toBe(false);
+        await says(id, 'Bars');
+        expect(await kept()).toEqual([]);
+      });
+
+      test('Remove on an old screen leaves the answer he gave since', async () => {
+        await says((await ask()).id, 'Bars');
+        const [old] = await kept();
+        await says((await ask({ choices: ['Dots', 'Lines'] })).id, 'Dots');
+        expect((await send('DELETE', `/api/admin/agents/saved-answers/${old.id}`, staff())).status).toBe(404);
+        expect(await kept()).toEqual([expect.objectContaining({ answer: 'Dots' })]);
+      });
+
       test('a Yes is never kept, and a tap sent twice does not bring back one he removed', async () => {
         await says((await ask({ ask: 'Bars first?', choices: ['Yes', 'No'] })).id, 'Yes');
         expect(await kept()).toEqual([]);

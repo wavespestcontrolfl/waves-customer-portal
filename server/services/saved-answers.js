@@ -4,19 +4,21 @@
  * "Use this answer next time" (owner "Okay, go." 2026-12-30). He turns it on when he picks one of a question's answers. The
  * next chat that asks about the same topic, with that answer among its choices, gets it and he is not asked.
  *
- * Never for anything that is always his to decide: the words below are looked for in the question, what the chat found and
+ * Only for how something looks or reads: its topic has to name one of LOOKS. Never for anything that is always his to decide: the words below are looked for in the question, what the chat found and
  * every choice, when he saves an answer and again each time one would be used. Only a picked answer is kept, never his own
  * words, because those can mean something else beside another question. An answer runs out after 90 days, and he can remove it.
  */
+const crypto = require('crypto');
 const db = require('../models/db');
 const { MAYBE_PAY } = require('./claude-done');
 
 const TOPIC = /^[a-z]+(?:-[a-z]+){1,6}$/;
 const MAX_TOPIC = 60;
 const DAYS = 90;
+const LOOKS = /(?:^|-)(?:charts?|graphs?|colors?|titles?|headings?|names?|wording|words|layouts?|styles?|formats?|fonts?|icons?|pictures?|columns?|length|tables?|summar(?:y|ies)|dashboards?|reports?|screens?|pages?)(?:-|$)/;
 const ALWAYS_HIS = new RegExp(`[$%@]|\\d{4,}|\\b(?:${[
   'pay\\w*', 'paid', 'wage\\w*', 'salar\\w*', 'commission\\w*', 'bonus\\w*', 'tips?', 'hir(?:e|es|ed|ing)', 'fir(?:e|es|ed|ing)', 'raises?', 'dut(?:y|ies)', 'rewards?',
-  'money', 'cash', 'cost\\w*', 'pric\\w*', 'spend\\w*', 'spent', 'buy\\w*', 'bought', 'order\\w*', 'purchas\\w*', 'charg\\w*', 'refund\\w*', 'credit\\w*', 'discount\\w*', 'free', 'fees?', 'bill\\w*', 'invoic\\w*', 'quot\\w*', 'estimat\\w*', 'dollars?', 'budget\\w*', 'subscri\\w*', 'upgrad\\w*',
+  'money', 'cash', 'cost\\w*', 'pric\\w*', 'spend\\w*', 'spent', 'buy\\w*', 'bought', 'order\\w*', 'purchas\\w*', 'charg\\w*', 'refund\\w*', 'debit\\w*', 'transfer\\w*', 'funds?', 'bank\\w*', 'cards?', 'credit\\w*', 'discount\\w*', 'free', 'fees?', 'bill\\w*', 'invoic\\w*', 'quot\\w*', 'estimat\\w*', 'dollars?', 'budget\\w*', 'subscri\\w*', 'upgrad\\w*',
   'text(?:s|ed|ing)?', 'sms', 'emails?', 'emailed', 'messag\\w*', 'send\\w*', 'sent', 'repl(?:y|ies|ied)', 'calls?', 'called', 'calling', 'tell', 'notif\\w*',
   'customers?', 'clients?', 'leads?', 'tenants?', 'visits?', 'appointment\\w*', 'book\\w*', 'reschedul\\w*', 'schedul\\w*', 'move[ds]?', 'cancel\\w*', 'skip\\w*',
   'delet\\w*', 'remov\\w*', 'eras\\w*', 'merg\\w*', 'undo\\w*', 'wip\\w*', 'drop\\w*',
@@ -31,16 +33,17 @@ const ALWAYS_HIS = new RegExp(`[$%@]|\\d{4,}|\\b(?:${[
 const BARE = /^(?:yes|no)\b/i;
 const topicOf = (topic) => (typeof topic === 'string' && topic.length <= MAX_TOPIC && TOPIC.test(topic) ? topic : null);
 
-/** Whether this question's answer may be kept: it has a topic and choices, and nothing in it is always his. */
+/** Whether this question's answer may be kept: it is about looks, it has choices, and nothing in it is always his. */
 function canKeep({ topic, ask, what, answer, choices }) {
-  if (!topicOf(topic) || !choices?.length || choices.some((choice) => BARE.test(choice))) return false;
+  if (!topicOf(topic) || !LOOKS.test(topic) || !choices?.length || choices.some((choice) => BARE.test(choice))) return false;
   return ![topic.replace(/-/g, ' '), ask, what, answer, ...choices].some((words) => ALWAYS_HIS.test(String(words || '')) || MAYBE_PAY.test(String(words || '')));
 }
 
 /** Keeps the answer he picked. One for each topic: his newest counts. */
 async function keep(conn, technicianId, check, picked) {
   if (!canKeep(check) || !check.choices.includes(picked)) return false;
-  const row = { ask: check.ask, answer: picked, saved_at: new Date(), used: 0, used_at: null };
+  // Another id, so Remove on a screen that still shows the one before cannot take this one away.
+  const row = { id: crypto.randomUUID(), ask: check.ask, answer: picked, saved_at: new Date(), used: 0, used_at: null };
   await conn('owner_saved_answers').insert({ technician_id: technicianId, topic: check.topic, ...row }).onConflict(['technician_id', 'topic']).merge(row);
   return true;
 }

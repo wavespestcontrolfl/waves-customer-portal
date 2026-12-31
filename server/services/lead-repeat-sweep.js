@@ -268,7 +268,8 @@ async function fileRepeat(database, { lead, root, by = PERFORMED_BY, also = null
     // Post-commit funnel mirror (duplicate collapses the repeat's own funnel
     // row), best-effort like the Leads page's PUT: the status already stands.
     try {
-      await bridgeLeadFunnelStage(lead.id, 'duplicate', database);
+      const { reason } = await bridgeLeadFunnelStage(lead.id, 'duplicate', database) || {};
+      if (reason === 'error') return { ...outcome, bridged: false };
     } catch (err) {
       logger.warn(`[lead-repeat-sweep] funnel bridge failed for lead ${lead.id} (status kept): ${errorLabel(err)}`);
       return { ...outcome, bridged: false };
