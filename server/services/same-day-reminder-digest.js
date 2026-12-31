@@ -575,7 +575,8 @@ async function hasDeliveredDigestReminder(conn, { customerId = null, serviceIds 
   const ids = (serviceIds || []).filter(Boolean).map(String);
   if (!ids.length) return false;
   const q = conn('messaging_audit_log')
-    .whereIn('purpose', ['appointment_reminder_72h', 'appointment_reminder_24h'])
+    // appointment_confirmation: one text that moved several linked jobs told each of them.
+    .whereIn('purpose', ['appointment_reminder_72h', 'appointment_reminder_24h', 'appointment_confirmation'])
     .whereNotNull('sent_at')
     .whereRaw("provider_message_id ~ '^(SM|MM)'")
     .whereRaw("jsonb_exists_any(metadata->'digest_service_ids', ?::text[])", [ids]);
