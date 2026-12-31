@@ -27,7 +27,7 @@ test('nothing on the list can sign in, hold a password or a key, flip a gate, co
   expect(listed.filter((row) => closed(row.endpoint))).toEqual([]);
   for (const path of ['/admin/claude-access', '/admin/Claude-Access/key', '/admin/glasses/passes', '/admin/auth/register', '/admin/credentials/:id', '/admin/settings/gates/:name/commit',
     '/admin/feature-flags/toggle', '/admin/intelligence-bar/confirm-action', '/admin/inventory/vendors/:id/reveal-password',
-    '/admin/agents/checks/:id/answer', '/admin/intelligence-bar/waiting/different', '/admin/intelligence-bar/waiting/edit', '/admin/../stripe', '/stripe/webhook', '/admin/x/%2e%2e']) {
+    '/admin/agents/checks/:id/answer', '/admin/agents/done/:id/undo', '/admin/intelligence-bar/waiting/different', '/admin/intelligence-bar/waiting/edit', '/admin/../stripe', '/stripe/webhook', '/admin/x/%2e%2e']) {
     expect(closed(path)).toBeTruthy();
   }
 });

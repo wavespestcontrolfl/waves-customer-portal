@@ -112,7 +112,8 @@ function normalizePolicyInput(raw) {
   };
 }
 
-async function saveDraft(input, actor) {
+/** `also(trx, version)` runs in the save's own transaction, for what must be kept with it. */
+async function saveDraft(input, actor, also = null) {
   const source = validate(sourceSchema, normalizeSourceInput(input.source));
   renderSource(source, null);
   return db.transaction(async trx => {
@@ -137,8 +138,19 @@ async function saveDraft(input, actor) {
     if (document.staff_kind !== 'form' && source.metadata.fields.length) reject('Record fields belong to forms. Procedures use clause checklists.');
     const version = await insertVersion(trx, document, source, actor);
     await audit(trx, actor, 'draft_created', document.id, { version_id: version.id });
+    if (also) await also(trx, version);
     return { document, version };
   });
+}
+
+/** Takes back a draft nobody issued, while it is still the newest version. True when it did. */
+async function withdrawDraft(trx, id, versionId, actor) {
+  await lockLibrary(trx);
+  const latest = await trx('document_template_versions').where({ template_id: id }).orderBy('version_number', 'desc').first('id', 'version_number', 'published_at', 'content_snapshot');
+  if (latest?.id !== versionId || latest.published_at || latest.content_snapshot) return false;
+  await trx('document_template_versions').where({ id: versionId }).del();
+  await audit(trx, actor, 'draft_withdrawn', id, { version_id: versionId, version_number: latest.version_number });
+  return true;
 }
 
 async function publish(id, versionId, at, previewHash, actor) {
@@ -401,4 +413,4 @@ function prefillValues(map, fields, source) {
   return { answers, fields: Object.keys(answers) };
 }
 
-module.exports = { saveDraft, preview, publish, setOnboardingRequired, updatePolicy, list, detail, acknowledge, saveRecord, prefillAnswers, prefillValues, recordAnswers, parseSignedName, hasSignatureField, ACKNOWLEDGMENT };
+module.exports = { saveDraft, withdrawDraft, preview, publish, setOnboardingRequired, updatePolicy, list, detail, acknowledge, saveRecord, prefillAnswers, prefillValues, recordAnswers, parseSignedName, hasSignatureField, ACKNOWLEDGMENT };

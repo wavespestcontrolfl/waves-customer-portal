@@ -12,6 +12,7 @@ const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { validDateOnly } = require('../utils/date-only');
 const AgentChecks = require('../services/agent-checks');
+const ClaudeDone = require('../services/claude-done');
 const ClaudeJobs = require('../services/claude-jobs');
 const AgentBoard = require('../services/agent-board');
 const AiCredits = require('../services/ai-credits');
@@ -77,6 +78,16 @@ router.post('/checks/:id/answer', ownerOnly, async (req, res, next) => {
     if (!(await AgentChecks.ownerAnswers(req.technicianId, req.params.id, req.body?.answered_at, req.body?.words))) return res.status(409).json({ error: 'That question changed or is already answered. Open it again.' });
     await ApprovalsBell.settle(req.technicianId);
     return res.json({ answered: true });
+  } catch (err) {
+    return next(err);
+  }
+});
+// Puts back what Claude did without asking, while the record still holds it (services/claude-done.js).
+router.post('/done/:id/undo', ownerOnly, async (req, res, next) => {
+  try {
+    const said = await ClaudeDone.undoIt(req.technicianId, req.params.id);
+    if (said === 'undone') return res.json({ undone: true });
+    return res.status(409).json({ error: said ? 'It changed since, so it was not undone.' : 'That one cannot be undone.' });
   } catch (err) {
     return next(err);
   }
