@@ -168,6 +168,13 @@ function spokenCallerName(customer) {
   return name || null;
 }
 
+// A referral partner is nobody's customer, and is announced by his own name (services/call-referral-partner.js).
+async function ringingCallerName(customer, phone) {
+  if (customer) return spokenCallerName(customer);
+  const { partnerForPhone, partnerLabel } = require('../services/call-referral-partner');
+  return spokenCallerName({ first_name: partnerLabel(await partnerForPhone(phone, db)) });
+}
+
 // Spoken to the staff member AFTER they press 1 to accept — by which point a
 // human, never carrier voicemail, is on the line — so it is safe to read caller
 // identity here. Derived from the persisted call_log row (name stamped into
@@ -1523,7 +1530,7 @@ router.post('/voice', async (req, res) => {
         domain: numberConfig?.domain || null,
         // Read back after press-1 by connectingAnnouncement(). Stored server-side
         // so the caller's name never enters a callback URL (request-logger safe).
-        screen_caller_name: spokenCallerName(customer),
+        screen_caller_name: await ringingCallerName(customer, From),
         // Spam-signal ground truth (2026-07-09): the STIR/SHAKEN attestation
         // and the Marketplace AddOns verdicts arrive ONLY on this initial
         // webhook and were previously dropped on the floor. Captured so
@@ -5365,6 +5372,7 @@ router._test = {
   metadataHasForwardAcceptance,
   parseAddOnsForAudit,
   spokenCallerName,
+  ringingCallerName,
   rememberForwardAccept,
   dialedSourceColumn,
   resolveCsrName,

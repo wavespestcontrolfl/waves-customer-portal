@@ -64,6 +64,16 @@ const show = (props = {}, hash = "") => {
   return render(<MemoryRouter><CallLogTabV2 {...props} /></MemoryRouter>);
 };
 
+describe("A referral partner's call", () => {
+  it.each([false, true])("shows his name on file, not the one heard on the call (technician: %s)", async (technician) => {
+    listed = [row({ partner_name: "Jordan at Example Plumbing", ai_extraction: { first_name: "Gordon" } })];
+    show({ technician });
+    expect((await screen.findAllByText("Jordan at Example Plumbing")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Gordon")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Lead" })).not.toBeInTheDocument();
+  });
+});
+
 describe("Calls reloads keep what the screen shows", () => {
   it("keeps the search when the list reloads three seconds after Make a Call", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

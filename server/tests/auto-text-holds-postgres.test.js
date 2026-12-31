@@ -22,7 +22,7 @@ jest.setTimeout(30000);
 (SKIP ? describe.skip : describe)('auto-text holds on PostgreSQL', () => {
   let database;
   const schema = `auto_text_holds_${randomUUID().replaceAll('-', '')}`;
-  const tables = ['leads', 'estimates', 'call_log', 'sms_log'];
+  const tables = ['leads', 'estimates', 'call_log', 'sms_log', 'customers', 'referral_partners'];
 
   beforeAll(async () => {
     database = knex({ client: 'pg', connection: process.env.DATABASE_URL, searchPath: [schema], pool: { min: 0, max: 3 } });
@@ -53,6 +53,15 @@ jest.setTimeout(30000);
 
   test('a clean number has no hold', async () => {
     expect(await hold()).toBeNull();
+  });
+
+  test('referral_partner: an active referral partner; not one switched off', async () => {
+    const partner = (active) => database('referral_partners').insert({ business_name: 'Example Plumbing', phone_e164: PHONE, active });
+    await partner(false);
+    expect(await hold()).toBeNull();
+    await database('referral_partners').del();
+    await partner(true);
+    expect(await hold()).toBe('referral_partner');
   });
 
   describe('quote_on_file', () => {

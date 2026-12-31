@@ -1,3 +1,5 @@
+const mockActivePartner = jest.fn(async () => null);
+jest.mock('../services/call-referral-partner', () => ({ ...jest.requireActual('../services/call-referral-partner'), activePartner: (...a) => mockActivePartner(...a) }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const mockAcquireOccupancyLock = jest.fn(async () => null);
@@ -228,6 +230,12 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
     const existingPhone = makeCommitDb({ capCount: 1, existingCustomer: { id: 'cust-existing' } });
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: existingPhone.db })).toEqual({ status: 'requires_office_review' });
     expect(existingPhone.serviceInserts).toHaveLength(0);
+
+    // A referral partner booking for his client: the office books it, and he is not made the customer.
+    mockActivePartner.mockResolvedValueOnce({ contact_name: 'Jordan' });
+    const partnerLine = makeCommitDb({ capCount: 1 });
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: partnerLine.db })).toEqual({ status: 'requires_office_review' });
+    expect([partnerLine.customerInserts, partnerLine.serviceInserts]).toEqual([[], []]);
 
     const nullRodent = { id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service', billing_type: 'one_time', pricing_type: 'variable', base_price: null };
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb({ liveServiceRow: nullRodent }).db, catalogRow: nullRodent })).toEqual({ status: 'requires_office_review' });
