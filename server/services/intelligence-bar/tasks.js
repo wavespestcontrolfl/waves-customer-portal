@@ -251,11 +251,13 @@ async function purgeExpiredTasks() {
   await db('ib_pending_actions').where('expires_at', '<=', db.fn.now())
     .whereRaw("params->'_ib_task_context' IS NOT NULL")
     .update({ params: db.raw("params - '_ib_task_context'") });
-  // What Claude asked for waits until the owner decides it (voice-waiting.js), however long that takes.
+  // What Claude asked for waits until the owner decides it (voice-waiting.js), however long that takes. One that ended stays
+  // two weeks more, as long as Finished shows it.
   return db('ib_tasks').where('expires_at', '<=', db.fn.now())
     .where('lease_expires_at', '<=', db.fn.now())
     .whereRaw(`NOT (COALESCE(request->>'asked_by', '') = 'claude' AND EXISTS (
-      SELECT 1 FROM ib_pending_actions card WHERE card.task_id = ib_tasks.id AND card.status = 'pending'))`).del();
+      SELECT 1 FROM ib_pending_actions card WHERE card.task_id = ib_tasks.id AND (card.status = 'pending'
+        OR card.updated_at > now() - interval '14 days')))`).del();
 }
 
 /** An answer that ran without a task, kept so that its actor can open it later with its cards (a technician's spoken command,

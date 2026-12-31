@@ -12,7 +12,7 @@
  */
 const db = require('../../models/db');
 const { gateEnvValue } = require('../../config/feature-gates');
-const { etParts, etDateString, startOfETDay } = require('../../utils/datetime-et');
+const { etParts, etDateString, startOfETDay, formatETDayDate, formatETTime } = require('../../utils/datetime-et');
 const PendingActions = require('./pending-actions');
 
 const WAITS_UNTIL_HOUR = 21;
@@ -63,21 +63,86 @@ function rowWords(plain, said) {
   return { title: plain.title.replace(/\?$/, ''), fact: words(facts.find(Boolean)) || null };
 }
 
+// The button beside the yellow one says what stays, so nobody wonders what "Cancel" cancels.
+const KEEPS = { pause_invoice_reminders: 'Keep reminders', stop_invoice_reminders: 'Keep reminders', resume_invoice_reminders: 'Keep them off', unschedule_social_post: 'Let it post',
+  create_customer: "Don't add", update_lead_status: 'Keep the status', adjust_stock: 'Keep the count', draft_staff_document: 'No draft', issue_staff_document: "Don't issue", charge_saved_card: "Don't charge" };
+const noFor = (tool) => KEEPS[tool] || (/^(send|compose|reply|schedule_sms)/.test(tool) ? "Don't send" : 'Leave as is');
+
+const moment = (at) => `${formatETDayDate(at)}, ${formatETTime(at)}`;
+/** When a request stops mattering: its post goes out, or the time its chat gave, whichever is first. */
+function deadline(plain, request, now) {
+  const [first] = [['Posts', plain?.due], ['By', request?.due_at]].map(([word, time]) => ({ word, at: new Date(time || NaN) }))
+    .filter(({ at }) => !Number.isNaN(at.getTime())).sort((a, b) => a.at - b.at);
+  if (!first) return null;
+  const { word, at } = first;
+  return { due: at.toISOString(), fact: at < now ? `Its time passed: ${moment(at)}` : `${word} ${moment(at)}` };
+}
+
+/** One of Claude's requests: the question its card asks, the fact that matters most (its deadline, then who or where), why it was asked, and the word for no. */
+function claudeWords({ contract, tool_name: tool, request, said }, now) {
+  const plain = contract?.plain;
+  const why = words(said);
+  const by = deadline(plain, request, now);
+  const row = (plain?.rows || []).find(({ value }) => String(value).length <= MAX_FACT);
+  const facts = [by?.fact, [plain?.from, plain?.to].filter(Boolean).join(' → '), plain?.place, plain?.quote, row && `${row.label} ${row.value}`, why];
+  return { title: plain?.title || why, fact: words(facts.find(Boolean)) || null, why, no: noFor(tool), due: by?.due || null };
+}
+
 /** The requests from someone ('spoken' or 'claude') with a card nobody confirmed or cancelled, newest first. */
-async function list(actorId, { from = 'spoken', now = new Date(), conn = db } = {}) {
+async function list(actorId, { from = 'spoken', now = new Date(), conn = db, limit = MAX_ROWS } = {}) {
   if (!live() || (from === 'spoken' && !spokenNow(now))) return [];
   const rows = await conn('ib_pending_actions as card').join('ib_tasks as task', 'task.id', 'card.task_id')
     .where({ 'card.requested_by': String(actorId), 'task.actor_id': String(actorId), 'card.status': 'pending' })
     .where((q) => { WAITS[from](q, now); })
     .orderBy('task.created_at', 'desc').orderBy('card.created_at', 'desc')
-    .select('card.*', 'task.created_at as said_at', conn.raw("task.request->>'prompt' as said"));
+    .select('card.*', 'task.created_at as said_at', 'task.request', conn.raw("task.request->>'prompt' as said"));
   // A continued request leaves its replaced cards in the table: they are dropped before the limit counts.
-  return PendingActions.taskSteps(rows).slice(0, MAX_ROWS).map((row) => ({
-    id: row.id, taskId: row.task_id, said: words(row.said), saidAt: row.said_at, ...rowWords(row.contract?.plain, row.said), tool: row.tool_name,
+  const waiting = PendingActions.taskSteps(rows).map((row) => ({
+    id: row.id, taskId: row.task_id, said: words(row.said), saidAt: row.said_at, tool: row.tool_name,
+    ...(from === 'claude' ? claudeWords(row, now) : rowWords(row.contract?.plain, row.said)),
     label: row.contract?.action_label || null,
     expiresInMs: Math.max(0, new Date(row.expires_at).getTime() - Date.now()),
     row,
   }));
+  // What has a deadline comes first, the nearest on top, before the limit counts.
+  return waiting.sort((a, b) => (a.due || '9').localeCompare(b.due || '9')).slice(0, limit);
 }
 
-module.exports = { live, fromClaude, stillWaiting, requestFor, restockProduct, isRunning, list, WAITS_UNTIL_HOUR };
+const FINISHED_MS = 14 * 86400 * 1000;
+const MAX_FINISHED = 30;
+/** How one of Claude's requests ended, in the owner's words. */
+function ending(row) {
+  if (row.result?.already_true) return row.result.already_true;
+  const plain = row.contract?.plain;
+  // His no, or a newer request in its place: the card does not record which.
+  if (row.status === 'cancelled') return 'Canceled. Nothing changed.';
+  const { success, outcome } = PendingActions.actionReceipt(row);
+  if (!success) return outcome === 'outcome_unknown' ? 'It is not known if this happened. Look at the record.' : plain?.not_done || 'It did not go through.';
+  return row.request.direct || row.params?._ib_owner_direct === true ? 'Claude did this' : `You tapped ${plain?.button || 'yes'}`;
+}
+
+/** Claude's requests that ended in the last two weeks, newest first. One the records already showed as done can be put back,
+ * so all of those are here. */
+async function finished(actorId, now = new Date()) {
+  if (!live()) return [];
+  const rows = await db('ib_pending_actions as card').join('ib_tasks as task', 'task.id', 'card.task_id')
+    .where({ 'card.requested_by': String(actorId), 'task.actor_id': String(actorId) }).whereIn('card.status', ['confirmed', 'cancelled'])
+    .where('card.updated_at', '>=', new Date(now.getTime() - FINISHED_MS)).where((q) => { WAITS.claude(q); })
+    .orderBy('card.updated_at', 'desc').select('card.*', 'task.request');
+  return PendingActions.taskSteps(rows).filter((row, n) => n < MAX_FINISHED || row.result?.already_true).map((row) => ({
+    id: row.id, title: String(row.contract?.plain?.title || row.summary || '').replace(/\?$/, ''), fact: ending(row), at: row.updated_at, reopens: Boolean(row.result?.already_true),
+  }));
+}
+
+/** Puts back a request that cleared itself. It then waits until the owner decides it, whatever the records say. */
+async function reopen(actorId, id) {
+  return db.transaction(async (trx) => {
+    const [card] = await trx('ib_pending_actions').where({ id, requested_by: String(actorId), status: 'cancelled' }).whereNotNull('task_id')
+      .whereRaw("result->>'already_true' IS NOT NULL").update({ status: 'pending', result: null, expires_at: trx.fn.now(), updated_at: trx.fn.now() }).returning('task_id');
+    if (!card) return false;
+    await trx('ib_tasks').where({ id: card.task_id }).update({ request: trx.raw(`request || '{"keep_open": true}'::jsonb`) });
+    return true;
+  });
+}
+
+module.exports = { live, fromClaude, stillWaiting, requestFor, restockProduct, isRunning, list, finished, reopen, WAITS_UNTIL_HOUR };
