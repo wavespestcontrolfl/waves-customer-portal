@@ -1560,7 +1560,7 @@
         "routes/admin-invoices.js#middleware mayActOnInvoice()",
         "services/messaging/validators/payer-recipient.js#SEND_FINALIZABLE_STATUSES.includes"
       ],
-      "hash": "1c1a8edf8d52269427b47055ea3404b6"
+      "hash": "45eba8fa12ee52be6e423ad59aec2bb2"
     },
     {
       "endpoint": "/admin/invoices/customers/search",
