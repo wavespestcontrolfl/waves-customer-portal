@@ -369,7 +369,7 @@ suite('a change Claude asks for', () => {
       await take(asked[0]);
       delete process.env.CLAUDE_JOBS_KEY_1;
       await Jobs.sweep(minutes(13 * 60));
-      expect(await db('agent_checks').where({ id }).first()).toMatchObject({ needs_you: true, answer: expect.stringContaining('did not finish') });
+      expect(await db('agent_checks').where({ id }).first()).toMatchObject({ needs_you: true, answer: expect.stringContaining('sent no report by its deadline') });
       expect(await openBells()).toHaveLength(1);
     });
 
@@ -407,6 +407,11 @@ suite('a change Claude asks for', () => {
       const [won, lost] = (await db('agent_checks').where({ id: first }).first()).answer ? [second, first] : [first, second];
       await db('agent_checks').where({ id: won }).update({ claimed_at: new Date(), claimed_by: '1-aaaaaaaa' });
       expect((await retry(lost)).status).toBe(409);
+      // A session from the other run that wakes up late is told to stop too.
+      await db('agent_checks').where({ id: lost }).update({ starts: '1-bbbbbbbb', answer: null, answered_at: null });
+      expect((await take({ run: lost, start: '1-bbbbbbbb' })).data).toMatchObject({ go: false });
+      await db('agent_checks').where({ id: won }).update({ answer: 'Done.', answered_at: new Date() });
+      expect((await take({ run: lost, start: '1-bbbbbbbb' })).data).toMatchObject({ go: true });
     });
 
     test('a run the owner dropped is never started', async () => {
@@ -523,7 +528,7 @@ suite('a change Claude asks for', () => {
       const [bell] = await openBells();
       await Jobs.sweep(minutes(5));
       expect(await openBells()).toEqual([bell]);
-      expect(await db('agent_checks').where({ id }).first()).toMatchObject({ needs_you: true, chat_link: 'https://claude.ai/code/session_9', answer: expect.stringContaining('did not finish') });
+      expect(await db('agent_checks').where({ id }).first()).toMatchObject({ needs_you: true, chat_link: 'https://claude.ai/code/session_9', answer: expect.stringContaining('sent no report by its deadline') });
       expect((await retry(id)).status).toBe(409);
     });
   });

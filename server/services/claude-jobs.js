@@ -23,7 +23,7 @@ const START_WAIT_MS = 15 * 60 * 1000;
 const HOUR_MS = 3600 * 1000;
 const ACCOUNTS = [1, 2];
 const NOT_STARTED = 'Neither Claude account started this job. Retry, or check that both accounts have usage left.';
-const NOT_FINISHED = 'It started but did not finish. Its chat shows where it stopped.';
+const NOT_FINISHED = 'It started but sent no report by its deadline. Open its chat to see where it is.';
 
 // `id` names its page, docs/claude-jobs/<id>.md. `weekday` counts from Sunday, 0. `hours` is how long it may take.
 const JOBS = [
@@ -47,6 +47,10 @@ function nextRun(job, now) {
 
 // Runs no session has. One the owner dropped is not among them.
 const unstarted = (conn = db) => conn('agent_checks').whereIn('job', JOBS.map(({ id }) => id)).whereNull('claimed_at').whereNull('done_at');
+
+// One at a time per job, so a retry and a late start never both go ahead. Read the time after this, not before.
+const lockJob = (trx, job) => trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`claude-job:${job.id}`]);
+const working = (conn, job) => conn('agent_checks').where({ job: job.id }).whereNotNull('claimed_at').whereNull('answer').whereNull('done_at');
 
 async function planNext(ownerId, job, now) {
   const runAt = nextRun(job, now);
@@ -107,10 +111,9 @@ async function retry(technicianId, id, shown) {
   const job = run && JOBS.find((one) => one.id === run.job);
   if (!job) return false;
   return db.transaction(async (trx) => {
-    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`claude-job:${job.id}`]);
+    await lockJob(trx, job);
     const now = new Date(); // read once the lock is held, or a retry that waited could miss the one before it
-    const busy = await trx('agent_checks').where({ job: job.id }).whereNull('answer').whereNull('done_at')
-      .where((q) => q.whereNotNull('claimed_at').orWhere('run_at', '<=', now)).first('id');
+    const busy = await working(trx, job).first('id') || await unstarted(trx).where({ job: job.id }).whereNull('answer').where('run_at', '<=', now).first('id');
     if (busy) return false;
     return (await unstarted(trx).where({ id, ...seen }).whereNotNull('answer').update({
       answer: null, answered_at: null, needs_you: false, tries: 0, asked_at: null, run_at: now, due_at: new Date(now.getTime() + job.hours * HOUR_MS),
@@ -127,16 +130,20 @@ async function startJob(actor, { run: id, start, chat_link: link }) {
   if (!UUID.test(String(id)) || !START.test(String(start)) || (link && !CHAT_LINK.test(link))) {
     return { error: 'Give run and start exactly as the message that started you has them, and this chat\'s claude.ai address.', code: 'invalid_input' };
   }
-  const now = new Date();
   const run = await db('agent_checks').where({ id, technician_id: actor.id }).whereNotNull('job').first();
   const job = run && JOBS.find((one) => one.id === run.job);
   if (!job) return { error: 'There is no run with that id.', code: 'not_found' };
   // With the jobs off nobody new may begin; a session already at work can still ask again and report.
-  const took = account(1) && await unstarted().where({ id }).whereRaw("? = ANY(string_to_array(starts, ' '))", [start]).update({
-    claimed_by: start, claimed_at: now, chat_link: link || null, due_at: new Date(now.getTime() + job.hours * HOUR_MS), answer: null, answered_at: null, needs_you: false,
+  const took = account(1) && await db.transaction(async (trx) => {
+    await lockJob(trx, job);
+    if (await working(trx, job).first('id')) return 0;
+    const now = new Date();
+    return unstarted(trx).where({ id }).whereRaw("? = ANY(string_to_array(starts, ' '))", [start]).update({
+      claimed_by: start, claimed_at: now, chat_link: link || null, due_at: new Date(now.getTime() + job.hours * HOUR_MS), answer: null, answered_at: null, needs_you: false,
+    });
   });
   const held = took ? null : await db('agent_checks').where({ id }).first('claimed_by', 'answer'); // read again: the same start may have just taken it
-  if (!took && !(held?.claimed_by === start && !held.answer)) return { go: false, next: 'Another session has this run, or the owner put it away or turned these jobs off. Stop now and do nothing else.' };
+  if (!took && !(held?.claimed_by === start && !held.answer)) return { go: false, next: 'Another session is doing this job, or the owner put it away or turned these jobs off. Stop now and do nothing else.' };
   if (took) await require('./intelligence-bar/approvals-bell').settle(actor.id);
   return { go: true, job: job.id, next: `Follow docs/claude-jobs/${job.id}.md. When you are done, save the report with answer_check, this run's id and your start.` };
 }
