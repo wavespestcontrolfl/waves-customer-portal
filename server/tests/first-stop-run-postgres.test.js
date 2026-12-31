@@ -563,7 +563,7 @@ postgres('one text for a run of homes', () => {
         await choose(rows, false);
         await name(rows[1], BOB);
         await withGates(['GATE_CALL_GIVEN_VISIT_TEXTS', 'GATE_ONSITE_CONTACT_AUTO_TEXTS'], () => TrackTransitions.markEnRoute(rows[0].id, { actorType: 'tech', actorId: tech, syncSameDriveway: true }));
-        expect(await states(rows)).toEqual(['en_route', 'en_route']); // the same driveway, as before
+        expect(await states(rows)).toEqual(['en_route', 'scheduled']); // Unlink holds for the technician's own tap too (owner 2026-12-30)
         expect(toldOnTheWay()).not.toContain(BOB);
       });
 
