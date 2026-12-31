@@ -98,17 +98,21 @@ async function quoteProves({ change, input }) {
 }
 
 const WAITS = { waiting_for_owner: true, next: 'Nothing has changed yet. Tell the owner it is waiting in the portal under Agents.' };
+// Named by its id or number a record is always the same one. Words can fit another record later.
+const namesRecord = (input) => Object.keys(input).some((key) => /_(ids?|number)$/.test(key));
+
 /** The answer when this same change already waits, or null. With `mine`, the card this chat just made, that one takes itself
  * away. One chat at a time looks, so of several that ask at once exactly one card stays. The card that stays is ended, so it
  * opens again from the records as they are now, and the earlier time counts. Issuing a document is never a repeat: the same
  * request can mean a newer draft, and the chat must hear what that one says. */
 async function askedAlready(actor, { change, input, due_at: dueAt }, mine = null) {
-  if (change === 'issue_staff_document') return null;
+  if (change === 'issue_staff_document' || (!mine && !namesRecord(input))) return null;
   const same = PendingActions.paramsHash(change, input);
   return db.transaction(async (trx) => {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', [`claude-asks:${actor.id}`, same]);
-    const found = (await VoiceWaiting.list(actor.id, { from: 'claude', limit: Infinity, conn: trx }))
-      .find(({ id, tool, row }) => id !== mine && tool === change && row.request.asked && PendingActions.paramsHash(tool, row.request.asked) === same);
+    const waiting = await VoiceWaiting.list(actor.id, { from: 'claude', limit: Infinity, conn: trx });
+    const made = waiting.find(({ id }) => id === mine);
+    const found = waiting.find(({ id, tool, row }) => id !== mine && (namesRecord(input) || row.contract_hash === made?.row.contract_hash) && tool === change && row.request.asked && PendingActions.paramsHash(tool, row.request.asked) === same);
     if (!found) return null;
     if (mine && !await trx('ib_pending_actions').where({ id: mine, status: 'pending' }).del()) return null;
     const { due_at: had } = found.row.request;

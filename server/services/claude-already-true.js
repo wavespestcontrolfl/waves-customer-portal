@@ -60,7 +60,8 @@ function countMatches(input, product) {
   // None is none in any unit of the same kind.
   const converted = describeInventoryConversion(asked === 0 ? 1 : asked, input.unit, product.inventory_unit);
   if (!converted.convertible || converted.amount == null) return false;
-  return Math.abs((asked === 0 ? 0 : converted.amount) - Number(product.inventory_on_hand)) < 0.0001;
+  // Rounded as the count itself is saved (inventory-operations.js).
+  return Number(((asked === 0 ? 0 : converted.amount) - Number(product.inventory_on_hand)).toFixed(4)) === 0;
 }
 
 const PROOFS = {

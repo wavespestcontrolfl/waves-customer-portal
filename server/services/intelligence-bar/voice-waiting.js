@@ -69,11 +69,13 @@ const KEEPS = { pause_invoice_reminders: 'Keep reminders', stop_invoice_reminder
 const noFor = (tool) => KEEPS[tool] || (/^(send|compose|reply|schedule_sms)/.test(tool) ? "Don't send" : 'Leave as is');
 
 const moment = (at) => `${formatETDayDate(at)}, ${formatETTime(at)}`;
-/** When a request stops mattering: its post goes out, or the time its chat gave. */
+/** When a request stops mattering: its post goes out, or the time its chat gave, whichever is first. */
 function deadline(plain, request, now) {
-  const at = new Date(plain?.due || request?.due_at || NaN);
-  if (Number.isNaN(at.getTime())) return null;
-  return { due: at.toISOString(), fact: at < now ? `Its time passed: ${moment(at)}` : `${plain?.due ? 'Posts' : 'By'} ${moment(at)}` };
+  const [first] = [['Posts', plain?.due], ['By', request?.due_at]].map(([word, time]) => ({ word, at: new Date(time || NaN) }))
+    .filter(({ at }) => !Number.isNaN(at.getTime())).sort((a, b) => a.at - b.at);
+  if (!first) return null;
+  const { word, at } = first;
+  return { due: at.toISOString(), fact: at < now ? `Its time passed: ${moment(at)}` : `${word} ${moment(at)}` };
 }
 
 /** One of Claude's requests: the question its card asks, the fact that matters most (its deadline, then who or where), why it was asked, and the word for no. */
@@ -116,7 +118,7 @@ function ending(row) {
   if (row.status === 'cancelled') return 'Canceled. Nothing changed.';
   const { success, outcome } = PendingActions.actionReceipt(row);
   if (!success) return outcome === 'outcome_unknown' ? 'It is not known if this happened. Look at the record.' : plain?.not_done || 'It did not go through.';
-  return row.request.direct ? 'Claude did this' : `You tapped ${plain?.button || 'yes'}`;
+  return row.request.direct || row.params?._ib_owner_direct === true ? 'Claude did this' : `You tapped ${plain?.button || 'yes'}`;
 }
 
 /** Claude's requests that ended in the last two weeks, newest first. One the records already showed as done can be put back,

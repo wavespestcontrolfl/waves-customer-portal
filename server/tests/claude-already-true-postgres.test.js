@@ -65,6 +65,7 @@ suite('already true', () => {
     ['a note as well', 'update_lead_status', () => ({ lead_id: lead, new_status: 'duplicate', notes: 'Call first' })],
     ['a lost reason that is not saved', 'update_lead_status', () => ({ lead_id: lead, new_status: 'duplicate', lost_reason: 'price' })],
     ['another count', 'adjust_stock', () => ({ product_id: product, movement_type: 'correction', set_total: 3, unit: 'lb' })],
+    ['a count off by the smallest amount that is saved', 'adjust_stock', () => ({ product_id: product, movement_type: 'correction', set_total: 2.0001, unit: 'lb' })],
     ['a lot number as well', 'adjust_stock', () => ({ product_id: product, movement_type: 'correction', set_total: 2, unit: 'lb', lot_number: 'A1' })],
     ['stock added', 'adjust_stock', () => ({ product_id: product, movement_type: 'restock', quantity: 2, unit: 'lb' })],
     ['a change by an amount', 'adjust_stock', () => ({ product_id: product, movement_type: 'correction', delta: 2, unit: 'lb' })],
@@ -170,5 +171,11 @@ suite('already true', () => {
     expect(items.map(({ no, due }) => [no, Boolean(due)])).toEqual([['Let it post', true], ["Don't add", true], ['Keep the status', false]]);
     expect(items.map(({ fact }) => fact)).toEqual([expect.stringMatching(/^Posts .*12:05 PM/), expect.stringMatching(/^By .*12:00 PM/), 'New → Lost']);
     expect(items[2]).toMatchObject({ title: 'Move Test to Lost?', why: 'The owner asked for this' });
+    // Both times on one request: the first counts.
+    await db('ib_tasks').where({ id: items[0].taskId }).update({ request: db.raw(`request || '{"due_at": "2098-01-05T15:00:00Z"}'::jsonb`) });
+    expect((await VoiceWaiting.list(actor, { from: 'claude' }))[0]).toMatchObject({ due: '2098-01-05T15:00:00.000Z', fact: expect.stringMatching(/^By .*10:00 AM/) });
+    // A change made at once before requests said so.
+    await db('ib_pending_actions').where({ id: plain }).update({ status: 'confirmed', result: JSON.stringify({ success: true }), params: JSON.stringify({ _ib_owner_direct: true }) });
+    expect((await VoiceWaiting.finished(actor)).find((item) => item.id === plain).fact).not.toMatch(/You tapped/);
   });
 });

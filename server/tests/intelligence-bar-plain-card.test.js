@@ -248,3 +248,9 @@ test('a message whose words lose anything on the card shows the contract too', (
   expect(more('Body: See https://example.invalid/q/0123456789abcdef0123456789abcdef')).toBe(true);
   expect(more('Body: See you Tuesday')).toBeUndefined();
 });
+
+test('sending a bill says there is more when the bill has lines the card does not show', () => {
+  const more = (effects) => plainCard({ toolName: 'send_invoice', preview: { preview: true, customer_name: 'Sam Rivera', amount_due: '$42.00', effects: [] }, contract: contractOf({ effects }) }).more;
+  expect(more([{ kind: 'billing', label: 'Line 1: Pest control, $42.00' }])).toBe(true);
+  expect(more([])).toBeUndefined();
+});

@@ -285,6 +285,7 @@ const WORDS = {
         // What the send also does: closes a visit, asks for a review, uses credit.
         ...(preview.effects || []).filter((e) => !COVERED.send_invoice.test(e.text)).map((e) => sentence(e.text))],
       button: 'Send bill', done: 'The bill is sent.', not_done: 'Not sent.', says: ['contact', 'undo'],
+      more: contract.effects.some((e) => /^(Line \d|All \d+ invoice lines)/.test(e.label)),
     };
   },
 };

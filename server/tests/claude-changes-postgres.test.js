@@ -225,6 +225,22 @@ suite('a change Claude asks for', () => {
     } finally { await db('social_media_posts').where({ id: post }).del(); }
   });
 
+  test('the same words for another record are another request, and for the same record they are not', async () => {
+    const title = `Same words ${owner.slice(0, 8)}`;
+    const put = async () => (await db('social_media_posts').insert({ title, source_type: 'series', status: 'scheduled', publish_status: 'pending', platforms_posted: JSON.stringify(['gbp']), custom_content: JSON.stringify({ gbp: 'Sample words' }), scheduled_for: new Date(Date.now() + 86400000) }).returning('id'))[0].id;
+    const stop = () => use('suggest_change', { change: 'unschedule_social_post', input: { post: title }, why: 'It has the wrong date' });
+    try {
+      const first = await put();
+      await stop();
+      expect((await stop()).data).toMatchObject({ already_asked: true });
+      await db('social_media_posts').where({ id: first }).update({ status: 'draft', scheduled_for: null });
+      const second = await put();
+      expect((await stop()).data.already_asked).toBeUndefined();
+      await waiting();
+      expect(await db('ib_pending_actions').where({ requested_by: owner, status: 'pending' }).select(db.raw("contract->'plain'->>'post_id' as post"))).toEqual([{ post: second }]);
+    } finally { await db('social_media_posts').where({ title }).del(); }
+  });
+
   test('asked for again, the earlier of the two times counts', async () => {
     const ask = (due) => use('suggest_change', { change: 'update_customer', input: { customer_id: customer, updates: { city: 'Nokomis' } }, why: 'Fix the city', ...(due ? { due_at: due } : {}) });
     const due = async () => (await waiting())[0].due;
