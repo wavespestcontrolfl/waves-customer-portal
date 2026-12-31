@@ -31,7 +31,7 @@ function contactSubline(contact) {
     return 'Full portal access active';
   }
   if (!contact.phoneKey) return 'Phone number required for app login';
-  if (!contact.eligibleForFullAccess) return 'Visit alerts only (tenant or managed-property slot)';
+  if (!contact.eligibleForFullAccess) return 'No full access (tenant or managed-property slot)';
   return contact.accessLevel === 'view_only' ? 'Can view visits and service reports' : 'Cannot sign into the app';
 }
 

@@ -9,7 +9,7 @@ import { StatusItem, StatusTicker } from '../schedule/ScheduleStatusTicker';
 import './callScreenPop.css';
 
 // A known customer is the normal case, so only the other callers are named.
-const CALLER_LABELS = { lead: 'Open lead', new: 'New caller' };
+const CALLER_LABELS = { lead: 'Open lead', new: 'New caller', partner: 'Referral partner' };
 // The rest of open_questions is a script for a new caller and notes on a lead: nobody is waiting on an answer.
 const WAITING_KINDS = new Set(['unanswered_text', 'open_commitment']);
 const VISIT_STATUS_LABELS = { en_route: 'En route', on_site: 'On site' };

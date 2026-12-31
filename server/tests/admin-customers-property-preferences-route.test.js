@@ -45,6 +45,7 @@ jest.mock('../models/db', () => {
     q.where = jest.fn(() => q);
     q.whereNull = jest.fn(() => q);
     q.forShare = jest.fn(() => q);
+    q.forUpdate = jest.fn(() => q);
     q.first = jest.fn(async () => mockState.customerRow);
     return q;
   };

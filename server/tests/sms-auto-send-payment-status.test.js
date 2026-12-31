@@ -3,6 +3,7 @@
  * sms-auto-send-zelle-recheck.test.js, but with the REAL sms-amount-recheck: claimAutoSend persists the payment_status_snapshot
  * on the decision and the claim, and dispatchClaimedSend re-renders the copied sentences from live billing before the provider.
  */
+process.env.AGENT_REVIEW_LLM_DRAFTS = 'false'; // as live: the hold for a person has its own tests
 jest.mock('../models/db', () => {
   const db = jest.fn((table) => db.trx(table));
   db.transaction = jest.fn(async (work) => work(db.trx));

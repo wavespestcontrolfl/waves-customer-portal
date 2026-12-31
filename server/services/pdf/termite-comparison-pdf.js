@@ -249,7 +249,7 @@ function renderTermiteComparisonPdf(content) {
       doc.moveDown(0.4);
       bullets(doc, [
         ...bondOptions.map((opt) => `${opt.label} term — adds ${money(opt.perApp)} per application`),
-        'Free retreatment if covered termites return during the term, and repair of new damage they cause, up to $1,000,000 in total, as written in your signed bond.',
+        'A new bond includes free retreatment if covered termites return during the term, and repair of new damage they cause, up to $1,000,000 in total, as written in your signed bond. A bond signed earlier follows its own terms.',
         'Transferable to a new homeowner after a transfer inspection, as written in your signed bond — the buyer inherits active termite protection with its documented history.',
       ]);
       noteParagraph(doc, 'Your signed termite agreement controls the covered structures, covered organisms, warranty type, renewal, limitations, and exclusions.');

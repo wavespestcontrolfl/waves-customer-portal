@@ -138,23 +138,24 @@ async function liveMoveFor(customerId, conn = db) {
  * The customer's open or submitted move, or a new one with a fresh token. The
  * partial unique index makes a race safe: the loser re-reads the winner's row.
  */
-async function openMoveForCustomer(customerId, { actorId = null } = {}) {
+async function openMoveForCustomer(customerId, { actorId = null, conn = db } = {}) {
   if (!customerId) throw new MoveError('no_customer', 'Customer is required', 400);
-  const existing = await liveMoveFor(customerId);
+  const existing = await liveMoveFor(customerId, conn);
   if (existing) return existing;
-  const fromPropertyId = await ensurePrimaryPropertyId(customerId);
+  const fromPropertyId = await ensurePrimaryPropertyId(customerId, conn);
   try {
-    const [row] = await db('customer_moves').insert({
+    // A savepoint inside a caller's transaction: losing the race below must not abort it.
+    const [row] = await conn.transaction((trx) => trx('customer_moves').insert({
       customer_id: customerId,
       token: crypto.randomBytes(24).toString('hex'),
       status: 'open',
       from_property_id: fromPropertyId,
-    }).returning('*');
+    }).returning('*'));
     logger.info(`[customer-moves] opened move ${row.id} for customer ${customerId}${actorId ? ` by ${actorId}` : ''}`);
     return row;
   } catch (err) {
     if (err && err.code === '23505') {
-      const winner = await liveMoveFor(customerId);
+      const winner = await liveMoveFor(customerId, conn);
       if (winner) return winner;
     }
     throw err;
@@ -698,8 +699,8 @@ function receiptFor(view, pauseLane = null) {
  * same recipient and opt-out checks as the other account emails. On success the
  * move records when, by whom and how the link went out.
  */
-async function sendMovingEmail({ customerId, actorId = null }) {
-  const move = await openMoveForCustomer(customerId, { actorId });
+async function sendMovingEmail({ move, actorId = null }) {
+  const customerId = move.customer_id;
   const url = await movingLinkFor(move);
   const AccountMembershipEmail = require('./account-membership-email');
   const result = await AccountMembershipEmail.sendMovingLink({ customerId, moveId: move.id, movingUrl: url, actorId });

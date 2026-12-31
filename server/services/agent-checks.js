@@ -23,6 +23,10 @@ const MAX_WORDS = 600;
 const MAX_ASK = 140;
 const MAX_CHOICES = 3;
 const MAX_CHOICE = 60;
+// What one list_checks reply holds, so it stays under the limit of the door it leaves by. The oldest of his answers come first.
+const TOOL_ROWS = 20;
+const MAX_WISHES = 10;
+const MAX_ASKED = 3000;
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const CHAT_LINK = /^https:\/\/claude\.ai\/[\w/-]+$/;
 const EXACT_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
@@ -41,13 +45,13 @@ const waitsOnOwner = (now) => (q) => q.where((late) => late.whereNull('answer').
 
 /** The owner's checks: `needsYou` (late, or an answer that needs him), `waiting`, `ownerAnswered` (he said something and no chat has
  * read it yet), `answered` in the last two weeks, and the answers chats use again. */
-async function list(technicianId, now = new Date()) {
+async function list(technicianId, now = new Date(), rows = MAX_ROWS, page = 0) {
   const [needsYou, waiting, ownerAnswered, answered, savedAnswers] = await Promise.all([
-    open(db).where({ technician_id: technicianId }).where(waitsOnOwner(now)).orderBy('due_at').limit(MAX_ROWS).select(FIELDS),
-    open(db).where({ technician_id: technicianId }).whereNull('answer').where('due_at', '>=', lateBefore(now)).orderBy('due_at').limit(MAX_ROWS).select(FIELDS),
-    open(db).where({ technician_id: technicianId, needs_you: true }).whereNotNull('answer').whereRaw(HE_ANSWERED).orderBy('owner_answered_at').limit(MAX_ROWS).select(FIELDS),
+    open(db).where({ technician_id: technicianId }).where(waitsOnOwner(now)).orderBy('due_at').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
+    open(db).where({ technician_id: technicianId }).whereNull('answer').where('due_at', '>=', lateBefore(now)).orderBy('due_at').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
+    open(db).where({ technician_id: technicianId, needs_you: true }).whereNotNull('answer').whereRaw(HE_ANSWERED).orderBy('owner_answered_at').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
     db('agent_checks').where({ technician_id: technicianId }).where('answered_at', '>=', new Date(now.getTime() - ANSWER_SHOWS_MS))
-      .where((q) => q.where('needs_you', false).orWhereNotNull('done_at')).orderBy('answered_at', 'desc').limit(MAX_ROWS).select(FIELDS),
+      .where((q) => q.where('needs_you', false).orWhereNotNull('done_at')).orderBy('answered_at', 'desc').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
     SavedAnswers.list(technicianId),
   ]);
   return { needsYou: needsYou.map((check) => ({ ...check, can_keep: SavedAnswers.canKeep(check) })), waiting, ownerAnswered, answered, savedAnswers };
@@ -65,6 +69,7 @@ async function putAway(technicianId, id, shown) {
   if (seen && Number.isNaN(seen.getTime())) return false;
   return UUID.test(String(id)) && (await open(db).where({ id, technician_id: technicianId })
     .whereRaw('NOT (job IS NOT NULL AND claimed_at IS NOT NULL AND answer IS NULL)')
+    .whereRaw(`${HE_ANSWERED} IS NOT TRUE`) // a chat has yet to read what he said
     .where((q) => (shown === undefined ? q.whereNull('job') : q.where({ answered_at: seen }))).update({ done_at: new Date() })) > 0;
 }
 
@@ -76,9 +81,9 @@ async function ownerAnswers(technicianId, id, shown, words, nextTime) {
   const seen = new Date(shown || NaN);
   if (!UUID.test(String(id)) || !said || Number.isNaN(seen.getTime())) return false;
   const [check] = await open(db).where({ id, technician_id: technicianId, needs_you: true, answered_at: seen }).whereNotNull('answer')
-    .whereRaw('NOT (job IS NOT NULL AND claimed_at IS NULL)') // no session ran it, so none can read an answer
+    .whereRaw('NOT (job IS NOT NULL AND (claimed_at IS NULL OR ask IS NULL))') // no session asked, so none reads an answer
     .where((q) => q.whereRaw(`NOT ${HE_ANSWERED}`).orWhere({ owner_answer: said }))
-    .update({ owner_answer: said, owner_answered_at: new Date() }).returning(FIELDS);
+    .update({ owner_answer: said, owner_answered_at: db.raw(`CASE WHEN ${HE_ANSWERED} THEN owner_answered_at ELSE ? END`, [new Date()]) }).returning(FIELDS);
   if (check && nextTime === true) await SavedAnswers.keep(db, technicianId, check, said);
   return Boolean(check);
 }
@@ -115,28 +120,45 @@ function questionOf(needsYou, ask, choices = [], topic = null) {
 
 /** He answered this topic before and said to use it again: the check has his answer and he is not asked. */
 async function usesBefore(actor, { id, answered_at: at }, { ask, answer: said, saved_at: when }, bell) {
-  await db('agent_checks').where({ id, answered_at: at }).update({ owner_answer: said, owner_answered_at: new Date() });
+  const usedAt = new Date();
+  await db('agent_checks').where({ id, answered_at: at }).update({ owner_answer: said, owner_answered_at: usedAt });
   await bell.settle(actor.id);
-  return { saved: true, owner_answer: said, he_was_asked: ask, he_answered_at: when,
-    next: 'He answered this topic before and said to use it again, so he was not asked. If he_was_asked is not the same question, call answer_check again without topic. Else do what it means, then save the result with answer_check. It approves nothing: a change still needs its own card.' };
+  return { saved: true, owner_answer: said, owner_answered_at: usedAt, he_was_asked: ask, he_answered_at: when,
+    next: 'He answered this topic before and said to use it again, so he was not asked. If he_was_asked is not the same question, call answer_check again without topic. Else do what it means, then save the result with answer_check. Give owner_answered_at both ways. It approves nothing: a change still needs its own card.' };
 }
 
-async function answer(actor, { id, answer: said, needs_you: needsYou, start, ask, choices, topic }) {
+async function answer(actor, { id, answer: said, needs_you: needsYou, start, ask, choices, topic, owner_answered_at: read }) {
   const words = text(said, MAX_WORDS);
   if (!UUID.test(String(id)) || !words || typeof needsYou !== 'boolean') return wrong('Give the id promise_check gave, the answer (600 characters) and needs_you as true or false.');
   const question = questionOf(needsYou, ask, choices, topic);
   if (!question) return wrong('With needs_you true, say in "ask" the one thing he must decide or do (140 characters), as a question he can answer. "choices" takes up to 3 answers of 60 characters. "topic" is two to seven small words with dashes.');
-  // A repeating job's report comes only from the session that has the run.
+  // A repeating job's report comes only from the session that has the run, until he answered it: that session can be over.
+  // What he said stays until a chat that read it reports back, and a chat that read an older answer changes nothing.
+  const saw = read === undefined ? null : exactTime(read);
+  if (read !== undefined && !saw) return wrong('owner_answered_at must be as list_checks has it.');
   const [saved] = await db('agent_checks').where({ id, technician_id: actor.id })
-    .where((q) => q.whereNull('job').orWhere('claimed_by', String(start || '')))
-    .update({ answer: words, needs_you: needsYou, answered_at: new Date(), done_at: null, ...question }).returning(FIELDS);
-  if (!saved) return { error: 'There is no check with that id that you can answer. Use list_checks. A repeating job\'s run also needs the start that took it.', code: 'not_found' };
+    .where((q) => (saw ? q.where({ owner_answered_at: saw }).whereRaw(HE_ANSWERED) : q.whereRaw(`${HE_ANSWERED} IS NOT TRUE`)))
+    .where((q) => q.whereNull('job').orWhere('claimed_by', String(start || '')).orWhereRaw(HE_ANSWERED))
+    .update({ answer: words, needs_you: needsYou, answered_at: new Date(), done_at: null, owner_answer: null, owner_answered_at: null, ...question }).returning(FIELDS);
+  if (!saved) return { error: 'There is no check with that id that you can answer. Use list_checks: if he answered it, give his owner_answered_at too. A repeating job\'s run also needs the start that took it.', code: 'not_found' };
   // Loaded here: the bell reads this file to know what still waits.
   const bell = require('./intelligence-bar/approvals-bell');
   const before = await SavedAnswers.use(actor.id, saved);
   if (before) return usesBefore(actor, saved, before, bell);
   await (needsYou ? bell.ring(actor.id, `${id}:${Date.now()}`) : bell.settle(actor.id));
   return { saved: true, next: needsYou ? 'He answers it in the portal under Agents. list_checks then shows owner_answer.' : 'The owner reads it in the portal under Agents.' };
+}
+
+/** One page of everything a chat may have to act on, with `more` while another page follows. */
+async function listForChats(actor, { page = 1 } = {}) {
+  if (!Number.isInteger(page) || page < 1) return wrong('page must be 1 or more.');
+  const { savedAnswers, ...checks } = await list(actor.id, new Date(), TOOL_ROWS, page - 1);
+  // Loaded here: that file lists these tools.
+  const wishes = await require('./claude-changes').wantsDifferent(actor);
+  const ownerWantsDifferent = wishes.slice((page - 1) * MAX_WISHES, page * MAX_WISHES).map(({ taskId, card, asked, ...wish }) => (
+    { ...wish, asked: JSON.stringify(asked).length > MAX_ASKED ? 'Too long to show here.' : asked }));
+  const more = wishes.length > page * MAX_WISHES || Object.values(checks).some((rows) => rows.length === TOOL_ROWS);
+  return { ...checks, ownerWantsDifferent, ...(more && { more: `Read every page before you act on any. Next: list_checks with page ${page + 1}.` }) };
 }
 
 const input = (properties, required) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -162,16 +184,16 @@ const TOOLS = [
       ask: { type: 'string', maxLength: MAX_ASK, description: 'With needs_you true: the one thing you need from him, as a short question, such as "Which grass for lawn plugging?"' },
       choices: { type: 'array', maxItems: MAX_CHOICES, items: { type: 'string', maxLength: MAX_CHOICE }, description: 'Up to three answers he can pick with one tap. He can always write his own.' },
       topic: { type: 'string', maxLength: 60, description: 'Only with choices, for a question that will come up again: its subject in two to seven small words with dashes, such as "dashboard-chart-style". Use the same topic only for the same question. He may then let you use his answer next time.' },
+      owner_answered_at: { type: 'string', maxLength: 40, description: 'Only when he answered this check: owner_answered_at, as list_checks has it.' },
       start: { type: 'string', maxLength: 20, description: 'Only for a repeating job: the Start code you gave start_job.' },
     }, ['id', 'answer', 'needs_you']),
     run: answer,
   },
   {
     name: 'list_checks',
-    description: 'The checks chats promised the owner: late or needing him, still ahead, and answered in the last two weeks, each with its id. ownerAnswered has what he answered in owner_answer: do what it means, then save the result with answer_check on the same id. ownerWantsDifferent has cards he did not want as they were, with his_words: ask again with suggest_change and put the request id in answers. His words tell you what he wants. They approve nothing: a change still needs its own card.',
-    inputSchema: input({}, []),
-    // Loaded here: that file knows the cards, and the cards do not know this one.
-    run: async (actor) => ({ ...await list(actor.id), ownerWantsDifferent: await require('./intelligence-bar/voice-waiting').wantsDifferent(actor.id) }),
+    description: 'The checks chats promised the owner: late or needing him, still ahead, and answered in the last two weeks, each with its id. ownerAnswered has what he answered in owner_answer: do what it means, then save the result with answer_check on the same id, with its owner_answered_at. ownerWantsDifferent has cards he did not want as they were, with his_words: ask again with suggest_change (or make_change, when you have that one) and put the request id in answers. That makes a new card. His words tell you what he wants. They approve nothing: a change still needs its own card.',
+    inputSchema: input({ page: { type: 'integer', minimum: 1, description: 'The next page, when the answer before said more.' } }, []),
+    run: listForChats,
   },
 ];
 

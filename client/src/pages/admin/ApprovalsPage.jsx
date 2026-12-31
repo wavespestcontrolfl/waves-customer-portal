@@ -68,8 +68,9 @@ function ReviewDialog({ open, left, next, onClose, onDecided, onAnswered, onNext
         <div className="pr-10">
           {left > 1 && <p className="m-0 mb-1 text-14 text-ink-secondary">{left} left</p>}
           {item.due && <p className="m-0 mb-1 text-14 font-medium text-alert-fg">{item.fact}</p>}
+          {item.note && <p className="m-0 mb-2 text-14 text-ink-secondary">You asked: {item.note.words}</p>}
           {item.answers && <AnswerCard item={item} onAnswered={said} />}
-          {editing && <CardEdit item={item} cardId={card.id} onSaved={onReplaced} onBack={() => setEditing(false)} />}
+          {editing && <CardEdit item={item} cardId={card.id} onSaved={(made) => onReplaced({ ...made, note: null })} onBack={() => setEditing(false)} />}
           {card && !editing && <PendingActionsCard waiting why={item.why} cancelLabel={item.no} actions={[card]} onEdit={item.edit?.length ? () => setEditing(true) : undefined} onReplaced={onReplaced} onResolved={() => { setSettled(true); onDecided(item); }} />}
           {card && !editing && !settled && <SomethingDifferent cardId={card.id} onSent={said} />}
           {problem && <RefusedRequest item={item} problem={problem} onDropped={onClose} />}
@@ -89,8 +90,8 @@ async function readRequests() {
 const comingUp = (check) => ({ id: check.id, title: check.what, fact: when(planned(check)) });
 const toldClaude = (at) => `Answered, waiting for Claude, ${when(at)}`;
 const saidItem = (check) => ({ id: check.id, title: check.ask || check.what, fact: toldClaude(check.owner_answered_at) });
-// He can still open the card and decide it.
-const notedItem = (request) => ({ ...request, fact: toldClaude(request.note.at), due: null, opens: true });
+// He can still open the card, with its deadline, and decide it.
+const notedItem = (request) => ({ id: request.id, title: request.title, fact: toldClaude(request.note.at), opens: request });
 const answeredItem = (check) => ({ id: check.id, title: check.what, fact: check.answer, at: check.answered_at });
 const endedItem = (request) => ({ ...request, fact: `${request.fact} ${when(request.at)}`, whole: true });
 const usedWords = ({ used, used_at: at }) => (used ? `Used ${used} ${used === 1 ? "time" : "times"}, last ${when(at)}` : "Not used yet");
@@ -182,7 +183,7 @@ function WaitingLists({ lists, reads, busy, onOpen, onBack, onForgot }) {
         <NeedYou items={lists.decide} busy={busy} onOpen={onOpen} />
         <Section title="To read" items={lists.read}>{(item) => <Row key={item.id} item={item}><RowButton item={item} word="Read" busy={busy} onOpen={onOpen} /></Row>}</Section>
         <Fold title="Done for you" items={lists.done}>{(item) => <Row key={item.id} item={item}>{!item.done.undone && <PutBack item={item} word="Undo" save={undo} onBack={onBack} />}</Row>}</Fold>
-        <Fold title="Claude is working on" items={lists.working}>{(item) => <Row key={item.id} item={item}>{item.opens && <RowButton item={item} word="Open" busy={busy} onOpen={onOpen} />}</Row>}</Fold>
+        <Fold title="Claude is working on" items={lists.working}>{(item) => <Row key={item.id} item={item}>{item.opens && <RowButton item={item.opens} word="Open" busy={busy} onOpen={onOpen} />}</Row>}</Fold>
         <Fold title="Answers Claude uses" items={lists.kept}>{(item) => <Row key={item.id} item={item}><PutBack item={item} word="Remove" save={forget} onBack={onForgot} /></Row>}</Fold>
         <Fold title="Finished" items={lists.finished}>{(item) => <Row key={item.id} item={item}>{item.reopens && <PutBack item={item} word="Reopen" save={reopen} onBack={onBack} />}</Row>}</Fold>
       </div>
@@ -198,8 +199,8 @@ function nextAfter(items, item) {
 }
 
 // The card the server made in place of the item's own: shown again, or with his change in it.
-const madeAgain = (item, { pendingAction, by, edit = item.edit }) => ({
-  item: { ...item, id: pendingAction.id, title: pendingAction.contract?.plain?.title || item.title, due: null, ...by, edit },
+const madeAgain = (item, { pendingAction, by, edit = item.edit, note = item.note }) => ({
+  item: { ...item, id: pendingAction.id, title: pendingAction.contract?.plain?.title || item.title, due: null, ...by, edit, note },
   card: { ...pendingAction, receivedAt: Date.now() },
 });
 
@@ -245,7 +246,7 @@ export default function ApprovalsPage() {
       {checks.error && <ActionFeedback error onRetry={checks.reread}>Checks did not load.</ActionFeedback>}
       {board.error && <ActionFeedback error onRetry={board.reread}>Audits and questions did not load.</ActionFeedback>}
       <WaitingLists lists={lists} reads={[requests, checks, board]} busy={busy} onOpen={review} onBack={requests.reread} onForgot={checks.reread} />
-      {open && <ReviewDialog key={open.card?.id || open.item.id} open={open} left={left} next={next} onClose={() => { setOpen(null); requests.reread(); }} onDecided={decided} onAnswered={answered} onNext={review} onReplaced={(made) => replaced(open.card.id, made)} />}
+      {open && <ReviewDialog key={open.card?.id || open.item.id} open={open} left={left} next={next} onClose={() => { setOpen(null); requests.reread(); checks.reread(); }} onDecided={decided} onAnswered={answered} onNext={review} onReplaced={(made) => replaced(open.card.id, made)} />}
     </UiSurface>
   );
 }

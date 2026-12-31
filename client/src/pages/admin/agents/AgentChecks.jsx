@@ -32,8 +32,8 @@ export function promiseItem(check) {
   const said = late ? `No answer since ${when(check.due_at)}` : check.answer;
   // What it asks him is the question. What it was about says why.
   const title = check.ask || check.what;
-  // A job no session ran has nobody to answer.
-  const reads = !late && !(check.job && !check.claimed_at);
+  // A job no session ran, or that ended without asking, has nobody to answer.
+  const reads = !late && !(check.job && (!check.claimed_at || !check.ask));
   return {
     id: check.id, title, fact: said, late,
     plain: { title, place: check.ask ? check.what : null, lines: late ? [] : [said], warnings: late ? [said] : [] },

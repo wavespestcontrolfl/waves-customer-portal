@@ -1,8 +1,7 @@
 /**
  * Gmail check for the newsletters (owner 2026-11-22, "gmail").
  *
- * Gmail sends SendGrid no spam reports, so the spam-report stop (newsletter-sender.js
- * spamReportCounts, read by pest-insider/schedule.js) cannot see an issue that Gmail filed as
+ * Gmail sends SendGrid no spam reports, so a count of spam reports cannot see an issue that Gmail filed as
  * spam. What does show it is who opened: a message in Gmail's Spam folder loads no images, so it
  * records no open. For one issue this check compares the share of delivered copies that Gmail
  * readers opened with the share that all other readers opened (newsletter-sender.js
