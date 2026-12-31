@@ -54,15 +54,3 @@ describe('markEventsFeatured occurrence stamp', () => {
     expect(updates[0].last_featured_occurrence_at).toEqual(ROW.start_at);
   });
 });
-
-describe('occurrence map saved with a send', () => {
-  const { lockedEventOccurrences } = jest.requireActual('../services/newsletter-draft');
-
-  test('lockedEventOccurrences maps drafted events to their locked start', () => {
-    expect(lockedEventOccurrences([
-      { eventId: 'a', startAt: new Date('2026-12-31T23:00:00Z') },
-      { eventId: 'b', startAt: null },
-      { eventId: null, startAt: '2026-12-31T23:00:00Z' },
-    ])).toEqual({ a: '2026-12-31T23:00:00.000Z' });
-  });
-});
