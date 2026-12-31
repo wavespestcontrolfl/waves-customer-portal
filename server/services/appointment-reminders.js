@@ -7313,16 +7313,7 @@ const AppointmentReminders = {
           settled += group.length;
           continue;
         }
-        const [representative, ...siblings] = group;
-        if (siblings.length) {
-          // Fenced: consolidate the group onto the representative — the
-          // one message (or silent close) below covers all of them.
-          await db('appointment_reminders')
-            .whereIn('id', siblings.map((g) => g.reminder_id))
-            .whereIn('cancellation_notice_state', ['pending', 'pending_notify'])
-            .where('cancellation_notice_at', token)
-            .update({ cancellation_notice_state: 'suppressed', updated_at: new Date() });
-        }
+        const [representative] = group;
         await this.handleCancellation(representative.scheduled_service_id, {
           sendNotification: delivered || callerNotify,
           claimToken: token,
