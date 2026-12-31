@@ -3476,8 +3476,6 @@ function initScheduledJobs() {
           if (result.legs) logger.info(`[trip-link] ${result.day}: ${result.legs.matched}/${result.legs.total} visit(s) matched`);
         } finally {
           await runNightlyRecost();
-          // The entrance scan reads the legs just written (GATE_ENTRANCE_AUTO_SCAN; off = no scan).
-          await require('./community-gates-miner').runNightlyGateScan(db, logger);
         }
       });
       if (lockRes?.skipped === true && lockRes.reason !== 'lease_held') {

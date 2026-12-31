@@ -528,7 +528,7 @@ async function mineCommunityGates(conn, { lookbackDays = 210, dryRun = true, nei
   };
 }
 
-// Called by the 1:40 AM trip-link tick, right after the night's legs are written. Never throws.
+// Called at the end of the 1:40 AM trip link (trip-link.js), right after the night's legs are written. Never throws.
 async function runNightlyGateScan(conn, log) {
   if (!entranceAutoScanLive()) return null;
   try {
