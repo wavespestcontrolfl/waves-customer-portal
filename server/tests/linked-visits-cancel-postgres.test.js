@@ -28,6 +28,8 @@ jest.mock('../services/messaging/send-customer-message', () => ({
 }));
 const mockCharge = jest.fn();
 jest.mock('../services/stripe', () => ({ ...jest.requireActual('../services/stripe'), chargeSavedPaymentMethodOffSession: (...a) => mockCharge(...a) }));
+const mockBell = jest.fn().mockResolvedValue({ id: 'bell' });
+jest.mock('../services/admin-alert-compose', () => ({ ...jest.requireActual('../services/admin-alert-compose'), raiseAdminAlert: (...a) => mockBell(...a) }));
 let mockStaff;
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, _res, next) => { Object.assign(req, { technician: mockStaff, technicianId: mockStaff.id, techRole: mockStaff.role }); next(); },
@@ -58,6 +60,7 @@ postgres('cancelling linked jobs together', () => {
   });
   beforeEach(async () => {
     Object.assign(process.env, GATES);
+    mockBell.mockClear();
     mockTexts.length = 0;
     mockDelivery = () => ({ sent: true, providerMessageId: `SM${randomUUID()}` });
     mockCharge.mockReset().mockImplementation(async () => ({ id: `pi_${randomUUID()}`, status: 'succeeded' }));
@@ -96,19 +99,20 @@ postgres('cancelling linked jobs together', () => {
     scheduled_service_id: job.id, customer_id: customerId, token: randomUUID(), status: 'completed', stripe_payment_method_id: 'pm_synthetic', trigger: 'test',
     no_show_fee_amount: amount, cancel_window_hours: 72, fee_agreed_at: addETDays(new Date(), -10), completed_at: addETDays(new Date(), -10), ...over,
   });
-  async function call(path, body) {
-    const res = await fetch(`http://127.0.0.1:${server.address().port}/d/${path}`, body && { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  async function call(path, body, method = 'PUT') {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/d/${path}`, body && { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     return { status: res.status, body: await res.json() };
   }
   const offer = async (job = lawn) => (await call(`${job.id}/cancel-together`)).body.together;
-  const cancelBoth = async (over = {}) => call(`${lawn.id}/status`, { status: 'cancelled', together: { stamp: (await offer()).stamp }, ...over });
+  const sendBoth = (job, stamp, over = {}) => call(`${job.id}/cancel-together`, { stamp, ...over }, 'POST');
+  const cancelBoth = async (over = {}) => sendBoth(lawn, (await offer()).stamp, over);
   const statuses = async (...jobs) => Promise.all(jobs.map(async (job) => (await trx('scheduled_services').where({ id: job.id }).first('status')).status));
   const charged = () => mockCharge.mock.calls.map(([charge]) => charge.amountDollars);
   const rerun = (ids) => require('../services/visit-cancellation-followthrough').runVisitCancellationFollowThrough({ targetIds: ids, source: 'test' });
   const days = { weekday: 'long', month: 'long', day: 'numeric' };
 
   test('both cancel, with one text that names both and the day', async () => {
-    expect(await offer()).toMatchObject({ jobs: expect.arrayContaining([{ id: lawn.id, service: 'Lawn Care' }, { id: pest.id, service: 'Pest Control' }]) });
+    expect(await offer()).toMatchObject({ feeVisitId: lawn.id, jobs: [{ id: lawn.id, service: 'Lawn Care', start: '08:00:00' }, { id: pest.id, service: 'Pest Control', start: '09:00:00' }] });
     expect(await cancelBoth()).toMatchObject({ status: 200, body: { success: true, cancelledCount: 2, notificationSent: true } });
     expect(await statuses(lawn, pest)).toEqual(['cancelled', 'cancelled']);
     expect(mockTexts).toHaveLength(1);
@@ -209,7 +213,7 @@ postgres('cancelling linked jobs together', () => {
     await feeCard(lawn, 50);
     const { stamp } = await offer();
     await trx('scheduled_services').where({ id: pest.id }).update(change);
-    expect(await call(`${lawn.id}/status`, { status: 'cancelled', together: { stamp } })).toMatchObject({ status: 409, body: { code: 'jobs_changed' } });
+    expect(await sendBoth(lawn, stamp)).toMatchObject({ status: 409, body: { code: 'jobs_changed' } });
     expect((await statuses(lawn))[0]).toBe('confirmed');
     expect([mockTexts, charged()]).toEqual([[], []]);
   });
@@ -222,14 +226,14 @@ postgres('cancelling linked jobs together', () => {
       if (args.jobId === [lawn.id, pest.id].sort()[1]) throw new Error('refused');
       return move(args);
     });
-    expect((await call(`${lawn.id}/status`, { status: 'cancelled', together: { stamp } })).status).toBe(500);
+    expect((await sendBoth(lawn, stamp)).status).toBe(500);
     fails.mockRestore();
     expect([await statuses(lawn, pest), mockTexts]).toEqual([['confirmed', 'confirmed'], []]);
   });
 
   test('no "both": the switch is off, the job is unlinked or under way, or a technician does not have both', async () => {
     const { stamp } = await offer();
-    const none = async () => expect([await offer(), (await call(`${lawn.id}/status`, { status: 'cancelled', together: { stamp } })).status, await statuses(lawn)]).toEqual([null, 409, ['confirmed']]);
+    const none = async () => expect([await offer(), (await sendBoth(lawn, stamp)).status, await statuses(lawn)]).toEqual([null, 409, ['confirmed']]);
     process.env.GATE_LINKED_VISITS_TOGETHER = 'false';
     await none();
     process.env.GATE_LINKED_VISITS_TOGETHER = 'true';
@@ -244,7 +248,7 @@ postgres('cancelling linked jobs together', () => {
     const shown = (await offer()).stamp;
     mockStaff = { ...mockStaff, role: 'technician', id: lawn.technician_id };
     expect(await offer()).toBeNull();
-    expect((await call(`${lawn.id}/status`, { status: 'cancelled', together: { stamp: shown } })).status).toBe(409);
+    expect((await sendBoth(lawn, shown)).status).toBe(409);
     expect(await statuses(lawn, pest)).toEqual(['confirmed', 'confirmed']);
   });
 
@@ -260,7 +264,7 @@ postgres('cancelling linked jobs together', () => {
       const one = await visit('Lawn Care', '08:00'); people.push(one.technician_id);
       const two = await visit('Pest Control', '09:00', { technician_id: one.technician_id });
       const { stamp } = await offer(one);
-      const both = await Promise.all([one, two].map((job) => call(`${job.id}/status`, { status: 'cancelled', together: { stamp } })));
+      const both = await Promise.all([one, two].map((job) => sendBoth(job, stamp)));
       expect(both.map((answer) => answer.status).sort()).toEqual([200, 409]);
       expect([await statuses(one, two), mockTexts.length]).toEqual([['cancelled', 'cancelled'], 1]);
       await new Promise((resolve) => { setTimeout(resolve, 500); });
@@ -274,10 +278,15 @@ postgres('cancelling linked jobs together', () => {
     }
   });
 
-  test('a plan: "both" takes this visit only, never the plan; "both" with a plan scope is refused', async () => {
+  test('a technician with both jobs cancels both, and the office gets one bell that says so', async () => {
+    mockStaff = { ...mockStaff, role: 'technician', id: lawn.technician_id };
+    expect((await cancelBoth({ waiveCardHoldFee: true })).status).toBe(200);
+    expect(await statuses(lawn, pest)).toEqual(['cancelled', 'cancelled']);
+    expect(mockBell.mock.calls.map(([, alert]) => alert.why)).toEqual([expect.stringMatching(/canceled 2 linked visits/)]);
+  });
+
+  test('a plan: "both" takes this visit only, never the plan', async () => {
     await trx('scheduled_services').where({ id: pest.id }).update({ is_recurring: true, recurring_pattern: 'quarterly', recurring_ongoing: true });
-    const { stamp } = await offer();
-    expect((await call(`${lawn.id}/status`, { status: 'cancelled', scope: 'series', together: { stamp } })).status).toBe(400);
     expect((await cancelBoth()).status).toBe(200);
     expect((await trx('scheduled_services').where({ id: pest.id }).first()).recurring_ongoing).toBe(true);
   });

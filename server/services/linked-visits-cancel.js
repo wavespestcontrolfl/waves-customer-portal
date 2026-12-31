@@ -17,7 +17,7 @@ const { linkedVisitsTogetherLive } = require('../config/feature-gates');
 const { dateOnlyString } = require('../utils/date-only');
 
 const OPEN = ['pending', 'confirmed', 'rescheduled'];
-const LIST_CHANGED = { status: 409, code: 'jobs_changed', message: 'These jobs changed. Check the list and try again.' };
+const LIST_CHANGED = { code: 'jobs_changed', message: 'These jobs changed. Check the list and try again.' };
 const refuse = (body) => Object.assign(new Error(body.message), body);
 // What the window showed: the jobs, and which one's late fee it asked about.
 const stampOf = (jobs, feeVisitId) => [feeVisitId, ...jobs.map((j) => [j.id, dateOnlyString(j.scheduled_date), j.window_start, j.technician_id, j.service_type].join('|'))].join(';');
@@ -79,7 +79,7 @@ async function textGroups(jobs) {
   return [[...first, ...loose], ...rest];
 }
 
-async function cancelInOneTransaction({ req, id, stamp, feeVisitId, groups, notifyCustomer, notes, lat, lng }) {
+async function cancelInOneTransaction({ req, id, stamp, feeVisitId, groups, notifyCustomer, notes }) {
   const { transitionJobStatus, nextClaimTs } = require('./job-status');
   const tokens = new Map(groups.flatMap((ids) => { const token = nextClaimTs(); return ids.map((one) => [one, token]); }));
   return db.transaction(async (trx) => {
@@ -89,7 +89,7 @@ async function cancelInOneTransaction({ req, id, stamp, feeVisitId, groups, noti
     await trx('scheduled_services').whereIn('id', jobs.map((j) => j.id)).update({ cancel_fee_visit_id: feeVisitId });
     for (const job of jobs) {
       await transitionJobStatus({
-        jobId: job.id, fromStatus: job.status, toStatus: 'cancelled', transitionedBy: req.technicianId, lat, lng, notes, trx,
+        jobId: job.id, fromStatus: job.status, toStatus: 'cancelled', transitionedBy: req.technicianId, notes, trx,
         notifyCustomer: notifyCustomer === false ? 'caller_suppress' : 'caller', cancelNoticeToken: tokens.get(job.id),
       });
     }
@@ -125,21 +125,32 @@ async function finishEach(req, ids, { waiveFee, notes }) {
   }
 }
 
+// The office's bell for a technician's cancel, and the customer's activity line: one each. `status` is what the visit was.
+async function recordFor(req, { id, status }, count) {
+  const svc = await db('scheduled_services as s').leftJoin('customers as c', 'c.id', 's.customer_id').leftJoin('technicians as t', 't.id', 's.technician_id')
+    .where('s.id', id).first('s.*', 'c.first_name', 't.name as tech_name');
+  await require('./tech-cancel-visit').tellOfficeOfCancel(req, { ...svc, status }, { toStatus: 'cancelled', linkedVisits: count });
+  await db('activity_log').insert({
+    admin_user_id: req.technicianId, customer_id: svc.customer_id, action: 'status_changed', description: `${count} linked appointments cancelled for ${svc.first_name}`,
+  });
+}
+
 /**
- * PUT /admin/dispatch/:serviceId/status with `together: { stamp }`. Returns { ids, notice }; throws { status, code, message }
- * and changes nothing when the jobs are no longer the ones shown.
+ * POST /admin/dispatch/:serviceId/cancel-together. Returns { ids, notice }; throws code 'jobs_changed' and changes nothing
+ * when the jobs are no longer the ones shown.
  */
-async function cancelTogether(req, id, { together, notifyCustomer, notes, lat, lng, waiveFee }) {
+async function cancelTogether(req, id, { stamp, notifyCustomer, notes, waiveFee }) {
   if (!linkedVisitsTogetherLive()) throw refuse(LIST_CHANGED);
   const jobs = await openLinkedJobs(db, id);
   if (!jobs.length) throw refuse(LIST_CHANGED);
   const feeVisitId = await feeVisitOf(jobs, id, new Date());
-  if (stampOf(jobs, feeVisitId) !== together.stamp) throw refuse(LIST_CHANGED);
+  if (stampOf(jobs, feeVisitId) !== stamp) throw refuse(LIST_CHANGED);
   const groups = await textGroups(jobs);
-  const tokens = await cancelInOneTransaction({ req, id, stamp: together.stamp, feeVisitId, groups, notifyCustomer, notes, lat, lng });
+  const tokens = await cancelInOneTransaction({ req, id, stamp, feeVisitId, groups, notifyCustomer, notes });
   const notice = await tellCustomer(groups, tokens, notifyCustomer !== false);
   const ids = jobs.map((j) => j.id);
   await finishEach(req, ids, { waiveFee, notes });
+  await recordFor(req, jobs.find((j) => String(j.id) === String(id)), ids.length);
   return { ids, notice };
 }
 

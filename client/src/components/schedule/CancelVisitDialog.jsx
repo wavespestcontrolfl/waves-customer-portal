@@ -94,8 +94,11 @@ function useArmed(waitToArm) {
   return armed;
 }
 
-async function sendCancel(serviceId, body) {
-  const r = await adminFetch(`/admin/dispatch/${serviceId}/status`, { method: 'PUT', body: { status: 'cancelled', ...body } });
+// `stamp`: cancel every job the window listed. Without it, this visit in its scope.
+async function sendCancel(serviceId, { scope, stamp, ...body }) {
+  const r = stamp
+    ? await adminFetch(`/admin/dispatch/${serviceId}/cancel-together`, { method: 'POST', body: { stamp, ...body } })
+    : await adminFetch(`/admin/dispatch/${serviceId}/status`, { method: 'PUT', body: { status: 'cancelled', scope, ...body } });
   const json = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(requestReason(json?.error, r.status, 'PUT'));
   if (body.notifyCustomer && json?.notificationSent === false) {
@@ -165,7 +168,7 @@ export default function CancelVisitDialog({ service, series, offerSkip = false, 
       // A cancel that charges the saved card asks first: waive or charge. Backing out of that keeps the visit.
       const { proceed, waiveCardHoldFee } = await confirmCardHoldFeeChoice(all ? all.feeVisitId : service.id, { scope });
       if (!proceed) return;
-      await sendCancel(service.id, { scope, notifyCustomer, waiveCardHoldFee, notes: `Cancelled from ${origin}`, ...(all && { together: { stamp: all.stamp } }) });
+      await sendCancel(service.id, { scope, notifyCustomer, waiveCardHoldFee, notes: `Cancelled from ${origin}`, stamp: all?.stamp });
       onDone(service);
     } catch (err) {
       setError(`Failed to cancel appointment: ${err.message}`);
