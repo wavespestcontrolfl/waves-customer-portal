@@ -181,6 +181,11 @@ postgres('the Invoices page of a technician who handles billing', () => {
       const release = jest.spyOn(require('../services/pay-combined'), 'releaseCombinedSessionBeforeCollection');
       const stamped = await bill(me.id, { payer_id: payer.id });
       const assignedLater = await bill(me.id, {}, { payer_id: payer.id });
+      // Named just after the check: who they are is still not shown.
+      const passed = [[require('../services/invoice-payer-ownership'), 'invoicePayerOwnership'], [require('../services/visit-completion-packets'), 'invoicePayerOwnedNow']]
+        .map(([of, name]) => jest.spyOn(of, name).mockResolvedValueOnce(null));
+      expect(await call('GET', `/invoices/${stamped.id}/recipients`)).toEqual({ status: 409, body: { error: 'Cannot send an invoice billed to a third party. Ask the office.' } });
+      passed.forEach((spy) => { expect(spy).toHaveBeenCalledTimes(1); spy.mockRestore(); });
       const held = await bill(me.id, { status: 'draft', sent_at: null, scheduled_send_error: 'chemical_addon_review: 40% area' });
       const unconfirmed = await bill(me.id, { status: 'scheduled', sent_at: null, scheduled_send_error: STALE_SEND_PARK_ERROR });
       for (const invoice of [stamped, assignedLater, held, unconfirmed]) {

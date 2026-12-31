@@ -94,7 +94,7 @@ async function checkTheirInvoice(req, act) {
   return proveOrRefuse(db, tech, req.params.id, act);
 }
 
-// In front of an upload.
+// In front of a read that only serves such an action, and of an upload.
 const mayActOnInvoice = (act) => (req, res, next) => checkTheirInvoice(req, act).then(() => next(), next);
 
 // A payment, before the customer's own open payment is touched. It is judged again as it is recorded.
@@ -268,4 +268,4 @@ async function onTheirCustomer(req, control, run) {
   return answer;
 }
 
-module.exports = { onTheirCustomer, techInvoices, techInvoiceList, wantsFullInvoice, checkTheirInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller };
+module.exports = { onTheirCustomer, techInvoices, techInvoiceList, wantsFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller };

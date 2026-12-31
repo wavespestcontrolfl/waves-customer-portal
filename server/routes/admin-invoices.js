@@ -24,7 +24,7 @@ const { publicPortalUrl } = require('../utils/portal-url');
 const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
 const { technicianServicesCustomer, isTechnicianRequest, technicianCurrentVisitFilter, technicianMayChargeCardOnFile } = require('../services/technician-visit-scope');
 const { techHandlesBilling, billingAccess, alertTechBilling, bellForCommitted, invoiceForCaller, money, customerOfInvoice } = require('../services/tech-billing');
-const { techInvoices, techInvoiceList, wantsFullInvoice, checkTheirInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller } = require('../services/tech-invoices');
+const { techInvoices, techInvoiceList, wantsFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller } = require('../services/tech-invoices');
 const { applyCustomerSearchFilter, applyCustomerNameOrder, normalizedSearch } = require('../services/customer-list-search');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 
@@ -981,12 +981,12 @@ router.post('/payment-notices/:id/ignore', requireAdmin, async (req, res, next) 
   } catch (err) { next(err); }
 });
 
-router.get('/:id/recipients', billingAccess(customerOfInvoice), async (req, res, next) => {
+router.get('/:id/recipients', billingAccess(customerOfInvoice), mayActOnInvoice('send'), async (req, res, next) => {
   try {
     const recipients = await getInvoiceDeliveryRecipients(req.params.id);
     if (!recipients) return res.status(404).json({ error: 'Invoice not found' });
-    // Asked after the read: a payer named meanwhile is not shown to a technician.
-    await checkTheirInvoice(req, 'send');
+    // A payer named since the check above: who they are stays with the office.
+    if (recipients.payerBilled && isTechnicianRequest(req)) return res.status(409).json({ error: 'Cannot send an invoice billed to a third party. Ask the office.' });
     res.json(recipients);
   } catch (err) { next(err); }
 });
