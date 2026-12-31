@@ -70,7 +70,6 @@ async function buildProofDiagnosticsHtml(send, lineupEvents, scheduledFor) {
     // The REAL eligible pool — same pipeline the autopilot plans from
     // (routine/repeated/featured-history/eligibility filters applied), so
     // the approver never sees an inflated count of usable alternatives.
-    // Lazy require: autopilot requires this module lazily, so no cycle.
     const { buildDigestPlan } = require('./newsletter-autopilot');
     const plan = await buildDigestPlan({ reference: scheduledFor || new Date() });
     const pool = plan.scored || [];

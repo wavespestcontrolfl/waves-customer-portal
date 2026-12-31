@@ -41,10 +41,6 @@ jest.mock('../services/newsletter-event-selection', () => ({
   filterPreviouslyFeaturedIdentities: mockFeaturedFilter,
   loadSharedYearPool: mockLoadSharedYearPool,
 }));
-jest.mock('../services/newsletter-draft', () => ({
-  createNewsletterDraft: jest.fn(),
-  persistNewsletterDraft: jest.fn(),
-}));
 
 const { buildDigestPlan } = require('../services/newsletter-autopilot');
 const { resolveIssueReference } = jest.requireActual('../services/newsletter-draft');
