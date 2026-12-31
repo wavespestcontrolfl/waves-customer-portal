@@ -803,20 +803,20 @@ async function bouncedServiceLabel(meta, row) {
 
 // A bounced moved text that stood for several linked jobs (linked-visits-move.js): each job gets its own email, by what the text
 // said about it, checked on its own: its home, its hour, moved again since. A text about one job is that job's.
-async function emailBouncedJobs({ kind, audit, customerId, scheduledServiceId }) {
+async function deliverBouncedMoveNoticeEmail({ kind, audit, customerId, scheduledServiceId }) {
   const { digest_members: members = [], digest_service_ids: _ids, linked_scheduled_service_ids: _linked, ...meta } = audit.metadata || {};
   if (kind !== 'rescheduled' || members.length < 2) {
-    await deliverBouncedMoveNoticeEmail({ kind, audit, customerId, scheduledServiceId });
+    await emailBouncedJob({ kind, audit, customerId, scheduledServiceId });
     return;
   }
   const { PROMISE_META_KEYS } = require('./time-promise');
   for (const key of [...PROMISE_META_KEYS, 'rendered_slot_ms', 'move_notice_slot_ms']) delete meta[key];
   for (const member of members) {
-    await deliverBouncedMoveNoticeEmail({ kind, audit: { ...audit, metadata: { ...meta, ...member } }, customerId, scheduledServiceId: member.scheduled_service_id });
+    await emailBouncedJob({ kind, audit: { ...audit, metadata: { ...meta, ...member } }, customerId, scheduledServiceId: member.scheduled_service_id });
   }
 }
 
-async function deliverBouncedMoveNoticeEmail({ kind, audit, customerId, scheduledServiceId }) {
+async function emailBouncedJob({ kind, audit, customerId, scheduledServiceId }) {
   const meta = audit.metadata || {};
   const row = scheduledServiceId
     ? await db('appointment_reminders').where({ scheduled_service_id: scheduledServiceId }).first('appointment_time', 'service_type').catch(() => null)
@@ -6097,9 +6097,9 @@ const AppointmentReminders = {
       }
 
       // A reschedule or cancellation text (GATE_MOVE_NOTICE_EMAIL): its own
-      // email, built from the bounced text (deliverBouncedMoveNoticeEmail).
+      // email, built from the bounced text (emailBouncedJob).
       if (Object.hasOwn(MOVE_NOTICE_SENDERS, kind)) {
-        await emailBouncedJobs({ kind, audit, customerId, scheduledServiceId });
+        await deliverBouncedMoveNoticeEmail({ kind, audit, customerId, scheduledServiceId });
         return;
       }
 
