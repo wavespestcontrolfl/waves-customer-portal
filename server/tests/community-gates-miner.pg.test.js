@@ -8,7 +8,7 @@ const postgres = SKIP ? describe.skip : describe;
 const { randomUUID } = require('node:crypto');
 const { etDateString } = require('../utils/datetime-et');
 const {
-  mineCommunityGates, buildPublicRoadClassifier, clusterGateEvents, mergeEntryExitClusters, pickCorridorEvent,
+  mineCommunityGates, runNightlyGateScan, buildPublicRoadClassifier, clusterGateEvents, mergeEntryExitClusters, pickCorridorEvent,
 } = require('../services/community-gates-miner');
 
 describe('community-gates-miner pure specificity and clustering', () => {
@@ -335,6 +335,20 @@ postgres('mineCommunityGates real Postgres safety and non-overwrite invariants',
       expect(await scan(home.nb)).toMatchObject({ gatesVerified: 0, gatesBlocked: 0 });
       expect((await trx('community_gates').where({ id: north.id }).first('status')).status).toBe('restricted');
     });
+  });
+
+  test('a dry run says what the scan would do and saves nothing', async () => {
+    process.env.GATE_ENTRANCE_AUTO_SCAN = 'dry';
+    try {
+      const home = await seedHome('Synthetic Dry Run');
+      await seedTrip(home, 3, drive(35, TURN_BACK));
+      const said = [];
+      const out = await runNightlyGateScan(trx, { info: (line) => said.push(line), error: (line) => said.push(line) });
+      expect(out.would).toEqual(expect.arrayContaining([{ name: 'Synthetic Dry Run', live: 1, resident: 1, paused: 0 }]));
+      expect(said[0]).toMatch(/dry run, nothing saved: .*Synthetic Dry Run 1 live 1 resident 0 paused/);
+      expect(await gatesOf(home.nb)).toHaveLength(0);
+      expect(await trx('gate_observations').where({ neighborhood_id: home.nb })).toHaveLength(0);
+    } finally { delete process.env.GATE_ENTRANCE_AUTO_SCAN; }
   });
 
   test('with the switch off the same trip only suggests: nothing goes live and no resident gate is saved', async () => {
