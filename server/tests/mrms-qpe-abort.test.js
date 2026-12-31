@@ -4,6 +4,8 @@
 
 // The IEM readers ask through patientFetch (node:https); these tests answer it with global.fetch.
 jest.mock('../utils/patient-fetch', () => ({ patientFetch: (...args) => global.fetch(...args) }));
+// NOAA answers nothing here, so every day is asked of the relay.
+jest.mock('../services/mrms-noaa', () => ({ noaaRainInches: jest.fn(async () => null) }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const logger = require('../services/logger');
@@ -24,6 +26,7 @@ describe('fetchMrmsDailyRain caller cancellation', () => {
     }));
     const caller = new AbortController();
     const pending = fetchMrmsDailyRain({ ...ARGS, signal: caller.signal });
+    await new Promise(setImmediate);
     expect(requestSignal.aborted).toBe(false);
     caller.abort();
     expect(await pending).toBeNull();

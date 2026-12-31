@@ -482,7 +482,13 @@ test('the switch keeps a picked answer for next time, and is not there when it c
   serve([], {}, [asking({ can_keep: true })]);
   page();
   await press('Decide: Which grass for lawn plugging?');
-  fireEvent.click(await screen.findByRole('switch', { name: 'Use this answer next time' }));
+  const keep = await screen.findByRole('switch', { name: 'Use this answer next time' });
+  fireEvent.click(keep);
+  // Words he writes are not kept, and the switch says so.
+  fireEvent.change(screen.getByLabelText('Or type your answer'), { target: { value: 'Ask me later' } });
+  expect(keep).toHaveAttribute('aria-checked', 'false');
+  expect(keep).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Or type your answer'), { target: { value: '' } });
   await press('Match the lawn');
   await waitFor(() => expect(answersSent()).toEqual([{ answered_at: '2026-12-30T13:00:00Z', words: 'Match the lawn', next_time: true }]));
   cleanup();
@@ -490,6 +496,16 @@ test('the switch keeps a picked answer for next time, and is not there when it c
   page();
   await press('Decide: Which grass for lawn plugging?');
   expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+});
+
+test('with words typed the switch is off, for a picked answer too', async () => {
+  serve([], {}, [asking({ can_keep: true })]);
+  page();
+  await press('Decide: Which grass for lawn plugging?');
+  fireEvent.click(await screen.findByRole('switch', { name: 'Use this answer next time' }));
+  fireEvent.change(screen.getByLabelText('Or type your answer'), { target: { value: 'Ask me later' } });
+  await press('Match the lawn');
+  await waitFor(() => expect(answersSent()).toEqual([{ answered_at: '2026-12-30T13:00:00Z', words: 'Match the lawn' }]));
 });
 
 test('answers Claude uses are listed with how often, and can be removed', async () => {

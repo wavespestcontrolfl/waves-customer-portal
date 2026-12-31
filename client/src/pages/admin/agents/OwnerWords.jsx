@@ -8,15 +8,16 @@ import { adminFetch } from "../../../utils/admin-fetch";
 const MAX = 600;
 
 /** Pick an answer with one tap, or write one. The card saves it with `say`, so one thing at a time goes out. `children` stand beside Save.
- * A picked answer can be used again when `canKeep`. */
+ * A picked answer can be used again when `canKeep`. Words he writes cannot, so the switch is off while he does. */
 export function AnswerForm({ choices, canKeep, busy, say, children }) {
   const [nextTime, setNextTime] = useState(false);
   const [words, setWords] = useState("");
+  const keep = nextTime && !words;
   return (
     <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); say(words.trim()); }}>
-      {canKeep && <SwitchRow label="Use this answer next time" checked={nextTime} disabled={Boolean(busy)} onChange={setNextTime} />}
+      {canKeep && <SwitchRow label="Use this answer next time" checked={keep} disabled={Boolean(busy || words)} onChange={setNextTime} />}
       {choices?.map((choice) => (
-        <Button key={choice} type="button" variant="row" className="h-auto min-h-11 w-full whitespace-normal py-2 text-center" loading={busy === choice} disabled={Boolean(busy)} onClick={() => say(choice, nextTime)}>{choice}</Button>
+        <Button key={choice} type="button" variant="row" className="h-auto min-h-11 w-full whitespace-normal py-2 text-center" loading={busy === choice} disabled={Boolean(busy)} onClick={() => say(choice, keep)}>{choice}</Button>
       ))}
       <Field label={choices?.length ? "Or type your answer" : "Your answer"}>
         <Input maxLength={MAX} value={words} disabled={Boolean(busy)} onChange={(event) => setWords(event.target.value)} />

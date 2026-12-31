@@ -1436,11 +1436,71 @@ suite('a change Claude asks for', () => {
       test.each([
         ['is not among the choices', { choices: ['Dots', 'Lines'] }],
         ['would be about money this time', { ask: 'Which refund goes first?' }],
+        ['would be about pay', { ask: 'Which overtime chart goes first?' }],
         ['would be about a customer, in what the chat found', { answer: 'The customer saw both.' }],
         ['would be about a chemical, in a choice', { choices: ['Bars', 'Chemicals'] }],
       ])('he is asked when his kept answer %s', async (_what, more) => {
         await says((await ask()).id, 'Bars');
         expect(await shown((await ask(more)).id)).toBeTruthy();
+      });
+
+      test.each(['card-to-debit', 'truck-choice'])('a topic that is not about looks is never kept: %s', async (topic) => {
+        const { id } = await ask({ topic, ask: 'Which one?' });
+        expect((await shown(id)).can_keep).toBe(false);
+        await says(id, 'Bars');
+        expect(await kept()).toEqual([]);
+      });
+
+      test.each([
+        [{ topic: 'chart-visibility', ask: 'Who can see this chart?', choices: ['All staff', 'Admins only'] }],
+        [{ topic: 'chart-style', ask: 'Which chart can dispatchers edit?' }],
+        [{ topic: 'homepage-layout', ask: 'Which layout for the new homepage?', choices: ['Compact', 'Wide'] }],
+        [{ topic: 'chart-style', choices: ['Option A', 'Option B'] }],
+        [{ topic: 'chart-style', choices: ['The first one', 'The second one'] }],
+        [{ topic: 'caption-wording', ask: 'Which wording for the Instagram caption?' }],
+        [{ topic: 'report-audience', ask: 'Which one for this?', choices: ['The first', 'The second'] }],
+        [{ topic: 'chart-style', ask: 'Which group can view this chart?', choices: ['Managers only', 'Everyone'] }],
+      ])('who sees what, what the public sees, and a choice that means nothing by itself, are asked each time: %j', async (more) => {
+        const { id } = await ask(more);
+        expect((await shown(id)).can_keep).toBe(false);
+      });
+
+      test('a repeating job always asks him', async () => {
+        await says((await ask()).id, 'Bars');
+        const { id } = await promise({ what: 'Which chart?' });
+        await db('agent_checks').where({ id }).update({ job: 'synthetic', run_at: new Date(), claimed_by: '1-aaaaaaaa', claimed_at: new Date() });
+        const { data } = await use('answer_check', { id, answer: 'Both fit.', needs_you: true, ask: 'Which chart goes first?', choices: ['Bars', 'Lines'], topic: 'first-chart', start: '1-aaaaaaaa' });
+        expect(data.owner_answer).toBeUndefined();
+        expect(await shown(id)).toMatchObject({ can_keep: false });
+        await says(id, 'Lines');
+        expect(await kept()).toEqual([expect.objectContaining({ answer: 'Bars' })]);
+      });
+
+      test('Remove on an old screen leaves the answer he gave since', async () => {
+        await says((await ask()).id, 'Bars');
+        const [old] = await kept();
+        await says((await ask({ choices: ['Dots', 'Lines'] })).id, 'Dots');
+        expect((await send('DELETE', `/api/admin/agents/saved-answers/${old.id}`, staff())).status).toBe(404);
+        expect(await kept()).toEqual([expect.objectContaining({ answer: 'Dots' })]);
+      });
+
+      test('a Yes is never kept, and a tap sent twice does not bring back one he removed', async () => {
+        await says((await ask({ ask: 'Bars first?', choices: ['Yes', 'No'] })).id, 'Yes');
+        expect(await kept()).toEqual([]);
+        const { id } = await ask();
+        const tap = { words: 'Bars', answered_at: (await shown(id)).answered_at, next_time: true };
+        const twice = () => send('POST', `/api/admin/agents/checks/${id}/answer`, staff(), tap);
+        expect((await twice()).status).toBe(200);
+        await db('owner_saved_answers').where({ technician_id: owner }).del();
+        expect((await twice()).status).toBe(200);
+        expect(await kept()).toEqual([]);
+      });
+
+      test('another chat reads which question his kept answer was for', async () => {
+        await says((await ask()).id, 'Bars');
+        const again = await ask({ ask: 'Which chart is on top?' });
+        const { ownerAnswered } = (await use('list_checks', {})).data;
+        expect(ownerAnswered.find(({ id }) => id === again.id).owner_answer).toBe('Bars (his answer before, to: Which chart goes first?)');
       });
 
       test('a forged switch keeps nothing that is always his, and an old answer runs out', async () => {
