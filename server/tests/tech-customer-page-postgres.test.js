@@ -870,14 +870,15 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       const moving = await ask(id, { category: 'moving', subject: 'Moving', description: 'New address as typed: 77 Secret Ln.' });
       const call1 = await ask(id, { source: 'voice_agent', subject: 'From a call', description: 'What they said on the call' });
       const cancel = await ask(id, { metadata: { writer: undefined }, subject: 'Case 12', description: 'Office instructions' });
-      expect([(await done(call1.id)).status, (await done(cancel.id)).status]).toEqual([404, 404]);
+      const quit = await ask(id, { category: 'other', subject: 'My plan', description: 'Please cancel my service' });
+      expect([(await done(call1.id)).status, (await done(cancel.id)).status, (await done(quit.id)).status]).toEqual([404, 404, 404]);
       const old = await ask(id, { status: 'resolved', subject: 'Finished before' });
       expect([(await call(`/../r/${moving.id}/photos`)).status, (await call(`/../r/${old.id}/photos`)).status]).toEqual([404, 404]);
       expect((await call(`/../r?customerId=${id}`)).body.requests.map((r) => r.id)).toEqual([shown.id]); // open ones, asked for or not
       await trx('service_requests').where({ id: shown.id }).update({ created_at: minutesAgo(60) });
       expect((await call(`/../r?customerId=${id}&limit=1`)).body.requests.map((r) => r.id)).toEqual([shown.id]); // older than the office's own
       await trx('service_requests').where({ id: shown.id }).update({ metadata: JSON.stringify({ writer: 'portal_form', property: { label: 'Lake house 4821' } }) });
-      expect((await trx('service_requests').where({ customer_id: id })).length).toBe(7);
+      expect((await trx('service_requests').where({ customer_id: id })).length).toBe(8);
       const { requests, total } = (await read(id)).body;
       expect([total, requests.map((r) => r.id)]).toEqual([1, [shown.id]]);
       expect(Object.keys(requests[0]).sort()).toEqual(['category', 'createdAt', 'customerId', 'description', 'id', 'locationOnProperty', 'property', 'status', 'subject', 'urgency'].filter((k) => k in requests[0]).sort());
@@ -906,6 +907,9 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       for (const body of [{ status: 'resolved' }, { status: 'scheduled', quiet: true }, { adminNotes: 'x' }, { status: 'resolved', quiet: true, adminNotes: 'x' }]) {
         expect([body, (await done(request.id, body)).status]).toEqual([body, 403]);
       }
+      // The customer adds to it at the same moment: it stays open to be read.
+      require('../models/db').beforeWrite = () => trx('service_requests').where({ id: request.id }).update({ description: 'And the dog is out' });
+      expect([(await done(request.id)).status, await status(request.id)]).toEqual([409, 'new']);
       expect((await done(request.id)).body).toEqual({ request: { id: request.id, status: 'resolved' }, statusChanged: true });
       expect([await status(request.id), sendRequestUpdated.mock.calls.length]).toEqual(['resolved', 0]);
       mockStaff = { ...mockStaff, role: 'admin' };

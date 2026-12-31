@@ -90,8 +90,12 @@ async function officeRequest(req) {
 
 // A technician's save, in the transaction that proves the customer, and the home it is about, are still on their route.
 const onRoute = (req, request, save) => db.transaction(async (trx) => {
-  if (await lockRequestHome(trx, req, request)) return save(trx);
-  throw Object.assign(new Error('Service request not found'), { statusCode: 404, isOperational: true });
+  const refuse = (statusCode, message) => Object.assign(new Error(message), { statusCode, isOperational: true });
+  if (!await lockRequestHome(trx, req, request)) throw refuse(404, 'Service request not found');
+  // The customer can add to an open request (routes/schedule.js), so what is closed is what was read.
+  const now = await trx('service_requests').where({ id: request.id }).forUpdate().first('description');
+  if (now?.description !== request.description) throw refuse(409, 'This request just changed. Refresh and look again.');
+  return save(trx);
 });
 
 // The saved row holds office notes, so a technician gets back only what changed.

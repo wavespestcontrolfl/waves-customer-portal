@@ -12,6 +12,7 @@ const { customerCodeRedactor } = require('../customer-code-redactor');
 const { requestProperty } = require('../service-request-property');
 const { writtenByCustomer, RESCHEDULE_SOURCE } = require('../visit-customer-asked');
 const { OPEN_REQUEST_TERMINAL_STATUSES } = require('../estimate-add-service-request');
+const { officeOnlyReason } = require('../reservice-office-only');
 const { homesVisited, isAboutTheirs, lockVisitedHome } = require('./tech-customer-home');
 
 // Photos are read one request at a time, never with the list.
@@ -38,7 +39,8 @@ async function theirs(req, customerId, rows) {
     homesVisited(req, customerId),
     Promise.all(rows.map(({ id }) => isOfficeOnly('request', id))),
   ]);
-  return rows.filter((row, i) => !officeOnly[i] && isAboutTheirs(homes, row.metadata));
+  const billingOrCancelling = (row) => officeOnlyReason([row.subject, row.description].filter(Boolean).join('\n'));
+  return rows.filter((row, i) => !officeOnly[i] && !billingOrCancelling(row) && isAboutTheirs(homes, row.metadata));
 }
 
 // Open ones only. The page is cut after the office's own are taken out, so it is never empty while there is one to show.
