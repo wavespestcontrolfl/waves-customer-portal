@@ -552,8 +552,7 @@ async function extendEstimate({
   const strippedReturningIds = [];
   await db.transaction(async (trx) => {
     await beforeWrite?.(trx);
-    let anchor;
-    let lockedGroup = null;
+    let anchor; let lockedGroup = null;
     if (estimate.estimate_group_id) {
       // Proposal saves and grouped sends take this lock before row locks.
       // Hold it through both writes so a new fixed hold cannot split the offer.
