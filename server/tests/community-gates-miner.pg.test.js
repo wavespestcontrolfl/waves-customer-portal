@@ -192,4 +192,122 @@ postgres('mineCommunityGates real Postgres safety and non-overwrite invariants',
     expect(clearedTrack.entry_gate_id).toBeNull();
     expect(clearedTrack.exit_gate_id).toBeNull();
   });
+
+  // GATE_ENTRANCE_AUTO_SCAN (owner 2026-12-31): one home, one van, one trip a day.
+  const HOME = { lat: 27.456, lng: -82.416 };
+  const GATE_B = [{ lat: 27.448, lon: -82.408, speed: 35, t: 160 }, { lat: 27.450, lon: -82.410, speed: 15, t: 190 }];
+  const drive = (stopSec, lead = []) => [
+    ...lead, ...GATE_B,
+    { lat: 27.451, lon: -82.411, speed: 0, t: 220 }, { lat: 27.451, lon: -82.411, speed: 0, t: 220 + stopSec },
+    { lat: 27.453, lon: -82.413, speed: 20, t: 320 }, { lat: HOME.lat, lon: HOME.lng, speed: 0, t: 400 },
+  ];
+  // Up a private road to a gate at 27.446, a 20 s stop, and back out the way it came.
+  const TURN_BACK = [
+    { lat: 27.443, lon: -82.400, speed: 25, t: 0 }, { lat: 27.445, lon: -82.400, speed: 15, t: 30 },
+    { lat: 27.446, lon: -82.400, speed: 0, t: 60 }, { lat: 27.446, lon: -82.400, speed: 0, t: 80 },
+    { lat: 27.445, lon: -82.400, speed: 10, t: 100 },
+  ];
+  const seedHome = async (name) => {
+    const [tech] = await trx('technicians').insert({ name: 'Sample Scan Tech', role: 'technician', employment_status: 'active', auth_token_version: 1 }).returning('id');
+    const [nb] = await trx('neighborhoods').insert({
+      name, county: 'Manatee', match_key: `manatee|${name.toLowerCase()} ${randomUUID()}`, source: 'office', active: true, subdivision_names: JSON.stringify([]),
+    }).returning('id');
+    const customerId = randomUUID(); const propertyId = randomUUID();
+    await trx('customers').insert({
+      id: customerId, first_name: 'Sample', last_name: 'Owner', phone: '+12025550178',
+      email: `${customerId}@example.invalid`, address_line1: '310 Synthetic Way', city: 'Bradenton', zip: '34211',
+    });
+    await trx('customer_properties').insert({
+      id: propertyId, customer_id: customerId, label: 'Primary', occupancy_type: 'owner_occupied', is_primary: true,
+      address_line1: '310 Synthetic Way', city: 'Bradenton', zip: '34211', active: true, address_key: randomUUID(),
+      latitude: HOME.lat, longitude: HOME.lng, neighborhood_id: nb.id, neighborhood_source: 'office',
+    });
+    return { nb: nb.id, techId: tech.id, customerId, propertyId };
+  };
+  const seedTrip = async (home, hoursAgo, points) => {
+    const visitId = randomUUID(); const baseMs = Date.now() - hoursAgo * 3600000;
+    const at = (sec) => new Date(baseMs + sec * 1000).toISOString();
+    await trx('scheduled_services').insert({
+      id: visitId, customer_id: home.customerId, property_id: home.propertyId, technician_id: home.techId,
+      service_type: 'Quarterly Pest Control', scheduled_date: TODAY, window_start: '09:00:00', status: 'completed',
+      service_address_line1: '310 Synthetic Way', service_address_city: 'Bradenton', service_address_zip: '34211',
+    });
+    await trx('visit_gps_legs').insert({
+      scheduled_service_id: visitId, leg_group_key: `grp-${visitId}`, technician_id: home.techId, vehicle_imei: `I-${visitId.slice(0, 12)}`,
+      service_date: TODAY, status: 'matched', gps_arrived_at: at(400), gps_departed_at: at(1800), algorithm_version: 1,
+    });
+    await trx('bouncie_webhook_log').insert({
+      event_type: 'trip-data', vehicle_imei: `I-${visitId.slice(0, 12)}`, received_at: at(400),
+      payload: JSON.stringify({ transactionId: `trip-${visitId}`, imei: `I-${visitId.slice(0, 12)}`, data: points.map(({ t, ...p }) => ({ ...p, timestamp: at(t) })) }),
+    });
+  };
+  const scan = (nb) => mineCommunityGates(trx, { dryRun: false, lookbackDays: 30, neighborhoodId: nb });
+  const gatesOf = (nb) => trx('community_gates').where({ neighborhood_id: nb }).orderBy('lat', 'desc');
+
+  describe('with GATE_ENTRANCE_AUTO_SCAN on', () => {
+    beforeEach(() => { process.env.GATE_ENTRANCE_AUTO_SCAN = 'true'; });
+    afterEach(() => { delete process.env.GATE_ENTRANCE_AUTO_SCAN; });
+
+    test('a turn-back and then one clean entry: the entered gate goes live and the other is saved as a resident gate', async () => {
+      const home = await seedHome('Synthetic Transmitter Oaks');
+      await seedTrip(home, 3, drive(35, TURN_BACK));
+      const out = await scan(home.nb);
+      expect(out).toMatchObject({ gatesInserted: 1, gatesVerified: 1, gatesBlocked: 1 });
+      const [entered, resident] = await gatesOf(home.nb);
+      expect(entered).toMatchObject({ status: 'verified', access_kind: 'guardhouse', entry_ok: true, source: 'bouncie', verified_by: null });
+      expect(entered.verified_at).toBeTruthy();
+      expect(resident).toMatchObject({ status: 'restricted', access_kind: 'resident_only', entry_ok: false, exit_ok: false, source: 'bouncie', label: 'Resident gate' });
+      expect(Number(resident.lat)).toBeCloseTo(27.446, 3);
+      const notes = await trx('gate_observations').where({ neighborhood_id: home.nb }).orderBy('outcome').select('community_gate_id', 'outcome', 'note');
+      expect(notes).toEqual([
+        { community_gate_id: entered.id, outcome: 'crossed', note: 'Scan: live after a clean entry' },
+        { community_gate_id: resident.id, outcome: 'resident_only', note: 'Scan: the van turned back here' },
+      ]);
+      // The next night changes nothing and writes no second note.
+      expect(await scan(home.nb)).toMatchObject({ gatesInserted: 0, gatesVerified: 0, gatesBlocked: 0 });
+      expect(await trx('gate_observations').where({ neighborhood_id: home.nb })).toHaveLength(2);
+    });
+
+    test('a short stop where nothing says the neighborhood is gated stays a suggestion until a code is on file', async () => {
+      const home = await seedHome('Synthetic Open Meadows');
+      await seedTrip(home, 3, drive(12));
+      expect(await scan(home.nb)).toMatchObject({ gatesInserted: 1, gatesVerified: 0 });
+      expect((await gatesOf(home.nb))[0]).toMatchObject({ status: 'observed', access_kind: 'unknown' });
+      await trx('neighborhood_access').insert({ neighborhood_id: home.nb, access_type: 'keypad', code: '0000', source: 'office' });
+      expect(await scan(home.nb)).toMatchObject({ gatesInserted: 0, gatesVerified: 1 });
+      expect((await gatesOf(home.nb))[0].status).toBe('verified');
+    });
+
+    test('a gate a van entered once and was turned back from once waits for the office, and a blocked gate is never put live', async () => {
+      const home = await seedHome('Synthetic Two Gates');
+      await seedTrip(home, 30, drive(35));
+      // Another day: turned back at that same gate, then in through a second one north of the home.
+      await seedTrip(home, 3, [
+        { lat: 27.449, lon: -82.409, speed: 25, t: 0 }, { lat: 27.450, lon: -82.410, speed: 15, t: 30 },
+        { lat: 27.451, lon: -82.411, speed: 0, t: 60 }, { lat: 27.451, lon: -82.411, speed: 0, t: 80 },
+        { lat: 27.450, lon: -82.410, speed: 10, t: 100 },
+        { lat: 27.462, lon: -82.422, speed: 15, t: 190 },
+        { lat: 27.461, lon: -82.421, speed: 0, t: 220 }, { lat: 27.461, lon: -82.421, speed: 0, t: 255 },
+        { lat: 27.459, lon: -82.419, speed: 20, t: 320 }, { lat: HOME.lat, lon: HOME.lng, speed: 0, t: 400 },
+      ]);
+      expect(await scan(home.nb)).toMatchObject({ gatesInserted: 2, gatesVerified: 1, gatesBlocked: 0 });
+      const [north, contested] = await gatesOf(home.nb);
+      expect(north.status).toBe('verified');
+      expect(contested).toMatchObject({ status: 'observed', access_kind: 'guardhouse' });
+      // A technician's tap blocked the north gate: later scans leave it blocked.
+      await trx('community_gates').where({ id: north.id }).update({ access_kind: 'resident_only', status: 'restricted', entry_ok: false, exit_ok: false, source: 'tech', verified_at: null });
+      expect(await scan(home.nb)).toMatchObject({ gatesVerified: 0, gatesBlocked: 0 });
+      expect((await trx('community_gates').where({ id: north.id }).first('status')).status).toBe('restricted');
+    });
+  });
+
+  test('with the switch off the same trip only suggests: nothing goes live and no resident gate is saved', async () => {
+    const home = await seedHome('Synthetic Switch Off');
+    await seedTrip(home, 3, drive(35, TURN_BACK));
+    expect(await scan(home.nb)).toMatchObject({ gatesInserted: 1, gatesVerified: 0, gatesBlocked: 0 });
+    const gates = await gatesOf(home.nb);
+    expect(gates).toHaveLength(1);
+    expect(gates[0].status).toBe('observed');
+    expect(await trx('gate_observations').where({ neighborhood_id: home.nb })).toHaveLength(0);
+  });
 });
