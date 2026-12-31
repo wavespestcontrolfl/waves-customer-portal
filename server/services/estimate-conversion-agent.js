@@ -410,11 +410,12 @@ async function recentCustomerTexts(customer) {
     .where('created_at', '>=', new Date(Date.now() - HOLD_LOOKBACK_MS))
     .orderBy('created_at', 'desc').select('id', 'message_body', 'person_check');
 }
+// "Cancel Tuesday, can we do Friday instead?" moves one visit; it does not leave.
+const withoutMovedVisit = (text) => (REBOOK_RE.test(text)
+  ? String(text).replace(/\bcancel\w*(?=\s+(?:on\s+|my\s+|the\s+)?(?:visit|appointment|today|tomorrow|mon|tue|wed|thu|fri|sat|sun))/gi, '') : text);
 function needsPerson(body, recentTexts = []) {
-  // "Cancel Tuesday, can we do Friday instead?" moves one visit; it does not leave.
-  const current = REBOOK_RE.test(body) ? String(body).replace(/\bcancel\w*(?=\s+(?:on\s+|my\s+|the\s+)?(?:visit|appointment|today|tomorrow|mon|tue|wed|thu|fri|sat|sun))/gi, '') : body;
   const { reserviceOfferSuppressed } = require('./sms-shadow-drafter');
-  return [current, ...recentTexts].some((text) => matchesIssue(text, ALL_HOLD_RES) || reserviceOfferSuppressed(text));
+  return [body, ...recentTexts].map(withoutMovedVisit).some((text) => matchesIssue(text, ALL_HOLD_RES) || reserviceOfferSuppressed(text));
 }
 
 // "Thanks" needs no reply. "Yes" does when it answers something we asked.
@@ -669,7 +670,7 @@ async function heldForPerson({ customer, smsLogId, body }) {
   if (needsPerson(body, earlier) || recent.some((row) => row.person_check === 'yes')) return true;
   if (!smsLogId) return true; // nowhere to keep the verdict
   const saved = recent.find((row) => row.id === smsLogId)?.person_check;
-  if (saved) return saved !== 'no';
+  if (saved && !asking.has(smsLogId)) return saved !== 'no'; // while it is being asked, the saved word is only a placeholder
   if (!asking.has(smsLogId)) asking.set(smsLogId, askPersonCheck(smsLogId, body, earlier).finally(() => asking.delete(smsLogId)));
   return (await asking.get(smsLogId)) !== 'no';
 }

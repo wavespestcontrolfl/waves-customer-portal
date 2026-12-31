@@ -155,6 +155,24 @@ describe('texts held for a person', () => {
       expect(rows[0].person_check).toBe('no');
     });
 
+    test('a drafter that arrives while the other is asking waits for that answer', async () => {
+      let answer;
+      dispatchWithFallback.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+      const rows = smsLog([now('Hello?')]);
+      const first = admit('Hello?');
+      while (!answer) await new Promise((resolve) => { setImmediate(resolve); });
+      expect(rows[0].person_check).toBe('unknown');
+      const second = mode('Hello?');
+      await new Promise((resolve) => { setImmediate(resolve); });
+      answer({ ok: true, json: { needs_person: false } });
+      expect(await Promise.all([first, second])).toEqual([true, 'suggest']);
+    });
+
+    test('moving a visit does not hold the texts after it', async () => {
+      smsLog([now('How about 9?'), text('I need to cancel Tuesday, can we do Friday instead?', 10)]);
+      expect(await mode('How about 9?')).toBe('suggest');
+    });
+
     test('a timeout in one drafter is not overruled by a later clear answer in the other', async () => {
       const rows = smsLog([now('Hello?')]);
       dispatchWithFallback.mockRejectedValueOnce(new Error('timeout'));
@@ -209,6 +227,12 @@ describe('the model check for a person', () => {
     dispatchWithFallback.mockResolvedValue(response);
     expect(await personCheck('Hello?', ['He never got out of the truck'])).toBe(answer);
     expect(dispatchWithFallback.mock.calls.at(-1)[1].text).toContain('He never got out of the truck');
+  });
+
+  test('gate codes and card numbers never leave, from the new text or an earlier one', async () => {
+    dispatchWithFallback.mockResolvedValue({ ok: true, json: { needs_person: false } });
+    await personCheck('The gate code is 4821', ['My card is 4242 4242 4242 4242']);
+    expect(dispatchWithFallback.mock.calls.at(-1)[1].text).not.toMatch(/4821|4242/);
   });
 
   test('a thrown error holds it', async () => {

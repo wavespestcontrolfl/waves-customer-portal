@@ -41,10 +41,13 @@ const SCHEMA = {
 /** 'yes', 'no' or 'unknown'. @param {string[]} earlier the customer's other recent texts, newest first */
 async function personCheck(body, earlier = []) {
   try {
+    // Gate codes, card numbers and the like stay here. Before the cut, so half a number is never missed.
+    const { redactAccessCodes } = require('./context-aggregator');
+    const clean = (text, max) => redactAccessCodes(String(text || '')).slice(0, max);
     const response = await require('./llm/call').dispatchWithFallback(TEXT_POLICIES.reviewPraiseClassifier, {
       laneId: 'sms_person_check',
       system: SYSTEM,
-      text: JSON.stringify({ new_text: String(body || '').slice(0, 1600), earlier_texts: earlier.slice(0, 5).map((t) => String(t || '').slice(0, 600)) }),
+      text: JSON.stringify({ new_text: clean(body, 1600), earlier_texts: earlier.slice(0, 5).map((t) => clean(t, 600)) }),
       jsonMode: true,
       jsonSchema: SCHEMA,
       maxTokens: 120,
