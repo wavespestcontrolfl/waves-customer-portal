@@ -285,6 +285,7 @@ const WORDS = {
         // What the send also does: closes a visit, asks for a review, uses credit.
         ...(preview.effects || []).filter((e) => !COVERED.send_invoice.test(e.text)).map((e) => sentence(e.text))],
       button: 'Send bill', done: 'The bill is sent.', not_done: 'Not sent.', says: ['contact', 'undo'],
+      more: contract.effects.some((e) => /^(Line \d|All \d+ invoice lines)/.test(e.label)),
     };
   },
 };
@@ -445,6 +446,7 @@ function label(key) {
 const isSentence = (text) => /^[A-Z\d$“"]/.test(text);
 const PLUMBING = /\b(hash|version|ids?|fingerprint)$|^(would (create|update|merge)|sends to customer|notif(y|ies) customers?|will text customers|status|lines|eligible)$/i;
 const WRITTEN = /\b(body|message|subject|text|reply)$|^notes?$/i; // words someone will read: shown exactly as they are
+const SENT = /\b(body|message|subject|reply)$/i; // these go to someone: "No" is then a message, not a missing value
 const EMPTY = /^(none|no|nothing|false|unset|—|)( (→|->) (none|unset|—))?$/i;
 const MANY = 12;
 
@@ -461,9 +463,9 @@ function factsOf(contract, alreadySaid, off = new Map()) {
     .map((e) => ({ kind: e.kind, key: e.label.slice(0, e.label.indexOf(': ')), value: e.label.slice(e.label.indexOf(': ') + 2).trim() }))
     .map((fact) => (WRITTEN.test(fact.key) ? fact : { ...fact, value: noIds(fact.value).trim() }))
     .map((fact) => (off.has(label(fact.key)) ? { ...fact, value: off.get(label(fact.key)), off: true } : fact))
-    .filter(({ key, value, off: changed }) => !PLUMBING.test(key) && (changed || (!EMPTY.test(value) && !/[{}]/.test(value) && !(value.length > 3 && (spoken.includes(value) || spoken.includes(sentence(value)))))))
-    // The same words twice (a cut copy ends in an ellipsis) are said once.
-    .filter((fact, n, all) => fact.value.length < 8 || !all.some((other, m) => m !== n && other.value.includes(fact.value.replace(/…$/, '')) && (other.value.length > fact.value.length || m < n)));
+    .filter(({ key, value, off: changed }) => !PLUMBING.test(key) && (changed || ((!EMPTY.test(value) || (SENT.test(key) && value)) && !/[{}]/.test(value) && !(value.length > 3 && !SENT.test(key) && (spoken.includes(value) || spoken.includes(sentence(value)))))))
+    // The same words twice (a cut copy ends in an ellipsis) are said once. A message whose words its subject has too is not that.
+    .filter((fact, n, all) => fact.value.length < 8 || !all.some((other, m) => m !== n && (!SENT.test(fact.key) || other.key === fact.key || fact.value.endsWith('…')) && other.value.includes(fact.value.replace(/…$/, '')) && (other.value.length > fact.value.length || m < n)));
 }
 /** Which visits the card changes: a list, or a list for each technician. Never cut, so two approvals never read the same. */
 function stopRows(preview) {
@@ -503,10 +505,46 @@ function commonWords({ params, preview, contract }) {
   return {
     title: `${title}?`, place,
     rows: [...always.map(asRow), ...stops, ...others.map(asRow)],
-    lines: [...kept, more && 'There is more under Show details.'],
+    lines: [...kept, more && MORE],
     button: title.length <= 28 ? title : 'Confirm', done: 'The change went through.', not_done: 'That did not go through.', says: [],
   };
 }
+
+// Cards whose common words left out who or what: those words with a real question, its button and what to say after.
+const named = (words) => (about) => {
+  const own = words(about);
+  return own && { ...commonWords(about), ...own };
+};
+const reminderWords = (question, over) => named(({ preview }) => preview.preview === true && {
+  title: `${question(preview.customer_name || 'this bill')}?`, place: preview.invoice_number ? `Bill ${preview.invoice_number}` : null, ...over,
+});
+WORDS.pause_invoice_reminders = reminderWords((who) => `Pause reminders for ${who}`, { button: 'Pause', done: 'The reminders are paused.', not_done: 'The reminders are still on.' });
+// A resume can also land on an Auto Pay hold or at the end of the reminders: the common words say what happens then.
+const turnOn = reminderWords((who) => `Turn reminders back on for ${who}`, { button: 'Turn on', done: 'The reminders are on.', not_done: 'The reminders are still off.' });
+WORDS.resume_invoice_reminders = (about) => about.preview.resumes_to === 'active' && turnOn(about);
+WORDS.stop_invoice_reminders = reminderWords((who) => `Stop reminders for ${who} for good`, { button: 'Stop', done: 'The reminders are stopped.', not_done: 'The reminders were not stopped.' });
+WORDS.unschedule_social_post = named(({ preview }) => preview.preview === true && {
+  title: `Stop the post “${preview.post}”?`, due: preview._version?.at || null, post_id: preview._version?.post || null, lines: (preview.lines || []).filter((line) => !line.startsWith('The post: ')),
+  button: 'Stop post', done: 'The post does not go out.', not_done: 'The post was not stopped.',
+});
+WORDS.create_customer = named(({ preview: { would_create: person } }) => person && {
+  title: `Add ${[person.first_name, person.last_name].filter(Boolean).join(' ')} as a customer?`, place: [person.address_line1, person.city].filter(Boolean).join(', ') || null,
+  button: 'Add customer', done: 'The customer is added.', not_done: 'Nobody was added.',
+});
+const STOCK = {
+  correction: { ask: (amount, product) => `Set ${product} to ${amount}`, button: 'Save count' },
+  restock: { ask: (amount, product) => `Add ${amount} of ${product}`, button: 'Add stock' },
+  damaged_lost: { ask: (amount, product) => `Take ${amount} of ${product} off the count`, button: 'Take off' },
+};
+WORDS.adjust_stock = named(({ params, preview }) => {
+  // A signed correction changes the count by an amount: only a count sets it.
+  if (!preview.product?.name || !STOCK[preview.movement_type] || (preview.movement_type === 'correction' && params.set_total == null)) return null;
+  const { ask, button } = STOCK[preview.movement_type];
+  return { title: `${ask(`${preview.entered_quantity} ${preview.entered_unit}`, preview.product.name)}?`, button, done: 'The count is saved.', not_done: 'The count did not change.' };
+});
+WORDS.compose_email = named(({ preview }) => preview.preview === true && {
+  title: `Email ${preview.pinned_recipient?.name || preview.pinned_recipient?.email}?`, button: 'Send email', done: 'The email is sent.', not_done: 'Not sent.',
+});
 
 /** A message line with its record numbers cut, but never inside the quoted message itself. */
 const messageLine = (text) => text.replace(/^[^"“]*/, noIds);
@@ -537,6 +575,18 @@ function unsaid(contract, says, toolName) {
 const tidy = (list) => [...new Set((list || []).filter(Boolean).map(String))];
 
 /** The plain words for one proposal: always an object, because a card with no words of its own gets the common layout. */
+const MORE = 'There is more under Show details.';
+/** Does the contract say something these words do not: text kept in full, such as a whole email, or a message its words
+ * leave out or do not show letter for letter? A card with no fold then shows the contract as well. */
+function saysMore(contract, card, toolName) {
+  if (contract.more_effects?.length || card.lines.includes(MORE)) return true;
+  const shown = JSON.stringify(card);
+  // Words that go to someone are on the card letter for letter, or the contract shows them.
+  const cut = ({ label: line }) => SENT.test(line.split(': ')[0]) && !shown.includes(JSON.stringify(line.slice(line.indexOf(': ') + 2).trim()).slice(1, -1));
+  return contract.effects.some(cut) || contract.effects.some((e) => e.kind === 'comms' && isSentence(e.label) && !CONTACTED.test(e.label) && !NO_ONE.test(e.label)
+    && !COVERED[toolName]?.test(e.label) && !shown.includes(JSON.stringify(e.label).slice(1, -1)));
+}
+
 function plainCard({ toolName, params, preview, contract, place = null }) {
   const about = { params: params || {}, preview: preview || {}, contract, place };
   let words = null;
@@ -551,7 +601,8 @@ function plainCard({ toolName, params, preview, contract, place = null }) {
     lines: tidy([...(said.lines || []), ...rest.lines, ...(words ? uncovered(contract, toolName) : [])]),
     warnings: tidy([...(said.warnings || []), ...rest.warnings]),
   };
+  if (!said.who && saysMore(contract, card, toolName)) card.more = true;
   return Object.fromEntries(Object.entries(card).filter(([, value]) => value != null && value !== false && !(Array.isArray(value) && !value.length)));
 }
 
-module.exports = { plainCard };
+module.exports = { plainCard, LEAD_STAGE };

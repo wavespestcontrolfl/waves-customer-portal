@@ -1,0 +1,11 @@
+# December 30, 2026 — Waiting shows only what needs him
+
+**Decision:** Agents, Waiting opens with "N need you" and Start. Each card asks one question, says why it was asked, and its second button says what stays ("Keep reminders"), never "Drop". A deadline is red and first. Under it: To read, Claude is working on, Finished. A request leaves the list by itself when the records already show it as done, with what proved it, and Reopen puts it back.
+
+**Context:** On December 30, 27 rows had a button and 8 needed him. Five read the same, and some were already done. His words: "They need to be clear, concise. I need to do everything from this screen." Then, to the page that showed this: "Okay, go."
+
+**Reasoning:** Only a request that sets a value can prove itself: reminders paused, a lead's status, a document's words, a post taken off, a stock count. Every field it asks for must match, and one the check does not know keeps it waiting. Two texts, two charges or two restocks look the same as one, so those never clear. The words that say why (a reason, a note on a count) are not a value, so they need not match. A pause the portal made by itself, or one with an end, is not the owner's pause. A request put back is never cleared again.
+
+These cards have no "Show details". When the short words leave something out, the card shows all of it, so a message, a cost or something that cannot be undone is never behind a tap.
+
+**Revisit if:** a request clears that he still wanted, or he reopens more than one in ten.

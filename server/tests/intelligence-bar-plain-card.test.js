@@ -212,3 +212,61 @@ test('only a text drops the details fold, and its words still name the person, t
   expect(card).toMatchObject({ who: 'Sam Rivera, number ending 0100', title: 'Text Sam Rivera?', quote: 'Running late.', lines: ['Goes to the number ending 0100.'] });
   Object.keys(PREVIEWS).forEach((toolName) => expect(plainCard({ toolName, ...PREVIEWS[toolName], contract: contractOf() }).who).toBeUndefined());
 });
+
+test('cards that had only a general name now name who or what, and a change by an amount is never called a count', () => {
+  const ask = (toolName, params, preview) => plainCard({ toolName, params, preview: { preview: true, ...preview }, contract: contractOf({}) });
+  expect(ask('pause_invoice_reminders', {}, { customer_name: 'Sam Rivera', invoice_number: 'T-1' })).toMatchObject({ title: 'Pause reminders for Sam Rivera?', place: 'Bill T-1', button: 'Pause' });
+  expect(ask('unschedule_social_post', {}, { post: 'Bats', lines: ['The post: Bats', 'Planned for Facebook'], _version: { at: '2026-12-31T17:05:00Z' } })).toMatchObject({ title: 'Stop the post “Bats”?', due: '2026-12-31T17:05:00Z', lines: ['Planned for Facebook'] });
+  expect(ask('create_customer', {}, { would_create: { first_name: 'Sam', last_name: 'Rivera', city: 'Bradenton' } })).toMatchObject({ title: 'Add Sam Rivera as a customer?', place: 'Bradenton' });
+  const stock = (params) => ask('adjust_stock', params, { product: { name: 'Talak' }, movement_type: 'correction', entered_quantity: 2, entered_unit: 'gal' }).title;
+  expect(stock({ set_total: 2 })).toBe('Set Talak to 2 gal?');
+  expect(stock({ delta: 2 })).toBe('Fix a thing?');
+});
+
+test('a card says when its contract holds more than its words: text kept in full, or a message the words do not name', () => {
+  const more = (toolName, over) => plainCard({ toolName, ...PREVIEWS[toolName], contract: contractOf(over) }).more;
+  expect(more('a_tool_with_no_words', { more_effects: [{ kind: 'comms', label: 'the whole email' }] })).toBe(true);
+  // With a text to the customer the notice is one of its lines. With none, its words answer for the contact and leave it out.
+  const notice = { effects: [{ kind: 'comms', label: 'The assigned technician MAY get a cancelled-visit notice' }] };
+  expect(more('cancel_appointment', notice)).toBeUndefined();
+  const quiet = (over) => plainCard({ toolName: 'cancel_appointment', preview: { cancellation: { customer_notice: 'none', appointment: visit } }, contract: contractOf(over) });
+  expect(said(quiet(notice))).not.toMatch(/technician/);
+  expect(quiet(notice).more).toBe(true);
+  expect(quiet({}).more).toBeUndefined();
+  expect(more('a_tool_with_no_words', { effects: [{ kind: 'comms', label: 'The assigned technician gets a notice' }] })).toBeUndefined();
+});
+
+test('turning reminders on promises they are on only when they will be', () => {
+  const card = (to) => plainCard({ toolName: 'resume_invoice_reminders', preview: { preview: true, customer_name: 'Sam Rivera', resumes_to: to }, contract: contractOf({}) });
+  expect(card('active').done).toBe('The reminders are on.');
+  expect(card('autopay_hold').done).toBe('The change went through.');
+  expect(card('completed').done).toBe('The change went through.');
+});
+
+test('a message whose words lose anything on the card shows the contract too', () => {
+  const more = (label) => plainCard({ toolName: 'compose_email', preview: { preview: true, pinned_recipient: { name: 'Sam Rivera' } }, contract: contractOf({ effects: [{ kind: 'comms', label }] }) }).more;
+  expect(more('Body: See https://example.invalid/q/0123456789abcdef0123456789abcdef')).toBe(true);
+  expect(more('Body: See you Tuesday')).toBeUndefined();
+});
+
+test('sending a bill says there is more when the bill has lines the card does not show', () => {
+  const more = (effects) => plainCard({ toolName: 'send_invoice', preview: { preview: true, customer_name: 'Sam Rivera', amount_due: '$42.00', effects: [] }, contract: contractOf({ effects }) }).more;
+  expect(more([{ kind: 'billing', label: 'Line 1: Pest control, $42.00' }])).toBe(true);
+  expect(more([])).toBeUndefined();
+});
+
+test('a message that is only "No" is still shown before it goes out', () => {
+  const contract = contractOf({ effects: [{ kind: 'operational', label: 'body: No' }, { kind: 'operational', label: 'reason: none' }] });
+  expect(plainCard({ toolName: 'send_email_reply', preview: {}, contract }).rows).toEqual([{ label: 'Body', value: 'No' }]);
+});
+
+test('a reply is shown also when its subject has the same words', () => {
+  const contract = contractOf({ effects: [{ kind: 'comms', label: 'Subject line: Tuesday morning or Wednesday?' }, { kind: 'comms', label: 'subject: Tuesday morning or Wednesday?' }, { kind: 'operational', label: 'body: Tuesday morning' }] });
+  expect(plainCard({ toolName: 'send_email_reply', preview: {}, contract }).rows).toContainEqual({ label: 'Body', value: 'Tuesday morning' });
+});
+
+test.each(['Hello\nDear {name}, see you Tuesday', 'See you Tuesday', 'No', '{name}'])('the exact words of a reply are on the card, or the contract shows: %j', (body) => {
+  const contract = contractOf({ effects: [{ kind: 'comms', label: 'email id: x' }, { kind: 'operational', label: `body: ${body}` }] });
+  const card = plainCard({ toolName: 'send_email_reply', preview: {}, contract });
+  expect(card.more === true || (card.rows || []).some(({ value }) => value === body)).toBe(true);
+});
