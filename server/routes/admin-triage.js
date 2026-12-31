@@ -32,7 +32,7 @@ const OWED_CUSTOMER_LIST_REASONS = ['missing_first_name', 'family_account_candid
 // phone-yes sweep rewrites its card's yes).
 const VERSION_BOUND_REASONS = [
   'property_role_confirm', 'reschedule_link_promise', 'on_file_house_number_conflict', 'attached_booking_followup_unbooked',
-  'auto_booking_skipped_after_approval', 'missing_first_name', 'text_number_differs', 'family_account_candidates', 'name_spelling_differs',
+  'auto_booking_skipped_after_approval', 'missing_first_name', 'text_number_differs', 'last_name_heard_differently', 'family_account_candidates', 'name_spelling_differs',
   'call_prepay_choice', 'call_phone_yes', 'new_number_booking',
 ];
 // call_prepay_choice (GATE_CALL_PREPAY_CHOICE): the card carries the customer's estimate amount, and its one tap leads to an invoice: admin only.
@@ -50,6 +50,7 @@ const NOT_A_VERDICT_MESSAGES = {
   family_account_candidates: 'This card suggests accounts for a family caller, not a call verdict — confirm the account, link the call, then use Resolve or Dismiss.',
   text_number_differs: 'This card is a no-text line to fix on the customer, not a call verdict — update the phones, then use Resolve (or Line can get texts).',
   name_spelling_differs: 'This card is a name-spelling check, not a call verdict — fix the name on the record if the spelling is theirs, then use Resolve or Dismiss.',
+  last_name_heard_differently: 'This card asks which last name is right, not a call verdict — fix the name on the lead or customer if needed, then use Resolve or Dismiss.',
   call_prepay_choice: 'This card offers to accept the customer\u2019s estimate as annual prepay, not a call verdict — use Accept as annual prepay, or Resolve or Dismiss.',
   call_phone_yes: 'This card asks the office to accept the customer\u2019s estimate, not a call verdict — use Accept as pay per application, or accept it from the estimate, then use Resolve or Dismiss.',
   new_number_booking: 'This card asks whether a new number belongs to this customer, not a call verdict — use Confirm number or Remove number.',
@@ -2821,7 +2822,7 @@ router.post('/:id/verdict', async (req, res) => {
         // it in would resolve (and release the hold of) evidence the
         // operator never saw. It survives for its own click instead.
         .whereNotIn('reason_code', [
-          'email_bounce_reverify', 'property_role_confirm', 'reschedule_link_promise', 'attached_booking_followup_unbooked', 'missing_first_name', 'unresolved_billing_party', 'new_number_booking',
+          'email_bounce_reverify', 'property_role_confirm', 'reschedule_link_promise', 'attached_booking_followup_unbooked', 'missing_first_name', 'unresolved_billing_party', 'new_number_booking', 'last_name_heard_differently',
           // …and the phone-yes card, settled by the office's accept on the estimate (or Resolve / Dismiss).
           'call_phone_yes',
           // …and a family-account suggestion, which only a link (or its own Resolve / Dismiss) settles.
