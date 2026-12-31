@@ -340,6 +340,29 @@ postgres('moving linked jobs together', () => {
     expect((await moveBoth()).body.warnings).toEqual([]);
   });
 
+  test('a job someone is completing right now keeps both where they are', async () => {
+    const stamp = (await offer()).stamp;
+    await trx('service_completion_attempts').insert({ service_id: pest.id, idempotency_key: randomUUID(), status: 'pending' });
+    expect(await moveBoth({ stamp })).toMatchObject({ status: 409, body: { code: 'completing', error: 'One of these jobs is being completed. Nothing moved.' } });
+    expect([await slot(lawn), await slot(pest)]).toEqual([`${day} 08:00-09:00`, `${day} 09:00-10:00`]);
+    expect(mockTexts).toHaveLength(0);
+  });
+
+  test('the same request again after one was cancelled is refused, not reported as done', async () => {
+    const { stamp } = await offer();
+    await moveBoth({ stamp });
+    await trx('scheduled_services').where({ id: pest.id }).update({ status: 'cancelled' });
+    expect((await call(`${lawn.id}/move-together`, { stamp, newDate: next, newWindow: { start: '13:00' } })).status).toBe(409);
+  });
+
+  test('the text closes the reminder of every job inside the window it told', async () => {
+    const real = require('../routes/admin-dispatch').syncRescheduleReminder;
+    const sync = jest.spyOn(require('../routes/admin-dispatch'), 'syncRescheduleReminder').mockImplementation(async (id, ...rest) => { const done = await real(id, ...rest); await trx('appointment_reminders').where({ scheduled_service_id: id }).update({ reminder_24h_sent: false }); return done; });
+    await moveBoth({ newDate: day });
+    sync.mockRestore();
+    expect([(await reminder(lawn)).reminder_24h_sent, (await reminder(pest)).reminder_24h_sent]).toEqual([true, true]);
+  });
+
   test('a reminder that already names both jobs does not name one twice', async () => {
     await trx('appointment_reminders').where({ scheduled_service_id: lawn.id }).update({ service_type: 'Lawn Care & Pest Control' });
     await moveBoth({ newDate: day });

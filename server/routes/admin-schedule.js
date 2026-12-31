@@ -1974,17 +1974,17 @@ async function linkedNotice(together, dateStr, leadStart, leadId) {
     },
     stillThere: async () => {
       if (!jobs.length) return true;
-      const rows = await db('scheduled_services').whereIn('id', jobs.map((job) => job.id)).whereIn('status', ['pending', 'confirmed', 'rescheduled']).select('id', 'scheduled_date', 'window_start');
+      const rows = await db('scheduled_services').whereIn('id', jobs.map((job) => job.id)).whereIn('status', ['pending', 'confirmed']).select('id', 'scheduled_date', 'window_start');
       return jobs.every((job) => rows.some((row) => row.id === job.id && normalizeDateOnly(row.scheduled_date) === dateStr && normalizeHHMM(row.window_start) === job.start))
         && together.sameRecipients(); // contacts can change while the text is on its way
     },
     // One that starts after the lead's two-hour window still gets its day-before reminder: this text did not give its hour.
     close: async () => {
-      const { markRescheduleNoticeSent, reminderFlagsCoveredByNotice } = require('../services/appointment-reminders');
-      const later = jobs.filter((job) => landsAt(job) - landsAt({ start: leadStart }) >= 2 * 60 * 60 * 1000 && reminderFlagsCoveredByNotice(landsAt(job)).alreadyInside24hWindow);
+      const reminders = require('../services/appointment-reminders');
+      const later = jobs.filter((job) => landsAt(job) - landsAt({ start: leadStart }) >= 2 * 60 * 60 * 1000 && reminders.reminderFlagsCoveredByNotice(landsAt(job)).alreadyInside24hWindow);
       const own = (guard) => later.some((job) => job.id === guard.scheduledServiceId);
       const read = Array.isArray(guards);
-      for (const guard of read ? guards.filter((one) => !own(one)) : []) await markRescheduleNoticeSent(guard.scheduledServiceId, { guardsByServiceId: { [guard.scheduledServiceId]: guard } });
+      for (const guard of read ? guards.filter((one) => !own(one)) : []) await reminders.markRescheduleNoticeSent(guard.scheduledServiceId, { guardsByServiceId: { [guard.scheduledServiceId]: guard } });
       if (later.length) await rearmRescheduleReminderWindows(read ? guards.filter(own) : guards, fallback(later));
     },
     rearm: async () => {

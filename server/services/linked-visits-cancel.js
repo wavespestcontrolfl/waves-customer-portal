@@ -309,4 +309,4 @@ async function linkedServices(ids, namesOf) {
   return rows.length ? servicesOf(rows, namesOf) : null;
 }
 
-module.exports = { cancelOffer, cancelTogether, noFeeOn, cancelledWith, linkedServices, openLinkedJobs, ownsAll, textGroups, servicesOf };
+module.exports = { OPEN, cancelOffer, cancelTogether, noFeeOn, cancelledWith, linkedServices, openLinkedJobs, ownsAll, textGroups, servicesOf };

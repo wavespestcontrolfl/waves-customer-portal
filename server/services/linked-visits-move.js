@@ -13,7 +13,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { linkedVisitsTogetherLive } = require('../config/feature-gates');
 const { dateOnlyString } = require('../utils/date-only');
-const { openLinkedJobs, ownsAll, servicesOf, textGroups } = require('./linked-visits-cancel');
+const { OPEN, openLinkedJobs, ownsAll, servicesOf, textGroups } = require('./linked-visits-cancel');
 const { formatETDate, parseETDateTime, sameDayWindowElapsed } = require('../utils/datetime-et');
 
 const MOVED_TEXT = ['appointment_rescheduled', 'appointment_confirmation'];
@@ -61,12 +61,14 @@ function endOf(job, start) {
   return `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
 }
 
-// The same request again after its answer was lost: every job already sits where it asked.
+// The same request again after its answer was lost: every job already sits where it asked, not cancelled since.
 async function doneBefore(req, id, stamp, date, newWindow) {
-  const jobs = stamp.split(';').map((part) => part.split('|')).map(([job, day, start, end]) => ({ id: job, scheduled_date: day, window_start: start, window_end: end }));
+  const jobs = stamp.split(';').map((part) => part.split('|')).map((part) => ({ id: part[0], scheduled_date: part[1], window_start: part[2], window_end: part[3], restorations: part.pop() }));
   if (!jobs.some((job) => same(job.id, id)) || jobs.some((job) => !/^[0-9a-f-]{36}$/i.test(job.id))) return false;
-  const rows = await db('scheduled_services').whereIn('id', jobs.map((job) => job.id)).select('id', 'scheduled_date', 'window_start', 'technician_id');
+  const rows = await db('scheduled_services').whereIn('id', jobs.map((job) => job.id)).whereIn('status', OPEN).select('id', 'scheduled_date', 'window_start', 'technician_id');
   if (rows.length !== jobs.length || !ownsAll(req, rows)) return false;
+  const { countRestorations } = require('./cancel-generation-fence');
+  for (const job of jobs) if (String(await countRestorations(db, job.id)) !== job.restorations) return false;
   return landingsFor(jobs, id, date, newWindow).every(({ job, window }) => rows.some((row) => same(row.id, job.id)
     && dateOnlyString(row.scheduled_date) === date && clock(row.window_start) === window.start));
 }
@@ -97,7 +99,13 @@ async function moveInOneTransaction({ req, id, stamp, date, plans, reason }) {
     await require('./scheduling/occupancy').acquireOccupancyLocks(trx, days);
     for (const day of days) await require('./linked-day-jobs').lockDay(trx, first.customer_id, day);
     await require('./scheduling/tech-day-lock').lockTechDays(trx, days.flatMap((day) => [null, ...plans.map(({ job }) => job.technician_id)].map((techId) => ({ techId, date: day }))));
+    const { LIVE_COMPLETION_CLAIM_STATUSES, lockStopForRow } = require('./visit-groups');
+    for (const one of [...ids].sort()) await lockStopForRow(trx, one).catch((err) => { throw err.code === 'VISIT_STOP_MOVED' ? changed() : err; });
     await trx('scheduled_services').whereIn('id', ids).orderBy('id').forUpdate().select('id');
+    // Someone is finishing one of them right now: it would be completed and billed on the new day.
+    if (await trx('service_completion_attempts').whereIn('service_id', ids).whereIn('status', LIVE_COMPLETION_CLAIM_STATUSES).first('id')) {
+      throw refuse('completing', 'One of these jobs is being completed. Nothing moved.');
+    }
     const now = await movableJobs(trx, req, id);
     if (stampOf(now) !== stamp) throw changed();
     const results = [];
