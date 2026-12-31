@@ -25,6 +25,9 @@ const jwt = require('jsonwebtoken');
 const { isFullAccessEmail } = require('./intelligence-bar/ib-access');
 
 const MCP_KEY_TYPE = 'mcp_read';
+// The owner's cards-only key (claude-access.js). Its own type, so a server put back to a version that cannot hold it to
+// asking refuses it.
+const MCP_CARDS_KEY_TYPE = 'mcp_cards';
 const MCP_KEY_TTL = '30d';
 
 function signMcpAdminKey({ technicianId, tokenVersion, jti }, secret) {
@@ -35,7 +38,7 @@ function signMcpAdminKey({ technicianId, tokenVersion, jti }, secret) {
 // token that is not an MCP admin key (a staff access token included).
 function verifyMcpAdminKey(token, secret) {
   const decoded = jwt.verify(token, secret, { algorithms: ['HS256'] });
-  if (decoded?.type !== MCP_KEY_TYPE
+  if (![MCP_KEY_TYPE, MCP_CARDS_KEY_TYPE].includes(decoded?.type)
     || typeof decoded.technicianId !== 'string' || !decoded.technicianId
     || !Number.isInteger(decoded.tokenVersion) || decoded.tokenVersion < 1) {
     const err = new Error('not an MCP admin key');
@@ -60,4 +63,4 @@ function mcpKeyEligible(tech, tokenVersion) {
   return accountStands(tech, tokenVersion) && tech.role === 'admin' && isFullAccessEmail(tech.email);
 }
 
-module.exports = { MCP_KEY_TYPE, MCP_KEY_TTL, signMcpAdminKey, verifyMcpAdminKey, mcpKeyEligible, accountStands };
+module.exports = { MCP_KEY_TYPE, MCP_CARDS_KEY_TYPE, MCP_KEY_TTL, signMcpAdminKey, verifyMcpAdminKey, mcpKeyEligible, accountStands };

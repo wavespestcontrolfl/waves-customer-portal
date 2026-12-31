@@ -99,6 +99,7 @@ function ClaudeKey({ keyInfo, busy, onRenew, onDelete }) {
   return (
     <div role="group" aria-label={keyInfo.name} className="border-t border-hairline border-zinc-200 py-2">
       <Line label={<span className="break-words font-medium">{keyInfo.name}</span>}><span className="shrink-0 text-ink-primary">Ends {formatETDate(keyInfo.endsAt, DAY)}</span></Line>
+      {keyInfo.cardsOnly && <Line label="Can only ask" />}
       {keyInfo.lastUsedAt && <Line label="Last used"><span className="text-ink-primary">{formatETDateTime(keyInfo.lastUsedAt, MOMENT)}</span></Line>}
       <div className="flex gap-2 py-2">
         <Button variant="primary" disabled={busy} onClick={() => onRenew(keyInfo)}>Renew</Button>
@@ -110,19 +111,29 @@ function ClaudeKey({ keyInfo, busy, onRenew, onDelete }) {
 
 function AddKey({ busy, onAdd }) {
   const [name, setName] = useState("");
+  const [cardsOnly, setCardsOnly] = useState(false);
   const add = (event) => {
     event.preventDefault();
-    if (name.trim()) void onAdd(name.trim());
+    if (name.trim()) void onAdd(name.trim(), cardsOnly);
   };
   return (
-    <form className="flex items-end gap-2 border-t border-hairline border-zinc-200 py-3" onSubmit={add}>
-      <label className="min-w-0 flex-1 text-ink-primary">
+    <form className="border-t border-hairline border-zinc-200 py-3" onSubmit={add}>
+      <label className="block text-ink-primary">
         Key name
         <Input value={name} maxLength={40} autoComplete="off" autoCapitalize="none" onChange={(event) => setName(event.target.value)} />
       </label>
+      <Line label="Can only ask">
+        <Switch aria-label="Can only ask" checked={cardsOnly} disabled={busy} onChange={setCardsOnly} />
+      </Line>
       <Button type="submit" variant="primary" disabled={busy || !name.trim()}>Create</Button>
     </form>
   );
+}
+
+// Its own address: a server from before "Can only ask" knows none, so it cannot answer with a full key.
+function keysAt(cardsOnly) {
+  if (typeof cardsOnly !== "boolean") throw new Error("an older server: what this key may do is not known");
+  return cardsOnly ? "asking-keys" : "keys";
 }
 
 function ClaudeAccess({ access, setAccess, ask }) {
@@ -149,10 +160,10 @@ function ClaudeAccess({ access, setAccess, ask }) {
     setAccess(made.access);
     setNewKey(made.key);
   };
-  const addKey = (name) => run(() => showKey("/admin/claude-access/keys", { method: "POST", body: { name } }));
-  const renewKey = async ({ id, name }) => {
+  const addKey = (name, cardsOnly) => run(() => showKey(`/admin/claude-access/${keysAt(cardsOnly)}`, { method: "POST", body: { name } }));
+  const renewKey = async ({ id, name, cardsOnly }) => {
     if (!(await ask(`Make a new key for ${name}? The one it uses now stops working. Your other keys keep working.`, { confirmLabel: "Renew" }))) return;
-    await run(() => showKey(`/admin/claude-access/keys/${id}/renew`, { method: "POST" }));
+    await run(() => showKey(`/admin/claude-access/${keysAt(cardsOnly)}/${id}/renew`, { method: "POST" }));
   };
   const deleteKey = async ({ id, name }) => {
     if (!(await ask(`Delete the key for ${name}? It stops working right away.`, { confirmLabel: "Delete" }))) return;
