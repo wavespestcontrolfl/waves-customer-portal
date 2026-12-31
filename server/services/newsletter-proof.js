@@ -70,7 +70,6 @@ async function buildProofDiagnosticsHtml(send, lineupEvents, scheduledFor) {
     // The REAL eligible pool — same pipeline the autopilot plans from
     // (routine/repeated/featured-history/eligibility filters applied), so
     // the approver never sees an inflated count of usable alternatives.
-    // Lazy require: autopilot requires this module lazily, so no cycle.
     const { buildDigestPlan } = require('./newsletter-autopilot');
     const plan = await buildDigestPlan({ reference: scheduledFor || new Date() });
     const pool = plan.scored || [];
@@ -869,7 +868,7 @@ async function queueAutoSendIssue(send, token, claimedAt, calendarContext, issue
  * Thursday catch-up jobs can call this safely every tick.
  *
  * @returns {{ sent?: boolean, skipped?: boolean, reason?: string, notified?: boolean }} — `notified`
- *   says whether the owner's blocked notice was actually delivered.
+ *   says whether the owner's blocked notice was actually delivered (only the removed Pest Insider planner read it).
  */
 async function sendNewsletterProof(sendId) {
   if (!isProofApprovalEnabled()) return { skipped: true, reason: 'gate_off' };
@@ -1127,7 +1126,7 @@ async function holdAutoQueuedIssue(send, token, from) {
       .update({ status: 'draft', scheduled_for: null, proof_token: null, proof_approved_at: null, updated_at: new Date() });
     if (!reverted) return false;
     await trx('newsletter_calendar').where({ send_id: send.id }).update({ status: 'skipped', updated_at: new Date() });
-    // A held Waves Pest Insider issue stays held: the planner never proofs or queues it again.
+    // A held Waves Pest Insider issue stays held: nothing proofs or queues it again.
     if (send.newsletter_type === PEST_INSIDER_TYPE) {
       await moveIssueForSend(send.id, ['drafted', 'scheduled'], 'held', { reason: 'HOLD reply from the owner', database: trx });
     }

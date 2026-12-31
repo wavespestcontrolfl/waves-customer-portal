@@ -46,4 +46,16 @@ describeDb('the Calls search', () => {
     ['941-555-0100', Object.keys(calls)],
     ['missed termite', []],
   ])('%s', async (search, names) => { expect(await found(search)).toEqual(names); });
+
+  test('a call shown under a referral partner is found by the partner or the business', async () => {
+    const [partner] = await trx('referral_partners').insert({ business_name: 'Example Plumbing', contact_name: 'Jordan', trade: 'plumbing', phone: '+12395550141', phone_e164: '+12395550141', active: true }).returning('id');
+    await trx('call_log').insert([
+      { twilio_call_sid: `${tag}-his`, direction: 'inbound', from_phone: '+12395550141', to_phone: '+19415550101', notes: tag, created_at: '2026-08-14T15:00:00Z' },
+      { twilio_call_sid: `${tag}-form`, direction: 'outbound', from_phone: '+19415550101', to_phone: '+19415550102', notes: tag, created_at: '2026-08-15T15:00:00Z', metadata: JSON.stringify({ type: 'lead_auto_bridge', leadPhone: '+12395550141' }) },
+    ]);
+    expect(await found('jordan')).toEqual(['his', 'form']);
+    expect(await found('example plumbing')).toEqual(['his', 'form']);
+    await trx('referral_partners').where({ id: partner.id }).update({ active: false });
+    expect(await found('jordan')).toEqual([]);
+  });
 });

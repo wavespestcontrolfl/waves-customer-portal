@@ -11,6 +11,7 @@
  */
 const { JSON_FIELDS, ALLOWED_FIELDS, normalizeUpdatesForStorage } = require('./property-preferences-schema');
 const { NEW_SOD_COLUMNS } = require('./lawn-sod-holds');
+const { loadPrefsForVisits } = require('./call-notes-by-house');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const META_COLS = new Set([
@@ -56,6 +57,14 @@ function extractPropertyFieldsFromPrimary(primaryRow) {
   return hydrateJsonFields(copy);
 }
 
+// `homes` = the customer's active homes.
+function pickTargetHome(homes, raw) {
+  const match = homes.find((h) => h.id === raw);
+  if (!match) return { error: 'Property not found for this customer', status: 404 };
+  const isSecondary = homes.length > 1 && !match.is_primary;
+  return { propertyId: match.id, isSecondary };
+}
+
 async function resolveTargetProperty(conn, customerId, propertyId) {
   const raw = propertyId === undefined || propertyId === null ? '' : String(propertyId).trim();
   if (!raw) return { propertyId: null, isSecondary: false };
@@ -63,10 +72,7 @@ async function resolveTargetProperty(conn, customerId, propertyId) {
   const homes = await conn('customer_properties')
     .where({ customer_id: customerId, active: true })
     .select('id', 'is_primary');
-  const match = homes.find((h) => h.id === raw);
-  if (!match) return { error: 'Property not found for this customer', status: 404 };
-  const isSecondary = homes.length > 1 && !match.is_primary;
-  return { propertyId: match.id, isSecondary };
+  return pickTargetHome(homes, raw);
 }
 
 function mergeEffectiveSecondary(primaryRow, overrideRow, customerId) {
@@ -86,19 +92,11 @@ function mergeEffectiveSecondary(primaryRow, overrideRow, customerId) {
   };
 }
 
-async function readEffectivePreferences(conn, customerId, propertyId = null, { lock = false } = {}) {
-  const target = await resolveTargetProperty(conn, customerId, propertyId);
-  if (target.error) return target;
-  const primaryQuery = conn('property_preferences').where({ customer_id: customerId });
-  if (lock) primaryQuery.forShare();
-  const primary = await primaryQuery.first();
+// What a home's preferences are, from rows already read. `overrideRow` counts only for a second home.
+function effectiveFromRows(target, primary, overrideRow, customerId) {
   if (!target.isSecondary) {
     return { prefs: primary || null, inherited: false, propertyId: target.propertyId, isSecondary: false };
   }
-  const overrideQuery = conn('property_preference_overrides')
-    .where({ property_id: target.propertyId, customer_id: customerId });
-  if (lock) overrideQuery.forShare();
-  const overrideRow = await overrideQuery.first('overrides', 'updated_at');
   if (!overrideRow) {
     return { prefs: primary ? hydrateJsonFields(primary) : null, inherited: true, propertyId: target.propertyId, isSecondary: true, explicitOverrides: null };
   }
@@ -107,12 +105,83 @@ async function readEffectivePreferences(conn, customerId, propertyId = null, { l
   return { prefs: merged, inherited: false, propertyId: target.propertyId, isSecondary: true, explicitOverrides };
 }
 
+async function readEffectivePreferences(conn, customerId, propertyId = null, { lock = false } = {}) {
+  const target = await resolveTargetProperty(conn, customerId, propertyId);
+  if (target.error) return target;
+  const primaryQuery = conn('property_preferences').where({ customer_id: customerId });
+  if (lock) primaryQuery.forShare();
+  const primary = await primaryQuery.first();
+  if (!target.isSecondary) return effectiveFromRows(target, primary, null, customerId);
+  const overrideQuery = conn('property_preference_overrides')
+    .where({ property_id: target.propertyId, customer_id: customerId });
+  if (lock) overrideQuery.forShare();
+  return effectiveFromRows(target, primary, await overrideQuery.first('overrides', 'updated_at'), customerId);
+}
+
+function rowsByCustomer(rows) {
+  const byCustomer = new Map();
+  for (const row of rows) byCustomer.set(row.customer_id, [...(byCustomer.get(row.customer_id) || []), row]);
+  return byCustomer;
+}
+
+/**
+ * readEffectivePreferences for every visit of a day, with one read per table. Map of visit id to:
+ *   effective    what readEffectivePreferences answers for the visit's home
+ *   prefs        the same preferences, without a caller's note that could be about another home
+ *   codeSources  with `withCodeSources` (a technician's list): every place the customer's codes are stored, to hide them in notes
+ * A failed read rejects, so the caller shows nothing. Never turn it into "no codes on file": the codes would then stay in the notes.
+ */
+async function readDayPreferences(conn, visits, { withCodeSources = false } = {}) {
+  if (!visits.length) return new Map();
+  const customerIds = [...new Set(visits.map((v) => v.customer_id).filter(Boolean))];
+  const readOverrides = () => conn('property_preference_overrides').whereIn('customer_id', customerIds)
+    .select('customer_id', 'property_id', 'overrides', 'updated_at');
+  const [homeRows, primaryRows, codeRows] = await Promise.all([
+    visits.some((v) => v.property_id)
+      ? conn('customer_properties').whereIn('customer_id', customerIds).where({ active: true }).select('id', 'customer_id', 'is_primary')
+      : [],
+    conn('property_preferences').whereIn('customer_id', customerIds).select('*'),
+    withCodeSources ? readOverrides() : null,
+  ]);
+  const homes = rowsByCustomer(homeRows);
+  const primaries = new Map(primaryRows.map((row) => [row.customer_id, row]));
+  const targets = visits.map((v) => (v.property_id
+    ? pickTargetHome(homes.get(v.customer_id) || [], v.property_id)
+    : { propertyId: null, isSecondary: false }));
+  // The office needs the overrides only when a stop is at a second home.
+  const overrideRows = codeRows || (targets.some((t) => t.isSecondary) ? await readOverrides() : []);
+  const overrides = rowsByCustomer(overrideRows);
+  const effective = visits.map((v, i) => (targets[i].error ? targets[i] : effectiveFromRows(
+    targets[i],
+    primaries.has(v.customer_id) ? { ...primaries.get(v.customer_id) } : null,
+    (overrides.get(v.customer_id) || []).find((row) => row.property_id === targets[i].propertyId),
+    v.customer_id,
+  )));
+  const prefs = await loadPrefsForVisits(conn, effective.map((e) => e.prefs || null));
+  return new Map(visits.map((v, i) => [v.id, {
+    effective: effective[i],
+    prefs: prefs[i],
+    codeSources: withCodeSources ? codeSourcesFromRows(primaries.get(v.customer_id), overrides.get(v.customer_id)) : null,
+  }]));
+}
+
 async function readEffectiveSecondaryForUpdate(trx, customerId, propertyId, primaryRow = null) {
   const overrideRow = await trx('property_preference_overrides')
     .where({ property_id: propertyId, customer_id: customerId })
     .forUpdate()
     .first('id', 'overrides', 'updated_at');
   return mergeEffectiveSecondary(primaryRow, overrideRow, customerId);
+}
+
+function codeSourcesFromRows(primary, overrideRows) {
+  const sources = [];
+  if (primary) sources.push(primary);
+  for (const row of Array.isArray(overrideRows) ? overrideRows : []) {
+    if (row && row.overrides && typeof row.overrides === 'object') {
+      sources.push(row.overrides);
+    }
+  }
+  return sources;
 }
 
 async function readAllCustomerAccessCodeSources(conn, customerId) {
@@ -124,14 +193,7 @@ async function readAllCustomerAccessCodeSources(conn, customerId) {
       .where({ customer_id: customerId })
       .select('overrides'),
   ]);
-  const sources = [];
-  if (primary) sources.push(primary);
-  for (const row of Array.isArray(overrideRows) ? overrideRows : []) {
-    if (row && row.overrides && typeof row.overrides === 'object') {
-      sources.push(row.overrides);
-    }
-  }
-  return sources;
+  return codeSourcesFromRows(primary, overrideRows);
 }
 
 async function syncSecondaryAccessCodes(trx, customerId, propertyId, updates, { previousOverrides = {}, adminUserId = null } = {}) {
@@ -301,6 +363,7 @@ module.exports = {
   mergeEffectiveSecondary,
   resolveTargetProperty,
   readEffectivePreferences,
+  readDayPreferences,
   readEffectiveSecondaryForUpdate,
   readAllCustomerAccessCodeSources,
   writeSecondaryPreferences,

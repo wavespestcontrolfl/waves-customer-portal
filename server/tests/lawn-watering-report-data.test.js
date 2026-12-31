@@ -142,8 +142,8 @@ describe('GATE_LAWN_WATERING_RULE on the report payload', () => {
     process.env.GATE_LAWN_WATERING_RULE = 'true';
     const data = await render(HOLD);
     const v2 = data.reportV2;
-    expect(v2.banner).toMatchObject({ state: 'hold', holdUntil: '2026-10-01T19:00:00.000Z', waterInBy: null, expiresAt: '2026-10-01T19:00:00.000Z', ruleSource: 'label' });
-    expect(v2.banner.lines[0]).toBe('Skip your turf watering until Thu 3 PM.');
+    expect(v2.banner).toMatchObject({ state: 'hold', holdUntil: '2026-10-02T08:00:00.000Z', waterInBy: null, expiresAt: '2026-10-02T08:00:00.000Z', ruleSource: 'label' });
+    expect(v2.banner.lines[0]).toBe('Skip your turf watering until Fri 4 AM.');
     expect(v2.aftercare).toMatchObject({ evidenceSource: 'product_instruction', wateringHold: true, holdTask: v2.banner.lines[0] });
     expect(v2.aftercare.watering).toBe(`${v2.banner.lines[0]} ${v2.banner.lines[1]}`);
     expect(v2.snapshot.customerAction).toContain(v2.banner.lines[0]);
@@ -220,6 +220,19 @@ describe('GATE_LAWN_WATERING_RULE on the report payload', () => {
       const regenerated = await buildReportV1Data(service, 'token-w1', makeKnex(edited));
       expect(regenerated.reportV2.banner.lines[1]).not.toBe(first.reportV2.banner.lines[1]);
       expect(regenerated.reportV2.banner.lines[1]).toBe('Run each zone about 15 minutes.');
+    });
+
+    test('the zone count on file sets the all-zones run time; a former home\'s count is never used', async () => {
+      process.env.GATE_LAWN_WATERING_RULE = 'true';
+      const build = async (extra) => {
+        const out = {};
+        await buildReportV1Data(serviceWith(WATER_IN), 'token-w1', makeKnex(fixtures([{ ...PREFS(['rotor'])[0], irrigation_zones: 4, ...extra }])), { wateringInstructionOut: out });
+        return out.instruction;
+      };
+      expect((await build({})).allZonesMinutes).toBe(160);
+      const moved = await build({ irrigation_home_changed_at: '2026-09-01T12:00:00Z', irrigation_confirmed_fields: ['irrigation_system_type'] });
+      expect(moved.minutes.rotor).toBe(40);
+      expect(moved).not.toHaveProperty('allZonesMinutes');
     });
 
     test('gate rollback then back on: the preserved snapshot replays, not a regenerated instruction', async () => {
@@ -514,7 +527,7 @@ describe('label mow hold on the report payload (GATE_LAWN_WATERING_RULE)', () =>
     const data = await buildReportV1Data(serviceFacts({ [PRODUCT_ID]: withMow(HOLD, 2) }), 'token-w1', makeKnex(fixtures()), { wateringInstructionOut: out });
     const banner = data.reportV2.banner;
     expect(banner.state).toBe('hold');
-    expect(banner.lines).toEqual(['Skip your turf watering until Thu 3 PM.', 'That gives today’s treatment time to work.']);
+    expect(banner.lines).toEqual(['Skip your turf watering until Fri 4 AM.', 'That gives today’s treatment time to work.']);
     expect(banner.mowHold).toEqual({ days: 2, untilAt: '2026-10-02T19:00:00.000Z', untilDate: '2026-10-02', untilLabel: 'Fri 3 PM', line: MOW_LINE });
     // The frozen instruction carries it too, outside `lines`.
     expect(out.instruction.mowHold).toEqual(banner.mowHold);

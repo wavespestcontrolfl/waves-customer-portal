@@ -767,7 +767,7 @@ function anthropicRequest({ model, system, text, images, documents, tools, jsonM
   const outputConfig = {};
   if (jsonMode && jsonSchema) outputConfig.format = { type: 'json_schema', schema: anthropicSchema(jsonSchema) };
   // `effort` is a per-route request (models.js TEXT_POLICIES leg / ROUTES
-  // entry, e.g. newsletterWriter's primary: { ..., effort: 'max' }) —
+  // entry, e.g. smsVerifier's fallback: { ..., effort: 'medium' }) —
   // resolved the same way deep.js's per-call effort is: honored only when
   // the model actually SERVING the request accepts that exact level
   // (anthropicEffortFor falls back to the pinned MODEL_ANTHROPIC_EFFORT, or
@@ -917,7 +917,7 @@ function notifyIncomplete(onIncomplete, result, route) {
 /**
  * Dispatch a models.ROUTES entry ({ provider, model, effort? }) to the
  * matching provider. `effort` is an Anthropic-only route field (e.g.
- * TEXT_POLICIES.newsletterWriter.primary: { ..., effort: 'max' }) forwarded
+ * TEXT_POLICIES.smsVerifier.fallback: { ..., effort: 'medium' }) forwarded
  * to callAnthropic → anthropicEffortFor, which honors it only when the model
  * actually serving the request accepts that exact level; ignored on
  * OpenAI/Gemini routes.
@@ -955,7 +955,7 @@ async function dispatch(route, payload = {}) {
     case PROVIDER.OPENAI: return trackBilledKey(() => callOpenAI(args));
     case PROVIDER.GEMINI: return dispatchGeminiRoute(route, args);
     // `route.effort` (a models.js TEXT_POLICIES leg / ROUTES entry field,
-    // e.g. newsletterWriter's primary) reaches ONLY the Anthropic leg —
+    // e.g. smsVerifier's fallback) reaches ONLY the Anthropic leg —
     // OpenAI/Gemini have no equivalent concept and callOpenAI/callGemini
     // simply ignore an unrecognized payload field, so this must not be
     // spread into `args` above (a route with no `effort` behaves exactly as

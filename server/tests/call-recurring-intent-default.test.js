@@ -752,10 +752,10 @@ describe('an agreed one-time job keeps its one-time service (owner 2026-11-22, G
     const src = fs.readFileSync(require.resolve('../services/call-recording-processor'), 'utf8');
     const count = (text) => src.split(text).length - 1;
 
-    test('the first pass and both commercial judges run the rule with no hold; the three later passes hand it the hold', () => {
+    test('the first pass and both commercial judges run the rule with no hold; the four later passes hand it the hold', () => {
       expect(count('applyRecurringIntentDefault(extracted, transcription, bookableServiceNames);')).toBe(1);
-      // After adoption, at the voicemail lead promotion, and at the approved booking: one pass helper.
-      expect(count('extracted = recurringRulePass(extracted);')).toBe(3);
+      // After adoption, at the voicemail and referral-partner lead promotions, and at the approved booking: one pass helper.
+      expect(count('extracted = recurringRulePass(extracted);')).toBe(4);
       expect(count('return applyRecurringIntentDefault(view, transcription, bookableServiceNames, agreedJobAtAdoption);')).toBe(1);
       // When the hold keeps a singular service the rule would rewrite, both labels take the extraction's service
       // (a promoted V1 non-lead can carry another job's label), and the booking is held.
@@ -774,7 +774,9 @@ describe('an agreed one-time job keeps its one-time service (owner 2026-11-22, G
       expect(src).toContain('&& (agreedServiceFields.length > 0 || agreedJobRewriteHeld || agreedJobHoldChangesService(extracted, transcription, bookableServiceNames));');
       // The commercial judges read as before: they run before the customer is resolved.
       expect(count('views.map((view) => applyRecurringIntentDefault(view, transcription, serviceNames)).every(')).toBe(2);
-      expect(count('applyRecurringIntentDefault(')).toBe(5); // the first pass, two judges, the pass helper, the definition
+      // The repeat-call service match only compares, and is handed the hold too.
+      expect(count('(isOutboundCall(call) ? view : applyRecurringIntentDefault(view, transcription, bookableServiceNames, agreedJobAtAdoption))')).toBe(1);
+      expect(count('applyRecurringIntentDefault(')).toBe(6); // the first pass, two judges, the pass helper, the repeat-call match, the definition
     });
 
     test('the hold is asked once, inbound, at adoption, of the reading and the call\'s own visits', () => {

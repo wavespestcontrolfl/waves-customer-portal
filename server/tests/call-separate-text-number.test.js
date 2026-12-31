@@ -380,7 +380,7 @@ describe('processor wiring (source pins; nothing automatic uses the dictated num
   });
 
   test('finalization judges the early-filed text card by its CURRENT state, so a settled card never reopens review_status', () => {
-    expect(src).toContain("const settledReasons = await settledCardReasons(trx, call.id, bridgeNeedsConfirmation, ['missing_first_name', 'text_number_differs', 'caller_phone_not_on_file', ALREADY_BOOKED]);");
+    expect(src).toContain("const settledReasons = await settledCardReasons(trx, call.id, bridgeNeedsConfirmation, ['missing_first_name', 'text_number_differs', 'last_name_heard_differently', 'caller_phone_not_on_file', ALREADY_BOOKED]);");
     expect(src).toContain('&& !settledReasons.includes(r)).length;');
     // judged after the per-call lock taken for the final write
     expect(src.indexOf('await lockTriageCall(trx, call.id);\n      // A street-level hold')).toBeLessThan(src.indexOf('const settledReasons'));
@@ -407,7 +407,7 @@ describe('processor wiring (source pins; nothing automatic uses the dictated num
 
   test('the appointment-contact backfill never saves a no-text ANI into a blank customers.phone', () => {
     expect(src).toContain('let callerPhoneUnverified = callAniCannotText;');
-    expect(src).toContain('{ suppressPhone: callerPhoneUnverified }');
+    expect(src).toContain('{ suppressPhone: callerPhoneUnverified || Boolean(callPartner) }');
     // and the "save this number to the account" card is not filed for a no-text line
     expect(src).toContain('if (linked && !phoneOnFile && !callAniCannotText) {');
   });

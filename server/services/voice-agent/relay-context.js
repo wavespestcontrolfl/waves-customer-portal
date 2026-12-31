@@ -650,6 +650,8 @@ async function findUniqueCustomerByAni(phone) {
   // account holder's own line.
   const tier = matchedColumn === AUTHENTICATING_PHONE_COL ? 'full' : 'redacted';
   if (tier !== 'full') {
+    // A referral partner saved as someone's contact is calling as the partner (services/call-referral-partner.js).
+    if (await require('../call-referral-partner').partnerForPhone(phone, db)) return null;
     logger.info(
       `[voice-relay-context] ${maskPhone(phone)} matched customer ${row.id} on a contact slot `
       + `(${matchedColumn || 'unattributable'}) — REDACTED tier, not an authentication boundary`

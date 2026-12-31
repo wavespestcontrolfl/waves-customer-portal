@@ -32,7 +32,7 @@ function Rows({ rows, wide }) {
 }
 
 /** The question the card asks. Warnings are never folded: they sit right above the buttons. */
-export function PlainQuestion({ plain, titleId, position }) {
+export function PlainQuestion({ plain, why, titleId, position }) {
   const slots = [plain.from && { label: "From", value: plain.from }, plain.to && { label: "To", value: plain.to }].filter(Boolean);
   return (
     <div className="flex flex-col gap-2.5 mb-3">
@@ -40,6 +40,7 @@ export function PlainQuestion({ plain, titleId, position }) {
         {position && <div className="text-[14px] text-zinc-600">{position}</div>}
         <div id={titleId} className={`${TITLE} text-zinc-900`}>{plain.title}</div>
         {plain.place && <div className="text-[14px] text-zinc-600">{plain.place}</div>}
+        {why && <div className={`${BODY} mt-1.5 [overflow-wrap:anywhere]`}>{why}</div>}
       </div>
       {plain.quote && <div className={`${BODY} whitespace-pre-wrap rounded-sm bg-zinc-50 px-3 py-2`}>{plain.quote}</div>}
       <Rows rows={slots} />
@@ -113,8 +114,26 @@ export function showsPlain(contract, status) {
   return !status || ["confirming", "cancelling"].includes(status) || Boolean(resultWords(contract.plain, status));
 }
 
+// The server's sentence for a card whose rows do not say everything (services/intelligence-bar/plain-card.js).
+const MORE = "There is more under Show details.";
+const DETAILS = "mt-1 -mb-2 text-[14px]";
+
+/** The full contract behind a fold. A card with no fold (`noFold`) shows it open when the server says the words above leave something out (`more`). */
+function Details({ plain, asking, noFold, overflow, children }) {
+  if (plain.who) return null;
+  // Cards made before the server said `more` carry its older signs.
+  const more = plain.more || overflow?.length > 0 || plain.lines?.includes(MORE);
+  if (noFold) return asking && more ? <div className={`${DETAILS} pt-3`}>{children}</div> : null;
+  return (
+    <details className={DETAILS}>
+      <summary className="cursor-pointer py-3 leading-5 text-zinc-600">Show details</summary>
+      {children}
+    </details>
+  );
+}
+
 /** One card: the question with its two buttons, or what happened. `details` is the full contract. */
-export function PlainCard({ plain, status, detail, receipt, remaining, number, total, titleId, details, cancelLabel, onConfirm, onCancel, onCheck }) {
+export function PlainCard({ plain, status, detail, receipt, remaining, number, total, titleId, details, overflow, why, noFold, cancelLabel, onConfirm, onCancel, onEdit, onCheck }) {
   const busy = status === "confirming" || status === "cancelling";
   const asking = busy || !status;
   // "Cancel visit" beside "Cancel" would be a trap.
@@ -124,7 +143,7 @@ export function PlainCard({ plain, status, detail, receipt, remaining, number, t
     <div className={number > 1 ? "border-t border-zinc-300 pt-3" : ""}>
       {asking ? (
         <>
-          <PlainQuestion plain={plain} titleId={titleId} position={total > 1 ? `Card ${number} of ${total}` : null} />
+          <PlainQuestion plain={noFold ? { ...plain, lines: plain.lines?.filter((line) => line !== MORE) } : plain} why={why} titleId={titleId} position={total > 1 ? `Card ${number} of ${total}` : null} />
           {detail && <div className="text-[14px] text-alert-fg mb-2">{detail}</div>}
           <div className="flex flex-wrap gap-2">
             <Button variant="primary" density="comfortable" type="button" disabled={busy} aria-describedby={titleId} onClick={onConfirm}>
@@ -133,16 +152,12 @@ export function PlainCard({ plain, status, detail, receipt, remaining, number, t
             <Button variant="ghost" density="comfortable" type="button" disabled={busy} aria-describedby={titleId} onClick={onCancel}>
               {status === "cancelling" ? "Canceling…" : goBack}
             </Button>
+            {onEdit && <Button variant="ghost" density="comfortable" type="button" disabled={busy} aria-describedby={titleId} onClick={onEdit}>Edit</Button>}
           </div>
           <Countdown remaining={remaining} />
         </>
       ) : <PlainResult plain={plain} status={status} detail={detail} receipt={receipt} onCheck={onCheck} />}
-      {!plain.who && (
-        <details className="mt-1 -mb-2 text-[14px]">
-          <summary className="cursor-pointer py-3 leading-5 text-zinc-600">Show details</summary>
-          {details}
-        </details>
-      )}
+      <Details plain={plain} asking={asking} noFold={noFold} overflow={overflow}>{details}</Details>
     </div>
   );
 }

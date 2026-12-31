@@ -42,6 +42,7 @@ const {
   stripAccessCodePrefs,
 } = require('../services/technician-visit-scope');
 const { lockOwnCustomer, ownCustomerOnly } = require('../services/technician-visit-scope');
+const { mapForCaller, savedMapNames } = require('../services/customers/tech-customer-map');
 
 const DISPATCH_PREF_ALERT_FIELDS = [
   ['neighborhood_gate_code', (v) => `Gate: ${v}`],
@@ -1435,7 +1436,7 @@ router.get('/customers/:customerId/property-map', ownCustomerOnly, async (req, r
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
     // Same Number(null)=0 trap as the service-scoped handler above.
     const payload = await buildPropertyMapPayload(customer.id, coordOrNaN(customer.latitude), coordOrNaN(customer.longitude));
-    return res.json(await require('../services/station-plan').withStationPhotos(payload));
+    return res.json(await mapForCaller(req, customer.id, await require('../services/station-plan').withStationPhotos(payload)));
   } catch (err) { next(err); }
 });
 
@@ -1449,6 +1450,14 @@ router.get('/customers/:customerId/property-outlines', ownCustomerOnly, async (r
       { knex: db, visitScope: (query) => technicianCurrentVisitFilter(req, query) },
     );
     if (!payload) return res.status(404).json({ error: 'Customer not found' });
+    // An outline drawn on a colleague's visit: a technician sees that it is saved, not the visit or its picture. A picture's
+    // address names the visit it was drawn on, also when the outline was copied to a later visit.
+    const outlines = payload.items.map((item) => item.outline).filter(Boolean);
+    const named = outlines.flatMap((outline) => [outline.scheduledServiceId, ...(outline.snapshotUrl?.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?=\/)/gi) || [])]);
+    const own = await technicianCurrentVisitFilter(req, db('scheduled_services').where({ customer_id: req.params.customerId }).whereIn('scheduled_services.id', named)).pluck('scheduled_services.id');
+    const theirs = isTechnicianRequest(req) ? outlines : [];
+    for (const outline of theirs) if (!own.some((id) => outline.snapshotUrl?.includes(`/${id}/`))) outline.snapshotUrl = null;
+    for (const outline of theirs) if (!own.includes(outline.scheduledServiceId)) { delete outline.scheduledServiceId; delete outline.serviceDate; }
     return res.json(payload);
   } catch (err) { next(err); }
 });
@@ -1459,7 +1468,7 @@ router.get('/customers/:customerId/property-outlines', ownCustomerOnly, async (r
 // existed). Reuses the completion upsert so there is exactly one write path
 // for zone shapes; unlike the completion's post-commit fail-soft sync, this
 // IS the primary action, so it runs in its own transaction and fails loudly.
-router.put('/customers/:customerId/property-zones', ownCustomerOnly, async (req, res, next) => {
+router.put('/customers/:customerId/property-zones', ownCustomerOnly, savedMapNames, async (req, res, next) => {
   try {
     const { customerId } = req.params;
     const zoneShapes = req.body?.zoneShapes;
@@ -1549,7 +1558,7 @@ router.put('/customers/:customerId/property-zones', ownCustomerOnly, async (req,
 // here (no visit to hang a check on); unlike the completion's post-commit
 // fail-soft sync this IS the primary action, so it runs in its own
 // transaction and fails loudly.
-router.put('/customers/:customerId/termite-stations', ownCustomerOnly, async (req, res, next) => {
+router.put('/customers/:customerId/termite-stations', ownCustomerOnly, savedMapNames, async (req, res, next) => {
   try {
     const customer = await db('customers').where({ id: req.params.customerId }).select('id').first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });

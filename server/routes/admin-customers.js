@@ -18,7 +18,8 @@ const { technicianCurrentVisitFilter, technicianCustomerIdsSubquery, technicianS
 const { isTechnicianRequest, ownCustomerOnly } = require('../services/technician-visit-scope');
 const { lockOwnCustomer } = require('../services/technician-visit-scope');
 const {
-  TECH_360_STRIPPED_PREFERENCE_FIELDS, preferencesForTechnician, preferencesForCaller, technicianPreferenceInput, mayReadHome, lockOwnHome,
+  TECH_360_STRIPPED_PREFERENCE_FIELDS, preferencesForTechnician, preferencesForCaller, codeHider, keepHiddenTexts,
+  technicianPreferenceInput, mayReadHome, lockOwnHome,
 } = require('../services/customers/tech-customer-preferences');
 const { readsAllMessages } = require('../services/tech-messages');
 const LeadScorer = require('../services/lead-scorer');
@@ -328,8 +329,8 @@ function techSafeProperty(property) {
   return { property: { ...property, countyHomes: property.countyHomes.filter((home) => home.isPrimary) } };
 }
 
-function techSafe360Payload(payload, { technicianId = null } = {}) {
-  const { collectStoredAccessCodes } = require('../services/technician-visit-scope');
+function techSafe360Payload(payload, { technicianId = null, hideCodes = null } = {}) {
+  const { collectStoredAccessCodes, redactFreeTextAccessCodes } = require('../services/technician-visit-scope');
   const knownCodes = collectStoredAccessCodes(payload.preferences, payload.customer);
   const out = { ...payload };
   for (const key of TECH_360_STRIPPED_KEYS) delete out[key];
@@ -341,7 +342,7 @@ function techSafe360Payload(payload, { technicianId = null } = {}) {
   if (payload.preferences) {
     // Access codes and notes, and absence dates: the visit card is the only place a technician sees them (owner 2026-10-05,
     // 2026-11-04). Customer 360 reaches any customer with a visit from 7 days back to any future date.
-    out.preferences = preferencesForTechnician(payload.preferences, knownCodes);
+    out.preferences = preferencesForTechnician(payload.preferences, hideCodes || ((text) => redactFreeTextAccessCodes(text, knownCodes)));
   }
   out.services = (payload.services || []).map((r) => techSafeServiceRecord(r, knownCodes));
   const ownOnly = (rows) => (technicianId
@@ -4049,7 +4050,7 @@ router.get('/:id', async (req, res, next) => {
       },
     });
     if (!isTechnician) return res.json(payload);
-    const techPayload = techSafe360Payload(payload, { technicianId: req.technicianId });
+    const techPayload = techSafe360Payload(payload, { technicianId: req.technicianId, hideCodes: await codeHider(req, c.id) });
     const [billing, { payerName, ...account }] = await Promise.all([
       billingForTechnician(req, c.id),
       require('../services/customers/tech-customer-billing')
@@ -5550,7 +5551,7 @@ function settleMovedHomeAccessWrite(row, fresh) {
 }
 
 function recordsRejectedWithNothingSaved(outcome, rejected) {
-  const refused = [outcome.sodRejected, ...(outcome.timerRejected || []), ...(outcome.accessRejected || [])].filter(Boolean);
+  const refused = [outcome.sodRejected, ...(outcome.timerRejected || []), ...(outcome.accessRejected || []), ...(outcome.hiddenRejected || [])].filter(Boolean);
   rejected.push(...refused);
   if (!refused.length || outcome.written.length) return null;
   return [...new Set(refused.map((r) => r.message))].join('; ');
@@ -5566,7 +5567,9 @@ function savedPrefFieldNames(updates, outcome) {
     .sort();
 }
 
-function dropSodFieldsWhenOneIsRejected(updates, rejected) {
+// The sensitivity warning goes with its details the same way: never switched off by a save that kept them.
+function dropFieldsSavedTogether(updates, rejected) {
+  if (updates.chemical_sensitivities === false && rejected.some((r) => r.field === 'chemicalSensitivityDetails')) delete updates.chemical_sensitivities;
   if (!rejected.some((r) => SOD_PREFS_INPUT_CAMEL.includes(r.field))) return;
   SOD_PREFS_INPUT_FIELDS.forEach((f) => delete updates[f]);
 }
@@ -5634,6 +5637,8 @@ async function writeAdminPreferences(customerId, updates, outcome = {}, { render
         target.propertyId,
         current || null,
       );
+      await keepHiddenTexts(trx, req, customerId, { stored: effectiveCurrent, updates, outcome });
+      dropFieldsSavedTogether(updates, outcome.hiddenRejected);
       const row = PREFS_IRRIGATION_INPUT_FIELDS.some((f) => f in updates)
         ? { ...updates, irrigation_system: true }
         : { ...updates };
@@ -5661,6 +5666,8 @@ async function writeAdminPreferences(customerId, updates, outcome = {}, { render
       });
       return true;
     }
+    const unlessHidden = await keepHiddenTexts(trx, req, customerId, { stored: current, updates, outcome });
+    dropFieldsSavedTogether(updates, outcome.hiddenRejected);
     // Irrigation is ON by default (owner ruling 2026-08-27: no toggle);
     // ANY genuine irrigation-field edit — including a staff correction —
     // is the row working a system that exists, mirroring the portal
@@ -5679,7 +5686,7 @@ async function writeAdminPreferences(customerId, updates, outcome = {}, { render
         if (f in updates) sodInput[f] = updates[f];
         delete row[f];
       }
-      const sod = sodWriteIsFresh(current, sodInput, renderStamp) ? resolveSodRecord(current, sodInput) : SOD_STALE_HOME;
+      const sod = unlessHidden(sodWriteIsFresh(current, sodInput, renderStamp) ? resolveSodRecord(current, sodInput) : SOD_STALE_HOME);
       if (sod.ok) Object.assign(row, sod.columns);
       else outcome.sodRejected = { field: sod.field, message: sod.message };
     }
@@ -5715,7 +5722,7 @@ router.get('/:id/property-preferences', ownCustomerOnly, async (req, res, next) 
     if (effective?.error) return res.status(effective.status || 400).json({ error: effective.error });
     const awayWatchCustomer = AwayWatch.awayWatchLive() ? customer : null;
     return res.json({
-      preferences: effective.prefs ? preferencesForCaller(req, AwayWatch.awayWatchFieldsFor(awayWatchCustomer, effective.prefs)) : null,
+      preferences: effective.prefs ? await preferencesForCaller(req, customerId, AwayWatch.awayWatchFieldsFor(awayWatchCustomer, effective.prefs)) : null,
       propertyId: effective.propertyId,
       inherited: Boolean(effective.inherited),
       isSecondary: Boolean(effective.isSecondary),
@@ -5749,7 +5756,7 @@ router.put('/:id/property-preferences', ownCustomerOnly, technicianPreferenceInp
       BLACKOUT_FIELDS.forEach((f) => delete updates[f]);
     }
 
-    dropSodFieldsWhenOneIsRejected(updates, rejected);
+    dropFieldsSavedTogether(updates, rejected);
 
     // Same Weekly-Inches eligibility gate as the portal write: never persist
     // a NEW irrigation_inches_per_week value for a customer who wouldn't
@@ -5835,7 +5842,7 @@ router.put('/:id/property-preferences', ownCustomerOnly, technicianPreferenceInp
     }).catch((err) => logger.warn(`[customers:${customerId}] property_preferences audit failed: ${err.message}`));
     logger.info(`[customers] property_preferences updated for ${customerId}: ${JSON.stringify({ fields: loggedFields })}`);
 
-    res.json({ success: true, preferences: preferencesForCaller(req, AwayWatch.awayWatchFieldsFor(awayWatchCustomer, preferences)), saved: true, ...(rejected.length ? { rejected } : {}) });
+    res.json({ success: true, preferences: await preferencesForCaller(req, customerId, AwayWatch.awayWatchFieldsFor(awayWatchCustomer, preferences)), saved: true, ...(rejected.length ? { rejected } : {}) });
   } catch (err) {
     if (err?.code === 'ACCESS_CODE_REJECTED') {
       const camelField = err.field ? err.field.replace(/_([a-z])/g, (_, l) => l.toUpperCase()) : 'accessCode';
@@ -5866,7 +5873,8 @@ router.get('/:id/new-sod', ownCustomerOnly, async (req, res, next) => {
     const prefsRow = await db('property_preferences').where({ customer_id: customerId }).first();
     const todayEt = etDateString();
     const lastPreEmergent = await lastPreEmergentBlock({ knex: db, customerId, sodLaidOn: prefsRow?.sod_laid_on ?? null, sodRootedOn: prefsRow?.sod_rooted_on ?? null, todayEt });
-    res.json({ newSod: { ...buildNewSodSummary({ prefsRow: prefsRow || null, todayEt }), lastPreEmergent } });
+    const hideCodes = await codeHider(req, customerId);
+    res.json({ newSod: { ...buildNewSodSummary({ prefsRow: hideCodes(prefsRow || null), todayEt }), lastPreEmergent } });
   } catch (err) { next(err); }
 });
 

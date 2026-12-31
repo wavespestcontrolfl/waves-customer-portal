@@ -86,7 +86,7 @@ jest.setTimeout(30000);
 (SKIP ? describe.skip : describe)('missed-call text-back on PostgreSQL', () => {
   let database;
   const schema = `missed_call_text_${randomUUID().replaceAll('-', '')}`;
-  const tables = ['call_log', 'customers', 'sms_log', 'missed_call_text_claims', 'voicemail_sms_claims', 'blocked_numbers', 'blocked_call_attempts', 'leads', 'estimates'];
+  const tables = ['call_log', 'customers', 'sms_log', 'missed_call_text_claims', 'voicemail_sms_claims', 'blocked_numbers', 'blocked_call_attempts', 'leads', 'estimates', 'referral_partners'];
   // 2026-09-08T15:00Z = 11:00 ET (EDT) — inside the 8am–8pm send window.
   const NOW = Date.parse('2026-09-08T15:00:00Z');
   let nowSpy;

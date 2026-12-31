@@ -7,6 +7,7 @@
  * call — the auto-send choke point, distinct from the /sms and /schedule-sms
  * choke point in admin-communications.js (verifyAgentDecisionForSend).
  */
+process.env.AGENT_REVIEW_LLM_DRAFTS = 'false'; // as live: the hold for a person has its own tests
 jest.mock('../models/db', () => {
   const db = jest.fn((table) => db.trx(table));
   db.transaction = jest.fn(async (work) => work(db.trx));

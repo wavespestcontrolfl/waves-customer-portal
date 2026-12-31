@@ -484,9 +484,6 @@ describe('model-switchboard', () => {
     expect(lawnReferee.fallback).toBeNull();
     expect(lawnReferee.inbound).toBe(true);
     const deepSafe = selectors.filter((s) => s.accepts.deep).map((s) => s.key).sort();
-    // NEWSLETTER is reached only through the newsletterWriter policy in
-    // llm/call.js, whose wire cap gives always-thinking models their floor;
-    // its default (Opus 5.5) is itself a requires:'deep' model.
     // SMS_SCHEDULING_DECIDE: dispatched through llm/call.js like the
     // referees; its default (Sonnet 5.5) is a requires:'deep' model.
     // ROUTINE: its default (Sonnet 5.5) is a requires:'deep' model; the
@@ -500,7 +497,7 @@ describe('model-switchboard', () => {
     // REVIEW_ASK_COMMS: its default (Sonnet 5.5) is a requires:'deep' model; its site goes through llm/call.js.
     // DASHBOARD_READER: its default (Opus 5.6) is a requires:'deep' model; its one site goes through llm/call.js.
     // SMS_TONE_REWRITE: its default (Opus 5.6) is a requires:'deep' model; its one site goes through llm/call.js.
-    expect(deepSafe).toEqual(['ADS_ADVISOR', 'AUTO_DISPATCH_PROOFREADER', 'CONTENT', 'DASHBOARD_READER', 'DEEP', 'EMAIL_CLASSIFY', 'EXTREME', 'FAST', 'FLAGSHIP', 'LAWN_ASSESSMENT_REFEREE', 'LAWN_CARDS_EXPERT', 'LAWN_CHALLENGE', 'NEWSLETTER', 'REPORT_ASK', 'REVIEW_ASK_COMMS', 'ROUTINE', 'SMS_OPERATIONAL_ACTIONS', 'SMS_SCHEDULING_DECIDE', 'SMS_SONNET', 'SMS_TONE_REWRITE', 'SOCIAL_VIDEO_COPY', 'VISION', 'WORKHORSE']);
+    expect(deepSafe).toEqual(['ADS_ADVISOR', 'AUTO_DISPATCH_PROOFREADER', 'CONTENT', 'DASHBOARD_READER', 'DEEP', 'EMAIL_CLASSIFY', 'EXTREME', 'FAST', 'FLAGSHIP', 'LAWN_ASSESSMENT_REFEREE', 'LAWN_CARDS_EXPERT', 'LAWN_CHALLENGE', 'REPORT_ASK', 'REVIEW_ASK_COMMS', 'ROUTINE', 'SMS_OPERATIONAL_ACTIONS', 'SMS_SCHEDULING_DECIDE', 'SMS_SONNET', 'SMS_TONE_REWRITE', 'SOCIAL_VIDEO_COPY', 'VISION', 'WORKHORSE']);
     for (const tierKey of ['FLAGSHIP', 'WORKHORSE', 'FAST', 'VISION', 'LAWN_CHALLENGE', 'SMS_SONNET']) {
       const sel = selectors.find((s) => s.key === tierKey);
       expect(sel.accepts.catalogOnly).toBe(true);
@@ -566,8 +563,7 @@ describe('model-switchboard', () => {
     expect(lanes.find((l) => l.id === 'hero_alt').primary.selector).toBe('VISION');
     // Customer-facing wiki answers stay on the flagship policy.
     expect(lanes.find((l) => l.id === 'wiki_qa').primary.selector).toBe('FLAGSHIP');
-    expect(sb.MODEL_CATALOG[MODELS.NEWSLETTER].requires).toBe('deep');
-    expect(lanes.find((l) => l.id === 'newsletter').primary.accepts.deep).toBe(true);
+    expect(sb.MODEL_CATALOG[MODELS.CONTENT].requires).toBe('deep');
     for (const id of Object.keys(sb.MODEL_CATALOG).filter((k) => /fable|mythos/.test(k))) {
       expect(sb.MODEL_CATALOG[id].requires).toBe('deep');
     }

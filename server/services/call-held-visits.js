@@ -82,6 +82,7 @@
  */
 
 const db = require('../models/db');
+const { asClientCalls } = require('./call-referral-partner');
 const logger = require('./logger');
 const {
   extractConfirmedSlot,
@@ -453,7 +454,8 @@ async function listHeldVisits(dateET, { now = new Date() } = {}) {
   const dateTexts = [dateET, neighbour(1), neighbour(-1 - overdueDates.length), ...overdueDates].map((d) => `%${d}%`);
   const since = new Date(now.getTime() - LOOKBACK_DAYS * 86400 * 1000);
   const promisedCallIds = isToday ? await callsPromisedATime(since) : new Set();
-  const calls = await db('call_log')
+  // A referral partner's call is read as the call of the client he named, or left out.
+  const calls = await asClientCalls(await db('call_log')
     .where('created_at', '>=', since)
     .where({ v2_extraction_status: 'valid' })
     .whereRaw("processing_status IS NOT NULL AND processing_status <> 'processing'")
@@ -465,8 +467,8 @@ async function listHeldVisits(dateET, { now = new Date() } = {}) {
       if (promisedCallIds.size) this.orWhereIn('id', [...promisedCallIds]);
     })
     .select('id', 'twilio_call_sid', 'customer_id', 'direction', 'created_at', 'from_phone', 'to_phone', 'answered_by',
-      'processing_status', 'v2_extraction_status', 'ai_extraction_enriched',
-      db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at"));
+      'processing_status', 'v2_extraction_status', 'ai_extraction_enriched', 'metadata',
+      db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at")), db);
   const candidates = heldCandidates(calls, dateET, now, { promisedCallIds, overdueDates });
   if (!candidates.length) return [];
   await loadCustomerLeft(db, candidates.map((c) => c.call));

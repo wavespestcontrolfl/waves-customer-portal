@@ -136,7 +136,7 @@ describe('catalog spec and watering rule', () => {
     const ins = buildWateringInstruction({ rules, completedAt: '2026-06-23T20:00:00Z', plainWhenNoSetup: true, labelFirst: true });
     expect(ins.state).toBe('hold');
     expect(ins.lines[0]).toMatch(/^Skip your turf watering until /);
-    expect(Date.parse(ins.holdUntil) - Date.parse('2026-06-23T20:00:00Z')).toBe(72 * 3600 * 1000);
+    expect(Date.parse(ins.holdEndsAt || ins.holdUntil) - Date.parse('2026-06-23T20:00:00Z')).toBe(72 * 3600 * 1000);
     expect(ins.mowHold).toBeNull();
   });
 

@@ -1,10 +1,10 @@
 /**
  * buildSubscriberQuery's subscriber_ids key (services/newsletter-sender.js): an exact list of
  * newsletter_subscribers ids, which a Waves Pest Insider issue uses for its audience
- * (services/pest-insider/audience.js). Shape only: knex toSQL, no database connection.
+ * (services/newsletter-warm-audience.js). Shape only: knex toSQL, no database connection.
  */
 const { buildSubscriberQuery } = require('../services/newsletter-sender');
-const { warmAudienceQuery } = require('../services/pest-insider/audience');
+const { warmAudienceQuery } = require('../services/newsletter-warm-audience');
 
 const shapeOf = (filter) => buildSubscriberQuery(filter).toSQL();
 const P = '(?:\\$\\d+|\\?)';
