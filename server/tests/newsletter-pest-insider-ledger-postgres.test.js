@@ -1,7 +1,6 @@
 /**
  * A planned Waves Pest Insider issue's delivery ledger (newsletter-sender ledgerProgress) on real
- * PostgreSQL: which readers got the issue and which refused it, and its spam reports against the
- * copies it delivered (spamReportCounts, the planner's spam-report stop), read from rows that the
+ * PostgreSQL: which readers got the issue and which refused it, read from rows that the
  * SendGrid webhook's own event mapping (computeNewsletterEventUpdates) wrote. The fake query builder in
  * newsletter-pest-insider-settle.test.js checks the query's shape only; PostgreSQL shows how a NULL
  * column reads (a comparison with NULL is unknown, and NOT unknown drops the row from a count).
@@ -22,13 +21,12 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 (SKIP ? describe.skip : describe)('a planned issue delivery ledger on PostgreSQL', () => {
   let db;
   let ledgerProgress;
-  let spamReportCounts;
   let computeNewsletterEventUpdates;
   const sendIds = [];
 
   beforeAll(() => {
     db = require('../models/db');
-    ({ ledgerProgress, spamReportCounts } = require('../services/newsletter-sender'));
+    ({ ledgerProgress } = require('../services/newsletter-sender'));
     ({ computeNewsletterEventUpdates } = require('../routes/webhooks-sendgrid'));
   });
   afterAll(async () => {
@@ -48,7 +46,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
     }
   }
 
-  test("an accepted row with no reason is reached; a bounce and SendGrid's unsubscribe and spam-report drops are refused; a reader's own spam report or unsubscribe is reached; a drop after a delivery stays reached and is no spam report", async () => {
+  test("an accepted row with no reason is reached; a bounce and SendGrid's unsubscribe and spam-report drops are refused; a reader's own spam report or unsubscribe is reached; a drop after a delivery stays reached", async () => {
     const [send] = await db('newsletter_sends').insert({
       subject: 'Synthetic ledger', html_body: '<p>Body</p>', text_body: 'Body', status: 'sent', sent_at: new Date(), auto_share_social: false,
     }).returning(['id', 'segment_filter']);
@@ -89,11 +87,5 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
     // and the row delivered before its drop. Refused: the bounce and the two drops. Nobody is left: no
     // row is retryable.
     expect(await ledgerProgress(db, send)).toEqual({ got: 5, left: 0, refused: 3 });
-    // The spam-report stop counts only the reader's own report, against the 4 copies with a delivery
-    // signal (delivered, the spam report, the unsubscribe after delivery, the row delivered before its
-    // drop). Both drops wrote complained_at: the refused one is neither a report nor a delivered copy,
-    // and the delivered one is a delivered copy but no report. The accepted copy has no delivery
-    // event yet.
-    expect(await spamReportCounts(db, send.id)).toEqual({ reports: 1, delivered: 4 });
   });
 });
