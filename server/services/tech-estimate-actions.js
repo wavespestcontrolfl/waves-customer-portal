@@ -6,7 +6,7 @@
  */
 const db = require('../models/db');
 const scope = require('./technician-visit-scope');
-const { namedToTechnicians, withOffice } = require('./tech-own-estimates');
+const { namedToTechnicians, routeCustomers, withOffice } = require('./tech-own-estimates');
 const { techHandlesBilling, alertTechBilling } = require('./tech-billing');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -14,18 +14,20 @@ const OPEN = [['GET', '/follow-up-draft'], ['POST', '/follow-up'], ['POST', '/ex
   .map(([method, action]) => ({ method, pattern: new RegExp(`^/(${UUID})${action}/?$`, 'i'), won: action === '/mark-accepted' }));
 const REASON_FIELDS = ['disposition', 'dispositionNote', 'declineReason', 'competitorName', 'competitorPrice'];
 
+const NOT_BILLING = 'Only someone who handles billing can mark an estimate won. Ask the office.';
 const WITH_OFFICE = 'The office handles this estimate. Ask them.';
 const refusal = (statusCode, message) => Object.assign(new Error(message), { statusCode, isOperational: true });
 const pick = (from, fields) => Object.fromEntries(fields.filter((field) => from?.[field] !== undefined).map((field) => [field, from[field]]));
 
-async function mayUseEstimates(req) {
-  if (!require('../config/feature-gates').walkupTechEstimateLive()) return false;
-  const tech = await db('technicians').where({ id: req.technicianId, active: true }).first('can_create_estimates');
-  return tech?.can_create_estimates === true;
+// Their own switches, read now: "Can create estimates", and for a win "Can handle billing" too.
+async function mayUseEstimates(req, conn = db) {
+  const tech = require('../config/feature-gates').walkupTechEstimateLive()
+    && await conn('technicians').where({ id: req.technicianId, active: true }).first('can_create_estimates', 'can_manage_billing');
+  return { estimates: tech?.can_create_estimates === true, wins: techHandlesBilling(req) && tech?.can_manage_billing === true };
 }
 
 const ownEstimate = (req, id) => namedToTechnicians(db('estimates as e'), 'e').where('e.id', id)
-  .whereIn('e.customer_id', scope.technicianCustomerIdsSubquery(req, db)).first('e.estimate_group_id', 'e.estimate_data');
+  .whereIn('e.customer_id', routeCustomers(req.technicianId)).first('e.estimate_group_id', 'e.estimate_data');
 
 // What a technician may ask for: a loss and its reason, or a plain win. Nothing else about the estimate.
 function limitBody(req, { won }) {
@@ -34,10 +36,11 @@ function limitBody(req, { won }) {
 }
 
 async function technicianRefusal(req, route) {
-  const estimate = await mayUseEstimates(req) && await ownEstimate(req, req.path.match(route.pattern)[1]);
+  const may = await mayUseEstimates(req);
+  const estimate = may.estimates && await ownEstimate(req, req.path.match(route.pattern)[1]);
   if (!estimate) return refusal(404, 'Estimate not found');
   if (withOffice(estimate)) return refusal(409, WITH_OFFICE);
-  return route.won && !techHandlesBilling(req) ? refusal(403, 'Only someone who handles billing can mark an estimate won. Ask the office.') : null;
+  return route.won && !may.wins ? refusal(403, NOT_BILLING) : null;
 }
 
 // In place of requireAdmin on the estimates router: the routes above for a technician, everything else for an admin.
@@ -54,16 +57,25 @@ async function estimateAccess(req, res, next) {
 
 // In a write's own transaction, on the locked estimate (the estimate before the customer, as an accept locks them): every rule
 // above is asked again, and holds until the write commits.
-async function fenceOwnEstimate(trx, req, { id }) {
+async function fenceOwnEstimate(trx, req, { id }, { won = false } = {}) {
   if (!scope.isTechnicianRequest(req)) return;
   const estimate = await namedToTechnicians(trx('estimates as e'), 'e').where('e.id', id).forUpdate().first('e.customer_id', 'e.estimate_group_id', 'e.estimate_data');
-  if (!estimate || !await scope.lockOwnCustomer(trx, req, estimate.customer_id)) throw refusal(404, 'Estimate not found');
+  const may = await mayUseEstimates(req, trx);
+  if (!estimate || !may.estimates || !await scope.lockOwnCustomer(trx, req, estimate.customer_id)) throw refusal(404, 'Estimate not found');
   if (withOffice(estimate)) throw refusal(409, WITH_OFFICE);
+  if (won && !may.wins) throw refusal(403, NOT_BILLING);
+}
+
+// Sent or opened, and not a quote the customer started that nobody sent them: those never get a follow-up.
+async function isOutWithCustomer(trx, id) {
+  const now = await trx('estimates').where({ id }).first('status', 'source', 'estimate_data');
+  return ['sent', 'viewed'].includes(now.status) && !require('./self-serve-estimates').isUndeliveredSelfServe(now.source, now.estimate_data);
 }
 
 // One follow-up text a minute, whoever taps: the turn is taken before the text goes, so two taps never send two.
 const claimFollowUp = (req, estimate) => db.transaction(async (trx) => {
   await fenceOwnEstimate(trx, req, estimate);
+  if (scope.isTechnicianRequest(req) && !await isOutWithCustomer(trx, estimate.id)) throw refusal(409, 'This estimate is not out with the customer.');
   const claim = new Date();
   const claimed = await trx('estimates').where({ id: estimate.id })
     .whereRaw("(last_follow_up_at IS NULL OR last_follow_up_at < now() - interval '1 minute')").update({ last_follow_up_at: claim });
@@ -78,7 +90,7 @@ async function releaseFollowUp(estimate, claim, result = null) {
 
 // A technician's win: every rule is asked again as the last step before it commits, and the admins hear about it.
 const winOnRoute = (req) => (scope.isTechnicianRequest(req)
-  ? { beforeCommit: (trx, { estimate }) => fenceOwnEstimate(trx, req, estimate) } : {});
+  ? { beforeCommit: (trx, { estimate }) => fenceOwnEstimate(trx, req, estimate, { won: true }) } : {});
 const bellForWin = (req, result) => (result.alreadyAccepted ? null
   : alertTechBilling(req, { customerId: result.estimate?.customer_id, estimateId: result.estimate?.id, what: 'won estimate', did: 'marked it won' }));
 

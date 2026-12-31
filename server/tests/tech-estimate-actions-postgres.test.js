@@ -93,10 +93,13 @@ postgres("a technician's actions on their clients' estimates", () => {
 
   test("a colleague's client, a group and a commercial proposal are refused on every action, and nothing changes or goes out", async () => {
     mockStaff = { ...me, can_manage_billing: true };
+    await trx('technicians').where({ id: me.id }).update({ can_manage_billing: true });
     const theirs = await estimateFor(colleague);
     const group = await estimateFor(me, { estimate_group_id: randomUUID() });
     const commercial = await estimateFor(me, { estimate_data: { proposal: { enabled: true } } });
-    for (const [row, status] of [[theirs, 404], [group, 409], [commercial, 409]]) {
+    const archived = await estimateFor(me);
+    await trx('customers').where({ id: archived.customer_id }).update({ deleted_at: new Date() });
+    for (const [row, status] of [[theirs, 404], [archived, 404], [group, 409], [commercial, 409]]) {
       for (const request of every(row.id)) expect([request[1], (await call(...request)).status]).toEqual([request[1], status]);
       expect(await read(row.id)).toMatchObject({ status: 'sent', expires_at: row.expires_at, last_follow_up_at: null });
     }
@@ -122,6 +125,14 @@ postgres("a technician's actions on their clients' estimates", () => {
     expect((await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).status).toBe(409);
     expect(mockSend).toHaveBeenCalledTimes(2);
     expect((await read(mine.id)).follow_up_count).toBe(1);
+  });
+
+  test('never texts about an estimate that is not out, nor a quote the customer started that nobody sent', async () => {
+    for (const fields of [{ status: 'draft', sent_at: null }, { status: 'send_failed' }, { source: 'plan_restart' }]) {
+      const row = await estimateFor(me, fields);
+      expect([fields, (await call('POST', `/${row.id}/follow-up`, { message: 'Any questions?' })).status]).toEqual([fields, 409]);
+    }
+    expect(mockSend).not.toHaveBeenCalled();
   });
 
   test('a text that may have gone keeps the turn, and a late answer never frees a newer one', async () => {
@@ -150,11 +161,20 @@ postgres("a technician's actions on their clients' estimates", () => {
   test('nothing lands once the visit is given away after the first check', async () => {
     const { fenceOwnEstimate, winOnRoute } = require('../services/tech-estimate-actions');
     const mine = await estimateFor(me);
-    const req = { technicianId: me.id, techRole: 'technician' };
+    const req = { technicianId: me.id, techRole: 'technician', technician: { can_manage_billing: true } };
     await expect(trx.transaction((inner) => fenceOwnEstimate(inner, req, mine))).resolves.toBeUndefined();
     await trx('scheduled_services').where({ id: mine.visitId }).update({ technician_id: colleague.id });
     await expect(trx.transaction((inner) => fenceOwnEstimate(inner, req, mine))).rejects.toMatchObject({ statusCode: 404 });
     await expect(trx.transaction((inner) => winOnRoute(req).beforeCommit(inner, { estimate: mine }))).rejects.toMatchObject({ statusCode: 404 });
+    // Their own switches, taken away after the first check.
+    const kept = await estimateFor(me);
+    const win = () => trx.transaction((inner) => winOnRoute(req).beforeCommit(inner, { estimate: kept }));
+    await expect(win()).rejects.toMatchObject({ statusCode: 403 });
+    await trx('technicians').where({ id: me.id }).update({ can_manage_billing: true });
+    await expect(win()).resolves.toBeUndefined();
+    await trx('technicians').where({ id: me.id }).update({ can_create_estimates: false });
+    await expect(win()).rejects.toMatchObject({ statusCode: 404 });
+    await trx('technicians').where({ id: me.id }).update({ can_create_estimates: true });
     // Still on the route, but the office turned it into a proposal, grouped it or put it away meanwhile.
     for (const [change, statusCode] of [[{ estimate_data: { proposal: { enabled: true } } }, 409], [{ estimate_group_id: randomUUID() }, 409], [{ archived_at: new Date() }, 404]]) {
       const row = await estimateFor(me, change);
@@ -183,6 +203,8 @@ postgres("a technician's actions on their clients' estimates", () => {
     const won = () => call('POST', `/${mine.id}/mark-accepted`, { billingTerm: 'prepay_annual', source: 'verbal_annual_prepay' });
     expect((await won()).status).toBe(403);
     expect(mockWin).not.toHaveBeenCalled();
+    await trx('technicians').where({ id: me.id }).update({ can_manage_billing: true });
+    expect((await won()).status).toBe(403); // an admin's phone in Field view: the sign-in says no
     mockStaff = { ...me, can_manage_billing: true };
     mockWin.mockResolvedValue({ alreadyAccepted: false, warnings: ['Book the first visit'], estimate: { id: mine.id, customer_id: mine.customer_id }, conversion: { secret: 'plan row' } });
     expect(await won()).toEqual({ status: 200, body: { success: true, alreadyAccepted: false, warnings: ['Book the first visit'] } });
@@ -199,7 +221,8 @@ postgres("a technician's actions on their clients' estimates", () => {
     const { winOnRoute } = require('../services/tech-estimate-actions');
     const mine = await estimateFor(me);
     await trx('scheduled_services').where({ id: mine.visitId }).del();
-    const req = { technicianId: me.id, techRole: 'technician' };
+    await trx('technicians').where({ id: me.id }).update({ can_manage_billing: true });
+    const req = { technicianId: me.id, techRole: 'technician', technician: { can_manage_billing: true } };
     const commit = () => trx.transaction((inner) => winOnRoute(req).beforeCommit(inner, { estimate: mine }));
     await expect(commit()).rejects.toMatchObject({ statusCode: 404 });
     await trx('customers').where({ id: mine.customer_id }).update({ assigned_to: me.id });

@@ -364,7 +364,7 @@ export const markWonMenuItem = (estimate, onWon) => canMarkEstimateWon(estimate)
 // What Mark won does. A commercial proposal win creates the customer when none is linked. It makes no invoice.
 export const wonQuestion = (e) => {
   const billed = e.isCommercialProposal && e.billByInvoice ? " Each visit is billed when it is done." : "";
-  return `Mark ${e.customerName || "this quote"} won?\n\nTurns on the customer. A new plan sends its welcome email. A termite plan can also send its state notice by email and text. No visit or invoice is made.${billed}`;
+  return `Mark ${e.customerName || "this quote"} won?\n\nTurns on the customer. A new plan sends its welcome email. A termite plan can also send its state notice by email and text. No invoice is made. When a visit is already booked on it, the plan's next visits are added.${billed}`;
 };
 // No token, no customer link.
 export const copyLinkMenuItem = (estimate, onCopy) => isOutWithCustomer(estimate) && Boolean(estimate.token) && {
