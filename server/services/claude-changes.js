@@ -22,6 +22,7 @@ const ApprovalsBell = require('./intelligence-bar/approvals-bell');
 const { alreadyTrue, clearAlreadyTrue } = require('./claude-already-true');
 const ClaudeDone = require('./claude-done');
 const ClaudeJobs = require('./claude-jobs');
+const ClaudeAnswers = require('./claude-answers');
 const SuggestedFixes = require('./ai-incidents/suggested-fixes');
 const db = require('../models/db');
 const logger = require('./logger');
@@ -119,7 +120,7 @@ async function askedAlready(actor, { change, input, due_at: dueAt }, mine = null
 }
 
 /** For the chats: the cards he wants different, without those in an area he turned off. */
-const wantsDifferent = async (actor) => (await VoiceWaiting.wantsDifferent(actor.id)).filter(({ change, asked }) => !areaOff(actor, ActionRegistry.actions.get(change), asked));
+const wantsDifferent = async (actor, conn) => (await VoiceWaiting.wantsDifferent(actor.id, conn)).filter(({ change, asked }) => !areaOff(actor, ActionRegistry.actions.get(change), asked));
 
 /** Answers with what the card says, never with the records its preview read. With `answers`, the card he wanted different ends
  * once this one stands in its place. */
@@ -136,7 +137,7 @@ const LATE = { error: 'No request with that id waits for a new card. He wrote so
 async function inItsPlace(actor, request, asked) {
   return db.transaction(async (trx) => {
     const { rows: [{ free }] } = await trx.raw('SELECT pg_try_advisory_xact_lock(hashtext(?), hashtext(?)) AS free', ['claude-replaces', request]);
-    const wish = free && (await wantsDifferent(actor)).find((one) => one.request === request);
+    const wish = free && (await wantsDifferent(actor, trx)).find((one) => one.request === request);
     if (!wish) return LATE;
     // The very change he did not want is no answer, even when it came true since. Issuing a document again can mean a newer draft.
     if (asked.change !== 'issue_staff_document' && wish.change === asked.change && PendingActions.stepKey(wish.change, wish.asked || {}) === PendingActions.stepKey(asked.change, asked.input)) return { already_asked: true, ...DIFFERENT(wish.his_words) };
@@ -159,7 +160,8 @@ async function askFor(actor, asked, wish) {
   const evidence = (await alreadyTrue([{ id: 'asked', tool: asked.change, input: asked.input }])).get('asked');
   if (evidence) return { already_true: true, evidence, next: 'The records already show this, so the owner was not asked. Tell him if he asked for it.' };
   // He said something about this one, so he sees what comes of it.
-  const made = wish ? null : await withoutAsking(actor, asked);
+  // A chat his answer started makes cards and nothing else.
+  const made = wish || actor.only ? null : await withoutAsking(actor, asked);
   if (made?.changed === true) {
     // The change is made: an older request for it that cannot be cleared now leaves at the next look at the list.
     await clearAlreadyTrue(actor.id).then((left) => left && ApprovalsBell.settle(actor.id))
@@ -245,6 +247,6 @@ const MAKE = [
   ...ScreenChanges.TOOLS,
 ];
 
-const toolsFor = (actor) => [...FIND, ...(actor.asksFirst ? ASK : MAKE), ...AgentChecks.TOOLS, ...SuggestedFixes.TOOLS, ...ClaudeJobs.TOOLS];
+const toolsFor = (actor) => [...FIND, ...(actor.asksFirst ? ASK : MAKE), ...AgentChecks.TOOLS, ...SuggestedFixes.TOOLS, ...ClaudeJobs.TOOLS, ...(actor.only ? ClaudeAnswers.TOOLS : [])];
 
 module.exports = { toolsFor, canAsk, suggestChange, wantsDifferent };

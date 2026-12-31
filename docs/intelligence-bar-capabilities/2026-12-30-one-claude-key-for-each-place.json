@@ -1,22 +1,23 @@
 [
   {
-    "id": "0ede3d271a1c842ef3545349",
+    "id": "ea59affd966919a42f91915d",
     "module": "AccessCard.jsx",
     "ui": {
       "file": "client/src/components/admin/AccessCard.jsx",
-      "line": 107,
+      "line": 163,
       "handler": "addKey"
     },
     "operation": {
       "method": "POST",
-      "endpoint": "/admin/claude-access/keys",
+      "endpoint": "/admin/claude-access/:param",
       "resolution": "literal_or_template"
     },
     "status": "reviewed_unmapped",
-    "reviewedFingerprint": "SAPBX-ThcC19OLxoaOouPcbYkEQt2fCZv3Jj-bPRkvA",
+    "reviewedFingerprint": "kNsQjJaYVZT9ICiW8OtQznsLX1a8O5sfma8TQ10Tsak",
     "evidence": [
       "client/src/components/admin/AccessCard.test.jsx",
-      "server/tests/claude-access-postgres.test.js"
+      "server/tests/claude-access-postgres.test.js",
+      "server/tests/claude-answers-postgres.test.js"
     ],
     "exception": {
       "review": "Settings > Account > Access, the owner's login only: source review plus AccessCard.test.jsx; the routes in claude-access-postgres.test.js and glasses-pass-db.test.js.",
@@ -24,23 +25,24 @@
     }
   },
   {
-    "id": "b66d4fc07d2f61b54559a876",
+    "id": "91d7ec8f7cbeada27e7faab0",
     "module": "AccessCard.jsx",
     "ui": {
       "file": "client/src/components/admin/AccessCard.jsx",
-      "line": 110,
+      "line": 166,
       "handler": "renewKey"
     },
     "operation": {
       "method": "POST",
-      "endpoint": "/admin/claude-access/keys/:param/renew",
+      "endpoint": "/admin/claude-access/:param/:param/renew",
       "resolution": "literal_or_template"
     },
     "status": "reviewed_unmapped",
-    "reviewedFingerprint": "ju4Q0R9ZbOvErQ-n9VzoEbBSJlBxXzTv840je43yRbM",
+    "reviewedFingerprint": "EV7OxZSblC4LKVqpWwPFBXy-9xs4E7AtMu4FLNy6d5Q",
     "evidence": [
       "client/src/components/admin/AccessCard.test.jsx",
-      "server/tests/claude-access-postgres.test.js"
+      "server/tests/claude-access-postgres.test.js",
+      "server/tests/claude-answers-postgres.test.js"
     ],
     "exception": {
       "review": "Settings > Account > Access, the owner's login only: source review plus AccessCard.test.jsx; the routes in claude-access-postgres.test.js and glasses-pass-db.test.js.",
