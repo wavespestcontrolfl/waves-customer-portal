@@ -336,11 +336,13 @@ test('changing a card he wanted different says which words it answers, and the n
   serve([{ ...editable(1), note: { id: 'words-1', words: 'Later', at: '2026-12-31T02:00:00Z' } }]);
   page();
   await press('Open: Sample change 1');
+  expect(screen.getByText('You asked: Later')).toBeInTheDocument();
   for (const text of ['New words', 'Newer words']) {
     await press('Edit');
     fireEvent.change(screen.getByLabelText(/Message/), { target: { value: text } });
     await press('Save');
     await screen.findByText('Sample change edited?');
+    expect(screen.queryByText(/You asked/)).not.toBeInTheDocument();
   }
   expect(sent().map(([, body]) => body.note)).toEqual(['words-1', undefined]);
 });
@@ -454,4 +456,17 @@ test('what he answered shows there too, with when', async () => {
   page();
   expect(await screen.findByText('Claude is working on (1)')).toBeInTheDocument();
   expect(screen.getByText(/^Answered, waiting for Claude, Dec 30/)).toBeInTheDocument();
+});
+
+test('what Claude did without asking stands by itself, and Undo says why when it could not', async () => {
+  serve([], { undo: 'It changed since, so it was not undone.' }, [], undefined, { finished: [
+    { id: 'f1', title: 'Change Sample lead', fact: 'New → Duplicate', at: '2026-12-31T01:00:00Z', done: { id: 'd1', undone: false } },
+    { id: 'f2', title: 'Change Other lead', fact: 'You undid this.', at: '2026-12-31T01:00:00Z', done: { id: 'd2', undone: true } }] });
+  page();
+  expect(await screen.findByText('Done for you (2)')).toBeInTheDocument();
+  expect(screen.queryByText(/^Finished/)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Undo: Change Other lead', hidden: true })).not.toBeInTheDocument();
+  await press('Undo: Change Sample lead');
+  expect(await screen.findByText('It changed since, so it was not undone.')).toBeInTheDocument();
+  expect(fetch.mock.calls.some(([path]) => path.endsWith('/admin/agents/done/d1/undo'))).toBe(true);
 });

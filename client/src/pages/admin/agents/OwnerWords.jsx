@@ -26,8 +26,8 @@ export function AnswerForm({ choices, busy, say, children }) {
   );
 }
 
-/** Under a card: what it should be instead. The card is not decided. */
-export function SomethingDifferent({ cardId, onSent }) {
+/** Under a card: what it should be instead, after what he said before (`note`). The card is not decided. */
+export function SomethingDifferent({ cardId, note, onSent }) {
   const [open, setOpen] = useState(false);
   const [words, setWords] = useState("");
   const [busy, setBusy] = useState(false);
@@ -41,7 +41,12 @@ export function SomethingDifferent({ cardId, onSent }) {
       onSent();
     } catch (err) { setFailed(err.message || "That was not saved."); setBusy(false); }
   };
-  if (!open) return <Button variant="ghost" className="justify-self-start" onClick={() => setOpen(true)}>Ask for something different</Button>;
+  if (!open) return (
+    <>
+      {note && <p className="mb-0 mt-3 text-14 text-ink-secondary">You asked: {note.words}</p>}
+      <Button variant="ghost" className="justify-self-start" onClick={() => setOpen(true)}>Ask for something different</Button>
+    </>
+  );
   return (
     <form className="mt-3 grid gap-3" onSubmit={say}>
       <Field label="What should it be?">

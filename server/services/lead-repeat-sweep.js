@@ -81,7 +81,7 @@ const phoneLast10Sql = (column) => `right(regexp_replace(COALESCE(${column}, '')
 const PHONE_LAST10_SQL = phoneLast10Sql('phone');
 // The identity a filing decision read. The locked re-read must match it, so a
 // staff edit between the read and the write wins.
-const PINNED_COLUMNS = ['status', 'phone', 'customer_id', 'first_name', 'last_name', 'address', 'city', 'zip', 'response_time_minutes'];
+const PINNED_COLUMNS = ['status', 'phone', 'customer_id', 'first_name', 'last_name', 'address', 'city', 'zip', 'estimate_id', 'response_time_minutes'];
 
 function phoneLast10(value) {
   const digits = String(value || '').replace(/\D/g, '');
@@ -219,8 +219,9 @@ function sameAsRead(current, read) {
  * File one waiting lead as a duplicate of `root`, in one transaction under the
  * lead's row lock: status + marker, then the Leads page's status_change row.
  * The funnel bridge runs after commit, best-effort, as the Leads page runs it.
+ * `also(trx, moveId)` runs in that transaction, for what must be kept with the filing (claude-done.js).
  */
-async function fileRepeat(database, { lead, root }) {
+async function fileRepeat(database, { lead, root, by = PERFORMED_BY, also = null }) {
   const outcome = await database.transaction(async (trx) => {
     // Lock the repeat AND its root through commit, in id order (one statement,
     // so every writer that locks both takes them in the same order): a root
@@ -247,11 +248,11 @@ async function fileRepeat(database, { lead, root }) {
         updated_at: new Date(),
       });
     if (!updated) return { filed: false, reason: 'claim_lost' };
-    await trx('lead_activities').insert({
+    const [move] = await trx('lead_activities').insert({
       lead_id: lead.id,
       activity_type: 'status_change',
       description: 'Status: new → duplicate',
-      performed_by: PERFORMED_BY,
+      performed_by: by,
       metadata: JSON.stringify({
         status: 'duplicate',
         previous_status: 'new',
@@ -259,7 +260,8 @@ async function fileRepeat(database, { lead, root }) {
         source: SWEEP_SOURCE,
         reason: `Same phone and name as an open lead from the ${REPEAT_WINDOW_DAYS} days before`,
       }),
-    });
+    }).returning('id');
+    if (also) await also(trx, move.id);
     return { filed: true };
   });
   if (outcome.filed) {

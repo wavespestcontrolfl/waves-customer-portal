@@ -71,7 +71,7 @@ function ReviewDialog({ open, left, next, onClose, onDecided, onAnswered, onNext
           {item.answers && <AnswerCard item={item} onAnswered={said} />}
           {editing && <CardEdit item={item} cardId={card.id} onSaved={(made) => onReplaced({ ...made, note: null })} onBack={() => setEditing(false)} />}
           {card && !editing && <PendingActionsCard waiting why={item.why} cancelLabel={item.no} actions={[card]} onEdit={item.edit?.length ? () => setEditing(true) : undefined} onReplaced={onReplaced} onResolved={() => { setSettled(true); onDecided(item); }} />}
-          {card && !editing && !settled && <SomethingDifferent cardId={card.id} onSent={said} />}
+          {card && !editing && !settled && <SomethingDifferent cardId={card.id} note={item.note} onSent={said} />}
           {problem && <RefusedRequest item={item} problem={problem} onDropped={onClose} />}
         </div>
         {settled && next && <Button onClick={() => onNext(next)}>Next</Button>}
@@ -101,12 +101,14 @@ function listsOf({ requests, checks, board }) {
   const ofBoard = (key, toItem) => from(board, (board.value?.[key] || []).map(toItem), (id) => board.change((was) => ({ ...was, [key]: without(id, "key")(was[key]) })));
   const promises = from(checks, (checks.value?.needsYou || []).map(promiseItem), (id) => checks.change((was) => ({ ...was, needsYou: without(id)(was.needsYou) })));
   const asked = from(requests, requests.value?.waiting || []);
+  const ended = from(requests, (requests.value?.finished || []).map(endedItem));
   return {
     // A deadline first, then his answers to chats, fixes and questions.
     decide: [...asked.filter(({ note }) => !note), ...promises.filter(({ late }) => !late), ...ofBoard("fixes", fixItem), ...ofBoard("questions", questionItem)],
     read: [...promises.filter(({ late }) => late), ...ofBoard("audits", auditItem)],
     working: [...asked.filter(({ note }) => note).map(notedItem), ...(checks.value?.ownerAnswered || []).map(saidItem), ...(checks.value?.waiting || []).map(comingUp)],
-    finished: [...from(requests, (requests.value?.finished || []).map(endedItem)), ...(checks.value?.answered || []).map(answeredItem)].sort((a, b) => new Date(b.at) - new Date(a.at)),
+    done: ended.filter(({ done }) => done),
+    finished: [...ended.filter(({ done }) => !done), ...(checks.value?.answered || []).map(answeredItem)].sort((a, b) => new Date(b.at) - new Date(a.at)),
   };
 }
 
@@ -148,19 +150,21 @@ function NeedYou({ items, busy, onOpen }) {
   );
 }
 
-// A request that finished by itself, because the records already showed it, can be put back.
-function PutBack({ item, onBack }) {
+// A request that finished by itself can be put back, and what Claude did without asking can be undone.
+const reopen = (item) => adminFetch("/admin/intelligence-bar/waiting/reopen", { method: "POST", body: JSON.stringify({ pending_action_id: item.id }) });
+const undo = (item) => adminFetch(`/admin/agents/done/${item.done.id}/undo`, { method: "POST" });
+function PutBack({ item, word, save, onBack }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");
   const back = async () => {
     setBusy(true);
     try {
-      await adminFetch("/admin/intelligence-bar/waiting/reopen", { method: "POST", body: JSON.stringify({ pending_action_id: item.id }) });
+      await save(item);
       onBack();
-    } catch (err) { setFailed(err.message || "That was not put back."); setBusy(false); }
+    } catch (err) { setFailed(err.message || "That was not saved."); setBusy(false); }
   };
   if (failed) return <ActionFeedback error>{failed}</ActionFeedback>;
-  return <Button variant="row" className="shrink-0" loading={busy} disabled={item.held} aria-label={`Reopen: ${item.title}`} onClick={back}>Reopen</Button>;
+  return <Button variant="row" className="shrink-0" loading={busy} disabled={item.held} aria-label={`${word}: ${item.title}`} onClick={back}>{word}</Button>;
 }
 
 // Every list is drawn together, so a late one never moves a button of another.
@@ -173,8 +177,9 @@ function WaitingLists({ lists, reads, busy, onOpen, onBack }) {
         {clear && <AllDone />}
         <NeedYou items={lists.decide} busy={busy} onOpen={onOpen} />
         <Section title="To read" items={lists.read}>{(item) => <Row key={item.id} item={item}><RowButton item={item} word="Read" busy={busy} onOpen={onOpen} /></Row>}</Section>
+        <Fold title="Done for you" items={lists.done}>{(item) => <Row key={item.id} item={item}>{!item.done.undone && <PutBack item={item} word="Undo" save={undo} onBack={onBack} />}</Row>}</Fold>
         <Fold title="Claude is working on" items={lists.working}>{(item) => <Row key={item.id} item={item}>{item.opens && <RowButton item={item.opens} word="Open" busy={busy} onOpen={onOpen} />}</Row>}</Fold>
-        <Fold title="Finished" items={lists.finished}>{(item) => <Row key={item.id} item={item}>{item.reopens && <PutBack item={item} onBack={onBack} />}</Row>}</Fold>
+        <Fold title="Finished" items={lists.finished}>{(item) => <Row key={item.id} item={item}>{item.reopens && <PutBack item={item} word="Reopen" save={reopen} onBack={onBack} />}</Row>}</Fold>
       </div>
     </HoldUntilFresh>
   );
@@ -235,7 +240,7 @@ export default function ApprovalsPage() {
       {checks.error && <ActionFeedback error onRetry={checks.reread}>Checks did not load.</ActionFeedback>}
       {board.error && <ActionFeedback error onRetry={board.reread}>Audits and questions did not load.</ActionFeedback>}
       <WaitingLists lists={lists} reads={[requests, checks, board]} busy={busy} onOpen={review} onBack={requests.reread} />
-      {open && <ReviewDialog key={open.card?.id || open.item.id} open={open} left={left} next={next} onClose={() => { setOpen(null); requests.reread(); }} onDecided={decided} onAnswered={answered} onNext={review} onReplaced={(made) => replaced(open.card.id, made)} />}
+      {open && <ReviewDialog key={open.card?.id || open.item.id} open={open} left={left} next={next} onClose={() => { setOpen(null); requests.reread(); checks.reread(); }} onDecided={decided} onAnswered={answered} onNext={review} onReplaced={(made) => replaced(open.card.id, made)} />}
     </UiSurface>
   );
 }
