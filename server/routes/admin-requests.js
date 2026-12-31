@@ -17,8 +17,7 @@ const logger = require('../services/logger');
 const { closeRequestAlertsOnResolve, isOfficeOnly } = require('../services/portal-inbox');
 const { isTechnicianRequest, technicianServicesCustomer } = require('../services/technician-visit-scope');
 const { ownRouteOnly } = require('../services/tech-messages');
-const { requestsForTechnician, requestOnRoute } = require('../services/customers/tech-customer-requests');
-const { lockOwnHome } = require('../services/customers/tech-customer-preferences');
+const { requestsForTechnician, requestOnRoute, lockRequestHome } = require('../services/customers/tech-customer-requests');
 const { requestProperty } = require('../services/service-request-property');
 const AccountMembershipEmail = require('../services/account-membership-email');
 const { convertHeicToJpeg, MAX_HEIC_BYTES } = require('../services/heic-to-jpeg');
@@ -91,7 +90,7 @@ async function officeRequest(req) {
 
 // A technician's save, in the transaction that proves the customer, and the home it is about, are still on their route.
 const onRoute = (req, request, save) => db.transaction(async (trx) => {
-  if (await lockOwnHome(trx, req, request.customer_id, requestProperty(request.metadata)?.id)) return save(trx);
+  if (await lockRequestHome(trx, req, request)) return save(trx);
   throw Object.assign(new Error('Service request not found'), { statusCode: 404, isOperational: true });
 });
 
@@ -105,8 +104,10 @@ router.get('/', async (req, res, next) => {
     if (error) return res.status(400).json({ error: error.details[0].message });
     const { status, openOnly, customerId, limit, page } = value;
     const offset = (page - 1) * limit;
-    const technician = isTechnicianRequest(req);
-    if (technician && !(customerId && await technicianServicesCustomer(req, customerId))) return res.status(404).json({ error: 'Customer not found' });
+    if (isTechnicianRequest(req)) {
+      if (!customerId || !await technicianServicesCustomer(req, customerId)) return res.status(404).json({ error: 'Customer not found' });
+      return res.json({ ...await requestsForTechnician(req, customerId, { limit, offset }), limit, page });
+    }
 
     let query = db('service_requests')
       .leftJoin('customers', 'service_requests.customer_id', 'customers.id')
@@ -148,10 +149,6 @@ router.get('/', async (req, res, next) => {
       const property = requestProperty(metadata);
       return property ? { ...r, property } : r;
     });
-    if (technician) {
-      const theirs = await requestsForTechnician(req, customerId, requests);
-      return res.json({ requests: theirs, total: theirs.length, limit, page });
-    }
 
     let countQuery = db('service_requests');
     if (status) countQuery = countQuery.where({ status });

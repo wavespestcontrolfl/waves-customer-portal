@@ -8,8 +8,8 @@ const db = require('../../models/db');
 const docs = require('../customer-documents');
 const { isNonCustomerContract } = require('../../config/contract-third-party');
 const { customerCodeRedactor } = require('../customer-code-redactor');
-const { lockOwnCustomer } = require('../technician-visit-scope');
-const { homesOnRoute } = require('./tech-customer-home');
+const { isTechnicianRequest } = require('../technician-visit-scope');
+const { visitsEveryHome } = require('./tech-customer-home');
 
 const FILE_FIELDS = ['id', 'documentType', 'documentTypeLabel', 'title', 'description', 'fileName', 'fileSizeBytes', 'createdAt', 'hasFile',
   'emailSendState', 'emailedAt', 'emailedTo', 'canEmail'];
@@ -20,12 +20,6 @@ const AGREEMENT_COLUMNS = {
 };
 const theirs = (file) => docs.ALLOWED_UPLOAD_TYPES.includes(file.documentType);
 
-async function visitsEveryHome(req, customerId, conn = db, options = {}) {
-  const homes = await conn('customer_properties').where({ customer_id: customerId, active: true });
-  return (await homesOnRoute(req, customerId, homes, conn, options)).length === homes.length;
-}
-// Both rules asked again inside a send, with the customer and the visits held until it is on its way.
-const lockOwnDocuments = async (trx, req, customerId) => await lockOwnCustomer(trx, req, customerId) && visitsEveryHome(req, customerId, trx, { lock: true });
 
 async function documentsForTechnician(req, customerId, page) {
   if (!await visitsEveryHome(req, customerId)) return { documents: [], agreements: [], withOffice: true };
@@ -48,4 +42,8 @@ async function mayUseFile(req, customerId, docId) {
   return Boolean(row) && theirs(docs.serializeCustomerDocument(row)) && visitsEveryHome(req, customerId);
 }
 
-module.exports = { documentsForTechnician, mayUseFile, lockOwnDocuments };
+// A download is named after the file, so a code in its name is hidden there too.
+const downloadUrl = async (req, customerId, docId) => docs.getCustomerDocumentDownloadUrl(customerId, docId,
+  isTechnicianRequest(req) ? { rename: await customerCodeRedactor(db, customerId) } : {});
+
+module.exports = { documentsForTechnician, downloadUrl, mayUseFile };

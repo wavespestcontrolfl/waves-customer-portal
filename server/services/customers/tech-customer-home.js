@@ -62,10 +62,20 @@ async function homesOnRoute(req, customerId, homes, conn = db, { lock = false } 
   return homes.filter((home) => home.is_primary || visited(home));
 }
 
+// Something that does not say which home it is about is theirs only when they visit every one, the main home too.
+async function visitsEveryHome(req, customerId, conn = db, options = {}) {
+  const homes = await conn('customer_properties').where({ customer_id: customerId, active: true });
+  if (homes.length < 2) return true;
+  return (await homesOnRoute(req, customerId, homes.map((home) => ({ ...home, is_primary: false })), conn, options)).length === homes.length;
+}
+
+// The same inside a save or a send: the customer and their visits are held until it is done.
+const lockEveryHome = async (trx, req, customerId) => await scope.lockOwnCustomer(trx, req, customerId) && visitsEveryHome(req, customerId, trx, { lock: true });
+
 async function homesForTechnician(req, customerId, homes) {
   const hide = await customerCodeRedactor(db, customerId);
   return (await homesOnRoute(req, customerId, homes))
     .map((home) => ({ ...Object.fromEntries(HOME_FIELDS.map((field) => [field, home[field]])), label: hide(home.label) }));
 }
 
-module.exports = { homeNoteForTechnician, writeHomeNote, homesForTechnician, homesOnRoute };
+module.exports = { homeNoteForTechnician, writeHomeNote, homesForTechnician, homesOnRoute, visitsEveryHome, lockEveryHome };

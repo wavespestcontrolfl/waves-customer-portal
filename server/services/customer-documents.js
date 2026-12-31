@@ -179,10 +179,10 @@ async function uploadCustomerDocument(customerId, { file, documentType, title, d
   return serializeCustomerDocument(inserted);
 }
 
-async function getCustomerDocumentDownloadUrl(customerId, docId) {
+async function getCustomerDocumentDownloadUrl(customerId, docId, { rename = (name) => name } = {}) {
   const row = await db('customer_documents').where({ id: docId, customer_id: customerId }).first();
   if (!row || !row.s3_key || !String(row.s3_key).trim()) throw docError('Document not found.', 404);
-  const downloadName = safeDocumentFileName(row.document_type, row.file_name, fileExtFromName(row.file_name || row.s3_key));
+  const downloadName = safeDocumentFileName(row.document_type, rename(row.file_name), fileExtFromName(row.file_name || row.s3_key));
   return { url: await PhotoService.getDownloadUrl(row.s3_key, downloadName, SIGNED_URL_SECONDS), expiresInSeconds: SIGNED_URL_SECONDS };
 }
 

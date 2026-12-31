@@ -13,7 +13,7 @@ with the office's own components, for a customer on their route. A colleague's c
   "Send the on-the-way text automatically" left this tab for everyone: the feature behind it was removed in #6408, so the
   switch saved a choice nothing read.
 - Summary: the customer's open service requests with their photos. Done closes one and sends nothing; the office's Done emails the
-  customer that the request moved on. A request with card details, or one staff typed in, stays with the office.
+  customer that the request moved on. A request with card details, one staff typed in, or one about a move stays with the office.
 - "Already left a Google review": reads and saves. Asking for a review stays where technicians have it, in the text composer.
 - Documents: the files the office uploaded, to open and to email with a tap, and where each agreement stands. The office keeps uploading
   and removing files, making and cancelling agreements, and Auto Pay authorizations. A customer with a home the technician does not
