@@ -192,6 +192,14 @@ postgres('moving linked jobs together', () => {
     mockStaff = await staff('technician');
     await trx('technicians').where({ id: mockStaff.id }).update({ can_move_visits: true });
     expect(await offer()).toBeFalsy();
+    // Theirs, but older than the days a technician may still open: the route refuses it, and so does the service by itself.
+    const { moveOffer } = require('../services/linked-visits-move');
+    const tech = { techRole: 'technician', technicianId: mockStaff.id };
+    await trx('scheduled_services').where({ customer_id: customerId }).update({ technician_id: mockStaff.id });
+    expect(await moveOffer(tech, lawn.id)).not.toBeNull();
+    await trx('scheduled_services').where({ customer_id: customerId }).update({ scheduled_date: etDateString(addETDays(new Date(), -20)) });
+    expect(await offer()).toBeFalsy();
+    expect(await moveOffer(tech, lawn.id)).toBeNull();
   });
 
   test('the text records what each job was told, and who gets it follows the moved text, not the cancel text', async () => {
@@ -375,6 +383,9 @@ postgres('moving linked jobs together', () => {
     expect((await locks())[1]).toBe(false);
     const asked = async (job) => (await trx('scheduled_services').where({ id: job.id }).first('customer_asked_time')).customer_asked_time === true;
     expect([await asked(lawn), await asked(pest)]).toEqual([true, false]);
+    await trx('scheduled_services').where({ id: pest.id }).update({ customer_asked_time: true });
+    await moveBoth({ customerAskedTime: false, releaseStaffLock: true });
+    expect([await asked(lawn), await asked(pest)]).toEqual([false, true]);
   });
 
   test('a shared hour staff chose anyway is recorded for each job', async () => {

@@ -28,8 +28,11 @@ const dispatch = () => require('../routes/admin-dispatch');
 
 async function movableJobs(conn, req, id) {
   const linked = await openLinkedJobs(conn, id);
-  if (!linked.length || !ownsAll(req, linked)) return [];
+  if (!linked.length) return [];
   const rows = await conn('scheduled_services').whereIn('id', linked.map((j) => j.id));
+  // A technician: every job theirs, and none older than the days they may still open.
+  const { technicianVisitRowInScope } = require('./technician-visit-scope');
+  if (!rows.every((row) => technicianVisitRowInScope(req, row))) return [];
   const { rowIsHeld } = require('./visit-hold');
   if (rows.some((row) => row.visit_id || !row.window_start || !row.window_end || rowIsHeld(row))) return [];
   return linked.map((job) => ({ ...rows.find((row) => same(row.id, job.id)), restorations: job.restorations }));
@@ -75,13 +78,14 @@ async function doneBefore(req, id, stamp, date, newWindow) {
 
 // Each job's move as the board plans it for one visit, with no paid road look-up: that would run inside the transaction.
 async function planEach(req, id, landings, date, { notifyCustomer, body }) {
-  // The lock switch in the window is the opened job's own: the others keep theirs.
-  const { customerAskedTime: _asked, releaseStaffLock: _unlock, ...others } = body;
+  // The lock switch in the window is the opened job's own: the others keep theirs, one a customer asked for too.
+  const { customerAskedTime: _asked, releaseStaffLock: _unlock, ...rest } = body;
+  const bodyFor = (job) => (same(job.id, id) ? body : { ...rest, ...(job.customer_asked_time === true ? { customerAskedTime: true } : {}) });
   const plans = [];
   for (const { job, window } of landings) {
     const planned = await dispatch().planVisitMoveForStaff({
       serviceId: job.id, newDate: date, newWindow: window, notifyCustomer, seriesPolicy: 'single',
-      body: same(job.id, id) ? body : others, actor: { techRole: req.techRole, technicianId: req.technicianId },
+      body: bodyFor(job), actor: { techRole: req.techRole, technicianId: req.technicianId },
       expect: { customer_id: job.customer_id, status: job.status },
     });
     if (!planned.plan) throw refuse(planned.body?.code || 'no_fit', planned.body?.error || NO_FIT);
@@ -130,8 +134,8 @@ async function labelOf(ids) {
 }
 
 // One moved text for each group of jobs that texts the same people, about its first arrival. The first problem is shown. A job
-// nobody was told about gets its reminders armed again, unless it moved since.
-async function tellCustomer(plans, date) {
+// nobody was told about gets its reminders armed again, unless it moved since. `asked`: the customer asked for the opened job's time.
+async function tellCustomer(plans, date, asked) {
   const { sendRescheduleNoticeForVisit } = require('../routes/admin-schedule');
   const untold = new Set(plans.map(({ job }) => job.id));
   const landings = plans.map(({ job, window }) => ({ scheduledServiceId: job.id, appointmentTime: parseETDateTime(`${date}T${window.start}`) }));
@@ -151,7 +155,7 @@ async function tellCustomer(plans, date) {
         sameRecipients: async () => (await Promise.all(ids.map(recipients))).every((key) => key === told),
       };
       const outcome = await sendRescheduleNoticeForVisit(lead.job.id, date, lead.window.start, {
-        previousDate: dateOnlyString(lead.job.scheduled_date), customerAskedTime: [lead, ...others].some(({ plan }) => plan.customerAskedTime), together,
+        previousDate: dateOnlyString(lead.job.scheduled_date), customerAskedTime: asked, together,
       });
       outcomes.push(outcome);
       if (outcome.sent) ids.forEach((one) => untold.delete(one));
@@ -201,7 +205,7 @@ async function moveTogether(req, id, { stamp, newDate, newWindow, notifyCustomer
     await quietly('shared hour', job.id, () => dispatch().recordBadPairOverrideIfNeeded({ req, serviceId: job.id, newDate, newWindow: window, technicianId: job.technician_id }));
     await quietly('board', job.id, () => dispatch().broadcastVisitMove({ result: {}, serviceId: job.id, actor: req, qualityDates: plan.qualityDates }));
   }
-  const notice = notify && current.length > 0 && (await quietly('text', id, () => tellCustomer(current, newDate)) || { sent: false, error: 'The text could not be sent.' });
+  const notice = notify && current.length > 0 && (await quietly('text', id, () => tellCustomer(current, newDate, plans.find(({ job }) => same(job.id, id)).plan.customerAskedTime)) || { sent: false, error: 'The text could not be sent.' });
   const left = await quietly('follow-ups', id, () => followUpsLeft(jobs, newDate)) || [];
   return {
     ids: jobs.map((job) => job.id), warnings: [...new Set([...results.flatMap((r) => r.warnings || []), ...left])],
