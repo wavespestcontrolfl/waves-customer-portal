@@ -28,6 +28,7 @@ const { QUARANTINE_WHERE_SQL } = require('./live-call-transcription');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { isCollectibleOwnInvoice, invoiceAmountDue } = require('./invoice-helpers');
 const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
+const { partnerLabel, partnerOnCall } = require('./call-referral-partner');
 const { listHomePeople } = require('./home-people');
 const { staleAiRowSql } = require('./call-commitments');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
@@ -82,6 +83,8 @@ function isWithinScreenPopWindow(call, nowMs) {
 
 async function resolveCallerIdentity(call, conn) {
   let customerId = call.customer_id || null;
+  const partner = customerId ? null : partnerLabel(await partnerOnCall(call, conn));
+  if (partner) return { caller_type: 'partner', partner: cleanText(partner, 80), customer: null, properties: [], lead: null };
   if (!customerId && call.from_phone) {
     const known = await safeRead('known_caller', () => findOnlyVoiceKnownCallerCustomer(conn, call.from_phone, ['id']), null);
     customerId = known?.id || null;
@@ -380,6 +383,8 @@ function buildLeadPriorityData(lead) {
 }
 
 // The card's address is the picked home's: the people named under it live there.
+const callerNameOf = (id, callRow) => id.customer?.display_name || id.lead?.display_name || id.partner || callRow.from_phone || 'New Caller';
+
 function buildCallerSummary(identity, callRow, selectedProp) {
   const customer = identity.customer ? {
     id: identity.customer.id,
@@ -396,8 +401,7 @@ function buildCallerSummary(identity, callRow, selectedProp) {
     service_interest: identity.lead.service_interest || null,
     address: identity.lead.address,
   } : null;
-  const callerName = customer?.name || lead?.name || callRow.from_phone || 'New Caller';
-  return { customer, lead, callerName };
+  return { customer, lead, callerName: callerNameOf(identity, callRow) };
 }
 
 function buildNewCallerPriorityData() {
@@ -465,7 +469,7 @@ function buildScreenPopEvent(callRow, id, stage) {
   return {
     call_id: callRow.id, stage, state: stage === 'answered' ? 'live' : 'ringing',
     started_at: callStartedAt(callRow) || new Date(), ended_at: hangupAt(callRow), caller_phone: callRow.from_phone || null,
-    caller_type: id.caller_type, caller_name: id.customer?.display_name || id.lead?.display_name || callRow.from_phone || 'New Caller',
+    caller_type: id.caller_type, caller_name: callerNameOf(id, callRow),
     source: callerSource(callRow, id),
     customer_id: id.customer?.id || null, lead_id: id.lead?.id || null, address: id.customer?.address || id.lead?.address || null,
   };
@@ -474,8 +478,12 @@ function buildScreenPopEvent(callRow, id, stage) {
 function buildAdminPushPayload(callRow, id) {
   if (id.customer) return { title: `Incoming call: ${id.customer.display_name}`, body: `${id.customer.address || 'Active customer'}. Tap to see open visits and 5 slots.` };
   if (id.lead) return { title: `Incoming lead: ${id.lead.display_name}`, body: `${id.lead.service_interest || 'Open lead'}. Tap for context and open slots.` };
+  if (id.partner) return { title: `Incoming call: ${id.partner}`, body: 'Referral partner. Tap to see the call.' };
   return { title: `Answered call: ${callRow.from_phone || 'New caller'}`, body: 'New caller. Tap to enter address and see 5 best open slots.' };
 }
+
+// Shown while it rings; anyone else waits until staff pick up.
+const isKnownCaller = (id) => Boolean(id.customer || id.lead || id.partner);
 
 async function toActiveScreenPopItem(row, nowMs, db) {
   if (!isWithinScreenPopWindow(row, nowMs)) return null;
@@ -483,7 +491,7 @@ async function toActiveScreenPopItem(row, nowMs, db) {
   const state = callStateOf(row, nowMs);
   const meta = parseMeta(row.metadata);
   const staffAccepted = Boolean(meta.forward_acceptance?.accepted_at || meta.conference_path?.accepted_leg_sid || meta.live_transcription?.live_at);
-  if (!id.customer && !id.lead && !staffAccepted) return null;
+  if (!isKnownCaller(id) && !staffAccepted) return null;
   return { ...buildScreenPopEvent(row, id, state === 'live' ? 'answered' : 'ring'), state, office_line: cleanText(meta.location || meta.dialed_label, 60) };
 }
 
@@ -537,7 +545,7 @@ async function notifyInboundCallScreenPop({ callSid, stage = 'ring', db = defaul
   if (!callRow) return { skipped: 'not_found' };
 
   const id = await resolveCallerIdentity(callRow, db);
-  const isKnown = Boolean(id.customer || id.lead);
+  const isKnown = isKnownCaller(id);
   const shouldSurface = isKnown || stage === 'answered';
   const socketIo = shouldSurface ? (io || require('../sockets').getIo?.()) : null;
   if (socketIo) socketIo.to(ADMIN_ROOM).emit(SCREEN_POP_EVENT, buildScreenPopEvent(callRow, id, stage));

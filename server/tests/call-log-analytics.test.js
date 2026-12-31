@@ -234,7 +234,7 @@ describe('call-log analytics', () => {
     expect(decorated[1].related_lead).toEqual({ id: LEAD_2, status: 'contacted' });
     expect(decorated[2].related_lead).toBeNull();
     expect(decorated[0]._source_name).toBeUndefined();
-    expect(db.tables).toEqual(['call_log as h', 'leads', 'leads']);
+    expect(db.tables).toEqual(['call_log as h', 'leads', 'referral_partners', 'leads']);
   });
 
   test('a malformed explicit lead stamp fails closed instead of becoming a lead id', () => {
@@ -278,7 +278,7 @@ describe('call-log analytics', () => {
     }]);
     expect(call.related_lead).toBeNull();
     expect(call.source_evidence).toEqual(expect.objectContaining({ kind: 'google_ads', label: 'Google Ads' }));
-    expect(db.tables).toEqual(['call_log as h']);
+    expect(db.tables).toEqual(['call_log as h', 'referral_partners']);
   });
 
   test('settled links honor explicit customer ownership', () => {

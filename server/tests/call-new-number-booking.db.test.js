@@ -496,7 +496,7 @@ describe('what a strong link may do before the number is confirmed', () => {
     await trx('triage_items').where({ call_log_id: callId, reason_code: 'new_number_booking' }).update({ payload: trx.raw("payload - 'unlinked'") });
     expect(await asks()).toBe(false);
     // Whatever the card says, the number stays marked unverified (nothing may save it to the account).
-    expect(fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8')).toMatch(/callerPhoneUnverified = true;\n\s*\/\/[^\n]*\n\s*if \(!await numberCardAsks\(db, call\.id, customerId\)\) \{\n\s*await db\('triage_items'\)/);
+    expect(fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8')).toMatch(/callerPhoneUnverified = true;\n\s*\/\/[^\n]*\n\s*if \(!callPartner && !await numberCardAsks\(db, call\.id, customerId\)\) \{\n\s*await db\('triage_items'\)/);
   });
 
   test('no no-show or late-cancel fee until the card is settled', async () => {

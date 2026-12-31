@@ -12,6 +12,8 @@ jest.mock('../services/messaging/providers/twilio-sms', () => ({
 }));
 const mockCallsCreate = jest.fn(async () => ({ sid: 'CA-bridge' }));
 jest.mock('twilio', () => jest.fn(() => ({ calls: { create: mockCallsCreate } })));
+const mockPartner = jest.fn(async () => null);
+jest.mock('../services/call-referral-partner', () => ({ partnerForPhone: (...a) => mockPartner(...a), partnerLabel: (p) => p.contact_name }));
 jest.mock('../config', () => ({ twilio: { accountSid: 'AC-test', authToken: 'tok' } }));
 
 const db = require('../models/db');
@@ -49,6 +51,16 @@ test('rings the staff phone from the chosen line; the customer rides the prompt 
   expect(args.statusCallback).toBe('https://portal.example.com/api/webhooks/twilio/call-status?callLogId=log-1');
   expect(updates[0]).toMatchObject({ twilio_call_sid: 'CA-bridge' });
   expect(recordTouchpoint).toHaveBeenCalledWith(expect.objectContaining({ customerId: 'c1', channel: 'voice', ourEndpointId: '+19413529161', direction: 'outbound', adminUserId: 'tech-1', twilioSid: 'CA-bridge' }));
+});
+
+test('a referral partner dialed from a customer\'s profile is not logged as that customer\'s call', async () => {
+  const { inserted } = primeDb();
+  mockPartner.mockResolvedValueOnce({ contact_name: 'Jordan' });
+  await placeBridgeCall({ to: '+12395550141', bridgePhone: '+19415550101', from: '+19413529161', customer: { id: 'c1' }, source: 'admin-click', leadName: 'Morgan' });
+  expect(mockCallsCreate.mock.calls[0][0].url).toMatch(/leadName=Jordan$/);
+  expect(mockPartner).toHaveBeenCalledWith('+12395550141');
+  expect(inserted[0]).toMatchObject({ customer_id: null, to_phone: '+12395550141' });
+  expect(recordTouchpoint).toHaveBeenCalledWith(expect.objectContaining({ customerId: null, contactPhone: '+12395550141' }));
 });
 
 // bridgeFrom splits the two legs: the staff ring presents it while `from`

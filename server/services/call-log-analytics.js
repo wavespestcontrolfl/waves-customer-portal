@@ -4,6 +4,7 @@ const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { sharedLineNumbers } = require('../config/shared-phone-lines');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { CALLER_TYPE_BY_KEY, addCallerTypeJoins, callerTypeCaseSql } = require('./call-caller-type');
+const { partnerLabel, partnersOnCalls } = require('./call-referral-partner');
 const { DIALED_PHONE_SQL, isPhoneOriginLead, joinFirstContactLine, sourceEvidenceForLead } = require('./lead-source-evidence');
 
 const TIME_ZONE = 'America/New_York';
@@ -498,9 +499,10 @@ async function loadOriginalSources(conn, calls, firstCallByKey, leadByCall) {
 }
 
 async function decorateCalls(conn, calls) {
-  const [firstCallByKey, leadByCall] = await Promise.all([
+  const [firstCallByKey, leadByCall, partnerByCall] = await Promise.all([
     loadCallerHistory(conn, calls),
     loadRelatedLeads(conn, calls),
+    partnersOnCalls(calls, conn),
   ]);
   const originByCall = await loadOriginalSources(conn, calls, firstCallByKey, leadByCall);
   return calls.map((raw) => {
@@ -512,6 +514,7 @@ async function decorateCalls(conn, calls) {
       source_evidence: displayEvidence(raw),
       original_source: originByCall.get(raw.id) || null,
       related_lead: lead ? { id: lead.id, status: lead.status || null } : null,
+      partner_name: partnerLabel(partnerByCall.get(raw.id)),
     };
   });
 }
@@ -583,6 +586,7 @@ module.exports = {
   applyCallListOrder,
   decorateCalls,
   loadCurrentMonth,
+  loadRelatedLeads,
   sourceEvidence,
   sourceSelectColumns,
   _private: {

@@ -409,14 +409,15 @@ async function resolveOrInsertAllowlistCustomerTx(trx, existingCustomerId, allow
       this.orWhereRaw(`right(regexp_replace(regexp_replace(COALESCE(${col}, ''), '\\s*(ext(ension|n){0,1}\\.{0,1}|x|#)\\s*[:=.-]{0,1}\\s*\\d{1,6}\\D*$', '', 'i'), '[^0-9]', '', 'g'), 10) = ?`, [digits]);
     }
   }).first('id');
-  if (existing) return { status: 'requires_office_review' };
+  // A referral partner calls for a client: the office books it, and he is never made the customer.
+  if (existing || await require('../call-referral-partner').activePartner(canonicalPhone, trx)) return { status: 'requires_office_review' };
   const row = buildAllowlistCustomerInsertRow(allowlistCustomerData, canonicalPhone);
   const { ensureCustomerAccount } = require('../../routes/admin-customers');
   let account;
   try {
     account = await ensureCustomerAccount(trx, { firstName: row.first_name, lastName: row.last_name, phone: canonicalPhone });
   } catch (err) {
-    if (err?.statusCode === 409 || err?.status === 409) return { status: 'requires_office_review' };
+    if ([err?.statusCode, err?.status].includes(409)) return { status: 'requires_office_review' };
     throw err;
   }
   if (!account || account.created !== true || !account.accountId) return { status: 'requires_office_review' };

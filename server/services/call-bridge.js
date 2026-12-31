@@ -14,6 +14,7 @@
 const db = require('../models/db');
 const { classifyProviderFailure } = require('./messaging/providers/twilio-sms');
 const logger = require('./logger');
+const { partnerForPhone, partnerLabel } = require('./call-referral-partner');
 
 // `from` is the caller ID the CUSTOMER sees (call_log.from_phone, the
 // touchpoint endpoint, and the /outbound-connect <Dial callerId>). The staff
@@ -42,7 +43,7 @@ function buildPromptParams({ to, from, callLogId, leadName, eventLabel, standalo
   return params;
 }
 
-async function placeBridgeCall({ to, bridgePhone, from, bridgeFrom = from, customer = null, source, adminUserId = null, metadata = null, leadName = '', eventLabel = '', ringTimeoutSeconds = null, reservedCallLogId = null }) {
+async function placeBridgeCall({ to, bridgePhone, from, bridgeFrom = from, customer = null, source, adminUserId = null, metadata = null, leadName = '', eventLabel = '', ringTimeoutSeconds = null, reservedCallLogId }) {
   const twilio = require('twilio');
   const config = require('../config');
   if (!config.twilio.accountSid || !config.twilio.authToken) {
@@ -56,10 +57,14 @@ async function placeBridgeCall({ to, bridgePhone, from, bridgeFrom = from, custo
   // Insert call_log FIRST so outbound-admin-prompt / outbound-connect can
   // update the row reliably. Twilio typically fires those webhooks 2–5s
   // after calls.create() returns, but racing the insert is cheap to avoid.
-  const callLogId = reservedCallLogId || (await insertBridgeRow({ to, from, customer, source, metadata }));
+  // A referral partner dialed from a customer's profile is still the partner's call: one nobody answers has no
+  // recording pass to take the link off later. Staff hear his name, not the customer's.
+  const partner = await partnerForPhone(to);
+  const [linked, spokenName] = partner ? [null, partnerLabel(partner)] : [customer, leadName];
+  const callLogId = reservedCallLogId || (await insertBridgeRow({ to, from, customer: linked, source, metadata }));
 
   const standalone = isStandaloneBridgeMetadata(metadata);
-  const promptParams = buildPromptParams({ to, from, callLogId, leadName, eventLabel, standalone });
+  const promptParams = buildPromptParams({ to, from, callLogId, leadName: spokenName, eventLabel, standalone });
 
   // Step 1: ring the staff phone. On press-1 the customer is dialed. A
   // rejected create never produces a status callback, so the row is closed
@@ -104,10 +109,10 @@ async function placeBridgeCall({ to, bridgePhone, from, bridgeFrom = from, custo
   // /call-status and the recording callbacks find the row by.
   if (callLogId) await backfillCallSid(callLogId, call.sid);
   require('./conversations').recordTouchpoint({
-    customerId: customer?.id || null,
+    customerId: linked?.id || null,
     channel: 'voice',
     ourEndpointId: from,
-    contactPhone: customer ? null : to,
+    contactPhone: linked ? null : to,
     direction: 'outbound',
     authorType: 'admin',
     adminUserId,
