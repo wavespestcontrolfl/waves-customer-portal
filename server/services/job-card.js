@@ -69,6 +69,7 @@ const { isServingProtocol } = require('./lawn-program');
 const { getAreaRainfall } = require('./lawn-water-area');
 const { latestComparableGroupApplication, evaluateWaveGuardManagerApprovals } = require('./waveguard-approval-engine');
 const { fertilizerSafetyRules } = require('./lawn-fertilizer-safety');
+const { EVERY_VISIT_SAFETY } = require('../config/every-visit-safety');
 const { resolveProductIn, noProductSentence, governedRateFor, addOnKeyOfVisit } = require('./area-addon-governed-rate');
 const { coveredByBackup, planOnHand } = require('../utils/protocol-backup-product');
 const { labelUseRate, labelRateCarrier, labelRateHoldText, perGallonRate, normalizeEpa } = require('../utils/protocol-label-rate');
@@ -2692,6 +2693,7 @@ function visitProtocolSummary(primaryKey, { visit, note, addons, procedure }) {
     addons: addons.map(({ procedure: addonProcedure, serviceKey: _serviceKey, ...addon }) => addon),
     protocol: {
       enabled: true,
+      everyVisit: EVERY_VISIT_SAFETY,
       procedure: procedure || null,
       serviceKey: primaryKey || undefined,
       addons: addons.map(({ name, serviceKey, procedure: addonProcedure, note: addonNote }) => ({ name, serviceKey: serviceKey || undefined, procedure: addonProcedure || null, note: addonNote || null })),

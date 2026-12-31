@@ -96,6 +96,8 @@ describe('visit gear', () => {
     expect(sealing.map(({ name }) => name)).toEqual(['Steel wool', 'Wire mesh (hardware cloth), 1/4 in', 'DAP Concrete sealant, walls', 'ASI 502 silicone, metal']);
     expect(sealing.every(({ photo }) => /^data:image\/webp;base64,.+#/.test(photo))).toBe(true);
     expect((await brief('Rodent Trapping Service', 2)).map(({ name }) => name)).toEqual(['Victor rat snap traps']);
+    // The key that opens a rodent bait station (owner 2026-12-31).
+    expect((await brief('Rodent Bait Station Service', 5)).map(({ name }) => name)).toEqual(['EVO station key and stakes']);
   });
 
   test('every entry names a real protocol visit and known gear', () => {
