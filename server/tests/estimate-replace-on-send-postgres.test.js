@@ -14,6 +14,7 @@ jest.mock('../models/db', () => new Proxy((...args) => mockConnection(...args), 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const crypto = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const ADDRESS = '1 Sample Street, Bradenton, FL 34205';
 const plan = (...services) => JSON.stringify({ result: { recurring: { services: services.map((service) => ({ service, mo: 40 })) } } });
@@ -39,7 +40,7 @@ postgres('a sent estimate replaces the older open one (live Postgres)', () => {
     trx = await database.transaction();
     mockConnection = trx;
     customerId = crypto.randomUUID();
-    await trx('customers').insert({ id: customerId, first_name: 'Pat', last_name: 'Sample', phone: `+1941555${String(crypto.randomInt(1000, 9999))}` });
+    await trx('customers').insert({ id: customerId, first_name: 'Pat', last_name: 'Sample', phone: testPhone() });
   });
 
   afterEach(async () => { await trx?.rollback(); });
