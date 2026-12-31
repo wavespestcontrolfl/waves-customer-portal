@@ -159,7 +159,7 @@ async function noteDifferent(actorId, id, said) {
 /** What he said to each card he wants different. `request` names the words too: words he wrote since are another request. */
 async function wantsDifferent(actorId) {
   return (await list(actorId, { from: 'claude', limit: Infinity })).filter(({ note }) => note)
-    .map(({ id, taskId, title, tool, note, row }) => ({ request: note.id, card: { id }, taskId, title, change: tool, asked: row.request.edited || row.request.asked || null, his_words: note.words, said_at: note.at }));
+    .map(({ id, taskId, title, tool, note, row }) => ({ request: note.id, card: { id }, taskId, title, change: tool, asked: row.request.edited || row.request.asked || null, his_words: note.words, said_at: note.at, due_at: new Date(row.request.due_at || 0) > new Date() ? row.request.due_at : undefined }));
 }
 
 /** Ends one of his waiting cards by itself. `unless` is read after the card is locked, so words he wrote or a card he put back
@@ -182,19 +182,17 @@ const askedAgain = (actorId, { request, taskId }) => endCard(actorId, { task_id:
 async function replaceWith(actorId, wish, { id: mine, own }) {
   return db.transaction(async (trx) => {
     const rows = await trx('ib_pending_actions').whereIn('id', [wish.card.id, mine]).where({ requested_by: String(actorId) }).orderBy('id').forUpdate()
-      .select('id', 'status', 'contract_hash', 'result', trx.raw('created_at::text AS made_at, updated_at::text AS ended_at'));
+      .select('id', 'status', 'contract_hash', trx.raw('created_at::text AS made_at, updated_at::text AS ended_at'));
     const old = rows.find(({ id }) => id === wish.card.id);
     const made = rows.find(({ id }) => id === mine);
     if (!old || !made) return 'late';
-    // Two chats asked for the same thing: the other one put this very card in its place.
-    if (old.result?.by === mine) return null;
     const his = (id) => trx('ib_pending_actions').where({ id });
     // Making a card can end an older one like it, in one transaction: then both carry the same time.
     const byMine = old.status === 'cancelled' && old.ended_at === made.made_at;
     const same = made.contract_hash === old.contract_hash;
     const read = await trx('ib_tasks').where({ id: wish.taskId }).whereRaw("request->'note'->>'id' = ?", [wish.request]).first('id');
     if (!same && read && (byMine || old.status === 'pending')) {
-      await his(old.id).update({ status: 'cancelled', result: JSON.stringify({ ended: `${DIFFERENT} Claude made a new card.`, by: mine }), updated_at: trx.fn.now() });
+      await his(old.id).update({ status: 'cancelled', result: JSON.stringify({ ended: `${DIFFERENT} Claude made a new card.` }), updated_at: trx.fn.now() });
       return null;
     }
     if (own) await his(mine).where({ status: 'pending' }).del();

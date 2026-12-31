@@ -69,7 +69,7 @@ function ReviewDialog({ open, left, next, onClose, onDecided, onAnswered, onNext
           {left > 1 && <p className="m-0 mb-1 text-14 text-ink-secondary">{left} left</p>}
           {item.due && <p className="m-0 mb-1 text-14 font-medium text-alert-fg">{item.fact}</p>}
           {item.answers && <AnswerCard item={item} onAnswered={said} />}
-          {editing && <CardEdit item={item} cardId={card.id} onSaved={onReplaced} onBack={() => setEditing(false)} />}
+          {editing && <CardEdit item={item} cardId={card.id} onSaved={(made) => onReplaced({ ...made, note: null })} onBack={() => setEditing(false)} />}
           {card && !editing && <PendingActionsCard waiting why={item.why} cancelLabel={item.no} actions={[card]} onEdit={item.edit?.length ? () => setEditing(true) : undefined} onReplaced={onReplaced} onResolved={() => { setSettled(true); onDecided(item); }} />}
           {card && !editing && !settled && <SomethingDifferent cardId={card.id} onSent={said} />}
           {problem && <RefusedRequest item={item} problem={problem} onDropped={onClose} />}
@@ -188,8 +188,8 @@ function nextAfter(items, item) {
 }
 
 // The card the server made in place of the item's own: shown again, or with his change in it.
-const madeAgain = (item, { pendingAction, by, edit = item.edit }) => ({
-  item: { ...item, id: pendingAction.id, title: pendingAction.contract?.plain?.title || item.title, due: null, ...by, edit },
+const madeAgain = (item, { pendingAction, by, edit = item.edit, note = item.note }) => ({
+  item: { ...item, id: pendingAction.id, title: pendingAction.contract?.plain?.title || item.title, due: null, ...by, edit, note },
   card: { ...pendingAction, receivedAt: Date.now() },
 });
 

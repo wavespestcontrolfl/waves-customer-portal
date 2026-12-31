@@ -332,6 +332,19 @@ test('an edit sends only what he changed, then shows the new card to approve', a
   expect(sent()).toEqual([['edit', { pending_action_id: 'card-1', changes: { message: 'New words' } }], ['confirm-action', { pending_action_id: 'card-edited', contract_hash: 'hash-edited' }]]);
 });
 
+test('changing a card he wanted different says which words it answers, and the next change has none', async () => {
+  serve([{ ...editable(1), note: { id: 'words-1', words: 'Later', at: '2026-12-31T02:00:00Z' } }]);
+  page();
+  await press('Open: Sample change 1');
+  for (const text of ['New words', 'Newer words']) {
+    await press('Edit');
+    fireEvent.change(screen.getByLabelText(/Message/), { target: { value: text } });
+    await press('Save');
+    await screen.findByText('Sample change edited?');
+  }
+  expect(sent().map(([, body]) => body.note)).toEqual(['words-1', undefined]);
+});
+
 test('a refused edit keeps his words and says why, and Back returns to the card', async () => {
   serve([editable(1)], { edit: 'Check this one: Message.' });
   page();

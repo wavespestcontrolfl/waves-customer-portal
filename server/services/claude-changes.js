@@ -140,12 +140,23 @@ const wantsDifferent = async (actor) => (await VoiceWaiting.wantsDifferent(actor
 async function suggestChange(actor, { answers, ...asked }) {
   const refused = cannotAsk(actor, { ...asked, answers });
   if (refused) return refused;
-  const wish = answers && (await wantsDifferent(actor)).find(({ request }) => request === String(answers).toLowerCase());
-  if (answers && !wish) return { error: 'No request with that id waits for a new card. Use list_checks.', code: 'not_found' };
-  // The very change he did not want is no answer, even when it came true since. Issuing a document again can mean a newer draft.
-  if (wish && asked.change !== 'issue_staff_document' && wish.change === asked.change && PendingActions.stepKey(wish.change, wish.asked || {}) === PendingActions.stepKey(asked.change, asked.input)) return { already_asked: true, ...DIFFERENT(wish.his_words) };
-  const { card_id: mine, ...made } = await askFor(actor, asked, wish);
-  return wish ? replaced(actor, wish, made, mine) : made;
+  if (answers) return inItsPlace(actor, String(answers).toLowerCase(), asked);
+  const { card_id: made, ...answer } = await askFor(actor, asked);
+  return answer;
+}
+
+const LATE = { error: 'No request with that id waits for a new card. He wrote something else since, or another chat has it. Use list_checks.', code: 'not_found' };
+/** One chat at a time works on one request of his, from reading it to the new card. Another one is sent away, not kept waiting. */
+async function inItsPlace(actor, request, asked) {
+  return db.transaction(async (trx) => {
+    const { rows: [{ free }] } = await trx.raw('SELECT pg_try_advisory_xact_lock(hashtext(?), hashtext(?)) AS free', ['claude-replaces', request]);
+    const wish = free && (await wantsDifferent(actor)).find((one) => one.request === request);
+    if (!wish) return LATE;
+    // The very change he did not want is no answer, even when it came true since. Issuing a document again can mean a newer draft.
+    if (asked.change !== 'issue_staff_document' && wish.change === asked.change && PendingActions.stepKey(wish.change, wish.asked || {}) === PendingActions.stepKey(asked.change, asked.input)) return { already_asked: true, ...DIFFERENT(wish.his_words) };
+    const { card_id: mine, ...made } = await askFor(actor, { due_at: wish.due_at, ...asked }, wish);
+    return replaced(actor, wish, made, mine);
+  });
 }
 
 /** Ends the card he wanted different. Not when `made` failed, may have happened, or is that very card. */
@@ -155,7 +166,7 @@ async function replaced(actor, wish, made, mine) {
     : void await VoiceWaiting.askedAgain(actor.id, wish);
   await ApprovalsBell.settle(actor.id);
   if (gone === 'same') return { already_asked: true, ...DIFFERENT(wish.his_words) };
-  return gone ? { error: 'He wrote something else since, or another chat already asked again. Use list_checks.', code: 'not_found' } : made;
+  return gone ? LATE : made;
 }
 
 async function askFor(actor, asked, wish) {

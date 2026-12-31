@@ -275,6 +275,18 @@ suite('a change Claude asks for', () => {
       expect(await left()).toEqual([]);
     });
 
+    test('the new card keeps the deadline, unless the chat gives another', async () => {
+      const [due, later] = [2, 3].map((days) => new Date(Date.now() + days * 86400000).toISOString());
+      await ask('Nokomis', { due_at: due });
+      for (const [city, more, now] of [['Osprey', {}, due], ['Laurel', { due_at: later }, later]]) {
+        const [item] = await waiting();
+        await different(item.id, city);
+        const [{ request }] = await wants();
+        await ask(city, { answers: request, ...more });
+        expect(new Date((await waiting())[0].due).toISOString()).toBe(now);
+      }
+    });
+
     test('a stage the quote proves is a card too, once he wanted another one', async () => {
       const [lead, quote] = [crypto.randomUUID(), crypto.randomUUID()];
       await db('estimates').insert({ id: quote, status: 'sent', sent_at: new Date() });
@@ -316,6 +328,22 @@ suite('a change Claude asks for', () => {
       expect(left).toHaveLength(1);
       expect(left[0].id).not.toBe(item.id);
       expect(left[0].note).toBeUndefined();
+    });
+
+    test('two chats that change one field of a lead at once leave one new card', async () => {
+      const lead = crypto.randomUUID();
+      await db('leads').insert({ id: lead, first_name: 'Fixture', last_name: 'Race', status: 'new' });
+      const named = (first, more = {}) => use('suggest_change', { change: 'update_lead_contact', input: { lead_id: lead, first_name: first }, why: 'Wrong name', ...more });
+      try {
+        await named('Osprey');
+        const [item] = await waiting();
+        await different(item.id, 'Laurel or Venice');
+        const [{ request }] = await wants();
+        await Promise.all(['Laurel', 'Venice'].map((first) => named(first, { answers: request })));
+        const left = await waiting();
+        expect(left).toHaveLength(1);
+        expect(left[0].note).toBeUndefined();
+      } finally { await db('leads').where({ id: lead }).del(); }
     });
 
     test('list_checks says when more follows, and the next page has it', async () => {
@@ -394,7 +422,7 @@ suite('a change Claude asks for', () => {
   });
 
   describe('the owner edits a card', () => {
-    const edit = (id, changes, as = staff()) => send('POST', `${IB}/waiting/edit`, as, { pending_action_id: id, changes });
+    const edit = (id, changes, as = staff(), note = undefined) => send('POST', `${IB}/waiting/edit`, as, { pending_action_id: id, changes, note });
     const statusNow = async (id) => (await db('leads').where({ id }).first('status')).status;
     let lead;
     beforeEach(async () => {
@@ -456,7 +484,11 @@ suite('a change Claude asks for', () => {
       const [item] = await waiting();
       expect((await send('POST', `${IB}/waiting/different`, staff(), { pending_action_id: item.id, words: 'Another status' })).status).toBe(200);
       expect((await bells())[0].done_at).not.toBeNull();
-      await edit(item.id, { new_status: 'unresponsive' });
+      const [{ note }] = await waiting();
+      // An editor opened before he wrote that does not know it.
+      expect((await edit(item.id, { new_status: 'unresponsive' })).body.code).toBe('words_since');
+      expect((await waiting())[0].note).toEqual(note);
+      expect((await edit(item.id, { new_status: 'unresponsive' }, staff(), note.id)).status).toBe(200);
       expect((await waiting())[0].note).toBeUndefined();
       expect((await bells())[0].done_at).toBeNull();
     });
