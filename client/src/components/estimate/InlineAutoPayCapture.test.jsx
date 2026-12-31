@@ -89,13 +89,11 @@ describe('InlineAutoPayCapture Payment Element lifecycle', () => {
 describe('InlineAutoPayCapture tender-aware consent', () => {
   function makeTenderStub() {
     const handlers = {};
+    // Every listener on one event runs, as on Stripe's element.
+    const on = vi.fn((event, handler) => { const earlier = handlers[event]; handlers[event] = (...args) => { earlier?.(...args); handler(...args); }; });
+    const element = { mount: vi.fn(), on, off: vi.fn() };
     const StripeCtor = vi.fn(() => ({
-      elements: vi.fn(() => ({
-        create: vi.fn(() => ({
-          mount: vi.fn(),
-          on: vi.fn((event, handler) => { handlers[event] = handler; }),
-        })),
-      })),
+      elements: vi.fn(() => ({ create: vi.fn(() => element), getElement: vi.fn(() => element) })),
       retrieveSetupIntent: vi.fn(),
       confirmSetup: vi.fn(),
     }));
@@ -265,6 +263,24 @@ describe('InlineAutoPayCapture tender-aware consent', () => {
       await flush();
       expect(queryByText('Use a different payment method')).toBeNull();
     });
+  });
+
+  it('says one step is left once the bank is linked, and stops once the box is checked', async () => {
+    const { StripeCtor, handlers } = makeTenderStub();
+    const { getByRole, queryByText } = render(
+      <InlineAutoPayCapture intent={{ ...INTENT, paymentMethodTypes: ['card', 'us_bank_account'] }} loadStripeSdk={vi.fn(() => Promise.resolve(StripeCtor))} />,
+    );
+    await flush();
+    const line = /Bank linked\. One step left: check the box, then tap Confirm booking\./;
+    expect(queryByText(line)).toBeNull();
+    await act(async () => { handlers.change({ value: { type: 'us_bank_account' }, complete: false }); });
+    expect(queryByText(line)).toBeNull();
+    await act(async () => { handlers.change({ value: { type: 'us_bank_account' }, complete: true }); });
+    expect(queryByText(line)).toBeInTheDocument();
+    await act(async () => { getByRole('checkbox').click(); });
+    expect(queryByText(line)).toBeNull();
+    await act(async () => { handlers.change({ value: { type: 'card' }, complete: true }); });
+    expect(queryByText(line)).toBeNull();
   });
 
   it('keeps the card copy when the intent is card-only', async () => {
