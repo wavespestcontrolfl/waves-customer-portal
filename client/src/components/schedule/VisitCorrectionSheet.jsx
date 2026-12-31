@@ -23,15 +23,14 @@ export default function VisitCorrectionSheet({ service, onClose, onSaved }) {
     onClose?.();
   };
 
-  const patch = (what, body) => adminFetch(`/admin/dispatch/${service.id}/${what}`, { method: 'PATCH', body: JSON.stringify(body) });
   const save = async () => {
     if (savingRef.current) return;
     savingRef.current = true;
     setSaving(true);
     setError(null);
     try {
-      if (onSite !== undefined) await patch('time-on-site', { minutes: onSite });
-      if (reentry) await patch('reentry', reentry);
+      if (onSite !== undefined) await adminFetch(`/admin/dispatch/${service.id}/time-on-site`, { method: 'PATCH', body: JSON.stringify({ minutes: onSite }) });
+      if (reentry) await adminFetch(`/admin/dispatch/${service.id}/reentry`, { method: 'PATCH', body: JSON.stringify(reentry) });
       onSaved?.();
     } catch (err) {
       setError(err?.message || 'Not saved. Try again.');
