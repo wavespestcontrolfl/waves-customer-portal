@@ -612,6 +612,11 @@ async function findDerivedCard(pin, sourceId, requestedBy) {
 // caller's transaction, so a failed re-proposal puts the card back.
 // `replacesStep`: the fresh card takes this card's step in the same task,
 // unless the continued task already replaced this card.
+/** Ends an open card now, inside the transaction that stores the one the owner changed it into. */
+async function endOpenAction(id, requestedBy, trx) {
+  await trx('ib_pending_actions').where({ id, requested_by: String(requestedBy), status: 'pending' }).update({ expires_at: trx.fn.now() });
+}
+
 async function retireExpiredAction(id, requestedBy, { trx = null, replacesStep = false } = {}) {
   const q = trx || db;
   const [row] = await q('ib_pending_actions')
@@ -711,6 +716,7 @@ module.exports = {
   cancelPendingAction,
   getPendingRow,
   findDerivedCard,
+  endOpenAction,
   retireExpiredAction,
   recordResult,
   getActionReceipt,

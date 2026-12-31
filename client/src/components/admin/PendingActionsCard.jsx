@@ -257,7 +257,7 @@ function PickerButtons({ picked, busy, status, onChoose, onCancel }) {
   );
 }
 
-export default function PendingActionsCard({ actions, onResolved, inTask = false, waiting = false, why, cancelLabel }) {
+export default function PendingActionsCard({ actions, onResolved, inTask = false, waiting = false, why, cancelLabel, onEdit, onReplaced }) {
   // status per action id: undefined | 'confirming' | 'confirmed' | 'cancelling' | 'cancelled' | 'failed'
   const [statusById, setStatusById] = useState({});
   const [errorById, setErrorById] = useState({});
@@ -423,17 +423,14 @@ export default function PendingActionsCard({ actions, onResolved, inTask = false
     }
   };
 
-  // Show again: the server proposes the same action afresh (new numbers, new
-  // card) or answers with the refusal a fresh request would get.
+  // Show again: a new card with new numbers, or the refusal a fresh request would get.
   const showAgain = async (action) => {
     if (inFlightRef.current.has(action.id)) return;
     inFlightRef.current.add(action.id);
     setReshowingById((previous) => ({ ...previous, [action.id]: true }));
     try {
-      const body = await adminFetch("/admin/intelligence-bar/show-again", {
-        method: "POST",
-        body: JSON.stringify({ pending_action_id: action.id }),
-      });
+      const body = await adminFetch("/admin/intelligence-bar/show-again", { method: "POST", body: JSON.stringify({ pending_action_id: action.id }) });
+      if (onReplaced) { onReplaced(body); return; }
       setStatus(action.id, "reshown");
       addFollowUp(action, body.pendingAction);
     } catch (err) {
@@ -502,7 +499,7 @@ export default function PendingActionsCard({ actions, onResolved, inTask = false
           return (
             <PlainCard key={action.id} plain={action.contract.plain} status={status} detail={detail} receipt={savedReceipt} titleId={titleId}
               remaining={remaining} number={cardIndex + 1} total={shown.length}
-              why={why} noFold={Boolean(cancelLabel)} cancelLabel={cancelLabel} overflow={action.contract.more_effects} details={<ContractView contract={action.contract} showApproval={!settled} open={Boolean(cancelLabel)} />}
+              why={why} onEdit={onEdit} noFold={Boolean(cancelLabel)} cancelLabel={cancelLabel} overflow={action.contract.more_effects} details={<ContractView contract={action.contract} showApproval={!settled} open={Boolean(cancelLabel)} />}
               onConfirm={() => decide(action, "confirm")} onCancel={() => decide(action, "cancel")} onCheck={() => checkStatus(action)} />
           );
         }

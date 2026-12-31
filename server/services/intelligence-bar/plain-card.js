@@ -518,9 +518,9 @@ const named = (words) => (about) => {
 const reminderWords = (question, over) => named(({ preview }) => preview.preview === true && {
   title: `${question(preview.customer_name || 'this bill')}?`, place: preview.invoice_number ? `Bill ${preview.invoice_number}` : null, ...over,
 });
-WORDS.pause_invoice_reminders = reminderWords((who) => `Pause reminders for ${who}`, { button: 'Pause', done: 'The reminders are paused.', not_done: 'The reminders are still on.' });
+WORDS.pause_invoice_reminders = reminderWords((who) => `Pause reminders for ${who}`, { button: 'Pause', done: 'The reminders are paused.', not_done: 'The reminders did not change.' });
 // A resume can also land on an Auto Pay hold or at the end of the reminders: the common words say what happens then.
-const turnOn = reminderWords((who) => `Turn reminders back on for ${who}`, { button: 'Turn on', done: 'The reminders are on.', not_done: 'The reminders are still off.' });
+const turnOn = reminderWords((who) => `Turn reminders back on for ${who}`, { button: 'Turn on', done: 'The reminders are on.', not_done: 'The reminders did not change.' });
 WORDS.resume_invoice_reminders = (about) => about.preview.resumes_to === 'active' && turnOn(about);
 WORDS.stop_invoice_reminders = reminderWords((who) => `Stop reminders for ${who} for good`, { button: 'Stop', done: 'The reminders are stopped.', not_done: 'The reminders were not stopped.' });
 WORDS.unschedule_social_post = named(({ preview }) => preview.preview === true && {

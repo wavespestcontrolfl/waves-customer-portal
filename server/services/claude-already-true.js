@@ -84,9 +84,10 @@ const PROOFS = {
     load: (requests, conn) => newestVersions(conn),
     proves: ({ document, edits }, versions) => {
       const found = versions.filter(({ title }) => sameText(title, document));
-      // The same words put in at two places, found once, would prove both.
-      const own = new Set(edits?.map((edit) => edit.new_text)).size === edits?.length;
-      return found.length === 1 && edits?.length && own && edits.every((edit) => editMade(found[0].body, edit)) ? `${found[0].title} already has these words.` : null;
+      // Each passage counts for one edit: the same words, or words that overlap, found once would prove two.
+      let left = found[0]?.body || '';
+      const own = (words) => { const had = left.includes(words); left = left.replace(words, () => '\u0000'); return had; };
+      return found.length === 1 && edits?.length && edits.every((edit) => editMade(found[0].body, edit) && own(edit.new_text)) ? `${found[0].title} already has these words.` : null;
     },
   },
   unschedule_social_post: {

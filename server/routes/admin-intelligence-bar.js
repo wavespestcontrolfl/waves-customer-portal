@@ -95,6 +95,7 @@ const OwnerDirect = require('../services/intelligence-bar/owner-direct');
 const LateWords = require('../services/glasses-late-words');
 const PendingActions = require('../services/intelligence-bar/pending-actions');
 const VoiceWaiting = require('../services/intelligence-bar/voice-waiting');
+const CardEdits = require('../services/intelligence-bar/card-edits');
 const { clearAlreadyTrue } = require('../services/claude-already-true');
 const ApprovalsBell = require('../services/intelligence-bar/approvals-bell');
 const { isToolFailure, recordToolOutcome, executionOutcome, TRANSIENT_FROZEN_REASONS } = require('../services/intelligence-bar/outcomes');
@@ -2937,15 +2938,17 @@ function platformInputRefusal(req, row, input) {
 // a refusal or an error on the way rolls the retirement back, so the card
 // stays expired and a retry can succeed. The proposal is prepared from `row`
 // (the card as just read) before the transaction opens. Returns { status, body }.
-async function showCardAgain(req, row, spoken = null) {
+// `changed`: the owner's edit of an open card (/waiting/edit). That card ends in the same transaction, so a refused edit leaves it open.
+async function showCardAgain(req, row, spoken = null, changed = null) {
   const actor = getAdminActorId(req);
   const rollback = new Error('show again rolled back');
   // A decided card cannot be retired below: nothing to prepare.
-  const proposed = row.status === 'pending' ? await prepareShownAgain(req, row, shownAgainInput(row, spoken), spoken) : {};
+  const proposed = row.status === 'pending' ? await prepareShownAgain(req, row, changed || shownAgainInput(row, spoken), spoken) : {};
   let answer = null;
   let retired = null;
   try {
     await db.transaction(async (trx) => {
+      if (changed) await PendingActions.endOpenAction(row.id, actor, trx);
       retired = await PendingActions.retireExpiredAction(row.id, actor, { trx, ...(spoken ? { replacesStep: true } : {}) });
       if (!retired) throw rollback;
       const stored = proposed.prepared && sameCard(retired, row) ? await storeProposalCard({ ...proposed.prepared, trx }) : proposed;
@@ -5997,6 +6000,30 @@ router.post('/waiting/reopen', async (req, res, next) => {
     // The bell closed when the list emptied.
     await ApprovalsBell.ring(getAdminActorId(req), `${id}:reopened`);
     return res.json({ reopened: true });
+  } catch (err) { return next(err); }
+});
+
+// The owner changed a detail on one of Claude's cards (card-edits.js says which can be). The change is asked for
+// again with his words in it, from the records as they are now, and the old card ends. What he confirms is what the new card shows.
+router.post('/waiting/edit', async (req, res, next) => {
+  if (req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });
+  const { pending_action_id: id, changes } = req.body || {};
+  const actorId = getAdminActorId(req);
+  try {
+    if (ibWritesDisabled()) return res.status(409).json({ error: IB_WRITES_DISABLED_MESSAGE });
+    const row = UUID_RE.test(String(id)) ? await PendingActions.getPendingRow(id, actorId) : null;
+    const task = await VoiceWaiting.requestFor(row, actorId);
+    if (!VoiceWaiting.fromClaude(task) || row.status !== 'pending') return res.status(409).json({ error: 'This one is not open anymore.', code: 'not_open' });
+    const refusal = showAgainRefusal(req, row, task);
+    if (refusal) return res.status(refusal.status).json(refusal.body);
+    const changed = CardEdits.withChanges(row.tool_name, shownAgainInput(row, task), changes);
+    const invalid = changed.error ? changed : platformInputRefusal(req, row, changed.input);
+    if (invalid) return res.status(400).json({ error: invalid.error || 'That cannot be changed on this card.', code: invalid.code });
+    const shown = await showCardAgain(req, row, task, changed.input);
+    // Another screen made its own new card from this one: that card does not have his change.
+    if (shown.body.replayed) return res.status(409).json({ error: 'This card was opened on another screen. Open it again.', code: 'opened_elsewhere' });
+    const card = shown.body.pendingAction;
+    return res.status(shown.status).json({ ...shown.body, ...(card && { edit: CardEdits.editable(row.tool_name, changed.input), by: VoiceWaiting.deadline(card.contract?.plain, task.request) }) });
   } catch (err) { return next(err); }
 });
 
