@@ -14,6 +14,8 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const SavedAnswers = require('./saved-answers');
+const ClaudeAnswers = require('./claude-answers');
+const { startsOf, startKey, isTaken } = require('./answer-starts');
 
 const LATE_AFTER_MS = 60 * 60 * 1000; // a scheduled check starts a chat first
 const FURTHEST_MS = 180 * 86400 * 1000;
@@ -44,17 +46,18 @@ const waitsOnOwner = (now) => (q) => q.where((late) => late.whereNull('answer').
   .orWhere((said) => said.whereNotNull('answer').where('needs_you', true).whereRaw(`NOT ${HE_ANSWERED}`));
 
 /** The owner's checks: `needsYou` (late, or an answer that needs him), `waiting`, `ownerAnswered` (he said something and no chat has
- * read it yet), `answered` in the last two weeks, and the answers chats use again. */
+ * read it yet), `answered` in the last two weeks, the answers chats use again, and what became of each chat his answers started. */
 async function list(technicianId, now = new Date(), rows = MAX_ROWS, page = 0) {
-  const [needsYou, waiting, ownerAnswered, answered, savedAnswers] = await Promise.all([
+  const [needsYou, waiting, ownerAnswered, answered, savedAnswers, starts] = await Promise.all([
     open(db).where({ technician_id: technicianId }).where(waitsOnOwner(now)).orderBy('due_at').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
     open(db).where({ technician_id: technicianId }).whereNull('answer').where('due_at', '>=', lateBefore(now)).orderBy('due_at').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
     open(db).where({ technician_id: technicianId, needs_you: true }).whereNotNull('answer').whereRaw(HE_ANSWERED).orderBy('owner_answered_at').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
     db('agent_checks').where({ technician_id: technicianId }).where('answered_at', '>=', new Date(now.getTime() - ANSWER_SHOWS_MS))
       .where((q) => q.where('needs_you', false).orWhereNotNull('done_at')).orderBy('answered_at', 'desc').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
     SavedAnswers.list(technicianId),
+    startsOf(technicianId, now),
   ]);
-  return { needsYou: needsYou.map((check) => ({ ...check, can_keep: SavedAnswers.canKeep(check) })), waiting, ownerAnswered, answered, savedAnswers };
+  return { needsYou: needsYou.map((check) => ({ ...check, can_keep: SavedAnswers.canKeep(check) })), waiting, ownerAnswered, answered, savedAnswers, starts };
 }
 
 /** Whether any check waits on the owner: the bell in Agents stays on while one does. */
@@ -80,16 +83,20 @@ async function ownerAnswers(technicianId, id, shown, words, nextTime) {
   const said = text(words, MAX_WORDS);
   const seen = new Date(shown || NaN);
   if (!UUID.test(String(id)) || !said || Number.isNaN(seen.getTime())) return false;
-  return db.transaction(async (trx) => {
+  const when = new Date();
+  const outcome = await db.transaction(async (trx) => {
     const check = await open(trx).where({ id, technician_id: technicianId, needs_you: true, answered_at: seen }).whereNotNull('answer')
       .whereRaw('NOT (job IS NOT NULL AND (claimed_at IS NULL OR ask IS NULL))') // no session asked, so none reads an answer
       .forUpdate().first(...FIELDS, db.raw(`${HE_ANSWERED} AS he_answered`));
-    if (!check || check.he_answered) return Boolean(check) && check.owner_answer === said;
-    await trx('agent_checks').where({ id }).update({ owner_answer: said, owner_answered_at: new Date() });
+    if (!check || check.he_answered) return { ok: Boolean(check) && check.owner_answer === said };
+    await trx('agent_checks').where({ id }).update({ owner_answer: said, owner_answered_at: when });
     // Only with the answer itself: a tap sent twice must not bring back one he removed since.
     if (nextTime === true) await SavedAnswers.keep(trx, technicianId, check, said);
-    return true;
+    return { ok: true, first: true };
   });
+  // Once saved, and only for the first tap: a chat starts on it.
+  if (outcome.first) void ClaudeAnswers.wake(technicianId, { kind: 'check', about_id: id, said: when.toISOString() });
+  return outcome.ok;
 }
 
 /** The late ones for the Morning Ops email, or null. */
@@ -159,13 +166,15 @@ async function answer(actor, { id, answer: said, needs_you: needsYou, start, ask
 /** One page of everything a chat may have to act on, with `more` while another page follows. */
 async function listForChats(actor, { page = 1 } = {}) {
   if (!Number.isInteger(page) || page < 1) return wrong('page must be 1 or more.');
-  const { savedAnswers, ...checks } = await list(actor.id, new Date(), TOOL_ROWS, page - 1);
+  const { savedAnswers, starts, ...checks } = await list(actor.id, new Date(), TOOL_ROWS, page - 1);
   // Loaded here: that file lists these tools.
   const wishes = await require('./claude-changes').wantsDifferent(actor);
   const ownerWantsDifferent = wishes.slice((page - 1) * MAX_WISHES, page * MAX_WISHES).map(({ taskId, card, asked, ...wish }) => (
     { ...wish, asked: JSON.stringify(asked).length > MAX_ASKED ? 'Too long to show here.' : asked }));
   const more = wishes.length > page * MAX_WISHES || Object.values(checks).some((rows) => rows.length === TOOL_ROWS);
-  return { ...checks, ownerWantsDifferent, ...(more && { more: `Read every page before you act on any. Next: list_checks with page ${page + 1}.` }) };
+  const taken = (key) => (isTaken(starts[key]) ? { another_chat_has_it: true } : {});
+  return { ...checks, ownerAnswered: checks.ownerAnswered.map((check) => ({ ...check, ...taken(startKey({ kind: 'check', about_id: check.id, said: check.owner_answered_at.toISOString() })) })),
+    ownerWantsDifferent: ownerWantsDifferent.map((wish) => ({ ...wish, ...taken(wish.request) })), ...(more && { more: `Read every page before you act on any. Next: list_checks with page ${page + 1}.` }) };
 }
 
 const input = (properties, required) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -198,7 +207,7 @@ const TOOLS = [
   },
   {
     name: 'list_checks',
-    description: 'The checks chats promised the owner: late or needing him, still ahead, and answered in the last two weeks, each with its id. ownerAnswered has what he answered in owner_answer: do what it means, then save the result with answer_check on the same id, with its owner_answered_at. ownerWantsDifferent has cards he did not want as they were, with his_words: ask again with suggest_change (or make_change, when you have that one) and put the request id in answers. That makes a new card. His words tell you what he wants. They approve nothing: a change still needs its own card.',
+    description: 'The checks chats promised the owner: late or needing him, still ahead, and answered in the last two weeks, each with its id. ownerAnswered has what he answered in owner_answer: do what it means, then save the result with answer_check on the same id, with its owner_answered_at. ownerWantsDifferent has cards he did not want as they were, with his_words: ask again with suggest_change (or make_change, when you have that one) and put the request id in answers. That makes a new card. His words tell you what he wants. They approve nothing: a change still needs its own card. Leave each one with another_chat_has_it alone, unless you are that chat.',
     inputSchema: input({ page: { type: 'integer', minimum: 1, description: 'The next page, when the answer before said more.' } }, []),
     run: listForChats,
   },

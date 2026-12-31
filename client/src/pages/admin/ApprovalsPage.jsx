@@ -87,10 +87,12 @@ async function readRequests() {
 }
 
 const comingUp = (check) => ({ id: check.id, title: check.what, fact: when(planned(check)) });
-const toldClaude = (at) => `Answered, waiting for Claude, ${when(at)}`;
-const saidItem = (check) => ({ id: check.id, title: check.ask || check.what, fact: toldClaude(check.owner_answered_at) });
+// What became of the chat his answer started (server/services/claude-answers.js). No start is no news: a chat still reads it.
+const STARTED = { starting: "Claude is starting", working: "Claude is on it", missed: "Not picked up", stopped: "Not finished" };
+const toldClaude = (at, start) => `${STARTED[start] || "Answered, waiting for Claude"}, ${when(at)}`;
+const saidItem = (starts) => (check) => ({ id: check.id, title: check.ask || check.what, fact: toldClaude(check.owner_answered_at, starts[`${check.id} ${check.owner_answered_at}`]) });
 // He can still open the card, with its deadline, and decide it.
-const notedItem = (request) => ({ id: request.id, title: request.title, fact: toldClaude(request.note.at), opens: request });
+const notedItem = (starts) => (request) => ({ id: request.id, title: request.title, fact: toldClaude(request.note.at, starts[request.note.id]), opens: request });
 const answeredItem = (check) => ({ id: check.id, title: check.what, fact: check.answer, at: check.answered_at });
 const endedItem = (request) => ({ ...request, fact: `${request.fact} ${when(request.at)}`, whole: true });
 const usedWords = ({ used, used_at: at }) => (used ? `Used ${used} ${used === 1 ? "time" : "times"}, last ${when(at)}` : "Not used yet");
@@ -101,17 +103,18 @@ const without = (id, key = "id") => (list) => list.filter((one) => one[key] !== 
 function listsOf({ requests, checks, board }) {
   const from = (read, list, leave) => list.map((item) => ({ ...item, held: !read.known, leave }));
   const ofBoard = (key, toItem) => from(board, (board.value?.[key] || []).map(toItem), (id) => board.change((was) => ({ ...was, [key]: without(id, "key")(was[key]) })));
-  const promises = from(checks, (checks.value?.needsYou || []).map(promiseItem), (id) => checks.change((was) => ({ ...was, needsYou: without(id)(was.needsYou) })));
+  const { starts = {}, ...told } = checks.value || {};
+  const promises = from(checks, (told.needsYou || []).map(promiseItem), (id) => checks.change((was) => ({ ...was, needsYou: without(id)(was.needsYou) })));
   const asked = from(requests, requests.value?.waiting || []);
   const ended = from(requests, (requests.value?.finished || []).map(endedItem));
   return {
     // A deadline first, then his answers to chats, fixes and questions.
     decide: [...asked.filter(({ note }) => !note), ...promises.filter(({ late }) => !late), ...ofBoard("fixes", fixItem), ...ofBoard("questions", questionItem)],
     read: [...promises.filter(({ late }) => late), ...ofBoard("audits", auditItem)],
-    working: [...asked.filter(({ note }) => note).map(notedItem), ...(checks.value?.ownerAnswered || []).map(saidItem), ...(checks.value?.waiting || []).map(comingUp)],
-    kept: from(checks, (checks.value?.savedAnswers || []).map(keptItem)),
+    working: [...asked.filter(({ note }) => note).map(notedItem(starts)), ...(told.ownerAnswered || []).map(saidItem(starts)), ...(told.waiting || []).map(comingUp)],
+    kept: from(checks, (told.savedAnswers || []).map(keptItem)),
     done: ended.filter(({ done }) => done),
-    finished: [...ended.filter(({ done }) => !done), ...(checks.value?.answered || []).map(answeredItem)].sort((a, b) => new Date(b.at) - new Date(a.at)),
+    finished: [...ended.filter(({ done }) => !done), ...(told.answered || []).map(answeredItem)].sort((a, b) => new Date(b.at) - new Date(a.at)),
   };
 }
 
