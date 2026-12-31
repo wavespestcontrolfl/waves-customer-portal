@@ -109,6 +109,15 @@ function cleanNote(note) {
   return text.slice(0, NOTE_MAX_CHARS);
 }
 
+// For a technician, inside the write and on the locked row: it is their own live visit.
+async function assertOwned(trx, visitId, scopeReq) {
+  if (!scopeReq) return;
+  const { technicianLiveVisitFilter } = require('./technician-visit-scope');
+  const owned = await technicianLiveVisitFilter(scopeReq, trx('scheduled_services').where({ 'scheduled_services.id': visitId }))
+    .first('scheduled_services.id');
+  if (!owned) throw holdError(404, 'not_found', 'Scheduled service not found');
+}
+
 /**
  * Put one visit on hold. Idempotent: a visit already held answers { changed: false }. Refuses a visit that is not
  * pending / confirmed. `scopeReq` is the request: for a technician the ownership predicate (his own live visit) is
@@ -130,12 +139,7 @@ async function putVisitOnHold({
     const row = await trx('scheduled_services').where({ id: visitId }).forUpdate()
       .first('id', 'status', 'held_at', 'customer_id', 'scheduled_date', 'technician_id', 'reservation_expires_at', 'visit_id');
     if (!row) throw holdError(404, 'not_found', 'Scheduled service not found');
-    if (scopeReq) {
-      const { technicianLiveVisitFilter } = require('./technician-visit-scope');
-      const owned = await technicianLiveVisitFilter(scopeReq, trx('scheduled_services').where({ 'scheduled_services.id': visitId }))
-        .first('scheduled_services.id');
-      if (!owned) throw holdError(404, 'not_found', 'Scheduled service not found');
-    }
+    await assertOwned(trx, visitId, scopeReq);
     if (row.held_at) return { changed: false, visitId: row.id, heldAt: row.held_at };
     // A visit that shares a stop with another service (a grouped visit, created before grouping was retired) cannot be held:
     // the stop moves, notifies and completes as one unit, and no grouping writer remains that could join a held row.
@@ -204,7 +208,7 @@ async function closeHoldBell(visitId, reason, { now = new Date(), conn = db } = 
  * hour: the release re-checks the original slot under the booking day lock and refuses (409 SLOT_TAKEN) when it is
  * taken. The office then reschedules the visit, which releases the hold in the same write.
  */
-async function releaseVisitHold({ visitId, now = new Date(), reason = 'released', conn = db } = {}) {
+async function releaseVisitHold({ visitId, now = new Date(), reason = 'released', scopeReq = null, conn = db } = {}) {
   if (!visitHoldLive()) throw holdError(404, 'visit_hold_off', 'Visit hold is not enabled');
   const cols = ['id', 'status', 'held_at', 'scheduled_date', 'window_start', 'window_end', 'estimated_duration_minutes', 'technician_id'];
   const pre = await conn('scheduled_services').where({ id: visitId }).first(...cols);
@@ -219,6 +223,7 @@ async function releaseVisitHold({ visitId, now = new Date(), reason = 'released'
     if (dateStr) await occupancy.acquireOccupancyLock(trx, dateStr);
     await require('./scheduling/tech-day-lock').lockTechDays(trx, techDayPairs);
     const row = await trx('scheduled_services').where({ id: visitId }).forUpdate().first(...cols);
+    await assertOwned(trx, visitId, scopeReq);
     if (!row || !row.held_at) return { changed: false, visitId };
     // Refuse releasing a visit that is no longer holdable (cancelled/skipped/completed)
     // or whose original date has already passed — reschedule it instead (P2).

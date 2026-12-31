@@ -7289,11 +7289,11 @@ router.post('/:id/hold', async (req, res, next) => {
   }
 });
 
-// POST /api/admin/schedule/:id/hold/release — take one visit off hold (office only).
-router.post('/:id/hold/release', requireAdmin, async (req, res, next) => {
+// POST /api/admin/schedule/:id/hold/release — take one visit off hold: the office, or the visit's own technician.
+router.post('/:id/hold/release', async (req, res, next) => {
   try {
     if (!visitHoldService.visitHoldLive()) return visitHoldOff(res);
-    const result = await visitHoldService.releaseVisitHold({ visitId: req.params.id, conn: db });
+    const result = await visitHoldService.releaseVisitHold({ visitId: req.params.id, scopeReq: req, conn: db });
     if (result.changed) {
       try { await emitDispatchJobUpdate({ jobId: req.params.id, actorId: req.technicianId, verifiedAdminsOnly: true }); } catch {}
     }
@@ -28256,9 +28256,9 @@ router.get('/:id/card-request', async (req, res, next) => {
       }
     }
     res.json({
-      enabled: await isSecureCardLaneReady(),
+      enabled: (!isTechnicianRequest(req) || require('../config/feature-gates').techQuickLinkTextsLive()) && await isSecureCardLaneReady(),
       autopayActive,
-      cardLinkSentAt: visit.card_link_sent_at || null,
+      cardLinkSentAt: visit.card_link_sent_at,
       // Non-null once the visit can no longer take a card link (tech en route
       // or on site, done, cancelled, or a past date): the panel shows why in
       // place of a send button the funnel would refuse.
@@ -28285,18 +28285,23 @@ router.get('/:id/card-request', async (req, res, next) => {
 // from a saved card, one-text-ever claim, gate + template levers) — this
 // route only resolves the visit and reports the outcome verbatim so the
 // editor can show WHY nothing was sent.
-router.post('/:id/card-request', requireAdmin, async (req, res, next) => {
+router.post('/:id/card-request', async (req, res, next) => {
   try {
-    const visit = await db('scheduled_services')
-      .where({ id: req.params.id })
-      .first('id');
+    const technician = isTechnicianRequest(req);
+    const isTheirs = () => technicianOwnsScheduledService(req, req.params.id, { forMutation: true });
+    if (technician && !require('../config/feature-gates').techQuickLinkTextsLive()) return res.status(403).json({ error: 'Texting a link is off for technicians.' });
+    const visit = await isTheirs() && await db('scheduled_services').where({ id: req.params.id }).first('id');
     if (!visit) return res.status(404).json({ error: 'Scheduled service not found' });
     const { requestCardForAppointment } = require('../services/appointment-card-request');
-    const result = await requestCardForAppointment({ scheduledServiceId: visit.id, trigger: 'admin' });
+    const result = await requestCardForAppointment({
+      scheduledServiceId: visit.id, trigger: 'admin',
+      // A technician's tap asks the customer: it never turns on Auto Pay from a card saved earlier, and is asked again as the text goes.
+      ...(technician ? { skipAutoSecure: true, stillTheirs: isTheirs } : {}),
+    });
     // A skip answers 200 and writes no row, so this line is the only record
     // of why an office tap sent nothing (2026-11-19: read from body size).
     // The code before ':' only: an error or provider suffix is free text.
-    logger.info(`[schedule] office card-link tap for ${visit.id}: ${result.action} (${String(result.reason || '').split(':')[0]})`);
+    logger.info(`[schedule] ${technician ? 'technician' : 'office'} card-link tap for ${visit.id}: ${result.action} (${String(result.reason || '').split(':')[0]})`);
     res.json({ requested: result.requested, action: result.action, reason: result.reason });
   } catch (err) { next(err); }
 });
