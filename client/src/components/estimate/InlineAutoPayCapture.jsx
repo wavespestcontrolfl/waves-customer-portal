@@ -182,7 +182,7 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
   // appointment), "Auto Pay" (standalone link). Copy only.
   // hideWallets: hand-off mode (Book at the Table) — the owner's phone is in the
   // customer's hand, so Apple Pay and Google Pay (his own wallet) are never offered.
-  { intent, loadStripeSdk, glassActive = false, website = false, bodyColor = '#3E5B73', borderColor = 'rgba(4,57,94,0.18)', busy = false, onStateChange, onReplace, saveOnly, prepay, prepayAfterVisit, savedFor = 'this plan', bankLinkedNote = null, afterVisit = false, paused = false, autopayOff = false, firstInvoiceNow = false, afterVisitSetup = false, hideWallets, walletBlocked, onBeforeWalletConfirm, onWalletSaved, onWalletBusyChange },
+  { intent, loadStripeSdk, glassActive = false, website = false, bodyColor = '#3E5B73', borderColor = 'rgba(4,57,94,0.18)', busy = false, onStateChange, onReplace, saveOnly, prepay, prepayAfterVisit, savedFor = 'this plan', bankLinkedNote, afterVisit = false, paused = false, autopayOff = false, firstInvoiceNow = false, afterVisitSetup = false, hideWallets, walletBlocked, onBeforeWalletConfirm, onWalletSaved, onWalletBusyChange },
   ref,
 ) {
   const held = paused || autopayOff;
