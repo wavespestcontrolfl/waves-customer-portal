@@ -31,7 +31,7 @@ describe('What a technician can put right on a finished visit', () => {
   it('saves only what was typed over, and nothing until something is', async () => {
     expect(screen.getByText('Measured by truck GPS')).toBeInTheDocument();
     expect(save()).toBeDisabled();
-    fireEvent.change(box('Time on site (minutes)'), { target: { value: '40' } });
+    fireEvent.change(box('Time on the report (minutes)'), { target: { value: '40' } });
     fireEvent.change(box('Re-entry inside (minutes)'), { target: { value: '0' } });
     fireEvent.click(save());
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
@@ -39,10 +39,10 @@ describe('What a technician can put right on a finished visit', () => {
   });
 
   it('says what is wrong with a time, and keeps what was typed when the server refuses', async () => {
-    fireEvent.change(box('Time on site (minutes)'), { target: { value: '721' } });
-    expect(screen.getByRole('alert')).toHaveTextContent('Time on site must be 1–720 minutes.');
+    fireEvent.change(box('Time on the report (minutes)'), { target: { value: '721' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('Time must be 1–720 minutes.');
     expect(save()).toBeDisabled();
-    fireEvent.change(box('Time on site (minutes)'), { target: { value: '95' } });
+    fireEvent.change(box('Time on the report (minutes)'), { target: { value: '95' } });
     fireEvent.change(box('Re-entry outside (minutes)'), { target: { value: '10' } });
     adminFetch.mockRejectedValueOnce(new Error("Exterior re-entry can't be below 240 minutes"));
     fireEvent.click(save());

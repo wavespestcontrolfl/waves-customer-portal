@@ -50,36 +50,33 @@ export function useVisitCorrections(service, request) {
   const sides = Object.values(reentry);
   let problem = null;
   if (sides.some((value) => outside(value, 0, 1440))) problem = 'Re-entry must be 0–1440 minutes (0 removes the wait).';
-  if (outside(onSite, 1, 720)) problem = 'Time on site must be 1–720 minutes.';
+  if (outside(onSite, 1, 720)) problem = 'Time must be 1–720 minutes.';
   return {
     completed, onSite, reentry: sides.some((value) => value !== undefined) ? reentry : null, problem, values: [minutes, exterior, interior],
     fields: { minutes, setMinutes, source: seed && SOURCE[service.timeOnSite?.evidence], report, exterior, setExterior, interior, setInterior },
   };
 }
 
-const Minutes = ({ label, help, set, ...props }) => (
-  <Field label={label} help={help}>
+const Minutes = ({ label, set, ...props }) => (
+  <Field label={label}>
     <Input type="number" inputMode="numeric" step="1" className="min-h-11" onChange={(e) => set(e.target.value)} {...props} />
   </Field>
 );
 
+// A technician's box is named for what it changes: the report, never their timesheet.
 export function VisitCorrectionFields({ corrections, office = false }) {
   if (!corrections.completed) return null;
   const { minutes, setMinutes, source, report, exterior, setExterior, interior, setInterior } = corrections.fields;
   return (
     <div className="mb-4 space-y-4">
-      <Minutes label="Time on site (minutes)" min="1" max="720" value={minutes} set={setMinutes} placeholder="Not recorded"
-        help={<>
-          {source && <span className="block">{source}</span>}
-          {office
-            ? 'Saving updates the customer’s report and job costing.'
-            : 'Changes the customer’s report, not your timesheet.'}
-        </>} />
+      <div>
+        <Minutes label={office ? 'Time on site (minutes)' : 'Time on the report (minutes)'} min="1" max="720" value={minutes} set={setMinutes} placeholder="Not recorded" />
+        {source && <p className="mt-1 text-ui-caption text-ink-secondary">{source}</p>}
+      </div>
       {report && (
         <div className="grid grid-cols-2 gap-3">
           <Minutes label="Re-entry outside (minutes)" min="0" max="1440" value={exterior} set={setExterior} placeholder={String(report.defaults?.exteriorMinutes ?? 30)} />
           <Minutes label="Re-entry inside (minutes)" min="0" max="1440" value={interior} set={setInterior} placeholder={String(report.defaults?.interiorMinutes ?? 30)} />
-          <p className="col-span-2 text-ui-caption text-ink-secondary">How long the report tells the customer to stay off treated areas. 0 removes the wait. No customer messages are sent.</p>
         </div>
       )}
     </div>
