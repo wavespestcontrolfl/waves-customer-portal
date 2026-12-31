@@ -184,9 +184,8 @@ async function replaceWith(actorId, wish, mine) {
   const same = (await his(mine).first('contract_hash'))?.contract_hash === wish.card.hash;
   if (!same) {
     if (await askedAgain(actorId, wish, 'Claude made a new card.')) return null;
-    const old = await his(wish.card.id).first('status', 'result');
-    // Ended without a word on it: making the new card is what ended it.
-    if (old?.status === 'cancelled' && !old.result?.ended) return null;
+    // Making the new card can end the old one itself, in one transaction: then both carry the same time.
+    if (await his(wish.card.id).where({ status: 'cancelled', updated_at: his(mine).select('created_at') }).first('id')) return null;
   }
   await his(mine).where({ status: 'pending' }).del();
   return same ? 'same' : 'late';

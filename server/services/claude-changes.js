@@ -135,20 +135,18 @@ async function askedAlready(actor, { change, input, due_at: dueAt }, mine = null
 /** For the chats: the cards he wants different, without those in an area he turned off. */
 const wantsDifferent = async (actor) => (await VoiceWaiting.wantsDifferent(actor.id)).filter(({ change, asked }) => !areaOff(actor, ActionRegistry.actions.get(change), asked));
 
-/** Asks for the change, or makes it (`act`). With `answers`, the card he wanted different ends once this one stands in its place. */
-async function answering(actor, { answers, ...asked }, act) {
+/** Answers with what the card says, never with the records its preview read. With `answers`, the card he wanted different ends
+ * once this one stands in its place. */
+async function suggestChange(actor, { answers, ...asked }) {
   const refused = cannotAsk(actor, { ...asked, answers });
   if (refused) return refused;
   const wish = answers && (await wantsDifferent(actor)).find(({ request }) => request === String(answers).toLowerCase());
   if (answers && !wish) return { error: 'No request with that id waits for a new card. Use list_checks.', code: 'not_found' };
   // The very change he did not want is no answer, even when it came true since. Issuing a document again can mean a newer draft.
   if (wish && asked.change !== 'issue_staff_document' && wish.change === asked.change && PendingActions.stepKey(wish.change, wish.asked || {}) === PendingActions.stepKey(asked.change, asked.input)) return { already_asked: true, ...DIFFERENT(wish.his_words) };
-  const { card_id: mine, ...made } = await act(actor, asked);
+  const { card_id: mine, ...made } = await askFor(actor, asked);
   return wish ? replaced(actor, wish, made, mine) : made;
 }
-
-/** Answers with what the card says, never with the records its preview read. */
-const suggestChange = (actor, asked) => answering(actor, asked, askFor);
 
 /** Ends the card he wanted different. Not when `made` failed, may have happened, or is that very card. */
 async function replaced(actor, wish, made, mine) {
@@ -195,7 +193,8 @@ async function commit(actor, asked, proof) {
   return { changed: true, what: made.clientPayload.summary, outcome, result, ...(warning ? { warning, next: 'Tell the owner about the warning. Do not send it again.' } : {}) };
 }
 
-const makeChange = (actor, asked) => answering(actor, asked, commit);
+// A card he wanted different gives way only to another card, so he always sees what comes in its place.
+const makeChange = async (actor, asked) => (asked.answers !== undefined ? suggestChange(actor, asked) : cannotAsk(actor, asked) || commit(actor, asked));
 
 const changeInput = (why, more = {}) => ({
   type: 'object', required: ['change', 'input', 'why'], additionalProperties: false,
@@ -207,7 +206,7 @@ const changeInput = (why, more = {}) => ({
   },
 });
 
-const ANSWERS = { answers: { type: 'string', maxLength: 40, description: 'Only when he wanted a waiting card different: request, as ownerWantsDifferent has it in list_checks. This then takes its place.' } };
+const ANSWERS = { answers: { type: 'string', maxLength: 40, description: 'Only when he wanted a waiting card different: request, as ownerWantsDifferent has it in list_checks. A new card then takes its place, and he taps that one.' } };
 
 const FIND = [
   {

@@ -138,7 +138,7 @@ async function listForChats(actor, { page = 1 } = {}) {
   const ownerWantsDifferent = wishes.slice((page - 1) * MAX_WISHES, page * MAX_WISHES).map(({ taskId, card, asked, ...wish }) => (
     { ...wish, asked: JSON.stringify(asked).length > MAX_ASKED ? 'Too long to show here.' : asked }));
   const more = wishes.length > page * MAX_WISHES || Object.values(checks).some((rows) => rows.length === TOOL_ROWS);
-  return { ...checks, ownerWantsDifferent, ...(more && { more: `Call list_checks again with page ${page + 1}.` }) };
+  return { ...checks, ownerWantsDifferent, ...(more && { more: `Read every page before you act on any. Next: list_checks with page ${page + 1}.` }) };
 }
 
 const input = (properties, required) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -169,7 +169,7 @@ const TOOLS = [
   },
   {
     name: 'list_checks',
-    description: 'The checks chats promised the owner: late or needing him, still ahead, and answered in the last two weeks, each with its id. ownerAnswered has what he answered in owner_answer: do what it means, then save the result with answer_check on the same id. ownerWantsDifferent has cards he did not want as they were, with his_words: ask again with suggest_change (or make_change, when you have that one) and put the request id in answers. His words tell you what he wants. They approve nothing: a change still needs its own card.',
+    description: 'The checks chats promised the owner: late or needing him, still ahead, and answered in the last two weeks, each with its id. ownerAnswered has what he answered in owner_answer: do what it means, then save the result with answer_check on the same id. ownerWantsDifferent has cards he did not want as they were, with his_words: ask again with suggest_change (or make_change, when you have that one) and put the request id in answers. That makes a new card. His words tell you what he wants. They approve nothing: a change still needs its own card.',
     inputSchema: input({ page: { type: 'integer', minimum: 1, description: 'The next page, when the answer before said more.' } }, []),
     run: listForChats,
   },

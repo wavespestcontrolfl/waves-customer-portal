@@ -226,7 +226,7 @@ suite('a change Claude asks for', () => {
       expect(await waiting()).toHaveLength(1);
     });
 
-    test('with "Ask me first" off, the change he wanted instead is made and its card ends', async () => {
+    test('with "Ask me first" off, the change he wanted instead is still a card he taps', async () => {
       await ask('Nokomis');
       const [item] = await waiting();
       await different(item.id, 'Osprey');
@@ -237,10 +237,28 @@ suite('a change Claude asks for', () => {
         expect((await make(asked)).data).toMatchObject({ already_asked: true, his_words: 'Osprey' });
         expect(await waiting()).toHaveLength(1);
         const other = JSON.parse(JSON.stringify(asked).replace('Nokomis', 'Osprey'));
-        expect((await make(other)).data).toMatchObject({ changed: true });
-        expect(await waiting()).toEqual([]);
+        expect((await make(other)).data).toMatchObject({ waiting_for_owner: true });
+        const left = await waiting();
+        expect(left).toHaveLength(1);
+        expect(left[0].id).not.toBe(item.id);
         expect(await wants()).toEqual([]);
       } finally { await db('claude_access').where({ technician_id: owner }).update({ asks_first: true }); }
+    });
+
+    test('a card he decided or changed while a chat made another keeps that other one away', async () => {
+      const { replaceWith } = require('../services/intelligence-bar/voice-waiting');
+      await ask('Nokomis');
+      await ask('Laurel');
+      const [mine, old] = await waiting();
+      const wish = { request: crypto.randomUUID(), taskId: (await db('ib_pending_actions').where({ id: old.id }).first('task_id')).task_id, card: { id: old.id, hash: 'other' } };
+      const { created_at: madeAt } = await db('ib_pending_actions').where({ id: mine.id }).first('created_at');
+      // Ended by making the new card: that one stands.
+      await db('ib_pending_actions').where({ id: old.id }).update({ status: 'cancelled', updated_at: db('ib_pending_actions').where({ id: mine.id }).select('created_at') });
+      expect(await replaceWith(owner, wish, mine.id)).toBeNull();
+      // Ended by him.
+      await db('ib_pending_actions').where({ id: old.id }).update({ updated_at: new Date(madeAt.getTime() + 5) });
+      expect(await replaceWith(owner, wish, mine.id)).toBe('late');
+      expect(await waiting()).toEqual([]);
     });
 
     test('two chats that answer at once leave one new card', async () => {
@@ -360,6 +378,19 @@ suite('a change Claude asks for', () => {
       expect(await statusNow(lead)).toBe('unresponsive');
       // What the chat asked for is kept.
       expect((await db('ib_tasks').where({ actor_id: owner }).first('request')).request.asked).toEqual({ lead_id: lead, new_status: 'duplicate' });
+    });
+
+    test('a new edit of the same field ends the old card by itself, and stands', async () => {
+      const named = (first, more = {}) => use('suggest_change', { change: 'update_lead_contact', input: { lead_id: lead, first_name: first }, why: 'Wrong name', ...more });
+      expect((await named('Osprey')).data).toMatchObject({ waiting_for_owner: true });
+      const old = (await waiting()).find(({ title, id, edit: fields }) => id && !(fields || []).some(({ key }) => key === 'new_status') && title);
+      expect((await send('POST', `${IB}/waiting/different`, staff(), { pending_action_id: old.id, words: 'Laurel' })).status).toBe(200);
+      const [{ request }] = (await use('list_checks', {})).data.ownerWantsDifferent;
+      expect((await named('Laurel', { answers: request })).data).toMatchObject({ waiting_for_owner: true });
+      const left = await waiting();
+      expect(left).toHaveLength(2);
+      expect(left.map(({ id }) => id)).not.toContain(old.id);
+      expect(left.every(({ note }) => !note)).toBe(true);
     });
 
     test('a card he wanted different and then changes himself needs him again, and rings', async () => {
