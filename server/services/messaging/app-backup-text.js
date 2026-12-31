@@ -157,6 +157,7 @@ async function wateringStillHolds(recordId) {
 
 /** Why the text no longer goes, or null. */
 async function noLongerDue({ notification_id: id, created_at: createdAt, visit_state: then, message }) {
+  if (!appBackupTextsLive()) return 'switched_off';
   if (Date.now() > new Date(createdAt).getTime() + LATEST_MS) return 'too_late';
   if (!isWithinSendWindowET()) return 'after_hours';
   if (typeOf(message) === 'lawn_watering_instruction' && !(await wateringStillHolds(message.metadata.service_record_id))) return 'too_late';

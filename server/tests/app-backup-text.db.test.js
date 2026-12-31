@@ -168,6 +168,16 @@ postgres('backup texts for app alerts', () => {
     expect((await db('app_alert_arrivals').where({ customer_id: customerId }).pluck('outcome')).sort()).toEqual(['arrived', 'texted']);
   });
 
+  test('switched off while the first of two is sent: the second stays unsent', async () => {
+    await send();
+    await send();
+    mockText.mockImplementationOnce(async () => { process.env.GATE_APP_BACKUP_TEXTS = 'false'; return { sid: `SM${randomUUID().replaceAll('-', '')}` }; });
+    later(3);
+    await Backup.releaseDue();
+    expect(mockText).toHaveBeenCalledTimes(1);
+    expect((await db('app_alert_arrivals').where({ customer_id: customerId }).pluck('outcome')).sort()).toEqual(['switched_off', 'texted']);
+  });
+
   test('a phone that answers while its own text is being prepared stops it', async () => {
     await send();
     const Sender = require('../services/messaging/send-customer-message');
