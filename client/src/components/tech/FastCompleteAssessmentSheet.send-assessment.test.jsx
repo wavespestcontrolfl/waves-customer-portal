@@ -201,7 +201,7 @@ describe('Send assessment on the Complete assessment sheet', () => {
     mockRole = 'technician';
     const request = await saveVisit();
     fireEvent.click(await screen.findByRole('button', { name: 'Build lawn assessment' }));
-    expect(await screen.findByRole('link', { name: 'Review and send' })).toHaveAttribute('href', '/admin/lawn-assessments?open=lawn:assess-1');
+    expect((await screen.findByRole('link', { name: 'Review and send' })).getAttribute('href')).toBe('/admin/lawn-assessments?open=lawn:assess-1');
     expect(builds(request)).toHaveLength(1);
   });
 
