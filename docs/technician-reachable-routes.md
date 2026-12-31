@@ -247,6 +247,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | PUT | `/api/admin/notifications/:id/read` | admin-notifications |
 | PUT | `/api/admin/notifications/read-all` | admin-notifications |
 | GET | `/api/admin/notifications/unread-count` | admin-notifications |
+| GET | `/api/admin/photo-assessments/visit/:scheduledServiceId/photos` | admin-photo-assessments |
 | GET | `/api/admin/product-mix-rules` | admin-product-mix-rules |
 | GET | `/api/admin/product-mix-rules/check` | admin-product-mix-rules |
 | GET | `/api/admin/projects` | admin-projects |
@@ -722,7 +723,6 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | POST | `/api/admin/photo-assessments/:type/:id/send-report` | admin-photo-assessments |
 | GET | `/api/admin/photo-assessments/charts` | admin-photo-assessments |
 | GET | `/api/admin/photo-assessments/customer/:type/:id` | admin-photo-assessments |
-| GET | `/api/admin/photo-assessments/visit/:scheduledServiceId/photos` | admin-photo-assessments |
 | DELETE | `/api/admin/protocols/diagnose-answers/:slug/approve` | admin-protocols |
 | POST | `/api/admin/protocols/diagnose-answers/:slug/approve` | admin-protocols |
 | POST | `/api/admin/protocols/diagnose-reads/:id` | admin-protocols |

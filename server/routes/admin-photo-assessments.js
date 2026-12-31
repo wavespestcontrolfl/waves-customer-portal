@@ -77,7 +77,7 @@ const {
 } = require('../services/photo-assessment-create');
 const staffEdits = require('../services/assessment-staff-edits');
 const {
-  technicianAssessmentRoutes, assessmentRequestFor, mayReadAssessment, maySendAssessment, assessmentDetailFor,
+  technicianAssessmentRoutes, mayUseVisit, assessmentRequestFor, mayReadAssessment, maySendAssessment, assessmentDetailFor,
 } = require('../services/tech-photo-assessments');
 const { isTechnicianRequest } = require('../services/technician-visit-scope');
 
@@ -677,10 +677,11 @@ router.post('/:type/:id/send-report', async (req, res, next) => {
 // built from the visit, so nothing is built and paid for twice by accident.
 // The sheet asks on every assessment, so the switch being off is an ordinary
 // answer, { enabled: false }, and the sheet shows no section. Any other visit answers
-// 404, as does an unknown one. Read-only: nothing is analyzed until POST /:type.
+// 404, as does an unknown one or, for a technician, a colleague's. Read-only: nothing is analyzed until POST /:type.
 router.get('/visit/:scheduledServiceId/photos', async (req, res, next) => {
   try {
     if (!featureGates.assessmentEstimatePageLive()) return res.json({ enabled: false });
+    if (!await mayUseVisit(req, req.params.scheduledServiceId)) return res.status(404).json({ error: 'Visit not found' });
     const loaded = await loadAssessmentVisit(req.params.scheduledServiceId);
     if (loaded.error) return res.status(loaded.status).json({ error: loaded.error });
     const photos = await Promise.all(loaded.photos.map(async (photo) => (

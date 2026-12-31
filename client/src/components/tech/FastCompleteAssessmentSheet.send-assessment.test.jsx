@@ -3,8 +3,7 @@
 // the visit's own photos and gets a link to its review, before Complete while the
 // visit is on site, or on the saved view. Nothing is built before the button, one
 // build runs at a time, one already built is offered for review instead of a
-// second paid build, and the section is absent for a technician and with the
-// switch off.
+// second paid build, and the section is absent with the switch off.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -198,12 +197,12 @@ describe('Send assessment on the Complete assessment sheet', () => {
     expectNoSection();
   });
 
-  test('a technician login gets no section and never asks for the photos', async () => {
+  test('a technician builds it as the office does: one tap, one build', async () => {
     mockRole = 'technician';
     const request = await saveVisit();
-    await Promise.resolve();
-    expectNoSection();
-    expect(asked(request)).toHaveLength(0);
+    fireEvent.click(await screen.findByRole('button', { name: 'Build lawn assessment' }));
+    expect(await screen.findByRole('link', { name: 'Review and send' })).toHaveAttribute('href', '/admin/lawn-assessments?open=lawn:assess-1');
+    expect(builds(request)).toHaveLength(1);
   });
 
   test('a visit that is not on site offers no build before it is saved', async () => {

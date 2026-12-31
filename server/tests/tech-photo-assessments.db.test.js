@@ -206,12 +206,58 @@ describeDb('photo assessments for a technician (PostgreSQL)', () => {
     expect(mockEmail).not.toHaveBeenCalled();
   });
 
+  describe('Build lawn assessment on their own visit', () => {
+    const gate = process.env.GATE_ASSESSMENT_ESTIMATE_PAGE;
+    beforeEach(() => { process.env.GATE_ASSESSMENT_ESTIMATE_PAGE = 'true'; });
+    afterAll(() => { if (gate === undefined) delete process.env.GATE_ASSESSMENT_ESTIMATE_PAGE; else process.env.GATE_ASSESSMENT_ESTIMATE_PAGE = gate; });
+    async function visit(technicianId) {
+      const customerId = await addCustomer({ onRoute: true });
+      const [{ id }] = await mockPg('scheduled_services').insert({
+        customer_id: customerId, technician_id: technicianId, scheduled_date: etDateString(), service_type: 'Waves Assessment', status: 'on_site',
+      }).returning('id');
+      await mockPg('scheduled_service_photo_staging').insert({ scheduled_service_id: id, technician_id: technicianId, photo_type: 'issue', s3_key: `service-photos/staged/${randomUUID()}.jpg` });
+      return id;
+    }
+    const build = (id, photo_ids, type = 'lawn') => call('POST', `/${type}`, { visit_photos: { scheduled_service_id: id, photo_ids } });
+
+    test('reads the visit\'s photos, builds once with the office\'s analysis, and can open and send it', async () => {
+      const id = await visit(techId);
+      const cards = jest.spyOn(require('../services/lawn-cards'), 'cardsApply').mockReturnValue(true);
+      const runCards = jest.spyOn(require('../services/lawn-cards'), 'runLawnCards').mockResolvedValue(null);
+      const offer = await call('GET', `/visit/${id}/photos`);
+      expect(offer).toMatchObject({ status: 200, body: { enabled: true, on_site: true, built: [], photos: [expect.any(Object)] } });
+      const ids = offer.body.photos.map((photo) => photo.id);
+      expect((await build(id, ids, 'pest')).status).toBe(403);
+      expect(mockLadder).not.toHaveBeenCalled();
+
+      const made = await build(id, ids);
+      expect(made.status).toBe(201);
+      expect(runCards).toHaveBeenCalledTimes(1);
+      expect((await call('GET', `/visit/${id}/photos`)).body.built).toEqual([{ type: 'lawn', id: made.body.id }]);
+      expect((await call('GET', `/lawn/${made.body.id}`)).body.assessment.can_release).toBe(true);
+      expect((await build(id, ids)).status).toBe(409);
+      expect(runCards).toHaveBeenCalledTimes(1);
+      cards.mockRestore(); runCards.mockRestore();
+    });
+
+    test('a colleague\'s visit shows no photos and builds nothing', async () => {
+      const [{ id: other }] = await mockPg('technicians').insert({ name: 'QA Colleague' }).returning('id');
+      const id = await visit(other);
+      signIn('admin');
+      const ids = (await call('GET', `/visit/${id}/photos`)).body.photos.map((photo) => photo.id);
+      signIn('technician', true);
+      expect((await call('GET', `/visit/${id}/photos`)).status).toBe(404);
+      expect((await build(id, ids)).status).toBe(404);
+      expectNothingSpent();
+    });
+  });
+
   test('every other route stays with the office, even with office messages on', async () => {
     const customerId = await addCustomer({ onRoute: true });
     const { body: { id } } = await analyze({ message_photos: [await addTextedPhoto(customerId)] });
     signIn('technician', true);
     for (const [method, path] of [
-      ['GET', '/'], ['GET', '/charts'], ['GET', `/visit/${randomUUID()}/photos`], ['GET', `/customer/lawn/${id}`],
+      ['GET', '/'], ['GET', '/charts'], ['GET', `/customer/lawn/${id}`],
       ['POST', `/lawn/${id}/generate-link`], ['POST', `/lawn/${id}/edits`], ['POST', `/lawn/${id}/link`],
       ['POST', `/lawn/${id}/estimate`], ['DELETE', `/lawn/${id}/estimate/${randomUUID()}`],
     ]) {
