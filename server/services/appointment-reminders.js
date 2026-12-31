@@ -6097,7 +6097,7 @@ const AppointmentReminders = {
       }
 
       // A reschedule or cancellation text (GATE_MOVE_NOTICE_EMAIL): its own
-      // email, built from the bounced text (emailBouncedJob).
+      // email, built from the bounced text (deliverBouncedMoveNoticeEmail).
       if (Object.hasOwn(MOVE_NOTICE_SENDERS, kind)) {
         await deliverBouncedMoveNoticeEmail({ kind, audit, customerId, scheduledServiceId });
         return;
