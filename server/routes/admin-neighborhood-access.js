@@ -8,6 +8,7 @@
  *                                     answers that one, an empty one too, with its homes
  * GET    /customers/:customerId/properties — the customer's active properties, each
  *                                     with its neighborhood and that neighborhood's live entries
+ *                                     (a technician: their own customer's homes, names only)
  * PUT    /properties/:propertyId/neighborhood — the office links a property to a
  *                                     neighborhood ({ neighborhoodId }), creates one
  *                                     ({ create: { name, county } }) or clears it
@@ -53,7 +54,7 @@
  *                                     (merge: owner ruling 2026-10-25)
  *
  * A neighborhood's gate code is shared by every stop in it and is staff-only:
- * every route but the /visits and /mine ones requires full admin, and every
+ * every route but the /visits, /mine and customer-homes ones requires full admin, and every
  * response is no-store. The /visits routes (owner ruling 2026-10-03) also admit a technician, only
  * through a visit assigned to them: an added code is live at once, a code
  * marked wrong drops to needs_confirm and the office decides. Two bells only: a code saved to an unplaced home, and a code that failed on two visits (services/gate-code-results.js). QR / app passes are stored as instructions only,
@@ -71,6 +72,9 @@ const {
   isKeypadCode, lockCommunity, matchKey, visitHomes, parseGateLocation,
 } = require('../services/neighborhood-access');
 const { isTechnicianRequest, lockOwnedLiveVisit } = require('../services/technician-visit-scope');
+const { ownCustomerOnly } = require('../services/technician-visit-scope');
+const { homesOnRoute } = require('../services/customers/tech-customer-home');
+const { customerCodeRedactor } = require('../services/customer-code-redactor');
 const { emitDispatchJobUpdate } = require('../services/dispatch-assignment');
 const {
   mergeNeighborhood, undoMerge, mergesInto, suggestMerges, dismissSuggestion,
@@ -629,6 +633,31 @@ router.patch('/mine/entries/:id', requireTechOrAdmin, (req, res) => {
   });
 });
 
+const PROPERTY_COLUMNS = ['id', 'label', 'is_primary', 'address_line1', 'address_line2', 'city', 'zip', 'neighborhood_id', 'neighborhood_source'];
+
+// The office, or a technician whose customer it is (owner 2026-12-30): the homes on their route with the neighborhood's name.
+// Its codes stay with the visit and the Gates tab.
+router.get('/customers/:customerId/properties', requireTechOrAdmin, ownCustomerOnly, async (req, res) => {
+  const { customerId } = req.params;
+  if (!UUID_RE.test(customerId)) return res.status(404).json({ error: 'Customer not found' });
+  try {
+    const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('id');
+    if (!customer) return res.status(404).json({ error: 'Customer not found' });
+    const props = await db('customer_properties').where({ customer_id: customerId, active: true })
+      .orderBy([{ column: 'is_primary', order: 'desc' }, { column: 'created_at' }, { column: 'id' }])
+      .select(PROPERTY_COLUMNS);
+    if (!isTechnicianRequest(req)) return res.json({ properties: await propertyViews(db, props) });
+    const homes = await propertyViews(db, await homesOnRoute(req, customerId, props));
+    const hide = await customerCodeRedactor(db, customerId);
+    return res.json({ properties: homes.map(({ entries: _withTheVisit, neighborhood, ...home }) => ({
+      ...home, label: hide(home.label), neighborhood: neighborhood && { ...neighborhood, name: hide(neighborhood.name) },
+    })) });
+  } catch (err) {
+    logFailure('customer properties', err);
+    return res.status(500).json({ error: 'Could not load the neighborhood' });
+  }
+});
+
 // ---- the directory (admin only) -----------------------------------------------
 router.use(requireAdmin);
 
@@ -773,24 +802,6 @@ async function propertyViews(conn, props) {
     };
   });
 }
-
-const PROPERTY_COLUMNS = ['id', 'label', 'address_line1', 'address_line2', 'city', 'zip', 'neighborhood_id', 'neighborhood_source'];
-
-router.get('/customers/:customerId/properties', async (req, res) => {
-  const { customerId } = req.params;
-  if (!UUID_RE.test(customerId)) return res.status(404).json({ error: 'Customer not found' });
-  try {
-    const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('id');
-    if (!customer) return res.status(404).json({ error: 'Customer not found' });
-    const props = await db('customer_properties').where({ customer_id: customerId, active: true })
-      .orderBy([{ column: 'is_primary', order: 'desc' }, { column: 'created_at' }, { column: 'id' }])
-      .select(PROPERTY_COLUMNS);
-    return res.json({ properties: await propertyViews(db, props) });
-  } catch (err) {
-    logFailure('customer properties', err);
-    return res.status(500).json({ error: 'Could not load the neighborhood' });
-  }
-});
 
 // Returns { error } or { value: { neighborhoodId } | { create: { name, county } } }.
 function validateLink(body) {
