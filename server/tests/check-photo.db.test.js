@@ -190,6 +190,10 @@ postgres('a photo of a check', () => {
     }],
     ['a payment plan', () => db('payment_plans').insert({ customer_id: customerId, invoice_id: invoiceId, status: 'active', total_balance: 95, payment_amount: 95, payment_frequency: 'monthly', plan_start_date: etDateString(), next_payment_date: etDateString() })],
     ['a visit the payment would close', () => { closes = jest.spyOn(require('../services/invoice-issued-closeout'), 'issuedCloseoutTarget').mockResolvedValue({ visitId: 'synthetic' }); }],
+    ['a completed visit the invoice names itself', async () => {
+      const [{ id }] = await db('scheduled_services').insert({ customer_id: customerId, technician_id: techs[0], scheduled_date: etDateString(), service_type: 'Synthetic', status: 'completed' }).returning('id');
+      await db('invoices').where({ id: invoiceId }).update({ scheduled_service_id: id });
+    }],
     ['a visit already completed', async () => {
       const [{ id }] = await db('service_records').insert({ customer_id: customerId, technician_id: techs[0], service_date: etDateString(), service_type: 'Synthetic' }).returning('id');
       await db('invoices').where({ id: invoiceId }).update({ service_record_id: id });
@@ -203,8 +207,15 @@ postgres('a photo of a check', () => {
     expect((await call('GET', '')).body).toMatchObject({ status: 'paid' });
   });
 
+  it('a photo payment that does not name its amount, its check number and the visit checkout is refused', async () => {
+    for (const missing of [{ checkoutTender: false }, { totalSeen: undefined }, { reference: '' }, { reference: undefined }, { method: 'cash' }]) {
+      expect([missing, (await record({ holdReceipt: true, ...missing })).status]).toEqual([missing, 400]);
+    }
+    expect(await status()).toBe('viewed');
+  });
+
   it('one check pays one invoice: its photo never records a second, and a typed number still can', async () => {
-    expect((await record({ holdReceipt: true })).status).toBe(200);
+    expect((await record({ reference: 'Check #002187' })).status).toBe(200); // the same check, as the office typed it
     const first = invoiceId;
     try {
       [{ id: invoiceId }] = await db('invoices').insert({ token: randomUUID(), invoice_number: `INV-CHECK-${randomUUID().slice(0, 8)}`, customer_id: customerId, status: 'viewed', subtotal: 95, total: 95 }).returning('id');

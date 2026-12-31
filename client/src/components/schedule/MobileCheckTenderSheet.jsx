@@ -15,8 +15,8 @@ import { tenderProblem } from './tenderProblem';
 
 // The server keeps the receipt back this long.
 const UNDO_MS = 60 * 1000;
-// The server's refusals that say the invoice no longer holds the payment this sheet recorded.
-const PAYMENT_GONE = ['payment_changed', 'payment_row', 'not_manual_paid', 'not_recorded_by_office'];
+// The server's only refusals that come after it found the very payment this sheet recorded: that payment stands.
+const PAYMENT_STANDS = ['receipt_sending', 'check_deposit_linked'];
 
 function useCheckPhotoOffer(invoiceId) {
   const [offered, setOffered] = useState(false);
@@ -150,8 +150,7 @@ export default function MobileCheckTenderSheet({
     } catch (e) {
       setUnsure(true);
       if (await ifPaid(invoiceId)) {
-        // Refused for a reason about this very payment = it still stands. No answer, or another payment there now = not known.
-        if (e.code && !PAYMENT_GONE.includes(e.code)) setUnsure(false);
+        if (PAYMENT_STANDS.includes(e.code)) setUnsure(false); // anything else = not known
         throw e;
       }
     }

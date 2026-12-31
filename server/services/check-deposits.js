@@ -20,6 +20,7 @@ const {
 const { closeAdminAlertKeys } = require('./admin-alert-episodes');
 const { validateBankDepositForManualOrphan, matchDepositByPerson, cardOffers, depositAlertKeys } = require('./check-deposit-reconciler');
 const { rowIsSelfPayDue } = require('./open-balance');
+const { checkNumberFromReference } = require('./check-deposit-auto');
 
 const CHECK_PHOTO_PREFIX = 'check-photos/';
 const MAX_CHECK_PHOTO_BYTES = 10 * 1024 * 1024;
@@ -201,10 +202,12 @@ async function lockBatchPlanChoicePairs(trx, rows, lockPlanChoiceFn) {
 // Also asked before a photo of a check records a payment by itself (admin-invoices.js).
 async function findDuplicateCheckWarning(conn, ctx) {
   if (!ctx.checkNumber || ctx.allowDuplicateCheck) return null;
-  const esc = ctx.checkNumber.toLowerCase().replace(/[\\%_]/g, '\\$&');
-  const dup = await conn('check_deposits').where({ customer_id: ctx.customerId, amount_cents: ctx.amountCents, received_date: ctx.recDate }).whereIn('status', ['received', 'deposited']).whereRaw('LOWER(check_number) = LOWER(?)', [ctx.checkNumber]).first('id')
-    || await conn('invoices').where({ customer_id: ctx.customerId, payment_method: 'check' }).whereIn('status', ['paid', 'prepaid']).whereRaw('LOWER(payment_reference) = LOWER(?)', [ctx.checkNumber]).first('id')
-    || await conn('payments').where({ customer_id: ctx.customerId, status: 'paid' }).whereNull('processor').whereRaw("LOWER(description) LIKE ? ESCAPE '\\'", [`% — check%(${esc})%`]).first('id');
+  // "002187", "2187" and "Check #2187" are one check; a reference that is no check number is compared as written.
+  const number = checkNumberFromReference(ctx.checkNumber)?.replace(/^0+(?=\d)/, '');
+  const same = number ? `\\s*(check|chk|ck)?\\s*(number|no\\.?|#)?\\s*0*${number}\\s*` : ctx.checkNumber.replace(/[^\w\s]/g, '\\$&');
+  const dup = await conn('check_deposits').where({ customer_id: ctx.customerId, amount_cents: ctx.amountCents, received_date: ctx.recDate }).whereIn('status', ['received', 'deposited']).whereRaw('check_number ~* ?', [`^${same}$`]).first('id')
+    || await conn('invoices').where({ customer_id: ctx.customerId, payment_method: 'check' }).whereIn('status', ['paid', 'prepaid']).whereRaw('payment_reference ~* ?', [`^${same}$`]).first('id')
+    || await conn('payments').where({ customer_id: ctx.customerId, status: 'paid' }).whereNull('processor').whereRaw('description ~* ?', [` — check.*\\(${same}\\)`]).first('id');
   return dup ? 'A check with that number is already recorded for this customer' : null;
 }
 async function assertNoDuplicateCheck(conn, ctx) {

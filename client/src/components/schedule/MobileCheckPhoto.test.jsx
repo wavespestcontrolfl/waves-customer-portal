@@ -113,12 +113,12 @@ describe('a photo of the check', () => {
     expect(onRecorded).not.toHaveBeenCalled();
   });
 
-  it('an Undo refused because it is too late leaves the payment standing', async () => {
-    answers['POST undo-payment'] = { error: 'It is too late to undo this here. Ask the office.', code: 'office_only', status: 409 };
+  it('an Undo refused because its receipt is going out leaves the payment standing', async () => {
+    answers['POST undo-payment'] = { error: 'The receipt is going out right now.', code: 'receipt_sending', status: 409 };
     answers['GET inv-1'] = PAID.invoice;
     await snap();
     fireEvent.click(await screen.findByText('Undo'));
-    expect(await screen.findByText(/too late to undo/)).toBeInTheDocument();
+    expect(await screen.findByText(/receipt is going out/)).toBeInTheDocument();
     fireEvent.click(await screen.findByText('Done'));
     expect(onRecorded).toHaveBeenCalled();
   });

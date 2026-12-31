@@ -265,6 +265,8 @@ const SET_OFF_BY_PAYMENT_PROBES = [
 // records such a payment by itself (admin-invoices.js).
 async function paymentWouldBePermanent(conn, invoice) {
   if (invoice.service_record_id || invoice.visit_completion_packet_id) return true;
+  const visit = invoice.scheduled_service_id && await conn('scheduled_services').where({ id: invoice.scheduled_service_id }).first('status');
+  if (visit?.status === 'completed') return true;
   const bindings = {
     invoiceId: invoice.id, customerId: invoice.customer_id, paymentId: null, since: new Date(), descriptionPrefix: `Invoice ${invoice.invoice_number} — `,
   };

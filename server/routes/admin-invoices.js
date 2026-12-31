@@ -3189,13 +3189,15 @@ async function photoUndoOf(req, settledPaymentId) {
   const undo = await describeManualPaymentUndo(req.params.id).catch(() => null);
   return undo?.eligible && undo.payment.id === settledPaymentId ? { paymentId: settledPaymentId } : {};
 }
+const photoCheckOf = (body) => checkPhotoLive() && body.checkoutTender === true && body.method === 'check' && /^\d{1,10}$/.test(body.reference);
 function checkoutTenderOf(req) {
   const { checkoutTender, method } = req.body || {};
   const totalSeenCents = seenCentsOf(req.body);
   // A technician takes cash or a check only, and always says what the sheet showed, whatever the receipt gate says.
   if (isTechnicianRequest(req) && !(totalSeenCents && CHECKOUT_TENDER_METHODS.includes(method))) return { invalid: true };
   // Switched off while the photo was being read: nothing is recorded without the amount check, the held receipt and Undo.
-  if (fromPhoto(req) && !checkPhotoLive()) return { invalid: true };
+  // It also always names the check number it read and, like every visit checkout, the amount it showed.
+  if (fromPhoto(req) && !photoCheckOf(req.body)) return { invalid: true };
   if (checkoutTender !== true || !CHECKOUT_TENDER_METHODS.includes(method) || req.ibApprovedPayment || !checkoutTenderReceiptLive()) return null;
   return totalSeenCents ? { totalSeenCents, receiptHoldMs: fromPhoto(req) ? UNDO_WINDOW_MS : 0 } : { invalid: true };
 }
