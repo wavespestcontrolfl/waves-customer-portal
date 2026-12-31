@@ -3014,8 +3014,7 @@ async function queueHeldNoticeContacts({ customer, heldContacts, messageType, pu
         // records a DAY promise, not an unknown window (which the readers count as an hour). {} for a window body.
         ...require('./time-promise').promiseMetaOf(metaExtra),
         ...(requiredVisitStatuses ? { required_visit_statuses: requiredVisitStatuses } : {}),
-        ...(slotStamp || {}),
-        ...(metaExtra.linked_slots ? { linked_slots: metaExtra.linked_slots } : {}), // the other linked jobs it names
+        ...(slotStamp || {}), linked_slots: metaExtra.linked_slots, // the other linked jobs it names, if any
         resolve_from_by_customer: true,
       }),
     };
@@ -6663,9 +6662,9 @@ const AppointmentReminders = {
   // Read-only: who a visit's cancellation text goes to (or its text of another kind), as one key, so linked jobs can share a text. Read from the
   // visit, whether or not it has a reminder row. Unreadable preferences match no other visit.
   async cancellationRecipientKey(scheduledServiceId, messageType = 'appointment_cancelled', purpose = 'appointment_cancellation') {
-    const visit = await db('scheduled_services').where({ id: scheduledServiceId }).first('customer_id');
-    const { customer } = await getCustomerAndTech(visit?.customer_id, scheduledServiceId);
-    const prefs = await visitPrefsRow(visit?.customer_id, scheduledServiceId);
+    const { customer_id: customerId } = await db('scheduled_services').where({ id: scheduledServiceId }).first('customer_id') || {};
+    const { customer } = await getCustomerAndTech(customerId, scheduledServiceId);
+    const prefs = await visitPrefsRow(customerId, scheduledServiceId);
     if (!customer || prefs === PREFS_UNAVAILABLE || prefs?.__prefsUnavailable === true) return `visit:${scheduledServiceId}`;
     // This home has these texts switched off: it shares none, and its own way decides (it may still get the email).
     const { prefsColumn } = require('./messaging/policy').PURPOSE_POLICY[purpose] || {};
