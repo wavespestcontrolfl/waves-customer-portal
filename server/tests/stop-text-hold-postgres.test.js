@@ -157,6 +157,8 @@ postgres('the finish text of a stop with two or more jobs', () => {
   const look = async (f) => { await holds(f).whereNotNull('next_check_at').update({ next_check_at: new Date(0) }); await releaseDue(); };
   const queued = (f) => mockPg('sms_log').where({ customer_id: f.customerId, status: 'scheduled' }).orderBy('created_at');
   const smsOf = async (f, kind) => (await recordOf(f.ids[kind])).structured_notes;
+  // The words count on ten more minutes for the text rail, so just before midnight they name the date.
+  const dayNow = () => require('../services/linked-day-messages').dayWords(today, etDateString(new Date(Date.now() + 10 * 60000)));
   const twoDaysAgo = etDateString(new Date(Date.now() - 2 * 86400000));
   // The day of these visits is over: everything about it moves two days back.
   const dayOver = async (f) => {
@@ -178,7 +180,7 @@ postgres('the finish text of a stop with two or more jobs', () => {
     await look(f);
     const [text, ...more] = await queued(f);
     expect(more).toEqual([]);
-    expect(text.message_body).toMatch(/^Hi Fixture, your 3 Waves services today are done\.\n\nReports: \S+$/);
+    expect(text.message_body).toMatch(new RegExp(`^Hi Fixture, your 3 Waves services ${dayNow()} are done\\.\\n\\nReports: \\S+$`));
     expect(text.scheduled_for.getTime()).toBeLessThanOrEqual(Date.now());
     const lawn = await recordOf(f.ids.lawn);
     expect(text.metadata).toMatchObject({ entry_point: 'dispatch_completion_deferred', service_record_id: lawn.id, scheduled_service_id: f.ids.lawn, template_key: 'linked_jobs_complete' });
@@ -211,7 +213,7 @@ postgres('the finish text of a stop with two or more jobs', () => {
     expect(await queued(f)).toEqual([]);
     await attempt().update({ status: 'succeeded' });
     await look(f);
-    expect((await queued(f)).map((row) => row.message_body)).toEqual([expect.stringContaining('your 2 Waves services today are done')]);
+    expect((await queued(f)).map((row) => row.message_body)).toEqual([expect.stringContaining(`your 2 Waves services ${dayNow()} are done`)]);
   }));
 
   test('a job left open overnight: nothing goes by the clock, the office is told once, and its Send lets the finished one go', () => withStop(['lawn', 'pest'], {}, async (f) => {
