@@ -196,7 +196,7 @@ postgres('moving linked jobs together', () => {
     const reminders = require('../services/appointment-reminders');
     const key = jest.spyOn(reminders, 'cancellationRecipientKey');
     await moveBoth({ newDate: day }); // tomorrow: this text gives the hour
-    expect(key.mock.calls.map((args) => args.slice(1))).toEqual([['appointment_rescheduled', 'appointment_confirmation'], ['appointment_rescheduled', 'appointment_confirmation']]);
+    expect([...new Set(key.mock.calls.map((args) => args.slice(1).join()))]).toEqual(['appointment_rescheduled,appointment_confirmation']);
     key.mockRestore();
     const [{ purpose, metadata }] = mockTexts;
     expect(purpose).toBe('appointment_confirmation');
@@ -260,6 +260,12 @@ postgres('moving linked jobs together', () => {
       expect(emailed()).toEqual([[lawn.id, 'Lawn Care', 'between 1:00 PM and 3:00 PM'], [pest.id, 'Pest Control', 'between 2:00 PM and 4:00 PM']]);
     });
 
+    test('an email that went out for one job only is reported as such', async () => {
+      mockDelivery = () => ({ sent: false, blocked: true, code: 'OPTED_OUT' });
+      email.mockResolvedValueOnce({ ok: true }).mockResolvedValue({ ok: false, reason: 'provider' });
+      expect((await moveBoth({ newDate: day })).body.notificationError).toMatch(/email went out for 1 of these 2 jobs/);
+    });
+
     test('bounced later: each job still there gets its own email, also when the first one moved again', async () => {
       await moveBoth({ newDate: day });
       await bounce();
@@ -268,6 +274,25 @@ postgres('moving linked jobs together', () => {
       await bounce();
       expect(emailed().map(([id]) => id)).toEqual([pest.id]);
     });
+  });
+
+  test('a home whose texts were switched off while the text was on its way stops the shared text', async () => {
+    const reminders = require('../services/appointment-reminders');
+    let asked = 0;
+    const key = jest.spyOn(reminders, 'cancellationRecipientKey').mockImplementation(async (id) => { asked += 1; return asked > 2 && id === pest.id ? `off:${id}` : 'phone'; });
+    expect(await moveBoth({ newDate: day })).toMatchObject({ status: 200, body: { notificationSent: false } });
+    key.mockRestore();
+    expect(mockTexts).toHaveLength(0);
+    expect([(await reminder(lawn)).reminder_24h_sent, (await reminder(pest)).reminder_24h_sent]).toEqual([false, false]);
+  });
+
+  test('neither the reminder list nor the text could be made: both reminders still come back', async () => {
+    const guards = jest.spyOn(require('../routes/admin-dispatch'), 'captureReminderGuards').mockResolvedValue({ failed: true });
+    const label = jest.spyOn(require('../services/appointment-reminders'), 'smsServiceLabelStored').mockImplementation(() => { throw new Error('label'); });
+    await moveBoth({ newDate: day });
+    label.mockRestore();
+    guards.mockRestore();
+    expect([(await reminder(lawn)).reminder_24h_sent, (await reminder(pest)).reminder_24h_sent]).toEqual([false, false]);
   });
 
   test('a reminder list that could not be read still gives the later job its reminder back', async () => {

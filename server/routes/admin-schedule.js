@@ -1925,9 +1925,10 @@ async function officeFieldsForVisit(id) {
 // The operator's line for a reschedule text that reached nobody. The email
 // version goes first (GATE_MOVE_NOTICE_EMAIL): an email that went out is said
 // plainly, so staff do not chase a customer who was told.
+const MOVED_BY_EMAIL = 'The text could not be delivered, so the customer got the reschedule notice by email.';
 async function rescheduleTextNotSentError(noticeOutcome, emailArgs) {
   if (await require('../services/appointment-reminders').deliverMoveNoticeEmail(emailArgs)) {
-    return 'The text could not be delivered, so the customer got the reschedule notice by email.';
+    return MOVED_BY_EMAIL;
   }
   return noticeOutcome.retryable === true
     ? 'customer was not notified: notification preferences could not be read — send the reschedule notice again'
@@ -1943,16 +1944,16 @@ async function rescheduleTextNotSentError(noticeOutcome, emailArgs) {
 // against it (codex P1, PR #4403 round 26).
 // The other linked jobs one moved text stands for (services/linked-visits-move.js): `together` = { label, others: [{ id, start, label }] }.
 // Each job's reminder closes with the text, or is armed again when it did not go out.
-async function linkedNotice(together, dateStr, leadStart) {
+async function linkedNotice(together, dateStr, leadStart, leadId) {
   const jobs = together?.others || [];
   const { captureReminderGuards, rearmRescheduleReminderWindows } = require('./admin-dispatch');
   const landsAt = (job) => parseETDateTime(`${dateStr}T${job.start}`);
   // Only a reminder still at this move's own landing: a newer move's is not this text's to close or to arm.
-  const atLanding = (list, landings) => (Array.isArray(list) ? list.filter((guard) => landings.some((at) => at.getTime() === new Date(guard.appointmentTime).getTime())) : list);
-  const guards = jobs.length ? atLanding(await captureReminderGuards(jobs.map((job) => job.id)), jobs.map(landsAt)) : [];
+  const atLanding = (list, landings) => (Array.isArray(list) ? list.filter((guard) => landings.some((job) => job.id === guard.scheduledServiceId && landsAt(job).getTime() === new Date(guard.appointmentTime).getTime())) : list);
+  const guards = jobs.length ? atLanding(await captureReminderGuards(jobs.map((job) => job.id)), jobs) : [];
   const fallback = (list) => list.map((job) => ({ scheduledServiceId: job.id, appointmentTime: landsAt(job) }));
   return {
-    leadGuards: (list) => (jobs.length ? atLanding(list, [landsAt({ start: leadStart })]) : list),
+    leadGuards: (list) => (jobs.length ? atLanding(list, [{ id: leadId, start: leadStart }]) : list),
     labelOr: (own) => together?.label || own,
     // Several starts: the reminders' words for several visits (reminder-day.js), so nobody reads one window as all of them.
     windowOr: (own) => (jobs.some((job) => job.start !== leadStart) ? own.replace(/^between (.+) and (.+)$/, 'first arrival $1-$2') : own),
@@ -1969,7 +1970,8 @@ async function linkedNotice(together, dateStr, leadStart) {
     stillThere: async () => {
       if (!jobs.length) return true;
       const rows = await db('scheduled_services').whereIn('id', jobs.map((job) => job.id)).whereIn('status', ['pending', 'confirmed', 'rescheduled']).select('id', 'scheduled_date', 'window_start');
-      return jobs.every((job) => rows.some((row) => row.id === job.id && normalizeDateOnly(row.scheduled_date) === dateStr && normalizeHHMM(row.window_start) === job.start));
+      return jobs.every((job) => rows.some((row) => row.id === job.id && normalizeDateOnly(row.scheduled_date) === dateStr && normalizeHHMM(row.window_start) === job.start))
+        && together.sameRecipients(); // contacts can change while the text is on its way
     },
     // One that starts after the lead's two-hour window still gets its own reminder: this text did not give its hour.
     close: async () => {
@@ -1982,9 +1984,12 @@ async function linkedNotice(together, dateStr, leadStart) {
     rearm: async () => {
       if (jobs.length) await rearmRescheduleReminderWindows(guards, fallback(jobs));
     },
-    // No text reached anyone: each other job gets its own moved email, with its own home and hour.
-    emailEach: async (send) => {
-      for (const job of jobs) await send(job.id, landsAt(job), job.label, job.start);
+    // No text reached anyone: each other job gets its own moved email, with its own home and hour. `first`: how the lead's went.
+    emailEach: async (send, first) => {
+      const told = [first];
+      for (const job of jobs) told.push(await send(job.id, landsAt(job), job.label, job.start));
+      const missed = told.filter((message) => message !== MOVED_BY_EMAIL).length;
+      return missed && missed < told.length ? `The text could not be delivered. The email went out for ${told.length - missed} of these ${told.length} jobs, so tell the customer about the rest.` : first;
     },
   };
 }
@@ -2015,7 +2020,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
   // Snapshot the just-synced reminder state BEFORE the send — the failure
   // re-arm and the success mark below both guard on it so neither can stomp
   // a newer reschedule that lands during a slow send.
-  const others = await linkedNotice(options.together, dateStr, start);
+  const others = await linkedNotice(options.together, dateStr, start, serviceId);
   const guards = others.leadGuards(await captureReminderGuards(serviceId));
   const TERMINAL_FOR_NOTICE = ['cancelled', 'completed', 'skipped', 'no_show'];
   let sent = false;
@@ -2134,8 +2139,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
           arrivalWindow: spokenArrivalWindow(from), notificationEventKey: stopWide.notificationEventKey, noticeAt, sendOutcome: noticeOutcome,
           ...dayMove.dayOnlyArg(dayState),
         });
-        error = await notSent(serviceId, apptTime, ownLabel, start);
-        await others.emailEach(notSent);
+        error = await others.emailEach(notSent, await notSent(serviceId, apptTime, ownLabel, start));
       }
     }
   } catch (e) {

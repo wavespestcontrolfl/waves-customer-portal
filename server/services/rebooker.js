@@ -2746,7 +2746,7 @@ class SmartRebooker {
     const offDayWarnings = new Set();
     const useArrivalWindows = overlapAdvisory && options.adminWindowRules === true && arrivalWindowRoutingEnabled();
     // `locationsReady`: a caller already holding the scheduling locks looked the address up first (linked-visits-move.js).
-    if (useArrivalWindows && updates.window_start) await preloadServiceLocations(db, [serviceId], { cacheOnly: options.locationsReady });
+    if (useArrivalWindows && updates.window_start) await preloadServiceLocations(readConn, [serviceId], { cacheOnly: options.locationsReady });
     // Road times for the landing hour (save road buy): an ADMIN caller
     // (`options.roadSpender` = the staff user, set by the admin routes only)
     // buys the legs the move's check and route number read, BEFORE the

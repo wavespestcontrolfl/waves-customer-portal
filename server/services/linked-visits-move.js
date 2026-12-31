@@ -16,6 +16,7 @@ const { dateOnlyString } = require('../utils/date-only');
 const { openLinkedJobs, ownsAll, textGroups } = require('./linked-visits-cancel');
 const { parseETDateTime, sameDayWindowElapsed } = require('../utils/datetime-et');
 
+const MOVED_TEXT = ['appointment_rescheduled', 'appointment_confirmation'];
 const same = (a, b) => String(a) === String(b);
 const clock = (value) => String(value || '').slice(0, 5);
 const minutes = (value) => Number(clock(value).slice(0, 2)) * 60 + Number(clock(value).slice(3, 5));
@@ -127,15 +128,16 @@ async function labelOf(ids) {
 async function tellCustomer(plans, date) {
   const { sendRescheduleNoticeForVisit } = require('../routes/admin-schedule');
   const untold = new Set(plans.map(({ job }) => job.id));
-  const found = await dispatch().captureReminderGuards([...untold]);
+  const landings = plans.map(({ job, window }) => ({ scheduledServiceId: job.id, appointmentTime: parseETDateTime(`${date}T${window.start}`) }));
+  const guards = await dispatch().captureReminderGuards([...untold]);
   // Only a reminder still at this move's landing: a newer move's is not ours to arm.
-  const guards = (Array.isArray(found) ? found : []).filter((guard) => plans.some(({ job, window }) => same(job.id, guard.scheduledServiceId)
-    && parseETDateTime(`${date}T${window.start}`).getTime() === new Date(guard.appointmentTime).getTime()));
+  const ours = (guard) => landings.some((at) => same(at.scheduledServiceId, guard.scheduledServiceId) && at.appointmentTime.getTime() === new Date(guard.appointmentTime).getTime());
   const outcomes = [];
   try {
-    for (const ids of await textGroups(plans.map(({ job }) => job), ['appointment_rescheduled', 'appointment_confirmation'])) {
+    for (const ids of await textGroups(plans.map(({ job }) => job), MOVED_TEXT)) {
       const [lead, ...others] = plans.filter(({ job }) => ids.includes(job.id)).sort((a, b) => a.window.start.localeCompare(b.window.start));
-      const together = others.length ? { label: await labelOf(ids), others: await Promise.all(others.map(async ({ job, window }) => ({ id: job.id, start: window.start, label: await labelOf([job.id]) }))) } : undefined;
+      const together = others.length ? { label: await labelOf(ids), others: await Promise.all(others.map(async ({ job, window }) => ({ id: job.id, start: window.start, label: await labelOf([job.id]) }))),
+        sameRecipients: async () => (await textGroups(plans.map(({ job }) => job).filter((job) => ids.includes(job.id)), MOVED_TEXT)).length === 1 } : undefined;
       const outcome = await sendRescheduleNoticeForVisit(lead.job.id, date, lead.window.start, {
         previousDate: dateOnlyString(lead.job.scheduled_date), customerAskedTime: lead.plan.customerAskedTime, together,
       });
@@ -146,7 +148,8 @@ async function tellCustomer(plans, date) {
     logger.error(`[linked-visits-move] text failed for ${[...untold].join(', ')}: ${err.message}`);
     outcomes.push({ sent: false, error: 'The text could not be sent.' });
   } finally {
-    await dispatch().rearmRescheduleReminderWindows(guards.filter((guard) => untold.has(guard.scheduledServiceId)));
+    const left = (list) => list.filter((one) => untold.has(one.scheduledServiceId));
+    await dispatch().rearmRescheduleReminderWindows(Array.isArray(guards) ? left(guards).filter(ours) : guards, left(landings));
   }
   return outcomes.find((o) => !o.sent) || outcomes[0];
 }
