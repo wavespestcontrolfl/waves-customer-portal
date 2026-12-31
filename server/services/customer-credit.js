@@ -226,7 +226,7 @@ function portalCreditsFromLedger(rows = []) {
  * customer's available balance, returns how much to apply now and whether the
  * invoice ends fully covered. `fullCoverageOnly` suppresses partial application.
  */
-function computeApplication({ total, creditApplied = 0, amountPaid = 0, balance = 0, fullCoverageOnly = false, partialOnly = false }) {
+function computeApplication({ total, creditApplied = 0, amountPaid = 0, balance = 0, fullCoverageOnly = false, partialOnly }) {
   const t = round2(total);
   const applied = round2(creditApplied);
   const paid = round2(amountPaid);
@@ -469,8 +469,7 @@ async function applyAccountCreditToInvoice({ invoiceId, createdBy = 'system', fu
       // promo code entered on the pay page) has only that much drawn, never
       // the rest of a balance they have not chosen to apply.
       balance: Math.min(Number(customer?.account_credits) || 0, applyAtMost ?? Infinity),
-      fullCoverageOnly,
-      partialOnly,
+      fullCoverageOnly, partialOnly,
     });
     if (applyAmt <= 0) return { applied: 0, skipped: skipReason || 'nothing_to_apply' };
 
@@ -728,7 +727,7 @@ async function runPostFullCoverageSideEffects(invoiceId) {
  * seams and after the completion-time apply. Returns the applyAccountCreditToInvoice
  * result (with `applied` / `fullyCovered`), or null when gated off / on error.
  */
-async function autoApplyAccountCreditIfEnabled(invoiceId, { createdBy = 'system', trx = null, deferFullCoverageSideEffects = false, partialOnly = false } = {}) {
+async function autoApplyAccountCreditIfEnabled(invoiceId, { createdBy = 'system', trx = null, deferFullCoverageSideEffects = false, expectedVersion = null } = {}) {
   try {
      
     if (!require('../config/feature-gates').gates.autoApplyAccountCredit) return null;
@@ -736,7 +735,7 @@ async function autoApplyAccountCreditIfEnabled(invoiceId, { createdBy = 'system'
     // active collections DISPUTE hold refuses it (B10) whatever the
     // GATE_COLLECTIONS_POLICY rail guard says; customer-requested and admin
     // applies do not come through this wrapper and stay exempt.
-    const result = await applyAccountCreditToInvoice({ invoiceId, createdBy, refuseWhenCollectionHold: true, partialOnly }, trx);
+    const result = await applyAccountCreditToInvoice({ invoiceId, createdBy, refuseWhenCollectionHold: true, partialOnly: expectedVersion?.neverSettles }, trx);
     // When a seam-time apply FULLY covers the invoice (now prepaid / paid_at), run
     // the same post-payment side effects the manual apply-credit + record-payment
     // paths run — otherwise a credit-covered invoice keeps dunning followups armed

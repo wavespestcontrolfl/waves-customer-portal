@@ -9446,7 +9446,7 @@ const InvoiceService = {
       }
     }
     const { autoApplyAccountCreditIfEnabled } = require("./customer-credit");
-    const sendCreditResult = skipAccountCreditAutoApply ? null : await autoApplyAccountCreditIfEnabled(invoiceId, { partialOnly: expectedVersion?.neverSettles });
+    const sendCreditResult = skipAccountCreditAutoApply ? null : await autoApplyAccountCreditIfEnabled(invoiceId, { expectedVersion });
     if (sendCreditResult?.fullyCovered) {
       // Resolve the adopted rows while the token still owns the row — the
       // resolution is token-scoped and would be a silent no-op after the
