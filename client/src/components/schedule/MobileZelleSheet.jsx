@@ -15,6 +15,7 @@ const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const RECHECK_MS = 45_000; // as on the customer's pay page
 const READ_TIMEOUT_MS = 10_000;
 const WHY_NOT = {
+  card_held: 'A card is held for this visit. It is charged when the visit is completed, so Zelle could charge them twice.',
   auto_pay: 'This customer is on Auto Pay. Paying by Zelle too could charge them twice.',
   not_sent: 'Zelle works once this invoice has been sent to the customer.',
 };

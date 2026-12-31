@@ -8,7 +8,7 @@ describe('zelleQrLink', () => {
     expect(token(recipient)).toBe(expected);
   });
 
-  it.each(['(941) 555-0100 ext 2', '94155501002', '555-0100', 'pay@example', '', null])('makes no code for %s', (recipient) => {
+  it.each(['(941) 555-0100 ext 2', '94155501002', '555-0100', '+9415550100', '941+5550100', '+44 941 555 0100', 'pay@example', '', null])('makes no code for %s', (recipient) => {
     expect(() => zelleQrLink(recipient)).toThrow();
   });
 });

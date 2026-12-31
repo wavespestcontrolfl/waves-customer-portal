@@ -3,8 +3,8 @@
 function zelleToken(recipient) {
   const text = String(recipient ?? '').trim();
   if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text)) return text;
-  const digits = /^[\d\s().+-]+$/.test(text) ? text.replace(/\D/g, '') : '';
-  const number = /^1?([2-9]\d{2}[2-9]\d{6})$/.exec(digits);
+  // Only the marks people write in a US number come out. A plus sign stays, so a number from another country is refused.
+  const number = /^(?:\+?1)?([2-9]\d{2}[2-9]\d{6})$/.exec(text.replace(/[\s().-]/g, ''));
   if (!number) throw new Error('The Zelle recipient is not an email or a US phone number');
   return number[1];
 }

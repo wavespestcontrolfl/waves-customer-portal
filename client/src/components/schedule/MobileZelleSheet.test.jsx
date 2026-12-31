@@ -60,7 +60,7 @@ describe('Zelle at the visit', () => {
   });
 
   it('says why Zelle is held back', async () => {
-    for (const [reason, words] of [['auto_pay', /could charge them twice/], ['not_sent', /once this invoice has been sent/]]) {
+    for (const [reason, words] of [['auto_pay', /could charge them twice/], ['card_held', /card is held for this visit/], ['not_sent', /once this invoice has been sent/]]) {
       vi.stubGlobal('fetch', vi.fn(async () => answer({ available: false, reason })));
       show();
       expect(await screen.findByText(words)).toBeInTheDocument();

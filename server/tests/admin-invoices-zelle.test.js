@@ -1,10 +1,19 @@
 /** GET /admin/invoices/:id/zelle: the visit's Zelle screen. Who may read it, and when it holds Zelle back. */
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
-const mockInvoice = { id: '0f5a2c1e-1111-4a6b-9c3d-000000000001', customer_id: 'c1', invoice_number: 'WPC-2026-1042', total: '120.00', credit_applied: '25.00', status: 'sent', token: 'secret' };
+const mockInvoice = { scheduled_service_id: 'v1', id: '0f5a2c1e-1111-4a6b-9c3d-000000000001', customer_id: 'c1', invoice_number: 'WPC-2026-1042', total: '120.00', credit_applied: '25.00', status: 'sent', token: 'secret' };
 const mockVisit = { status: 'completed' };
+const mockHold = { status: null };
 const mockCaller = {};
 jest.mock('../models/db', () => {
-  const fn = jest.fn((table) => { const q = { where: jest.fn(() => q), select: jest.fn(() => q), first: jest.fn(async () => (table === 'scheduled_services' ? mockVisit : mockInvoice)) }; return q; });
+  const fn = jest.fn((table) => {
+    let wanted = [];
+    const row = () => {
+      if (table === 'estimate_card_holds') return wanted.includes(mockHold.status) ? { id: 'h1' } : undefined;
+      return table === 'scheduled_services' ? mockVisit : mockInvoice;
+    };
+    const q = { where: jest.fn(() => q), whereIn: jest.fn((_column, values) => { wanted = values; return q; }), select: jest.fn(() => q), first: jest.fn(async () => row()) };
+    return q;
+  });
   fn.raw = jest.fn((s) => s);
   return fn;
 });
@@ -20,11 +29,13 @@ jest.mock('../services/technician-visit-scope', () => ({
 jest.mock('../services/sms-amount-recheck', () => ({ liveZelleFacts: jest.fn() }));
 jest.mock('../services/open-balance', () => ({ ...jest.requireActual('../services/open-balance'), openSelfPayInvoicesByIds: jest.fn() }));
 jest.mock('../services/autopay-eligibility', () => ({ ...jest.requireActual('../services/autopay-eligibility'), customerOnAutopay: jest.fn() }));
+jest.mock('../services/autopay-invoice-hold', () => ({ ...jest.requireActual('../services/autopay-invoice-hold'), invoiceHeldUnderTemporaryPause: jest.fn() }));
 
 const express = require('express');
 const { liveZelleFacts } = require('../services/sms-amount-recheck');
 const { openSelfPayInvoicesByIds } = require('../services/open-balance');
 const { customerOnAutopay } = require('../services/autopay-eligibility');
+const { invoiceHeldUnderTemporaryPause } = require('../services/autopay-invoice-hold');
 const { technicianServicesCustomer } = require('../services/technician-visit-scope');
 const router = require('../routes/admin-invoices');
 
@@ -52,6 +63,9 @@ describe('GET /admin/invoices/:id/zelle', () => {
     mockInvoice.status = 'sent';
     mockInvoice.customer_id = 'c1';
     mockVisit.status = 'completed';
+    mockHold.status = null;
+    delete mockInvoice.autopay_paused_until;
+    invoiceHeldUnderTemporaryPause.mockReset().mockResolvedValue(false);
   });
   afterAll(() => { if (saved === undefined) delete process.env.GATE_TECH_BILLING; else process.env.GATE_TECH_BILLING = saved; });
 
@@ -81,6 +95,25 @@ describe('GET /admin/invoices/:id/zelle', () => {
     customerOnAutopay.mockResolvedValue(false);
     liveZelleFacts.mockImplementation(async () => { mockVisit.status = 'cancelled'; return { state: 'offer', recipient: '+19415550100' }; });
     expect((await read()).body).toEqual({ available: false, reason: 'unavailable' });
+  });
+
+  test('a card held for the visit rules Zelle out until its charge is settled', async () => {
+    for (const status of ['held', 'charging', 'charge_review']) {
+      mockHold.status = status;
+      expect((await read()).body).toEqual({ available: false, reason: 'card_held' });
+    }
+    mockHold.status = 'released';
+    expect((await read()).body.available).toBe(true);
+  });
+
+  test('Auto Pay paused with a card retry still waiting: no Zelle, and an unchecked one is an error', async () => {
+    invoiceHeldUnderTemporaryPause.mockResolvedValue(true);
+    mockInvoice.autopay_paused_until = '2999-01-01';
+    expect((await read()).body).toEqual({ available: false, reason: 'auto_pay' });
+    invoiceHeldUnderTemporaryPause.mockRejectedValue(new Error('down'));
+    expect((await read()).status).toBe(503);
+    invoiceHeldUnderTemporaryPause.mockResolvedValue(false);
+    expect((await read()).body.available).toBe(true);
   });
 
   test('an invoice the bank match would not find is not offered, and an unsent one says so', async () => {
