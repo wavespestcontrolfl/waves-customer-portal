@@ -113,8 +113,27 @@ const oneOfEach = (rows, options) => FORM_VISIT_TYPES.map((type) => ({ type, ofK
   .filter(({ ofKind }) => ofKind.length === 1).map(({ type, ofKind }) => ({ type, visit: ofKind[0] }));
 const formService = ({ type, visit }) => ({ ...FORM_VISITS[type].serviceOf(visit), typedType: type });
 
-/** The other open visits with a page that a pest visit's sheet also finishes. */
-export const formVisitsFor = (row, rows, options) => (isFastCompleteReportEligible(row) ? oneOfEach(openBeside(row, rows), options) : []);
+// Who leads a stop: a plain pest visit (the bait station visits join its report), then any other visit that opens the pest
+// sheet (it has no page to be), then these. The lawn never does: it is the last page.
+const LEADS = [TREE_SHRUB, 'termite_treatment', 'rodent_trapping', 'mosquito', 'termite_inspection'];
+function leadPlace(row, options) {
+  const kind = fastCompleteSheetFor(row, options);
+  if (kind === 'pest') return isFastCompleteReportEligible(row) ? 0 : 1;
+  return LEADS.includes(kind) ? LEADS.indexOf(kind) + 2 : Infinity;
+}
+
+// Of two that open the pest sheet, the first on the schedule leads. Two of another kind: neither.
+function leadsStop(row, rows, options) {
+  const place = leadPlace(row, options);
+  const at = (visit) => rows.findIndex(({ id }) => id === visit.id);
+  return place !== Infinity && openBeside(row, rows).every((other) => {
+    const theirs = leadPlace(other, options);
+    return theirs > place || (theirs === place && place < 2 && at(row) < at(other));
+  });
+}
+
+/** The other open visits with a page that this visit's sheet also finishes: none unless it leads its stop. */
+export const formVisitsFor = (row, rows, options) => (leadsStop(row, rows, options) ? oneOfEach(openBeside(row, rows), options) : []);
 
 // What the sheet's cards call this visit's own: by its kind only when both kinds are on the sheet.
 function titlesOf(type, several) {
@@ -123,22 +142,15 @@ function titlesOf(type, several) {
   return { stationsTitle: `${word} bait stations`, baitTitle: `${word} bait used` };
 }
 
-// The sheets that lead a stop with no pest visit, in order. The lawn's never does: it is the last page.
-const LEADS = [TREE_SHRUB, 'termite_treatment', 'rodent_trapping', 'mosquito', 'termite_inspection'];
-
-/** `alsoFinish` for a sheet that leads a stop with no pest visit: one of each other kind there. A visit that does not lead its stop opens alone. */
+/** `alsoFinish` for a sheet of its own that leads a stop: one of each other kind there. A visit that does not lead its stop opens alone. */
 export function visitsBeside(row, rows, options) {
-  const kindOf = (other) => fastCompleteSheetFor(other, options);
-  const own = kindOf(row);
-  const others = openBeside(row, rows);
-  const leads = [...LEADS.slice(0, LEADS.indexOf(own)), own];
-  if (!LEADS.includes(own) || others.some((other) => isFastCompleteReportEligible(other) || leads.includes(kindOf(other)))) return {};
-  const forms = oneOfEach(others, options);
+  const forms = formVisitsFor(row, rows, options);
   return forms.length ? { alsoFinish: forms.map(formService) } : {};
 }
 
-/** `alsoFinish` for the pest visit's sheet: each other visit of the stop as its own sheet is given it, or nothing. */
+/** `alsoFinish` for the pest sheet: each other visit of the stop as its own sheet is given it, or nothing. Only a plain pest visit takes the bait stations. */
 export function alsoFinishFields(row, rows, options) {
+  if (!leadsStop(row, rows, options)) return {};
   const visits = baitVisitsFor(row, rows, options);
   const forms = formVisitsFor(row, rows, options);
   if (!visits.length && !forms.length) return {};

@@ -201,9 +201,10 @@ export function useWrapUpService(ctx, service) {
   }, [baits.map(({ id }) => id).join(), service]); // the visits themselves are as the sheet opened
 }
 
-// Each bait station visit's rows marked with its kind; bait its stations added goes when that visit does.
+// Each bait station visit's rows marked with its kind; bait its stations added goes when that visit does. A bait station visit that
+// leads the stop has its own bait (`true`), which stays.
 function markRows(claims, rows) {
-  return rows.filter((row) => !row.forStations || claims.some(({ type }) => type === row.forStations)).map((row) => {
+  return rows.filter((row) => !row.forStations || row.forStations === true || claims.some(({ type }) => type === row.forStations)).map((row) => {
     const claim = claims.find(({ type, baitId }) => row.forStations === type || String(row.productId) === baitId || isStationProduct(type, row.product));
     return claim ? { ...row, forBaitVisit: claim.type } : row;
   });
