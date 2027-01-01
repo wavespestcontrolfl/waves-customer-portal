@@ -97,6 +97,15 @@ function titlesOf(type, several) {
   return { stationsTitle: `${word} bait stations`, baitTitle: `${word} bait used` };
 }
 
+/** `alsoFinish` for a tree and shrub visit's sheet: the same stop's lawn visit. With a pest visit there too, that visit's sheet has both. */
+export function lawnBesideTreeShrub(row, rows, options) {
+  const sheetOf = (other) => fastCompleteSheetFor(other, options);
+  const others = (rows || []).filter((other) => other.id !== row.id && sameStop(row, other) && !other.activeStagedHold);
+  const lawns = others.filter((other) => sheetOf(other) === LAWN);
+  const taken = others.some((other) => isFastCompleteReportEligible(other) || sheetOf(other) === TREE_SHRUB);
+  return lawns.length === 1 && !taken ? { alsoFinish: [{ ...lawnSheetService(lawns[0]), typedType: LAWN }] } : {};
+}
+
 /** `alsoFinish` for the pest visit's sheet: each other visit of the stop as its own sheet is given it, or nothing. */
 export function alsoFinishFields(row, rows, options) {
   const visits = baitVisitsFor(row, rows, options);

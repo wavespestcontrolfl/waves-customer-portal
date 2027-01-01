@@ -130,7 +130,7 @@ import {
   isETToday as isETTodayStr,
 } from "../../lib/timezone";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
-import { alsoFinishFields } from "../../lib/finish-with-pest";
+import { alsoFinishFields, lawnBesideTreeShrub } from "../../lib/finish-with-pest";
 import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
 import { offersInspectionCredit, reportFlowFields, stationMapKnownOff, stationMapKnownOn } from "../../lib/pest-fast-complete";
 import {
@@ -2044,7 +2044,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
       {treeShrubFastService && (
         <FastCompleteTreeShrubSheet
           key={treeShrubFastService.id}
-          service={{ ...treeShrubSheetService(treeShrubFastService), ...holds.sheetFields(treeShrubFastService) }}
+          service={{ ...treeShrubSheetService(treeShrubFastService), ...holds.sheetFields(treeShrubFastService), ...lawnBesideTreeShrub(treeShrubFastService, services, { stationMapOff, stationSheetOn }) }}
           request={adminFetch}
           operatorId={fastCompleteOperatorId}
           onClose={closeFastSheet(setTreeShrubFastService)}

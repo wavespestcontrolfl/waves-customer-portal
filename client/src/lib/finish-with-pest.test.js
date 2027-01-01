@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { alsoFinishFields, baitVisitsFor, formVisitsFor, isStationProduct, noteNamesVisit, splitBothBodies, stationObservations } from './finish-with-pest';
+import { alsoFinishFields, baitVisitsFor, formVisitsFor, isStationProduct, lawnBesideTreeShrub, noteNamesVisit, splitBothBodies, stationObservations } from './finish-with-pest';
 
 const OPTIONS = { stationSheetOn: true };
 const STOP = { customerId: 'c1', technicianId: 't1', scheduledDate: '2026-12-24', propertyId: 'p1', status: 'confirmed' };
@@ -119,6 +119,13 @@ describe('the same stop’s tree and shrub visit', () => {
   const LAWN = { ...STOP, id: 'lawn', serviceType: 'Every 6 Weeks Lawn Care Service', lawnFastCompleteEnabled: true, completionProfile: { serviceKey: 'lawn_care_recurring', category: 'lawn_care' } };
   test('goes to the sheet before the lawn, which comes last', () => {
     expect(alsoFinishFields(PEST, [PEST, LAWN, TREE, BAIT], OPTIONS).alsoFinish.map(({ id, typedType }) => [id, typedType])).toEqual([['bait', 'rodent_bait_station'], ['ts', 'tree_shrub'], ['lawn', 'lawn']]);
+  });
+  test('leads the stop’s lawn when there is no pest visit; with one, that sheet has both', () => {
+    const beside = (...rows) => (lawnBesideTreeShrub(TREE, [TREE, LAWN, ...rows], OPTIONS).alsoFinish || []).map(({ id, typedType }) => [id, typedType]);
+    expect(beside()).toEqual([['lawn', 'lawn']]);
+    expect(beside(PEST)).toEqual([]);
+    expect(beside({ ...LAWN, id: 'lawn-2' })).toEqual([]);
+    expect(beside({ ...TREE, id: 'ts-2' })).toEqual([]);
   });
   test('two of them: neither is guessed', () => expect(formVisitsFor(PEST, [PEST, TREE, { ...TREE, id: 'ts-2' }], OPTIONS)).toEqual([]));
 });

@@ -10,6 +10,9 @@ import { TreeShrubForm, useTreeShrubContext } from './FastCompleteTreeShrubSheet
 // The stop's sheet has the note, the closeout and the contact block.
 const ofStop = (ctx) => ({ ...ctx, wrapUp: false, fastCompletePhase1: false });
 
+// The tip and the blog post are the pest visit's, so they are not read for this one.
+const NO_READ = async () => null;
+
 export function TreeShrubStopPage({ service, request, operatorId, submission, locked, isMobile, dictationPending, onDictationPending, products: _own, onOverlay: _none, ...stop }) {
   const ctx = useTreeShrubContext({ base: `/admin/dispatch/${service.id}`, request, service });
   const stopCtx = useMemo(() => ofStop(ctx), [ctx]);
@@ -34,7 +37,7 @@ export function TreeShrubStopPage({ service, request, operatorId, submission, lo
     <div onInputCapture={touch} onChangeCapture={touch} onClickCapture={touch}>
       <SheetDraftContext.Provider value={draft}>
         <VisitPhotoIdentityContext.Provider value={visitIdentity}>
-          <TreeShrubForm stop={stop} service={service} request={request} ctx={stopCtx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} isMobile={isMobile} />
+          <TreeShrubForm stop={stop} service={service} request={request} tipRequest={NO_READ} ctx={stopCtx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} isMobile={isMobile} />
         </VisitPhotoIdentityContext.Provider>
       </SheetDraftContext.Provider>
     </div>

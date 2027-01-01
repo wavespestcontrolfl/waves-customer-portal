@@ -5,8 +5,9 @@
 import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { lazyPanel } from '../LazyPanel';
 import { hasAmount } from '../../lib/fast-complete-products';
-import { LAWN, TREE_SHRUB } from '../../lib/finish-with-pest';
+import { formWord, LAWN, TREE_SHRUB } from '../../lib/finish-with-pest';
 import { LeaveOpen, useFormPages } from './FastCompleteBothVisits';
+import { CompleteFooter } from './FastCompleteParts';
 import { StepFooter } from './FastCompleteReport';
 import ServicePages, { pageAt } from './FastCompleteServicePages';
 
@@ -14,13 +15,29 @@ const LawnStopPage = lazyPanel(() => import('./FastCompleteLawnStopPage').then((
 const TreeShrubStopPage = lazyPanel(() => import('./FastCompleteTreeShrubStopPage').then((m) => ({ default: m.TreeShrubStopPage })));
 const FORM_PAGES = { [LAWN]: LawnStopPage, [TREE_SHRUB]: TreeShrubStopPage };
 const PEST = { key: 'pest', label: 'Pest' };
+/** The first page of a tree and shrub visit's sheet. */
+export const TREE_SHRUB_PAGE = { key: TREE_SHRUB, label: formWord(TREE_SHRUB) };
+
+/** The lawn page's products where the sheet's own are not the whole catalog: read once as it opens (`wanted`). null: still loading; empty: not read. */
+export function useLawnCatalog(wanted, request) {
+  const [catalog, setCatalog] = useState(null);
+  useEffect(() => {
+    if (!wanted) return undefined;
+    let active = true;
+    request('/admin/dispatch/products/catalog?fields=form')
+      .then((data) => data?.products || [], () => [])
+      .then((products) => { if (active) setCatalog(products); });
+    return () => { active = false; };
+  }, [wanted, request]);
+  return catalog;
+}
 
 /**
  * The visits Send finishes (`stop`: those noted or tapped), their pages and the open one. `holds` puts what those two still need
  * first; `field` adds their completions. `forms`: what the lawn's and the tree and shrub's pages share with the sheet.
  */
-export function useStopSheet({ ctx, recordState, service, note, setForm, forms: { submissions, ...shared } }) {
-  const [page, setPage] = useState(PEST.key);
+export function useStopSheet({ first = PEST, ctx, recordState, service, note, setForm, forms: { submissions, ...shared } }) {
+  const [page, setPage] = useState(first.key);
   const onNote = useCallback(
     (text) => setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text })),
     [setForm],
@@ -36,7 +53,7 @@ export function useStopSheet({ ctx, recordState, service, note, setForm, forms: 
       );
     },
   });
-  const list = [PEST, ...(pages || [])];
+  const list = [first, ...(pages || [])];
   return { ...sheet, onNote, several: !!pages, list, at: pageAt(list, page), setPage, holds: (reason) => hold || reason };
 }
 
@@ -70,8 +87,8 @@ export function useReportCards({ several }, { draft, writing, recordState, activ
   return { record: (card) => (alone && !record ? null : card()), bait: (cards) => (alone && !bait ? null : cards()) };
 }
 
-/** `own`: the pest visit's page. `baitOf`: a station visit's bait line, on that visit's page. */
-export function StopPages({ sheet, own, baitOf, stationBaits, locked, disabled }) {
+/** `own`: the sheet's own visit's page. `baitOf`: a station visit's bait line, on that visit's page. */
+export function StopPages({ sheet, own, baitOf = () => null, stationBaits = [], locked, disabled }) {
   const pages = sheet.list.map(({ key, label, cards }) => ({
     key,
     label,
@@ -92,4 +109,11 @@ export function StopFooter({ sheet, disabled, label, writeLabel, coverProps, chi
   if (at.next) return <StepFooter label="Next" disabled={disabled} onAction={() => setPage(at.next)} coverProps={coverProps} />;
   if (action) return <StepFooter {...action} disabled={disabled || action.disabled} coverProps={coverProps} />;
   return <StepFooter {...footer} disabled={footer.busy} label={several && label === writeLabel ? 'Done' : label} coverProps={coverProps}>{children}</StepFooter>;
+}
+
+/** The same for a sheet with no report step: its last page has the button that sends. */
+export function StopSendFooter({ sheet: { at, action, setPage }, disabled, coverProps, ...footer }) {
+  if (at.next) return <StepFooter label="Next" disabled={disabled} onAction={() => setPage(at.next)} coverProps={coverProps} />;
+  if (action) return <StepFooter {...action} disabled={disabled || action.disabled} coverProps={coverProps} />;
+  return <CompleteFooter {...footer} coverProps={coverProps} />;
 }
