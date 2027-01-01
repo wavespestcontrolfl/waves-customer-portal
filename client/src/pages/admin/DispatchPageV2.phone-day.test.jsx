@@ -274,7 +274,7 @@ describe('Today on a phone', () => {
     expect(screen.queryByText(/(Money|Hold) queue/)).toBeNull();
     const search = screen.getByRole('searchbox', { name: 'Search' });
     expect(search.compareDocumentPosition(screen.getByText('Day strip')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    for (const name of [/(Previous|Next) day/, 'Search appointments', 'Day', 'Week', 'Month', 'List', 'Block Time', 'Rain-Out Route', 'Today']) {
+    for (const name of [/(Previous|Next) day/, 'Search appointments', 'Day', 'Week', 'Month', 'List', 'Block', 'Rain-Out Route', 'Today']) {
       expect(screen.queryByRole('button', { name })).toBeNull();
     }
   });
