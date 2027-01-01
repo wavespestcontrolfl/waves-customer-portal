@@ -119,6 +119,25 @@ postgres('SiteOne on the Margins screen (live Postgres)', () => {
     expect(await read()).toMatchObject({ stops: 1, untimed: 1, minutes: 0, driveMinutes: 15, miles: 4 });
   });
 
+  test('a lost trip away is not paired with the next time the van leaves the store', async () => {
+    await trip('2004-03-02', '08:00', '08:15', OFFICE, NORTH, 4);
+    await trip('2004-03-02', '10:00', '10:15', LAWN, NORTH, 6); // how it got from the store to the lawn is not known
+    await trip('2004-03-02', '10:30', '10:45', NORTH, OFFICE, 4);
+    expect(await read()).toMatchObject({ stops: 2, untimed: 1, minutes: 15, driveMinutes: 45, miles: 14 });
+  });
+
+  test('the cost cards are read once, and a technician with only a store run has one too', async () => {
+    await visit('2004-03-02');
+    const reads = [];
+    trx.on('query', ({ sql, bindings }) => { if (/^select distinct .* from "technician_cost_cards"/.test(sql)) reads.push(String(bindings)); }); // once for each card loaded
+    await trip('2004-03-02', '08:00', '08:15', OFFICE, NORTH, 4);
+    await trip('2004-03-02', '08:45', '09:00', NORTH, OFFICE, 4);
+    expect((await read()).yours.cost).toBe(16);
+    expect(reads).toHaveLength(1);
+    await trx('job_costs').del();
+    expect((await read()).yours.cost).toBe(16);
+  });
+
   test('a month without GPS has no figure, and a part of one says how many days', async () => {
     await visit('2004-01-12');
     await visit('2004-02-10');

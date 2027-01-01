@@ -47,8 +47,8 @@ function stopsOf(trips) {
   trips.forEach((trip, index) => {
     if (!trip.store || trip.from === trip.store) return;
     const rest = trips.slice(index + 1).filter((next) => next.vehicle === trip.vehicle);
-    const away = rest.find((next) => next.store !== trip.store);
-    // A van that leaves from somewhere else lost a trip in between, so nobody knows when it left the store.
+    // The next trip that is not a move on the lot. When it starts somewhere else a trip was lost, so nobody knows when the van left.
+    const away = rest.find((next) => next.from !== trip.store || next.store !== trip.store);
     const minutes = away && away.from === trip.store ? (away.startMs - trip.endMs) / MINUTE : null;
     stops.push({ trip, away: minutes == null ? null : away, minutes });
   });
