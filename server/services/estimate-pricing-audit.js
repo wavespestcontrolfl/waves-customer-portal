@@ -3,6 +3,7 @@ const { costLineWithBlockWeight, usageOncePerPackage } = require('./product-cost
 const { matchServiceProtocol } = require('./protocol-matcher');
 const { lineFlagsBlockPercentDiscount } = require('./pricing-engine/discount-engine');
 const { resolveEstimateLines, containerPricesAnything } = require('./estimate-result-container');
+const { mapInTurns } = require('../utils/yield-to-loop');
 
 const SERVICE_MAP = {
   pest_control: {
@@ -1395,9 +1396,9 @@ async function buildEstimatePricingRisk(estimate) {
 async function buildEstimatePricingRiskBatch(estimates) {
   const inventory = await loadInventoryCostRows();
   const riskById = new Map();
-  for (const estimate of estimates || []) {
+  await mapInTurns(estimates || [], async (estimate) => {
     riskById.set(estimate.id, summarizePricingRisk(await buildEstimatePricingAudit(estimate, { inventory })));
-  }
+  });
   return riskById;
 }
 

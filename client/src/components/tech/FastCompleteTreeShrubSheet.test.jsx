@@ -39,25 +39,25 @@ afterEach(async () => {
 
 const CATALOG = [
   // An insecticide: bee-sensitive and a resistance-rotation product.
-  { id: 'merit', name: 'Merit 2F', category: 'insecticide', active_ingredient: 'imidacloprid', irac_group: '4A', tsFlags: { insectFamily: true, needsIracFrac: true } },
+  { id: 'merit', name: 'Merit 2F', category: 'insecticide', service_lines: ['tree_shrub'], active_ingredient: 'imidacloprid', irac_group: '4A', tsFlags: { insectFamily: true, needsIracFrac: true } },
   // A fungicide: rotation product, no bee block.
-  { id: 'heritage', name: 'Heritage G', category: 'fungicide', active_ingredient: 'azoxystrobin', formulation: 'granular', frac_group: '11', tsFlags: { needsIracFrac: true } },
+  { id: 'heritage', name: 'Heritage G', category: 'fungicide', service_lines: ['tree_shrub'], active_ingredient: 'azoxystrobin', formulation: 'granular', frac_group: '11', tsFlags: { needsIracFrac: true } },
   // A micronutrient spray: no flags at all.
-  { id: 'iron', name: 'Chelated Iron Plus', category: 'micronutrient', tsFlags: {} },
+  { id: 'iron', name: 'Chelated Iron Plus', category: 'micronutrient', service_lines: ['tree_shrub'], tsFlags: {} },
   // An N/P fertilizer in the summer blackout.
-  { id: 'palmfert', name: 'Palm Special 8-2-12', category: 'fertilizer', tsFlags: { npBlackout: true } },
+  { id: 'palmfert', name: 'Palm Special 8-2-12', category: 'fertilizer', service_lines: ['tree_shrub'], tsFlags: { npBlackout: true } },
   // The palm injection flow's product: never on this sheet.
-  { id: 'inject', name: 'Arbor Inject Palm', category: 'insecticide', tsFlags: { injection: true, insectFamily: true } },
+  { id: 'inject', name: 'Arbor Inject Palm', category: 'insecticide', service_lines: ['tree_shrub'], tsFlags: { injection: true, insectFamily: true } },
   // Something the tech adds from the picker: a rotation-logged oil with no
   // resistance group, which the app cannot rotation-check.
-  { id: 'oil', name: 'SuffOil-X', category: 'insecticide', tsFlags: { insectFamily: true, needsIracFrac: true } },
+  { id: 'oil', name: 'SuffOil-X', category: 'insecticide', service_lines: ['tree_shrub'], tsFlags: { insectFamily: true, needsIracFrac: true } },
   // The bed fertilizer: held to the county cap, so its row carries the treated square feet.
-  { id: 'orn', name: 'LESCO 13-0-13 60% PolyPlus Landscape', category: 'fertilizer', formulation: 'granular', rate_unit: 'lb', tsFlags: {} },
-  { id: 'snapshot', name: 'Snapshot 2.5 TG', category: 'herbicide', formulation: 'granular', rate_unit: 'lb', tsFlags: {} },
-  { id: 'palm812', name: 'LESCO 8-0-12 Palm & Tropical', category: 'fertilizer', formulation: 'granular', rate_unit: 'lb', tsFlags: {} },
-  { id: 'palmjet', name: 'Arborjet Palm-Jet Palm Nutrition', category: 'micronutrient', formulation: 'liquid', rate_unit: 'fl_oz/gal', tsFlags: {} },
-  { id: 'drench', name: 'Imidacloprid Drench', category: 'insecticide', inventory_unit: 'fl_oz', inventory_on_hand: '0.0000', tsFlags: {} },
-  { id: 'nutriroot', name: 'Arborjet NUTRIROOT 1 gal', category: 'fertilizer', formulation: 'liquid', rate_unit: 'fl_oz', tsFlags: {
+  { id: 'orn', name: 'LESCO 13-0-13 60% PolyPlus Landscape', category: 'fertilizer', service_lines: ['tree_shrub'], formulation: 'granular', rate_unit: 'lb', tsFlags: {} },
+  { id: 'snapshot', name: 'Snapshot 2.5 TG', category: 'herbicide', service_lines: ['tree_shrub'], formulation: 'granular', rate_unit: 'lb', tsFlags: {} },
+  { id: 'palm812', name: 'LESCO 8-0-12 Palm & Tropical', category: 'fertilizer', service_lines: ['tree_shrub'], formulation: 'granular', rate_unit: 'lb', tsFlags: {} },
+  { id: 'palmjet', name: 'Arborjet Palm-Jet Palm Nutrition', category: 'micronutrient', service_lines: ['tree_shrub'], formulation: 'liquid', rate_unit: 'fl_oz/gal', tsFlags: {} },
+  { id: 'drench', name: 'Imidacloprid Drench', category: 'insecticide', service_lines: ['tree_shrub'], inventory_unit: 'fl_oz', inventory_on_hand: '0.0000', tsFlags: {} },
+  { id: 'nutriroot', name: 'Arborjet NUTRIROOT 1 gal', category: 'fertilizer', service_lines: ['tree_shrub'], formulation: 'liquid', rate_unit: 'fl_oz', tsFlags: {
     nutriRoot: true,
     nutriRootHoldReason: 'NutriRoot 2-2-3 contains phosphorus; use requires a soil test documenting phosphorus-deficient soil',
     nutriRootSoilTestEligible: true,
@@ -1068,7 +1068,7 @@ describe('one-tap product helpers', () => {
 
 // Owner 2026-12-26: a spray kept by the gallon is entered in the gallons used; any other keeps its amount box.
 describe('a spray entered in gallons', () => {
-  const TANK = { id: 'tank', name: 'Tank Spray', category: 'insecticide', formulation: 'SC', default_rate_per_1000: 0.5, rate_unit: 'fl oz/gal', default_unit: 'fl oz/gal', tsFlags: {} };
+  const TANK = { id: 'tank', name: 'Tank Spray', category: 'insecticide', service_lines: ['tree_shrub'], formulation: 'SC', default_rate_per_1000: 0.5, rate_unit: 'fl oz/gal', default_unit: 'fl oz/gal', tsFlags: {} };
   const open = async (lastAmount = null) => {
     const request = makeRequest({ context: { ...CONTEXT, products: [...CATALOG, TANK], monthProducts: [...CONTEXT.monthProducts, { productId: 'tank', method: 'foliar_spray', lastAmount }] } });
     await readyVisit(request);

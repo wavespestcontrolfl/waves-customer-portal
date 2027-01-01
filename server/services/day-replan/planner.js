@@ -97,8 +97,8 @@ const DEFAULT_OPTIONS = Object.freeze({
   // Owner 2026-12-19: single 4.0-mile cap + max 2 consecutive automatic shared hours.
   maxPairMiles: MAX_SHARED_PAIR_STRAIGHT_MILES,
   maxConsecutiveSharedHours: MAX_CONSECUTIVE_SHARED_HOURS,
-  // `home 6` cutoff (owner 2026-11-29): when set, the simulated return to origin (last service end + return drive)
-  // must be <= returnByMin. Null = no return-to-origin cap (legacy / admin flexible).
+  // The end of the technician's set work hours: when set, the simulated return to origin (last service end + return drive)
+  // must be <= returnByMin. Null = no return-to-origin cap.
   returnByMin: null,
   overlapClearAllowanceMin: null,
   overlapClearMaxExtraEndMin: null,
@@ -501,7 +501,7 @@ function stepAtState(ctx, cur, idx) {
   if (t < slot) t = slot;
   t += stop.workMin;
   if (t > ctx.dayEndMin) return null;
-  // `home 6` early prune: cannot return to origin by maxReturnAtMin if service itself ends after maxReturnAtMin.
+  // Early prune: cannot return to origin by maxReturnAtMin if service itself ends after maxReturnAtMin.
   if (ctx.maxReturnAtMin != null && t > ctx.maxReturnAtMin) return null;
   // A shift closes the day (closeByWork): a movable stop's simulated work ends by the close, however late in its hour
   // the van arrives. A fixed stop keeps its hour, and the current route is measured as it is (simulateCurrent).

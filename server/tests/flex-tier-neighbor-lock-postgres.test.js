@@ -25,6 +25,8 @@ postgres('flex-tier neighbor row lock against PostgreSQL', () => {
   const aId = randomUUID();
   const bId = randomUUID();
   const A = { id: aId, recurring_parent_id: parentId };
+  // A monthly visit 7 days from each neighbor: closer than its plan's 21, so it may not get any closer.
+  const ENTRY = { prev: '2040-11-03', next: '2040-11-17', radiusDays: 8, gapFrom: '2040-11-10', gapTo: '2040-11-10' };
 
   beforeAll(async () => {
     const url = new URL(process.env.DATABASE_URL);
@@ -85,7 +87,7 @@ postgres('flex-tier neighbor row lock against PostgreSQL', () => {
     let other;
     try {
       const map = await flexTier.loadSeriesNeighbors(trx, [A], { lock: true });
-      expect(map.get(aId)).toEqual({ prev: '2040-11-03', next: '2040-11-17' });
+      expect(map.get(aId)).toEqual(ENTRY);
       other = otherDb('scheduled_services').where({ id: bId }).update({ scheduled_date: '2040-11-12' })
         .then(() => { otherLanded = true; });
       expect(await waitUntilLockWaiting(trx, otherPid)).toBe(true);
@@ -107,7 +109,7 @@ postgres('flex-tier neighbor row lock against PostgreSQL', () => {
       await edit('scheduled_services').where({ id: bId }).update({ scheduled_date: '2040-11-12' });
       // Planning read (no lock): the committed 11-17, no wait.
       const planning = await flexTier.loadSeriesNeighbors(flexDb, [A]);
-      expect(planning.get(aId)).toEqual({ prev: '2040-11-03', next: '2040-11-17' });
+      expect(planning.get(aId)).toEqual(ENTRY);
       const trx = await flexDb.transaction();
       try {
         const started = Date.now();

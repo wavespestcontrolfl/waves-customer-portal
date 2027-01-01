@@ -247,16 +247,16 @@ const added = (one, two) => Object.fromEntries(Object.entries(one).map(([part, v
 /** What the average visit made, those billed $0 included, at the buyer's rate as in the rest of the screen (real-margins.js `byName`). */
 function madeOf(own) {
   if (!own) return null;
-  const { visits, unbilled, noProducts, noTime, billed, products, other, onJobMinutes, driveMinutes, buyer } = own;
+  const { visits, unbilled, noProducts, noTime, estimatedTime, billed, products, other, onJobMinutes, driveMinutes, buyer } = own;
   const each = (total) => round(total / visits);
   return {
-    visits, unbilled, noProducts, noTime, price: each(billed), minutes: each(onJobMinutes), labor: each(buyer.labor), driveMinutes: each(driveMinutes), drive: each(buyer.drive),
+    visits, unbilled, noProducts, noTime, estimatedTime, price: each(billed), minutes: each(onJobMinutes), labor: each(buyer.labor), driveMinutes: each(driveMinutes), drive: each(buyer.drive),
     products: each(products), other: each(other), kept: each(buyer.kept), marginPct: billed > 0 ? round((buyer.kept / billed) * 100) : null,
   };
 }
 
-const partsOf = ({ visits, unbilled, noProducts, noTime, billed, products, other, onJobMinutes, driveMinutes, buyer: { labor, drive, kept } }) => (
-  { visits, unbilled, noProducts, noTime, billed, products, other, onJobMinutes, driveMinutes, buyer: { labor, drive, kept } });
+const partsOf = ({ visits, unbilled, noProducts, noTime, estimatedTime, billed, products, other, onJobMinutes, driveMinutes, buyer: { labor, drive, kept } }) => (
+  { visits, unbilled, noProducts, noTime, estimatedTime, billed, products, other, onJobMinutes, driveMinutes, buyer: { labor, drive, kept } });
 
 /** The services list of the screen: each goal beside its own visits. */
 const besideMade = (planned, byName) => planned.map(({ booked, ...service }) => ({ ...service, made: madeOf(booked?.map((name) => byName[name]).filter(Boolean).map(partsOf).reduce((one, two) => (one ? added(one, two) : two), null)) }));

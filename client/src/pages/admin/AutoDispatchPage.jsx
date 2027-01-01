@@ -37,7 +37,12 @@ function flexPolicyText(config) {
   } else {
     parts.push("A visit is frozen close to its date, or once its reminder is sent.");
   }
-  parts.push("A move to another day lands at least 5 days out, within 5 days of the visit's date.");
+  const byPlan = config.flexMoveDaysByPlan;
+  parts.push(`A move to another day lands at least 5 days out${byPlan ? "" : ", within 5 days of the visit's date"}.`);
+  if (byPlan) {
+    parts.push(`A monthly visit may move up to ${byPlan[28]} days, a 6-week lawn visit ${byPlan[42]}, a bimonthly visit ${byPlan[56]}, and a quarterly or longer visit ${byPlan[84]}. Any other visit may move up to 5. Visits of one plan keep a set gap between them.`);
+    return parts.join(" ");
+  }
   if (Number(config.flexWideRadiusDays) === 7 && Number(config.flexBimonthlyRadiusDays) === 6) {
     parts.push("A bimonthly visit may move up to 6 days, and a visit that repeats every 12 weeks or less often (quarterly, longer) up to 7 days, when the nearest other visit of its series is 56 days away or more.");
   } else if (Number(config.flexWideRadiusDays) === 7) {

@@ -192,12 +192,8 @@ function estimatePipelineFetchPaths(filter, selectedQuote) {
   if (filter === "archived") {
     return [`/admin/estimates?archived=only&${base}`];
   }
-  return [
-    `/admin/estimates?sentOnly=1&${base}`,
-    `/admin/estimates?status=draft&${base}`,
-    `/admin/estimates?status=viewed&${base}`,
-    `/admin/estimates?status=expired&${base}`,
-  ];
+  // One read for the whole list: the open pipeline plus archived wins (won = won forever).
+  return [`/admin/estimates?list=quotes&${base}`];
 }
 async function fetchEstimatePipelineRows(filter, selectedQuote) {
   const responses = await Promise.all(
@@ -216,24 +212,12 @@ async function fetchEstimatePipelineRows(filter, selectedQuote) {
   };
 }
 
-// The rows Leads counts: the open pipeline plus archived wins (won = won forever).
-async function fetchEstimateAnalyticsRows() {
-  const [pipeline, archivedAccepted = {}] = await Promise.all([
-    fetchEstimatePipelineRows("all"),
-    adminFetch("/admin/estimates?archived=only&status=accepted&limit=all"),
-  ]);
-  return {
-    rows: mergeEstimateRows(pipeline.rows, archivedAccepted.estimates || []),
-    truncated: !!pipeline.truncated || !!archivedAccepted.truncated,
-  };
-}
-
 // The rows the Open chart on the Dashboard tab counts.
 const fetchOpenEstimateRows = () => fetchEstimatePipelineRows("open");
 
 // The estimate a link asks for, archived or not, with every live one: its person may have another out.
 async function fetchLinkedEstimateRows(id) {
-  const [linked, live] = await Promise.all([fetchEstimatePipelineRows("all", id), fetchEstimateAnalyticsRows()]);
+  const [linked, live] = await Promise.all([fetchEstimatePipelineRows("all", id), fetchEstimatePipelineRows("all")]);
   return { rows: linked.rows.length ? mergeEstimateRows(linked.rows, live.rows) : [], truncated: linked.truncated };
 }
 
@@ -1697,8 +1681,7 @@ function useEstimateRows(filter, selectedId) {
       setError(null);
     }
     const loadFilter = activeFilterRef.current;
-    const read = loadFilter === "archived" ? () => fetchEstimatePipelineRows(loadFilter) : fetchEstimateAnalyticsRows;
-    (selectedId ? fetchLinkedEstimateRows(selectedId) : read())
+    (selectedId ? fetchLinkedEstimateRows(selectedId) : fetchEstimatePipelineRows(loadFilter === "archived" ? "archived" : "all"))
       .then(({ rows, truncated: capped }) => {
         if (!current()) return;
         setLoadedKind(loadFilter === "archived" ? "archived" : "open");

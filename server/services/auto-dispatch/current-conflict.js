@@ -151,7 +151,7 @@ async function farPairVerdict(db, service, dateStr) {
   const office = await require('./eligibility').sharesOfficeMadeHour(db, { ...service, scheduled_date: dateStr }, { ownHomes: true });
   if (!office) return { office, fits: false };
   const day = await require('../scheduling/shared-arrival-windows').verifyTechDaySharedHours(db, {
-    dateStr, techId: service.technician_id, maxPairMiles: null, enforceReturnBySix: true,
+    dateStr, techId: service.technician_id, maxPairMiles: null, enforceShiftReturn: true,
   });
   // The route pass merges one customer's properties at one address; the nightly check tells them apart.
   const fits = day.fits === true && await require('./nightly-audit-overlaps').hourKeepsAllButDistance(db, {

@@ -62,8 +62,9 @@ it("opens a service to both costs, its free visits and what its records miss", a
   show();
   const pest = await screen.findByRole("button", { name: /^Quarterly pest/ });
   fireEvent.click(pest);
-  expect(pest.parentElement).toHaveTextContent("Price$110.00$100.005 of 40 visits billed $0Time on site30 min28 min2 of 40 without timeLabor cost$17.50$16.33Drive time10 min24 minDrive cost$5.83$14.00Products$1.00$7.006 of 40 without productsKept$85.67$62.67Visits40Sample spray1.25 fl oz$1.00");
+  expect(pest.parentElement).toHaveTextContent("Price$110.00$100.005 of 40 visits billed $0Time on site30 min28 min31 of 40 estimated2 of 40 without timeLabor cost$17.50$16.33Drive time10 min24 minDrive cost$5.83$14.00Products$1.00$7.006 of 40 without productsKept$85.67$62.67Visits40Sample spray1.25 fl oz$1.00");
   expect(screen.getByText("5 of 40 visits billed $0")).toHaveClass("text-alert-fg");
+  expect(screen.getByText("31 of 40 estimated")).not.toHaveClass("text-alert-fg");
   expect(screen.getByText("6 of 40 without products")).not.toHaveClass("text-alert-fg");
 });
 
@@ -153,6 +154,22 @@ it("names the largest gap under plan and takes the office bills off one month", 
   expect(await screen.findByText("12-visit lawn keeps 25% and should keep 49%")).toBeInTheDocument();
   expect(screen.getByText("November kept $1,600 after office bills")).toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("shows what the ads cost under the services, and each platform on a tap", async () => {
+  show();
+  const ads = await screen.findByRole("button", { name: /^Ads/ });
+  expect(ads).toHaveTextContent("Ads2% of sales$300");
+  fireEvent.click(ads);
+  expect(screen.getByText("Google Ads").parentElement).toHaveTextContent("$115.30");
+  expect(screen.getByText("Google Local Services").parentElement).toHaveTextContent("$184.70");
+});
+
+it("says $0 when no ads ran", async () => {
+  adminFetch.mockImplementation(() => answer({ ...fixture, ads: [] }));
+  show();
+  expect((await screen.findByText("Ads")).parentElement).toHaveTextContent("Ads$0");
+  expect(screen.queryByRole("button", { name: /^Ads/ })).not.toBeInTheDocument();
 });
 
 it("says when the services do not add up to the job costs", async () => {

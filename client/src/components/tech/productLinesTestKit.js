@@ -16,7 +16,11 @@ const optionIn = (group, name) => within(group).getAllByRole('button', { name: n
 /** Adds a product from the Products bar, by its name or a pattern that starts with it. */
 export function pickProduct(name) {
   const text = name instanceof RegExp ? name.source.replace(/^\^/, '').replace(/\\b.*$/, '').replace(/\\/g, '') : name;
-  fireEvent.click(optionIn(searchProducts(text), name));
+  const own = searchProducts(text);
+  // Another service's product waits behind More.
+  const more = own && within(own).queryAllByRole('button', { name: nameRe(name) }).length ? null : screen.queryByRole('button', { name: 'More products' });
+  if (more) fireEvent.click(more);
+  fireEvent.click(optionIn(more ? screen.getByRole('group', { name: 'Matching products' }) : own, name));
 }
 
 export const productLine = (name) => screen.getByRole('group', { name });

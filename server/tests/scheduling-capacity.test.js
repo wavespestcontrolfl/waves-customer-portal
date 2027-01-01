@@ -29,16 +29,15 @@ test.each([15, 20, 30, 40, 90])('keeps a %i-minute allowance without rounding it
   expect(arrival).toEqual({ id: '__candidate__', arrival: '10:00', departure: clock(600 + duration), drive: 0 });
 });
 
-test('the complete route may finish exactly at 18:00, including its final return', () => {
-  // Existing work holds the route until 17:00. The customer sees a 16–18
-  // arrival promise; 40 minutes on site + the 20-minute return use the rest.
-  const rows = [stop('existing', 840, 160, { route_order: 1 })];
-  const input = context(rows, { travel: travel(20) });
-  const fit = evaluateArrivalPlacement(input, options(960, 40));
+test('the complete route may run past 18:00 (owner 2026-12-31) and finish exactly at 20:00, including its final return', () => {
+  // Existing work and the drive hold the route until 17:40. The customer sees a 16–18
+  // arrival promise; 120 minutes on site + the 20-minute return use the rest.
+  const day = (workMinutes) => context([stop('existing', 840, workMinutes, { route_order: 1 })], { travel: travel(20) });
+  const fit = evaluateArrivalPlacement(day(200), options(960, 120));
   expect(fit.feasible).toBe(true);
-  expect(fit.finishMinute).toBe(1080);
-  expect(fit.estimatedArrival).toBe('17:00');
-  expect(evaluateArrivalPlacement(input, options(960, 41)).feasible).toBe(false);
+  expect(fit.finishMinute).toBe(1200);
+  expect(fit.estimatedArrival).toBe('17:40');
+  expect(evaluateArrivalPlacement(day(201), options(960, 120)).feasible).toBe(false);
 });
 
 test('explicit departure and return limits remain authoritative for capacity measurements', () => {
@@ -120,7 +119,7 @@ test.each([540, 960])('capacity at 16:00 is independent of another technician bo
 
 test('capacity still rejects overlapping unassigned work and an overloaded selected technician', () => {
   expect(evaluateArrivalPlacement(context([stop('unassigned', 960, 60, { technician_id: null })]), options()).feasible).toBe(false);
-  expect(evaluateArrivalPlacement(context([stop('own', 480, 600)]), options()).feasible).toBe(false);
+  expect(evaluateArrivalPlacement(context([stop('own', 480, 720)]), options()).feasible).toBe(false);
 });
 
 test.each([null, 'other-tech'])('fixed allocations respect capacity ownership for technician %s', technician_id => {

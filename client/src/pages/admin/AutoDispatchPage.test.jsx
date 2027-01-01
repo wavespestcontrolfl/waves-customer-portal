@@ -57,6 +57,13 @@ it("words the policy by the guard mode in force", async () => {
   await screen.findByText("Original decision");
   expect(screen.getAllByText(/A bimonthly visit may move up to 6 days, and a visit that repeats every 12 weeks or less often \(quarterly, longer\) up to 7 days, when the nearest other visit of its series is 56 days away or more\.$/).length).toBeGreaterThan(0);
   cleanup();
+  // A run saved with each plan's own range (owner 2026-12-31).
+  automation = { scheduledEnabled: true, config: { ...config, routeTiersEnabled: false, flexTierEnabled: true, guardMode: "flex", flexFreezeHours: 25, flexMoveDaysByPlan: { 28: 8, 42: 7, 56: 11, 84: 14 } } };
+  detail = { run: { ...run, config_snapshot: automation.config }, logs: [{ ...decision }] };
+  mount();
+  await screen.findByText("Original decision");
+  expect(screen.getAllByText(/lands at least 5 days out\. A monthly visit may move up to 8 days, a 6-week lawn visit 7, a bimonthly visit 11, and a quarterly or longer visit 14\. Any other visit may move up to 5\. Visits of one plan keep a set gap between them\.$/).length).toBeGreaterThan(0);
+  cleanup();
   automation = { scheduledEnabled: true, config: { ...config, routeTiersEnabled: false, guardMode: "legacy" } };
   detail = { run: { ...run, config_snapshot: automation.config }, logs: [{ ...decision }] };
   mount();
