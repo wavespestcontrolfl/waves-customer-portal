@@ -23,7 +23,7 @@ test('sealing alone and sealing with trapping have the card, every piece of equi
   for (const visitNumber of [3, '6']) {
     const card = await attach(visitNumber);
     expect(card.parts).toEqual(['Bring', 'Check', 'Seal', 'Traps', 'Finish']);
-    expect(Object.keys(card.gear)).toEqual(expect.arrayContaining(['hardware_cloth', 'sheet_metal', 'mortar', 'hex_screws', 'seal_washers', 'concrete_screws']));
+    expect(Object.keys(card.gear)).toEqual(expect.arrayContaining(['hardware_cloth', 'sheet_metal', 'mortar', 'hex_screws', 'fender_washers', 'seal_washers', 'concrete_screws']));
     expect(Object.values(card.gear).filter(({ photo }) => !photo)).toEqual([]);
   }
 });
