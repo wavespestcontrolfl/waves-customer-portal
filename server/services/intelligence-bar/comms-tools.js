@@ -1392,9 +1392,7 @@ async function getCallLog(input) {
   if (input.search !== undefined) {
     searchTerm = String(input.search || '').trim();
     if (searchTerm.length < 3) return { error: 'search needs at least 3 characters.' };
-    if (searchTerm.length > MAX_COMMS_SEARCH_CHARS) {
-      return { error: `search must be ${MAX_COMMS_SEARCH_CHARS} characters or fewer.` };
-    }
+    if (searchTerm.length > MAX_COMMS_SEARCH_CHARS) return { error: `search must be ${MAX_COMMS_SEARCH_CHARS} characters or fewer.` };
   }
   let phoneDigits = null;
   if (input.phone !== undefined) {
