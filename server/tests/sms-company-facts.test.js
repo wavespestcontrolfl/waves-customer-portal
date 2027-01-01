@@ -90,8 +90,8 @@ describe('gate on', () => {
 
   test('prompt version is bumped, distinguishable, and fits the column', () => {
     // '_cf' = COMPANY FACTS, '_cfl' = + LABEL FACTS (PR #5416), '_cflv' = + VISIT STATUS & OPEN LOOPS (PR #5499), 'cflvp' = + PAYMENT FACTS (PR #5331), numeric token 5 = FREE RE-SERVICE (PR #5336) + a fresh identity above PR #5334's 3 (LIVE ETA) and #5416's 3_cfl (4 was the pre-contract claim checker, never merged); '7_m' (#5610) = the compact scheme: number 6 + one cumulative key 'm' (+ MISSED VISIT).
-    expect(REAL_ANSWERS_PROMPT_VERSION).toBe('house_voice_v12_real_answers125o');
-    expect(currentPromptVersion()).toBe('house_voice_v12_real_answers125o+e');
+    expect(REAL_ANSWERS_PROMPT_VERSION).toBe('house_voice_v12_real_answers129o');
+    expect(currentPromptVersion()).toBe('house_voice_v12_real_answers129o+e');
     expect(currentPromptVersion()).not.toBe('house_voice_v12_real_answers');
     expect(currentPromptVersion()).not.toBe('house_voice_v12_real_answers_cf');
     expect(currentPromptVersion()).not.toBe('house_voice_v12_real_answers2');
@@ -891,7 +891,7 @@ describe('answer-book facts pass the reply guards (Codex #6447 r1/r2)', () => {
     expect(verdict.reason).toMatch(/company fact retired/);
     const snap = await sc.labelFactsSnapshotProviderPreSendCheck({ promptVersion: 'house_voice_v12_real_answers14_n', getBody: () => body })({});
     expect(snap.ok).toBe(false);
-    const fresh = await sc.labelFactsSnapshotProviderPreSendCheck({ promptVersion: 'house_voice_v12_real_answers125o', getBody: () => 'See you Tuesday!' })({});
+    const fresh = await sc.labelFactsSnapshotProviderPreSendCheck({ promptVersion: 'house_voice_v12_real_answers129o', getBody: () => 'See you Tuesday!' })({});
     expect(fresh.ok).toBe(true);
   });
   // Owner ruling 2026-12-18 ("ok clean up", TAEXX 3-fact cleanup): prompts below 113 carried retired in-wall tube wording
@@ -912,7 +912,7 @@ describe('answer-book facts pass the reply guards (Codex #6447 r1/r2)', () => {
       // a staff-edited body goes out
       expect(retiredCompanyFactBlock({ decision: row, outgoingBody: `${body} Please confirm.` })).toBeNull();
     }
-    for (const v of ['125o', '126o', '127o', '128o', '125o+e', '126o+c', '128o+bcelmvA']) {
+    for (const v of ['125o', '128o', '129o', '132o', '129o+e', '130o+c', '132o+bcelmvA']) {
       expect(retiredCompanyFactBlock({ decision: { prompt_version: `house_voice_v12_real_answers${v}`, suggested_message: body }, outgoingBody: body })).toBeNull();
     }
     // older than the answer book is still refused
@@ -933,7 +933,7 @@ describe('answer-book facts pass the reply guards (Codex #6447 r1/r2)', () => {
     expect(retiredCompanyFactBlock({ decision, outgoingBody: RETIRED_COMPANY_FACT_LINES[10] })).toMatch(/company fact retired/);
   });
   test('a draft from the current prompts, or not a real-answers draft, is never refused by it', () => {
-    for (const prompt_version of ['house_voice_v12_real_answers125o', 'house_voice_v12_real_answers126o+c', 'house_voice_v12_real_answers128o+ev', 'house_voice_v11', null]) {
+    for (const prompt_version of ['house_voice_v12_real_answers129o', 'house_voice_v12_real_answers130o+c', 'house_voice_v12_real_answers132o+ev', 'house_voice_v11', null]) {
       for (const body of [COMPANY_FACTS[10], 'We don’t take cash during your visit; please pay cash through the office.', COMPANY_FACTS[0]]) {
         expect(retiredCompanyFactBlock({ decision: { prompt_version }, outgoingBody: body })).toBeNull();
       }

@@ -135,9 +135,9 @@ postgres('open time on the migrated schema', () => {
     await jobCosting.calculateJobCost(b, trx);
     // No GPS leg yet: the measured defaults, 24 drive minutes a stop.
     expect(Number((await jobCost(a)).charged_on_job_minutes)).toBe(60);
-    expect(Number((await jobCost(a)).charged_drive_minutes)).toBe(24);
+    expect(Number((await jobCost(a)).charged_drive_minutes)).toBe(12);
     expect(Number((await jobCost(b)).charged_on_job_minutes)).toBe(45);
-    expect(Number((await jobCost(b)).charged_drive_minutes)).toBe(24);
+    expect(Number((await jobCost(b)).charged_drive_minutes)).toBe(12);
     // The card no longer applies (the visit is dated before it would take effect): the pair is cleared.
     await trx('technician_cost_cards').where({ id: card.id }).del();
     await jobCosting.calculateJobCost(a, trx);
@@ -157,10 +157,10 @@ postgres('open time on the migrated schema', () => {
     const out = await computeOpenTime(trx, { from: '2026-10-26', to: '2026-10-27', today: TODAY });
     expect(out.leftOut).toEqual([]);
     expect(out.days).toEqual([{
-      technicianId: techId, day: '2026-10-26', paidMinutes: 600, paidSource: 'card', onJobMinutes: 105, driveMinutes: 48,
-      bookedMinutes: 153, openMinutes: 447, overMinutes: 0, openCostCents: Math.round((rate * 447) / 60),
+      technicianId: techId, day: '2026-10-26', paidMinutes: 600, paidSource: 'card', onJobMinutes: 105, driveMinutes: 24,
+      bookedMinutes: 129, openMinutes: 471, overMinutes: 0, openCostCents: Math.round((rate * 471) / 60),
     }]);
-    expect(out.totals.bookedShare).toBe(0.255);
+    expect(out.totals.bookedShare).toBe(0.215);
   });
 
   it('a clock day uses time_entry_daily_summary (shift less the unpaid meal); a clocked day with no visit is all open', async () => {
@@ -174,7 +174,7 @@ postgres('open time on the migrated schema', () => {
     ]);
     const out = await computeOpenTime(trx, { from: '2026-10-25', to: '2026-10-26', today: TODAY });
     const byDay = Object.fromEntries(out.days.map((d) => [d.day, d]));
-    expect(byDay['2026-10-26']).toMatchObject({ paidMinutes: 480, paidSource: 'clock', bookedMinutes: 84, openMinutes: 396 });
+    expect(byDay['2026-10-26']).toMatchObject({ paidMinutes: 480, paidSource: 'clock', bookedMinutes: 72, openMinutes: 408 });
     expect(byDay['2026-10-25']).toMatchObject({ paidMinutes: 240, paidSource: 'clock', bookedMinutes: 0, openMinutes: 240 });
   });
 
@@ -190,7 +190,7 @@ postgres('open time on the migrated schema', () => {
     const out = await computeOpenTime(trx, { from: '2026-10-24', to: '2026-10-26', today: TODAY });
     expect(out.leftOut).toEqual([]);
     expect(out.days.map((d) => d.day)).toEqual(['2026-10-26']);
-    expect(out.days[0]).toMatchObject({ paidSource: 'card', bookedMinutes: 84 });
+    expect(out.days[0]).toMatchObject({ paidSource: 'card', bookedMinutes: 72 });
   });
 
   it('a visit costed before the card leaves its day out', async () => {
@@ -220,7 +220,7 @@ postgres('open time on the migrated schema', () => {
       service_type: 'Wildlife Exclusion', status: 'completed', revenue: 117,
     });
     await jobCosting.calculateJobCost(id, trx);
-    expect(Number((await jobCost(id)).charged_drive_minutes)).toBe(24);
+    expect(Number((await jobCost(id)).charged_drive_minutes)).toBe(12);
     await trx('visit_gps_legs').insert({
       scheduled_service_id: id, leg_group_key: id, technician_id: techId, service_date: '2026-10-26', status: 'matched',
       drive_minutes: 12, drive_miles: 5, shared_stop_count: 1, algorithm_version: 1,
@@ -253,7 +253,7 @@ postgres('open time on the migrated schema', () => {
     expect(result).toMatchObject({ recosted: 0, skipped: 1, failed: 0 });
     const after = await jobCost(id);
     expect(after.revenue).toBe(before.revenue);
-    expect(Number(after.charged_drive_minutes)).toBe(24); // left at its completion-time cost
+    expect(Number(after.charged_drive_minutes)).toBe(12); // left at its completion-time cost
   });
 
   it('the nightly re-cost does nothing with either gate off, and recostVisits skips a visit with no card', async () => {

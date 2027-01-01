@@ -40,7 +40,7 @@
 const { capacityEnabled } = require('./policy');
 const { schedulingPlanMinutesOnly } = require('../../config/feature-gates');
 const { isOneTimeLawnName } = require('../../config/one-time-lawn-names');
-const { SERVICE_TIME_STANDARDS, PLANNING_MINUTES, isSecondStopFollowUp, sizedServiceMinutes, rodentBaitMinutes } = require('./service-time-standards');
+const { SERVICE_TIME_STANDARDS, PLANNING_MINUTES, isSecondStopFollowUp, sizedServiceMinutes, rodentBaitMinutes, isTermiteCheck, termiteCheckMinutes } = require('./service-time-standards');
 const { lawnVisitMethod } = require('./lawn-visit-method');
 const { dateOnlyString } = require('../../utils/date-only');
 
@@ -108,6 +108,7 @@ function rodentTermiteMinutes(name, { sizing = null, newVisit = false, day } = {
     return sizedServiceMinutes('rodentTermite', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.rodentTermite;
   }
   if (/spot|foam/.test(name)) return PLANNING_MINUTES.termiteTreatment;
+  if (isTermiteCheck(name)) return termiteCheckMinutes(sizing, { install: newVisit });
   return PLANNING_MINUTES.rodentTermite;
 }
 

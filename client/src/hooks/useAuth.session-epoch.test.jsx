@@ -22,6 +22,7 @@ vi.mock('../utils/api', () => ({
     sendCode: vi.fn(),
     verifyCode: vi.fn(),
     getMe: vi.fn(),
+    startHomeOpening: vi.fn(),
     getAuthProperties: vi.fn(async () => ({ properties: [] })),
     // Like the real client, publish the new access token to storage too.
     setTokens: vi.fn(function setTokens(token, refreshToken) {

@@ -4,6 +4,7 @@
  * For the owner in Agents, Waiting (owner "Yes" 2026-12-30), beside the suggested fixes (ai-incidents/suggested-fixes.js):
  *   questions - something the AI saved from a call that may be a mix-up. He taps Right or Wrong. The tap changes no
  *               record: it goes to the correction loop (ai-incidents/people-corrections.js). Never asks how a call was routed (owner 2026-12-28).
+ *   calls     - call review cards that are his to decide (call-cards-waiting.js).
  *   audits    - checks on the agents that found a problem. One that passed is never here.
  *
  * Worked out from the records at each read, so nothing polls and no model runs. A question goes away by itself after two
@@ -17,6 +18,7 @@ const { missedAgents } = require('./morning-ops-agent-audit');
 const { savedLines } = require('./agent-lines');
 const { displayPhone } = require('./tech-line');
 const SuggestedFixes = require('./ai-incidents/suggested-fixes');
+const CallCards = require('./call-cards-waiting');
 const { recordOwnerAnswer } = require('./ai-incidents/people-corrections');
 const { whereNotSandboxCall, VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE } = require('./voice-agent/relay-protocol');
 const { etDateString } = require('../utils/datetime-et');
@@ -144,12 +146,13 @@ async function open(technicianId, now, conn) {
 
 async function list(technicianId, { now = new Date(), conn = db } = {}) {
   const shown = ({ refs, ...item }) => item;
-  const [{ questions, audits }, fixes] = await Promise.all([open(technicianId, now, conn), SuggestedFixes.waiting(conn)]);
-  return { fixes, questions: questions.map(shown), audits: audits.map(shown) };
+  const [{ questions, audits }, fixes, calls] = await Promise.all([open(technicianId, now, conn), SuggestedFixes.waiting(conn), CallCards.waiting(conn)]);
+  return { fixes, calls, questions: questions.map(shown), audits: audits.map(shown) };
 }
 
 /** Saves one tap. False when that item is not open, or the answer is not one it takes. */
-async function answer(technicianId, { key, answer: said } = {}, { now = new Date(), conn = db } = {}) {
+async function answer(technicianId, { key, answer: said } = {}, { now = new Date(), conn = db, closeCard } = {}) {
+  if (String(key).startsWith('card:')) return CallCards.answer(technicianId, { key, answer: said }, { closeCard, conn });
   if (String(key).startsWith('fix:')) return SuggestedFixes.answer(technicianId, { key, answer: said }, conn);
   const board = await open(technicianId, now, conn);
   const part = Object.keys(ANSWERS).find((name) => board[name].some((item) => item.key === key));

@@ -17,11 +17,28 @@ const { visitsOf, visitWith } = require('./linked-visit');
 // From here on the move history says who had the visit, nobody included. An older row without it does not know.
 const TECHNICIAN_KEPT_SINCE = new Date('2027-01-01T05:00:00Z');
 
+// Edit appointment saves a new date itself and writes no move history: customers' move limits and many others count those rows.
+// It keeps the old slot here instead, shaped like one.
+const DATE_EDITED = 'visit.date_edited';
+
+/** In Edit's own transaction, before it writes the address, technician or date: the slot the visit leaves when its day changes. */
+async function keepOldSlot(trx, id, { scheduled_date: day }, actorId) {
+  const row = day && await trx('scheduled_services').where({ id }).first('scheduled_date', 'window_start', 'window_end', 'technician_id', 'property_id');
+  if (!row || dateOnlyString(row.scheduled_date) === dateOnlyString(day)) return;
+  await require('./audit-log').recordAuditEvent({
+    actor_type: 'admin', actor_id: actorId, action: DATE_EDITED, resource_type: 'scheduled_service', resource_id: id, critical: true, trx,
+    metadata: {
+      original_date: dateOnlyString(row.scheduled_date), new_date: dateOnlyString(day), original_window: row.window_start && `${row.window_start}-${row.window_end}`,
+      occurrence_technician_id: row.technician_id, occurrence_property_id: row.property_id,
+    },
+  });
+}
+
 const same = (a, b) => String(a) === String(b);
 const clock = (total) => `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 const refuse = (status, code, message) => Object.assign(new Error(message), { isOperational: true, status, code });
 
-// This customer's visits that can still move: each with its moves, newest first (a plan's too), who had it before each change of
+// This customer's visits that can still move: each with its moves, newest first (a plan's and Edit's too), who had it before each change of
 // technician, and the office's Link and Unlink.
 async function openVisits(conn, customerId) {
   const rows = await conn('scheduled_services as s').leftJoin('linked_day_choices as l', 'l.scheduled_service_id', 's.id')
@@ -31,9 +48,12 @@ async function openVisits(conn, customerId) {
   const open = rows.filter((row) => !row.unlinked && !UNDER_WAY.includes(row.track_state) && !rowIsHeld(row));
   const ids = open.map((row) => String(row.id));
   const moves = await require('./auto-dispatch/schedule-pairs-audit').loadMoves(conn, ids, customerId);
-  const picks = await conn('audit_log').where({ resource_type: 'scheduled_service', action: 'dispatch.technician_assigned' }).whereIn('resource_id', ids).select('resource_id', 'created_at', 'metadata');
+  const notes = await conn('audit_log').where({ resource_type: 'scheduled_service' }).whereIn('action', ['dispatch.technician_assigned', DATE_EDITED])
+    .whereIn('resource_id', ids).select('action', 'resource_id', 'created_at', 'metadata');
+  const picks = notes.filter((one) => one.action !== DATE_EDITED);
+  const edits = notes.filter((one) => one.action === DATE_EDITED).map((one) => ({ ...one.metadata, scheduled_service_id: one.resource_id, created_at: one.created_at }));
   return open.map((row) => {
-    const own = moves.filter((one) => same(one.scheduled_service_id, row.id));
+    const own = [...moves, ...edits].filter((one) => same(one.scheduled_service_id, row.id)).sort((a, b) => b.created_at - a.created_at);
     const hands = [
       ...own.filter((one) => one.occurrence_technician_id || one.created_at >= TECHNICIAN_KEPT_SINCE).map((one) => ({ at: one.created_at, id: one.occurrence_technician_id })),
       ...picks.filter((one) => same(one.resource_id, row.id)).map((one) => ({ at: one.created_at, id: one.metadata?.from_technician_id })),
@@ -149,4 +169,4 @@ async function bringHere(req, id, { jobId, stamp }) {
   return [...(body.warnings || []), ...followUps, body.notificationError].filter(Boolean);
 }
 
-module.exports = { behindRows, bringHere };
+module.exports = { behindRows, bringHere, keepOldSlot };

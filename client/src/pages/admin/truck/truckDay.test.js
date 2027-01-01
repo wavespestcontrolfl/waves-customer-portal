@@ -83,6 +83,13 @@ describe('truck day', () => {
     expect(cards([visit('a')], { gas: {}, addedStops: [{ ...stop, status: 'active' }] })).toMatchObject([{ added: { id: 'r1' } }, { added: { id: 'r1' } }]);
   });
 
+  it('two orders still being made at one branch are two cards, on a day with visits left', () => {
+    const order = (number) => ({ name: 'SiteOne', website: null, stopKey: 'siteone:9', branch: 'Sarasota', order: { number, products: [] } });
+    const keys = (visits) => row(visits, {}, { trucks: [truck()], pickups: [order('M900000001'), order('M900000002')] }).errands.map(({ key }) => key);
+    expect(keys([visit('a')])).toEqual(['M900000001', 'M900000002']);
+    expect(keys([visit('a', { status: 'completed' })])).toEqual([]);
+  });
+
   it('low stock is not short', () => {
     expect(row([visit('a')], { a: check({ stock: [{ productId: 'p1', status: 'low' }] }) })).toMatchObject({ short: 0, state: 'ready' });
   });

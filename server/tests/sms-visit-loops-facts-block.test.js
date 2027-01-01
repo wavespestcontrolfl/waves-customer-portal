@@ -49,15 +49,15 @@ describe('renderVisitLoopsSection', () => {
     // no tech position line: where the tech is comes only from LIVE STATUS / LIVE ETA on the visit line
     expect(out).not.toContain('Tech position');
     // no minutes: the alert's figure is frozen and measured from the internal job block
-    expect(out).toContain('- DELAY FLAGGED (the Quarterly Pest visit, 8-10am): dispatch flagged this visit past its window — apologize once for the delay; never say "on time"\n');
+    expect(out).toContain('- DELAY FLAGGED (the Quarterly Pest visit, 8-10am): dispatch flagged this visit past its window — only when the text is about this visit, apologize once for the delay; never say "on time"\n');
     // owner 2026-11-25: no line orders a follow-up promise; a hand-off is an escalated ABSTAIN
-    expect(out).toContain("- WINDOW PASSED: the Quarterly Pest window 8-10am has passed and the visit is not marked complete — you may say \"Your Quarterly Pest visit is still on our schedule and is not marked done yet.\" word for word (never a reason or a new time); apologize for the delay and escalate needs_person; promise no check, reply or timing (return ABSTAIN when the apology is all you can say)\n");
+    expect(out).toContain("- WINDOW PASSED: the Quarterly Pest window 8-10am has passed and the visit is not marked complete — only when the text is about this visit, you may say \"Your Quarterly Pest visit is still on our schedule and is not marked done yet.\" word for word (never a reason or a new time); apologize for the delay and escalate needs_person; promise no check, reply or timing (return ABSTAIN when the apology is all you can say)\n");
     const loops = fullLoops();
     expect(renderVisitLoopsSection({ ...loops, pastWindow: { ...loops.pastWindow, assigned: false } })).not.toMatch(/checking with|FOLLOW-UP SLA/);
     expect(out).not.toContain('no tech location');
     // a logged no-show nobody followed up: the frozen service, the day and the window as promised
     // the office rebooks a miss: the line always hands off (owner 10-02, #5610)
-    expect(out).toMatch(/- MISSED VISIT: the Lawn Care visit on [^\n]*Jun[^\n]* \(9-11am\) was missed and has not been rebooked — apologize once and escalate needs_person so the office rebooks it \(promise no reply, follow-up or timing; return ABSTAIN when the apology is all you can say\); never offer OPEN TIMES for it\n/);
+    expect(out).toMatch(/- MISSED VISIT: the Lawn Care visit on [^\n]*Jun[^\n]* \(9-11am\) was missed and has not been rebooked — when the text is about this visit, apologize once and escalate needs_person so the office rebooks it \(promise no reply, follow-up or timing; return ABSTAIN when the apology is all you can say\); never offer OPEN TIMES for it\n/);
     expect(out).not.toContain('live note');
     expect(out).toContain('- WE OWE THEM: callback — Call back about the wasp nest quote (since Wednesday, Jun 10)\n');
     expect(out).toContain('- THEY ARE WAITING ON US FOR: question — Asked whether sprinklers need to be off (since Tuesday, Jun 9)\n');
@@ -242,8 +242,15 @@ describe('system prompt', () => {
     process.env[GATE] = 'true';
     const on = buildSystemPrompt();
     expect(on).toContain('LATEST CALL TRANSCRIPT, COMPANY FACTS, LABEL FACTS, PREP GUIDE, REPORT DELIVERY, PHOTO CHECK, VISIT STATUS & OPEN LOOPS, SCHEDULE CHANGES, the thread');
-    expect(on).toContain(`\n${HEADER}\n- When the VISIT STATUS & OPEN LOOPS section lists a DELAY FLAGGED, WINDOW PASSED, MISSED VISIT, WE OWE THEM or THEY ARE WAITING ON US FOR line, the customer may still be waiting on something we owe, so a bare thanks or ok is never an ACK`);
-    expect(on).toContain('or return ABSTAIN so a person handles it. Never promise a reply, a follow-up or any timing for it.');
+    expect(on).toContain(`\n${HEADER}\n- ANSWER THE TEXT, NOT THE SCHEDULE:`);
+    expect(on).toContain("ONLY when the latest text asks about, or depends on, that visit's timing or progress");
+    expect(on).toContain('never repeat the record back: return ABSTAIN');
+    expect(on).toContain('never fill it with an unrelated fact');
+    expect(on).toContain("confirm that visit's day and window");
+    expect(on).toContain('(which link, which visit, which home), ask that one question');
+    expect(off).not.toContain('ANSWER THE TEXT, NOT THE SCHEDULE');
+    expect(on).toContain(`\n- When the VISIT STATUS & OPEN LOOPS section lists a DELAY FLAGGED, WINDOW PASSED, MISSED VISIT, WE OWE THEM or THEY ARE WAITING ON US FOR line, the customer may still be waiting on something we owe, so a bare thanks or ok is never an ACK`);
+    expect(on).toContain('return ABSTAIN so a person handles it. State what the line itself says only when the text is about that visit or promise. Never promise a reply, a follow-up or any timing for it.');
     expect(on).toContain('Never promise an arrival time, or say the tech is "on time"');
     expect(on).toContain('- With MISSED VISIT, apologize in one plain sentence (no corporate hedging) and add {"type":"escalate","note":"needs_person"} to intended_actions');
     expect(on).toContain('- With WINDOW PASSED or MISSED VISIT listed, a reply without that escalation is not accepted.');
@@ -387,7 +394,7 @@ describe('visitLoopStatus', () => {
 
 describe('identity + sealed-eval marker', () => {
   test('the identity carries the cumulative set (compact key m: cflvp + the MISSED VISIT scope line) and fits the column', () => {
-    expect(REAL_ANSWERS_PROMPT_VERSION).toBe('house_voice_v12_real_answers125o');
+    expect(REAL_ANSWERS_PROMPT_VERSION).toBe('house_voice_v12_real_answers129o');
     expect(`${REAL_ANSWERS_PROMPT_VERSION}+e`.length).toBeLessThanOrEqual(40);
     process.env[GATE] = 'true';
     expect(currentPromptVersion()).toBe(`${REAL_ANSWERS_PROMPT_VERSION}+e`);

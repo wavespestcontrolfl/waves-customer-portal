@@ -4189,14 +4189,14 @@ describe('linked jobs in the rain mover (owner 2026-12-30: linked jobs are one v
   const hoursOf = (win) => Array.from({ length: Math.ceil(Number(win.end.slice(0, 2)) + Number(win.end.slice(3)) / 60) - Number(win.start.slice(0, 2)) }, (_, i) => `${String(Number(win.start.slice(0, 2)) + i).padStart(2, '0')}:00`);
   // Booked already: today only these hours are open; tomorrow is open all day.
   const todayOpenAt = (...open) => (_occ, _id, date, win) => (date === '2026-12-01' && !hoursOf(win).every((hour) => open.includes(hour)) ? [{ id: 'booked' }] : []);
-  const placesOf = async ({ stops = [pest, lawn], openLinkedJobs = async () => [{ id: 'pest' }, { id: 'lawn' }], conflicts = todayOpenAt('13:00'), hourly = makeHourly(wetMorning) } = {}) => {
+  const placesOf = async ({ stops = [pest, lawn], linkedVisitIds = async () => new Map([['pest', 'lawn'], ['lawn', 'lawn'], ['other', null]]), conflicts = todayOpenAt('13:00'), hourly = makeHourly(wetMorning) } = {}) => {
     const preview = await RainOutBatch.previewBatchRainOut({
       date: '2026-12-01', block: 'morning', now: EARLY_MORNING_ET, conn: makeFakeConn(),
       deps: {
         rainOut: { loadOccupancy: async () => ({ byDate: {} }), conflictsForTarget: conflicts, customerPickOffer: async () => ({ available: false }) },
         loadDayStops: async () => stops, loadStopAddons: async () => [], loadReminderOffIds: async () => new Set(),
         withCatalogKeys: async (items) => items, hourlyRain: async () => hourly, blackoutDates: async () => new Set(),
-        loadSeries: async () => new Map(), loadActiveOutdoorHolds: async () => [], openLinkedJobs,
+        loadSeries: async () => new Map(), loadActiveOutdoorHolds: async () => [], linkedVisitIds,
       },
     });
     expect(preview.ok).toBe(true);
@@ -4225,15 +4225,24 @@ describe('linked jobs in the rain mover (owner 2026-12-30: linked jobs are one v
     expect(places).toEqual({ pest: '12-01 13:00-14:00', lawn: '12-01 15:00-16:00' });
   });
 
+  test('the links of the day are read once, however many homes have linked jobs', async () => {
+    const twin = makeStop({ id: 'twin', customer_id: 'cust-2', property_id: 'prop-2', window_start: '09:30:00', window_end: '10:30:00', is_recurring: false, lat: 27.5 });
+    const linkedVisitIds = jest.fn(async () => new Map([['pest', 'lawn'], ['lawn', 'lawn'], ['other', 'other'], ['twin', 'other']]));
+    await placesOf({ stops: [pest, other, lawn, twin], linkedVisitIds });
+    expect(linkedVisitIds.mock.calls.map(([, days]) => days)).toEqual([['2026-12-01']]);
+  });
+
   test('a longer first job: the second starts on the next whole hour', async () => {
     const long = { ...pest, window_start: '08:00:00', window_end: '09:30:00', estimated_duration_minutes: 90 };
     expect(await placesOf({ stops: [long, lawn] })).toEqual({ pest: '12-02 08:00-09:30', lawn: '12-02 10:00-11:00' });
   });
 
   test.each([
-    ['not linked', { openLinkedJobs: async () => [] }],
-    ['the links cannot be read', { openLinkedJobs: async () => { throw new Error('down'); } }],
+    ['not linked', { linkedVisitIds: async () => new Map([['pest', null], ['lawn', null]]) }],
+    ['the links cannot be read', { linkedVisitIds: async () => { throw new Error('down'); } }],
     ['another technician', { stops: [pest, { ...lawn, technician_id: 'tech-2' }] }],
+    ['two homes of one customer that the map puts on one point', { stops: [pest, { ...lawn, property_id: 'prop-9' }] }],
+    ['no saved home', { stops: [pest, lawn].map((stop) => ({ ...stop, property_id: null })) }],
     ['an old grouped stop', { stops: [pest, { ...lawn, visit_id: 'visit-1' }] }],
   ])('%s: placed one by one, as before', async (_name, options) => {
     expect((await placesOf(options)).pest).toBe('12-01 13:00-14:00');
