@@ -513,10 +513,10 @@ function subjectAfter(part, mine) {
   if (TERMITE_WORD.test(part)) return true;
   return ANY_VISIT.test(part) && !TERMITE_SIGN.test(part) ? false : mine;
 }
-// A sign of termites is kept whoever's it may be. "No activity" and "checked everywhere" count only after words about termites.
+// A sign of termites, or advice, is kept whoever's it may be. "No activity" and "checked everywhere" count only after words about termites.
 function keptPart(part, mine) {
   if (isOthers(part)) return ` ${(part.match(QUALIFIERS) || []).join(' ')} `;
-  return TERMITE_SIGN.test(part) || mine || (mine === null && !NONE_SEEN.test(part)) ? part : ' ';
+  return TERMITE_SIGN.test(part) || ADVICE.test(part) || mine || (mine === null && !NONE_SEEN.test(part)) ? part : ' ';
 }
 const tidied = (text) => text.replace(/\s+/g, ' ').replace(/(?:\s*,)+/g, ',').replace(/^[\s,]*(?:\b(?:and|but|then)\b[\s,]*)*|(?:[\s,]*\b(?:and|but|then)\b)*[\s,]*$/gi, '');
 
