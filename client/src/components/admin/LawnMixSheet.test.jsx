@@ -3,7 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import React from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { amountText, coversText, spotText } from "../../lib/lawn-doses";
+import { amountText, coversText, spotMixes, spotText } from "../../lib/lawn-doses";
 import { visitProtocolForAsk } from "../../lib/visit-product-rates";
 import LawnMixSheet from "./LawnMixSheet";
 import { VisitRatesContext } from "./useVisitRate";
@@ -279,5 +279,19 @@ describe("the yearly limit beside a slider", () => {
     render(<VisitRatesContext.Provider value="v-off"><LawnMixSheet colors={{}} card={cardWith([CERTAINTY])} lawn={{}} /></VisitRatesContext.Provider>);
     fireEvent.change(screen.getByRole("slider", { hidden: true }), { target: { value: "1" } });
     expect(await screen.findByText("Yearly limit could not be checked.")).toBeInTheDocument();
+  });
+});
+
+describe("what goes in the Celsius tank", () => {
+  const named = (name, reason) => ({ id: name, name, lawnDose: { reason, notes: name === "Celsius WG" ? [] : ["Tank mix with Celsius WG."], conditions: [] } });
+  const mixNames = (products) => spotMixes(products).map((mix) => mix.map(({ name }) => name));
+
+  it("is the surfactant, which names no weed; Certainty, for sedge, stands on its own", () => {
+    expect(mixNames([named("Celsius WG", "weed spots"), named("Certainty Turf Herbicide", "only where you see sedge or kyllinga or crowfootgrass"), named("LESCO 90/10 Nonionic Surfactant", null)]))
+      .toEqual([["Celsius WG", "LESCO 90/10 Nonionic Surfactant"], ["Certainty Turf Herbicide"]]);
+  });
+
+  it("keeps a product for the same weeds in the mix", () => {
+    expect(mixNames([named("Celsius WG", "weed spots"), named("Certainty Turf Herbicide", "weed spots")])).toEqual([["Celsius WG", "Certainty Turf Herbicide"]]);
   });
 });
