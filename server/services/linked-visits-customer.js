@@ -170,7 +170,8 @@ async function assertOwnHours(stops, techId, date) {
   for (const { svc, window, from, to } of stops) {
     if (!require('./scheduling/customer-windows').customerWindowAdmits({ startMin: minutes(window.start), endMin: minutes(window.end) })) throw noFit();
     const service = { serviceKey: normalizeBookingServiceKey(svc.service_type), serviceLabels: [svc.service_type].filter(Boolean) };
-    if (slotBlockedByServicePolicy({ ...service, date, startTime: hhmm(from), now: new Date() })) throw noFit();
+    // Its notice to prepare counts from the hour the customer is told.
+    if ([window.start, hhmm(from)].some((startTime) => slotBlockedByServicePolicy({ ...service, date, startTime, now: new Date() }))) throw noFit();
     const slot = { date, start_time: hhmm(from), end_time: hhmm(to), technician_id: techId };
     if (!(await rain.filterOutdoorHeldSlots([slot], { holds, serviceType: svc.service_type, serviceKey: svc.service_key_snapshot })).length) throw noFit();
   }
