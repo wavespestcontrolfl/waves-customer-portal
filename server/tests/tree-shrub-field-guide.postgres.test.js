@@ -84,6 +84,25 @@ suite('T&S equipment and protocol defaults on PostgreSQL', () => {
     expect(await at('2027-01-02T04:59:00Z')).toEqual([null, true, true, true]);
     expect(await at('2027-01-02T05:00:00Z')).toEqual([null, false, false, false]);
   }));
+  test('shrubs added to a pest visit follow the plan too, and a stop reads the plan once', () => rollback(async trx => {
+    const jobCard = require('../services/job-card');
+    const at = async (bookedAt) => {
+      const { serviceId } = await fixture(trx, '01', bookedAt);
+      await trx('scheduled_services').where({ id: serviceId }).update({ service_type: 'Quarterly Pest Control Service' });
+      const shrubs = await trx('services').where({ category: 'tree_shrub' }).first('id');
+      await trx('scheduled_service_addons').insert({ scheduled_service_id: serviceId, service_id: shrubs.id, service_name: 'Tree & Shrub Care', created_at: bookedAt });
+      const card = await jobCard.buildJobCard(serviceId, { dbh: trx, includePricing: false, deps: { recordSprayRainShadow: async () => {} } });
+      const { steps, fieldGuide, treeShrub } = card.protocol.addons[0].procedure;
+      return [card.products.some(({ name }) => /^LESCO 8-0-12/.test(name)), /snapshot/i.test(JSON.stringify([card.products, steps, fieldGuide.mixRates, fieldGuide.products, treeShrub.spread]))];
+    };
+    expect(await at('2027-01-02T04:59:00Z')).toEqual([true, true]);
+    expect(await at('2027-01-02T05:00:00Z')).toEqual([true, false]);
+    const reads = [];
+    const { serviceId } = await fixture(trx, '01', '2026-12-01T12:00:00Z');
+    trx.on('query', ({ sql, bindings }) => { if (bindings?.includes('%shrub%')) reads.push(sql); });
+    await jobCard.buildJobCard(serviceId, { dbh: trx, includePricing: false, deps: { recordSprayRainShadow: async () => {} } });
+    expect(reads).toHaveLength(1);
+  }));
   test('the card of a new plan leaves the barrier out even when the catalog has no row for it', () => rollback(async trx => {
     const { withTreeShrubCard } = require('../services/tree-shrub-card');
     const spread = async (f) => (await withTreeShrubCard({ available: true, service: { programKey: 'tree_shrub', month: 'Jan' } }, trx, f.serviceId)).treeShrub.spread.map(({ key }) => key);

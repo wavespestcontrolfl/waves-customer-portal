@@ -147,17 +147,19 @@ function hasUnidentifiedApplication(normalized, scheduled, visitDate = scheduled
 }
 
 // New plans leave the bed weed barrier out: bed weeds are their own service (owner 2027-01-01). A customer whose shrub visits
-// were already on the schedule keeps it, at the same price.
+// were already on the schedule, on their own or added to another visit, keeps it at the same price.
 const BARRIER_PLANS_BEFORE = '2027-01-02T00:00';
 async function planHasBedBarrier(db, scheduled) {
-  const visit = await db('scheduled_services').where({ customer_id: scheduled.customer_id }).where('service_type', 'ilike', '%shrub%')
-    .where('created_at', '<', parseETDateTime(BARRIER_PLANS_BEFORE)).first('id');
-  return !!visit;
+  const booked = (query, name, table) => query.where(`${table}.${name}`, 'ilike', '%shrub%').where(`${table}.created_at`, '<', parseETDateTime(BARRIER_PLANS_BEFORE));
+  const visit = await booked(db('scheduled_services').where({ customer_id: scheduled.customer_id }), 'service_type', 'scheduled_services').first('id');
+  if (visit) return true;
+  return !!await booked(db('scheduled_service_addons').leftJoin('scheduled_services', 'scheduled_services.id', 'scheduled_service_addons.scheduled_service_id')
+    .where('scheduled_services.customer_id', scheduled.customer_id), 'service_name', 'scheduled_service_addons').first('scheduled_service_addons.id');
 }
 
-/** What is due today, and what is held and why. */
-async function filterTreeShrubDefaults({ db, scheduled, entries: listed, zone = inferTreeShrubOrdinanceZone(scheduled) }) {
-  const barrier = await planHasBedBarrier(db, scheduled);
+/** What is due today, and what is held and why. `bedBarrier`: planHasBedBarrier, when the caller has read it. */
+async function filterTreeShrubDefaults({ db, scheduled, entries: listed, bedBarrier, zone = inferTreeShrubOrdinanceZone(scheduled) }) {
+  const barrier = bedBarrier ?? await planHasBedBarrier(db, scheduled);
   const entries = listed.filter(entry => barrier || entry.treeShrubKey !== 'snapshot');
   const normalized = await loadTreeShrubApplicationHistory({ db, scheduled });
   if (hasUnidentifiedApplication(normalized, scheduled)) {
