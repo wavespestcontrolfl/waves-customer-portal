@@ -7,6 +7,7 @@ const pricing = require('./pricing-engine');
 const { RODENT, SPECIALTY } = require('./pricing-engine/constants');
 const { priceSanitation } = require('./pricing-engine/service-pricing');
 const { sealSpotRates } = require('./pricing-engine/seal-spot-price');
+const { birdBoxRates } = require('./pricing-engine/bird-box-prices');
 const exclusionV2 = require('./pricing-engine/exclusion-pricing-v2');
 const gates = require('../config/feature-gates');
 const { completionInvoiceAmount } = require('./billing-lane');
@@ -46,12 +47,12 @@ function spotRows() {
 }
 
 function exclusionGroup() {
-  const { linearMesh, birdBoxes, floors, barrelEaveClosure: barrel } = RODENT.exclusionV2;
+  const { linearMesh, floors, barrelEaveClosure: barrel } = RODENT.exclusionV2;
   const rows = [
     ...spotRows(),
     row('Mesh, soft surface', `${usd(linearMesh.softRatePerLF)} a ft`),
     row('Mesh, hard surface', `${usd(linearMesh.hardRatePerLF)} a ft`),
-    row('Roof cover', span(Object.values(birdBoxes))),
+    row('Roof cover', span(Object.values(birdBoxRates()))),
   ];
   if (gates.exclusionRoofStylePricingLive()) rows.push(row(`Barrel tile eaves, ${usd(barrel.minimum)} minimum`, `${usd(barrel.perFt)} a ft`));
   rows.push(row('Minimum', usd(floors.pointOnly)), row('Minimum with mesh', usd(floors.includesLinearMesh)));

@@ -44,7 +44,7 @@ afterAll(() => jest.useRealTimers());
 postgres('a customer moves linked jobs on the reschedule page', () => {
   const day = etDateString(addETDays(new Date(), 2));
   const next = etDateString(addETDays(new Date(), 4));
-  const GATES = { GATE_LINKED_VISITS_TOGETHER: 'true', GATE_LINKED_JOBS_ONE_INVOICE: 'true', GATE_RESCHEDULE_CAP_ALL: 'true', GATE_DAY_REMINDER_FIRST_STOP: 'true', GATE_APPOINTMENT_PAGE: 'true' };
+  const GATES = { GATE_LINKED_VISITS_TOGETHER: 'true', GATE_LINKED_JOBS_ONE_INVOICE: 'true', GATE_RESCHEDULE_CAP_ALL: 'true', GATE_RESCHEDULE_MOVE_LIMITS: 'true', GATE_DAY_REMINDER_FIRST_STOP: 'true', GATE_APPOINTMENT_PAGE: 'true' };
   const prior = Object.fromEntries(Object.keys(GATES).map((name) => [name, process.env[name]]));
   let database; let trx; let server; let customerId; let homeId; let tech; let lawn; let pest;
 
@@ -509,9 +509,18 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
     await trx('scheduled_services').whereIn('id', [lawn.id, pest.id]).update({ estimated_price: 80 });
   };
 
-  test('a third linked job adds no reads to the page', async () => {
+  // Two moves of the customer's own that still stand, hours ago: the next one depends on whether any visit was completed.
+  const movedTwice = async (job) => trx('reschedule_log').insert([['08:00-09:00', '15:00-16:00', 200], ['15:00-16:00', `${job.window_start.slice(0, 5)}-17:00`, 100]].map(([from, to, ago]) => ({
+    scheduled_service_id: job.id, customer_id: customerId, original_date: day, new_date: day, reason_code: 'customer_request', initiated_by: 'customer_self_serve', original_window: from, new_window: to, created_at: new Date(Date.now() - ago * 60000),
+  })));
+
+  test.each([['never moved', false], ['each moved twice', true]])('a third linked job adds no reads to the page: %s', async (_name, moved) => {
     const { customerOffer } = require('../services/linked-visits-customer');
     await priced();
+    if (moved) {
+      await visit('Pest Control', '09:00', { scheduled_date: '2026-01-05', status: 'completed' });
+      for (const job of await trx('scheduled_services').whereIn('id', [lawn.id, pest.id])) await movedTwice(job);
+    }
     await trx('scheduled_services').whereIn('id', [lawn.id, pest.id]).update({ customer_asked_time: true });
     const reads = async () => {
       const svc = await require('../routes/reschedule-public')._internals.loadById(lawn.id);
@@ -523,9 +532,11 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
     };
     await reads(); // what is read once per process is out of the way
     const two = await reads();
-    await visit('Mosquito', '10:00', { customer_asked_time: true, estimated_price: 80 });
+    const third = await visit('Mosquito', '10:00', { customer_asked_time: true, estimated_price: 80 });
+    if (moved) await movedTwice(await trx('scheduled_services').where({ id: third.id || third }).first());
     const three = await reads();
     expect(three).toHaveLength(two.length);
+    expect(three.filter((sql) => /from "scheduled_services".*"status" = .*limit/.test(sql) && /^select "id"/.test(sql))).toHaveLength(moved ? 1 : 0);
   });
 
   test.each([

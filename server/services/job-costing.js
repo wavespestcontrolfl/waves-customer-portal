@@ -651,6 +651,7 @@ const KEY_VISITS_PER_YEAR = {
   rodent_monitoring: 12,
   rodent_bait_quarterly: 4,
   palm_injection_semiannual: 2,
+  bed_weed_control: 6,
 };
 
 function isMissingTableError(err) {

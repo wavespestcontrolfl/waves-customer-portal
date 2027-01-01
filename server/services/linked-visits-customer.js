@@ -52,10 +52,11 @@ async function allMovable(svc, jobs) {
   const ids = jobs.map((job) => job.id);
   const visits = [svc, ...await page().loadByIds(ids.filter((id) => !same(id, svc.id)))];
   const historyOf = await moveLimits.moveHistories(ids, db);
+  const hasCompleted = moveLimits.completedVisitOf(svc.customer_id, db);
   for (const visit of visits) {
     const verdict = await page().pageEligibility(visit);
     if (!verdict.ok || verdict.missed) return false;
-    const read = { database: db, history: historyOf(visit.id) };
+    const read = { database: db, history: historyOf(visit.id), hasCompleted };
     if ((await moveLimits.loadMoveLimit(visit, read))?.firstVisitBlocked || await moveLimits.dayCapReached(visit, read)) return false;
   }
   return visits.length === jobs.length;
