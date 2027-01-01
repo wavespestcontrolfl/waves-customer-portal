@@ -177,6 +177,28 @@ postgres('planned costs (live Postgres)', () => {
     expect((await ahead()).size).toBe(0);
   });
 
+  it.each(['monthly', 'quarterly'])('asks how often a %s lawn plan comes once for all its visits, known or not', async (recurring_pattern) => {
+    const engine = require('../services/waveguard-plan-engine');
+    const [service] = await trx('services').insert({ service_key: `sample_${randomUUID()}`, name: 'Lawn Care', category: 'lawn_care' }).returning('id');
+    const months = (await pricedLawnProgram(trx)).visits.map((step, i) => [step, i + 1]).filter(([step]) => step.cadenceVariants).slice(0, 3);
+    const rows = months.map(([, month]) => ({ id: randomUUID(), service_id: service.id, service_type: 'Lawn Care', recurring_pattern, status: 'pending', scheduled_date: `2027-${String(month).padStart(2, '0')}-10` }));
+    expect(await engine.lawnVisitsPerYear(trx, rows[0])).toBe(recurring_pattern === 'monthly' ? 12 : null);
+    const customer_id = randomUUID();
+    await trx('customers').insert({ id: customer_id, first_name: 'Sample', last_name: 'Customer', phone: '+19415550143' });
+    await trx('customer_turf_profiles').insert({ customer_id, track_key: 'st_augustine', lawn_sqft: 10000 });
+    await trx('scheduled_services').insert(rows.map((row) => ({ ...row, customer_id })));
+    const program = await pricedLawnProgram(trx);
+    const expected = new Map();
+    for (const [i, [step]] of months.entries()) {
+      const { visit: own } = await engine.visitForPlan(trx, step, rows[i]);
+      expected.set(rows[i].id, Math.round(program.steps.get(`${own.primary}|${own.notes}`).per1000 * 1000));
+    }
+    const asked = [];
+    trx.on('query', ({ sql }) => asked.push(sql));
+    expect(await productsAhead(trx, { lawn: rows.map(({ id }) => id), listed: [] })).toEqual(expected);
+    expect(asked.filter((sql) => /from "services" where "id"/.test(sql))).toHaveLength(1);
+  });
+
   it('keeps the step a visit was assigned when it moved to another month', async () => {
     const october = [...(await pricedLawnProgram(trx)).steps.values()].find((step) => step.month === 'Oct');
     await visit('2026-11-02', { step: 10, sqft: 10000 });

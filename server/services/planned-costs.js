@@ -89,7 +89,9 @@ function stepOfVisits(db) {
     // The planner asks only where the step differs by visits a year, and never for a nine-round visit.
     const asks = !known && recipe?.cadenceVariants && !engine.roundRouting(visit, TRACK);
     if (asks && !perYear.has(kind)) perYear.set(kind, await engine.lawnVisitsPerYear(db, visit));
-    return (await engine.visitForPlan(db, recipe, visit, known || perYear.get(kind), { trackKey: TRACK })).visit;
+    const visitsAYear = known || perYear.get(kind);
+    // A series with no known number is not asked about again: with no visit to ask for, the planner takes the step as it is.
+    return (await engine.visitForPlan(db, recipe, asks && !visitsAYear ? null : visit, visitsAYear, { trackKey: TRACK })).visit;
   };
 }
 
