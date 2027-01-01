@@ -20,13 +20,14 @@ const BEAT_MS = 20;
 function feelFreezes(report) {
   const now = () => Number(process.hrtime.bigint() / 1000n);
   let last = now();
-  const beat = setInterval(() => {
+  const look = () => {
     const at = now();
     if (at - last >= (FREEZE_MS + BEAT_MS) * 1000) report({ from: last, to: at, at: Date.now() - Math.round((at - last) / 1000) });
     last = at;
-  }, BEAT_MS);
+  };
+  const beat = setInterval(look, BEAT_MS);
   beat.unref();
-  return () => clearInterval(beat);
+  return { look, stop: () => clearInterval(beat) };
 }
 
 function startFreezeRecorder({ ms = RECORD_MS, log = (line) => require('./logger').info(line) } = {}) {
@@ -34,9 +35,16 @@ function startFreezeRecorder({ ms = RECORD_MS, log = (line) => require('./logger
     workerData: { freezeRecorder: { root: `${path.join(__dirname, '..', '..')}${path.sep}`, ms } },
   });
   worker.unref();
-  worker.on('exit', feelFreezes((freeze) => worker.postMessage(freeze)));
+  const feeling = feelFreezes((freeze) => worker.postMessage(freeze));
+  worker.on('exit', feeling.stop);
   worker.on('error', (err) => log(`[freeze-recorder] stopped: ${err.message}`));
   worker.on('message', (freezes) => {
+    // Time is up. This thread may just have come out of a freeze, so it looks once more before the recording stops.
+    if (freezes === 'time-up') {
+      feeling.look();
+      worker.postMessage('looked');
+      return;
+    }
     log(`[freeze-recorder] ${freezes.length} freezes of 0.2 s or more in ${Math.round(ms / 60000)} minutes`);
     for (const freeze of freezes) log(`[freeze-recorder] ${freeze.ms} ms at ${freeze.at}: ${freeze.ran.join(' | ')}`);
   });

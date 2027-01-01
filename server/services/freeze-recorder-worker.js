@@ -66,12 +66,18 @@ function record({ root, ms }) {
     session.post(method, params, (err, result) => (err ? reject(new Error(err.message)) : resolve(result)));
   });
   const freezes = [];
-  parentPort.on('message', (freeze) => freezes.push(freeze)); // also keeps this thread running while it waits
+  let looked;
+  const lastLook = new Promise((resolve) => { looked = resolve; });
+  // also keeps this thread running while it waits
+  parentPort.on('message', (freeze) => (freeze === 'looked' ? looked() : freezes.push(freeze)));
   return (async () => {
     await post('Profiler.enable');
     await post('Profiler.setSamplingInterval', { interval: 10000 });
     await post('Profiler.start');
     await new Promise((resolve) => { setTimeout(resolve, ms); });
+    // A freeze that is still going on reaches us only once it ends, and the samples must cover all of it.
+    parentPort.postMessage('time-up');
+    await lastLook;
     const { profile } = await post('Profiler.stop');
     session.disconnect();
     parentPort.postMessage(freezesIn(profile, root, freezes));

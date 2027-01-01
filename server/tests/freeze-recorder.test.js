@@ -52,3 +52,14 @@ test('a real recording names the function that held this thread, and not busy wo
   expect(lines.join('\n')).toMatch(/holdTheThread/);
   expect(lines.join('\n')).not.toMatch(/letOthersIn/);
 }, 20000);
+
+test('a freeze that is still going on when the recording ends is named too', async () => {
+  const lines = [];
+  const worker = startFreezeRecorder({ ms: 1200, log: (line) => lines.push(line) });
+  const done = new Promise((resolve) => { worker.once('exit', resolve); });
+  await new Promise((resolve) => { worker.once('online', resolve); });
+  await new Promise((resolve) => { setTimeout(resolve, 900); });
+  (function holdPastTheEnd() { const until = Date.now() + 900; while (Date.now() < until) JSON.stringify({ until }); }());
+  await done;
+  expect(lines.join('\n')).toMatch(/holdPastTheEnd/);
+}, 20000);
