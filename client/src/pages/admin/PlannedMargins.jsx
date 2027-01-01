@@ -9,6 +9,7 @@ import { BesideProductPhoto, ProductPhotoById } from "../../components/ProductPh
 import PricingRow from "../../components/admin/PricingRow";
 import { ENOUGH, longMonth } from "../../components/dashboard/slide-parts";
 import { money, monthProduct, plannedProduct, underPlan } from "./margin-heads";
+import { marginRows, whyUnder } from "./margin-groups";
 
 const COLUMNS = "grid grid-cols-[minmax(0,1fr)_64px_64px] items-baseline gap-x-1 pl-4 pr-12"; // the arrow's room stays free, so figures line up
 const cents = (n) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
@@ -97,15 +98,16 @@ function Made({ made, target }) {
   return <span className="text-14 font-normal text-ink-secondary">{made?.visits ? "Few visits" : "No visits"}</span>;
 }
 
+const Figure = ({ should, made, target }) => (
+  <span className="grid shrink-0 grid-cols-[64px_64px] items-baseline gap-x-1 text-right text-16 font-semibold text-ink-primary">
+    {should ? <Percent value={should.marginPct} target={target} /> : <span className="text-14 font-normal text-ink-secondary">No goal</span>}<Made made={made} target={target} />
+  </span>
+);
+
 function Service({ service: { name, should, made, months, items, trips = 1 }, target }) {
   const [open, setOpen] = useState(false);
-  const figure = (
-    <span className="grid shrink-0 grid-cols-[64px_64px] items-baseline gap-x-1 text-right text-16 font-semibold text-ink-primary">
-      <Percent value={should.marginPct} target={target} /><Made made={made} target={target} />
-    </span>
-  );
   return (
-    <PricingRow name={name} facts={`${money(should.price * trips)}, ${minutes(should.minutes * trips)}`} open={open} onToggle={() => setOpen(!open)} figure={figure}>
+    <PricingRow name={name} facts={`${money(should.price * trips)}, ${minutes(should.minutes * trips)}`} open={open} onToggle={() => setOpen(!open)} figure={<Figure should={should} made={made} target={target} />}>
       <div className="space-y-3 pb-4">
         <Costs should={should} made={made} trips={trips} />
         {months && <Months months={months} target={target} />}
@@ -119,17 +121,41 @@ const Waiting = ({ name, waiting }) => (
   <div className="px-4 py-3"><span className="block text-16 font-medium text-ink-primary">{name}</span><span className="mt-1 block text-14 text-alert-fg">{waiting}</span></div>
 );
 
+const Row = ({ service, target }) => (service.waiting ? <Waiting name={service.name} waiting={service.waiting} /> : <Service service={service} target={target} />);
+
+/** A service sold as several plans: why it is under its goal, then each plan. */
+function Plans({ service, target }) {
+  const [open, setOpen] = useState(false);
+  const why = whyUnder(service);
+  return (
+    <PricingRow name={service.name} facts={service.missing && <span className="text-alert-fg">{service.missing}</span>} open={open} onToggle={() => setOpen(!open)} figure={<Figure {...service} target={target} />}>
+      <div className="pb-4">
+        {why && <Exhibit card={false} className="px-4 pb-3 pt-3" headline={why}><BarRows rows={why.rows} /></Exhibit>}
+        {service.plans.map((plan) => <Row key={plan.key} service={plan} target={target} />)}
+      </div>
+    </PricingRow>
+  );
+}
+
 /** How far the visits stay under the goals, largest first. Null when none does. */
 export function UnderPlan({ services }) {
-  const head = underPlan(services);
+  const head = underPlan(marginRows(services));
   return head && <Exhibit headline={head}><BarRows rows={head.rows} /></Exhibit>;
 }
 
+const SECTIONS = [["Recurring", ({ recurring }) => recurring], ["One-time", ({ recurring }) => !recurring]];
+
 export default function PlannedMargins({ services, target }) {
+  const rows = marginRows(services);
   return (
     <Card role="group" aria-label="Margin before office" className="max-w-[720px] overflow-hidden">
       <div className={cn(COLUMNS, "py-2 text-14 font-medium text-ink-secondary")}><span>Margin before office</span><span className="text-right">Should</span><span className="text-right">Made</span></div>
-      {services.map((service) => (service.waiting ? <Waiting key={service.key} name={service.name} waiting={service.waiting} /> : <Service key={service.key} service={service} target={target} />))}
+      {SECTIONS.map(([title, belongs]) => (
+        <section key={title} aria-label={title}>
+          <h3 className="m-0 border-t border-zinc-200 px-4 pb-1 pt-4 text-14 font-semibold text-[var(--waves-navy)]">{title}</h3>
+          {rows.filter(belongs).map((service) => (service.plans ? <Plans key={service.key} service={service} target={target} /> : <Row key={service.key} service={service} target={target} />))}
+        </section>
+      ))}
     </Card>
   );
 }

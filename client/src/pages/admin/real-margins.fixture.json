@@ -582,7 +582,7 @@
   "planned": [
     {
       "key": "pest_quarterly",
-      "name": "Quarterly pest",
+      "name": "Quarterly", "of": "Pest", "recurring": true,
       "items": [
         {
           "id": "sample-spray",
@@ -619,8 +619,15 @@
       }
     },
     {
+      "key": "pest_bimonthly",
+      "name": "Bi-monthly", "of": "Pest", "recurring": true,
+      "items": [],
+      "should": { "price": 90, "minutes": 24, "labor": 14, "driveMinutes": 10, "drive": 5.83, "products": 1, "kept": 69.17, "marginPct": 76.86 },
+      "made": { "visits": 10, "estimatedTime": 0, "unbilled": 0, "noProducts": 0, "noTime": 0, "price": 50, "minutes": 30, "labor": 17.5, "driveMinutes": 24, "drive": 14, "products": 7, "other": 2, "kept": 9.5, "marginPct": 19 }
+    },
+    {
       "key": "lawn_12",
-      "name": "12-visit lawn",
+      "name": "12 visits", "of": "Lawn", "recurring": true,
       "months": [
         {
           "month": 1,
@@ -720,7 +727,7 @@
     },
     {
       "key": "mosquito",
-      "name": "Monthly mosquito",
+      "name": "Monthly mosquito", "recurring": true,
       "items": [],
       "should": {
         "price": 108,

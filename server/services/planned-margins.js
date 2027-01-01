@@ -42,16 +42,16 @@ const CARTRIDGE = 'Trelona Compressed Termite Bait Cartridges';
 const lawnQuote = (visits, tier) => ({ lawnFreq: visits, services: { lawn: { track: 'st_augustine', tier, lawnFreq: visits } } });
 
 /**
- * The rows, in the order of the screen. `booked` is the service's name on a visit: it picks the target minutes and the visits of Made.
+ * The rows, in the order of the screen. `of` is the service a plan is a part of: the screen adds its plans up into one row. `booked` is the service's name on a visit: it picks the target minutes and the visits of Made.
  * `secondBooked` is the name of a second visit that is booked as its own service. `minutesOn` takes the minutes of a job the time
  * standards leave to its quote. `list` names its stored amounts, `once` when they are for the whole job, and `area` the part of the home they are for. `everyLine`: the quote splits the price over its lines. `trips` are the visits one price pays for: every figure is a visit's share of it, as Made is.
  */
 const SERVICES = [
-  { key: 'pest_quarterly', name: 'Quarterly pest', booked: 'Quarterly Pest Control Service', services: { pest: { frequency: 'quarterly' } }, list: 'Quarterly Pest Control', area: 'home' },
-  { key: 'pest_bimonthly', name: 'Every other month pest', booked: 'Bi-Monthly Pest Control Service', services: { pest: { frequency: 'bimonthly' } }, list: 'Bi-Monthly Pest Control', area: 'home' },
-  { key: 'pest_monthly', name: 'Monthly pest', booked: 'Monthly Pest Control Service', services: { pest: { frequency: 'monthly' } }, list: 'Monthly Pest Control', area: 'home' },
-  { key: 'lawn_12', name: '12-visit lawn', booked: 'Monthly Lawn Care Service', ...lawnQuote(12, 'premium') },
-  { key: 'lawn_9', name: '9-visit lawn', booked: 'Every 6 Weeks Lawn Care Service', ...lawnQuote(9, 'enhanced') },
+  { key: 'pest_quarterly', name: 'Quarterly', of: 'Pest', booked: 'Quarterly Pest Control Service', services: { pest: { frequency: 'quarterly' } }, list: 'Quarterly Pest Control', area: 'home' },
+  { key: 'pest_bimonthly', name: 'Bi-monthly', of: 'Pest', booked: 'Bi-Monthly Pest Control Service', services: { pest: { frequency: 'bimonthly' } }, list: 'Bi-Monthly Pest Control', area: 'home' },
+  { key: 'pest_monthly', name: 'Monthly', of: 'Pest', booked: 'Monthly Pest Control Service', services: { pest: { frequency: 'monthly' } }, list: 'Monthly Pest Control', area: 'home' },
+  { key: 'lawn_9', name: '9 visits', of: 'Lawn', booked: 'Every 6 Weeks Lawn Care Service', ...lawnQuote(9, 'enhanced') },
+  { key: 'lawn_12', name: '12 visits', of: 'Lawn', booked: 'Monthly Lawn Care Service', ...lawnQuote(12, 'premium') },
   { key: 'tree_shrub', name: 'Tree and shrub, 6 visits', booked: 'Bi-Monthly Tree & Shrub Care Service', services: { treeShrub: { offerFourAndSix: true } }, products: treeShrubProducts },
   { key: 'mosquito', name: 'Monthly mosquito', booked: 'Monthly Mosquito Control Service', services: { mosquito: { tier: 'monthly12' } }, list: 'Mosquito Treatment - Monthly Plan', area: 'lot' },
   { key: 'rodent_bait', name: 'Rodent bait stations', booked: 'Quarterly Rodent Bait Station Service', services: { rodentBait: {} }, list: 'Rodent Bait', area: 'home' },
@@ -75,6 +75,9 @@ const SERVICES = [
   { key: 'bee_wasp', name: 'Bee and wasp nest', booked: 'Bee / Wasp Nest Removal Service', services: { stinging: {} }, products: ({ catalog }) => named(catalog, NEST_SPRAY) },
   { key: 'wdo', name: 'WDO inspection', booked: 'WDO Inspection Service', services: { wdo: {} }, products: () => [] },
 ];
+
+/** The plans that repeat. Every other row is a one-time job. */
+const RECURRING = new Set(['pest_quarterly', 'pest_bimonthly', 'pest_monthly', 'lawn_9', 'lawn_12', 'tree_shrub', 'mosquito', 'rodent_bait', 'termite_bait']);
 
 /** Services with a fact only the owner has. Each says which one, never a guess. */
 const WAITING = [
@@ -205,7 +208,7 @@ function plannedJob(service, { line, price }, context) {
 
 async function plannedService(service, context) {
   const quote = quoted(service);
-  const row = { key: service.key, name: service.name, booked: [service.booked, service.secondBooked].filter(Boolean) };
+  const row = { key: service.key, name: service.name, of: service.of, recurring: RECURRING.has(service.key), booked: [service.booked, service.secondBooked].filter(Boolean) };
   if (!(quote.price > 0)) return { ...row, waiting: 'No price' };
   return { ...row, ...(service.lawnFreq ? await plannedLawn(service, quote.price, context) : plannedJob(service, quote, context)) };
 }

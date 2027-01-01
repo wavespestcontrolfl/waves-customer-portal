@@ -202,6 +202,14 @@ postgres('planned margins (live Postgres)', () => {
     expect((await plan('trenching')).waiting).toBe('No jobs yet');
   });
 
+  it('names the plans of a service for the row that adds them up, and keeps one-time jobs apart', async () => {
+    const planned = await plannedServices(trx, { now: NOW });
+    const names = (of) => planned.filter((service) => service.of === of).map(({ name }) => name);
+    expect(names('Pest')).toEqual(['Quarterly', 'Bi-monthly', 'Monthly']);
+    expect(names('Lawn')).toEqual(['9 visits', '12 visits']);
+    expect(planned.filter(({ recurring }) => recurring).map(({ key }) => key)).toEqual(['pest_quarterly', 'pest_bimonthly', 'pest_monthly', 'lawn_9', 'lawn_12', 'tree_shrub', 'mosquito', 'rodent_bait', 'termite_bait']);
+  });
+
   it('counts a visit booked under an older name of the same service', async () => {
     await visits(6, 100);
     await visits(3, 100, 'Pest Control');

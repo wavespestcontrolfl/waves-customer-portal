@@ -14,7 +14,7 @@ import PlannedMargins, { UnderPlan } from "./PlannedMargins";
 import { afterOffice, money, plural, problem, shortProduct } from "./margin-heads";
 import { requestReason } from "../../lib/requestReason";
 
-const PERIODS = [[12, "12 months"], [3, "3 months"]];
+const PERIODS = [[3, "3 months"], [12, "12 months"]];
 const hours = (minutes) => plural(Math.round(minutes / 60), "hour");
 const cents = (n) => `$${n.toFixed(2)}`;
 
