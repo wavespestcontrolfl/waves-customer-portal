@@ -25,8 +25,10 @@ const { indexUsageRows, readUsageRows, usageOfRecords, usageOfVisit } = require(
 const { etDateString } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const featureGates = require('../config/feature-gates');
+const { DEFAULT_DRIVE_MINUTES_PER_STOP } = require('./job-costing');
 
-const PLANNED_DRIVE_MINUTES = 10; // owner's planning standard, 2026-12-25
+// One drive for what was planned and for a visit with no trip on file (owner 2027-01-01: "use the same numbers for everything", 12 minutes).
+const PLANNED_DRIVE_MINUTES = DEFAULT_DRIVE_MINUTES_PER_STOP;
 const LISTED_SERVICES = ['pest', 'mosquito', 'cockroach']; // rows of real-margins.js whose stored amounts are for a whole visit
 
 /** Dollars for 1,000 sq ft of one planned product, or null when it has no rate, no price, or units that do not convert. */
