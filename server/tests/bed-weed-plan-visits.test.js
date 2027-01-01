@@ -53,7 +53,8 @@ test('the Complete sheet starts with the month\'s own products, and closes out l
 });
 
 test('a bed job is told by its whole name, so a shrub visit beside it keeps its own finish steps', () => {
-  const { isBedWeedJob } = require('../utils/bed-weed-plan-identity');
+  const { isBedWeedJob, plantRecordLine } = require('../utils/bed-weed-plan-identity');
+  expect([plantRecordLine('tree_shrub', 'Bed Weed Control'), plantRecordLine('tree_shrub', 'Tree & Shrub Care')]).toEqual([null, 'tree_shrub']);
   expect(['Bed Weed Control', 'One-Time Bed Weed Control', 'Tree & Shrub + Bed Weed Control', 'Tree & Shrub Care', null].map(isBedWeedJob)).toEqual([true, true, false, false, false]);
 });
 

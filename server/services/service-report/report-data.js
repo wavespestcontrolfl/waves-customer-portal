@@ -5522,8 +5522,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       applicationArea: product.application_area || product.area || null,
       areaValue: product.area_value,
       areaUnit: product.area_unit,
-      ...reportFacts.areaUseFields(frozenUseTexts, product),
-      ...bedWeedReportFields(service.service_type, product),
+      ...reportFacts.areaUseFields(frozenUseTexts, product), ...bedWeedReportFields(service.service_type, product),
       targets: parseJsonArray(product.targets),
       appliedAt: product.applied_at || product.created_at,
     };

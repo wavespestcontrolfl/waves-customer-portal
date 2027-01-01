@@ -1534,7 +1534,7 @@ export function applicationPurpose(app = {}, serviceLine = 'pest') {
     if (/pre.?emerg|prodiamine|dithiopyr|pendimethalin/.test(hay)) return 'Weed prevention application';
     if (/herb|weed|celsius|atrazine|2,?4-?d|metsulfuron|halosulfuron|sedgehammer|sulfentrazone|dicamba/.test(hay)) return 'Targeted weed treatment';
     if (/fert|\b\d{1,2}-\d{1,2}-\d{1,2}\b|chelat|micro[\s-]?nutrient|iron|humic|kelp|potash|nitrogen|urea|sulfur/.test(hay)) return 'Lawn nutrient application';
-    if (method.includes('granular') || category.includes('fert')) return 'Lawn nutrient application';
+    if (method.includes('granular')) return 'Lawn nutrient application';
     return 'Lawn treatment application';
   }
   // A spray adjuvant (the surfactant in the tank mix) is no treatment of its
@@ -1717,7 +1717,7 @@ export function applicationTechnicalExplanation(app = {}, serviceLine = 'pest') 
   if (serviceLine === 'tree_shrub') {
     const isSurfactant = /surfactant|adjuvant|wetting/i.test(`${productName} ${active}`);
     const isHerbicide = /weed/i.test(applicationPurpose(app, serviceLine));
-    const isSystemic = method.includes('drench') || method.includes('inject')
+    const isSystemic = /drench|inject/.test(method)
       || /dinotefuran|imidacloprid|spirotetramat|systemic/i.test(active);
     if (isSurfactant) {
       details.push(`${productName} is a spray adjuvant, not a pesticide. It lowers the surface tension of the spray so the treatment spreads evenly and holds on waxy leaves, stems, and the protective coatings of pests like scale and mealybugs — improving the coverage and performance of the products it is mixed with.`);
