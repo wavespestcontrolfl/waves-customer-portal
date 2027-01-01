@@ -68,6 +68,16 @@ describe('the pest forecast', () => {
     expect(next.value.forecast.weather.recent_rain_in).toBe(1.25);
   });
 
+  test('a slow forecast: the rain that is already in counts in the answer at 2.5 seconds', async () => {
+    const { ask } = setup({ nwsMs: 3000 });
+    const first = await ask();
+    expect(first.ms).toBe(2500);
+    expect(first.value.forecast.weather).toMatchObject({ temp_high_f: null, recent_rain_in: 1.25 });
+    expect(first.value.freshUntil).toBe(0);
+    await jest.advanceTimersByTimeAsync(5000);
+    expect((await ask()).value.forecast.weather).toMatchObject({ temp_high_f: 94, recent_rain_in: 1.25 });
+  });
+
   test('a saved forecast from today is shown before one with missing weather; one from yesterday is not', async () => {
     const { waits, ask } = setup({});
     await ask();
@@ -86,9 +96,9 @@ describe('the pest forecast', () => {
 
 describe('the watering plan', () => {
   function setup({ rain = { rainInches: 1.2, et0Inches: 1.1, rainSource: 'mrms' }, ms = 100 } = {}) {
-    const waits = { rain, ms };
+    const waits = { rain, ms, forecastMs: 100 };
     require('../services/service-report/application-conditions').fetchServiceWeekWeather.mockImplementation(() => after(waits.ms, waits.rain));
-    require('../services/irrigation-weekly-email').fetchUpcomingWeekForecast.mockImplementation(() => after(100, { rainInches: 0.4, et0Inches: 1.2, days: 5 }));
+    require('../services/irrigation-weekly-email').fetchUpcomingWeekForecast.mockImplementation(() => after(waits.forecastMs, { rainInches: 0.4, et0Inches: 1.2, days: 5 }));
     const { getPublicWateringPlan } = require('../services/public-watering-plan');
     return { waits, ask: () => timed(() => getPublicWateringPlan({ location: 'bradenton-fl' })) };
   }
@@ -102,6 +112,16 @@ describe('the watering plan', () => {
     expect(slow.ms).toBe(2500);
     expect(slow.value.body).toEqual(first.value.body);
     expect(slow.value.freshUntil).toBeLessThan(Date.now());
+  });
+
+  test('a slow forecast is answered with the rain that is already in, not the rain saved earlier', async () => {
+    const { waits, ask } = setup();
+    await ask();
+    Object.assign(waits, { rain: { rainInches: 2.4, et0Inches: 1.1, rainSource: 'mrms' }, forecastMs: 4000 });
+    jest.setSystemTime(START.getTime() + 200 * MIN);
+    const slow = await ask();
+    expect(slow.ms).toBe(2500);
+    expect(slow.value.body).toMatchObject({ rain: { last7Inches: 2.4 }, forecast: { rainInches: 0.4 } });
   });
 
   test('with no rain saved from today it waits for the rain, so a wet lawn is never told to water', async () => {

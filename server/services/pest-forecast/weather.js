@@ -40,8 +40,8 @@ const RAIN_WAIT_MS = 5000;
 const _cache = new Map(); // key -> signals (each carries its own freshUntil)
 // The fill in progress per coordinate — concurrent requests share it.
 const _inflight = new Map(); // key -> Promise<signals>
-// What a fill in progress knows once the forecast is read and the rain is not (signalsSoFar).
-const _soFar = new Map(); // key -> base
+// What a fill in progress has read by now: the forecast and the rain each go in the moment they are read (signalsSoFar).
+const _soFar = new Map(); // key -> { base, recentRainIn }
 // Last measured MRMS reading per coordinate, for the ET day it measured.
 const _rainMemo = new Map(); // key -> { day, inches }
 
@@ -185,17 +185,25 @@ async function getWeatherSignals({ lat, lng, region } = {}) {
   return _inflight.get(key);
 }
 
-/** The signals a fill in progress has by now: the forecast without yesterday's rain, or no weather. Never cached. */
+/** The signals a fill in progress has by now: the forecast, yesterday's rain, both or no weather. Never cached. */
 function signalsSoFar({ lat, lng }) {
-  return flags(_soFar.get(cacheKey(lat, lng)) || { hasWeather: false });
+  const { base, recentRainIn } = _soFar.get(cacheKey(lat, lng)) || {};
+  return flags(withRain(base || { hasWeather: false }, recentRainIn));
+}
+
+function withRain(base, recentRainIn) {
+  if (recentRainIn == null) return base;
+  return { ...base, recentRainIn, hasWeather: true, source: base.source ? `${base.source}+mrms` : 'mrms' };
 }
 
 async function fillSignals({ lat, lng, region, key, now }) {
   // SWFL points also get yesterday's measured rainfall. Started before the
   // NWS lookup so a cache fill waits for the slower of the two, not both.
   const wantsRain = region === 'sw';
+  const soFar = {};
+  _soFar.set(key, soFar);
   const rainLookup = wantsRain
-    ? fetchRecentRainIn(lat, lng, key, etDateString(addETDays(now, -1)))
+    ? fetchRecentRainIn(lat, lng, key, etDateString(addETDays(now, -1))).then((inches) => { soFar.recentRainIn = inches; return inches; })
     : Promise.resolve(null);
 
   let base = { hasWeather: false, tempHighF: null, precipChance: null, recentRainIn: null, source: null };
@@ -209,15 +217,9 @@ async function fillSignals({ lat, lng, region, key, now }) {
     if (backup) base = { ...base, ...backup, hasWeather: true };
   }
 
-  _soFar.set(key, base);
+  soFar.base = base;
   const recentRainIn = await rainLookup;
-  if (recentRainIn != null) {
-    base.recentRainIn = recentRainIn;
-    base.hasWeather = true;
-    base.source = base.source ? `${base.source}+mrms` : 'mrms';
-  }
-
-  const value = { ...flags(base), freshUntil: freshUntil(now, { missingRain: wantsRain && recentRainIn == null }) };
+  const value = { ...flags(withRain(base, recentRainIn)), freshUntil: freshUntil(now, { missingRain: wantsRain && recentRainIn == null }) };
   _cache.set(key, value);
   return value;
 }

@@ -418,23 +418,29 @@ const NONE_RETRY_MS = 60 * 1000; // both missing: do not hammer a down upstream
 
 const _cache = new Map(); // slug -> { observed, forecast, day, freshUntil }
 const _inflight = new Map(); // slug -> Promise<entry>
+const _soFar = new Map(); // slug -> { observed, forecast }: what a read in progress has by now
+
+function observedWeek(o) {
+  return o && (o.rainInches != null || o.et0Inches != null)
+    ? { rainInches: finiteOrNull(o.rainInches), et0Inches: finiteOrNull(o.et0Inches), rainSource: o.rainSource || null }
+    : null;
+}
 
 async function fetchWeatherInputs(location, now) {
   const { fetchServiceWeekWeather } = require('./service-report/application-conditions');
   const { fetchUpcomingWeekForecast } = require('./irrigation-weekly-email');
   const serviceDate = etDateString(addETDays(now, -1));
+  const soFar = {};
+  _soFar.set(location.slug, soFar);
   const [obs, fc] = await Promise.allSettled([
-    fetchServiceWeekWeather({ latitude: location.lat, longitude: location.lng, serviceDate }),
-    fetchUpcomingWeekForecast({ latitude: location.lat, longitude: location.lng, horizonEnd: planWeekBounds(now).end, now }),
+    fetchServiceWeekWeather({ latitude: location.lat, longitude: location.lng, serviceDate }).then((week) => { soFar.observed = observedWeek(week); return soFar.observed; }),
+    fetchUpcomingWeekForecast({ latitude: location.lat, longitude: location.lng, horizonEnd: planWeekBounds(now).end, now }).then((week) => { soFar.forecast = week || null; return soFar.forecast; }),
   ]);
   for (const [name, result] of [['observed', obs], ['forecast', fc]]) {
     if (result.status === 'rejected') logger.warn(`[public-watering-plan] ${name} weather failed for ${location.slug}: ${result.reason && result.reason.message}`);
   }
-  const o = obs.status === 'fulfilled' ? obs.value : null;
-  const observed = o && (o.rainInches != null || o.et0Inches != null)
-    ? { rainInches: finiteOrNull(o.rainInches), et0Inches: finiteOrNull(o.et0Inches), rainSource: o.rainSource || null }
-    : null;
-  const forecast = fc.status === 'fulfilled' && fc.value ? fc.value : null;
+  const observed = obs.status === 'fulfilled' ? obs.value : null;
+  const forecast = fc.status === 'fulfilled' ? fc.value : null;
 
   const at = now.getTime();
   const ttl = observed && forecast ? FULL_TTL_MS : (observed || forecast ? PARTIAL_RETRY_MS : NONE_RETRY_MS);
@@ -445,10 +451,17 @@ async function fetchWeatherInputs(location, now) {
 async function getWeatherInputs(location, now) {
   const hit = _cache.get(location.slug);
   if (hit && now.getTime() < hit.freshUntil) return hit;
-  // After 2.5 seconds: today's last weather for this place. Its freshness is already past, so nothing keeps the answer.
-  // With no rain reading saved the wait goes on: a plan that counts no rain could say to water a wet lawn.
-  const saved = hit?.observed && hit.day === etDateString(now) ? hit : null;
-  return answerWithin(readWeatherInputs(location, now), () => saved);
+  const saved = hit?.day === etDateString(now) ? hit : null;
+  return answerWithin(readWeatherInputs(location, now), () => saved && lastWeatherToday(location, saved));
+}
+
+// After 2.5 seconds: today's last weather for this place, with each part the read in progress already has in its place.
+// Its freshness is already past, so nothing keeps the answer. With no rain reading, or nothing saved today, the wait
+// goes on: a plan that counts no rain could say to water a wet lawn.
+function lastWeatherToday(location, saved) {
+  const { observed, forecast } = _soFar.get(location.slug) || {};
+  const have = { ...saved, observed: observed?.rainInches != null ? observed : saved.observed, forecast: forecast || saved.forecast };
+  return have.observed?.rainInches != null ? have : null;
 }
 
 function readWeatherInputs(location, now) {
@@ -460,6 +473,7 @@ function readWeatherInputs(location, now) {
     })
     .finally(() => {
       _inflight.delete(location.slug);
+      _soFar.delete(location.slug);
     });
   _inflight.set(location.slug, pending);
   return pending;
@@ -505,6 +519,7 @@ async function getPublicWateringPlan(query, { now = new Date() } = {}) {
 function _clearCache() {
   _cache.clear();
   _inflight.clear();
+  _soFar.clear();
 }
 
 module.exports = {
