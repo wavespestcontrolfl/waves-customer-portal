@@ -2616,7 +2616,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   );
 
   // The customer's one open quote for the address being booked, once the address has settled.
-  const quotesForBooking = quotesForService(visibleScheduleEstimates, defaultService);
+  const quotesForBooking = quotesForService(visibleScheduleEstimates, defaultService); // never another property's
   const openQuoteForAddress = () => openEstimateLinkNotice({
     estimates: quotesForBooking, customerId: selectedCustomer?.id, bookingPropertyState, bookingProperties, selectedPropertyId,
   });
@@ -3108,7 +3108,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     const customerId = selectedCustomer?.id;
     const auto = pickAutoScheduleEstimate({
       customerId,
-      // Property-filtered: a quote for another property must never auto-fill.
       estimates: quotesForBooking,
       // A form opened from a quote books that one.
       openQuoteId: defaultEstimateId ? null : openQuoteForAddress()?.estimateId,
