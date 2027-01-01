@@ -27548,14 +27548,14 @@
       "status": "partially_verified",
       "previousBaselineFingerprint": "sTfeOVPtt3Mr8Xqny8nBhKtLFg9VTw6ml4MRvnlf9eM",
       "baselineSource": "e4de413450d4afeeac3fd4a40e4ddd14f99ff3e8",
-      "reviewedFingerprint": "eHZT8F_-keDZqJHSNr5EY9biKgGjr_r0mQqptWUGkKA",
+      "reviewedFingerprint": "hFwSa7lczy9U0z-hTBUiRwe40nJXqO9fB7_9nGcVejE",
       "tools": [
         "add_visit_service"
       ],
       "domainOperation": "admin-schedule.updateVisitDetails (the same scheduleUpdateDetailsHandler as PUT /admin/schedule/:id/update-details), with the body this modal sends when one line is added (primaryLinePrice, every stored add-on line, the new line) plus expectedTotal from the modal's own preview handler",
       "permission": "Administrator only, as the route (requireAdmin); action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_ADD_VISIT_SERVICE, which needs GATE_IB_PLATFORM.",
       "approval": "Existing actor-bound UI confirmation, always a card on every login and never owner-direct. The card shows the old and new total; the visit, its lines, the price, who it bills and the bills the card names are pinned and read again at Confirm, and the save compares the row version, add-on count, billing type and total under its own locks.",
-      "inputsAndEffects": "appointment_id, service_id or service_name, and the operator's price (or a fixed catalog price). Adds one one-time priced line to one booked visit and raises that visit's total. Nothing is sent, charged or invoiced.",
+      "inputsAndEffects": "appointment_id, service_id or service_name, and the operator's price (or a fixed catalog price). Adds one one-time priced line to one booked visit and raises that visit's total. Nothing is sent, charged or invoiced. The tool never sends linkedStamp, the modal's \"Move both\" answer for linked jobs (owner 2026-12-30): adding a line moves nothing.",
       "verifiedScopes": [
         "administrator: add one priced catalog service to one open, unbilled, per-visit-billed visit"
       ],
