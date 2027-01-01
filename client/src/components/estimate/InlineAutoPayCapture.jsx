@@ -58,8 +58,8 @@ function handleInlineWalletConfirmingChange({ active, paymentElementRef, savedId
   if (typeof onWalletBusyChange === 'function') onWalletBusyChange(active);
 }
 
-async function finishInlineWalletSave({ setupIntent, methodTypeRef, savedIdRef, paymentElementRef, setError, onWalletSaved, setWalletCtx }) {
-  methodTypeRef.current = 'card';
+async function finishInlineWalletSave({ setupIntent, tender, methodTypeRef, savedIdRef, paymentElementRef, setError, onWalletSaved, setWalletCtx }) {
+  methodTypeRef.current = tender;
   savedIdRef.current = setupIntent.id;
   lockPaymentElement(paymentElementRef, true);
   setError(null);
@@ -80,28 +80,62 @@ function paymentElementOptions({ hideWallets, billingDetails }) {
   };
 }
 
-function SavedMethodBanner({ replay, walletSaved, bank, savedFor, elements = null, agreed = false, bankLinkedNote = null }) {
-  // Linking a bank only fills the form: nothing is saved until Confirm, so
-  // say a step is left (owner 2026-12-31). The page passes the words
-  // (`bankLinkedNote`): each page has its own final button.
-  const [bankLinked, setBankLinked] = useState(false);
+// Saves a linked bank as soon as the authorization box is ticked (owner
+// 2026-12-31), so a reload shows "already saved" instead of a second bank
+// login. Nothing is booked, enrolled or charged until Confirm. The short wait
+// lets a customer finish editing their name or email. One try: after a
+// failure the customer changes the form or taps Confirm, never a loop.
+const BANK_SAVE_WAIT_MS = 800;
+function useBankAutoSave({ enabled, elements, agreed, blocked, savedIntentId, onBusyChange, onSaved }) {
+  const handleRef = useRef(null);
+  const [edit, setEdit] = useState({ linked: false });
+  const triedRef = useRef(false);
+  const callbacks = useRef({});
+  callbacks.current = { onBusyChange, onSaved };
   useEffect(() => {
-    setBankLinked(false);
+    setEdit({ linked: false });
+    triedRef.current = false;
     const element = elements?.getElement?.('payment');
     if (!element) return undefined;
-    const onChange = (event) => setBankLinked(event?.value?.type === 'us_bank_account' && event?.complete === true);
+    const onChange = (event) => {
+      const linked = event?.value?.type === 'us_bank_account' && event?.complete === true;
+      if (!linked) triedRef.current = false;
+      setEdit({ linked });
+    };
     element.on('change', onChange);
     return () => element.off?.('change', onChange);
   }, [elements]);
-  if (bankLinkedNote && bankLinked && !agreed && !replay && !walletSaved) {
-    return <div role="status" style={{ fontSize: 16, color: NAVY, fontWeight: 600, marginTop: 14 }}>{bankLinkedNote}</div>;
-  }
-  if (walletSaved) {
+  const due = enabled && edit.linked && agreed && !blocked && !savedIntentId;
+  useEffect(() => {
+    if (!due || triedRef.current) return undefined;
+    const timer = setTimeout(async () => {
+      triedRef.current = true;
+      // Taken before the busy flip: the handle refuses while a save is running.
+      const { confirmSetup } = handleRef.current;
+      callbacks.current.onBusyChange(true);
+      try {
+        const result = await confirmSetup();
+        if (result.ok) await callbacks.current.onSaved({ id: result.setupIntentId });
+      } finally {
+        callbacks.current.onBusyChange(false);
+      }
+    }, BANK_SAVE_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [due, edit]);
+  return { bankLinked: edit.linked, handleRef };
+}
+
+function SavedMethodBanner({ replay, savedNow, bank, savedFor, bankLinked, agreed, bankLinkedNote }) {
+  if (savedNow) {
     return (
-      <div data-testid="wallet-card-saved-banner" style={{ fontSize: 14, color: '#16794F', fontWeight: 600, marginTop: 14 }}>
-        Card saved with your digital wallet — confirm below to finish.
+      <div role="status" data-testid="wallet-card-saved-banner" style={{ fontSize: 14, color: '#16794F', fontWeight: 600, marginTop: 14 }}>
+        {bank ? 'Bank account saved — confirm below to finish.' : 'Card saved with your digital wallet — confirm below to finish.'}
       </div>
     );
+  }
+  // The page passes the words (`bankLinkedNote`): each page has its own final button.
+  if (bankLinkedNote && bankLinked && !agreed && !replay) {
+    return <div role="status" style={{ fontSize: 16, color: NAVY, fontWeight: 600, marginTop: 14 }}>{bankLinkedNote}</div>;
   }
   if (!replay) return null;
   return (
@@ -195,7 +229,7 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
   // appointment), "Auto Pay" (standalone link). Copy only.
   // hideWallets: hand-off mode (Book at the Table) — the owner's phone is in the
   // customer's hand, so Apple Pay and Google Pay (his own wallet) are never offered.
-  { intent, loadStripeSdk, glassActive = false, website = false, bodyColor = '#3E5B73', borderColor = 'rgba(4,57,94,0.18)', busy = false, onStateChange, onReplace, saveOnly, prepay, prepayAfterVisit, savedFor = 'this plan', bankLinkedNote, billingDetails, afterVisit = false, paused = false, autopayOff = false, firstInvoiceNow = false, afterVisitSetup = false, hideWallets, walletBlocked, onBeforeWalletConfirm, onWalletSaved, onWalletBusyChange },
+  { intent, loadStripeSdk, glassActive = false, website = false, bodyColor = '#3E5B73', borderColor = 'rgba(4,57,94,0.18)', busy = false, onStateChange, onReplace, saveOnly, prepay, prepayAfterVisit, savedFor = 'this plan', bankLinkedNote, autoSaveBank, billingDetails, afterVisit = false, paused = false, autopayOff = false, firstInvoiceNow = false, afterVisitSetup = false, hideWallets, walletBlocked, onBeforeWalletConfirm, onWalletSaved, onWalletBusyChange },
   ref,
 ) {
   const held = paused || autopayOff;
@@ -268,14 +302,13 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
   // unmemoized parent handler was re-created, and the parent setState from
   // that emit re-rendered the parent — a loop to max update depth. The ref
   // makes the emit value-gated regardless of the parent handler's identity.
-  const lastEmitRef = useRef(null);
+  const lastEmitRef = useRef({});
   useEffect(() => {
-    const effectiveReady = ready && !walletCtx.busy;
-    const last = lastEmitRef.current;
-    if (last && last.ready === effectiveReady && last.agreed === agreed && last.loadFailed === loadFailed && last.methodType === methodType) return;
-    lastEmitRef.current = { ready: effectiveReady, agreed, loadFailed, methodType };
-    onStateChange?.({ ready: effectiveReady, agreed, loadFailed, methodType });
-  }, [ready, walletCtx.busy, agreed, loadFailed, methodType, onStateChange]);
+    const next = { ready: ready && !walletCtx.busy, agreed, loadFailed, methodType, saving: walletCtx.busy, savedNow: Boolean(walletCtx.savedId) };
+    if (Object.keys(next).every((key) => lastEmitRef.current[key] === next[key])) return;
+    lastEmitRef.current = next;
+    onStateChange?.({ ...next });
+  }, [ready, walletCtx.busy, walletCtx.savedId, agreed, loadFailed, methodType, onStateChange]);
 
   // Keyed on the intent's VALUES, never the object's identity: a parent that
   // passes an inline `{clientSecret, publishableKey}` literal re-creates the
@@ -335,8 +368,7 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
     setError(null);
     // The parent remounts this capture (keyed on the new intent) on
     // success; only the failure path returns here.
-    const swapped = await onReplace(replaceId);
-    if (!swapped) {
+    if (!(await onReplace(replaceId))) {
       setReplacing(false);
       setError('We could not switch your payment method. Please refresh this page and try again.');
     }
@@ -349,7 +381,11 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
   const confirmBlocked = replacing || walletCtx.busy;
   const locked = busy || confirmBlocked;
 
-  useImperativeHandle(ref, () => ({
+  const finishSave = (tender) => (setupIntent) => finishInlineWalletSave({ setupIntent, tender, methodTypeRef, savedIdRef: walletSavedIdRef, paymentElementRef, setError, onWalletSaved, setWalletCtx });
+  const handleSaveBusy = (active) => handleInlineWalletConfirmingChange({ active, paymentElementRef, savedIdRef: walletSavedIdRef, setWalletCtx, onWalletBusyChange });
+  const { bankLinked, handleRef } = useBankAutoSave({ enabled: autoSaveBank, elements: walletCtx.elements, agreed, blocked: locked, savedIntentId, onBusyChange: handleSaveBusy, onSaved: finishSave('us_bank_account') });
+
+  useImperativeHandle(ref, () => (handleRef.current = {
     // Not ready while a replacement or wallet confirm is in flight.
     isReady: () => ready && agreed && !confirmBlocked,
     /**
@@ -423,7 +459,6 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
     },
   }), [ready, agreed, intent, bank, confirmBlocked, savedIntentId]);
 
-  const handleWalletSaved = (setupIntent) => finishInlineWalletSave({ setupIntent, methodTypeRef, savedIdRef: walletSavedIdRef, paymentElementRef, setError, onWalletSaved, setWalletCtx });
 
   return (
     <div style={{ marginTop: 20, paddingTop: 18, borderTop: `1px solid ${borderColor}`, textAlign: 'left' }}>
@@ -446,9 +481,9 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
               ? 'After each completed service, that service’s amount is debited from your bank account automatically. Bank transfers have no added card surcharge.'
               : `After each completed service, your ${bankOffered ? 'card or bank account' : 'card'} is charged that service’s amount automatically.`))}
       </div>
-      <SavedMethodBanner replay={replay} walletSaved={Boolean(walletCtx.savedId)} bank={bank} savedFor={savedFor} elements={walletCtx.elements} agreed={agreed} bankLinkedNote={bankLinkedNote} />
+      <SavedMethodBanner replay={replay} savedNow={Boolean(walletCtx.savedId)} bank={bank} savedFor={savedFor} bankLinked={bankLinked} agreed={agreed} bankLinkedNote={bankLinkedNote} />
       <div style={{ marginTop: 14 }}>
-        <WalletCardSaveButton enabled={Boolean(intent?.walletCardSave) && !savedIntentId} visible={!bank} hideWallets={hideWallets} agreed={agreed} blocked={walletBlocked} busy={locked} stripe={walletCtx.stripe} elements={walletCtx.elements} onBeforeConfirm={() => runBeforeInlineWalletConfirm(onBeforeWalletConfirm)} onConfirmingChange={(active) => handleInlineWalletConfirmingChange({ active, paymentElementRef, savedIdRef: walletSavedIdRef, setWalletCtx, onWalletBusyChange })} onSaved={handleWalletSaved} onError={setError} />
+        <WalletCardSaveButton enabled={Boolean(intent?.walletCardSave) && !savedIntentId} visible={!bank} hideWallets={hideWallets} agreed={agreed} blocked={walletBlocked} busy={locked} stripe={walletCtx.stripe} elements={walletCtx.elements} onBeforeConfirm={() => runBeforeInlineWalletConfirm(onBeforeWalletConfirm)} onConfirmingChange={handleSaveBusy} onSaved={finishSave('card')} onError={setError} />
         <div ref={mountRef} />
       </div>
       {(savedIntentId || staleReplay) && onReplace ? (
