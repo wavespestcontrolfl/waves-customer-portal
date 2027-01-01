@@ -267,7 +267,7 @@ describe('a 9-visit rounds estimate', () => {
       expect(rounds[3].why).not.toMatch(/whole-lawn insect treatment/i);
       const insectFaq = section(result, 'faq').visual.items[6].a;
       expect(insectFaq).toContain('In round 4, we scout and record the target and current observations.');
-      expect(insectFaq).toContain('Insect treatment is only as needed after evidence is found');
+      expect(insectFaq).toContain('Insect treatment is only as needed, where we find live insects.');
       expect(insectFaq).toContain('A scouting-only visit is valid.');
       // As needed: the spot rows of the months the window covers, without the fire ant add-on or the weed mix surfactant (which
       // would put a wetting agent in every weed month). Round 2 reads February's rows in March (the green-up rule).
@@ -331,7 +331,7 @@ describe('a 9-visit rounds estimate', () => {
       expect(faq.more).toHaveLength(7);
       expect(faq.items[0].a).toMatch(/^Nine times a year/);
       expect(faq.items[6].a).toContain('In round 4, we scout and record the target and current observations.');
-      expect(faq.items[6].a).toContain('Insect treatment is only as needed after evidence is found');
+      expect(faq.items[6].a).toContain('Insect treatment is only as needed, where we find live insects.');
       expect(faq.items[3].a).toContain('On our alkaline soil, yellow St. Augustine is often short on iron, not nitrogen.');
       expect(faq.more[1].a).toBe('When a lawn is not responding, yes, at no extra charge: we send one sample to the University of Florida soil lab. If the soil is too acidic or short on magnesium, we add lime or magnesium on a regular visit. Most results change nothing. You can also order a soil test any time for an added fee; it comes with the lab results and our notes.');
       expect(faq.more.map((m) => m.q)).toEqual(expect.arrayContaining(['Why did a visit look like nothing happened?', 'Can every spot be fixed?']));
@@ -368,9 +368,9 @@ describe('a 12-visit estimate', () => {
       const faq = section(result, 'faq').visual;
       expect(faq.items[0].a).toMatch(/^Once a month\./);
       expect(faq.items[6].a).toContain('In May, we scout and record the target and current observations.');
-      expect(faq.items[6].a).toContain('Insect treatment is only as needed after evidence is found');
+      expect(faq.items[6].a).toContain('Insect treatment is only as needed, where we find live insects.');
       expect(faq.items[6].a).toContain('A scouting-only visit is valid.');
-      expect(JSON.stringify(result.content)).not.toMatch(/whole-lawn insect treatment/i);
+      expect(JSON.stringify(result.content)).not.toMatch(/whole-lawn insect treatment|cricket bait|bait mole|get a granule on|flight or hatch/i);
       expect(JSON.stringify(section(result, 'products'))).toContain('44-0-0');
       for (const key of ['year_bar', 'program_year', 'faq']) expect(section(result, key).bullets.length).toBeGreaterThan(0);
       expect(result.validation).toEqual({ status: 'passed', errors: [], warnings: [] });
@@ -388,7 +388,7 @@ function expectNoCadenceWords(result) {
   expect(faq.items[0].a).toMatch(/^Your plan sets how often we come, and each visit follows the step for the month it falls in\./);
   expect(faq.items[6].a).not.toMatch(/In May|round 4/);
   expect(faq.items[6].a).toMatch(/^Yes\. We scout and record the target and current observations\./);
-  expect(faq.items[6].a).toContain('Insect treatment is only as needed after evidence is found');
+  expect(faq.items[6].a).toContain('Insect treatment is only as needed, where we find live insects.');
 }
 
 describe('an estimate whose plan is not known', () => {

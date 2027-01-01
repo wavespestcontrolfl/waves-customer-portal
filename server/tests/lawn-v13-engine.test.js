@@ -336,8 +336,8 @@ const F44_0_0 = aprilPolymerMigration.NEW_NAME;
 // The house bifenthrin since owner ruling 2026-11-18 (migration 20261119010000 links the staged Talak rows to it); Talak stays a catalog row.
 const HOUSE_BIFENTHRIN = 'LESCO Crosscheck Plus';
 const fungicidePestsMigration = require('../models/migrations/20261208130000_lawn_v13_fungicide_and_2026_pests');
-const CATALOG_NAMES = [...Object.values(migration.NAMES), BLINDSIDE, DIMENSION_18, STONEWALL_18, F24_10, F10_22, F44_0_0, potassiumMigration.NAME, matrixMigration.HEAD, matrixMigration.SOP, granuleMigration.GRANULE, advionMigration.NAME, HOUSE_BIFENTHRIN, fungicidePestsMigration.NAMES.SUPRADO];
-const DECOYS = ['Dylox 420 SL T&O Insecticide', 'LESCO 24-2-11 with PolyPlus OPTI', 'Talstar P', 'Prodiamine 65 WDG', 'Acelepryn Xtra', 'Celsius WG Herbicide Pack', 'Velista Pro Kit', 'Three-Way Herbicide'];
+const CATALOG_NAMES = ['Dylox 420 SL T&O Insecticide', ...Object.values(migration.NAMES), BLINDSIDE, DIMENSION_18, STONEWALL_18, F24_10, F10_22, F44_0_0, potassiumMigration.NAME, matrixMigration.HEAD, matrixMigration.SOP, granuleMigration.GRANULE, advionMigration.NAME, HOUSE_BIFENTHRIN, fungicidePestsMigration.NAMES.SUPRADO];
+const DECOYS = ['LESCO 24-2-11 with PolyPlus OPTI', 'Talstar P', 'Prodiamine 65 WDG', 'Acelepryn Xtra', 'Celsius WG Herbicide Pack', 'Velista Pro Kit', 'Three-Way Herbicide'];
 function buildCatalog(price) {
   // price(name) -> { cost_per_unit, needs_pricing }
   return [...CATALOG_NAMES, ...DECOYS].map((name, i) => ({ id: `p${i}`, name, active: true, ...price(name) }));
@@ -347,7 +347,7 @@ const PRICE_SCENARIOS = {
   'none priced': () => ({ cost_per_unit: 0, needs_pricing: false }),
   'every catalog row unpriced and needing pricing, decoys priced': (name) => (CATALOG_NAMES.includes(name)
     ? { cost_per_unit: 0, needs_pricing: true } : { cost_per_unit: 9, needs_pricing: false }),
-  'only the intended-looking neighbours priced': (name) => (['Acelepryn Insecticide', 'Tetrino Insecticide'].includes(name)
+  'only the intended-looking neighbours priced': (name) => (['Acelepryn Insecticide', 'Dylox 420 SL T&O Insecticide'].includes(name)
     ? { cost_per_unit: 0, needs_pricing: true } : { cost_per_unit: 9, needs_pricing: false }),
 };
 
@@ -373,14 +373,14 @@ describe('every v13 line resolves to its intended catalog row', () => {
   });
 
   test('exact names are a hard rule: a missing product leaves the line unmatched, never a partial-name stand-in', () => {
-    const withoutTetrino = buildCatalog(PRICE_SCENARIOS['all priced']).filter((p) => p.name !== 'Tetrino Insecticide');
-    const raw = rows.find(([label]) => label.includes('Tetrino'))[1];
+    const withoutDylox = buildCatalog(PRICE_SCENARIOS['all priced']).filter((p) => p.name !== 'Dylox 420 SL T&O Insecticide');
+    const raw = rows.find(([label]) => label.includes('Dylox'))[1];
     const [line] = engine.parseProtocolLines(raw, 'base', { exactName: true });
-    expect(engine.matchCatalogProduct(line, withoutTetrino)).toBeNull();
-    expect(engine.resolveProtocolItems([line], withoutTetrino, {}, {})[0].product).toBeNull();
+    expect(engine.matchCatalogProduct(line, withoutDylox)).toBeNull();
+    expect(engine.resolveProtocolItems([line], withoutDylox, {}, {})[0].product).toBeNull();
     // The loose match no longer stands in either: the shared word "Insecticide" names a kind, not a product.
     const [loose] = engine.parseProtocolLines(raw, 'base');
-    expect(engine.matchCatalogProduct(loose, withoutTetrino)).toBeNull();
+    expect(engine.matchCatalogProduct(loose, withoutDylox)).toBeNull();
   });
 
   test('Dylox 6.2 G never resolves to Dylox 420 SL, and the reverse', () => {
@@ -392,14 +392,14 @@ describe('every v13 line resolves to its intended catalog row', () => {
   });
 
   test('a price swing never picks the wrong Insecticide, with or without the exact-name rule', () => {
-    // Tetrino is new and unpriced; Acelepryn is priced. Both share the word "Insecticide", which names a kind only.
-    const catalog = buildCatalog((name) => (name === 'Tetrino Insecticide'
+    // Dylox 420 SL is unpriced; Acelepryn is priced. Both share the word "Insecticide", which names a kind only.
+    const catalog = buildCatalog((name) => (name === 'Dylox 420 SL T&O Insecticide'
       ? { cost_per_unit: 0, needs_pricing: true } : { cost_per_unit: 9, needs_pricing: false }));
-    const raw = rows.find(([label]) => label.includes('Tetrino'))[1];
+    const raw = rows.find(([label]) => label.includes('Dylox'))[1];
     const [plain] = engine.parseProtocolLines(raw, 'base');
-    expect(engine.matchCatalogProduct(plain, catalog).name).toBe('Tetrino Insecticide');
+    expect(engine.matchCatalogProduct(plain, catalog).name).toBe('Dylox 420 SL T&O Insecticide');
     const [exact] = engine.parseProtocolLines(raw, 'base', { exactName: true });
-    expect(engine.matchCatalogProduct(exact, catalog).name).toBe('Tetrino Insecticide');
+    expect(engine.matchCatalogProduct(exact, catalog).name).toBe('Dylox 420 SL T&O Insecticide');
   });
 
   test('the exact-name flag is absent unless asked for (old lines parse as before)', () => {
@@ -841,7 +841,7 @@ describe('the material-cost audit reads the gate-aware program', () => {
     const catalog = Object.values(migration.NAMES).map((name, i) => ({ id: `c${i}`, name, aliases: [], default_rate_per_1000: 1, rate_unit: 'oz', needs_pricing: true }))
       .concat([{ id: 'dec', name: 'Dylox 420 SL T&O Insecticide', aliases: [], default_rate_per_1000: 1, rate_unit: 'oz', cost_per_unit: 9 }, { id: 'ace', name: 'Acelepryn Xtra', aliases: [], cost_per_unit: 9 }]);
     const result = auditScript.analyzeVisit({ trackKey: 'bermuda', track: v13.bermuda, visit: visitFor(5), products: catalog, options: { plan: 'Platinum', includePremiumOnly: true, isFirstYear: true, weedPressure: 'normal' } });
-    expect(result.items.find((i) => i.raw.startsWith('Tetrino'))?.product?.name).toBe('Tetrino Insecticide');
+    expect(result.items.find((i) => i.raw.startsWith('Dylox'))?.product?.name).toBe('Dylox 420 SL T&O Insecticide');
   });
 
   describe('rates come from the matched staged protocol row, as in the plan', () => {
@@ -873,18 +873,11 @@ describe('the material-cost audit reads the gate-aware program', () => {
       expect(itemOf(analyze(2), F24_10).mix.ratePer1000).toBe(4.2);
     });
 
-    test('the optional Tetrino line is not costed before a scouting decision selects it', () => {
-      const rows = rowsFor(5, { tet: { ratePer1000: 0.367, rateUnit: 'fl oz', gates: { sunnyTurfOnly: true } } });
-      expect(itemOf(analyze(5, rows), N.TET).mix).toMatchObject({ amount: null, treatedSqft: null, areaFactor: 0 });
-      expect(itemOf(analyze(5), N.TET).mix).toMatchObject({ amount: null, treatedSqft: null, areaFactor: 0 });
-    });
-
     test('a spot row is not priced: no amount, as in the plan; the whole-lawn rows around it still are', () => {
       const withArena = [...catalog, { id: 'are', name: matrixMigration.ARENA_OLD, aliases: [], default_rate_per_1000: 0.29, rate_unit: 'oz', cost_per_unit: 1, needs_pricing: false }];
       const rows = new Map([['bermuda|May', new Map([['are', { applicationMode: 'spot', ratePer1000: null, rateUnit: 'label_rate', gates: {} }], ['tet', { applicationMode: 'broadcast', ratePer1000: 0.367, rateUnit: 'fl oz', gates: {} }]])]]);
       const result = auditScript.analyzeVisit({ trackKey: 'bermuda', track: v13.bermuda, visit: visitFor(5), products: withArena, options, v13Rows: rows });
       expect(itemOf(result, matrixMigration.ARENA_OLD).mix).toBeNull();
-      expect(itemOf(result, N.TET).mix).toMatchObject({ amount: null, treatedSqft: null, areaFactor: 0 });
     });
 
     test('with the gate off the loader returns an empty row set for every track and month', async () => {
@@ -997,6 +990,7 @@ describe('Blindside in the recipe', () => {
     expect(lines(visitFor(2).secondary)).toEqual([
       'Celsius WG — light weed spots only during green-up, 0.085 oz per 1,000 sq ft, alone: no Certainty and no surfactant this month',
       'Velista — mapped large patch, 0.5 to 0.7 oz per 1,000 sq ft, spring prevention pass at 2 gal per 1,000 sq ft, one pass in February on areas mapped for large patch this winter, only when the lawn\'s last large patch product was Artavia (never Velista twice in a row)',
+      expect.stringMatching(/^LESCO Crosscheck Plus — fire ant mounds only/),
     ]);
     const [parsed] = engine.parseProtocolLines(lines(visitFor(2).secondary)[0], 'conditional', { exactName: true });
     expect(parsed).toMatchObject({ scope: 'SPOT_ALLOWANCE', conditional: true });
@@ -1030,11 +1024,11 @@ describe('chinch bug trigger wording (owner 2026-10-08: the edge of a damaged pa
   test('no chinch line in the recipe states a count per square foot; the staged trigger key keeps its name', () => {
     expect(JSON.stringify(v13)).not.toMatch(/20 to 25|20-25/);
     for (const grass of V13_GRASSES) {
-      expect(v13[grass].notes.join('\n')).toContain('Where chinch bugs are found at the edge of a damaged patch, in any month: Arena first, into the thatch in 4 gal per 1,000 sq ft. Tetrino is the backup, once the lawn has had its Arena for the year');
+      expect(v13[grass].notes.join('\n')).toContain('Where chinch bugs are found at the edge of a damaged patch, in any month: Arena first, into the thatch in 4 gal per 1,000 sq ft. Dylox 420 SL is the backup, once the lawn has had its Arena for the year');
       expect(v13[grass].notes.join('\n')).not.toMatch(/float test/);
     }
     const chinch = ['Apr', 'May', 'Jun'].map((m) => lines(v13.st_augustine.visits.find((v) => v.month === m).secondary).find((l) => l.startsWith('Arena 50 WDG')));
-    const tail = ', 6.2 g per 1,000 sq ft in 4 gal per 1,000 sq ft into the thatch, recheck at 5 and 12 days; one application per lawn per year (SiteOne: Arena S.E., Florida only)';
+    const tail = ', 6.2 g per 1,000 sq ft in 4 gal per 1,000 sq ft into the thatch, recheck at 5 and 12 days; grubs found in the soil (look first), 8.3 g per 1,000 sq ft in 4 gal per 1,000 sq ft, watered in through the thatch; one application per lawn per year, chinch bugs and grubs together (SiteOne: Arena S.E., Florida only)';
     expect(chinch).toEqual([
       `Arena 50 WDG — chinch bugs found at the edge of a damaged patch (look first)${tail}`,
       `Arena 50 WDG — chinch bugs found at the edge of a damaged patch (look first)${tail}`,
@@ -1063,7 +1057,7 @@ describe('chinch check line (owner 2026-12-31) and sugarcane mosaic virus line (
     // The recheck sits on the Arena chinch lines the way the caterpillar line carries "recheck in 7 days".
     const arenaLines = v13[grass].visits.flatMap((visit) => lines(visit.secondary)).filter((l) => l.startsWith('Arena 50 WDG \u2014 chinch'));
     expect(arenaLines).toHaveLength(7);
-    for (const line of arenaLines) expect(line).toContain('into the thatch, recheck at 5 and 12 days; one application per lawn per year');
+    for (const line of arenaLines) expect(line).toContain('into the thatch, recheck at 5 and 12 days; grubs found in the soil (look first), 8.3 g per 1,000 sq ft in 4 gal per 1,000 sq ft, watered in through the thatch; one application per lawn per year, chinch bugs and grubs together');
     expect(notes.filter((n) => n === VIRUS)).toHaveLength(1);
     expect(notes.indexOf(VIRUS)).toBe(notes.indexOf(chinch[0]) + 1);
   });
@@ -1105,10 +1099,10 @@ describe('Arena once a year at 6.2 g (owner 2026-12-26)', () => {
   test('every Arena line states 6.2 g and once a year, and so does the program note, with the yearly limit in grams', () => {
     const arena = Array.from(new Set([4, 5, 6].flatMap((m) => lines(visitFor(m).secondary).filter((l) => l.startsWith('Arena 50 WDG')))));
     expect(arena).toHaveLength(1);
-    for (const line of arena) expect(line).toContain('6.2 g per 1,000 sq ft in 4 gal per 1,000 sq ft into the thatch, recheck at 5 and 12 days; one application per lawn per year');
+    for (const line of arena) expect(line).toContain('6.2 g per 1,000 sq ft in 4 gal per 1,000 sq ft into the thatch, recheck at 5 and 12 days; grubs found in the soil (look first), 8.3 g per 1,000 sq ft in 4 gal per 1,000 sq ft, watered in through the thatch; one application per lawn per year, chinch bugs and grubs together');
     for (const grass of V13_GRASSES) {
       const note = v13[grass].notes.find((n) => n.startsWith('Chinch bugs'));
-      expect(note).toContain('at least 4 weeks apart. Arena: 6.2 g per 1,000 sq ft (up to 8.3 g for heavy bugs), 1 application per lawn per year (app-enforced)');
+      expect(note).toContain('Arena: 6.2 g per 1,000 sq ft (up to 8.3 g for heavy bugs), 1 application per lawn per year (app-enforced)');
       expect(note).toContain('yearly limit of 8.3 g per 1,000 sq ft (12.8 oz per acre)');
       expect(note).not.toContain('2(ee)');
       expect(note).not.toMatch(/never treat the same area twice/);

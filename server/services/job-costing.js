@@ -13,7 +13,7 @@
  *
  * Data sources:
  *   revenue       — see deriveRevenueFromOwnSources(): the visit's own prepay share,
- *                   recorded revenue, price or linked invoice (callbacks $0)
+ *                   live bill, recorded revenue or price (callbacks $0)
  *   labor_cost    — the standard on-site minutes for the service type (see
  *                   JOB_COST_STANDARD), else time_entries.duration_minutes (else
  *                   actual_start/end span, else, for a completed visit nothing
@@ -61,11 +61,14 @@
  */
 
 const logger = require('./logger');
-const { etDateString, etCalendarDayOf } = require('../utils/datetime-et');
+const { etDateString } = require('../utils/datetime-et');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
 const { hasAuthoritativeZeroPrice } = require('./billing-lane');
+const { visitWasPerformed } = require('./visit-outcomes');
+const { loadDisposition, loadVisitBilled, scheduledServiceKey, serviceFamilyForCosting } = require('./visit-bills');
 const { baseQuantityUnit, convertInventoryQuantity } = require('./inventory-units');
 const { calculateInventoryCost } = require('./inventory-cost');
+const { notUndoneSql } = require('./inventory-operations');
 const { flaggedDeductionsOf, storedThousandths } = require('./flagged-product-lines');
 const { DEFAULT_LABOR_RATE, resolveConfiguredLaborRate } = require('./labor-rate');
 const { SERVICE_TIME_STANDARDS, isSecondStopFollowUp, sizedServiceMinutes, rodentBaitMinutes, isTermiteCheck, termiteCheckMinutes } = require('./scheduling/service-time-standards');
@@ -145,12 +148,6 @@ const JOB_COST_STANDARD = Object.freeze({
 
 // Visit statuses that do not take a share of the prepay (annual-prepay-renewals.js COVERAGE_EXCLUDED_STATUSES, line 218).
 const PREPAY_UNCOUNTED_VISIT_STATUSES = ['cancelled', 'canceled', 'no_show', 'skipped', 'rescheduled'];
-// Invoice statuses that bill nothing (annual-prepay-invoice-statuses.js).
-const INVOICE_NO_REVENUE_STATUSES = ['void', 'voided', 'cancelled', 'canceled', 'refunded'];
-// A one-time setup, membership or onboarding fee is not the visit's service revenue. Real descriptions:
-// "WaveGuard Membership — one-time setup", "One-time setup fee", "setup fee — waived ...". Tax is never a line.
-const INVOICE_NON_SERVICE_LINE_RE = /set[- ]?up|onboarding|membership fee|enrollment fee|\btax\b/i;
-
 // Lazy so importing this module (e.g. from a migration) never opens the app's
 // db pool — the singleton is only resolved when a caller omits the handle.
 function resolveDb(db) {
@@ -527,28 +524,34 @@ function isStampedZeroVisit(svc) {
   return stampedZeroFreeLive() && hasAuthoritativeZeroPrice(svc.estimated_price, svc.primary_line_price);
 }
 
-// Rule 1 of deriveRevenueFromOwnSources: a prepaid visit's share, or null. An always-free type, an included
-// follow-up, a consultation or a callback never takes a share. An add-on invoice on a covered visit is not
-// added: invoice.js voids a covered visit's invoice that carries extras today (invoiceHasNonBaseCharges).
-function prepaidVisitRevenue(svc, rec, serviceType, ownRevenue) {
-  if (ownRevenue.exact != null) return ownRevenue.exact;
-  if (svc.followup_included === true || isAlwaysFreeServiceType(serviceType)) return null;
-  if (isConsultationServiceType(serviceType) || isCallbackVisit(svc, rec)) return null;
-  return positiveMoney(ownRevenue.prepayShare);
+// A visit that bills nothing by its kind, whatever a bill or a paid year says: these never take a share of either.
+function billsNothingByKind(svc, rec, serviceType) {
+  return svc.followup_included === true || isAlwaysFreeServiceType(serviceType) || isConsultationServiceType(serviceType) || isCallbackVisit(svc, rec);
 }
 
-// The visit's revenue (owner ruling 2026-10-31). Order:
-//   1. the visit's share of its paid annual-prepay term (prepaidVisitRevenue), even over a recorded amount and
+// Rules 1 and 2 of deriveRevenueFromOwnSources: the visit's share of its paid year, else its part of its live bills (visit-bills.js),
+// else $0 when its bills charged only other visits, its money was refunded, or nobody performed it (its record says inspection only or declined: the completion never bills one), else null. An add-on
+// invoice on a covered visit is not added: invoice.js voids a covered visit's invoice that carries extras today (invoiceHasNonBaseCharges).
+function chargedVisitRevenue(svc, rec, serviceType, ownRevenue) {
+  if (ownRevenue.exact != null) return ownRevenue.exact;
+  const charged = billsNothingByKind(svc, rec, serviceType) ? null : positiveMoney(ownRevenue.prepayShare) ?? positiveMoney(ownRevenue.invoiceTotal);
+  return charged ?? (!ownRevenue.chargedNothing && visitWasPerformed(parseJsonObject(rec.structured_notes).visitOutcome) ? null : 0);
+}
+
+// The visit's revenue (owner ruling 2026-10-31; its bill first, 2027-01-01). Order:
+//   1. the visit's share of its paid annual-prepay term (chargedVisitRevenue), even over a recorded amount and
 //      before its price: a covered visit is not billed on its own, so a recorded amount came from the old
 //      fallback (today's monthly rate), and annual prepay keeps the full estimated_price beside the discounted
 //      share it stamps in prepaid_amount; a covered visit can also carry estimated_price 0;
-//   2. a recorded revenue above $0 is kept under keepRecordedRevenue; a recorded $0 falls through to the
+//   2. its live bill above $0, even over a recorded amount and before its price: the price is what
+//      was planned, the bill is what was charged; then $0 when nobody performed the visit;
+//   3. a recorded revenue above $0 is kept under keepRecordedRevenue; a recorded $0 falls through to the
 //      visit's OWN sources below, never to customers.monthly_rate (today's plan, not this visit's);
-//   3. always-free types and included follow-ups are $0;
-//   4. the explicit visit price, then an unpriced consultation or a callback is $0, then its
+//   4. always-free types and included follow-ups are $0;
+//   5. the explicit visit price, then an unpriced consultation or a callback is $0, then its
 //      linked invoice's service money, $0 included (a fully discounted or fees-only invoice is still the
 //      visit's billing; null = no linked invoice);
-//   5. a stamped zero is $0; the monthly_rate fallback runs only when nothing recorded is being kept.
+//   6. a stamped zero is $0; the monthly_rate fallback runs only when nothing recorded is being kept.
 // Pure (no I/O): ownRevenue = { prepayShare, invoiceTotal } is loaded by loadOwnRevenueSources.
 function deriveRevenueFromOwnSources({
   serviceRecord, scheduledService, customer, ignoreExistingRevenue, keepRecordedRevenue, ownRevenue,
@@ -556,8 +559,8 @@ function deriveRevenueFromOwnSources({
   const rec = serviceRecord || {};
   const svc = scheduledService || {};
   const serviceType = svc.service_type || rec.service_type;
-  const prepaid = prepaidVisitRevenue(svc, rec, serviceType, ownRevenue);
-  if (prepaid != null) return prepaid;
+  const charged = chargedVisitRevenue(svc, rec, serviceType, ownRevenue);
+  if (charged != null) return charged;
   const recorded = positiveMoney(rec.revenue);
   if (recorded != null && (keepRecordedRevenue || !ignoreExistingRevenue)) return recorded;
 
@@ -584,287 +587,28 @@ function deriveRevenueFromOwnSources({
 async function loadPrepayVisitShare(db, svc) {
   if (!svc.annual_prepay_term_id) return 0;
   try {
-    const { coveredTermsAsOf, ANNUAL_PREPAY_PREPAID_METHOD } = require('./annual-prepay-renewals');
+    const { coveredTermsAsOf } = require('./annual-prepay-renewals');
     const term = await coveredTermsAsOf(db, null)
       .where('t.id', svc.annual_prepay_term_id)
       .first('t.id', 't.prepay_amount', 't.coverage_visit_count');
     if (!term || !(Number(term.prepay_amount) > 0)) return 0;
-    const stamped = svc.prepaid_method === ANNUAL_PREPAY_PREPAID_METHOD ? positiveMoney(svc.prepaid_amount) : null;
-    if (stamped != null) return stamped;
-    const counted = await db('scheduled_services')
-      .where({ annual_prepay_term_id: term.id })
-      .whereNotIn('status', PREPAY_UNCOUNTED_VISIT_STATUSES)
-      .count({ c: '*' })
-      .first();
-    const visits = Math.max(Number(counted?.c) || 0, Number.parseInt(term.coverage_visit_count, 10) || 0);
-    return visits >= 1 ? round2(Number(term.prepay_amount) / visits) : 0;
+    return await shareOfTerm(db, svc, term);
   } catch (err) {
     logger.debug(`[job-costing] prepay share error: ${err.message}`);
     return 0;
   }
 }
 
-// One invoice's lines, read as invoice.js reads them (amount, else unit_price x quantity): the positive total,
-// and the net of its setup, membership and onboarding fee lines (a fee, less any waiver line). A deposit
-// credit (category deposit_credit) is a prior payment and counts in neither.
-function invoiceLineTotals(rawLineItems) {
-  let items = rawLineItems;
-  if (typeof items === 'string') {
-    try { items = JSON.parse(items); } catch { items = []; }
-  }
-  const totals = { positive: 0, feeNet: 0 };
-  for (const li of Array.isArray(items) ? items : []) {
-    const line = li || {};
-    const qty = line.quantity != null ? Number(line.quantity) : 1;
-    const amount = line.amount != null ? Number(line.amount) : Number(line.unit_price) * qty;
-    if (line.category === 'deposit_credit' || !Number.isFinite(amount)) continue;
-    if (amount > 0) totals.positive += amount;
-    if (INVOICE_NON_SERVICE_LINE_RE.test(`${line.description || ''} ${line.category || ''}`)) totals.feeNet += amount;
-  }
-  return totals;
-}
-
-// The service money on one invoice, from the totals invoice.js keeps (calculateUpdateFinancials): subtotal
-// (the positive lines) less discount_amount (every discount, line-backed or document-level, once) less the
-// fee lines' net, which discount_amount has already reduced by any waiver. Tax and the card fee sit outside
-// these totals. A legacy invoice with no subtotal uses its positive lines.
-function invoiceServiceRevenue(invoice) {
-  const { positive, feeNet } = invoiceLineTotals(invoice.line_items);
-  const storedSubtotal = invoice.subtotal == null ? NaN : Number(invoice.subtotal);
-  const subtotal = Number.isFinite(storedSubtotal) ? storedSubtotal : positive;
-  return Math.max(0, round2(subtotal - (Number(invoice.discount_amount) || 0) - feeNet));
-}
-
-const CLIENT_VISIT_ID_PATTERNS = [/^scheduled_price_topup_(.+)$/i, /^discount_scheduled_price_(.+)$/i, /^scheduled_(.+?)(?:_(?:primary|addon_.*))?$/i];
-const scheduledServiceKey = (row) => row?.service_key_snapshot || row?.service_key || null;
-
-function extractClientScheduledVisitId(clientId) {
-  const raw = String(clientId || '').trim();
-  for (const re of CLIENT_VISIT_ID_PATTERNS) {
-    const m = raw && raw.match(re);
-    if (m?.[1]) return m[1];
-  }
-  return null;
-}
-
-function parseInvoiceLines(invoice) {
-  let items = invoice?.line_items;
-  if (typeof items === 'string') { try { items = JSON.parse(items); } catch { items = []; } }
-  return Array.isArray(items) ? items : [];
-}
-
-const usableServiceLines = (items) => items.filter(
-  (li) => li && li.category !== 'deposit_credit' && !INVOICE_NON_SERVICE_LINE_RE.test(`${li.description || ''} ${li.category || ''}`),
-);
-
-function signedLineAmount(li) {
-  const amt = li.amount != null ? Number(li.amount) : Number(li.unit_price) * (li.quantity != null ? Number(li.quantity) : 1);
-  return Number.isFinite(amt) ? amt : 0;
-}
-
-function hasInternalVisitIdConflict(line) {
-  const ids = [line.scheduled_service_id, extractClientScheduledVisitId(line.client_id), extractClientScheduledVisitId(line.discount_for)].filter(Boolean);
-  return new Set(ids).size > 1;
-}
-
-function lineOwnVisitId(line, bucketMap = null) {
-  if (hasInternalVisitIdConflict(line)) return null;
-  const direct = line.scheduled_service_id || extractClientScheduledVisitId(line.client_id) || extractClientScheduledVisitId(line.discount_for);
-  if (direct) return direct;
-  const parent = line.discount_for && bucketMap?.get(String(line.discount_for));
-  return parent?.startsWith('svc:') ? parent.slice(4) : null;
-}
-
-function lineOwnerBucketKey(li, index, bucketMap = null) {
-  if (hasInternalVisitIdConflict(li)) return `conflict:${index}`;
-  const parent = li.discount_for && bucketMap?.get(String(li.discount_for));
-  if (parent) return parent;
-  const visitId = lineOwnVisitId(li, bucketMap);
-  if (visitId) return `svc:${visitId}`;
-  return li.service_record_id ? `rec:${li.service_record_id}` : `line:${index}`;
-}
-
-function buildClientIdBucketMap(usable) {
-  const map = new Map();
-  usable.forEach((li, index) => { if (li.client_id && !li.discount_for) map.set(String(li.client_id), lineOwnerBucketKey(li, index)); });
-  return map;
-}
-
-function lineHasConflictingVisitId(line, svc, record, bucketMap = null) {
-  if (hasInternalVisitIdConflict(line)) return true;
-  const visitId = lineOwnVisitId(line, bucketMap);
-  if (visitId && visitId !== svc.id) return true;
-  if (line.service_record_id && (!record?.id || line.service_record_id !== record.id)) return true;
-  const parent = line.discount_for && bucketMap?.get(String(line.discount_for));
-  return Boolean(parent?.startsWith('rec:') && (!record?.id || parent !== `rec:${record.id}`));
-}
-
-function lineMatchesServiceRecordOrJob(line, svc, record, bucketMap = null) {
-  if (lineHasConflictingVisitId(line, svc, record, bucketMap)) return false;
-  const visitId = lineOwnVisitId(line, bucketMap);
-  if (visitId && visitId === svc.id) return true;
-  if (record?.id && line.service_record_id === record.id) return true;
-  return Boolean(record?.id && line.discount_for && bucketMap?.get(String(line.discount_for)) === `rec:${record.id}`);
-}
-
-function lineMatchesServiceIdentity(line, svc) {
-  const svcKey = scheduledServiceKey(svc);
-  if (svcKey && line.service_key) return line.service_key === svcKey;
-  const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  const svcName = norm(svc.service_type);
-  if (!svcName) return false;
-  const lineText = norm(`${line.category || ''} ${line.description || ''}`);
-  return lineText === svcName || (svcName.length >= 6 && lineText.includes(svcName));
-}
-
-function bucketMatchesDocumentScope(bucket, disc) {
-  const scopeKey = disc.document_scope_service_key || null;
-  const scopeCat = disc.document_scope_service_category || null;
-  return bucket.lines.some((line) => (
-    (!scopeKey || String(line.service_key || '') === String(scopeKey))
-    && (!scopeCat || String(line.service_category || line.category || '') === String(scopeCat))
-  ));
-}
-
-function applyScopedDocumentDiscounts(buckets, scopedDiscounts) {
-  for (const disc of scopedDiscounts) {
-    const credit = Math.abs(signedLineAmount(disc));
-    const eligible = buckets.filter((b) => b.net > 0 && bucketMatchesDocumentScope(b, disc));
-    const eligTotal = eligible.reduce((sum, b) => sum + b.net, 0);
-    if (!(eligTotal > 0)) continue;
-    for (const b of eligible) b.net = Math.max(0, b.net - (credit * (b.net / eligTotal)));
-  }
-}
-
-function allocateServiceLines(invoice, usable, matched, parentBucketByClientId = null) {
-  if (!matched.length) return null;
-  const bucketMap = parentBucketByClientId || buildClientIdBucketMap(usable);
-  const matchedSet = new Set(matched);
-  const buckets = [];
-  const byKey = new Map();
-  const scopedDiscounts = [];
-  usable.forEach((li, index) => {
-    const amt = signedLineAmount(li);
-    const isScopedDocDisc = amt < 0 && (li.document_scope_service_key || li.document_scope_service_category)
-      && !lineOwnVisitId(li, bucketMap) && !li.service_record_id && !li.discount_for;
-    if (isScopedDocDisc) { scopedDiscounts.push(li); return; }
-    const key = lineOwnerBucketKey(li, index, bucketMap);
-    let bucket = byKey.get(key);
-    if (!bucket) { bucket = { index: buckets.length, net: 0, matched: false, lines: [] }; byKey.set(key, bucket); buckets.push(bucket); }
-    bucket.net += amt;
-    if (amt > 0) bucket.lines.push(li);
-    if (matchedSet.has(li)) bucket.matched = true;
-  });
-  applyScopedDocumentDiscounts(buckets, scopedDiscounts);
-  const weights = buckets.map((b) => Math.max(0, b.net));
-  const totalWeight = weights.reduce((sum, w) => sum + w, 0);
-  if (!(totalWeight > 0)) return 0;
-  const totalCents = Math.max(0, Math.round(invoiceServiceRevenue(invoice) * 100));
-  const shares = weights.map((w, index) => {
-    const exact = (w * totalCents) / totalWeight;
-    return { index, floor: Math.floor(exact), frac: exact - Math.floor(exact) };
-  });
-  const remainder = totalCents - shares.reduce((sum, s) => sum + s.floor, 0);
-  [...shares].sort((a, b) => (b.frac - a.frac) || (a.index - b.index)).slice(0, remainder).forEach((s) => { s.floor += 1; });
-  return round2(buckets.reduce((cents, b, index) => (b.matched ? cents + shares[index].floor : cents), 0) / 100);
-}
-
-function sumBundledInvoiceLines(invoice, svc, record, { allowIdentityFallback = false, sameDayVisits = null } = {}) {
-  const usable = usableServiceLines(parseInvoiceLines(invoice));
-  if (!usable.length) return null;
-  const bucketMap = buildClientIdBucketMap(usable);
-  const directMatched = usable.filter((li) => lineMatchesServiceRecordOrJob(li, svc, record, bucketMap));
-  const extraMatched = [];
-  if (allowIdentityFallback && Array.isArray(sameDayVisits) && sameDayVisits.length > 0) {
-    for (const li of usable) {
-      if (directMatched.includes(li) || lineHasConflictingVisitId(li, svc, record, bucketMap)) continue;
-      if (lineOwnVisitId(li, bucketMap) || li.service_record_id || !lineMatchesServiceIdentity(li, svc)) continue;
-      const matchingVisits = sameDayVisits.filter((v) => lineMatchesServiceIdentity(li, v));
-      if (matchingVisits.length === 1 && matchingVisits[0].id === svc.id) extraMatched.push(li);
-    }
-  }
-  return allocateServiceLines(invoice, usable, [...directMatched, ...extraMatched], bucketMap);
-}
-
-function safeInvoiceDateDay(value) {
-  if (!value) return null;
-  try { return etCalendarDayOf(value); } catch { return visitDateString(value); }
-}
-
-async function loadSameDayVisits(db, svc, svcDate) {
-  if (!svc?.customer_id || !svcDate) return null;
-  try {
-    const rows = await db('scheduled_services')
-      .where({ customer_id: svc.customer_id, scheduled_date: svcDate })
-      .whereNotIn('status', ['cancelled', 'no_show', 'skipped'])
-      .select('id', 'service_key_snapshot', 'service_type');
-    return Array.isArray(rows) ? rows : [];
-  } catch {
-    return null;
-  }
-}
-
-function invoiceAllowsSameDayIdentity(inv, svc, svcDate) {
-  if (!svcDate || inv.service_record_id != null) return false;
-  if (inv.scheduled_service_id != null && inv.scheduled_service_id !== svc.id) return false;
-  return safeInvoiceDateDay(inv.service_date) === svcDate;
-}
-
-async function loadBundledSameDayInvoiceTotal(db, svc, record, termInvoiceIds) {
-  if (!svc?.customer_id) return null;
-  const rows = await db('invoices')
-    .where({ customer_id: svc.customer_id })
-    .whereNotIn('status', INVOICE_NO_REVENUE_STATUSES)
-    .whereNull('annual_prepay_term_id')
-    .whereNotIn('id', termInvoiceIds)
-    .orderBy('created_at', 'desc')
-    .select('id', 'service_record_id', 'scheduled_service_id', 'service_date', 'line_items', 'subtotal', 'discount_amount');
-  const svcDate = visitDateString(svc.scheduled_date);
-  let sameDayVisits;
-  const getSameDayVisits = async () => {
-    if (sameDayVisits === undefined) sameDayVisits = await loadSameDayVisits(db, svc, svcDate);
-    return sameDayVisits;
-  };
-  for (const inv of rows) {
-    const direct = sumBundledInvoiceLines(inv, svc, record, { allowIdentityFallback: false });
-    if (direct == null) continue;
-    if (!invoiceAllowsSameDayIdentity(inv, svc, svcDate)) return direct;
-    const visits = await getSameDayVisits();
-    return sumBundledInvoiceLines(inv, svc, record, { allowIdentityFallback: Boolean(visits), sameDayVisits: visits });
-  }
-  for (const inv of rows) {
-    if (!invoiceAllowsSameDayIdentity(inv, svc, svcDate)) continue;
-    const visits = await getSameDayVisits();
-    if (!visits) return null;
-    const fallback = sumBundledInvoiceLines(inv, svc, record, { allowIdentityFallback: true, sameDayVisits: visits });
-    if (fallback != null) return fallback;
-  }
-  return null;
-}
-
-function linkedInvoiceOwnerRevenue(invoice, svc, record) {
-  const usable = usableServiceLines(parseInvoiceLines(invoice));
-  const bucketMap = buildClientIdBucketMap(usable);
-  if (usable.some((li) => lineHasConflictingVisitId(li, svc, record, bucketMap))) {
-    const ownerLines = usable.filter((li) => !lineHasConflictingVisitId(li, svc, record, bucketMap));
-    if (!ownerLines.length) return 0;
-    return allocateServiceLines(invoice, usable, ownerLines, bucketMap) ?? 0;
-  }
-  return invoiceServiceRevenue(invoice);
-}
-
-function serviceFamilyForCosting(svc) {
-  const s = svc || {};
-  const pattern = String(s.recurring_pattern || '').trim().toLowerCase();
-  if (['one_time', 'once', 'single'].includes(pattern)) return null;
-  if (s.is_recurring === false && !pattern && !s.recurring_parent_id) return null;
-  const serviceKey = s.service_key || s.service_key_snapshot;
-  const hay = [serviceKey, s.category, s.service_type].filter(Boolean).join(' ').toLowerCase().replace(/_/g, ' ');
-  if (!pattern && /\bone[\s_-]*time\b|\bsingle\b|\bknockdown\b|\bfire[\s_]*ant\b/.test(hay)) return null;
-  const { serviceFamilyKeyForAdoption } = require('../routes/estimate-public');
-  const { boundedFamilyKey } = require('./plan-rate-ledger');
-  const family = serviceFamilyKeyForAdoption({ service_key: serviceKey, service_type: s.service_type, name: s.service_type });
-  return family ? boundedFamilyKey(family) : null;
+async function shareOfTerm(db, svc, term) {
+  const stamped = svc.prepaid_method === require('./annual-prepay-renewals').ANNUAL_PREPAY_PREPAID_METHOD ? positiveMoney(svc.prepaid_amount) : null;
+  if (stamped != null) return stamped;
+  const counted = await db('scheduled_services')
+    .where({ annual_prepay_term_id: term.id })
+    .whereNotIn('status', PREPAY_UNCOUNTED_VISIT_STATUSES)
+    .count({ c: '*' })
+    .first();
+  const visits = Math.max(Number(counted?.c) || 0, Number.parseInt(term.coverage_visit_count, 10) || 0);
+  return visits >= 1 ? round2(Number(term.prepay_amount) / visits) : 0;
 }
 
 const PATTERN_VISITS_PER_YEAR = {
@@ -1003,68 +747,82 @@ async function loadPlanVisitRevenue(db, svc, customer) {
   return { planVisitRevenue: null, suppressAggregateMonthlyFallback: hasOtherFamily };
 }
 
-// The visit's linked non-prepay invoice total (null = none; $0 = real zero-revenue invoice).
-// Covers service_record_id first, then falls back to scheduled_service_id when an invoice was
-// linked to the appointment without a service_record_id (excluding combined multi-visit
-// first-application invoices via estimate-first-application-invoice). Annual-prepay invoices
-// are excluded both by invoices.annual_prepay_term_id and by any annual_prepay_terms row
-// pointing at the invoice (prepay_invoice_id).
-async function loadLinkedInvoiceTotal(db, svc, record) {
-  if (!record?.id && !svc?.id && !svc?.customer_id) return null;
-  try {
-    const { isSharedFirstApplicationInvoice } = require('./estimate-first-application-invoice');
-    const termInvoiceIds = svc?.customer_id
-      ? (await db('annual_prepay_terms')
-        .where({ customer_id: svc.customer_id })
-        .whereNotNull('prepay_invoice_id')
-        .select('prepay_invoice_id'))
-        .map((term) => term.prepay_invoice_id)
-        .filter(Boolean)
-      : [];
-    const linkedQuery = (filter) => db('invoices')
-      .where(filter)
-      .whereNotIn('status', INVOICE_NO_REVENUE_STATUSES)
-      .whereNull('annual_prepay_term_id')
-      .whereNotIn('id', termInvoiceIds)
-      .orderBy('created_at', 'desc');
-    let invoice = record?.id
-      ? await linkedQuery({ service_record_id: record.id }).first('id', 'line_items', 'subtotal', 'discount_amount')
-      : null;
-    if (!invoice && svc?.id) {
-      const candidates = await linkedQuery({ scheduled_service_id: svc.id })
-        .select('id', 'line_items', 'subtotal', 'discount_amount');
-      for (const cand of candidates || []) {
-        if (!(await isSharedFirstApplicationInvoice(db, svc, cand))) {
-          invoice = cand;
-          break;
-        }
-      }
-    }
-    if (invoice) return linkedInvoiceOwnerRevenue(invoice, svc, record);
-    return await loadBundledSameDayInvoiceTotal(db, svc, record, termInvoiceIds);
-  } catch (err) {
-    logger.debug(`[job-costing] linked invoice error: ${err.message}`);
-    return null;
-  }
+// The one way to find a visit's cost rows: by the visit, else through the service record (admin-equipment.js writes rows that name only
+// the record). costRows gives job_costs as jc with the record as sr, and COST_VISIT is the visit of each row.
+const COST_VISIT = 'COALESCE(jc.scheduled_service_id, sr.scheduled_service_id)';
+const costRows = (db) => db('job_costs as jc').leftJoin('service_records as sr', 'sr.id', 'jc.service_record_id');
+// The row a re-cost reads and writes. Of two, the one that names the visit, then the oldest.
+const costRowOf = (db, visitId) => costRows(db).whereRaw(`${COST_VISIT} = ?`, [visitId])
+  .orderByRaw('jc.scheduled_service_id IS NULL, jc.created_at, jc.id').first('jc.id', 'jc.revenue');
+
+// Owner 2027-01-01: he reads the list of older visits before any of their amounts change. A visit before this day that already counts
+// an amount keeps it, whatever costs it again (the nightly run, an expense, Recalculate, a corrected time). Marking it free still makes it $0.
+const BILL_FIRST_FROM = '2027-01-01';
+
+// An operator can dispose a completed visit as intentionally_free in the Billing Recovery workbench
+// (visit_billing_dispositions). That decision is authoritative: never let a derived estimated_price/monthly_rate put revenue
+// on a visit a human marked no-cost (null here, so $0). (disposition='billed' keeps the derived value.) Only a live bill outranks
+// it: a visit marked free while it was closed by mistake, then done and paid, still counted $0.
+// 'exact': only a cost changed (a product corrected after the visit), so a written revenue stands as it is, $0 included.
+// asBilled: an older visit too is read by its bill (revenueAsBilled).
+async function revenueSources(db, svc, record, opts) {
+  const disposition = await loadDisposition(db, svc);
+  let billed; // the free mark and the revenue below share one read of the bills
+  const readBilled = () => (billed ??= loadVisitBilled(db, svc, record, disposition));
+  if (disposition?.disposition === 'intentionally_free' && !((await readBilled()).total > 0)) return null;
+  const older = !opts.asBilled && visitDateString(svc.scheduled_date) < BILL_FIRST_FROM;
+  const counted = older ? await costRowOf(db, svc.id) : null;
+  const stands = counted || opts.keepRecordedRevenue === 'exact' ? record?.revenue ?? counted?.revenue : null;
+  return stands != null ? { exact: Number(stands) } : loadOwnRevenueSources(db, svc, record, { ...opts, readBilled });
 }
 
-// 'exact': only a cost changed (a product corrected after the visit), so a written revenue stands as it is, $0 included.
-const revenueSources = (db, svc, record, opts) => (opts.keepRecordedRevenue === 'exact' && record?.revenue != null
-  ? { exact: Number(record.revenue) } : loadOwnRevenueSources(db, svc, record, opts));
+// Does the amount the visit counts come from money that no longer stands: a bill void or cancelled since, or a paid year taken back?
+// (Refunded money is decided before this: visit-bills.js chargedNothing.)
+// A visit with a price goes back to it once its bill is gone. With no price there is only the amount to go by, so it must be the one that
+// bill or year gave; any other amount nothing decides, and it stays as stored.
+async function countsWithdrawnMoney(db, svc, amounts, own) {
+  if (own.prepayShare > 0 || own.invoiceTotal > 0 || own.chargedNothing) return false;
+  if (own.withdrawn.length && Number(svc.estimated_price) > 0) return true;
+  const gave = (share) => share > 0 && amounts.some((amount) => amount != null && round2(amount) === round2(share));
+  if (own.withdrawn.some(gave)) return true;
+  const term = svc.annual_prepay_term_id ? await db('annual_prepay_terms').where({ id: svc.annual_prepay_term_id }).first('id', 'prepay_amount', 'coverage_visit_count') : null;
+  return Boolean(term) && gave(await shareOfTerm(db, svc, term));
+}
 
-// The visit's own revenue sources. The prepay share is always read: it wins
-// over a recorded amount, and a visit with no term returns at once. The invoice is read only when no share, no
-// recorded revenue that wins (kept, or not recomputed) and no visit price comes first.
-async function loadOwnRevenueSources(db, svc, record, { keepRecordedRevenue = false, recomputeRevenue = false, customer = null } = {}) {
+// What a re-cost of a visit that has or had a paid year or a bill, or is marked free, would count, by the same rules, and the options that
+// re-cost takes. null = nothing decides its amount. stored: the amount its cost row holds.
+async function revenueAsBilled(db, svc, record, { stored = null, customer = null } = {}) {
+  const keep = { keepRecordedRevenue: true };
+  const own = await revenueSources(db, svc, record, { ...keep, asBilled: true });
+  if (!own) return { billed: 0, recost: keep };
+  const withdrawn = await countsWithdrawnMoney(db, svc, [record?.revenue, stored], own);
+  if (!withdrawn && !(own.prepayShare > 0) && own.invoiceTotal == null) return null;
+  const recost = withdrawn ? { recomputeRevenue: true } : keep;
+  // Without the old amount only the plan rate can be new: the bills and the year are read already.
+  const ownRevenue = withdrawn ? { ...own, ...await planRateFor(db, svc, customer, own.invoiceTotal) } : own;
+  const billed = deriveRevenueFromOwnSources({
+    serviceRecord: record, scheduledService: svc, customer, ignoreExistingRevenue: withdrawn, keepRecordedRevenue: !withdrawn, ownRevenue,
+  });
+  return { billed, recost, withdrawn };
+}
+
+const NO_PLAN_RATE = { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
+
+// The plan rate, for a visit that no recorded amount, no price and no bill decides first.
+const planRateFor = async (db, svc, customer, invoiceTotal) => (
+  Number(svc.estimated_price) > 0 || invoiceTotal != null || isStampedZeroVisit(svc) ? NO_PLAN_RATE : loadPlanVisitRevenue(db, svc, customer));
+
+// The visit's own revenue sources. The prepay share is always read: it wins over a recorded amount, and a visit with no term
+// returns at once. The bill of a finished visit is read unless there is a share; the plan rate only when no share, no
+// recorded revenue that wins (kept, or not recomputed), no price and no bill comes first.
+async function loadOwnRevenueSources(db, svc, record, { keepRecordedRevenue, recomputeRevenue, customer = null, readBilled = () => loadVisitBilled(db, svc, record) } = {}) {
   const prepayShare = await loadPrepayVisitShare(db, svc);
+  if (prepayShare > 0) return { prepayShare, invoiceTotal: null, ...NO_PLAN_RATE };
   const recordedWins = Number(record?.revenue) > 0 && (keepRecordedRevenue || !recomputeRevenue);
-  const readInvoice = !(prepayShare > 0) && !recordedWins && !(Number(svc.estimated_price) > 0);
-  const invoiceTotal = readInvoice ? await loadLinkedInvoiceTotal(db, svc, record) : null;
-  const readPlanRate = !keepRecordedRevenue && readInvoice && invoiceTotal == null && !isStampedZeroVisit(svc);
-  const { planVisitRevenue, suppressAggregateMonthlyFallback } = readPlanRate
-    ? await loadPlanVisitRevenue(db, svc, customer)
-    : { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
-  return { prepayShare, invoiceTotal, planVisitRevenue, suppressAggregateMonthlyFallback };
+  const priced = recordedWins || Number(svc.estimated_price) > 0;
+  const { total: invoiceTotal, chargedNothing, withdrawn } = priced && svc.status !== 'completed' ? { total: null, withdrawn: [] } : await readBilled();
+  const planRate = keepRecordedRevenue || recordedWins ? NO_PLAN_RATE : await planRateFor(db, svc, customer, invoiceTotal);
+  return { prepayShare, invoiceTotal, chargedNothing, withdrawn, ...planRate };
 }
 
 /**
@@ -1356,7 +1114,7 @@ async function calcMovementProductsCost(db, serviceRecordId) {
       .leftJoin('products_catalog as pc', 'pim.product_id', 'pc.id')
       .where({ service_record_id: serviceRecordId, movement_type: 'usage' })
       // A corrected product line's first movement was undone: only its replacement is a cost.
-      .whereRaw(require('./inventory-operations').notUndoneSql('pim'))
+      .whereRaw(notUndoneSql('pim'))
       .select(
         'pim.product_id',
         'pim.service_product_id',
@@ -1773,27 +1531,12 @@ async function calculateJobCost(scheduledServiceId, db, {
     allocatedLaborMinutes = Number.isInteger(frozen) && frozen >= 0 ? frozen : null;
   }
 
-  // An operator can dispose a completed visit as intentionally_free in the
-  // Billing Recovery workbench (visit_billing_dispositions). That decision is
-  // authoritative — never let a derived estimated_price/monthly_rate put revenue
-  // on a visit a human marked no-cost. (disposition='billed' keeps the derived
-  // value, which approximates the invoice the operator cut.)
-  let intentionallyFree = false;
-  try {
-    const disposition = await db('visit_billing_dispositions')
-      .where({ scheduled_service_id: scheduledServiceId })
-      .first();
-    intentionallyFree = disposition?.disposition === 'intentionally_free';
-  } catch { /* table may be absent before 20260619000001 */ }
-
   const { laborRate } = await getFinancials(db, svc.scheduled_date);
-  // The visit's own revenue sources (owner ruling 2026-10-31); an intentionally-free visit books $0 and reads none.
-  const ownRevenue = intentionallyFree
-    ? null
-    : await revenueSources(db, svc, record, { keepRecordedRevenue, recomputeRevenue, customer });
-  const revenue = intentionallyFree ? 0 : deriveRevenueFromOwnSources({
+  // The visit's own revenue sources (owner ruling 2026-10-31); an intentionally-free visit has none and books $0.
+  const ownRevenue = await revenueSources(db, svc, record, { keepRecordedRevenue, recomputeRevenue, customer });
+  const revenue = ownRevenue ? deriveRevenueFromOwnSources({
     serviceRecord: record, scheduledService: svc, customer, ignoreExistingRevenue: recomputeRevenue, keepRecordedRevenue, ownRevenue,
-  });
+  }) : 0;
   // The scheduled estimate is a last resort for COMPLETED visits only: a
   // pending or future visit costed on an expense entry or a manual recalc has
   // done no work yet and books no labor.
@@ -1953,7 +1696,7 @@ async function calculateJobCost(scheduledServiceId, db, {
       return;
     }
 
-    const existing = await trx('job_costs').where({ scheduled_service_id: scheduledServiceId }).first();
+    const existing = await costRowOf(trx, scheduledServiceId);
     if (existing) {
       await trx('job_costs').where({ id: existing.id }).update(row);
     } else {
@@ -2092,6 +1835,9 @@ async function backfillServiceRecordFinancials(db, { onError, since = null, keep
 }
 
 module.exports = {
+  BILL_FIRST_FROM,
+  COST_VISIT,
+  costRows,
   calculateJobCost,
   calcLaborCost,
   getFinancials,
@@ -2101,7 +1847,7 @@ module.exports = {
   backfillServiceRecordFinancials,
   deriveRevenueFromOwnSources,
   loadOwnRevenueSources,
-  lineOwnVisitId,
+  revenueAsBilled,
   PREPAY_UNCOUNTED_VISIT_STATUSES,
   computeServiceRecordFinancials,
   JOB_COST_STANDARD,
@@ -2118,7 +1864,6 @@ module.exports = {
   uncostedApplications,
   _resetVisitGpsLegsCache: () => { visitGpsLegsTableKnown = false; visitGpsLegsMissingAt = 0; },
   _internals: {
-    loadLinkedInvoiceTotal,
     loadVisitProductsCost,
     calcDefaultRodentUsageCost,
   },

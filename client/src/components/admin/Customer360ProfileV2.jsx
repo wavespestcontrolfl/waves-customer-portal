@@ -5408,7 +5408,7 @@ function CustomerProfileBilling({
       <TechnicianBilling
         c={c}
         balance={<CustomerBalance owed={balanceOwed} overdue={overdueBalance} />}
-        plans={plans}
+        plans={plans || (c.servicePausedAt && billingSummary)}
         invoices={invoices}
         payments={payments}
         setRefundPayment={setRefundPayment}
@@ -7598,7 +7598,8 @@ function CustomerBillingPause({
             block only. Other billing guards (autopay state, plan type, prepaid
             coverage) still apply, and the paused months are never back-billed.
           </div>
-          {isAdmin && (
+          {/* A technician clears only the one Auto Pay put on. */}
+          {(isAdmin || c.servicePauseReason === "autopay_final_failure") && (
             <Button
               className="mt-2 w-full sm:w-auto"
               onClick={resumeBilling}
@@ -8573,6 +8574,7 @@ function useCustomerProfileRecord({ customerId, customerIdRef, isAdmin, lastMuta
 // nothing in the product could clear it before this, so the only remedy
 // was editing the row by hand.
 function useCustomerBillingPause({
+  data,
   customerId,
   customerIdRef,
   reloadCustomer,
@@ -8615,7 +8617,7 @@ function useCustomerBillingPause({
     try {
       const result = await adminFetch(
         `/admin/customers/${forCustomerId}/resume-service`,
-        { method: "POST" },
+        { method: "POST", body: JSON.stringify({ servicePausedAt: data.customer.servicePausedAt }) }, // a technician's clears only the pause shown
       );
       if (!stillViewing()) return;
       // The server deliberately refuses when the pause moved between its read
@@ -9573,7 +9575,7 @@ export default function Customer360ProfileV2({
     resumingBilling,
     resumeBillingErr,
     resumeBillingNote,
-  } = useCustomerBillingPause({ customerId, customerIdRef, reloadCustomer });
+  } = useCustomerBillingPause({ data, customerId, customerIdRef, reloadCustomer });
   const payer = useCustomerPayer({
     setProfileActionErr,
     customerId,

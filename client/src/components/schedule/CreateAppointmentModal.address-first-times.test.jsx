@@ -149,7 +149,7 @@ describe('CreateAppointmentModal address-first best times', () => {
   });
 
   it('opens with the service picked on the call card added, and searches its length', async () => {
-    renderModal({ defaultServiceName: TRENCHING.name, defaultAddress: {
+    renderModal({ defaultService: { name: TRENCHING.name }, defaultAddress: {
       fields: { address: '200 Example Way', city: 'Parrish', state: 'FL', zip: '34219' },
       target: { address: '200 Example Way, Parrish, FL, 34219', lat: 27.58, lng: -82.42 },
     } });

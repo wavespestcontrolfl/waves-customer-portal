@@ -301,7 +301,7 @@ const ROUND_DETAIL_V13 = Object.freeze({
     whyNow: 'Before the rainy season and summer fertilizer limits begin, a slow-release feeding carries nutrition into summer where local fertilizer rules allow. We also scout hot, sunny turf for chinch bugs and apply insect control where it fits the property plus weed and dry-spot treatments.',
   }),
   5: Object.freeze({
-    whyNow: 'The rainy season starts, and local summer fertilizer rules limit nitrogen through September. The lawn gets iron and micronutrients for color instead. In early summer we also bait mole cricket tunnels and spot treat disease or chinch bugs.',
+    whyNow: 'The rainy season starts, and local summer fertilizer rules limit nitrogen through September. The lawn gets iron and micronutrients for color instead. In early summer we also spot treat small mole crickets, disease or chinch bugs where we find them.',
   }),
   6: Object.freeze({
     whyNow: 'Peak heat and rain. A liquid feeding of iron and micronutrients keeps the color up through the summer limits, with no nitrogen. We treat caterpillars, leaf spot and chinch bugs where we find them.',

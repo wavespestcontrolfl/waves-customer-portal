@@ -169,6 +169,7 @@ async function overdueRecurringInvoices(customerId, now = new Date(), database =
   return database('invoices')
     .join('scheduled_services as ss', 'invoices.scheduled_service_id', 'ss.id')
     .leftJoin('invoice_followup_sequences as ifs', 'ifs.invoice_id', 'invoices.id')
+    .leftJoin('payment_plans as pp', function activePlan() { this.on('pp.invoice_id', 'invoices.id').andOnVal('pp.status', 'active'); })
     .where('invoices.customer_id', customerId)
     .whereIn('invoices.status', ['sent', 'viewed', 'overdue'])
     .where(function pastDue() {
@@ -187,6 +188,7 @@ async function overdueRecurringInvoices(customerId, now = new Date(), database =
     .where(function sequenceNotSilenced() {
       this.whereNull('ifs.status').orWhereNotIn('ifs.status', ['stopped', 'paused']);
     })
+    .whereNull('pp.id') // A payment plan owns its bill, and may have no sequence to silence.
     .where('ss.is_recurring', true)
     .select('invoices.*', 'ifs.last_touch_at as followup_last_touch_at');
 }

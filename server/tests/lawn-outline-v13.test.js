@@ -349,7 +349,7 @@ describe('the sections', () => {
       expect(may.main).toEqual(['feeding']);
       expect(may.asNeeded).toContain('insects');
       const insectCard = result.content.treatmentCategories.find((item) => item.key === 'insects');
-      expect(insectCard.reason).toContain('only as needed after current evidence is recorded');
+      expect(insectCard.reason).toContain('Insect treatment is only as needed, where we find live insects.');
       expect(insectCard.reason).toContain('A scouting-only May visit is valid.');
       expect(JSON.stringify(result.content)).not.toMatch(/whole-lawn insect treatment/i);
     });
@@ -388,7 +388,7 @@ describe('the month bullets cover every v13 line', () => {
       for (const track of Object.values(v13)) {
         for (const visit of track.visits) {
           for (const step of stepsOf(visit)) {
-            for (const line of linesOf(step)) {
+            for (const line of linesOf(step).filter((each) => !/— fire ant mounds only/.test(each))) {
               expect([line, outline.customerProtocolBullets({ primary: line, secondary: '' }).length]).toEqual([line, 1]);
             }
           }
@@ -405,9 +405,9 @@ describe('the month bullets cover every v13 line', () => {
       };
       expect(categoryOf('LESCO 44-0-0')).toBe('Fertilizer and nutrition');
       expect(categoryOf('Headway Fungicide')).toBe('Disease control');
-      expect(categoryOf('Suprado Insecticide')).toBe('Insect control');
-      expect(categoryOf('Advion Insect Granule')).toBe('Insect control');
-      expect(categoryOf('Topchoice Granular Insecticide')).toBe('Insect control');
+      expect(categoryOf('Dylox 420 SL T&O Insecticide')).toBe('Insect control');
+      // Fire ant mounds are treated in any month: that line puts no insect control in January's or February's year.
+      expect(categoryOf('LESCO Crosscheck Plus — fire ant mounds only')).toBeUndefined();
     });
   });
 

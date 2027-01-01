@@ -87,7 +87,7 @@ function visitMixes() {
 
 test('every product the program names has a valid watering rule', () => {
   const named = allProgramProductNames();
-  expect(named).toContain('Tetrino Insecticide');
+  expect(named).toContain('Dylox 420 SL T&O Insecticide');
   expect([...named].some((name) => name.startsWith('Scout May'))).toBe(false);
   for (const name of named) {
     expect({ name, valid: validateRule(RULES[name]).valid }).toEqual({ name, valid: true });
