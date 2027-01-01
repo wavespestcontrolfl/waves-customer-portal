@@ -5212,7 +5212,7 @@
         "secondary": "Spot spray weeds already up first, and keep the spray off leaves, green bark and palm trunks. No pulling\nNot on new plants until the soil has settled\nPlan sold before 2027: skip its Snapshot on this visit, one barrier at a time\nConfirm bed square footage and keep granules off turf and hardscape\nAdvise homeowner to water beds in per label after application",
         "material_cost": "inventory",
         "labor_cost": "standard",
-        "notes": "Technician instruction: spot spray weeds already up before you apply. Stonewall does not kill weeds that are already up.",
+        "notes": "Technician instruction: spot spray weeds already up before you apply, and pull none. Ranger Pro on most weeds, kept off leaves, green bark and palm stems. Sedgehammer or Empero on nutsedge. Stonewall does not kill weeds that are already up.",
         "lineMeta": {
           "Granular pre-emergent on the beds, then water in.": {
             "catalogProductHints": [
@@ -5228,7 +5228,7 @@
           "spotSprayProducts": ["Ranger Pro Herbicide", "Sedgehammer Halosulfuron-methyl 75% Post Emergent Soluble Herbicide", "Empero Herbicide"],
           "area": "Bed square feet treated.",
           "limit": "Label limit 349 lb per acre (8.01 lb per 1,000 sq ft) a calendar year: 2 applications in 12 months. At least 112 days between applications.",
-          "safety": "Technician instruction: spot spray weeds already up before you apply. Stonewall does not kill weeds that are already up."
+          "safety": "Technician instruction: spot spray weeds already up before you apply, and pull none. Ranger Pro on most weeds, kept off leaves, green bark and palm stems. Sedgehammer or Empero on nutsedge. Stonewall does not kill weeds that are already up."
         },
         "mixRates": [
           {

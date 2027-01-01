@@ -12,7 +12,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../routes/admin-sms-templates', () => ({ getTemplate: jest.fn() }));
 jest.mock('../services/sms-template-renderer', () => ({ renderSmsTemplate: jest.fn() }));
 let mockAllowlist = null;
-jest.mock('../config/feature-gates', () => ({ gates: {}, dunningCustomerScheduleAllowlist: () => mockAllowlist }));
+jest.mock('../config/feature-gates', () => ({ gates: {}, bedWeedsLive: () => false, dunningCustomerScheduleAllowlist: () => mockAllowlist }));
 jest.mock('../services/stripe', () => ({}));
 jest.mock('../services/microdeposit-verification-email', () => ({ sendMicrodepositVerificationEmail: jest.fn() }));
 jest.mock('../utils/portal-url', () => ({ publicPortalUrl: () => 'https://portal.example.test' }));
