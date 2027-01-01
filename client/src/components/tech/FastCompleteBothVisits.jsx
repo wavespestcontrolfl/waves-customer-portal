@@ -279,26 +279,31 @@ function stopOf(ctx, done) {
 /** The pest visit's side of a stop sent together. */
 const hostFields = (service, ctx) => ({ hostId: service.id, hostPayLinkOff: isReserviceVisit(ctx.visit), canSkipCard: canSkipCard(service), visits: [] });
 
+// Before the lawn's page has said anything.
+const NO_PART = { missing: '', touched: false, action: null, cannot: false };
+
 /**
  * The stop's lawn visit, beside `stop` and `pages` (the station visits'). Its page is the lawn sheet's own form (`render`). It is
  * finished once anything on it was touched or the note names it. `bodyRef` gives its completion when Send is tapped.
  */
 export function useLawnPage({ ctx, stop, pages, service, note, render }) {
-  const visit = ctx.both?.visits.find(({ type, on }) => type === LAWN && on);
-  const [part, setPart] = useState(null);
+  const visits = ctx.both?.visits || [];
+  const visit = visits.find(({ type, on }) => type === LAWN && on);
+  const [part, setPart] = useState(NO_PART);
   const bodyRef = useRef(null);
-  if (!ctx.both) return { stop, pages, hold: '', action: null, field: (fields) => fields };
-  const done = !!visit && !part?.cannot && (visit.chosen || part?.touched === true || noteNamesVisit(LAWN, note));
-  const page = visit && { key: LAWN, label: 'Lawn', cards: (locked) => render({ visit: visit.bait, locked, bodyRef, onPart: setPart }) };
+  if (!visits.some(({ type }) => type === LAWN)) return { stop, pages, hold: '', action: null, field: (fields) => fields };
+  const done = !!visit && !part.cannot && [visit.chosen, part.touched, noteNamesVisit(LAWN, note)].some(Boolean);
+  const nextStop = { ...stop, both: { visits: stop.both.visits.map((one) => (one.type === LAWN ? { ...one, on: done } : one)) } };
+  if (!visit) return { stop: nextStop, pages, hold: '', action: null, field: (fields) => fields };
+  const page = { key: LAWN, label: 'Lawn', cards: (locked) => render({ visit: visit.bait, locked, bodyRef, onPart: setPart }) };
+  const open = { stop: nextStop, pages: [...(pages || []), page], hold: '', action: null, field: (fields) => fields };
+  if (!done) return open;
+  const lawnOf = () => ({ canSkipCard: canSkipCard(visit.bait), body: bodyRef.current() });
   return {
-    stop: { ...stop, both: { visits: stop.both.visits.map((one) => (one.type === LAWN ? { ...one, on: done } : one)) } },
-    pages: page ? [...(pages || []), page] : pages,
-    action: (done && part?.action) || null,
-    hold: done && part?.missing ? `Lawn: ${part.missing}` : '',
-    field: (fields) => (done ? {
-      ...fields,
-      alsoFinish: { ...hostFields(service, ctx), ...fields.alsoFinish, lawn: { canSkipCard: canSkipCard(visit.bait), body: bodyRef.current() } },
-    } : fields),
+    ...open,
+    action: part.action,
+    hold: part.missing && `Lawn: ${part.missing}`,
+    field: (fields) => ({ ...fields, alsoFinish: { ...hostFields(service, ctx), ...fields?.alsoFinish, lawn: lawnOf() } }),
   };
 }
 

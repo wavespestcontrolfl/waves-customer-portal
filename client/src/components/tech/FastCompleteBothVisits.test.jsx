@@ -606,3 +606,17 @@ describe('the stop’s lawn visit has its own page', () => {
     expect(screen.getByText('Every 6 Weeks Lawn Care stays open')).toBeTruthy();
   });
 });
+
+test('a pest visit with only a lawn visit at its stop has the two pages', async () => {
+  const request = makeRequest();
+  await toReport(request, { service: { ...SERVICE, alsoFinish: [{ id: 'svc-lawn', customerName: 'Pat Jones', serviceType: 'Every 6 Weeks Lawn Care', address: '123 Main St', typedType: 'lawn' }] } });
+  expect(pageNames()).toEqual(['Pest', 'Lawn']);
+  fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Ghost ants by the kitchen. Fed the lawn.' } });
+  openPage('Lawn');
+  fireEvent.click(await screen.findByRole('button', { name: 'Lawn photos' }, { timeout: 5000 }));
+  await press('Confirm photos');
+  await press('Done');
+  await screen.findByText('Report the customer will see', {}, { timeout: 5000 });
+  await press('Send and finish');
+  await waitFor(() => expect(request.completes().map(({ path }) => path.split('/')[3])).toEqual(['svc-pest', 'svc-lawn']), { timeout: 5000 });
+});

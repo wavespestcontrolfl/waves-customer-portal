@@ -1990,7 +1990,7 @@ export function LawnStopPage({ service, request, submission, locked, isMobile, d
   const waiting = waitingView(ctx, catalog.products, catalog.error);
   const cannot = !ctx.loading && [ctx.handoff, ctx.blockedReason, ctx.loadError].some(Boolean);
   const { onPart } = stop;
-  useEffect(() => { if (cannot) onPart({ cannot, touched: false }); }, [cannot, onPart]);
+  useEffect(() => { if (cannot) onPart({ cannot, touched: false, missing: '', action: null }); }, [cannot, onPart]);
   if (ctx.handoff) return <p className="tech-visit-muted tech-visit-status--warn" role="status">Finish this lawn from the schedule.</p>;
   if (waiting) return waiting.content;
   return (
