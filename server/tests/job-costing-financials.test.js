@@ -186,6 +186,8 @@ describe('calculateJobCost — durable backfill labor guard (Codex P1)', () => {
         where: (...args) => { wheres.push(args[0]); whereArgs.push(args); return chain; },
         whereNot: () => chain,
         whereNotNull: () => chain,
+        whereRaw: () => chain,
+        orderByRaw: () => chain,
         distinct: () => chain,
         // The backfill's id lists: this visit, from either source.
         pluck: () => {
@@ -216,7 +218,7 @@ describe('calculateJobCost — durable backfill labor guard (Codex P1)', () => {
             writes.financialQueries.push({ wheres: whereArgs, orderSpec });
             return Promise.resolve(pickFinancialRow(financialRows, whereArgs, orderSpec));
           }
-          if (table === 'job_costs') return Promise.resolve(currentJobCost);
+          if (table === 'job_costs as jc') return Promise.resolve(currentJobCost);
           return Promise.resolve(null); // customers / dispositions
         },
         insert: (row) => {
@@ -884,6 +886,7 @@ describe('getFinancials — the company_financials row in effect on a date', () 
 });
 
 describe('bundled same-day invoice fallback and default rodent material costing', () => {
+  const billedTotal = async (...args) => (await require('../services/visit-bills').loadVisitBilled(...args)).total;
   function fakeCostingDb({
     svc,
     record = null,
@@ -910,10 +913,13 @@ describe('bundled same-day invoice fallback and default rodent material costing'
         whereRaw() { return api; },
         whereNull(col) { state.whereNull.push(col); return api; },
         whereNotIn(col, vals) { state.whereNotIn.push([col, vals]); return api; },
+        whereIn(col, vals) { state.whereIn = [col, vals]; return api; },
+        pluck: async () => [],
         whereBetween() { return api; },
         join() { return api; },
         leftJoin() { return api; },
         orderBy() { return api; },
+        orderByRaw() { return api; },
         limit() { return api; },
         columnInfo: async () => ({ scheduled_service_id: true }),
         first: async () => {
@@ -932,9 +938,10 @@ describe('bundled same-day invoice fallback and default rodent material costing'
           if (table === 'annual_prepay_terms') return [];
           if (table === 'scheduled_services') {
             if (cols.includes('service_key')) throw new Error('column "service_key" does not exist');
-            return sameDayServices;
+            return state.whereIn ? sameDayServices.filter((row) => state.whereIn[1].includes(row[state.whereIn[0]])) : sameDayServices;
           }
           if (table === 'invoices') {
+            if (state.where.service_record_id) return invoices.filter((i) => i.service_record_id === state.where.service_record_id);
             if (state.where.scheduled_service_id) {
               return invoices.filter((i) => i.scheduled_service_id === state.where.scheduled_service_id);
             }
@@ -991,7 +998,7 @@ describe('bundled same-day invoice fallback and default rodent material costing'
       keepRecordedRevenue: false,
       ownRevenue: {
         prepayShare: 0,
-        invoiceTotal: await jobCosting._internals.loadLinkedInvoiceTotal(dbBundled, svc, record),
+        invoiceTotal: await billedTotal(dbBundled, svc, record),
       },
     });
     expect(revBundled).toBe(315);
@@ -1011,7 +1018,7 @@ describe('bundled same-day invoice fallback and default rodent material costing'
         ],
       }],
     });
-    expect(await require('../services/job-costing')._internals.loadLinkedInvoiceTotal(dbCrossDate, svc, record)).toBeNull();
+    expect(await billedTotal(dbCrossDate, svc, record)).toBeNull();
 
     // 3. Combined-closeout invoice linked to owner record allocates owner and sibling shares cleanly with no double-counting
     const siblingSvc = {
@@ -1034,12 +1041,12 @@ describe('bundled same-day invoice fallback and default rodent material costing'
         { service_key: 'rodent_dead_animal_removal', description: 'Dead Rodent Removal', amount: 199, scheduled_service_id: siblingSvc.id },
       ],
     };
-    const ownerShare = await jobCosting._internals.loadLinkedInvoiceTotal(
+    const ownerShare = await billedTotal(
       fakeCostingDb({ svc, record, invoices: [combinedInvoice] }),
       svc,
       record,
     );
-    const siblingShare = await jobCosting._internals.loadLinkedInvoiceTotal(
+    const siblingShare = await billedTotal(
       fakeCostingDb({ svc: siblingSvc, record: siblingRecord, invoices: [combinedInvoice] }),
       siblingSvc,
       siblingRecord,
@@ -1065,7 +1072,7 @@ describe('bundled same-day invoice fallback and default rodent material costing'
         ],
       }],
     });
-    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbWaivedFee, svc, record)).toBe(100);
+    expect(await billedTotal(dbWaivedFee, svc, record)).toBe(100);
 
     // 5. Name fallback rejects conflicting scheduled_service_id/service_record_id and refuses ambiguous duplicate same-day visits
     const dbConflictingId = fakeCostingDb({
@@ -1083,7 +1090,7 @@ describe('bundled same-day invoice fallback and default rodent material costing'
         ],
       }],
     });
-    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbConflictingId, svc, record)).toBeNull();
+    expect(await billedTotal(dbConflictingId, svc, record)).toBeNull();
 
     const dbAmbiguousSameDay = fakeCostingDb({
       svc,
@@ -1100,7 +1107,7 @@ describe('bundled same-day invoice fallback and default rodent material costing'
         ],
       }],
     });
-    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbAmbiguousSameDay, svc, record)).toBeNull();
+    expect(await billedTotal(dbAmbiguousSameDay, svc, record)).toBeNull();
 
     // 6. Owner gets $0 when every usable line on an owner-linked invoice belongs to siblings (incl. scheduled_price_topup_<id>)
     const allSiblingInvoice = {
@@ -1114,12 +1121,12 @@ describe('bundled same-day invoice fallback and default rodent material costing'
         { description: 'Scheduled price adjustment', amount: 15, client_id: `scheduled_price_topup_${siblingSvc.id}` },
       ],
     };
-    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+    expect(await billedTotal(
       fakeCostingDb({ svc, record, invoices: [allSiblingInvoice] }),
       svc,
       record,
     )).toBe(0);
-    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+    expect(await billedTotal(
       fakeCostingDb({ svc: siblingSvc, record: siblingRecord, invoices: [allSiblingInvoice] }),
       siblingSvc,
       siblingRecord,
@@ -1137,12 +1144,12 @@ describe('bundled same-day invoice fallback and default rodent material costing'
         { description: 'Visit B', amount: 50, scheduled_service_id: siblingSvc.id },
       ],
     };
-    const shareA = await jobCosting._internals.loadLinkedInvoiceTotal(
+    const shareA = await billedTotal(
       fakeCostingDb({ svc, record, invoices: [pennyInvoice] }),
       svc,
       record,
     );
-    const shareB = await jobCosting._internals.loadLinkedInvoiceTotal(
+    const shareB = await billedTotal(
       fakeCostingDb({ svc: siblingSvc, record: siblingRecord, invoices: [pennyInvoice] }),
       siblingSvc,
       siblingRecord,
@@ -1167,7 +1174,7 @@ describe('bundled same-day invoice fallback and default rodent material costing'
         ],
       }],
     });
-    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbUniqueSameDay, svc, record)).toBe(350);
+    expect(await billedTotal(dbUniqueSameDay, svc, record)).toBe(350);
 
     // 9. Visit-specific discount_scheduled_price_<visit> applies to its own visit before proration ($60 / $100, not $80 / $80)
     const visitDiscountInv = {
@@ -1182,12 +1189,12 @@ describe('bundled same-day invoice fallback and default rodent material costing'
         { description: 'Visit B', amount: 100, client_id: `scheduled_${siblingSvc.id}_primary` },
       ],
     };
-    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+    expect(await billedTotal(
       fakeCostingDb({ svc, record, invoices: [visitDiscountInv] }),
       svc,
       record,
     )).toBe(60);
-    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+    expect(await billedTotal(
       fakeCostingDb({ svc: siblingSvc, record: siblingRecord, invoices: [visitDiscountInv] }),
       siblingSvc,
       siblingRecord,
@@ -1217,7 +1224,7 @@ describe('bundled same-day invoice fallback and default rodent material costing'
         },
       ],
     });
-    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbExplicitBeatsName, svc, record)).toBe(350);
+    expect(await billedTotal(dbExplicitBeatsName, svc, record)).toBe(350);
 
     // 11. Conflicting service_key blocks description match, and ambiguous text-only line matching two same-day visits is rejected
     const followupSvc = {
@@ -1241,7 +1248,7 @@ describe('bundled same-day invoice fallback and default rodent material costing'
         line_items: [{ service_key: 'rodent_trapping_followup', description: 'Rodent Trapping Service Follow-Up', amount: 125 }],
       }],
     });
-    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbKeyConflict, svc, record)).toBeNull();
+    expect(await billedTotal(dbKeyConflict, svc, record)).toBeNull();
     const dbTextAmbiguous = fakeCostingDb({
       svc,
       record,
@@ -1255,7 +1262,7 @@ describe('bundled same-day invoice fallback and default rodent material costing'
         line_items: [{ description: 'Rodent Trapping Service Follow-Up', amount: 125 }],
       }],
     });
-    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbTextAmbiguous, svc, record)).toBeNull();
+    expect(await billedTotal(dbTextAmbiguous, svc, record)).toBeNull();
 
     // 12. Targeted discount_for pointing to parent line's client_id applies to visit A ($60 / $100, not $80 / $80)
     const discountForInv = {
@@ -1270,12 +1277,12 @@ describe('bundled same-day invoice fallback and default rodent material costing'
         { description: 'Visit B', amount: 100, client_id: `scheduled_${siblingSvc.id}_primary` },
       ],
     };
-    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+    expect(await billedTotal(
       fakeCostingDb({ svc, record, invoices: [discountForInv] }),
       svc,
       record,
     )).toBe(60);
-    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+    expect(await billedTotal(
       fakeCostingDb({ svc: siblingSvc, record: siblingRecord, invoices: [discountForInv] }),
       siblingSvc,
       siblingRecord,
@@ -1292,12 +1299,12 @@ describe('bundled same-day invoice fallback and default rodent material costing'
         { description: 'Conflicted line', amount: 200, scheduled_service_id: svc.id, client_id: `scheduled_${siblingSvc.id}_primary` },
       ],
     };
-    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+    expect(await billedTotal(
       fakeCostingDb({ svc, record, invoices: [conflictedLineInv] }),
       svc,
       record,
     )).toBeNull();
-    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+    expect(await billedTotal(
       fakeCostingDb({ svc: siblingSvc, record: siblingRecord, invoices: [conflictedLineInv] }),
       siblingSvc,
       siblingRecord,
@@ -1318,7 +1325,7 @@ describe('bundled same-day invoice fallback and default rodent material costing'
         line_items: [{ service_key: 'rodent_trapping', description: 'Rodent Trapping Service', amount: 350 }],
       }],
     });
-    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbOtherInvScheduled, svc, record)).toBeNull();
+    expect(await billedTotal(dbOtherInvScheduled, svc, record)).toBeNull();
 
     // 15. Partially tagged same-day invoice combines explicit visit line ($100) + uniquely matched untagged line ($50) = $150
     const dbPartiallyTagged = fakeCostingDb({
@@ -1338,7 +1345,7 @@ describe('bundled same-day invoice fallback and default rodent material costing'
         ],
       }],
     });
-    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbPartiallyTagged, svc, record)).toBe(150);
+    expect(await billedTotal(dbPartiallyTagged, svc, record)).toBe(150);
 
     // 16. Cancelled visit cannot claim replacement visit's invoice even when active candidate list has length 1
     const cancelledSvc = { ...svc, id: 'svc-cancelled', status: 'cancelled' };
@@ -1355,7 +1362,7 @@ describe('bundled same-day invoice fallback and default rodent material costing'
         line_items: [{ service_key: 'rodent_trapping', description: 'Rodent Trapping Service', amount: 350 }],
       }],
     });
-    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbCancelledVsReplacement, cancelledSvc, null)).toBeNull();
+    expect(await billedTotal(dbCancelledVsReplacement, cancelledSvc, null)).toBeNull();
 
     // 17. Document-scoped discount (document_scope_service_key) reduces only the eligible visit bucket ($60 / $100, not $80 / $80)
     const scopedDocDiscInv = {
@@ -1370,12 +1377,12 @@ describe('bundled same-day invoice fallback and default rodent material costing'
         { description: 'Trapping Promo', amount: -40, document_scope_service_key: 'rodent_trapping' },
       ],
     };
-    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+    expect(await billedTotal(
       fakeCostingDb({ svc, record, invoices: [scopedDocDiscInv] }),
       svc,
       record,
     )).toBe(60);
-    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+    expect(await billedTotal(
       fakeCostingDb({ svc: siblingSvc, record: siblingRecord, invoices: [scopedDocDiscInv] }),
       siblingSvc,
       siblingRecord,
@@ -1552,6 +1559,9 @@ describe('scheduled_service_id invoice fallback & customer_plan_rates multi-serv
         whereNot: () => chain,
         whereNotIn: (col, list) => { preds.push((r) => !list.includes(r[col])); return chain; },
         whereNotNull: () => chain,
+        whereRaw: () => chain,
+        orderByRaw: () => chain,
+        leftJoin: () => chain,
         whereNull: (col) => { preds.push((r) => r[col] == null); return chain; },
         whereBetween: () => chain,
         orderBy: () => chain,
@@ -1636,7 +1646,7 @@ describe('scheduled_service_id invoice fallback & customer_plan_rates multi-serv
     });
     expect((await calculateJobCost('svc-1', comboDb, { recomputeRevenue: true })).revenue).toBe(111.99);
 
-    // Unstamped legacy combined invoice identified by scheduled_<sibling>_primary line items is also excluded.
+    // A combined invoice whose lines name their visits (scheduled_<id>_primary) counts only this visit's line, never the bundle.
     const unstampedComboDb = fakeCostingDb({
       scheduled_services: [baseSvc()],
       service_records: [baseRec()],
@@ -1657,7 +1667,7 @@ describe('scheduled_service_id invoice fallback & customer_plan_rates multi-serv
         ],
       }],
     });
-    expect((await calculateJobCost('svc-1', unstampedComboDb, { recomputeRevenue: true })).revenue).toBe(111.99);
+    expect((await calculateJobCost('svc-1', unstampedComboDb, { recomputeRevenue: true })).revenue).toBe(112);
 
     // Explicit standalone (is_recurring: false, no parent/pattern) never inherits recurring plan revenue.
     const standaloneDb = fakeCostingDb({
