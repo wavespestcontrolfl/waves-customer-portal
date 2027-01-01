@@ -3883,12 +3883,13 @@ router.get('/:serviceId/complete-preview', async (req, res, next) => {
 router.get('/:serviceId/default-products', async (req, res, next) => {
   try {
     const scheduled = await technicianCurrentVisitFilter(req,
-      db('scheduled_services').where({ id: req.params.serviceId })).first('id', 'service_type', 'customer_id', 'property_id', 'scheduled_date', 'technician_id', 'assigned_equipment_system_id');
+      db('scheduled_services').where({ id: req.params.serviceId })).first('id', 'service_type', 'customer_id', 'property_id', 'scheduled_date', 'technician_id', 'assigned_equipment_system_id',
+        'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip');
     if (!scheduled) return res.status(404).json({ error: 'Service not found' });
     const { resolveCompletionProductDefaults } = require('../services/completion-product-defaults');
     const defaults = await require('../services/pest-band-sprayer').withPestBand(await resolveCompletionProductDefaults({ db, serviceId: req.params.serviceId }), scheduled);
     // `grassType`: the visit's own lawn, for the full form's Bahia line on any product picked there, a one-time lawn visit's too.
-    const result = { ...await require('../services/tree-shrub-dose-plan').withBedDoses(defaults, req.params.serviceId), materials: await require('../services/visit-stock-usage').materialsForVisit(db, req.params.serviceId),
+    const result = { ...await require('../services/tree-shrub-dose-plan').withBedDoses(defaults, scheduled), materials: await require('../services/visit-stock-usage').materialsForVisit(db, req.params.serviceId),
       grassType: await require('../services/job-card-lawn-grass').visitGrassType(req.params.serviceId, db) };
     // The resolution reads the visit's application history; a reassignment
     // during that read must not hand it to the former technician (same

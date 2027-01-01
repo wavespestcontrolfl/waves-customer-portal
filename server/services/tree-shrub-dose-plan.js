@@ -31,8 +31,8 @@ function doseFor(key, bedSqft, palms) {
   return { basis: 'palms', ...(total ? amountOf(total) : {}) };
 }
 
-async function visitProperty(serviceId, dbh) {
-  const visit = await dbh('scheduled_services').where({ id: serviceId }).first();
+/** The visit's own property. The match needs the visit's id, customer, property, date and service address. */
+async function visitProperty(visit, dbh) {
   const propertyId = visit && await resolveVisitPropertyId(visit, dbh);
   const property = propertyId && await dbh('customer_properties').where({ id: propertyId, customer_id: visit.customer_id, active: true }).first();
   return { visit, propertyId, property };
@@ -48,7 +48,7 @@ async function dosePlan(facts, cards, dbh) {
   const keyOf = bedJob ? bedGranuleKey : dueKeyFor;
   const keyed = cards.filter((card) => !card.addOnKey)
     .map((card) => ({ productId: String(card.id), name: card.name, treeShrubKey: keyOf(card) })).filter((card) => card.treeShrubKey);
-  const at = await visitProperty(facts.serviceId, dbh);
+  const at = await visitProperty(await dbh('scheduled_services').where({ id: facts.serviceId }).first(), dbh);
   const { visit, propertyId, property } = at;
   if (!property) return null;
   const sizing = sizingFromPropertyRow(property) || {};
@@ -84,13 +84,13 @@ async function dosePlanForCard(facts, cards, dbh = db) {
 // The most a label allows, lb per 1,000 sq ft: the Complete sheet asks for a second look above it.
 const BED_LABEL_MAX = { snapshot: 4.6, stonewall: STONEWALL_LIMIT.maxLbPer1000 };
 /** The Complete sheet's products on a bed weed plan visit: what the card says to skip is off it, and each granule has the card's own rate, bed size and pounds. */
-async function withBedDoses(defaults, serviceId, dbh = db) {
+async function withBedDoses(defaults, visit, dbh = db) {
   if (defaults.programKey !== 'bed_weeds') return defaults;
-  const at = await visitProperty(serviceId, dbh);
+  const at = await visitProperty(visit, dbh);
   const { property } = at;
   const keyed = defaults.products.map(({ name, ...product }) => ({ name, treeShrubKey: bedGranuleKey({ name, ...product }) })).filter((entry) => entry.treeShrubKey);
-  const holds = property ? await holdsFor(at, keyed, true, dbh) : [];
-  const sqft = property ? (await bedSizeOf(property, dbh).catch(() => ({ sqft: null }))).sqft : null;
+  const [holds, { sqft }] = property
+    ? await Promise.all([holdsFor(at, keyed, true, dbh), bedSizeOf(property, dbh).catch(() => ({ sqft: null }))]) : [[], { sqft: null }];
   const withDose = (product) => {
     const key = bedGranuleKey(product);
     return key ? { ...product, bedDose: { ratePer1000: BED_LB_PER_1000[key], maxPer1000: BED_LABEL_MAX[key], areaSqFt: sqft || null, lb: doseFor(key, sqft).lb ?? null } } : product;
