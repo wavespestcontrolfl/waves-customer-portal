@@ -465,7 +465,8 @@ router.get('/admin/calls', adminAuthenticate, officeMessagesAccess, async (req, 
       // Voice-agent sandbox calls (the dead GA# test number) are test
       // records, never customer calls — same exclusion the unified inbox
       // applies in conversations.syncVoiceMessageForCall. ?voicemail=1: the Voicemail tab's list.
-      .modify((qb) => require('../services/voice-agent/relay-protocol').whereNotSandboxCall(qb, 'cl.source')).modify(require('../services/voicemail-inbox').whereVoicemailList, req.query);
+      .modify((qb) => require('../services/voice-agent/relay-protocol').whereNotSandboxCall(qb, 'cl.source')).modify(require('../services/voicemail-inbox').whereVoicemailList, req.query)
+      .modify(require('../services/call-checks').whereCallChecks, req.query);
     q = hideApplicantCalls(addSourceRegistryJoin(q, db, 'cl'), req);
 
     if (exactId) {
@@ -504,7 +505,7 @@ router.get('/admin/calls', adminAuthenticate, officeMessagesAccess, async (req, 
       related_visits_status: relatedOutcomes.status,
       related_visits: relatedOutcomes.items,
     })) : decoratedCalls;
-    const callsWithRouting = callsWithEvidence.map((call) => ({
+    const callsWithRouting = (await require('../services/call-checks').withChecks(callsWithEvidence, req.query)).map((call) => ({
       ...call,
       routeDecision: mapRouteDecision(routeDecisionByCall.get(call.id)),
     }));

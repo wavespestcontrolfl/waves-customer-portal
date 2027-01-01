@@ -117,6 +117,7 @@ import CallTranscriptSync, {
 } from "../../components/admin/CallTranscriptSync";
 import ActionSlider from "../../components/admin/ActionSlider";
 import CallIntelligencePanel from "../../components/admin/CallIntelligencePanel";
+import TriageInboxTabV2, { reasonLabel } from "./TriageInboxTabV2";
 import LeadSourceCell from "../../components/admin/LeadSourceCell";
 import SourceVisitLinks from "../../components/admin/SourceVisitLinks";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
@@ -565,7 +566,46 @@ export function SandyTransferCard({ handoff }) {
   );
 }
 
+const OWN_LISTS = ["voicemail", "checks"]; // filters with their own list, not the call list
 const NO_ROWS = []; // one array, so playback does not re-read every transcript
+// The Check filter's own list: calls with an open check (call-checks.js). Read again when a call changes (refreshKey).
+function useChecksList(view, active, refreshKey) {
+  const enabled = view === "checks" && active !== false;
+  const [list, setList] = useState({ rows: null, error: false });
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let live = true;
+    adminFetch("/ai/admin/calls?checks=1&days=365&limit=200")
+      .then((d) => { if (live) setList({ rows: d?.calls || [], error: false }); })
+      .catch(() => { if (live) setList((prev) => ({ ...prev, error: true })); });
+    return () => { live = false; };
+  }, [enabled, refreshKey, tick]);
+  return { ...list, rows: list.rows || NO_ROWS, loading: !list.rows && !list.error, reload: () => setTick((n) => n + 1) };
+}
+
+const checkNames = (call) => (call.checks || []).map((code) => reasonLabel(code)).join(", ");
+
+// The Check filter: what no call holds (a property named in a text, the held lines), then the calls with an open check.
+function ChecksQueue({ open, list, parts }) {
+  if (!open) return null;
+  let note = null;
+  if (list.error) note = <ActionFeedback error onRetry={list.reload}>Could not load these calls.</ActionFeedback>;
+  else if (list.loading) note = <div className="text-14 text-ink-tertiary" role="status">Loading…</div>;
+  else if (!list.rows.length) note = <div className="text-14 text-ink-secondary">No calls to check</div>;
+  return (
+    <div className="space-y-2">
+      <TriageInboxTabV2 isAdmin />
+      {note}
+      {list.rows.map((c) => (
+        <CallRow key={c.id} {...parts.rowProps(c)} preview={checkNames(c)} strong name={parts.nameOf(c)} actions={[...parts.contactActions(c), ...parts.moreActions(c)]} status={callStatus(c, {})}>
+          {parts.renderOpened(c)}
+        </CallRow>
+      ))}
+    </div>
+  );
+}
+
 // The Voicemail filter's own list (/ai/admin/calls?voicemail=1): every voicemail in the last 30 days
 // (voicemail-inbox.js WINDOW_DAYS), never the Calls search or page. Re-read with the call list (refreshKey) and each
 // minute while shown, so a return made anywhere (a text delivered after Text back) moves its voicemail to Done.
@@ -793,11 +833,12 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   // stutter the highlight.
   const [callsError, setCallsError] = useState(false);
   const voicemailList = useVoicemailList(view, active, calls);
-  const waiting = useWaitingCalls(view !== "voicemail" && active !== false);
+  const checks = useChecksList(view, active, calls);
+  const waiting = useWaitingCalls(!OWN_LISTS.includes(view) && active !== false);
   const syncedSegmentsById = useMemo(
     () => syncSegments(view === "voicemail" ? voicemailList.rows
-      : [...waiting.rows, ...waiting.promisedRows, ...(callsError ? [] : calls), ...(callsError ? [] : sortedHistory?.rows || [])]),
-    [view, calls, sortedHistory, callsError, voicemailList.rows, waiting.rows, waiting.promisedRows],
+      : [...checks.rows, ...waiting.rows, ...waiting.promisedRows, ...(callsError ? [] : calls), ...(callsError ? [] : sortedHistory?.rows || [])]),
+    [view, calls, sortedHistory, callsError, voicemailList.rows, checks.rows, waiting.rows, waiting.promisedRows],
   );
   // Evidence "Jump": the intelligence panel hands a verbatim quote to the
   // transcript, which opens and marks it so the office can check a promise
@@ -808,9 +849,8 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   const focusCallId = useFocusCallIdFromLocation();
   // The Call back filter: only the calls to return. A linked call may not be one, so a link shows every call.
   const [callBackOnly, setCallBackOnly] = useState(false);
-  useEffect(() => { if (focusCallId) setCallBackOnly(false); }, [focusCallId]);
   useScrollToLinkedCall(active, focusCallId);
-  useEffect(() => { if (focusCallId) openAll(focusCallId, `${focusCallId}:details`); }, [focusCallId]);
+  useEffect(() => { if (focusCallId) { setCallBackOnly(false); openAll(focusCallId, `${focusCallId}:details`); } }, [focusCallId]);
   // A deep-linked call outside the loaded window (older than the default
   // 365 days, or past the newest 200) is fetched by exact id and pinned to
   // the top of the list so the link never opens an empty tab. One attempt
@@ -1022,10 +1062,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
     // beating and is still protected from a concurrent run.
     const query = alreadyProcessed ? "?force=true&operator=true" : "?operator=true";
     try {
-      const res = await adminFetch(
-        `/admin/call-recordings/process/${callSid}${query}`,
-        { method: "POST" },
-      );
+      const res = await adminFetch(`/admin/call-recordings/process/${callSid}${query}`, { method: "POST" });
       // A skip is an HTTP 200 with success:true, and several of them mean
       // NOTHING RAN — painting those in the success style is how a stuck
       // call read as processed on 2026-08-31.
@@ -1061,7 +1098,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   });
   const { confirmCall, dialog } = useCallDialogs(active, view, { shownCalls: [...split.callBack, ...split.all], historyRows, voicemailCalls, calls });
   const shown = useShownCalls({ split, waiting, loading, not: [loadedSearch, alternateSort, callsError, focusCallId] });
-  const showCalls = (key) => { setCallBackOnly(key === "callback"); onView?.(key === "voicemail" ? key : "calls"); };
+  const showCalls = (key) => { setCallBackOnly(key === "callback"); onView?.(OWN_LISTS.includes(key) ? key : "calls"); };
   // Call, then Done, then the rest (owner 2026-12-22).
   const contactActions = (c, vm, doneAction) => {
     const target = getCallBackTarget(c);
@@ -1116,6 +1153,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
             onSeek={(ms) => playerRefs.current.get(c.id)?.seekTo(ms / 1000)} />
         </DisclosureRow>
       )}
+      {!technician && c.review_status === "open" && <div className="px-4 py-3 empty:hidden"><TriageInboxTabV2 isAdmin callId={c.id} /></div>}
       <DisclosureRow title="Details" open={opened.has(`${c.id}:details`)} onToggle={() => toggleOpen(`${c.id}:details`)}>{renderDetails(c, callNotes(c, processResult, callbackResult).details)}</DisclosureRow>
     </div>
   );
@@ -1142,7 +1180,8 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
       {pinnedError && (
         <ActionFeedback error onRetry={() => { pinnedFetchRef.current = null; setPinnedRetry((n) => n + 1); }}>{pinnedError}</ActionFeedback>
       )}
-      <CallLogFilterBars view={view} callBackOnly={callBackOnly} onShow={showCalls} callBacks={shown.callBack.length} />
+      <CallLogFilterBars view={view} callBackOnly={callBackOnly} onShow={showCalls} callBacks={shown.callBack.length} checks={!technician} />
+      <ChecksQueue open={view === "checks"} list={checks} parts={parts} />
       {view === "voicemail" && (
         <KeptRoom id="calls|voicemail" waiting={!voicemailList.loaded}><VoicemailQueue
           voicemails={voicemailCalls}
@@ -1256,7 +1295,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
         </CardBody>{" "}
       </Card>
       </PhoneSectionDisclosure>
-      {view !== "voicemail" && (
+      {!OWN_LISTS.includes(view) && (
         <>
           <SearchInput aria-label="Search calls by name or phone" value={callLogSearch} onChange={(e) => setCallLogSearch(e.target.value)} />
           {callDone.feedback}

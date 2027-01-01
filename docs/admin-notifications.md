@@ -1068,7 +1068,7 @@ rings once the switch is on again, if it is still open. Category `estimate` with
 `bell: true`, headline "Estimates — check <who>'s estimate" (the why says whether the caller said yes, no yes was heard, or the
 yes is being read again) or "check <who>'s booked visit" once an estimate on the card was accepted and the visit is not linked;
 never "accept": the card's tap decides whether it can accept, checking everything again under its own locks when tapped, and no
-bell can keep that answer true until the office taps. Subject the booking call, link `/admin/communications#tab=triage` (the card and its tap), done-when `phone_yes_card_closed`.
+bell can keep that answer true until the office taps. Subject the booking call, link `/admin/agents` (the card in Waiting and its tap), done-when `phone_yes_card_closed`.
 Keys `call-phone-yes:<card id>` (filed) and `call-phone-yes-due:<card id>` (time short), both without `dedupeOpenOnly`: a closed row
 still holds its key, so each key rings at most once and no `RERING` entry is owed. The filed row closes in the commit that writes the
 time-short row (every pass retries that close, and a raise that wrote no row closes nothing), so a card has one open row; the close also
