@@ -23,6 +23,15 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
   afterEach(() => mockTrx.rollback());
   afterAll(() => database.destroy());
 
+  test('a waiting text names its customer', async () => {
+    const id = randomUUID();
+    await customer('J.', { id, phone: PHONE });
+    const sentAt = new Date('2026-12-15T15:00:00Z');
+    await mockTrx('sms_log').insert({ id: randomUUID(), customer_id: id, direction: 'outbound', from_phone: '+15555550190', to_phone: PHONE, message_body: 'Checking on it now.', message_type: 'ai_approved', status: 'delivered', created_at: sentAt });
+    const raiseAlert = jest.fn();
+    await require('../services/sms-stall-tracker').notifyOverdueStallThreads({ conn: mockTrx, now: new Date(sentAt.getTime() + 3 * 3600000), raiseAlert });
+    expect(raiseAlert.mock.calls.filter(([, , opts]) => opts.customerId === id).map(([, spec]) => spec.action)).toEqual(['text J Fixture back']);
+  });
   test('a number nobody has is its last four digits; no number at all is a new caller', async () => {
     expect(await label()).toBe('caller ***0142');
     expect(await label(null)).toBe('new caller');

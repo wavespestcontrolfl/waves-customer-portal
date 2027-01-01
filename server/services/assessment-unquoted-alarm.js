@@ -17,7 +17,7 @@ const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { isAssessmentVisit } = require('./assessment-booking');
 const { isUndeliveredSelfServe, firstDeliveryEvidenceMs } = require('./self-serve-estimates');
 const { raiseAdminAlert, cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
-const { realName, listWords, fitAction, shortDateET } = require('./admin-alert-names');
+const { realName, safeName, listWords, fitAction, shortDateET } = require('./admin-alert-names');
 const { completedSince } = require('./visit-completed-since');
 const { closeAdminAlertKeys, openAdminAlertKeys } = require('./admin-alert-episodes');
 
@@ -250,7 +250,7 @@ async function reconcileDate({ dateEt, assessmentsForDate, quotedVisitIds, draft
     ...unquoted.map((row) => formatMissingLine(row, draftVisitIds, undeliveredVisitIds)),
   ].join('\n');
 
-  const names = [...new Set(unquoted.map((row) => realName(row)).filter(Boolean))];
+  const names = [...new Set(unquoted.map((row) => safeName(realName(row))).filter(Boolean))];
   const who = names.length ? listWords(names.slice(0, 2), names.length - 2) : 'A customer';
   const singleCallButtons = customerIds.length === 1
     ? require('./alert-call-button').callButtons({ customerId: customerIds[0] })

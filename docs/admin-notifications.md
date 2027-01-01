@@ -70,6 +70,7 @@ alert is about a visit or an invoice, the link opens that visit or invoice, not 
 
 **An alert says who in its own words** (owner 2027-01-01): the customer's name, else the caller's last four digits. Use `admin-alert-names.js`
 (`lookupCustomerName`, `nameOnFileForPhone`, `fitAction`); a number two people share names neither.
+Pass a name through `safeName` first: the rule refuses "J. Fixture" as two sentences, and a refused alert is never written.
 
 **The bell names the customer** (admin logins only). Many rows still never name the customer (an older raw emitter, an ops check):
 - The bell list serves the customer a row is about (`customer: { id, name }`), read by

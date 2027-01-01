@@ -35,7 +35,7 @@ const { anthropicText } = require('./llm/call');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('./llm/anthropic-wire');
 const { scrubPans } = require('../utils/pan-scrub');
 const { raiseAdminAlert } = require('./admin-alert-compose');
-const { realName, nameOnFileForPhone, fitAction } = require('./admin-alert-names');
+const { realName, safeName, nameOnFileForPhone, fitAction } = require('./admin-alert-names');
 const { phoneIdentityKey } = require('../utils/phone');
 const { phoneIdentitySql } = require('./sms-response-policy');
 const { staffAnswered, staffNameOf, transferTakenByOwner } = require('./live-call-upset-alert');
@@ -205,9 +205,9 @@ async function resolveCallerLabel(call) {
       .select('first_name', 'last_name');
     if (holders.length) {
       const names = new Set(holders.map((row) => realName(row)));
-      return (names.size === 1 && [...names][0]) || digits;
+      return (names.size === 1 && safeName([...names][0])) || digits;
     }
-    return (await nameOnFileForPhone(db, call.from_phone)) || digits;
+    return safeName(await nameOnFileForPhone(db, call.from_phone)) || digits;
   } catch {
     return null;
   }

@@ -2339,8 +2339,8 @@ function noteTextForSpeech(messageSid) {
 // One row per inbound message. Never throws.
 async function recordInboundTextAlert({ customer, From, MessageSid, Body, mediaCount = 0 }) {
   try {
-    const { fullName, nameOnFileForPhone, fitAction } = require('../services/admin-alert-names');
-    const sender = fullName(customer) || await nameOnFileForPhone(db, From).catch(() => null) || `***${phoneDigits(From).slice(-4)}`;
+    const { fullName, safeName, nameOnFileForPhone, fitAction } = require('../services/admin-alert-names');
+    const sender = safeName(fullName(customer) || await nameOnFileForPhone(db, From).catch(() => null)) || `***${phoneDigits(From).slice(-4)}`;
     const words = String(Body || '').slice(0, 120);
     const mediaText = mediaCount ? `\nMedia: ${mediaCount} photo${mediaCount === 1 ? '' : 's'}` : '';
     await require('../services/owner-alerts').recordOwnerAlert('inbound-text', {

@@ -185,8 +185,8 @@ async function liveChildOf(trx, primaryId) {
 
 // "Pat Example: visit 2 overlaps another visit". Runs after the booking's commit, so it reads on its own connection.
 async function forCustomer(customerId, what) {
-  const { lookupCustomerName, fitAction } = require('./admin-alert-names');
-  const name = await lookupCustomerName(require('../models/db'), customerId);
+  const { lookupCustomerName, safeName, fitAction } = require('./admin-alert-names');
+  const name = safeName(await lookupCustomerName(require('../models/db'), customerId));
   return fitAction('Schedule', name || 'A customer', [(who) => `${who}: ${what}`]);
 }
 

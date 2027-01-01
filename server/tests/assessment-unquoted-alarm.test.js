@@ -113,7 +113,7 @@ describe('assessment-unquoted-alarm', () => {
     const database = fakeDb({
       scheduled: [
         { id: 'v1', customer_id: 'cust-1', scheduled_date: new Date('2026-12-01T00:00:00.000Z'), service_type: 'Waves Assessment', catalog_service_key: 'lawn_inspection', catalog_service_name: 'Waves Assessment', first_name: 'Pat', last_name: 'Lee' },
-        { id: 'v2', customer_id: 'cust-2', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', catalog_service_key: 'lawn_inspection', catalog_service_name: 'Waves Assessment', first_name: 'Sam', last_name: 'Ray' },
+        { id: 'v2', customer_id: 'cust-2', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', catalog_service_key: 'lawn_inspection', catalog_service_name: 'Waves Assessment', first_name: 'Sam', last_name: 'Q. Ray' },
         { id: 'v3', customer_id: 'cust-3', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', catalog_service_key: 'lawn_inspection', catalog_service_name: 'Waves Assessment', first_name: 'Quoted', last_name: 'One' },
         { id: 'v4', customer_id: INTERNAL_TEST_CUSTOMER_IDS[0], scheduled_date: '2026-12-01', service_type: 'Waves Assessment', catalog_service_key: 'lawn_inspection', catalog_service_name: 'Waves Assessment', first_name: 'Test', last_name: 'Acct' },
         // Repointed visit: stale service_type says Waves Assessment, but catalog_service_key is pest_control -> excluded.
@@ -148,7 +148,7 @@ describe('assessment-unquoted-alarm', () => {
     expect(cat).toBe(ALERT_CATEGORY);
     expect(spec.link).toBe('/admin/schedule?date=2026-12-01');
     expect(spec.doneWhen).toBe(ALERT_DONE_WHEN);
-    expect(spec.why).toBe('Pat Lee, Sam Ray and 1 more had a free assessment on Dec 1 and no quote was sent.');
+    expect(spec.why).toBe('Pat Lee, Sam Q Ray and 1 more had a free assessment on Dec 1 and no quote was sent.');
     expect(opts.dedupeKey).toBe(dedupeKeyForDate('2026-12-01'));
     expect(opts.dedupeOpenOnly).toBe(true);
     expect(opts.refreshOnDedupe).toBe(true);
@@ -156,7 +156,7 @@ describe('assessment-unquoted-alarm', () => {
     expect(opts.ringOnRefresh(null, { customerIds: ['cust-1', 'cust-2', 'cust-6'] })).toBe(false);
     expect(opts.ringOnRefresh(null, { customerIds: ['cust-1'] })).toBe(true);
     expect(opts.detail).toContain('Pat L. (unsent draft on file)');
-    expect(opts.detail).toContain('Sam R. (no estimate created)');
+    expect(opts.detail).toContain('Sam Q. (no estimate created)');
     expect(opts.detail).toContain('Blocked S. (undelivered estimate on file)');
     expect(opts.detail).toContain('1 in unsent draft, 1 undelivered on file, 1 with no quote started');
     expect(opts.detail).not.toContain('Quoted');

@@ -2863,8 +2863,10 @@ function billByHandTitle(svc, what) {
 
 // "Pat Example: Armada 50 WDG was recorded without treated square feet." Left off when the sentence has no room for it.
 function withCustomerName(why, svc) {
-  const named = `${require('./admin-alert-names').fullName(svc)}: ${why}`;
-  return named.startsWith(':') || named.length > require('./admin-alert-compose').MAX_WHY_CHARS ? why : named;
+  const { fullName, safeName } = require('./admin-alert-names');
+  const name = safeName(fullName(svc));
+  const named = `${name}: ${why}`;
+  return !name || named.length > require('./admin-alert-compose').MAX_WHY_CHARS ? why : named;
 }
 
 async function notifyOfficeOfLimitFindings({ svc, record, findings }) {

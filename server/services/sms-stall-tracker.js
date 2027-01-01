@@ -17,7 +17,7 @@ const logger = require('./logger');
 const { followUpDueAt, loadSlaCalendar } = require('./followup-sla-watcher');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { phoneIdentityKey } = require('../utils/phone');
-const { lookupCustomerName, fitAction } = require('./admin-alert-names');
+const { fullName, safeName, fitAction } = require('./admin-alert-names');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const {
   operatorReplySql,
@@ -142,6 +142,13 @@ async function retireResolvedStallAlerts(conn, resolvedIds, now) {
   } catch { return 0; }
 }
 
+// One read for the whole list. A failed read leaves the alerts without names.
+async function customerNames(conn, overdue) {
+  const ids = [...new Set(overdue.map((item) => item.customerId))];
+  const rows = await conn('customers').whereIn('id', ids).select('id', 'first_name', 'last_name').catch(() => []);
+  return new Map(rows.map((row) => [String(row.id), safeName(fullName(row))]));
+}
+
 async function notifyOverdueStallThreads({
   conn = db,
   now = new Date(),
@@ -154,10 +161,11 @@ async function notifyOverdueStallThreads({
   const retired = await retireResolvedStallAlerts(conn, resolvedIds, now);
   if (!overdue.length) return { checked: 0, alerted: 0, retired };
   const emit = raiseAlert || require('./admin-alert-compose').raiseAdminAlert;
+  const names = await customerNames(conn, overdue);
   let alerted = 0;
   for (const item of overdue) {
     try {
-      const name = await lookupCustomerName(conn, item.customerId);
+      const name = names.get(String(item.customerId));
       await emit(
         'sms',
         {
