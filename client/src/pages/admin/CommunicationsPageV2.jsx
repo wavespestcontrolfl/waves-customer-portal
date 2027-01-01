@@ -502,6 +502,14 @@ const INTENDED_ACTION_NOTE_LABELS = {
   cancel_request: "process the cancellation request",
   followup_promised: "own the promised follow-up",
 };
+const draftActions = (draft) => (draft?.intendedActions || []).filter((a) => a?.type && a.type !== "none");
+
+/** Whether the suggested reply may go out in one tap: nothing to check or do first, and nothing of the writer's own to lose. */
+function agentDraftSendsAsIs(draft, { msgBody, attachments, loadedMessageDraft, sendTiming }) {
+  if (!draft?.suggestedMessage || draft.lintFailures?.length || draftActions(draft).length) return false;
+  return !loadedMessageDraft && !attachments.length && sendTiming === "now" && (!msgBody.trim() || msgBody === draft.suggestedMessage);
+}
+
 function intendedActionLabel(action) {
   const type = typeof action === "string" ? action : action?.type;
   const note = typeof action === "string" ? "" : String(action?.note || "").trim();
@@ -1497,6 +1505,7 @@ export function SmsTab({
   const [rewritingSms, setRewritingSms] = useState(false);
   const [agentDraft, setAgentDraft] = useState(null);
   const [agentDraftLoading, setAgentDraftLoading] = useState(false);
+  const [draftToSend, setDraftToSend] = useState(null);
   // Inbox assist for a text in another language: its English translation and the
   // checked reply in the customer's language (null when off or nothing to show).
   const [translationAssist, setTranslationAssist] = useState(null);
@@ -2507,6 +2516,17 @@ export function SmsTab({
     }
   };
 
+  const useAgentDraft = () => {
+    setMsgBody(agentDraft.suggestedMessage);
+    setSelectedAgentDraft(agentDraft);
+  };
+  // Send on the card fills the composer and sends from there on the next render, so every check on a typed text runs on it too.
+  useEffect(() => {
+    if (!draftToSend) return;
+    setDraftToSend(null);
+    if (selectedAgentDraft === draftToSend && msgBody === draftToSend.suggestedMessage) handleSend();
+  }, [draftToSend]);
+
   const leaveApprovalDraft = () => {
     approvalDraftRequestRef.current += 1;
     const { cleared, persisted } = clearDraft(draftRevision);
@@ -3484,6 +3504,11 @@ export function SmsTab({
     insertReserviceLink: handleInsertReserviceLink,
   });
 
+  // A send during a link lookup would go out WITHOUT the link the operator just asked for
+  // (and clearing the recipient on send discards the response): wait out the link fetches.
+  const sendBusy = [sending, uploading, rewritingSms, aiDrafting, hearing, insertingResched, insertingReservice, insertingMoving,
+    insertingCustomerLink, !toNumber.trim()].some(Boolean);
+  const draftSendsAsIs = agentDraftSendsAsIs(agentDraft, { msgBody, attachments, loadedMessageDraft, sendTiming });
   const composerForcedOpen = isStaffComposerActive({
     customer, activeThread, smsView, deepLinkThreadKey, toNumber, toSearch, toResults, msgBody, attachments,
     loadedMessageDraft, selectedAgentDraft, agentDraft, agentDraftLoading, translationAssist,
@@ -3733,17 +3758,12 @@ export function SmsTab({
             <div className="flex items-center justify-between gap-3 mb-2">
               <div className="min-w-0 text-ui-body font-medium text-zinc-900">Suggested reply</div>
               {agentDraft.suggestedMessage && (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  className="shrink-0"
-                  onClick={() => {
-                    setMsgBody(agentDraft.suggestedMessage);
-                    setSelectedAgentDraft(agentDraft);
-                  }}
-                >
-                  Use
-                </Button>
+                <div className="flex shrink-0 gap-2">
+                  <Button size="sm" variant={draftSendsAsIs ? "ghost" : "primary"} disabled={sending} onClick={useAgentDraft}>Edit</Button>
+                  {draftSendsAsIs && (
+                    <Button size="sm" aria-label="Send suggested reply" disabled={sendBusy} onClick={() => { useAgentDraft(); setDraftToSend(agentDraft); }}>Send</Button>
+                  )}
+                </div>
               )}
             </div>
             {/* an open chat already shows the text this answers */}
@@ -3763,12 +3783,11 @@ export function SmsTab({
                 ))}
               </div>
             )}
-            {agentDraft?.intendedActions?.filter((a) => a?.type && a.type !== "none").length > 0 && (
+            {draftActions(agentDraft).length > 0 && (
               <div className="mt-2 pt-2 border-t border-hairline border-zinc-200 text-ui-label md:text-ui-caption">
                 <span className="font-medium text-zinc-900">Actions: </span>
                 <span className="text-ink-secondary">
-                  {agentDraft.intendedActions
-                    .filter((a) => a?.type && a.type !== "none")
+                  {draftActions(agentDraft)
                     .map(intendedActionLabel)
                     .join(", ")}
                 </span>
@@ -3851,19 +3870,7 @@ export function SmsTab({
             variant="primary"
             onClick={handleSend}
             disabled={
-              sending ||
-              uploading ||
-              rewritingSms ||
-              aiDrafting ||
-              hearing ||
-              // Mid-lookup send would go out WITHOUT the link the operator
-              // just asked for (and clearing the recipient on send discards
-              // the response) — wait out the link fetches.
-              insertingResched ||
-              insertingReservice ||
-              insertingMoving ||
-              !!insertingCustomerLink ||
-              !toNumber.trim() ||
+              sendBusy ||
               (!msgBody.trim() && attachments.length === 0)
             }
           >
