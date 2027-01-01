@@ -40,10 +40,10 @@ async function sendCallBookingPrep({ scheduledServiceId, textTo }) {
 // The call pass's own holds, the ones its confirmation obeys: nothing for a visit waiting on the
 // office or an address, a Marin call, or a caller who asked for no contact; the email alone when
 // texts are blocked.
-async function sendPrepForCallPass({ scheduledServiceId, held, emailBlocked, textBlocked, smsRecipient, stillOwnsClaim }) {
-  if (!scheduledServiceId || held || emailBlocked) return;
+async function sendPrepForCallPass({ scheduledServiceId, holds, textHolds, smsRecipient, stillOwnsClaim }) {
+  if (!scheduledServiceId || holds.some(Boolean)) return;
   if (!(await stillOwnsClaim())) return;
-  await sendCallBookingPrep({ scheduledServiceId, textTo: textBlocked ? null : smsRecipient });
+  await sendCallBookingPrep({ scheduledServiceId, textTo: textHolds.some(Boolean) ? null : smsRecipient });
 }
 
 // The office confirmed a booking the call left pending. A technician's confirm at the door sends

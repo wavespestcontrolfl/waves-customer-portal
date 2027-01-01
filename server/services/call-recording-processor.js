@@ -25520,8 +25520,8 @@ const CallRecordingProcessor = {
             }
           }
           await require('./call-booking-prep').sendPrepForCallPass({
-            scheduledServiceId, held: disputeHeldReuse || pendingOfficeReview || isMarinTranscriptOnlyCall,
-            emailBlocked: v2EmailBlocked, textBlocked: v2SmsBlocked || holdImpliedSmsLeg, smsRecipient, stillOwnsClaim,
+            scheduledServiceId, holds: [disputeHeldReuse, pendingOfficeReview, isMarinTranscriptOnlyCall, v2EmailBlocked],
+            textHolds: [v2SmsBlocked, holdImpliedSmsLeg], smsRecipient, stillOwnsClaim,
           });
           if (followUpCreated) {
             appointmentResult = {

@@ -370,7 +370,7 @@ class AppointmentTagger {
     // No sequence wired (or the gate off): no guide email is sent, so no prep
     // SMS goes either.
     if (!sequenceWired) return;
-    const emailResult = await this.enrollTreatmentSequence(service, pestType, { holdEmail });
+    const emailResult = await this.enrollTreatmentSequence(service, pestType, holdEmail);
     // The caller may have agreed to texts for their own number only: the email still goes, the text does not.
     if (textTo !== undefined && !samePhone(textTo, service.phone)) return;
     let smsVariant;
@@ -520,8 +520,8 @@ class AppointmentTagger {
   // reports 'no_email' — but only while the sequence is actually sendable
   // (template enabled + real step content); a paused/empty sequence silences
   // BOTH channels.
-  async enrollTreatmentSequence(service, pestType, { holdEmail } = {}) {
-    const templateKey = TREATMENT_AUTOMATION_BY_PEST_TYPE[pestType] || null;
+  async enrollTreatmentSequence(service, pestType, holdEmail) {
+    const templateKey = TREATMENT_AUTOMATION_BY_PEST_TYPE[pestType];
     if (!templateKey) return { queued: false, reason: 'no_automation' };
     if (!isEnabled('treatmentAutomationEnroll')) return { queued: false, reason: 'gate_off' };
     if (!service.customer_id) return { queued: false, reason: 'not_queued' };

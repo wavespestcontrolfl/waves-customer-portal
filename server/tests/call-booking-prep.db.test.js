@@ -54,7 +54,7 @@ const owns = async () => true;
   }
   const emails = (visit) => trx('automation_enrollments').where({ customer_id: visit.customer_id }).pluck('template_key');
   const texts = () => sendCustomerMessage.mock.calls.map(([m]) => [m.to, m.metadata.prep_variant]);
-  const pass = (visit, over = {}) => sendPrepForCallPass({ scheduledServiceId: visit.id, held: false, emailBlocked: false, textBlocked: false, smsRecipient: PHONE, stillOwnsClaim: owns, ...over });
+  const pass = (visit, over = {}) => sendPrepForCallPass({ scheduledServiceId: visit.id, holds: [false], textHolds: [false], smsRecipient: PHONE, stillOwnsClaim: owns, ...over });
 
   test.each([['Cockroach Treatment Service', 'cockroach'], ['Flea Control Service', 'flea'], ['Bed Bug Treatment Service', 'bed_bug']])('%s: no email on file gets the steps by text, once', async (serviceType) => {
     const visit = await book({ serviceType });
@@ -71,7 +71,7 @@ const owns = async () => true;
     expect(texts()).toEqual([[PHONE, 'companion']]);
   });
 
-  test.each([['texts blocked on the call', { textBlocked: true }], ['the consent covers another number', { smsRecipient: OTHER_PHONE }]])('%s: the email goes, the text does not', async (_, over) => {
+  test.each([['texts blocked on the call', { textHolds: [false, true] }], ['the consent covers another number', { smsRecipient: OTHER_PHONE }]])('%s: the email goes, the text does not', async (_, over) => {
     const visit = await book({ email: EMAIL });
     await pass(visit, over);
     expect(await emails(visit)).toEqual(['cockroach']);
@@ -88,8 +88,7 @@ const owns = async () => true;
   });
 
   test.each([
-    ['held for the office', {}, { held: true }],
-    ['no contact asked for', {}, { emailBlocked: true }],
+    ['held on the call', {}, { holds: [false, true] }],
     ['another pass owns the call', {}, { stillOwnsClaim: async () => false }],
     ['technician on site', { status: 'on_site' }, {}],
     ['cancelled', { status: 'cancelled' }, {}],
