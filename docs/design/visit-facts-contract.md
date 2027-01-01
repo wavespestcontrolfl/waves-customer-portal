@@ -735,7 +735,7 @@ means the field is legal on a primary OR a companion submission.
 | `termite_activity` | Termite activity | select | both | required | Status resolution (termite-report-v2.js) |
 | `activity_signs` | Activity signs | chips | both | hidden | Status resolution (termite-report-v2.js) |
 | `active_station_location` | Active station number / location | text | both | hidden | Status resolution (active location) (termite-report-v2.js) |
-| `bait_consumption` | Bait consumption | select | both | required | Status resolution + "bait engaged" activity detail (termite-report-v2.js) |
+| `bait_consumption` | Bait consumption | select | both | hidden | Status resolution + "bait engaged" activity detail (termite-report-v2.js) |
 | `bait_actions` | Bait service performed | chips | both | hidden | "Serviced today" claim (termite-report-v2.js) |
 | `bait_issues` | Bait condition issues | chips | both | hidden | — |
 | `station_issues` | Station condition issues | chips | both | hidden | — |
@@ -784,7 +784,7 @@ means the field is legal on a primary OR a companion submission.
 | `stations_checked` | Stations checked | count | both | required | — |
 | `stations_inaccessible` | Stations inaccessible | count | both | hidden | — |
 | `station_actions` | Station service performed | chips | both | hidden | — |
-| `bait_consumption` | Bait consumption level | select | both | required | — |
+| `bait_consumption` | Bait consumption level | select | both | hidden | — |
 | `bait_replaced` | Bait replaced | select | both | hidden | — |
 | `highest_activity_location` | Highest-activity station / location | text | both | hidden | — |
 | `bait_issues` | Bait / station contents | chips | both | hidden | — |
