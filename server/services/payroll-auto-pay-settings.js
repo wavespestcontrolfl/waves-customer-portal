@@ -187,7 +187,7 @@ async function getPayee(technicianId, { client = screenClient(), conn = db } = {
 async function okPayee(technicianId, input, actorId, { client = screenClient(), conn = db, now = new Date() } = {}) {
   const shown = Buffer.from(read('payee', input).token);
   const { recipientId, fingerprint, token } = await payeeOf(technicianId, client, conn, String(shown));
-  if (shown.length !== token.length || !timingSafeEqual(shown, Buffer.from(token))) throw new PayrollError(409, 'This changed in Mercury just now. Check it again.');
+  if (shown.length !== token.length || !timingSafeEqual(shown, Buffer.from(token))) throw new PayrollError(409, 'This bank account changed in Mercury just now. Review it again.');
   await conn.transaction(async (trx) => {
     await lockPayrollMutations(trx);
     await trx('payroll_recipient_oks').insert({ technician_id: technicianId, recipient_id: recipientId, fingerprint, ok_by: actorId, ok_at: now }).onConflict('technician_id').merge();

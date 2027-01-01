@@ -62,18 +62,26 @@ describe('automatic pay', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('1 person may already have this pay. Nothing more goes out.');
   });
 
-  it('Release asks first, sends the numbers on screen, and keeps the question up when they changed', async () => {
-    render(<Screen start={view({ week: weekOf({ held: true, canHold: false, canRelease: true }) })} />);
+  it('Release asks first; when the numbers changed it shows the new ones and asks about those', async () => {
+    const waiting = (netCents, token) => view({ week: weekOf({ held: true, canHold: false, canRelease: true, token, checks: [row({ netCents })] }) });
+    render(<Screen start={waiting(81263, 'token-1')} />);
     press('Release');
-    const box = within(screen.getByRole('dialog'));
-    expect(box.getByText('Release $812.63 to 1 person?')).toBeVisible();
+    const box = () => within(screen.getByRole('dialog'));
+    expect(box().getByText('Release $812.63 to 1 person?')).toBeVisible();
     expect(call).not.toHaveBeenCalled();
-    call.mockRejectedValueOnce(new Error('The numbers just changed. Look at the new ones first.'));
-    fireEvent.click(box.getByRole('button', { name: 'Release' }));
-    expect(await box.findByRole('alert')).toHaveTextContent('The numbers just changed.');
-    fireEvent.click(box.getByRole('button', { name: 'Release' }));
+    call.mockRejectedValueOnce(Object.assign(new Error('The numbers just changed. Look at the new ones first.'), { status: 409 }));
+    call.mockResolvedValueOnce({ runs: [], autoPay: waiting(90000, 'token-2') });
+    fireEvent.click(box().getByRole('button', { name: 'Release' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The numbers just changed.');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText('You are holding $900.00 to 1 person')).toBeVisible();
+    press('Release');
+    fireEvent.click(box().getByRole('button', { name: 'Release' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(call).toHaveBeenLastCalledWith('/auto-pay/weeks/2026-09-14/release', { method: 'POST', body: { token: 'token-1' } });
+    expect(call.mock.calls).toEqual([
+      ['/auto-pay/weeks/2026-09-14/release', { method: 'POST', body: { token: 'token-1' } }], ['/runs'],
+      ['/auto-pay/weeks/2026-09-14/release', { method: 'POST', body: { token: 'token-2' } }],
+    ]);
   });
 
   it('asks for missing limits and saves them', async () => {

@@ -33,7 +33,7 @@ export function headline({ mode, stopped, problems, week }) {
   return week.noticed ? `${amount(left, 'goes ')} ${shortDay(week.sendOn)}` : 'Last week\'s pay';
 }
 
-// Runs one change, shows its error, and hands the new screen up.
+// Runs one change, shows its error, and hands the new screen up. Refused because something moved: what is true now is read first.
 function useChange(call, onChanged) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -43,7 +43,10 @@ function useChange(call, onChanged) {
       const data = await call(path, { method, body });
       if (data.autoPay) onChanged(data.autoPay);
       return data;
-    } catch (failure) { setError(failure.message); return null; } finally { setBusy(false); }
+    } catch (failure) {
+      if ([404, 409].includes(failure.status)) await call('/runs').then(data => onChanged(data.autoPay), () => {});
+      setError(failure.message); return null;
+    } finally { setBusy(false); }
   };
   return { busy, error, setError, change };
 }
@@ -83,15 +86,14 @@ function SettingsDialog({ call, autoPay, onChanged, onClose }) {
   </Dialog>;
 }
 
-function ReleaseDialog({ call, week, mode, onChanged, onClose }) {
-  const { busy, error, change } = useChange(call, onChanged);
+// Release and Approve close after the answer, also a refusal: it shows on the card, beside the numbers of now.
+function ReleaseDialog({ week, mode, busy, change, onClose }) {
   const left = withStatus(week, 'left');
-  const release = async () => { if (await change(`/auto-pay/weeks/${week.weekStart}/release`, 'POST', { token: week.token })) onClose(); };
+  const release = async () => { await change(`/auto-pay/weeks/${week.weekStart}/release`, 'POST', { token: week.token }); onClose(); };
   return <Dialog open onClose={onClose} size="sm">
     <DialogHeader onClose={onClose}><DialogTitle>Release {centsToDollars(sumOf(left))} to {people(left.length)}?</DialogTitle></DialogHeader>
-    <DialogBody className="grid gap-4">
+    <DialogBody>
       <p className="m-0">{mode === 'shadow' ? 'This is a test run, so nothing is sent.' : 'Once it goes out, it cannot be taken back.'}</p>
-      <ErrorLine>{error}</ErrorLine>
     </DialogBody>
     <DialogFooter>
       <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
@@ -100,14 +102,12 @@ function ReleaseDialog({ call, week, mode, onChanged, onClose }) {
   </Dialog>;
 }
 
-function PayeeDialog({ call, person, payee, onChanged, onClose }) {
-  const { busy, error, change } = useChange(call, onChanged);
-  const approve = async () => { if (await change(`/auto-pay/payees/${person.technicianId}/ok`, 'POST', { token: payee.token })) onClose(); };
+function PayeeDialog({ person, payee, busy, change, onClose }) {
+  const approve = async () => { await change(`/auto-pay/payees/${person.technicianId}/ok`, 'POST', { token: payee.token }); onClose(); };
   return <Dialog open onClose={onClose} size="sm">
     <DialogHeader onClose={onClose}><DialogTitle>Approve {person.name}&apos;s bank account?</DialogTitle></DialogHeader>
-    <DialogBody className="grid grid-cols-[minmax(0,1fr)] gap-4 [overflow-wrap:anywhere]">
+    <DialogBody className="[overflow-wrap:anywhere]">
       <p className="m-0">Mercury pays <strong>{payee.mercuryName}</strong>. Look at the account number in Mercury first.</p>
-      <ErrorLine>{error}</ErrorLine>
     </DialogBody>
     <DialogFooter>
       <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
@@ -157,7 +157,6 @@ export default function AutoPayCard({ call, autoPay, onChanged, onOpenRun }) {
   const { week, mode } = autoPay;
   const needs = needsOf(autoPay);
   const close = () => setDialog(null);
-  const props = { call, onChanged, onClose: close };
   async function hold() {
     const data = await change(`/auto-pay/weeks/${week.weekStart}/hold`, 'POST');
     if (data?.alreadyOut) setError(`${people(data.alreadyOut)} may already have this pay. Nothing more goes out.`);
@@ -182,8 +181,8 @@ export default function AutoPayCard({ call, autoPay, onChanged, onOpenRun }) {
       {week?.canRelease && <Button disabled={busy} onClick={() => setDialog({ release: true })}>Release</Button>}
       <Button onClick={() => setDialog({ settings: true })}>Settings</Button>
     </div>
-    {dialog?.settings && <SettingsDialog {...props} autoPay={autoPay} />}
-    {dialog?.release && week && <ReleaseDialog {...props} week={week} mode={mode} />}
-    {dialog?.payee && <PayeeDialog {...props} person={dialog.person} payee={dialog.payee} />}
+    {dialog?.settings && <SettingsDialog call={call} onChanged={onChanged} onClose={close} autoPay={autoPay} />}
+    {dialog?.release && week && <ReleaseDialog week={week} mode={mode} busy={busy} change={change} onClose={close} />}
+    {dialog?.payee && <PayeeDialog person={dialog.person} payee={dialog.payee} busy={payee.busy} change={payee.change} onClose={close} />}
   </Card>;
 }
