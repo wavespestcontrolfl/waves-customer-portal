@@ -2,7 +2,7 @@
 //
 // A stop of several services on one Complete service sheet (owner 2027-01-01): a page each, one Done on the last, and what each
 // record still needs under the report. At a stop of one service every part here shows what the sheet always showed.
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { lazyPanel } from '../LazyPanel';
 import { hasAmount } from '../../lib/fast-complete-products';
 import { LeaveOpen, useLawnPage } from './FastCompleteBothVisits';
@@ -16,18 +16,22 @@ const PEST = { key: 'pest', label: 'Pest' };
  * The visits Send finishes (`stop`: those noted or tapped), their pages and the open one. `holds` puts what the lawn still needs
  * first; `field` adds the lawn's completion. `lawn`: what the lawn page shares with the sheet.
  */
-export function useStopSheet({ ctx, recordState, service, note, lawn }) {
+export function useStopSheet({ ctx, recordState, service, note, setForm, lawn }) {
   const [page, setPage] = useState(PEST.key);
+  const onNote = useCallback(
+    (text) => setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text })),
+    [setForm],
+  );
   const { pages, hold, ...sheet } = useLawnPage({
     ctx, stop: recordState.stop || ctx, pages: recordState.pages, service, note,
     render: ({ visit, locked, bodyRef, onPart }) => (
       <Suspense fallback={<p className="tech-visit-muted">Loading…</p>}>
-        <LawnStopPage {...lawn} service={visit} note={note} bodyRef={bodyRef} onPart={onPart} locked={locked} />
+        <LawnStopPage {...lawn} service={visit} note={note} onNote={onNote} bodyRef={bodyRef} onPart={onPart} locked={locked} />
       </Suspense>
     ),
   });
   const list = [PEST, ...(pages || [])];
-  return { ...sheet, several: !!pages, list, at: pageAt(list, page), setPage, holds: (reason) => hold || reason };
+  return { ...sheet, onNote, several: !!pages, list, at: pageAt(list, page), setPage, holds: (reason) => hold || reason };
 }
 
 /**

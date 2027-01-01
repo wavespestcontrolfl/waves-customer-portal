@@ -10,13 +10,14 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" aria-label="Tracer" /> }));
 // The lawn page's own form is tested in FastCompleteLawnSheet.test.jsx; here, what the stop's sheet does with its answers.
 vi.mock('./FastCompleteLawnStopPage', () => ({
-  LawnStopPage: ({ onPart, bodyRef, note, products }) => {
+  LawnStopPage: ({ onPart, onNote, bodyRef, note, products }) => {
     const [gallons, setGallons] = React.useState('');
     bodyRef.current = () => ({ technicianNotes: note, products: [{ productId: 'celsius' }], sendCompletionSms: true, requestReview: true });
     return (
       <>
         <button type="button" onClick={() => onPart({ touched: true, missing: 'Confirm photos', action: { label: 'Confirm photos', disabled: false, onAction: () => onPart({ touched: true, missing: '', action: null }) } })}>Lawn photos</button>
         <label>Gallons<input value={gallons} onChange={(event) => setGallons(event.target.value)} /></label>
+        <button type="button" onClick={() => onNote('Sedge by the drive.')}>Lawn video</button>
         <output aria-label="Lawn products">{products?.length}</output>
         <button type="button" onClick={() => onPart({ touched: true, missing: 'Add products.', action: null })}>No products</button>
       </>
@@ -605,6 +606,21 @@ describe('the stop’s lawn visit has its own page', () => {
     const reads = request.mock.calls.map(([path]) => path);
     expect(reads.filter((path) => path.startsWith('/admin/dispatch/svc-pest/pest-recap/context'))).toEqual(['/admin/dispatch/svc-pest/pest-recap/context?include=common_products,lawn_products']);
     expect(reads.filter((path) => path.includes('/products/catalog'))).toEqual([]);
+  });
+
+  test('what a lawn video says is in the stop’s note, and on the lawn’s own record', async () => {
+    const request = makeRequest();
+    await toReport(request, { service: WITH_LAWN });
+    await openLawn(NOTE);
+    fireEvent.click(button('Lawn video'));
+    fireEvent.click(button('Lawn photos'));
+    await press('Confirm photos');
+    await press('Done');
+    await screen.findByText('Report the customer will see', {}, { timeout: 5000 });
+    await press('Send and finish');
+    await waitFor(() => expect(sent(request)).toContain('svc-lawn'), { timeout: 5000 });
+    expect(JSON.stringify(request.body('/generate-report'))).toContain('Sedge by the drive.');
+    expect(request.completes()[2].body.technicianNotes).toBe(`${NOTE} Sedge by the drive.`);
   });
 
   test('a noted lawn whose page has not loaded holds Done', async () => {

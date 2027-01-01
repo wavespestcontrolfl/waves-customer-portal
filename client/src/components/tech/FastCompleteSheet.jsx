@@ -2441,7 +2441,7 @@ function ReportFlowForm({
   // A lane or typed visit's own record (or none: a pest visit).
   const recordState = useVisitRecord(service, request, form.note, { ctx, active });
   const { lane, mode, record } = recordState;
-  const stopSheet = useStopSheet({ ctx, recordState, service, note: form.note, lawn: { products: ctx.stopCatalog, request, submission: submission.lawn, isMobile, dictationPending, onDictationPending, onOverlay } });
+  const stopSheet = useStopSheet({ ctx, recordState, service, note: form.note, setForm, lawn: { products: ctx.stopCatalog, request, submission: submission.lawn, isMobile, dictationPending, onDictationPending, onOverlay } });
   const { stop } = stopSheet;
   const { stationBaits, baitAutoAdded } = useStationBaitAutoAdd({
     recordState, ctx, autoAddBaitRow: products.autoAddBaitRow,
@@ -2892,10 +2892,7 @@ function VisitStep({
   const setField = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
   const dictating = useDictationSources(onDictationPending);
   // Each dictated chunk joins what is already in the box (stable for the mic).
-  const appendNote = useCallback(
-    (text) => setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text })),
-    [setForm],
-  );
+  const appendNote = stopSheet.onNote;
   // Voice fill: the note's mic records and our own transcriber answers the words
   // (heard with the sheet's product names). Off, the mic is as it was.
   const setNoteValue = useCallback((value) => setForm((prev) => ({ ...prev, note: value })), [setForm]);
