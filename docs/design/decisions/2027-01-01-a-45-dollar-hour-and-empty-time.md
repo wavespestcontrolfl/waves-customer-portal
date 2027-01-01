@@ -1,6 +1,6 @@
-# 2027-01-01: Margins at $45 an hour, a yard sign a visit and empty paid time (off)
+# 2027-01-01: Margins at $45 an hour, a yard sign a visit and empty paid time
 
-**Decided:** behind `GATE_MARGIN_GOALS`, off until the owner has seen it ("Yes, but I still want to look at this").
+**Decided:** behind `GATE_MARGIN_GOALS`. The owner first said "Yes, but I still want to look at this", then "Just put it for 45 for now" (both 2027-01-01), so it is switched on once the live sign price is saved.
 
 - Pricing > Margins and the Dashboard's job margins count an hour of a hired technician at $45, van included. Customer prices, quotes and stored job costs stay on `global_labor_rate`.
 - Should has one yard sign with its stake on each visit that leaves one: pest, mosquito, lawn, and tree and shrub (owner 2026-09-03; the Great Lakes sign, owner 2027-01-01). The cost is the catalog's. With no catalog price those services have no goal and say so.

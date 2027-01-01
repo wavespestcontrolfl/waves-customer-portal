@@ -329,7 +329,7 @@ export default function TracedTreatmentZoneMap({ traced, live = true, variant = 
               <circle className="traced-spray-emitter" r="26" fill="#7CC7F0" fillOpacity="0.8" filter="url(#tracedMistBlur)" />
               <circle r="52" fill="url(#tracedEmitterHalo)" />
               <image
-                href="/waves-logo.png"
+                href="/waves-logo-small.png"
                 x="-38"
                 y="-38"
                 width="76"

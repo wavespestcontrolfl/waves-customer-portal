@@ -21,6 +21,7 @@ const pricingEngine = require('../services/pricing-engine');
 const jobCosting = require('../services/job-costing');
 const { getRealMargins, jobMargins } = require('../services/real-margins');
 const { besideMade, plannedServices } = require('../services/planned-margins');
+const { offeredServices } = require('../services/margin-rows');
 const { emptyPaidTime } = require('../services/margin-goals');
 
 jest.setTimeout(60000);
@@ -28,6 +29,7 @@ const NOW = new Date('2026-12-28T17:00:00Z');
 const GATES = ['GATE_MARGIN_GOALS', 'GATE_LAWN_V13', 'GATE_TECH_COST_RATES'];
 const SAVED = GATES.map((name) => [name, process.env[name]]);
 const SIGN = 'Yard sign 6x6 with stake (Great Lakes)';
+const STICKER = 'Termite protection notice sticker 5.5x4';
 const SPRAY = 'Taurus SC';
 const PRODUCTS = [SPRAY, 'Celsius WG', 'Arena 50 WDG', 'LESCO 90/10 Nonionic Surfactant', 'LESCO Crosscheck Plus', 'LESCO Nutra-TECH T&O Micronutrient Package'];
 const on = () => { process.env.GATE_MARGIN_GOALS = 'true'; };
@@ -59,6 +61,8 @@ postgres('margin goals (live Postgres)', () => {
     await trx('products_catalog').insert(PRODUCTS.map((name) => ({ name, active: true })).filter(({ name }) => !stored.has(name)));
     await trx('products_catalog').update({ best_price: 32, cost_per_unit: null });
     await trx('products_catalog').whereNull('unit_size_oz').update({ container_size: '2.5 gal', unit_size_oz: 320 });
+    await trx('products_catalog').where({ name: STICKER }).del();
+    await trx('products_catalog').insert({ name: STICKER, active: true, container_size: '500 count', inventory_unit: 'each', best_price: 120 });
     for (const service_type of ['Quarterly Pest Control', 'Rodent Bait', 'Cockroach Treatment']) {
       await trx('service_product_usage').where({ service_type }).del();
       await trx('service_product_usage').insert({ service_type, product_id: (await trx('products_catalog').where({ name: SPRAY }).first('id')).id, usage_amount: 2, usage_unit: 'fl_oz' });
@@ -301,7 +305,7 @@ postgres('margin goals (live Postgres)', () => {
     await trx('customer_turf_profiles').insert({ customer_id, lawn_sqft: 6000, active: true, grass_type: 'st_augustine' });
     const goal = async () => {
       const real = await getRealMargins(trx, { now: NOW });
-      const { should, made } = (await besideMade(trx, await plannedServices(trx, { now: NOW }), real, [])).find(({ key }) => key === 'lawn_12');
+      const { should, made } = (await besideMade(trx, await plannedServices(trx, { now: NOW }), real, await offeredServices(trx))).find(({ key }) => key === 'lawn_12');
       expect(made).toMatchObject({ visits: 1, noGoal: 0 });
       return should;
     };

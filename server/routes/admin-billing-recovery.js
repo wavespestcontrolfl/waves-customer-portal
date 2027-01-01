@@ -308,8 +308,9 @@ function visitForPrepayCoverage(row) {
 // What already pays for a listed visit, checked as strictly as Bill checks it, as a
 // Set: 'covered' (it leaves the list, even when the other read failed), or either or
 // both of 'coverage_unchecked' (a read failed) and 'combined_invoice' (that invoice
-// needs a review).
-async function coverageState(r) {
+// needs a review). Two sets, read once by coverageStates, spare a visit the checks that can only answer "no". A set that
+// could not be read is null and checks every visit.
+async function coverageState(r, { prepayCustomers, combinedVisits }) {
   // A discounted annual-prepay slice is intentionally < the undiscounted
   // estimated_price, so a LIVE-covered annual visit passes the "not fully
   // prepaid" filter and would otherwise surface here as a recovery candidate —
@@ -317,10 +318,12 @@ async function coverageState(r) {
   // completion path uses (a stale stamp is NOT treated as covered). Pass the real
   // visit id and PAF/termite-grace scope columns so PAF-held and termite-renewal-grace
   // visits are excluded alongside stamped annual prepays.
-  const { annualPrepayCoversVisit } = require('../services/annual-prepay-renewals');
+  const { annualPrepayCoversVisit, visitMayBePrepaid } = require('../services/annual-prepay-renewals');
+  const visit = visitForPrepayCoverage(r);
   let prepayRead = true;
   try {
-    if (await annualPrepayCoversVisit(visitForPrepayCoverage(r), db, { throwOnError: true })) return new Set(['covered']);
+    if ((!prepayCustomers || visitMayBePrepaid(visit, prepayCustomers))
+      && await annualPrepayCoversVisit(visit, db, { throwOnError: true })) return new Set(['covered']);
   } catch (err) {
     logger.warn(`[billing-recovery] annual prepay of visit ${r.scheduled_service_id} could not be verified: ${err.message}`);
     prepayRead = false;
@@ -332,12 +335,23 @@ async function coverageState(r) {
   // voided or refunded) or a lookup error stays listed — the money may
   // still be owed, and hiding it could read as handled; Bill refuses those
   // with the reason. Leak rows exclude callbacks by construction.
-  const combined = await siblingCoverageStatus(r, db, { trustRowStamp: true });
+  const combined = combinedVisits && !combinedVisits.has(String(r.scheduled_service_id))
+    ? 'none'
+    : await siblingCoverageStatus(r, db, { trustRowStamp: true });
   if (combined === 'covered') return new Set(['covered']);
   const state = new Set();
   if (!prepayRead || combined === 'error') state.add('coverage_unchecked');
   if (combined === 'needs_review') state.add('combined_invoice');
   return state;
+}
+
+async function coverageStates(rows) {
+  const [prepayCustomers, combinedVisits] = await Promise.all([
+    require('../services/annual-prepay-renewals').customersWithPrepayYear(rows.map((r) => r.customer_id), db).catch(() => null),
+    require('../services/estimate-first-application-invoice')
+      .visitsWithFirstApplicationCandidate(rows.map((r) => r.scheduled_service_id), db).catch(() => null),
+  ]);
+  return Promise.all(rows.map((r) => coverageState(r, { prepayCustomers, combinedVisits })));
 }
 
 async function assertVisitNotPrepaidForDismiss(visit, trx) {
@@ -427,7 +441,7 @@ async function listUninvoicedLeaks(days) {
     )
     .orderBy('ss.completed_at', 'desc');
 
-  const states = await Promise.all(rows.map(coverageState));
+  const states = await coverageStates(rows);
   const coverage = new Map(rows.map((r, i) => [String(r.scheduled_service_id), states[i]]));
   const activeRows = rows.filter((_, i) => !states[i].has('covered'));
   const prepayBillByVisit = await coveringPrepayBills(activeRows, coverage);

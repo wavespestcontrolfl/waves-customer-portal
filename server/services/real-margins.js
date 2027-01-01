@@ -102,9 +102,8 @@ const visitRows = (db, from, to) => ledger(db, from, to)
 
 /** Finished visits that are on no service here: no cost row, or one this screen cannot count. A visit closed by hand skips the step that writes it. */
 function visitsLeftOut(db, from, to) {
-  const visitOf = 'COALESCE(jc.scheduled_service_id, sr.scheduled_service_id)';
   // Costs dated up to the day after count: today's, on a morning run.
-  const costed = ledger(db, from, etDateString(addETDays(new Date(`${to}T17:00:00Z`), 1))).whereRaw(`${visitOf} IS NOT NULL`).select(db.raw(visitOf));
+  const costed = ledger(db, from, etDateString(addETDays(new Date(`${to}T17:00:00Z`), 1))).whereRaw(`${jobCosting.COST_VISIT} IS NOT NULL`).select(db.raw(jobCosting.COST_VISIT));
   return db('scheduled_services as ss').where('ss.status', 'completed').whereBetween('ss.scheduled_date', [from, to])
     .whereNotIn('ss.id', costed).modify(whereNotInternalTestCustomer, 'ss.customer_id');
 }
@@ -476,7 +475,7 @@ async function readMargins(db, months, now) {
     return { key, name, ...figures(own, buyerRate, returned), months: byMonth, productLines: productLines(own, catalog) };
   };
   const services = SERVICES.map(([key, name]) => rowOf(key, name)).filter((row) => row.visits || row.key !== 'other');
-  const free = FREE.map((key) => rowOf(key, key === 'returns' ? 'Returns, cause unknown' : serviceName(key)));
+  const free = FREE.map((key) => rowOf(key, key === 'returns' ? 'Callbacks, cause unknown' : serviceName(key)));
   const total = figures(visits, buyerRate);
   const entryOf = (own, returned) => ({ ...figures(own, buyerRate, returned), unbilled: own.filter((visit) => !(visit.billed > 0)).length, visitIds: own.map((visit) => visit.visitId).filter(Boolean) });
   return {
