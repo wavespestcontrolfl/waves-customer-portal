@@ -35,7 +35,7 @@ describe('closeoutIssuesForVisit', () => {
     expect(summary(fact('pending', 'addon_application_rows_missing', { missingAddOns: ['area_addon_lawn_insect_preventive'] })))
       .toBe('Completed job has no application record for Yearly Lawn Insect Preventive.');
     expect(summary(fact('pending', 'addon_application_rows_missing', { missingAddOns: ['area_addon_lawn_insect_spot', 'area_addon_bed_pre_emergent'], missingHostApplication: true })))
-      .toBe('Completed job has no application record for Lawn Insect Spot Treatment, Bed Pre-Emergent Weed Control, the visit’s own service.');
+      .toBe('Completed job has no application record for Lawn Insect Spot Treatment, One-Time Bed Weed Control, the visit’s own service.');
     expect(summary(fact('pending', 'addon_application_rows_missing', { missingAddOns: [], missingHostApplication: true })))
       .toBe('Completed job has no application record for the visit’s own service.');
     expect(summary(fact('failed', 'addon_application_rows_retracted', { missingAddOns: ['area_addon_fire_ant_yard'] })))

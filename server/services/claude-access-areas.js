@@ -133,7 +133,7 @@ const CHANGE_PLACES = [
   ['customers schedule money', 'reprice_future_visits add_visit_service switch_visit_to_annual_prepay create_invoice split_visit'],
   ['customers messages money', `create_customer_link send_autopay_setup_link resend_receipt send_estimate send_invoice pause_invoice_reminders resume_invoice_reminders
     stop_invoice_reminders send_invoice_reminder_now schedule_invoice_send update_lead_status bulk_update_leads update_lead_contact send_contract new_contract`],
-  ['customers schedule messages money', 'create_appointment reschedule_appointment cancel_appointment cancel_plan repair_closeout book_plan_visits accept_estimate complete_visit convert_lead'],
+  ['customers schedule messages money', 'create_appointment reschedule_appointment cancel_appointment change_linked_visits cancel_plan repair_closeout book_plan_visits accept_estimate complete_visit convert_lead'],
   // A merge or delete moves every kind of record a customer has; the general admin edit reaches any screen on its list.
   [EVERY_AREA.join(' '), 'merge_customers delete_duplicate_customer'],
   [EVERY.join(' '), 'propose_admin_edit'],
@@ -179,7 +179,7 @@ const CONNECTION_PLACES = [
   ['twilio sendgrid', `trace_message trigger_review_request send_autopay_setup_link send_estimate send_contract new_contract resend_receipt
     create_appointment reschedule_appointment move_stops_to_day quick_move
     book_plan_visits mark_en_route`],
-  ['stripe twilio sendgrid', `charge_saved_card record_payment refund_payment create_payment_plan cancel_plan cancel_appointment complete_visit
+  ['stripe twilio sendgrid', `charge_saved_card record_payment refund_payment create_payment_plan cancel_plan cancel_appointment change_linked_visits complete_visit
     repair_closeout accept_estimate send_invoice send_invoice_reminder_now schedule_invoice_send`],
   ['youtube', 'get_youtube_stats'],
 ];

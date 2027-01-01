@@ -36,9 +36,10 @@ async function yearlyFindings({ svc, record }, saved, limits) {
   const LimitChecker = require('./application-limits');
   const { extractYearlySumAdvisoryLines } = require('./yearly-chemical-sum-warnings');
   const day = parseETDateTime(`${dateOnlyString(record.service_date)}T12:00`);
+  const opts = { ...completion().closeoutLimitOpts(svc, record), lawnReads: new Map() };
   const found = [];
   for (const product of saved) {
-    const { blocks, warnings } = await LimitChecker.checkLimits(svc.customer_id, product.product_id, day, db, completion().closeoutLimitOpts(svc, record));
+    const { blocks, warnings } = await LimitChecker.checkLimits(svc.customer_id, product.product_id, day, db, opts);
     await sharedLimitAlerts(svc, product, blocks);
     found.push(...office.yearlySumFindings(extractYearlySumAdvisoryLines(warnings), product.product_id));
   }

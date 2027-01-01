@@ -136,6 +136,8 @@ describe('which writes skip the card', () => {
     expect(executes('reschedule_appointment', input, { pinned_appointment: { id: A, customer_id: A, visit_id: 'visit-1' } })).toBe(false);
     expect(executes('reschedule_appointment', input, {})).toBe(false);
     expect(executes('reschedule_appointment', input)).toBe(false);
+    // One of several linked jobs: the card names the one that stays.
+    expect(executes('reschedule_appointment', input, { pinned_appointment: { id: A, customer_id: A }, linked_stays: ['The linked Pest Control stays'] })).toBe(false);
     // A recurring-plan move (GATE_IB_SERIES_MOVE) moves every later visit too: a bulk change keeps its card.
     expect(executes('reschedule_appointment', input, { pinned_appointment: { id: A, customer_id: A, visit_id: null }, series_move: { occurrence_ids: [A, 'later-1'] } })).toBe(false);
   });

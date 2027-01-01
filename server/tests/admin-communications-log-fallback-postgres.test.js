@@ -90,12 +90,13 @@ postgres('GET /log unlinked-sender customer fallback — NANP vs international i
     database = require('knex')({ client: 'pg', connection, pool: { min: 0, max: 1 } });
     mockPg = await database.transaction();
     await mockPg.raw(`
-      -- the unanswered-text read always checks staff actions (a visit a person booked, a payment a person recorded)
+      -- the unanswered-text read always checks staff actions (a visit a person booked or moved, a payment a person recorded)
       CREATE TEMP TABLE scheduled_services (
         id uuid PRIMARY KEY, customer_id uuid, created_at timestamptz NOT NULL DEFAULT now(),
         recurring_parent_id uuid, source_action varchar(60), source varchar(60), service_type text, status varchar(30)
       );
       CREATE TEMP TABLE invoices (id uuid PRIMARY KEY, customer_id uuid, payment_recorded_at timestamptz, payment_recorded_by text);
+      CREATE TEMP TABLE reschedule_log (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), customer_id uuid, scheduled_service_id uuid, original_date date, new_date date, initiated_by text, reason_code text, created_at timestamptz NOT NULL DEFAULT now());
       CREATE TEMP TABLE customers (id uuid PRIMARY KEY, phone text, first_name text, last_name text, company_name text, pipeline_stage text, deleted_at timestamptz, updated_at timestamptz DEFAULT now(),
         secondary_phone text, secondary_contact_name text, service_contacts_consent_at timestamptz, service_preferences jsonb,
         service_contact_name text, service_contact_phone text, service_contact_email text, service_contact_role text,

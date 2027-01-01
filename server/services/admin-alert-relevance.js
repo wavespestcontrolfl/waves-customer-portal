@@ -95,11 +95,8 @@
  * promise reopened later is the promise list's and the SLA pager's to
  * surface, and a later callback rings its own bell.
  *
- * A text-note bell (owner 2026-11-02; the SMS reader's "check <name>'s text note", doneWhen
- * `text_note_checked`) also closes, once BOTH hold after the bell: a person
- * answered that customer (a text that reached them, a call a person made or took, a person's email: the
- * customer kind's witnesses) and a visit for that customer was completed (visitsCompletedAfterBell, by customer
- * id, any Eastern day).
+ * The reader's note bells (doneWhen `text_note_checked`) are NOT here (owner 2027-01-01): an answer and a finished
+ * visit do not save the note, so each stays until somebody saves it or taps One visit only.
  *
  * A complaint-call bell (`call_complaint`; a known customer's call got the final label complaint_escalated, dedupeKey
  * `call-complaint:<call id>`) closes once a person reached that customer after
@@ -279,7 +276,7 @@ function resolveRefs(row, data) {
   return { refs, visit, lead, estimate, customer, clarifyDraft, leadClosedStatuses, relayCustomer, resolvedLeadCustomer };
 }
 
-const emptyData = () => ({ visits: new Map(), leads: new Map(), leadClosedStatuses: new Map(), clarifyDrafts: new Map(), clarifyDraftsLoaded: false, estimates: new Map(), leadVisits: new Map(), leadQuotes: new Map(), leadPhoneQuotes: new Map(), quoteHandedOff: new Set(), heldWebDraft: new Set(), heldWebDraftReplaced: new Set(), bookingMovedOn: new Map(), callQuoteMovedOn: new Map(), callQuoteSubjects: new Map(), callQuoteFailed: false, calls: new Map(), openPromises: new Map(), smsQuoteMovedOn: new Map(), smsQuoteFailed: false, promises: new Map(), consents: new Map(), customers: new Map(), contacts: new Map(), contact: new Map(), noteVisits: new Map(), bounceRecords: new Map(), contactFailed: false, acceptedVisitBooked: { loaded: false, byId: new Map(), unscheduledIds: new Set() }, overlapVisits: new Map(), overlapLoaded: false, customerLeft: new Set() });
+const emptyData = () => ({ visits: new Map(), leads: new Map(), leadClosedStatuses: new Map(), clarifyDrafts: new Map(), clarifyDraftsLoaded: false, estimates: new Map(), leadVisits: new Map(), leadQuotes: new Map(), leadPhoneQuotes: new Map(), quoteHandedOff: new Set(), heldWebDraft: new Set(), heldWebDraftReplaced: new Set(), bookingMovedOn: new Map(), callQuoteMovedOn: new Map(), callQuoteSubjects: new Map(), callQuoteFailed: false, calls: new Map(), openPromises: new Map(), smsQuoteMovedOn: new Map(), smsQuoteFailed: false, promises: new Map(), consents: new Map(), customers: new Map(), contacts: new Map(), contact: new Map(), bounceRecords: new Map(), contactFailed: false, acceptedVisitBooked: { loaded: false, byId: new Map(), unscheduledIds: new Set() }, overlapVisits: new Map(), overlapLoaded: false, customerLeft: new Set() });
 
 function canonicalPhoneKey(raw) {
   const { phoneMatchDigits, phoneIdentityKey } = require('../utils/phone');
@@ -342,7 +339,6 @@ function askedAtOf(row, meta = parseMeta(row.metadata)) {
   return stamped && !Number.isNaN(stamped.getTime()) ? stamped : row.created_at;
 }
 
-const TEXT_NOTE_CLASS = 'text_note_checked';
 const BELL_EVENT_CLASSES = new Set(['lead_contacted', 'lead_repeat_form', 'portal_chat_add_service', 'portal_chat_answered', 'portal_request_answered', 'customer_quote_form', 'attention_contacted']);
 // (portal_add_service_request has no contact witness; its estimate boundary is bellEventAt, in loadQuoteHandoffs.)
 
@@ -440,26 +436,6 @@ async function loadContact(rows, data, conn) {
     // Contact without the promises behind it is half an answer: judge nothing.
     data.contact = new Map();
     logger.warn(`[alert-relevance] customer-contact witnesses failed to load: ${errSummary(err)}`);
-  }
-}
-
-// Each text-note bell (the SMS reader's "check <name>'s text note"): did a visit for its customer complete
-// after the bell? The shared visit witness (admin-alert-contact-witnesses.js visitsCompletedAfterBell), by
-// customer id only. A load that fails is no verdict.
-async function loadNoteVisits(rows, data, conn) {
-  const items = [];
-  for (const row of rows) {
-    if (classify(row)?.key !== TEXT_NOTE_CLASS) continue;
-    const refs = contactRefs('customer', row, data);
-    const bellAt = row.created_at ? new Date(row.created_at) : null;
-    if (refs && bellAt && !Number.isNaN(bellAt.getTime())) items.push({ id: row.id, customerId: refs.customerId, bellAt });
-  }
-  if (!items.length) return;
-  try {
-    data.noteVisits = await require('./admin-alert-contact-witnesses').visitsCompletedAfterBell(conn, items);
-  } catch (err) {
-    data.contactFailed = true;
-    logger.warn(`[alert-relevance] text-note visit witnesses failed to load: ${errSummary(err)}`);
   }
 }
 
@@ -1081,7 +1057,6 @@ async function loadSubjects(rows, conn = db) {
   }
   await loadLeadRelevanceData(conn, data, clarifyDraftIds);
   await loadContact(rows, data, conn);
-  await loadNoteVisits(rows, data, conn);
   await loadLeadHandoffs(rows, data, conn);
   await loadCallQuoteMovedOn(rows, data, conn);
   await loadLiveCalls(rows, data, conn);
@@ -1195,8 +1170,6 @@ function subjectFor(row, data, todayET) {
     // load failed — contactUnknown — and either way nothing is judged).
     contactUnknown: data.contactFailed,
     contact: contactSinceReopen(data.contact.get(String(row.id)) || null, resolved.refs.meta),
-    // When a visit for the bell's customer was completed after the bell (text-note bells only).
-    noteVisitDoneAt: data.noteVisits.get(String(row.id)) || null,
     // A bounced-email alert's address and its owner's live record (those alerts only).
     bounce: bounceSubject(resolved.refs.meta, data),
     // Clarifying draft load flag for estimate-clarify:* bells (clarifyDraft resolved in resolveRefs).
@@ -1657,18 +1630,6 @@ function estimateEmailAcceptedSettled(s) {
   return isEstimateEmailAcceptedBell(s.row, s.meta) ? s.bookingMovedOn : null;
 }
 
-// A text-note bell (sms-operational-actions.js recordMessageOperations, doneWhen 'text_note_checked'; owner
-// 2026-11-02, option B: closes by itself once someone answered the customer AND a visit for them was done).
-// Both facts are judged only after the bell. Answered = a person's text that reached the customer, a call a
-// person made or took, or a person's email (personContactReason: the shared customer-kind witnesses). The
-// visit is the shared completed-visit witness (noteVisitDoneAt, by customer id). A booking, a quote, read
-// state or a bare call row is never evidence.
-function textNoteSettled(s) {
-  const c = s.contact;
-  if (!c || !s.noteVisitDoneAt || !personContactReason(c)) return null;
-  return contactAfter(c, s.noteVisitDoneAt) ? 'Answered, and a visit after the text is done' : null;
-}
-
 // What closing a portal item bell also settles: its request row, resolved quietly with the reason as the
 // admin note (portal-inbox.js; no customer email). Failing here never undoes the bell's close.
 // The request is resolved only if nobody touched it after the bell's ask (askedAtOf: the ask, not a re-ring's
@@ -2062,13 +2023,6 @@ const CLASSES = [
     // Closes only when a person directly replied in that failed email's Gmail thread.
     key: 'email_operational_exception', categories: ['alert'], prefix: 'email-operations-failed:',
     triggerKey: 'email_operational_exception', contact: 'email', contactRule: emailThreadReplied,
-  },
-  { // sms-operational-actions.js recordMessageOperations — the SMS reader's "check <name>'s text note" bell,
-    // one per text (dedupeKey sms-property-instructions:<sms_log id>, never refreshed, so created_at is its
-    // boundary). Closes once a person answered that customer AND a visit for them completed after the bell
-    // (owner 2026-11-02, option B). The failure bell (sms-operations-failed:) has no doneWhen and never matches.
-    key: TEXT_NOTE_CLASS, categories: ['alert'], prefix: 'sms-property-instructions:', doneWhen: 'text_note_checked',
-    match: (meta) => meta.doneWhen === 'text_note_checked', contact: 'customer', contactRule: textNoteSettled,
   },
   // Leads bells that promise `doneWhen: 'lead_contacted'` and name a lead (lead-call-text-followup,
   // lead-call-reply-ring, sms-lead-extraction, lead-unverified-hold, caller-callback-bell; the lead id is in metadata.leadId

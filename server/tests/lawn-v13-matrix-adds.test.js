@@ -54,29 +54,22 @@ describe('the three tracks carry the same adds', () => {
 // The recipe names the house bifenthrin LESCO Crosscheck Plus since owner ruling 2026-11-18; the staged Talak rows (N.TAL) are relinked by migration 20261119010000.
 const HOUSE_BIFENTHRIN = 'LESCO Crosscheck Plus';
 
-describe('1. mole crickets: Advion Insect Granule bait on nymph spots in June and July (owner 2026-10-23; Talak is no longer the nymph product)', () => {
-  test.each([6, 7])('month %i names the Advion bait, the 3 lb rate, the hand spreader and the 3-day no-irrigation rule', (month) => {
-    const [line] = lineFor(month, 'Advion Insect Granule');
-    expect(line).toMatch(/mole cricket nymph spots on the tunnel areas, 3 lb per 1,000 sq ft of treated area by hand spreader/);
-    expect(line).toMatch(/then no irrigation or rain-dependent watering for 3 days/);
+describe('1. mole crickets: LESCO Crosscheck Plus on small ones in June and July (owner 2027-01-01)', () => {
+  test.each([6, 7])('month %i: 0.5 to 1 fl oz in 2 gal on the tunnels, late in the day, then the hose', (month) => {
+    const [line] = lineFor(month, HOUSE_BIFENTHRIN);
+    expect(line).toMatch(/small mole crickets on the tunnel areas, 0\.5 to 1 fl oz per 1,000 sq ft in 2 gal per 1,000 sq ft, late in the day/);
+    expect(line).toMatch(/dry soil: water the spot first; water the spot in with the hose before you leave, up to 0\.5 in/);
+    expect(/after the micronutrient pass has dried/.test(line)).toBe(month === 6);
   });
-  test('July keeps the 24-hour customer hold on the Talak line and no month has a mole cricket Talak line; Dylox stays the fall adult product', () => {
-    expect(lineFor(7, HOUSE_BIFENTHRIN)[0]).toMatch(/delay watering 24 hours$/);
-    for (const month of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) expect(lineFor(month, HOUSE_BIFENTHRIN).filter((l) => /mole cricket/.test(l))).toEqual([]);
-    expect(lineFor(10, N.DYL)[0]).toMatch(/spreader visit only, water in/);
-  });
-  test('the notes and the safety rule keep "delay watering 24 hours" for every bifenthrin use and no longer send nymphs to Talak', () => {
-    const track = v13.st_augustine;
-    expect(track.notes.join(' ')).toContain('Bifenthrin: delay watering 24 hours on every use. Grubs and mole crickets');
-    expect(track.notes.join(' ')).toMatch(/Mole cricket nymphs, the June and July visits/);
-    expect(track.notes.join(' ')).not.toMatch(/Mole cricket nymphs, July and August/);
-    expect(track.safety_rules).toContain('Bifenthrin (LESCO Crosscheck Plus): delay watering 24 hours; at least 25 ft from water.');
-    expect(JSON.stringify(v13)).not.toMatch(/except mole cricket|water in at once/);
-  });
-  test('June is a hose visit and July a spreader visit: the bait is a hand-spreader spot tool, never a second whole-lawn tool', () => {
-    expect(visitFor(6).notes).toMatch(/Hose visit/);
-    expect(visitFor(7).notes).toMatch(/Spreader visit/);
-    for (const month of [6, 7]) expect(lineFor(month, 'Advion Insect Granule')[0]).toMatch(/\(bait, not a whole-lawn tool\)/);
+  test('no other month treats mole crickets, and the yearly total is on every Crosscheck line', () => {
+    for (const month of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
+      const [line, ...more] = lineFor(month, HOUSE_BIFENTHRIN);
+      expect(more).toEqual([]);
+      expect([month, /mole cricket/.test(line)]).toEqual([month, month === 6 || month === 7]);
+      expect(line).toMatch(/fire ant mounds only, never the whole lawn, 1 fl oz in 1 gal on each mound up to 12 in across and in 2 gal on each larger one/);
+      expect(line).toMatch(/at most 1 fl oz per 1,000 sq ft of lawn a calendar year, all bifenthrin together$/);
+    }
+    expect(JSON.stringify(v13)).not.toMatch(/Bifenthrin: delay watering 24 hours|Advion|Talak/);
   });
 });
 
@@ -191,8 +184,8 @@ describe('4. Arena keeps its name; SiteOne\'s Arena S.E. (Florida only) is the s
 });
 
 describe('6. July (the 12-visit potassium step is in lawn-v13-july-potassium.test.js)', () => {
-  test('July keeps its spot lines (Advion mole crickets, Pythium, fairy ring)', () => {
-    expect(lineFor(7, 'Advion Insect Granule').join(' ')).toMatch(/mole cricket nymph spots/);
+  test('July keeps its spot lines (mole crickets, Pythium, fairy ring)', () => {
+    expect(lineFor(7, HOUSE_BIFENTHRIN).join(' ')).toMatch(/small mole crickets/);
     expect(lineFor(7, N.ART).join(' ')).toMatch(/Pythium root rot/);
     expect(lineFor(7, N.VEL).join(' ')).toMatch(/fairy ring/);
   });
@@ -209,23 +202,10 @@ describe('6. July (the 12-visit potassium step is in lawn-v13-july-potassium.tes
   });
 });
 
-describe('7. Fire ant granule (Topchoice Granular Insecticide): an optional add-on in April and October (both spreader visits)', () => {
-  // The Advion bait was the add-on until 2026-10-09 (20261007180000 staged it, frozen); 20261009100000 replaced it.
-  test('a secondary line only, priced by the office, 2 lb per 1,000 sq ft as its own pass, one application a year', () => {
-    for (const m of [4, 10]) {
-      const [line] = lineFor(m, granule.GRANULE);
-      expect(line).toMatch(/optional add-on, office prices it/);
-      expect(line).toMatch(/2 lb per 1,000 sq ft \(87 lb per acre\) with a spreader, as its own pass, never blended with the month's granular \(the label says not to apply it in combination with other materials\)/);
-      expect(line).toMatch(/one application per lawn per year, so April or October, not both/);
-      expect(line).toMatch(/on request only$/);
-      expect(lines(visitFor(m).primary).map(nameOf)).not.toContain(granule.GRANULE);
-      expect(lineFor(m, matrix.ADVION)).toEqual([]);
-    }
-    for (const m of [1, 2, 3, 5, 6, 7, 8, 9, 11, 12]) expect(lineFor(m, granule.GRANULE)).toEqual([]);
-    expect(JSON.stringify(v13)).not.toMatch(/Advion Fire Ant|fire ant bait/i);
-    const spec = granule.ROW;
-    expect(spec.defaultInPlan).toBe(false);
-    expect(granule.EPA).toBe('432-1217');
+describe('7. the granules and the two sprays that left the plan (owner 2027-01-01)', () => {
+  test('no line, note or safety rule names them', () => {
+    expect(JSON.stringify(v13)).not.toMatch(/Tetrino|Suprado|Topchoice|Advion|Dylox 6\.2/);
+    expect(granule.EPA).toBe('432-1217'); // the catalog row stays
   });
 });
 

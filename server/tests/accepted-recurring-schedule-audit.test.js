@@ -1,4 +1,4 @@
-const { acceptedScheduleFindings } = require('../services/recurring-schedule-audit');
+const { acceptedScheduleFindings, findAcceptedRecurringScheduleGaps } = require('../services/recurring-schedule-audit');
 const { buildRecurringFollowUpRows } = require('../services/recurring-appointment-seeder');
 const { addETDays, etDateString, etParts, parseETDateTime } = require('../utils/datetime-et');
 
@@ -506,4 +506,21 @@ describe('a lawn round that passed with no completed visit', () => {
     ];
     expect(acceptedScheduleFindings(qEst, rows, new Set(), { todayET: '2026-12-02' })).toEqual([]);
   });
+});
+
+test('other requests are answered between two accepted plans, so the whole list never freezes the server', async () => {
+  const estimates = Array.from({ length: 20 }, (_, i) => estimate({ id: `estimate-${i}`, customer_id: `customer-${i}`, accepted_at: new Date('2039-12-01T12:00:00Z') }));
+  const visits = estimates.flatMap((e, i) => series().map((row, n) => ({ ...row, id: `visit-${i}-${n}`,
+    customer_id: e.customer_id, source_estimate_id: e.id, recurring_parent_id: n ? `visit-${i}-0` : null })));
+  const tables = { 'estimates as e': estimates, 'scheduled_services as s': visits };
+  const conn = (table) => new Proxy({}, { get: (query, key, self) => (key === 'then'
+    ? (resolve) => resolve(tables[table] || []) : () => self) });
+  conn.raw = () => null;
+  let turns = 0;
+  let open = true;
+  (function otherRequest() { turns += 1; if (open) setImmediate(otherRequest); }());
+  const gaps = await findAcceptedRecurringScheduleGaps({ now: new Date('2040-01-01T17:00:00Z') }, conn)
+    .finally(() => { open = false; });
+  expect(gaps).toEqual([]);
+  expect(turns).toBeGreaterThanOrEqual(estimates.length);
 });

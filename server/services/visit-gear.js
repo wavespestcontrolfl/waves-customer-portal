@@ -232,7 +232,7 @@ const isGranular = (product) => {
 // A lawn care visit measures the sprinklers and sprays spots: weeds with their own backpack, the rest with the B&G (owner 2026-12-26).
 const LAWN_GEAR = { keys: ['sprinkler_gauges', 'weed_backpack', 'bg_sprayer'] };
 // What the lawn card's Bring step lists (lawn-card.js), as the month needs it.
-const LAWN_CARD_GEAR = ['lawn_rig', 'lawn_gun_tip', 'push_spreader', 'weed_backpack', 'bg_sprayer', 'hand_spreader', 'flowzone_battery', 'gloves', 'safety_glasses', 'sprinkler_gauges'];
+const LAWN_CARD_GEAR = ['lawn_rig', 'lawn_gun_tip', 'push_spreader', 'weed_backpack', 'bg_sprayer', 'flowzone_battery', 'gloves', 'safety_glasses', 'sprinkler_gauges'];
 
 // One service's own gear, beside its checklist. A consultation brings nothing.
 // `protocolVisit`: the program and visit, when they are known already (an SOP); else the booked name gives them.

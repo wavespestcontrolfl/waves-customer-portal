@@ -78,3 +78,19 @@ test('a goodbye until next year closes the thread; one that asks for anything do
     expect([body, closesThread(body, { awaitingAnswer: false })]).toEqual([body, false]);
   }
 });
+test('thanks for a visit, and "any sign of a bug we will call you", close the thread (owner 2027-01-01)', () => {
+  for (const body of ['Thank you for stopping by!', 'Thanks so much for coming out today', 'Hey, thank you for stopping by. And any sign of a bug we will call you expeditiously. Thanks again and happy new year \u{1F388}', "Thank you. If we see any more we'll call you."]) {
+    expect([body, closesThread(body, { awaitingAnswer: false }), closesThread(body, { awaitingAnswer: true })]).toEqual([body, true, false]);
+    expect([body, isCourtesyOnly(body, { awaitingAnswer: false })]).toEqual([body, false]); // the automatic reply is unchanged
+  }
+  for (const body of ['Thank you for stopping by, but I still see ants', 'Thanks for coming out. You missed the back yard', 'We see signs of a bug, call you later', 'Any sign of a bug we will call you to cancel', 'Thank you for stopping by the gate code is wrong', 'If we see any more we will call you and want a refund']) {
+    expect([body, closesThread(body, { awaitingAnswer: false })]).toEqual([body, false]);
+  }
+});
+test('"No, it\'s all good" closes only after our apology', () => {
+  const after = (prior_outbound_body, message_body = "No, it's all good") => leavesNothingToAnswer({ message_body, prior_outbound_body, media: [], metadata: {} });
+  expect(after('Hey Pat, sorry I just saw your text now. Please accept my apologies and let me know how I can accommodate in the future')).toBe(true);
+  expect(after('Sorry for the wait, Pat.', 'No worries')).toBe(true);
+  for (const prior of ['Your visit is tomorrow between 10 and 12.', 'Sorry about that. Do you still want the visit?', 'Sorry! Let me know how I can help with the ants and which day works', 'Sorry, let us know if Friday works']) expect([prior, after(prior)]).toEqual([prior, false]);
+  expect(after('Sorry for the wait, Pat.', "No, it's all good but cancel Friday")).toBe(false);
+});

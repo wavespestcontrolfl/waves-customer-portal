@@ -1912,8 +1912,10 @@ describe('SMS review bell (owner ruling 2026-10-21)', () => {
   });
 
   test('Codex #6414 r3: the reason follows the duration label, not just the outcome code', () => {
-    const why = (duration) => reviewBellCopy({ customer: {}, exceptions: [{ field: 'access_notes', outcome: 'temporary_instruction', duration }] }).why;
-    expect(why('uncertain')).toBe('Wanted to save as access note; it is not clear if this is lasting or just for one visit.');
+    const why = (duration, field = 'access_notes') => reviewBellCopy({ customer: {}, exceptions: [{ field, outcome: 'temporary_instruction', duration }] }).why;
+    expect(why('uncertain', 'lockbox_code')).toBe('Wanted to save as lockbox code; it is not clear if this is lasting or just for one visit.');
+    // A note of unclear length saves itself, so a held one was stopped by its one-visit words (owner 2027-01-01).
+    expect(why('uncertain')).toBe('Wanted to save as access note; the text sounds like a one-time instruction.');
     expect(why('visit_only')).toBe('Wanted to save as access note; the text sounds like a one-time instruction.');
     expect(why('durable')).toBe('Wanted to save as access note; the text sounds like a one-time instruction.');
   });

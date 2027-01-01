@@ -549,7 +549,7 @@ const LANE_TITLES = {
   mosquito_misting_install: 'Misting install',
   plugging: 'Plugging',
   lawn_soil_test: 'Soil test',
-  area_addon_bed_pre_emergent: 'Bed pre-emergent',
+  area_addon_bed_pre_emergent: 'Bed weeds',
   area_addon_fire_ant_yard: 'Fire ant yard',
   area_addon_hardscape_weed: 'Hard-surface weed',
   area_addon_lawn_insect_preventive: 'Lawn insect preventive',
@@ -891,7 +891,6 @@ export function ReportCard({
     <section className="tech-visit-card tech-report-card" aria-labelledby={`${textId}-title`}>
       <div className="tech-visit-section-head">
         <h3 id={`${textId}-title`} className="tech-visit-section-title">Report the customer will see</h3>
-        <span className="tech-visit-muted">{edited ? 'Edited by you' : 'Written for you'}</span>
       </div>
       {draft.deterministic && (
         <p className="tech-visit-muted">The writer was unavailable, so this is the standard report. Tap Rewrite to try the writer.</p>
