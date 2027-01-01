@@ -674,6 +674,27 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
       expect(await places()).toEqual(STAYED);
     });
 
+    test('an unclear answer, asked again in the same breath: nothing moves until the caller speaks', async () => {
+      await say();
+      callerAnswers();
+      expect(await say()).toMatch(/Nothing has moved yet/);
+      expect(await say('both')).toMatch(/Nothing has moved yet/);
+      expect(await places()).toEqual(STAYED);
+    });
+
+    test('the other job went away while they were moving: the one waits for a new answer', async () => {
+      await say();
+      callerAnswers();
+      const relay = require('../services/voice-agent/relay-context');
+      const spy = jest.spyOn(relay, 'claimOwnedElsewhere').mockResolvedValue(true);
+      try { expect(await say('both', { sessionKey: 'now' })).toMatch(/just changed, so nothing moved/); } finally { spy.mockRestore(); }
+      await trx('scheduled_services').where({ id: pest.id }).update({ status: 'cancelled' });
+      expect(await say()).toMatch(/^Nothing has moved\..*ask whether to move only the Lawn Care/);
+      expect((await places())[0]).toBe(STAYED[0]);
+      callerAnswers();
+      expect(await say('one')).toMatch(/^Visit rescheduled to/);
+    });
+
     test('after a time that did not fit, another time waits for the caller to speak again', async () => {
       await neighbor('15:00');
       await say();
