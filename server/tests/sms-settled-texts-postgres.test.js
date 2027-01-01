@@ -13,7 +13,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/estimate-conversion-agent', () => ({
   ...jest.requireActual('../services/estimate-conversion-agent'), processInboundSms: jest.fn(async () => 'drafted'),
 }));
-jest.mock('../services/sms-draft-spend', () => ({ takeCheck: jest.fn(async () => true), takeDraft: jest.fn(async () => true) }));
+jest.mock('../services/sms-draft-spend', () => ({ takeCheck: jest.fn(async () => true), takeDraft: jest.fn(async () => true), finishCheck: jest.fn(), finishDraft: jest.fn() }));
 jest.mock('../services/sms-person-check', () => ({ personCheck: jest.fn(async () => 'no') }));
 
 const { randomUUID } = require('node:crypto');
