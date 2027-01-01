@@ -6,6 +6,7 @@
  */
 const { billingTech, fenceTechRoute, alertTechBilling, money } = require('./tech-billing');
 const { lockedInvoiceCheck, ring } = require('./tech-invoices');
+const { TOUCH_CLAIM_TTL_MS } = require('./invoice-followups');
 const { invoiceAmountDue } = require('./invoice-helpers');
 const { AUTO_CLEARABLE_REASON } = require('./billing-pause');
 
@@ -16,7 +17,14 @@ const refused = (message) => Object.assign(new Error(message), { statusCode: 409
 // A reminder already being sent asks for the whole bill, whatever plan is saved meanwhile.
 async function refuseReminderGoingOut(trx, id) {
   const reminder = await trx('invoice_followup_sequences').where({ invoice_id: id }).forUpdate().first('touch_claimed_at');
-  if (reminder?.touch_claimed_at) throw refused('A reminder for this invoice is going out now. Try again in a few minutes.');
+  if (reminder?.touch_claimed_at > new Date(Date.now() - TOUCH_CLAIM_TTL_MS)) throw refused('A reminder for this invoice is going out now. Try again in a few minutes.');
+}
+
+// The box names whose invoice it showed and what was due: a bill merged to somebody else, or changed, is not the one they meant.
+async function refuseStale(trx, id, { customerId, due }) {
+  const invoice = await trx('invoices').where({ id }).first();
+  if (customerId !== invoice.customer_id) throw refused('This invoice belongs to another customer now. Open it again.');
+  if (Number(due) !== invoiceAmountDue(invoice)) throw refused('The amount due changed. Open the invoice again.');
 }
 
 // act: what a refusal says they cannot do. body: the form's fields. seen: the one holding the amount due it showed. answer: what
@@ -24,11 +32,11 @@ async function refuseReminderGoingOut(trx, id) {
 // nothing.
 const ACTIONS = {
   credit: {
-    act: 'apply credit to', body: ['note', 'amountDue'], seen: 'amountDue', answer: ['ok', 'applied', 'fully_covered', 'balance'],
+    act: 'apply credit to', body: ['customerId', 'note', 'amountDue'], seen: 'amountDue', answer: ['ok', 'applied', 'fully_covered', 'balance'],
     bell: ({ cover }) => (cover ? { what: `${money(cover)} account credit`, did: 'paid with the customer\'s credit' } : null),
   },
   plan: {
-    act: 'set up a payment plan for', body: ['totalBalance', 'paymentAmount', 'paymentFrequency', 'planStartDate', 'nextPaymentDate', 'notes'], seen: 'totalBalance', answer: ['ok'], also: refuseReminderGoingOut,
+    act: 'set up a payment plan for', body: ['customerId', 'totalBalance', 'paymentAmount', 'paymentFrequency', 'planStartDate', 'nextPaymentDate', 'notes'], seen: 'totalBalance', answer: ['ok'], also: refuseReminderGoingOut,
     bell: () => ({ what: 'payment plan', did: 'set up a payment plan' }),
   },
   cancelPlan: {
@@ -46,7 +54,7 @@ const techInvoiceAction = (name) => (req, res, next) => {
     // All of it at once: the save changes the customer too, and two taps that each shared the row would wait for one another.
     await trx('customers').where({ id: (await trx('invoices').where({ id }).first('customer_id')).customer_id }).forUpdate().first('id');
     await theirs(trx, id);
-    if (seen && Number(req.body[seen]) !== invoiceAmountDue(await trx('invoices').where({ id }).first())) throw refused('The amount due changed. Open the invoice again.');
+    if (seen) await refuseStale(trx, id, { customerId: req.body.customerId, due: req.body[seen] });
     await also?.(trx, id);
   };
   // Once for what was saved: not for a repeat, and still when a step after the save failed.

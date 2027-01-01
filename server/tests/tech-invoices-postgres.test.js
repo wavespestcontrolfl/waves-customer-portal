@@ -816,7 +816,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     await reminders(mine);
     // What the pop-up shows: the balance their Billing tab already reads.
     expect((await call('GET', `/customers/${mine.customer_id}/credits`)).body.balance).toBe(200);
-    const pay = (invoice, body = {}) => call('POST', `/invoices/${invoice.id}/apply-credit`, { amountDue: 120, ...body });
+    const pay = (invoice, body = {}) => call('POST', `/invoices/${invoice.id}/apply-credit`, { customerId: invoice.customer_id, amountDue: 120, ...body });
     // Moved just before the credit is taken.
     const Invoices = require('../services/invoice');
     const lock = Invoices.lockInvoiceOwnershipRows;
@@ -844,6 +844,11 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect([await creditOf(mine), await row('invoices', mine.id)]).toMatchObject([80, { status: 'prepaid', setup_fee_waived: false }]);
     expect((await pay(mine)).status).toBe(400);
     expect(await creditOf(mine)).toBe(80);
+    // Merged to another customer of theirs while the pop-up was open: that one's credit is not taken.
+    const [shown, other] = [await bill(me.id, {}, { account_credits: 200 }), await bill(me.id, {}, { account_credits: 200 })];
+    await db('invoices').where({ id: shown.id }).update({ customer_id: other.customer_id });
+    expect((await pay(shown)).body.error).toMatch(/another customer now/);
+    expect([await creditOf(shown), await creditOf(other)]).toEqual([200, 200]);
     // Two taps at once: one pays, the other is told so, and neither waits for the other.
     const twice = await bill(me.id, {}, { account_credits: 300 });
     const both = (await Promise.all([pay(twice), pay(twice)])).map(({ status }) => status).sort();
@@ -862,19 +867,21 @@ postgres('the Invoices page of a technician who handles billing', () => {
   test('a payment plan: the form\'s own fields, emailed once, and cancelled by its own id', async () => {
     const mine = await bill(me.id);
     await reminders(mine);
-    const make = (fields) => call('POST', `/invoices/${mine.id}/payment-plan`, plan(fields));
+    const make = (fields) => call('POST', `/invoices/${mine.id}/payment-plan`, plan({ customerId: mine.customer_id, ...fields }));
     const moved = meanwhile(() => giveAway(mine));
     expect(await make()).toMatchObject({ status: 409 });
     moved.mockRestore();
     expect([await plansOf(mine), sent]).toEqual([[], []]);
     await db('scheduled_services').where({ customer_id: mine.customer_id }).update({ technician_id: me.id });
     expect((await make({ totalBalance: 100 })).status).toBe(409);
+    expect((await make({ customerId: (await bill(me.id)).customer_id })).body.error).toMatch(/another customer now/);
     expect((await make({ paymentAmount: 0.001 })).status).toBe(400);
     // A reminder already going out asks for the whole bill.
     const claimed = (at) => db('invoice_followup_sequences').where({ invoice_id: mine.id }).update({ touch_claimed_at: at });
     await claimed(new Date());
     expect((await make()).body.error).toMatch(/reminder for this invoice is going out/);
-    await claimed(null);
+    // One whose sender stopped is not waited for.
+    await claimed(new Date(Date.now() - 11 * 60 * 1000));
     expect(await plansOf(mine)).toEqual([]);
     // A saved card is not theirs to name.
     const made = await make({ paymentMethodId: randomUUID(), notes: 'Paid monthly' });
@@ -913,7 +920,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
       if (asked === 2) await giveAway(mine);
       return real(trx, id);
     });
-    expect((await call('POST', `/invoices/${mine.id}/payment-plan`, plan())).body).toMatchObject({ ok: true, email: { ok: false, skipped: true } });
+    expect((await call('POST', `/invoices/${mine.id}/payment-plan`, plan({ customerId: mine.customer_id }))).body).toMatchObject({ ok: true, email: { ok: false, skipped: true, error: expect.stringMatching(/could not be checked again/) } });
     spy.mockRestore();
     expect(await plansOf(mine)).toHaveLength(1);
     expect(sent).toEqual([]);
