@@ -94,7 +94,7 @@ const SKIP = !process.env.DATABASE_URL;
       const { toolsFor } = require('../services/claude-changes');
       const { CARDS_ONLY_TOOLS } = require('../services/claude-access');
       // A new tool goes on one of these two lists. Off the first, a chat his answer started never has it.
-      const never = ['make_change', 'find_screen_changes', 'make_screen_change', 'promise_check', 'list_fixes', 'suggest_fix', 'fix_shipped', 'start_job'];
+      const never = ['make_change', 'find_screen_changes', 'make_screen_change', 'promise_check', 'save_note', 'find_notes', 'list_fixes', 'suggest_fix', 'fix_shipped', 'start_job'];
       const all = new Set([true, false].flatMap((asksFirst) => toolsFor({ asksFirst, only: CARDS_ONLY_TOOLS }).map(({ name }) => name)));
       expect([...all].sort()).toEqual([...CARDS_ONLY_TOOLS, ...never].sort());
     });

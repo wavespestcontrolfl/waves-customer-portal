@@ -14,6 +14,9 @@ export const ANTAPEX_LEVELS = [10, 20, 30];
 const GENTROL_EC3 = /\bgentrol complete ec3\b/i;
 const GENTROL_EC3_LEVELS = [1.3, 2.6, 5.2];
 
+/** Whether a roach gel bait is on the visit, whatever its brand (Vendetta Plus does not say gel). */
+export const hasRoachGel = (rows) => rows.some((row) => row.active && /roach gel\b|\bvendetta\b/i.test(row.name));
+
 export const isRoachCard = (card) => card?.programKey === 'cockroach';
 const reasonOf = (card) => card.matchedVisit?.reason;
 

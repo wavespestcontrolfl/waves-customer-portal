@@ -153,4 +153,46 @@ const labelFacts = (epaNumber) => FACTS[labelNumber(epaNumber)] || null;
 /** [EPA number, facts], by the name the program uses. */
 const labelByName = (name) => Object.entries(FACTS).find(([, facts]) => String(name || '').startsWith(facts.name)) || [];
 
-module.exports = { FACTS, labelNumber, labelFacts, labelByName };
+// The pests each label names, for the products a one-pest visit offers (services/one-pest-products.js). Read from the EPA copy of each
+// label, 2027-01-01, one by one: EPA's own index leaves pests out. `german_roach` is inside work: a label that puts cockroaches only
+// outside, under slabs or in crawl spaces (Bifen XTS, Cyper TC), or names only the big outdoor roaches (Taurus, Navigator), is
+// `outdoor_roach` alone. "Ants (excluding fire ants)" is `ant` without `fire_ant`.
+const ROACHES = ['german_roach', 'outdoor_roach'];
+const TREATS = {
+  '91234-401': [...ROACHES, 'flea', 'bed_bug', 'wasp', 'ant', 'fire_ant', 'spider'], // Antapex
+  '91234-243': [...ROACHES, 'flea', 'bed_bug', 'wasp', 'ant', 'fire_ant', 'spider'], // Adjourn SC
+  '101563-143': [...ROACHES, 'flea', 'bed_bug', 'wasp', 'ant', 'fire_ant', 'spider'], // Suspend Polyzone
+  '101563-4': [...ROACHES, 'flea', 'bed_bug', 'wasp', 'ant', 'fire_ant', 'spider'], // Suspend SC
+  '101563-165': [...ROACHES, 'flea', 'bed_bug', 'wasp', 'ant', 'fire_ant', 'spider'], // Temprid FX
+  '101563-6': [...ROACHES, 'flea', 'bed_bug', 'wasp', 'ant', 'fire_ant', 'spider'], // Delta Dust
+  '10404-120': [...ROACHES, 'flea', 'bed_bug', 'wasp', 'ant', 'fire_ant', 'spider'], // Crosscheck Plus
+  '100-1066': [...ROACHES, 'flea', 'bed_bug', 'wasp', 'ant', 'fire_ant', 'spider'], // Demand CS
+  '53883-389': [...ROACHES, 'flea', 'bed_bug', 'wasp', 'ant', 'fire_ant', 'spider'], // Cyzmic CS
+  '53883-90': [...ROACHES, 'flea', 'bed_bug', 'wasp', 'ant', 'fire_ant', 'spider'], // Permethrin SFR
+  '101563-363': [...ROACHES, 'flea', 'bed_bug', 'wasp', 'ant', 'spider'], // Scion
+  '1021-2574': [...ROACHES, 'flea', 'bed_bug', 'wasp', 'ant', 'spider'], // Onslaught FastCap
+  '73079-12': [...ROACHES, 'flea', 'bed_bug', 'ant', 'spider'], // CimeXa
+  '53883-189': ['outdoor_roach', 'flea', 'wasp', 'ant', 'fire_ant', 'spider'], // Bifen XTS
+  '53883-92': ['outdoor_roach', 'flea', 'wasp', 'ant', 'fire_ant', 'spider'], // Cyper TC
+  '53883-279': ['outdoor_roach', 'wasp', 'ant', 'spider'], // Taurus SC
+  '93182-23': ['outdoor_roach', 'wasp', 'ant', 'spider'], // Navigator SC
+  '100-1111': [...ROACHES, 'flea', 'ant'], // Archer IGR
+  '53883-335': [...ROACHES, 'flea', 'ant'], // Tekko Pro IGR
+  '2724-351': [...ROACHES, 'bed_bug'], // Gentrol IGR: its fleas are for fogging large food plants
+  '89459-119': ['german_roach', 'bed_bug', 'ant', 'spider'], // Gentrol Complete EC3
+  '100-1484': ROACHES, // Advion Evolution roach gel
+  '1021-2593': ['german_roach'], // Vendetta Plus
+  '101563-45': [...ROACHES, 'ant', 'fire_ant'], // Maxforce Complete granular bait
+  '100-1498': ['ant', 'fire_ant'], // Advion Ant Gel
+  '100-1481': ['ant', 'fire_ant'], // Advion Fire Ant Bait
+  '2724-496': ['ant', 'fire_ant'], // Extinguish Plus
+  '64405-24': ['ant'], // DominAnt
+  '53883-229': ['ant'], // Dominion 2L
+  '101563-388': ['flea', 'ant', 'fire_ant'], // Talstar XTRA
+  '1021-2776': ['bed_bug'], // Crossfire
+  '73079-15': ['bed_bug'], // Aprehend
+  '499-550': ['wasp', 'spider'], // Wasp-Freeze II
+};
+const labelTreats = (epaNumber) => TREATS[labelNumber(epaNumber)] || [];
+
+module.exports = { FACTS, labelNumber, labelFacts, labelByName, labelTreats };
