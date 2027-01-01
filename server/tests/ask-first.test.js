@@ -21,6 +21,7 @@ const FILES = {
   'server/routes/pay.js': "const d = require('../services/estimate-deposits');\n",
   ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [`server/services/walnut-${'x'.repeat(n)}.js`, `module.exports = ${n};\n`])),
   'server/services/lonely-report.js': 'module.exports = 1;\n',
+  'ios/OdometerWidget.swift': '// The widget.\n',
   'server/services/live-clock.js': '/** When the truck gets there: the ETA from its GPS. */\nmodule.exports = 1;\n',
   'docs/one-home-per-fact.md': '# One home\n\n| Fact | Home | Look-up |\n| --- | --- | --- |\n| ETA of a truck | `live-clock.js` | get_truck_status |\n| Stock | `stock.js` | query_stock |\n',
   'docs/lime.md': `# Lime\n\n${[1, 2, 3, 4].map((n) => `- Owner 2026-12-0${n}: the orange crate ${n} is blue.`).join('\n')}\n\nOwner 2026-12-09: a quince is fine.\n`,
@@ -101,6 +102,13 @@ test('when nothing holds every word, the rare word decides', async () => {
   const out = await ask('blue crate orange quince walrus');
   expect(out).toContain('No ruling holds all your words');
   expect((await ask('crate quince')).match(/a quince is fine/g)).toHaveLength(1);
+});
+
+test('a switch set to a mode is never called off, and Swift counts as code', async () => {
+  const mode = (row) => ask('trenching card', { portal: async (name) => (name === 'explain_switch' ? { switches: [{ switch: 'GATE_TRENCHING_CARD', what_it_does: 'Card.', ...row }] } : {}) });
+  expect(await mode({ is_on: null, set_to: 'live' })).toContain('GATE_TRENCHING_CARD: set to live. Card.');
+  expect(await mode({ is_on: null })).toContain('GATE_TRENCHING_CARD: not shown as on or off. Card.');
+  expect(await ask('odometer widget')).toContain('- ios/OdometerWidget.swift');
 });
 
 test('a search that finds nothing anywhere says that it failed', async () => {

@@ -37,7 +37,6 @@ const SAME = [
   ['quot', 'estimat'], ['appointment', 'visit', 'book'], ['technician', 'tech'], ['staff', 'employe'], ['phon', 'voic', 'call'],
   ['dispatch', 'schedul', 'rout'], ['remind', 'notif'], ['owe', 'balanc', 'unpaid'], ['stock', 'inventor'], ['warrant', 'guarante'],
 ];
-const CODE_FILE = /^(server|client\/src|shared|scripts|ops)\/.*\.(js|jsx|mjs)$/;
 const NOTHING = 'NOTHING MATCHED ANYWHERE. This is a failed search, not an answer: try the words the screen or the code would use, one or two at a time.';
 const TEST_FILE = /\.test\.|\/(tests?|migrations|fixtures|__tests__)\//;
 const SHOWN = 8;
@@ -363,12 +362,14 @@ const portalLines = ({ look_ups: tools = [], screens = [] }) => [
 const noteLines = ({ notes = [] }) => notes.slice(0, FILES_SHOWN).map(({ name, finished, next = '', links = [] }) => (
   `${name}${finished ? ' (finished)' : ''}${next ? `. Next: ${short(oneLine(next), 160)}` : ''}${links.length ? ` ${links.slice(0, 2).join(' ')}` : ''}`));
 
+const switchState = ({ is_on: on, set_to: to }) => [on === true && 'ON', on === false && 'OFF', to && `set to ${to}`].filter(Boolean).join(', ') || 'not shown as on or off';
+
 /** Each switch with what production says now, or that it could not be read. */
 async function switchLines(portal, names) {
   return Promise.all(names.slice(0, SHOWN).map(async (name) => {
     const { switches: found = [] } = await portal('explain_switch', { about: name });
     const one = found.find((row) => row.switch === name);
-    return `${name}: ${one ? `${one.is_on ? 'ON' : 'OFF'}${one.set_to ? `, set to ${one.set_to}` : ''}. ${short(oneLine(one.what_it_does || ''), 200)}` : 'the portal does not know it, so it may not be live yet'}`;
+    return `${name}: ${one ? `${switchState(one)}. ${short(oneLine(one.what_it_does || ''), 200)}` : 'the portal does not know it, so it may not be live yet'}`;
   }));
 }
 
@@ -387,7 +388,7 @@ async function fromOutside(place, title, look) {
  * and one in the name for twice as much. A file with under half of what the words can weigh is not about them.
  */
 function matchingFiles(root, tracked, words) {
-  const files = tracked.filter((file) => CODE_FILE.test(file) && !TEST_FILE.test(file) && file !== GATES);
+  const files = tracked.filter((file) => CODE.test(file) && !TEST_FILE.test(file) && file !== GATES);
   const texts = readAll(root, files);
   const about = files.map((file) => {
     const says = topComment(texts.get(file));
