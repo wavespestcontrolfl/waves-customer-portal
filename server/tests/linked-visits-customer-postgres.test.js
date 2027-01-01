@@ -412,6 +412,45 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
     expect(seen.filter((sql) => /from "scheduled_services" as "s"/.test(sql) && /"s"\."office_move_approved_for"/.test(sql))).toHaveLength(2); // this test's own read, then the others
   });
 
+  test('a third linked job adds no reads to the page', async () => {
+    const { customerOffer } = require('../services/linked-visits-customer');
+    await trx('scheduled_services').whereIn('id', [lawn.id, pest.id]).update({ customer_asked_time: true });
+    const reads = async () => {
+      const svc = await require('../routes/reschedule-public')._internals.loadById(lawn.id);
+      const seen = [];
+      const note = (query) => seen.push(query.sql);
+      trx.on('query', note);
+      try { expect((await customerOffer(svc, keyOf(lawn))).together).toBe(true); } finally { trx.removeListener('query', note); }
+      return seen;
+    };
+    await reads(); // what is read once per process is out of the way
+    const two = await reads();
+    await visit('Mosquito', '10:00', { customer_asked_time: true });
+    const three = await reads();
+    // Who pays is the shared day read's own rule (linked-day-jobs.js, payer.js resolveForInvoice), job by job.
+    const own = (list) => list.filter((sql) => !/^select "payer_id"/.test(sql));
+    expect(own(three)).toHaveLength(own(two).length);
+  });
+
+  test('the batched intent and restore count answer as the single ones do', async () => {
+    const promise = require('../services/time-promise');
+    const fence = require('../services/cancel-generation-fence');
+    const at = (minutesAgo) => new Date(Date.now() - minutesAgo * 60000);
+    const log = (job, over) => trx('reschedule_log').insert({ scheduled_service_id: job.id, customer_id: customerId, original_date: day, new_date: day, reason_code: 'x', initiated_by: 'admin', original_window: '09:00-10:00', new_window: '11:00-12:00', created_at: at(30), ...over });
+    const mk = async (asked, askedAt) => visit('Mosquito', '10:00', { customer_asked_time: asked, customer_asked_time_at: askedAt });
+    const jobs = [await mk(true, null), await mk(true, at(60)), await mk(true, at(10)), await mk(false, null), await mk(null, null), await mk(true, at(60))];
+    await log(jobs[1]); await log(jobs[2]); await log(jobs[3]);
+    await log(jobs[5], { new_window: '09:00-12:00' }); // longer only: the choice still holds
+    await trx('job_status_history').insert({ job_id: jobs[0].id, from_status: 'cancelled', to_status: 'confirmed' });
+    const many = await promise.loadCurrentIntents(trx, jobs);
+    const counts = await fence.restorationCounts(trx, jobs.map(({ id }) => id));
+    for (const job of jobs) {
+      expect([many.get(job.id), counts.get(job.id)]).toEqual([(await promise.memberIntentState(trx, job)).intent, await fence.countRestorations(trx, job.id)]);
+    }
+    expect([...many.values()]).toEqual([true, null, true, null, null, true]);
+    expect([...counts.values()]).toEqual([1, 0, 0, 0, 0, 0]);
+  });
+
   test('a text that did not go out is not promised', async () => {
     await trx('sms_templates').where({ template_key: 'appointment_rescheduled' }).update({ is_active: false });
     expect(await both(lawn, '13:00')).toMatchObject({ status: 200, body: { success: true, texted: false } });
