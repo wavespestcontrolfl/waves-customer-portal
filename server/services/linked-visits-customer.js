@@ -96,24 +96,19 @@ function driveBetween(a, b) {
   return Math.ceil(gap.travelGapEnabled() ? gap.requiredGapMinutes(a.at, b.at) : require('./auto-dispatch/geo').driveMin(a.at, b.at)) || gap.travelBufferMinutes();
 }
 
-// The landings of each technician, and one technician's as one longer visit, done one after another: `room` is the minutes from
-// the first arrival until all are done, `onTime` whether each starts inside its own two-hour window, `stretches` the hours to keep
-// free: all of it, and the last job's own from its own home, where the technician drives on from.
+// The landings of each technician, and one technician's as one longer visit, done one after another: `stops` in order, each with the
+// minutes the technician is there (`from`, `to`), `room` from the first arrival until all are done, and `onTime` whether each
+// starts inside its own two-hour window.
 const routesOf = (landings, techOf) => [...new Set(landings.map((one) => techOf(one) || null))].map((tech) => landings.filter((one) => (techOf(one) || null) === tech));
 function blockOf(route) {
-  const jobs = [...route].sort((a, b) => minutes(a.window.start) - minutes(b.window.start));
-  const from = minutes(jobs[0].window.start);
-  let done = from;
-  let last = from;
-  let onTime = true;
-  for (const [i, one] of jobs.entries()) {
+  const stops = [];
+  for (const one of [...route].sort((a, b) => minutes(a.window.start) - minutes(b.window.start))) {
     const start = minutes(one.window.start);
-    const arrival = Math.max(done + driveBetween(jobs[i - 1], one), start);
-    onTime = onTime && arrival <= start + ARRIVAL_WINDOW_MIN;
-    last = arrival;
-    done = arrival + Math.max(Number(one.job.estimated_duration_minutes) || 0, minutes(one.window.end) - start);
+    const before = stops.at(-1);
+    const from = Math.max(before ? before.to + driveBetween(before, one) : start, start);
+    stops.push({ ...one, from, to: from + Math.max(Number(one.job.estimated_duration_minutes) || 0, minutes(one.window.end) - start) });
   }
-  return { first: jobs[0], room: done - from, onTime, stretches: [{ ...jobs[0], from, to: done }, { ...jobs.at(-1), from: last, to: done }] };
+  return { stops, room: stops.at(-1).to - stops[0].from, onTime: stops.every((one) => one.from <= minutes(one.window.start) + ARRIVAL_WINDOW_MIN) };
 }
 
 // The block's first hour on the page's own open-hours list, every moving job left out of it. That list names only the hours beside the
@@ -127,14 +122,17 @@ async function openHour(svc, { window, room, ids, date, config }) {
   return list?.days?.find((day) => day.date === date)?.slots?.find((slot) => slot.start_time === window.start && slot.make_room !== true);
 }
 
+const hhmm = (total) => `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+
 // The mover checks each job's own length against everybody else's visits; the whole block is checked here, with the days locked.
 async function assertRoomForAll(trx, plans, locked, date) {
   // A length changed meanwhile: the day's open hours were read for the old one.
   const lengthOf = (job) => Number(job.estimated_duration_minutes) || 0;
   if (plans.some(({ job }) => lengthOf(locked.find((now) => same(now.id, job.id))) !== lengthOf(job))) throw listChanged();
   const excludeServiceIds = plans.map(({ job }) => job.id);
-  const hhmm = (total) => `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
-  for (const { job, techId, at, from, to } of routesOf(plans, (one) => one.techId).flatMap((route) => blockOf(route).stretches)) {
+  // All of it, and the last job's own stretch from its own home, where the technician drives on from.
+  const stretches = routesOf(plans, (one) => one.techId).map((route) => blockOf(route).stops).flatMap((stops) => [{ ...stops[0], to: stops.at(-1).to }, stops.at(-1)]);
+  for (const { job, techId, at, from, to } of stretches) {
     const { rows } = await require('./rebooker').probeMoveConflicts({
       conn: trx, excludeServiceIds, options: { placeInRoute: page().bookingPlacesInRoute() }, travel: at,
       target: { id: job.id, date, windowStart: hhmm(from), windowEnd: hhmm(to), technicianId: techId, allowArrivalGrace: true },
@@ -154,27 +152,27 @@ function lockedRules(svc, { date, window }) {
   };
 }
 
-// The customer's own rules for one job at its new time: the open-hours list is read only for the first of a block.
-async function assertMayMove({ svc, window }, { range, config, date }) {
+// The customer's own rules for one job on that day.
+async function assertMayMove({ svc }, { range, config, date }) {
   const verdict = svc ? await page().pageEligibility(svc) : { ok: false };
   if (!verdict.ok || verdict.missed) throw listChanged();
   await page().assertMoveLimitAllows(svc, verdict, range, config, date);
   const inSeason = page().rescheduleEligibleDateFor(svc);
   if (inSeason && !inSeason(date)) throw noFit();
-  const { normalizeBookingServiceKey, slotOutsideCustomerPolicy } = require('../routes/booking')._internals;
-  const at = { startMin: minutes(window.start), endMin: minutes(window.end), date, startTime: window.start, now: new Date() };
-  if (slotOutsideCustomerPolicy({ ...at, serviceKey: normalizeBookingServiceKey(svc.service_type), serviceLabels: [svc.service_type].filter(Boolean) })) throw noFit();
 }
 
-// Hours the office is keeping free of outdoor work for rain, for every job.
-async function assertDry(landings, technicians, date) {
+// What the open-hours list asks of an hour, for every job: that list is read only for the first. The customer hours for the hour it is
+// given; its service's own start rule, and the hours the office keeps free of outdoor work for rain, for when the technician gets to it.
+async function assertOwnHours(stops, techId, date) {
+  const { normalizeBookingServiceKey, slotBlockedByServicePolicy } = require('../routes/booking')._internals;
   const rain = require('./scheduling/rain-outdoor-hold');
   const holds = await rain.loadActiveOutdoorHolds();
-  if (!holds.length) return;
-  for (const { job, svc, window } of landings) {
-    const slot = { date, start_time: window.start, end_time: window.end, technician_id: technicians.get(job.id) };
-    const open = await rain.filterOutdoorHeldSlots([slot], { holds, serviceType: svc.service_type, serviceKey: svc.service_key_snapshot });
-    if (!open.length) throw noFit(landings.length);
+  for (const { svc, window, from, to } of stops) {
+    if (!require('./scheduling/customer-windows').customerWindowAdmits({ startMin: minutes(window.start), endMin: minutes(window.end) })) throw noFit();
+    const service = { serviceKey: normalizeBookingServiceKey(svc.service_type), serviceLabels: [svc.service_type].filter(Boolean) };
+    if (slotBlockedByServicePolicy({ ...service, date, startTime: hhmm(from), now: new Date() })) throw noFit();
+    const slot = { date, start_time: hhmm(from), end_time: hhmm(to), technician_id: techId };
+    if (!(await rain.filterOutdoorHeldSlots([slot], { holds, serviceType: svc.service_type, serviceKey: svc.service_key_snapshot })).length) throw noFit();
   }
 }
 
@@ -182,11 +180,13 @@ async function assertDry(landings, technicians, date) {
 async function techniciansFor(landings, { ids, date, config }) {
   const found = new Map();
   for (const route of routesOf(landings, (one) => one.job.technician_id)) {
-    const { first, room, onTime } = blockOf(route);
+    const { stops, room, onTime } = blockOf(route);
+    const [first] = stops;
     const slot = onTime && await openHour(first.svc, { window: first.window, room, ids, date, config });
     const techId = slot?.technician_id;
     const keeps = !first.job.technician_id || same(techId, first.job.technician_id);
     if (!slot || !keeps || [...found.values()].includes(techId)) throw noFit(landings.length);
+    await assertOwnHours(stops, techId, date);
     for (const { job } of route) found.set(job.id, techId);
   }
   return found;
@@ -206,7 +206,6 @@ async function customerPlans(jobs, id, { date, start }) {
   if (landings.find(({ job }) => same(job.id, id)).window.start !== start) throw noFit(jobs.length);
   for (const landing of landings) await assertMayMove(landing, { range, config, date });
   const technicians = await techniciansFor(landings, { ids, date, config });
-  await assertDry(landings, technicians, date);
   const plans = [];
   for (const { job, window, svc, at } of landings) {
     const techId = technicians.get(job.id);

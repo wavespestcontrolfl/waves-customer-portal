@@ -187,21 +187,29 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
   test('the second job keeps its own start rule: an attic treatment late on a summer morning moves neither', async () => {
     const policy = require('../services/scheduling/service-booking-policy');
     const real = policy.evaluateBookingSlotPolicy;
-    const summer = `${Number(next.slice(0, 4)) + 1}-07-15`;
+    const year = Number(next.slice(0, 4)) + 1;
+    let on = `${year}-07-15`;
     await trx('scheduled_services').where({ id: pest.id }).update({ service_type: 'Bora-Care Wood Treatment Service' });
-    const spy = jest.spyOn(policy, 'evaluateBookingSlotPolicy').mockImplementation((args) => real({ ...args, date: summer }));
+    const spy = jest.spyOn(policy, 'evaluateBookingSlotPolicy').mockImplementation((args) => real({ ...args, date: on }));
     try {
       expect(await both(lawn, '13:00')).toMatchObject({ status: 409, body: { code: 'LINKED_NO_FIT' } });
       expect(await places()).toEqual(STAYED);
+      on = `${year + 1}-01-15`;
+      expect((await both(lawn, '13:00')).status).toBe(200);
     } finally { spy.mockRestore(); }
-    expect((await both(lawn, '13:00')).status).toBe(200);
   });
 
-  test('hours kept free of outdoor work for rain hold for the second job too', async () => {
+  test('hours kept free of outdoor work for rain hold for the second job too, when the technician gets to it', async () => {
     process.env.GATE_RAINOUT_BATCH_MOVER = 'true';
+    const rain = require('../services/scheduling/rain-outdoor-hold');
     try {
       await trx('scheduled_services').where({ id: lawn.id }).update({ service_type: 'Rodent Trapping Service' });
-      await require('../services/scheduling/rain-outdoor-hold').saveOutdoorHold({ date: next, startMin: 14 * 60, endMin: 15 * 60 });
+      await rain.saveOutdoorHold({ date: next, startMin: 14 * 60, endMin: 15 * 60 });
+      expect(await both(lawn, '13:00')).toMatchObject({ status: 409, body: { code: 'LINKED_NO_FIT' } });
+      // At 2:00 by the clock, but the job before it takes two hours.
+      await rain.clearOutdoorHold({ date: next });
+      await rain.saveOutdoorHold({ date: next, startMin: 15 * 60, endMin: 16 * 60 });
+      await trx('scheduled_services').where({ id: lawn.id }).update({ estimated_duration_minutes: 120 });
       expect(await both(lawn, '13:00')).toMatchObject({ status: 409, body: { code: 'LINKED_NO_FIT' } });
       expect(await places()).toEqual(STAYED);
     } finally { delete process.env.GATE_RAINOUT_BATCH_MOVER; }
