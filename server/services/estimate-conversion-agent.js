@@ -427,9 +427,25 @@ const needsPerson = (body) => wordsHold(body) || handOffWords(body);
 const heldByEarlier = (rows) => rows.some((row) => row.person_check === 'yes' || wordsHold(row.message_body)
   || (row.person_check !== 'no' && handOffWords(row.message_body)));
 
-// "Thanks" needs no reply. "Yes" does when it answers something we asked.
-function noReplyNeeded(decision, recentSmsThread = []) {
-  if (decision.intent !== 'no_reply_needed') return false;
+// "Thanks" needs no reply. "Yes" does when it answers something we asked. The daily limit is for real questions, so a closer never
+// reaches the paid draft: the shared closer rules, or a text made only of closing words (owner 2027-01-01). One other word ("Ok. Roaches
+// in the garage too", "ok book it") and it is drafted like any other text.
+const CLOSER_WORD_RE = /\b(?:thanks?|thx|ok(?:ay)?|good|great|perfect|worries|christmas|year|see you)\b/i;
+const SEE_YOU_RE = /\bsee (?:you|ya|y'?all|u)\b(?: (?:then|there|soon|later|tomorrow|today|(?:mon|tues|wednes|thurs|fri|satur|sun)day))*/gi;
+const CLOSING_WORDS = new Set(("thanks thank thx you u so soo sooo much very ok okay sounds sound good great perfect awesome wonderful nice cool interesting no a problem worries "
+  + "yes yep sir maam mam adam virginia guys all yall team have has merry christmas happy new year holidays holiday sunday weekend day one evening night to your yours family too as well hope and the again will do we'll i'll "
+  + "talk soon next appreciate appreciated it for notification update got take care bless god like plan").split(' '));
+function readsAsCloser(body) {
+  const { isCourtesyOnly, isQuietSmsReaction } = require('./sms-intent');
+  if (isCourtesyOnly(body, { awaitingAnswer: false }) || isQuietSmsReaction(body)) return true;
+  const text = String(body || '').replace(/[\u2018\u2019]/g, "'");
+  if (!CLOSER_WORD_RE.test(text) || /[?\d]/.test(text)) return false;
+  return (text.replace(SEE_YOU_RE, ' ').toLowerCase().match(/[a-z']+/g) || []).every((word) => CLOSING_WORDS.has(word));
+}
+function noReplyNeeded(decision, recentSmsThread = [], body = '') {
+  // a bare TEXT or CALL answers our own lead text, and lead-call-text-followup.js replies to it
+  if (require('./sms-service-intent').parseCallTextReply(body)) return true;
+  if (decision.intent !== 'no_reply_needed' && !readsAsCloser(body)) return false;
   const lastFromUs = [...recentSmsThread].reverse().find((m) => m.direction === 'outbound');
   return !require('./sms-intent').outboundAsksForReply(lastFromUs?.body);
 }
@@ -756,7 +772,7 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
     logger.info('[estimate-conversion-agent] no LLM review draft: AGENT_REVIEW_LLM_DRAFTS=false or no matched customer');
     return null;
   }
-  if (noReplyNeeded(decision, recentSmsThread)) return null;
+  if (noReplyNeeded(decision, recentSmsThread, body)) return null;
   try {
     // First: reading the context can look up a live drive time, which is paid for too.
     if (!(await admitDraft({ customer, smsLogId, body }))) return null;

@@ -163,7 +163,7 @@ describe('GATE_SMS_REAL_ANSWERS off — byte-identical to v11', () => {
 
   test('PROMPT_VERSION export stays house_voice_v11 (the live/default cohort identity)', () => {
     expect(PROMPT_VERSION).toBe('house_voice_v11');
-    expect(REAL_ANSWERS_PROMPT_VERSION).toBe('house_voice_v12_real_answers125o');
+    expect(REAL_ANSWERS_PROMPT_VERSION).toBe('house_voice_v12_real_answers129o');
     expect(REAL_ANSWERS_PROMPT_VERSION).not.toBe(PROMPT_VERSION);
   });
 
@@ -257,11 +257,46 @@ describe('GATE_SMS_REAL_ANSWERS on — the rewritten prompt', () => {
     expect(PORTAL_CANCEL_UNAVAILABLE_LINE).toBe('PORTAL SELF-CANCEL: not available');
   });
 
+  // Owner 2027-01-01: our record may be the wrong one, so a customer who says they paid is never told the opposite.
+  describe('a customer who says they already paid', () => {
+    const { validateReplyPromises } = require('../services/sms-shadow-drafter');
+    const refused = (inboundMessage, reply) => validateReplyPromises({ reply, inboundMessage, intendedActions: [] }).violations
+      .some((v) => v.includes('says they already paid'));
+    const NONE = "We don't see any payments on your account.";
+
+    test.each([
+      ['we paid this when you came over, did it not process?', NONE],
+      ['My wife used Zelle to pay this invoice.', "We don't see a payment on your account since Oct 7, 2026."],
+      ['I already paid that', 'Invoice WPC-2026-0001 has $120.00 due by Jan 5, 2027.'],
+      ['The payment went through last week', 'Your account balance is $120.00.'],
+      ['I mailed you a check', NONE],
+      ['I Zelled you yesterday', NONE],
+      ['That invoice was paid last week', NONE],
+      ['I made the payment Friday', NONE],
+      ['Paid', 'Your account balance is $120.00.'],
+    ])('%s is not answered with our record', (inbound, reply) => expect(refused(inbound, reply)).toBe(true));
+
+    test.each([
+      ['Did you get my payment?', NONE],
+      ['How much do I owe?', 'Your account balance is $120.00.'],
+      ['You sent me a payment link, how much do I owe?', 'Your account balance is $120.00.'],
+      ['Can it be paid by card? What is my balance?', 'Your account balance is $120.00.'],
+      ['Have I paid this month?', NONE],
+      ['Has that invoice been paid?', 'Invoice WPC-2026-0001 has $120.00 due by Jan 5, 2027.'],
+      ['I paid on Monday, did you get it?', 'We received your $120.00 payment on Dec 28, 2026.'],
+      ['I already paid that', 'Your account has no balance due.'],
+    ])('%s can still be answered', (inbound, reply) => expect(refused(inbound, reply)).toBe(false));
+  });
+
   test('behavior rules (part 3, 2026-10-09): pest report asks where and how many AND still sends the link; three attention rules; gate-off prompt has none', () => {
     const prompt = buildSystemPrompt();
     expect(prompt).toContain("note they are covered for a free re-service, ALSO ask in the same reply where they are seeing the activity and about how many (so the technician treats the right place — note the free re-service AND ask, never say a link is being sent, on its way or coming, and never promise a teammate will text or send a link), and add {\"type\":\"escalate\",\"note\":\"send_reservice_link\"}");
     expect(prompt).toContain('- A text with MORE THAN ONE question or request gets an answer to EACH one.');
-    expect(prompt).toContain('- When part of the text needs a person, still answer the parts the facts DO answer in the same reply.');
+    expect(prompt).toContain('One question that names several things');
+    expect(prompt).toContain('When the facts cannot answer one of them, return ABSTAIN');
+    expect(prompt).toContain('- When part of the text is a request a person must carry out, still answer the questions the facts DO answer in the same reply.');
+    expect(prompt).toContain('Answer every question in the text. When the facts cannot answer one of them, the draft is an ABSTAIN, not a partial answer');
+    expect(prompt).toContain('When the customer says they already paid');
     expect(prompt).toContain('- When two facts give DIFFERENT dates or times for what looks like the same visit, do not pick one and do not tell the customer our records disagree: state neither time and promise no check or reply (answer what the facts do cover, or return ABSTAIN), and add {"type":"escalate","note":"needs_person"}.');
     const prior = process.env.GATE_SMS_REAL_ANSWERS;
     delete process.env.GATE_SMS_REAL_ANSWERS;
@@ -914,7 +949,7 @@ describe('generateGroundedDraft — real-answers wiring shares the facts block w
     });
 
     expect(getAvailableSlots).toHaveBeenCalledWith('Venice', null, { customerId: 'cust-1' });
-    expect(result.promptVersion).toBe('house_voice_v12_real_answers125o');
+    expect(result.promptVersion).toBe('house_voice_v12_real_answers129o');
     expect(result.factsBlock).toContain('OPEN TIMES (real, bookable slots, ET');
     // the 2-hour customer-facing arrival window, never the raw 1-hour slot
     expect(result.factsBlock).toContain('Tuesday, September 29: 9:00 AM - 11:00 AM');
@@ -1381,7 +1416,7 @@ describe('draftShadowReply — customer.city flows to OPEN TIMES; prompt_version
     const { insertedRows, getAvailableSlots } = await runDraft({ gateOn: true, city: 'Venice' });
     expect(getAvailableSlots).toHaveBeenCalledWith('Venice', null, { customerId: 'customer-1' });
     expect(insertedRows).toHaveLength(1);
-    expect(insertedRows[0].prompt_version).toBe('house_voice_v12_real_answers125o');
+    expect(insertedRows[0].prompt_version).toBe('house_voice_v12_real_answers129o');
     expect(insertedRows[0].facts_block).toContain('OPEN TIMES (real, bookable slots, ET');
     expect(insertedRows[0].facts_block).toContain('Tuesday, September 29: 9:00 AM - 11:00 AM');
   });
@@ -1390,7 +1425,7 @@ describe('draftShadowReply — customer.city flows to OPEN TIMES; prompt_version
     const { insertedRows, getAvailableSlots } = await runDraft({ gateOn: true, schedulingIntent: false });
     expect(getAvailableSlots).not.toHaveBeenCalled();
     expect(insertedRows[0].facts_block).not.toContain('OPEN TIMES');
-    expect(insertedRows[0].prompt_version).toBe('house_voice_v12_real_answers125o'); // the prompt rewrite still applies; only the section is withheld
+    expect(insertedRows[0].prompt_version).toBe('house_voice_v12_real_answers129o'); // the prompt rewrite still applies; only the section is withheld
   });
 });
 
@@ -2753,7 +2788,7 @@ describe('free re-service is an entitlement resolved through the existing mechan
       test('through the real immediate-send check; a decision WITHOUT the action and a non-promise body is untouched', async () => {
         loadWith({ lanes: [], booked: [] });
         const { agentDecisionSendBlockReason } = require('../services/agent-decision-send-checks');
-        const withAction = { id: 'd1', customer_id: 'cust-1', suggested_message: missed, input_snapshot: JSON.stringify({ reservice_lanes_snapshot: ['pest'], intended_actions: meta.intendedActions }), prompt_version: 'house_voice_v12_real_answers125o' };
+        const withAction = { id: 'd1', customer_id: 'cust-1', suggested_message: missed, input_snapshot: JSON.stringify({ reservice_lanes_snapshot: ['pest'], intended_actions: meta.intendedActions }), prompt_version: 'house_voice_v12_real_answers129o' };
         await expect(agentDecisionSendBlockReason({ decision: withAction, outgoingBody: missed })).resolves.toMatch(/re-service promise unsendable/);
         await expect(agentDecisionSendBlockReason({ decision: { ...withAction, input_snapshot: JSON.stringify({ intended_actions: [] }) }, outgoingBody: missed })).resolves.toBeNull();
       });
@@ -2903,7 +2938,7 @@ describe('free re-service is an entitlement resolved through the existing mechan
         loadWith({ lanes: ['pest'] });
         const { agentDecisionSendBlockReason } = require('../services/agent-decision-send-checks');
         await expect(agentDecisionSendBlockReason({
-          decision: { id: 'd1', customer_id: 'cust-1', suggested_message: missed, input_snapshot: JSON.stringify({ reservice_lanes_snapshot: out.promisedLanes, intended_actions: sendLink }), prompt_version: 'house_voice_v12_real_answers125o' },
+          decision: { id: 'd1', customer_id: 'cust-1', suggested_message: missed, input_snapshot: JSON.stringify({ reservice_lanes_snapshot: out.promisedLanes, intended_actions: sendLink }), prompt_version: 'house_voice_v12_real_answers129o' },
           outgoingBody: missed,
         })).resolves.toBeNull();
       });

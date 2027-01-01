@@ -1,5 +1,5 @@
 // Real migrated PostgreSQL, synthetic records, rolled back after every test: the two scripts that review
-// past lead drafts and compare models on real texts. No model is called: the test passes its own `call`.
+// past lead drafts, compare models on real texts and write past suggested replies again. No model is called: the test passes its own `call`.
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 
@@ -14,6 +14,7 @@ const MODELS = require('../config/models');
 const { normalizeModelId } = require('../services/llm-cost');
 const review = require('../../ops/agents/lead-draft-review');
 const modelTest = require('../../ops/agents/sms-draft-model-test');
+const retest = require('../../ops/agents/sms-suggestion-retest');
 
 jest.setTimeout(60000);
 
@@ -94,6 +95,40 @@ postgres('text draft scripts, on real tables', () => {
       await review.run({ dbi: trx, argv: [], now: NOW, log: (l) => lines.push(l) });
       expect(lines.join('\n')).toMatch(/sent_as_is/);
       expect(lines.join('\n')).not.toMatch(/technician|powder/);
+    });
+  });
+
+  describe('sms-suggestion-retest', () => {
+    const draft = (inbound, over = {}) => trx('message_drafts').insert({
+      inbound_message: inbound, draft_response: 'Adam is on site now.', drafter: 'house_voice', status: 'shadow', facts_block: 'CUSTOMER: active', intent: 'general',
+      intended_actions: JSON.stringify({ verify: { converged: true } }), created_at: at(0), ...over,
+    });
+    const go = async (generate, ...argv) => {
+      const lines = [];
+      await retest.run({ dbi: trx, argv: [`--until=${NOW.toISOString()}`, ...argv], generate, log: (line) => lines.push(JSON.parse(line.slice('RETEST '.length))) });
+      return lines;
+    };
+    beforeEach(async () => {
+      await draft('Do you treat palms?');
+      await draft('Thanks!');
+      await draft('TEXT');
+      await draft('My dog is sick');
+      await draft('Not checked', { intended_actions: JSON.stringify({ verify: { converged: false } }) });
+      await draft('Too old', { created_at: new Date('2030-01-01T12:00:00Z') });
+    });
+
+    test('counts only the texts that would be drafted, and calls no model without --run', async () => {
+      const generate = jest.fn();
+      expect(await go(generate)).toEqual([{ skipped: 2, left_by_word_list: 1, to_draft: 1, not_taken: 0 }]);
+      expect(generate).not.toHaveBeenCalled();
+    });
+
+    test('writes the reply again from the facts of that day, beside the old one', async () => {
+      const generate = jest.fn(async () => ({ parsed: { reply: '', missing_info: 'palm service' }, passes: 1, converged: true }));
+      const lines = await go(generate, '--run');
+      expect(generate).toHaveBeenCalledTimes(1);
+      expect(generate).toHaveBeenCalledWith(expect.objectContaining({ inboundMessage: 'Do you treat palms?', factsBlock: 'CUSTOMER: active' }));
+      expect(lines[1]).toMatchObject({ text: 'Do you treat palms?', old: 'Adam is on site now.', result: 'left to a person', missing: 'palm service' });
     });
   });
 

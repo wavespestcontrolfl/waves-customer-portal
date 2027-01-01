@@ -305,6 +305,19 @@ describe('texts that need no reply', () => {
     expect(_test.noReplyNeeded(decide('Yes'), sent('Please confirm Tuesday.'))).toBe(false);
     expect(_test.noReplyNeeded(decide('Do you spray inside?'), sent('Your visit is done for today.'))).toBe(false);
   });
+
+  // Owner 2027-01-01: the daily limit is for real questions, so none of these reaches the paid drafter.
+  const notice = sent('Your visit is done for today.');
+  const skipped = (body, thread = notice) => _test.noReplyNeeded(decide(body), thread, body);
+  test.each(['Thank you so much. \u2600\ufe0f', 'Thanks see you soon', 'Interesting ok thanks!', 'Yes Sir! Thanks Adam', 'Ok see you tomorrow then', '\ud83d\udc4d',
+    'Okay \ud83d\udc4d', 'No worries, thank you. Talk to you next year.', 'TEXT', 'Text.', 'text'])('%s costs nothing', (body) => expect(skipped(body)).toBe(true));
+  test.each(['Thanks! When is the next one?', 'Ok but the ants are still here', 'Thank you, please call me', 'Ok, I need to cancel Tuesday', 'Thanks, how much is that?',
+    'Gate code is changed', 'Text me the price', 'Ok. Roaches in the garage too', 'Thanks. Saw a rat in the attic last night', 'Perfect, go ahead and sign me up',
+    'ok book it', 'Thanks I already sent the check', 'Ok tomorrow', 'Thanks for nothing'])('%s still gets a draft', (body) => expect(skipped(body)).toBe(false));
+  test('a closer that answers our question still gets a draft; a bare TEXT never does', () => {
+    expect(skipped('Ok see you then', sent('Does Tuesday at 9 work?'))).toBe(false);
+    expect(skipped('TEXT', sent('Would you like to call or text? Reply CALL or TEXT.'))).toBe(true);
+  });
 });
 
 describe('daily spend limit', () => {
