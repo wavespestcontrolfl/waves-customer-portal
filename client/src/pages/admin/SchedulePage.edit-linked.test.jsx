@@ -63,9 +63,9 @@ it('"Move lawn only" is the save as it was', async () => {
   expect(saves()[0]).not.toHaveProperty('linkedStamp');
 });
 
-it('Cancel saves nothing and keeps the form', async () => {
+it.each(['Cancel', 'Close'])('%s saves nothing and keeps the form', async (name) => {
   await save(['2035-01-02', '2035-01-03']);
-  fireEvent.click(within(await question()).getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(within(await question()).getByRole('button', { name }));
   expect(screen.queryByRole('dialog', { name: 'Move linked jobs' })).toBeNull();
   expect(screen.getByDisplayValue('2035-01-03')).toBeInTheDocument();
   expect(saves()).toHaveLength(0);

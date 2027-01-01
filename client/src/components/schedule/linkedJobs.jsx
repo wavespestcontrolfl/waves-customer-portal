@@ -108,7 +108,7 @@ function LinkedMoveQuestion({ linked, service, newDay, onAnswer, onClose }) {
   return (
     <UiSurface density="comfortable">
       <Dialog open className="admin-shell-v2 staff-visit-move" onClose={onClose} layer={1100} aria-label="Move linked jobs">
-        <DialogHeader><DialogTitle>Move</DialogTitle></DialogHeader>
+        <DialogHeader onClose={onClose}><DialogTitle>Move</DialogTitle></DialogHeader>
         <DialogBody><LinkedMoveLines linked={linked} serviceId={service.id} newDay={newDay} /></DialogBody>
         <DialogFooter className={linkedFooter({ together: true })}>
           {together
