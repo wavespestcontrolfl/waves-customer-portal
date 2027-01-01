@@ -150,7 +150,8 @@ function staffDraftWorkflows() {
 // `as_written_percent` is of the ones staff decided on by replying (sent, edited or ignored).
 async function suggestionScores(days) {
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
-  const sent = db('sms_log').distinct(db.raw("metadata->>'agent_decision_id' AS decision_id"))
+  const { excludeUnresolvedSendReservations } = require('../messaging/review-ask-reservation');
+  const sent = excludeUnresolvedSendReservations(db('sms_log')).distinct(db.raw("metadata->>'agent_decision_id' AS decision_id"))
     .where('direction', 'outbound').whereIn('status', ['queued', 'sent', 'delivered']).where('created_at', '>=', since)
     .whereRaw("metadata->>'agent_decision_id' IS NOT NULL").as('sent');
   const count = (condition, as) => db.raw(`COUNT(*) FILTER (WHERE ${condition})::int AS ??`, [as]);
