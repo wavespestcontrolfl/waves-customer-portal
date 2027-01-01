@@ -42,6 +42,7 @@ import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import SchedulePicker, { sameSlot, rankBestTimes, SchedulePickerStyles } from '../components/booking/SchedulePicker';
 import { etParts } from '../lib/timezone';
 import { noClearAnswer } from '../lib/noClearAnswer';
+import { LinkedJobsNote, LinkedMoveChoice, OnlyThisOne, LinkedMoved, OTHERS_STAY, laterVisitsCopy, linkedAnswer, linkProof } from '../components/booking/LinkedJobs';
 import RescheduleRequestCard from '../components/booking/RescheduleRequestCard';
 import VisitPrepPhotoForm from '../components/visit-prep/VisitPrepPhotoForm';
 import {
@@ -505,12 +506,12 @@ function recurringNoteCopy(data, selectedSlot) {
   if (!collective) {
     return changesSeries
       ? 'This time is far enough ahead of your current date that your following visits will shift to match it — your regular schedule follows the new date.'
-      : 'Your other visits stay the same.';
+      : OTHERS_STAY;
   }
   // A same-date selection is a time-only move — the server's shouldReanchor
   // never shifts the series for it, so the note must not promise a shift the
   // commit won't perform (codex P1).
-  if (sameDay || oneOff) return 'Your other visits stay the same.';
+  if (sameDay || oneOff) return OTHERS_STAY;
   // "Re-anchors around the new date", not "shifts by the same amount":
   // month-based patterns re-derive the ordinal/weekday from the new
   // anchor (first-Thursday → first-Sunday), so sibling deltas differ from
@@ -1088,9 +1089,10 @@ function RescheduleHero({ data, selectedSlot }) {
             </>
           )}
         </div>
+        <LinkedJobsNote linked={data.linkedJobs} onPlan={data.isRecurring} nameOf={weatherMoveServiceLabel} color={S.body} />
         {data.isRecurring ? (
           <div data-testid="plan-note" style={{ marginTop: 14, color: S.body, fontSize: 16, lineHeight: 1.55 }}>
-            {recurringNoteCopy(data, selectedSlot)}
+            {laterVisitsCopy(data.linkedJobs, recurringNoteCopy(data, selectedSlot), data.futurePlacementDays)}
           </div>
         ) : null}
         <MoveLimitNote moveLimit={data.moveLimit} />
@@ -1103,6 +1105,16 @@ function RescheduleHero({ data, selectedSlot }) {
 // move it again; "you pick for me" (result.wePicked) says we chose the time.
 function RescheduleSuccessCard({ result, service, waitingPick = false }) {
   if (result.wePicked) return <WePickedSuccessCard result={result} />;
+  if (result.linkedJobs) {
+    return (
+      <Card>
+        <CardTitle>You&apos;re all set</CardTitle>
+        <div style={{ fontSize: 16, color: S.body, lineHeight: 1.6 }}>
+          <LinkedMoved jobs={result.linkedJobs} day={formatDateLabel(result.newDate)} nameOf={weatherMoveServiceLabel} texted={result.texted} />
+        </div>
+      </Card>
+    );
+  }
   return (
     <Card>
       <CardTitle>You&apos;re all set</CardTitle>
@@ -1784,6 +1796,8 @@ const FLOWS = {
       start_time: slot.start_time,
       end_time: slot.end_time,
       technician_id: slot.technician_id || null,
+      // Linked jobs: the customer's answer ('both' or 'one'), on the picked time.
+      ...linkedAnswer(data, slot.linkedChoice),
       // Scope pin: the series behavior this page DISCLOSED, and the anchor
       // date that promise was framed against. A gate flip or a dispatch
       // race between render and commit 409s (SCOPE_CHANGED) instead of
@@ -1813,10 +1827,10 @@ const FLOWS = {
     pickedNote: (data, slot) => {
       const shift = data.collectiveAnchor ? nextVisitShiftFor(data, slot.date) : null;
       if (shift) {
-        return <div className="wpk-picked-note"><NextVisitNote shift={shift} futurePlacementDays={data.futurePlacementDays} /></div>;
+        return <div className="wpk-picked-note"><OnlyThisOne linked={data.linkedJobs} /><NextVisitNote shift={shift} futurePlacementDays={data.futurePlacementDays} /></div>;
       }
       return !data.collectiveAnchor && slotReanchors(data, slot.date)
-        ? <div className="wpk-picked-note"><ReanchorNote futurePlacementDays={data.futurePlacementDays} /></div>
+        ? <div className="wpk-picked-note"><OnlyThisOne linked={data.linkedJobs} /><ReanchorNote futurePlacementDays={data.futurePlacementDays} /></div>
         : null;
     },
   },
@@ -2016,7 +2030,7 @@ function ScheduleFlowPage({ flow }) {
   const appliedSlotParamRef = useRef(false);
 
   const laneQuery = flow === 'reservice' && selectedLane && (data?.lanes || []).filter(lane => !lane.alreadyBooked).length > 1
-    ? `?lane=${selectedLane}` : '';
+    ? `?lane=${selectedLane}` : linkProof(searchParams);
   const availabilityUrl = `${API_BASE}/public/${cfg.endpoint}/${token}${laneQuery}`;
 
   const load = useCallback(async () => {
@@ -2349,7 +2363,7 @@ function ScheduleFlowPage({ flow }) {
     const pageRequests = loadAbortRef.current;
     const payload = cfg.payload({ slot: slotToBook, data, lane: selectedLane, details, pests: selectedPests, address: resolvedAddress });
     try {
-      const res = await fetch(`${API_BASE}/public/${cfg.endpoint}/${token}`, {
+      const res = await fetch(`${API_BASE}/public/${cfg.endpoint}/${token}${linkProof(searchParams)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -2634,16 +2648,15 @@ function ScheduleFlowPage({ flow }) {
           pickedAction
           pickedExtra={(slot) => (
             <>
-              <button
-                type="button"
-                data-glass-accent=""
-                data-glass-size="primary"
-                className="wpk-action-btn"
-                onClick={() => confirm(selectedSlot, false)}
-                disabled={submitting || Boolean(listing.controller) || !cfg.canConfirm({ lane: selectedLane, data, details })}
-              >
-                {cfg.actionLabel({ submitting, lane: selectedLane, slot, data, details })}
-              </button>
+              <LinkedMoveChoice linked={data?.linkedJobs} start={slot.start_time} nameOf={weatherMoveServiceLabel} moving={submitting}
+                onChoose={(linkedChoice) => confirm({ ...selectedSlot, linkedChoice }, false)} disabled={submitting || Boolean(listing.controller)}>
+                <button type="button" data-glass-accent="" data-glass-size="primary" className="wpk-action-btn"
+                  onClick={() => confirm(selectedSlot, false)}
+                  disabled={submitting || Boolean(listing.controller) || !cfg.canConfirm({ lane: selectedLane, data, details })}
+                >
+                  {cfg.actionLabel({ submitting, lane: selectedLane, slot, data, details })}
+                </button>
+              </LinkedMoveChoice>
               {cfg.pickedNote(data, slot)}
             </>
           )}

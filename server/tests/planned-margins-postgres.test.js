@@ -91,7 +91,7 @@ postgres('planned margins (live Postgres)', () => {
       await trx('products_catalog').whereIn('name', names).del();
       await trx('products_catalog').insert(names.map((name, i) => ({ name, active: true, best_price: 32, container_size: i < 2 ? '50 lb' : '2.5 gal', unit_size_oz: i < 2 ? 800 : 320 })));
       const { of, name, should, items } = await plan('bed_weeds');
-      expect([of, name, should.price, should.minutes, should.driveMinutes]).toEqual(['Bed weed control', '6 visits', 89, 22, 12]);
+      expect([of, name, should.price, should.minutes, should.driveMinutes]).toEqual(['Recurring bed weed control', '6 a year', 89, 22, 12]);
       expect(items.map(({ amount, unit }) => [amount, unit])).toEqual([[1.8667, 'lb'], [0.7933, 'lb'], [1.33, 'fl_oz']]);
     } finally { if (was === undefined) delete process.env.GATE_BED_WEEDS; else process.env.GATE_BED_WEEDS = was; }
   });
@@ -216,7 +216,7 @@ postgres('planned margins (live Postgres)', () => {
     }
     const margins = await getRealMargins(trx, { now: NOW });
     expect(margins.byName[LAWN_PEST]).toMatchObject({ visits: 1, returns: 1 });
-    expect((await lines()).find(({ of }) => of === 'One-time lawn pest control')).toMatchObject({ noPlan: true, made: { visits: 1, returns: 1 } });
+    expect((await lines()).find(({ of }) => of === 'One-time lawn')).toMatchObject({ noPlan: true, made: { visits: 1, returns: 1 } });
     expect(margins.free.find(({ key }) => key === 'returns')).toMatchObject({ visits: 0 });
     expect(margins.byName[PEST]).toMatchObject({ visits: 1, returns: 1 });
     expect(margins.reconciled).toBe(true);
@@ -374,25 +374,27 @@ postgres('planned margins (live Postgres)', () => {
   it('has a row for every service by its plain name, with only the plans of one service together', async () => {
     const rows = {};
     for (const { of, name } of await plannedServices(trx, { now: NOW })) (rows[of] ||= []).push(name);
-    expect(rows).toMatchObject({ Pest: ['Quarterly', 'Bi-monthly', 'Monthly'], Lawn: ['9 visits', '12 visits'] });
-    expect(Object.keys(rows)).toEqual(['Pest', 'One-time pest', 'Lawn', 'Tree and shrub', 'Mosquito', 'Rodent bait stations', 'Termite bait stations', 'Cockroach', 'Flea', 'Rodent trapping', 'Bed bug', 'Termite foam', 'Bora-Care',
+    expect(rows).toMatchObject({ 'Recurring pest': ['Quarterly', 'Bi-monthly', 'Monthly'], 'Recurring lawn': ['9 a year', '12 a year'] });
+    expect(Object.keys(rows)).toEqual(['Recurring pest', 'One-time pest', 'Recurring lawn', 'Recurring tree and shrub', 'Recurring mosquito', 'Rodent bait stations', 'Termite bait stations', 'Cockroach', 'Flea', 'Rodent trapping', 'Bed bug', 'Termite foam', 'Bora-Care',
       'Rodent exclusion', 'Bee and wasp', 'WDO inspection']);
   });
 
   it.each([
-    ['Semiannual Pest Control Service', 'Pest', 'Semiannual'],
-    ['General Pest Control (Quarterly) Service', 'Pest', 'Quarterly'],
-    ['Lawn Care Visit Service', 'Lawn', 'Lawn care'],
-    ['Pre-Slab Termidor Service', 'Slab pre-treat', 'Slab pre-treat termite'],
-    ['Slab Pre-Treat Termite Service', 'Slab pre-treat', 'Slab pre-treat termite'],
+    ['Semiannual Pest Control Service', 'Recurring pest', 'Semiannual'],
+    ['General Pest Control (Quarterly) Service', 'Recurring pest', 'Quarterly'],
+    ['Lawn Care Visit Service', 'Recurring lawn', 'Lawn care'],
+    ['Pre-Slab Termidor Service', 'Termite slab pre-treat', 'Slab pre-treat termite'],
+    ['Slab Pre-Treat Termite Service', 'Termite slab pre-treat', 'Slab pre-treat termite'],
     ['Termite Installation Setup Service', 'Termite bait stations', 'Termite installation setup'],
     ['Rodent Trap Check - Additional Service', 'Rodent trapping', 'Rodent trap check - additional'],
     ['Cockroach Treatment Service (Vehicle) Service', 'Cockroach, vehicle', 'Cockroach treatment (Vehicle)'],
     ['German Roach Cleanout Service', 'German roach cleanout', 'German roach cleanout'],
     ['Termite Bond Service (10-Year Term)', 'Termite bond', '10-year'],
     ['Rodent Sanitation Service — Light', 'Rodent sanitation', 'Light'],
+    ['Dead Rodent Removal', 'Rodent carcass removal', 'Dead rodent removal'],
+    ['Semiannual Palm Injection Service', 'Recurring palm injection', 'Semiannual'],
     ['Termite Pretreatment Service', 'Termite pretreatment', 'Termite pretreatment'],
-    ['One-Time Lawn Weed Control Service', 'One-time lawn weed control', 'One-time lawn weed control'],
+    ['One-Time Lawn Weed Control Service', 'One-time lawn', 'One-time lawn weed control'],
   ])('puts %s on the row %s', (booked, of, name) => {
     expect(lineOf(booked)).toMatchObject({ of, name });
   });
@@ -415,11 +417,13 @@ postgres('planned margins (live Postgres)', () => {
     await trx('job_costs').where({ scheduled_service_id: caused.scheduled_service_id }).update({ customer_id: slab.customer_id });
     const { free, total } = await getRealMargins(trx, { now: NOW });
     const shown = (await lines()).filter(({ made }) => made);
-    expect(shown.filter(({ noPlan }) => noPlan).map(({ of, made }) => [of, made.visits, made.price]).sort()).toEqual([['Gutter cleaning', 1, 80], ['Pest', 5, 94], ['Rodent trapping', 1, 95], ['Slab pre-treat', 3, 400]]);
+    expect(shown.filter(({ noPlan }) => noPlan).map(({ of, made }) => [of, made.visits, made.price]).sort()).toEqual([['Gutter cleaning', 1, 80], ['Recurring pest', 5, 94], ['Rodent trapping', 1, 95], ['Termite slab pre-treat', 3, 400]]);
     const add = (valueOf) => shown.reduce((sum, { made }) => sum + valueOf(made), 0);
     expect(add(({ visits: count }) => count) + add(({ returns }) => returns) + free.reduce((sum, { visits: count }) => sum + count, 0)).toBe(total.visits);
     expect(total.visits).toBe(18);
-    expect(shown.find(({ of }) => of === 'Slab pre-treat').made).toMatchObject({ visits: 3, returns: 1 });
+    expect(shown.find(({ of }) => of === 'Termite slab pre-treat').made).toMatchObject({ visits: 3, returns: 1 });
+    // Gutter cleaning is on no list and says nothing of a schedule: it is not called one-time.
+    expect(shown.filter(({ heading }) => heading === 'Other').map(({ of }) => of)).toEqual(['Gutter cleaning']);
     expect(add(({ visits: count, price }) => count * price)).toBeCloseTo(total.billed, 2);
     expect(add(({ visits: count, kept }) => count * kept) + free.reduce((sum, { buyer }) => sum + buyer.kept, 0)).toBeCloseTo(total.buyer.kept, 1);
   });
@@ -439,14 +443,30 @@ postgres('planned margins (live Postgres)', () => {
     expect(named('Honey bee removal')).toEqual([expect.objectContaining({ made: expect.objectContaining({ visits: 1 }) })]);
     const idle = shown.filter(({ noPlan, made }) => noPlan && !made).map(({ of }) => of);
     expect(new Set(idle).size).toBe(idle.length);
-    expect(shown.filter(({ made, should, waiting }) => !made && !should && !waiting).some(({ of }) => ['Pest', 'Lawn', 'Mosquito'].includes(of))).toBe(false);
+    expect(shown.filter(({ made, should, waiting }) => !made && !should && !waiting).some(({ of }) => ['Recurring pest', 'Recurring lawn', 'Recurring mosquito'].includes(of))).toBe(false);
+  });
+
+  it('places every service sold once, as recurring or one-time by how it is billed', async () => {
+    const sold = await trx('services').where({ is_active: true, is_archived: false }).select('name', 'billing_type');
+    const { names, headings } = await offeredServices(trx);
+    const shown = await lines();
+    expect(names.length).toBeGreaterThan(50);
+    for (const name of names) {
+      const placed = new Set(shown.filter(({ of }) => of === lineOf(name).of).map(({ heading }) => heading));
+      expect([name, [...placed]]).toEqual([name, [headings.get(lineOf(name).of)]]);
+      if (sold.find((one) => one.name === name).billing_type === 'recurring') expect([name, [...placed]]).toEqual([name, ['Recurring']]);
+    }
+    expect(shown.filter(({ heading }) => !['Recurring', 'One-time'].includes(heading))).toEqual([]);
+    const headingOf = (of) => shown.find((line) => line.of === of)?.heading;
+    expect(['Recurring lawn', 'Recurring mosquito', 'Recurring pest', 'Recurring tree and shrub', 'Rodent bait stations', 'Termite bait stations', 'Termite bond'].map(headingOf)).toEqual(Array(7).fill('Recurring'));
+    expect(['One-time lawn', 'One-time mosquito', 'One-time pest', 'Bee and wasp', 'Cockroach', 'Flea', 'Rodent exclusion', 'WDO inspection'].map(headingOf)).toEqual(Array(8).fill('One-time'));
   });
 
   it('puts the visits of a service beside its goal as soon as it has one', async () => {
     await visits(2, 600, 'Pre-Slab Termidor');
     const { byName } = await getRealMargins(trx, { now: NOW });
-    const goal = { key: 'slab', of: 'Slab pre-treat', booked: ['Slab Pre-Treat Termite Service'], should: { price: 700 } };
-    expect(marginLines([goal], byName, ['Slab Pre-Treat Termite Service'])).toEqual([{ key: 'slab', of: 'Slab pre-treat', should: { price: 700 }, visitIds: Object.values(byName)[0].visitIds, made: expect.objectContaining({ visits: 2, price: 600 }) }]);
+    const goal = { key: 'slab', of: 'Termite slab pre-treat', booked: ['Slab Pre-Treat Termite Service'], should: { price: 700 } };
+    expect(marginLines([goal], byName, { names: ['Slab Pre-Treat Termite Service'], headings: new Map([['Termite slab pre-treat', 'One-time']]) })).toEqual([{ key: 'slab', of: 'Termite slab pre-treat', heading: 'One-time', should: { price: 700 }, visitIds: Object.values(byName)[0].visitIds, made: expect.objectContaining({ visits: 2, price: 600 }) }]);
   });
 
   it('counts a visit booked under an older name of the same service', async () => {
