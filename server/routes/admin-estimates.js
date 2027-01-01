@@ -4667,8 +4667,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
           : preAcceptData;
         if (rebuilt?.sendSnapshot && !rebuilt.sendSnapshot.pricingBundleError) raceBundle = rebuilt.sendSnapshot;
       } catch { /* no validated pre-delivery bundle */ }
-      const { sendSnapshot: stalePriorSnapshot, ...preAcceptSansSnapshot } = preAcceptData;
-      void stalePriorSnapshot;
+      const { sendSnapshot: _stalePriorSnapshot, ...preAcceptSansSnapshot } = preAcceptData;
       const auditRow = {
         ...estimate,
         status: estimate.viewed_at ? 'viewed' : 'sent',
@@ -4694,6 +4693,9 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
       failedChannels,
     };
   }
+
+  // What the customer really received replaces their older open estimate for the same address.
+  await require('../services/estimate-replace-on-send').replaceOlderOpenEstimates(estimate, { delivered: stampChannels.length > 0 });
 
   // Multi-property group publication: sending the anchor publishes its sibling
   // estimates too — the customer's ONE link renders every property, and each
@@ -6622,6 +6624,8 @@ router.post('/:id/unarchive', async (req, res, next) => {
       .update({
         archived_at: null,
         updated_at: db.fn.now(),
+        // Restoring a replaced estimate: its link opens it again, not the replacement.
+        estimate_data: db.raw('estimate_data - ?', [require('../services/estimate-replace-on-send').MARKER]),
         // A LIVE (sent/viewed) row can only have gotten its disposition from
         // the archive action — reviving the courtship un-classifies it, or a
         // later expiry would COALESCE-preserve a stale "archived" loss

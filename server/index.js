@@ -1037,7 +1037,7 @@ app.get(['/estimate', '/estimate/', '/quote', '/quote/'], (req, res) => {
 app.get('/estimate/:token', (req, res, next) => {
   const target = estimateMarketingRedirectTarget(`/estimate/${req.params.token}`);
   if (target) return res.redirect(301, preserveOriginalQuery(target, req.originalUrl));
-  return estimatePublicRoutes.handleEstimateView(req, res, next);
+  return estimatePublicRoutes.openReplacementEstimate(req, res, () => estimatePublicRoutes.handleEstimateView(req, res, next));
 });
 app.use('/api/public/quote', paidEstimatorDailyLimiter, publicQuoteRoutes);
 app.use('/api/public/estimator', paidEstimatorDailyLimiter, publicPropertyLookupRoutes);
