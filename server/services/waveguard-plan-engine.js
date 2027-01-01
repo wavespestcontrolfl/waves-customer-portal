@@ -2245,7 +2245,7 @@ function v13HoldWarnings(planItems) {
     };
     return {
       ...shared, code: 'lawn_v13_tetrino_scout_evidence_required',
-      message: `${item.product.name}: record the target and current observations before applying. Chinch needs current counts at damage; grubs need current observations plus local peak adult-flight or egg-hatch evidence. Sunlight or last year's map alone is not enough; scout-only is valid.`,
+      message: `${item.product.name}: record the target and current observations before applying. Chinch needs live bugs seen today at the damage; grubs need current observations plus local peak adult-flight or egg-hatch evidence. Sunlight or last year's map alone is not enough; scout-only is valid.`,
     };
   });
 }

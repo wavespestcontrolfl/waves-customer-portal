@@ -703,6 +703,8 @@ postgres('products saved on a finished visit', () => {
   test("a visit with no record of its own never reads or changes another visit's", async () => {
     f = await seed();
     await finish(f, [line(f, 'first', 3)]);
+    // The completion's own costing runs after its response: let it land first, or it and the updates below lock each other out.
+    await require('../services/job-costing').calculateJobCost(f.serviceId);
     const { id: _id, track_view_token: _track, reschedule_token: _move, prep_token: _prep, ...visit } = await mockPg('scheduled_services').where({ id: f.serviceId }).first();
     const other = randomUUID();
     await mockPg('scheduled_services').insert({ ...visit, id: other });

@@ -38,7 +38,7 @@ describe('the lawn dose on a visit card', () => {
   test('a spot product gets its rate and what it is for, never a whole-lawn amount', () => {
     const planSpot = { ratePer1000: 0.147, rateUnit: 'oz', carrierGalPer1000: 4, reference: 'Label rate 0.147 oz per 1,000 sq ft' };
     const arena = dose({ raw: lineFor('Apr', 'Arena 50 WDG'), planMix: null, planSpot });
-    expect(arena).toMatchObject({ reason: 'Chinch bugs found at the edge of a damaged patch (count first)', sqft: null, waterGal: null, rate: { ratePer1000: 0.147, galPer1000: 4, percent: null } });
+    expect(arena).toMatchObject({ reason: 'Chinch bugs found at the edge of a damaged patch (look first)', sqft: null, waterGal: null, rate: { ratePer1000: 0.147, galPer1000: 4, percent: null } });
     expect(dose({ raw: 'NIS', planSpot: { ratePer1000: null, reference: 'Label concentration 0.25% v/v' } }).rate.percent).toBe(0.25);
   });
 

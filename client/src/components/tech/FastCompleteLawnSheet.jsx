@@ -1888,7 +1888,7 @@ function TetrinoScoutSection({ value, onChange, onSave, busy, error, saved, lock
             disabled={locked || busy}
             value={value.currentObservations}
             onChange={(event) => onChange({ currentObservations: event.target.value })}
-            placeholder={value.target === 'chinch' ? 'Counts at the damaged edge and where you checked' : value.target === 'grubs' ? 'Current grub signs and where you checked' : 'What you checked and why no treatment was needed'}
+            placeholder={value.target === 'chinch' ? 'Bugs you saw at the damaged edge and where you checked' : value.target === 'grubs' ? 'Current grub signs and where you checked' : 'What you checked and why no treatment was needed'}
           />
         </label>
       )}
