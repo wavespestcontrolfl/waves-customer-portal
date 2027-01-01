@@ -103,7 +103,7 @@ packet: how the documents say the proposal must be put together.
 - signed: true only for a letter or a statement the bidder must sign.
 - separate_price: true only when the documents say prices go in their own file or envelope, or must be kept out of the proposal.
 rules: due date, required or optional site visit, questions deadline, who may be contacted, how to turn it in, how the winner is picked, contract length and renewals, bonds, whether each property needs its own proposal or price, and anything else that gets a bid thrown out. value is short: a date and time exactly as written, or at most 12 words. required is true only when missing it gets the bid rejected.
-due: when the bid is due. at is that date and time as YYYY-MM-DDTHH:MM on a 24-hour clock, such as 2027-01-22T14:00. Use "" when the day, the year or the time is not written, or the time is not Eastern. quote must hold the date and the time.
+due: when the bid is due. at is that date and time as YYYY-MM-DDTHH:MM on a 24-hour clock, such as 2027-01-22T14:00. Use "" when the day, the year or the time is not written, or the time is not Eastern. quote must hold that date and time and no other.
 A later addendum replaces what an earlier document says: list only the rule that now applies, with the addendum's page. When the bidder must acknowledge addenda, list one signature requirement for each addendum you are given, named by its number and date.
 document is the file's number from the list you are given; page is the page's place in that PDF, counting its first page as 1, never the printed page number. quote is the exact words that show it, at most 25 words. Leave out anything you cannot quote.
 
@@ -212,17 +212,36 @@ function merged(first, next) {
   return { ...first, count: Math.max(first.count, next.count), limits: [...limits.values()] };
 }
 
-// When the bid is due, or null unless it is one real Eastern time and the words quoted for it hold its month, day, year and hour.
+const two = (value) => String(value).padStart(2, '0');
+
+// Every date in the words, as YYYY-MM-DD: "January 22, 2027", "22 January 2027", "1/22/27".
+function datesIn(words) {
+  const monthOf = (name) => MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1;
+  const found = [
+    ...[...words.matchAll(new RegExp(`\\b((?:${MONTHS.join('|')})[a-z]*)\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, 'gi'))].map(([, m, d, y]) => [y, monthOf(m), d]),
+    ...[...words.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+((?:${MONTHS.join('|')})[a-z]*)\\.?,?\\s+(\\d{4})\\b`, 'gi'))].map(([, d, m, y]) => [y, monthOf(m), d]),
+    ...[...words.matchAll(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})\b/g)].map(([, m, d, y]) => [y.padStart(4, '20'), m, d]),
+  ];
+  return [...new Set(found.map(([y, m, d]) => `${y}-${two(m)}-${two(d)}`))];
+}
+
+// Every time in the words, as HH:MM: "2:00 P.M.", "2 PM", "noon", "14:00", "1400 hours". Midnight names two days, so it is none.
+function timesIn(words) {
+  if (/\bmidnight\b/i.test(words)) return [];
+  const found = [
+    ...[...words.matchAll(/\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s?m\b/gi)].map(([, h, m, half]) => [(Number(h) % 12) + (half.toLowerCase() === 'p' ? 12 : 0), m || '00']),
+    ...[...words.matchAll(/\b(\d{1,2}):(\d{2})\b(?!\s*[ap]\.?\s?m\b)/gi), ...words.matchAll(/\b(\d{2})(\d{2})\s*(?:hours|hrs)\b/gi)].map(([, h, m]) => [h, m]),
+    ...(/\bnoon\b/i.test(words) ? [[12, '00']] : []),
+  ];
+  return [...new Set(found.map(([h, m]) => `${two(h)}:${m}`))];
+}
+
+// When the bid is due, or null unless it is one real Eastern time and its quote names that one date and that one time.
 function dueOf(due, documents) {
-  const [, year, month, day, hour, minute] = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(due?.at || '') || [];
-  if (!year || !toInstant(due.at).ok) return null;
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(due?.at || '') || !toInstant(due.at).ok) return null;
   const place = placeOf(due, documents);
-  const quoted = new Set(numbersIn(place.quote).map(Number));
-  const hours = [Number(hour), Number(hour) % 12 || 12, Number(hour + minute)];
-  const named = new RegExp(`\\b${MONTHS[Number(month) - 1]}`, 'i').test(place.quote);
-  const shown = (named || quoted.has(Number(month))) && quoted.has(Number(day)) && (quoted.has(Number(year)) || quoted.has(Number(year) % 100))
-    && (hours.some((value) => quoted.has(value)) || (hour === '12' && /\bnoon\b/i.test(place.quote)));
-  return shown ? { at: due.at, ...place } : null;
+  const quoted = datesIn(place.quote).flatMap((day) => timesIn(place.quote).map((time) => `${day}T${time}`));
+  return quoted.length === 1 && quoted[0] === due.at ? { at: due.at, ...place } : null;
 }
 
 // One price the agency's form asks for. A price for the whole job is one of it; any other amount not written stays null.

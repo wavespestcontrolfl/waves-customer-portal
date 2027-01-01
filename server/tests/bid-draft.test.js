@@ -42,10 +42,12 @@ describe('what is kept from the reply', () => {
   test('a due date is kept only when it is a real Eastern time that its quote shows', () => {
     const due = (at, quote) => normalize({ requirements: [], rules: [], due: { at, document: 1, page: 2, quote } }, FILES).due;
     expect(due('2027-01-22T14:00', 'Friday, January 22, 2027, AT 2:00 P.M.')).toEqual({ at: '2027-01-22T14:00', document: 1, page: 2, quote: 'Friday, January 22, 2027, AT 2:00 P.M.' });
-    for (const quote of ['01/22/27 by 2 PM', 'Jan. 22, 2027 at 1400 hours']) expect(due('2027-01-22T14:00', quote)).toMatchObject({ at: '2027-01-22T14:00' });
-    expect(due('2027-01-22T12:00', 'January 22, 2027 at noon')).toMatchObject({ at: '2027-01-22T12:00' });
+    for (const quote of ['01/22/27 by 2 PM', 'Jan. 22, 2027 at 1400 hours', '2:00 p.m. on 22 January 2027', 'January 22nd, 2027, 2:00 PM (14:00)']) expect(due('2027-01-22T14:00', quote)).toMatchObject({ at: '2027-01-22T14:00' });
+    expect(due('2027-01-22T12:00', 'January 22, 2027 at 12:00 noon')).toMatchObject({ at: '2027-01-22T12:00' });
     for (const [at, quote] of [
       ['', 'January 22, 2027'], ['2027-01-22T14:00', 'January 22 at 2:00 PM'], ['2027-01-22T14:00', 'February 22, 2027 at 2:00 PM'], ['2027-01-22T14:00', 'January 22, 2027'],
+      ['2027-01-22T14:59', 'January 22, 2027 at 2:00 PM'], ['2027-01-22T02:00', 'January 22, 2027 at 2:00 PM'], ['2027-01-22T14:00', 'January 22, 2027 at 2:00'],
+      ['2027-01-22T14:00', 'Questions January 10, 2027, 5 PM. Bids January 22, 2027, 2 PM'], ['2027-01-22T12:00', 'January 22, 2027 at 12:00 midnight'],
       ['2027-02-30T14:00', 'February 30, 2027 at 2:00 PM'], ['2027-03-14T02:30', 'March 14, 2027 at 2:30 AM'],
     ]) expect(due(at, quote)).toBeNull();
     expect(normalize({ requirements: [], rules: [] }, FILES).due).toBeNull();
