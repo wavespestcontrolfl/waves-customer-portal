@@ -18,7 +18,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { linkedVisitsTogetherLive } = require('../config/feature-gates');
 const { dateOnlyString, validDateOnly } = require('../utils/date-only');
-const { formatETDate, parseETDateTime } = require('../utils/datetime-et');
+const { etDateString, formatETDate, parseETDateTime } = require('../utils/datetime-et');
 const { dayListKeyValid } = require('./appointment-link');
 const { dayMayBeListed, live: dayLinksLive, toldToCustomer } = require('./day-visits');
 const { carryOut, clock, landingsFor, linkedRows, minutes, movableJobs, stampOf } = require('./linked-visits-move');
@@ -34,8 +34,8 @@ const sealed = (jobs) => createHash('sha256').update(stampOf(jobs)).digest('hex'
 const shown = (jobs, id) => [...jobs].sort((a, b) => clock(a.window_start).localeCompare(clock(b.window_start)))
   .map((job) => ({ service: job.service_type || 'service', start: clock(job.window_start), opened: same(job.id, id) }));
 
-// Is this key the one of this visit, customer and day? Reads nothing.
-const proven = (svc, key, day = dateOnlyString(svc.scheduled_date)) => dayLinksLive() && dayListKeyValid(svc, day, key);
+// Is this key the one of this visit, customer and day, and is that day not over (day-visits.js listedDay)? Reads nothing.
+const proven = (svc, key, day = dateOnlyString(svc.scheduled_date)) => dayLinksLive() && day >= etDateString() && dayListKeyValid(svc, day, key);
 
 // May whoever holds this link see and move these jobs? `key`: signed for `day`, the day the visit was on. Every job is that customer's
 // and stands on `on`: `svc` was read before them. Read each time.
