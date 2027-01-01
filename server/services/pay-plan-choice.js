@@ -373,6 +373,8 @@ module.exports = {
   filterOutPlanChoiceAlternatives,
   planChoicePairKey,
   lockPlanChoicePair,
+  loadPlanChoiceCounterparts,
+  COUNTERPART_DEAD_STATUSES,
   planChoiceCounterpartConflict,
   planChoiceConflictError,
   assertPlanChoiceCounterpartPayable,

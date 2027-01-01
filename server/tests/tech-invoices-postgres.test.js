@@ -818,6 +818,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     await reminders(mine);
     // What the pop-up shows: the balance their Billing tab already reads.
     expect((await call('GET', `/customers/${mine.customer_id}/credits`)).body.balance).toBe(200);
+    expect((await call('GET', `/customers/${mine.customer_id}/credits?only=balance`)).body).toMatchObject({ balance: 200, ledger: [] });
     const pay = (invoice, body = {}) => call('POST', `/invoices/${invoice.id}/apply-credit`, { customerId: invoice.customer_id, amountDue: 120, ...body });
     // Moved just before the credit is taken.
     const Invoices = require('../services/invoice');
@@ -857,7 +858,9 @@ postgres('the Invoices page of a technician who handles billing', () => {
     const visitBill = await bill(me.id, {}, { account_credits: 200 });
     const yearBill = await bill(me.id);
     await db('invoices').where({ id: yearBill.id }).update({ customer_id: visitBill.customer_id, notes: prepayInvoiceNote(visitBill.invoice_number) });
-    await db('invoices').where({ id: visitBill.id }).update({ status: 'processing' });
+    await db('invoices').where({ id: visitBill.id }).update({ stripe_payment_intent_id: 'pi_synthetic' });
+    expect(await pay({ ...yearBill, customer_id: visitBill.customer_id })).toEqual({ status: 409, body: { error: expect.stringMatching(/open on the other bill/) } });
+    await db('invoices').where({ id: visitBill.id }).update({ status: 'processing', stripe_payment_intent_id: null });
     expect(await pay({ ...yearBill, customer_id: visitBill.customer_id })).toEqual({ status: 409, body: { error: expect.stringMatching(/other billing option is currently processing/) } });
     expect(await creditOf(visitBill)).toBe(200);
     // Merged to another customer of theirs while the pop-up was open: that one's credit is not taken.
@@ -899,6 +902,9 @@ postgres('the Invoices page of a technician who handles billing', () => {
     await db('invoices').where({ id: mine.id }).update({ status: 'scheduled', scheduled_send_at: new Date(Date.now() + 86400000) });
     expect((await make()).body.error).toMatch(/set to go out later/);
     await db('invoices').where({ id: mine.id }).update({ status: 'sent', scheduled_send_at: null });
+    const [text] = await db('sms_log').insert({ customer_id: mine.customer_id, direction: 'outbound', from_phone: '+19415550100', to_phone: '+19415550101', message_body: 'x', status: 'scheduled', scheduled_for: new Date(Date.now() + 86400000), metadata: { invoice_id: mine.id, entry_point: 'invoice_send_deferred' } }).returning('id');
+    expect((await make()).body.error).toMatch(/waiting to go out/);
+    await db('sms_log').where({ id: text.id }).del();
     const [charge] = await db('stripe_orphan_charges').insert({ invoice_id: mine.id, customer_id: mine.customer_id, stripe_payment_intent_id: `pi_${randomUUID()}`, amount: 120, original_db_error: 'x' }).returning('id');
     expect((await make()).body).toEqual({ error: expect.stringMatching(/card payment open/) });
     await db('stripe_orphan_charges').where({ id: charge.id }).del();

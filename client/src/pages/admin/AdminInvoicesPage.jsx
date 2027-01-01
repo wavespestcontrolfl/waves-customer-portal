@@ -3669,7 +3669,7 @@ function ApplyCreditModal({
         // A technician reads the balance as on the customer's Billing tab; the bill says what is owed.
         const data = office
           ? await adminFetch(`/admin/invoices/${invoice.id}/credit-context`)
-          : { ...await adminFetch(`/admin/customers/${invoice.customer_id}/credits`), amount_due: invoiceStillOwed(invoice) };
+          : { ...await adminFetch(`/admin/customers/${invoice.customer_id}/credits?only=balance`), amount_due: invoiceStillOwed(invoice) };
         if (!alive) return;
         setCtx(data);
       } catch (err) {

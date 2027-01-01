@@ -8,7 +8,7 @@ const { billingTech, fenceTechRoute, alertTechBilling, money } = require('./tech
 const { lockedInvoiceCheck, ring } = require('./tech-invoices');
 const { TOUCH_CLAIM_TTL_MS } = require('./invoice-followups');
 const { invoiceAmountDue } = require('./invoice-helpers');
-const { lockPlanChoicePair, assertPlanChoiceCounterpartPayable } = require('./pay-plan-choice');
+const { lockPlanChoicePair, loadPlanChoiceCounterparts, assertPlanChoiceCounterpartPayable, COUNTERPART_DEAD_STATUSES } = require('./pay-plan-choice');
 const { AUTO_CLEARABLE_REASON } = require('./billing-pause');
 
 const pick = (source, keys) => Object.fromEntries(keys.filter((key) => source?.[key] !== undefined).map((key) => [key, source[key]]));
@@ -25,13 +25,17 @@ async function refuseWhileSending(trx, { id, status }) {
 // An accepted estimate can leave two bills, one visit or the whole year, and only one of them is ever paid.
 async function refuseCredit(trx, invoice) {
   await refuseWhileSending(trx, invoice);
-  await assertPlanChoiceCounterpartPayable(trx, invoice, { inspectStripe: true });
+  await assertPlanChoiceCounterpartPayable(trx, invoice);
+  // A card page left open on the other bill could still charge it.
+  const others = await loadPlanChoiceCounterparts(invoice, trx);
+  if (others.some((bill) => bill.stripe_payment_intent_id && !COUNTERPART_DEAD_STATUSES.has(bill.status))) throw refused('The customer has a card payment open on the other bill for this plan. Ask the office.');
 }
 
 // A plan is for money still owed: not for a bill set to go out later, which asks for all of it, or a card charge not yet settled.
 async function refusePlan(trx, invoice) {
   if (invoice.stripe_payment_intent_id) throw refused(OPEN_CARD);
   if (invoice.status === 'scheduled' || invoice.scheduled_send_at) throw refused('This invoice is set to go out later. Ask the office to change that first.');
+  if (await require('./invoice').queuedPayLinkText(invoice.id, { database: trx })) throw refused('A text with this invoice is waiting to go out. Ask the office to change that first.');
   await refuseCredit(trx, invoice);
   await require('./stripe').assertNoInvoiceChargeReconciliationPending(invoice.id, trx, { readOnly: true })
     .catch((err) => { throw err.code ? refused(OPEN_CARD) : err; });
@@ -75,6 +79,7 @@ const techInvoiceAction = (name) => (req, res, next) => {
     const locked = await theirs(trx, id);
     if (seen) refuseStale(locked, { customerId: req.body.customerId, due: req.body[seen] });
     await also?.(trx, locked);
+    return locked;
   };
   // Once for what was saved: not for a repeat, and still when a step after the save failed.
   req.techDone = (saved) => {

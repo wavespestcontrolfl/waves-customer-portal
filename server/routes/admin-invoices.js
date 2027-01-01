@@ -4003,12 +4003,12 @@ const paymentPlanCreateHandler = async (req, res, next) => {
     try {
       const adminId = req.user?.id || req.technicianId || null;
       paymentPlan = saved(req, await db.transaction(async (trx) => {
-        await heldForTech(req, trx, id);
+        const held = await heldForTech(req, trx, id);
         // Re-read the invoice under a row lock so a concurrent seam auto-apply can't
         // lower amount due between the earlier read and this insert and leave a plan
         // that over-collects the now-applied credit. Re-clamp the balance to the FRESH
         // amount due and re-validate the installment against it.
-        const lockedInvoice = await trx('invoices').where({ id: invoice.id }).forUpdate().first();
+        const lockedInvoice = held || await trx('invoices').where({ id: invoice.id }).forUpdate().first();
         // The invoice can vanish between the pre-transaction read and this
         // lock (hard delete during a cleanup) — refuse rather than insert a
         // plan attributed from a stale snapshot of a row that no longer
@@ -4105,9 +4105,9 @@ const paymentPlanCreateHandler = async (req, res, next) => {
     // landing in that window owns its own messaging. Fail closed: an
     // unreadable status suppresses the confirmation. Asked again at the provider handoff.
     const planStillActive = (sameAddress = async () => true) => db.transaction(async (trx) => {
-      await heldForTech(req, trx, id); // A technician's: still their customer, and nobody else's bill.
-      await trx('customers').where({ id: planCustomerId }).forUpdate().first('id');
-      assertInvoiceCollectible(await trx('invoices').where({ id }).forUpdate().first());
+      const held = await heldForTech(req, trx, id); // A technician's: still their customer, and nobody else's bill.
+      if (!held) await trx('customers').where({ id: planCustomerId }).forUpdate().first('id');
+      assertInvoiceCollectible(held || await trx('invoices').where({ id }).forUpdate().first());
       const planNow = await trx('payment_plans')
         .where({ id: paymentPlan.id })
         .first('status');

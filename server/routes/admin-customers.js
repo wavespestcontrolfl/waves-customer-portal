@@ -7431,7 +7431,7 @@ router.get('/:id/credits', ownCustomerOnly, async (req, res, next) => {
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
     const [balance, ledger] = await Promise.all([
       CustomerCredit.getBalance(req.params.id),
-      CustomerCredit.getLedger(req.params.id, { limit: 100 }),
+      req.query.only === 'balance' ? [] : CustomerCredit.getLedger(req.params.id, { limit: 100 }),
     ]);
     const credit = { balance: balance || 0, ledger };
     res.json(isTechnicianRequest(req) ? require('../services/customers/tech-customer-billing').creditForTechnician(credit) : credit);
