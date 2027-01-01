@@ -27,6 +27,14 @@ const MAX_PRICE_LINES = 40;
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 // One day as people write it, with or without its year: "July 20", "22 January 2027", "7/20", "1/22/27".
 const ANY_DAY = new RegExp(`\\b(?:(?:${MONTHS.join('|')})[a-z]*\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?\\b(?:,?\\s+\\d{4}\\b)?|\\d{1,2}(?:st|nd|rd|th)?\\s+(?:${MONTHS.join('|')})[a-z]*\\.?,?\\s+\\d{4}\\b|\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4}\\b|\\d{1,2}/\\d{1,2}\\b)`, 'gi');
+// Right after a day ("#"): a second day of the same month, and not a clock time.
+const SECOND_DAY = /#\s*(?:,|-|\u2013|&|\/|or|and|to|through|thru|until)\s*(?:the\s+)?\d{1,2}(?:st|nd|rd|th)?\b(?!:|\s*(?:[ap]\.?\s?m\b|noon|hours|hrs|o['\u2019]?clock))/i;
+// Words that put a day's deadline at a time we cannot read, so it is never taken for 5 PM.
+const OTHER_TIME = new RegExp([
+  '\\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|half|quarter|hours?|minutes?)\\b', "o['\\u2019]?clock", '\\b[ap]\\.?\\s?m\\b',
+  '\\b(?:mid-?night|noon\\w*|mid-?day|mid-?morning|mid-?afternoon|morning|afternoon|evening|night|tonight|lunch\\w*|dawn|dusk|sunrise|sunset)\\b',
+  '\\b(?:open|opening|opens|start|starts|beginning|begins)\\b', '\\b(?:before|prior to|earlier than)\\s+(?:\\w+day,?\\s+)?#',
+].join('|'), 'i');
 const NOT_BOOKED = 'This bid was not read by itself. Tap Draft to read it.';
 
 const KINDS = ['fact', 'document', 'reference', 'price', 'narrative', 'signature', 'tax_id', 'other'];
@@ -239,9 +247,20 @@ function timesIn(words) {
   return [...new Set(found.map(([h, m]) => `${two(h)}:${m}`))];
 }
 
-// Every day in the words. With no year written, it is the first such day after the email it came in (`sent`), and it must fall
-// on the weekday they name.
+// Whether the words name more than one day, each counted before any is resolved: "July 20 or July 21", "July 20 or 21".
+function namesTwoDays(words) {
+  const monthDay = (day) => {
+    const [first, second] = day.toLowerCase().match(/[a-z]{3,}|\d+/g);
+    const month = [first, second].map((part) => MONTHS.indexOf(part.slice(0, 3)) + 1).find(Boolean);
+    return month ? `${month}-${Number(day.match(/\d+/)[0])}` : `${Number(first)}-${Number(second)}`;
+  };
+  return new Set((words.match(ANY_DAY) || []).map(monthDay)).size > 1 || SECOND_DAY.test(words.replace(ANY_DAY, '#'));
+}
+
+// The one day in the words, or none. With no year written, it is the first such day after the email it came in (`sent`), and
+// it must fall on the weekday they name.
 function daysIn(words, sent) {
+  if (namesTwoDays(words)) return [];
   const dated = datesIn(words);
   if (dated.length || !sent) return dated;
   const named = words.match(/\b(?:sun|mon|tues|wednes|thurs|fri|satur)day\b/i)?.[0].toLowerCase();
@@ -249,13 +268,13 @@ function daysIn(words, sent) {
   return [...new Set(days)].filter((day) => day && (!named || formatETDay(parseETDateTime(`${day}T12:00`)).toLowerCase() === named));
 }
 
-// A day with no clock time ("close of business") is due at 5 PM (owner 2027-01-01). Any other number, or a word that puts it
-// at another time, leaves it out.
+// A day with no clock time ("close of business") is due at 5 PM (owner 2027-01-01). Any other number, or a word that can put
+// it at another time, leaves it out.
 function dueTimesIn(words) {
   const times = timesIn(words);
   if (times.length) return times;
   const rest = words.replace(ANY_DAY, '#');
-  return /\d|\bmidnight\b|o['\u2019]?clock|\b[ap]\.?\s?m\b|\bmorning\b|\b(?:before|prior to)\s+(?:\w+day,?\s+)?#/i.test(rest) ? [] : ['17:00'];
+  return /\d/.test(rest) || OTHER_TIME.test(rest) ? [] : ['17:00'];
 }
 
 // When the bid is due, or null unless it is one real Eastern time and its quote names that one day and no other time.
