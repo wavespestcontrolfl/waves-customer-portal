@@ -4456,8 +4456,7 @@ function AnnualPrepayModal({
     setRemoving(true);
     try {
       await adminFetch(`/admin/invoices/${invoice.id}/annual-prepay`, {
-        method: "DELETE",
-        body: JSON.stringify({ customerId: invoice.customer_id, termStart: start }), // a technician's is held to the year this box showed
+        method: "DELETE", body: JSON.stringify({ customerId: invoice.customer_id, termStart: start }), // a technician's is held to the year this box showed
       });
       onSaved("Annual prepay removed");
     } catch (err) {
@@ -4518,7 +4517,7 @@ function AnnualPrepayModal({
             disabled={locked}
           />
         </Field>
-        <Field label={<>Service name on the schedule (optional)</>} className="min-w-0">
+        <Field label={office ? "Service name on the schedule (optional)" : "Service name on the schedule"} className="min-w-0">
           <Input
             value={serviceType}
             onChange={(e) => setServiceType(e.target.value.slice(0, 100))}

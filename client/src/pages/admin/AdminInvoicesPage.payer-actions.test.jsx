@@ -200,6 +200,7 @@ describe("invoice row bar", () => {
       await openYear({}, { annual_prepay: null });
       expect(screen.getByLabelText("Prepay amount")).toBeDisabled();
       expect(screen.getByLabelText("Plan label")).toBeEnabled();
+      expect(screen.getByLabelText("Service name on the schedule")).toBeEnabled();
       expect(screen.getByRole("button", { name: "Mark prepaid" })).toBeEnabled();
     });
 

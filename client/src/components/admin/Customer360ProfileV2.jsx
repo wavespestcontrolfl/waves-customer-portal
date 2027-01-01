@@ -4048,7 +4048,7 @@ async function sendPrepayInvoice({ sendNext, ...result }) {
     return { ...result, delivery: await adminFetch(`/admin/invoices/${result.invoice.id}/send`, { method: "POST", body: JSON.stringify({ firstDelivery: true }) }) };
   } catch (err) {
     // Only an answer from us that it was refused says nothing went out.
-    return { ...result, delivery: { ok: false, unknown: !(err.status >= 400 && err.status < 500), error: err.message } };
+    return { ...result, delivery: { ok: false, code: err.status >= 400 && err.status < 500 ? err.code : "OUTCOME_UNCERTAIN", error: err.message } };
   }
 }
 
@@ -9285,10 +9285,11 @@ function useCustomerProfileNavigation({
     setAnnualPrepayInvoiceOpen(false);
     requestTabChange("billing");
     const delivery = result?.delivery;
-    const reason = delivery?.error || delivery?.sms?.error || delivery?.email?.error || "no reason given";
-    const unknown = [delivery?.unknown, ...[delivery?.sms, delivery?.email].map((leg) => leg?.deliveryOutcome === "uncertain")].some(Boolean);
-    const problem = unknown ? `it may already have gone out (${reason}). Check it in Invoices before sending it again.` : `delivery failed: ${reason}. Open Invoices to resend.`;
-    await refreshAfterSave(delivery?.ok === false ? `Invoice created, but ${problem}` : "");
+    if (delivery?.ok !== false) return refreshAfterSave("");
+    const { code, error, sms, email } = delivery;
+    const reason = error || sms?.error || email?.error || "no reason given";
+    const unsure = [code, sms?.deliveryOutcome, email?.deliveryOutcome].some((value) => /uncertain$/i.test(value));
+    return refreshAfterSave(unsure ? `Invoice created, but it may already have gone out (${reason}). Check it in Invoices before sending it again.` : `Invoice created, but delivery failed: ${reason}. Open Invoices to resend.`);
   };
   useEffect(() => {
     setAnnualPrepayOpen(false);

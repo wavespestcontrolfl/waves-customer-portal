@@ -127,7 +127,8 @@ describe('Saved work on the customer record never reads as failed', () => {
   });
 
   it.each([
-    ['the answer was lost', { ok: false, unknown: true, error: 'Bad gateway' }, 'Bad gateway'],
+    ['the answer was lost', { ok: false, code: 'OUTCOME_UNCERTAIN', error: 'Bad gateway' }, 'Bad gateway'],
+    ['the server says it is not sure', { ok: false, code: 'INVOICE_DELIVERY_OUTCOME_UNCERTAIN', error: 'No answer yet' }, 'No answer yet'],
     ['the text could not be confirmed', { ok: false, sms: { ok: false, deliveryOutcome: 'uncertain', error: 'No answer from the carrier' } }, 'No answer from the carrier'],
   ])('does not say to resend a prepay invoice when %s', async (_what, delivery, reason) => {
     installFetch({ routes: { 'POST /annual-prepay-invoice': () => response({ success: true, delivery }, 201) } });
