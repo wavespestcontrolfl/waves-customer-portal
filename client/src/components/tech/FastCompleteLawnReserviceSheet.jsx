@@ -714,13 +714,8 @@ export function LawnForm({ stop, ctx, service, request, submission, locked, dict
     submission.submit(buildBody, names);
   };
 
-  const told = (
-    <>
-      <FastCompleteReserviceAsks asks={asks} locked={locked} />
-      {/* The "They told us" block, when it shows items, already leads with the booking words. */}
-      {!asks.shows && <CustomerRequest request={ctx.customerRequest} />}
-    </>
-  );
+  // The "They told us" block, when it shows items, already leads with the booking words.
+  const told = <><FastCompleteReserviceAsks asks={asks} locked={locked} />{!asks.shows && <CustomerRequest request={ctx.customerRequest} />}</>;
   const productsSection = <ProductsSection ctx={ctx} products={products} locked={reading} fullForm={stop ? null : { open: onFullForm, disabled: dictationPending }} other={picker.button} popover={picker.popover} search={picker.inlineSearch} />;
   const work = useVisitWork({ products, asks });
   useStopPart(stop, { missing: missingReason, touched: work.touched, barAction: null, buildBody, setForm });
