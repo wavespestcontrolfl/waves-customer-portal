@@ -747,8 +747,7 @@ function calculatePropertyProfile(input) {
     : 'ACRE';
 
   return {
-    footprint, hardscape, lawnSqFt, turfSf: lawnSqFt,
-    ...pestGround(input, footprint),
+    footprint, hardscape, lawnSqFt, turfSf: lawnSqFt, ...pestGround(input, footprint),
     // Persisted twin of the input flag (false once a real footprint exists):
     // consumers of the returned property — the admin price-breakdown fallback
     // included — must not re-derive homeSqFt/stories from a footprint of 0
