@@ -1063,7 +1063,10 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
     // beating and is still protected from a concurrent run.
     const query = alreadyProcessed ? "?force=true&operator=true" : "?operator=true";
     try {
-      const res = await adminFetch(`/admin/call-recordings/process/${callSid}${query}`, { method: "POST" });
+      const res = await adminFetch(
+        `/admin/call-recordings/process/${callSid}${query}`,
+        { method: "POST" },
+      );
       // A skip is an HTTP 200 with success:true, and several of them mean
       // NOTHING RAN — painting those in the success style is how a stuck
       // call read as processed on 2026-08-31.
