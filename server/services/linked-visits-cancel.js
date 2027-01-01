@@ -38,15 +38,15 @@ function homeOf(day, job) {
   return day.jobs.find((other) => other.property_id && streetOf(other.address) === street)?.property_id || street;
 }
 
-/** The open jobs that go with visit `id`, itself included and in id order, or [] when it goes alone or is not open. */
-async function openLinkedJobs(conn, id) {
+/** The open jobs that go with visit `id`, itself included and in id order, or [] when it goes alone or is not open. `prices: false`: no price is needed. */
+async function openLinkedJobs(conn, id, { prices = true } = {}) {
   const visit = await conn('scheduled_services').where({ id }).first('id', 'customer_id', 'scheduled_date', 'status');
   if (!visit?.customer_id || !OPEN.includes(visit.status)) return [];
-  const [day] = await require('./linked-day-jobs').loadDays(conn, [dateOnlyString(visit.scheduled_date)], visit.customer_id);
+  const [day] = await require('./linked-day-jobs').loadDays(conn, [dateOnlyString(visit.scheduled_date)], visit.customer_id, { visitsOnly: !prices });
   const linked = require('./linked-visit').visitWith(day, id);
   if (!linked) return [];
   const { jobPrice } = require('./linked-day-jobs');
-  const onDay = new Map(day.jobs.map((j) => [String(j.id), { price: jobPrice(j), address: j.address }]));
+  const onDay = new Map(day.jobs.map((j) => [String(j.id), { ...(prices ? { price: jobPrice(j) } : {}), address: j.address }]));
   const rows = await conn('scheduled_services').whereIn('id', [...linked]).whereIn('status', OPEN).orderBy('id')
     .select('id', 'customer_id', 'scheduled_date', 'window_start', 'technician_id', 'service_type', 'status', 'track_state', 'property_id');
   // The tracker can say on the way or arrived before the status does.
